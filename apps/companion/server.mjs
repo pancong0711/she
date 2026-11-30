@@ -30,8 +30,9 @@ import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpe
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
 import { installedVersionsFor, readAgentVersionRegistry, recordAgentInstall, resolveSandboxAgentVersion } from './sandbox-agent-versions.mjs'
-import { resolveShePaths } from './paths.mjs'
+import { defaultSheHomePointerPath, resolveShePaths } from './paths.mjs'
 import { migrateSheHome, planSheHomeMigration } from './home-migration.mjs'
+import { relocateSheHome } from './home-relocation.mjs'
 import { FeishuGatewayManager } from './feishu-gateway-manager.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -1913,6 +1914,28 @@ async function handleCompanionApi(request, response) {
       })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  if (request.method === 'POST' && url.pathname === '/api/home/relocate') {
+    if (request.headers['x-she-local-action'] !== '1') {
+      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
+      return
+    }
+    try {
+      const body = await readBodyJson(request)
+      const targetHome = String(body.targetHome ?? '').trim()
+      if (targetHome === '') throw new Error('targetHome is required')
+      await stopCore()
+      const report = await relocateSheHome({
+        currentHome: paths.home,
+        targetHome,
+        pointerPath: defaultSheHomePointerPath(),
+      })
+      sendJsonWithCors(request, response, 200, { ok: true, value: { ...report, restarting: true } })
+      scheduleCompanionExit(COMPANION_RESTART_EXIT_CODE, 1_000)
+    } catch (error) {
+      sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: false } })
     }
     return
   }

@@ -4,13 +4,33 @@
 # updates, restart, rollback and autostart all live outside this script.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SHE_HOME_POINTER="${SHE_HOME_POINTER:-${XDG_CONFIG_HOME:-$HOME/.config}/she/home.json}"
+
 TAG="${SHE_COMPANION_RELEASE_TAG:-}"
 if [ -n "$TAG" ]; then
   BASE="${SHE_COMPANION_RELEASE_BASE:-https://github.com/pancong0711/she/releases/download/$TAG}"
 else
   BASE="${SHE_COMPANION_RELEASE_BASE:-}"
 fi
-SHE_HOME="${SHE_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/she}"
+if [ -z "${SHE_HOME:-}" ] && [ -f "$SHE_HOME_POINTER" ]; then
+  SHE_HOME="$(node -e 'try { const p = require(process.argv[1]); if (p.schema === 1 && typeof p.sheHome === "string") process.stdout.write(p.sheHome) } catch {}' "$SHE_HOME_POINTER" 2>/dev/null || true)"
+fi
+if [ -z "${SHE_HOME:-}" ]; then
+  XDG_SHE_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/she"
+  if [ -f "$SCRIPT_DIR/app/launcher.mjs" ] || [ -f "$SCRIPT_DIR/companion/launcher.mjs" ]; then
+    # A downloaded launcher has already installed beside itself.
+    SHE_HOME="$SCRIPT_DIR"
+  elif [ -f "$XDG_SHE_HOME/app/launcher.mjs" ] || [ -f "$XDG_SHE_HOME/companion/launcher.mjs" ]; then
+    # Upgrade an existing XDG installation rather than creating a duplicate.
+    SHE_HOME="$XDG_SHE_HOME"
+  elif [ -f "$SCRIPT_DIR/../../../pnpm-workspace.yaml" ] && [ -d "$SCRIPT_DIR/../../../apps/companion" ]; then
+    # Repository development keeps using XDG so a checkout is not polluted.
+    SHE_HOME="$XDG_SHE_HOME"
+  else
+    SHE_HOME="$SCRIPT_DIR"
+  fi
+fi
 if [ -n "${SHE_COMPANION_ROOT:-}" ]; then
   INSTALL_ROOT="$SHE_COMPANION_ROOT"
 elif [ -f "$SHE_HOME/app/launcher.mjs" ]; then
@@ -49,7 +69,7 @@ if [ "${XDG_RUNTIME_DIR:-}" != "" ] && [ -z "${SHE_RUNTIME_DIR:-}" ]; then SHE_R
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ "$SHE_RUNTIME_DIR" = "$XDG_RUNTIME_DIR" ]; then SHE_RUNTIME_DIR="$XDG_RUNTIME_DIR/she"; fi
 SHE_WORKSPACE_ROOT="${SHE_WORKSPACE_ROOT:-$SHE_HOME/workspaces}"
 PORT="${SHE_PWA_PORT:-8787}"
-export SHE_HOME SHE_COMPANION_ROOT="$INSTALL_ROOT" SHE_BIN_DIR="$BIN_DIR" SHE_CORE_ROOT SHE_CONFIG_HOME SHE_STATE_HOME SHE_RUNTIME_DIR SHE_WORKSPACE_ROOT
+export SHE_HOME SHE_HOME_POINTER SHE_COMPANION_ROOT="$INSTALL_ROOT" SHE_BIN_DIR="$BIN_DIR" SHE_CORE_ROOT SHE_CONFIG_HOME SHE_STATE_HOME SHE_RUNTIME_DIR SHE_WORKSPACE_ROOT
 if [ -n "${SHE_COMPANION_MANIFEST_URL:-}" ]; then
   MANIFEST_URL="$SHE_COMPANION_MANIFEST_URL"
 elif [ -n "$BASE" ]; then

@@ -11,7 +11,7 @@
  * unified layout. A one-time migration can replace the legacy links later.
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 
@@ -112,5 +112,31 @@ export function resolveShePaths(env = process.env, options = {}) {
     migrationRecordRoot,
     binDir,
     legacy,
+  }
+}
+
+/** Small pointer outside SHE_HOME so a relocated app can be found by launchers. */
+export function defaultSheHomePointerPath(env = process.env, options = {}) {
+  const platform = options.platform ?? process.platform
+  const api = pathApi(platform)
+  const home = options.home ?? valueOf(env, 'HOME') ?? valueOf(env, 'USERPROFILE') ?? homedir()
+  const explicit = valueOf(env, 'SHE_HOME_POINTER')
+  if (explicit !== undefined) return api.resolve(explicit)
+  if (platform === 'win32') {
+    const appData = valueOf(env, 'APPDATA') ?? api.join(home, 'AppData', 'Roaming')
+    return api.resolve(appData, 'SHE', 'home.json')
+  }
+  const configHome = valueOf(env, 'XDG_CONFIG_HOME') ?? api.join(home, '.config')
+  return api.resolve(configHome, 'she', 'home.json')
+}
+
+/** Read the optional SHE_HOME relocation pointer. Invalid pointers are ignored. */
+export function readSheHomePointer(env = process.env, options = {}) {
+  try {
+    const parsed = JSON.parse(readFileSync(defaultSheHomePointerPath(env, options), 'utf8'))
+    if (parsed?.schema !== 1 || typeof parsed?.sheHome !== 'string' || parsed.sheHome.trim() === '') return undefined
+    return pathApi(options.platform ?? process.platform).resolve(parsed.sheHome)
+  } catch {
+    return undefined
   }
 }

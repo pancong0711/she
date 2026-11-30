@@ -1,10 +1,19 @@
 @echo off
 setlocal
-if defined SHE_HOME (
-  set "SHE_HOME=%SHE_HOME%"
-) else (
-  set "SHE_HOME=%LOCALAPPDATA%\SHE"
+set "SHE_BOOTSTRAP_DIR=%~dp0"
+set "SHE_HOME_POINTER=%APPDATA%\SHE\home.json"
+if not defined SHE_HOME (
+  if exist "%APPDATA%\SHE\home.json" (
+    for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content -LiteralPath '%APPDATA%\SHE\home.json' -Raw | ConvertFrom-Json).sheHome"`) do set "SHE_HOME=%%i"
+  )
+  if not defined SHE_HOME if exist "%~dp0app\launcher.mjs" set "SHE_HOME=%~dp0"
+  if not defined SHE_HOME if exist "%~dp0companion\launcher.mjs" set "SHE_HOME=%~dp0"
 )
+if not defined SHE_HOME if exist "%LOCALAPPDATA%\SHE\app\launcher.mjs" set "SHE_HOME=%LOCALAPPDATA%\SHE"
+if not defined SHE_HOME if exist "%LOCALAPPDATA%\SHE\companion\launcher.mjs" set "SHE_HOME=%LOCALAPPDATA%\SHE"
+if not defined SHE_HOME if exist "%LOCALAPPDATA%\she\companion\launcher.mjs" set "SHE_HOME=%LOCALAPPDATA%\she"
+if not defined SHE_HOME set "SHE_HOME=%~dp0"
+if "%SHE_HOME:~-1%"=="\" set "SHE_HOME=%SHE_HOME:~0,-1%"
 if defined SHE_COMPANION_ROOT (
   set "INSTALL_ROOT=%SHE_COMPANION_ROOT%"
 ) else if exist "%SHE_HOME%\app\launcher.mjs" (

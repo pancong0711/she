@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 // @ts-expect-error dependency-free companion ESM helper
-import { legacyShePaths, resolveSheHome, resolveShePaths } from '../paths.mjs'
+import { defaultSheHomePointerPath, legacyShePaths, readSheHomePointer, resolveSheHome, resolveShePaths } from '../paths.mjs'
 
 describe('SHE_HOME path resolution', () => {
   it('uses one canonical root on Linux and Windows', () => {
@@ -28,6 +28,23 @@ describe('SHE_HOME path resolution', () => {
     expect(paths.appRoot).toBe(legacy.appRoot)
     expect(paths.configRoot).toBe(legacy.configRoot)
     expect(paths.stateRoot).toBe(legacy.stateRoot)
+  })
+
+  it('resolves the optional relocation pointer outside SHE_HOME', async () => {
+    const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const root = await mkdtemp(join(tmpdir(), 'she-home-pointer-'))
+    try {
+      const env = { HOME: root, XDG_CONFIG_HOME: join(root, 'config') }
+      const pointer = defaultSheHomePointerPath(env, { platform: 'linux' })
+      expect(pointer).toContain('/config/she/home.json')
+      await mkdir(join(root, 'config', 'she'), { recursive: true })
+      await writeFile(pointer, JSON.stringify({ schema: 1, sheHome: join(root, 'Applications', 'SHE') }))
+      expect(readSheHomePointer(env, { platform: 'linux' })).toBe(join(root, 'Applications', 'SHE'))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('honors explicit path overrides', () => {

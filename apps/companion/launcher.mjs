@@ -9,6 +9,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import {
   access,
@@ -29,19 +30,33 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compareVersions, companionAssetUrls, validateCompanionManifest, validateCompanionManifestUrl } from './companion-update.mjs'
 import { installCompanionBundle, writeCompanionCommand } from './companion-installer.mjs'
-import { resolveShePaths } from './paths.mjs'
+import { defaultSheHomePointerPath, readSheHomePointer, resolveShePaths } from './paths.mjs'
 
 export const LAUNCHER_VERSION = '2'
 const RESTART_EXIT_CODE = 75
 const STARTUP_GRACE_MS = 20_000
 const paths = resolveShePaths(process.env)
-const installRoot = resolve(process.env.SHE_COMPANION_ROOT?.trim() || paths.appRoot)
-const binDir = resolve(process.env.SHE_BIN_DIR?.trim() || paths.binDir)
+const pointerPath = defaultSheHomePointerPath(process.env)
+let installRoot = resolve(process.env.SHE_COMPANION_ROOT?.trim() || paths.appRoot)
+let binDir = resolve(process.env.SHE_BIN_DIR?.trim() || paths.binDir)
+let currentPath = join(installRoot, 'current')
+let pendingPath = join(installRoot, 'update-pending.json')
 const port = Number(process.env.SHE_PWA_PORT ?? 8787)
 const manifestUrl = process.env.SHE_COMPANION_MANIFEST_URL?.trim()
   || 'https://pancong0711.github.io/she/companion-release-manifest.json'
-const currentPath = join(installRoot, 'current')
-const pendingPath = join(installRoot, 'update-pending.json')
+
+/** Follow the PWA relocation pointer before every start/restart. */
+function refreshInstallRootFromPointer() {
+  const pointerHome = readSheHomePointer()
+  if (pointerHome === undefined) return false
+  const nextRoot = resolve(pointerHome, 'app')
+  if (!existsSync(join(nextRoot, 'current'))) return false
+  installRoot = nextRoot
+  binDir = resolve(pointerHome, 'bin')
+  currentPath = join(installRoot, 'current')
+  pendingPath = join(installRoot, 'update-pending.json')
+  return true
+}
 // Check for a newer companion on every launcher start by default. Set
 // SHE_LAUNCHER_UPDATE_ON_START=0 to force a fully offline start.
 const checkUpdateOnStart = process.env.SHE_LAUNCHER_UPDATE_ON_START !== '0'
@@ -243,20 +258,22 @@ async function rollbackIfPending(reason = 'rolled-back') {
   return true
 }
 
-function spawnCompanion() {
+async function spawnCompanion() {
+  refreshInstallRootFromPointer()
+  const activeHome = resolve(installRoot, '..')
   const entry = join(currentPath, 'apps/companion/server.mjs')
   const startedAt = Date.now()
   child = spawn(process.execPath, [entry], {
     env: {
       ...process.env,
-      SHE_HOME: paths.home,
+      SHE_HOME: activeHome,
       SHE_COMPANION_ROOT: installRoot,
       SHE_BIN_DIR: binDir,
-      SHE_CORE_ROOT: paths.coreRoot,
-      SHE_CONFIG_HOME: paths.configRoot,
-      SHE_STATE_HOME: paths.stateRoot,
-      SHE_WORKSPACE_ROOT: paths.workspaceRoot,
-      SHE_RUNTIME_DIR: paths.runtimeRoot,
+      SHE_CORE_ROOT: join(activeHome, 'core'),
+      SHE_CONFIG_HOME: join(activeHome, 'config'),
+      SHE_STATE_HOME: join(activeHome, 'state'),
+      SHE_WORKSPACE_ROOT: join(activeHome, 'workspaces'),
+      SHE_RUNTIME_DIR: process.env.SHE_RUNTIME_DIR?.trim() || join(activeHome, 'run'),
       SHE_COMPANION_SUPERVISED: '1',
       SHE_SUPERVISOR_PID: String(process.pid),
       SHE_LAUNCHER_VERSION: LAUNCHER_VERSION,
@@ -296,13 +313,13 @@ function spawnCompanion() {
         process.exit(1)
       }
       log('restarting companion from current version')
-      spawnCompanion()
+      await spawnCompanion()
       return
     }
     const uptime = Date.now() - startedAt
     if (uptime < STARTUP_GRACE_MS && await rollbackIfPending()) {
       log('new companion exited during startup; restarted previous version')
-      spawnCompanion()
+      await spawnCompanion()
       return
     }
     log(`companion exited unexpectedly: code=${String(code)} signal=${String(signal)}`)
@@ -359,6 +376,7 @@ function openBrowser() {
 }
 
 async function main() {
+  refreshInstallRootFromPointer()
   await mkdir(installRoot, { recursive: true, mode: 0o700 })
   await writeCompanionCommand({ installRoot, binDir, platform: process.platform })
 
@@ -404,7 +422,7 @@ async function main() {
   }
   log(`starting companion ${currentVersion} from ${installRoot}`)
   openBrowser()
-  spawnCompanion()
+  await spawnCompanion()
 }
 
 function forwardSignal(signal) {

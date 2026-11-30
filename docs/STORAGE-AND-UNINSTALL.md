@@ -5,14 +5,26 @@
 
 ## 1. 结论
 
-新安装的 SHE 使用单一 `SHE_HOME` 作为 App 根目录：
+新安装的 SHE 使用单一 `SHE_HOME` 作为 App 根目录。
+
+默认安装位置：
+
+1. 如果 launcher 所在目录已经有 `app/launcher.mjs`，继续使用该目录；
+2. 否则如果已经存在旧 XDG 安装，继续升级旧安装；
+3. 否则**安装到 start.sh / start.bat 所在目录**。
+
+因此最推荐的做法是先把启动脚本放进一个专用目录，例如：
 
 ```text
-Linux/macOS: ${XDG_DATA_HOME:-~/.local/share}/she
-Windows:     %LOCALAPPDATA%\SHE
+~/Applications/SHE/
+  start.sh
+  start.bat
+  start.command
 ```
 
-用户可以在首次安装时覆盖：
+然后运行该目录里的启动脚本。Windows 直接双击同目录的 `start.bat`。
+
+也可以显式覆盖：
 
 ```sh
 SHE_HOME="$HOME/Applications/SHE" bash start.sh
@@ -24,6 +36,17 @@ Windows PowerShell：
 $env:SHE_HOME="$env:USERPROFILE\Applications\SHE"
 .\start.ps1
 ```
+
+PWA 安装完成后可以在 Settings → SHE_HOME 中填写新的绝对路径，点击“更改
+SHE_HOME 并自动迁移”。迁移流程会：
+
+- 停止 Core；
+- 复制 app/core/config/state/workspaces/sandboxes 等持久数据；
+- 跳过 `run/` 和 staging 下载缓存；
+- 写一个跨启动的 home pointer；
+- 请求 Companion 重启。
+
+旧目录不会自动删除，确认新目录正常后再手动删除。
 
 安装后 `SHE_HOME/bin/she` 和 `she-companion` 会记录同一个 `SHE_HOME`，日常启动
 使用：
@@ -78,6 +101,16 @@ SHE_HOME/
   bin/          # she / she-companion 命令
   run/          # 无 XDG_RUNTIME_DIR 时的 socket
 ```
+
+跨启动的 home pointer 位于：
+
+```text
+Linux/macOS: ${XDG_CONFIG_HOME:-~/.config}/she/home.json
+Windows:     %APPDATA%\SHE\home.json
+```
+
+这是为了让已安装的 launcher 在重启后能找到迁移后的新 `SHE_HOME`。删除
+`SHE_HOME` 时也建议删除这个 pointer。
 
 有 `XDG_RUNTIME_DIR` 时，socket 仍使用：
 
@@ -147,7 +180,12 @@ SHE_HOME="$HOME/Applications/SHE" bash start.sh
    docker ps -a --filter label=she.sandbox --format '{{.Names}}' | xargs -r docker rm -f
    docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^(she-sandbox|she-local-ubuntu)' | xargs -r docker image rm
    ```
-6. 如果使用过旧布局，确认并删除旧目录：
+6. 删除 home pointer（否则下次启动脚本仍会指向已删除目录）：
+   ```text
+   ${XDG_CONFIG_HOME:-~/.config}/she/home.json
+   %APPDATA%\SHE\home.json
+   ```
+7. 如果使用过旧布局，确认并删除旧目录：
    ```text
    ${XDG_DATA_HOME:-~/.local/share}/she/companion
    ~/.config/she

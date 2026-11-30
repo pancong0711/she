@@ -54,7 +54,7 @@ function companionNetworkError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error)
   return new Error(
     `无法连接本地 companion（${companionTargetLabel()}）：${detail}。`
-    + '请确认 companion v0.7.18+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
+    + '请确认 companion v0.7.19+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
   )
 }
 
@@ -805,10 +805,10 @@ export interface CoreUpdateCheck {
 
 export const DEFAULT_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.18'
+export const COMPANION_RELEASE_VERSION = '0.7.19'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.18'
-export const COMPANION_RELEASE_TAG = 'v0.7.18-companion.1'
+export const COMPANION_MIN_VERSION = '0.7.19'
+export const COMPANION_RELEASE_TAG = 'v0.7.19-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const COMPANION_BUNDLE_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/she-companion-${COMPANION_RELEASE_VERSION}.tar.gz`
@@ -841,6 +841,29 @@ export interface HomeStatus {
   readonly sheHome: string
   readonly paths: Readonly<Record<string, unknown>>
   readonly migration: readonly HomeMigrationItem[]
+}
+
+export interface HomeRelocationReport {
+  readonly schema: 1
+  readonly from: string
+  readonly to: string
+  readonly pointerPath: string
+  readonly migratedAt: string
+  readonly restarting: boolean
+  readonly note: string
+}
+
+export async function relocateHome(targetHome: string): Promise<HomeRelocationReport> {
+  const response = await fetch(`${apiBase()}/api/home/relocate`, {
+    method: 'POST',
+    headers: localActionHeaders(),
+    body: JSON.stringify({ targetHome }),
+  })
+  const payload = await response.json() as { ok: boolean; value?: HomeRelocationReport; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) {
+    throw new Error(payload.error?.message ?? `SHE_HOME relocation failed: HTTP ${response.status}`)
+  }
+  return payload.value
 }
 
 export interface HomeMigrationReport {

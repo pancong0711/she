@@ -47,6 +47,7 @@ import {
   loadSnapshot,
   loadUpdatesStatus,
   migrateHome,
+  relocateHome,
   loadTaskArtifacts,
   loadWorkerConfig,
   loadWorkspaces,
@@ -70,6 +71,7 @@ import {
   type UpdatesStatus,
   type HomeStatus,
   type HomeMigrationReport,
+  type HomeRelocationReport,
   type JobEvent,
   type JobSummary,
   type PackageInfo,
@@ -188,6 +190,9 @@ const updatesStatus = ref<UpdatesStatus | null>(null)
 const updatesStatusLoading = ref(false)
 const homeStatus = ref<HomeStatus | null>(null)
 const homeMigrationReport = ref<HomeMigrationReport | null>(null)
+const homeRelocationReport = ref<HomeRelocationReport | null>(null)
+const homeRelocationTarget = ref('')
+const homeRelocationBusy = ref(false)
 const homeMigrationBusy = ref(false)
 const homeMigrationError = ref('')
 const companionUpdateError = ref('')
@@ -545,6 +550,31 @@ async function refreshHomeStatus(): Promise<void> {
     homeMigrationError.value = ''
   } catch (cause) {
     homeMigrationError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function relocateHomeLayout(): Promise<void> {
+  if (homeRelocationBusy.value) return
+  const target = homeRelocationTarget.value.trim()
+  if (target === '') {
+    homeMigrationError.value = '请输入新的 SHE_HOME 绝对路径。'
+    return
+  }
+  if (!window.confirm(`将 SHE_HOME 从当前目录复制到 ${target} 并重启？旧目录不会自动删除。继续吗？`)) return
+  homeRelocationBusy.value = true
+  homeMigrationError.value = ''
+  companionMessage.value = ''
+  try {
+    homeRelocationReport.value = await relocateHome(target)
+    companion.value = null
+    const next = await waitForCompanion(90_000)
+    companion.value = next
+    await refresh()
+    companionMessage.value = `SHE_HOME 已迁移到 ${homeRelocationReport.value.to}，旧目录仍保留，确认数据无误后可手动删除。`
+  } catch (cause) {
+    homeMigrationError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    homeRelocationBusy.value = false
   }
 }
 
@@ -2335,14 +2365,26 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div class="job-actions">
-              <button class="secondary" :disabled="homeMigrationBusy" @click="refreshHomeStatus">刷新 SHE_HOME 状态</button>
+              <button class="secondary" :disabled="homeMigrationBusy || homeRelocationBusy" @click="refreshHomeStatus">刷新 SHE_HOME 状态</button>
               <button
                 v-if="homeStatus?.migration.some(item => item.needed)"
                 class="primary"
-                :disabled="homeMigrationBusy"
+                :disabled="homeMigrationBusy || homeRelocationBusy"
                 @click="migrateHomeLayout"
               >{{ homeMigrationBusy ? '迁移中…' : '复制旧目录到 SHE_HOME' }}</button>
             </div>
+            <div class="gateway-form">
+              <label>
+                新的 SHE_HOME（绝对路径；目标必须不存在或为空）
+                <input v-model="homeRelocationTarget" placeholder="/home/me/Applications/SHE" />
+              </label>
+            </div>
+            <div class="job-actions">
+              <button class="primary" :disabled="homeRelocationBusy" @click="relocateHomeLayout">
+                {{ homeRelocationBusy ? '复制并重启中…' : '更改 SHE_HOME 并自动迁移' }}
+              </button>
+            </div>
+            <p class="muted small-note">迁移会先停止 Core，复制 app/core/config/state/workspaces/sandboxes 等持久数据，不复制 run/staging；旧目录不会自动删除。</p>
             <p v-if="homeMigrationError" class="error-text">{{ homeMigrationError }}</p>
             <div v-if="homeStatus" class="health-grid">
               <div><span>SHE_HOME</span><b><code>{{ homeStatus.sheHome }}</code></b></div>
@@ -2354,6 +2396,10 @@ onBeforeUnmount(() => {
             <div v-if="homeMigrationReport" class="health-grid">
               <div><span>copied</span><b>{{ homeMigrationReport.copied.map(item => item.name).join(', ') || '-' }}</b></div>
               <div><span>skipped</span><b>{{ homeMigrationReport.skipped.map(item => item.name).join(', ') || '-' }}</b></div>
+            </div>
+            <div v-if="homeRelocationReport" class="health-grid">
+              <div><span>relocated</span><b><code>{{ homeRelocationReport.from }} → {{ homeRelocationReport.to }}</code></b></div>
+              <div><span>pointer</span><b><code>{{ homeRelocationReport.pointerPath }}</code></b></div>
             </div>
           </div>
 

@@ -12,7 +12,25 @@ $Base = if ($env:SHE_COMPANION_RELEASE_BASE) {
 } else {
   ''
 }
-$SheHome = if ($env:SHE_HOME) { $env:SHE_HOME } else { Join-Path $env:LOCALAPPDATA 'SHE' }
+$BootstrapRoot = if ($env:SHE_BOOTSTRAP_DIR) { $env:SHE_BOOTSTRAP_DIR.TrimEnd('\\') } elseif ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $env:LOCALAPPDATA 'SHE' }
+$HomePointer = Join-Path $env:APPDATA 'SHE\home.json'
+$SheHome = $env:SHE_HOME
+if (-not $SheHome -and (Test-Path $HomePointer)) {
+  try { $SheHome = (Get-Content $HomePointer -Raw | ConvertFrom-Json).sheHome } catch { $SheHome = $null }
+}
+if (-not $SheHome) {
+  $XdgSheHome = Join-Path $env:LOCALAPPDATA 'SHE'
+  $LegacySheHome = Join-Path $env:LOCALAPPDATA 'she'
+  if ((Test-Path (Join-Path $BootstrapRoot 'app\launcher.mjs')) -or (Test-Path (Join-Path $BootstrapRoot 'companion\launcher.mjs'))) {
+    $SheHome = $BootstrapRoot
+  } elseif ((Test-Path (Join-Path $XdgSheHome 'app\launcher.mjs')) -or (Test-Path (Join-Path $XdgSheHome 'companion\launcher.mjs'))) {
+    $SheHome = $XdgSheHome
+  } elseif (Test-Path (Join-Path $LegacySheHome 'companion\launcher.mjs')) {
+    $SheHome = $LegacySheHome
+  } else {
+    $SheHome = $BootstrapRoot
+  }
+}
 $InstallRoot = if ($env:SHE_COMPANION_ROOT) {
   $env:SHE_COMPANION_ROOT
 } elseif (Test-Path (Join-Path $SheHome 'app\launcher.mjs')) {
@@ -38,6 +56,7 @@ $RuntimeRoot = if ($env:SHE_RUNTIME_DIR) { $env:SHE_RUNTIME_DIR } elseif ($env:X
 $WorkspaceRoot = if ($env:SHE_WORKSPACE_ROOT) { $env:SHE_WORKSPACE_ROOT } else { Join-Path $SheHome 'workspaces' }
 $Port = if ($env:SHE_PWA_PORT) { [int]$env:SHE_PWA_PORT } else { 8787 }
 $env:SHE_HOME = $SheHome
+$env:SHE_HOME_POINTER = $HomePointer
 $env:SHE_COMPANION_ROOT = $InstallRoot
 $env:SHE_BIN_DIR = $BinDir
 $env:SHE_CORE_ROOT = $CoreRoot
@@ -75,6 +94,7 @@ $localLauncher = Join-Path $InstallRoot 'launcher.mjs'
 if ($env:SHE_FORCE_LAUNCHER_REFRESH -ne '1' -and (Test-Path $localLauncher)) {
   Write-Host 'SHE bootstrap: using installed launcher'
   $env:SHE_HOME = $SheHome
+$env:SHE_HOME_POINTER = $HomePointer
   $env:SHE_PWA_PORT = [string]$Port
   $env:SHE_COMPANION_ROOT = $InstallRoot
   $env:SHE_BIN_DIR = $BinDir
@@ -97,6 +117,7 @@ function Launch-LocalLauncher {
   if (-not (Test-Path $localLauncher)) { return $false }
   Write-Host 'SHE bootstrap: using installed launcher'
   $env:SHE_HOME = $SheHome
+$env:SHE_HOME_POINTER = $HomePointer
   $env:SHE_PWA_PORT = [string]$Port
   $env:SHE_COMPANION_ROOT = $InstallRoot
   $env:SHE_BIN_DIR = $BinDir
@@ -183,6 +204,7 @@ try {
   Move-Item $next $target -Force
 
   $env:SHE_HOME = $SheHome
+$env:SHE_HOME_POINTER = $HomePointer
   $env:SHE_PWA_PORT = [string]$Port
   $env:SHE_COMPANION_ROOT = $InstallRoot
   $env:SHE_BIN_DIR = $BinDir
