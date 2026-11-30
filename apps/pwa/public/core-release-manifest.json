@@ -2,8 +2,8 @@
   "schema": 1,
   "name": "she",
   "version": "0.3.26",
-  "commit": "98e3dcc70a038709dc2cad6d7e5fbc5364d14e89",
-  "generatedAt": "2026-11-30T13:24:03.465Z",
+  "commit": "31ab7fba7e078e477f980d8f54b433b593cc0eb1",
+  "generatedAt": "2026-11-30T13:24:17.838Z",
   "protocols": {
     "companionApi": "v1",
     "gateway": "v1",
