@@ -76,6 +76,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const providerId = env.SHE_AGENT_MODEL_PROVIDER?.trim()
   const modelId = env.SHE_AGENT_MODEL_ID?.trim()
   const variant = env.SHE_AGENT_MODEL_VARIANT?.trim()
+  const effort = env.SHE_AGENT_MODEL_EFFORT?.trim()
   return {
     socketPath: env.SHE_CONTROL_SOCKET?.trim() || join(runtimeDir, 'control.sock'),
     databasePath: env.SHE_DB_PATH?.trim() || join(stateHome, 'she.db'),
@@ -98,7 +99,12 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     slowTransactionMs: Number.isInteger(slowTransactionMs) && slowTransactionMs >= 0 ? slowTransactionMs : 1_000,
     backupRetention: Number.isInteger(backupRetention) && backupRetention >= 1 ? backupRetention : 10,
     ...(providerId !== undefined && providerId !== '' && modelId !== undefined && modelId !== ''
-      ? { model: { providerId, modelId, ...(variant === undefined || variant === '' ? {} : { variant }) } }
+      ? { model: {
+          providerId,
+          modelId,
+          ...(variant === undefined || variant === '' ? {} : { variant }),
+          ...(effort === undefined || effort === '' ? {} : { effort }),
+        } }
       : {}),
   }
 }

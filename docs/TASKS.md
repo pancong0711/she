@@ -275,3 +275,4 @@
 - 2026-11-30：准备 companion 0.7.38 / core 0.3.24：sandbox start/stop/restart/destroy PWA 操作、preserveData 删除确认、workspace grant 使用情况与语义澄清、per-agent model/variant/effort 配置及 CLI。Vitest 55 files / 228 tests。
 - 2026-11-30：OpenCode adapter 将 model.effort 作为 variant fallback；补充 model thinking intensity 生效路径和测试。
 - 2026-11-30：SandboxSpec 增加结构化 workspaceGrant，Broker SandboxView 使用 grant id/label 回溯，PWA 创建时发送 grant。
+- 2026-11-30：准备 companion 0.7.41 / core 0.3.27：PWA 剩余页面拆分为 Chat/Sandboxes/Settings/Setup，API companion/admin/packages 域拆分，AgentModelSelector 统一模型列表/选择/variant/effort，Settings store 诊断与备份入口，worker effort 环境变量，新增 ADR-0006 model credential boundary。Vitest 55 files / 230 tests。

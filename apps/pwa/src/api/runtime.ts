@@ -7,6 +7,7 @@ export interface WorkerModelConfig {
   readonly providerId: string
   readonly modelId: string
   readonly variant?: string
+  readonly effort?: string
 }
 
 export interface OpenCodeServiceStatus {

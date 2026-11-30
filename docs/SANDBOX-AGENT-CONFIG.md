@@ -2,7 +2,7 @@
 
 > 日期：2026-11-30
 > 适用：OpenCode sandbox worker
-> 关联：`docs/AGENT-RUNTIME-RECIPES.md`、`docs/20261130-需求-Sandbox-Agent-Chat-Worker.md`
+> 关联：`docs/AGENT-RUNTIME-RECIPES.md`、`docs/20261130-需求-Sandbox-Agent-Chat-Worker.md`、`docs/ADR-0006-model-credential-boundary.md`
 
 ## 1. 原则
 
@@ -166,7 +166,17 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 - 在 sandbox 内切换可用模型或配置 provider；
 - 不需要重新创建 Topic/Task。
 
-## 7. 安全边界
+## 7. 目标安全边界：Provider 凭据移出 Sandbox
+
+当前把 provider auth 放在 sandbox 内 OpenCode 配置中是**过渡状态**。目标设计由宿主侧
+model credential broker / egress proxy 持有长期 provider key；sandbox 只获得可撤销的
+opaque per-sandbox capability token 和受控 provider endpoint。
+
+不要在下一阶段实现成“每轮通过环境变量、argv、临时文件把 raw API key 注入 sandbox”。
+agent 有工具执行能力时，这些位置都可能被读取并通过 prompt injection 外传。详见
+`docs/ADR-0006-model-credential-boundary.md`。
+
+## 8. 当前安全边界
 
 - 诊断通过 loopback endpoint + OpenCode service credential 访问；
 - broker 只发布 `127.0.0.1` 随机端口；

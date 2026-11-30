@@ -19,3 +19,21 @@ describe('extractAgentReportText', () => {
     expect(extractAgentReportText('plain answer\n')).toBe('plain answer')
   })
 })
+
+import { renderIntentText } from '../src/chat'
+import type { RenderIntent } from '@she/protocol'
+
+describe('renderIntentText', () => {
+  it('flattens render intents without throwing on attachment-only intents', () => {
+    const intents: RenderIntent[] = [
+      { kind: 'text', renderId: 'r1', sequence: 1, format: 'plain', text: 'hello' },
+      { kind: 'status', renderId: 'r1', sequence: 2, status: 'running', label: 'working' },
+      { kind: 'file', renderId: 'r1', sequence: 3, artifact: { id: 'a1', fileName: 'report.md', mediaType: 'text/markdown', bytes: 3, sha256: 'x' } },
+    ]
+    expect(renderIntentText(intents)).toBe('hello\nworking\nfile: report.md')
+  })
+
+  it('returns an empty string for no render intent', () => {
+    expect(renderIntentText(undefined)).toBe('')
+  })
+})

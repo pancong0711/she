@@ -508,6 +508,7 @@ function defaultWorkerConfig(openCodeService) {
   const providerId = process.env.SHE_AGENT_MODEL_PROVIDER?.trim() || ''
   const modelId = process.env.SHE_AGENT_MODEL_ID?.trim() || ''
   const variant = process.env.SHE_AGENT_MODEL_VARIANT?.trim() || ''
+  const effort = process.env.SHE_AGENT_MODEL_EFFORT?.trim() || ''
   return {
     schema: 1,
     enabled: process.env.SHE_WORKER_ENABLED === '1',
@@ -518,7 +519,7 @@ function defaultWorkerConfig(openCodeService) {
     pollIntervalMs: Number(process.env.SHE_WORKER_POLL_MS ?? 1_000),
     leaseTtlMs: Number(process.env.SHE_WORKER_LEASE_TTL_MS ?? 300_000),
     concurrency: Number(process.env.SHE_WORKER_CONCURRENCY ?? 2),
-    ...(providerId !== '' && modelId !== '' ? { model: { providerId, modelId, ...(variant === '' ? {} : { variant }) } } : {}),
+    ...(providerId !== '' && modelId !== '' ? { model: { providerId, modelId, ...(variant === '' ? {} : { variant }), ...(effort === '' ? {} : { effort }) } } : {}),
   }
 }
 
@@ -566,6 +567,7 @@ function validateWorkerConfig(input, defaults = defaultWorkerConfig()) {
         providerId: String(modelInput.providerId ?? '').trim(),
         modelId: String(modelInput.modelId ?? '').trim(),
         ...(String(modelInput.variant ?? '').trim() === '' ? {} : { variant: String(modelInput.variant).trim() }),
+        ...(String(modelInput.effort ?? '').trim() === '' ? {} : { effort: String(modelInput.effort).trim() }),
       }
     : undefined
   if (model !== undefined && (model.providerId === '' || model.modelId === '')) throw new Error('model providerId/modelId are required')
@@ -609,6 +611,7 @@ function workerEnvFromConfig(config) {
       SHE_AGENT_MODEL_PROVIDER: config.model.providerId,
       SHE_AGENT_MODEL_ID: config.model.modelId,
       ...(config.model.variant === undefined ? {} : { SHE_AGENT_MODEL_VARIANT: config.model.variant }),
+      ...(config.model.effort === undefined ? {} : { SHE_AGENT_MODEL_EFFORT: config.model.effort }),
     }),
   }
 }

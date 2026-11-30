@@ -34,6 +34,22 @@ The project explicitly documents these boundaries:
 
 Do not include real credentials, private keys, customer data, or unredacted logs in reports or test fixtures.
 
+## Model credential boundary
+
+Long-lived model provider credentials belong on the host side, not inside an untrusted
+sandbox. Passing a raw API key into a sandbox on every call via an environment variable,
+argv, stdin or a temporary file is not a security boundary: an agent with tool/shell
+access can read it, and prompt injection can exfiltrate it.
+
+The target design is a host-side model credential broker / egress proxy. The sandbox
+receives only an opaque, revocable, per-sandbox capability token and a restricted
+provider endpoint; the proxy validates the token and destination, injects the real
+provider credential out-of-band, redacts logs, and enforces model/quota policy. Direct
+sandbox egress must be blocked so the proxy cannot be bypassed.
+
+Current sandbox OpenCode `auth.json` storage is an interim configuration and is not the
+final credential boundary. See [`docs/ADR-0006-model-credential-boundary.md`](docs/ADR-0006-model-credential-boundary.md).
+
 ## Credential operations
 
 Credential and repository-access changes are security-sensitive. Creating or modifying SSH keys,

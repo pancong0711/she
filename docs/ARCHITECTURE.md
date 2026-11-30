@@ -305,3 +305,8 @@ pnpm build:companion
 - 新增 HTTP validator 必须位于 `http/validation.ts`；
 - 新 PWA 页面放在 `src/pages/`；
 - 页面跨跳转使用 URL，不使用共享可变状态。
+
+
+## Model credentials
+
+Long-lived model provider credentials must remain on the host side. The target design is a host-side model credential broker / egress proxy; sandboxes receive only an opaque per-sandbox capability token. See `docs/ADR-0006-model-credential-boundary.md`.

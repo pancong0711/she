@@ -1,0 +1,658 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import type {
+  SandboxBrokerHealth,
+  SandboxImageSource,
+  SandboxPreferences,
+  SandboxPreferencesResponse,
+  SandboxStats,
+  SandboxView,
+  WorkspaceAuthorization,
+} from '../api'
+import {
+  BROKER_COMMANDS,
+  createSandbox,
+  destroySandbox,
+  execSandbox,
+  loadSandboxAgentRecipes,
+  loadSandboxPreferences,
+  loadSandboxes,
+  loadSandboxStats,
+  loadWorkspaces,
+  pullSandboxImage,
+  recordSandboxAgentInstall,
+  resolveSandboxAgentVersion,
+  resolveSandboxImage,
+  restartSandbox,
+  startSandbox,
+  stopSandbox,
+  type SandboxAgentRecipe,
+  type SandboxAgentVersionResolution,
+} from '../api'
+import {
+  SANDBOX_RECIPE_PLACEHOLDER,
+  sandboxBootstrapPollAttempts,
+  sandboxCommandForCreate,
+} from '../sandbox'
+import { formatBytes, relativeTime } from '../format'
+import SandboxToolsPanel from '../components/SandboxToolsPanel.vue'
+
+const emit = defineEmits<{
+  openChatAgent: [agentId: string]
+  openSetup: []
+}>()
+
+const sandboxes = ref<readonly SandboxView[]>([])
+const brokerHealth = ref<SandboxBrokerHealth | null>(null)
+const brokerOnline = computed(() => brokerHealth.value?.status === 'ok')
+const sandboxStats = ref<Record<string, SandboxStats>>({})
+const sandboxError = ref('')
+const refreshing = ref(false)
+const sandboxCreateOpen = ref(false)
+const sandboxLifecycleBusy = ref('')
+const sandboxDeleteTarget = ref('')
+const sandboxDeletePurge = ref(false)
+const sandboxCreating = ref(false)
+const sandboxCreateError = ref('')
+const sandboxPullStage = ref('')
+const sandboxPullLines = ref<string[]>([])
+const sandboxPullElapsedSeconds = ref(0)
+const sandboxBootstrapStates = ref<Record<string, { state: 'installing' | 'verified' | 'failed'; message: string; startedAt: number }>>({})
+const loadingStats = ref('')
+const sandboxRecipeCopied = ref(false)
+let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
+
+const sandboxDraft = ref({
+  name: `sbx-${crypto.randomUUID().slice(0, 8)}`,
+  role: 'utility',
+  agentId: 'opencode',
+  image: 'node:24-bookworm',
+  imageSource: 'official',
+  networkMode: 'egress',
+  cpus: 1,
+  memoryMb: 1024,
+  pids: 256,
+  command: 'sleep infinity',
+  workspaceAuthorizationId: '',
+})
+
+const sandboxPreferences = ref<SandboxPreferencesResponse | null>(null)
+const sandboxWorkspaceOptions = ref<readonly WorkspaceAuthorization[]>([])
+const sandboxWorkspaceOptionsError = ref('')
+const sandboxAgentRecipes = ref<readonly SandboxAgentRecipe[]>([])
+const sandboxAgentRecipeError = ref('')
+const sandboxAgentRecipeId = ref('')
+const sandboxAgentVersion = ref('')
+const sandboxAgentVersionResolution = ref<SandboxAgentVersionResolution | null>(null)
+const sandboxAgentVersionChecking = ref(false)
+const selectedSandboxAgentRecipe = computed(() => sandboxAgentRecipes.value.find(item => item.id === sandboxAgentRecipeId.value))
+let sandboxImageSourceInitialized = false
+
+const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandboxPreferences.value?.imageSources ?? [{
+  id: 'official',
+  label: 'Docker Hub 官方源',
+  registryPrefix: null,
+  description: '直接使用 docker.io；需要能访问 registry-1.docker.io。',
+}])
+const selectedSandboxImageSource = computed(() => sandboxImageSources.value.find(source => source.id === sandboxDraft.value.imageSource))
+const selectedSandboxImagePreset = computed(() => sandboxPreferences.value?.catalog.find(preset => preset.image === sandboxDraft.value.image))
+const sandboxResolvedImage = computed(() => resolveSandboxImage(
+  sandboxDraft.value.image,
+  selectedSandboxImageSource.value,
+  selectedSandboxImagePreset.value?.localOnly === true,
+))
+
+const SANDBOX_AGENT_DOCKERFILE = `# 示例：预构建一个带 Node agent 的 sandbox 镜像
+# 必须锁定 agent 版本；不要把飞书/模型 secret 写进镜像。
+FROM node:24-bookworm
+
+# 基础工具：按 agent 实际需求增减
+RUN apt-get update \\
+ && apt-get install -y --no-install-recommends git curl ca-certificates \\
+ && rm -rf /var/lib/apt/lists/*
+
+# 示例占位：替换成你要用的 agent 包与固定版本
+RUN npm install -g your-agent-package@1.2.3
+
+# 容器内使用非 root 用户；workspace 由 broker 挂载到 /workspace
+RUN useradd --create-home --uid 1000 agent
+USER agent
+WORKDIR /workspace
+
+# 保持容器运行；由 SHE 或 docker exec 启动具体 agent
+CMD ["sleep", "infinity"]
+`
+
+async function refresh(): Promise<void> {
+  refreshing.value = true
+  try {
+    const result = await loadSandboxes()
+    brokerHealth.value = result.health
+    sandboxes.value = result.sandboxes
+    sandboxError.value = ''
+  } catch (cause) {
+    brokerHealth.value = null
+    sandboxes.value = []
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    refreshing.value = false
+  }
+}
+
+async function loadRecipes(): Promise<void> {
+  try {
+    sandboxAgentRecipes.value = await loadSandboxAgentRecipes()
+    sandboxAgentRecipeError.value = ''
+  } catch (cause) {
+    sandboxAgentRecipes.value = []
+    sandboxAgentRecipeError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function loadCreateContext(): Promise<void> {
+  const [preferences, workspaces] = await Promise.allSettled([loadSandboxPreferences(), loadWorkspaces()])
+  if (preferences.status === 'fulfilled') {
+    sandboxPreferences.value = preferences.value
+    if (!sandboxImageSourceInitialized) {
+      sandboxDraft.value.imageSource = preferences.value.config.imageSource
+      sandboxImageSourceInitialized = true
+    } else if (!(preferences.value.imageSources ?? []).some(source => source.id === sandboxDraft.value.imageSource)) {
+      sandboxDraft.value.imageSource = 'official'
+    }
+  } else {
+    sandboxPreferences.value = null
+  }
+  if (workspaces.status === 'fulfilled') {
+    sandboxWorkspaceOptions.value = workspaces.value.workspaces
+    sandboxWorkspaceOptionsError.value = ''
+  } else {
+    sandboxWorkspaceOptions.value = []
+    sandboxWorkspaceOptionsError.value = workspaces.reason instanceof Error ? workspaces.reason.message : String(workspaces.reason)
+  }
+}
+
+function applySandboxAgentRecipe(): void {
+  const recipe = selectedSandboxAgentRecipe.value
+  if (recipe === undefined) {
+    sandboxAgentVersion.value = ''
+    sandboxAgentVersionResolution.value = null
+    sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
+    return
+  }
+  sandboxAgentVersion.value = recipe.version
+  sandboxAgentVersionResolution.value = null
+  sandboxDraft.value = {
+    ...sandboxDraft.value,
+    agentId: recipe.id,
+    image: recipe.image,
+    networkMode: recipe.networkMode,
+    command: 'sleep infinity',
+  }
+}
+
+async function checkSandboxAgentVersion(): Promise<void> {
+  const recipe = selectedSandboxAgentRecipe.value
+  if (recipe === undefined || sandboxAgentVersionChecking.value) return
+  sandboxAgentVersionChecking.value = true
+  sandboxCreateError.value = ''
+  try {
+    sandboxAgentVersionResolution.value = await resolveSandboxAgentVersion(recipe.id, sandboxAgentVersion.value.trim())
+    if (sandboxAgentVersionResolution.value.fallback) sandboxAgentVersion.value = sandboxAgentVersionResolution.value.resolved
+  } catch (cause) {
+    sandboxAgentVersionResolution.value = null
+    sandboxCreateError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sandboxAgentVersionChecking.value = false
+  }
+}
+
+async function monitorAgentBootstrap(sandboxName: string, recipe: SandboxAgentRecipe, version: string): Promise<void> {
+  sandboxBootstrapStates.value = {
+    ...sandboxBootstrapStates.value,
+    [sandboxName]: { state: 'installing', message: '等待容器内 Agent 安装…', startedAt: Date.now() },
+  }
+  const attempts = sandboxBootstrapPollAttempts(recipe.bootstrap.timeoutMs)
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 5_000))
+    try {
+      const result = await execSandbox(sandboxName, {
+        command: [...recipe.verify.command],
+        cwd: recipe.verify.cwd,
+        timeoutMs: recipe.verify.timeoutMs,
+      })
+      if (result.exitCode === 0) {
+        await recordSandboxAgentInstall({ agentId: recipe.id, version, success: true, sandboxName }).catch(() => undefined)
+        sandboxBootstrapStates.value = {
+          ...sandboxBootstrapStates.value,
+          [sandboxName]: {
+            state: 'verified',
+            message: `${recipe.label}@${version} 已验证`,
+            startedAt: sandboxBootstrapStates.value[sandboxName]?.startedAt ?? Date.now(),
+          },
+        }
+        await loadRecipes()
+        return
+      }
+      sandboxBootstrapStates.value = {
+        ...sandboxBootstrapStates.value,
+        [sandboxName]: {
+          state: 'installing',
+          message: `容器内安装/验证中… (${attempt + 1}/${attempts})`,
+          startedAt: sandboxBootstrapStates.value[sandboxName]?.startedAt ?? Date.now(),
+        },
+      }
+    } catch {
+      // Keep waiting; the bootstrap may still be installing.
+    }
+  }
+  sandboxBootstrapStates.value = {
+    ...sandboxBootstrapStates.value,
+    [sandboxName]: {
+      state: 'failed',
+      message: `Agent ${recipe.label}@${version} 安装验证超时（${Math.round((recipe.bootstrap.timeoutMs + 60_000) / 1000)}s）`,
+      startedAt: sandboxBootstrapStates.value[sandboxName]?.startedAt ?? Date.now(),
+    },
+  }
+  sandboxError.value = `Agent ${recipe.label}@${version} 安装验证超时（${Math.round((recipe.bootstrap.timeoutMs + 60_000) / 1000)}s）。`
+}
+
+async function sandboxLifecycle(sandbox: SandboxView, action: 'start' | 'stop' | 'restart'): Promise<void> {
+  if (sandboxLifecycleBusy.value !== '') return
+  sandboxLifecycleBusy.value = `${action}:${sandbox.name}`
+  sandboxError.value = ''
+  try {
+    if (action === 'start') await startSandbox(sandbox.name)
+    else if (action === 'stop') await stopSandbox(sandbox.name)
+    else await restartSandbox(sandbox.name)
+    await refresh()
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sandboxLifecycleBusy.value = ''
+  }
+}
+
+function openSandboxDelete(sandbox: SandboxView): void {
+  sandboxDeleteTarget.value = sandbox.name
+  sandboxDeletePurge.value = false
+  sandboxError.value = ''
+}
+
+async function confirmSandboxDelete(sandbox: SandboxView): Promise<void> {
+  if (sandboxLifecycleBusy.value !== '') return
+  const purge = sandboxDeletePurge.value
+  const warning = purge
+    ? `永久删除 sandbox ${sandbox.name} 及其持久数据？容器、网络和 SHE_HOME/sandboxes/${sandbox.name} 都会被删除。外部 Workspace 不会删除。`
+    : `删除 sandbox ${sandbox.name}？容器和网络会删除，但持久数据目录会保留。外部 Workspace 不会删除。`
+  if (!window.confirm(warning)) return
+  sandboxLifecycleBusy.value = `destroy:${sandbox.name}`
+  sandboxError.value = ''
+  try {
+    await destroySandbox(sandbox.name, !purge)
+    sandboxDeleteTarget.value = ''
+    sandboxDeletePurge.value = false
+    await refresh()
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sandboxLifecycleBusy.value = ''
+  }
+}
+
+async function submitSandbox(): Promise<void> {
+  if (sandboxCreating.value) return
+  const draft = sandboxDraft.value
+  if (!/^sbx-[a-z0-9][a-z0-9-]{0,59}$/.test(draft.name)) {
+    sandboxCreateError.value = 'Sandbox 名称必须匹配 sbx-[a-z0-9-]，例如 sbx-main。'
+    return
+  }
+  sandboxCreating.value = true
+  sandboxCreateError.value = ''
+  sandboxPullStage.value = ''
+  sandboxPullLines.value = []
+  sandboxPullElapsedSeconds.value = 0
+  if (sandboxPullTimer !== undefined) clearInterval(sandboxPullTimer)
+  sandboxPullTimer = setInterval(() => { sandboxPullElapsedSeconds.value += 1 }, 1_000)
+  try {
+    const baseRecipe = selectedSandboxAgentRecipe.value
+    let recipe = baseRecipe
+    let resolvedVersion = baseRecipe?.version ?? ''
+    if (baseRecipe !== undefined) {
+      const resolution = await resolveSandboxAgentVersion(baseRecipe.id, sandboxAgentVersion.value.trim())
+      sandboxAgentVersionResolution.value = resolution
+      recipe = resolution.recipe
+      resolvedVersion = resolution.resolved
+      sandboxAgentVersion.value = resolution.resolved
+    }
+    const selectedWorkspace = draft.workspaceAuthorizationId === ''
+      ? undefined
+      : sandboxWorkspaceOptions.value.find(item => item.id === draft.workspaceAuthorizationId)
+    if (draft.workspaceAuthorizationId !== '' && selectedWorkspace === undefined) {
+      throw new Error('所选 Workspace 授权已不存在，请刷新后重新选择。')
+    }
+    const selectedImageSource = sandboxImageSources.value.find(source => source.id === draft.imageSource)
+    const selectedImagePreset = sandboxPreferences.value?.catalog.find(preset => preset.image === draft.image)
+    const resolvedImage = resolveSandboxImage(
+      recipe?.image ?? draft.image.trim(),
+      selectedImageSource,
+      recipe === undefined && selectedImagePreset?.localOnly === true,
+    )
+    if (recipe === undefined && selectedImagePreset?.localOnly === true) {
+      const localImages = sandboxPreferences.value?.localImages ?? []
+      if (!localImages.includes(resolvedImage)) {
+        throw new Error(`本地镜像 ${resolvedImage} 不存在。请先运行 pnpm sandbox:fallback-image，或在 Packages 页面确认镜像。`)
+      }
+    } else {
+      sandboxPullStage.value = `检查/拉取镜像 ${resolvedImage}`
+      await pullSandboxImage(resolvedImage, event => {
+        if (event.type === 'status') sandboxPullStage.value = event.message
+        else if (event.type === 'progress') sandboxPullLines.value = [...sandboxPullLines.value.slice(-40), event.line]
+        else if (event.type === 'done') sandboxPullStage.value = event.cached ? '本地镜像已存在' : '镜像拉取完成'
+        else if (event.type === 'error') sandboxPullStage.value = `镜像拉取失败：${event.error.message}`
+      })
+    }
+    const createCommand = sandboxCommandForCreate(recipe, draft.command)
+    if (draft.command.trim() === SANDBOX_RECIPE_PLACEHOLDER) sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
+    sandboxPullStage.value = '创建 sandbox 容器…'
+    await createSandbox({
+      name: draft.name,
+      role: draft.role as 'standalone' | 'main' | 'worker' | 'observer' | 'utility',
+      agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
+      image: resolvedImage,
+      networkMode: recipe?.networkMode ?? draft.networkMode as 'none' | 'egress',
+      resources: { cpus: draft.cpus, memoryMb: draft.memoryMb, pids: draft.pids },
+      allowedCallers: ['main'],
+      ...(selectedWorkspace === undefined
+        ? {}
+        : {
+            hostMounts: [{ source: selectedWorkspace.realPath, target: { kind: 'workspace' as const }, readOnly: selectedWorkspace.mode !== 'read-write' }],
+            labels: {
+              'she.workspace.authorization': selectedWorkspace.id,
+              'she.workspace.label': selectedWorkspace.label,
+            },
+            workspaceGrant: { id: selectedWorkspace.id, label: selectedWorkspace.label },
+          }),
+      ...(createCommand === undefined ? {} : { command: [...createCommand] }),
+      ...(recipe?.runtime === undefined ? {} : {
+        agentRuntime: {
+          kind: recipe.runtime.kind,
+          containerPort: recipe.runtime.containerPort,
+          healthPath: recipe.runtime.healthPath,
+        },
+      }),
+    })
+    if (recipe !== undefined) void monitorAgentBootstrap(draft.name, recipe, resolvedVersion)
+    sandboxCreateOpen.value = false
+    await refresh()
+  } catch (cause) {
+    sandboxCreateError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sandboxCreating.value = false
+    if (sandboxPullTimer !== undefined) {
+      clearInterval(sandboxPullTimer)
+      sandboxPullTimer = undefined
+    }
+  }
+}
+
+async function loadStats(name: string): Promise<void> {
+  loadingStats.value = name
+  try {
+    const stats = await loadSandboxStats(name)
+    if (stats !== undefined) sandboxStats.value = { ...sandboxStats.value, [name]: stats }
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    loadingStats.value = ''
+  }
+}
+
+async function copySandboxAgentDockerfile(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(SANDBOX_AGENT_DOCKERFILE)
+    sandboxRecipeCopied.value = true
+    setTimeout(() => { sandboxRecipeCopied.value = false }, 1500)
+  } catch {
+    sandboxRecipeCopied.value = false
+  }
+}
+
+function useSandboxAgentInChat(sandbox: SandboxView): void {
+  const runtime = sandbox.agentRuntime
+  if (runtime === undefined) return
+  emit('openChatAgent', `sandbox:${sandbox.name}:${runtime.kind}`)
+}
+
+onMounted(() => {
+  void refresh()
+  void loadRecipes()
+  void loadCreateContext()
+})
+onBeforeUnmount(() => {
+  if (sandboxPullTimer !== undefined) clearInterval(sandboxPullTimer)
+})
+</script>
+
+<template>
+      <section class="sandbox-page">
+        <div class="card sandbox-policy-note">
+          <strong>默认推荐：一个 sandbox 只运行一个 agent。</strong>
+          <p class="muted">
+            每个 agent 使用独立 sandbox，可以隔离 workspace、模型凭据、CPU/内存配额和会话状态。
+            多个 agent 的协同由 SHE 的 Topic、Task、AgentSession 统一编排，而不是共享同一个容器。
+            OpenCode recipe 会自动启动 agent 服务；健康后即可在 Chat 顶部选择该 sandbox agent。
+          </p>
+        </div>
+        <div v-if="sandboxError" class="alert">
+          <strong>Sandbox broker 不可用</strong>
+          <p>{{ sandboxError }}</p>
+          <pre><code>{{ BROKER_COMMANDS.join('\n') }}</code></pre>
+          <button class="primary" @click="$emit('openSetup')">打开 Install & Doctor</button>
+        </div>
+        <div class="card">
+          <div class="section-head">
+            <div>
+              <h2>Sandboxes</h2>
+              <p class="muted">
+                {{ brokerHealth ? `broker ${brokerHealth.status} · ${brokerHealth.version}` : 'broker offline' }}
+              </p>
+            </div>
+            <div class="job-actions">
+              <button class="primary" @click="sandboxCreateOpen = !sandboxCreateOpen">{{ sandboxCreateOpen ? '取消创建' : '新建 Sandbox' }}</button>
+              <button class="secondary" :disabled="refreshing" @click="refresh">Refresh</button>
+            </div>
+          </div>
+          <div v-if="sandboxCreateOpen" class="sandbox-create-form">
+            <p class="muted">创建会调用 broker 的 `POST /v1/sandboxes`，需要 Docker/rootless Docker 可用。选择 OpenCode recipe 后，容器启动时会安装 agent 到 <code>/home/agent/.local</code> 并启动 <code>opencode serve --service</code>；broker 只在宿主 127.0.0.1 发布随机端口。推荐一个 sandbox 只放一个 agent。</p>
+            <div class="settings-grid">
+              <label>
+                Runtime 一级：Agent / 系统
+                <select v-model="sandboxAgentRecipeId" @change="applySandboxAgentRecipe">
+                  <option value="">系统镜像（不预装 Agent）</option>
+                  <optgroup label="Agent">
+                    <option v-for="recipe in sandboxAgentRecipes" :key="recipe.id" :value="recipe.id">
+                      {{ recipe.label }} — {{ recipe.packageName }}
+                    </option>
+                  </optgroup>
+                </select>
+              </label>
+              <label v-if="selectedSandboxAgentRecipe">
+                Agent 二级：版本（可手填）
+                <input v-model="sandboxAgentVersion" list="create-agent-version-options" :placeholder="selectedSandboxAgentRecipe.version" />
+                <datalist id="create-agent-version-options">
+                  <option v-for="item in selectedSandboxAgentRecipe.knownVersions" :key="`known-${item}`" :value="item">内置推荐版本</option>
+                  <option v-for="item in selectedSandboxAgentRecipe.installedVersions ?? []" :key="`installed-${item.version}`" :value="item.version">已成功安装</option>
+                  <option :value="selectedSandboxAgentRecipe.version">默认</option>
+                </datalist>
+              </label>
+              <label>名称<input v-model="sandboxDraft.name" placeholder="sbx-main" /></label>
+              <label>角色
+                <select v-model="sandboxDraft.role">
+                  <option value="utility">utility</option>
+                  <option value="main">main</option>
+                  <option value="worker">worker</option>
+                  <option value="observer">observer</option>
+                  <option value="standalone">standalone</option>
+                </select>
+              </label>
+              <label>Agent ID<input v-model="sandboxDraft.agentId" placeholder="opencode" /></label>
+              <label class="wide-label">项目 Workspace（可选）
+                <select v-model="sandboxDraft.workspaceAuthorizationId">
+                  <option value="">不绑定长期项目：/workspace 使用 sandbox 临时 scratch</option>
+                  <option v-for="workspace in sandboxWorkspaceOptions" :key="workspace.id" :value="workspace.id">
+                    {{ workspace.label }} — {{ workspace.realPath }}（{{ workspace.mode }}）
+                  </option>
+                </select>
+              </label>
+              <label>镜像源
+                <select v-model="sandboxDraft.imageSource" :disabled="selectedSandboxImagePreset?.localOnly === true">
+                  <option v-for="source in sandboxImageSources" :key="source.id" :value="source.id">{{ source.label }}</option>
+                </select>
+              </label>
+              <label>镜像预设
+                <select v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined">
+                  <optgroup label="Docker / 系统镜像">
+                    <option v-for="preset in sandboxPreferences?.catalog ?? []" :key="preset.id" :value="preset.image">{{ preset.label }} — {{ preset.image }}</option>
+                  </optgroup>
+                  <option v-if="sandboxPreferences && !sandboxPreferences.catalog.some(preset => preset.image === sandboxDraft.image)" :value="sandboxDraft.image">自定义：{{ sandboxDraft.image }}</option>
+                </select>
+              </label>
+              <label>自定义镜像<input v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined" placeholder="node:24-bookworm 或 your-agent:1.0.0" /></label>
+              <label>网络
+                <select v-model="sandboxDraft.networkMode">
+                  <option value="egress">egress（Docker bridge，仅出站）</option>
+                  <option value="none">none（完全离线）</option>
+                </select>
+              </label>
+              <label>启动命令（shell 语法）<input v-model="sandboxDraft.command" :disabled="selectedSandboxAgentRecipe !== undefined" :placeholder="selectedSandboxAgentRecipe ? '由 Agent recipe 生成：安装后启动 agent 服务' : 'sleep infinity 或 sh -lc \'exec ...\''" /></label>
+              <label>CPUs<input v-model.number="sandboxDraft.cpus" type="number" min="0.1" max="64" step="0.1" /></label>
+              <label>Memory MB<input v-model.number="sandboxDraft.memoryMb" type="number" min="128" max="131072" /></label>
+              <label>PIDs<input v-model.number="sandboxDraft.pids" type="number" min="16" max="16384" /></label>
+            </div>
+            <p v-if="sandboxPreferences" class="muted small-note">
+              {{ sandboxPreferences.catalog.find(preset => preset.image === sandboxDraft.image)?.description ?? '自定义镜像：其 shell、Node、git、curl 和 agent runtime 均由镜像提供。' }}
+            </p>
+            <p v-if="selectedSandboxImagePreset?.localOnly === true" class="muted small-note">
+              实际镜像：<code>{{ sandboxResolvedImage }}</code>。这是本地 Docker 镜像，不经过 registry，也不会被镜像源重写。
+            </p>
+            <p v-else-if="selectedSandboxImageSource" class="muted small-note">
+              实际镜像：<code>{{ sandboxResolvedImage }}</code>。{{ selectedSandboxImageSource.description }}
+            </p>
+            <p v-if="selectedSandboxImagePreset?.localOnly !== true && selectedSandboxImageSource && selectedSandboxImageSource.id !== 'official' && sandboxDraft.image !== sandboxResolvedImage" class="warn-text small-note">
+              第三方镜像源可能缓存或改变镜像内容；敏感任务请使用官方源、私有 registry 或锁定 digest。仅 Docker Hub 镜像会被镜像源重写，ghcr.io/... 等其他 registry 保持原样。
+            </p>
+            <p v-if="sandboxAgentRecipeError" class="warn-text small-note">Agent recipe 目录不可用：{{ sandboxAgentRecipeError }}</p>
+            <p v-if="sandboxWorkspaceOptionsError" class="warn-text small-note">Workspace 授权列表不可用：{{ sandboxWorkspaceOptionsError }}。仍可不绑定 workspace 创建 sandbox。</p>
+            <p v-else-if="sandboxWorkspaceOptions.length === 0" class="muted small-note">还没有已授权的项目目录。可先到 Workspaces 页面添加；不添加也可以创建仅使用 scratch/inbox/outbox 的 worker。</p>
+            <div v-if="selectedSandboxAgentRecipe" class="agent-recipe-help">
+              <p><b>{{ selectedSandboxAgentRecipe.label }}</b> · <code>{{ selectedSandboxAgentRecipe.packageName }}@{{ selectedSandboxAgentRecipe.version }}</code></p>
+              <p>{{ selectedSandboxAgentRecipe.description }}</p>
+              <p class="muted small-note">版本目录：<code>/home/agent/.agents/{{ selectedSandboxAgentRecipe.id }}/&lt;version&gt;</code>；当前链接：<code>/home/agent/.local/bin/{{ selectedSandboxAgentRecipe.binary }}</code>。创建后可在 Sandboxes 卡片里执行验证命令。</p>
+              <ul>
+                <li v-for="requirement in selectedSandboxAgentRecipe.requirements" :key="requirement">{{ requirement }}</li>
+              </ul>
+              <p v-if="selectedSandboxAgentRecipe.installedVersions?.length" class="muted small-note">
+                本机成功安装过：
+                {{ selectedSandboxAgentRecipe.installedVersions.map(item => item.version).join(', ') }}
+              </p>
+              <div class="job-actions">
+                <button class="secondary" :disabled="sandboxAgentVersionChecking" @click="checkSandboxAgentVersion">
+                  {{ sandboxAgentVersionChecking ? '校验中…' : '校验版本是否存在' }}
+                </button>
+              </div>
+              <p v-if="sandboxAgentVersionResolution" class="muted small-note">
+                请求 {{ sandboxAgentVersionResolution.requested }} → 使用 <b>{{ sandboxAgentVersionResolution.resolved }}</b>
+                <span :class="['pill', sandboxAgentVersionResolution.exact ? 'succeeded' : 'warn']">{{ sandboxAgentVersionResolution.exact ? 'exact' : 'fallback' }}</span>
+                <span :class="['pill', sandboxAgentVersionResolution.verified ? 'succeeded' : 'warn']">{{ sandboxAgentVersionResolution.verified ? 'registry verified' : 'registry unavailable' }}</span>
+              </p>
+              <p v-if="sandboxAgentVersionResolution?.warning" class="warn-text small-note">{{ sandboxAgentVersionResolution.warning }}</p>
+            </div>
+            <div class="container-setting-explain">
+              <p><b>Workspace 与 Sandbox</b>：Sandbox 的 home/cache/inbox/outbox/logs 是运行时存储；不绑定项目时，<code>/workspace</code> 只是 sandbox 本地 scratch。需要长期维护项目时，请选择已在 Workspaces 页面授权的目录，broker 会把它显式挂载为 <code>/workspace</code>。worker 也可以只用 inbox/outbox 交付，不必拥有长期 workspace。</p>
+              <p><b>启动命令</b>：追加在镜像之后，不经过宿主 shell。`sleep infinity` 只保持容器运行；要执行 shell 脚本，写 `sh -lc "..."` 并显式加引号。留空表示使用镜像自己的 ENTRYPOINT/CMD。</p>
+              <p><b>CPUs 1.5</b>：Docker 的 CPU 配额，表示最多使用 1.5 个 CPU 核的算力（150%），不是“必须占用 1.5 核”。1 核建议给单个轻量 agent，编译任务可给 2–4。</p>
+              <p><b>Memory</b>：cgroup 内存上限；超过会 OOM kill。Node agent + 浏览器/构建工具通常至少 1 GiB，开发构建建议 2–4 GiB。</p>
+              <p><b>PIDs</b>：容器内允许存在的最大进程/线程数（Docker `--pids-limit`），用于防止 fork bomb。256 适合单 Node agent；需要多 worker、编译器或 Chrome 时可提高到 512–2048。太小会出现 `fork: Resource temporarily unavailable`。</p>
+              <p><b>egress / bridge</b>：容器可主动访问模型 API 和网络。OpenCode recipe 会声明 agentRuntime，broker 只把该端口发布到宿主 127.0.0.1 的随机端口，不暴露公网；`none` 则完全无网络，不能作为 agent worker。</p>
+            </div>
+            <details class="agent-recipe-help">
+              <summary>如何让 sandbox “自带 agent”？</summary>
+              <p>推荐做法是预先构建一个版本锁定的 agent 镜像，再到 Sandboxes 选择该镜像。不要每次启动都在只读 rootfs 里 apt/npm 安装；也不要把 secret 写进镜像。</p>
+              <button class="secondary" @click="copySandboxAgentDockerfile">{{ sandboxRecipeCopied ? '已复制' : '复制示例 Dockerfile' }}</button>
+              <pre><code>{{ SANDBOX_AGENT_DOCKERFILE }}</code></pre>
+              <p class="muted small-note">Node 24 full 和 Ubuntu 24.04 都有 bash；`node:24-bookworm` 还带 Node/npm、git、curl 等常用工具。Alpine 默认只有 sh/busybox，很多 agent 脚本会失败，除非 recipe 明确适配 musl。详细的 Agent Runtime Recipe 设计见 docs/AGENT-RUNTIME-RECIPES.md。</p>
+            </details>
+            <p v-if="sandboxCreateError" class="error-text">{{ sandboxCreateError }}</p>
+            <div v-if="sandboxCreating || sandboxPullLines.length > 0" class="sandbox-pull-progress">
+              <p><b>{{ sandboxPullStage || '准备中…' }}</b> <span class="muted">· {{ sandboxPullElapsedSeconds }}s</span></p>
+              <pre v-if="sandboxPullLines.length > 0"><code>{{ sandboxPullLines.slice(-20).join('\n') }}</code></pre>
+            </div>
+            <div class="job-actions">
+              <button class="primary" :disabled="sandboxCreating || !brokerOnline" @click="submitSandbox">{{ sandboxCreating ? (sandboxPullStage || '创建中…') : '创建 Sandbox' }}</button>
+            </div>
+            <p v-if="!brokerOnline" class="warn-text">broker 离线，无法创建 Sandbox。</p>
+          </div>
+          <p v-if="sandboxes.length === 0" class="muted">还没有 sandbox。点击上方“新建 Sandbox”创建第一个容器。</p>
+          <div v-else class="sandbox-grid">
+            <article v-for="sandbox in sandboxes" :key="sandbox.name" class="sandbox-card">
+              <div class="sandbox-head">
+                <div>
+                  <strong>{{ sandbox.name }}</strong>
+                  <small>{{ sandbox.agentId }} · {{ sandbox.role }}</small>
+                </div>
+                <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>
+              </div>
+              <div class="sandbox-meta">
+                <span>health <b>{{ sandbox.health ?? 'unknown' }}</b></span>
+                <span>image <b>{{ sandbox.image ?? '-' }}</b></span>
+                <span>started <b>{{ relativeTime(sandbox.startedAt) }}</b></span>
+                <span v-if="sandbox.agentRuntime">agent <b>{{ sandbox.agentRuntime.kind }} · {{ sandbox.agentRuntime.state }}</b></span>
+                <span v-if="sandbox.agentRuntime?.endpoint">endpoint <b><code>{{ sandbox.agentRuntime.endpoint }}</code></b></span>
+              </div>
+              <div v-if="sandboxStats[sandbox.name]" class="sandbox-stats">
+                <span>CPU <b>{{ sandboxStats[sandbox.name]?.cpuPercent?.toFixed(1) ?? '-' }}%</b></span>
+                <span>MEM <b>{{ formatBytes(sandboxStats[sandbox.name]?.memoryBytes) }}</b></span>
+                <span>PIDs <b>{{ sandboxStats[sandbox.name]?.pids ?? '-' }}</b></span>
+              </div>
+              <div v-if="sandboxBootstrapStates[sandbox.name]" class="sandbox-bootstrap-status">
+                <span :class="['pill', sandboxBootstrapStates[sandbox.name]?.state === 'verified' ? 'succeeded' : sandboxBootstrapStates[sandbox.name]?.state === 'failed' ? 'failed' : 'running']">
+                  {{ sandboxBootstrapStates[sandbox.name]?.state }}
+                </span>
+                <span>{{ sandboxBootstrapStates[sandbox.name]?.message }}</span>
+                <small class="muted">since {{ relativeTime(sandboxBootstrapStates[sandbox.name]?.startedAt) }}</small>
+              </div>
+              <div class="job-actions">
+                <button class="secondary" :disabled="loadingStats === sandbox.name" @click="loadStats(sandbox.name)">
+                  {{ loadingStats === sandbox.name ? 'Loading…' : 'Load stats' }}
+                </button>
+                <button v-if="sandbox.agentRuntime?.endpoint" class="primary" @click="useSandboxAgentInChat(sandbox)">
+                  在 Chat 中使用该 Agent
+                </button>
+              </div>
+              <div class="job-actions sandbox-lifecycle-actions">
+                <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'start')">Start</button>
+                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'stop')">Stop</button>
+                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'restart')">Restart</button>
+                <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxDelete(sandbox)">删除 Sandbox</button>
+              </div>
+              <div v-if="sandboxDeleteTarget === sandbox.name" class="sandbox-delete-panel">
+                <strong>删除 {{ sandbox.name }}</strong>
+                <label class="check-row"><input v-model="sandboxDeletePurge" type="checkbox" /> 同时永久删除 sandbox 持久数据目录</label>
+                <p class="muted small-note">默认保留数据，便于以后排查或重建。外部 Workspace 授权目录不会删除。</p>
+                <div class="job-actions">
+                  <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="confirmSandboxDelete(sandbox)">{{ sandboxDeletePurge ? '永久删除' : '删除并保留数据' }}</button>
+                  <button class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxDeleteTarget = ''">取消</button>
+                </div>
+              </div>
+              <p v-if="sandbox.workspaceMount" class="muted small-note">
+                workspace: <code>{{ sandbox.workspaceMount.source }}</code>
+                · {{ sandbox.workspaceMount.readOnly ? 'read-only' : 'read-write' }}
+                <span v-if="sandbox.workspaceMount.authorizationId"> · grant <code>{{ sandbox.workspaceMount.authorizationId }}</code></span>
+              </p>
+              <SandboxToolsPanel :sandbox="sandbox" :broker-online="brokerOnline" />
+            </article>
+          </div>
+        </div>
+      </section>
+
+</template>
