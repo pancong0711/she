@@ -89,7 +89,7 @@ export class BrokerServer {
     this.capabilities = options.capabilities ?? makeCapabilitySet([
       'sandbox.create', 'sandbox.start', 'sandbox.stop', 'sandbox.restart',
       'sandbox.destroy', 'sandbox.inspect', 'sandbox.stats', 'sandbox.message',
-      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.command', 'sandbox.exec',
+      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.command', 'sandbox.exec', 'image.pull',
     ])
     this.maxBodyBytes = options.maxBodyBytes ?? 20 * 1024 * 1024
   }
@@ -139,6 +139,26 @@ export class BrokerServer {
       }
       if (request.method === 'GET' && url.pathname === '/v1/sandboxes') {
         jsonWrite(response, 200, resultOk(await this.service.list()))
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/images/pull') {
+        const body = await readJson(request, this.maxBodyBytes)
+        const image = String(body.image ?? '').trim()
+        response.writeHead(200, {
+          'content-type': 'application/x-ndjson',
+          'cache-control': 'no-store',
+          'x-accel-buffering': 'no',
+        })
+        try {
+          await this.service.pullImage(image, event => {
+            response.write(`${JSON.stringify(event)}\n`)
+          })
+          response.end()
+        } catch (error) {
+          const code = error instanceof BrokerError && error.code === 'docker_failed' ? 'unavailable' : 'invalid_request'
+          response.write(`${JSON.stringify({ type: 'error', error: sheError(code, error instanceof Error ? error.message : String(error), { retryable: code === 'unavailable' }) })}\n`)
+          response.end()
+        }
         return
       }
       if (request.method === 'POST' && url.pathname === '/v1/sandboxes') {

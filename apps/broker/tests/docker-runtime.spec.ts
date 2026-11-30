@@ -71,6 +71,20 @@ describe('Docker run argv', () => {
 })
 
 describe('Docker CLI image acquisition', () => {
+  it('streams image pull progress and treats exit as completion', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-pull-'))
+    cleanup.push(root)
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh\nif [ "$1" = image ]; then exit 1; fi\nif [ "$1" = pull ]; then\n  echo "layer-a: Pulling fs layer"\n  printf "layer-a: Downloading 50%%\\r"\n  echo "layer-a: Pull complete"\n  exit 0\nfi\nexit 0\n`)
+    await chmod(fakeDocker, 0o755)
+    const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+    const events: string[] = []
+    await runtime.pull('node:24-bookworm', event => events.push(event.type === 'progress' ? `progress:${event.line}` : event.type))
+    expect(events.some(event => event.startsWith('progress:layer-a: Pulling fs layer'))).toBe(true)
+    expect(events.some(event => event.includes('Downloading 50%'))).toBe(true)
+    expect(events.at(-1)).toBe('done')
+  })
+
   it('pulls a missing image explicitly before docker run', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-runtime-'))
     cleanup.push(root)

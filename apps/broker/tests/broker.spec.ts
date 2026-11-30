@@ -70,6 +70,14 @@ class FakeDocker implements DockerRuntime {
     }
   }
 
+  async pull(image: string, onEvent?: (event: import('@she/protocol').SandboxImagePullEvent) => void): Promise<{ cached: boolean }> {
+    this.calls.push(`pull:${image}`)
+    onEvent?.({ type: 'status', image, stage: 'pull', message: `pulling ${image}` })
+    onEvent?.({ type: 'progress', image, line: 'layer-a: Pull complete' })
+    onEvent?.({ type: 'done', image, cached: false })
+    return { cached: false }
+  }
+
   async exec(containerName: string, request: SandboxExecRequest): Promise<SandboxExecResult> {
     this.calls.push(`exec:${containerName}:${request.command.join(' ')}`)
     if (this.running.get(containerName) !== true) {
@@ -294,7 +302,7 @@ describe('sandbox broker service', () => {
   })
 
   it('serves the broker over a Unix socket via SandboxBrokerClient', async () => {
-    const { dir, service } = await harness()
+    const { dir, service, docker } = await harness()
     const socketPath = join(dir, 'broker.sock')
     const server = new BrokerServer({ socketPath, service, token: 'broker-token', brokerVersion: '0.1.0' })
     await server.start()
@@ -313,6 +321,11 @@ describe('sandbox broker service', () => {
       text: 'ping',
     })
     expect(message.accepted).toBe(true)
+    const events: string[] = []
+    await client.pullImage('node:24-bookworm', event => events.push(event.type))
+    expect(docker.calls).toContain('pull:node:24-bookworm')
+    expect(events).toContain('progress')
+    expect(events.at(-1)).toBe('done')
     const execResult = await client.exec('sbx-0001', { command: ['sh', '-lc', 'echo via-socket'], cwd: '/workspace' })
     expect(execResult.exitCode).toBe(0)
     await client.destroy('sbx-0001', { preserveData: true })

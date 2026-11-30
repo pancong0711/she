@@ -6,6 +6,7 @@ import type {
   SandboxBrokerHealth,
   SandboxExecRequest,
   SandboxExecResult,
+  SandboxImagePullEvent,
   SandboxMessageReceipt,
   SandboxMessageRequest,
   SandboxSpec,
@@ -55,6 +56,67 @@ export class SandboxBrokerClient {
     this.socketPath = options.socketPath
     this.token = options.token
     this.timeoutMs = options.timeoutMs ?? 15_000
+  }
+
+  /**
+   * Explicit image pull with streaming NDJSON progress. The broker does not
+   * impose a total pull deadline; it aborts only after a no-progress stall.
+   */
+  async pullImage(
+    image: string,
+    onEvent?: (event: SandboxImagePullEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const payload = Buffer.from(JSON.stringify({ image }), 'utf8')
+    const headers: Record<string, string> = {
+      accept: 'application/x-ndjson',
+      'content-type': 'application/json',
+      'content-length': String(payload.byteLength),
+    }
+    if (this.token !== undefined && this.token !== '') headers.authorization = `Bearer ${this.token}`
+    const response = await new Promise<IncomingMessage>((resolvePromise, rejectPromise) => {
+      const request: ClientRequest = httpRequest({
+        socketPath: this.socketPath,
+        path: '/v1/images/pull',
+        method: 'POST',
+        headers,
+        ...(signal === undefined ? {} : { signal }),
+      }, resolvePromise)
+      request.on('error', error => rejectPromise(new SheClientError('transport_error', `cannot reach SHE broker: ${error.message}`, {
+        retryable: true,
+        details: { socketPath: this.socketPath },
+      })))
+      request.write(payload)
+      request.end()
+    })
+    if (response.statusCode === undefined || response.statusCode < 200 || response.statusCode >= 300) {
+      const chunks: Buffer[] = []
+      for await (const chunk of response) chunks.push(Buffer.from(chunk))
+      throw new SheClientError('unavailable', `SHE broker returned HTTP ${String(response.statusCode)}`, { retryable: true })
+    }
+    let buffer = ''
+    for await (const chunk of response) {
+      buffer += chunk.toString('utf8')
+      let newline = buffer.indexOf('\n')
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim()
+        buffer = buffer.slice(newline + 1)
+        if (line !== '') {
+          let event: SandboxImagePullEvent
+          try { event = JSON.parse(line) as SandboxImagePullEvent } catch {
+            throw new SheClientError('internal', 'invalid image pull progress event')
+          }
+          onEvent?.(event)
+          if (event.type === 'error') {
+            throw new SheClientError(event.error.code, event.error.message, {
+              retryable: event.error.retryable,
+              ...(event.error.details === undefined ? {} : { details: event.error.details }),
+            })
+          }
+        }
+        newline = buffer.indexOf('\n')
+      }
+    }
   }
 
   async health(): Promise<SandboxBrokerHealth> {

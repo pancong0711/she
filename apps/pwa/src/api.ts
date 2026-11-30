@@ -6,6 +6,7 @@ import type {
   SandboxBrokerHealth,
   SandboxExecRequest,
   SandboxExecResult,
+  SandboxImagePullEvent,
   SandboxSpec,
   SandboxStats,
   SandboxView,
@@ -57,7 +58,7 @@ function companionNetworkError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error)
   return new Error(
     `无法连接本地 companion（${companionTargetLabel()}）：${detail}。`
-    + '请确认 companion v0.7.21+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
+    + '请确认 companion v0.7.22+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
   )
 }
 
@@ -140,6 +141,49 @@ export async function createSandbox(spec: SandboxSpec): Promise<SandboxView> {
     throw new Error(payload.error?.message ?? `sandbox create failed: HTTP ${response.status}`)
   }
   return payload.value
+}
+
+export async function pullSandboxImage(
+  image: string,
+  onEvent?: (event: SandboxImagePullEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(`${apiBase()}${brokerBase()}/v1/images/pull`, {
+    method: 'POST',
+    headers: { accept: 'application/x-ndjson', 'content-type': 'application/json' },
+    body: JSON.stringify({ image }),
+    cache: 'no-store',
+    ...(signal === undefined ? {} : { signal }),
+  })
+  if (!response.ok || response.body === null) {
+    throw new Error(`sandbox image pull failed: HTTP ${response.status}`)
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let newline = buffer.indexOf('\n')
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim()
+        buffer = buffer.slice(newline + 1)
+        if (line !== '') {
+          let event: SandboxImagePullEvent
+          try { event = JSON.parse(line) as SandboxImagePullEvent } catch {
+            throw new Error('invalid sandbox image pull progress event')
+          }
+          onEvent?.(event)
+          if (event.type === 'error') throw new Error(event.error.message)
+        }
+        newline = buffer.indexOf('\n')
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 export async function execSandbox(name: string, request: SandboxExecRequest): Promise<SandboxExecResult> {
@@ -819,10 +863,10 @@ export interface CoreUpdateCheck {
 
 export const DEFAULT_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.21'
+export const COMPANION_RELEASE_VERSION = '0.7.22'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.21'
-export const COMPANION_RELEASE_TAG = 'v0.7.21-companion.1'
+export const COMPANION_MIN_VERSION = '0.7.22'
+export const COMPANION_RELEASE_TAG = 'v0.7.22-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const COMPANION_BUNDLE_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/she-companion-${COMPANION_RELEASE_VERSION}.tar.gz`

@@ -7,6 +7,7 @@ import type {
   ProtocolHello,
   ProtocolVersion,
   ProtocolWelcome,
+  SheError,
 } from './common.js'
 import { SANDBOX_PROTOCOL_VERSION } from './common.js'
 
@@ -26,6 +27,7 @@ export type KnownSandboxCapability =
   | 'sandbox.host-mount'
   | 'sandbox.command'
   | 'sandbox.exec'
+  | 'image.pull'
 
 export type SandboxCapability = KnownSandboxCapability | (string & {})
 
@@ -109,6 +111,13 @@ export interface SandboxExecResult {
   readonly startedAt: number
   readonly finishedAt: number
 }
+
+/** Streaming progress for an explicit sandbox image pull. */
+export type SandboxImagePullEvent =
+  | { readonly type: 'status'; readonly image: string; readonly stage: 'inspect' | 'pull'; readonly message: string }
+  | { readonly type: 'progress'; readonly image: string; readonly line: string }
+  | { readonly type: 'done'; readonly image: string; readonly cached: boolean }
+  | { readonly type: 'error'; readonly error: SheError }
 
 export interface SandboxView {
   readonly name: string

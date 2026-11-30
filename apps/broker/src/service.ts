@@ -13,13 +13,14 @@ import type {
   SandboxMessageReceipt,
   SandboxMessageRequest,
   SandboxProviderHealth,
+  SandboxImagePullEvent,
   SandboxSpec,
   SandboxStats,
   SandboxView,
 } from '@she/protocol'
 import { BrokerError } from './errors.js'
 import { BrokerAuditLog, BrokerRegistryStore, type BrokerRegistry, type BrokerSandboxRecord } from './registry.js'
-import type { DockerExtraMount, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
+import type { DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 
 export interface BrokerServiceOptions {
@@ -217,6 +218,14 @@ export class SandboxBrokerService implements SandboxProvider {
 
   get registryView(): BrokerRegistry {
     return this.registry
+  }
+
+  /** Explicit image pull used by the PWA to show progress before sandbox create. */
+  async pullImage(image: string, onEvent?: (event: SandboxImagePullEvent) => void): Promise<DockerImagePullResult> {
+    const text = String(image ?? '').trim()
+    if (text === '') throw new BrokerError('invalid_request', 'image must not be empty')
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(text)) throw new BrokerError('invalid_request', 'image name is invalid')
+    return await this.options.docker.pull(text, onEvent)
   }
 
   async health(): Promise<SandboxProviderHealth> {

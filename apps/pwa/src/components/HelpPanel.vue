@@ -56,7 +56,7 @@ defineProps<{
         <dt>GitHub Pages 如何连接本地 Companion</dt>
         <dd>GitHub Pages 与本地 127.0.0.1 页面使用不同的浏览器 localStorage，但会连接同一个本地 companion API，因此数据一致。首次跨源访问时浏览器可能询问“本地网络设备”权限；允许后重新连接即可。SHE 对已知 GitHub Pages origin 开启 CORS 与 Private Network Access，并显示明确的连接诊断。</dd>
         <dt>Companion 生命周期</dt>
-        <dd>Settings 显示 companion 版本、最低版本、稳定 launcher 和 supervisor 状态。首次运行一次启动脚本安装 launcher；之后在页面内“检查更新 → 安装并重启”即可升级，不需要重新下载 start.sh。更新使用 SHA-256 校验，launcher 会在新进程启动失败时回滚到上一版本。</dd>
+        <dd>Install & Doctor → 版本与更新显示 App Shell、Core、PWA 和 launcher 的版本与更新状态。首次运行一次启动脚本安装 launcher；之后在更新中心即可升级，不需要重新下载 start.sh。更新使用 SHA-256 校验，launcher 会在新进程启动失败时回滚到上一版本。</dd>
         <dt>Core 首次安装</dt>
         <dd>Companion 本身不含 Core。Core 未安装时，Dashboard、Install &amp; Doctor 和 Packages 会显示“安装 Core”按钮；首次安装后 control-plane 与 broker 才能启动。</dd>
         <dt>开发者工具</dt>
@@ -192,7 +192,7 @@ defineProps<{
         <dt>“Companion offline”</dt>
         <dd>本机 companion 没启动或地址不对。在本机启动 <code>pnpm companion</code>，再在 Install &amp; Doctor 中连接。</dd>
         <dt>“Control plane offline” 但 companion online</dt>
-        <dd>companion 进程正常，但 core/control-plane 还没启动。进入 Install &amp; Doctor 检查构建产物和 core 状态。</dd>
+        <dd>companion 进程正常，但 core/control-plane 还没启动。进入 Install &amp; Doctor → Update Center 检查构建产物和 core 状态。</dd>
         <dt>“Broker offline”</dt>
         <dd>sandbox broker 服务未启动或 socket 路径不一致；任务和设置页面仍可用，sandbox 功能降级。</dd>
         <dt>浏览器拒绝 localhost 连接</dt>

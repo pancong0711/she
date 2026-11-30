@@ -24,6 +24,7 @@ import {
   artifactDownloadUrl,
   createSandbox,
   execSandbox,
+  pullSandboxImage,
   checkCompanionUpdate,
   checkCoreUpdate,
   coreAction,
@@ -127,6 +128,11 @@ const sandboxError = ref('')
 const sandboxCreateOpen = ref(false)
 const sandboxCreating = ref(false)
 const sandboxCreateError = ref('')
+const sandboxPullStage = ref('')
+const sandboxPullLines = ref<string[]>([])
+const sandboxPullElapsedSeconds = ref(0)
+let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
+const sandboxBootstrapStates = ref<Record<string, { state: 'installing' | 'verified' | 'failed'; message: string; startedAt: number }>>({})
 const sandboxDraft = ref({
   name: `sbx-${crypto.randomUUID().slice(0, 8)}`,
   role: 'utility',
@@ -834,6 +840,10 @@ async function checkSandboxAgentVersion(): Promise<void> {
 }
 
 async function monitorAgentBootstrap(sandboxName: string, recipe: SandboxAgentRecipe, version: string): Promise<void> {
+  sandboxBootstrapStates.value = {
+    ...sandboxBootstrapStates.value,
+    [sandboxName]: { state: 'installing', message: '等待容器内 Agent 安装…', startedAt: Date.now() },
+  }
   // The container installs asynchronously after `docker run -d` returns. Poll
   // the fixed verify command for the full recipe timeout plus startup grace;
   // record only a real success.
@@ -848,12 +858,32 @@ async function monitorAgentBootstrap(sandboxName: string, recipe: SandboxAgentRe
       })
       if (result.exitCode === 0) {
         await recordSandboxAgentInstall({ agentId: recipe.id, version, success: true, sandboxName }).catch(() => undefined)
+        sandboxBootstrapStates.value = {
+          ...sandboxBootstrapStates.value,
+          [sandboxName]: { state: 'verified', message: `${recipe.label}@${version} 已验证`, startedAt: sandboxBootstrapStates.value[sandboxName]?.startedAt ?? Date.now() },
+        }
         await loadSandboxRecipes()
         return
+      }
+      sandboxBootstrapStates.value = {
+        ...sandboxBootstrapStates.value,
+        [sandboxName]: {
+          state: 'installing',
+          message: `容器内安装/验证中… (${attempt + 1}/${attempts})`,
+          startedAt: sandboxBootstrapStates.value[sandboxName]?.startedAt ?? Date.now(),
+        },
       }
     } catch {
       // Keep waiting; the bootstrap may still be installing.
     }
+  }
+  sandboxBootstrapStates.value = {
+    ...sandboxBootstrapStates.value,
+    [sandboxName]: {
+      state: 'failed',
+      message: `Agent ${recipe.label}@${version} 安装验证超时（${Math.round((recipe.bootstrap.timeoutMs + 60_000) / 1000)}s）`,
+      startedAt: sandboxBootstrapStates.value[sandboxName]?.startedAt ?? Date.now(),
+    },
   }
   sandboxError.value = `Agent ${recipe.label}@${version} 安装验证超时（${Math.round((recipe.bootstrap.timeoutMs + 60_000) / 1000)}s）。`
 }
@@ -867,6 +897,11 @@ async function submitSandbox(): Promise<void> {
   }
   sandboxCreating.value = true
   sandboxCreateError.value = ''
+  sandboxPullStage.value = ''
+  sandboxPullLines.value = []
+  sandboxPullElapsedSeconds.value = 0
+  if (sandboxPullTimer !== undefined) clearInterval(sandboxPullTimer)
+  sandboxPullTimer = setInterval(() => { sandboxPullElapsedSeconds.value += 1 }, 1_000)
   try {
     const baseRecipe = selectedSandboxAgentRecipe.value
     let recipe = baseRecipe
@@ -886,17 +921,33 @@ async function submitSandbox(): Promise<void> {
     }
     const selectedImageSource = sandboxImageSources.value.find(source => source.id === draft.imageSource)
     const selectedImagePreset = sandboxPreferences.value?.catalog.find(preset => preset.image === draft.image)
+    const resolvedImage = resolveSandboxImage(
+      recipe?.image ?? draft.image.trim(),
+      selectedImageSource,
+      recipe === undefined && selectedImagePreset?.localOnly === true,
+    )
+    if (recipe === undefined && selectedImagePreset?.localOnly === true) {
+      const localImages = sandboxPreferences.value?.localImages ?? []
+      if (!localImages.includes(resolvedImage)) {
+        throw new Error(`本地镜像 ${resolvedImage} 不存在。请先运行 pnpm sandbox:fallback-image，或在 Packages 页面确认镜像。`)
+      }
+    } else {
+      sandboxPullStage.value = `检查/拉取镜像 ${resolvedImage}`
+      await pullSandboxImage(resolvedImage, event => {
+        if (event.type === 'status') sandboxPullStage.value = event.message
+        else if (event.type === 'progress') sandboxPullLines.value = [...sandboxPullLines.value.slice(-40), event.line]
+        else if (event.type === 'done') sandboxPullStage.value = event.cached ? '本地镜像已存在' : '镜像拉取完成'
+        else if (event.type === 'error') sandboxPullStage.value = `镜像拉取失败：${event.error.message}`
+      })
+    }
     const createCommand = sandboxCommandForCreate(recipe, draft.command)
     if (draft.command.trim() === SANDBOX_RECIPE_PLACEHOLDER) sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
+    sandboxPullStage.value = '创建 sandbox 容器…'
     await createSandbox({
       name: draft.name,
       role: draft.role as 'standalone' | 'main' | 'worker' | 'observer' | 'utility',
       agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
-      image: resolveSandboxImage(
-        recipe?.image ?? draft.image.trim(),
-        selectedImageSource,
-        recipe === undefined && selectedImagePreset?.localOnly === true,
-      ),
+      image: resolvedImage,
       networkMode: recipe?.networkMode ?? draft.networkMode as 'none' | 'egress',
       resources: { cpus: draft.cpus, memoryMb: draft.memoryMb, pids: draft.pids },
       allowedCallers: ['main'],
@@ -912,6 +963,10 @@ async function submitSandbox(): Promise<void> {
     sandboxCreateError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     sandboxCreating.value = false
+    if (sandboxPullTimer !== undefined) {
+      clearInterval(sandboxPullTimer)
+      sandboxPullTimer = undefined
+    }
   }
 }
 
@@ -1768,8 +1823,12 @@ onBeforeUnmount(() => {
               <p class="muted small-note">Node 24 full 和 Ubuntu 24.04 都有 bash；`node:24-bookworm` 还带 Node/npm、git、curl 等常用工具。Alpine 默认只有 sh/busybox，很多 agent 脚本会失败，除非 recipe 明确适配 musl。详细的 Agent Runtime Recipe 设计见 docs/AGENT-RUNTIME-RECIPES.md。</p>
             </details>
             <p v-if="sandboxCreateError" class="error-text">{{ sandboxCreateError }}</p>
+            <div v-if="sandboxCreating || sandboxPullLines.length > 0" class="sandbox-pull-progress">
+              <p><b>{{ sandboxPullStage || '准备中…' }}</b> <span class="muted">· {{ sandboxPullElapsedSeconds }}s</span></p>
+              <pre v-if="sandboxPullLines.length > 0"><code>{{ sandboxPullLines.slice(-20).join('\n') }}</code></pre>
+            </div>
             <div class="job-actions">
-              <button class="primary" :disabled="sandboxCreating || !brokerOnline" @click="submitSandbox">{{ sandboxCreating ? '创建中…' : '创建 Sandbox' }}</button>
+              <button class="primary" :disabled="sandboxCreating || !brokerOnline" @click="submitSandbox">{{ sandboxCreating ? (sandboxPullStage || '创建中…') : '创建 Sandbox' }}</button>
             </div>
             <p v-if="!brokerOnline" class="warn-text">broker 离线，无法创建 Sandbox。</p>
           </div>
@@ -1792,6 +1851,13 @@ onBeforeUnmount(() => {
                 <span>CPU <b>{{ sandboxStats[sandbox.name]?.cpuPercent?.toFixed(1) ?? '-' }}%</b></span>
                 <span>MEM <b>{{ formatBytes(sandboxStats[sandbox.name]?.memoryBytes) }}</b></span>
                 <span>PIDs <b>{{ sandboxStats[sandbox.name]?.pids ?? '-' }}</b></span>
+              </div>
+              <div v-if="sandboxBootstrapStates[sandbox.name]" class="sandbox-bootstrap-status">
+                <span :class="['pill', sandboxBootstrapStates[sandbox.name]?.state === 'verified' ? 'succeeded' : sandboxBootstrapStates[sandbox.name]?.state === 'failed' ? 'failed' : 'running']">
+                  {{ sandboxBootstrapStates[sandbox.name]?.state }}
+                </span>
+                <span>{{ sandboxBootstrapStates[sandbox.name]?.message }}</span>
+                <small class="muted">since {{ relativeTime(sandboxBootstrapStates[sandbox.name]?.startedAt) }}</small>
               </div>
               <button class="secondary stats-button" :disabled="loadingStats === sandbox.name" @click="loadStats(sandbox.name)">
                 {{ loadingStats === sandbox.name ? 'Loading…' : 'Load stats' }}
@@ -1913,7 +1979,7 @@ onBeforeUnmount(() => {
 
           <div class="card download-card">
             <h3>下载安装包</h3>
-            <p class="muted">首次使用需要在电脑上运行一次启动脚本，它会安装稳定的 launcher。之后的 companion 升级可在 Settings 中“检查更新 → 安装并重启”完成，也可以关闭后重新运行 she-companion / 登录自启动：launcher 默认会检查发布 manifest 并更新到新版本。不需要重新下载启动脚本。所有下载均校验 SHA-256，且不请求 root。</p>
+            <p class="muted">首次使用需要在电脑上运行一次启动脚本，它会安装稳定的 launcher。之后的 companion 升级可在 Install & Doctor → 版本与更新中完成，也可以关闭后重新运行 she-companion / 登录自启动：launcher 默认会检查发布 manifest 并更新到新版本。不需要重新下载启动脚本。所有下载均校验 SHA-256，且不请求 root。</p>
             <div class="hero-actions">
               <a class="primary" href="./start.bat" download>Windows 一键启动 start.bat</a>
               <a class="primary" href="./start.command" download>macOS 一键启动 start.command</a>
@@ -1954,6 +2020,69 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-else class="setup-grid">
+          <div class="card wide-card update-center-card">
+            <div class="section-head">
+              <div>
+                <p class="eyebrow">UPDATE CENTER</p>
+                <h2>版本与更新</h2>
+                <p class="muted">App Shell、Core、PWA 和 launcher 的版本检查与更新操作集中在这里。Settings 只保留运行配置和生命周期操作。</p>
+              </div>
+              <span class="pill">SHA-256 verified</span>
+            </div>
+            <div class="health-grid">
+              <div><span>PWA build</span><b>{{ PWA_BUILD_VERSION }}</b></div>
+              <div><span>App Shell</span><b>{{ companion?.version ?? 'offline' }}</b></div>
+              <div><span>App available</span><b>{{ updatesStatus?.app.available ?? companionUpdateCheck?.available ?? '-' }}</b></div>
+              <div><span>Core current</span><b>{{ coreStatus?.installed.current ?? 'not installed' }}</b></div>
+              <div><span>Core available</span><b>{{ updatesStatus?.core.available ?? coreUpdateCheck?.available ?? '-' }}</b></div>
+              <div><span>launcher</span><b>{{ companion?.launcherVersion ?? '-' }} · {{ companion?.launcherInstalled ? 'installed' : 'legacy' }}</b></div>
+            </div>
+            <p v-if="updatesStatus" class="muted small-note">
+              App：{{ updatesStatus.app.current ?? '-' }} → {{ updatesStatus.app.available ?? '-' }}
+              · Core：{{ updatesStatus.core.current ?? 'not installed' }} → {{ updatesStatus.core.available ?? '-' }}
+            </p>
+            <p v-if="updatesStatus?.app.error" class="warn-text small-note">App check: {{ updatesStatus.app.error }}</p>
+            <p v-if="updatesStatus?.core.error" class="warn-text small-note">Core check: {{ updatesStatus.core.error }}</p>
+            <div class="job-actions">
+              <button class="secondary" :disabled="updatesStatusLoading" @click="checkAllUpdatesFromPage">
+                {{ updatesStatusLoading ? '检查中…' : '检查全部更新' }}
+              </button>
+              <button class="secondary" :disabled="companionActionRunning !== '' || !companion?.supervised" @click="checkCompanionUpdateFromPage">
+                {{ companionActionRunning === 'check-update' ? '检查中…' : '检查 App Shell 更新' }}
+              </button>
+              <button
+                v-if="companionUpdateCheck?.needsUpdate"
+                class="primary"
+                :disabled="companionActionRunning !== ''"
+                @click="installCompanionUpdateFromPage"
+              >{{ companionActionRunning === 'apply-update' ? '安装并重启中…' : `安装 App Shell ${companionUpdateCheck.available} 并重启` }}</button>
+              <button class="secondary" :disabled="jobRunning" @click="runCoreUpdateCheck">
+                {{ jobRunning && jobKind === 'core-update' ? '检查中…' : '检查 Core 更新' }}
+              </button>
+              <button v-if="coreUpdateCheck?.needsUpdate" class="primary" :disabled="jobRunning" @click="applyCoreUpdate">
+                {{ coreUpdateCheck.current === null ? '安装 Core' : `更新 Core ${coreUpdateCheck.available}` }}
+              </button>
+              <button class="secondary" @click="forceReloadLocalPwa">强制刷新 PWA</button>
+            </div>
+            <p v-if="companionMessage" class="success-text">{{ companionMessage }}</p>
+            <p v-if="companionUpdateError" class="error-text">{{ companionUpdateError }}</p>
+            <p v-if="coreUpdateError" class="error-text">{{ coreUpdateError }}</p>
+            <label for="update-core-manifest">Core Release manifest URL</label>
+            <div class="connect-row">
+              <input id="update-core-manifest" v-model="coreManifestUrl" placeholder="https://…/release-manifest.json" />
+            </div>
+            <div class="container-setting-explain">
+              <p><b>App Shell / Companion</b>：安装在 <code>{{ companion?.installRoot ?? 'SHE_HOME/app' }}</code>，由 launcher/supervisor 重启和回滚。更新入口只在这里。</p>
+              <p><b>Core</b>：control-plane + broker bundle，版本目录在 <code>SHE_HOME/core/versions</code>，当前 {{ coreStatus?.installed.current ?? '未安装' }}。</p>
+              <p><b>PWA</b>：当前页面来自 {{ companion?.sourceCheckout ? '源码/本地构建' : 'companion bundle 或 Pages' }}。PWA 静态文件更新由 companion/PWA release 一起发布；强制刷新用于清理旧 service worker。</p>
+              <p><b>Launcher / start 脚本</b>：稳定 launcher 位于 <code>SHE_HOME/app/launcher.mjs</code>，通常不需要手动更新。只有 launcher 损坏或从旧安装迁移时，才重新运行或下载 start 脚本。</p>
+            </div>
+            <div class="hero-actions">
+              <a class="secondary" href="./start.bat" download>Windows start.bat</a>
+              <a class="secondary" href="./start.command" download>macOS start.command</a>
+              <a class="secondary" href="./start.sh" download>macOS/Linux start.sh</a>
+            </div>
+          </div>
           <div class="card companion-card">
             <p class="eyebrow">COMPANION ONLINE</p>
             <h2>安装、调试与环境检查</h2>
@@ -1966,11 +2095,11 @@ onBeforeUnmount(() => {
               </p>
               <p>
                 这里是 127.0.0.1 本地 companion 提供的页面/API；GitHub Pages 更新不会自动替换本机正在运行的 companion。
-                请在 Settings 中“检查 companion 更新 → 安装并重启”。稳定 launcher 会处理重启和失败回滚；
+                请在 Install & Doctor → 版本与更新中安装新 App Shell。稳定 launcher 会处理重启和失败回滚；
                 start.sh / start.command / start.bat 只用于首次安装或启动器缺失时的恢复。
               </p>
               <div class="hero-actions">
-                <button class="primary" @click="active = 'settings'">打开 Companion 更新</button>
+                <button class="primary" @click="active = 'setup'">打开更新中心</button>
                 <button class="secondary" @click="forceReloadLocalPwa">强制刷新本地 PWA</button>
               </div>
             </div>
@@ -2164,8 +2293,7 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="coreStatus && coreStatus.installed.current === null" class="alert core-install-alert">
               <strong>Core 尚未安装</strong>
-              <p>Companion 只是本地宿主。Tasks、Chat、control-plane 和 broker 需要 Core bundle；首次使用请先安装 Core。</p>
-              <button class="primary" :disabled="jobRunning" @click="installCore">{{ jobRunning ? '安装中…' : '安装 Core' }}</button>
+              <p>Companion 只是本地宿主。Tasks、Chat、control-plane 和 broker 需要 Core bundle；请使用本页顶部“版本与更新”安装。</p>
             </div>
             <div class="health-grid">
               <div><span>supervisor</span><b>{{ coreStatus?.supervisor.state ?? 'unknown' }}</b></div>
@@ -2177,22 +2305,11 @@ onBeforeUnmount(() => {
               <div><span>last update</span><b>{{ coreStatus?.lastUpdate?.status ?? '-' }}</b></div>
             </div>
             <div class="job-actions">
-              <button v-if="coreStatus?.installed.current === null" class="primary" :disabled="jobRunning" @click="installCore">{{ jobRunning ? '安装中…' : '安装 Core' }}</button>
               <button class="secondary" :disabled="coreActionRunning !== '' || coreStatus?.installed.current === null" @click="runCoreAction('start')">{{ coreActionRunning === 'start' ? 'Starting…' : '启动 core' }}</button>
               <button class="secondary" :disabled="coreActionRunning !== '' || coreStatus?.installed.current === null" @click="runCoreAction('stop')">{{ coreActionRunning === 'stop' ? 'Stopping…' : '停止 core' }}</button>
               <button class="secondary" :disabled="coreActionRunning !== '' || coreStatus?.installed.current === null" @click="runCoreAction('restart')">{{ coreActionRunning === 'restart' ? 'Restarting…' : '重启 core' }}</button>
             </div>
-            <label for="core-manifest">Core Release manifest URL</label>
-            <div class="connect-row">
-              <input id="core-manifest" v-model="coreManifestUrl" placeholder="https://…/release-manifest.json" />
-              <button class="secondary" :disabled="jobRunning" @click="runCoreUpdateCheck">检查版本</button>
-            </div>
-            <p v-if="coreUpdateError" class="error-text">{{ coreUpdateError }}</p>
-            <div v-if="coreUpdateCheck" class="update-check">
-              <p>当前：<b>{{ coreUpdateCheck.current ?? '未安装' }}</b> · 可用：<b>{{ coreUpdateCheck.available ?? 'unknown' }}</b></p>
-              <p v-if="!coreUpdateCheck.needsUpdate" class="muted">已是最新版本。</p>
-              <button v-else class="primary" :disabled="jobRunning" @click="applyCoreUpdate">{{ coreUpdateCheck.current === null ? '安装 Core' : '更新 Core' }}</button>
-            </div>
+            <p class="muted small-note">Core 的版本检查、安装、更新和回滚按钮已统一到本页顶部“版本与更新”区域；这里只显示运行状态和生命周期操作。</p>
             <p class="muted small-note">
               更新流程会下载并校验 bundle，停止旧 core，切换 current，启动新 core，并做 health check；
               失败时自动尝试回滚到 previous。全过程日志显示在右侧面板。
@@ -2245,11 +2362,11 @@ onBeforeUnmount(() => {
             Docker/Node 等卡片的安装命令需要新版 companion 的 <code>/api/packages</code> 返回 <code>install</code> 字段。
           </p>
           <p>
-            优先在 Settings 中执行“检查 companion 更新 → 安装并重启”。稳定 launcher 会切换到新版本并回滚启动失败的新版本。
+            优先在 Install & Doctor → 版本与更新中检查并安装 App Shell。稳定 launcher 会切换到新版本并回滚启动失败的新版本。
             只有在页面内更新不可用（例如首次从很旧的直接启动方式迁移）时，才需要停止旧 companion 后运行一次新版 <code>start.sh</code>。
           </p>
           <div class="package-actions">
-            <button class="primary" @click="active = 'settings'">打开 Companion 更新</button>
+            <button class="primary" @click="active = 'setup'">打开更新中心</button>
             <button class="secondary" :disabled="loading" @click="refresh">重新连接并刷新</button>
           </div>
         </div>
@@ -2431,8 +2548,6 @@ onBeforeUnmount(() => {
             <div><span>source checkout</span><b>{{ companion?.sourceCheckout === true ? 'yes' : companion?.sourceCheckout === false ? 'no (installed bundle)' : 'unknown' }}</b></div>
             <div><span>launcher</span><b>{{ companion?.launcherVersion ?? '-' }} · {{ companion?.launcherInstalled ? 'installed' : 'legacy supervisor' }}</b></div>
           </div>
-          <p v-if="companionMessage" class="success-text">{{ companionMessage }}</p>
-          <p v-if="companionUpdateError" class="error-text">{{ companionUpdateError }}</p>
           <p v-if="!companion?.supervised" class="warn-text">
             当前 companion 不是由稳定 launcher/supervisor 启动，页面内重启和更新不可用。
             运行一次最新启动脚本安装 stable launcher，之后即可在页面内更新；日常升级不需要重新下载启动脚本。
@@ -2444,41 +2559,10 @@ onBeforeUnmount(() => {
             <button class="secondary" :disabled="companionActionRunning !== '' || !companion?.supervised" @click="shutdownCompanionFromPage">
               {{ companionActionRunning === 'shutdown' ? '停止中…' : '停止 companion' }}
             </button>
-            <button class="secondary" :disabled="companionActionRunning !== '' || !companion?.supervised" @click="checkCompanionUpdateFromPage">
-              {{ companionActionRunning === 'check-update' ? '检查中…' : '检查 companion 更新' }}
-            </button>
-            <button
-              v-if="companionUpdateCheck?.needsUpdate"
-              class="primary"
-              :disabled="companionActionRunning !== ''"
-              @click="installCompanionUpdateFromPage"
-            >
-              {{ companionActionRunning === 'apply-update' ? '安装并重启中…' : `安装 ${companionUpdateCheck.available} 并重启` }}
-            </button>
+            <button class="secondary" @click="active = 'setup'">打开更新中心</button>
           </div>
-          <p v-if="companionUpdateCheck && !companionUpdateCheck.needsUpdate" class="muted small-note">
-            当前 {{ companionUpdateCheck.current }} 已是最新版本。
-          </p>
 
           <div class="autostart-block">
-            <div class="section-head">
-              <div>
-                <h3>统一版本检查</h3>
-                <p class="muted small-note">同时检查 SHE App Shell 与 Core 的 remote manifest；只读取元数据，不自动安装。</p>
-              </div>
-            </div>
-            <div class="job-actions">
-              <button class="secondary" :disabled="updatesStatusLoading" @click="checkAllUpdatesFromPage">
-                {{ updatesStatusLoading ? '检查中…' : '检查 App 与 Core 更新' }}
-              </button>
-            </div>
-            <div v-if="updatesStatus" class="health-grid">
-              <div><span>SHE_HOME</span><b><code>{{ updatesStatus.sheHome }}</code></b></div>
-              <div><span>App</span><b>{{ updatesStatus.app.current ?? '-' }} → {{ updatesStatus.app.available ?? '-' }} · {{ updatesStatus.app.needsUpdate ? 'update available' : 'up to date' }}</b></div>
-              <div><span>Core</span><b>{{ updatesStatus.core.current ?? 'not installed' }} → {{ updatesStatus.core.available ?? '-' }} · {{ updatesStatus.core.needsUpdate ? 'update available' : 'up to date' }}</b></div>
-              <div v-if="updatesStatus.app.error"><span>App check</span><b class="error-text">{{ updatesStatus.app.error }}</b></div>
-              <div v-if="updatesStatus.core.error"><span>Core check</span><b class="error-text">{{ updatesStatus.core.error }}</b></div>
-            </div>
             <div class="section-head">
               <div>
                 <h3>SHE_HOME 布局</h3>

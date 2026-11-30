@@ -2,7 +2,7 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { SandboxExecRequest, SandboxExecResult, SandboxNetworkMode, SandboxResources, SandboxStats } from '@she/protocol'
+import type { SandboxExecRequest, SandboxExecResult, SandboxImagePullEvent, SandboxNetworkMode, SandboxResources, SandboxStats } from '@she/protocol'
 import { BrokerError } from './errors.js'
 
 const execFileAsync = promisify(execFile)
@@ -32,6 +32,10 @@ export interface DockerContainerSpec {
   readonly command?: readonly string[]
 }
 
+export interface DockerImagePullResult {
+  readonly cached: boolean
+}
+
 export interface DockerInspectResult {
   readonly state: 'running' | 'stopped' | 'missing' | 'unknown'
   readonly startedAt?: number
@@ -46,6 +50,7 @@ export interface DockerRuntime {
   restart(containerName: string): Promise<void>
   removeContainer(containerName: string): Promise<void>
   removeNetwork(networkName: string): Promise<void>
+  pull(image: string, onEvent?: (event: SandboxImagePullEvent) => void): Promise<DockerImagePullResult>
   inspect(containerName: string): Promise<DockerInspectResult>
   stats(containerName: string): Promise<SandboxStats | undefined>
   exec(containerName: string, request: SandboxExecRequest): Promise<SandboxExecResult>
@@ -155,15 +160,15 @@ function dockerErrorDetail(error: unknown): string {
 
 /** Docker CLI runtime. Arguments are fixed by SHE, never supplied by agents. */
 export class DockerCliRuntime implements DockerRuntime {
-  private readonly pullTimeoutMs: number
+  private readonly pullStallTimeoutMs: number
 
   constructor(
     private readonly dockerBin = 'docker',
     private readonly timeoutMs = 20_000,
-    pullTimeoutMs?: number,
+    pullStallTimeoutMs?: number,
   ) {
-    const configured = pullTimeoutMs ?? Number(process.env.SHE_DOCKER_PULL_TIMEOUT_MS ?? 600_000)
-    this.pullTimeoutMs = Number.isInteger(configured) && configured > 0 ? configured : 600_000
+    const configured = pullStallTimeoutMs ?? Number(process.env.SHE_DOCKER_PULL_STALL_TIMEOUT_MS ?? 120_000)
+    this.pullStallTimeoutMs = Number.isInteger(configured) && configured > 0 ? configured : 120_000
   }
 
   private async run(args: readonly string[], timeoutMs = this.timeoutMs): Promise<string> {
@@ -179,13 +184,67 @@ export class DockerCliRuntime implements DockerRuntime {
     }
   }
 
-  /** Pull explicitly with a long timeout before creating the container. */
-  private async ensureImage(image: string): Promise<void> {
+  /** Pull explicitly, aborting only when Docker stops emitting progress. */
+  async pull(image: string, onEvent?: (event: SandboxImagePullEvent) => void): Promise<DockerImagePullResult> {
+    onEvent?.({ type: 'status', image, stage: 'inspect', message: `checking local image ${image}` })
     try {
       await this.run(['image', 'inspect', image])
+      onEvent?.({ type: 'done', image, cached: true })
+      return { cached: true }
     } catch {
-      await this.run(['pull', image], this.pullTimeoutMs)
+      // Pull below. The inspect failure is expected for a missing image.
     }
+    onEvent?.({ type: 'status', image, stage: 'pull', message: `pulling ${image}` })
+    return await new Promise<DockerImagePullResult>((resolvePromise, rejectPromise) => {
+      const child = spawn(this.dockerBin, ['pull', image], { stdio: ['ignore', 'pipe', 'pipe'] })
+      let settled = false
+      let timedOut = false
+      let lastLines: string[] = []
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const settle = (fn: () => void): void => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        fn()
+      }
+      const armStallTimer = (): void => {
+        if (timer !== undefined) clearTimeout(timer)
+        timer = setTimeout(() => {
+          timedOut = true
+          child.kill('SIGTERM')
+          setTimeout(() => child.kill('SIGKILL'), 5_000).unref()
+        }, this.pullStallTimeoutMs)
+        timer.unref()
+      }
+      const handleChunk = (chunk: Buffer): void => {
+        const lines = chunk.toString('utf8').split(/[\r\n]+/).map(line => line.trim()).filter(Boolean)
+        for (const line of lines) {
+          lastLines.push(line)
+          while (lastLines.length > 40) lastLines.shift()
+          onEvent?.({ type: 'progress', image, line })
+        }
+        armStallTimer()
+      }
+      armStallTimer()
+      child.stdout.on('data', (chunk: Buffer) => handleChunk(chunk))
+      child.stderr.on('data', (chunk: Buffer) => handleChunk(chunk))
+      child.on('error', error => settle(() => rejectPromise(new BrokerError('docker_failed', `docker pull failed: ${error.message}`))))
+      child.on('close', code => settle(() => {
+        if (code === 0) {
+          onEvent?.({ type: 'done', image, cached: false })
+          resolvePromise({ cached: false })
+          return
+        }
+        const reason = timedOut
+          ? `docker pull stalled for ${String(this.pullStallTimeoutMs)} ms without progress`
+          : `docker pull exited with code ${String(code)}`
+        rejectPromise(new BrokerError('docker_failed', `${reason}${lastLines.length === 0 ? '' : `\n${lastLines.slice(-10).join('\n')}`}`))
+      }))
+    })
+  }
+
+  private async ensureImage(image: string): Promise<void> {
+    await this.pull(image)
   }
 
   async health(): Promise<{ ok: boolean; version?: string; detail?: string }> {
