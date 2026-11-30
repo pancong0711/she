@@ -166,6 +166,31 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 - 在 sandbox 内切换可用模型或配置 provider；
 - 不需要重新创建 Topic/Task。
 
+## 6.2 dsh headless command runtime
+
+dsh 使用 `@deepseek-ai/dsh@0.2.2-rc.5`，recipe 安装到：
+
+```text
+/home/agent/.local/bin/dsh
+```
+
+SHE 通过 broker exec 调用：
+
+```text
+dsh --profile headless "<job>"
+```
+
+行为与限制：
+
+- 这是 one-shot persisted session，命令输出最终答案后退出；
+- 当前没有原生 session resume；
+- SHE AgentSession 只作为逻辑分组，后续 task 不会恢复 dsh 原生上下文；
+- provider/auth/profile 仍需在 sandbox 的 `/home/agent/.dsh` 中配置；
+- 模型发现与 SHE model override 尚未实现；
+- 取消仍受 broker exec 非流式限制。
+
+Hermes Agent 已提供 ACP stdio server，但当前 broker exec 无法维持双向 JSON-RPC 长连接，因此 Hermes 暂保持 install-only。后续需要 broker process/session transport。
+
 ## 6.1 Qwen Code command runtime
 
 Qwen Code 使用 `@qwen-code/qwen-code@0.29.1`，recipe 安装到：

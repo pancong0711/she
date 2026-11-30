@@ -33,6 +33,7 @@ export interface SandboxDriverDiagnostics {
   readonly checks: readonly AgentDiagnosticCheckView[]
   readonly models: readonly AgentModelOptionView[]
   readonly modelDiscovery: boolean
+  readonly supportsModelOverride: boolean
   readonly info?: Record<string, unknown>
 }
 

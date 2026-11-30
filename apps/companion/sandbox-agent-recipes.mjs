@@ -108,9 +108,16 @@ export const SANDBOX_AGENT_RECIPES = [
     binary: 'dsh',
     requirements: ['Node.js >= 24.9', '可用 npm registry', 'profile 配置需用户提供'],
     notes: [
-      'dsh 是 profile/plugin CLI；安装不等于配置 dsh profile。',
+      'dsh 是 profile/plugin CLI；headless profile 首次使用会自动初始化，但 provider/auth 仍需在 sandbox 内配置。',
+      'SHE 使用 `dsh --profile headless "<job>"` 作为 command runtime；这是 one-shot session，当前不提供原生会话续接。',
       '当前 recipe 使用 node:24-bookworm，若镜像内 Node 低于 24.9 会在安装时失败。',
     ],
+    capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: false },
+    runtime: {
+      kind: 'dsh',
+      mode: 'command',
+      command: ['sleep', 'infinity'],
+    },
     exampleCommand: 'dsh --version',
   }),
   recipe({

@@ -28,6 +28,9 @@
     },
     {
       "path": "../../packages/adapters/agent-qwen-code"
+    },
+    {
+      "path": "../../packages/adapters/agent-dsh"
     }
   ]
 }

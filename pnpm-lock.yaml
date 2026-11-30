@@ -41,6 +41,9 @@ importers:
       '@she/agent-opencode':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-opencode
+      '@she/agent-dsh':
+        specifier: workspace:*
+        version: link:../../packages/adapters/agent-dsh
       '@she/agent-qwen-code':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-qwen-code
@@ -110,6 +113,15 @@ importers:
       '@she/control':
         specifier: workspace:*
         version: link:../../control
+
+  packages/adapters/agent-dsh:
+    dependencies:
+      '@she/agent-sdk':
+        specifier: workspace:*
+        version: link:../../agent-sdk
+      '@she/protocol':
+        specifier: workspace:*
+        version: link:../../protocol
 
   packages/adapters/agent-qwen-code:
     dependencies:

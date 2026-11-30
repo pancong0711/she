@@ -11,6 +11,7 @@
     { "path": "packages/store-sqlite" },
     { "path": "packages/adapters/agent-opencode" },
     { "path": "packages/adapters/agent-qwen-code" },
+    { "path": "packages/adapters/agent-dsh" },
     { "path": "packages/adapters/sandbox-docker" },
     { "path": "packages/cli" },
     { "path": "apps/control-plane" },

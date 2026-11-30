@@ -161,4 +161,58 @@ describe('AgentRuntimeManager', () => {
     ])
   })
 
+  it('registers a dsh headless command runtime', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-dsh-runtime-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const sandbox: SandboxView = {
+      name: 'sbx-dsh',
+      role: 'worker',
+      agentId: 'dsh',
+      status: 'running',
+      image: 'node:24-bookworm',
+      createdAt: 1,
+      health: 'ok',
+      agentRuntime: { kind: 'dsh', mode: 'command', state: 'running' },
+    }
+    const broker = {
+      list: async () => [sandbox],
+      inspect: async () => sandbox,
+      exec: async (_name: string, request: { command: readonly string[] }) => {
+        const command = request.command.join(' ')
+        if (command.includes('--version')) {
+          return { exitCode: 0, stdout: '0.2.2-rc.5\n', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
+        }
+        if (command.includes('/home/agent/.dsh')) {
+          return { exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
+        }
+        return { exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
+      },
+    } as unknown as SandboxBrokerClient
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1',
+      username: 'opencode',
+      credentialFile,
+      workspacePath: dir,
+    }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
+
+    const dsh = (await manager.list()).find(agent => agent.id === 'sandbox:sbx-dsh:dsh')
+    expect(dsh).toMatchObject({
+      kind: 'dsh', runtime: 'sandbox', sandboxName: 'sbx-dsh',
+      health: 'healthy', version: '0.2.2-rc.5', enabled: true,
+    })
+    const resolved = await manager.resolve('sandbox:sbx-dsh:dsh')
+    expect(resolved.agent.descriptor.adapterId).toBe('dsh')
+    const diagnostics = await manager.diagnostics('sandbox:sbx-dsh:dsh')
+    expect(diagnostics).toMatchObject({
+      credentialAvailable: true,
+      models: [],
+      info: { adapter: 'dsh', runtime: 'command', sessionResume: false, version: '0.2.2-rc.5' },
+    })
+    expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
+      ['credential', 'ok'], ['enabled', 'ok'], ['runtime', 'ok'], ['models', 'warn'], ['configured_model', 'warn'],
+    ])
+  })
+
 })

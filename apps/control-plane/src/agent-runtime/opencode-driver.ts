@@ -199,6 +199,7 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
       checks,
       models,
       modelDiscovery: true,
+      supportsModelOverride: true,
       ...(info === undefined ? {} : { info }),
     }
   }

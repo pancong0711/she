@@ -85,6 +85,7 @@ export class QwenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
       checks,
       models: [],
       modelDiscovery: false,
+      supportsModelOverride: true,
       info: {
         adapter: 'qwen-code',
         runtime: 'command',

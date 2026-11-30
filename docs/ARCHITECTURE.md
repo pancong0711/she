@@ -326,6 +326,7 @@ apps/control-plane/src/agent-runtime-manager.ts   # registry, persistence, host 
 apps/control-plane/src/agent-runtime/driver.ts    # internal driver contract
 apps/control-plane/src/agent-runtime/opencode-driver.ts
 apps/control-plane/src/agent-runtime/qwen-code-driver.ts
+apps/control-plane/src/agent-runtime/dsh-driver.ts
 ```
 
 Drivers own agent-specific health, adapter construction and diagnostics. The manager owns user overrides,

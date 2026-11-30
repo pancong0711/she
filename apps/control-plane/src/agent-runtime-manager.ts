@@ -14,6 +14,7 @@ import type {
 } from '@she/protocol'
 import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
 import {
+  DshSandboxDriver,
   OpenCodeSandboxDriver,
   QwenCodeSandboxDriver,
   type SandboxAgentRuntimeDriver,
@@ -55,7 +56,7 @@ export class AgentRuntimeManager {
     private readonly registrations?: AgentRegistrationRepository,
     private readonly now: () => number = Date.now,
   ) {
-    const drivers: readonly SandboxAgentRuntimeDriver[] = [new OpenCodeSandboxDriver(), new QwenCodeSandboxDriver()]
+    const drivers: readonly SandboxAgentRuntimeDriver[] = [new OpenCodeSandboxDriver(), new QwenCodeSandboxDriver(), new DshSandboxDriver()]
     this.sandboxDrivers = new Map(drivers.map(driver => [driver.kind, driver]))
   }
 
@@ -418,7 +419,7 @@ export class AgentRuntimeManager {
         detail: 'The agent uses its sandbox-native default model unless a non-secret SHE model override is configured.',
       })
     }
-    this.appendConfiguredModelCheck(checks, agent, result.models, result.modelDiscovery)
+    this.appendConfiguredModelCheck(checks, agent, result.models, result.modelDiscovery, result.supportsModelOverride)
     return {
       agent,
       credentialAvailable: result.credentialAvailable,
@@ -434,6 +435,7 @@ export class AgentRuntimeManager {
     agent: AgentInstanceView,
     models: readonly AgentModelOptionView[],
     modelDiscovery: boolean,
+    supportsModelOverride: boolean,
   ): void {
     const selectedModel = agent.model ?? (agent.runtime === 'host' ? this.host.model : undefined)
     if (selectedModel === undefined) {
@@ -444,6 +446,15 @@ export class AgentRuntimeManager {
         detail: modelDiscovery
           ? 'New sessions fall back to the agent config. Configure auth/models inside the sandbox, or choose a model in Agents diagnostics.'
           : 'New sessions use the sandbox agent default model; model discovery is not available for this runtime.',
+      })
+      return
+    }
+    if (!supportsModelOverride) {
+      checks.push({
+        id: 'configured_model',
+        status: 'warn',
+        label: `configured model is not applied by this runtime: ${selectedModel.providerId}/${selectedModel.modelId}`,
+        detail: 'This command runtime only uses the sandbox-native config; clear the SHE model override or choose an agent runtime that supports model selection.',
       })
       return
     }
@@ -550,7 +561,7 @@ export class AgentRuntimeManager {
         })
       }
     }
-    this.appendConfiguredModelCheck(checks, agent, models, true)
+    this.appendConfiguredModelCheck(checks, agent, models, true, true)
     return {
       agent,
       credentialAvailable,
