@@ -315,3 +315,18 @@ Long-lived model provider credentials must remain on the host side. The target d
 ## Agent runtime drivers
 
 Recipe installation and Chat/Task routing are separate capabilities. Only agents with an AgentRuntimeDriver enter the Agent Registry. See `docs/ADR-0007-agent-runtime-driver.md`.
+
+
+## Sandbox agent runtime drivers
+
+Sandbox runtime protocols are isolated from registry composition:
+
+```text
+apps/control-plane/src/agent-runtime-manager.ts   # registry, persistence, host runtime, routing
+apps/control-plane/src/agent-runtime/driver.ts    # internal driver contract
+apps/control-plane/src/agent-runtime/opencode-driver.ts
+apps/control-plane/src/agent-runtime/qwen-code-driver.ts
+```
+
+Drivers own agent-specific health, adapter construction and diagnostics. The manager owns user overrides,
+AgentRegistration persistence, Topic/Task routing and common configured-model checks.

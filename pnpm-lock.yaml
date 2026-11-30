@@ -44,6 +44,9 @@ importers:
       '@she/agent-qwen-code':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-qwen-code
+      '@she/agent-sdk':
+        specifier: workspace:*
+        version: link:../../packages/agent-sdk
       '@she/client':
         specifier: workspace:*
         version: link:../../packages/client

@@ -1,0 +1,205 @@
+/** OpenCode sandbox runtime driver (HTTP service + service credential). */
+
+import { OpenCodeAgentAdapter } from '@she/agent-opencode'
+import type { AgentAdapter } from '@she/agent-sdk'
+import type {
+  AgentDiagnosticCheckView,
+  AgentHealth,
+  AgentModelOptionView,
+  SandboxView,
+} from '@she/protocol'
+import type { SandboxBrokerClient } from '@she/client'
+import type {
+  SandboxAgentRuntimeDriver,
+  SandboxDriverAgentContext,
+  SandboxDriverContext,
+  SandboxDriverDiagnostics,
+  SandboxDriverHealth,
+} from './driver.js'
+
+const SANDBOX_CREDENTIAL_PATH = '/home/agent/.local/state/opencode/service.json'
+
+interface SandboxCredential {
+  readonly password: string
+  readonly version?: string
+}
+
+export const OPENCODE_SANDBOX_CAPABILITIES = [
+  'agent.session.create',
+  'agent.session.resume',
+  'agent.prompt',
+  'agent.event.stream',
+  'agent.status',
+  'agent.health',
+] as const
+
+export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
+  readonly kind = 'opencode'
+  readonly displayName = 'OpenCode'
+  readonly capabilities = OPENCODE_SANDBOX_CAPABILITIES
+  private readonly credentialCache = new Map<string, { readonly checkedAt: number; readonly credential: SandboxCredential }>()
+
+  credentialRef(sandboxName: string): string {
+    return `sandbox-exec:${sandboxName}:${SANDBOX_CREDENTIAL_PATH}`
+  }
+
+  async readCredential(broker: SandboxBrokerClient, sandboxName: string): Promise<SandboxCredential> {
+    const cache = this.credentialCache.get(sandboxName)
+    if (cache !== undefined && Date.now() - cache.checkedAt < 10_000) return cache.credential
+    const result = await broker.exec(sandboxName, {
+      command: ['sh', '-lc', `test -f ${SANDBOX_CREDENTIAL_PATH} && cat ${SANDBOX_CREDENTIAL_PATH}`],
+      cwd: '/workspace',
+      timeoutMs: 5_000,
+    })
+    if (result.exitCode !== 0) {
+      throw new Error(`OpenCode credential is not available yet in ${sandboxName}: ${result.stderr.trim() || `exit ${String(result.exitCode)}`}`)
+    }
+    const parsed = JSON.parse(result.stdout) as { password?: unknown; version?: unknown }
+    if (typeof parsed.password !== 'string' || parsed.password === '') {
+      throw new Error(`OpenCode service credential is invalid in ${sandboxName}`)
+    }
+    const credential = {
+      password: parsed.password,
+      ...(typeof parsed.version === 'string' ? { version: parsed.version } : {}),
+    }
+    this.credentialCache.set(sandboxName, { checkedAt: Date.now(), credential })
+    return credential
+  }
+
+  async health(context: SandboxDriverContext): Promise<SandboxDriverHealth> {
+    const { sandbox, broker } = context
+    if (sandbox.status !== 'running') {
+      return { ok: false, detail: `sandbox is ${sandbox.status}`, checkedAt: Date.now() }
+    }
+    const endpoint = sandbox.agentRuntime?.endpoint
+    if (endpoint === undefined) {
+      return { ok: false, detail: 'OpenCode endpoint is not published yet', checkedAt: Date.now() }
+    }
+    try {
+      const credential = await this.readCredential(broker, sandbox.name)
+      const response = await fetch(`${endpoint}${sandbox.agentRuntime?.healthPath ?? '/api/info'}`, {
+        headers: {
+          accept: 'application/json',
+          authorization: `Basic ${Buffer.from(`opencode:${credential.password}`, 'utf8').toString('base64')}`,
+        },
+        signal: AbortSignal.timeout(3_000),
+        redirect: 'error',
+      })
+      if (!response.ok) {
+        return {
+          ok: false,
+          detail: response.status === 401 ? 'OpenCode authentication failed' : `OpenCode HTTP ${String(response.status)}`,
+          checkedAt: Date.now(),
+        }
+      }
+      const info = await response.json().catch(() => undefined) as { version?: unknown } | undefined
+      const version = typeof info?.version === 'string' ? info.version : credential.version
+      return { ok: true, ...(version === undefined ? {} : { version }), checkedAt: Date.now() }
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : String(error), checkedAt: Date.now() }
+    }
+  }
+
+  async createAdapter(context: SandboxDriverContext): Promise<AgentAdapter> {
+    const endpoint = context.sandbox.agentRuntime?.endpoint
+    if (endpoint === undefined) throw new Error(`sandbox agent endpoint is not available: ${context.sandbox.name}`)
+    const credential = await this.readCredential(context.broker, context.sandbox.name)
+    return new OpenCodeAgentAdapter({
+      baseUrl: endpoint,
+      username: 'opencode',
+      credential: credential.password,
+    })
+  }
+
+  async diagnostics(context: SandboxDriverAgentContext): Promise<SandboxDriverDiagnostics> {
+    const { sandbox, broker, agent } = context
+    const checks: AgentDiagnosticCheckView[] = []
+    let credentialAvailable = false
+    let password: string | undefined
+    let endpoint = agent.endpoint ?? sandbox.agentRuntime?.endpoint
+    try {
+      const credential = await this.readCredential(broker, sandbox.name)
+      password = credential.password
+      credentialAvailable = true
+    } catch (error) {
+      checks.push({
+        id: 'credential',
+        status: 'fail',
+        label: 'credential cannot be read',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+    if (credentialAvailable) checks.push({ id: 'credential', status: 'ok', label: 'credential reference is readable' })
+
+    let info: Record<string, unknown> | undefined
+    const models: AgentModelOptionView[] = []
+    if (endpoint !== undefined && password !== undefined) {
+      try {
+        const auth = `Basic ${Buffer.from(`opencode:${password}`, 'utf8').toString('base64')}`
+        const response = await fetch(`${endpoint}${sandbox.agentRuntime?.healthPath ?? '/api/info'}`, {
+          headers: { accept: 'application/json', authorization: auth },
+          signal: AbortSignal.timeout(5_000),
+          redirect: 'error',
+        })
+        if (!response.ok) throw new Error(`OpenCode HTTP ${String(response.status)}`)
+        const body = await response.json() as unknown
+        info = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {}
+        checks.push({ id: 'endpoint', status: 'ok', label: 'OpenCode endpoint is reachable' })
+      } catch (error) {
+        checks.push({
+          id: 'endpoint', status: 'fail', label: 'OpenCode endpoint is not reachable',
+          detail: error instanceof Error ? error.message : String(error),
+        })
+      }
+      if (checks.find(check => check.id === 'endpoint')?.status === 'ok') {
+        try {
+          const auth = `Basic ${Buffer.from(`opencode:${password}`, 'utf8').toString('base64')}`
+          const response = await fetch(`${endpoint}/api/model`, {
+            headers: { accept: 'application/json', authorization: auth },
+            signal: AbortSignal.timeout(5_000),
+            redirect: 'error',
+          })
+          if (!response.ok) throw new Error(`OpenCode model endpoint HTTP ${String(response.status)}`)
+          const body = await response.json() as { data?: readonly Record<string, unknown>[] }
+          for (const item of body.data ?? []) {
+            if (typeof item.providerID !== 'string' || typeof item.modelID !== 'string') continue
+            models.push({
+              providerId: item.providerID,
+              modelId: item.modelID,
+              ...(typeof item.name === 'string' ? { name: item.name } : {}),
+              variants: Array.isArray(item.variants)
+                ? item.variants.flatMap(variant => {
+                    if (typeof variant === 'string') return [variant]
+                    if (typeof variant === 'object' && variant !== null && typeof (variant as { id?: unknown }).id === 'string') {
+                      return [(variant as { id: string }).id]
+                    }
+                    return []
+                  })
+                : [],
+            })
+          }
+          checks.push({
+            id: 'models',
+            status: models.length > 0 ? 'ok' : 'fail',
+            label: models.length > 0 ? `${String(models.length)} models are available` : 'no models are available',
+            ...(models.length === 0 ? { detail: 'Configure an OpenCode provider/auth inside the sandbox home, then restart the agent service.' } : {}),
+          })
+        } catch (error) {
+          checks.push({
+            id: 'models', status: 'fail', label: 'model catalog is unavailable',
+            detail: error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
+    } else {
+      checks.push({ id: 'endpoint', status: 'fail', label: 'agent endpoint is unavailable' })
+    }
+    return {
+      credentialAvailable,
+      checks,
+      models,
+      modelDiscovery: true,
+      ...(info === undefined ? {} : { info }),
+    }
+  }
+}

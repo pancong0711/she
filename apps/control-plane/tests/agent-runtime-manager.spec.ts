@@ -157,7 +157,7 @@ describe('AgentRuntimeManager', () => {
       info: { adapter: 'qwen-code', version: '0.29.1', runtime: 'command' },
     })
     expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
-      ['runtime', 'ok'], ['enabled', 'ok'], ['credential', 'ok'], ['models', 'warn'], ['configured_model', 'warn'],
+      ['credential', 'ok'], ['enabled', 'ok'], ['runtime', 'ok'], ['models', 'warn'], ['configured_model', 'warn'],
     ])
   })
 

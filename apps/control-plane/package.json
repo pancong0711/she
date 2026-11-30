@@ -1,6 +1,6 @@
 {
   "name": "@she/control-plane",
-  "version": "0.3.29",
+  "version": "0.3.30",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -24,7 +24,8 @@
     "@she/client": "workspace:*",
     "@she/store-sqlite": "workspace:*",
     "@she/agent-opencode": "workspace:*",
-    "@she/agent-qwen-code": "workspace:*"
+    "@she/agent-qwen-code": "workspace:*",
+    "@she/agent-sdk": "workspace:*"
   },
   "bin": {
     "she-control-plane": "./dist/main.js"

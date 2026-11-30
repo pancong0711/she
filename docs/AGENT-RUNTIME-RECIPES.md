@@ -223,6 +223,24 @@ Agent Runtime Recipe
   → 多 sandbox agent 协同
 ```
 
+## 7.1 Driver 模块边界
+
+```text
+apps/control-plane/src/agent-runtime-manager.ts
+  Agent Registry / registration persistence / host runtime / routing
+
+apps/control-plane/src/agent-runtime/driver.ts
+  SandboxAgentRuntimeDriver contract
+
+apps/control-plane/src/agent-runtime/opencode-driver.ts
+  OpenCode HTTP runtime + service credential + /api/model diagnostics
+
+apps/control-plane/src/agent-runtime/qwen-code-driver.ts
+  Qwen Code command runtime + broker exec diagnostics
+```
+
+新增 agent 时应新增 driver 与 recipe，而不是继续在 manager 中增加大段 `if (kind === ...)`。
+
 ## 8. 验收
 
 - [x] Node full / Ubuntu / slim / Alpine 的 shell/工具差异有文档；

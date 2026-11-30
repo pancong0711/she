@@ -1,10 +1,23 @@
 /** Resolve host and sandbox agent instances into live AgentAdapter runtimes. */
 
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
-import { QwenCodeAgentAdapter } from '@she/agent-qwen-code'
+import type { AgentAdapter } from '@she/agent-sdk'
 import type { SandboxBrokerClient } from '@she/client'
-import type { AgentDiagnosticCheckView, AgentDiagnosticsView, AgentInstanceView, AgentModelOptionView, AgentModelRef, SandboxView, UpdateAgentRegistrationRequest } from '@she/protocol'
+import type {
+  AgentDiagnosticCheckView,
+  AgentDiagnosticsView,
+  AgentInstanceView,
+  AgentModelOptionView,
+  AgentModelRef,
+  SandboxView,
+  UpdateAgentRegistrationRequest,
+} from '@she/protocol'
 import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
+import {
+  OpenCodeSandboxDriver,
+  QwenCodeSandboxDriver,
+  type SandboxAgentRuntimeDriver,
+} from './agent-runtime/index.js'
 
 export const HOST_OPENCODE_AGENT_ID = 'host:opencode-default'
 
@@ -18,12 +31,12 @@ export interface HostAgentRuntimeConfig {
 
 export interface ResolvedAgentRuntime {
   readonly agentId: string
-  readonly agent: OpenCodeAgentAdapter | QwenCodeAgentAdapter
+  readonly agent: AgentAdapter
   readonly workspaceKey: string
   readonly workspacePath: string
   readonly sandboxName?: string
   readonly model?: AgentModelRef
-  /** Sandbox agents use their in-container OpenCode config instead of host model. */
+  /** Sandbox agents use their in-container agent config instead of host model. */
   readonly ignoreDefaultModel?: boolean
 }
 
@@ -32,17 +45,19 @@ interface SandboxCredential {
   readonly version?: string
 }
 
-const SANDBOX_CREDENTIAL_PATH = '/home/agent/.local/state/opencode/service.json'
-
 export class AgentRuntimeManager {
   private readonly sandboxHealthCache = new Map<string, { readonly checkedAt: number; readonly view: AgentInstanceView }>()
+  private readonly sandboxDrivers: ReadonlyMap<string, SandboxAgentRuntimeDriver>
 
   constructor(
     private readonly host: HostAgentRuntimeConfig,
     private readonly broker: SandboxBrokerClient | undefined,
     private readonly registrations?: AgentRegistrationRepository,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    const drivers: readonly SandboxAgentRuntimeDriver[] = [new OpenCodeSandboxDriver(), new QwenCodeSandboxDriver()]
+    this.sandboxDrivers = new Map(drivers.map(driver => [driver.kind, driver]))
+  }
 
   private async configuredModel(agentId: string, fallback?: AgentModelRef): Promise<AgentModelRef | undefined> {
     const registration = this.registrations === undefined ? undefined : await this.registrations.get(agentId)
@@ -154,9 +169,7 @@ export class AgentRuntimeManager {
     const { metadata: _previousMetadata, ...base } = current
     await this.registrations.save({
       ...base,
-      ...(input.displayName === undefined
-        ? {}
-        : { displayName: input.displayName?.trim() || current.displayName }),
+      ...(input.displayName === undefined ? {} : { displayName: input.displayName?.trim() || current.displayName }),
       ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
       ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
       updatedAt: this.now(),
@@ -188,6 +201,7 @@ export class AgentRuntimeManager {
 
   private registrationOf(view: AgentInstanceView, existing: AgentRegistration | undefined): AgentRegistration {
     const now = this.now()
+    const driver = this.sandboxDrivers.get(view.kind)
     return {
       id: view.id,
       displayName: view.displayName,
@@ -198,13 +212,9 @@ export class AgentRuntimeManager {
       ...(view.sandboxName === undefined ? {} : { sandboxName: view.sandboxName }),
       ...(view.workspaceKey === undefined ? {} : { workspaceKey: view.workspaceKey }),
       ...(view.runtime === 'sandbox'
-        ? (view.sandboxName === undefined
+        ? (view.sandboxName === undefined || driver === undefined
             ? {}
-            : {
-                credentialRef: view.kind === 'qwen-code'
-                  ? `sandbox-home:${view.sandboxName}:/home/agent/.qwen`
-                  : `sandbox-exec:${view.sandboxName}:${SANDBOX_CREDENTIAL_PATH}`,
-              })
+            : { credentialRef: driver.credentialRef(view.sandboxName) })
         : { credentialRef: this.host.credentialFile }),
       capabilities: view.capabilities,
       health: view.health,
@@ -270,82 +280,56 @@ export class AgentRuntimeManager {
     }
   }
 
-  private qwenAdapter(sandboxName: string, model?: AgentModelRef): QwenCodeAgentAdapter {
-    if (this.broker === undefined) throw new Error('sandbox broker is not configured')
-    const broker = this.broker
-    return new QwenCodeAgentAdapter({
-      exec: async request => await broker.exec(sandboxName, request),
-      ...(model === undefined ? {} : { model }),
-    })
-  }
-
   private async sandboxView(sandbox: SandboxView): Promise<AgentInstanceView> {
     const runtime = sandbox.agentRuntime
     if (runtime === undefined) throw new Error(`sandbox has no agent runtime: ${sandbox.name}`)
     const id = `sandbox:${sandbox.name}:${runtime.kind}`
     const cache = this.sandboxHealthCache.get(id)
     if (cache !== undefined && Date.now() - cache.checkedAt < 10_000) return cache.view
-    let health: AgentInstanceView['health'] = sandbox.status === 'running' ? 'unknown' : 'unhealthy'
-    let detail: string | undefined
-    let version: string | undefined
-    let lastCheckedAt: number | undefined
-    let capabilities: readonly string[] = ['agent.session.create', 'agent.session.resume', 'agent.prompt', 'agent.event.stream', 'agent.status', 'agent.health']
-
-    if (sandbox.status === 'running' && runtime.kind === 'qwen-code') {
-      const adapter = this.qwenAdapter(sandbox.name)
-      const result = await adapter.health()
-      health = result.ok ? 'healthy' : 'unhealthy'
-      detail = result.detail
-      version = result.version
-      lastCheckedAt = result.checkedAt
-      capabilities = [...adapter.descriptor.capabilities.values]
-    } else if (runtime.endpoint !== undefined && sandbox.status === 'running') {
-      try {
-        const credential = await this.readSandboxCredential(sandbox.name)
-        const response = await fetch(`${runtime.endpoint}${runtime.healthPath ?? '/api/info'}`, {
-          headers: {
-            accept: 'application/json',
-            authorization: `Basic ${Buffer.from(`opencode:${credential.password}`, 'utf8').toString('base64')}`,
-          },
-          signal: AbortSignal.timeout(3_000),
-          redirect: 'error',
-        })
-        if (response.ok) {
-          const info = await response.json().catch(() => undefined) as { version?: unknown } | undefined
-          health = 'healthy'
-          if (typeof info?.version === 'string') version = info.version
-          else if (credential.version !== undefined) version = credential.version
-        } else {
-          health = response.status === 401 ? 'unhealthy' : 'degraded'
-          detail = response.status === 401
-            ? 'OpenCode authentication failed'
-            : `OpenCode HTTP ${String(response.status)}`
-        }
-      } catch (error) {
-        detail = error instanceof Error ? error.message : String(error)
+    const driver = this.sandboxDrivers.get(runtime.kind)
+    if (driver === undefined || this.broker === undefined) {
+      const detail = this.broker === undefined ? 'sandbox broker is not configured' : `unsupported agent runtime kind: ${runtime.kind}`
+      const view: AgentInstanceView = {
+        id,
+        displayName: `${sandbox.name} · ${runtime.kind}`,
+        kind: runtime.kind,
+        adapterId: runtime.kind,
+        runtime: 'sandbox',
+        ...(runtime.endpoint === undefined ? {} : { endpoint: runtime.endpoint }),
+        sandboxName: sandbox.name,
+        workspaceKey: 'workspace',
+        health: 'unhealthy',
+        enabled: false,
+        detail,
+        capabilities: [],
       }
-      lastCheckedAt = Date.now()
-    } else if (runtime.endpoint === undefined && runtime.mode !== 'command') {
-      detail = 'agent port is not published yet'
+      this.sandboxHealthCache.set(id, { checkedAt: Date.now(), view })
+      return view
     }
-    const displayName = runtime.kind === 'qwen-code'
-      ? `${sandbox.name} · Qwen Code`
-      : `${sandbox.name} · ${runtime.kind === 'opencode' ? 'OpenCode' : runtime.kind}`
+    const model = await this.configuredModel(id)
+    const context = {
+      sandbox,
+      broker: this.broker,
+      ...(model === undefined ? {} : { model }),
+    }
+    const health = sandbox.status === 'running'
+      ? await driver.health(context)
+      : { ok: false, detail: `sandbox is ${sandbox.status}`, checkedAt: Date.now() }
     const view: AgentInstanceView = {
       id,
-      displayName,
+      displayName: `${sandbox.name} · ${driver.displayName}`,
       kind: runtime.kind,
       adapterId: runtime.kind,
       runtime: 'sandbox',
       ...(runtime.endpoint === undefined ? {} : { endpoint: runtime.endpoint }),
       sandboxName: sandbox.name,
       workspaceKey: 'workspace',
-      health,
-      enabled: health === 'healthy',
-      ...(version === undefined ? {} : { version }),
-      ...(detail === undefined ? {} : { detail }),
-      capabilities,
-      ...(lastCheckedAt === undefined ? {} : { lastCheckedAt }),
+      health: health.ok ? 'healthy' : 'unhealthy',
+      enabled: health.ok,
+      ...(health.version === undefined ? {} : { version: health.version }),
+      ...(health.detail === undefined ? {} : { detail: health.detail }),
+      capabilities: [...driver.capabilities],
+      ...(health.checkedAt === undefined ? {} : { lastCheckedAt: health.checkedAt }),
     }
     this.sandboxHealthCache.set(id, { checkedAt: Date.now(), view })
     return view
@@ -359,57 +343,141 @@ export class AgentRuntimeManager {
     if (sandbox === undefined) throw new Error(`sandbox not found: ${sandboxName}`)
     const runtime = sandbox.agentRuntime
     if (runtime === undefined) throw new Error(`sandbox agent runtime is not available: ${sandboxName}`)
+    const driver = this.sandboxDrivers.get(kind)
+    if (driver === undefined || runtime.kind !== kind) throw new Error(`unsupported sandbox agent runtime: ${kind}`)
     const model = await this.configuredModel(agentId)
-    if (runtime.kind === 'qwen-code') {
-      return {
-        agentId,
-        agent: this.qwenAdapter(sandboxName, model),
-        workspaceKey: 'workspace',
-        workspacePath: '/workspace',
-        sandboxName,
-        ...(model === undefined ? {} : { model }),
-      }
-    }
-    if (runtime.kind !== 'opencode' || runtime.endpoint === undefined) {
-      throw new Error(`unsupported sandbox agent runtime: ${runtime.kind}`)
-    }
-    const credential = await this.readSandboxCredential(sandboxName)
+    const agent = await driver.createAdapter({
+      sandbox,
+      broker: this.broker,
+      ...(model === undefined ? {} : { model }),
+    })
     return {
       agentId,
-      agent: new OpenCodeAgentAdapter({
-        baseUrl: runtime.endpoint,
-        username: 'opencode',
-        credential: credential.password,
-      }),
+      agent,
       workspaceKey: 'workspace',
       workspacePath: '/workspace',
       sandboxName,
-      ...(model === undefined ? { ignoreDefaultModel: true } : { model }),
+      ...(model === undefined ? {} : { model }),
     }
   }
 
   async diagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined> {
     const agent = await this.get(agentId)
     if (agent === undefined) return undefined
-    if (agent.runtime === 'sandbox' && agent.kind === 'qwen-code') return await this.qwenDiagnostics(agent)
+    return agent.runtime === 'sandbox' ? await this.sandboxDiagnostics(agent) : await this.hostDiagnostics(agent)
+  }
+
+  private async sandboxDiagnostics(agent: AgentInstanceView): Promise<AgentDiagnosticsView> {
+    if (agent.sandboxName === undefined || this.broker === undefined) {
+      return {
+        agent,
+        credentialAvailable: false,
+        models: [],
+        checks: [
+          { id: 'credential', status: 'fail', label: 'sandbox broker is not configured' },
+          { id: 'enabled', status: agent.enabled ? 'ok' : 'warn', label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user' },
+        ],
+        checkedAt: this.now(),
+      }
+    }
+    const sandbox = await this.broker.inspect(agent.sandboxName)
+    if (sandbox?.agentRuntime === undefined) {
+      throw new Error(`sandbox agent runtime is not available: ${agent.sandboxName}`)
+    }
+    const driver = this.sandboxDrivers.get(agent.kind)
+    if (driver === undefined) {
+      return {
+        agent,
+        credentialAvailable: false,
+        models: [],
+        checks: [
+          { id: 'credential', status: 'fail', label: `unsupported agent runtime kind: ${agent.kind}` },
+          { id: 'enabled', status: agent.enabled ? 'ok' : 'warn', label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user' },
+        ],
+        checkedAt: this.now(),
+      }
+    }
+    const model = await this.configuredModel(agent.id, agent.model)
+    const result = await driver.diagnostics({
+      sandbox,
+      broker: this.broker,
+      agent,
+      ...(model === undefined ? {} : { model }),
+    })
+    const checks: AgentDiagnosticCheckView[] = [...result.checks]
+    checks.splice(Math.min(1, checks.length), 0, {
+      id: 'enabled',
+      status: agent.enabled ? 'ok' : 'warn',
+      label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user',
+    })
+    if (!result.modelDiscovery && !checks.some(check => check.id === 'models')) {
+      checks.push({
+        id: 'models',
+        status: 'warn',
+        label: 'model discovery is not available for this runtime',
+        detail: 'The agent uses its sandbox-native default model unless a non-secret SHE model override is configured.',
+      })
+    }
+    this.appendConfiguredModelCheck(checks, agent, result.models, result.modelDiscovery)
+    return {
+      agent,
+      credentialAvailable: result.credentialAvailable,
+      ...(result.info === undefined ? {} : { info: result.info }),
+      models: result.models,
+      checks,
+      checkedAt: this.now(),
+    }
+  }
+
+  private appendConfiguredModelCheck(
+    checks: AgentDiagnosticCheckView[],
+    agent: AgentInstanceView,
+    models: readonly AgentModelOptionView[],
+    modelDiscovery: boolean,
+  ): void {
+    const selectedModel = agent.model ?? (agent.runtime === 'host' ? this.host.model : undefined)
+    if (selectedModel === undefined) {
+      checks.push({
+        id: 'configured_model',
+        status: 'warn',
+        label: 'no per-agent model override is configured',
+        detail: modelDiscovery
+          ? 'New sessions fall back to the agent config. Configure auth/models inside the sandbox, or choose a model in Agents diagnostics.'
+          : 'New sessions use the sandbox agent default model; model discovery is not available for this runtime.',
+      })
+      return
+    }
+    if (!modelDiscovery) {
+      checks.push({
+        id: 'configured_model',
+        status: 'warn',
+        label: `configured model uses agent-native override: ${selectedModel.providerId}/${selectedModel.modelId}`,
+        detail: 'Model discovery is unavailable; verify the model ID against the sandbox provider configuration.',
+      })
+      return
+    }
+    const found = models.some(model => model.providerId === selectedModel.providerId && model.modelId === selectedModel.modelId)
+    checks.push({
+      id: 'configured_model',
+      status: found ? 'ok' : 'warn',
+      label: found
+        ? `configured model is available: ${selectedModel.providerId}/${selectedModel.modelId}${selectedModel.variant === undefined ? '' : ` · ${selectedModel.variant}`}`
+        : `configured model is not listed: ${selectedModel.providerId}/${selectedModel.modelId}`,
+      ...(agent.runtime === 'sandbox'
+        ? { detail: 'New sandbox AgentSessions use this SHE model selection; existing agent sessions may keep their previous model.' }
+        : {}),
+    })
+  }
+
+  private async hostDiagnostics(agent: AgentInstanceView): Promise<AgentDiagnosticsView> {
     const checks: AgentDiagnosticCheckView[] = []
     let credentialAvailable = false
     let password: string | undefined
-    let endpoint = agent.endpoint
     let credentialError: string | undefined
     try {
-      if (agent.runtime === 'sandbox') {
-        if (agent.sandboxName === undefined || this.broker === undefined) throw new Error('sandbox broker is not configured')
-        const sandbox = await this.broker.inspect(agent.sandboxName)
-        endpoint = sandbox?.agentRuntime?.endpoint ?? endpoint
-        const credential = await this.readSandboxCredential(agent.sandboxName)
-        password = credential.password
-        credentialAvailable = true
-      } else {
-        const credential = await this.readHostCredential()
-        password = credential.password
-        credentialAvailable = true
-      }
+      const credential = await this.readHostCredential()
+      password = credential.password
+      credentialAvailable = true
     } catch (error) {
       credentialError = error instanceof Error ? error.message : String(error)
     }
@@ -424,91 +492,65 @@ export class AgentRuntimeManager {
       status: agent.enabled ? 'ok' : 'warn',
       label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user',
     })
-
     let info: Record<string, unknown> | undefined
     const models: AgentModelOptionView[] = []
-    if (endpoint !== undefined && password !== undefined) {
+    try {
+      const auth = `Basic ${Buffer.from(`${this.host.username}:${password ?? ''}`, 'utf8').toString('base64')}`
+      const response = await fetch(`${this.host.endpoint}/api/info`, {
+        headers: { accept: 'application/json', authorization: auth },
+        signal: AbortSignal.timeout(5_000),
+        redirect: 'error',
+      })
+      if (!response.ok) throw new Error(`OpenCode HTTP ${String(response.status)}`)
+      const body = await response.json() as unknown
+      info = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {}
+      checks.push({ id: 'endpoint', status: 'ok', label: 'OpenCode endpoint is reachable' })
+    } catch (error) {
+      checks.push({
+        id: 'endpoint', status: 'fail', label: 'OpenCode endpoint is not reachable',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+    if (checks.find(check => check.id === 'endpoint')?.status === 'ok') {
       try {
-        const auth = `Basic ${Buffer.from(`opencode:${password}`, 'utf8').toString('base64')}`
-        const infoResponse = await fetch(`${endpoint}/api/info`, {
+        const auth = `Basic ${Buffer.from(`${this.host.username}:${password ?? ''}`, 'utf8').toString('base64')}`
+        const response = await fetch(`${this.host.endpoint}/api/model`, {
           headers: { accept: 'application/json', authorization: auth },
           signal: AbortSignal.timeout(5_000),
           redirect: 'error',
         })
-        if (!infoResponse.ok) throw new Error(`OpenCode HTTP ${String(infoResponse.status)}`)
-        const body = await infoResponse.json() as unknown
-        info = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {}
-        checks.push({ id: 'endpoint', status: 'ok', label: 'OpenCode endpoint is reachable' })
+        if (!response.ok) throw new Error(`OpenCode model endpoint HTTP ${String(response.status)}`)
+        const body = await response.json() as { data?: readonly Record<string, unknown>[] }
+        for (const item of body.data ?? []) {
+          if (typeof item.providerID !== 'string' || typeof item.modelID !== 'string') continue
+          models.push({
+            providerId: item.providerID,
+            modelId: item.modelID,
+            ...(typeof item.name === 'string' ? { name: item.name } : {}),
+            variants: Array.isArray(item.variants)
+              ? item.variants.flatMap(variant => {
+                  if (typeof variant === 'string') return [variant]
+                  if (typeof variant === 'object' && variant !== null && typeof (variant as { id?: unknown }).id === 'string') {
+                    return [(variant as { id: string }).id]
+                  }
+                  return []
+                })
+              : [],
+          })
+        }
+        checks.push({
+          id: 'models',
+          status: models.length > 0 ? 'ok' : 'fail',
+          label: models.length > 0 ? `${String(models.length)} models are available` : 'no models are available',
+        })
       } catch (error) {
         checks.push({
-          id: 'endpoint', status: 'fail', label: 'OpenCode endpoint is not reachable',
+          id: 'models', status: 'fail', label: 'model catalog is unavailable',
           detail: error instanceof Error ? error.message : String(error),
         })
       }
-      if (checks.find(check => check.id === 'endpoint')?.status === 'ok') {
-        try {
-          const auth = `Basic ${Buffer.from(`opencode:${password}`, 'utf8').toString('base64')}`
-          const response = await fetch(`${endpoint}/api/model`, {
-            headers: { accept: 'application/json', authorization: auth },
-            signal: AbortSignal.timeout(5_000),
-            redirect: 'error',
-          })
-          if (!response.ok) throw new Error(`OpenCode model endpoint HTTP ${String(response.status)}`)
-          const body = await response.json() as { data?: readonly Record<string, unknown>[] }
-          for (const item of body.data ?? []) {
-            if (typeof item.providerID !== 'string' || typeof item.modelID !== 'string') continue
-            models.push({
-              providerId: item.providerID,
-              modelId: item.modelID,
-              ...(typeof item.name === 'string' ? { name: item.name } : {}),
-              variants: Array.isArray(item.variants)
-                ? item.variants.flatMap(variant => {
-                    if (typeof variant === 'string') return [variant]
-                    if (typeof variant === 'object' && variant !== null && typeof (variant as { id?: unknown }).id === 'string') {
-                      return [(variant as { id: string }).id]
-                    }
-                    return []
-                  })
-                : [],
-            })
-          }
-          checks.push({
-            id: 'models',
-            status: models.length > 0 ? 'ok' : 'fail',
-            label: models.length > 0 ? `${String(models.length)} models are available` : 'no models are available',
-            ...(models.length === 0 ? { detail: 'Configure an OpenCode provider/auth inside the sandbox home, then restart the agent service.' } : {}),
-          })
-        } catch (error) {
-          checks.push({
-            id: 'models', status: 'fail', label: 'model catalog is unavailable',
-            detail: error instanceof Error ? error.message : String(error),
-          })
-        }
-      }
-    } else {
-      checks.push({ id: 'endpoint', status: 'fail', label: 'agent endpoint is unavailable' })
     }
-    const selectedModel = agent.model ?? (agent.runtime === 'host' ? this.host.model : undefined)
-    if (selectedModel !== undefined) {
-      const found = models.some(model => model.providerId === selectedModel.providerId && model.modelId === selectedModel.modelId)
-      checks.push({
-        id: 'configured_model',
-        status: found ? 'ok' : 'warn',
-        label: found
-          ? `configured model is available: ${selectedModel.providerId}/${selectedModel.modelId}${selectedModel.variant === undefined ? '' : ` · ${selectedModel.variant}`}`
-          : `configured model is not listed: ${selectedModel.providerId}/${selectedModel.modelId}`,
-        ...(agent.runtime === 'sandbox'
-          ? { detail: 'New sandbox AgentSessions use this SHE model selection; existing OpenCode sessions may keep their previous model.' }
-          : {}),
-      })
-    } else if (agent.runtime === 'sandbox') {
-      checks.push({
-        id: 'configured_model',
-        status: 'warn',
-        label: 'no per-agent model override is configured',
-        detail: 'New sessions fall back to the sandbox OpenCode config. Configure auth/models inside the sandbox, or choose a model in Agents diagnostics.',
-      })
-    }
+    this.appendConfiguredModelCheck(checks, agent, models, true)
     return {
       agent,
       credentialAvailable,
@@ -519,102 +561,11 @@ export class AgentRuntimeManager {
     }
   }
 
-  private async qwenDiagnostics(agent: AgentInstanceView): Promise<AgentDiagnosticsView> {
-    const checks: AgentDiagnosticCheckView[] = []
-    if (agent.sandboxName === undefined || this.broker === undefined) {
-      checks.push({ id: 'runtime', status: 'fail', label: 'sandbox broker is not configured' })
-      return { agent, credentialAvailable: false, models: [], checks, checkedAt: this.now() }
-    }
-    const adapter = this.qwenAdapter(agent.sandboxName, agent.model)
-    const health = await adapter.health()
-    checks.push({
-      id: 'runtime',
-      status: health.ok ? 'ok' : 'fail',
-      label: health.ok ? 'Qwen Code CLI is available' : 'Qwen Code CLI is unavailable',
-      ...(health.detail === undefined ? {} : { detail: health.detail }),
-    })
-    checks.push({
-      id: 'enabled',
-      status: agent.enabled ? 'ok' : 'warn',
-      label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user',
-    })
-    let credentialAvailable = false
-    try {
-      const authCheck = await this.broker.exec(agent.sandboxName, {
-        command: ['sh', '-lc', 'test -d /home/agent/.qwen || test -d /home/agent/.config/qwen'],
-        cwd: '/workspace',
-        timeoutMs: 5_000,
-      })
-      credentialAvailable = authCheck.exitCode === 0
-      checks.push({
-        id: 'credential',
-        status: credentialAvailable ? 'ok' : 'warn',
-        label: credentialAvailable ? 'Qwen Code auth directory is present' : 'Qwen Code auth has not been configured',
-        ...(credentialAvailable ? {} : { detail: 'Run Qwen Code auth inside the sandbox; SHE never reads provider secret values.' }),
-      })
-    } catch (error) {
-      checks.push({
-        id: 'credential', status: 'warn', label: 'Qwen Code auth could not be checked',
-        detail: error instanceof Error ? error.message : String(error),
-      })
-    }
-    checks.push({
-      id: 'models',
-      status: 'warn',
-      label: 'Qwen Code model discovery is not implemented',
-      detail: 'New sessions use Qwen Code defaults inside the sandbox. Non-secret SHE model override can be set but is not verified against a catalog.',
-    })
-    const selectedModel = agent.model
-    if (selectedModel !== undefined) {
-      checks.push({
-        id: 'configured_model',
-        status: 'warn',
-        label: `configured model uses --model: ${selectedModel.providerId}/${selectedModel.modelId}`,
-        detail: 'Qwen Code model discovery is unavailable; verify the model ID against the sandbox auth/provider configuration.',
-      })
-    } else {
-      checks.push({
-        id: 'configured_model',
-        status: 'warn',
-        label: 'no per-agent model override is configured',
-        detail: 'New sessions use the sandbox Qwen Code default model.',
-      })
-    }
-    return {
-      agent,
-      credentialAvailable,
-      info: { adapter: 'qwen-code', ...(health.version === undefined ? {} : { version: health.version }), runtime: 'command' },
-      models: [],
-      checks,
-      checkedAt: this.now(),
-    }
-  }
-
   private async readHostCredential(): Promise<SandboxCredential> {
     const { readFile } = await import('node:fs/promises')
     const parsed = JSON.parse(await readFile(this.host.credentialFile, 'utf8')) as { password?: unknown; version?: unknown }
     if (typeof parsed.password !== 'string' || parsed.password === '') {
       throw new Error('host OpenCode credential file has no password')
-    }
-    return {
-      password: parsed.password,
-      ...(typeof parsed.version === 'string' ? { version: parsed.version } : {}),
-    }
-  }
-
-  async readSandboxCredential(sandboxName: string): Promise<SandboxCredential> {
-    if (this.broker === undefined) throw new Error('sandbox broker is not configured')
-    const result = await this.broker.exec(sandboxName, {
-      command: ['sh', '-lc', `test -f ${SANDBOX_CREDENTIAL_PATH} && cat ${SANDBOX_CREDENTIAL_PATH}`],
-      cwd: '/workspace',
-      timeoutMs: 5_000,
-    })
-    if (result.exitCode !== 0) {
-      throw new Error(`OpenCode credential is not available yet in ${sandboxName}: ${result.stderr.trim() || `exit ${String(result.exitCode)}`}`)
-    }
-    const parsed = JSON.parse(result.stdout) as { password?: unknown; version?: unknown }
-    if (typeof parsed.password !== 'string' || parsed.password === '') {
-      throw new Error(`OpenCode service credential is invalid in ${sandboxName}`)
     }
     return {
       password: parsed.password,

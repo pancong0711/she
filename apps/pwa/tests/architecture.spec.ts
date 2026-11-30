@@ -85,6 +85,16 @@ describe('architecture boundaries', () => {
     expect(violations).toEqual([])
   })
 
+  it('keeps sandbox runtime drivers independent of the agent runtime manager', async () => {
+    const violations: string[] = []
+    for (const path of await sourceFiles(join(ROOT, 'apps/control-plane/src/agent-runtime'))) {
+      if ((await importsOf(path)).some(specifier => specifier.endsWith('/agent-runtime-manager.js') || specifier === '../agent-runtime-manager.js')) {
+        violations.push(relative(ROOT, path))
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
   it('keeps HTTP route modules independent of the server composition root', async () => {
     const violations: string[] = []
     for (const path of await sourceFiles(join(ROOT, 'apps/control-plane/src/routes'))) {
