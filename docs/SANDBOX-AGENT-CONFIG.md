@@ -58,7 +58,7 @@ Agents → 诊断 → 模型与思考强度
 - provider；
 - model；
 - variant（通常对应 thinking/reasoning 强度）；
-- 可选 effort。
+- 可选 effort；当前 OpenCode adapter 将 effort 作为 variant 的 fallback 别名。
 
 选择结果写入 `agent_registrations.metadata`，不包含 secret：
 

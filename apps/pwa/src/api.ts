@@ -527,10 +527,10 @@ export async function loadPlatformStatus(signal?: AbortSignal): Promise<Platform
 
 export const DEFAULT_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.38'
+export const COMPANION_RELEASE_VERSION = '0.7.39'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.38'
-export const COMPANION_RELEASE_TAG = 'v0.7.38-companion.1'
+export const COMPANION_MIN_VERSION = '0.7.39'
+export const COMPANION_RELEASE_TAG = 'v0.7.39-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const COMPANION_BUNDLE_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/she-companion-${COMPANION_RELEASE_VERSION}.tar.gz`

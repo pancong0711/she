@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added OpenCode effort→variant fallback so selected thinking intensity is applied to new sessions.
 - Added PWA sandbox lifecycle/destroy controls with preserve-data confirmation, workspace grant usage visibility, and per-agent model/variant/effort configuration.
 - Added savepoint-backed nested transactions, backup retention/offline restore, event inspector, task lease/lane visualization, agent/event deep links, and further PWA API/page modularization.
 - Extended UnitOfWork through worker/TopicQueue/TaskLifecycle/TaskRunner, added v6 aggregate relationship triggers, slow transaction stats, VACUUM INTO backups, v5→v6 migration tests, artifact/admin/gateway routes, and PWA jobs/updates/Packages modules.

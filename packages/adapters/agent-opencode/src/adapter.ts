@@ -162,7 +162,9 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
         model: {
           providerID: spec.model.providerId,
           id: spec.model.modelId,
-          ...(spec.model.variant === undefined ? {} : { variant: spec.model.variant }),
+          ...((spec.model.variant ?? spec.model.effort) === undefined
+            ? {}
+            : { variant: spec.model.variant ?? spec.model.effort }),
         },
       }),
       permissions: this.permissionRules,

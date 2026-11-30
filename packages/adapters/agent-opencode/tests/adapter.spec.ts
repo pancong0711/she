@@ -114,6 +114,14 @@ describe('OpenCodeAgentAdapter', () => {
     expect((createBody as { permissions: { action: string; resource: string; effect: string }[] }).permissions)
       .toContainEqual({ action: 'shell', resource: '*git commit*', effect: 'deny' })
 
+    await adapter.createSession({
+      adapterId: 'opencode',
+      sessionKey: 'topic-effort',
+      workspace: { key: 'workspace-1', path: dir },
+      model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', effort: 'high' },
+    })
+    expect(createBody).toMatchObject({ model: { variant: 'high' } })
+
     const events = await collect(adapter.prompt({
       promptId: 'prompt-1',
       sessionId: 'ses-1',
