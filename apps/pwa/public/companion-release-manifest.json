@@ -2,8 +2,8 @@
   "schema": 1,
   "name": "she-companion",
   "version": "0.7.39",
-  "commit": "30a734f355a3923317312617061faad1c8867e99",
-  "generatedAt": "2026-11-30T13:16:41.398Z",
+  "commit": "db2fdc60c8b68e0925902f2dc46298f9999486bf",
+  "generatedAt": "2026-11-30T13:16:58.658Z",
   "node": "^22.19.0 || >=24.0.0",
   "protocols": {
     "companionApi": "v1"
@@ -16,8 +16,8 @@
     "file": "she-companion-0.7.39.tar.gz",
     "url": "https://pancong0711.github.io/she/she-companion-0.7.39.tar.gz",
     "fallbackUrl": "https://github.com/pancong0711/she/releases/download/v0.7.39-companion.1/she-companion-0.7.39.tar.gz",
-    "bytes": 772036,
-    "sha256": "2940673b7dec2f9cb265d120be430cc227ca69d5382d0752de6be7cc3b72f4e0"
+    "bytes": 771971,
+    "sha256": "537374be17da1b0c44762e8a40e308069fb5004dfcdf8c830fe05dbd61ba827a"
   },
   "launcher": {
     "file": "she-launcher.mjs",
