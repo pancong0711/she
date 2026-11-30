@@ -42,6 +42,7 @@ import {
   getJson,
   getResult,
   isLocalOrigin,
+  localActionHeaders,
   mutateResult,
   setCompanionUrl,
 } from './api/http.js'
@@ -54,6 +55,7 @@ export {
   setCompanionUrl,
 } from './api/http.js'
 export * from './api/core.js'
+export * from './api/broker.js'
 export type {
   AgentDiagnosticsView,
   AgentInstanceView,
@@ -84,167 +86,6 @@ export type {
   UpdateScheduleRequest,
   UpdateTopicRequest,
 } from '@she/protocol'
-
-export interface SandboxResult {
-  readonly health: SandboxBrokerHealth
-  readonly sandboxes: readonly SandboxView[]
-}
-
-export async function loadSandboxes(signal?: AbortSignal): Promise<SandboxResult> {
-  const [health, sandboxes] = await Promise.all([
-    getJson<SandboxBrokerHealth>(`${brokerBase()}/v1/health`, signal),
-    getResult<readonly SandboxView[]>(`${brokerBase()}/v1/sandboxes`, signal),
-  ])
-  return { health, sandboxes }
-}
-
-export async function createSandbox(spec: SandboxSpec): Promise<SandboxView> {
-  const response = await fetch(`${apiBase()}${brokerBase()}/v1/sandboxes`, {
-    method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
-    body: JSON.stringify(spec),
-  })
-  const payload = await response.json() as { ok: boolean; value?: SandboxView; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `sandbox create failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
-export async function pullSandboxImage(
-  image: string,
-  onEvent?: (event: SandboxImagePullEvent) => void,
-  signal?: AbortSignal,
-): Promise<void> {
-  const response = await fetch(`${apiBase()}${brokerBase()}/v1/images/pull`, {
-    method: 'POST',
-    headers: { accept: 'application/x-ndjson', 'content-type': 'application/json' },
-    body: JSON.stringify({ image }),
-    cache: 'no-store',
-    ...(signal === undefined ? {} : { signal }),
-  })
-  if (!response.ok || response.body === null) {
-    throw new Error(`sandbox image pull failed: HTTP ${response.status}`)
-  }
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let newline = buffer.indexOf('\n')
-      while (newline >= 0) {
-        const line = buffer.slice(0, newline).trim()
-        buffer = buffer.slice(newline + 1)
-        if (line !== '') {
-          let event: SandboxImagePullEvent
-          try { event = JSON.parse(line) as SandboxImagePullEvent } catch {
-            throw new Error('invalid sandbox image pull progress event')
-          }
-          onEvent?.(event)
-          if (event.type === 'error') throw new Error(event.error.message)
-        }
-        newline = buffer.indexOf('\n')
-      }
-    }
-  } finally {
-    reader.releaseLock()
-  }
-}
-
-export async function execSandbox(name: string, request: SandboxExecRequest): Promise<SandboxExecResult> {
-  const response = await fetch(`${apiBase()}${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/exec`, {
-    method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
-    body: JSON.stringify(request),
-  })
-  const payload = await response.json() as { ok: boolean; value?: SandboxExecResult; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `sandbox exec failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
-export interface SandboxAgentRecipeCommand {
-  readonly command: readonly string[]
-  readonly cwd: string
-  readonly timeoutMs: number
-}
-
-export interface SandboxAgentRecipe {
-  readonly schema: 1
-  readonly id: string
-  readonly label: string
-  readonly description: string
-  readonly packageName: string
-  readonly version: string
-  readonly binary: string
-  readonly image: string
-  readonly networkMode: 'none' | 'egress'
-  readonly requirements: readonly string[]
-  readonly notes: readonly string[]
-  readonly knownVersions: readonly string[]
-  readonly install: SandboxAgentRecipeCommand
-  readonly verify: SandboxAgentRecipeCommand
-  readonly bootstrap: SandboxAgentRecipeCommand
-  readonly runtime?: {
-    readonly kind: string
-    readonly containerPort: number
-    readonly healthPath: string
-    readonly command: readonly string[]
-  }
-  readonly exampleCommand?: string
-  readonly installedVersions?: readonly { readonly version: string; readonly installedAt: number; readonly sandboxName?: string }[]
-}
-
-export interface SandboxAgentVersionResolution {
-  readonly schema: 1
-  readonly agentId: string
-  readonly packageName: string
-  readonly requested: string
-  readonly resolved: string
-  readonly exact: boolean
-  readonly fallback: boolean
-  readonly verified: boolean
-  readonly registry: string | null
-  readonly latest: string
-  readonly availableVersions: readonly string[]
-  readonly warning?: string
-  readonly recipe: SandboxAgentRecipe
-}
-
-export async function resolveSandboxAgentVersion(agentId: string, version: string, signal?: AbortSignal): Promise<SandboxAgentVersionResolution> {
-  const params = new URLSearchParams({ agentId, version })
-  const payload = await getJson<{ ok: boolean; value?: SandboxAgentVersionResolution; error?: { message?: string } }>(`/api/sandbox/agent-recipes/resolve?${params.toString()}`, signal)
-  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'agent version resolution failed')
-  return payload.value
-}
-
-export async function recordSandboxAgentInstall(input: { agentId: string; version: string; success: boolean; sandboxName?: string }): Promise<void> {
-  const response = await fetch(`${apiBase()}/api/sandbox/agent-recipes/record-install`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-    body: JSON.stringify(input),
-  })
-  const payload = await response.json() as { ok: boolean; error?: { message?: string } }
-  if (!response.ok || !payload.ok) throw new Error(payload.error?.message ?? `agent install record failed: HTTP ${response.status}`)
-}
-
-export async function loadSandboxAgentRecipes(signal?: AbortSignal): Promise<readonly SandboxAgentRecipe[]> {
-  const payload = await getJson<{ ok: boolean; value?: readonly SandboxAgentRecipe[]; error?: { message?: string } }>('/api/sandbox/agent-recipes', signal)
-  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'sandbox agent recipes unavailable')
-  return payload.value
-}
-
-export async function loadSandboxStats(name: string, signal?: AbortSignal): Promise<SandboxStats | undefined> {
-  const value = await getResult<SandboxStats | null>(
-    `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/stats`,
-    signal,
-  )
-  return value ?? undefined
-}
 
 export const INSTALL_COMMANDS = [
   'git clone https://github.com/pancong0711/she.git',
@@ -837,18 +678,14 @@ export interface CoreUpdateCheck {
 
 export const DEFAULT_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.33'
+export const COMPANION_RELEASE_VERSION = '0.7.34'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.33'
-export const COMPANION_RELEASE_TAG = 'v0.7.33-companion.1'
+export const COMPANION_MIN_VERSION = '0.7.34'
+export const COMPANION_RELEASE_TAG = 'v0.7.34-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const COMPANION_BUNDLE_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/she-companion-${COMPANION_RELEASE_VERSION}.tar.gz`
 export const COMPANION_INSTALLER_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/install-companion.sh`
-
-function localActionHeaders(): Record<string, string> {
-  return { accept: 'application/json', 'content-type': 'application/json', 'x-she-local-action': '1' }
-}
 
 export interface UpdateStatusItem {
   readonly manifestUrl: string

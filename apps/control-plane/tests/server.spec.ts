@@ -289,6 +289,7 @@ async function harness() {
     artifacts,
     artifactRoot,
     requestShutdown: () => { shutdownCalls += 1 },
+    storeIntegrity: () => ({ ok: true, checkedAt: 1_700_000_000_000, issues: [] }),
     eventPollIntervalMs: 5,
     heartbeatIntervalMs: 10_000,
     clock: { now: () => 1_700_000_000_000 },
@@ -510,6 +511,11 @@ describe('control-plane gateway.v1 server', () => {
     const { client } = await harness()
     await expect(client.tasks({ limit: 0 })).rejects.toMatchObject({ code: 'invalid_request' })
     await expect(client.schedules({ limit: 501 })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('exposes read-only store integrity diagnostics', async () => {
+    const { client } = await harness()
+    await expect(client.storeIntegrity()).resolves.toMatchObject({ ok: true, issues: [] })
   })
 
 })

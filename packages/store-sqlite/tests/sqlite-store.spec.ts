@@ -366,4 +366,18 @@ describe('SQLite store', () => {
     store.close()
   })
 
+  it('reports referential integrity issues without mutating data', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    expect(store.integrityReport()).toMatchObject({ ok: true, issues: [] })
+    await store.artifacts.save({
+      id: 'orphan-artifact', taskId: 'missing-task', kind: 'report', fileName: 'orphan.md',
+      bytes: 1, sha256: 'a'.repeat(64), storageRef: '.she/orphan.md', createdAt: 1,
+    })
+    const report = store.integrityReport()
+    expect(report.ok).toBe(false)
+    expect(report.issues).toContainEqual(expect.objectContaining({ check: 'artifacts.task_id', count: 1 }))
+    store.close()
+  })
+
 })

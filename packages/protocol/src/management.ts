@@ -304,3 +304,16 @@ export interface UpdateScheduleRequest {
   readonly priority?: 'interactive' | 'background' | 'batch'
   readonly risk?: 'read-only' | 'workspace-write' | 'network'
 }
+
+
+export interface StoreIntegrityIssueView {
+  readonly check: string
+  readonly count: number
+  readonly detail: string
+}
+
+export interface StoreIntegrityReportView {
+  readonly ok: boolean
+  readonly checkedAt: number
+  readonly issues: readonly StoreIntegrityIssueView[]
+}

@@ -88,6 +88,7 @@ SHE_SCHEDULER_LEASE_TTL_MS
 | GET | `/v1/sessions` | 按 topicId/agentId/conversationKey 查询 AgentSession |
 | GET | `/v1/artifacts?taskId=...` | 任务报告/产物元数据 |
 | GET | `/v1/artifacts/:id/download` | 下载任务报告/产物 |
+| GET | `/v1/admin/store-integrity` | SQLite 孤儿关系只读诊断 |
 | POST | `/v1/admin/shutdown` | 受 bearer token 保护的优雅停止；供 companion 接管外部/遗留 core |
 | GET | `/v1/events?cursor=evt:N` | NDJSON 事件流 |
 
@@ -162,7 +163,7 @@ workspace 只读视图不会修改权限。root、home 本身会标记 `leafAuth
 - 默认命令 help/list/status/submit/cancel；
 - 环境配置解析。
 
-当前全仓测试：`pnpm test` **55 files / 216 tests**（以实际输出为准）。
+当前全仓测试：`pnpm test` **55 files / 218 tests**（以实际输出为准）。
 
 ## 7. systemd user service 草案
 

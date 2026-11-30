@@ -412,6 +412,7 @@ async function main(): Promise<void> {
     requestShutdown: () => {
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), 250).unref()
     },
+    storeIntegrity: () => store.integrityReport(),
   })
   await server.start()
   if (scheduler !== undefined) {

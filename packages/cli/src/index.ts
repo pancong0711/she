@@ -303,6 +303,10 @@ async function main(): Promise<void> {
       output(options, 'status', health)
       return
     }
+    if (args[0] === 'store' && args[1] === 'integrity') {
+      output(options, 'store.integrity', await client.storeIntegrity())
+      return
+    }
     if (args[0] === 'topic' && args[1] === 'list') {
       const topics = await client.topics()
       output(options, 'topic.list', options.json ? topics : printHumanTopics(topics))

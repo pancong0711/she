@@ -134,6 +134,28 @@ export class SqliteStore {
     return new SqliteStore(db)
   }
 
+  /** Read-only referential integrity diagnostics for orphaned aggregate rows. */
+  integrityReport(): {
+    readonly ok: boolean
+    readonly checkedAt: number
+    readonly issues: readonly { readonly check: string; readonly count: number; readonly detail: string }[]
+  } {
+    const checks: readonly { readonly check: string; readonly sql: string; readonly detail: string }[] = [
+      { check: 'tasks.topic_id', sql: 'SELECT COUNT(*) AS count FROM tasks t LEFT JOIN topics p ON p.id = t.topic_id WHERE p.id IS NULL', detail: 'tasks reference a missing topic' },
+      { check: 'agent_sessions.topic_id', sql: 'SELECT COUNT(*) AS count FROM agent_sessions s LEFT JOIN topics p ON p.id = s.topic_id WHERE p.id IS NULL', detail: 'agent sessions reference a missing topic' },
+      { check: 'conversation_bindings.topic_id', sql: 'SELECT COUNT(*) AS count FROM conversation_bindings b LEFT JOIN topics p ON p.id = b.topic_id WHERE p.id IS NULL', detail: 'conversation bindings reference a missing topic' },
+      { check: 'schedules.topic_id', sql: 'SELECT COUNT(*) AS count FROM schedules s LEFT JOIN topics p ON p.id = s.topic_id WHERE p.id IS NULL', detail: 'schedules reference a missing topic' },
+      { check: 'schedule_runs.schedule_id', sql: 'SELECT COUNT(*) AS count FROM schedule_runs r LEFT JOIN schedules s ON s.id = r.schedule_id WHERE s.id IS NULL', detail: 'schedule runs reference a missing schedule' },
+      { check: 'artifacts.task_id', sql: 'SELECT COUNT(*) AS count FROM artifacts a LEFT JOIN tasks t ON t.id = a.task_id WHERE t.id IS NULL', detail: 'artifacts reference a missing task' },
+      { check: 'leases.task_id', sql: 'SELECT COUNT(*) AS count FROM leases l LEFT JOIN tasks t ON t.id = l.task_id WHERE t.id IS NULL', detail: 'leases reference a missing task' },
+    ]
+    const issues = checks.map(item => {
+      const row = this.db.prepare(item.sql).get() as { count: number }
+      return { check: item.check, count: row.count, detail: item.detail }
+    }).filter(item => item.count > 0)
+    return { ok: issues.length === 0, checkedAt: Date.now(), issues }
+  }
+
   /** Number of applied schema migrations, useful for `she doctor`. */
   schemaVersion(): number {
     const row = this.db.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get() as { count: number }

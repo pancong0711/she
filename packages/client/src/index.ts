@@ -16,6 +16,7 @@ import type {
   GatewayTaskSnapshot,
   GatewayWelcome,
   AgentDiagnosticsView,
+  StoreIntegrityReportView,
   AgentInstanceView,
   AgentRuntimeStatus,
   ArtifactListItem,
@@ -371,6 +372,11 @@ export class SheClient {
       contentType: typeof response.headers['content-type'] === 'string' ? response.headers['content-type'] : undefined,
       contentDisposition: typeof response.headers['content-disposition'] === 'string' ? response.headers['content-disposition'] : undefined,
     }
+  }
+
+  async storeIntegrity(signal?: AbortSignal): Promise<StoreIntegrityReportView> {
+    const response = await this.requestJson<unknown>('GET', '/v1/admin/store-integrity', undefined, signal)
+    return unwrapResult<StoreIntegrityReportView>(response, 'store integrity check failed')
   }
 
   async shutdown(): Promise<{ readonly shuttingDown: boolean }> {

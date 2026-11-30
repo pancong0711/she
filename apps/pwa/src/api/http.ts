@@ -85,3 +85,8 @@ export async function mutateResult<T>(method: 'POST' | 'PATCH' | 'DELETE', path:
   if (!response.ok || !payload.ok) throw new Error(payload.error?.message ?? `HTTP ${response.status}: request failed`)
   return payload.value as T
 }
+
+/** Headers required by companion local-action endpoints. */
+export function localActionHeaders(): Record<string, string> {
+  return { accept: 'application/json', 'content-type': 'application/json', 'x-she-local-action': '1' }
+}

@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added SQLite integrity diagnostics, `GET /v1/admin/store-integrity`, CLI `she store integrity`, ADR-0003 unit-of-work design, and PWA broker API domain split.
 - Split control-plane HTTP routes into topics/tasks/agents/schedules modules, reducing server.ts to ~679 lines and adding route-boundary architecture tests.
 - Added credential-operations policy and incident record after a temporary GitHub deploy key was created without prior approval; the key was removed and all repository deploy keys verified empty.
 - Added global optimization Wave 3 foundation: aggregate SQLite repository modules, SQL-level task/schedule pagination, topic count aggregations, PWA API http/core domains, and additional architecture boundary tests.

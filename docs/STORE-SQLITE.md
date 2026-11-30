@@ -159,3 +159,30 @@ she store migrate       # 显式迁移；默认启动时自动执行
 - T2.x：OpenCode adapter；
 - 将 SQLite store 注入 control-plane app 与 PWA API；
 - 增加 `she store info/check/backup` CLI 与 doctor 输出。
+
+
+## Integrity diagnostics and unit-of-work
+
+The SQLite store now exposes a read-only orphan report through:
+
+```text
+GET /v1/admin/store-integrity
+she store integrity
+```
+
+It checks:
+
+- tasks → topics;
+- agent_sessions → topics;
+- conversation_bindings → topics;
+- schedules → topics;
+- schedule_runs → schedules;
+- artifacts → tasks;
+- leases → tasks.
+
+This is a diagnostic, not a foreign-key constraint.
+
+Naive `BEGIN/COMMIT` around multiple async repository calls is intentionally avoided because
+the `DatabaseSync` connection is shared and other async requests can interleave at await
+boundaries. The planned transaction executor and repository migration are documented in
+`docs/ADR-0003-sqlite-unit-of-work.md`.

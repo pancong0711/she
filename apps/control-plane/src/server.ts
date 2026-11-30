@@ -37,6 +37,7 @@ import type {
   ScheduleRunView,
   ScheduleView,
   SheError,
+  StoreIntegrityReportView,
   RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
@@ -132,6 +133,7 @@ export interface ControlPlaneServerOptions {
   readonly artifacts?: ArtifactRepository
   readonly artifactRoot?: string
   readonly requestShutdown?: () => void
+  readonly storeIntegrity?: () => StoreIntegrityReportView | Promise<StoreIntegrityReportView>
 }
 
 const SYSTEM_CLOCK: Clock = { now: () => Date.now() }
@@ -337,6 +339,7 @@ export class ControlPlaneServer {
   private readonly artifacts: ArtifactRepository | undefined
   private readonly artifactRoot: string | undefined
   private readonly requestShutdown: (() => void) | undefined
+  private readonly storeIntegrity: (() => StoreIntegrityReportView | Promise<StoreIntegrityReportView>) | undefined
   private httpServer: Server | undefined
   private readonly streams = new Set<ServerResponse>()
 
@@ -363,6 +366,7 @@ export class ControlPlaneServer {
     this.artifacts = options.artifacts
     this.artifactRoot = options.artifactRoot
     this.requestShutdown = options.requestShutdown
+    this.storeIntegrity = options.storeIntegrity
     if (this.eventPollIntervalMs < 1) throw new Error('eventPollIntervalMs must be positive')
     if (this.eventBatchSize < 1) throw new Error('eventBatchSize must be positive')
   }
@@ -443,6 +447,14 @@ export class ControlPlaneServer {
         }
         jsonWrite(response, 200, resultOk({ shuttingDown: true }))
         this.requestShutdown()
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/v1/admin/store-integrity') {
+        if (this.storeIntegrity === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'store integrity diagnostics are not configured')))
+          return
+        }
+        jsonWrite(response, 200, resultOk(await this.storeIntegrity()))
         return
       }
       if (request.method === 'GET' && url.pathname === '/v1/artifacts') {

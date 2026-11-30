@@ -263,3 +263,5 @@
 - 2026-11-30：准备 companion 0.7.32 / core 0.3.18：SQLite aggregate repositories、SQL 分页、Topic 聚合统计、PWA API http/core 分域、架构边界测试扩展。Vitest 55 files / 215 tests。
 - 2026-11-30：control-plane routes 模块化：新增 routes/types、topics、tasks、agents、schedules，server.ts 约 1085→679 行；新增 route 不得依赖 server 的架构测试；记录临时 GitHub deploy key 事件并新增 docs/CREDENTIAL-OPERATIONS-LOG.md、SECURITY.md 明确授权规则。Vitest 55 files / 216 tests。
 - 2026-11-30：准备 companion 0.7.33 / core 0.3.19：control-plane routes 模块化、凭据操作事件记录与强制授权规则、route 边界测试。Vitest 55 files / 216 tests。
+- 2026-11-30：SQLite 增加 integrityReport 与 /v1/admin/store-integrity、CLI store integrity；新增 ADR-0003 明确 UnitOfWork/事务执行器设计，拒绝 naive BEGIN/COMMIT；PWA API 拆出 broker 域。Vitest 55 files / 218 tests。
+- 2026-11-30：准备 companion 0.7.34 / core 0.3.20：store integrity 诊断、ADR-0003 UnitOfWork 设计、PWA broker API 分域。Vitest 55 files / 218 tests。
