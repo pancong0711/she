@@ -239,3 +239,4 @@
 - 2026-11-27：准备 companion 0.7.18，发布 staging/版本目录自动清理和 last-update 合并；新增存储与卸载文档。
 - 2026-11-27：start.sh/bat 默认安装到脚本所在目录，兼容已有 XDG 安装；新增全局 SHE_HOME pointer 与 PWA 自动迁移/重启流程；新增 home-relocation 测试。准备 companion 0.7.19。Vitest 142/142。
 - 2026-11-27：新增控制面/PWA/CLI 总体规划 `docs/CONTROL-SURFACE-AND-CLI-ROADMAP.md`：定义 Agent registry、Task target、durable Schedule → Task、PWA Console 信息架构、`she` CLI JSON/NDJSON 契约和 MCP/AI 工具面；本轮只做规划，不改变运行时代码。
+- 2026-11-27：完成 Topic 中心全局管理模型规划：Topic 作为项目容器，新增 ConversationBinding、AgentSession、Task target/lane、Schedule、Agent registry；明确 PWA Topic 详情页、Agent/Sandbox/Session/Task 跨视图、CLI 资源命令和 SQLite 迁移方向。新增 `docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`，并串联现有多 agent/worker/control-surface 文档。本轮只做规划。

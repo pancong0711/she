@@ -1,7 +1,7 @@
 # Agent Worker 与 PWA Chat
 
 > 日期：2026-11-25
-> 状态：首版已实现
+> 状态：首版已实现；Topic/Session/Lane 目标模型见 `docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`
 > 代码：
 > - `apps/control-plane/src/worker.ts`
 > - `apps/control-plane/src/main.ts`

@@ -1,6 +1,6 @@
 # 多 Agent 任务路由设计
 
-> 状态：设计（T5.2）
+> 状态：设计（T5.2）；模型已由 `docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md` 扩展为 Topic/Session/Lane 中心模型
 > 当前实现：单 control-plane worker，固定 OpenCode adapter
 
 ## 1. 当前限制

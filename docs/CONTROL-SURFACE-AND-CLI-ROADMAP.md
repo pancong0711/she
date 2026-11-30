@@ -38,6 +38,8 @@ PWA / CLI / MCP / Feishu gateway
        └─ Sandbox broker
 ```
 
+> 后续全局模型以 `docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md` 为准；本文的 Schedule/CLI/PWA 规划继续有效，但资源主键升级为 Topic/AgentSession/Lane。
+
 ## 2. 当前能力审计
 
 ### 2.1 PWA 已有
@@ -246,6 +248,8 @@ Scheduler tick
 
 ```text
 Overview
+Topics
+Sessions
 Tasks
 Agents
 Sandboxes
@@ -259,6 +263,9 @@ Packages / Install & Doctor
 Gateway
 Settings
 ```
+
+Topic 是项目主聚合；Session 是 agent 在 Topic 下的持久会话。详见
+`docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`。
 
 ### 5.1 Overview
 
