@@ -152,7 +152,7 @@ export class SheCommandService implements ControlPlaneHandlers {
 
   async snapshot(): Promise<GatewaySnapshot> {
     // Snapshots are recovery surfaces, not unbounded history exports.
-    const tasks = (await this.deps.tasks.listAll()).slice(-500)
+    const tasks = await this.deps.tasks.listPage({ limit: 500, offset: 0 })
     const bounds = await this.deps.events.bounds()
     return {
       protocolVersion: GATEWAY_PROTOCOL_VERSION,

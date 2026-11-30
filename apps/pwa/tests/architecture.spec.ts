@@ -74,4 +74,24 @@ describe('architecture boundaries', () => {
     }
     expect(violations).toEqual([])
   })
+
+  it('keeps PWA API domains from importing the API facade', async () => {
+    const violations: string[] = []
+    for (const path of await sourceFiles(join(ROOT, 'apps/pwa/src/api'))) {
+      if ((await importsOf(path)).some(specifier => specifier === '../api' || specifier === '../api.ts' || specifier.endsWith('/api.ts'))) {
+        violations.push(relative(ROOT, path))
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('keeps SQLite repositories independent of the store composition root', async () => {
+    const violations: string[] = []
+    for (const path of await sourceFiles(join(ROOT, 'packages/store-sqlite/src/repositories'))) {
+      if ((await importsOf(path)).some(specifier => specifier.endsWith('/sqlite-store.js') || specifier === '../sqlite-store.js')) {
+        violations.push(relative(ROOT, path))
+      }
+    }
+    expect(violations).toEqual([])
+  })
 })

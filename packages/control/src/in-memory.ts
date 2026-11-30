@@ -146,6 +146,21 @@ export class InMemoryAgentSessionRepository implements AgentSessionRepository {
       .sort((left, right) => left.createdAt - right.createdAt)
   }
 
+  async summarizeByTopic(): Promise<readonly { topicId: string; sessions: number; agents: number }[]> {
+    const grouped = new Map<string, { sessions: number; agents: Set<string> }>()
+    for (const session of this.sessions.values()) {
+      const item = grouped.get(session.topicId) ?? { sessions: 0, agents: new Set<string>() }
+      item.sessions += 1
+      item.agents.add(session.agentId)
+      grouped.set(session.topicId, item)
+    }
+    return [...grouped.entries()].map(([topicId, item]) => ({
+      topicId,
+      sessions: item.sessions,
+      agents: item.agents.size,
+    }))
+  }
+
   async save(session: AgentSession): Promise<void> {
     this.sessions.set(session.id, session)
   }
@@ -170,6 +185,26 @@ export class InMemoryTaskRepository implements TaskRepository {
 
   async listAll(): Promise<readonly Task[]> {
     return [...this.tasks.values()].sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
+  }
+
+  async listPage(query: { readonly topicId?: string; readonly status?: Task['status']; readonly limit: number; readonly offset: number }): Promise<readonly Task[]> {
+    return [...this.tasks.values()]
+      .filter(task => query.topicId === undefined || task.topicId === query.topicId)
+      .filter(task => query.status === undefined || task.status === query.status)
+      .sort((left, right) => right.createdAt - left.createdAt || right.seq - left.seq)
+      .slice(query.offset, query.offset + query.limit)
+  }
+
+  async summarizeByTopic(): Promise<readonly { topicId: string; total: number; running: number }[]> {
+    const running = new Set<Task['status']>(['dispatching', 'submitted', 'running'])
+    const grouped = new Map<string, { total: number; running: number }>()
+    for (const task of this.tasks.values()) {
+      const item = grouped.get(task.topicId) ?? { total: 0, running: 0 }
+      item.total += 1
+      if (running.has(task.status)) item.running += 1
+      grouped.set(task.topicId, item)
+    }
+    return [...grouped.entries()].map(([topicId, item]) => ({ topicId, ...item }))
   }
 
   async nextSeq(topicId: string): Promise<number> {
@@ -328,6 +363,14 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
 
   async listAll(): Promise<readonly Schedule[]> {
     return [...this.schedules.values()].sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async listPage(query: { readonly topicId?: string; readonly status?: Schedule['status']; readonly limit: number; readonly offset: number }): Promise<readonly Schedule[]> {
+    return [...this.schedules.values()]
+      .filter(schedule => query.topicId === undefined || schedule.topicId === query.topicId)
+      .filter(schedule => query.status === undefined || schedule.status === query.status)
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+      .slice(query.offset, query.offset + query.limit)
   }
 
   async listDue(at: number): Promise<readonly Schedule[]> {

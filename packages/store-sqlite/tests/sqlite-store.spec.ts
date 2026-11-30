@@ -335,4 +335,35 @@ describe('SQLite store', () => {
     reopened.close()
   })
 
+  it('supports bounded task and schedule page queries', async () => {
+    const path = await databasePath()
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const store = SqliteStore.open(path)
+    const service = new TaskService({
+      clock, ids, topics: store.topics, tasks: store.tasks, artifacts: store.artifacts,
+      requests: store.requests, events: store.events,
+    })
+    for (let index = 0; index < 5; index += 1) {
+      clock.advance(1)
+      await service.submit({ conversationKey: 'chat-page', workspaceKey: 'workspace', request: `page ${index}` })
+    }
+    const firstPage = await store.tasks.listPage({ limit: 2, offset: 0 })
+    const secondPage = await store.tasks.listPage({ limit: 2, offset: 2 })
+    expect(firstPage).toHaveLength(2)
+    expect(secondPage).toHaveLength(2)
+    expect(firstPage.map(task => task.id)).not.toEqual(secondPage.map(task => task.id))
+    const now = clock.now()
+    await store.schedules.save({
+      id: 'schedule-page', topicId: firstPage[0]!.topicId, title: 'Page schedule', request: 'work',
+      status: 'active', trigger: { type: 'interval', everyMs: 60_000 }, missedRunPolicy: 'run_once',
+      sessionMode: 'new', priority: 'background', risk: 'workspace-write', nextRunAt: now + 60_000,
+      lastRunAt: null, lastTaskId: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
+    })
+    expect(await store.schedules.listPage({ status: 'active', limit: 1, offset: 0 })).toMatchObject([
+      { id: 'schedule-page' },
+    ])
+    store.close()
+  })
+
 })

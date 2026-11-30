@@ -144,15 +144,15 @@ export class ScheduleService {
   async list(filter: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}): Promise<readonly ScheduleView[]> {
     const limit = filter.limit ?? 100
     const offset = filter.offset ?? 0
-    const schedules = filter.topicId === undefined
-      ? await this.deps.schedules.listAll()
-      : await this.deps.schedules.listByTopic(filter.topicId)
+    const schedules = await this.deps.schedules.listPage({
+      ...(filter.topicId === undefined ? {} : { topicId: filter.topicId }),
+      ...(filter.status === undefined ? {} : { status: filter.status as Schedule['status'] }),
+      limit,
+      offset,
+    })
     const views: ScheduleView[] = []
-    for (const schedule of schedules) {
-      if (filter.status !== undefined && schedule.status !== filter.status) continue
-      views.push(await this.toView(schedule))
-    }
-    return views.sort((left, right) => right.updatedAt - left.updatedAt).slice(offset, offset + limit)
+    for (const schedule of schedules) views.push(await this.toView(schedule))
+    return views
   }
 
   async get(scheduleId: string): Promise<ScheduleDetailView | undefined> {

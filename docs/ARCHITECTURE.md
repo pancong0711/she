@@ -63,7 +63,9 @@ apps/pwa/src/
   App.vue                应用壳、导航、路由、跨页面连接状态、尚未拆出的复杂页面
   route.ts               纯函数 hash 路由
   format.ts              relativeTime / formatBytes / jsonPreview
-  api.ts                 core/broker/companion HTTP 客户端
+  api.ts                 API facade / 兼容导出
+  api/http.ts            共享浏览器 HTTP transport / companion base URL
+  api/core.ts            gateway.v1 core API：Topic/Task/Session/Agent/Schedule/Artifact
   pages/
     DashboardPage.vue    只读总览
     TopicsPage.vue       Topic / Binding / Session / Topic tasks
@@ -86,6 +88,12 @@ apps/pwa/src/
 - 共享的纯格式化/纯路由逻辑放 `format.ts` / `route.ts`；
 - 共享协议类型来自 `@she/protocol` 或 `api.ts` 的显式 export。
 
+已开始的 API 分域：
+
+- `api/http.ts` 承载 base URL、companion connection 和 JSON request primitives；
+- `api/core.ts` 承载 gateway.v1 core 读写 API；
+- `api.ts` 保留为兼容 facade。
+
 仍待拆分：
 
 - `SettingsPage.vue`；
@@ -93,7 +101,10 @@ apps/pwa/src/
 - `ChatPage.vue`；
 - `SetupPage.vue`；
 - `PackagesPage.vue`；
-- `api.ts` 按 core / broker / companion / updates / jobs 分域；
+- `api/broker.ts`；
+- `api/companion.ts`；
+- `api/updates.ts`；
+- `api/jobs.ts`；
 - `App.vue` 最终只保留 shell + navigation + connectivity。
 
 ## 4. Control-plane HTTP 模块
@@ -166,39 +177,37 @@ SchedulerLoop
 
 ## 6. 存储模块
 
-当前 SQLite 实现仍在：
+已拆分：
 
 ```text
-packages/store-sqlite/src/sqlite-store.ts
-```
-
-目标拆分：
-
-```text
-repositories/
-  topic-repository.ts
-  conversation-binding-repository.ts
+packages/store-sqlite/src/repositories/
   agent-registration-repository.ts
   agent-session-repository.ts
-  task-repository.ts
   artifact-repository.ts
+  conversation-binding-repository.ts
+  event-store.ts
   lease-repository.ts
   schedule-repository.ts
-  schedule-run-repository.ts
-  scheduler-lease-repository.ts
-  event-store.ts
+  task-repository.ts
   task-request-store.ts
-mappers/
-  row-mappers.ts
-schema/
-  migrations.ts
-  schema-version.ts
+  topic-repository.ts
+  support.ts
+  index.ts
 ```
+
+`sqlite-store.ts` 现在只做 composition root 和 migration/open/close，
+从约 1274 行降至约 144 行。
+
+已实现：
+
+- Task/Schedule SQL `LIMIT/OFFSET` 分页；
+- Session/Task 的 `summarizeByTopic()` 聚合，Topic 列表不再加载全部历史行。
 
 下一阶段必须同时处理：
 
 - foreign keys / aggregate invariants；
 - multi-repository writes 的事务边界；
+- schema migration 目录化；
 - migration upgrade tests；
 - backup/export。
 
@@ -251,6 +260,8 @@ pnpm build:companion
 
 - 架构 import 边界测试；
 - PWA page 不得引用 App.vue；
+- PWA API domain 不得引用 API facade；
+- SQLite repository 不得引用 composition root；
 - 新增 HTTP validator 必须位于 `http/validation.ts`；
 - 新 PWA 页面放在 `src/pages/`；
 - 页面跨跳转使用 URL，不使用共享可变状态。

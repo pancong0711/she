@@ -34,13 +34,33 @@ export interface AgentRegistrationRepository {
   save(registration: AgentRegistration): Promise<void>
 }
 
+export interface TopicSessionSummary {
+  readonly topicId: TopicId
+  readonly sessions: number
+  readonly agents: number
+}
+
 export interface AgentSessionRepository {
   get(id: string): Promise<AgentSession | undefined>
   listAll(): Promise<readonly AgentSession[]>
   listByTopic(topicId: TopicId): Promise<readonly AgentSession[]>
   listByAgent(agentId: string): Promise<readonly AgentSession[]>
   listBySandbox(sandboxName: string): Promise<readonly AgentSession[]>
+  summarizeByTopic(): Promise<readonly TopicSessionSummary[]>
   save(session: AgentSession): Promise<void>
+}
+
+export interface TopicTaskSummary {
+  readonly topicId: TopicId
+  readonly total: number
+  readonly running: number
+}
+
+export interface TaskListQuery {
+  readonly topicId?: TopicId
+  readonly status?: Task['status']
+  readonly limit: number
+  readonly offset: number
 }
 
 export interface TaskRepository {
@@ -48,14 +68,25 @@ export interface TaskRepository {
   findByIdempotencyKey(key: string): Promise<Task | undefined>
   listByTopic(topicId: TopicId): Promise<readonly Task[]>
   listAll(): Promise<readonly Task[]>
+  /** Bounded newest-first task query used by API/page read models. */
+  listPage(query: TaskListQuery): Promise<readonly Task[]>
+  summarizeByTopic(): Promise<readonly TopicTaskSummary[]>
   nextSeq(topicId: TopicId): Promise<number>
   save(task: Task): Promise<void>
+}
+
+export interface ScheduleListQuery {
+  readonly topicId?: TopicId
+  readonly status?: Schedule['status']
+  readonly limit: number
+  readonly offset: number
 }
 
 export interface ScheduleRepository {
   get(id: string): Promise<Schedule | undefined>
   listByTopic(topicId: TopicId): Promise<readonly Schedule[]>
   listAll(): Promise<readonly Schedule[]>
+  listPage(query: ScheduleListQuery): Promise<readonly Schedule[]>
   /** Active schedules whose next occurrence is due at or before `at`. */
   listDue(at: number): Promise<readonly Schedule[]>
   save(schedule: Schedule): Promise<void>

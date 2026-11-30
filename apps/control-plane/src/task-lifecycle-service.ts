@@ -39,14 +39,13 @@ export class TaskLifecycleService {
   async list(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}): Promise<readonly GatewayTaskSnapshot[]> {
     const limit = query.limit ?? 200
     const offset = query.offset ?? 0
-    const tasks = query.topicId === undefined
-      ? await this.deps.tasks.listAll()
-      : await this.deps.tasks.listByTopic(query.topicId)
-    return tasks
-      .filter(task => query.status === undefined || task.status === query.status)
-      .sort((left, right) => right.createdAt - left.createdAt || right.seq - left.seq)
-      .slice(offset, offset + limit)
-      .map(topicTaskView)
+    const tasks = await this.deps.tasks.listPage({
+      ...(query.topicId === undefined ? {} : { topicId: query.topicId }),
+      ...(query.status === undefined ? {} : { status: query.status as import('@she/core').Task['status'] }),
+      limit,
+      offset,
+    })
+    return tasks.map(topicTaskView)
   }
 
   async get(taskId: string): Promise<TaskDetailView | undefined> {

@@ -1,0 +1,166 @@
+/** SQLite Task repository. */
+
+import type { DatabaseSync } from 'node:sqlite'
+import type { Task, TaskPriority, TaskRepository, TaskRisk, TaskStatus } from '@she/core'
+import { parseJson, type SqlValue } from './support.js'
+
+interface TaskRow {
+  id: string
+  topic_id: string
+  seq: number
+  status: string
+  priority: string
+  risk: string
+  request_hash: string
+  request_excerpt: string
+  idempotency_key: string | null
+  attachments_json: string
+  agent_session_id: string | null
+  sandbox_name: string | null
+  report_artifact_id: string | null
+  error_json: string | null
+  created_at: number
+  updated_at: number
+  started_at: number | null
+  finished_at: number | null
+  agent_id: string | null
+  schedule_id: string | null
+  parent_task_id: string | null
+  lane_key: string | null
+  session_mode: string | null
+}
+
+function taskOf(row: TaskRow): Task {
+  return {
+    id: row.id,
+    topicId: row.topic_id,
+    seq: row.seq,
+    status: row.status as TaskStatus,
+    priority: row.priority as TaskPriority,
+    risk: row.risk as TaskRisk,
+    requestHash: row.request_hash,
+    requestExcerpt: row.request_excerpt,
+    idempotencyKey: row.idempotency_key,
+    attachments: parseJson(row.attachments_json),
+    agentSessionId: row.agent_session_id,
+    sandboxName: row.sandbox_name,
+    reportArtifactId: row.report_artifact_id,
+    error: row.error_json === null ? null : parseJson(row.error_json),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    ...(row.agent_id === null ? {} : { agentId: row.agent_id }),
+    ...(row.schedule_id === null ? {} : { scheduleId: row.schedule_id }),
+    ...(row.parent_task_id === null ? {} : { parentTaskId: row.parent_task_id }),
+    ...(row.lane_key === null ? {} : { laneKey: row.lane_key }),
+    ...(row.session_mode === null ? {} : { sessionMode: row.session_mode as NonNullable<Task['sessionMode']> }),
+  }
+}
+
+export class SqliteTaskRepository implements TaskRepository {
+  constructor(private readonly db: DatabaseSync) {}
+
+  async get(id: string): Promise<Task | undefined> {
+    const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as TaskRow | undefined
+    return row === undefined ? undefined : taskOf(row)
+  }
+
+  async findByIdempotencyKey(key: string): Promise<Task | undefined> {
+    const row = this.db.prepare('SELECT * FROM tasks WHERE idempotency_key = ?').get(key) as TaskRow | undefined
+    return row === undefined ? undefined : taskOf(row)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly Task[]> {
+    const rows = this.db.prepare('SELECT * FROM tasks WHERE topic_id = ? ORDER BY seq ASC')
+      .all(topicId) as unknown as TaskRow[]
+    return rows.map(taskOf)
+  }
+
+  async listAll(): Promise<readonly Task[]> {
+    const rows = this.db.prepare('SELECT * FROM tasks ORDER BY created_at ASC, topic_id ASC, seq ASC')
+      .all() as unknown as TaskRow[]
+    return rows.map(taskOf)
+  }
+
+  async listPage(query: { readonly topicId?: string; readonly status?: TaskStatus; readonly limit: number; readonly offset: number }): Promise<readonly Task[]> {
+    const clauses: string[] = []
+    const params: SqlValue[] = []
+    if (query.topicId !== undefined) { clauses.push('topic_id = ?'); params.push(query.topicId) }
+    if (query.status !== undefined) { clauses.push('status = ?'); params.push(query.status) }
+    const where = clauses.length === 0 ? '' : `WHERE ${clauses.join(' AND ')}`
+    const rows = this.db.prepare(
+      `SELECT * FROM tasks ${where} ORDER BY created_at DESC, seq DESC LIMIT ? OFFSET ?`,
+    ).all(...params, query.limit, query.offset) as unknown as TaskRow[]
+    return rows.map(taskOf)
+  }
+
+  async summarizeByTopic(): Promise<readonly { topicId: string; total: number; running: number }[]> {
+    const rows = this.db.prepare(`
+      SELECT topic_id, COUNT(*) AS total,
+        SUM(CASE WHEN status IN ('dispatching', 'submitted', 'running') THEN 1 ELSE 0 END) AS running
+      FROM tasks
+      GROUP BY topic_id
+    `).all() as unknown as { topic_id: string; total: number; running: number }[]
+    return rows.map(row => ({ topicId: row.topic_id, total: row.total, running: row.running }))
+  }
+
+  async nextSeq(topicId: string): Promise<number> {
+    const row = this.db.prepare(
+      'SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM tasks WHERE topic_id = ?',
+    ).get(topicId) as { next: number }
+    return row.next
+  }
+
+  async save(task: Task): Promise<void> {
+    this.db.prepare(`
+      INSERT INTO tasks (
+        id, topic_id, seq, status, priority, risk, request_hash, request_excerpt,
+        idempotency_key, attachments_json, agent_session_id, sandbox_name,
+        report_artifact_id, error_json, created_at, updated_at, started_at, finished_at,
+        agent_id, schedule_id, parent_task_id, lane_key, session_mode
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        status = excluded.status,
+        priority = excluded.priority,
+        risk = excluded.risk,
+        attachments_json = excluded.attachments_json,
+        agent_session_id = excluded.agent_session_id,
+        sandbox_name = excluded.sandbox_name,
+        report_artifact_id = excluded.report_artifact_id,
+        error_json = excluded.error_json,
+        updated_at = excluded.updated_at,
+        started_at = excluded.started_at,
+        finished_at = excluded.finished_at,
+        agent_id = excluded.agent_id,
+        schedule_id = excluded.schedule_id,
+        parent_task_id = excluded.parent_task_id,
+        lane_key = excluded.lane_key,
+        session_mode = excluded.session_mode
+    `).run(
+      task.id,
+      task.topicId,
+      task.seq,
+      task.status,
+      task.priority,
+      task.risk,
+      task.requestHash,
+      task.requestExcerpt,
+      task.idempotencyKey,
+      JSON.stringify(task.attachments),
+      task.agentSessionId,
+      task.sandboxName,
+      task.reportArtifactId,
+      task.error === null ? null : JSON.stringify(task.error),
+      task.createdAt,
+      task.updatedAt,
+      task.startedAt,
+      task.finishedAt,
+      task.agentId ?? null,
+      task.scheduleId ?? null,
+      task.parentTaskId ?? null,
+      task.laneKey ?? null,
+      task.sessionMode ?? null,
+    )
+  }
+}

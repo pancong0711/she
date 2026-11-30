@@ -117,28 +117,36 @@ export class TopicQueryService {
   constructor(private readonly deps: TopicQueryDeps) {}
 
   async listTopics(): Promise<readonly TopicSummaryView[]> {
-    const [topics, sessions, tasks] = await Promise.all([
+    const [topics, sessionSummaries, taskSummaries] = await Promise.all([
       this.deps.topics.listAll(),
-      this.deps.sessions.listAll(),
-      this.deps.tasks.listAll(),
+      this.deps.sessions.summarizeByTopic(),
+      this.deps.tasks.summarizeByTopic(),
     ])
-    const sessionsByTopic = new Map<string, AgentSession[]>()
-    for (const session of sessions) {
-      const items = sessionsByTopic.get(session.topicId) ?? []
-      items.push(session)
-      sessionsByTopic.set(session.topicId, items)
-    }
-    const tasksByTopic = new Map<string, Task[]>()
-    for (const task of tasks) {
-      const items = tasksByTopic.get(task.topicId) ?? []
-      items.push(task)
-      tasksByTopic.set(task.topicId, items)
-    }
-    return topics.map(topic => topicSummaryView(
-      topic,
-      sessionsByTopic.get(topic.id) ?? [],
-      tasksByTopic.get(topic.id) ?? [],
-    ))
+    const sessionsByTopic = new Map(sessionSummaries.map(item => [item.topicId, item]))
+    const tasksByTopic = new Map(taskSummaries.map(item => [item.topicId, item]))
+    return topics.map(topic => {
+      const sessionSummary = sessionsByTopic.get(topic.id)
+      const taskSummary = tasksByTopic.get(topic.id)
+      return {
+        id: topic.id,
+        ...(topic.description === undefined ? {} : { description: topic.description }),
+        title: topic.title,
+        status: topic.status,
+        workspaceKey: topic.workspaceKey,
+        ...(topic.defaultAgentId === undefined ? {} : { defaultAgentId: topic.defaultAgentId }),
+        concurrencyPolicy: topic.concurrencyPolicy ?? 'serial',
+        ...(topic.tags === undefined ? {} : { tags: topic.tags }),
+        counts: {
+          agents: sessionSummary?.agents ?? 0,
+          sessions: sessionSummary?.sessions ?? 0,
+          tasks: taskSummary?.total ?? 0,
+          runningTasks: taskSummary?.running ?? 0,
+        },
+        createdAt: topic.createdAt,
+        updatedAt: topic.updatedAt,
+        lastActiveAt: topic.lastActiveAt,
+      }
+    })
   }
 
   async getTopic(topicId: string): Promise<TopicDetailView | undefined> {

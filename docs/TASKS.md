@@ -259,3 +259,5 @@
 - 2026-11-30：准备 companion 0.7.30 / core 0.3.16：全局优化 Wave 1——Topic 状态一致性、Schedule 自动暂停、agent.prompt capability 校验、Schedule run Task 状态聚合、PWA 分组导航/hash 深链、页面感知刷新、Settings dirty 保护、列表 limit/offset、snapshot 上限、Topic 列表 N+1 修复。Vitest 54 files / 206 tests。
 - 2026-11-30：全局优化 Wave 2 基础实现：PWA 新增 Dashboard/Topics/Tasks/Agents 页面模块、共享 route/format、页面自加载数据；App.vue 降至约 2880 行；control-plane 拆出 http/errors、http/respond、http/validation；server.ts 降至约 1085 行；新增架构 import 边界测试与 docs/ARCHITECTURE.md。
 - 2026-11-30：准备 companion 0.7.31 / core 0.3.17：PWA Page 模块化基础（Dashboard/Topics/Tasks/Agents 独立数据加载与路由）、control-plane HTTP errors/respond/validation 模块、architecture import boundary tests、docs/ARCHITECTURE.md、Schedule 页面实时刷新。Vitest 55 files / 212 tests。
+- 2026-11-30：全局优化 Wave 3 基础：SQLite repository 按 aggregate 拆分（sqlite-store 1274→144 行），Task/Schedule 列表改为 SQL LIMIT/OFFSET，Session/Task summarizeByTopic 聚合消除 Topic 列表全表扫描；PWA API 拆出 http/core 并保留 api.ts facade；新增 API/repository 架构边界测试。
+- 2026-11-30：准备 companion 0.7.32 / core 0.3.18：SQLite aggregate repositories、SQL 分页、Topic 聚合统计、PWA API http/core 分域、架构边界测试扩展。Vitest 55 files / 215 tests。

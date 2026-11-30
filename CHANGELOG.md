@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added global optimization Wave 3 foundation: aggregate SQLite repository modules, SQL-level task/schedule pagination, topic count aggregations, PWA API http/core domains, and additional architecture boundary tests.
 - Added global optimization Wave 2 foundation: PWA page modules for Dashboard/Topics/Tasks/Agents, shared route/format helpers, architecture import-boundary tests, and control-plane HTTP validation/error/response modules.
 - Added global optimization Wave 1: topic status guards, schedule auto-pause, agent capability checks, schedule run task-status aggregation, grouped PWA navigation with hash deep links, page-aware polling, unsaved-form protection, bounded task/schedule lists, and Topic list N+1 removal.
 - Added WP6 Schedule → Task: SQLite v5 schedules/schedule_runs/scheduler_leases, once/interval/cron triggers with IANA timezones, missedRunPolicy, scheduler leader lease, occurrence idempotency, run history, standard Task dispatch with `scheduleId`, PWA Schedules page, and CLI `she schedule ...` commands.
