@@ -164,7 +164,7 @@ Broker 会再次 realpath 校验后挂载；未选择时 `/workspace` 是 sandbo
 - 同一个 Grant 可被多个 sandbox 重复选择，当前没有 writer lock；
 - 删除 Grant 只影响未来创建选择，不会卸载已有容器；
 - 修改 Grant 权限不会动态更新已运行 sandbox；
-- `workspaceAuthorizationId` 作为 sandbox label 记录，SandboxView 暴露 workspaceMount 供 UI 展示使用情况；
+- PWA 创建 Sandbox 时发送结构化 `workspaceGrant { id, label }`，并兼容旧 label 回溯；SandboxView 暴露 workspaceMount 供 UI 展示使用情况；
 - worker 直接模式仍不读取该 Grant registry。
 
 后续建议：

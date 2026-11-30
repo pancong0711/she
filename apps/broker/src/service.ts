@@ -544,16 +544,14 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(() => {
         const mount = record.spec.hostMounts?.find(item => item.target.kind === 'workspace')
         if (mount === undefined) return {}
+        const authorizationId = record.spec.workspaceGrant?.id ?? record.spec.labels?.['she.workspace.authorization']
+        const label = record.spec.workspaceGrant?.label ?? record.spec.labels?.['she.workspace.label']
         return {
           workspaceMount: {
             source: mount.source,
             readOnly: mount.readOnly !== false,
-            ...(record.spec.labels?.['she.workspace.authorization'] === undefined
-              ? {}
-              : { authorizationId: record.spec.labels['she.workspace.authorization'] }),
-            ...(record.spec.labels?.['she.workspace.label'] === undefined
-              ? {}
-              : { label: record.spec.labels['she.workspace.label'] }),
+            ...(authorizationId === undefined ? {} : { authorizationId }),
+            ...(label === undefined ? {} : { label }),
           },
         }
       })(),

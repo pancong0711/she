@@ -275,6 +275,7 @@ describe('sandbox broker service', () => {
     const createdView = await service.create(sandboxSpec('sbx-host-mount', {
       command: ['sleep', 'infinity'],
       labels: { 'she.workspace.authorization': 'ws-test', 'she.workspace.label': 'Test' },
+      workspaceGrant: { id: 'ws-test', label: 'Test' },
       hostMounts: [
         { source: workspace, target: { kind: 'workspace' }, readOnly: false },
         { source: legacy, target: { kind: 'legacy' }, readOnly: true },

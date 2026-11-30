@@ -274,3 +274,4 @@
 - 2026-11-30：PWA 增加 sandbox start/stop/restart/destroy、preserveData 确认、workspace grant 使用情况；Workspaces 明确为可选用 Grant 而非全局 ACL；Agent Registry 增加 per-agent model/variant/effort 配置及 PWA/CLI 切换接口；broker SandboxView 暴露 workspaceMount。Vitest 55 files / 228 tests。
 - 2026-11-30：准备 companion 0.7.38 / core 0.3.24：sandbox start/stop/restart/destroy PWA 操作、preserveData 删除确认、workspace grant 使用情况与语义澄清、per-agent model/variant/effort 配置及 CLI。Vitest 55 files / 228 tests。
 - 2026-11-30：OpenCode adapter 将 model.effort 作为 variant fallback；补充 model thinking intensity 生效路径和测试。
+- 2026-11-30：SandboxSpec 增加结构化 workspaceGrant，Broker SandboxView 使用 grant id/label 回溯，PWA 创建时发送 grant。

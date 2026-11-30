@@ -1216,6 +1216,7 @@ async function submitSandbox(): Promise<void> {
               'she.workspace.authorization': selectedWorkspace.id,
               'she.workspace.label': selectedWorkspace.label,
             },
+            workspaceGrant: { id: selectedWorkspace.id, label: selectedWorkspace.label },
           }),
       ...(createCommand === undefined ? {} : { command: [...createCommand] }),
       ...(recipe?.runtime === undefined ? {} : {

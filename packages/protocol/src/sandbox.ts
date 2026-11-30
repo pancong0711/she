@@ -112,6 +112,11 @@ export interface SandboxSpec {
    * directory; it is not a user project workspace.
    */
   readonly hostMounts?: readonly SandboxHostMount[]
+  /** Optional reference to the companion Workspace Grant used for the workspace mount. */
+  readonly workspaceGrant?: {
+    readonly id: string
+    readonly label?: string
+  }
 }
 
 export interface SandboxExecRequest {
