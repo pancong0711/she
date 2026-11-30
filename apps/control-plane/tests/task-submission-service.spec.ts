@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest'
+import {
+  InMemoryAgentSessionRepository,
+  InMemoryArtifactRepository,
+  InMemoryConversationBindingRepository,
+  InMemoryEventStore,
+  InMemoryTaskRepository,
+  InMemoryTaskRequestStore,
+  InMemoryTopicRepository,
+  SequentialIdGenerator,
+  SystemClock,
+  TaskService,
+  TopicManagementService,
+} from '@she/control'
+import type { AgentInstanceView } from '@she/protocol'
+import { TaskSubmissionService } from '../src/task-submission-service.js'
+
+const sandboxAgent: AgentInstanceView = {
+  id: 'sandbox:sbx-research:opencode',
+  displayName: 'sbx-research · OpenCode',
+  kind: 'opencode',
+  adapterId: 'opencode',
+  runtime: 'sandbox',
+  endpoint: 'http://127.0.0.1:49123',
+  sandboxName: 'sbx-research',
+  workspaceKey: 'workspace',
+  health: 'healthy',
+  enabled: true,
+  version: '2.4.2',
+  capabilities: ['agent.prompt'],
+  lastCheckedAt: 1_000,
+}
+
+function harness() {
+  const clock = new SystemClock()
+  const ids = new SequentialIdGenerator()
+  const topics = new InMemoryTopicRepository()
+  const tasks = new InMemoryTaskRepository()
+  const artifacts = new InMemoryArtifactRepository()
+  const requests = new InMemoryTaskRequestStore()
+  const events = new InMemoryEventStore()
+  const bindings = new InMemoryConversationBindingRepository()
+  const sessions = new InMemoryAgentSessionRepository()
+  const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
+  const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
+  const service = new TaskSubmissionService({
+    commands,
+    topics,
+    tasks,
+    sessions,
+    topicManagement,
+    getAgent: async agentId => agentId === sandboxAgent.id ? sandboxAgent : undefined,
+    now: () => clock.now(),
+  })
+  return { service, topics, tasks, sessions, bindings }
+}
+
+describe('TaskSubmissionService', () => {
+  it('creates a topic, durable session and sandbox agent task target from Chat', async () => {
+    const { service, topics, tasks, sessions, bindings } = harness()
+    const result = await service.submit({
+      request: 'inspect the workspace',
+      conversationKey: 'pwa:local',
+      workspaceKey: 'pwa',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    })
+
+    expect(result).toMatchObject({
+      topicId: result.task.topicId,
+      sessionMode: 'new',
+      deduplicated: false,
+    })
+    expect(result.agentSessionId).toBeTruthy()
+    expect(result.task).toMatchObject({
+      agentId: sandboxAgent.id,
+      sandboxName: 'sbx-research',
+      agentSessionId: result.agentSessionId,
+    })
+    const topic = await topics.get(result.topicId)
+    expect(topic).toMatchObject({ title: 'inspect the workspace', defaultAgentId: sandboxAgent.id })
+    expect(await bindings.findActiveByConversation('pwa:local')).toMatchObject({ topicId: result.topicId })
+    const session = await sessions.get(result.agentSessionId!)
+    expect(session).toMatchObject({
+      topicId: result.topicId,
+      agentId: sandboxAgent.id,
+      sandboxName: 'sbx-research',
+      workspaceKey: 'workspace',
+      state: 'starting',
+    })
+    expect((await tasks.get(result.task.taskId))?.agentSessionId).toBe(result.agentSessionId)
+  })
+
+  it('reuses the selected durable session for follow-up Chat tasks', async () => {
+    const { service, sessions } = harness()
+    const first = await service.submit({
+      request: 'first', conversationKey: 'pwa:local', agentId: sandboxAgent.id, sessionMode: 'new',
+    })
+    const second = await service.submit({
+      request: 'second', topicId: first.topicId, agentId: sandboxAgent.id,
+      agentSessionId: first.agentSessionId, sessionMode: 'reuse',
+    })
+    expect(second.agentSessionId).toBe(first.agentSessionId)
+    expect(second.task.agentSessionId).toBe(first.agentSessionId)
+    expect(await sessions.listByTopic(first.topicId)).toHaveLength(1)
+  })
+
+  it('rejects unavailable sandbox agents before enqueueing a task', async () => {
+    const { service } = harness()
+    await expect(service.submit({
+      request: 'should fail', conversationKey: 'pwa:local', agentId: 'sandbox:missing:opencode', sessionMode: 'new',
+    })).rejects.toMatchObject({ code: 'not_found' })
+  })
+})

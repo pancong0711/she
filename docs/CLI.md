@@ -42,12 +42,15 @@ she topic bind <topic-id> --conversation <conversation-key> [--channel feishu]
 she topic unbind <topic-id> --conversation <conversation-key>
 she topic bindings <topic-id>
 she session list --topic <topic-id>
+she session list --agent <agent-instance-id>
 she session create --topic <topic-id> --agent <agent-id> [--adapter ...] [--sandbox ...]
 she session resume <session-id>
 she session close <session-id>
+she task submit --topic <topic-id> --agent <agent-instance-id> --prompt "..." [--session <session-id> --mode reuse]
 she task list [--topic <topic-id>]
 she task get <task-id>
 she agent list
+she agent status
 she sandbox list
 she sandbox exec <name> -- <command...>
 ```
@@ -66,7 +69,8 @@ she --json topic list
 she --json topic get topic-000001
 she --json topic create --title "Paper" --workspace research
 she --json session list --topic topic-000001
-she --json session create --topic topic-000001 --agent opencode
+she --json session create --topic topic-000001 --agent sandbox:sbx-research:opencode
+she --json task submit --topic topic-000001 --agent sandbox:sbx-research:opencode --prompt "inspect workspace"
 she --json task list --topic topic-000001
 she --json sandbox list
 ```
@@ -120,12 +124,14 @@ Exit codes：
 she topic create / update / pause / resume / archive
 she topic bind / unbind / bindings
 she session create / resume / close
+she task submit
+she agent list（host + sandbox 实例）
 ```
 
 后续：
 
 ```sh
-she task submit / cancel / retry / watch
+she task cancel / retry / watch
 she agent register / health / enable
 she schedule create / run-now / pause / runs
 she update check / apply

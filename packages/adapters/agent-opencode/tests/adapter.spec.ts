@@ -124,6 +124,42 @@ describe('OpenCodeAgentAdapter', () => {
     expect(events[1]?.event).toMatchObject({ kind: 'turn-end', reason: 'completed' })
   })
 
+  it('surfaces provider/model failure detail from assistant messages', async () => {
+    let prompted = false
+    const baseUrl = await startServer((request, response) => {
+      if (request.url === '/api/session' && request.method === 'POST') {
+        json(response, { data: { id: 'ses-fail' } })
+        return
+      }
+      if (request.url === '/api/session/ses-fail/prompt') {
+        prompted = true
+        json(response, { data: { id: 'msg-fail' } })
+        return
+      }
+      if (request.url === '/api/session/active') {
+        json(response, { data: {} })
+        return
+      }
+      if (request.url?.startsWith('/api/session/ses-fail/message')) {
+        json(response, { data: [{ type: 'assistant', error: { type: 'provider.no-route', message: 'Model unavailable: opencode-go/demo' } }] })
+        return
+      }
+      if (request.url === '/api/session/ses-fail') {
+        json(response, { data: { id: 'ses-fail', ...(prompted ? { outcome: 'failed' } : {}) } })
+        return
+      }
+      json(response, { message: 'not found' }, 404)
+    })
+    const dir = await workspace()
+    const adapter = new OpenCodeAgentAdapter({ baseUrl, username: 'opencode', credential: 'pw', pollIntervalMs: 1 })
+    await adapter.createSession({ adapterId: 'opencode', sessionKey: 'topic-fail', workspace: { key: 'workspace-1', path: dir } })
+    const events = await collect(adapter.prompt({ promptId: 'prompt-fail', sessionId: 'ses-fail', text: 'fail' }))
+    expect(events[0]?.event).toMatchObject({
+      kind: 'error',
+      error: { message: 'Model unavailable: opencode-go/demo' },
+    })
+  })
+
   it('checks the report file path and size after successful completion', async () => {
     let prompted = false
     const baseUrl = await startServer((request, response) => {

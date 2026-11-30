@@ -1,12 +1,15 @@
 /** Minimal OpenCode-backed task worker for the local control plane. */
 
-import type { AgentModelRef, GatewayWorkerHealth } from '@she/protocol'
-import { TaskRunner, type TopicQueueDeps } from '@she/control'
+import type { GatewayWorkerHealth } from '@she/protocol'
+import { TaskRunner, type ResolvedTaskAgent, type TopicQueueDeps } from '@she/control'
 import type { OpenCodeAgentAdapter } from '@she/agent-opencode'
+import type { AgentSessionRepository, Task, Topic } from '@she/core'
+import type { AgentModelRef } from '@she/protocol'
 
 export interface TaskWorkerOptions {
-  readonly deps: TopicQueueDeps
-  readonly agent: OpenCodeAgentAdapter
+  readonly deps: TopicQueueDeps & { readonly sessions?: AgentSessionRepository }
+  readonly agent?: OpenCodeAgentAdapter
+  readonly resolveAgent?: (task: Task, topic: Topic) => Promise<ResolvedTaskAgent>
   readonly workspacePath: string
   readonly pollIntervalMs: number
   readonly leaseTtlMs?: number
@@ -24,7 +27,11 @@ export class TaskWorker {
 
   constructor(private readonly options: TaskWorkerOptions) {
     this.runner = new TaskRunner(
-      { ...options.deps, agent: options.agent },
+      {
+        ...options.deps,
+        ...(options.agent === undefined ? {} : { agent: options.agent }),
+        ...(options.resolveAgent === undefined ? {} : { resolveAgent: options.resolveAgent }),
+      },
       options.leaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.leaseTtlMs },
     )
   }

@@ -255,7 +255,9 @@ Topic
       → Sandbox
 ```
 
-一个 sandbox 可以被多个 session 使用，但高风险任务建议一 session 一 sandbox 或明确共享策略。
+默认产品建议是 **一个 sandbox 只运行一个主要 agent**：独立 workspace、凭据、资源和
+session 边界最清晰；多个 agent 通过多个 sandbox 与 Topic 编排协同。一个 sandbox 可以被
+多个 session 使用，但高风险任务建议一 session 一 sandbox 或明确共享策略。
 
 ### 3.7 Schedule
 

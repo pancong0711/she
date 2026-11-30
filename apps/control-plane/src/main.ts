@@ -5,13 +5,16 @@ import { constants as fsConstants } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { SequentialIdGenerator, SystemClock, TopicManagementService, TaskService } from '@she/control'
-import type { AgentModelRef, AgentRuntimeStatus, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateTopicRequest, GatewayWorkerHealth, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
+import { SystemClock, TimeOrderedIdGenerator, TopicManagementService, TaskService } from '@she/control'
+import { SandboxBrokerClient } from '@she/client'
+import type { AgentModelRef, AgentRuntimeStatus, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateTopicRequest, GatewayWorkerHealth, SubmitTaskRequest, SubmitTaskResponse, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
 import { SheCommandService } from './command-service.js'
-import { TopicQueryService, topicBindingView, topicSessionView } from './topic-query-service.js'
+import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } from './topic-query-service.js'
+import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
+import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskWorker } from './worker.js'
 
 export interface ControlPlaneConfig {
@@ -23,6 +26,8 @@ export interface ControlPlaneConfig {
   readonly opencodeUrl: string
   readonly opencodeUsername: string
   readonly opencodePasswordFile: string
+  readonly brokerSocketPath: string
+  readonly brokerTokenFile: string
   readonly workspacePath: string
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
@@ -67,6 +72,8 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     opencodeUrl: env.SHE_OPENCODE_URL?.trim() || 'http://127.0.0.1:49375',
     opencodeUsername: env.SHE_OPENCODE_USERNAME?.trim() || 'opencode',
     opencodePasswordFile: env.SHE_OPENCODE_PASSWORD_FILE?.trim() || join(configHome, 'opencode', 'service.json'),
+    brokerSocketPath: env.SHE_BROKER_SOCKET?.trim() || join(runtimeDir, 'broker.sock'),
+    brokerTokenFile: env.SHE_BROKER_TOKEN_FILE?.trim() || join(configHome, 'broker-token'),
     workspacePath: env.SHE_WORKSPACE_PATH?.trim()
       || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
@@ -144,7 +151,7 @@ async function main(): Promise<void> {
   const config = resolveControlPlaneConfig()
   const store = SqliteStore.open(config.databasePath)
   const clock = new SystemClock()
-  const ids = new SequentialIdGenerator()
+  const ids = new TimeOrderedIdGenerator()
   const commands = new TaskService({
     clock,
     ids,
@@ -164,6 +171,19 @@ async function main(): Promise<void> {
   let agent: OpenCodeAgentAdapter | undefined
   let workerDisabledError: string | undefined
   const workspacePath = join(expandHome(config.workspacePath))
+  const brokerToken = await readOptionalToken(join(expandHome(config.brokerTokenFile)))
+  const brokerClient = new SandboxBrokerClient({
+    socketPath: join(expandHome(config.brokerSocketPath)),
+    ...(brokerToken === undefined ? {} : { token: brokerToken }),
+    timeoutMs: 15_000,
+  })
+  const agentRuntime = new AgentRuntimeManager({
+    endpoint: config.opencodeUrl,
+    username: config.opencodeUsername,
+    credentialFile: join(expandHome(config.opencodePasswordFile)),
+    workspacePath,
+    ...(config.model === undefined ? {} : { model: config.model }),
+  }, brokerClient)
   if (config.workerEnabled) {
     try {
       const credential = await readOpenCodeCredential(join(expandHome(config.opencodePasswordFile)))
@@ -183,8 +203,9 @@ async function main(): Promise<void> {
           requests: store.requests,
           events: store.events,
           leases: store.leases,
+          sessions: store.agentSessions,
         },
-        agent,
+        resolveAgent: async task => await agentRuntime.resolve(task.agentId),
         workspacePath,
         pollIntervalMs: config.workerPollIntervalMs,
         leaseTtlMs: config.workerLeaseTtlMs,
@@ -243,6 +264,15 @@ async function main(): Promise<void> {
     sessions: store.agentSessions,
     events: store.events,
   })
+  const taskSubmission = new TaskSubmissionService({
+    commands,
+    topics: store.topics,
+    tasks: store.tasks,
+    sessions: store.agentSessions,
+    topicManagement,
+    getAgent: agentId => agentRuntime.get(agentId),
+    now: () => clock.now(),
+  })
   const requireTopicView = async (topicId: string) => {
     const view = await topicQuery.getTopic(topicId)
     if (view === undefined) throw new Error(`topic disappeared after mutation: ${topicId}`)
@@ -273,12 +303,29 @@ async function main(): Promise<void> {
     resumeSession: async (sessionId: string) => topicSessionView(await topicManagement.resumeSession(sessionId)),
     closeSession: async (sessionId: string) => topicSessionView(await topicManagement.closeSession(sessionId)),
   }
+  const agentTasks = {
+    listAgents: () => agentRuntime.list(),
+    submitTask: (input: SubmitTaskRequest): Promise<SubmitTaskResponse> => taskSubmission.submit(input),
+    listSessions: async (query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }) => {
+      const topicId = query.topicId ?? (query.conversationKey === undefined
+        ? undefined
+        : (await store.topics.findActiveByConversation(query.conversationKey))?.id)
+      let sessions = topicId === undefined
+        ? query.agentId === undefined
+          ? (await Promise.all((await store.topics.listAll()).map(topic => store.agentSessions.listByTopic(topic.id)))).flat()
+          : await store.agentSessions.listByAgent(query.agentId)
+        : await store.agentSessions.listByTopic(topicId)
+      if (query.agentId !== undefined) sessions = sessions.filter(session => session.agentId === query.agentId)
+      return sessions.map(topicSessionView)
+    },
+  }
   const server = new ControlPlaneServer({
     socketPath: config.socketPath,
     ...(await readOptionalToken(join(expandHome(config.tokenFile))).then(token => token === undefined ? {} : { token })),
     serverVersion: config.serverVersion,
     handlers: service,
     topics: topicHandlers,
+    agentTasks,
     eventStore: store.events,
     clock,
     workerStatus,

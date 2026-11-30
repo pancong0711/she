@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { SandboxBrokerClient, SheClient, SheClientError } from '@she/client'
-import type { AgentSessionView, ConversationBindingView, SandboxView, TopicConcurrencyPolicyView, TopicSummaryView } from '@she/protocol'
+import type { AgentInstanceView, AgentSessionView, ConversationBindingView, SandboxView, TopicConcurrencyPolicyView, TopicSummaryView } from '@she/protocol'
 
 interface CliOptions {
   readonly json: boolean
@@ -29,6 +29,9 @@ interface CliOptions {
   readonly policy?: string
   readonly tags?: string
   readonly bindingId?: string
+  readonly prompt?: string
+  readonly session?: string
+  readonly mode?: string
 }
 
 function expandHome(path: string): string {
@@ -85,6 +88,9 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     policy?: string
     tags?: string
     bindingId?: string
+    prompt?: string
+    session?: string
+    mode?: string
   } = { json: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -115,6 +121,9 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--policy') { options.policy = value(); continue }
     if (arg === '--tags') { options.tags = value(); continue }
     if (arg === '--binding-id') { options.bindingId = value(); continue }
+    if (arg === '--prompt') { options.prompt = value(); continue }
+    if (arg === '--session') { options.session = value(); continue }
+    if (arg === '--mode') { options.mode = value(); continue }
     args.push(arg)
   }
   return { args, options }
@@ -152,6 +161,15 @@ function printHumanSessions(sessions: readonly AgentSessionView[]): string {
   const lines = ['ID\tSTATE\tAGENT\tADAPTER\tSANDBOX\tEXTERNAL']
   for (const session of sessions) {
     lines.push(`${session.id}\t${session.state}\t${session.agentId}\t${session.adapterId}\t${session.sandboxName ?? '-'}\t${session.externalSessionId ?? '-'}`)
+  }
+  return lines.join('\n')
+}
+
+function printHumanAgents(agents: readonly AgentInstanceView[]): string {
+  if (agents.length === 0) return 'No agents.'
+  const lines = ['ID\tRUNTIME\tHEALTH\tVERSION\tENDPOINT\tSANDBOX']
+  for (const agent of agents) {
+    lines.push(`${agent.id}\t${agent.runtime}\t${agent.health}\t${agent.version ?? '-'}\t${agent.endpoint ?? '-'}\t${agent.sandboxName ?? '-'}`)
   }
   return lines.join('\n')
 }
@@ -279,9 +297,13 @@ async function main(): Promise<void> {
     }
     if (args[0] === 'session' && args[1] === 'list') {
       const topicId = options.topic ?? args[2]
-      if (topicId === undefined) throw new SheClientError('invalid_request', 'session list requires --topic <topic-id>')
-      const sessions = await client.topicSessions(topicId)
-      output(options, 'session.list', sessions)
+      if (topicId === undefined && options.agent === undefined) {
+        throw new SheClientError('invalid_request', 'session list requires --topic <topic-id> or --agent <agent-id>')
+      }
+      const sessions = topicId === undefined
+        ? await client.agentSessions(options.agent === undefined ? {} : { agentId: options.agent })
+        : await client.topicSessions(topicId)
+      output(options, 'session.list', options.json ? sessions : printHumanSessions(sessions))
       return
     }
     if (args[0] === 'session' && args[1] === 'create') {
@@ -307,8 +329,36 @@ async function main(): Promise<void> {
       return
     }
     if (args[0] === 'agent' && args[1] === 'list') {
-      const agents = await client.agents()
-      output(options, 'agent.list', agents)
+      const agents = await client.agentRegistry()
+      output(options, 'agent.list', options.json ? agents : printHumanAgents(agents))
+      return
+    }
+    if (args[0] === 'agent' && args[1] === 'status') {
+      output(options, 'agent.status', await client.agents())
+      return
+    }
+    if (args[0] === 'task' && args[1] === 'submit') {
+      if (options.prompt === undefined || options.prompt.trim() === '') {
+        throw new SheClientError('invalid_request', 'task submit requires --prompt <text>')
+      }
+      if (options.topic === undefined && options.conversation === undefined) {
+        throw new SheClientError('invalid_request', 'task submit requires --topic <topic-id> or --conversation <key>')
+      }
+      const sessionMode = options.mode === undefined
+        ? (options.session === undefined ? 'new' : 'reuse')
+        : options.mode
+      if (sessionMode !== 'new' && sessionMode !== 'reuse' && sessionMode !== 'resume') {
+        throw new SheClientError('invalid_request', `invalid session mode: ${sessionMode}`)
+      }
+      const result = await client.submitTask({
+        request: options.prompt,
+        ...(options.topic === undefined ? {} : { topicId: options.topic }),
+        ...(options.conversation === undefined ? {} : { conversationKey: options.conversation }),
+        ...(options.agent === undefined ? {} : { agentId: options.agent }),
+        ...(options.session === undefined ? {} : { agentSessionId: options.session }),
+        sessionMode,
+      })
+      output(options, 'task.submit', result)
       return
     }
     if (args[0] === 'task' && args[1] === 'list') {

@@ -22,12 +22,15 @@ import type {
   GatewayWorkerHealth,
   AgentRuntimeStatus,
   ArtifactListItem,
+  AgentInstanceView,
   AgentSessionView,
   ConversationBindingView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
   SheError,
+  SubmitTaskRequest,
+  SubmitTaskResponse,
   TopicDetailView,
   TopicSummaryView,
   UpdateTopicRequest,
@@ -61,6 +64,12 @@ export interface TopicQueryHandlers {
   closeSession(sessionId: string): Promise<AgentSessionView>
 }
 
+export interface AgentTaskManagementHandlers {
+  listAgents(): Promise<readonly AgentInstanceView[]>
+  submitTask(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
+  listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
+}
+
 export type GatewayEventMapper = (stored: StoredEvent<SheDomainEvent>) => GatewayServerEvent | undefined
 
 export interface ControlPlaneServerOptions {
@@ -70,6 +79,7 @@ export interface ControlPlaneServerOptions {
   readonly capabilities?: CapabilitySet
   readonly handlers: ControlPlaneHandlers
   readonly topics?: TopicQueryHandlers
+  readonly agentTasks?: AgentTaskManagementHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
   readonly eventPollIntervalMs?: number
@@ -178,6 +188,19 @@ function isCreateBindingRequest(value: unknown): value is CreateConversationBind
     && (value.externalChatId === undefined || typeof value.externalChatId === 'string')
     && (value.externalThreadId === undefined || typeof value.externalThreadId === 'string')
     && (value.displayName === undefined || typeof value.displayName === 'string')
+}
+
+function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest {
+  if (!isRecord(value) || typeof value.request !== 'string' || value.request.trim() === '') return false
+  return (value.topicId === undefined || typeof value.topicId === 'string')
+    && (value.conversationKey === undefined || typeof value.conversationKey === 'string')
+    && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
+    && (value.title === undefined || typeof value.title === 'string')
+    && (value.agentId === undefined || typeof value.agentId === 'string')
+    && (value.agentSessionId === undefined || typeof value.agentSessionId === 'string')
+    && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
+    && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
+    && (value.idempotencyKey === undefined || typeof value.idempotencyKey === 'string')
 }
 
 function isCreateSessionRequest(value: unknown): value is CreateAgentSessionRequest {
@@ -379,6 +402,7 @@ export class ControlPlaneServer {
   private readonly capabilities: CapabilitySet
   private readonly handlers: ControlPlaneHandlers
   private readonly topics: TopicQueryHandlers | undefined
+  private readonly agentTasks: AgentTaskManagementHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
   private readonly eventPollIntervalMs: number
@@ -402,6 +426,7 @@ export class ControlPlaneServer {
     this.capabilities = options.capabilities ?? makeCapabilitySet(CHANNEL_CAPABILITIES_V1)
     this.handlers = options.handlers
     this.topics = options.topics
+    this.agentTasks = options.agentTasks
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
@@ -623,6 +648,47 @@ export class ControlPlaneServer {
           const mapped = topicHandlerError(error)
           jsonWrite(response, mapped.status, resultErr(mapped.error))
         }
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/v1/agent-registry') {
+        if (this.agentTasks === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'agent registry is not configured')))
+          return
+        }
+        jsonWrite(response, 200, resultOk(await this.agentTasks.listAgents()))
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/tasks') {
+        if (this.agentTasks === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'task submission is not configured')))
+          return
+        }
+        const body = await this.readJson(request)
+        if (!isSubmitTaskRequest(body)) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid task submit request')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.agentTasks.submitTask(body)))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/v1/sessions') {
+        if (this.agentTasks === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'session management is not configured')))
+          return
+        }
+        const topicId = url.searchParams.get('topicId') ?? undefined
+        const agentId = url.searchParams.get('agentId') ?? undefined
+        const conversationKey = url.searchParams.get('conversationKey') ?? undefined
+        jsonWrite(response, 200, resultOk(await this.agentTasks.listSessions({
+          ...(topicId === undefined ? {} : { topicId }),
+          ...(agentId === undefined ? {} : { agentId }),
+          ...(conversationKey === undefined ? {} : { conversationKey }),
+        })))
         return
       }
       if (request.method === 'GET' && url.pathname === '/v1/agents') {

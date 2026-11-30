@@ -21,6 +21,7 @@ export interface OpenCodeActiveSessions {
 export interface OpenCodeMessageInfo {
   readonly type?: string
   readonly content?: readonly { readonly type?: string; readonly text?: string }[]
+  readonly error?: { readonly type?: string; readonly message?: string; readonly status?: number }
 }
 
 export interface OpenCodeCreateSessionInput {

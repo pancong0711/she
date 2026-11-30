@@ -1,0 +1,61 @@
+import { createServer } from 'node:http'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { SandboxBrokerClient } from '@she/client'
+import type { SandboxView } from '@she/protocol'
+import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from '../src/agent-runtime-manager.js'
+
+const cleanup: (() => Promise<void>)[] = []
+afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
+
+describe('AgentRuntimeManager', () => {
+  it('lists host and sandbox OpenCode instances with stable distinct ids', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-agent-runtime-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ version: '2.4.2' }))
+    })
+    await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+    cleanup.push(() => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('test server has no port')
+    const endpoint = `http://127.0.0.1:${String(address.port)}`
+    const sandbox: SandboxView = {
+      name: 'sbx-research',
+      role: 'worker',
+      agentId: 'opencode',
+      status: 'running',
+      image: 'she-sandbox-node:24.04',
+      createdAt: 1,
+      health: 'ok',
+      agentRuntime: { kind: 'opencode', containerPort: 4096, healthPath: '/api/info', endpoint, state: 'running' },
+    }
+    const broker = {
+      list: async () => [sandbox],
+      inspect: async () => sandbox,
+      exec: async () => ({
+        exitCode: 0, stdout: JSON.stringify({ password: 'sandbox-secret', version: '2.4.2' }),
+        stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2,
+      }),
+    } as unknown as SandboxBrokerClient
+    const manager = new AgentRuntimeManager({
+      endpoint,
+      username: 'opencode',
+      credentialFile,
+      workspacePath: dir,
+    }, broker)
+
+    const agents = await manager.list()
+    expect(agents.map(agent => agent.id)).toEqual([HOST_OPENCODE_AGENT_ID, 'sandbox:sbx-research:opencode'])
+    expect(agents[1]).toMatchObject({
+      runtime: 'sandbox', sandboxName: 'sbx-research', health: 'healthy', version: '2.4.2', endpoint,
+    })
+    const resolved = await manager.resolve('sandbox:sbx-research:opencode')
+    expect(resolved).toMatchObject({ agentId: 'sandbox:sbx-research:opencode', workspacePath: '/workspace', sandboxName: 'sbx-research' })
+  })
+})

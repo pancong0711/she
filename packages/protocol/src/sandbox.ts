@@ -71,6 +71,25 @@ export interface SandboxHostMount {
   readonly readOnly?: boolean
 }
 
+/** Optional long-running agent HTTP runtime exposed on a loopback-only port. */
+export interface SandboxAgentRuntimeSpec {
+  /** Adapter/agent kind, for example `opencode`. */
+  readonly kind: string
+  /** Container-internal HTTP port. Published only on 127.0.0.1 with a random host port. */
+  readonly containerPort: number
+  /** Health endpoint path, defaults to `/api/info`. */
+  readonly healthPath?: string
+}
+
+export interface SandboxAgentRuntimeView {
+  readonly kind: string
+  readonly containerPort: number
+  readonly healthPath?: string
+  /** Loopback URL on the host, only present when Docker published the port. */
+  readonly endpoint?: string
+  readonly state: 'starting' | 'running' | 'stopped' | 'unreachable'
+}
+
 export interface SandboxSpec {
   readonly name: string
   readonly role: SandboxRole
@@ -85,6 +104,8 @@ export interface SandboxSpec {
   readonly extensions?: ExtensionBag
   /** Optional command executed inside the container after the image. */
   readonly command?: readonly string[]
+  /** Optional agent server runtime metadata. The broker publishes only the declared port. */
+  readonly agentRuntime?: SandboxAgentRuntimeSpec
   /**
    * Explicit host directory mounts, validated by the broker. When no
    * workspace mount is supplied, `/workspace` is a sandbox-local scratch
@@ -130,6 +151,7 @@ export interface SandboxView {
   readonly startedAt?: number
   readonly health?: 'ok' | 'degraded' | 'unknown'
   readonly labels?: Readonly<Record<string, string>>
+  readonly agentRuntime?: SandboxAgentRuntimeView
 }
 
 export interface SandboxStats {

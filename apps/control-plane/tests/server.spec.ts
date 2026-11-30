@@ -16,6 +16,7 @@ import {
   type CreateAgentSessionRequest,
   type CreateConversationBindingRequest,
   type CreateTopicRequest,
+  type SubmitTaskRequest,
   type UpdateTopicRequest,
 } from '@she/protocol'
 import { ControlPlaneServer, type TopicQueryHandlers } from '@she/control-plane'
@@ -169,6 +170,22 @@ async function harness() {
     capabilities: makeCapabilitySet(['text.inbound', 'text.outbound']),
     handlers,
     topics,
+    agentTasks: {
+      async listAgents() {
+        return [{
+          id: 'sandbox:sbx-1:opencode', displayName: 'sbx-1 · OpenCode', kind: 'opencode', adapterId: 'opencode',
+          runtime: 'sandbox' as const, endpoint: 'http://127.0.0.1:49123', sandboxName: 'sbx-1', workspaceKey: 'workspace',
+          health: 'healthy' as const, enabled: true, version: '2.4.2', capabilities: ['agent.prompt'], lastCheckedAt: 1_700_000_000_000,
+        }]
+      },
+      async submitTask(input: SubmitTaskRequest) {
+        return {
+          task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId: 'task-submitted', agentId: input.agentId },
+          topicId: 'topic-1', agentSessionId: 'session-new', sessionMode: input.sessionMode ?? 'new', deduplicated: false,
+        }
+      },
+      async listSessions() { return topicDetail.sessions },
+    },
     eventStore,
     workerStatus: () => ({ enabled: true, state: 'idle', updatedAt: 1_700_000_000_000 }),
     agentStatus: () => agentStatus,
@@ -261,6 +278,22 @@ describe('control-plane gateway.v1 server', () => {
     expect(session).toMatchObject({ id: 'session-new', state: 'idle', sandboxName: 'sbx-1' })
     expect((await client.resumeAgentSession('session-new')).state).toBe('idle')
     expect((await client.closeAgentSession('session-new')).state).toBe('closed')
+  })
+
+  it('exposes routable agents, submits targeted tasks and lists sessions', async () => {
+    const { client } = await harness()
+    const agents = await client.agentRegistry()
+    expect(agents[0]).toMatchObject({ id: 'sandbox:sbx-1:opencode', runtime: 'sandbox', health: 'healthy' })
+
+    const submitted = await client.submitTask({
+      request: 'work in sandbox', conversationKey: 'pwa:local',
+      agentId: 'sandbox:sbx-1:opencode', sessionMode: 'new',
+    })
+    expect(submitted).toMatchObject({
+      topicId: 'topic-1', agentSessionId: 'session-new', sessionMode: 'new',
+      task: { taskId: 'task-submitted', agentId: 'sandbox:sbx-1:opencode' },
+    })
+    expect(await client.agentSessions({ agentId: 'opencode' })).toHaveLength(1)
   })
 
   it('serves read-only agent health and workspace authorization status', async () => {

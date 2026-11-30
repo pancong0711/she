@@ -254,6 +254,16 @@ export class SandboxBrokerService implements SandboxProvider {
     }
     if (spec.agentId.trim() === '') throw new BrokerError('invalid_request', 'agentId must not be empty')
     if (spec.image.trim() === '') throw new BrokerError('invalid_request', 'image must not be empty')
+    if (spec.agentRuntime !== undefined) {
+      if (spec.agentRuntime.kind.trim() === '') throw new BrokerError('invalid_request', 'agentRuntime.kind must not be empty')
+      const port = spec.agentRuntime.containerPort
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new BrokerError('invalid_request', 'agentRuntime.containerPort must be a valid TCP port')
+      }
+      if (spec.networkMode === 'none') {
+        throw new BrokerError('invalid_request', 'agentRuntime requires egress/bridge networking')
+      }
+    }
     const command = assertCommand(spec.command)
     const paths = sandboxPaths(this.options.dataRoot, name)
     const hostMounts = await resolveHostMounts(spec.hostMounts, paths.scratch, this.options.homeDir ?? homedir())
@@ -295,6 +305,7 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(spec.labels === undefined ? {} : { labels: spec.labels }),
         ...(hostMounts.extraMounts.length === 0 ? {} : { extraMounts: hostMounts.extraMounts }),
         ...(command === undefined ? {} : { command }),
+        ...(spec.agentRuntime === undefined ? {} : { publishedPorts: [spec.agentRuntime.containerPort] }),
       })
     } catch (error) {
       await this.options.docker.removeContainer(containerName).catch(() => undefined)
@@ -530,6 +541,20 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(inspect.startedAt === undefined ? {} : { startedAt: inspect.startedAt }),
       health: inspect.state === 'running' ? 'ok' : inspect.state === 'unknown' ? 'unknown' : 'degraded',
       ...(record.spec.labels === undefined ? {} : { labels: record.spec.labels }),
+      ...(record.spec.agentRuntime === undefined ? {} : {
+        agentRuntime: (() => {
+          const hostPort = inspect.publishedPorts?.[`${String(record.spec.agentRuntime.containerPort)}/tcp`]
+          return {
+            kind: record.spec.agentRuntime.kind,
+            containerPort: record.spec.agentRuntime.containerPort,
+            ...(record.spec.agentRuntime.healthPath === undefined ? {} : { healthPath: record.spec.agentRuntime.healthPath }),
+            ...(hostPort === undefined ? {} : { endpoint: `http://127.0.0.1:${String(hostPort)}` }),
+            state: inspect.state === 'running'
+              ? (hostPort === undefined ? 'starting' : 'running')
+              : (inspect.state === 'unknown' ? 'unreachable' : 'stopped'),
+          }
+        })(),
+      }),
     }
   }
 }

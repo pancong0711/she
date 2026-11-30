@@ -56,6 +56,13 @@ describe('Docker run argv', () => {
     expect(sandboxEnvironment({})).toContain('NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/')
   })
 
+  it('publishes only declared agent ports on loopback', () => {
+    const args = buildDockerRunArgs(spec({ publishedPorts: [4096] }))
+    const publishIndex = args.indexOf('--publish')
+    expect(publishIndex).toBeGreaterThan(0)
+    expect(args[publishIndex + 1]).toBe('127.0.0.1::4096')
+  })
+
   it('marks a read-only workspace and preserves fixed hardening flags', () => {
     const args = buildDockerRunArgs(spec({ workspaceReadOnly: true }))
     expect(bindMountArg('/src', '/dst', false)).toBe('type=bind,src=/src,dst=/dst')

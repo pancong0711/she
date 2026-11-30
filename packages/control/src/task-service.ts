@@ -1,6 +1,6 @@
 /** Task application service: the only writer of task/topic state transitions. */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import type { AttachmentRef } from '@she/protocol'
 import {
   canTransitionTask,
@@ -53,6 +53,7 @@ export interface SubmitTaskInput {
   readonly idempotencyKey?: string
   /** Explicit execution target. */
   readonly agentId?: string
+  readonly agentSessionId?: string
   readonly sandboxName?: string
   readonly scheduleId?: string
   readonly parentTaskId?: string
@@ -160,6 +161,7 @@ export class TaskService {
     const seq = await this.deps.tasks.nextSeq(topic.id)
     const existingTasks = await this.deps.tasks.listByTopic(topic.id)
     const resolvedAgentId = input.agentId?.trim() || topic.defaultAgentId
+    const resolvedAgentSessionId = input.agentSessionId?.trim()
     const resolvedSandboxName = input.sandboxName?.trim()
     const resolvedScheduleId = input.scheduleId?.trim()
     const resolvedParentTaskId = input.parentTaskId?.trim()
@@ -176,7 +178,7 @@ export class TaskService {
       requestExcerpt: excerptTwenty(request),
       idempotencyKey: idempotencyKey ?? null,
       attachments: input.attachments ?? [],
-      agentSessionId: null,
+      agentSessionId: resolvedAgentSessionId === undefined || resolvedAgentSessionId === '' ? null : resolvedAgentSessionId,
       sandboxName: resolvedSandboxName === undefined || resolvedSandboxName === '' ? null : resolvedSandboxName,
       ...(resolvedAgentId === undefined || resolvedAgentId === '' ? {} : { agentId: resolvedAgentId }),
       ...(resolvedScheduleId === undefined || resolvedScheduleId === '' ? {} : { scheduleId: resolvedScheduleId }),
@@ -293,5 +295,19 @@ export class SequentialIdGenerator implements IdGenerator {
   next(prefix: string): string {
     this.value += 1
     return `${prefix}-${String(this.value).padStart(6, '0')}`
+  }
+}
+
+/**
+ * Production id generator. Time-ordered for readability, with per-process
+ * counter and random entropy so restarting core can never reuse an existing id.
+ */
+export class TimeOrderedIdGenerator implements IdGenerator {
+  private counter = 0
+  private readonly instance = randomBytes(4).toString('hex')
+
+  next(prefix: string): string {
+    this.counter += 1
+    return `${prefix}-${Date.now().toString(36)}-${this.instance}-${this.counter.toString(36)}`
   }
 }

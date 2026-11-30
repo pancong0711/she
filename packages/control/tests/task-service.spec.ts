@@ -9,6 +9,7 @@ import {
   SequentialIdGenerator,
   TaskService,
   TaskServiceError,
+  TimeOrderedIdGenerator,
 } from '@she/control'
 
 class FixedClock {
@@ -155,4 +156,14 @@ describe('TaskService', () => {
     ).rejects.toBeInstanceOf(TaskServiceError)
     await expect(service.cancelTask('missing')).rejects.toBeInstanceOf(TaskServiceError)
   })
+  it('does not reuse ids after a simulated control-plane restart', () => {
+    const first = new TimeOrderedIdGenerator()
+    const second = new TimeOrderedIdGenerator()
+    const ids = new Set<string>()
+    for (let index = 0; index < 20; index += 1) ids.add(first.next('task'))
+    for (let index = 0; index < 20; index += 1) ids.add(second.next('task'))
+    expect(ids.size).toBe(40)
+    expect([...ids].every(id => id.startsWith('task-'))).toBe(true)
+  })
+
 })

@@ -12,8 +12,15 @@ describe('sandbox agent recipes', () => {
       expect(item.install.command[0]).toBe('sh')
       expect(item.install.command[1]).toBe('-lc')
       expect(item.install.command[2]).toContain('/home/agent/.local')
-      expect(item.bootstrap.command[2]).toContain('exec sleep infinity')
+      if (item.runtime === undefined) {
+        expect(item.bootstrap.command[2]).toContain('exec sleep infinity')
+      } else {
+        expect(item.bootstrap.command[2]).toContain(`exec ${item.runtime.command.join(' ')}`)
+      }
     }
+    const opencode = SANDBOX_AGENT_RECIPES.find(item => item.id === 'opencode')
+    expect(opencode?.runtime).toMatchObject({ kind: 'opencode', containerPort: 4096, healthPath: '/api/info' })
+    expect(opencode?.runtime?.command).toContain('serve')
   })
 
   it('only exposes immutable catalog data', () => {

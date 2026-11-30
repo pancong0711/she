@@ -594,6 +594,8 @@ function workerEnvFromConfig(config) {
     SHE_OPENCODE_URL: config.opencodeUrl,
     SHE_OPENCODE_USERNAME: config.opencodeUsername,
     SHE_OPENCODE_PASSWORD_FILE: config.opencodePasswordFile,
+    SHE_BROKER_SOCKET: brokerSocketPath,
+    SHE_BROKER_TOKEN_FILE: brokerTokenFile,
     SHE_WORKSPACE_PATH: config.workspacePath,
     SHE_WORKER_POLL_MS: String(config.pollIntervalMs),
     SHE_WORKER_LEASE_TTL_MS: String(config.leaseTtlMs),

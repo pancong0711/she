@@ -50,6 +50,18 @@ function lastAssistantTextOf(messages: readonly OpenCodeMessageInfo[]): string |
   return undefined
 }
 
+function lastAssistantErrorOf(messages: readonly OpenCodeMessageInfo[]): string | undefined {
+  for (const message of messages) {
+    if (message.type !== 'assistant') continue
+    const detail = message.error?.message?.trim()
+    if (detail !== undefined && detail !== '') return detail
+  }
+  for (const message of messages) {
+    if (message.type === 'idle' && message.error?.message?.trim() !== undefined) return message.error?.message?.trim()
+  }
+  return undefined
+}
+
 function wait(ms: number): Promise<void> {
   return new Promise(resolvePromise => {
     const timer = setTimeout(resolvePromise, ms)
@@ -250,7 +262,7 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
           } else if (session.outcome === 'interrupted') {
             yield nextEvent({ kind: 'turn-end', reason: 'cancelled', ...(lastText === undefined ? {} : { detail: lastText }) })
           } else {
-            const error = sheError('internal', lastText ?? 'OpenCode session failed', { retryable: true })
+            const error = sheError('internal', lastAssistantErrorOf(messages) ?? lastText ?? 'OpenCode session failed', { retryable: true })
             yield nextEvent({ kind: 'error', error })
             yield nextEvent({ kind: 'turn-end', reason: 'error', detail: error.message })
           }

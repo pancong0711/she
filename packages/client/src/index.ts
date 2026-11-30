@@ -14,6 +14,7 @@ import type {
   GatewayServerEvent,
   GatewaySnapshot,
   GatewayWelcome,
+  AgentInstanceView,
   AgentRuntimeStatus,
   ArtifactListItem,
   Result,
@@ -23,6 +24,8 @@ import type {
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  SubmitTaskRequest,
+  SubmitTaskResponse,
   TopicDetailView,
   TopicSummaryView,
   UpdateTopicRequest,
@@ -227,6 +230,27 @@ export class SheClient {
   async agents(signal?: AbortSignal): Promise<AgentRuntimeStatus> {
     const response = await this.requestJson<unknown>('GET', '/v1/agents', undefined, signal)
     return unwrapResult<AgentRuntimeStatus>(response, 'agent status failed')
+  }
+
+  /** Routable host and sandbox agent instances. */
+  async agentRegistry(signal?: AbortSignal): Promise<readonly AgentInstanceView[]> {
+    const response = await this.requestJson<unknown>('GET', '/v1/agent-registry', undefined, signal)
+    return unwrapResult<readonly AgentInstanceView[]>(response, 'agent registry failed')
+  }
+
+  async agentSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string } = {}, signal?: AbortSignal): Promise<readonly AgentSessionView[]> {
+    const params = new URLSearchParams()
+    if (query.topicId !== undefined) params.set('topicId', query.topicId)
+    if (query.agentId !== undefined) params.set('agentId', query.agentId)
+    if (query.conversationKey !== undefined) params.set('conversationKey', query.conversationKey)
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/sessions${suffix}`, undefined, signal)
+    return unwrapResult<readonly AgentSessionView[]>(response, 'agent session list failed')
+  }
+
+  async submitTask(input: SubmitTaskRequest, signal?: AbortSignal): Promise<SubmitTaskResponse> {
+    const response = await this.requestJson<unknown>('POST', '/v1/tasks', input, signal)
+    return unwrapResult<SubmitTaskResponse>(response, 'task submit failed')
   }
 
   async downloadArtifact(artifactId: string, signal?: AbortSignal): Promise<{

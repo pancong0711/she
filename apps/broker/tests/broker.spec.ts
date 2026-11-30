@@ -55,8 +55,14 @@ class FakeDocker implements DockerRuntime {
   }
 
   async inspect(containerName: string): Promise<DockerInspectResult> {
-    if (!this.containers.has(containerName)) return { state: 'missing' }
-    return { state: this.running.get(containerName) === true ? 'running' : 'stopped', startedAt: 1_700_000_000_000 }
+    const spec = this.containers.get(containerName)
+    if (spec === undefined) return { state: 'missing' }
+    const publishedPorts = Object.fromEntries((spec.publishedPorts ?? []).map(port => [`${String(port)}/tcp`, 49_152]))
+    return {
+      state: this.running.get(containerName) === true ? 'running' : 'stopped',
+      startedAt: 1_700_000_000_000,
+      ...(Object.keys(publishedPorts).length === 0 ? {} : { publishedPorts }),
+    }
   }
 
   async stats(containerName: string) {
@@ -181,6 +187,21 @@ describe('sandbox broker service', () => {
     await reopened.destroy('sbx-0001', { preserveData: true })
     expect(await reopened.list()).toHaveLength(0)
     expect(docker.calls).toContain('remove:she-sbx-0001')
+  })
+
+  it('publishes a declared agent runtime on loopback and rejects it without networking', async () => {
+    const { docker, service } = await harness()
+    const created = await service.create(sandboxSpec('sbx-agent', {
+      networkMode: 'egress',
+      agentRuntime: { kind: 'opencode', containerPort: 4096, healthPath: '/api/info' },
+    }))
+    expect(created.agentRuntime).toMatchObject({
+      kind: 'opencode', containerPort: 4096, endpoint: 'http://127.0.0.1:49152', state: 'running',
+    })
+    expect(docker.containers.get('she-sbx-agent')?.publishedPorts).toEqual([4096])
+    await expect(service.create(sandboxSpec('sbx-offline', {
+      agentRuntime: { kind: 'opencode', containerPort: 4096 },
+    }))).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
   it('routes allowed messages through inbox/outbox and rejects escapes', async () => {

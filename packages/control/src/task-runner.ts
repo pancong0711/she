@@ -12,6 +12,8 @@ import type {
 } from '@she/protocol'
 import {
   TASK_TERMINAL_STATUSES,
+  type AgentSession,
+  type AgentSessionRepository,
   type Artifact,
   type DomainError,
   type Task,
@@ -22,8 +24,22 @@ import {
 import { TaskService, type TaskServiceDeps } from './task-service.js'
 import { TopicQueue, type TopicQueueDeps, type TopicQueueOptions } from './topic-queue.js'
 
-export interface TaskRunnerDeps extends TopicQueueDeps {
+export interface ResolvedTaskAgent {
   readonly agent: AgentAdapter
+  readonly agentId?: string
+  readonly workspaceKey?: string
+  readonly workspacePath?: string
+  readonly sandboxName?: string
+  readonly model?: AgentModelRef
+}
+
+export interface TaskRunnerDeps extends TopicQueueDeps {
+  /** Single-adapter mode used by tests and legacy callers. */
+  readonly agent?: AgentAdapter
+  /** Per-task runtime resolution used by multi-agent workers. */
+  readonly resolveAgent?: (task: Task, topic: Topic) => Promise<ResolvedTaskAgent>
+  /** Durable SHE sessions; when present, tasks reuse/resume adapter sessions. */
+  readonly sessions?: AgentSessionRepository
 }
 
 export interface RunNextInput {
@@ -109,22 +125,15 @@ export class TaskRunner {
         }
       }
 
-      agentSession = await this.deps.agent.createSession({
-        adapterId: this.deps.agent.descriptor.adapterId,
-        sessionKey: claimed.topic.id,
-        workspace: {
-          key: claimed.topic.workspaceKey,
-          ...(input.workspacePath === undefined ? {} : { path: input.workspacePath }),
-        },
-        ...(input.model === undefined ? {} : { model: input.model }),
-        metadata: { taskId: claimed.task.id, topicId: claimed.topic.id },
-      })
+      const runtime = await this.resolveTaskAgent(claimed.task, claimed.topic, input)
+      const prepared = await this.prepareAgentSession(claimed.task, claimed.topic, runtime, input)
+      agentSession = prepared.ref
 
       const submitted = await this.taskService.transitionTask(
         claimed.task,
         'submitted',
         'agent_session_created',
-        { agentSessionId: agentSession.sessionId },
+        { agentSessionId: prepared.sheSessionId ?? agentSession.sessionId },
       )
       const running = await this.taskService.transitionTask(
         submitted.task,
@@ -143,7 +152,7 @@ export class TaskRunner {
       timer.unref()
 
       try {
-        const outcome = await this.consumePrompt(running.task, agentSession, requestText, input.promptMetadata)
+        const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata)
         agentEvents = outcome.events
         if (heartbeatFailure !== undefined) {
           final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
@@ -201,6 +210,7 @@ export class TaskRunner {
     }
 
     if (final === undefined) throw new Error(`task ${claimed.task.id} did not reach a terminal state`)
+    await this.finalizeAgentSession(final.task).catch(() => undefined)
     return {
       task: final.task,
       topic: final.topic,
@@ -208,6 +218,122 @@ export class TaskRunner {
       agentEvents,
       finalStatus: final.task.status,
     }
+  }
+
+  private async resolveTaskAgent(task: Task, topic: Topic, input: RunNextInput): Promise<ResolvedTaskAgent> {
+    if (this.deps.resolveAgent !== undefined) return await this.deps.resolveAgent(task, topic)
+    if (this.deps.agent === undefined) throw new Error('task runner has neither agent nor resolveAgent')
+    return {
+      agent: this.deps.agent,
+      agentId: task.agentId ?? this.deps.agent.descriptor.adapterId,
+      workspaceKey: topic.workspaceKey,
+      ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }),
+      ...(input.model === undefined ? {} : { model: input.model }),
+    }
+  }
+
+  private async prepareAgentSession(
+    task: Task,
+    topic: Topic,
+    runtime: ResolvedTaskAgent,
+    input: RunNextInput,
+  ): Promise<{ readonly ref: AgentSessionRef; readonly sheSessionId?: string }> {
+    const sessions = this.deps.sessions
+    const workspacePath = runtime.workspacePath ?? input.workspacePath
+    const model = runtime.model ?? input.model
+    const workspace = {
+      key: runtime.workspaceKey ?? topic.workspaceKey,
+      ...(workspacePath === undefined ? {} : { path: workspacePath }),
+    }
+    const metadata = { taskId: task.id, topicId: topic.id }
+
+    if (sessions === undefined) {
+      return {
+        ref: await runtime.agent.createSession({
+          adapterId: runtime.agent.descriptor.adapterId,
+          sessionKey: topic.id,
+          workspace,
+          ...(model === undefined ? {} : { model }),
+          metadata,
+        }),
+      }
+    }
+
+    let session: AgentSession | undefined
+    if (task.agentSessionId !== null) {
+      session = await sessions.get(task.agentSessionId)
+      if (session === undefined) throw new Error(`agent session not found: ${task.agentSessionId}`)
+      if (session.topicId !== task.topicId) throw new Error(`agent session ${session.id} belongs to another topic`)
+    } else if (task.sessionMode === 'reuse' || task.sessionMode === 'resume') {
+      const candidates = (await sessions.listByTopic(topic.id))
+        .filter(item => item.agentId === runtime.agentId && item.state !== 'closed')
+        .sort((left, right) => right.updatedAt - left.updatedAt)
+      session = candidates[0]
+    }
+
+    if (session !== undefined) {
+      const ref = session.externalSessionId === undefined || session.externalSessionId === ''
+        ? await runtime.agent.createSession({
+            adapterId: runtime.agent.descriptor.adapterId,
+            sessionKey: session.id,
+            workspace: { key: session.workspaceKey, ...(workspacePath === undefined ? {} : { path: workspacePath }) },
+            ...(model === undefined ? {} : { model }),
+            metadata: { ...metadata, agentSessionId: session.id },
+          })
+        : await runtime.agent.resumeSession(session.externalSessionId)
+      const now = this.deps.clock.now()
+      await sessions.save({
+        ...session,
+        ...(session.externalSessionId === undefined || session.externalSessionId === '' ? { externalSessionId: ref.sessionId } : {}),
+        state: 'busy',
+        lastTaskId: task.id,
+        lastActivityAt: now,
+        updatedAt: now,
+      })
+      return { ref, sheSessionId: session.id }
+    }
+
+    const sheSessionId = this.deps.ids.next('session')
+    const ref = await runtime.agent.createSession({
+      adapterId: runtime.agent.descriptor.adapterId,
+      sessionKey: sheSessionId,
+      workspace,
+      ...(model === undefined ? {} : { model }),
+      metadata: { ...metadata, agentSessionId: sheSessionId },
+    })
+    const now = this.deps.clock.now()
+    const created: AgentSession = {
+      id: sheSessionId,
+      topicId: topic.id,
+      agentId: runtime.agentId ?? runtime.agent.descriptor.adapterId,
+      adapterId: runtime.agent.descriptor.adapterId,
+      ...(runtime.sandboxName === undefined ? {} : { sandboxName: runtime.sandboxName }),
+      workspaceKey: runtime.workspaceKey ?? topic.workspaceKey,
+      externalSessionId: ref.sessionId,
+      state: 'busy',
+      lastTaskId: task.id,
+      lastActivityAt: now,
+      createdAt: now,
+      updatedAt: now,
+      metadata,
+    }
+    await sessions.save(created)
+    return { ref, sheSessionId }
+  }
+
+  private async finalizeAgentSession(task: Task): Promise<void> {
+    const sessions = this.deps.sessions
+    if (sessions === undefined || task.agentSessionId === null) return
+    const session = await sessions.get(task.agentSessionId)
+    if (session === undefined) return
+    const now = this.deps.clock.now()
+    await sessions.save({
+      ...session,
+      state: task.status === 'succeeded' ? 'idle' : 'failed',
+      lastTaskId: task.id,
+      lastActivityAt: now,
+      updatedAt: now,
+    })
   }
 
   private async persistReport(
@@ -262,6 +388,7 @@ export class TaskRunner {
 
   private async consumePrompt(
     task: Task,
+    agent: AgentAdapter,
     session: AgentSessionRef,
     requestText: string,
     promptMetadata: Readonly<Record<string, string>> | undefined,
@@ -274,7 +401,7 @@ export class TaskRunner {
     let failure: DomainError | undefined
     let turnEnd: AgentTurnEndEvent | undefined
     try {
-      for await (const envelope of this.deps.agent.prompt({
+      for await (const envelope of agent.prompt({
         promptId: task.id,
         sessionId: session.sessionId,
         text: requestText,

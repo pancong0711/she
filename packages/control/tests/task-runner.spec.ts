@@ -14,6 +14,7 @@ import type {
 } from '@she/protocol'
 import { makeCapabilitySet } from '@she/protocol'
 import {
+  InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
   InMemoryEventStore,
   InMemoryLeaseRepository,
@@ -45,6 +46,10 @@ class FakeAgent implements AgentAdapter {
     capabilities: makeCapabilitySet(['agent.session.create', 'agent.prompt', 'agent.event.stream']),
   }
 
+  readonly createdSessions: string[] = []
+  readonly resumedSessions: string[] = []
+  readonly prompts: string[] = []
+
   constructor(
     private readonly clock: FixedClock,
     private readonly behavior: FakeBehavior,
@@ -55,6 +60,7 @@ class FakeAgent implements AgentAdapter {
   }
 
   async createSession(spec: AgentSessionSpec): Promise<AgentSessionRef> {
+    this.createdSessions.push(spec.sessionKey)
     return {
       adapterId: 'fake',
       sessionId: `session-${spec.sessionKey}`,
@@ -65,6 +71,7 @@ class FakeAgent implements AgentAdapter {
   }
 
   async resumeSession(sessionId: string): Promise<AgentSessionRef> {
+    this.resumedSessions.push(sessionId)
     return {
       adapterId: 'fake',
       sessionId,
@@ -75,6 +82,7 @@ class FakeAgent implements AgentAdapter {
   }
 
   async *prompt(_input: AgentPromptRequest): AsyncIterable<AgentEventEnvelope> {
+    this.prompts.push(_input.text)
     if (this.behavior === 'throw') throw new Error('fake agent exploded')
     yield {
       eventId: 'event-1',
@@ -244,6 +252,45 @@ describe('TaskRunner', () => {
     const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('failed')
     expect(result?.task.error?.code).toBe('turn_end_missing')
+  })
+
+  it('creates one durable SHE session and resumes its adapter session on later tasks', async () => {
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const events = new InMemoryEventStore()
+    const topics = new InMemoryTopicRepository()
+    const tasks = new InMemoryTaskRepository()
+    const artifacts = new InMemoryArtifactRepository()
+    const requests = new InMemoryTaskRequestStore()
+    const leases = new InMemoryLeaseRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const agent = new FakeAgent(clock, 'success')
+    const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, sessions }
+    const service = new TaskService(deps)
+    const runner = new TaskRunner({ ...deps, agent }, { defaultLeaseTtlMs: 100 })
+
+    const first = await service.submit({
+      conversationKey: 'chat-1', workspaceKey: 'workspace-1', request: 'first task', agentId: 'fake',
+    })
+    const firstRun = await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1', workspacePath: '/workspace' })
+    const sessionId = firstRun?.task.agentSessionId
+    expect(sessionId).toBeTruthy()
+    const session = await sessions.get(sessionId!)
+    expect(session).toMatchObject({ topicId: first.topic.id, agentId: 'fake', state: 'idle', externalSessionId: `session-${sessionId}` })
+    expect(agent.createdSessions).toEqual([sessionId])
+
+    const second = await service.submit({
+      topicId: first.topic.id,
+      request: 'second task',
+      agentId: 'fake',
+      agentSessionId: sessionId!,
+      sessionMode: 'reuse',
+    })
+    await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1', workspacePath: '/workspace' })
+    expect(agent.resumedSessions).toEqual([`session-${sessionId}`])
+    expect(agent.createdSessions).toEqual([sessionId])
+    expect(await sessions.listByTopic(first.topic.id)).toHaveLength(1)
+    expect((await tasks.get(second.task.id))?.agentSessionId).toBe(sessionId)
   })
 
   it('returns undefined when the queue is empty', async () => {

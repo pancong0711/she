@@ -182,27 +182,39 @@ docker image inspect she-agent-example:1.2.3 --format '{{index .RepoDigests 0}}'
 
 ## 7. 与 worker 的关系
 
-当前：
+当前第一版闭环：
 
 ```text
-core worker（宿主进程） → 外部 OpenCode HTTP 服务 → workspace
+Chat 选择 agent instance
+  → Task(agentId, agentSessionId, sandboxName)
+  → worker 按 agentId 解析 host/sandbox adapter
+  → sandbox OpenCode loopback endpoint
+  → /workspace 内执行 prompt
+  → AgentSession 保存 externalSessionId
 ```
 
-Sandbox 是独立执行环境，尚未被 worker 自动接管。因此：
+规则：
 
-- `agentId` / `role` 目前只是 sandbox 元数据；
-- 创建 sandbox 不会自动产生一个可路由 agent；
-- 把 agent 放进 sandbox 后，还需要 Task.targetAgentId、worker target filter、agent registry/health 和路由策略；
-- 在这些实现前，Sandboxes 只适合准备环境、验证挂载/网络/资源，不能宣称“已加入多 agent 工作流”。
+- OpenCode recipe 安装后自动执行 `opencode serve --service --hostname 0.0.0.0 --port 4096`；
+- broker 只发布 `127.0.0.1:<随机端口>`，不发布公网端口；
+- 推荐一个 sandbox 只运行一个主要 agent；
+- host OpenCode 与 sandbox OpenCode 使用不同实例 id；
+- 多 agent 默认通过多个 sandbox 实现隔离，再由 SHE 统一编排；
+- 未知 agent/镜像不会自动注册为 worker；
+- 模型 provider/API key/profile 需在 sandbox 的 `/home/agent` 中配置，SHE 不复制宿主 secret；
+- 旧 sandbox 若没有 agentRuntime 端口元数据，需要重建或后续显式升级。
 
 路线：
 
 ```text
 Agent Runtime Recipe
-  → sandbox 中运行 agent server
-  → agent registry 注册
-  → control/worker 按 targetAgentId 路由
-  → 任务状态、预算、fanout、artifact 回到 SHE
+  → sandbox 中自动运行 agent server
+  → broker 发布 loopback endpoint
+  → runtime agent registry + health
+  → Chat/Task target
+  → worker 按 target 路由
+  → AgentSession 复用/恢复
+  → 多 sandbox agent 协同
 ```
 
 ## 8. 验收
@@ -215,6 +227,10 @@ Agent Runtime Recipe
 - [ ] 新增 recipe 不需要修改 broker 核心逻辑；
 - [ ] 镜像必须可追溯到固定 digest；
 - [ ] secret 不进入 Dockerfile、build args、镜像层或日志；
+- [x] OpenCode sandbox agent 自动启动并通过 loopback endpoint 注册；
+- [x] Chat 可选择 host/sandbox agent 与 AgentSession；
+- [ ] 真实 sandbox OpenCode provider 凭据配置向导；
+- [ ] 多 agent lane 与并发调度；
 - [ ] sandbox 仍使用 broker 的固定路径和受限挂载；
 - [ ] 创建失败不留下半成品容器或目录；
 - [ ] 不自动猜测未知 agent 的安装包/版本/启动命令。

@@ -40,7 +40,8 @@ node scripts/migrate-she-home.mjs --apply
 - gateway、agent、sandbox 是三个边界平面，不是三个互不相干的业务模块；
 - 任务、队列、路由、策略和状态机统一归控制面核心，避免泄漏到 gateway/agent/sandbox；
 - 飞书 SDK、dsh 宿主类型、Docker socket 都不进入核心包；
-- 先实现可独立测试的 core/control，再接 adapter 与 broker。
+- 先实现可独立测试的 core/control，再接 adapter 与 broker；
+- **推荐一个 sandbox 只运行一个 agent 实例**：独立 workspace、凭据和资源边界，多个 agent 通过多个 sandbox + SHE Topic/Task/AgentSession 协同，而不是共享同一容器。
 
 ## 仓库结构
 
@@ -71,7 +72,7 @@ pnpm typecheck
 pnpm test
 ```
 
-当前进度：M0 基线完成；M1 完成（core/control、队列与租约、SQLite 持久化、TaskRunner + fake agent 闭环）；T4.0–T4.1 完成（feishu4dsh 对齐、`@she/client`）；PWA 已接入 Agent Worker/Chat 与本机 AI agent 容器化迁移工作台。
+当前进度：M0 基线完成；M1 完成（core/control、队列与租约、SQLite 持久化、TaskRunner + fake agent 闭环）；T4.0–T4.1 完成（feishu4dsh 对齐、`@she/client`）；PWA 已接入 Agent Worker/Chat、host/sandbox Agent 实例选择、AgentSession 新建/复用、Sandbox Agent recipe 自动启动与本机 AI agent 容器化迁移工作台。
 
 ## PWA 本地控制台
 
@@ -137,6 +138,7 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [SHE core 0.3.7 发布说明](docs/RELEASE-0.3.7-CORE.md)
 - [SHE core 0.3.8 发布说明](docs/RELEASE-0.3.8-CORE.md)
 - [SHE core 0.3.9 发布说明](docs/RELEASE-0.3.9-CORE.md)
+- [SHE core 0.3.10 发布说明](docs/RELEASE-0.3.10-CORE.md)
 - [SHE companion bundle 0.1.0](docs/RELEASE-0.1.0-COMPANION.md)
 - [Control-plane gateway.v1 server](docs/CONTROL-PLANE-SERVER.md)
 - [OpenCode agent adapter](docs/OPENCODE-ADAPTER.md)
@@ -177,6 +179,7 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [PWA 控制面、调试能力与 CLI 路线](docs/CONTROL-SURFACE-AND-CLI-ROADMAP.md)
 - [SHE CLI 首版](docs/CLI.md)
 - [Topic / Binding / AgentSession 管理 API](docs/TOPIC-MANAGEMENT-API.md)
+- [需求：Sandbox Agent 通过 Chat 执行任务](docs/20261130-需求-Sandbox-Agent-Chat-Worker.md)
 - [Topic 中心的可视化管理与执行模型](docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md)
 - [全局迭代与反馈双轨任务计划](docs/20261130-任务计划-全局迭代与反馈双轨.md)
 - [需求：Topic/Conversation/AgentSession](docs/20261130-需求-Topic-Conversation-AgentSession.md)
@@ -228,6 +231,7 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [SHE companion 0.7.21 发布说明](docs/RELEASE-0.7.21-COMPANION.md)
 - [SHE companion 0.7.22 发布说明](docs/RELEASE-0.7.22-COMPANION.md)
 - [SHE companion 0.7.23 发布说明](docs/RELEASE-0.7.23-COMPANION.md)
+- [SHE companion 0.7.24 发布说明](docs/RELEASE-0.7.24-COMPANION.md)
 - [Public packages compatibility update](docs/RELEASE-0.1.0-PACKAGES.2.md)
 - [feishu4dsh 侧复核：切换到 SHE packages.1](docs/20261127-需求-feishu4dsh-切换到SHE-packages.1.md)
 - [Public packages direct-message update](docs/RELEASE-0.1.1-PACKAGES.1.md)

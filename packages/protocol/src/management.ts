@@ -101,3 +101,45 @@ export interface CreateAgentSessionRequest {
   readonly state?: AgentSessionStateView
   readonly metadata?: Readonly<Record<string, string>>
 }
+
+export type AgentRuntimeHealthView = 'unknown' | 'healthy' | 'degraded' | 'unhealthy'
+
+/** One routable agent instance. `kind` is the adapter type; `id` is the stable instance. */
+export interface AgentInstanceView {
+  readonly id: string
+  readonly displayName: string
+  readonly kind: string
+  readonly adapterId: string
+  readonly runtime: 'host' | 'sandbox'
+  readonly endpoint?: string
+  readonly sandboxName?: string
+  readonly workspaceKey?: string
+  readonly health: AgentRuntimeHealthView
+  readonly enabled: boolean
+  readonly version?: string
+  readonly detail?: string
+  readonly capabilities: readonly string[]
+  readonly lastCheckedAt?: number
+}
+
+/** Submit a task to an explicit agent/session target. */
+export interface SubmitTaskRequest {
+  readonly request: string
+  readonly topicId?: string
+  readonly conversationKey?: string
+  readonly workspaceKey?: string
+  readonly title?: string
+  readonly agentId?: string
+  readonly agentSessionId?: string
+  readonly sessionMode?: 'new' | 'reuse' | 'resume'
+  readonly sandboxName?: string
+  readonly idempotencyKey?: string
+}
+
+export interface SubmitTaskResponse {
+  readonly task: GatewayTaskSnapshot
+  readonly topicId: string
+  readonly agentSessionId?: string
+  readonly sessionMode: 'new' | 'reuse' | 'resume'
+  readonly deduplicated: boolean
+}

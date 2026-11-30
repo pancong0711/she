@@ -30,6 +30,8 @@ export interface DockerContainerSpec {
   readonly extraMounts?: readonly DockerExtraMount[]
   /** Command passed after the image. Arguments are never shell-interpreted. */
   readonly command?: readonly string[]
+  /** Container ports to publish on 127.0.0.1 using random host ports. */
+  readonly publishedPorts?: readonly number[]
 }
 
 export interface DockerImagePullResult {
@@ -40,6 +42,8 @@ export interface DockerInspectResult {
   readonly state: 'running' | 'stopped' | 'missing' | 'unknown'
   readonly startedAt?: number
   readonly detail?: string
+  /** Published host ports keyed by Docker port key, e.g. `4096/tcp`. */
+  readonly publishedPorts?: Readonly<Record<string, number>>
 }
 
 export interface DockerRuntime {
@@ -102,6 +106,9 @@ export function buildDockerRunArgs(spec: DockerContainerSpec): string[] {
     '--label', `she.sandbox=${spec.sandboxName}`,
     '--label', `she.role=${spec.role}`,
   ]
+  for (const containerPort of spec.publishedPorts ?? []) {
+    args.push('--publish', `127.0.0.1::${String(containerPort)}`)
+  }
   if (spec.resources?.cpus !== undefined) args.push('--cpus', String(spec.resources.cpus))
   if (spec.resources?.memoryMb !== undefined) args.push('--memory', `${String(spec.resources.memoryMb)}m`)
   if (spec.resources?.pids !== undefined) args.push('--pids-limit', String(spec.resources.pids))
@@ -283,13 +290,23 @@ export class DockerCliRuntime implements DockerRuntime {
 
   async inspect(containerName: string): Promise<DockerInspectResult> {
     try {
-      const raw = await this.run(['inspect', '--format', '{{json .State}}', containerName])
-      const state = JSON.parse(raw) as DockerState
+      const raw = (await this.run(['inspect', '--format', '{{json .}}', containerName])).trim()
+      const detail = JSON.parse(raw) as {
+        State?: DockerState
+        NetworkSettings?: { Ports?: Record<string, readonly { HostPort?: string }[] | null> }
+      }
+      const state = detail.State ?? {}
+      const publishedPorts: Record<string, number> = {}
+      for (const [key, bindings] of Object.entries(detail.NetworkSettings?.Ports ?? {})) {
+        const hostPort = Number(bindings?.[0]?.HostPort)
+        if (Number.isInteger(hostPort) && hostPort > 0) publishedPorts[key] = hostPort
+      }
+      const portInfo = Object.keys(publishedPorts).length === 0 ? {} : { publishedPorts }
       if (state.Running === true || state.Status === 'running') {
         const startedAt = parseTimestamp(state.StartedAt)
-        return { state: 'running', ...(startedAt === undefined ? {} : { startedAt }) }
+        return { state: 'running', ...(startedAt === undefined ? {} : { startedAt }), ...portInfo }
       }
-      return { state: 'stopped', ...(state.Status === undefined ? {} : { detail: state.Status }) }
+      return { state: 'stopped', ...(state.Status === undefined ? {} : { detail: state.Status }), ...portInfo }
     } catch (error) {
       if (error instanceof BrokerError && /No such object|No such container/i.test(error.message)) {
         return { state: 'missing' }

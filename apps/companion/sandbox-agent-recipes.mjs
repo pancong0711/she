@@ -30,10 +30,15 @@ function recipe(input) {
     'export PATH="/home/agent/.local/bin:$PATH"',
     `command -v ${input.binary}`,
   ])
-  const bootstrap = shellJoin([
+  const bootstrapLines = [
     ...installScript(input),
-    'exec sleep infinity',
-  ])
+    ...(input.runtime === undefined
+      ? ['exec sleep infinity']
+      : [
+          `exec ${input.runtime.command.join(' ')}`,
+        ]),
+  ]
+  const bootstrap = shellJoin(bootstrapLines)
   return {
     schema: 1,
     id: input.id,
@@ -50,6 +55,14 @@ function recipe(input) {
     install: { command, cwd: '/workspace', timeoutMs: input.timeoutMs ?? 300_000 },
     verify: { command: check, cwd: '/workspace', timeoutMs: 30_000 },
     bootstrap: { command: bootstrap, cwd: '/workspace', timeoutMs: input.timeoutMs ?? 300_000 },
+    ...(input.runtime === undefined ? {} : {
+      runtime: {
+        kind: input.runtime.kind,
+        containerPort: input.runtime.containerPort,
+        healthPath: input.runtime.healthPath,
+        command: input.runtime.command,
+      },
+    }),
     exampleCommand: input.exampleCommand,
   }
 }
@@ -65,9 +78,16 @@ export const SANDBOX_AGENT_RECIPES = [
     requirements: ['Node.js >= 20', '可用 npm registry', '若作为服务使用还需 OpenCode 配置'],
     notes: [
       '@opencode/cli 需要平台对应的 optional dependency；Linux x64/arm64 由 npm 自动选择。',
-      '服务模式示例：opencode serve --hostname 0.0.0.0 --port 4096；SHE worker 自动路由尚未接入。',
+      '创建后会自动启动 opencode serve --service，并只在宿主 127.0.0.1 发布随机端口。',
+      '模型 provider、API key 和 OpenCode 配置仍需在该 sandbox 的 /home/agent 中配置。',
     ],
     knownVersions: ['2.4.2', '2.3.2', '2.4.1', '2.4.0'],
+    runtime: {
+      kind: 'opencode',
+      containerPort: 4096,
+      healthPath: '/api/info',
+      command: ['opencode', 'serve', '--service', '--hostname', '0.0.0.0', '--port', '4096'],
+    },
     exampleCommand: 'opencode --version',
   }),
   recipe({
@@ -116,7 +136,7 @@ export const SANDBOX_AGENT_RECIPES = [
 ]
 
 export function sandboxAgentRecipeCatalog() {
-  return SANDBOX_AGENT_RECIPES.map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, knownVersions, install, verify, bootstrap, exampleCommand }) => ({
+  return SANDBOX_AGENT_RECIPES.map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, knownVersions, install, verify, bootstrap, runtime, exampleCommand }) => ({
     schema,
     id,
     label,
@@ -132,6 +152,7 @@ export function sandboxAgentRecipeCatalog() {
     install,
     verify,
     bootstrap,
+    ...(runtime === undefined ? {} : { runtime }),
     ...(exampleCommand === undefined ? {} : { exampleCommand }),
   }))
 }

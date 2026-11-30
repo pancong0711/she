@@ -1,0 +1,114 @@
+/** Submit tasks to explicit agent/sandbox targets and bind them to durable sessions. */
+
+import type { AgentSessionRepository, TaskRepository, Topic, TopicRepository } from '@she/core'
+import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
+import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse } from '@she/protocol'
+import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
+import { topicTaskView } from './topic-query-service.js'
+
+export interface TaskSubmissionDeps {
+  readonly commands: TaskService
+  readonly topics: TopicRepository
+  readonly tasks: TaskRepository
+  readonly sessions: AgentSessionRepository
+  readonly topicManagement: TopicManagementService
+  readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  readonly now: () => number
+}
+
+function commentExcerpt(value: string): string {
+  const text = value.replace(/\s+/g, ' ').trim()
+  return Array.from(text).slice(0, 32).join('') || 'PWA Chat'
+}
+
+export class TaskSubmissionService {
+  constructor(private readonly deps: TaskSubmissionDeps) {}
+
+  async submit(input: SubmitTaskRequest): Promise<SubmitTaskResponse> {
+    const request = input.request.trim()
+    if (request === '') throw new TopicManagementError('invalid_request', 'request must not be empty')
+    const explicitTopicId = input.topicId?.trim() || undefined
+    const conversationKey = input.conversationKey?.trim() || undefined
+    if (explicitTopicId === undefined && conversationKey === undefined) {
+      throw new TopicManagementError('invalid_request', 'topicId or conversationKey is required')
+    }
+
+    let topic: Topic | undefined = explicitTopicId === undefined
+      ? (conversationKey === undefined ? undefined : await this.deps.topics.findActiveByConversation(conversationKey))
+      : await this.deps.topics.get(explicitTopicId)
+    if (explicitTopicId !== undefined && topic === undefined) {
+      throw new TopicManagementError('not_found', `topic not found: ${explicitTopicId}`)
+    }
+
+    const requestedAgentId = input.agentId?.trim() || topic?.defaultAgentId || HOST_OPENCODE_AGENT_ID
+    let agent = await this.deps.getAgent(requestedAgentId)
+    if (agent === undefined && input.agentId === undefined) agent = await this.deps.getAgent(HOST_OPENCODE_AGENT_ID)
+    if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${requestedAgentId}`)
+    if (!agent.enabled) {
+      throw new TopicManagementError('conflict', `agent is not available: ${agent.displayName}${agent.detail === undefined ? '' : ` (${agent.detail})`}`)
+    }
+
+    if (topic === undefined) {
+      if (conversationKey === undefined) throw new TopicManagementError('invalid_request', 'conversationKey is required for a new topic')
+      topic = await this.deps.topicManagement.createTopic({
+        title: input.title?.trim() || commentExcerpt(request),
+        workspaceKey: input.workspaceKey?.trim() || 'pwa',
+        conversationKey,
+        defaultAgentId: agent.id,
+      })
+    }
+
+    const sessionMode = input.sessionMode ?? (input.agentSessionId === undefined ? 'new' : 'reuse')
+    let session = input.agentSessionId?.trim()
+      ? await this.deps.sessions.get(input.agentSessionId.trim())
+      : undefined
+    if (input.agentSessionId !== undefined && session === undefined) {
+      throw new TopicManagementError('not_found', `agent session not found: ${input.agentSessionId}`)
+    }
+    if (session !== undefined) {
+      if (session.agentId !== agent.id) {
+        throw new TopicManagementError('conflict', `agent session ${session.id} belongs to ${session.agentId}, not ${agent.id}`)
+      }
+      if (session.topicId !== topic.id) {
+        throw new TopicManagementError('conflict', `agent session ${session.id} belongs to another topic`)
+      }
+      if (sessionMode === 'new') {
+        throw new TopicManagementError('invalid_request', 'sessionMode=new cannot be combined with agentSessionId')
+      }
+    } else if (sessionMode === 'reuse' || sessionMode === 'resume') {
+      const candidates = (await this.deps.sessions.listByTopic(topic.id))
+        .filter(item => item.agentId === agent!.id)
+        .filter(item => sessionMode === 'resume' ? true : item.state !== 'closed')
+        .sort((left, right) => right.updatedAt - left.updatedAt)
+      session = candidates[0]
+    }
+    if (session === undefined) {
+      session = await this.deps.topicManagement.createSession(topic.id, {
+        agentId: agent.id,
+        adapterId: agent.adapterId,
+        ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
+        workspaceKey: agent.workspaceKey ?? topic.workspaceKey,
+        state: 'starting',
+      })
+    }
+
+    const submitted = await this.deps.commands.submit({
+      topicId: topic.id,
+      request,
+      agentId: agent.id,
+      agentSessionId: session.id,
+      sessionMode,
+      ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
+      ...(input.title === undefined ? {} : { title: input.title }),
+      ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+    })
+
+    return {
+      task: topicTaskView(submitted.task),
+      topicId: submitted.task.topicId,
+      agentSessionId: submitted.task.agentSessionId ?? session.id,
+      sessionMode,
+      deduplicated: submitted.deduplicated,
+    }
+  }
+}
