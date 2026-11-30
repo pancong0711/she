@@ -35,7 +35,10 @@ capabilities: {
 - `install-only`：只完成安装与二进制验证，不进入 Registry；
 - `bridge-only`：安装的是协议桥接器，仍依赖外部 agent runtime。
 
-当前只有 OpenCode 是 `chat-routable`。
+当前 OpenCode（HTTP）和 Qwen Code（command runtime）是 `chat-routable`。
+
+Qwen Code driver 使用 broker exec + headless `--output-format stream-json`，
+以 `--session-id` 创建 session，以 `--resume` 继续 session；模型发现暂未实现。
 
 ## 3. AgentRuntimeDriver
 
@@ -71,7 +74,7 @@ AgentRuntimeManager 负责：
 `AgentModelRef` 是通用结构，但模型列表发现和实际应用是 adapter-specific：
 
 - OpenCode：`/api/model`，model provider/model/variant/effort；
-- Qwen Code：已有 headless 和实验性 `qwen serve` HTTP/SSE，需要 adapter 映射；
+- Qwen Code：已实现 headless `stream-json` command driver；模型发现仍待实现；
 - Kimi Code：需要确认/实现其 headless 或 ACP/server 入口；
 - ZCode：`zcode-acp-server` 是 ACP bridge，必须另有官方 ZCode runtime。
 

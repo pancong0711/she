@@ -166,6 +166,31 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 - 在 sandbox 内切换可用模型或配置 provider；
 - 不需要重新创建 Topic/Task。
 
+## 6.1 Qwen Code command runtime
+
+Qwen Code 使用 `@qwen-code/qwen-code@0.29.1`，recipe 安装到：
+
+```text
+/home/agent/.local/bin/qwen
+```
+
+SHE 通过 broker exec 调用 headless 模式：
+
+```text
+qwen --output-format stream-json --approval-mode yolo
+     --session-id <id> | --resume <id>
+     -p "$(cat <staged-prompt-file>)"
+```
+
+约束：
+
+- prompt 通过 broker exec stdin 写入 sandbox 临时文件，避免进入宿主 argv/日志；
+- 只解析 `stream-json` 事件，未知事件忽略；
+- session 首次用 `--session-id`，后续用 `--resume`；
+- 当前模型发现未实现，新 session 使用 sandbox 内 Qwen Code 默认模型；
+- Qwen auth 仍需在 sandbox 内配置，SHE 不读取 secret；
+- 当前 broker exec 无法在运行中 kill 子进程，因此 command runtime 的取消是后继项。
+
 ## 7. 目标安全边界：Provider 凭据移出 Sandbox
 
 当前把 provider auth 放在 sandbox 内 OpenCode 配置中是**过渡状态**。目标设计由宿主侧

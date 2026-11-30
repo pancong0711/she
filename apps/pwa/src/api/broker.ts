@@ -139,8 +139,9 @@ export interface SandboxAgentRecipe {
   readonly bootstrap: SandboxAgentRecipeCommand
   readonly runtime?: {
     readonly kind: string
-    readonly containerPort: number
-    readonly healthPath: string
+    readonly mode?: 'http' | 'command'
+    readonly containerPort?: number
+    readonly healthPath?: string
     readonly command: readonly string[]
   }
   readonly exampleCommand?: string

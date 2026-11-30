@@ -25,6 +25,9 @@
     },
     {
       "path": "../../packages/adapters/agent-opencode"
+    },
+    {
+      "path": "../../packages/adapters/agent-qwen-code"
     }
   ]
 }

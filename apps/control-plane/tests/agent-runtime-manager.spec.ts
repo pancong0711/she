@@ -106,4 +106,59 @@ describe('AgentRuntimeManager', () => {
     ])
     expect(diagnostics?.agent.model).toMatchObject({ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high' })
   })
+  it('registers a Qwen Code sandbox as a command runtime', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-qwen-runtime-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const sandbox: SandboxView = {
+      name: 'sbx-qwen',
+      role: 'worker',
+      agentId: 'qwen',
+      status: 'running',
+      image: 'node:24-bookworm',
+      createdAt: 1,
+      health: 'ok',
+      agentRuntime: { kind: 'qwen-code', mode: 'command', state: 'running' },
+    }
+    const broker = {
+      list: async () => [sandbox],
+      inspect: async () => sandbox,
+      exec: async (_name: string, request: { command: readonly string[] }) => {
+        const command = request.command.join(' ')
+        if (command.includes('--version')) {
+          return { exitCode: 0, stdout: '0.29.1\n', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
+        }
+        if (command.includes('test -d /home/agent/.qwen')) {
+          return { exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
+        }
+        return { exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
+      },
+    } as unknown as SandboxBrokerClient
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1',
+      username: 'opencode',
+      credentialFile,
+      workspacePath: dir,
+    }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
+
+    const qwen = (await manager.list()).find(agent => agent.id === 'sandbox:sbx-qwen:qwen-code')
+    expect(qwen).toMatchObject({
+      kind: 'qwen-code', runtime: 'sandbox', sandboxName: 'sbx-qwen',
+      health: 'healthy', version: '0.29.1', enabled: true,
+    })
+    const resolved = await manager.resolve('sandbox:sbx-qwen:qwen-code')
+    expect(resolved.agent.descriptor.adapterId).toBe('qwen-code')
+    expect(resolved).toMatchObject({ workspacePath: '/workspace', sandboxName: 'sbx-qwen' })
+    const diagnostics = await manager.diagnostics('sandbox:sbx-qwen:qwen-code')
+    expect(diagnostics).toMatchObject({
+      credentialAvailable: true,
+      models: [],
+      info: { adapter: 'qwen-code', version: '0.29.1', runtime: 'command' },
+    })
+    expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
+      ['runtime', 'ok'], ['enabled', 'ok'], ['credential', 'ok'], ['models', 'warn'], ['configured_model', 'warn'],
+    ])
+  })
+
 })

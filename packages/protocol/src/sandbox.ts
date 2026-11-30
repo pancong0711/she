@@ -71,19 +71,25 @@ export interface SandboxHostMount {
   readonly readOnly?: boolean
 }
 
-/** Optional long-running agent HTTP runtime exposed on a loopback-only port. */
+/** Optional agent runtime metadata. HTTP runtimes publish one loopback-only port; command runtimes use broker exec. */
 export interface SandboxAgentRuntimeSpec {
-  /** Adapter/agent kind, for example `opencode`. */
+  /** Adapter/agent kind, for example `opencode` or `qwen-code`. */
   readonly kind: string
-  /** Container-internal HTTP port. Published only on 127.0.0.1 with a random host port. */
-  readonly containerPort: number
-  /** Health endpoint path, defaults to `/api/info`. */
+  /**
+   * `http` exposes a long-running service; `command` invokes the agent CLI per
+   * session/prompt through the broker. Defaults to `http` for compatibility.
+   */
+  readonly mode?: 'http' | 'command'
+  /** Container-internal HTTP port. Required for `http` mode and published only on 127.0.0.1. */
+  readonly containerPort?: number
+  /** Health endpoint path for `http` mode, defaults to `/api/info`. */
   readonly healthPath?: string
 }
 
 export interface SandboxAgentRuntimeView {
   readonly kind: string
-  readonly containerPort: number
+  readonly mode: 'http' | 'command'
+  readonly containerPort?: number
   readonly healthPath?: string
   /** Loopback URL on the host, only present when Docker published the port. */
   readonly endpoint?: string
@@ -122,6 +128,8 @@ export interface SandboxSpec {
 export interface SandboxExecRequest {
   /** argv passed to `docker exec`; never interpreted by the host shell. */
   readonly command: readonly string[]
+  /** Optional bounded stdin written to the command. Never included in audit metadata. */
+  readonly stdin?: string
   /** Absolute container path under an allowed writable/read-only root. Defaults to /workspace (scratch unless a workspace host mount is configured). */
   readonly cwd?: string
   /** Hard timeout; defaults to 30s and is capped by the broker. */

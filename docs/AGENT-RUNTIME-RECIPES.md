@@ -104,11 +104,11 @@ Sandbox 表单可选择以下固定版本 recipe：
 | Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
 | Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
 | Kimi Code | `@moonshot-ai/kimi-code` | `2.8.1` | `kimi` | install-only |
-| Qwen Code | `@qwen-code/qwen-code` | `0.29.1` | `qwen` | install-only（已有 headless/serve，可后续接 adapter） |
+| Qwen Code | `@qwen-code/qwen-code` | `0.29.1` | `qwen` | Chat/Task routable（command runtime；model discovery 尚未实现） |
 | ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
 
 > `install-only` 表示只完成 npm 安装与二进制验证，**不等于**进入 SHE Agent Registry。
-> 目前只有 OpenCode 有完整 AgentRuntimeDriver。其他 agent 的 Chat/Task adapter 需要单独实现。
+> 目前 OpenCode 使用 HTTP runtime，Qwen Code 使用 command runtime（headless stream-json + session resume）。其他 agent 的 Chat/Task adapter 仍需单独实现。
 
 安装命令只在容器内执行，并写入可写 bind mount：
 
@@ -231,7 +231,9 @@ Agent Runtime Recipe
 - [x] 安装到 `/home/agent/.local`，不写只读 rootfs；
 - [x] PWA 创建时选择 recipe、卡片内安装/验证/执行命令；
 - [ ] image digest 锁定与预构建镜像发布；
-- [ ] Kimi Code / Qwen Code / ZCode AgentRuntimeDriver；
+- [x] Qwen Code command-mode AgentRuntimeDriver（headless stream-json / --session-id / --resume）；
+- [ ] Qwen Code model discovery 和 auth 配置向导；
+- [ ] Kimi Code / ZCode AgentRuntimeDriver；
 - [ ] 新增 recipe 不需要修改 broker 核心逻辑；
 - [ ] 镜像必须可追溯到固定 digest；
 - [ ] secret 不进入 Dockerfile、build args、镜像层或日志；

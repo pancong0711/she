@@ -85,6 +85,7 @@ class FakeDocker implements DockerRuntime {
   }
 
   async exec(containerName: string, request: SandboxExecRequest): Promise<SandboxExecResult> {
+    this.lastExec = request
     this.calls.push(`exec:${containerName}:${request.command.join(' ')}`)
     if (this.running.get(containerName) !== true) {
       return {
@@ -307,6 +308,17 @@ describe('sandbox broker service', () => {
     })
     expect(result).toMatchObject({ exitCode: 0, stdout: 'ran:sh -lc echo hello' })
     expect(docker.calls).toContain('exec:she-sbx-exec:sh -lc echo hello')
+    const withStdin = await service.exec('sbx-exec', {
+      command: ['sh', '-lc', 'cat'],
+      cwd: '/workspace',
+      timeoutMs: 5_000,
+      stdin: 'hello stdin',
+    })
+    expect(withStdin.exitCode).toBe(0)
+    expect(docker.lastExec?.stdin).toBe('hello stdin')
+    await expect(service.exec('sbx-exec', {
+      command: ['true'], stdin: 'x'.repeat(1024 * 1024 + 1),
+    })).rejects.toMatchObject({ code: 'invalid_request' })
     const audit = await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')
     expect(audit).toContain('sandbox.exec')
     expect(audit).toContain('"exitCode":0')
@@ -363,4 +375,16 @@ describe('sandbox broker service', () => {
     await client.destroy('sbx-0001', { preserveData: true })
     expect(await client.inspect('sbx-0001')).toBeUndefined()
   })
+  it('registers command-mode agent runtimes without publishing a port', async () => {
+    const { docker, service } = await harness()
+    const created = await service.create(sandboxSpec('sbx-qwen', {
+      agentId: 'qwen',
+      networkMode: 'egress',
+      agentRuntime: { kind: 'qwen-code', mode: 'command' },
+    }))
+    expect(created.agentRuntime).toMatchObject({ kind: 'qwen-code', mode: 'command', state: 'running' })
+    expect(created.agentRuntime?.endpoint).toBeUndefined()
+    expect(docker.calls.some(call => call.startsWith('exec:'))).toBe(false)
+  })
+
 })

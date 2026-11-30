@@ -115,7 +115,7 @@ function assertCommand(command: readonly string[] | undefined): readonly string[
   return [...command]
 }
 
-function assertExecRequest(request: SandboxExecRequest): { readonly command: readonly string[]; readonly cwd: string; readonly timeoutMs: number } {
+function assertExecRequest(request: SandboxExecRequest): { readonly command: readonly string[]; readonly cwd: string; readonly timeoutMs: number; readonly stdin?: string } {
   if (!Array.isArray(request.command) || request.command.length === 0) {
     throw new BrokerError('invalid_request', 'exec command must contain at least one argument')
   }
@@ -135,7 +135,13 @@ function assertExecRequest(request: SandboxExecRequest): { readonly command: rea
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 300_000) {
     throw new BrokerError('invalid_request', 'exec timeoutMs must be between 1000 and 300000')
   }
-  return { command, cwd: normalized, timeoutMs }
+  let stdin: string | undefined
+  if (request.stdin !== undefined) {
+    if (typeof request.stdin !== 'string') throw new BrokerError('invalid_request', 'exec stdin must be a string')
+    if (Buffer.byteLength(request.stdin) > 1024 * 1024) throw new BrokerError('invalid_request', 'exec stdin exceeds 1 MiB')
+    stdin = request.stdin
+  }
+  return { command, cwd: normalized, timeoutMs, ...(stdin === undefined ? {} : { stdin }) }
 }
 
 async function resolveHostMounts(
@@ -256,9 +262,13 @@ export class SandboxBrokerService implements SandboxProvider {
     if (spec.image.trim() === '') throw new BrokerError('invalid_request', 'image must not be empty')
     if (spec.agentRuntime !== undefined) {
       if (spec.agentRuntime.kind.trim() === '') throw new BrokerError('invalid_request', 'agentRuntime.kind must not be empty')
-      const port = spec.agentRuntime.containerPort
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        throw new BrokerError('invalid_request', 'agentRuntime.containerPort must be a valid TCP port')
+      const mode = spec.agentRuntime.mode ?? 'http'
+      if (mode !== 'http' && mode !== 'command') throw new BrokerError('invalid_request', 'agentRuntime.mode must be http or command')
+      if (mode === 'http') {
+        const port = spec.agentRuntime.containerPort
+        if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
+          throw new BrokerError('invalid_request', 'agentRuntime.containerPort must be a valid TCP port')
+        }
       }
       if (spec.networkMode === 'none') {
         throw new BrokerError('invalid_request', 'agentRuntime requires egress/bridge networking')
@@ -305,7 +315,7 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(spec.labels === undefined ? {} : { labels: spec.labels }),
         ...(hostMounts.extraMounts.length === 0 ? {} : { extraMounts: hostMounts.extraMounts }),
         ...(command === undefined ? {} : { command }),
-        ...(spec.agentRuntime === undefined ? {} : { publishedPorts: [spec.agentRuntime.containerPort] }),
+        ...(spec.agentRuntime === undefined || (spec.agentRuntime.mode ?? 'http') === 'command' ? {} : { publishedPorts: [spec.agentRuntime.containerPort!] }),
       })
     } catch (error) {
       await this.options.docker.removeContainer(containerName).catch(() => undefined)
@@ -382,6 +392,7 @@ export class SandboxBrokerService implements SandboxProvider {
       command: requestValue.command,
       cwd: requestValue.cwd,
       timeoutMs: requestValue.timeoutMs,
+      ...(requestValue.stdin === undefined ? {} : { stdin: requestValue.stdin }),
     })
     await this.audit.append('sandbox.exec', {
       name,
@@ -557,14 +568,18 @@ export class SandboxBrokerService implements SandboxProvider {
       })(),
       ...(record.spec.agentRuntime === undefined ? {} : {
         agentRuntime: (() => {
-          const hostPort = inspect.publishedPorts?.[`${String(record.spec.agentRuntime.containerPort)}/tcp`]
+          const mode = record.spec.agentRuntime.mode ?? 'http'
+          const hostPort = record.spec.agentRuntime.containerPort === undefined
+            ? undefined
+            : inspect.publishedPorts?.[`${String(record.spec.agentRuntime.containerPort)}/tcp`]
           return {
             kind: record.spec.agentRuntime.kind,
-            containerPort: record.spec.agentRuntime.containerPort,
+            mode,
+            ...(record.spec.agentRuntime.containerPort === undefined ? {} : { containerPort: record.spec.agentRuntime.containerPort }),
             ...(record.spec.agentRuntime.healthPath === undefined ? {} : { healthPath: record.spec.agentRuntime.healthPath }),
             ...(hostPort === undefined ? {} : { endpoint: `http://127.0.0.1:${String(hostPort)}` }),
             state: inspect.state === 'running'
-              ? (hostPort === undefined ? 'starting' : 'running')
+              ? (mode === 'command' || hostPort !== undefined ? 'running' : 'starting')
               : (inspect.state === 'unknown' ? 'unreachable' : 'stopped'),
           }
         })(),

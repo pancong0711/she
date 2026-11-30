@@ -65,8 +65,9 @@ function recipe(input) {
     ...(input.runtime === undefined ? {} : {
       runtime: {
         kind: input.runtime.kind,
-        containerPort: input.runtime.containerPort,
-        healthPath: input.runtime.healthPath,
+        ...(input.runtime.mode === undefined ? {} : { mode: input.runtime.mode }),
+        ...(input.runtime.containerPort === undefined ? {} : { containerPort: input.runtime.containerPort }),
+        ...(input.runtime.healthPath === undefined ? {} : { healthPath: input.runtime.healthPath }),
         command: input.runtime.command,
       },
     }),
@@ -91,6 +92,7 @@ export const SANDBOX_AGENT_RECIPES = [
     knownVersions: ['2.4.2', '2.3.2', '2.4.1', '2.4.0'],
     runtime: {
       kind: 'opencode',
+      mode: 'http',
       containerPort: 4096,
       healthPath: '/api/info',
       command: ['opencode', 'serve', '--service', '--hostname', '0.0.0.0', '--port', '4096'],
@@ -166,10 +168,16 @@ export const SANDBOX_AGENT_RECIPES = [
     requirements: ['Node.js >= 22', '可用 npm registry', 'Qwen OAuth 或 provider API key'],
     notes: [
       '官方提供 npm 全局安装：npm install -g @qwen-code/qwen-code。',
-      'Qwen Code 有 headless 模式和实验性 qwen serve HTTP/SSE daemon，但 SHE 尚未实现对应 adapter。',
-      '当前 recipe 只完成安装/验证，不能作为 Chat/Task target。',
+      'SHE 使用 Qwen Code headless stream-json + --session-id/--resume 作为 command runtime。',
+      '首次使用需要在 sandbox 内完成 Qwen auth；SHE 不接收或回显 provider secret。',
+      '模型发现尚未实现，新 session 使用 agent 自身默认模型；可配置非 secret model override。',
     ],
     knownVersions: ['0.29.1', '0.29.0', '0.28.1'],
+    runtime: {
+      kind: 'qwen-code',
+      mode: 'command',
+      command: ['sleep', 'infinity'],
+    },
     exampleCommand: 'qwen --version',
   }),
   recipe({

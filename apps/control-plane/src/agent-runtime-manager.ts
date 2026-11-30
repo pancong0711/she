@@ -1,6 +1,7 @@
 /** Resolve host and sandbox agent instances into live AgentAdapter runtimes. */
 
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
+import { QwenCodeAgentAdapter } from '@she/agent-qwen-code'
 import type { SandboxBrokerClient } from '@she/client'
 import type { AgentDiagnosticCheckView, AgentDiagnosticsView, AgentInstanceView, AgentModelOptionView, AgentModelRef, SandboxView, UpdateAgentRegistrationRequest } from '@she/protocol'
 import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
@@ -17,7 +18,7 @@ export interface HostAgentRuntimeConfig {
 
 export interface ResolvedAgentRuntime {
   readonly agentId: string
-  readonly agent: OpenCodeAgentAdapter
+  readonly agent: OpenCodeAgentAdapter | QwenCodeAgentAdapter
   readonly workspaceKey: string
   readonly workspacePath: string
   readonly sandboxName?: string
@@ -197,7 +198,13 @@ export class AgentRuntimeManager {
       ...(view.sandboxName === undefined ? {} : { sandboxName: view.sandboxName }),
       ...(view.workspaceKey === undefined ? {} : { workspaceKey: view.workspaceKey }),
       ...(view.runtime === 'sandbox'
-        ? (view.sandboxName === undefined ? {} : { credentialRef: `sandbox-exec:${view.sandboxName}:${SANDBOX_CREDENTIAL_PATH}` })
+        ? (view.sandboxName === undefined
+            ? {}
+            : {
+                credentialRef: view.kind === 'qwen-code'
+                  ? `sandbox-home:${view.sandboxName}:/home/agent/.qwen`
+                  : `sandbox-exec:${view.sandboxName}:${SANDBOX_CREDENTIAL_PATH}`,
+              })
         : { credentialRef: this.host.credentialFile }),
       capabilities: view.capabilities,
       health: view.health,
@@ -263,6 +270,15 @@ export class AgentRuntimeManager {
     }
   }
 
+  private qwenAdapter(sandboxName: string, model?: AgentModelRef): QwenCodeAgentAdapter {
+    if (this.broker === undefined) throw new Error('sandbox broker is not configured')
+    const broker = this.broker
+    return new QwenCodeAgentAdapter({
+      exec: async request => await broker.exec(sandboxName, request),
+      ...(model === undefined ? {} : { model }),
+    })
+  }
+
   private async sandboxView(sandbox: SandboxView): Promise<AgentInstanceView> {
     const runtime = sandbox.agentRuntime
     if (runtime === undefined) throw new Error(`sandbox has no agent runtime: ${sandbox.name}`)
@@ -273,7 +289,17 @@ export class AgentRuntimeManager {
     let detail: string | undefined
     let version: string | undefined
     let lastCheckedAt: number | undefined
-    if (runtime.endpoint !== undefined && sandbox.status === 'running') {
+    let capabilities: readonly string[] = ['agent.session.create', 'agent.session.resume', 'agent.prompt', 'agent.event.stream', 'agent.status', 'agent.health']
+
+    if (sandbox.status === 'running' && runtime.kind === 'qwen-code') {
+      const adapter = this.qwenAdapter(sandbox.name)
+      const result = await adapter.health()
+      health = result.ok ? 'healthy' : 'unhealthy'
+      detail = result.detail
+      version = result.version
+      lastCheckedAt = result.checkedAt
+      capabilities = [...adapter.descriptor.capabilities.values]
+    } else if (runtime.endpoint !== undefined && sandbox.status === 'running') {
       try {
         const credential = await this.readSandboxCredential(sandbox.name)
         const response = await fetch(`${runtime.endpoint}${runtime.healthPath ?? '/api/info'}`, {
@@ -299,12 +325,15 @@ export class AgentRuntimeManager {
         detail = error instanceof Error ? error.message : String(error)
       }
       lastCheckedAt = Date.now()
-    } else if (runtime.endpoint === undefined) {
+    } else if (runtime.endpoint === undefined && runtime.mode !== 'command') {
       detail = 'agent port is not published yet'
     }
+    const displayName = runtime.kind === 'qwen-code'
+      ? `${sandbox.name} · Qwen Code`
+      : `${sandbox.name} · ${runtime.kind === 'opencode' ? 'OpenCode' : runtime.kind}`
     const view: AgentInstanceView = {
       id,
-      displayName: `${sandbox.name} · ${runtime.kind === 'opencode' ? 'OpenCode' : runtime.kind}`,
+      displayName,
       kind: runtime.kind,
       adapterId: runtime.kind,
       runtime: 'sandbox',
@@ -315,7 +344,7 @@ export class AgentRuntimeManager {
       enabled: health === 'healthy',
       ...(version === undefined ? {} : { version }),
       ...(detail === undefined ? {} : { detail }),
-      capabilities: ['agent.session.create', 'agent.session.resume', 'agent.prompt', 'agent.event.stream', 'agent.status', 'agent.health'],
+      capabilities,
       ...(lastCheckedAt === undefined ? {} : { lastCheckedAt }),
     }
     this.sandboxHealthCache.set(id, { checkedAt: Date.now(), view })
@@ -329,11 +358,22 @@ export class AgentRuntimeManager {
     const sandbox = await this.broker.inspect(sandboxName)
     if (sandbox === undefined) throw new Error(`sandbox not found: ${sandboxName}`)
     const runtime = sandbox.agentRuntime
-    if (runtime === undefined || runtime.endpoint === undefined) {
-      throw new Error(`sandbox agent endpoint is not available: ${sandboxName}`)
+    if (runtime === undefined) throw new Error(`sandbox agent runtime is not available: ${sandboxName}`)
+    const model = await this.configuredModel(agentId)
+    if (runtime.kind === 'qwen-code') {
+      return {
+        agentId,
+        agent: this.qwenAdapter(sandboxName, model),
+        workspaceKey: 'workspace',
+        workspacePath: '/workspace',
+        sandboxName,
+        ...(model === undefined ? {} : { model }),
+      }
+    }
+    if (runtime.kind !== 'opencode' || runtime.endpoint === undefined) {
+      throw new Error(`unsupported sandbox agent runtime: ${runtime.kind}`)
     }
     const credential = await this.readSandboxCredential(sandboxName)
-    const model = await this.configuredModel(agentId)
     return {
       agentId,
       agent: new OpenCodeAgentAdapter({
@@ -351,6 +391,7 @@ export class AgentRuntimeManager {
   async diagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined> {
     const agent = await this.get(agentId)
     if (agent === undefined) return undefined
+    if (agent.runtime === 'sandbox' && agent.kind === 'qwen-code') return await this.qwenDiagnostics(agent)
     const checks: AgentDiagnosticCheckView[] = []
     let credentialAvailable = false
     let password: string | undefined
@@ -473,6 +514,77 @@ export class AgentRuntimeManager {
       credentialAvailable,
       ...(info === undefined ? {} : { info }),
       models,
+      checks,
+      checkedAt: this.now(),
+    }
+  }
+
+  private async qwenDiagnostics(agent: AgentInstanceView): Promise<AgentDiagnosticsView> {
+    const checks: AgentDiagnosticCheckView[] = []
+    if (agent.sandboxName === undefined || this.broker === undefined) {
+      checks.push({ id: 'runtime', status: 'fail', label: 'sandbox broker is not configured' })
+      return { agent, credentialAvailable: false, models: [], checks, checkedAt: this.now() }
+    }
+    const adapter = this.qwenAdapter(agent.sandboxName, agent.model)
+    const health = await adapter.health()
+    checks.push({
+      id: 'runtime',
+      status: health.ok ? 'ok' : 'fail',
+      label: health.ok ? 'Qwen Code CLI is available' : 'Qwen Code CLI is unavailable',
+      ...(health.detail === undefined ? {} : { detail: health.detail }),
+    })
+    checks.push({
+      id: 'enabled',
+      status: agent.enabled ? 'ok' : 'warn',
+      label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user',
+    })
+    let credentialAvailable = false
+    try {
+      const authCheck = await this.broker.exec(agent.sandboxName, {
+        command: ['sh', '-lc', 'test -d /home/agent/.qwen || test -d /home/agent/.config/qwen'],
+        cwd: '/workspace',
+        timeoutMs: 5_000,
+      })
+      credentialAvailable = authCheck.exitCode === 0
+      checks.push({
+        id: 'credential',
+        status: credentialAvailable ? 'ok' : 'warn',
+        label: credentialAvailable ? 'Qwen Code auth directory is present' : 'Qwen Code auth has not been configured',
+        ...(credentialAvailable ? {} : { detail: 'Run Qwen Code auth inside the sandbox; SHE never reads provider secret values.' }),
+      })
+    } catch (error) {
+      checks.push({
+        id: 'credential', status: 'warn', label: 'Qwen Code auth could not be checked',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+    checks.push({
+      id: 'models',
+      status: 'warn',
+      label: 'Qwen Code model discovery is not implemented',
+      detail: 'New sessions use Qwen Code defaults inside the sandbox. Non-secret SHE model override can be set but is not verified against a catalog.',
+    })
+    const selectedModel = agent.model
+    if (selectedModel !== undefined) {
+      checks.push({
+        id: 'configured_model',
+        status: 'warn',
+        label: `configured model uses --model: ${selectedModel.providerId}/${selectedModel.modelId}`,
+        detail: 'Qwen Code model discovery is unavailable; verify the model ID against the sandbox auth/provider configuration.',
+      })
+    } else {
+      checks.push({
+        id: 'configured_model',
+        status: 'warn',
+        label: 'no per-agent model override is configured',
+        detail: 'New sessions use the sandbox Qwen Code default model.',
+      })
+    }
+    return {
+      agent,
+      credentialAvailable,
+      info: { adapter: 'qwen-code', ...(health.version === undefined ? {} : { version: health.version }), runtime: 'command' },
+      models: [],
       checks,
       checkedAt: this.now(),
     }

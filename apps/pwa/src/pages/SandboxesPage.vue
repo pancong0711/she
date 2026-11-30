@@ -376,8 +376,9 @@ async function submitSandbox(): Promise<void> {
       ...(recipe?.runtime === undefined ? {} : {
         agentRuntime: {
           kind: recipe.runtime.kind,
-          containerPort: recipe.runtime.containerPort,
-          healthPath: recipe.runtime.healthPath,
+          mode: recipe.runtime.mode ?? 'http',
+          ...(recipe.runtime.containerPort === undefined ? {} : { containerPort: recipe.runtime.containerPort }),
+          ...(recipe.runtime.healthPath === undefined ? {} : { healthPath: recipe.runtime.healthPath }),
         },
       }),
     })

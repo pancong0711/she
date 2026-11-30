@@ -232,3 +232,8 @@ she broker audit [--tail <n>]
 ```
 
 `destroy --purge` 必须显式确认；默认保留 workspace/inbox/outbox/home/cache。
+
+
+## Exec stdin
+
+`SandboxExecRequest.stdin` supports a bounded (1 MiB) UTF-8 string written to `docker exec -i` stdin. It is never included in audit metadata. This is used by command-mode agent runtimes such as Qwen Code to stage prompts without putting them in host argv.

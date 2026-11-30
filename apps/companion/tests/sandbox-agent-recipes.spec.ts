@@ -23,9 +23,13 @@ describe('sandbox agent recipes', () => {
     expect(opencode?.runtime?.command).toContain('serve')
     expect(opencode?.capabilities.chatRoutable).toBe(true)
     expect(opencode?.capabilities.modelDiscovery).toBe(true)
-    for (const id of ['dsh', 'hermes', 'pi', 'kimi', 'qwen']) {
+    for (const id of ['dsh', 'hermes', 'pi', 'kimi']) {
       expect(SANDBOX_AGENT_RECIPES.find(item => item.id === id)?.capabilities.chatRoutable).toBe(false)
     }
+    expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'qwen')).toMatchObject({
+      capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: true },
+      runtime: { kind: 'qwen-code', mode: 'command' },
+    })
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'zcode')?.runtimeStatus).toBe('bridge-only')
   })
 

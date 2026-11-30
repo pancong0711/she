@@ -41,6 +41,9 @@ importers:
       '@she/agent-opencode':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-opencode
+      '@she/agent-qwen-code':
+        specifier: workspace:*
+        version: link:../../packages/adapters/agent-qwen-code
       '@she/client':
         specifier: workspace:*
         version: link:../../packages/client
@@ -104,6 +107,15 @@ importers:
       '@she/control':
         specifier: workspace:*
         version: link:../../control
+
+  packages/adapters/agent-qwen-code:
+    dependencies:
+      '@she/agent-sdk':
+        specifier: workspace:*
+        version: link:../../agent-sdk
+      '@she/protocol':
+        specifier: workspace:*
+        version: link:../../protocol
 
   packages/adapters/sandbox-docker:
     dependencies:

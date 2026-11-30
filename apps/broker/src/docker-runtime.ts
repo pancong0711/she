@@ -363,7 +363,7 @@ export class DockerCliRuntime implements DockerRuntime {
       }
       let child
       try {
-        child = spawn(this.dockerBin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+        child = spawn(this.dockerBin, args, { stdio: [request.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
       } catch (error) {
         finish(127, error instanceof Error ? error.message : String(error))
         return
@@ -372,6 +372,9 @@ export class DockerCliRuntime implements DockerRuntime {
         timedOut = true
         child.kill('SIGKILL')
       }, timeoutMs)
+      if (request.stdin !== undefined) {
+        child.stdin?.end(request.stdin)
+      }
       child.stdout?.on('data', chunk => { stdout = append(stdout, Buffer.from(chunk)) })
       child.stderr?.on('data', chunk => { stderr = append(stderr, Buffer.from(chunk)) })
       child.on('error', error => finish(127, error.message))
