@@ -1,0 +1,232 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { GatewayTaskSnapshot, TaskDetailView } from '../api'
+import {
+  artifactDownloadUrl,
+  cancelTaskRequest,
+  loadGatewayHealth,
+  loadTaskDetail,
+  loadTasks,
+  retryTaskRequest,
+} from '../api'
+import { formatBytes, jsonPreview, relativeTime } from '../format'
+
+const props = defineProps<{
+  readonly initialTaskId?: string
+}>()
+
+const emit = defineEmits<{
+  openTask: [taskId: string]
+  closeTask: []
+  openSetup: []
+}>()
+
+const tasks = ref<readonly GatewayTaskSnapshot[]>([])
+const selected = ref<TaskDetailView | null>(null)
+const loading = ref(false)
+const online = ref(false)
+const error = ref('')
+const detailError = ref('')
+const busy = ref('')
+let timer: ReturnType<typeof setInterval> | undefined
+
+const CANCEL_STATUSES = new Set(['queued', 'dispatching', 'submitted', 'running'])
+const RETRY_STATUSES = new Set(['succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled'])
+
+function canCancel(status: string): boolean {
+  return CANCEL_STATUSES.has(status)
+}
+
+function canRetry(status: string): boolean {
+  return RETRY_STATUSES.has(status)
+}
+
+async function refresh(silent = false): Promise<void> {
+  if (!silent) loading.value = true
+  if (!silent) error.value = ''
+  try {
+    const [health, items] = await Promise.all([
+      loadGatewayHealth(),
+      loadTasks({ limit: 200 }),
+    ])
+    online.value = health.status === 'ok'
+    tasks.value = items
+    error.value = ''
+  } catch (cause) {
+    online.value = false
+    if (!silent) tasks.value = []
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    if (!silent) loading.value = false
+  }
+}
+
+async function openTask(taskId: string): Promise<void> {
+  busy.value = `detail:${taskId}`
+  detailError.value = ''
+  try {
+    selected.value = await loadTaskDetail(taskId)
+    emit('openTask', taskId)
+  } catch (cause) {
+    selected.value = null
+    detailError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = ''
+  }
+}
+
+function closeTask(): void {
+  selected.value = null
+  emit('closeTask')
+}
+
+async function cancelTask(taskId: string): Promise<void> {
+  busy.value = `cancel:${taskId}`
+  detailError.value = ''
+  try {
+    selected.value = await cancelTaskRequest(taskId, { reason: 'PWA cancel' })
+    await refresh(true)
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function retryTask(task: GatewayTaskSnapshot): Promise<void> {
+  busy.value = `retry:${task.taskId}`
+  detailError.value = ''
+  try {
+    const result = await retryTaskRequest(task.taskId, { sessionMode: 'new' })
+    await refresh(true)
+    await openTask(result.task.taskId)
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = ''
+  }
+}
+
+function handleVisibility(): void {
+  if (document.visibilityState === 'visible') void refresh(true)
+}
+
+onMounted(() => {
+  void refresh().then(() => {
+    if (props.initialTaskId !== undefined && props.initialTaskId !== '') void openTask(props.initialTaskId)
+  })
+  timer = setInterval(() => {
+    if (document.visibilityState !== 'hidden') void refresh(true)
+  }, 5_000)
+  document.addEventListener('visibilitychange', handleVisibility)
+})
+
+onBeforeUnmount(() => {
+  if (timer !== undefined) clearInterval(timer)
+  document.removeEventListener('visibilitychange', handleVisibility)
+})
+
+watch(() => props.initialTaskId, taskId => {
+  if (taskId === undefined || taskId === '') {
+    selected.value = null
+    return
+  }
+  if (selected.value?.task.taskId !== taskId) void openTask(taskId)
+})
+</script>
+
+<template>
+  <section class="card">
+    <div v-if="!online" class="offline-card compact">
+      <h2>Tasks 需要控制面</h2>
+      <p class="muted">{{ error || '先连接 companion 并启动 control plane。' }}</p>
+      <button class="primary" @click="$emit('openSetup')">打开 Install &amp; Doctor</button>
+    </div>
+    <template v-else>
+      <div class="section-head">
+        <div>
+          <h2>Tasks</h2>
+          <p class="muted">查看 target、AgentSession、lane、artifact 与持久化事件时间线，并可取消或重试任务。</p>
+        </div>
+        <button class="secondary" :disabled="loading" @click="refresh()">刷新</button>
+      </div>
+      <p v-if="error" class="error-text">{{ error }}</p>
+      <div class="support-table-wrap">
+        <table class="support-table">
+          <thead><tr><th>Status</th><th>Task</th><th>Target / Lane</th><th>Updated</th><th>Actions</th></tr></thead>
+          <tbody>
+            <tr v-for="task in tasks" :key="task.taskId">
+              <td><span :class="['pill', task.status]">{{ task.status }}</span></td>
+              <td>
+                <button class="link-button" @click="openTask(task.taskId)"><strong>{{ task.excerpt }}</strong></button><br /><small>{{ task.taskId }}</small>
+                <p v-if="task.error" class="error-text small-note">错误：{{ task.error.message }} <span class="muted">({{ String((task.error.details as any)?.domainCode ?? task.error.code) }})</span></p>
+              </td>
+              <td><small>{{ task.agentId ?? '-' }}<br />{{ task.sandboxName ?? 'no sandbox' }} · {{ task.laneKey ?? 'serial' }}</small></td>
+              <td>{{ relativeTime(task.updatedAt) }}</td>
+              <td>
+                <div class="job-actions">
+                  <button class="secondary" @click="openTask(task.taskId)">详情</button>
+                  <button v-if="canCancel(task.status)" class="secondary" :disabled="busy === `cancel:${task.taskId}`" @click="cancelTask(task.taskId)">取消</button>
+                  <button v-if="canRetry(task.status)" class="secondary" :disabled="busy === `retry:${task.taskId}`" @click="retryTask(task)">重试</button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-if="detailError" class="error-text">{{ detailError }}</p>
+      <div v-if="selected" class="topic-detail">
+        <div class="section-head">
+          <div>
+            <h3>{{ selected.task.excerpt }}</h3>
+            <p class="muted"><code>{{ selected.task.taskId }}</code> · {{ selected.task.status }} · {{ selected.task.agentId ?? 'agent?' }}</p>
+          </div>
+          <button class="secondary" @click="closeTask">关闭详情</button>
+        </div>
+        <div class="grid">
+          <article class="card wide">
+            <h3>执行目标</h3>
+            <div class="health-grid">
+              <div><span>topic</span><b>{{ selected.topic?.title ?? '-' }} · {{ selected.topic?.id ?? '-' }}</b></div>
+              <div><span>agent</span><b>{{ selected.task.agentId ?? '-' }}</b></div>
+              <div><span>sandbox</span><b>{{ selected.task.sandboxName ?? '-' }}</b></div>
+              <div><span>session</span><b>{{ selected.task.agentSessionId ?? '-' }}</b></div>
+              <div><span>external session</span><b>{{ selected.session?.externalSessionId ?? '-' }}</b></div>
+              <div><span>session state</span><b>{{ selected.session?.state ?? '-' }}</b></div>
+              <div><span>lane</span><b><code>{{ selected.task.laneKey ?? 'serial' }}</code></b></div>
+              <div><span>mode</span><b>{{ selected.task.sessionMode ?? '-' }}</b></div>
+              <div><span>started / finished</span><b>{{ relativeTime(selected.task.startedAt) }} / {{ relativeTime(selected.task.finishedAt) }}</b></div>
+            </div>
+            <div class="job-actions">
+              <button v-if="canCancel(selected.task.status)" class="secondary" @click="cancelTask(selected.task.taskId)">取消任务</button>
+              <button v-if="canRetry(selected.task.status)" class="secondary" @click="retryTask(selected.task)">重试为新任务</button>
+            </div>
+          </article>
+          <article class="card">
+            <h3>Artifacts</h3>
+            <p v-if="selected.artifacts.length === 0" class="muted">没有 artifact。</p>
+            <ul v-else class="task-list">
+              <li v-for="artifact in selected.artifacts" :key="artifact.id">
+                <a :href="artifactDownloadUrl(artifact.id)" target="_blank" rel="noreferrer">{{ artifact.fileName }}</a>
+                <small>{{ formatBytes(artifact.bytes) }}</small>
+              </li>
+            </ul>
+          </article>
+          <article class="card wide">
+            <h3>事件时间线</h3>
+            <p v-if="selected.events.length === 0" class="muted">没有持久化事件。</p>
+            <ul v-else class="task-list">
+              <li v-for="event in selected.events" :key="event.eventId">
+                <span class="pill">{{ event.type }}</span>
+                <div>
+                  <small>{{ event.cursor }} · {{ relativeTime(event.occurredAt) }}</small>
+                  <pre class="task-event-json"><code>{{ jsonPreview(event.payload) }}</code></pre>
+                </div>
+              </li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>

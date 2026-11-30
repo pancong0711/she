@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { AgentInstanceView, CreateScheduleRequest, ScheduleDetailView, ScheduleTriggerView, ScheduleView, TopicSummaryView } from '../api'
 import {
   createSchedule,
@@ -28,6 +28,7 @@ const busy = ref('')
 const error = ref('')
 const message = ref('')
 const formOpen = ref(false)
+let liveTimer: ReturnType<typeof setInterval> | undefined
 
 const draft = ref({
   topicId: '',
@@ -55,6 +56,16 @@ async function refresh(): Promise<void> {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     loading.value = false
+  }
+}
+
+async function refreshLive(): Promise<void> {
+  if (document.visibilityState === 'hidden' || busy.value !== '') return
+  try {
+    schedules.value = await loadSchedules({ limit: 100 })
+    if (selected.value !== null) selected.value = await loadSchedule(selected.value.schedule.id)
+  } catch {
+    // Keep the last successful snapshot; the manual refresh path reports errors.
   }
 }
 
@@ -166,6 +177,11 @@ onMounted(() => {
   void refresh().then(() => {
     if (props.initialScheduleId !== undefined && props.initialScheduleId !== '') void openDetail(props.initialScheduleId)
   })
+  liveTimer = setInterval(() => void refreshLive(), 5_000)
+})
+
+onBeforeUnmount(() => {
+  if (liveTimer !== undefined) clearInterval(liveTimer)
 })
 
 watch(() => props.initialScheduleId, scheduleId => {

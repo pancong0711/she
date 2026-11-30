@@ -53,6 +53,23 @@ import {
   makeCapabilitySet,
   sheError,
 } from '@she/protocol'
+import { ControlPlaneHttpError, asSheError, domainErrorToHttp as topicHandlerError } from './http/errors.js'
+import { jsonWrite, resultErr, resultOk } from './http/respond.js'
+import {
+  isCancelTaskRequest,
+  isCreateBindingRequest,
+  isCreateScheduleRequest,
+  isCreateSessionRequest,
+  isCreateTopicRequest,
+  isRetryTaskRequest,
+  isSubmitTaskRequest,
+  isUpdateAgentRequest,
+  isUpdateScheduleRequest,
+  isUpdateTopicRequest,
+  parseBoundedInt,
+} from './http/validation.js'
+
+export { ControlPlaneHttpError } from './http/errors.js'
 
 export interface ControlPlaneHandlers {
   command(command: GatewayCommandInvocation): Promise<GatewayCommandResult>
@@ -126,203 +143,13 @@ export interface ControlPlaneServerOptions {
   readonly requestShutdown?: () => void
 }
 
-export class ControlPlaneHttpError extends Error {
-  readonly status: number
-  readonly error: SheError
-
-  constructor(status: number, error: SheError) {
-    super(error.message)
-    this.name = 'ControlPlaneHttpError'
-    this.status = status
-    this.error = error
-  }
-}
-
 const SYSTEM_CLOCK: Clock = { now: () => Date.now() }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function wait(ms: number): Promise<void> {
   return new Promise(resolve => {
     const timer = setTimeout(resolve, ms)
     timer.unref()
   })
-}
-
-function asSheError(error: unknown): SheError {
-  if (error instanceof ControlPlaneHttpError) return error.error
-  return sheError('internal', error instanceof Error ? error.message : String(error), { retryable: false })
-}
-
-function jsonWrite(response: ServerResponse, status: number, payload: unknown): void {
-  const body = JSON.stringify(payload)
-  response.writeHead(status, {
-    'content-type': 'application/json',
-    'content-length': Buffer.byteLength(body),
-    'cache-control': 'no-store',
-  })
-  response.end(body)
-}
-
-function resultOk<T>(value: T): { ok: true; value: T } {
-  return { ok: true, value }
-}
-
-function resultErr(error: SheError): { ok: false; error: SheError } {
-  return { ok: false, error }
-}
-
-function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
-function parseBoundedInt(raw: string | null, name: string, defaultValue: number, min: number, max: number): number {
-  if (raw === null || raw.trim() === '') return defaultValue
-  const value = Number(raw)
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new ControlPlaneHttpError(400, sheError('invalid_request', `${name} must be an integer between ${min} and ${max}`))
-  }
-  return value
-}
-
-function optionalStringArray(value: unknown): readonly string[] | undefined {
-  if (value === undefined) return undefined
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) return undefined
-  return value as readonly string[]
-}
-
-function isCreateTopicRequest(value: unknown): value is CreateTopicRequest {
-  if (!isRecord(value)) return false
-  return typeof value.title === 'string'
-    && typeof value.workspaceKey === 'string'
-    && (value.description === undefined || typeof value.description === 'string')
-    && (value.defaultAgentId === undefined || typeof value.defaultAgentId === 'string')
-    && (value.conversationKey === undefined || typeof value.conversationKey === 'string')
-    && (value.concurrencyPolicy === undefined
-      || value.concurrencyPolicy === 'serial'
-      || value.concurrencyPolicy === 'per-agent'
-      || value.concurrencyPolicy === 'per-session'
-      || value.concurrencyPolicy === 'parallel')
-    && (value.tags === undefined || optionalStringArray(value.tags) !== undefined)
-}
-
-function isUpdateTopicRequest(value: unknown): value is UpdateTopicRequest {
-  if (!isRecord(value)) return false
-  return (value.title === undefined || typeof value.title === 'string')
-    && (value.description === undefined || value.description === null || typeof value.description === 'string')
-    && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
-    && (value.defaultAgentId === undefined || value.defaultAgentId === null || typeof value.defaultAgentId === 'string')
-    && (value.concurrencyPolicy === undefined
-      || value.concurrencyPolicy === 'serial'
-      || value.concurrencyPolicy === 'per-agent'
-      || value.concurrencyPolicy === 'per-session'
-      || value.concurrencyPolicy === 'parallel')
-    && (value.tags === undefined || value.tags === null || optionalStringArray(value.tags) !== undefined)
-    && (value.status === undefined || value.status === 'active' || value.status === 'paused' || value.status === 'archived')
-}
-
-function isCreateBindingRequest(value: unknown): value is CreateConversationBindingRequest {
-  if (!isRecord(value) || typeof value.conversationKey !== 'string') return false
-  return (value.channel === undefined || typeof value.channel === 'string')
-    && (value.externalChatId === undefined || typeof value.externalChatId === 'string')
-    && (value.externalThreadId === undefined || typeof value.externalThreadId === 'string')
-    && (value.displayName === undefined || typeof value.displayName === 'string')
-}
-
-function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest {
-  if (!isRecord(value) || typeof value.request !== 'string' || value.request.trim() === '') return false
-  return (value.topicId === undefined || typeof value.topicId === 'string')
-    && (value.conversationKey === undefined || typeof value.conversationKey === 'string')
-    && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
-    && (value.title === undefined || typeof value.title === 'string')
-    && (value.agentId === undefined || typeof value.agentId === 'string')
-    && (value.agentSessionId === undefined || typeof value.agentSessionId === 'string')
-    && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
-    && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
-    && (value.idempotencyKey === undefined || typeof value.idempotencyKey === 'string')
-    && (value.scheduleId === undefined || typeof value.scheduleId === 'string')
-}
-
-function isUpdateAgentRequest(value: unknown): value is UpdateAgentRegistrationRequest {
-  if (!isRecord(value)) return false
-  return (value.enabled === undefined || typeof value.enabled === 'boolean')
-    && (value.displayName === undefined || value.displayName === null || typeof value.displayName === 'string')
-}
-
-function isCancelTaskRequest(value: unknown): value is CancelTaskRequest {
-  return isRecord(value) && (value.reason === undefined || typeof value.reason === 'string')
-}
-
-function isRetryTaskRequest(value: unknown): value is RetryTaskRequest {
-  if (!isRecord(value)) return false
-  return (value.request === undefined || typeof value.request === 'string')
-    && (value.agentId === undefined || typeof value.agentId === 'string')
-    && (value.agentSessionId === undefined || typeof value.agentSessionId === 'string')
-    && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
-    && (value.title === undefined || typeof value.title === 'string')
-}
-
-function isCreateSessionRequest(value: unknown): value is CreateAgentSessionRequest {
-  if (!isRecord(value) || typeof value.agentId !== 'string') return false
-  const states = ['starting', 'ready', 'busy', 'idle', 'failed', 'closed']
-  return (value.adapterId === undefined || typeof value.adapterId === 'string')
-    && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
-    && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
-    && (value.externalSessionId === undefined || typeof value.externalSessionId === 'string')
-    && (value.state === undefined || (typeof value.state === 'string' && states.includes(value.state)))
-}
-
-function isScheduleTrigger(value: unknown): value is CreateScheduleRequest['trigger'] {
-  if (!isRecord(value)) return false
-  if (value.type === 'once') return typeof value.at === 'number' && Number.isSafeInteger(value.at)
-  if (value.type === 'interval') {
-    return typeof value.everyMs === 'number' && Number.isSafeInteger(value.everyMs)
-      && (value.startAt === undefined || (typeof value.startAt === 'number' && Number.isSafeInteger(value.startAt)))
-  }
-  if (value.type === 'cron') {
-    return typeof value.expression === 'string' && value.expression.trim() !== ''
-      && typeof value.timezone === 'string' && value.timezone.trim() !== ''
-  }
-  return false
-}
-
-function isCreateScheduleRequest(value: unknown): value is CreateScheduleRequest {
-  if (!isRecord(value)) return false
-  return typeof value.topicId === 'string' && value.topicId.trim() !== ''
-    && typeof value.title === 'string'
-    && typeof value.request === 'string' && value.request.trim() !== ''
-    && isScheduleTrigger(value.trigger)
-    && (value.missedRunPolicy === undefined || value.missedRunPolicy === 'skip' || value.missedRunPolicy === 'run_once')
-    && (value.agentId === undefined || typeof value.agentId === 'string')
-    && (value.agentSessionId === undefined || typeof value.agentSessionId === 'string')
-    && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
-    && (value.priority === undefined || value.priority === 'interactive' || value.priority === 'background' || value.priority === 'batch')
-    && (value.risk === undefined || value.risk === 'read-only' || value.risk === 'workspace-write' || value.risk === 'network')
-}
-
-function isUpdateScheduleRequest(value: unknown): value is UpdateScheduleRequest {
-  if (!isRecord(value)) return false
-  return (value.title === undefined || typeof value.title === 'string')
-    && (value.request === undefined || typeof value.request === 'string')
-    && (value.trigger === undefined || isScheduleTrigger(value.trigger))
-    && (value.missedRunPolicy === undefined || value.missedRunPolicy === 'skip' || value.missedRunPolicy === 'run_once')
-    && (value.agentId === undefined || value.agentId === null || typeof value.agentId === 'string')
-    && (value.agentSessionId === undefined || value.agentSessionId === null || typeof value.agentSessionId === 'string')
-    && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
-    && (value.priority === undefined || value.priority === 'interactive' || value.priority === 'background' || value.priority === 'batch')
-    && (value.risk === undefined || value.risk === 'read-only' || value.risk === 'workspace-write' || value.risk === 'network')
-}
-
-function topicHandlerError(error: unknown): { status: number; error: SheError } {
-  const code = (error as { readonly code?: unknown } | null)?.code
-  const message = error instanceof Error ? error.message : String(error)
-  if (code === 'invalid_request') return { status: 400, error: sheError('invalid_request', message) }
-  if (code === 'not_found') return { status: 404, error: sheError('not_found', message) }
-  if (code === 'conflict') return { status: 409, error: sheError('conflict', message) }
-  if (code === 'invalid_transition') return { status: 409, error: sheError('conflict', message) }
-  return { status: 500, error: asSheError(error) }
 }
 
 /**

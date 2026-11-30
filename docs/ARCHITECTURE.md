@@ -1,0 +1,256 @@
+# SHE 架构与模块边界
+
+> 日期：2026-11-30
+> 状态：全局优化 Wave 2 基础实现
+> 关联：
+> - `docs/20261130-全局优化升级计划.md`
+> - `docs/CONTROL-PLANE-SERVER.md`
+> - `docs/STORE-SQLITE.md`
+
+## 1. 宏观分层
+
+```text
+apps/pwa
+  pages / components / api / route / format
+        │ HTTP + NDJSON
+        ▼
+apps/companion
+  PWA host / local control / proxy / installer
+        │ Unix socket
+        ▼
+apps/control-plane
+  HTTP routes / application services / worker / scheduler
+        │ repository ports + event store
+        ▼
+packages/control        packages/store-sqlite
+  domain services          SQLite implementations
+        │
+        ▼
+packages/core           packages/protocol
+  domain + ports          transport contracts
+```
+
+## 2. 依赖规则
+
+由 `apps/pwa/tests/architecture.spec.ts` 自动检查：
+
+| 模块 | 允许依赖 |
+|---|---|
+| `packages/protocol` | 不依赖其他 `@she/*` |
+| `packages/core` | `@she/protocol` |
+| `packages/control` | `@she/protocol`, `@she/core`, `@she/agent-sdk` |
+| `packages/store-sqlite` | `@she/protocol`, `@she/core` |
+| `packages/client` | `@she/protocol` |
+| `packages/cli` | `@she/protocol`, `@she/client` |
+| `apps/companion` | 不直接依赖 workspace control/core 实现 |
+| `apps/pwa/src/pages` | 不引用 `App.vue` 应用壳 |
+
+约束目标：
+
+- `protocol` 只描述契约；
+- `core` 保持平台和存储无关；
+- `control` 承载业务状态机与用例；
+- `store-sqlite` 只负责持久化实现；
+- PWA page 不反向依赖 App shell；
+- companion 不把 core 实现耦合进稳定的本地宿主层。
+
+## 3. PWA 模块
+
+当前结构：
+
+```text
+apps/pwa/src/
+  App.vue                应用壳、导航、路由、跨页面连接状态、尚未拆出的复杂页面
+  route.ts               纯函数 hash 路由
+  format.ts              relativeTime / formatBytes / jsonPreview
+  api.ts                 core/broker/companion HTTP 客户端
+  pages/
+    DashboardPage.vue    只读总览
+    TopicsPage.vue       Topic / Binding / Session / Topic tasks
+    TasksPage.vue        Task 列表、详情、cancel/retry/artifact/timeline
+    AgentsPage.vue       Agent registry、health、diagnostics、workspace
+  components/
+    SchedulePanel.vue
+    GatewayPanel.vue
+    AgentMigrationPanel.vue
+    WorkspaceAuthorizationPanel.vue
+    SandboxToolsPanel.vue
+    HelpPanel.vue
+```
+
+页面边界：
+
+- Page 自己加载自己需要的数据；
+- Page 不直接读取其他 Page 的本地状态；
+- 跨 Page 跳转只通过路由和 URL；
+- 共享的纯格式化/纯路由逻辑放 `format.ts` / `route.ts`；
+- 共享协议类型来自 `@she/protocol` 或 `api.ts` 的显式 export。
+
+仍待拆分：
+
+- `SettingsPage.vue`；
+- `SandboxesPage.vue`；
+- `ChatPage.vue`；
+- `SetupPage.vue`；
+- `PackagesPage.vue`；
+- `api.ts` 按 core / broker / companion / updates / jobs 分域；
+- `App.vue` 最终只保留 shell + navigation + connectivity。
+
+## 4. Control-plane HTTP 模块
+
+已拆分：
+
+```text
+apps/control-plane/src/http/
+  errors.ts       ControlPlaneHttpError / asSheError / domainErrorToHttp
+  respond.ts      JSON envelope / response helpers
+  validation.ts   request body type guards / bounded query parsing
+```
+
+当前 `server.ts` 仍是传输层主体，后续继续拆：
+
+```text
+routes/topics.ts
+routes/tasks.ts
+routes/agents.ts
+routes/schedules.ts
+routes/sessions.ts
+routes/artifacts.ts
+routes/events.ts
+routes/admin.ts
+```
+
+原则：
+
+- route 只做 HTTP 解码、鉴权结果、响应编码；
+- application service 负责业务状态；
+- 所有 route 的 domain error 统一走 `domainErrorToHttp()`；
+- 新 validators 必须放 `http/validation.ts`，不再回写进 `server.ts`。
+
+## 5. 领域模块
+
+```text
+Topic
+ConversationBinding
+AgentSession
+AgentRegistration
+Task
+Artifact
+Schedule
+ScheduleRun
+SchedulerLease
+```
+
+主要服务：
+
+```text
+TaskService
+TaskSubmissionService
+TaskLifecycleService
+TopicManagementService
+TopicQueryService
+ScheduleService
+SchedulerLoop
+TaskWorker
+AgentRuntimeManager
+```
+
+当前 `ScheduleService` 仍包含 command/query/runner/view mapping；后续拆为：
+
+```text
+ScheduleService
+ScheduleRunner
+ScheduleViewMapper
+SchedulerLoop
+```
+
+## 6. 存储模块
+
+当前 SQLite 实现仍在：
+
+```text
+packages/store-sqlite/src/sqlite-store.ts
+```
+
+目标拆分：
+
+```text
+repositories/
+  topic-repository.ts
+  conversation-binding-repository.ts
+  agent-registration-repository.ts
+  agent-session-repository.ts
+  task-repository.ts
+  artifact-repository.ts
+  lease-repository.ts
+  schedule-repository.ts
+  schedule-run-repository.ts
+  scheduler-lease-repository.ts
+  event-store.ts
+  task-request-store.ts
+mappers/
+  row-mappers.ts
+schema/
+  migrations.ts
+  schema-version.ts
+```
+
+下一阶段必须同时处理：
+
+- foreign keys / aggregate invariants；
+- multi-repository writes 的事务边界；
+- migration upgrade tests；
+- backup/export。
+
+## 7. 页面信息架构
+
+一级导航：
+
+```text
+工作台：Dashboard / Chat / Topics / Tasks / Schedules
+运行面：Agents / Sandboxes / Workspaces
+接入：Gateway
+运维：Install & Doctor / Packages / Agent Migration / Settings / Help
+```
+
+路由：
+
+```text
+#/dashboard
+#/chat
+#/topics/:topicId?
+#/tasks/:taskId?
+#/schedules/:scheduleId?
+#/agents
+#/sandboxes
+...
+```
+
+后续压力：
+
+- Topic 详情应增加 Overview / Sessions / Tasks / Schedules / Bindings / Artifacts 二级 Tab；
+- Agent → Session/Task；
+- Sandbox → AgentRuntime/Chat；
+- Event Inspector；
+- settings 需要二级锚点/子路由。
+
+## 8. 架构验收
+
+必须持续通过：
+
+```text
+tsc -b
+vue-tsc --noEmit
+vitest run
+pnpm pwa:build
+pnpm build:core
+pnpm build:companion
+```
+
+新增约束：
+
+- 架构 import 边界测试；
+- PWA page 不得引用 App.vue；
+- 新增 HTTP validator 必须位于 `http/validation.ts`；
+- 新 PWA 页面放在 `src/pages/`；
+- 页面跨跳转使用 URL，不使用共享可变状态。

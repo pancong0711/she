@@ -5,11 +5,15 @@ import AgentMigrationPanel from './components/AgentMigrationPanel.vue'
 import WorkspaceAuthorizationPanel from './components/WorkspaceAuthorizationPanel.vue'
 import GatewayPanel from './components/GatewayPanel.vue'
 import SchedulePanel from './components/SchedulePanel.vue'
+import DashboardPage from './pages/DashboardPage.vue'
+import TopicsPage from './pages/TopicsPage.vue'
+import TasksPage from './pages/TasksPage.vue'
+import AgentsPage from './pages/AgentsPage.vue'
 import SandboxToolsPanel from './components/SandboxToolsPanel.vue'
 import { SANDBOX_RECIPE_PLACEHOLDER, sandboxBootstrapPollAttempts, sandboxCommandForCreate } from './sandbox'
 import { parseHashRoute as parseRouteHash, routeHash, type DeepLinkRoute } from './route'
 import { extractAgentReportText } from './chat'
-import type { AgentDiagnosticsView, AgentInstanceView, AgentRuntimeStatus, AgentSessionView, ArtifactListItem, ConversationBindingView, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView, TaskDetailView, TopicConcurrencyPolicyView } from '@she/protocol'
+import type { AgentInstanceView, AgentRuntimeStatus, AgentSessionView, ArtifactListItem, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView } from '@she/protocol'
 import {
   BROKER_COMMANDS,
   COMPANION_BUNDLE_URL,
@@ -23,14 +27,8 @@ import {
   INSTALL_COMMANDS,
   REPO_URL,
   applyCompanionUpdate,
-  archiveTopic,
   artifactDownloadUrl,
-  cancelTaskRequest,
-  closeAgentSession,
-  createAgentSession,
-  createConversationBinding,
   createSandbox,
-  createTopic,
   execSandbox,
   pullSandboxImage,
   checkCompanionUpdate,
@@ -38,12 +36,9 @@ import {
   coreAction,
   getCompanionUrl,
   isLocalOrigin,
-  loadAgentDiagnostics,
   loadAgentRegistry,
   loadAgentRuntime,
   loadAgentSessions,
-  refreshAgentHealth,
-  updateAgentRegistration,
   loadArtifactText,
   loadAutostart,
   loadCompanionHealth,
@@ -56,13 +51,10 @@ import {
   loadSandboxPreferences,
   recordSandboxAgentInstall,
   resolveSandboxAgentVersion,
-  resumeAgentSession,
   loadSandboxStats,
   loadSandboxes,
   loadSnapshot,
-  loadTaskDetail,
   loadTopics,
-  loadTopic,
   loadUpdatesStatus,
   migrateHome,
   relocateHome,
@@ -71,15 +63,12 @@ import {
   loadWorkspaces,
   restartCompanion,
   resolveSandboxImage,
-  retryTaskRequest,
   saveSandboxPreferences,
   saveWorkerConfig,
   setAutostart,
   shutdownCompanion,
   setCompanionUrl,
   submitTaskToTarget,
-  unbindConversation,
-  updateTopic,
   isVersionOlder,
   startJob,
   streamJobEvents,
@@ -91,7 +80,6 @@ import {
   type CoreUpdateCheck,
   type UpdatesStatus,
   type TopicSummaryView,
-  type TopicDetailView,
   type HomeStatus,
   type HomeMigrationReport,
   type HomeRelocationReport,
@@ -150,49 +138,14 @@ const health = ref<GatewayHealth | null>(null)
 const snapshot = ref<GatewaySnapshot | null>(null)
 const topics = ref<readonly TopicSummaryView[]>([])
 const topicsError = ref('')
-const selectedTopic = ref<TopicDetailView | null>(null)
-const selectedTopicError = ref('')
-const selectedTaskDetail = ref<TaskDetailView | null>(null)
 const scheduleRouteId = ref('')
-const taskDetailError = ref('')
-const taskActionBusy = ref('')
-const topicCreateOpen = ref(false)
-const topicCreateBusy = ref(false)
-const topicCreateError = ref('')
-const topicCreateDraft = ref({
-  title: '',
-  workspaceKey: 'default',
-  description: '',
-  defaultAgentId: 'opencode',
-  concurrencyPolicy: 'per-session' as TopicConcurrencyPolicyView,
-  tags: '',
-})
-const topicEditBusy = ref(false)
-const topicEditError = ref('')
-const topicMutationMessage = ref('')
-const topicEditDraft = ref({
-  title: '',
-  workspaceKey: '',
-  description: '',
-  defaultAgentId: '',
-  concurrencyPolicy: 'serial' as TopicConcurrencyPolicyView,
-  tags: '',
-})
-const bindingDraft = ref({ conversationKey: '', channel: 'pwa', displayName: '', externalChatId: '' })
-const bindingBusy = ref(false)
-const bindingError = ref('')
-const sessionDraft = ref({ agentId: 'opencode', adapterId: 'opencode', sandboxName: '', externalSessionId: '', workspaceKey: '' })
-const sessionBusy = ref(false)
-const sessionError = ref('')
+const topicRouteId = ref('')
+const taskRouteId = ref('')
 const sandboxes = ref<readonly SandboxView[]>([])
 const brokerHealth = ref<SandboxBrokerHealth | null>(null)
 const agentRuntime = ref<AgentRuntimeStatus | null>(null)
-const agentRuntimeError = ref('')
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const agentRegistryError = ref('')
-const agentRegistryBusy = ref('')
-const selectedAgentDiagnostics = ref<AgentDiagnosticsView | null>(null)
-const agentDiagnosticsError = ref('')
 const selectedChatAgentId = ref('')
 const chatSessions = ref<readonly AgentSessionView[]>([])
 const selectedChatSessionId = ref('')
@@ -492,10 +445,8 @@ async function refresh(): Promise<void> {
   }
   if (agentRuntimeResult.status === 'fulfilled') {
     agentRuntime.value = agentRuntimeResult.value
-    agentRuntimeError.value = ''
   } else {
     agentRuntime.value = null
-    agentRuntimeError.value = agentRuntimeResult.reason instanceof Error ? agentRuntimeResult.reason.message : String(agentRuntimeResult.reason)
   }
   if (agentRegistryResult.status === 'fulfilled') {
     agentRegistry.value = agentRegistryResult.value
@@ -618,34 +569,6 @@ async function forceReloadLocalPwa(): Promise<void> {
   window.location.replace(`${window.location.pathname}?refresh=${Date.now()}`)
 }
 
-function applyTopicEditDraft(topic: TopicDetailView): void {
-  topicEditDraft.value = {
-    title: topic.title,
-    workspaceKey: topic.workspaceKey,
-    description: topic.description ?? '',
-    defaultAgentId: topic.defaultAgentId ?? '',
-    concurrencyPolicy: topic.concurrencyPolicy,
-    tags: topic.tags?.join(', ') ?? '',
-  }
-  bindingDraft.value = { conversationKey: '', channel: 'pwa', displayName: '', externalChatId: '' }
-  sessionDraft.value = {
-    agentId: topic.defaultAgentId ?? 'opencode',
-    adapterId: topic.defaultAgentId ?? 'opencode',
-    sandboxName: '',
-    externalSessionId: '',
-    workspaceKey: topic.workspaceKey,
-  }
-}
-
-async function refreshTopicsOnly(): Promise<void> {
-  try {
-    topics.value = await loadTopics()
-    topicsError.value = ''
-  } catch (cause) {
-    topicsError.value = cause instanceof Error ? cause.message : String(cause)
-  }
-}
-
 function parseHashRoute(): DeepLinkRoute<Tab> | undefined {
   return parseRouteHash(window.location.hash, tabs.map(tab => tab.id))
 }
@@ -659,10 +582,10 @@ function setRouteHash(tab: Tab, id?: string, replace = false): void {
 
 function navigateTo(tab: Tab, id?: string): void {
   if (id === undefined) {
-    if (tab !== 'topics') selectedTopic.value = null
-    if (tab !== 'tasks') selectedTaskDetail.value = null
-    if (tab === 'topics') selectedTopic.value = null
-    if (tab === 'tasks') selectedTaskDetail.value = null
+    if (tab !== 'topics') topicRouteId.value = ''
+    if (tab !== 'tasks') taskRouteId.value = ''
+    if (tab === 'topics') topicRouteId.value = ''
+    if (tab === 'tasks') taskRouteId.value = ''
     if (tab === 'schedules') scheduleRouteId.value = ''
   }
   active.value = tab
@@ -685,11 +608,9 @@ function applyHashRoute(): void {
   }
   active.value = route.tab
   if (route.tab === 'topics') {
-    if (route.id === undefined) selectedTopic.value = null
-    else void openTopic(route.id)
+    topicRouteId.value = route.id ?? ''
   } else if (route.tab === 'tasks') {
-    if (route.id === undefined) selectedTaskDetail.value = null
-    else void openTaskDetail(route.id)
+    taskRouteId.value = route.id ?? ''
   } else if (route.tab === 'schedules') {
     scheduleRouteId.value = route.id ?? ''
   }
@@ -700,26 +621,8 @@ watch(active, tab => {
   if (route?.tab !== tab) setRouteHash(tab)
 })
 
-async function openTopic(topicId: string): Promise<void> {
-  selectedTopicError.value = ''
-  try {
-    selectedTopic.value = await loadTopic(topicId)
-    applyTopicEditDraft(selectedTopic.value)
-    topicEditError.value = ''
-    setRouteHash('topics', topicId, true)
-  } catch (cause) {
-    selectedTopic.value = null
-    selectedTopicError.value = cause instanceof Error ? cause.message : String(cause)
-  }
-}
-
-function closeTopicDetail(): void {
-  selectedTopic.value = null
-  setRouteHash('topics', undefined, true)
-}
-
 function closeTaskDetail(): void {
-  selectedTaskDetail.value = null
+  taskRouteId.value = ''
   setRouteHash('tasks', undefined, true)
 }
 
@@ -733,175 +636,27 @@ function closeScheduleDetail(): void {
   setRouteHash('schedules', undefined, true)
 }
 
-async function openTaskFromSchedule(taskId: string): Promise<void> {
-  navigateTo('tasks')
-  await openTaskDetail(taskId)
+function openTaskFromSchedule(taskId: string): void {
+  navigateTo('tasks', taskId)
 }
 
-async function createTopicAction(): Promise<void> {
-  if (topicCreateBusy.value) return
-  const title = topicCreateDraft.value.title.trim()
-  const workspaceKey = topicCreateDraft.value.workspaceKey.trim()
-  if (title === '' || workspaceKey === '') {
-    topicCreateError.value = '标题和 workspaceKey 不能为空。'
-    return
-  }
-  topicCreateBusy.value = true
-  topicCreateError.value = ''
-  try {
-    const created = await createTopic({
-      title,
-      workspaceKey,
-      ...(topicCreateDraft.value.description.trim() === '' ? {} : { description: topicCreateDraft.value.description.trim() }),
-      ...(topicCreateDraft.value.defaultAgentId.trim() === '' ? {} : { defaultAgentId: topicCreateDraft.value.defaultAgentId.trim() }),
-      concurrencyPolicy: topicCreateDraft.value.concurrencyPolicy,
-      ...(topicCreateDraft.value.tags.trim() === '' ? {} : { tags: topicCreateDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean) }),
-    })
-    await refreshTopicsOnly()
-    selectedTopic.value = created
-    applyTopicEditDraft(created)
-    topicMutationMessage.value = `已创建 Topic ${created.id}。`
-    topicCreateOpen.value = false
-    topicCreateDraft.value = { title: '', workspaceKey: 'default', description: '', defaultAgentId: 'opencode', concurrencyPolicy: 'per-session', tags: '' }
-  } catch (cause) {
-    topicCreateError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    topicCreateBusy.value = false
-  }
+function openTaskFromDashboard(taskId: string): void {
+  navigateTo('tasks', taskId)
 }
 
-async function saveTopicDetails(): Promise<void> {
-  if (selectedTopic.value === null || topicEditBusy.value) return
-  const title = topicEditDraft.value.title.trim()
-  const workspaceKey = topicEditDraft.value.workspaceKey.trim()
-  if (title === '' || workspaceKey === '') {
-    topicEditError.value = '标题和 workspaceKey 不能为空。'
-    return
-  }
-  topicEditBusy.value = true
-  topicEditError.value = ''
-  try {
-    const updated = await updateTopic(selectedTopic.value.id, {
-      title,
-      workspaceKey,
-      description: topicEditDraft.value.description.trim() === '' ? null : topicEditDraft.value.description.trim(),
-      defaultAgentId: topicEditDraft.value.defaultAgentId.trim() === '' ? null : topicEditDraft.value.defaultAgentId.trim(),
-      concurrencyPolicy: topicEditDraft.value.concurrencyPolicy,
-      tags: topicEditDraft.value.tags.trim() === '' ? null : topicEditDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean),
-    })
-    selectedTopic.value = updated
-    applyTopicEditDraft(updated)
-    await refreshTopicsOnly()
-    topicMutationMessage.value = 'Topic 元数据已保存。'
-  } catch (cause) {
-    topicEditError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    topicEditBusy.value = false
-  }
+function openTopicTaskDeepLink(taskId: string): void {
+  taskRouteId.value = taskId
+  setRouteHash('tasks', taskId, true)
 }
 
-async function setTopicStatus(status: 'active' | 'paused' | 'archived'): Promise<void> {
-  if (selectedTopic.value === null) return
-  if (status === 'archived' && !window.confirm(`归档 Topic ${selectedTopic.value.id}？历史 task/artifact 不会被删除。`)) return
-  topicMutationMessage.value = ''
-  try {
-    const updated = status === 'archived'
-      ? await archiveTopic(selectedTopic.value.id)
-      : await updateTopic(selectedTopic.value.id, { status })
-    selectedTopic.value = updated
-    applyTopicEditDraft(updated)
-    await refreshTopicsOnly()
-    topicMutationMessage.value = `Topic 状态已设为 ${status}。`
-  } catch (cause) {
-    topicEditError.value = cause instanceof Error ? cause.message : String(cause)
-  }
+function openTopicFromPage(topicId: string): void {
+  topicRouteId.value = topicId
+  setRouteHash('topics', topicId, true)
 }
 
-async function addConversationBinding(): Promise<void> {
-  if (selectedTopic.value === null || bindingBusy.value) return
-  const conversationKey = bindingDraft.value.conversationKey.trim()
-  if (conversationKey === '') {
-    bindingError.value = 'conversationKey 不能为空。'
-    return
-  }
-  bindingBusy.value = true
-  bindingError.value = ''
-  try {
-    await createConversationBinding(selectedTopic.value.id, {
-      conversationKey,
-      channel: bindingDraft.value.channel.trim() || 'unknown',
-      ...(bindingDraft.value.displayName.trim() === '' ? {} : { displayName: bindingDraft.value.displayName.trim() }),
-      ...(bindingDraft.value.externalChatId.trim() === '' ? {} : { externalChatId: bindingDraft.value.externalChatId.trim() }),
-    })
-    await openTopic(selectedTopic.value.id)
-    await refreshTopicsOnly()
-    topicMutationMessage.value = `已绑定 ${conversationKey}。`
-  } catch (cause) {
-    bindingError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    bindingBusy.value = false
-  }
-}
-
-async function removeConversationBinding(binding: ConversationBindingView): Promise<void> {
-  if (!window.confirm(`解绑 ${binding.conversationKey}？`)) return
-  bindingBusy.value = true
-  bindingError.value = ''
-  try {
-    await unbindConversation(binding.id)
-    if (selectedTopic.value !== null) await openTopic(selectedTopic.value.id)
-    await refreshTopicsOnly()
-    topicMutationMessage.value = `已解绑 ${binding.conversationKey}。`
-  } catch (cause) {
-    bindingError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    bindingBusy.value = false
-  }
-}
-
-async function addAgentSession(): Promise<void> {
-  if (selectedTopic.value === null || sessionBusy.value) return
-  const agentId = sessionDraft.value.agentId.trim()
-  if (agentId === '') {
-    sessionError.value = 'agentId 不能为空。'
-    return
-  }
-  sessionBusy.value = true
-  sessionError.value = ''
-  try {
-    await createAgentSession(selectedTopic.value.id, {
-      agentId,
-      adapterId: sessionDraft.value.adapterId.trim() || agentId,
-      ...(sessionDraft.value.sandboxName.trim() === '' ? {} : { sandboxName: sessionDraft.value.sandboxName.trim() }),
-      ...(sessionDraft.value.externalSessionId.trim() === '' ? {} : { externalSessionId: sessionDraft.value.externalSessionId.trim() }),
-      ...(sessionDraft.value.workspaceKey.trim() === '' ? {} : { workspaceKey: sessionDraft.value.workspaceKey.trim() }),
-      state: 'idle',
-    })
-    await openTopic(selectedTopic.value.id)
-    await refreshTopicsOnly()
-    topicMutationMessage.value = `已为 ${agentId} 创建 AgentSession。`
-  } catch (cause) {
-    sessionError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    sessionBusy.value = false
-  }
-}
-
-async function changeAgentSessionState(session: AgentSessionView, action: 'resume' | 'close'): Promise<void> {
-  if (sessionBusy.value) return
-  if (action === 'close' && !window.confirm(`关闭 session ${session.id}？历史 task 不会删除。`)) return
-  sessionBusy.value = true
-  sessionError.value = ''
-  try {
-    if (action === 'resume') await resumeAgentSession(session.id)
-    else await closeAgentSession(session.id)
-    if (selectedTopic.value !== null) await openTopic(selectedTopic.value.id)
-    topicMutationMessage.value = action === 'resume' ? 'Session 已恢复为 idle。' : 'Session 已关闭。'
-  } catch (cause) {
-    sessionError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    sessionBusy.value = false
-  }
+function closeTopicFromPage(): void {
+  topicRouteId.value = ''
+  setRouteHash('topics', undefined, true)
 }
 
 async function connectCompanion(): Promise<void> {
@@ -1778,132 +1533,6 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
   }
 }
 
-async function openTaskDetail(taskId: string): Promise<void> {
-  taskDetailError.value = ''
-  taskActionBusy.value = taskId
-  try {
-    selectedTaskDetail.value = await loadTaskDetail(taskId)
-    setRouteHash('tasks', taskId, true)
-  } catch (cause) {
-    selectedTaskDetail.value = null
-    taskDetailError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    taskActionBusy.value = ''
-  }
-}
-
-async function cancelTaskAction(taskId: string): Promise<void> {
-  if (!window.confirm(`取消任务 ${taskId}？`)) return
-  taskActionBusy.value = taskId
-  taskDetailError.value = ''
-  try {
-    selectedTaskDetail.value = await cancelTaskRequest(taskId, { reason: 'PWA cancel' })
-    await refresh()
-  } catch (cause) {
-    taskDetailError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    taskActionBusy.value = ''
-  }
-}
-
-async function retryTaskAction(task: TaskDetailView['task']): Promise<void> {
-  const promptText = window.prompt('重试为新任务。确认或修改 prompt：', task.excerpt)
-  if (promptText === null || promptText.trim() === '') return
-  taskActionBusy.value = task.taskId
-  taskDetailError.value = ''
-  try {
-    const result = await retryTaskRequest(task.taskId, { request: promptText.trim(), sessionMode: 'new' })
-    await refresh()
-    await openTaskDetail(result.task.taskId)
-  } catch (cause) {
-    taskDetailError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    taskActionBusy.value = ''
-  }
-}
-
-function taskCanCancel(status: string): boolean {
-  return ['queued', 'dispatching', 'submitted', 'running'].includes(status)
-}
-
-function taskCanRetry(status: string): boolean {
-  return ['succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled'].includes(status)
-}
-
-function jsonPreview(value: unknown): string {
-  try {
-    const text = JSON.stringify(value)
-    return text.length > 500 ? `${text.slice(0, 500)}…` : text
-  } catch {
-    return String(value)
-  }
-}
-
-async function refreshAgentRegistryOnly(): Promise<void> {
-  try {
-    agentRegistry.value = await loadAgentRegistry()
-    agentRegistryError.value = ''
-  } catch (cause) {
-    agentRegistryError.value = cause instanceof Error ? cause.message : String(cause)
-  }
-}
-
-async function toggleAgentEnabled(agent: AgentInstanceView): Promise<void> {
-  if (agentRegistryBusy.value !== '') return
-  agentRegistryBusy.value = agent.id
-  try {
-    await updateAgentRegistration(agent.id, { enabled: !agent.enabled })
-    await refreshAgentRegistryOnly()
-  } catch (cause) {
-    agentRegistryError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    agentRegistryBusy.value = ''
-  }
-}
-
-async function openAgentDiagnostics(agent: AgentInstanceView): Promise<void> {
-  if (agentRegistryBusy.value !== '') return
-  agentRegistryBusy.value = agent.id
-  agentDiagnosticsError.value = ''
-  try {
-    selectedAgentDiagnostics.value = await loadAgentDiagnostics(agent.id)
-  } catch (cause) {
-    selectedAgentDiagnostics.value = null
-    agentDiagnosticsError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    agentRegistryBusy.value = ''
-  }
-}
-
-async function testAgentHealth(agent: AgentInstanceView): Promise<void> {
-  if (agentRegistryBusy.value !== '') return
-  agentRegistryBusy.value = agent.id
-  try {
-    const updated = await refreshAgentHealth(agent.id)
-    agentRegistry.value = agentRegistry.value.map(item => item.id === updated.id ? updated : item)
-    agentRegistryError.value = ''
-  } catch (cause) {
-    agentRegistryError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    agentRegistryBusy.value = ''
-  }
-}
-
-async function renameAgentInstance(agent: AgentInstanceView): Promise<void> {
-  if (agentRegistryBusy.value !== '') return
-  const displayName = window.prompt('Agent 显示名（留空恢复默认）', agent.displayName)
-  if (displayName === null) return
-  agentRegistryBusy.value = agent.id
-  try {
-    await updateAgentRegistration(agent.id, { displayName: displayName.trim() === '' ? null : displayName.trim() })
-    await refreshAgentRegistryOnly()
-  } catch (cause) {
-    agentRegistryError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    agentRegistryBusy.value = ''
-  }
-}
-
 async function loadChatAgentSessions(): Promise<void> {
   if (selectedChatAgentId.value === '') {
     chatSessions.value = []
@@ -2097,471 +1726,43 @@ onBeforeUnmount(() => {
         </details>
       </div>
 
-      <section v-if="active === 'dashboard'" class="dashboard-page">
-        <div v-if="!health" class="card offline-card">
-          <p class="eyebrow">CONTROL PLANE OFFLINE</p>
-          <h2>{{ companionOnline ? 'Companion 在线，但控制面还没启动' : '先启动 SHE companion' }}</h2>
-          <p class="muted">
-            {{ companionOnline
-              ? '可以进入 Install & Doctor 检查环境并启动/修复服务。'
-              : 'GitHub Pages 只是静态 PWA。安装、sandbox、agent 和本地控制面都在你的电脑上运行。' }}
-          </p>
-          <div class="hero-actions">
-            <button v-if="companionOnline && coreStatus?.installed.current === null" class="primary" :disabled="jobRunning" @click="installCore">
-              {{ jobRunning ? '安装中…' : '安装 Core' }}
-            </button>
-            <button class="primary" @click="active = 'setup'">打开 Install & Doctor</button>
-            <button v-if="remoteMode && !companionOnline" class="secondary" :disabled="loading" @click="connectCompanion">重试连接本地 companion</button>
-            <a class="secondary" :href="REPO_URL" target="_blank" rel="noreferrer">打开 GitHub 仓库</a>
-          </div>
-          <p v-if="remoteMode && !companionOnline && companionError" class="error-text">连接错误：{{ companionError }}</p>
-          <p v-if="error" class="error-text">错误：{{ error }}</p>
-        </div>
-
-        <div v-else class="grid">
-          <article class="card metric">
-            <span>Tasks</span>
-            <strong>{{ tasks.length }}</strong>
-            <small>{{ runningTasks }} active · {{ failedTasks }} attention</small>
-          </article>
-          <article class="card metric">
-            <span>Protocol</span>
-            <strong>{{ health.protocolVersion }}</strong>
-            <small>capabilities: {{ health.capabilities.values.length }}</small>
-          </article>
-          <article class="card metric">
-            <span>Snapshot</span>
-            <strong>{{ snapshot?.cursor ?? 'empty' }}</strong>
-            <small>generated {{ relativeTime(snapshot?.generatedAt) }}</small>
-          </article>
-          <article class="card metric">
-            <span>Sandboxes</span>
-            <strong>{{ sandboxes.length }}</strong>
-            <small>{{ sandboxes.filter(item => item.status === 'running').length }} running</small>
-          </article>
-          <article class="card wide">
-            <h2>Recent tasks</h2>
-            <p v-if="tasks.length === 0" class="muted">No tasks yet. Submit via `/she submit` or CLI.</p>
-            <ul v-else class="task-list">
-              <li v-for="task in tasks.slice(0, 8)" :key="task.taskId">
-                <span :class="['pill', task.status]">{{ task.status }}</span>
-                <div>
-                  <strong>{{ task.excerpt }}</strong>
-                  <small>#{{ task.seq }} · {{ task.taskId }} · {{ relativeTime(task.updatedAt) }}</small>
-                </div>
-              </li>
-            </ul>
-          </article>
-        </div>
+      <section v-if="active === 'dashboard'">
+        <DashboardPage
+          :health="health"
+          :snapshot="snapshot"
+          :topics="topics"
+          :sandboxes="sandboxes"
+          :online="online"
+          :broker-online="brokerOnline"
+          @open-tab="navigateTo"
+          @open-task="openTaskFromDashboard"
+        />
       </section>
 
-
-      <section v-else-if="active === 'topics'" class="card">
-        <div class="section-head">
-          <div>
-            <h2>Topics / 项目</h2>
-            <p class="muted">Topic 是项目容器。这里可创建/编辑 Topic、绑定 conversation、创建/恢复/关闭 AgentSession，并查看 tasks。</p>
-          </div>
-          <div class="job-actions">
-            <button class="primary" @click="topicCreateOpen = !topicCreateOpen">{{ topicCreateOpen ? '收起新建表单' : '新建 Topic' }}</button>
-            <button class="secondary" :disabled="loading" @click="refresh">刷新 Topics</button>
-          </div>
-        </div>
-        <p v-if="topicsError" class="error-text">{{ topicsError }}</p>
-        <p v-if="topicMutationMessage" class="success-text">{{ topicMutationMessage }}</p>
-
-        <div v-if="topicCreateOpen" class="topic-editor">
-          <h3>新建 Topic</h3>
-          <div class="settings-grid">
-            <label>标题<input v-model="topicCreateDraft.title" placeholder="例如：论文项目" /></label>
-            <label>Workspace key<input v-model="topicCreateDraft.workspaceKey" placeholder="default" /></label>
-            <label>默认 Agent<input v-model="topicCreateDraft.defaultAgentId" placeholder="opencode" /></label>
-            <label>并发策略
-              <select v-model="topicCreateDraft.concurrencyPolicy">
-                <option value="serial">serial（Topic 串行）</option>
-                <option value="per-agent">per-agent</option>
-                <option value="per-session">per-session（推荐）</option>
-                <option value="parallel">parallel（高风险）</option>
-              </select>
-            </label>
-            <label>标签（逗号分隔）<input v-model="topicCreateDraft.tags" placeholder="research, writing" /></label>
-            <label>描述<input v-model="topicCreateDraft.description" placeholder="项目目标、范围或备注" /></label>
-          </div>
-          <p class="muted small-note">per-session 允许不同 AgentSession 并行，同一 session 仍然串行；parallel 仅适合明确知道写入冲突风险的项目。</p>
-          <p v-if="topicCreateError" class="error-text">{{ topicCreateError }}</p>
-          <div class="job-actions">
-            <button class="primary" :disabled="topicCreateBusy" @click="createTopicAction">{{ topicCreateBusy ? '创建中…' : '创建 Topic' }}</button>
-            <button class="secondary" :disabled="topicCreateBusy" @click="topicCreateOpen = false">取消</button>
-          </div>
-        </div>
-
-        <p v-if="topics.length === 0 && !topicCreateOpen" class="muted">还没有 Topic。点击右上角“新建 Topic”开始。</p>
-        <table v-else-if="topics.length > 0">
-          <thead><tr><th>Topic</th><th>Workspace</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
-          <tbody>
-            <tr v-for="topic in topics" :key="topic.id">
-              <td>
-                <button class="link-button" @click="openTopic(topic.id)"><strong>{{ topic.title }}</strong></button>
-                <br /><small>{{ topic.id }} · {{ topic.status }} · {{ topic.concurrencyPolicy }}</small>
-              </td>
-              <td><code>{{ topic.workspaceKey }}</code></td>
-              <td>{{ topic.counts.agents }} agents / {{ topic.counts.sessions }} sessions</td>
-              <td>{{ topic.counts.tasks }} total · {{ topic.counts.runningTasks }} running</td>
-              <td>{{ relativeTime(topic.updatedAt) }}</td>
-            </tr>
-          </tbody>
-        </table>
-
-        <p v-if="selectedTopicError" class="error-text">{{ selectedTopicError }}</p>
-        <div v-if="selectedTopic" class="topic-detail">
-          <div class="section-head">
-            <div>
-              <h3>{{ selectedTopic.title }}</h3>
-              <p class="muted"><code>{{ selectedTopic.id }}</code> · <span :class="['pill', selectedTopic.status]">{{ selectedTopic.status }}</span> · {{ selectedTopic.concurrencyPolicy }}</p>
-            </div>
-            <div class="job-actions">
-              <button v-if="selectedTopic.status !== 'active'" class="secondary" @click="setTopicStatus('active')">恢复为 active</button>
-              <button v-if="selectedTopic.status === 'active'" class="secondary" @click="setTopicStatus('paused')">暂停</button>
-              <button class="secondary" :disabled="selectedTopic.status === 'archived'" @click="setTopicStatus('archived')">归档</button>
-              <button class="secondary" @click="closeTopicDetail">关闭详情</button>
-            </div>
-          </div>
-
-          <article class="card wide topic-editor">
-            <h3>Topic 设置</h3>
-            <div class="settings-grid">
-              <label>标题<input v-model="topicEditDraft.title" /></label>
-              <label>Workspace key<input v-model="topicEditDraft.workspaceKey" /></label>
-              <label>默认 Agent<input v-model="topicEditDraft.defaultAgentId" placeholder="留空表示未指定" /></label>
-              <label>并发策略
-                <select v-model="topicEditDraft.concurrencyPolicy">
-                  <option value="serial">serial</option>
-                  <option value="per-agent">per-agent</option>
-                  <option value="per-session">per-session</option>
-                  <option value="parallel">parallel</option>
-                </select>
-              </label>
-              <label>标签（逗号分隔）<input v-model="topicEditDraft.tags" /></label>
-              <label>描述<input v-model="topicEditDraft.description" /></label>
-            </div>
-            <p v-if="topicEditError" class="error-text">{{ topicEditError }}</p>
-            <div class="job-actions">
-              <button class="primary" :disabled="topicEditBusy" @click="saveTopicDetails">{{ topicEditBusy ? '保存中…' : '保存设置' }}</button>
-            </div>
-          </article>
-
-          <div class="grid">
-            <article class="card">
-              <h3>Conversation bindings</h3>
-              <p v-if="selectedTopic.bindings.length === 0" class="muted">尚未绑定外部会话。</p>
-              <ul v-else class="task-list">
-                <li v-for="binding in selectedTopic.bindings" :key="binding.id">
-                  <span :class="['pill', binding.active ? 'succeeded' : 'stopped']">{{ binding.active ? binding.channel : 'inactive' }}</span>
-                  <div style="flex: 1">
-                    <strong>{{ binding.conversationKey }}</strong><br />
-                    <small>{{ binding.displayName ?? binding.externalChatId ?? '-' }} · {{ relativeTime(binding.lastSeenAt) }}</small>
-                  </div>
-                  <button v-if="binding.active" class="secondary" :disabled="bindingBusy" @click="removeConversationBinding(binding)">解绑</button>
-                </li>
-              </ul>
-              <div class="topic-inline-form">
-                <input v-model="bindingDraft.conversationKey" placeholder="conversationKey，例如 feishu:chat-1" />
-                <input v-model="bindingDraft.channel" placeholder="channel，例如 feishu / pwa / cli" />
-                <input v-model="bindingDraft.displayName" placeholder="显示名（可选）" />
-                <input v-model="bindingDraft.externalChatId" placeholder="externalChatId（可选）" />
-                <button class="secondary" :disabled="bindingBusy" @click="addConversationBinding">{{ bindingBusy ? '绑定中…' : '绑定 conversation' }}</button>
-              </div>
-              <p v-if="bindingError" class="error-text">{{ bindingError }}</p>
-            </article>
-
-            <article class="card">
-              <h3>Agent sessions</h3>
-              <p v-if="selectedTopic.sessions.length === 0" class="muted">尚未创建 agent session。</p>
-              <ul v-else class="task-list">
-                <li v-for="session in selectedTopic.sessions" :key="session.id">
-                  <span :class="['pill', session.state]">{{ session.state }}</span>
-                  <div style="flex: 1">
-                    <strong>{{ session.agentId }} · {{ session.id }}</strong><br />
-                    <small>{{ session.externalSessionId ?? 'no external session' }} · {{ session.sandboxName ?? 'host' }} · {{ relativeTime(session.updatedAt) }}</small>
-                  </div>
-                  <button v-if="session.state === 'closed' || session.state === 'failed'" class="secondary" :disabled="sessionBusy" @click="changeAgentSessionState(session, 'resume')">恢复</button>
-                  <button v-if="session.state !== 'closed' && session.state !== 'busy' && session.state !== 'starting'" class="secondary" :disabled="sessionBusy" @click="changeAgentSessionState(session, 'close')">关闭</button>
-                </li>
-              </ul>
-              <div class="topic-inline-form">
-                <input v-model="sessionDraft.agentId" placeholder="agentId，例如 opencode" />
-                <input v-model="sessionDraft.adapterId" placeholder="adapterId（默认同 agentId）" />
-                <input v-model="sessionDraft.sandboxName" placeholder="sandboxName（可选）" />
-                <input v-model="sessionDraft.externalSessionId" placeholder="externalSessionId（可选）" />
-                <button class="secondary" :disabled="sessionBusy" @click="addAgentSession">{{ sessionBusy ? '创建中…' : '创建 AgentSession' }}</button>
-              </div>
-              <p v-if="sessionError" class="error-text">{{ sessionError }}</p>
-            </article>
-
-            <article class="card wide">
-              <h3>Tasks</h3>
-              <p v-if="selectedTopic.tasks.length === 0" class="muted">Topic 下还没有 task。</p>
-              <ul v-else class="task-list">
-                <li v-for="task in selectedTopic.tasks" :key="task.taskId">
-                  <span :class="['pill', task.status]">{{ task.status }}</span>
-                  <div>
-                    <strong>#{{ task.seq }} {{ task.excerpt }}</strong><br />
-                    <small>{{ task.taskId }} · {{ task.agentId ?? 'agent?' }} · {{ task.sandboxName ?? 'no sandbox' }}</small>
-                  </div>
-                </li>
-              </ul>
-            </article>
-          </div>
-        </div>
+      <section v-else-if="active === 'topics'">
+        <TopicsPage
+          :initial-topic-id="topicRouteId"
+          @open-topic="openTopicFromPage"
+          @close-topic="closeTopicFromPage"
+          @open-task="openTaskFromSchedule"
+          @open-setup="navigateTo('setup')"
+        />
       </section>
 
-      <section v-else-if="active === 'tasks'" class="card">
-        <div v-if="!health" class="offline-card compact">
-          <h2>Tasks 需要控制面</h2>
-          <p class="muted">先连接 companion 并启动 control plane。</p>
-          <button class="primary" @click="active = 'setup'">打开 Install &amp; Doctor</button>
-        </div>
-        <template v-else>
-          <div class="section-head">
-            <div>
-              <h2>Tasks</h2>
-              <p class="muted">查看 target、AgentSession、lane、artifact 与持久化事件时间线，并可取消失败/运行中任务或重试为新任务。</p>
-            </div>
-            <button class="secondary" :disabled="loading" @click="refresh">刷新</button>
-          </div>
-          <table>
-            <thead><tr><th>Status</th><th>Task</th><th>Target / Lane</th><th>Updated</th><th>Actions</th></tr></thead>
-            <tbody>
-              <tr v-for="task in tasks" :key="task.taskId">
-                <td><span :class="['pill', task.status]">{{ task.status }}</span></td>
-                <td>
-                  <button class="link-button" @click="openTaskDetail(task.taskId)"><strong>{{ task.excerpt }}</strong></button><br /><small>{{ task.taskId }}</small>
-                  <p v-if="task.error" class="error-text small-note">错误：{{ task.error.message }} <span class="muted">({{ String((task.error.details as any)?.domainCode ?? task.error.code) }})</span></p>
-                </td>
-                <td><small>{{ task.agentId ?? '-' }}<br />{{ task.sandboxName ?? 'no sandbox' }} · {{ task.laneKey ?? 'serial' }}</small></td>
-                <td>{{ relativeTime(task.updatedAt) }}</td>
-                <td>
-                  <div class="job-actions">
-                    <button class="secondary" @click="openTaskDetail(task.taskId)">详情</button>
-                    <button v-if="taskCanCancel(task.status)" class="secondary" :disabled="taskActionBusy === task.taskId" @click="cancelTaskAction(task.taskId)">取消</button>
-                    <button v-if="taskCanRetry(task.status)" class="secondary" :disabled="taskActionBusy === task.taskId" @click="retryTaskAction(task)">重试</button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-if="taskDetailError" class="error-text">{{ taskDetailError }}</p>
-          <div v-if="selectedTaskDetail" class="topic-detail">
-            <div class="section-head">
-              <div>
-                <h3>{{ selectedTaskDetail.task.excerpt }}</h3>
-                <p class="muted"><code>{{ selectedTaskDetail.task.taskId }}</code> · {{ selectedTaskDetail.task.status }} · {{ selectedTaskDetail.task.agentId ?? 'agent?' }}</p>
-              </div>
-              <button class="secondary" @click="closeTaskDetail">关闭详情</button>
-            </div>
-            <div class="grid">
-              <article class="card wide">
-                <h3>执行目标</h3>
-                <div class="health-grid">
-                  <div><span>topic</span><b>{{ selectedTaskDetail.topic?.title ?? '-' }} · {{ selectedTaskDetail.topic?.id ?? '-' }}</b></div>
-                  <div><span>agent</span><b>{{ selectedTaskDetail.task.agentId ?? '-' }}</b></div>
-                  <div><span>sandbox</span><b>{{ selectedTaskDetail.task.sandboxName ?? '-' }}</b></div>
-                  <div><span>session</span><b>{{ selectedTaskDetail.task.agentSessionId ?? '-' }}</b></div>
-                  <div><span>external session</span><b>{{ selectedTaskDetail.session?.externalSessionId ?? '-' }}</b></div>
-                  <div><span>session state</span><b>{{ selectedTaskDetail.session?.state ?? '-' }}</b></div>
-                  <div><span>lane</span><b><code>{{ selectedTaskDetail.task.laneKey ?? 'serial' }}</code></b></div>
-                  <div><span>mode</span><b>{{ selectedTaskDetail.task.sessionMode ?? '-' }}</b></div>
-                  <div><span>started / finished</span><b>{{ relativeTime(selectedTaskDetail.task.startedAt) }} / {{ relativeTime(selectedTaskDetail.task.finishedAt) }}</b></div>
-                </div>
-                <div class="job-actions">
-                  <button v-if="taskCanCancel(selectedTaskDetail.task.status)" class="secondary" @click="cancelTaskAction(selectedTaskDetail.task.taskId)">取消任务</button>
-                  <button v-if="taskCanRetry(selectedTaskDetail.task.status)" class="secondary" @click="retryTaskAction(selectedTaskDetail.task)">重试为新任务</button>
-                </div>
-              </article>
-              <article class="card">
-                <h3>Artifacts</h3>
-                <p v-if="selectedTaskDetail.artifacts.length === 0" class="muted">没有 artifact。</p>
-                <ul v-else class="task-list">
-                  <li v-for="artifact in selectedTaskDetail.artifacts" :key="artifact.id">
-                    <a :href="artifactDownloadUrl(artifact.id)" target="_blank" rel="noreferrer">{{ artifact.fileName }}</a>
-                    <small>{{ formatBytes(artifact.bytes) }}</small>
-                  </li>
-                </ul>
-              </article>
-              <article class="card wide">
-                <h3>事件时间线</h3>
-                <p v-if="selectedTaskDetail.events.length === 0" class="muted">没有持久化事件。</p>
-                <ul v-else class="task-list">
-                  <li v-for="event in selectedTaskDetail.events" :key="event.eventId">
-                    <span class="pill">{{ event.type }}</span>
-                    <div>
-                      <small>{{ event.cursor }} · {{ relativeTime(event.occurredAt) }}</small>
-                      <pre class="task-event-json"><code>{{ jsonPreview(event.payload) }}</code></pre>
-                    </div>
-                  </li>
-                </ul>
-              </article>
-            </div>
-          </div>
-        </template>
+      <section v-else-if="active === 'tasks'">
+        <TasksPage
+          :initial-task-id="taskRouteId"
+          @open-task="openTopicTaskDeepLink"
+          @close-task="closeTaskDetail"
+          @open-setup="navigateTo('setup')"
+        />
       </section>
 
-      <section v-else-if="active === 'agents'" class="agents-page">
-        <div v-if="agentRuntimeError" class="alert">
-          <strong>Agent 运行时状态不可用</strong>
-          <p>{{ agentRuntimeError }}</p>
-          <button class="primary" @click="active = 'setup'">打开 Install &amp; Doctor</button>
-        </div>
-        <div v-if="agentRuntime" class="grid">
-          <article class="card wide">
-            <div class="section-head">
-              <div>
-                <p class="eyebrow">ROUTABLE AGENT INSTANCES</p>
-                <h2>可路由 Agent 实例</h2>
-                <p class="muted">Agent kind 相同不代表同一个实例；本机 OpenCode 与每个 sandbox 中的 OpenCode 使用不同稳定 ID。</p>
-              </div>
-              <span class="pill">{{ enabledAgentRegistry.length }} enabled</span>
-            </div>
-            <p v-if="agentRegistryError" class="error-text">{{ agentRegistryError }}</p>
-            <div class="support-table-wrap">
-              <table class="support-table">
-                <thead><tr><th>ID</th><th>Runtime</th><th>Endpoint / Sandbox</th><th>Health</th><th>Version</th><th>Workspace</th><th>Actions</th></tr></thead>
-                <tbody>
-                  <tr v-for="agent in agentRegistry" :key="agent.id">
-                    <td><code>{{ agent.id }}</code><br /><small>{{ agent.displayName }}</small><br /><small v-if="agent.detail" class="error-text">{{ agent.detail }}</small></td>
-                    <td>{{ agent.runtime }}</td>
-                    <td><code>{{ agent.endpoint ?? '-' }}</code><br /><small>{{ agent.sandboxName ?? 'host' }}</small></td>
-                    <td><span :class="['pill', agent.enabled ? 'succeeded' : 'failed']">{{ agent.enabled ? agent.health : 'disabled' }}</span></td>
-                    <td>{{ agent.version ?? '-' }}</td>
-                    <td><code>{{ agent.workspaceKey ?? '-' }}</code></td>
-                    <td>
-                      <div class="job-actions">
-                        <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="openAgentDiagnostics(agent)">诊断</button>
-                        <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="testAgentHealth(agent)">测健康</button>
-                        <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="toggleAgentEnabled(agent)">{{ agent.enabled ? '禁用' : '启用' }}</button>
-                        <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="renameAgentInstance(agent)">重命名</button>
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <p v-if="agentDiagnosticsError" class="error-text">{{ agentDiagnosticsError }}</p>
-            <div v-if="selectedAgentDiagnostics" class="agent-diagnostics">
-              <div class="section-head">
-                <div>
-                  <h3>Agent 诊断 · {{ selectedAgentDiagnostics.agent.displayName }}</h3>
-                  <p class="muted">
-                    {{ selectedAgentDiagnostics.agent.id }} ·
-                    credential {{ selectedAgentDiagnostics.credentialAvailable ? 'readable' : 'unavailable' }} ·
-                    {{ selectedAgentDiagnostics.models.length }} models
-                  </p>
-                </div>
-                <button class="secondary" @click="selectedAgentDiagnostics = null">关闭诊断</button>
-              </div>
-              <ul class="task-list">
-                <li v-for="check in selectedAgentDiagnostics.checks" :key="check.id">
-                  <span :class="['pill', check.status === 'ok' ? 'succeeded' : check.status === 'warn' ? 'warn' : 'failed']">{{ check.status }}</span>
-                  <div>
-                    <strong>{{ check.label }}</strong>
-                    <small v-if="check.detail">{{ check.detail }}</small>
-                  </div>
-                </li>
-              </ul>
-              <div v-if="selectedAgentDiagnostics.models.length > 0">
-                <h4>可用模型</h4>
-                <div class="support-table-wrap">
-                  <table class="support-table">
-                    <thead><tr><th>Provider</th><th>Model</th><th>Name</th><th>Variants</th></tr></thead>
-                    <tbody>
-                      <tr v-for="model in selectedAgentDiagnostics.models.slice(0, 100)" :key="`${model.providerId}/${model.modelId}`">
-                        <td><code>{{ model.providerId }}</code></td>
-                        <td><code>{{ model.modelId }}</code></td>
-                        <td>{{ model.name ?? '-' }}</td>
-                        <td>{{ model.variants.join(', ') || '-' }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-              <div v-if="selectedAgentDiagnostics.agent.runtime === 'sandbox'" class="container-setting-explain">
-                <p><b>Sandbox 配置位置</b>：OpenCode 配置和凭据只存在于该 sandbox 的持久 home 中。容器内路径：</p>
-                <pre><code>配置: /home/agent/.config/opencode/opencode.jsonc
-凭据: /home/agent/.local/share/opencode/auth.json
-模型缓存/登录态: /home/agent/.local/share/opencode/</code></pre>
-                <p class="muted small-note">
-                  SHE 不复制宿主 OpenCode 的 auth，也不在 PWA/日志中展示 secret。配置后重启该 sandbox 的 agent 服务，再点“测健康”和“诊断”。
-                  当前 sandbox 只会使用自己的 OpenCode 配置，不再被宿主 model 覆盖。
-                </p>
-              </div>
-            </div>
-            <p class="muted small-note">
-              <strong>默认布局建议：一个 sandbox 只运行一个 agent。</strong>
-              这样 workspace、凭据、CPU/内存和任务并发边界清晰；需要多个 agent 时优先创建多个 sandbox，再由 Topic 和 SHE 统一协同。
-            </p>
-          </article>
-
-          <article class="card wide">
-            <div class="section-head">
-              <div>
-                <p class="eyebrow">AGENT RUNTIME</p>
-                <h2>{{ agentRuntime.displayName }} · {{ agentRuntime.adapterId }}</h2>
-                <p class="muted">只读状态来自 control plane，不在 PWA 维护第二状态源。</p>
-              </div>
-              <span :class="['pill', agentRuntime.health.ok ? 'succeeded' : 'failed']">
-                {{ agentRuntime.health.ok ? 'healthy' : 'unavailable' }}
-              </span>
-            </div>
-            <div class="health-grid">
-              <div><span>configured</span><b>{{ agentRuntime.configured ? 'yes' : 'no' }}</b></div>
-              <div><span>worker</span><b>{{ health?.worker?.state ?? 'unknown' }} · {{ health?.worker?.enabled ? 'enabled' : 'disabled' }}</b></div>
-              <div><span>OpenCode URL</span><b>{{ agentRuntime.url }}</b></div>
-              <div><span>username</span><b>{{ agentRuntime.username }}</b></div>
-              <div><span>credential file</span><b><code>{{ agentRuntime.credentialFile }}</code>（仅路径，不读取内容）</b></div>
-              <div><span>version</span><b>{{ agentRuntime.health.version ?? '-' }}</b></div>
-              <div><span>checked</span><b>{{ relativeTime(agentRuntime.health.checkedAt) }}</b></div>
-              <div><span>model</span><b>{{ agentRuntime.model ? `${agentRuntime.model.providerId} / ${agentRuntime.model.modelId}${agentRuntime.model.variant ? ` / ${agentRuntime.model.variant}` : ''}` : 'not configured' }}</b></div>
-              <div v-if="agentRuntime.health.detail"><span>detail</span><b class="error-text">{{ agentRuntime.health.detail }}</b></div>
-              <div v-if="health?.worker?.lastTaskId"><span>last task</span><b>{{ health.worker.lastTaskId }}</b></div>
-              <div v-if="health?.worker?.lastError"><span>last error</span><b class="error-text">{{ health.worker.lastError }}</b></div>
-            </div>
-            <p class="muted small-note">
-              worker state 为 <code>idle</code> 表示当前没有任务在执行；任务处理中应显示 <code>running</code>。
-              如果任务失败后回到 idle，请看 last error / last task，而不是把 idle 当成“任务未被处理”。
-            </p>
-            <div v-if="!agentRuntime.configured || !agentRuntime.health.ok" class="alert">
-              <strong>Agent runtime 尚未就绪</strong>
-              <p>{{ agentRuntime.configured ? `OpenCode 健康检查失败：${agentRuntime.health.detail ?? 'unavailable'}。请确认服务已启动，并检查 Settings 中的 URL、用户名与凭据文件路径。` : 'Worker 未启用。请在 Settings 配置 OpenCode 和 worker，然后保存并重启 core。' }}</p>
-              <button class="primary" @click="active = 'settings'">打开 Settings</button>
-            </div>
-          </article>
-
-          <article class="card wide">
-            <div class="section-head">
-              <div>
-                <h2>Workspace 授权（只读）</h2>
-                <p class="muted">当前 worker 使用单一 workspace；只显示配置来源、真实路径和当前用户访问权限。</p>
-              </div>
-              <span :class="['pill', agentRuntime.workspace.leafAuthorized && agentRuntime.workspace.writable ? 'succeeded' : 'warn']">
-                {{ agentRuntime.workspace.leafAuthorized ? (agentRuntime.workspace.writable ? 'read-write' : 'read-only') : 'needs attention' }}
-              </span>
-            </div>
-            <div class="health-grid">
-              <div><span>source</span><b>{{ agentRuntime.workspace.source }}</b></div>
-              <div><span>path</span><b><code>{{ agentRuntime.workspace.path }}</code></b></div>
-              <div><span>real path</span><b><code>{{ agentRuntime.workspace.realPath ?? '-' }}</code></b></div>
-              <div><span>exists</span><b>{{ agentRuntime.workspace.exists ? 'yes' : 'no' }}</b></div>
-              <div><span>directory</span><b>{{ agentRuntime.workspace.isDirectory ? 'yes' : 'no' }}</b></div>
-              <div><span>read / write / execute</span><b>{{ agentRuntime.workspace.readable ? 'r' : '-' }}{{ agentRuntime.workspace.writable ? 'w' : '-' }}{{ agentRuntime.workspace.executable ? 'x' : '-' }}</b></div>
-              <div><span>leaf authorized</span><b>{{ agentRuntime.workspace.leafAuthorized ? 'yes' : 'no' }}</b></div>
-              <div><span>readOnly</span><b>{{ agentRuntime.workspace.readOnly ? 'yes' : 'no' }}</b></div>
-            </div>
-            <div v-for="warning in agentRuntime.workspace.warnings" :key="warning" class="warn-text">! {{ warning }}</div>
-            <p class="muted small-note">
-              这是只读视图，不会修改 workspace 权限。目录授权编辑与叶子目录白名单将在 T6.5 继续接入。
-            </p>
-          </article>
-        </div>
+      <section v-else-if="active === 'agents'">
+        <AgentsPage
+          @open-settings="navigateTo('settings')"
+          @open-setup="navigateTo('setup')"
+        />
       </section>
 
       <section v-else-if="active === 'schedules'" class="schedules-page">
