@@ -53,7 +53,7 @@ describe('SQLite store', () => {
       request: 'persist me',
       idempotencyKey: 'idem-persist',
     })
-    expect(first.schemaVersion()).toBe(2)
+    expect(first.schemaVersion()).toBe(3)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -65,7 +65,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(2)
+    expect(second.schemaVersion()).toBe(3)
     second.close()
   })
 
@@ -74,7 +74,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(2)
+    expect(store.schemaVersion()).toBe(3)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -156,6 +156,72 @@ describe('SQLite store', () => {
       fileName: 'report.md',
       storageRef: 'artifact://task-1/report.md',
     })
+    store.close()
+  })
+
+
+  it('persists conversation bindings and agent sessions with query indexes', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const now = 1_700_000_000_000
+    await store.conversationBindings.save({
+      id: 'binding-1',
+      topicId: 'topic-1',
+      conversationKey: 'feishu:chat-1',
+      channel: 'feishu',
+      externalChatId: 'chat-1',
+      displayName: 'Feishu chat',
+      active: true,
+      createdAt: now,
+      lastSeenAt: now,
+    })
+    expect(await store.conversationBindings.findActiveByConversation('feishu:chat-1')).toMatchObject({
+      id: 'binding-1',
+      topicId: 'topic-1',
+    })
+    expect(await store.conversationBindings.listByTopic('topic-1')).toHaveLength(1)
+
+    await store.agentSessions.save({
+      id: 'session-1',
+      topicId: 'topic-1',
+      agentId: 'opencode',
+      adapterId: 'opencode',
+      sandboxName: 'sbx-1',
+      workspaceKey: 'workspace-1',
+      externalSessionId: 'ses_external_1',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      metadata: { model: 'free' },
+    })
+    expect(await store.agentSessions.get('session-1')).toMatchObject({
+      externalSessionId: 'ses_external_1',
+      sandboxName: 'sbx-1',
+      metadata: { model: 'free' },
+    })
+    expect(await store.agentSessions.listByTopic('topic-1')).toHaveLength(1)
+    expect(await store.agentSessions.listByAgent('opencode')).toHaveLength(1)
+    expect(await store.agentSessions.listBySandbox('sbx-1')).toHaveLength(1)
+    store.close()
+
+    const reopened = SqliteStore.open(path)
+    expect(await reopened.conversationBindings.findActiveByConversation('feishu:chat-1')).toMatchObject({ id: 'binding-1' })
+    expect(await reopened.agentSessions.get('session-1')).toMatchObject({ id: 'session-1' })
+    reopened.close()
+  })
+
+  it('enforces one active conversation binding per conversation key', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const now = 1_700_000_000_000
+    await store.conversationBindings.save({
+      id: 'binding-1', topicId: 'topic-1', conversationKey: 'chat-1', channel: 'pwa',
+      active: true, createdAt: now, lastSeenAt: now,
+    })
+    await expect(store.conversationBindings.save({
+      id: 'binding-2', topicId: 'topic-2', conversationKey: 'chat-1', channel: 'pwa',
+      active: true, createdAt: now + 1, lastSeenAt: now + 1,
+    })).rejects.toThrow()
     store.close()
   })
 

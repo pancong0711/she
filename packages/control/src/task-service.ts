@@ -41,14 +41,23 @@ export class TaskServiceError extends Error {
 }
 
 export interface SubmitTaskInput {
-  readonly conversationKey: string
-  readonly workspaceKey: string
+  /** Submit into an existing project/topic without deriving it from a conversation. */
+  readonly topicId?: string
+  readonly conversationKey?: string
+  readonly workspaceKey?: string
   readonly request: string
   readonly title?: string
   readonly attachments?: readonly AttachmentRef[]
   readonly priority?: TaskPriority
   readonly risk?: TaskRisk
   readonly idempotencyKey?: string
+  /** Explicit execution target. */
+  readonly agentId?: string
+  readonly sandboxName?: string
+  readonly scheduleId?: string
+  readonly parentTaskId?: string
+  readonly laneKey?: string
+  readonly sessionMode?: 'new' | 'reuse' | 'resume'
 }
 
 export interface SubmitTaskResult {
@@ -88,12 +97,11 @@ export class TaskService {
   async submit(input: SubmitTaskInput): Promise<SubmitTaskResult> {
     const request = input.request
     if (request.trim() === '') throw new TaskServiceError('invalid_request', 'task request must not be empty')
-    const conversationKey = input.conversationKey.trim()
-    const workspaceKey = input.workspaceKey.trim()
-    if (conversationKey === '') {
-      throw new TaskServiceError('invalid_request', 'conversationKey must not be empty')
+    const explicitTopicId = input.topicId?.trim() || undefined
+    const conversationKey = input.conversationKey?.trim() || ''
+    if (explicitTopicId === undefined && conversationKey === '') {
+      throw new TaskServiceError('invalid_request', 'topicId or conversationKey is required')
     }
-    if (workspaceKey === '') throw new TaskServiceError('invalid_request', 'workspaceKey must not be empty')
 
     const idempotencyKey = input.idempotencyKey?.trim() || undefined
     if (idempotencyKey !== undefined) {
@@ -108,7 +116,14 @@ export class TaskService {
     }
 
     const now = this.deps.clock.now()
-    let topic = await this.deps.topics.findActiveByConversation(conversationKey)
+    let topic = explicitTopicId === undefined
+      ? await this.deps.topics.findActiveByConversation(conversationKey)
+      : await this.deps.topics.get(explicitTopicId)
+    if (explicitTopicId !== undefined && topic === undefined) {
+      throw new TaskServiceError('not_found', `topic not found: ${explicitTopicId}`)
+    }
+    const workspaceKey = input.workspaceKey?.trim() || topic?.workspaceKey || ''
+    if (workspaceKey === '') throw new TaskServiceError('invalid_request', 'workspaceKey must not be empty')
     const events: Parameters<EventStore['append']>[0][number][] = []
     let topicCreated = false
     if (topic === undefined) {
@@ -144,6 +159,11 @@ export class TaskService {
 
     const seq = await this.deps.tasks.nextSeq(topic.id)
     const existingTasks = await this.deps.tasks.listByTopic(topic.id)
+    const resolvedAgentId = input.agentId?.trim() || topic.defaultAgentId
+    const resolvedSandboxName = input.sandboxName?.trim()
+    const resolvedScheduleId = input.scheduleId?.trim()
+    const resolvedParentTaskId = input.parentTaskId?.trim()
+    const resolvedLaneKey = input.laneKey?.trim()
     const queuePosition = existingTasks.filter(task => task.status === 'queued').length + 1
     const task: Task = {
       id: this.deps.ids.next('task'),
@@ -157,7 +177,12 @@ export class TaskService {
       idempotencyKey: idempotencyKey ?? null,
       attachments: input.attachments ?? [],
       agentSessionId: null,
-      sandboxName: null,
+      sandboxName: resolvedSandboxName === undefined || resolvedSandboxName === '' ? null : resolvedSandboxName,
+      ...(resolvedAgentId === undefined || resolvedAgentId === '' ? {} : { agentId: resolvedAgentId }),
+      ...(resolvedScheduleId === undefined || resolvedScheduleId === '' ? {} : { scheduleId: resolvedScheduleId }),
+      ...(resolvedParentTaskId === undefined || resolvedParentTaskId === '' ? {} : { parentTaskId: resolvedParentTaskId }),
+      ...(resolvedLaneKey === undefined || resolvedLaneKey === '' ? {} : { laneKey: resolvedLaneKey }),
+      ...(input.sessionMode === undefined ? {} : { sessionMode: input.sessionMode }),
       reportArtifactId: null,
       error: null,
       createdAt: now,

@@ -8,6 +8,7 @@ export type AttemptId = string
 export type ArtifactId = string
 
 export type TopicStatus = 'active' | 'paused' | 'archived'
+export type TopicConcurrencyPolicy = 'serial' | 'per-agent' | 'per-session' | 'parallel'
 
 export type TaskStatus =
   | 'queued'
@@ -40,9 +41,46 @@ export interface Topic {
   readonly workspaceKey: string
   readonly status: TopicStatus
   readonly activeTaskId: TaskId | null
+  /** Optional project metadata; legacy topics may omit these fields. */
+  readonly description?: string
+  readonly defaultAgentId?: string
+  readonly concurrencyPolicy?: TopicConcurrencyPolicy
+  readonly tags?: readonly string[]
   readonly createdAt: number
   readonly updatedAt: number
   readonly lastActiveAt: number
+}
+
+/** External conversation/thread mapped to a Topic. */
+export interface ConversationBinding {
+  readonly id: string
+  readonly topicId: TopicId
+  readonly conversationKey: string
+  readonly channel: string
+  readonly externalChatId?: string
+  readonly externalThreadId?: string
+  readonly displayName?: string
+  readonly active: boolean
+  readonly createdAt: number
+  readonly lastSeenAt: number
+}
+
+/** A durable agent session scoped to one Topic. */
+export interface AgentSession {
+  readonly id: string
+  readonly topicId: TopicId
+  readonly agentId: string
+  readonly adapterId: string
+  readonly sandboxName?: string
+  readonly workspaceKey: string
+  /** Adapter-native session id (for example an OpenCode session id). */
+  readonly externalSessionId?: string
+  readonly state: AgentInstanceState
+  readonly lastTaskId?: TaskId
+  readonly lastActivityAt?: number
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly metadata?: Readonly<Record<string, string>>
 }
 
 export interface Task {
@@ -59,6 +97,12 @@ export interface Task {
   readonly attachments: readonly AttachmentRef[]
   readonly agentSessionId: string | null
   readonly sandboxName: string | null
+  /** Explicit execution target; optional for legacy tasks. */
+  readonly agentId?: string
+  readonly scheduleId?: string
+  readonly parentTaskId?: TaskId
+  readonly laneKey?: string
+  readonly sessionMode?: 'new' | 'reuse' | 'resume'
   readonly reportArtifactId: ArtifactId | null
   readonly error: DomainError | null
   readonly createdAt: number

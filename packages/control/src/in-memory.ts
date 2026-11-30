@@ -1,8 +1,12 @@
 /** In-memory repository/event-store implementations for pure control-plane tests. */
 
 import type {
+  AgentSession,
+  AgentSessionRepository,
   Artifact,
   ArtifactRepository,
+  ConversationBinding,
+  ConversationBindingRepository,
   EventPage,
   EventStore,
   EventStoreBounds,
@@ -52,6 +56,60 @@ export class InMemoryTopicRepository implements TopicRepository {
 
   async save(topic: Topic): Promise<void> {
     this.topics.set(topic.id, topic)
+  }
+}
+
+export class InMemoryConversationBindingRepository implements ConversationBindingRepository {
+  private readonly bindings = new Map<string, ConversationBinding>()
+
+  async get(id: string): Promise<ConversationBinding | undefined> {
+    return this.bindings.get(id)
+  }
+
+  async findActiveByConversation(conversationKey: string): Promise<ConversationBinding | undefined> {
+    return [...this.bindings.values()]
+      .filter(binding => binding.active && binding.conversationKey === conversationKey)
+      .sort((left, right) => right.createdAt - left.createdAt)[0]
+  }
+
+  async listByTopic(topicId: string): Promise<readonly ConversationBinding[]> {
+    return [...this.bindings.values()]
+      .filter(binding => binding.topicId === topicId)
+      .sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async save(binding: ConversationBinding): Promise<void> {
+    this.bindings.set(binding.id, binding)
+  }
+}
+
+export class InMemoryAgentSessionRepository implements AgentSessionRepository {
+  private readonly sessions = new Map<string, AgentSession>()
+
+  async get(id: string): Promise<AgentSession | undefined> {
+    return this.sessions.get(id)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly AgentSession[]> {
+    return [...this.sessions.values()]
+      .filter(session => session.topicId === topicId)
+      .sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async listByAgent(agentId: string): Promise<readonly AgentSession[]> {
+    return [...this.sessions.values()]
+      .filter(session => session.agentId === agentId)
+      .sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async listBySandbox(sandboxName: string): Promise<readonly AgentSession[]> {
+    return [...this.sessions.values()]
+      .filter(session => session.sandboxName === sandboxName)
+      .sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async save(session: AgentSession): Promise<void> {
+    this.sessions.set(session.id, session)
   }
 }
 

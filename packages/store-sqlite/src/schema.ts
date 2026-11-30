@@ -105,4 +105,62 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       );
     `,
   },
+  {
+    version: 3,
+    name: 'topic bindings agent sessions and task targets',
+    sql: `
+      ALTER TABLE topics ADD COLUMN description TEXT;
+      ALTER TABLE topics ADD COLUMN default_agent_id TEXT;
+      ALTER TABLE topics ADD COLUMN concurrency_policy TEXT;
+      ALTER TABLE topics ADD COLUMN tags_json TEXT;
+
+      ALTER TABLE tasks ADD COLUMN agent_id TEXT;
+      ALTER TABLE tasks ADD COLUMN schedule_id TEXT;
+      ALTER TABLE tasks ADD COLUMN parent_task_id TEXT;
+      ALTER TABLE tasks ADD COLUMN lane_key TEXT;
+      ALTER TABLE tasks ADD COLUMN session_mode TEXT;
+      CREATE INDEX IF NOT EXISTS idx_tasks_lane
+        ON tasks(topic_id, lane_key, seq);
+
+      CREATE TABLE IF NOT EXISTS conversation_bindings (
+        id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        conversation_key TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        external_chat_id TEXT,
+        external_thread_id TEXT,
+        display_name TEXT,
+        active INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_bindings_active_conversation
+        ON conversation_bindings(conversation_key)
+        WHERE active = 1;
+      CREATE INDEX IF NOT EXISTS idx_bindings_topic
+        ON conversation_bindings(topic_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS agent_sessions (
+        id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        adapter_id TEXT NOT NULL,
+        sandbox_name TEXT,
+        workspace_key TEXT NOT NULL,
+        external_session_id TEXT,
+        state TEXT NOT NULL,
+        last_task_id TEXT,
+        last_activity_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        metadata_json TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_sessions_topic
+        ON agent_sessions(topic_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_sessions_agent
+        ON agent_sessions(agent_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_sessions_sandbox
+        ON agent_sessions(sandbox_name, created_at);
+    `,
+  },
 ]

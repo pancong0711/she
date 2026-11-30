@@ -4,8 +4,12 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type {
+  AgentSession,
+  AgentSessionRepository,
   Artifact,
   ArtifactRepository,
+  ConversationBinding,
+  ConversationBindingRepository,
   DomainAggregateType,
   EventPage,
   EventStore,
@@ -21,6 +25,7 @@ import type {
   TaskStatus,
   TaskLease,
   Topic,
+  TopicConcurrencyPolicy,
   TopicRepository,
   TopicStatus,
 } from '@she/core'
@@ -40,6 +45,10 @@ interface TopicRow {
   created_at: number
   updated_at: number
   last_active_at: number
+  description: string | null
+  default_agent_id: string | null
+  concurrency_policy: string | null
+  tags_json: string | null
 }
 
 interface TaskRow {
@@ -61,6 +70,40 @@ interface TaskRow {
   updated_at: number
   started_at: number | null
   finished_at: number | null
+  agent_id: string | null
+  schedule_id: string | null
+  parent_task_id: string | null
+  lane_key: string | null
+  session_mode: string | null
+}
+
+interface ConversationBindingRow {
+  id: string
+  topic_id: string
+  conversation_key: string
+  channel: string
+  external_chat_id: string | null
+  external_thread_id: string | null
+  display_name: string | null
+  active: number
+  created_at: number
+  last_seen_at: number
+}
+
+interface AgentSessionRow {
+  id: string
+  topic_id: string
+  agent_id: string
+  adapter_id: string
+  sandbox_name: string | null
+  workspace_key: string
+  external_session_id: string | null
+  state: string
+  last_task_id: string | null
+  last_activity_at: number | null
+  created_at: number
+  updated_at: number
+  metadata_json: string | null
 }
 
 interface ArtifactRow {
@@ -117,6 +160,43 @@ function topicOf(row: TopicRow): Topic {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastActiveAt: row.last_active_at,
+    ...(row.description === null ? {} : { description: row.description }),
+    ...(row.default_agent_id === null ? {} : { defaultAgentId: row.default_agent_id }),
+    ...(row.concurrency_policy === null ? {} : { concurrencyPolicy: row.concurrency_policy as TopicConcurrencyPolicy }),
+    ...(row.tags_json === null ? {} : { tags: parseJson<readonly string[]>(row.tags_json) }),
+  }
+}
+
+function bindingOf(row: ConversationBindingRow): ConversationBinding {
+  return {
+    id: row.id,
+    topicId: row.topic_id,
+    conversationKey: row.conversation_key,
+    channel: row.channel,
+    ...(row.external_chat_id === null ? {} : { externalChatId: row.external_chat_id }),
+    ...(row.external_thread_id === null ? {} : { externalThreadId: row.external_thread_id }),
+    ...(row.display_name === null ? {} : { displayName: row.display_name }),
+    active: row.active === 1,
+    createdAt: row.created_at,
+    lastSeenAt: row.last_seen_at,
+  }
+}
+
+function agentSessionOf(row: AgentSessionRow): AgentSession {
+  return {
+    id: row.id,
+    topicId: row.topic_id,
+    agentId: row.agent_id,
+    adapterId: row.adapter_id,
+    ...(row.sandbox_name === null ? {} : { sandboxName: row.sandbox_name }),
+    workspaceKey: row.workspace_key,
+    ...(row.external_session_id === null ? {} : { externalSessionId: row.external_session_id }),
+    state: row.state as AgentSession['state'],
+    ...(row.last_task_id === null ? {} : { lastTaskId: row.last_task_id }),
+    ...(row.last_activity_at === null ? {} : { lastActivityAt: row.last_activity_at }),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(row.metadata_json === null ? {} : { metadata: parseJson<Readonly<Record<string, string>>>(row.metadata_json) }),
   }
 }
 
@@ -140,6 +220,11 @@ function taskOf(row: TaskRow): Task {
     updatedAt: row.updated_at,
     startedAt: row.started_at,
     finishedAt: row.finished_at,
+    ...(row.agent_id === null ? {} : { agentId: row.agent_id }),
+    ...(row.schedule_id === null ? {} : { scheduleId: row.schedule_id }),
+    ...(row.parent_task_id === null ? {} : { parentTaskId: row.parent_task_id }),
+    ...(row.lane_key === null ? {} : { laneKey: row.lane_key }),
+    ...(row.session_mode === null ? {} : { sessionMode: row.session_mode as NonNullable<Task['sessionMode']> }),
   }
 }
 
@@ -250,8 +335,9 @@ class SqliteTopicRepository implements TopicRepository {
     this.db.prepare(`
       INSERT INTO topics (
         id, conversation_key, display_no, title, workspace_key, status,
-        active_task_id, created_at, updated_at, last_active_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        active_task_id, created_at, updated_at, last_active_at,
+        description, default_agent_id, concurrency_policy, tags_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         conversation_key = excluded.conversation_key,
         display_no = excluded.display_no,
@@ -260,7 +346,11 @@ class SqliteTopicRepository implements TopicRepository {
         status = excluded.status,
         active_task_id = excluded.active_task_id,
         updated_at = excluded.updated_at,
-        last_active_at = excluded.last_active_at
+        last_active_at = excluded.last_active_at,
+        description = excluded.description,
+        default_agent_id = excluded.default_agent_id,
+        concurrency_policy = excluded.concurrency_policy,
+        tags_json = excluded.tags_json
     `).run(
       topic.id,
       topic.conversationKey,
@@ -272,6 +362,125 @@ class SqliteTopicRepository implements TopicRepository {
       topic.createdAt,
       topic.updatedAt,
       topic.lastActiveAt,
+      topic.description ?? null,
+      topic.defaultAgentId ?? null,
+      topic.concurrencyPolicy ?? null,
+      topic.tags === undefined ? null : JSON.stringify(topic.tags),
+    )
+  }
+}
+
+class SqliteConversationBindingRepository implements ConversationBindingRepository {
+  constructor(private readonly db: DatabaseSync) {}
+
+  async get(id: string): Promise<ConversationBinding | undefined> {
+    const row = this.db.prepare('SELECT * FROM conversation_bindings WHERE id = ?').get(id) as ConversationBindingRow | undefined
+    return row === undefined ? undefined : bindingOf(row)
+  }
+
+  async findActiveByConversation(conversationKey: string): Promise<ConversationBinding | undefined> {
+    const row = this.db.prepare(
+      'SELECT * FROM conversation_bindings WHERE conversation_key = ? AND active = 1 ORDER BY created_at DESC LIMIT 1',
+    ).get(conversationKey) as ConversationBindingRow | undefined
+    return row === undefined ? undefined : bindingOf(row)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly ConversationBinding[]> {
+    const rows = this.db.prepare(
+      'SELECT * FROM conversation_bindings WHERE topic_id = ? ORDER BY created_at ASC',
+    ).all(topicId) as unknown as ConversationBindingRow[]
+    return rows.map(bindingOf)
+  }
+
+  async save(binding: ConversationBinding): Promise<void> {
+    this.db.prepare(`
+      INSERT INTO conversation_bindings (
+        id, topic_id, conversation_key, channel, external_chat_id,
+        external_thread_id, display_name, active, created_at, last_seen_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        topic_id = excluded.topic_id,
+        conversation_key = excluded.conversation_key,
+        channel = excluded.channel,
+        external_chat_id = excluded.external_chat_id,
+        external_thread_id = excluded.external_thread_id,
+        display_name = excluded.display_name,
+        active = excluded.active,
+        last_seen_at = excluded.last_seen_at
+    `).run(
+      binding.id,
+      binding.topicId,
+      binding.conversationKey,
+      binding.channel,
+      binding.externalChatId ?? null,
+      binding.externalThreadId ?? null,
+      binding.displayName ?? null,
+      binding.active ? 1 : 0,
+      binding.createdAt,
+      binding.lastSeenAt,
+    )
+  }
+}
+
+class SqliteAgentSessionRepository implements AgentSessionRepository {
+  constructor(private readonly db: DatabaseSync) {}
+
+  async get(id: string): Promise<AgentSession | undefined> {
+    const row = this.db.prepare('SELECT * FROM agent_sessions WHERE id = ?').get(id) as AgentSessionRow | undefined
+    return row === undefined ? undefined : agentSessionOf(row)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly AgentSession[]> {
+    const rows = this.db.prepare('SELECT * FROM agent_sessions WHERE topic_id = ? ORDER BY created_at ASC')
+      .all(topicId) as unknown as AgentSessionRow[]
+    return rows.map(agentSessionOf)
+  }
+
+  async listByAgent(agentId: string): Promise<readonly AgentSession[]> {
+    const rows = this.db.prepare('SELECT * FROM agent_sessions WHERE agent_id = ? ORDER BY created_at ASC')
+      .all(agentId) as unknown as AgentSessionRow[]
+    return rows.map(agentSessionOf)
+  }
+
+  async listBySandbox(sandboxName: string): Promise<readonly AgentSession[]> {
+    const rows = this.db.prepare('SELECT * FROM agent_sessions WHERE sandbox_name = ? ORDER BY created_at ASC')
+      .all(sandboxName) as unknown as AgentSessionRow[]
+    return rows.map(agentSessionOf)
+  }
+
+  async save(session: AgentSession): Promise<void> {
+    this.db.prepare(`
+      INSERT INTO agent_sessions (
+        id, topic_id, agent_id, adapter_id, sandbox_name, workspace_key,
+        external_session_id, state, last_task_id, last_activity_at,
+        created_at, updated_at, metadata_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        topic_id = excluded.topic_id,
+        agent_id = excluded.agent_id,
+        adapter_id = excluded.adapter_id,
+        sandbox_name = excluded.sandbox_name,
+        workspace_key = excluded.workspace_key,
+        external_session_id = excluded.external_session_id,
+        state = excluded.state,
+        last_task_id = excluded.last_task_id,
+        last_activity_at = excluded.last_activity_at,
+        updated_at = excluded.updated_at,
+        metadata_json = excluded.metadata_json
+    `).run(
+      session.id,
+      session.topicId,
+      session.agentId,
+      session.adapterId,
+      session.sandboxName ?? null,
+      session.workspaceKey,
+      session.externalSessionId ?? null,
+      session.state,
+      session.lastTaskId ?? null,
+      session.lastActivityAt ?? null,
+      session.createdAt,
+      session.updatedAt,
+      session.metadata === undefined ? null : JSON.stringify(session.metadata),
     )
   }
 }
@@ -313,8 +522,9 @@ class SqliteTaskRepository implements TaskRepository {
       INSERT INTO tasks (
         id, topic_id, seq, status, priority, risk, request_hash, request_excerpt,
         idempotency_key, attachments_json, agent_session_id, sandbox_name,
-        report_artifact_id, error_json, created_at, updated_at, started_at, finished_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        report_artifact_id, error_json, created_at, updated_at, started_at, finished_at,
+        agent_id, schedule_id, parent_task_id, lane_key, session_mode
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         status = excluded.status,
         priority = excluded.priority,
@@ -326,7 +536,12 @@ class SqliteTaskRepository implements TaskRepository {
         error_json = excluded.error_json,
         updated_at = excluded.updated_at,
         started_at = excluded.started_at,
-        finished_at = excluded.finished_at
+        finished_at = excluded.finished_at,
+        agent_id = excluded.agent_id,
+        schedule_id = excluded.schedule_id,
+        parent_task_id = excluded.parent_task_id,
+        lane_key = excluded.lane_key,
+        session_mode = excluded.session_mode
     `).run(
       task.id,
       task.topicId,
@@ -346,6 +561,11 @@ class SqliteTaskRepository implements TaskRepository {
       task.updatedAt,
       task.startedAt,
       task.finishedAt,
+      task.agentId ?? null,
+      task.scheduleId ?? null,
+      task.parentTaskId ?? null,
+      task.laneKey ?? null,
+      task.sessionMode ?? null,
     )
   }
 }
@@ -552,6 +772,8 @@ class SqliteEventStore implements EventStore {
  */
 export class SqliteStore {
   readonly topics: TopicRepository
+  readonly conversationBindings: ConversationBindingRepository
+  readonly agentSessions: AgentSessionRepository
   readonly tasks: TaskRepository
   readonly artifacts: ArtifactRepository
   readonly leases: LeaseRepository
@@ -560,6 +782,8 @@ export class SqliteStore {
 
   private constructor(private readonly db: DatabaseSync) {
     this.topics = new SqliteTopicRepository(db)
+    this.conversationBindings = new SqliteConversationBindingRepository(db)
+    this.agentSessions = new SqliteAgentSessionRepository(db)
     this.tasks = new SqliteTaskRepository(db)
     this.artifacts = new SqliteArtifactRepository(db)
     this.leases = new SqliteLeaseRepository(db)

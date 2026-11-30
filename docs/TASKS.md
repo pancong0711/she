@@ -240,3 +240,5 @@
 - 2026-11-27：start.sh/bat 默认安装到脚本所在目录，兼容已有 XDG 安装；新增全局 SHE_HOME pointer 与 PWA 自动迁移/重启流程；新增 home-relocation 测试。准备 companion 0.7.19。Vitest 142/142。
 - 2026-11-27：新增控制面/PWA/CLI 总体规划 `docs/CONTROL-SURFACE-AND-CLI-ROADMAP.md`：定义 Agent registry、Task target、durable Schedule → Task、PWA Console 信息架构、`she` CLI JSON/NDJSON 契约和 MCP/AI 工具面；本轮只做规划，不改变运行时代码。
 - 2026-11-27：完成 Topic 中心全局管理模型规划：Topic 作为项目容器，新增 ConversationBinding、AgentSession、Task target/lane、Schedule、Agent registry；明确 PWA Topic 详情页、Agent/Sandbox/Session/Task 跨视图、CLI 资源命令和 SQLite 迁移方向。新增 `docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`，并串联现有多 agent/worker/control-surface 文档。本轮只做规划。
+- 2026-11-30：新增 Topic 中心全局迭代双轨计划与首批需求单：Topic/ConversationBinding/AgentSession、Task target/lane、PWA 管理工作台。确定 Workstream A 架构迭代 + Workstream B 现场反馈穿插流程；开始执行 A1–A4/B1–B4 基础模型切片。
+- 2026-11-30：执行 Topic 中心 A/B 基础切片：`@she/core` 新增 ConversationBinding、AgentSession、Topic 管理字段、Task target/source 字段；SQLite v3 迁移新增 bindings/sessions 表与 topic/task 列；InMemory/SQLite repositories 完成并测试；TaskService 支持显式 topicId 与 target。Vitest 42 files / 147 tests 通过；协议 API/PWA 接入留待下一阶段。

@@ -100,6 +100,34 @@ describe('TaskService', () => {
     expect(await service.listTasks('chat-1')).toHaveLength(2)
   })
 
+  it('submits directly into an existing topic with an explicit target', async () => {
+    const { service } = createService()
+    const first = await service.submit({
+      conversationKey: 'chat-target',
+      workspaceKey: 'workspace-1',
+      request: 'create project',
+    })
+    const second = await service.submit({
+      topicId: first.topic.id,
+      request: 'second agent task',
+      agentId: 'opencode-2',
+      sandboxName: 'sbx-2',
+      scheduleId: 'schedule-1',
+      parentTaskId: first.task.id,
+      laneKey: `session:${first.topic.id}:opencode-2`,
+      sessionMode: 'reuse',
+    })
+    expect(second.topic.id).toBe(first.topic.id)
+    expect(second.task).toMatchObject({
+      topicId: first.topic.id,
+      agentId: 'opencode-2',
+      sandboxName: 'sbx-2',
+      scheduleId: 'schedule-1',
+      parentTaskId: first.task.id,
+      sessionMode: 'reuse',
+    })
+  })
+
   it('cancels a queued task and rejects repeated cancellation', async () => {
     const { service, events, clock } = createService()
     const created = await service.submit({
