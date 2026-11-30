@@ -18,6 +18,10 @@ import type {
   ArtifactListItem,
   Result,
   SheError,
+  AgentSessionView,
+  ConversationBindingView,
+  TopicDetailView,
+  TopicSummaryView,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
 import {
@@ -143,6 +147,27 @@ export class SheClient {
   async snapshot(signal?: AbortSignal): Promise<GatewaySnapshot> {
     const response = await this.requestJson<unknown>('GET', '/v1/snapshot', undefined, signal)
     return unwrapResult<GatewaySnapshot>(response, 'snapshot failed')
+  }
+
+  /** Read-only Topic list for PWA/CLI management surfaces. */
+  async topics(signal?: AbortSignal): Promise<readonly TopicSummaryView[]> {
+    const response = await this.requestJson<unknown>('GET', '/v1/topics', undefined, signal)
+    return unwrapResult<readonly TopicSummaryView[]>(response, 'topic list failed')
+  }
+
+  async topic(topicId: string, signal?: AbortSignal): Promise<TopicDetailView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/topics/${encodeURIComponent(topicId)}`, undefined, signal)
+    return unwrapResult<TopicDetailView>(response, 'topic detail failed')
+  }
+
+  async topicSessions(topicId: string, signal?: AbortSignal): Promise<readonly AgentSessionView[]> {
+    const response = await this.requestJson<unknown>('GET', `/v1/topics/${encodeURIComponent(topicId)}/sessions`, undefined, signal)
+    return unwrapResult<readonly AgentSessionView[]>(response, 'topic sessions failed')
+  }
+
+  async topicBindings(topicId: string, signal?: AbortSignal): Promise<readonly ConversationBindingView[]> {
+    const response = await this.requestJson<unknown>('GET', `/v1/topics/${encodeURIComponent(topicId)}/bindings`, undefined, signal)
+    return unwrapResult<readonly ConversationBindingView[]>(response, 'topic bindings failed')
   }
 
   /** Read-only OpenCode adapter health and worker workspace authorization view. */

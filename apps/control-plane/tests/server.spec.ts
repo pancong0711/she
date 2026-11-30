@@ -94,12 +94,42 @@ async function harness() {
       warnings: [],
     },
   }
+  const topicSummary = {
+    id: 'topic-1',
+    title: 'Topic 1',
+    status: 'active' as const,
+    workspaceKey: 'default',
+    concurrencyPolicy: 'per-session' as const,
+    counts: { agents: 1, sessions: 1, tasks: 1, runningTasks: 0 },
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+    lastActiveAt: 1_700_000_000_000,
+  }
+  const topicDetail = {
+    ...topicSummary,
+    bindings: [{
+      id: 'binding-1', topicId: 'topic-1', conversationKey: 'feishu:chat-1', channel: 'feishu',
+      active: true, createdAt: 1_700_000_000_000, lastSeenAt: 1_700_000_000_000,
+    }],
+    sessions: [{
+      id: 'session-1', topicId: 'topic-1', agentId: 'opencode', adapterId: 'opencode',
+      workspaceKey: 'default', state: 'idle' as const, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000,
+    }],
+    tasks: [GATEWAY_V1_FIXTURES.snapshot.tasks[0]],
+  }
+  const topics = {
+    async listTopics() { return [topicSummary] },
+    async getTopic(topicId: string) { return topicId === 'topic-1' ? topicDetail : undefined },
+    async listBindings(topicId: string) { return topicId === 'topic-1' ? topicDetail.bindings : [] },
+    async listSessions(topicId: string) { return topicId === 'topic-1' ? topicDetail.sessions : [] },
+  }
   const server = new ControlPlaneServer({
     socketPath,
     token: 'test-token',
     serverVersion: '0.1.0',
     capabilities: makeCapabilitySet(['text.inbound', 'text.outbound']),
     handlers,
+    topics,
     eventStore,
     workerStatus: () => ({ enabled: true, state: 'idle', updatedAt: 1_700_000_000_000 }),
     agentStatus: () => agentStatus,
@@ -157,6 +187,19 @@ describe('control-plane gateway.v1 server', () => {
     const snapshot = await client.snapshot()
     expect(snapshot.cursor).toBe('evt:1')
     expect(snapshot.tasks).toHaveLength(1)
+  })
+
+  it('serves topic, binding and session read models', async () => {
+    const { client } = await harness()
+    const topics = await client.topics()
+    expect(topics).toHaveLength(1)
+    expect(topics[0]).toMatchObject({ id: 'topic-1', concurrencyPolicy: 'per-session' })
+    const topic = await client.topic('topic-1')
+    expect(topic.bindings[0]?.conversationKey).toBe('feishu:chat-1')
+    expect(topic.sessions[0]?.id).toBe('session-1')
+    expect(await client.topicSessions('topic-1')).toHaveLength(1)
+    expect(await client.topicBindings('topic-1')).toHaveLength(1)
+    await expect(client.topic('missing')).rejects.toMatchObject({ code: 'not_found' })
   })
 
   it('serves read-only agent health and workspace authorization status', async () => {

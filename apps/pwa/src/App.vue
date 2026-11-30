@@ -45,6 +45,8 @@ import {
   loadSandboxStats,
   loadSandboxes,
   loadSnapshot,
+  loadTopics,
+  loadTopic,
   loadUpdatesStatus,
   migrateHome,
   relocateHome,
@@ -69,6 +71,8 @@ import {
   type CompanionUpdateCheck,
   type CoreUpdateCheck,
   type UpdatesStatus,
+  type TopicSummaryView,
+  type TopicDetailView,
   type HomeStatus,
   type HomeMigrationReport,
   type HomeRelocationReport,
@@ -89,10 +93,11 @@ import {
   type WorkspaceAuthorization,
 } from './api'
 
-type Tab = 'dashboard' | 'tasks' | 'agents' | 'workspaces' | 'sandboxes' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'tasks' | 'agents' | 'workspaces' | 'sandboxes' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'settings' | 'help'
 
 const tabs: Array<{ id: Tab; label: string }> = [
   { id: 'dashboard', label: 'Dashboard' },
+  { id: 'topics', label: 'Topics' },
   { id: 'tasks', label: 'Tasks' },
   { id: 'agents', label: 'Agents' },
   { id: 'workspaces', label: 'Workspaces' },
@@ -109,6 +114,10 @@ const tabs: Array<{ id: Tab; label: string }> = [
 const active = ref<Tab>('dashboard')
 const health = ref<GatewayHealth | null>(null)
 const snapshot = ref<GatewaySnapshot | null>(null)
+const topics = ref<readonly TopicSummaryView[]>([])
+const topicsError = ref('')
+const selectedTopic = ref<TopicDetailView | null>(null)
+const selectedTopicError = ref('')
 const sandboxes = ref<readonly SandboxView[]>([])
 const brokerHealth = ref<SandboxBrokerHealth | null>(null)
 const agentRuntime = ref<AgentRuntimeStatus | null>(null)
@@ -244,8 +253,9 @@ const companionOutdated = computed(() => companion.value !== null && isVersionOl
 
 async function refresh(): Promise<void> {
   loading.value = true
-  const [snapshotResult, sandboxResult, companionResult, coreStatusResult, packageResult, workerConfigResult, preflightResult, agentRuntimeResult, platformResult, autostartResult, sandboxPreferencesResult, workspaceResult] = await Promise.allSettled([
+  const [snapshotResult, topicsResult, sandboxResult, companionResult, coreStatusResult, packageResult, workerConfigResult, preflightResult, agentRuntimeResult, platformResult, autostartResult, sandboxPreferencesResult, workspaceResult] = await Promise.allSettled([
     loadSnapshot(),
+    loadTopics(),
     loadSandboxes(),
     loadCompanionHealth(),
     loadCoreStatus(),
@@ -270,6 +280,13 @@ async function refresh(): Promise<void> {
     health.value = null
     snapshot.value = null
     error.value = snapshotResult.reason instanceof Error ? snapshotResult.reason.message : String(snapshotResult.reason)
+  }
+  if (topicsResult.status === 'fulfilled') {
+    topics.value = topicsResult.value
+    topicsError.value = ''
+  } else {
+    topics.value = []
+    topicsError.value = topicsResult.reason instanceof Error ? topicsResult.reason.message : String(topicsResult.reason)
   }
   if (sandboxResult.status === 'fulfilled') {
     brokerHealth.value = sandboxResult.value.health
@@ -413,6 +430,16 @@ async function forceReloadLocalPwa(): Promise<void> {
     // Reload still helps even if cleanup APIs are unavailable.
   }
   window.location.replace(`${window.location.pathname}?refresh=${Date.now()}`)
+}
+
+async function openTopic(topicId: string): Promise<void> {
+  selectedTopicError.value = ''
+  try {
+    selectedTopic.value = await loadTopic(topicId)
+  } catch (cause) {
+    selectedTopic.value = null
+    selectedTopicError.value = cause instanceof Error ? cause.message : String(cause)
+  }
 }
 
 async function connectCompanion(): Promise<void> {
@@ -1406,6 +1433,82 @@ onBeforeUnmount(() => {
               </li>
             </ul>
           </article>
+        </div>
+      </section>
+
+
+      <section v-else-if="active === 'topics'" class="card">
+        <div class="section-head">
+          <div>
+            <h2>Topics / 项目</h2>
+            <p class="muted">Topic 是项目容器。这里展示 topic、conversation bindings、agent sessions 和 tasks 的关系。</p>
+          </div>
+          <button class="secondary" :disabled="loading" @click="refresh">刷新 Topics</button>
+        </div>
+        <p v-if="topicsError" class="error-text">{{ topicsError }}</p>
+        <p v-if="topics.length === 0" class="muted">还没有 Topic。可以通过飞书/PWA Chat 首次提交任务，或等待 Topic 创建 API 接入。</p>
+        <table v-else>
+          <thead><tr><th>Topic</th><th>Workspace</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
+          <tbody>
+            <tr v-for="topic in topics" :key="topic.id">
+              <td>
+                <button class="link-button" @click="openTopic(topic.id)"><strong>{{ topic.title }}</strong></button>
+                <br /><small>{{ topic.id }} · {{ topic.concurrencyPolicy }}</small>
+              </td>
+              <td><code>{{ topic.workspaceKey }}</code></td>
+              <td>{{ topic.counts.agents }} agents / {{ topic.counts.sessions }} sessions</td>
+              <td>{{ topic.counts.tasks }} total · {{ topic.counts.runningTasks }} running</td>
+              <td>{{ relativeTime(topic.updatedAt) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="selectedTopicError" class="error-text">{{ selectedTopicError }}</p>
+        <div v-if="selectedTopic" class="topic-detail">
+          <div class="section-head">
+            <div>
+              <h3>{{ selectedTopic.title }}</h3>
+              <p class="muted"><code>{{ selectedTopic.id }}</code> · {{ selectedTopic.status }} · {{ selectedTopic.concurrencyPolicy }}</p>
+            </div>
+            <button class="secondary" @click="selectedTopic = null">关闭详情</button>
+          </div>
+          <div class="grid">
+            <article class="card">
+              <h3>Conversation bindings</h3>
+              <p v-if="selectedTopic.bindings.length === 0" class="muted">尚未绑定外部会话。</p>
+              <ul v-else class="task-list">
+                <li v-for="binding in selectedTopic.bindings" :key="binding.id">
+                  <span :class="['pill', binding.active ? 'succeeded' : 'stopped']">{{ binding.channel }}</span>
+                  <div><strong>{{ binding.conversationKey }}</strong><br /><small>{{ binding.externalChatId ?? '-' }} · {{ relativeTime(binding.lastSeenAt) }}</small></div>
+                </li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>Agent sessions</h3>
+              <p v-if="selectedTopic.sessions.length === 0" class="muted">尚未创建 agent session。</p>
+              <ul v-else class="task-list">
+                <li v-for="session in selectedTopic.sessions" :key="session.id">
+                  <span :class="['pill', session.state]">{{ session.state }}</span>
+                  <div>
+                    <strong>{{ session.agentId }} · {{ session.id }}</strong><br />
+                    <small>{{ session.externalSessionId ?? 'no external session' }} · {{ session.sandboxName ?? 'host' }} · {{ relativeTime(session.updatedAt) }}</small>
+                  </div>
+                </li>
+              </ul>
+            </article>
+            <article class="card wide">
+              <h3>Tasks</h3>
+              <p v-if="selectedTopic.tasks.length === 0" class="muted">Topic 下还没有 task。</p>
+              <ul v-else class="task-list">
+                <li v-for="task in selectedTopic.tasks" :key="task.taskId">
+                  <span :class="['pill', task.status]">{{ task.status }}</span>
+                  <div>
+                    <strong>#{{ task.seq }} {{ task.excerpt }}</strong><br />
+                    <small>{{ task.taskId }} · {{ task.agentId ?? 'agent?' }} · {{ task.sandboxName ?? 'no sandbox' }}</small>
+                  </div>
+                </li>
+              </ul>
+            </article>
+          </div>
         </div>
       </section>
 

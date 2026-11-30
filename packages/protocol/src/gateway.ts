@@ -395,7 +395,12 @@ export interface GatewayTaskSnapshot {
   readonly risk: string
   readonly excerpt: string
   readonly agentSessionId?: string
+  readonly agentId?: string
   readonly sandboxName?: string
+  readonly scheduleId?: string
+  readonly parentTaskId?: string
+  readonly laneKey?: string
+  readonly sessionMode?: 'new' | 'reuse' | 'resume'
   readonly error?: SheError
   readonly createdAt: number
   readonly updatedAt: number

@@ -1,5 +1,6 @@
 export * from './common.js'
 export * from './gateway.js'
+export * from './management.js'
 export * from './agent.js'
 export * from './sandbox.js'
 export * from './fixtures.js'

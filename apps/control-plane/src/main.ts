@@ -11,6 +11,7 @@ import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
 import { SheCommandService } from './command-service.js'
+import { TopicQueryService } from './topic-query-service.js'
 import { TaskWorker } from './worker.js'
 
 export interface ControlPlaneConfig {
@@ -227,11 +228,18 @@ async function main(): Promise<void> {
       workspace: await inspectWorkspace(workspacePath),
     }
   }
+  const topicQuery = new TopicQueryService({
+    topics: store.topics,
+    tasks: store.tasks,
+    bindings: store.conversationBindings,
+    sessions: store.agentSessions,
+  })
   const server = new ControlPlaneServer({
     socketPath: config.socketPath,
     ...(await readOptionalToken(join(expandHome(config.tokenFile))).then(token => token === undefined ? {} : { token })),
     serverVersion: config.serverVersion,
     handlers: service,
+    topics: topicQuery,
     eventStore: store.events,
     clock,
     workerStatus,

@@ -1,0 +1,152 @@
+/** Read-only Topic/Session views used by the PWA, CLI and AI clients. */
+
+import type {
+  AgentSession,
+  AgentSessionRepository,
+  ConversationBinding,
+  ConversationBindingRepository,
+  Task,
+  TaskRepository,
+  Topic,
+  TopicRepository,
+} from '@she/core'
+import type {
+  AgentSessionView,
+  ConversationBindingView,
+  GatewayTaskSnapshot,
+  TopicDetailView,
+  TopicSummaryView,
+} from '@she/protocol'
+import { sheError } from '@she/protocol'
+
+export interface TopicQueryDeps {
+  readonly topics: TopicRepository
+  readonly tasks: TaskRepository
+  readonly bindings: ConversationBindingRepository
+  readonly sessions: AgentSessionRepository
+}
+
+const RUNNING_TASK_STATUSES = new Set(['dispatching', 'submitted', 'running'])
+
+function taskView(task: Task): GatewayTaskSnapshot {
+  return {
+    taskId: task.id,
+    topicId: task.topicId,
+    seq: task.seq,
+    status: task.status,
+    priority: task.priority,
+    risk: task.risk,
+    excerpt: task.requestExcerpt,
+    ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
+    ...(task.agentId === undefined ? {} : { agentId: task.agentId }),
+    ...(task.sandboxName === null ? {} : { sandboxName: task.sandboxName }),
+    ...(task.scheduleId === undefined ? {} : { scheduleId: task.scheduleId }),
+    ...(task.parentTaskId === undefined ? {} : { parentTaskId: task.parentTaskId }),
+    ...(task.laneKey === undefined ? {} : { laneKey: task.laneKey }),
+    ...(task.sessionMode === undefined ? {} : { sessionMode: task.sessionMode }),
+    ...(task.error === null ? {} : {
+      error: sheError('internal', task.error.message, {
+        retryable: task.error.retryable,
+        details: { domainCode: task.error.code },
+      }),
+    }),
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    ...(task.startedAt === null ? {} : { startedAt: task.startedAt }),
+    ...(task.finishedAt === null ? {} : { finishedAt: task.finishedAt }),
+  }
+}
+
+function bindingView(binding: ConversationBinding): ConversationBindingView {
+  return {
+    id: binding.id,
+    topicId: binding.topicId,
+    conversationKey: binding.conversationKey,
+    channel: binding.channel,
+    ...(binding.externalChatId === undefined ? {} : { externalChatId: binding.externalChatId }),
+    ...(binding.externalThreadId === undefined ? {} : { externalThreadId: binding.externalThreadId }),
+    ...(binding.displayName === undefined ? {} : { displayName: binding.displayName }),
+    active: binding.active,
+    createdAt: binding.createdAt,
+    lastSeenAt: binding.lastSeenAt,
+  }
+}
+
+function sessionView(session: AgentSession): AgentSessionView {
+  return {
+    id: session.id,
+    topicId: session.topicId,
+    agentId: session.agentId,
+    adapterId: session.adapterId,
+    ...(session.sandboxName === undefined ? {} : { sandboxName: session.sandboxName }),
+    workspaceKey: session.workspaceKey,
+    ...(session.externalSessionId === undefined ? {} : { externalSessionId: session.externalSessionId }),
+    state: session.state,
+    ...(session.lastTaskId === undefined ? {} : { lastTaskId: session.lastTaskId }),
+    ...(session.lastActivityAt === undefined ? {} : { lastActivityAt: session.lastActivityAt }),
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+  }
+}
+
+function topicSummary(topic: Topic, sessions: readonly AgentSession[], tasks: readonly Task[]): TopicSummaryView {
+  return {
+    id: topic.id,
+    title: topic.title,
+    ...(topic.description === undefined ? {} : { description: topic.description }),
+    status: topic.status,
+    workspaceKey: topic.workspaceKey,
+    ...(topic.defaultAgentId === undefined ? {} : { defaultAgentId: topic.defaultAgentId }),
+    concurrencyPolicy: topic.concurrencyPolicy ?? 'serial',
+    ...(topic.tags === undefined ? {} : { tags: topic.tags }),
+    counts: {
+      agents: new Set(sessions.map(session => session.agentId)).size,
+      sessions: sessions.length,
+      tasks: tasks.length,
+      runningTasks: tasks.filter(task => RUNNING_TASK_STATUSES.has(task.status)).length,
+    },
+    createdAt: topic.createdAt,
+    updatedAt: topic.updatedAt,
+    lastActiveAt: topic.lastActiveAt,
+  }
+}
+
+/** Compose topic-centric read models from the core repositories. */
+export class TopicQueryService {
+  constructor(private readonly deps: TopicQueryDeps) {}
+
+  async listTopics(): Promise<readonly TopicSummaryView[]> {
+    const topics = await this.deps.topics.listAll()
+    return Promise.all(topics.map(async topic => {
+      const [sessions, tasks] = await Promise.all([
+        this.deps.sessions.listByTopic(topic.id),
+        this.deps.tasks.listByTopic(topic.id),
+      ])
+      return topicSummary(topic, sessions, tasks)
+    }))
+  }
+
+  async getTopic(topicId: string): Promise<TopicDetailView | undefined> {
+    const topic = await this.deps.topics.get(topicId)
+    if (topic === undefined) return undefined
+    const [bindings, sessions, tasks] = await Promise.all([
+      this.deps.bindings.listByTopic(topic.id),
+      this.deps.sessions.listByTopic(topic.id),
+      this.deps.tasks.listByTopic(topic.id),
+    ])
+    return {
+      ...topicSummary(topic, sessions, tasks),
+      bindings: bindings.map(bindingView),
+      sessions: sessions.map(sessionView),
+      tasks: tasks.map(taskView),
+    }
+  }
+
+  async listBindings(topicId: string): Promise<readonly ConversationBindingView[]> {
+    return (await this.deps.bindings.listByTopic(topicId)).map(bindingView)
+  }
+
+  async listSessions(topicId: string): Promise<readonly AgentSessionView[]> {
+    return (await this.deps.sessions.listByTopic(topicId)).map(sessionView)
+  }
+}

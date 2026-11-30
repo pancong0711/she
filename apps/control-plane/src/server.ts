@@ -22,7 +22,11 @@ import type {
   GatewayWorkerHealth,
   AgentRuntimeStatus,
   ArtifactListItem,
+  AgentSessionView,
+  ConversationBindingView,
   SheError,
+  TopicDetailView,
+  TopicSummaryView,
 } from '@she/protocol'
 import {
   CHANNEL_CAPABILITIES_V1,
@@ -38,6 +42,13 @@ export interface ControlPlaneHandlers {
   snapshot(): Promise<GatewaySnapshot>
 }
 
+export interface TopicQueryHandlers {
+  listTopics(): Promise<readonly TopicSummaryView[]>
+  getTopic(topicId: string): Promise<TopicDetailView | undefined>
+  listBindings(topicId: string): Promise<readonly ConversationBindingView[]>
+  listSessions(topicId: string): Promise<readonly AgentSessionView[]>
+}
+
 export type GatewayEventMapper = (stored: StoredEvent<SheDomainEvent>) => GatewayServerEvent | undefined
 
 export interface ControlPlaneServerOptions {
@@ -46,6 +57,7 @@ export interface ControlPlaneServerOptions {
   readonly serverVersion: string
   readonly capabilities?: CapabilitySet
   readonly handlers: ControlPlaneHandlers
+  readonly topics?: TopicQueryHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
   readonly eventPollIntervalMs?: number
@@ -286,6 +298,7 @@ export class ControlPlaneServer {
   private readonly serverVersion: string
   private readonly capabilities: CapabilitySet
   private readonly handlers: ControlPlaneHandlers
+  private readonly topics: TopicQueryHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
   private readonly eventPollIntervalMs: number
@@ -308,6 +321,7 @@ export class ControlPlaneServer {
     this.serverVersion = options.serverVersion
     this.capabilities = options.capabilities ?? makeCapabilitySet(CHANNEL_CAPABILITIES_V1)
     this.handlers = options.handlers
+    this.topics = options.topics
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
@@ -370,6 +384,46 @@ export class ControlPlaneServer {
           ...(worker === undefined ? {} : { worker }),
         }
         jsonWrite(response, 200, health)
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/v1/topics') {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        jsonWrite(response, 200, resultOk(await this.topics.listTopics()))
+        return
+      }
+      const topicMatch = /^\/v1\/topics\/([^/]+)$/.exec(url.pathname)
+      if (request.method === 'GET' && topicMatch !== null) {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        const topic = await this.topics.getTopic(decodeURIComponent(topicMatch[1] ?? ''))
+        if (topic === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic not found')))
+          return
+        }
+        jsonWrite(response, 200, resultOk(topic))
+        return
+      }
+      const topicSessionsMatch = /^\/v1\/topics\/([^/]+)\/sessions$/.exec(url.pathname)
+      if (request.method === 'GET' && topicSessionsMatch !== null) {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        jsonWrite(response, 200, resultOk(await this.topics.listSessions(decodeURIComponent(topicSessionsMatch[1] ?? ''))))
+        return
+      }
+      const topicBindingsMatch = /^\/v1\/topics\/([^/]+)\/bindings$/.exec(url.pathname)
+      if (request.method === 'GET' && topicBindingsMatch !== null) {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        jsonWrite(response, 200, resultOk(await this.topics.listBindings(decodeURIComponent(topicBindingsMatch[1] ?? ''))))
         return
       }
       if (request.method === 'GET' && url.pathname === '/v1/agents') {

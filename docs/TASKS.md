@@ -242,3 +242,5 @@
 - 2026-11-27：完成 Topic 中心全局管理模型规划：Topic 作为项目容器，新增 ConversationBinding、AgentSession、Task target/lane、Schedule、Agent registry；明确 PWA Topic 详情页、Agent/Sandbox/Session/Task 跨视图、CLI 资源命令和 SQLite 迁移方向。新增 `docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`，并串联现有多 agent/worker/control-surface 文档。本轮只做规划。
 - 2026-11-30：新增 Topic 中心全局迭代双轨计划与首批需求单：Topic/ConversationBinding/AgentSession、Task target/lane、PWA 管理工作台。确定 Workstream A 架构迭代 + Workstream B 现场反馈穿插流程；开始执行 A1–A4/B1–B4 基础模型切片。
 - 2026-11-30：执行 Topic 中心 A/B 基础切片：`@she/core` 新增 ConversationBinding、AgentSession、Topic 管理字段、Task target/source 字段；SQLite v3 迁移新增 bindings/sessions 表与 topic/task 列；InMemory/SQLite repositories 完成并测试；TaskService 支持显式 topicId 与 target。Vitest 42 files / 147 tests 通过；协议 API/PWA 接入留待下一阶段。
+- 2026-11-30：完成 Topic 只读管理链路：`@she/protocol` 增加 Topic/Binding/Session views；control-plane 新增 `/v1/topics`、topic detail、bindings、sessions；`@she/client` 增加 topics/topic/topicSessions/topicBindings；PWA 增加 Topics 页和 Topic 详情基础展示；新增只读 `she` CLI（status/topic/session/task/agent/sandbox）。Vitest 44 files / 150 tests。
+- 2026-11-30：准备 companion 0.7.20 / core 0.3.6：发布 Topic 只读 API、PWA Topics 页、只读 she CLI 和 SQLite v3 基础模型。
