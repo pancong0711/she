@@ -261,3 +261,5 @@
 - 2026-11-30：准备 companion 0.7.31 / core 0.3.17：PWA Page 模块化基础（Dashboard/Topics/Tasks/Agents 独立数据加载与路由）、control-plane HTTP errors/respond/validation 模块、architecture import boundary tests、docs/ARCHITECTURE.md、Schedule 页面实时刷新。Vitest 55 files / 212 tests。
 - 2026-11-30：全局优化 Wave 3 基础：SQLite repository 按 aggregate 拆分（sqlite-store 1274→144 行），Task/Schedule 列表改为 SQL LIMIT/OFFSET，Session/Task summarizeByTopic 聚合消除 Topic 列表全表扫描；PWA API 拆出 http/core 并保留 api.ts facade；新增 API/repository 架构边界测试。
 - 2026-11-30：准备 companion 0.7.32 / core 0.3.18：SQLite aggregate repositories、SQL 分页、Topic 聚合统计、PWA API http/core 分域、架构边界测试扩展。Vitest 55 files / 215 tests。
+- 2026-11-30：control-plane routes 模块化：新增 routes/types、topics、tasks、agents、schedules，server.ts 约 1085→679 行；新增 route 不得依赖 server 的架构测试；记录临时 GitHub deploy key 事件并新增 docs/CREDENTIAL-OPERATIONS-LOG.md、SECURITY.md 明确授权规则。Vitest 55 files / 216 tests。
+- 2026-11-30：准备 companion 0.7.33 / core 0.3.19：control-plane routes 模块化、凭据操作事件记录与强制授权规则、route 边界测试。Vitest 55 files / 216 tests。

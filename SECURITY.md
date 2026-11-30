@@ -33,3 +33,16 @@ The project explicitly documents these boundaries:
 - the companion must run as a normal user; root-owned Docker access is detected and reported as a risk, not treated as rootless isolation.
 
 Do not include real credentials, private keys, customer data, or unredacted logs in reports or test fixtures.
+
+## Credential operations
+
+Credential and repository-access changes are security-sensitive. Creating or modifying SSH keys,
+repository deploy keys, OAuth scopes, repository/environment secrets, webhooks, branch protection,
+rulesets, collaborators, or other access-control settings requires the repository owner's explicit
+approval before the action is taken.
+
+See [`docs/CREDENTIAL-OPERATIONS-LOG.md`](docs/CREDENTIAL-OPERATIONS-LOG.md) for the incident record,
+credential capability boundaries, required approval process, and audit commands.
+
+Temporary credentials, when explicitly approved, must use least privilege, be removed immediately
+after use, and be recorded in that log.

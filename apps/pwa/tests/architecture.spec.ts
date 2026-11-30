@@ -85,6 +85,16 @@ describe('architecture boundaries', () => {
     expect(violations).toEqual([])
   })
 
+  it('keeps HTTP route modules independent of the server composition root', async () => {
+    const violations: string[] = []
+    for (const path of await sourceFiles(join(ROOT, 'apps/control-plane/src/routes'))) {
+      if ((await importsOf(path)).some(specifier => specifier.endsWith('/server.js') || specifier === '../server.js')) {
+        violations.push(relative(ROOT, path))
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
   it('keeps SQLite repositories independent of the store composition root', async () => {
     const violations: string[] = []
     for (const path of await sourceFiles(join(ROOT, 'packages/store-sqlite/src/repositories'))) {

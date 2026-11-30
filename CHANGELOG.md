@@ -6,6 +6,8 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Split control-plane HTTP routes into topics/tasks/agents/schedules modules, reducing server.ts to ~679 lines and adding route-boundary architecture tests.
+- Added credential-operations policy and incident record after a temporary GitHub deploy key was created without prior approval; the key was removed and all repository deploy keys verified empty.
 - Added global optimization Wave 3 foundation: aggregate SQLite repository modules, SQL-level task/schedule pagination, topic count aggregations, PWA API http/core domains, and additional architecture boundary tests.
 - Added global optimization Wave 2 foundation: PWA page modules for Dashboard/Topics/Tasks/Agents, shared route/format helpers, architecture import-boundary tests, and control-plane HTTP validation/error/response modules.
 - Added global optimization Wave 1: topic status guards, schedule auto-pause, agent capability checks, schedule run task-status aggregation, grouped PWA navigation with hash deep links, page-aware polling, unsaved-form protection, bounded task/schedule lists, and Topic list N+1 removal.

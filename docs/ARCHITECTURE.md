@@ -1,7 +1,7 @@
 # SHE 架构与模块边界
 
 > 日期：2026-11-30
-> 状态：全局优化 Wave 2 基础实现
+> 状态：全局优化 Wave 3 基础实现
 > 关联：
 > - `docs/20261130-全局优化升级计划.md`
 > - `docs/CONTROL-PLANE-SERVER.md`
@@ -118,17 +118,32 @@ apps/control-plane/src/http/
   validation.ts   request body type guards / bounded query parsing
 ```
 
-当前 `server.ts` 仍是传输层主体，后续继续拆：
+已拆分：
 
 ```text
-routes/topics.ts
-routes/tasks.ts
-routes/agents.ts
-routes/schedules.ts
-routes/sessions.ts
+apps/control-plane/src/routes/
+  types.ts
+  topics.ts
+  tasks.ts
+  agents.ts
+  schedules.ts
+```
+
+`server.ts` 从约 1258 行降至约 679 行，继续负责：
+
+- lifecycle / auth / event stream；
+- gateway.v1 兼容接口；
+- admin shutdown；
+- artifact download；
+- 尚未拆出的少量通用路由。
+
+后续继续拆：
+
+```text
 routes/artifacts.ts
 routes/events.ts
 routes/admin.ts
+routes/gateway.ts
 ```
 
 原则：
@@ -243,7 +258,15 @@ packages/store-sqlite/src/repositories/
 - Event Inspector；
 - settings 需要二级锚点/子路由。
 
-## 8. 架构验收
+## 8. 凭据操作安全
+
+任何 GitHub SSH key / deploy key / OAuth scope / secret / webhook / access-control 操作必须
+先取得仓库所有者明确授权。事件记录与规则见：
+
+- `docs/CREDENTIAL-OPERATIONS-LOG.md`
+- `SECURITY.md`
+
+## 9. 架构验收
 
 必须持续通过：
 
@@ -262,6 +285,7 @@ pnpm build:companion
 - PWA page 不得引用 App.vue；
 - PWA API domain 不得引用 API facade；
 - SQLite repository 不得引用 composition root；
+- HTTP route 模块不得引用 server composition root；
 - 新增 HTTP validator 必须位于 `http/validation.ts`；
 - 新 PWA 页面放在 `src/pages/`；
 - 页面跨跳转使用 URL，不使用共享可变状态。
