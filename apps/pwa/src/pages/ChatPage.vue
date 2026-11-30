@@ -18,19 +18,21 @@ import {
   submitTaskToTarget,
   subscribeGatewayEvents,
 } from '../api'
-import { extractAgentReportText, renderIntentText } from '../chat'
+import { extractAgentReportText, pickPreferredAgentSession, renderIntentText } from '../chat'
 import { formatBytes } from '../format'
 import AgentModelSelector from '../components/AgentModelSelector.vue'
 
 const props = defineProps<{
   readonly health: GatewayHealth | null
   readonly initialAgentId?: string
+  readonly initialTopicId?: string
   readonly initialPrompt?: string
 }>()
 
 const emit = defineEmits<{
   openSetup: []
   openAgents: []
+  topicChanged: [topicId: string]
 }>()
 
 interface ChatMessage { readonly id: string; readonly role: 'user' | 'assistant' | 'system'; text: string; readonly at: number }
@@ -38,6 +40,7 @@ interface ChatMessage { readonly id: string; readonly role: 'user' | 'assistant'
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const agentRegistryError = ref('')
 const selectedAgentId = ref('')
+const activeTopicId = ref(props.initialTopicId ?? '')
 const sessions = ref<readonly AgentSessionView[]>([])
 const selectedSessionId = ref('')
 const sessionMode = ref<'new' | 'reuse' | 'resume'>('new')
@@ -122,10 +125,21 @@ async function loadSessions(): Promise<void> {
   }
   sessionsLoading.value = true
   try {
-    sessions.value = await loadAgentSessions(selectedAgentId.value, undefined, 'pwa:local')
+    sessions.value = await loadAgentSessions(
+      selectedAgentId.value,
+      activeTopicId.value === '' ? undefined : activeTopicId.value,
+      activeTopicId.value === '' ? 'pwa:local' : undefined,
+    )
     if (selectedSessionId.value !== '' && !sessions.value.some(session => session.id === selectedSessionId.value)) {
       selectedSessionId.value = ''
       sessionMode.value = 'new'
+    }
+    if (selectedSessionId.value === '') {
+      const preferred = pickPreferredAgentSession(sessions.value)
+      if (preferred !== undefined) {
+        selectedSessionId.value = preferred.id
+        sessionMode.value = preferred.state === 'failed' || preferred.state === 'closed' ? 'resume' : 'reuse'
+      }
     }
   } catch (cause) {
     sessions.value = []
@@ -272,19 +286,24 @@ async function submit(): Promise<void> {
     if (selectedAgentId.value === '') throw new Error('请先选择一个可用 Agent。')
     const result = await submitTaskToTarget({
       request: text,
-      conversationKey: 'pwa:local',
+      ...(activeTopicId.value === '' ? { conversationKey: 'pwa:local' } : { topicId: activeTopicId.value }),
       workspaceKey: 'pwa',
       agentId: selectedAgentId.value,
       sessionMode: sessionMode.value,
       ...(selectedSessionId.value === '' ? {} : { agentSessionId: selectedSessionId.value }),
     })
     if (finalizedTaskId.value === null) taskId.value = result.task.taskId
+    activeTopicId.value = result.topicId
+    emit('topicChanged', result.topicId)
     if (result.agentSessionId !== undefined) {
       selectedSessionId.value = result.agentSessionId
       sessionMode.value = 'reuse'
       void loadSessions()
     }
-    append('assistant', `Task queued: ${result.task.taskId} · target: ${selectedAgent.value?.displayName ?? selectedAgentId.value}`)
+    append(
+      'assistant',
+      `Task queued: ${result.task.taskId} · topic: ${result.topicId} · session: ${result.agentSessionId ?? '-'} · target: ${selectedAgent.value?.displayName ?? selectedAgentId.value}`,
+    )
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
     append('system', `发送失败：${error.value}`)
@@ -315,6 +334,14 @@ function applyInitialPrompt(): void {
 
 watch(() => props.initialAgentId, agentId => {
   if (agentId !== undefined && agentId !== '') void refreshRegistry(agentId)
+})
+watch(() => props.initialTopicId, topicId => {
+  const next = topicId ?? ''
+  if (next === activeTopicId.value) return
+  activeTopicId.value = next
+  selectedSessionId.value = ''
+  sessionMode.value = 'new'
+  void loadSessions()
 })
 watch(() => props.initialPrompt, applyInitialPrompt)
 
@@ -361,6 +388,8 @@ onBeforeUnmount(() => eventAbortController?.abort())
             {{ selectedAgent?.health ?? 'no agent' }}
           </span>
           <span class="pill">{{ sessionMode }}</span>
+          <span v-if="activeTopicId" class="pill">topic <code>{{ activeTopicId }}</code></span>
+          <span v-if="selectedSessionId" class="pill">session <code>{{ selectedSessionId }}</code></span>
           <span class="pill">
             {{ configuredModel ? `${configuredModel.providerId}/${configuredModel.modelId}` : 'agent 默认模型' }}
             <template v-if="configuredModel?.variant || configuredModel?.effort"> · {{ configuredModel.variant ?? configuredModel.effort }}</template>
@@ -374,7 +403,7 @@ onBeforeUnmount(() => eventAbortController?.abort())
         <p v-if="agentRegistryError" class="error-text">{{ agentRegistryError }}</p>
         <p class="muted small-note">
           推荐一个 sandbox 只运行一个 agent 实例，使不同 agent 的 workspace、凭据和资源互不干扰，再由 SHE 统一路由与协同。
-          新建 session 会创建独立的 AgentSession；选择现有 session 会复用/恢复同一个 OpenCode 会话。
+          AgentSession 属于 Topic；选择现有 session 会复用/恢复同一个 agent 原生会话，新建 session 会创建新的 AgentSession。
         </p>
       </div>
 

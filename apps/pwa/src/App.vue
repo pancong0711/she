@@ -91,6 +91,7 @@ const topicRouteId = ref('')
 const taskRouteId = ref('')
 const agentRouteId = ref('')
 const chatAgentId = ref('')
+const chatTopicId = ref('')
 const chatPrompt = ref('')
 const sandboxes = ref<readonly SandboxView[]>([])
 const brokerHealth = ref<SandboxBrokerHealth | null>(null)
@@ -260,6 +261,7 @@ function navigateTo(tab: Tab, id?: string): void {
     if (tab === 'tasks') taskRouteId.value = ''
     if (tab === 'schedules') scheduleRouteId.value = ''
     if (tab === 'agents') agentRouteId.value = ''
+    if (tab === 'chat') chatTopicId.value = ''
   }
   active.value = tab
   setRouteHash(tab, id)
@@ -284,6 +286,7 @@ function applyHashRoute(): void {
   else if (route.tab === 'tasks') taskRouteId.value = route.id ?? ''
   else if (route.tab === 'schedules') scheduleRouteId.value = route.id ?? ''
   else if (route.tab === 'agents') agentRouteId.value = route.id ?? ''
+  else if (route.tab === 'chat') chatTopicId.value = route.id ?? ''
 }
 
 watch(active, tab => {
@@ -341,12 +344,24 @@ function closeTopicFromPage(): void {
 
 function openSandboxAgentInChat(agentId: string): void {
   chatAgentId.value = agentId
+  chatTopicId.value = ''
   navigateTo('chat')
 }
 
 function openChatPrompt(prompt: string): void {
   chatPrompt.value = prompt
+  chatTopicId.value = ''
   navigateTo('chat')
+}
+
+function openChatTopic(topicId: string): void {
+  chatTopicId.value = topicId
+  navigateTo('chat', topicId)
+}
+
+function handleChatTopicChanged(topicId: string): void {
+  chatTopicId.value = topicId
+  setRouteHash('chat', topicId, true)
 }
 
 function handleCompanionUrlChanged(url: string): void {
@@ -477,6 +492,7 @@ onBeforeUnmount(() => {
           @open-topic="openTopicFromPage"
           @close-topic="closeTopicFromPage"
           @open-task="openTaskFromSchedule"
+          @open-chat="openChatTopic"
           @open-setup="navigateTo('setup')"
         />
       </section>
@@ -526,9 +542,11 @@ onBeforeUnmount(() => {
         <ChatPage
           :health="health"
           :initial-agent-id="chatAgentId"
+          :initial-topic-id="chatTopicId"
           :initial-prompt="chatPrompt"
           @open-setup="navigateTo('setup')"
           @open-agents="navigateTo('agents')"
+          @topic-changed="handleChatTopicChanged"
         />
       </section>
 

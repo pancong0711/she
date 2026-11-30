@@ -471,7 +471,7 @@ onBeforeUnmount(() => {
                   <option value="">系统镜像（不预装 Agent）</option>
                   <optgroup label="Agent">
                     <option v-for="recipe in sandboxAgentRecipes" :key="recipe.id" :value="recipe.id">
-                      {{ recipe.label }} — {{ recipe.packageName }}
+                      {{ recipe.label }} — {{ recipe.packageName }} · {{ recipe.runtimeStatus === 'chat-routable' ? '可路由 Chat/Task' : recipe.runtimeStatus === 'bridge-only' ? '桥接器，需要外部 runtime' : '仅安装 CLI' }}
                     </option>
                   </optgroup>
                 </select>
@@ -547,6 +547,20 @@ onBeforeUnmount(() => {
             <div v-if="selectedSandboxAgentRecipe" class="agent-recipe-help">
               <p><b>{{ selectedSandboxAgentRecipe.label }}</b> · <code>{{ selectedSandboxAgentRecipe.packageName }}@{{ selectedSandboxAgentRecipe.version }}</code></p>
               <p>{{ selectedSandboxAgentRecipe.description }}</p>
+              <div class="job-actions">
+                <span :class="['pill', selectedSandboxAgentRecipe.capabilities.chatRoutable ? 'succeeded' : 'warn']">
+                  {{ selectedSandboxAgentRecipe.capabilities.chatRoutable ? 'Chat/Task routable' : 'install-only' }}
+                </span>
+                <span :class="['pill', selectedSandboxAgentRecipe.capabilities.modelDiscovery ? 'succeeded' : 'warn']">
+                  {{ selectedSandboxAgentRecipe.capabilities.modelDiscovery ? 'model discovery' : 'no model discovery' }}
+                </span>
+                <span :class="['pill', selectedSandboxAgentRecipe.capabilities.sessionResume ? 'succeeded' : 'warn']">
+                  {{ selectedSandboxAgentRecipe.capabilities.sessionResume ? 'session resume' : 'no session adapter' }}
+                </span>
+              </div>
+              <p v-if="!selectedSandboxAgentRecipe.capabilities.chatRoutable" class="warn-text small-note">
+                该 recipe 目前只安装/验证 CLI。SHE 还没有这个 agent 的 AgentRuntimeDriver，因此不会进入 Agent Registry，也不能在 Chat/Task 中选择。
+              </p>
               <p class="muted small-note">版本目录：<code>/home/agent/.agents/{{ selectedSandboxAgentRecipe.id }}/&lt;version&gt;</code>；当前链接：<code>/home/agent/.local/bin/{{ selectedSandboxAgentRecipe.binary }}</code>。创建后可在 Sandboxes 卡片里执行验证命令。</p>
               <ul>
                 <li v-for="requirement in selectedSandboxAgentRecipe.requirements" :key="requirement">{{ requirement }}</li>

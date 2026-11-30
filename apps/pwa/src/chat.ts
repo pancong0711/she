@@ -27,3 +27,12 @@ export function renderIntentText(intents: readonly RenderIntent[] | undefined): 
     return ''
   }).filter(Boolean).join('\n')
 }
+
+
+/** Prefer the latest non-closed session; fall back to the latest session of any state. */
+export function pickPreferredAgentSession<T extends { readonly state: string; readonly updatedAt: number }>(
+  sessions: readonly T[],
+): T | undefined {
+  const sorted = [...sessions].sort((left, right) => right.updatedAt - left.updatedAt)
+  return sorted.find(session => session.state !== 'closed') ?? sorted[0]
+}

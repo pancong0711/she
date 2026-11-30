@@ -5,7 +5,7 @@ import { SANDBOX_AGENT_RECIPES, sandboxAgentRecipeCatalog } from '../sandbox-age
 
 describe('sandbox agent recipes', () => {
   it('provides pinned recipes for the supported agents', () => {
-    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'hermes', 'opencode', 'pi'])
+    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'zcode'])
     for (const item of SANDBOX_AGENT_RECIPES) {
       expect(item.packageName).not.toContain('latest')
       expect(item.version).toMatch(/^\d+\.\d+\.\d+/)
@@ -21,11 +21,17 @@ describe('sandbox agent recipes', () => {
     const opencode = SANDBOX_AGENT_RECIPES.find(item => item.id === 'opencode')
     expect(opencode?.runtime).toMatchObject({ kind: 'opencode', containerPort: 4096, healthPath: '/api/info' })
     expect(opencode?.runtime?.command).toContain('serve')
+    expect(opencode?.capabilities.chatRoutable).toBe(true)
+    expect(opencode?.capabilities.modelDiscovery).toBe(true)
+    for (const id of ['dsh', 'hermes', 'pi', 'kimi', 'qwen']) {
+      expect(SANDBOX_AGENT_RECIPES.find(item => item.id === id)?.capabilities.chatRoutable).toBe(false)
+    }
+    expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'zcode')?.runtimeStatus).toBe('bridge-only')
   })
 
   it('only exposes immutable catalog data', () => {
     const catalog = sandboxAgentRecipeCatalog()
-    expect(catalog).toHaveLength(4)
+    expect(catalog).toHaveLength(7)
     expect(catalog.find(item => item.id === 'opencode')?.knownVersions).toContain('2.4.2')
     expect(JSON.stringify(catalog)).not.toContain('password')
   })

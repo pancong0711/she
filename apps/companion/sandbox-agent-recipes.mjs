@@ -39,6 +39,11 @@ function recipe(input) {
         ]),
   ]
   const bootstrap = shellJoin(bootstrapLines)
+  const capabilities = input.capabilities ?? {
+    chatRoutable: input.runtime !== undefined,
+    modelDiscovery: input.runtime?.kind === 'opencode',
+    sessionResume: input.runtime !== undefined,
+  }
   return {
     schema: 1,
     id: input.id,
@@ -51,6 +56,8 @@ function recipe(input) {
     networkMode: input.networkMode ?? 'egress',
     requirements: input.requirements ?? ['Node.js in base image', 'network egress to npm registry'],
     notes: input.notes ?? [],
+    runtimeStatus: input.runtimeStatus ?? (input.runtime === undefined ? 'install-only' : 'chat-routable'),
+    capabilities,
     knownVersions: input.knownVersions ?? [input.version],
     install: { command, cwd: '/workspace', timeoutMs: input.timeoutMs ?? 300_000 },
     verify: { command: check, cwd: '/workspace', timeoutMs: 30_000 },
@@ -133,10 +140,58 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     exampleCommand: 'pi --help',
   }),
+  recipe({
+    id: 'kimi',
+    label: 'Kimi Code',
+    description: 'Moonshot AI Kimi Code CLI；可读改代码、执行 shell、搜索文件和访问网页。',
+    packageName: '@moonshot-ai/kimi-code',
+    version: '2.8.1',
+    binary: 'kimi',
+    requirements: ['Node.js >= 22.19', '可用 npm registry', '首次使用需 Kimi OAuth 或平台 API key'],
+    notes: [
+      '官方提供 npm 全局安装：npm install -g @moonshot-ai/kimi-code。',
+      'Kimi Code 首次启动需要在 CLI 内完成 /login；SHE 不接收 OAuth 或 API key。',
+      '当前 recipe 只完成安装/验证；Kimi Code 的 session/prompt adapter 尚未接入，不能作为 Chat/Task target。',
+    ],
+    knownVersions: ['2.8.1', '2.8.0', '2.7.3'],
+    exampleCommand: 'kimi --version',
+  }),
+  recipe({
+    id: 'qwen',
+    label: 'Qwen Code',
+    description: 'QwenLM Qwen Code CLI；支持交互 TUI、headless -p、模型 provider 配置和 session 管理。',
+    packageName: '@qwen-code/qwen-code',
+    version: '0.29.1',
+    binary: 'qwen',
+    requirements: ['Node.js >= 22', '可用 npm registry', 'Qwen OAuth 或 provider API key'],
+    notes: [
+      '官方提供 npm 全局安装：npm install -g @qwen-code/qwen-code。',
+      'Qwen Code 有 headless 模式和实验性 qwen serve HTTP/SSE daemon，但 SHE 尚未实现对应 adapter。',
+      '当前 recipe 只完成安装/验证，不能作为 Chat/Task target。',
+    ],
+    knownVersions: ['0.29.1', '0.29.0', '0.28.1'],
+    exampleCommand: 'qwen --version',
+  }),
+  recipe({
+    id: 'zcode',
+    label: 'ZCode ACP bridge',
+    description: 'ZCode headless app-server 的 ACP 桥接器；需要官方 ZCode CLI/runtime 和 ZCode 凭据。',
+    packageName: 'zcode-acp-server',
+    version: '0.98.0',
+    binary: 'zcode-acp',
+    requirements: ['Node.js >= 22', '官方 ZCode CLI / desktop runtime', 'ZCODE_BIN 或可发现的 zcode 命令', 'ZCode 凭据位于 ZCODE_HOME'],
+    notes: [
+      'zcode-acp-server 是 ACP bridge，不是 ZCode agent runtime 本身；单独 npm 安装不能独立运行 agent。',
+      '官方 ZCode runtime/凭据需由用户显式提供；SHE 不复制 ~/.zcode 凭据。',
+      '当前只标记为 bridge-only，尚未接入 ACP adapter，不能作为 Chat/Task target。',
+    ],
+    runtimeStatus: 'bridge-only',
+    knownVersions: ['0.98.0', '0.97.0', '0.96.4'],
+    exampleCommand: 'zcode-acp --help',
+  }),
 ]
 
-export function sandboxAgentRecipeCatalog() {
-  return SANDBOX_AGENT_RECIPES.map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, knownVersions, install, verify, bootstrap, runtime, exampleCommand }) => ({
+export function sandboxAgentRecipeCatalog() {  return SANDBOX_AGENT_RECIPES.map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, runtimeStatus, capabilities, knownVersions, install, verify, bootstrap, runtime, exampleCommand }) => ({
     schema,
     id,
     label,
@@ -148,6 +203,8 @@ export function sandboxAgentRecipeCatalog() {
     networkMode,
     requirements,
     notes,
+    runtimeStatus,
+    capabilities,
     knownVersions,
     install,
     verify,

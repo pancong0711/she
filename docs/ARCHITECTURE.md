@@ -310,3 +310,8 @@ pnpm build:companion
 ## Model credentials
 
 Long-lived model provider credentials must remain on the host side. The target design is a host-side model credential broker / egress proxy; sandboxes receive only an opaque per-sandbox capability token. See `docs/ADR-0006-model-credential-boundary.md`.
+
+
+## Agent runtime drivers
+
+Recipe installation and Chat/Task routing are separate capabilities. Only agents with an AgentRuntimeDriver enter the Agent Registry. See `docs/ADR-0007-agent-runtime-driver.md`.

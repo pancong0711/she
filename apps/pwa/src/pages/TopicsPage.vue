@@ -24,6 +24,7 @@ const emit = defineEmits<{
   openTopic: [topicId: string]
   closeTopic: []
   openTask: [taskId: string]
+  openChat: [topicId: string]
   openSetup: []
 }>()
 
@@ -353,6 +354,7 @@ watch(() => props.initialTopicId, topicId => {
             <td>
               <button class="link-button" @click="openTopic(topic.id)"><strong>{{ topic.title }}</strong></button>
               <br /><small>{{ topic.id }} · {{ topic.status }} · {{ topic.concurrencyPolicy }}</small>
+              <div class="job-actions"><button class="secondary" @click="$emit('openChat', topic.id)">在 Chat 中继续</button></div>
             </td>
             <td><code>{{ topic.workspaceKey }}</code></td>
             <td>{{ topic.counts.agents }} agents / {{ topic.counts.sessions }} sessions</td>
@@ -373,6 +375,7 @@ watch(() => props.initialTopicId, topicId => {
             <button v-if="selected.status !== 'active'" class="secondary" @click="setStatus('active')">恢复为 active</button>
             <button v-if="selected.status === 'active'" class="secondary" @click="setStatus('paused')">暂停</button>
             <button class="secondary" :disabled="selected.status === 'archived'" @click="setStatus('archived')">归档</button>
+            <button class="primary" @click="$emit('openChat', selected.id)">在 Chat 中继续</button>
             <button class="secondary" @click="closeTopic">关闭详情</button>
           </div>
         </div>

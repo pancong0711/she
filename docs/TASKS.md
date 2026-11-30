@@ -276,3 +276,4 @@
 - 2026-11-30：OpenCode adapter 将 model.effort 作为 variant fallback；补充 model thinking intensity 生效路径和测试。
 - 2026-11-30：SandboxSpec 增加结构化 workspaceGrant，Broker SandboxView 使用 grant id/label 回溯，PWA 创建时发送 grant。
 - 2026-11-30：准备 companion 0.7.41 / core 0.3.27：PWA 剩余页面拆分为 Chat/Sandboxes/Settings/Setup，API companion/admin/packages 域拆分，AgentModelSelector 统一模型列表/选择/variant/effort，Settings store 诊断与备份入口，worker effort 环境变量，新增 ADR-0006 model credential boundary。Vitest 55 files / 230 tests。
+- 2026-11-30：Topic/Session 关联增强：Chat 支持 `#/chat/:topicId`、自动选择最近可复用 session、提交后回写 topic/session id；新增 Kimi Code、Qwen Code、ZCode ACP bridge recipes 与 chat-routable/install-only/bridge-only 能力标签；补充 Topic-Session 关系文档。

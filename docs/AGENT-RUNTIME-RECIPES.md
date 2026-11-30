@@ -97,12 +97,18 @@ interface AgentRuntimeRecipe {
 
 Sandbox 表单可选择以下固定版本 recipe：
 
-| Agent | npm 包 | 固定版本 | binary | 基础镜像 |
+| Agent | npm 包 | 固定版本 | binary | SHE 能力 |
 |---|---|---|---|---|
-| OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | `node:24-bookworm` |
-| dsh | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | `node:24-bookworm` |
-| Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | `node:24-bookworm` |
-| Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | `node:24-bookworm` |
+| OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | Chat/Task routable + model discovery + session resume |
+| dsh | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | install-only |
+| Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
+| Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
+| Kimi Code | `@moonshot-ai/kimi-code` | `2.8.1` | `kimi` | install-only |
+| Qwen Code | `@qwen-code/qwen-code` | `0.29.1` | `qwen` | install-only（已有 headless/serve，可后续接 adapter） |
+| ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
+
+> `install-only` 表示只完成 npm 安装与二进制验证，**不等于**进入 SHE Agent Registry。
+> 目前只有 OpenCode 有完整 AgentRuntimeDriver。其他 agent 的 Chat/Task adapter 需要单独实现。
 
 安装命令只在容器内执行，并写入可写 bind mount：
 
@@ -220,10 +226,12 @@ Agent Runtime Recipe
 ## 8. 验收
 
 - [x] Node full / Ubuntu / slim / Alpine 的 shell/工具差异有文档；
-- [x] 四种 agent 的固定版本 recipe 与 sandbox exec；
+- [x] 七种 agent/bridge 的固定版本 recipe 与 sandbox exec；
+- [x] recipe capability 标签：chat-routable / install-only / bridge-only；
 - [x] 安装到 `/home/agent/.local`，不写只读 rootfs；
 - [x] PWA 创建时选择 recipe、卡片内安装/验证/执行命令；
 - [ ] image digest 锁定与预构建镜像发布；
+- [ ] Kimi Code / Qwen Code / ZCode AgentRuntimeDriver；
 - [ ] 新增 recipe 不需要修改 broker 核心逻辑；
 - [ ] 镜像必须可追溯到固定 digest；
 - [ ] secret 不进入 Dockerfile、build args、镜像层或日志；

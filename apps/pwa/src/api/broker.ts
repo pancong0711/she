@@ -127,6 +127,12 @@ export interface SandboxAgentRecipe {
   readonly networkMode: 'none' | 'egress'
   readonly requirements: readonly string[]
   readonly notes: readonly string[]
+  readonly runtimeStatus: 'chat-routable' | 'install-only' | 'bridge-only'
+  readonly capabilities: {
+    readonly chatRoutable: boolean
+    readonly modelDiscovery: boolean
+    readonly sessionResume: boolean
+  }
   readonly knownVersions: readonly string[]
   readonly install: SandboxAgentRecipeCommand
   readonly verify: SandboxAgentRecipeCommand

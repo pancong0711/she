@@ -37,3 +37,22 @@ describe('renderIntentText', () => {
     expect(renderIntentText(undefined)).toBe('')
   })
 })
+
+import { pickPreferredAgentSession } from '../src/chat'
+
+describe('pickPreferredAgentSession', () => {
+  it('prefers the latest non-closed session', () => {
+    expect(pickPreferredAgentSession([
+      { id: 'old', state: 'idle', updatedAt: 1 },
+      { id: 'closed', state: 'closed', updatedAt: 3 },
+      { id: 'new', state: 'failed', updatedAt: 2 },
+    ])?.id).toBe('new')
+  })
+
+  it('falls back to the latest closed session', () => {
+    expect(pickPreferredAgentSession([
+      { id: 'closed-old', state: 'closed', updatedAt: 1 },
+      { id: 'closed-new', state: 'closed', updatedAt: 2 },
+    ])?.id).toBe('closed-new')
+  })
+})
