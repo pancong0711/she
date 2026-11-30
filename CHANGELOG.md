@@ -4,6 +4,10 @@ All notable changes to SHE are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Added WP6 Schedule → Task: SQLite v5 schedules/schedule_runs/scheduler_leases, once/interval/cron triggers with IANA timezones, missedRunPolicy, scheduler leader lease, occurrence idempotency, run history, standard Task dispatch with `scheduleId`, PWA Schedules page, and CLI `she schedule ...` commands.
+
 ### Fixed
 
 - Introduced the unified `SHE_HOME` app layout (app/core/config/state/run/bin/workspaces), with legacy-layout detection and a safe copy migration API/CLI.

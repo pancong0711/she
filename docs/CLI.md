@@ -1,7 +1,7 @@
 # SHE CLI（只读 + Topic/Session 写命令）
 
 > 日期：2026-11-30
-> 状态：Topic/Binding/AgentSession 写命令已实现
+> 状态：Topic/Binding/AgentSession/Task/Schedule 写命令已实现
 > 入口：`@she/cli` → `she`
 
 ## 1. 当前位置
@@ -57,6 +57,14 @@ she agent health <agent-instance-id>
 she agent diagnostics <agent-instance-id>
 she agent enable <agent-instance-id>
 she agent disable <agent-instance-id>
+she schedule list [--topic <topic-id>]
+she schedule get <schedule-id>
+she schedule create --topic <topic-id> --prompt "..." (--cron "0 9 * * 1-5" --timezone Asia/Shanghai | --every 15m | --at <time>) [--agent ...] [--mode ...] [--missed-policy run_once|skip]
+she schedule update <schedule-id> [--title ...] [--prompt ...] [--cron ...] [--every ...] [--at ...]
+she schedule pause <schedule-id>
+she schedule resume <schedule-id>
+she schedule run-now <schedule-id>
+she schedule runs <schedule-id>
 she sandbox list
 she sandbox exec <name> -- <command...>
 ```
@@ -78,6 +86,8 @@ she --json session list --topic topic-000001
 she --json session create --topic topic-000001 --agent sandbox:sbx-research:opencode
 she --json task submit --topic topic-000001 --agent sandbox:sbx-research:opencode --prompt "inspect workspace"
 she --json task list --topic topic-000001
+she --json schedule create --topic topic-000001 --prompt "每日汇总" --cron "0 9 * * 1-5" --timezone Asia/Shanghai
+she --json schedule runs schedule-000001
 she --json sandbox list
 ```
 
@@ -131,15 +141,16 @@ she topic create / update / pause / resume / archive
 she topic bind / unbind / bindings
 she session create / resume / close
 she task submit
-she agent list（host + sandbox 实例）
+she task cancel / retry
+she agent list / health / diagnostics / enable / disable
+she schedule create / update / list / get / pause / resume / run-now / runs
 ```
 
 后续：
 
 ```sh
-she task cancel / retry / watch
+she task watch
 she agent register
-she schedule create / run-now / pause / runs
 she update check / apply
 she mcp serve
 ```
@@ -149,8 +160,8 @@ CLI 显式命令表达。后续 task 写入会增加 `--yes`、`--idempotency-ke
 
 ## 5. 当前限制
 
-- 还没有 `task submit` 写命令；
-- 没有 schedule；
+- 没有 task watch；Task 状态通过事件流或轮询 `task get` 获取；
 - 没有 MCP；
 - `sandbox exec` 是首版非交互执行，不是 PTY；
+- Schedule 使用内置五段 cron，不支持秒字段和 `@daily` 等宏；
 - CLI 目前主要在源码构建环境使用；发布版路径和 npm package 仍需后续处理。

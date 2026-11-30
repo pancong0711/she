@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { SandboxBrokerClient, SheClient, SheClientError } from '@she/client'
-import type { AgentInstanceView, AgentSessionView, ConversationBindingView, SandboxView, TopicConcurrencyPolicyView, TopicSummaryView } from '@she/protocol'
+import type { AgentInstanceView, AgentSessionView, ConversationBindingView, CreateScheduleRequest, ScheduleRunView, ScheduleTriggerView, SandboxView, ScheduleView, TopicConcurrencyPolicyView, TopicSummaryView } from '@she/protocol'
 
 interface CliOptions {
   readonly json: boolean
@@ -33,6 +33,13 @@ interface CliOptions {
   readonly session?: string
   readonly mode?: string
   readonly text?: string
+  readonly cron?: string
+  readonly timezone?: string
+  readonly every?: string
+  readonly at?: string
+  readonly missedPolicy?: string
+  readonly priority?: string
+  readonly risk?: string
 }
 
 function expandHome(path: string): string {
@@ -93,6 +100,13 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     session?: string
     mode?: string
     text?: string
+    cron?: string
+    timezone?: string
+    every?: string
+    at?: string
+    missedPolicy?: string
+    priority?: string
+    risk?: string
   } = { json: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -127,6 +141,13 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--session') { options.session = value(); continue }
     if (arg === '--mode') { options.mode = value(); continue }
     if (arg === '--text') { options.text = value(); continue }
+    if (arg === '--cron') { options.cron = value(); continue }
+    if (arg === '--timezone') { options.timezone = value(); continue }
+    if (arg === '--every') { options.every = value(); continue }
+    if (arg === '--at') { options.at = value(); continue }
+    if (arg === '--missed-policy') { options.missedPolicy = value(); continue }
+    if (arg === '--priority') { options.priority = value(); continue }
+    if (arg === '--risk') { options.risk = value(); continue }
     args.push(arg)
   }
   return { args, options }
@@ -175,6 +196,70 @@ function printHumanAgents(agents: readonly AgentInstanceView[]): string {
     lines.push(`${agent.id}\t${agent.runtime}\t${agent.health}\t${agent.version ?? '-'}\t${agent.endpoint ?? '-'}\t${agent.sandboxName ?? '-'}`)
   }
   return lines.join('\n')
+}
+
+function printHumanSchedules(schedules: readonly ScheduleView[]): string {
+  if (schedules.length === 0) return 'No schedules.'
+  const lines = ['ID\tSTATUS\tNEXT\tTRIGGER\tTARGET\tTITLE']
+  for (const schedule of schedules) {
+    const trigger = schedule.trigger.type === 'cron'
+      ? `cron ${schedule.trigger.expression} ${schedule.trigger.timezone}`
+      : schedule.trigger.type === 'interval'
+        ? `every ${schedule.trigger.everyMs}ms`
+        : `once ${new Date(schedule.trigger.at).toISOString()}`
+    lines.push(`${schedule.id}\t${schedule.status}\t${schedule.nextRunAt === null ? '-' : new Date(schedule.nextRunAt).toISOString()}\t${trigger}\t${schedule.agentId ?? '-'}\t${schedule.title}`)
+  }
+  return lines.join('\n')
+}
+
+function printHumanScheduleRuns(runs: readonly ScheduleRunView[]): string {
+  if (runs.length === 0) return 'No schedule runs.'
+  const lines = ['ID\tSTATUS\tSCHEDULED_FOR\tCAUSE\tTASK\tERROR']
+  for (const run of runs) {
+    lines.push(`${run.id}\t${run.status}\t${new Date(run.scheduledFor).toISOString()}\t${run.cause}\t${run.taskId ?? '-'}\t${run.error ?? '-'}`)
+  }
+  return lines.join('\n')
+}
+
+function parseDuration(value: string): number {
+  const match = /^([1-9][0-9]*)(ms|s|m|h|d)$/.exec(value.trim())
+  if (match === null) throw new SheClientError('invalid_request', `invalid duration: ${value} (use e.g. 30s, 15m, 2h)`)
+  const amount = Number(match[1])
+  const unit = match[2]
+  const multiplier = unit === 'ms' ? 1 : unit === 's' ? 1_000 : unit === 'm' ? 60_000 : unit === 'h' ? 3_600_000 : 86_400_000
+  return amount * multiplier
+}
+
+function parseScheduleTrigger(options: CliOptions): ScheduleTriggerView | undefined {
+  const selected = [options.at, options.every, options.cron].filter(value => value !== undefined)
+  if (selected.length === 0) return undefined
+  if (selected.length > 1) throw new SheClientError('invalid_request', 'schedule trigger accepts only one of --at, --every or --cron')
+  if (options.at !== undefined) {
+    const numeric = Number(options.at)
+    const at = Number.isSafeInteger(numeric) && numeric > 0 ? numeric : Date.parse(options.at)
+    if (!Number.isSafeInteger(at) || at <= 0) throw new SheClientError('invalid_request', `invalid --at timestamp: ${options.at}`)
+    return { type: 'once', at }
+  }
+  if (options.every !== undefined) return { type: 'interval', everyMs: parseDuration(options.every) }
+  return { type: 'cron', expression: options.cron!.trim(), timezone: options.timezone?.trim() || 'UTC' }
+}
+
+function parseMissedPolicy(value: string | undefined): 'skip' | 'run_once' | undefined {
+  if (value === undefined) return undefined
+  if (value === 'skip' || value === 'run_once') return value
+  throw new SheClientError('invalid_request', `invalid missed policy: ${value}`)
+}
+
+function parsePriority(value: string | undefined): 'interactive' | 'background' | 'batch' | undefined {
+  if (value === undefined) return undefined
+  if (value === 'interactive' || value === 'background' || value === 'batch') return value
+  throw new SheClientError('invalid_request', `invalid priority: ${value}`)
+}
+
+function parseRisk(value: string | undefined): 'read-only' | 'workspace-write' | 'network' | undefined {
+  if (value === undefined) return undefined
+  if (value === 'read-only' || value === 'workspace-write' || value === 'network') return value
+  throw new SheClientError('invalid_request', `invalid risk: ${value}`)
 }
 
 function parsePolicy(value: string | undefined): TopicConcurrencyPolicyView | undefined {
@@ -350,6 +435,76 @@ async function main(): Promise<void> {
     }
     if (args[0] === 'agent' && (args[1] === 'enable' || args[1] === 'disable') && args[2] !== undefined) {
       output(options, `agent.${args[1]}`, await client.updateAgent(args[2], { enabled: args[1] === 'enable' }))
+      return
+    }
+    if (args[0] === 'schedule' && args[1] === 'list') {
+      const schedules = await client.schedules(options.topic === undefined ? {} : { topicId: options.topic })
+      output(options, 'schedule.list', options.json ? schedules : printHumanSchedules(schedules))
+      return
+    }
+    if (args[0] === 'schedule' && args[1] === 'get' && args[2] !== undefined) {
+      output(options, 'schedule.get', await client.schedule(args[2]))
+      return
+    }
+    if (args[0] === 'schedule' && args[1] === 'create') {
+      if (options.topic === undefined) throw new SheClientError('invalid_request', 'schedule create requires --topic <topic-id>')
+      if (options.prompt === undefined || options.prompt.trim() === '') throw new SheClientError('invalid_request', 'schedule create requires --prompt <text>')
+      const trigger = parseScheduleTrigger(options)
+      if (trigger === undefined) throw new SheClientError('invalid_request', 'schedule create requires --at, --every or --cron')
+      const missedRunPolicy = parseMissedPolicy(options.missedPolicy)
+      const priority = parsePriority(options.priority)
+      const risk = parseRisk(options.risk)
+      const sessionMode = options.mode
+      if (sessionMode !== undefined && sessionMode !== 'new' && sessionMode !== 'reuse' && sessionMode !== 'resume') {
+        throw new SheClientError('invalid_request', `invalid session mode: ${sessionMode}`)
+      }
+      const input: CreateScheduleRequest = {
+        topicId: options.topic,
+        title: options.title?.trim() || options.prompt.trim().slice(0, 40),
+        request: options.prompt,
+        trigger,
+        ...(missedRunPolicy === undefined ? {} : { missedRunPolicy }),
+        ...(options.agent === undefined ? {} : { agentId: options.agent }),
+        ...(options.session === undefined ? {} : { agentSessionId: options.session }),
+        ...(sessionMode === undefined ? {} : { sessionMode }),
+        ...(priority === undefined ? {} : { priority }),
+        ...(risk === undefined ? {} : { risk }),
+      }
+      output(options, 'schedule.create', await client.createSchedule(input))
+      return
+    }
+    if (args[0] === 'schedule' && args[1] === 'update' && args[2] !== undefined) {
+      const trigger = parseScheduleTrigger(options)
+      const missedRunPolicy = parseMissedPolicy(options.missedPolicy)
+      const priority = parsePriority(options.priority)
+      const risk = parseRisk(options.risk)
+      const patch = {
+        ...(options.title === undefined ? {} : { title: options.title }),
+        ...(options.prompt === undefined ? {} : { request: options.prompt }),
+        ...(trigger === undefined ? {} : { trigger }),
+        ...(missedRunPolicy === undefined ? {} : { missedRunPolicy }),
+        ...(options.agent === undefined ? {} : { agentId: options.agent }),
+        ...(options.session === undefined ? {} : { agentSessionId: options.session }),
+        ...(options.mode === undefined ? {} : { sessionMode: options.mode as 'new' | 'reuse' | 'resume' }),
+        ...(priority === undefined ? {} : { priority }),
+        ...(risk === undefined ? {} : { risk }),
+      }
+      if (Object.keys(patch).length === 0) throw new SheClientError('invalid_request', 'schedule update requires at least one field flag')
+      output(options, 'schedule.update', await client.updateSchedule(args[2], patch))
+      return
+    }
+    if (args[0] === 'schedule' && (args[1] === 'pause' || args[1] === 'resume' || args[1] === 'run-now') && args[2] !== undefined) {
+      const value = args[1] === 'pause'
+        ? await client.pauseSchedule(args[2])
+        : args[1] === 'resume'
+          ? await client.resumeSchedule(args[2])
+          : await client.runScheduleNow(args[2])
+      output(options, `schedule.${args[1]}`, value)
+      return
+    }
+    if (args[0] === 'schedule' && args[1] === 'runs' && args[2] !== undefined) {
+      const runs = await client.scheduleRuns(args[2])
+      output(options, 'schedule.runs', options.json ? runs : printHumanScheduleRuns(runs))
       return
     }
     if (args[0] === 'task' && args[1] === 'submit') {

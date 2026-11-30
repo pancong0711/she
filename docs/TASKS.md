@@ -255,3 +255,4 @@
 - 2026-11-30：准备 companion 0.7.26 / core 0.3.12：SQLite v4 persistent Agent Registry、host/sandbox 实例持久化、enable/disable/rename、单 sandbox 单 primary agent 约束、Agent health API 与 PWA/CLI 管理。Vitest 48 files / 176 tests。
 - 2026-11-30：准备 companion 0.7.27 / core 0.3.13：Task detail/event timeline、cancel/retry、运行中任务协作取消、Per-task AbortSignal、EventStore aggregate 查询、PWA Tasks 管理视图与 CLI task cancel/retry。Vitest 50 files / 182 tests。
 - 2026-11-30：准备 companion 0.7.28 / core 0.3.14：Agent diagnostics API/PWA 面板/CLI、OpenCode model 列表、credential/endpoint 检查、sandbox 使用自身 model 配置、配置排障文档。Vitest 50 files / 182 tests。
+- 2026-11-30：准备 companion 0.7.29 / core 0.3.15：WP6 Schedule → Task 首版——SQLite v5 schedules/schedule_runs/scheduler_leases、once/interval/cron + IANA timezone、missedRunPolicy、leader lease、occurrence 幂等、run history、标准 Task 派发与 scheduleId、PWA Schedules 页面、CLI schedule 管理，以及 scheduler health。Vitest 53 files / 199 tests。

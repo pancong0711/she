@@ -4,6 +4,7 @@ import HelpPanel from './components/HelpPanel.vue'
 import AgentMigrationPanel from './components/AgentMigrationPanel.vue'
 import WorkspaceAuthorizationPanel from './components/WorkspaceAuthorizationPanel.vue'
 import GatewayPanel from './components/GatewayPanel.vue'
+import SchedulePanel from './components/SchedulePanel.vue'
 import SandboxToolsPanel from './components/SandboxToolsPanel.vue'
 import { SANDBOX_RECIPE_PLACEHOLDER, sandboxBootstrapPollAttempts, sandboxCommandForCreate } from './sandbox'
 import { extractAgentReportText } from './chat'
@@ -110,13 +111,14 @@ import {
   type WorkspaceAuthorization,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'tasks' | 'agents' | 'workspaces' | 'sandboxes' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'tasks' | 'agents' | 'schedules' | 'workspaces' | 'sandboxes' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'settings' | 'help'
 
 const tabs: Array<{ id: Tab; label: string }> = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'topics', label: 'Topics' },
   { id: 'tasks', label: 'Tasks' },
   { id: 'agents', label: 'Agents' },
+  { id: 'schedules', label: 'Schedules' },
   { id: 'workspaces', label: 'Workspaces' },
   { id: 'sandboxes', label: 'Sandboxes' },
   { id: 'chat', label: 'Chat' },
@@ -2378,6 +2380,10 @@ onBeforeUnmount(() => {
             </p>
           </article>
         </div>
+      </section>
+
+      <section v-else-if="active === 'schedules'" class="schedules-page">
+        <SchedulePanel :topics="topics" :agents="agentRegistry" />
       </section>
 
       <section v-else-if="active === 'workspaces'">

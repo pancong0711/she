@@ -2,12 +2,12 @@
 /** Executable entrypoint for the local SHE control-plane daemon. */
 
 import { constants as fsConstants } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { SystemClock, TimeOrderedIdGenerator, TopicManagementService, TaskService } from '@she/control'
+import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementService, TaskService } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateTopicRequest, GatewayWorkerHealth, RetryTaskRequest, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
+import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
@@ -34,6 +34,9 @@ export interface ControlPlaneConfig {
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
+  readonly schedulerEnabled: boolean
+  readonly schedulerPollIntervalMs: number
+  readonly schedulerLeaseTtlMs: number
   readonly model?: AgentModelRef
 }
 
@@ -64,6 +67,8 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const workerPollIntervalMs = Number(env.SHE_WORKER_POLL_MS ?? 1_000)
   const workerLeaseTtlMs = Number(env.SHE_WORKER_LEASE_TTL_MS ?? 5 * 60_000)
   const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
+  const schedulerPollIntervalMs = Number(env.SHE_SCHEDULER_POLL_MS ?? 5_000)
+  const schedulerLeaseTtlMs = Number(env.SHE_SCHEDULER_LEASE_TTL_MS ?? 30_000)
   const providerId = env.SHE_AGENT_MODEL_PROVIDER?.trim()
   const modelId = env.SHE_AGENT_MODEL_ID?.trim()
   const variant = env.SHE_AGENT_MODEL_VARIANT?.trim()
@@ -83,6 +88,9 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
+    schedulerEnabled: env.SHE_SCHEDULER_ENABLED !== '0',
+    schedulerPollIntervalMs: Number.isInteger(schedulerPollIntervalMs) && schedulerPollIntervalMs > 0 ? schedulerPollIntervalMs : 5_000,
+    schedulerLeaseTtlMs: Number.isInteger(schedulerLeaseTtlMs) && schedulerLeaseTtlMs >= 1_000 ? schedulerLeaseTtlMs : 30_000,
     ...(providerId !== undefined && providerId !== '' && modelId !== undefined && modelId !== ''
       ? { model: { providerId, modelId, ...(variant === undefined || variant === '' ? {} : { variant }) } }
       : {}),
@@ -281,6 +289,22 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     now: () => clock.now(),
   })
+  const scheduleService = new ScheduleService({
+    clock,
+    ids,
+    topics: store.topics,
+    schedules: store.schedules,
+    runs: store.scheduleRuns,
+    events: store.events,
+    dispatcher: taskSubmission,
+  })
+  const scheduler = config.schedulerEnabled
+    ? new SchedulerLoop(scheduleService, store.schedulerLeases, clock, {
+        ownerId: `${hostname()}:${process.pid}:${clock.now().toString(36)}`,
+        pollIntervalMs: config.schedulerPollIntervalMs,
+        leaseTtlMs: config.schedulerLeaseTtlMs,
+      })
+    : undefined
   const taskLifecycle = new TaskLifecycleService({
     commands,
     taskSubmission,
@@ -345,6 +369,18 @@ async function main(): Promise<void> {
       return sessions.map(topicSessionView)
     },
   }
+  const scheduleHandlers = {
+    listSchedules: (query: { readonly topicId?: string; readonly status?: string }): Promise<readonly ScheduleView[]> =>
+      scheduleService.list(query),
+    getSchedule: (scheduleId: string): Promise<ScheduleDetailView | undefined> => scheduleService.get(scheduleId),
+    createSchedule: (input: CreateScheduleRequest): Promise<ScheduleDetailView> => scheduleService.create(input),
+    updateSchedule: (scheduleId: string, input: UpdateScheduleRequest): Promise<ScheduleDetailView> =>
+      scheduleService.update(scheduleId, input),
+    pauseSchedule: (scheduleId: string): Promise<ScheduleDetailView> => scheduleService.pause(scheduleId),
+    resumeSchedule: (scheduleId: string): Promise<ScheduleDetailView> => scheduleService.resume(scheduleId),
+    runScheduleNow: (scheduleId: string): Promise<ScheduleDetailView> => scheduleService.runNow(scheduleId),
+    listScheduleRuns: (scheduleId: string): Promise<readonly ScheduleRunView[]> => scheduleService.listRuns(scheduleId),
+  }
   const server = new ControlPlaneServer({
     socketPath: config.socketPath,
     ...(await readOptionalToken(join(expandHome(config.tokenFile))).then(token => token === undefined ? {} : { token })),
@@ -352,9 +388,22 @@ async function main(): Promise<void> {
     handlers: service,
     topics: topicHandlers,
     agentTasks,
+    schedules: scheduleHandlers,
     eventStore: store.events,
     clock,
     workerStatus,
+    schedulerStatus: () => {
+      if (scheduler === undefined) return { enabled: false, leader: false, updatedAt: clock.now() }
+      const status = scheduler.status()
+      return {
+        enabled: status.enabled,
+        leader: status.leader,
+        ownerId: status.ownerId,
+        ...(status.lastTickAt === null ? {} : { lastTickAt: status.lastTickAt }),
+        ...(status.lastError === null ? {} : { lastError: status.lastError }),
+        updatedAt: status.updatedAt,
+      }
+    },
     agentStatus,
     artifacts: store.artifacts,
     artifactRoot: workspacePath,
@@ -363,10 +412,17 @@ async function main(): Promise<void> {
     },
   })
   await server.start()
+  if (scheduler !== undefined) {
+    await scheduler.start()
+    process.stdout.write(`she-control-plane scheduler enabled (poll ${config.schedulerPollIntervalMs}ms)\n`)
+  } else {
+    process.stdout.write('she-control-plane scheduler disabled (SHE_SCHEDULER_ENABLED=0)\n')
+  }
   process.stdout.write(`she-control-plane listening on ${config.socketPath}\n`)
 
   const shutdown = async (signal: string) => {
     process.stdout.write(`she-control-plane shutting down (${signal})\n`)
+    await scheduler?.stop()
     await worker?.stop()
     await server.close()
     store.close()

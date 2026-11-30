@@ -18,13 +18,19 @@ import type {
   SandboxStats,
   SandboxView,
   CancelTaskRequest,
+  CreateScheduleRequest,
   RetryTaskRequest,
+  ScheduleDetailView,
+  ScheduleRunView,
+  ScheduleTriggerView,
+  ScheduleView,
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
+  UpdateScheduleRequest,
   UpdateTopicRequest,
 } from '@she/protocol'
 export type {
@@ -36,13 +42,19 @@ export type {
   CreateConversationBindingRequest,
   CreateTopicRequest,
   CancelTaskRequest,
+  CreateScheduleRequest,
   RetryTaskRequest,
+  ScheduleDetailView,
+  ScheduleRunView,
+  ScheduleTriggerView,
+  ScheduleView,
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
+  UpdateScheduleRequest,
   UpdateTopicRequest,
 } from '@she/protocol'
 
@@ -89,7 +101,7 @@ function companionNetworkError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error)
   return new Error(
     `无法连接本地 companion（${companionTargetLabel()}）：${detail}。`
-    + '请确认 companion v0.7.28+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
+    + '请确认 companion v0.7.29+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
   )
 }
 
@@ -139,6 +151,42 @@ async function mutateResult<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string
   }
   if (!response.ok || !payload.ok) throw new Error(payload.error?.message ?? `HTTP ${response.status}: request failed`)
   return payload.value as T
+}
+
+export async function loadSchedules(query: { readonly topicId?: string; readonly status?: string } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {
+  const params = new URLSearchParams()
+  if (query.topicId !== undefined && query.topicId !== '') params.set('topicId', query.topicId)
+  if (query.status !== undefined && query.status !== '') params.set('status', query.status)
+  const suffix = params.size === 0 ? '' : `?${params.toString()}`
+  return await getResult<readonly ScheduleView[]>(`/v1/schedules${suffix}`, signal)
+}
+
+export async function loadSchedule(scheduleId: string, signal?: AbortSignal): Promise<ScheduleDetailView> {
+  return await getResult<ScheduleDetailView>(`/v1/schedules/${encodeURIComponent(scheduleId)}`, signal)
+}
+
+export async function createSchedule(input: CreateScheduleRequest): Promise<ScheduleDetailView> {
+  return await mutateResult<ScheduleDetailView>('POST', '/v1/schedules', input)
+}
+
+export async function updateSchedule(scheduleId: string, input: UpdateScheduleRequest): Promise<ScheduleDetailView> {
+  return await mutateResult<ScheduleDetailView>('PATCH', `/v1/schedules/${encodeURIComponent(scheduleId)}`, input)
+}
+
+export async function pauseSchedule(scheduleId: string): Promise<ScheduleDetailView> {
+  return await mutateResult<ScheduleDetailView>('POST', `/v1/schedules/${encodeURIComponent(scheduleId)}/pause`, {})
+}
+
+export async function resumeSchedule(scheduleId: string): Promise<ScheduleDetailView> {
+  return await mutateResult<ScheduleDetailView>('POST', `/v1/schedules/${encodeURIComponent(scheduleId)}/resume`, {})
+}
+
+export async function runScheduleNow(scheduleId: string): Promise<ScheduleDetailView> {
+  return await mutateResult<ScheduleDetailView>('POST', `/v1/schedules/${encodeURIComponent(scheduleId)}/run-now`, {})
+}
+
+export async function loadScheduleRuns(scheduleId: string, signal?: AbortSignal): Promise<readonly ScheduleRunView[]> {
+  return await getResult<readonly ScheduleRunView[]>(`/v1/schedules/${encodeURIComponent(scheduleId)}/runs`, signal)
 }
 
 export async function loadSnapshot(signal?: AbortSignal): Promise<SnapshotResult> {
@@ -1004,10 +1052,10 @@ export interface CoreUpdateCheck {
 
 export const DEFAULT_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.28'
+export const COMPANION_RELEASE_VERSION = '0.7.29'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.28'
-export const COMPANION_RELEASE_TAG = 'v0.7.28-companion.1'
+export const COMPANION_MIN_VERSION = '0.7.29'
+export const COMPANION_RELEASE_TAG = 'v0.7.29-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const COMPANION_BUNDLE_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/she-companion-${COMPANION_RELEASE_VERSION}.tar.gz`

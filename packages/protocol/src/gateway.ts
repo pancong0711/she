@@ -347,6 +347,15 @@ export interface GatewayWorkerHealth {
   readonly updatedAt: number
 }
 
+export interface GatewaySchedulerHealth {
+  readonly enabled: boolean
+  readonly leader: boolean
+  readonly ownerId?: string
+  readonly lastTickAt?: number
+  readonly lastError?: string
+  readonly updatedAt: number
+}
+
 export interface GatewayHealth {
   readonly status: 'ok' | 'degraded'
   readonly service: 'she-control-plane'
@@ -355,6 +364,7 @@ export interface GatewayHealth {
   readonly capabilities: CapabilitySet
   readonly checkedAt: number
   readonly worker?: GatewayWorkerHealth
+  readonly scheduler?: GatewaySchedulerHealth
 }
 
 export interface GatewayCommandRequest {

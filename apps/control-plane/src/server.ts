@@ -21,6 +21,7 @@ import type {
   GatewayTaskSnapshot,
   GatewayWelcome,
   GatewayWorkerHealth,
+  GatewaySchedulerHealth,
   AgentRuntimeStatus,
   ArtifactListItem,
   AgentDiagnosticsView,
@@ -31,6 +32,10 @@ import type {
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  CreateScheduleRequest,
+  ScheduleDetailView,
+  ScheduleRunView,
+  ScheduleView,
   SheError,
   RetryTaskRequest,
   SubmitTaskRequest,
@@ -40,6 +45,7 @@ import type {
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
   UpdateTopicRequest,
+  UpdateScheduleRequest,
 } from '@she/protocol'
 import {
   CHANNEL_CAPABILITIES_V1,
@@ -83,6 +89,17 @@ export interface AgentTaskManagementHandlers {
   listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
 }
 
+export interface ScheduleManagementHandlers {
+  listSchedules(query: { readonly topicId?: string; readonly status?: string }): Promise<readonly ScheduleView[]>
+  getSchedule(scheduleId: string): Promise<ScheduleDetailView | undefined>
+  createSchedule(input: CreateScheduleRequest): Promise<ScheduleDetailView>
+  updateSchedule(scheduleId: string, input: UpdateScheduleRequest): Promise<ScheduleDetailView>
+  pauseSchedule(scheduleId: string): Promise<ScheduleDetailView>
+  resumeSchedule(scheduleId: string): Promise<ScheduleDetailView>
+  runScheduleNow(scheduleId: string): Promise<ScheduleDetailView>
+  listScheduleRuns(scheduleId: string): Promise<readonly ScheduleRunView[]>
+}
+
 export type GatewayEventMapper = (stored: StoredEvent<SheDomainEvent>) => GatewayServerEvent | undefined
 
 export interface ControlPlaneServerOptions {
@@ -93,6 +110,7 @@ export interface ControlPlaneServerOptions {
   readonly handlers: ControlPlaneHandlers
   readonly topics?: TopicQueryHandlers
   readonly agentTasks?: AgentTaskManagementHandlers
+  readonly schedules?: ScheduleManagementHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
   readonly eventPollIntervalMs?: number
@@ -101,6 +119,7 @@ export interface ControlPlaneServerOptions {
   readonly clock?: Clock
   readonly maxBodyBytes?: number
   readonly workerStatus?: () => Promise<GatewayWorkerHealth> | GatewayWorkerHealth
+  readonly schedulerStatus?: () => Promise<GatewaySchedulerHealth> | GatewaySchedulerHealth
   readonly agentStatus?: () => Promise<AgentRuntimeStatus> | AgentRuntimeStatus
   readonly artifacts?: ArtifactRepository
   readonly artifactRoot?: string
@@ -214,6 +233,7 @@ function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest {
     && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
     && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
     && (value.idempotencyKey === undefined || typeof value.idempotencyKey === 'string')
+    && (value.scheduleId === undefined || typeof value.scheduleId === 'string')
 }
 
 function isUpdateAgentRequest(value: unknown): value is UpdateAgentRegistrationRequest {
@@ -243,6 +263,47 @@ function isCreateSessionRequest(value: unknown): value is CreateAgentSessionRequ
     && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
     && (value.externalSessionId === undefined || typeof value.externalSessionId === 'string')
     && (value.state === undefined || (typeof value.state === 'string' && states.includes(value.state)))
+}
+
+function isScheduleTrigger(value: unknown): value is CreateScheduleRequest['trigger'] {
+  if (!isRecord(value)) return false
+  if (value.type === 'once') return typeof value.at === 'number' && Number.isSafeInteger(value.at)
+  if (value.type === 'interval') {
+    return typeof value.everyMs === 'number' && Number.isSafeInteger(value.everyMs)
+      && (value.startAt === undefined || (typeof value.startAt === 'number' && Number.isSafeInteger(value.startAt)))
+  }
+  if (value.type === 'cron') {
+    return typeof value.expression === 'string' && value.expression.trim() !== ''
+      && typeof value.timezone === 'string' && value.timezone.trim() !== ''
+  }
+  return false
+}
+
+function isCreateScheduleRequest(value: unknown): value is CreateScheduleRequest {
+  if (!isRecord(value)) return false
+  return typeof value.topicId === 'string' && value.topicId.trim() !== ''
+    && typeof value.title === 'string'
+    && typeof value.request === 'string' && value.request.trim() !== ''
+    && isScheduleTrigger(value.trigger)
+    && (value.missedRunPolicy === undefined || value.missedRunPolicy === 'skip' || value.missedRunPolicy === 'run_once')
+    && (value.agentId === undefined || typeof value.agentId === 'string')
+    && (value.agentSessionId === undefined || typeof value.agentSessionId === 'string')
+    && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
+    && (value.priority === undefined || value.priority === 'interactive' || value.priority === 'background' || value.priority === 'batch')
+    && (value.risk === undefined || value.risk === 'read-only' || value.risk === 'workspace-write' || value.risk === 'network')
+}
+
+function isUpdateScheduleRequest(value: unknown): value is UpdateScheduleRequest {
+  if (!isRecord(value)) return false
+  return (value.title === undefined || typeof value.title === 'string')
+    && (value.request === undefined || typeof value.request === 'string')
+    && (value.trigger === undefined || isScheduleTrigger(value.trigger))
+    && (value.missedRunPolicy === undefined || value.missedRunPolicy === 'skip' || value.missedRunPolicy === 'run_once')
+    && (value.agentId === undefined || value.agentId === null || typeof value.agentId === 'string')
+    && (value.agentSessionId === undefined || value.agentSessionId === null || typeof value.agentSessionId === 'string')
+    && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
+    && (value.priority === undefined || value.priority === 'interactive' || value.priority === 'background' || value.priority === 'batch')
+    && (value.risk === undefined || value.risk === 'read-only' || value.risk === 'workspace-write' || value.risk === 'network')
 }
 
 function topicHandlerError(error: unknown): { status: number; error: SheError } {
@@ -435,6 +496,7 @@ export class ControlPlaneServer {
   private readonly handlers: ControlPlaneHandlers
   private readonly topics: TopicQueryHandlers | undefined
   private readonly agentTasks: AgentTaskManagementHandlers | undefined
+  private readonly schedules: ScheduleManagementHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
   private readonly eventPollIntervalMs: number
@@ -443,6 +505,7 @@ export class ControlPlaneServer {
   private readonly clock: Clock
   private readonly maxBodyBytes: number
   private readonly workerStatus: (() => Promise<GatewayWorkerHealth> | GatewayWorkerHealth) | undefined
+  private readonly schedulerStatus: (() => Promise<GatewaySchedulerHealth> | GatewaySchedulerHealth) | undefined
   private readonly agentStatus: (() => Promise<AgentRuntimeStatus> | AgentRuntimeStatus) | undefined
   private readonly artifacts: ArtifactRepository | undefined
   private readonly artifactRoot: string | undefined
@@ -459,6 +522,7 @@ export class ControlPlaneServer {
     this.handlers = options.handlers
     this.topics = options.topics
     this.agentTasks = options.agentTasks
+    this.schedules = options.schedules
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
@@ -467,6 +531,7 @@ export class ControlPlaneServer {
     this.clock = options.clock ?? SYSTEM_CLOCK
     this.maxBodyBytes = options.maxBodyBytes ?? 1_048_576
     this.workerStatus = options.workerStatus
+    this.schedulerStatus = options.schedulerStatus
     this.agentStatus = options.agentStatus
     this.artifacts = options.artifacts
     this.artifactRoot = options.artifactRoot
@@ -511,6 +576,7 @@ export class ControlPlaneServer {
       const url = new URL(request.url ?? '/', 'http://localhost')
       if (request.method === 'GET' && url.pathname === '/v1/health') {
         const worker = this.workerStatus === undefined ? undefined : await this.workerStatus()
+        const scheduler = this.schedulerStatus === undefined ? undefined : await this.schedulerStatus()
         const health: GatewayHealth = {
           status: 'ok',
           service: 'she-control-plane',
@@ -519,6 +585,7 @@ export class ControlPlaneServer {
           capabilities: this.capabilities,
           checkedAt: this.clock.now(),
           ...(worker === undefined ? {} : { worker }),
+          ...(scheduler === undefined ? {} : { scheduler }),
         }
         jsonWrite(response, 200, health)
         return
@@ -737,6 +804,101 @@ export class ControlPlaneServer {
           const agent = await this.agentTasks.updateAgent(decodeURIComponent(agentMatch[1] ?? ''), body)
           if (agent === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent not found')))
           else jsonWrite(response, 200, resultOk(agent))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/v1/schedules') {
+        if (this.schedules === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'schedule management is not configured')))
+          return
+        }
+        const topicId = url.searchParams.get('topicId') ?? undefined
+        const status = url.searchParams.get('status') ?? undefined
+        jsonWrite(response, 200, resultOk(await this.schedules.listSchedules({
+          ...(topicId === undefined ? {} : { topicId }),
+          ...(status === undefined ? {} : { status }),
+        })))
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/schedules') {
+        if (this.schedules === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'schedule management is not configured')))
+          return
+        }
+        const body = await this.readJson(request)
+        if (!isCreateScheduleRequest(body)) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid create schedule request')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.schedules.createSchedule(body)))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
+      const scheduleActionMatch = /^\/v1\/schedules\/([^/]+)\/(pause|resume|run-now)$/.exec(url.pathname)
+      if (request.method === 'POST' && scheduleActionMatch !== null) {
+        if (this.schedules === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'schedule management is not configured')))
+          return
+        }
+        try {
+          const scheduleId = decodeURIComponent(scheduleActionMatch[1] ?? '')
+          const action = scheduleActionMatch[2]
+          const value = action === 'pause'
+            ? await this.schedules.pauseSchedule(scheduleId)
+            : action === 'resume'
+              ? await this.schedules.resumeSchedule(scheduleId)
+              : await this.schedules.runScheduleNow(scheduleId)
+          jsonWrite(response, 200, resultOk(value))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
+      const scheduleRunsMatch = /^\/v1\/schedules\/([^/]+)\/runs$/.exec(url.pathname)
+      if (request.method === 'GET' && scheduleRunsMatch !== null) {
+        if (this.schedules === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'schedule management is not configured')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.schedules.listScheduleRuns(decodeURIComponent(scheduleRunsMatch[1] ?? ''))))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
+      const scheduleDetailMatch = /^\/v1\/schedules\/([^/]+)$/.exec(url.pathname)
+      if (request.method === 'GET' && scheduleDetailMatch !== null) {
+        if (this.schedules === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'schedule management is not configured')))
+          return
+        }
+        const schedule = await this.schedules.getSchedule(decodeURIComponent(scheduleDetailMatch[1] ?? ''))
+        if (schedule === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'schedule not found')))
+        else jsonWrite(response, 200, resultOk(schedule))
+        return
+      }
+      if (request.method === 'PATCH' && scheduleDetailMatch !== null) {
+        if (this.schedules === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'schedule management is not configured')))
+          return
+        }
+        const body = await this.readJson(request)
+        if (!isUpdateScheduleRequest(body)) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid update schedule request')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.schedules.updateSchedule(decodeURIComponent(scheduleDetailMatch[1] ?? ''), body)))
         } catch (error) {
           const mapped = topicHandlerError(error)
           jsonWrite(response, mapped.status, resultErr(mapped.error))

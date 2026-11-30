@@ -14,6 +14,12 @@ import type {
   EventStoreBounds,
   SheDomainEvent,
   StoredEvent,
+  Schedule,
+  ScheduleRepository,
+  SchedulerLease,
+  SchedulerLeaseRepository,
+  ScheduleRun,
+  ScheduleRunRepository,
   Task,
   TaskLease,
   LeaseRepository,
@@ -299,5 +305,84 @@ export class InMemoryTaskRequestStore implements TaskRequestStore {
 
   async delete(taskId: string): Promise<void> {
     this.requests.delete(taskId)
+  }
+}
+
+
+export class InMemoryScheduleRepository implements ScheduleRepository {
+  private readonly schedules = new Map<string, Schedule>()
+
+  async get(id: string): Promise<Schedule | undefined> {
+    return this.schedules.get(id)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly Schedule[]> {
+    return [...this.schedules.values()]
+      .filter(schedule => schedule.topicId === topicId)
+      .sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async listAll(): Promise<readonly Schedule[]> {
+    return [...this.schedules.values()].sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async listDue(at: number): Promise<readonly Schedule[]> {
+    return [...this.schedules.values()]
+      .filter(schedule => schedule.status === 'active' && schedule.nextRunAt !== null && schedule.nextRunAt <= at)
+      .sort((left, right) => (left.nextRunAt ?? 0) - (right.nextRunAt ?? 0))
+  }
+
+  async save(schedule: Schedule): Promise<void> {
+    this.schedules.set(schedule.id, schedule)
+  }
+}
+
+export class InMemoryScheduleRunRepository implements ScheduleRunRepository {
+  private readonly runs = new Map<string, ScheduleRun>()
+
+  async get(id: string): Promise<ScheduleRun | undefined> {
+    return this.runs.get(id)
+  }
+
+  async findByOccurrence(scheduleId: string, scheduledFor: number): Promise<ScheduleRun | undefined> {
+    return [...this.runs.values()].find(run => run.scheduleId === scheduleId && run.scheduledFor === scheduledFor)
+  }
+
+  async listBySchedule(scheduleId: string, limit = 100): Promise<readonly ScheduleRun[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid schedule run limit: ${limit}`)
+    return [...this.runs.values()]
+      .filter(run => run.scheduleId === scheduleId)
+      .sort((left, right) => right.scheduledFor - left.scheduledFor || right.createdAt - left.createdAt)
+      .slice(0, limit)
+  }
+
+  async claim(run: ScheduleRun): Promise<{ readonly run: ScheduleRun; readonly created: boolean }> {
+    const existing = await this.findByOccurrence(run.scheduleId, run.scheduledFor)
+    if (existing !== undefined) return { run: existing, created: false }
+    this.runs.set(run.id, run)
+    return { run, created: true }
+  }
+
+  async save(run: ScheduleRun): Promise<void> {
+    this.runs.set(run.id, run)
+  }
+}
+
+export class InMemorySchedulerLeaseRepository implements SchedulerLeaseRepository {
+  private readonly leases = new Map<string, SchedulerLease>()
+
+  async get(id: string): Promise<SchedulerLease | undefined> {
+    return this.leases.get(id)
+  }
+
+  async tryAcquire(lease: SchedulerLease, at: number): Promise<boolean> {
+    const current = this.leases.get(lease.id)
+    if (current !== undefined && current.ownerId !== lease.ownerId && current.expiresAt > at) return false
+    this.leases.set(lease.id, lease)
+    return true
+  }
+
+  async delete(id: string): Promise<void> {
+    this.leases.delete(id)
   }
 }

@@ -238,6 +238,51 @@ async function harness() {
       },
       async listSessions() { return topicDetail.sessions },
     },
+    schedules: {
+      async listSchedules() {
+        return [{
+          id: 'schedule-1', topicId: 'topic-1', topicTitle: 'Topic 1', title: 'Daily', request: 'do it',
+          status: 'active' as const,
+          trigger: { type: 'cron' as const, expression: '0 9 * * *', timezone: 'UTC' },
+          missedRunPolicy: 'run_once' as const, sessionMode: 'new' as const,
+          priority: 'background' as const, risk: 'workspace-write' as const,
+          nextRunAt: 1_700_000_000_000, lastRunAt: null, lastTaskId: null, lastError: null,
+          createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, completedAt: null,
+        }]
+      },
+      async getSchedule(scheduleId: string) {
+        if (scheduleId !== 'schedule-1') return undefined
+        const schedule = (await this.listSchedules())[0]!
+        return {
+          schedule,
+          runs: [{
+            id: 'run-1', scheduleId, scheduledFor: 1_699_999_000_000, cause: 'scheduled' as const,
+            status: 'dispatched' as const, taskId: 'task-1', error: null, createdAt: 1_700_000_000_000,
+            updatedAt: 1_700_000_000_000,
+          }],
+        }
+      },
+      async createSchedule(input) {
+        const schedule = (await this.listSchedules())[0]!
+        return { schedule: { ...schedule, id: 'schedule-created', title: input.title }, runs: [] }
+      },
+      async updateSchedule(scheduleId) {
+        return (await this.getSchedule(scheduleId))!
+      },
+      async pauseSchedule(scheduleId) {
+        const detail = (await this.getSchedule(scheduleId))!
+        return { ...detail, schedule: { ...detail.schedule, status: 'paused' as const } }
+      },
+      async resumeSchedule(scheduleId) {
+        return (await this.getSchedule(scheduleId))!
+      },
+      async runScheduleNow(scheduleId) {
+        return (await this.getSchedule(scheduleId))!
+      },
+      async listScheduleRuns(scheduleId) {
+        return (await this.getSchedule(scheduleId))?.runs ?? []
+      },
+    },
     eventStore,
     workerStatus: () => ({ enabled: true, state: 'idle', updatedAt: 1_700_000_000_000 }),
     agentStatus: () => agentStatus,
@@ -443,4 +488,22 @@ describe('control-plane gateway.v1 server', () => {
     expect(next.value).toMatchObject({ type: 'task', event: { cursor: 'evt:3' } })
     await iterator.return?.()
   })
+  it('serves schedule management and run history through the client', async () => {
+    const { client } = await harness()
+    const schedules = await client.schedules()
+    expect(schedules).toMatchObject([{ id: 'schedule-1', title: 'Daily' }])
+    const detail = await client.schedule('schedule-1')
+    expect(detail.runs).toMatchObject([{ id: 'run-1', taskId: 'task-1', status: 'dispatched' }])
+    const created = await client.createSchedule({
+      topicId: 'topic-1',
+      title: 'Created schedule',
+      request: 'do it',
+      trigger: { type: 'cron', expression: '0 9 * * *', timezone: 'UTC' },
+    })
+    expect(created.schedule).toMatchObject({ id: 'schedule-created', title: 'Created schedule' })
+    const paused = await client.pauseSchedule('schedule-1')
+    expect(paused.schedule.status).toBe('paused')
+    expect(await client.scheduleRuns('schedule-1')).toHaveLength(1)
+  })
+
 })

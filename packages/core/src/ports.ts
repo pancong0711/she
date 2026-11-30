@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentRegistration, AgentSession, Artifact, ArtifactId, ConversationBinding, Task, TaskId, Topic, TopicId } from './domain.js'
+import type { AgentRegistration, AgentSession, Artifact, ArtifactId, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicId } from './domain.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -49,6 +49,31 @@ export interface TaskRepository {
   listAll(): Promise<readonly Task[]>
   nextSeq(topicId: TopicId): Promise<number>
   save(task: Task): Promise<void>
+}
+
+export interface ScheduleRepository {
+  get(id: string): Promise<Schedule | undefined>
+  listByTopic(topicId: TopicId): Promise<readonly Schedule[]>
+  listAll(): Promise<readonly Schedule[]>
+  /** Active schedules whose next occurrence is due at or before `at`. */
+  listDue(at: number): Promise<readonly Schedule[]>
+  save(schedule: Schedule): Promise<void>
+}
+
+export interface ScheduleRunRepository {
+  get(id: string): Promise<ScheduleRun | undefined>
+  findByOccurrence(scheduleId: string, scheduledFor: number): Promise<ScheduleRun | undefined>
+  listBySchedule(scheduleId: string, limit?: number): Promise<readonly ScheduleRun[]>
+  /** Atomically create a run unless one already exists for this schedule occurrence. */
+  claim(run: ScheduleRun): Promise<{ readonly run: ScheduleRun; readonly created: boolean }>
+  save(run: ScheduleRun): Promise<void>
+}
+
+export interface SchedulerLeaseRepository {
+  get(id: string): Promise<SchedulerLease | undefined>
+  /** Atomically acquire/renew if free, expired, or already owned by `ownerId`. */
+  tryAcquire(lease: SchedulerLease, at: number): Promise<boolean>
+  delete(id: string): Promise<void>
 }
 
 export interface ArtifactRepository {

@@ -27,6 +27,19 @@ export class TaskSubmissionService {
   async submit(input: SubmitTaskRequest): Promise<SubmitTaskResponse> {
     const request = input.request.trim()
     if (request === '') throw new TopicManagementError('invalid_request', 'request must not be empty')
+    const idempotencyKey = input.idempotencyKey?.trim() || undefined
+    if (idempotencyKey !== undefined) {
+      const existing = await this.deps.tasks.findByIdempotencyKey(idempotencyKey)
+      if (existing !== undefined) {
+        return {
+          task: topicTaskView(existing),
+          topicId: existing.topicId,
+          ...(existing.agentSessionId === null ? {} : { agentSessionId: existing.agentSessionId }),
+          sessionMode: existing.sessionMode ?? input.sessionMode ?? 'new',
+          deduplicated: true,
+        }
+      }
+    }
     const explicitTopicId = input.topicId?.trim() || undefined
     const conversationKey = input.conversationKey?.trim() || undefined
     if (explicitTopicId === undefined && conversationKey === undefined) {
@@ -100,7 +113,8 @@ export class TaskSubmissionService {
       sessionMode,
       ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
       ...(input.title === undefined ? {} : { title: input.title }),
-      ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+      ...(input.scheduleId === undefined ? {} : { scheduleId: input.scheduleId }),
     })
 
     return {

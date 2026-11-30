@@ -134,6 +134,8 @@ export interface SubmitTaskRequest {
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
   readonly sandboxName?: string
   readonly idempotencyKey?: string
+  /** Set by the scheduler so the generated task remains traceable to its schedule. */
+  readonly scheduleId?: string
 }
 
 export interface UpdateAgentRegistrationRequest {
@@ -209,4 +211,94 @@ export interface AgentDiagnosticsView {
   readonly models: readonly AgentModelOptionView[]
   readonly checks: readonly AgentDiagnosticCheckView[]
   readonly checkedAt: number
+}
+
+
+export type ScheduleStatusView = 'active' | 'paused' | 'completed'
+export type ScheduleMissedRunPolicyView = 'skip' | 'run_once'
+export type ScheduleRunStatusView = 'claimed' | 'dispatched' | 'failed' | 'skipped'
+
+export interface ScheduleOnceTriggerView {
+  readonly type: 'once'
+  readonly at: number
+}
+
+export interface ScheduleIntervalTriggerView {
+  readonly type: 'interval'
+  readonly everyMs: number
+  readonly startAt?: number
+}
+
+export interface ScheduleCronTriggerView {
+  readonly type: 'cron'
+  readonly expression: string
+  readonly timezone: string
+}
+
+export type ScheduleTriggerView = ScheduleOnceTriggerView | ScheduleIntervalTriggerView | ScheduleCronTriggerView
+
+export interface ScheduleView {
+  readonly id: string
+  readonly topicId: string
+  readonly topicTitle?: string
+  readonly title: string
+  readonly request: string
+  readonly status: ScheduleStatusView
+  readonly trigger: ScheduleTriggerView
+  readonly missedRunPolicy: ScheduleMissedRunPolicyView
+  readonly agentId?: string
+  readonly agentSessionId?: string
+  readonly sessionMode: 'new' | 'reuse' | 'resume'
+  readonly priority: 'interactive' | 'background' | 'batch'
+  readonly risk: 'read-only' | 'workspace-write' | 'network'
+  readonly nextRunAt: number | null
+  readonly lastRunAt: number | null
+  readonly lastTaskId: string | null
+  readonly lastError: string | null
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly completedAt: number | null
+}
+
+export interface ScheduleRunView {
+  readonly id: string
+  readonly scheduleId: string
+  readonly scheduledFor: number
+  readonly cause: 'scheduled' | 'manual'
+  readonly status: ScheduleRunStatusView
+  readonly taskId: string | null
+  readonly error: string | null
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface ScheduleDetailView {
+  readonly schedule: ScheduleView
+  readonly runs: readonly ScheduleRunView[]
+}
+
+export interface CreateScheduleRequest {
+  readonly topicId: string
+  readonly title: string
+  readonly request: string
+  readonly trigger: ScheduleTriggerView
+  readonly missedRunPolicy?: ScheduleMissedRunPolicyView
+  readonly agentId?: string
+  readonly agentSessionId?: string
+  readonly sessionMode?: 'new' | 'reuse' | 'resume'
+  readonly priority?: 'interactive' | 'background' | 'batch'
+  readonly risk?: 'read-only' | 'workspace-write' | 'network'
+}
+
+/** Patch fields; `null` clears optional target fields. */
+export interface UpdateScheduleRequest {
+  readonly title?: string
+  readonly request?: string
+  readonly trigger?: ScheduleTriggerView
+  readonly missedRunPolicy?: ScheduleMissedRunPolicyView
+  readonly agentId?: string | null
+  readonly agentSessionId?: string | null
+  readonly sessionMode?: 'new' | 'reuse' | 'resume'
+  readonly priority?: 'interactive' | 'background' | 'batch'
+  readonly risk?: 'read-only' | 'workspace-write' | 'network'
 }

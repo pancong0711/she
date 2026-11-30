@@ -6,9 +6,17 @@ export type TopicId = string
 export type TaskId = string
 export type AttemptId = string
 export type ArtifactId = string
+export type ScheduleId = string
+export type ScheduleRunId = string
 
 export type TopicStatus = 'active' | 'paused' | 'archived'
 export type TopicConcurrencyPolicy = 'serial' | 'per-agent' | 'per-session' | 'parallel'
+
+export type ScheduleStatus = 'active' | 'paused' | 'completed'
+export type ScheduleTriggerKind = 'once' | 'interval' | 'cron'
+export type ScheduleMissedRunPolicy = 'skip' | 'run_once'
+export type ScheduleRunStatus = 'claimed' | 'dispatched' | 'failed' | 'skipped'
+export type ScheduleRunCause = 'scheduled' | 'manual'
 
 export type TaskStatus =
   | 'queued'
@@ -184,4 +192,75 @@ export interface SandboxInstance {
   readonly state: SandboxInstanceState
   readonly createdAt: number
   readonly updatedAt: number
+}
+
+
+export interface ScheduleOnceTrigger {
+  readonly type: 'once'
+  /** Absolute epoch milliseconds. */
+  readonly at: number
+}
+
+export interface ScheduleIntervalTrigger {
+  readonly type: 'interval'
+  readonly everyMs: number
+  /** Optional first run; defaults to schedule creation time + everyMs. */
+  readonly startAt?: number
+}
+
+export interface ScheduleCronTrigger {
+  readonly type: 'cron'
+  /** Standard five-field cron expression (minute hour day-of-month month day-of-week). */
+  readonly expression: string
+  /** IANA timezone name. Defaults to UTC. */
+  readonly timezone: string
+}
+
+export type ScheduleTrigger = ScheduleOnceTrigger | ScheduleIntervalTrigger | ScheduleCronTrigger
+
+/** A durable schedule that dispatches standard SHE tasks. */
+export interface Schedule {
+  readonly id: ScheduleId
+  readonly topicId: TopicId
+  readonly title: string
+  /** Full prompt retained because it must be replayed on every scheduled run. */
+  readonly request: string
+  readonly status: ScheduleStatus
+  readonly trigger: ScheduleTrigger
+  readonly missedRunPolicy: ScheduleMissedRunPolicy
+  readonly agentId?: string
+  readonly agentSessionId?: string
+  readonly sessionMode: 'new' | 'reuse' | 'resume'
+  readonly priority: TaskPriority
+  readonly risk: TaskRisk
+  readonly nextRunAt: number | null
+  readonly lastRunAt: number | null
+  readonly lastTaskId: string | null
+  readonly lastError: string | null
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly completedAt: number | null
+}
+
+/** One attempted or intentionally skipped occurrence of a schedule. */
+export interface ScheduleRun {
+  readonly id: ScheduleRunId
+  readonly scheduleId: ScheduleId
+  readonly scheduledFor: number
+  readonly cause: ScheduleRunCause
+  readonly status: ScheduleRunStatus
+  readonly taskId: string | null
+  readonly error: string | null
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+/** Exclusive lease used by one scheduler leader process. */
+export interface SchedulerLease {
+  readonly id: string
+  readonly ownerId: string
+  readonly acquiredAt: number
+  readonly heartbeatAt: number
+  readonly expiresAt: number
+  readonly ttlMs: number
 }

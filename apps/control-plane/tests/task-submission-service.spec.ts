@@ -111,4 +111,28 @@ describe('TaskSubmissionService', () => {
       request: 'should fail', conversationKey: 'pwa:local', agentId: 'sandbox:missing:opencode', sessionMode: 'new',
     })).rejects.toMatchObject({ code: 'not_found' })
   })
+  it('deduplicates task submission before creating another agent session', async () => {
+    const { service, sessions } = harness()
+    const input = {
+      request: 'scheduled work', conversationKey: 'pwa:local', agentId: sandboxAgent.id,
+      sessionMode: 'new' as const, idempotencyKey: 'schedule:s1:123',
+    }
+    const first = await service.submit(input)
+    const second = await service.submit(input)
+    expect(second.deduplicated).toBe(true)
+    expect(second.task.taskId).toBe(first.task.taskId)
+    expect(second.agentSessionId).toBe(first.agentSessionId)
+    expect(await sessions.listByTopic(first.topicId)).toHaveLength(1)
+    expect(await service.submit({ ...input, scheduleId: 'schedule-1' })).toMatchObject({ deduplicated: true })
+  })
+
+  it('persists scheduleId on the standard task and keeps idempotency stable', async () => {
+    const { service, tasks } = harness()
+    const result = await service.submit({
+      request: 'scheduled task', conversationKey: 'pwa:local', agentId: sandboxAgent.id,
+      sessionMode: 'new', idempotencyKey: 'schedule:s1:1000', scheduleId: 'schedule-1',
+    })
+    expect((await tasks.get(result.task.taskId))?.scheduleId).toBe('schedule-1')
+  })
+
 })

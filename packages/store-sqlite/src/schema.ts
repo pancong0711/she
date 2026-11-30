@@ -195,4 +195,64 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON agent_registrations(runtime, updated_at);
     `,
   },
+  {
+    version: 5,
+    name: 'durable schedules and scheduler leases',
+    sql: `
+      CREATE TABLE IF NOT EXISTS schedules (
+        id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        request_text TEXT NOT NULL,
+        status TEXT NOT NULL,
+        trigger_kind TEXT NOT NULL,
+        cron_expression TEXT,
+        timezone TEXT,
+        interval_ms INTEGER,
+        run_at INTEGER,
+        start_at INTEGER,
+        missed_run_policy TEXT NOT NULL,
+        agent_id TEXT,
+        agent_session_id TEXT,
+        session_mode TEXT NOT NULL,
+        priority TEXT NOT NULL,
+        risk TEXT NOT NULL,
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_task_id TEXT,
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        completed_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_schedules_due
+        ON schedules(status, next_run_at);
+      CREATE INDEX IF NOT EXISTS idx_schedules_topic
+        ON schedules(topic_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS schedule_runs (
+        id TEXT PRIMARY KEY,
+        schedule_id TEXT NOT NULL,
+        scheduled_for INTEGER NOT NULL,
+        cause TEXT NOT NULL,
+        status TEXT NOT NULL,
+        task_id TEXT,
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(schedule_id, scheduled_for)
+      );
+      CREATE INDEX IF NOT EXISTS idx_schedule_runs_schedule
+        ON schedule_runs(schedule_id, scheduled_for DESC);
+
+      CREATE TABLE IF NOT EXISTS scheduler_leases (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        acquired_at INTEGER NOT NULL,
+        heartbeat_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        ttl_ms INTEGER NOT NULL
+      );
+    `,
+  },
 ]

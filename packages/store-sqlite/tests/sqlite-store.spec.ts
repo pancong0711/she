@@ -53,7 +53,7 @@ describe('SQLite store', () => {
       request: 'persist me',
       idempotencyKey: 'idem-persist',
     })
-    expect(first.schemaVersion()).toBe(4)
+    expect(first.schemaVersion()).toBe(5)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -65,7 +65,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(4)
+    expect(second.schemaVersion()).toBe(5)
     second.close()
   })
 
@@ -74,7 +74,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(4)
+    expect(store.schemaVersion()).toBe(5)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -264,4 +264,75 @@ describe('SQLite store', () => {
     const events = new InMemoryEventStore()
     expect(events).toBeDefined()
   })
+  it('persists schedules, occurrence history and scheduler leader leases across reopen', async () => {
+    const path = await databasePath()
+    const now = 1_700_000_000_000
+    const first = SqliteStore.open(path)
+    await first.schedules.save({
+      id: 'schedule-1',
+      topicId: 'topic-1',
+      title: 'Daily report',
+      request: 'write report',
+      status: 'active',
+      trigger: { type: 'cron', expression: '0 9 * * *', timezone: 'Asia/Shanghai' },
+      missedRunPolicy: 'run_once',
+      agentId: 'host:opencode-default',
+      sessionMode: 'new',
+      priority: 'background',
+      risk: 'workspace-write',
+      nextRunAt: now + 60_000,
+      lastRunAt: null,
+      lastTaskId: null,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+    })
+    const claimed = await first.scheduleRuns.claim({
+      id: 'run-1',
+      scheduleId: 'schedule-1',
+      scheduledFor: now + 60_000,
+      cause: 'scheduled',
+      status: 'dispatched',
+      taskId: 'task-1',
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    expect(claimed.created).toBe(true)
+    const duplicate = await first.scheduleRuns.claim({
+      id: 'run-2',
+      scheduleId: 'schedule-1',
+      scheduledFor: now + 60_000,
+      cause: 'scheduled',
+      status: 'claimed',
+      taskId: null,
+      error: null,
+      createdAt: now + 1,
+      updatedAt: now + 1,
+    })
+    expect(duplicate.created).toBe(false)
+    expect(duplicate.run.id).toBe('run-1')
+    expect(await first.schedulerLeases.tryAcquire({
+      id: 'scheduler:leader', ownerId: 'core-a', acquiredAt: now,
+      heartbeatAt: now, expiresAt: now + 30_000, ttlMs: 30_000,
+    }, now)).toBe(true)
+    expect(await first.schedulerLeases.tryAcquire({
+      id: 'scheduler:leader', ownerId: 'core-b', acquiredAt: now,
+      heartbeatAt: now, expiresAt: now + 30_000, ttlMs: 30_000,
+    }, now + 1)).toBe(false)
+    first.close()
+
+    const reopened = SqliteStore.open(path)
+    expect(await reopened.schedules.get('schedule-1')).toMatchObject({
+      title: 'Daily report',
+      trigger: { type: 'cron', expression: '0 9 * * *', timezone: 'Asia/Shanghai' },
+    })
+    expect(await reopened.scheduleRuns.findByOccurrence('schedule-1', now + 60_000)).toMatchObject({
+      id: 'run-1', status: 'dispatched', taskId: 'task-1',
+    })
+    expect(await reopened.schedulerLeases.get('scheduler:leader')).toMatchObject({ ownerId: 'core-a' })
+    reopened.close()
+  })
+
 })

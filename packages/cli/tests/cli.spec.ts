@@ -117,4 +117,60 @@ describe('she CLI', () => {
     })
   })
 
+  it('lists schedules and creates a cron schedule with versioned JSON output', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-cli-schedule-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const socketPath = join(root, 'control.sock')
+    const schedule = {
+      id: 'schedule-1', topicId: 'topic-1', title: 'Daily', request: 'do it',
+      status: 'active' as const,
+      trigger: { type: 'cron' as const, expression: '0 9 * * *', timezone: 'UTC' },
+      missedRunPolicy: 'run_once' as const, sessionMode: 'new' as const,
+      priority: 'background' as const, risk: 'workspace-write' as const,
+      nextRunAt: 1_700_000_000_000, lastRunAt: null, lastTaskId: null, lastError: null,
+      createdAt: 1, updatedAt: 1, completedAt: null,
+    }
+    const server = new ControlPlaneServer({
+      socketPath,
+      serverVersion: 'test',
+      handlers: {
+        async command() { throw new Error('not used') },
+        async message() { throw new Error('not used') },
+        async interaction() { throw new Error('not used') },
+        async snapshot() { return { protocolVersion: 'gateway.v1', generatedAt: 1, cursor: null, tasks: [] } },
+      },
+      schedules: {
+        async listSchedules() { return [schedule] },
+        async getSchedule(id: string) { return id === schedule.id ? { schedule, runs: [] } : undefined },
+        async createSchedule(input) {
+          return { schedule: { ...schedule, id: 'schedule-created', title: input.title }, runs: [] }
+        },
+        async updateSchedule() { throw new Error('not used') },
+        async pauseSchedule() { throw new Error('not used') },
+        async resumeSchedule() { throw new Error('not used') },
+        async runScheduleNow() { throw new Error('not used') },
+        async listScheduleRuns() { return [] },
+      },
+      eventStore: new InMemoryEventStore(),
+    })
+    await server.start()
+    cleanup.push(() => server.close())
+
+    const listed = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json', 'schedule', 'list',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(listed.stdout)).toMatchObject({
+      ok: true, command: 'schedule.list', data: [{ id: 'schedule-1', title: 'Daily' }],
+    })
+
+    const created = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json', 'schedule', 'create',
+      '--topic', 'topic-1', '--title', 'Created', '--prompt', 'do scheduled work',
+      '--cron', '0 9 * * *', '--timezone', 'UTC',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(created.stdout)).toMatchObject({
+      ok: true, command: 'schedule.create', data: { schedule: { id: 'schedule-created', title: 'Created' } },
+    })
+  })
+
 })

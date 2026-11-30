@@ -53,6 +53,9 @@ SHE_CONTROL_SOCKET
 SHE_DB_PATH
 SHE_TOKEN_FILE
 SHE_VERSION
+SHE_SCHEDULER_ENABLED
+SHE_SCHEDULER_POLL_MS
+SHE_SCHEDULER_LEASE_TTL_MS
 ```
 
 ## 3. Endpoints
@@ -66,6 +69,14 @@ SHE_VERSION
 | GET | `/v1/snapshot` | cursor 过期或重连后的只读状态重建 |
 | GET | `/v1/agents` | OpenCode health、worker 配置和 workspace 授权只读视图 |
 | GET | `/v1/agent-registry` | 可路由 host/sandbox Agent 实例 |
+| GET | `/v1/schedules` | 按 topicId/status 查询 Schedule |
+| POST | `/v1/schedules` | 创建 once/interval/cron Schedule |
+| GET | `/v1/schedules/:id` | Schedule 详情与 run history |
+| PATCH | `/v1/schedules/:id` | 更新 Schedule 字段 |
+| POST | `/v1/schedules/:id/pause` | 暂停 Schedule |
+| POST | `/v1/schedules/:id/resume` | 恢复 Schedule |
+| POST | `/v1/schedules/:id/run-now` | 立即派发一次标准 Task |
+| GET | `/v1/schedules/:id/runs` | Schedule occurrence 历史 |
 | PATCH | `/v1/agents/:id` | 更新 Agent 显示名与启用状态 |
 | POST | `/v1/agents/:id/health` | 强制刷新单个 Agent health |
 | GET | `/v1/agents/:id/diagnostics` | endpoint/credential/model/health 诊断（不含 secret） |
@@ -151,7 +162,7 @@ workspace 只读视图不会修改权限。root、home 本身会标记 `leafAuth
 - 默认命令 help/list/status/submit/cancel；
 - 环境配置解析。
 
-当前全仓测试：`pnpm test` **45/45**。
+当前全仓测试：`pnpm test` **53 files / 199 tests**（以实际输出为准）。
 
 ## 7. systemd user service 草案
 

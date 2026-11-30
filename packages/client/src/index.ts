@@ -27,13 +27,18 @@ import type {
   CreateConversationBindingRequest,
   CreateTopicRequest,
   CancelTaskRequest,
+  CreateScheduleRequest,
   RetryTaskRequest,
+  ScheduleDetailView,
+  ScheduleRunView,
+  ScheduleView,
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
+  UpdateScheduleRequest,
   UpdateTopicRequest,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
@@ -267,6 +272,50 @@ export class SheClient {
     const suffix = params.size === 0 ? '' : `?${params.toString()}`
     const response = await this.requestJson<unknown>('GET', `/v1/sessions${suffix}`, undefined, signal)
     return unwrapResult<readonly AgentSessionView[]>(response, 'agent session list failed')
+  }
+
+  async schedules(query: { readonly topicId?: string; readonly status?: string } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {
+    const params = new URLSearchParams()
+    if (query.topicId !== undefined) params.set('topicId', query.topicId)
+    if (query.status !== undefined) params.set('status', query.status)
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/schedules${suffix}`, undefined, signal)
+    return unwrapResult<readonly ScheduleView[]>(response, 'schedule list failed')
+  }
+
+  async schedule(scheduleId: string, signal?: AbortSignal): Promise<ScheduleDetailView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/schedules/${encodeURIComponent(scheduleId)}`, undefined, signal)
+    return unwrapResult<ScheduleDetailView>(response, 'schedule detail failed')
+  }
+
+  async createSchedule(input: CreateScheduleRequest, signal?: AbortSignal): Promise<ScheduleDetailView> {
+    const response = await this.requestJson<unknown>('POST', '/v1/schedules', input, signal)
+    return unwrapResult<ScheduleDetailView>(response, 'schedule create failed')
+  }
+
+  async updateSchedule(scheduleId: string, input: UpdateScheduleRequest, signal?: AbortSignal): Promise<ScheduleDetailView> {
+    const response = await this.requestJson<unknown>('PATCH', `/v1/schedules/${encodeURIComponent(scheduleId)}`, input, signal)
+    return unwrapResult<ScheduleDetailView>(response, 'schedule update failed')
+  }
+
+  async pauseSchedule(scheduleId: string, signal?: AbortSignal): Promise<ScheduleDetailView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/schedules/${encodeURIComponent(scheduleId)}/pause`, {}, signal)
+    return unwrapResult<ScheduleDetailView>(response, 'schedule pause failed')
+  }
+
+  async resumeSchedule(scheduleId: string, signal?: AbortSignal): Promise<ScheduleDetailView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/schedules/${encodeURIComponent(scheduleId)}/resume`, {}, signal)
+    return unwrapResult<ScheduleDetailView>(response, 'schedule resume failed')
+  }
+
+  async runScheduleNow(scheduleId: string, signal?: AbortSignal): Promise<ScheduleDetailView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/schedules/${encodeURIComponent(scheduleId)}/run-now`, {}, signal)
+    return unwrapResult<ScheduleDetailView>(response, 'schedule run-now failed')
+  }
+
+  async scheduleRuns(scheduleId: string, signal?: AbortSignal): Promise<readonly ScheduleRunView[]> {
+    const response = await this.requestJson<unknown>('GET', `/v1/schedules/${encodeURIComponent(scheduleId)}/runs`, undefined, signal)
+    return unwrapResult<readonly ScheduleRunView[]>(response, 'schedule runs failed')
   }
 
   async submitTask(input: SubmitTaskRequest, signal?: AbortSignal): Promise<SubmitTaskResponse> {

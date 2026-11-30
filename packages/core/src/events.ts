@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -79,6 +79,30 @@ export interface TaskAgentEventPayload {
   readonly event: AgentEvent
 }
 
+export interface ScheduleCreatedPayload {
+  readonly scheduleId: string
+  readonly topicId: string
+  readonly triggerKind: string
+  readonly nextRunAt: number | null
+}
+
+export interface ScheduleUpdatedPayload {
+  readonly scheduleId: string
+  readonly topicId: string
+  readonly status: string
+  readonly changedFields: readonly string[]
+}
+
+export interface ScheduleRunEventPayload {
+  readonly scheduleId: string
+  readonly runId: string
+  readonly scheduledFor: number
+  readonly cause: string
+  readonly status: string
+  readonly taskId?: string
+  readonly error?: string
+}
+
 export type TaskEvent =
   | DomainEvent<'task.enqueued', TaskEnqueuedPayload>
   | DomainEvent<'task.status_changed', TaskStatusChangedPayload>
@@ -90,7 +114,11 @@ export type TopicEvent =
   | DomainEvent<'conversation_binding.changed', ConversationBindingChangedPayload>
   | DomainEvent<'agent_session.changed', AgentSessionChangedPayload>
 export type ArtifactEvent = DomainEvent<'artifact.created', ArtifactCreatedPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent
+export type ScheduleEvent =
+  | DomainEvent<'schedule.created', ScheduleCreatedPayload>
+  | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
+  | DomainEvent<'schedule.run', ScheduleRunEventPayload>
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]
