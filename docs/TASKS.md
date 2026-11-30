@@ -245,3 +245,5 @@
 - 2026-11-30：完成 Topic 只读管理链路：`@she/protocol` 增加 Topic/Binding/Session views；control-plane 新增 `/v1/topics`、topic detail、bindings、sessions；`@she/client` 增加 topics/topic/topicSessions/topicBindings；PWA 增加 Topics 页和 Topic 详情基础展示；新增只读 `she` CLI（status/topic/session/task/agent/sandbox）。Vitest 44 files / 150 tests。
 - 2026-11-30：准备 companion 0.7.20 / core 0.3.6：发布 Topic 只读 API、PWA Topics 页、只读 she CLI 和 SQLite v3 基础模型。
 - 2026-11-30：修复 sandbox 创建时 Docker 镜像拉取被固定 20s 超时误杀：broker 现在先显式 pull（默认 600s，可 SHE_DOCKER_PULL_TIMEOUT_MS 覆盖），再 docker run --pull=never；错误详情携带 stderr 尾部。新增 fake docker 回归测试。准备 core 0.3.7。
+- 2026-11-30：澄清 Sandbox 表单三层语义（agent/system、镜像预设、镜像源），并为 `she-sandbox-node:24.04` 标记 localOnly，避免被镜像源错误重写；PWA 显示本地镜像说明并禁用镜像源选择。补回归测试。
+- 2026-11-30：准备 companion 0.7.21，发布 Sandbox 表单语义澄清和 localOnly fallback 镜像处理。

@@ -37,6 +37,54 @@ python:3.12-slim
 也可以输入自定义镜像。完整 shell/工具差异和外置 agent 镜像方案见
 [Agent Runtime Recipes](AGENT-RUNTIME-RECIPES.md)。
 
+### 2.0 三个维度不要混淆
+
+Sandbox 创建表单中的三个选择项互相独立：
+
+1. **Runtime 一级：Agent / 系统**
+   - 决定是否在启动时执行 Agent recipe bootstrap；
+   - 选“系统镜像（不预装 agent）”表示不自动安装 agent，只是创建一个环境。
+
+2. **镜像预设（Image preset）**
+   - 决定容器基础镜像；
+   - 例如 `node:24-bookworm`、`ubuntu:24.04`、`she-sandbox-node:24.04`；
+   - 本机 fallback 镜像是本地 Docker image，不是 Docker Hub 上的公开 tag。
+
+3. **镜像源（Image source）**
+   - 只对 **Docker Hub 引用** 做 registry 前缀重写；
+   - 例如 `node:24-bookworm` → `docker.m.daocloud.io/library/node:24-bookworm`；
+   - 对 `she-sandbox-node:24.04` 这种本地构建镜像不重写，也不应该触发远端拉取。
+
+### 2.0.1 `she-sandbox-node:24.04` 是什么
+
+这是受限网络下的本地 fallback 镜像，不是从 Docker Hub 拉取的官方镜像。
+
+构建路线：
+
+```text
+清华 TUNA Ubuntu 24.04 base rootfs
+  → docker import
+  → TUNA APT 源安装基础工具
+  → npmmirror 下载 Node v24.11.1（SHA-256 校验）
+  → 安装 npm/pnpm
+  → 本地 tag: she-sandbox-node:24.04
+```
+
+构建命令：
+
+```sh
+pnpm sandbox:fallback-image
+```
+
+因此：
+
+- 先在终端或后续 PWA 的构建任务中生成该镜像；
+- 创建 sandbox 时选“系统镜像（不预装 agent）”；
+- 镜像预设选“SHE Fallback Node 24（本地构建）”；
+- 镜像源应保持 official；因为镜像是本地的，不会走 registry。
+
+如果本地没有该镜像，选择它只会报 `image not found`，不会自动拉取。
+
 ### 2.1 镜像源
 
 Sandbox 创建表单和 Packages 默认镜像配置都支持镜像源下拉：

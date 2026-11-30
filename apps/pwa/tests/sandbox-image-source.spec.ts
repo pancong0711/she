@@ -14,6 +14,11 @@ describe('sandbox image source resolution', () => {
     expect(resolveSandboxImage('docker.io/library/node:24-bookworm', source)).toBe('docker.m.daocloud.io/library/node:24-bookworm')
   })
 
+  it('does not rewrite local-only fallback images through a registry mirror', () => {
+    const source = { id: 'daocloud', label: 'DaoCloud', registryPrefix: 'docker.m.daocloud.io', description: '' }
+    expect(resolveSandboxImage('she-sandbox-node:24.04', source, true)).toBe('she-sandbox-node:24.04')
+  })
+
   it('does not rewrite images from another registry', () => {
     const source = { id: 'daocloud', label: 'DaoCloud', registryPrefix: 'docker.m.daocloud.io', description: '' }
     expect(resolveSandboxImage('ghcr.io/example/agent:1.0', source)).toBe('ghcr.io/example/agent:1.0')

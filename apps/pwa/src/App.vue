@@ -233,9 +233,19 @@ const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandbo
   description: '直接使用 docker.io；需要能访问 registry-1.docker.io。',
 }])
 const selectedSandboxImageSource = computed(() => sandboxImageSources.value.find(source => source.id === sandboxDraft.value.imageSource))
-const sandboxResolvedImage = computed(() => resolveSandboxImage(sandboxDraft.value.image, selectedSandboxImageSource.value))
+const selectedSandboxImagePreset = computed(() => sandboxPreferences.value?.catalog.find(preset => preset.image === sandboxDraft.value.image))
+const sandboxResolvedImage = computed(() => resolveSandboxImage(
+  sandboxDraft.value.image,
+  selectedSandboxImageSource.value,
+  selectedSandboxImagePreset.value?.localOnly === true,
+))
 const selectedPreferenceImageSource = computed(() => sandboxImageSources.value.find(source => source.id === sandboxPreferenceForm.value?.imageSource))
-const resolvedPreferenceImage = computed(() => resolveSandboxImage(sandboxPreferenceForm.value?.defaultImage ?? '', selectedPreferenceImageSource.value))
+const selectedPreferenceImagePreset = computed(() => sandboxPreferences.value?.catalog.find(preset => preset.image === sandboxPreferenceForm.value?.defaultImage))
+const resolvedPreferenceImage = computed(() => resolveSandboxImage(
+  sandboxPreferenceForm.value?.defaultImage ?? '',
+  selectedPreferenceImageSource.value,
+  selectedPreferenceImagePreset.value?.localOnly === true,
+))
 
 const iconUrl = `${import.meta.env.BASE_URL}icons/she.svg`
 const tasks = computed(() => [...(snapshot.value?.tasks ?? [])].reverse())
@@ -875,13 +885,18 @@ async function submitSandbox(): Promise<void> {
       throw new Error('所选 Workspace 授权已不存在，请刷新后重新选择。')
     }
     const selectedImageSource = sandboxImageSources.value.find(source => source.id === draft.imageSource)
+    const selectedImagePreset = sandboxPreferences.value?.catalog.find(preset => preset.image === draft.image)
     const createCommand = sandboxCommandForCreate(recipe, draft.command)
     if (draft.command.trim() === SANDBOX_RECIPE_PLACEHOLDER) sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
     await createSandbox({
       name: draft.name,
       role: draft.role as 'standalone' | 'main' | 'worker' | 'observer' | 'utility',
       agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
-      image: resolveSandboxImage(recipe?.image ?? draft.image.trim(), selectedImageSource),
+      image: resolveSandboxImage(
+        recipe?.image ?? draft.image.trim(),
+        selectedImageSource,
+        recipe === undefined && selectedImagePreset?.localOnly === true,
+      ),
       networkMode: recipe?.networkMode ?? draft.networkMode as 'none' | 'egress',
       resources: { cpus: draft.cpus, memoryMb: draft.memoryMb, pids: draft.pids },
       allowedCallers: ['main'],
@@ -1675,7 +1690,7 @@ onBeforeUnmount(() => {
                 </select>
               </label>
               <label>镜像源
-                <select v-model="sandboxDraft.imageSource">
+                <select v-model="sandboxDraft.imageSource" :disabled="selectedSandboxImagePreset?.localOnly === true">
                   <option v-for="source in sandboxImageSources" :key="source.id" :value="source.id">{{ source.label }}</option>
                 </select>
               </label>
@@ -1702,10 +1717,13 @@ onBeforeUnmount(() => {
             <p v-if="sandboxPreferences" class="muted small-note">
               {{ sandboxPreferences.catalog.find(preset => preset.image === sandboxDraft.image)?.description ?? '自定义镜像：其 shell、Node、git、curl 和 agent runtime 均由镜像提供。' }}
             </p>
-            <p v-if="selectedSandboxImageSource" class="muted small-note">
+            <p v-if="selectedSandboxImagePreset?.localOnly === true" class="muted small-note">
+              实际镜像：<code>{{ sandboxResolvedImage }}</code>。这是本地 Docker 镜像，不经过 registry，也不会被镜像源重写。
+            </p>
+            <p v-else-if="selectedSandboxImageSource" class="muted small-note">
               实际镜像：<code>{{ sandboxResolvedImage }}</code>。{{ selectedSandboxImageSource.description }}
             </p>
-            <p v-if="selectedSandboxImageSource && selectedSandboxImageSource.id !== 'official' && sandboxDraft.image !== sandboxResolvedImage" class="warn-text small-note">
+            <p v-if="selectedSandboxImagePreset?.localOnly !== true && selectedSandboxImageSource && selectedSandboxImageSource.id !== 'official' && sandboxDraft.image !== sandboxResolvedImage" class="warn-text small-note">
               第三方镜像源可能缓存或改变镜像内容；敏感任务请使用官方源、私有 registry 或锁定 digest。仅 Docker Hub 镜像会被镜像源重写，ghcr.io/... 等其他 registry 保持原样。
             </p>
             <p v-if="sandboxAgentRecipeError" class="warn-text small-note">Agent recipe 目录不可用：{{ sandboxAgentRecipeError }}</p>
