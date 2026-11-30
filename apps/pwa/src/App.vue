@@ -7,7 +7,7 @@ import GatewayPanel from './components/GatewayPanel.vue'
 import SandboxToolsPanel from './components/SandboxToolsPanel.vue'
 import { SANDBOX_RECIPE_PLACEHOLDER, sandboxBootstrapPollAttempts, sandboxCommandForCreate } from './sandbox'
 import { extractAgentReportText } from './chat'
-import type { AgentRuntimeStatus, AgentSessionView, ArtifactListItem, ConversationBindingView, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView, TopicConcurrencyPolicyView } from '@she/protocol'
+import type { AgentInstanceView, AgentRuntimeStatus, AgentSessionView, ArtifactListItem, ConversationBindingView, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView, TopicConcurrencyPolicyView } from '@she/protocol'
 import {
   BROKER_COMMANDS,
   COMPANION_BUNDLE_URL,
@@ -35,7 +35,9 @@ import {
   coreAction,
   getCompanionUrl,
   isLocalOrigin,
+  loadAgentRegistry,
   loadAgentRuntime,
+  loadAgentSessions,
   loadArtifactText,
   loadAutostart,
   loadCompanionHealth,
@@ -66,8 +68,8 @@ import {
   saveWorkerConfig,
   setAutostart,
   shutdownCompanion,
-  sendTaskToShe,
   setCompanionUrl,
+  submitTaskToTarget,
   unbindConversation,
   updateTopic,
   isVersionOlder,
@@ -159,6 +161,13 @@ const sandboxes = ref<readonly SandboxView[]>([])
 const brokerHealth = ref<SandboxBrokerHealth | null>(null)
 const agentRuntime = ref<AgentRuntimeStatus | null>(null)
 const agentRuntimeError = ref('')
+const agentRegistry = ref<readonly AgentInstanceView[]>([])
+const agentRegistryError = ref('')
+const selectedChatAgentId = ref('')
+const chatSessions = ref<readonly AgentSessionView[]>([])
+const selectedChatSessionId = ref('')
+const chatSessionMode = ref<'new' | 'reuse' | 'resume'>('new')
+const chatSessionsLoading = ref(false)
 const sandboxStats = ref<Record<string, SandboxStats>>({})
 const sandboxError = ref('')
 const sandboxCreateOpen = ref(false)
@@ -302,10 +311,13 @@ const remoteConnectionIssue = computed(() => remoteMode && !companionOnline.valu
   ? (companionError.value || 'companion 尚未连接。请确认本机 companion 正在运行，并允许浏览器访问本地网络。')
   : '')
 const companionOutdated = computed(() => companion.value !== null && isVersionOlder(companion.value.version, COMPANION_MIN_VERSION))
+const selectedChatAgent = computed(() => agentRegistry.value.find(agent => agent.id === selectedChatAgentId.value))
+const enabledAgentRegistry = computed(() => agentRegistry.value.filter(agent => agent.enabled))
+const selectedChatSession = computed(() => chatSessions.value.find(session => session.id === selectedChatSessionId.value))
 
 async function refresh(): Promise<void> {
   loading.value = true
-  const [snapshotResult, topicsResult, sandboxResult, companionResult, coreStatusResult, packageResult, workerConfigResult, preflightResult, agentRuntimeResult, platformResult, autostartResult, sandboxPreferencesResult, workspaceResult] = await Promise.allSettled([
+  const [snapshotResult, topicsResult, sandboxResult, companionResult, coreStatusResult, packageResult, workerConfigResult, preflightResult, agentRuntimeResult, agentRegistryResult, platformResult, autostartResult, sandboxPreferencesResult, workspaceResult] = await Promise.allSettled([
     loadSnapshot(),
     loadTopics(),
     loadSandboxes(),
@@ -315,6 +327,7 @@ async function refresh(): Promise<void> {
     loadWorkerConfig(),
     loadPreflight(),
     loadAgentRuntime(),
+    loadAgentRegistry(),
     loadPlatformStatus(),
     loadAutostart(),
     loadSandboxPreferences(),
@@ -383,6 +396,22 @@ async function refresh(): Promise<void> {
   } else {
     agentRuntime.value = null
     agentRuntimeError.value = agentRuntimeResult.reason instanceof Error ? agentRuntimeResult.reason.message : String(agentRuntimeResult.reason)
+  }
+  if (agentRegistryResult.status === 'fulfilled') {
+    agentRegistry.value = agentRegistryResult.value
+    agentRegistryError.value = ''
+    const current = agentRegistryResult.value.find(agent => agent.id === selectedChatAgentId.value)
+    if (current === undefined) {
+      selectedChatAgentId.value = agentRegistryResult.value.find(agent => agent.enabled)?.id
+        ?? agentRegistryResult.value.find(agent => agent.id === 'host:opencode-default')?.id
+        ?? ''
+      selectedChatSessionId.value = ''
+      chatSessionMode.value = 'new'
+      void loadChatAgentSessions()
+    }
+  } else {
+    agentRegistry.value = []
+    agentRegistryError.value = agentRegistryResult.reason instanceof Error ? agentRegistryResult.reason.message : String(agentRegistryResult.reason)
   }
   if (platformResult.status === 'fulfilled') {
     platformStatus.value = platformResult.value
@@ -1187,6 +1216,13 @@ async function submitSandbox(): Promise<void> {
         ? {}
         : { hostMounts: [{ source: selectedWorkspace.realPath, target: { kind: 'workspace' as const }, readOnly: selectedWorkspace.mode !== 'read-write' }] }),
       ...(createCommand === undefined ? {} : { command: [...createCommand] }),
+      ...(recipe?.runtime === undefined ? {} : {
+        agentRuntime: {
+          kind: recipe.runtime.kind,
+          containerPort: recipe.runtime.containerPort,
+          healthPath: recipe.runtime.healthPath,
+        },
+      }),
     })
     if (recipe !== undefined) void monitorAgentBootstrap(draft.name, recipe, resolvedVersion)
     sandboxCreateOpen.value = false
@@ -1556,6 +1592,53 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
   }
 }
 
+async function loadChatAgentSessions(): Promise<void> {
+  if (selectedChatAgentId.value === '') {
+    chatSessions.value = []
+    return
+  }
+  chatSessionsLoading.value = true
+  try {
+    chatSessions.value = await loadAgentSessions(selectedChatAgentId.value, undefined, 'pwa:local')
+    if (selectedChatSessionId.value !== '' && !chatSessions.value.some(session => session.id === selectedChatSessionId.value)) {
+      selectedChatSessionId.value = ''
+      chatSessionMode.value = 'new'
+    }
+  } catch (cause) {
+    chatSessions.value = []
+    chatError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    chatSessionsLoading.value = false
+  }
+}
+
+function changeChatAgent(): void {
+  selectedChatSessionId.value = ''
+  chatSessionMode.value = 'new'
+  void loadChatAgentSessions()
+}
+
+function changeChatSession(): void {
+  const session = selectedChatSession.value
+  if (session === undefined) {
+    chatSessionMode.value = 'new'
+    return
+  }
+  chatSessionMode.value = session.state === 'closed' || session.state === 'failed' ? 'resume' : 'reuse'
+}
+
+function useSandboxAgentInChat(sandbox: SandboxView): void {
+  const runtime = sandbox.agentRuntime
+  if (runtime === undefined) return
+  const agentId = `sandbox:${sandbox.name}:${runtime.kind}`
+  if (!agentRegistry.value.some(agent => agent.id === agentId)) return
+  selectedChatAgentId.value = agentId
+  selectedChatSessionId.value = ''
+  chatSessionMode.value = 'new'
+  active.value = 'chat'
+  void loadChatAgentSessions()
+}
+
 async function submitChat(): Promise<void> {
   const text = chatInput.value.trim()
   if (text === '' || chatSending.value) return
@@ -1570,10 +1653,23 @@ async function submitChat(): Promise<void> {
   chatFinalizingTaskId.value = null
   chatArtifacts.value = []
   try {
-    const result = await sendTaskToShe(text)
-    if (result.taskId !== undefined && chatFinalizedTaskId.value === null) chatTaskId.value = result.taskId
-    const rendered = renderIntentText(result.commandResult?.renderIntents)
-    appendChat('assistant', rendered || (result.accepted ? 'Task accepted.' : 'Task was not accepted.'))
+    if (selectedChatAgentId.value === '') throw new Error('请先选择一个可用 Agent。')
+    const result = await submitTaskToTarget({
+      request: text,
+      conversationKey: 'pwa:local',
+      workspaceKey: 'pwa',
+      agentId: selectedChatAgentId.value,
+      sessionMode: chatSessionMode.value,
+      ...(selectedChatSessionId.value === '' ? {} : { agentSessionId: selectedChatSessionId.value }),
+    })
+    if (chatFinalizedTaskId.value === null) chatTaskId.value = result.task.taskId
+    if (result.agentSessionId !== undefined) {
+      selectedChatSessionId.value = result.agentSessionId
+      chatSessionMode.value = 'reuse'
+      void loadChatAgentSessions()
+    }
+    const target = selectedChatAgent.value?.displayName ?? selectedChatAgentId.value
+    appendChat('assistant', `Task queued: ${result.task.taskId} · target: ${target}`)
   } catch (cause) {
     chatError.value = cause instanceof Error ? cause.message : String(cause)
     appendChat('system', `发送失败：${chatError.value}`)
@@ -1934,6 +2030,37 @@ onBeforeUnmount(() => {
           <article class="card wide">
             <div class="section-head">
               <div>
+                <p class="eyebrow">ROUTABLE AGENT INSTANCES</p>
+                <h2>可路由 Agent 实例</h2>
+                <p class="muted">Agent kind 相同不代表同一个实例；本机 OpenCode 与每个 sandbox 中的 OpenCode 使用不同稳定 ID。</p>
+              </div>
+              <span class="pill">{{ enabledAgentRegistry.length }} enabled</span>
+            </div>
+            <p v-if="agentRegistryError" class="error-text">{{ agentRegistryError }}</p>
+            <div class="support-table-wrap">
+              <table class="support-table">
+                <thead><tr><th>ID</th><th>Runtime</th><th>Endpoint / Sandbox</th><th>Health</th><th>Version</th><th>Workspace</th></tr></thead>
+                <tbody>
+                  <tr v-for="agent in agentRegistry" :key="agent.id">
+                    <td><code>{{ agent.id }}</code><br /><small>{{ agent.displayName }}</small></td>
+                    <td>{{ agent.runtime }}</td>
+                    <td><code>{{ agent.endpoint ?? '-' }}</code><br /><small>{{ agent.sandboxName ?? 'host' }}</small></td>
+                    <td><span :class="['pill', agent.enabled ? 'succeeded' : 'failed']">{{ agent.health }}</span></td>
+                    <td>{{ agent.version ?? '-' }}</td>
+                    <td><code>{{ agent.workspaceKey ?? '-' }}</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="muted small-note">
+              <strong>默认布局建议：一个 sandbox 只运行一个 agent。</strong>
+              这样 workspace、凭据、CPU/内存和任务并发边界清晰；需要多个 agent 时优先创建多个 sandbox，再由 Topic 和 SHE 统一协同。
+            </p>
+          </article>
+
+          <article class="card wide">
+            <div class="section-head">
+              <div>
                 <p class="eyebrow">AGENT RUNTIME</p>
                 <h2>{{ agentRuntime.displayName }} · {{ agentRuntime.adapterId }}</h2>
                 <p class="muted">只读状态来自 control plane，不在 PWA 维护第二状态源。</p>
@@ -1999,6 +2126,14 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else-if="active === 'sandboxes'" class="sandbox-page">
+        <div class="card sandbox-policy-note">
+          <strong>默认推荐：一个 sandbox 只运行一个 agent。</strong>
+          <p class="muted">
+            每个 agent 使用独立 sandbox，可以隔离 workspace、模型凭据、CPU/内存配额和会话状态。
+            多个 agent 的协同由 SHE 的 Topic、Task、AgentSession 统一编排，而不是共享同一个容器。
+            OpenCode recipe 会自动启动 agent 服务；健康后即可在 Chat 顶部选择该 sandbox agent。
+          </p>
+        </div>
         <div v-if="sandboxError" class="alert">
           <strong>Sandbox broker 不可用</strong>
           <p>{{ sandboxError }}</p>
@@ -2019,7 +2154,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-if="sandboxCreateOpen" class="sandbox-create-form">
-            <p class="muted">创建会调用 broker 的 `POST /v1/sandboxes`，需要 Docker/rootless Docker 可用。选择 Agent recipe 后，容器启动时会自动安装 agent 到 <code>/home/agent/.local</code>，然后保持运行。</p>
+            <p class="muted">创建会调用 broker 的 `POST /v1/sandboxes`，需要 Docker/rootless Docker 可用。选择 OpenCode recipe 后，容器启动时会安装 agent 到 <code>/home/agent/.local</code> 并启动 <code>opencode serve --service</code>；broker 只在宿主 127.0.0.1 发布随机端口。推荐一个 sandbox 只放一个 agent。</p>
             <div class="settings-grid">
               <label>
                 Runtime 一级：Agent / 系统
@@ -2080,7 +2215,7 @@ onBeforeUnmount(() => {
                   <option value="none">none（完全离线）</option>
                 </select>
               </label>
-              <label>启动命令（shell 语法）<input v-model="sandboxDraft.command" :disabled="selectedSandboxAgentRecipe !== undefined" :placeholder="selectedSandboxAgentRecipe ? '由 Agent recipe 生成：安装后 sleep infinity' : 'sleep infinity 或 sh -lc \'exec ...\''" /></label>
+              <label>启动命令（shell 语法）<input v-model="sandboxDraft.command" :disabled="selectedSandboxAgentRecipe !== undefined" :placeholder="selectedSandboxAgentRecipe ? '由 Agent recipe 生成：安装后启动 agent 服务' : 'sleep infinity 或 sh -lc \'exec ...\''" /></label>
               <label>CPUs<input v-model.number="sandboxDraft.cpus" type="number" min="0.1" max="64" step="0.1" /></label>
               <label>Memory MB<input v-model.number="sandboxDraft.memoryMb" type="number" min="128" max="131072" /></label>
               <label>PIDs<input v-model.number="sandboxDraft.pids" type="number" min="16" max="16384" /></label>
@@ -2129,7 +2264,7 @@ onBeforeUnmount(() => {
               <p><b>CPUs 1.5</b>：Docker 的 CPU 配额，表示最多使用 1.5 个 CPU 核的算力（150%），不是“必须占用 1.5 核”。1 核建议给单个轻量 agent，编译任务可给 2–4。</p>
               <p><b>Memory</b>：cgroup 内存上限；超过会 OOM kill。Node agent + 浏览器/构建工具通常至少 1 GiB，开发构建建议 2–4 GiB。</p>
               <p><b>PIDs</b>：容器内允许存在的最大进程/线程数（Docker `--pids-limit`），用于防止 fork bomb。256 适合单 Node agent；需要多 worker、编译器或 Chrome 时可提高到 512–2048。太小会出现 `fork: Resource temporarily unavailable`。</p>
-              <p><b>egress / bridge</b>：容器可主动访问模型 API 和网络，但 SHE 不发布入站端口，外部不能直接访问容器；`none` 则完全无网络。角色和 Agent ID 目前是元数据，不会自动把该 sandbox 接入现有 worker。</p>
+              <p><b>egress / bridge</b>：容器可主动访问模型 API 和网络。OpenCode recipe 会声明 agentRuntime，broker 只把该端口发布到宿主 127.0.0.1 的随机端口，不暴露公网；`none` 则完全无网络，不能作为 agent worker。</p>
             </div>
             <details class="agent-recipe-help">
               <summary>如何让 sandbox “自带 agent”？</summary>
@@ -2162,6 +2297,8 @@ onBeforeUnmount(() => {
                 <span>health <b>{{ sandbox.health ?? 'unknown' }}</b></span>
                 <span>image <b>{{ sandbox.image ?? '-' }}</b></span>
                 <span>started <b>{{ relativeTime(sandbox.startedAt) }}</b></span>
+                <span v-if="sandbox.agentRuntime">agent <b>{{ sandbox.agentRuntime.kind }} · {{ sandbox.agentRuntime.state }}</b></span>
+                <span v-if="sandbox.agentRuntime?.endpoint">endpoint <b><code>{{ sandbox.agentRuntime.endpoint }}</code></b></span>
               </div>
               <div v-if="sandboxStats[sandbox.name]" class="sandbox-stats">
                 <span>CPU <b>{{ sandboxStats[sandbox.name]?.cpuPercent?.toFixed(1) ?? '-' }}%</b></span>
@@ -2175,9 +2312,14 @@ onBeforeUnmount(() => {
                 <span>{{ sandboxBootstrapStates[sandbox.name]?.message }}</span>
                 <small class="muted">since {{ relativeTime(sandboxBootstrapStates[sandbox.name]?.startedAt) }}</small>
               </div>
-              <button class="secondary stats-button" :disabled="loadingStats === sandbox.name" @click="loadStats(sandbox.name)">
-                {{ loadingStats === sandbox.name ? 'Loading…' : 'Load stats' }}
-              </button>
+              <div class="job-actions">
+                <button class="secondary" :disabled="loadingStats === sandbox.name" @click="loadStats(sandbox.name)">
+                  {{ loadingStats === sandbox.name ? 'Loading…' : 'Load stats' }}
+                </button>
+                <button v-if="sandbox.agentRuntime?.endpoint" class="primary" @click="useSandboxAgentInChat(sandbox)">
+                  在 Chat 中使用该 Agent
+                </button>
+              </div>
               <SandboxToolsPanel :sandbox="sandbox" :broker-online="brokerOnline" />
             </article>
           </div>
@@ -2198,6 +2340,39 @@ onBeforeUnmount(() => {
               {{ health?.worker?.enabled ? health.worker.state : 'worker disabled' }}
             </span>
           </div>
+
+          <div class="chat-target">
+            <label>执行 Agent
+              <select v-model="selectedChatAgentId" @change="changeChatAgent">
+                <option value="" disabled>选择 Agent</option>
+                <option v-for="agent in agentRegistry" :key="agent.id" :value="agent.id" :disabled="!agent.enabled">
+                  {{ agent.displayName }} · {{ agent.runtime }} · {{ agent.health }}
+                </option>
+              </select>
+            </label>
+            <label>AgentSession
+              <select v-model="selectedChatSessionId" @change="changeChatSession" :disabled="chatSessionsLoading || selectedChatAgentId === ''">
+                <option value="">新建 session（sessionMode=new）</option>
+                <option v-for="session in chatSessions" :key="session.id" :value="session.id">
+                  {{ session.id }} · {{ session.state }} · {{ session.externalSessionId ?? 'not started' }}
+                </option>
+              </select>
+            </label>
+            <div class="chat-target-meta">
+              <span :class="['pill', selectedChatAgent?.health === 'healthy' ? 'succeeded' : selectedChatAgent?.health === 'unknown' ? 'unknown' : 'failed']">
+                {{ selectedChatAgent?.health ?? 'no agent' }}
+              </span>
+              <span class="pill">{{ chatSessionMode }}</span>
+              <small v-if="selectedChatAgent?.sandboxName">sandbox: <code>{{ selectedChatAgent.sandboxName }}</code> · workspace: <code>/workspace</code></small>
+              <small v-else-if="selectedChatAgent">host endpoint: <code>{{ selectedChatAgent.endpoint ?? '-' }}</code></small>
+            </div>
+            <p v-if="agentRegistryError" class="error-text">{{ agentRegistryError }}</p>
+            <p class="muted small-note">
+              推荐一个 sandbox 只运行一个 agent 实例，使不同 agent 的 workspace、凭据和资源互不干扰，再由 SHE 统一路由与协同。
+              新建 session 会创建独立的 AgentSession；选择现有 session 会复用/恢复同一个 OpenCode 会话。
+            </p>
+          </div>
+
           <div v-if="!health" class="alert">
             <strong>需要先启动 control plane</strong>
             <p>Chat 通过 control plane 提交任务并订阅 agent 事件。</p>
@@ -2225,7 +2400,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="chat-messages">
             <p v-if="chatMessages.length === 0" class="muted">
-              在下方输入任务。SHE 会通过 <code>/she submit</code> 入队，并实时显示 agent text delta、工具状态和完成/失败事件。
+              先选择执行 Agent 和 AgentSession，再在下方输入任务。SHE 会写入 topic/task target，并按所选 sandbox agent 执行。
             </p>
             <div v-for="message in chatMessages" :key="message.id" :class="['chat-message', message.role]">
               <span>{{ message.role }}</span>
@@ -2249,7 +2424,6 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <p class="muted small-note">Ctrl/Cmd + Enter 发送。agent 输出优先来自 task.agent_event → gateway event 流；若实时事件缺失，任务完成时会自动从持久化 report artifact 回填最终回复。</p>
-          <p class="warn-text small-note">当前只有一个 OpenCode worker；多 agent 按任务路由尚未启用。默认 sandbox 镜像/资源可在 Packages 的 Sandbox 镜像与默认资源中配置。</p>
         </div>
       </section>
 
@@ -3019,7 +3193,9 @@ onBeforeUnmount(() => {
             <label>Model variant<input v-model="workerConfig.model!.variant" placeholder="high（可选）" /></label>
             <label>Poll interval (ms)<input v-model.number="workerConfig.pollIntervalMs" type="number" min="100" /></label>
             <label>Lease TTL (ms)<input v-model.number="workerConfig.leaseTtlMs" type="number" min="1000" /></label>
+            <label>Worker concurrency<input v-model.number="workerConfig.concurrency" type="number" min="1" max="32" /></label>
           </div>
+          <p class="muted small-note">concurrency 是并行 claim loop 数量；同一 AgentSession 仍被 lane 强制串行，不同 session 可按 Topic 的 per-session 策略并行。</p>
           <p v-if="workerConfigResponse?.path" class="muted small-note">config file: {{ workerConfigResponse.path }}</p>
           <div class="job-actions">
             <button class="secondary" :disabled="workerConfigSaving || workerConfig === null" @click="saveWorker(false)">保存</button>

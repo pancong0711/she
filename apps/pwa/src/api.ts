@@ -1,4 +1,5 @@
 import type {
+  AgentInstanceView,
   AgentRuntimeStatus,
   AgentSessionView,
   ArtifactListItem,
@@ -15,16 +16,21 @@ import type {
   SandboxSpec,
   SandboxStats,
   SandboxView,
+  SubmitTaskRequest,
+  SubmitTaskResponse,
   TopicDetailView,
   TopicSummaryView,
   UpdateTopicRequest,
 } from '@she/protocol'
 export type {
+  AgentInstanceView,
   AgentSessionView,
   ConversationBindingView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  SubmitTaskRequest,
+  SubmitTaskResponse,
   TopicDetailView,
   TopicSummaryView,
   UpdateTopicRequest,
@@ -73,7 +79,7 @@ function companionNetworkError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error)
   return new Error(
     `无法连接本地 companion（${companionTargetLabel()}）：${detail}。`
-    + '请确认 companion v0.7.23+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
+    + '请确认 companion v0.7.25+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
   )
 }
 
@@ -200,6 +206,23 @@ export async function loadAgentRuntime(signal?: AbortSignal): Promise<AgentRunti
   return await getResult<AgentRuntimeStatus>('/v1/agents', signal)
 }
 
+export async function loadAgentRegistry(signal?: AbortSignal): Promise<readonly AgentInstanceView[]> {
+  return await getResult<readonly AgentInstanceView[]>('/v1/agent-registry', signal)
+}
+
+export async function loadAgentSessions(agentId?: string, topicId?: string, conversationKey?: string, signal?: AbortSignal): Promise<readonly AgentSessionView[]> {
+  const params = new URLSearchParams()
+  if (agentId !== undefined && agentId !== '') params.set('agentId', agentId)
+  if (topicId !== undefined && topicId !== '') params.set('topicId', topicId)
+  if (conversationKey !== undefined && conversationKey !== '') params.set('conversationKey', conversationKey)
+  const suffix = params.size === 0 ? '' : `?${params.toString()}`
+  return await getResult<readonly AgentSessionView[]>(`/v1/sessions${suffix}`, signal)
+}
+
+export async function submitTaskToTarget(input: SubmitTaskRequest): Promise<SubmitTaskResponse> {
+  return await mutateResult<SubmitTaskResponse>('POST', '/v1/tasks', input)
+}
+
 export async function loadSandboxes(signal?: AbortSignal): Promise<SandboxResult> {
   const [health, sandboxes] = await Promise.all([
     getJson<SandboxBrokerHealth>(`${brokerBase()}/v1/health`, signal),
@@ -299,6 +322,12 @@ export interface SandboxAgentRecipe {
   readonly install: SandboxAgentRecipeCommand
   readonly verify: SandboxAgentRecipeCommand
   readonly bootstrap: SandboxAgentRecipeCommand
+  readonly runtime?: {
+    readonly kind: string
+    readonly containerPort: number
+    readonly healthPath: string
+    readonly command: readonly string[]
+  }
   readonly exampleCommand?: string
   readonly installedVersions?: readonly { readonly version: string; readonly installedAt: number; readonly sandboxName?: string }[]
 }
@@ -941,10 +970,10 @@ export interface CoreUpdateCheck {
 
 export const DEFAULT_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.23'
+export const COMPANION_RELEASE_VERSION = '0.7.25'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.23'
-export const COMPANION_RELEASE_TAG = 'v0.7.23-companion.1'
+export const COMPANION_MIN_VERSION = '0.7.25'
+export const COMPANION_RELEASE_TAG = 'v0.7.25-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const COMPANION_BUNDLE_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/she-companion-${COMPANION_RELEASE_VERSION}.tar.gz`
@@ -1252,6 +1281,7 @@ export interface WorkerConfig {
   readonly workspacePath: string
   readonly pollIntervalMs: number
   readonly leaseTtlMs: number
+  readonly concurrency: number
   readonly model?: WorkerModelConfig
 }
 
