@@ -41,7 +41,7 @@ export interface TopicCreatedPayload {
   readonly topicId: string
   readonly conversationKey: string
   readonly workspaceKey: string
-  readonly displayNo: string
+  readonly displayNo: string | null
 }
 
 export interface ArtifactCreatedPayload {
@@ -50,6 +50,27 @@ export interface ArtifactCreatedPayload {
   readonly kind: 'report' | 'output' | 'diff'
   readonly fileName: string
   readonly bytes: number
+}
+
+export interface TopicUpdatedPayload {
+  readonly topicId: string
+  readonly status: string
+  readonly changedFields: readonly string[]
+}
+
+export interface ConversationBindingChangedPayload {
+  readonly bindingId: string
+  readonly topicId: string
+  readonly conversationKey: string
+  readonly channel: string
+  readonly active: boolean
+}
+
+export interface AgentSessionChangedPayload {
+  readonly sessionId: string
+  readonly topicId: string
+  readonly agentId: string
+  readonly state: string
 }
 
 export interface TaskAgentEventPayload {
@@ -63,7 +84,11 @@ export type TaskEvent =
   | DomainEvent<'task.status_changed', TaskStatusChangedPayload>
   | DomainEvent<'task.agent_event', TaskAgentEventPayload>
 
-export type TopicEvent = DomainEvent<'topic.created', TopicCreatedPayload>
+export type TopicEvent =
+  | DomainEvent<'topic.created', TopicCreatedPayload>
+  | DomainEvent<'topic.updated', TopicUpdatedPayload>
+  | DomainEvent<'conversation_binding.changed', ConversationBindingChangedPayload>
+  | DomainEvent<'agent_session.changed', AgentSessionChangedPayload>
 export type ArtifactEvent = DomainEvent<'artifact.created', ArtifactCreatedPayload>
 export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent
 

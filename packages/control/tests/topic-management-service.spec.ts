@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest'
+import {
+  InMemoryAgentSessionRepository,
+  InMemoryConversationBindingRepository,
+  InMemoryEventStore,
+  InMemoryTaskRepository,
+  InMemoryTopicRepository,
+  SequentialIdGenerator,
+  SystemClock,
+  TopicManagementError,
+  TopicManagementService,
+} from '@she/control'
+
+function harness() {
+  const topics = new InMemoryTopicRepository()
+  const tasks = new InMemoryTaskRepository()
+  const bindings = new InMemoryConversationBindingRepository()
+  const sessions = new InMemoryAgentSessionRepository()
+  const events = new InMemoryEventStore()
+  const service = new TopicManagementService({
+    clock: new SystemClock(),
+    ids: new SequentialIdGenerator(),
+    topics,
+    tasks,
+    bindings,
+    sessions,
+    events,
+  })
+  return { service, topics, bindings, sessions, events }
+}
+
+describe('TopicManagementService', () => {
+  it('creates an independent project topic with recommended defaults', async () => {
+    const { service, topics, events } = harness()
+    const topic = await service.createTopic({
+      title: '  Paper project  ',
+      workspaceKey: 'research',
+      description: 'A long-running project',
+      defaultAgentId: 'opencode',
+      tags: ['paper', ' paper ', 'writing'],
+    })
+
+    expect(topic).toMatchObject({
+      title: 'Paper project',
+      workspaceKey: 'research',
+      status: 'active',
+      concurrencyPolicy: 'per-session',
+      defaultAgentId: 'opencode',
+      description: 'A long-running project',
+      tags: ['paper', 'writing'],
+    })
+    expect(await topics.get(topic.id)).toEqual(topic)
+    expect((await events.readAfter(null)).events.map(event => event.event.type)).toEqual(['topic.created'])
+  })
+
+  it('updates metadata, clears optional fields and archives without deleting history', async () => {
+    const { service } = harness()
+    const topic = await service.createTopic({ title: 'Project', workspaceKey: 'default' })
+    const updated = await service.updateTopic(topic.id, {
+      title: 'Renamed',
+      description: null,
+      defaultAgentId: null,
+      concurrencyPolicy: 'per-agent',
+      tags: ['one', 'two'],
+    })
+    expect(updated).toMatchObject({
+      title: 'Renamed',
+      concurrencyPolicy: 'per-agent',
+      tags: ['one', 'two'],
+    })
+    expect(updated.description).toBeUndefined()
+    expect(updated.defaultAgentId).toBeUndefined()
+    const archived = await service.archiveTopic(topic.id)
+    expect(archived.status).toBe('archived')
+    expect((await service.archiveTopic(topic.id)).status).toBe('archived')
+  })
+
+  it('enforces one active conversation binding per conversationKey', async () => {
+    const { service, bindings } = harness()
+    const first = await service.createTopic({ title: 'First', workspaceKey: 'default' })
+    const second = await service.createTopic({ title: 'Second', workspaceKey: 'default' })
+    const binding = await service.createBinding(first.id, {
+      conversationKey: 'feishu:chat-1',
+      channel: 'feishu',
+      displayName: 'Research chat',
+    })
+    expect(await bindings.findActiveByConversation('feishu:chat-1')).toMatchObject({ topicId: first.id })
+    await expect(service.createBinding(second.id, { conversationKey: 'feishu:chat-1' }))
+      .rejects.toMatchObject({ code: 'conflict' })
+    expect((await service.unbind(binding.id)).active).toBe(false)
+    expect(await bindings.findActiveByConversation('feishu:chat-1')).toBeUndefined()
+    await expect(service.createBinding(second.id, { conversationKey: 'feishu:chat-1' })).resolves.toMatchObject({
+      topicId: second.id,
+      active: true,
+    })
+  })
+
+  it('creates multiple sessions, resumes closed sessions and refuses unsafe close', async () => {
+    const { service, sessions } = harness()
+    const topic = await service.createTopic({
+      title: 'Multi-agent project',
+      workspaceKey: 'shared',
+      defaultAgentId: 'opencode',
+    })
+    const one = await service.createSession(topic.id, {
+      agentId: 'opencode',
+      sandboxName: 'sbx-one',
+      externalSessionId: 'ext-one',
+    })
+    const two = await service.createSession(topic.id, {
+      agentId: 'hermes',
+      adapterId: 'hermes-adapter',
+    })
+    expect(await sessions.listByTopic(topic.id)).toHaveLength(2)
+    expect(two).toMatchObject({ adapterId: 'hermes-adapter', workspaceKey: 'shared', state: 'idle' })
+
+    expect((await service.closeSession(one.id)).state).toBe('closed')
+    expect((await service.resumeSession(one.id)).state).toBe('idle')
+
+    const busy = await service.createSession(topic.id, { agentId: 'opencode', state: 'busy' })
+    await expect(service.closeSession(busy.id)).rejects.toMatchObject({ code: 'invalid_transition' })
+  })
+
+  it('validates required fields and unknown topic/session ids', async () => {
+    const { service } = harness()
+    await expect(service.createTopic({ title: ' ', workspaceKey: 'default' }))
+      .rejects.toBeInstanceOf(TopicManagementError)
+    await expect(service.updateTopic('missing', { title: 'x' }))
+      .rejects.toMatchObject({ code: 'not_found' })
+    await expect(service.closeSession('missing'))
+      .rejects.toMatchObject({ code: 'not_found' })
+  })
+})

@@ -7,7 +7,7 @@ import GatewayPanel from './components/GatewayPanel.vue'
 import SandboxToolsPanel from './components/SandboxToolsPanel.vue'
 import { SANDBOX_RECIPE_PLACEHOLDER, sandboxBootstrapPollAttempts, sandboxCommandForCreate } from './sandbox'
 import { extractAgentReportText } from './chat'
-import type { AgentRuntimeStatus, ArtifactListItem, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView } from '@she/protocol'
+import type { AgentRuntimeStatus, AgentSessionView, ArtifactListItem, ConversationBindingView, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView, TopicConcurrencyPolicyView } from '@she/protocol'
 import {
   BROKER_COMMANDS,
   COMPANION_BUNDLE_URL,
@@ -21,8 +21,13 @@ import {
   INSTALL_COMMANDS,
   REPO_URL,
   applyCompanionUpdate,
+  archiveTopic,
   artifactDownloadUrl,
+  closeAgentSession,
+  createAgentSession,
+  createConversationBinding,
   createSandbox,
+  createTopic,
   execSandbox,
   pullSandboxImage,
   checkCompanionUpdate,
@@ -43,6 +48,7 @@ import {
   loadSandboxPreferences,
   recordSandboxAgentInstall,
   resolveSandboxAgentVersion,
+  resumeAgentSession,
   loadSandboxStats,
   loadSandboxes,
   loadSnapshot,
@@ -62,6 +68,8 @@ import {
   shutdownCompanion,
   sendTaskToShe,
   setCompanionUrl,
+  unbindConversation,
+  updateTopic,
   isVersionOlder,
   startJob,
   streamJobEvents,
@@ -119,6 +127,34 @@ const topics = ref<readonly TopicSummaryView[]>([])
 const topicsError = ref('')
 const selectedTopic = ref<TopicDetailView | null>(null)
 const selectedTopicError = ref('')
+const topicCreateOpen = ref(false)
+const topicCreateBusy = ref(false)
+const topicCreateError = ref('')
+const topicCreateDraft = ref({
+  title: '',
+  workspaceKey: 'default',
+  description: '',
+  defaultAgentId: 'opencode',
+  concurrencyPolicy: 'per-session' as TopicConcurrencyPolicyView,
+  tags: '',
+})
+const topicEditBusy = ref(false)
+const topicEditError = ref('')
+const topicMutationMessage = ref('')
+const topicEditDraft = ref({
+  title: '',
+  workspaceKey: '',
+  description: '',
+  defaultAgentId: '',
+  concurrencyPolicy: 'serial' as TopicConcurrencyPolicyView,
+  tags: '',
+})
+const bindingDraft = ref({ conversationKey: '', channel: 'pwa', displayName: '', externalChatId: '' })
+const bindingBusy = ref(false)
+const bindingError = ref('')
+const sessionDraft = ref({ agentId: 'opencode', adapterId: 'opencode', sandboxName: '', externalSessionId: '', workspaceKey: '' })
+const sessionBusy = ref(false)
+const sessionError = ref('')
 const sandboxes = ref<readonly SandboxView[]>([])
 const brokerHealth = ref<SandboxBrokerHealth | null>(null)
 const agentRuntime = ref<AgentRuntimeStatus | null>(null)
@@ -448,13 +484,209 @@ async function forceReloadLocalPwa(): Promise<void> {
   window.location.replace(`${window.location.pathname}?refresh=${Date.now()}`)
 }
 
+function applyTopicEditDraft(topic: TopicDetailView): void {
+  topicEditDraft.value = {
+    title: topic.title,
+    workspaceKey: topic.workspaceKey,
+    description: topic.description ?? '',
+    defaultAgentId: topic.defaultAgentId ?? '',
+    concurrencyPolicy: topic.concurrencyPolicy,
+    tags: topic.tags?.join(', ') ?? '',
+  }
+  bindingDraft.value = { conversationKey: '', channel: 'pwa', displayName: '', externalChatId: '' }
+  sessionDraft.value = {
+    agentId: topic.defaultAgentId ?? 'opencode',
+    adapterId: topic.defaultAgentId ?? 'opencode',
+    sandboxName: '',
+    externalSessionId: '',
+    workspaceKey: topic.workspaceKey,
+  }
+}
+
+async function refreshTopicsOnly(): Promise<void> {
+  try {
+    topics.value = await loadTopics()
+    topicsError.value = ''
+  } catch (cause) {
+    topicsError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
 async function openTopic(topicId: string): Promise<void> {
   selectedTopicError.value = ''
   try {
     selectedTopic.value = await loadTopic(topicId)
+    applyTopicEditDraft(selectedTopic.value)
+    topicEditError.value = ''
   } catch (cause) {
     selectedTopic.value = null
     selectedTopicError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function createTopicAction(): Promise<void> {
+  if (topicCreateBusy.value) return
+  const title = topicCreateDraft.value.title.trim()
+  const workspaceKey = topicCreateDraft.value.workspaceKey.trim()
+  if (title === '' || workspaceKey === '') {
+    topicCreateError.value = '标题和 workspaceKey 不能为空。'
+    return
+  }
+  topicCreateBusy.value = true
+  topicCreateError.value = ''
+  try {
+    const created = await createTopic({
+      title,
+      workspaceKey,
+      ...(topicCreateDraft.value.description.trim() === '' ? {} : { description: topicCreateDraft.value.description.trim() }),
+      ...(topicCreateDraft.value.defaultAgentId.trim() === '' ? {} : { defaultAgentId: topicCreateDraft.value.defaultAgentId.trim() }),
+      concurrencyPolicy: topicCreateDraft.value.concurrencyPolicy,
+      ...(topicCreateDraft.value.tags.trim() === '' ? {} : { tags: topicCreateDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean) }),
+    })
+    await refreshTopicsOnly()
+    selectedTopic.value = created
+    applyTopicEditDraft(created)
+    topicMutationMessage.value = `已创建 Topic ${created.id}。`
+    topicCreateOpen.value = false
+    topicCreateDraft.value = { title: '', workspaceKey: 'default', description: '', defaultAgentId: 'opencode', concurrencyPolicy: 'per-session', tags: '' }
+  } catch (cause) {
+    topicCreateError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    topicCreateBusy.value = false
+  }
+}
+
+async function saveTopicDetails(): Promise<void> {
+  if (selectedTopic.value === null || topicEditBusy.value) return
+  const title = topicEditDraft.value.title.trim()
+  const workspaceKey = topicEditDraft.value.workspaceKey.trim()
+  if (title === '' || workspaceKey === '') {
+    topicEditError.value = '标题和 workspaceKey 不能为空。'
+    return
+  }
+  topicEditBusy.value = true
+  topicEditError.value = ''
+  try {
+    const updated = await updateTopic(selectedTopic.value.id, {
+      title,
+      workspaceKey,
+      description: topicEditDraft.value.description.trim() === '' ? null : topicEditDraft.value.description.trim(),
+      defaultAgentId: topicEditDraft.value.defaultAgentId.trim() === '' ? null : topicEditDraft.value.defaultAgentId.trim(),
+      concurrencyPolicy: topicEditDraft.value.concurrencyPolicy,
+      tags: topicEditDraft.value.tags.trim() === '' ? null : topicEditDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean),
+    })
+    selectedTopic.value = updated
+    applyTopicEditDraft(updated)
+    await refreshTopicsOnly()
+    topicMutationMessage.value = 'Topic 元数据已保存。'
+  } catch (cause) {
+    topicEditError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    topicEditBusy.value = false
+  }
+}
+
+async function setTopicStatus(status: 'active' | 'paused' | 'archived'): Promise<void> {
+  if (selectedTopic.value === null) return
+  if (status === 'archived' && !window.confirm(`归档 Topic ${selectedTopic.value.id}？历史 task/artifact 不会被删除。`)) return
+  topicMutationMessage.value = ''
+  try {
+    const updated = status === 'archived'
+      ? await archiveTopic(selectedTopic.value.id)
+      : await updateTopic(selectedTopic.value.id, { status })
+    selectedTopic.value = updated
+    applyTopicEditDraft(updated)
+    await refreshTopicsOnly()
+    topicMutationMessage.value = `Topic 状态已设为 ${status}。`
+  } catch (cause) {
+    topicEditError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function addConversationBinding(): Promise<void> {
+  if (selectedTopic.value === null || bindingBusy.value) return
+  const conversationKey = bindingDraft.value.conversationKey.trim()
+  if (conversationKey === '') {
+    bindingError.value = 'conversationKey 不能为空。'
+    return
+  }
+  bindingBusy.value = true
+  bindingError.value = ''
+  try {
+    await createConversationBinding(selectedTopic.value.id, {
+      conversationKey,
+      channel: bindingDraft.value.channel.trim() || 'unknown',
+      ...(bindingDraft.value.displayName.trim() === '' ? {} : { displayName: bindingDraft.value.displayName.trim() }),
+      ...(bindingDraft.value.externalChatId.trim() === '' ? {} : { externalChatId: bindingDraft.value.externalChatId.trim() }),
+    })
+    await openTopic(selectedTopic.value.id)
+    await refreshTopicsOnly()
+    topicMutationMessage.value = `已绑定 ${conversationKey}。`
+  } catch (cause) {
+    bindingError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    bindingBusy.value = false
+  }
+}
+
+async function removeConversationBinding(binding: ConversationBindingView): Promise<void> {
+  if (!window.confirm(`解绑 ${binding.conversationKey}？`)) return
+  bindingBusy.value = true
+  bindingError.value = ''
+  try {
+    await unbindConversation(binding.id)
+    if (selectedTopic.value !== null) await openTopic(selectedTopic.value.id)
+    await refreshTopicsOnly()
+    topicMutationMessage.value = `已解绑 ${binding.conversationKey}。`
+  } catch (cause) {
+    bindingError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    bindingBusy.value = false
+  }
+}
+
+async function addAgentSession(): Promise<void> {
+  if (selectedTopic.value === null || sessionBusy.value) return
+  const agentId = sessionDraft.value.agentId.trim()
+  if (agentId === '') {
+    sessionError.value = 'agentId 不能为空。'
+    return
+  }
+  sessionBusy.value = true
+  sessionError.value = ''
+  try {
+    await createAgentSession(selectedTopic.value.id, {
+      agentId,
+      adapterId: sessionDraft.value.adapterId.trim() || agentId,
+      ...(sessionDraft.value.sandboxName.trim() === '' ? {} : { sandboxName: sessionDraft.value.sandboxName.trim() }),
+      ...(sessionDraft.value.externalSessionId.trim() === '' ? {} : { externalSessionId: sessionDraft.value.externalSessionId.trim() }),
+      ...(sessionDraft.value.workspaceKey.trim() === '' ? {} : { workspaceKey: sessionDraft.value.workspaceKey.trim() }),
+      state: 'idle',
+    })
+    await openTopic(selectedTopic.value.id)
+    await refreshTopicsOnly()
+    topicMutationMessage.value = `已为 ${agentId} 创建 AgentSession。`
+  } catch (cause) {
+    sessionError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sessionBusy.value = false
+  }
+}
+
+async function changeAgentSessionState(session: AgentSessionView, action: 'resume' | 'close'): Promise<void> {
+  if (sessionBusy.value) return
+  if (action === 'close' && !window.confirm(`关闭 session ${session.id}？历史 task 不会删除。`)) return
+  sessionBusy.value = true
+  sessionError.value = ''
+  try {
+    if (action === 'resume') await resumeAgentSession(session.id)
+    else await closeAgentSession(session.id)
+    if (selectedTopic.value !== null) await openTopic(selectedTopic.value.id)
+    topicMutationMessage.value = action === 'resume' ? 'Session 已恢复为 idle。' : 'Session 已关闭。'
+  } catch (cause) {
+    sessionError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sessionBusy.value = false
   }
 }
 
@@ -1511,19 +1743,49 @@ onBeforeUnmount(() => {
         <div class="section-head">
           <div>
             <h2>Topics / 项目</h2>
-            <p class="muted">Topic 是项目容器。这里展示 topic、conversation bindings、agent sessions 和 tasks 的关系。</p>
+            <p class="muted">Topic 是项目容器。这里可创建/编辑 Topic、绑定 conversation、创建/恢复/关闭 AgentSession，并查看 tasks。</p>
           </div>
-          <button class="secondary" :disabled="loading" @click="refresh">刷新 Topics</button>
+          <div class="job-actions">
+            <button class="primary" @click="topicCreateOpen = !topicCreateOpen">{{ topicCreateOpen ? '收起新建表单' : '新建 Topic' }}</button>
+            <button class="secondary" :disabled="loading" @click="refresh">刷新 Topics</button>
+          </div>
         </div>
         <p v-if="topicsError" class="error-text">{{ topicsError }}</p>
-        <p v-if="topics.length === 0" class="muted">还没有 Topic。可以通过飞书/PWA Chat 首次提交任务，或等待 Topic 创建 API 接入。</p>
-        <table v-else>
+        <p v-if="topicMutationMessage" class="success-text">{{ topicMutationMessage }}</p>
+
+        <div v-if="topicCreateOpen" class="topic-editor">
+          <h3>新建 Topic</h3>
+          <div class="settings-grid">
+            <label>标题<input v-model="topicCreateDraft.title" placeholder="例如：论文项目" /></label>
+            <label>Workspace key<input v-model="topicCreateDraft.workspaceKey" placeholder="default" /></label>
+            <label>默认 Agent<input v-model="topicCreateDraft.defaultAgentId" placeholder="opencode" /></label>
+            <label>并发策略
+              <select v-model="topicCreateDraft.concurrencyPolicy">
+                <option value="serial">serial（Topic 串行）</option>
+                <option value="per-agent">per-agent</option>
+                <option value="per-session">per-session（推荐）</option>
+                <option value="parallel">parallel（高风险）</option>
+              </select>
+            </label>
+            <label>标签（逗号分隔）<input v-model="topicCreateDraft.tags" placeholder="research, writing" /></label>
+            <label>描述<input v-model="topicCreateDraft.description" placeholder="项目目标、范围或备注" /></label>
+          </div>
+          <p class="muted small-note">per-session 允许不同 AgentSession 并行，同一 session 仍然串行；parallel 仅适合明确知道写入冲突风险的项目。</p>
+          <p v-if="topicCreateError" class="error-text">{{ topicCreateError }}</p>
+          <div class="job-actions">
+            <button class="primary" :disabled="topicCreateBusy" @click="createTopicAction">{{ topicCreateBusy ? '创建中…' : '创建 Topic' }}</button>
+            <button class="secondary" :disabled="topicCreateBusy" @click="topicCreateOpen = false">取消</button>
+          </div>
+        </div>
+
+        <p v-if="topics.length === 0 && !topicCreateOpen" class="muted">还没有 Topic。点击右上角“新建 Topic”开始。</p>
+        <table v-else-if="topics.length > 0">
           <thead><tr><th>Topic</th><th>Workspace</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
           <tbody>
             <tr v-for="topic in topics" :key="topic.id">
               <td>
                 <button class="link-button" @click="openTopic(topic.id)"><strong>{{ topic.title }}</strong></button>
-                <br /><small>{{ topic.id }} · {{ topic.concurrencyPolicy }}</small>
+                <br /><small>{{ topic.id }} · {{ topic.status }} · {{ topic.concurrencyPolicy }}</small>
               </td>
               <td><code>{{ topic.workspaceKey }}</code></td>
               <td>{{ topic.counts.agents }} agents / {{ topic.counts.sessions }} sessions</td>
@@ -1532,39 +1794,93 @@ onBeforeUnmount(() => {
             </tr>
           </tbody>
         </table>
+
         <p v-if="selectedTopicError" class="error-text">{{ selectedTopicError }}</p>
         <div v-if="selectedTopic" class="topic-detail">
           <div class="section-head">
             <div>
               <h3>{{ selectedTopic.title }}</h3>
-              <p class="muted"><code>{{ selectedTopic.id }}</code> · {{ selectedTopic.status }} · {{ selectedTopic.concurrencyPolicy }}</p>
+              <p class="muted"><code>{{ selectedTopic.id }}</code> · <span :class="['pill', selectedTopic.status]">{{ selectedTopic.status }}</span> · {{ selectedTopic.concurrencyPolicy }}</p>
             </div>
-            <button class="secondary" @click="selectedTopic = null">关闭详情</button>
+            <div class="job-actions">
+              <button v-if="selectedTopic.status !== 'active'" class="secondary" @click="setTopicStatus('active')">恢复为 active</button>
+              <button v-if="selectedTopic.status === 'active'" class="secondary" @click="setTopicStatus('paused')">暂停</button>
+              <button class="secondary" :disabled="selectedTopic.status === 'archived'" @click="setTopicStatus('archived')">归档</button>
+              <button class="secondary" @click="selectedTopic = null">关闭详情</button>
+            </div>
           </div>
+
+          <article class="card wide topic-editor">
+            <h3>Topic 设置</h3>
+            <div class="settings-grid">
+              <label>标题<input v-model="topicEditDraft.title" /></label>
+              <label>Workspace key<input v-model="topicEditDraft.workspaceKey" /></label>
+              <label>默认 Agent<input v-model="topicEditDraft.defaultAgentId" placeholder="留空表示未指定" /></label>
+              <label>并发策略
+                <select v-model="topicEditDraft.concurrencyPolicy">
+                  <option value="serial">serial</option>
+                  <option value="per-agent">per-agent</option>
+                  <option value="per-session">per-session</option>
+                  <option value="parallel">parallel</option>
+                </select>
+              </label>
+              <label>标签（逗号分隔）<input v-model="topicEditDraft.tags" /></label>
+              <label>描述<input v-model="topicEditDraft.description" /></label>
+            </div>
+            <p v-if="topicEditError" class="error-text">{{ topicEditError }}</p>
+            <div class="job-actions">
+              <button class="primary" :disabled="topicEditBusy" @click="saveTopicDetails">{{ topicEditBusy ? '保存中…' : '保存设置' }}</button>
+            </div>
+          </article>
+
           <div class="grid">
             <article class="card">
               <h3>Conversation bindings</h3>
               <p v-if="selectedTopic.bindings.length === 0" class="muted">尚未绑定外部会话。</p>
               <ul v-else class="task-list">
                 <li v-for="binding in selectedTopic.bindings" :key="binding.id">
-                  <span :class="['pill', binding.active ? 'succeeded' : 'stopped']">{{ binding.channel }}</span>
-                  <div><strong>{{ binding.conversationKey }}</strong><br /><small>{{ binding.externalChatId ?? '-' }} · {{ relativeTime(binding.lastSeenAt) }}</small></div>
+                  <span :class="['pill', binding.active ? 'succeeded' : 'stopped']">{{ binding.active ? binding.channel : 'inactive' }}</span>
+                  <div style="flex: 1">
+                    <strong>{{ binding.conversationKey }}</strong><br />
+                    <small>{{ binding.displayName ?? binding.externalChatId ?? '-' }} · {{ relativeTime(binding.lastSeenAt) }}</small>
+                  </div>
+                  <button v-if="binding.active" class="secondary" :disabled="bindingBusy" @click="removeConversationBinding(binding)">解绑</button>
                 </li>
               </ul>
+              <div class="topic-inline-form">
+                <input v-model="bindingDraft.conversationKey" placeholder="conversationKey，例如 feishu:chat-1" />
+                <input v-model="bindingDraft.channel" placeholder="channel，例如 feishu / pwa / cli" />
+                <input v-model="bindingDraft.displayName" placeholder="显示名（可选）" />
+                <input v-model="bindingDraft.externalChatId" placeholder="externalChatId（可选）" />
+                <button class="secondary" :disabled="bindingBusy" @click="addConversationBinding">{{ bindingBusy ? '绑定中…' : '绑定 conversation' }}</button>
+              </div>
+              <p v-if="bindingError" class="error-text">{{ bindingError }}</p>
             </article>
+
             <article class="card">
               <h3>Agent sessions</h3>
               <p v-if="selectedTopic.sessions.length === 0" class="muted">尚未创建 agent session。</p>
               <ul v-else class="task-list">
                 <li v-for="session in selectedTopic.sessions" :key="session.id">
                   <span :class="['pill', session.state]">{{ session.state }}</span>
-                  <div>
+                  <div style="flex: 1">
                     <strong>{{ session.agentId }} · {{ session.id }}</strong><br />
                     <small>{{ session.externalSessionId ?? 'no external session' }} · {{ session.sandboxName ?? 'host' }} · {{ relativeTime(session.updatedAt) }}</small>
                   </div>
+                  <button v-if="session.state === 'closed' || session.state === 'failed'" class="secondary" :disabled="sessionBusy" @click="changeAgentSessionState(session, 'resume')">恢复</button>
+                  <button v-if="session.state !== 'closed' && session.state !== 'busy' && session.state !== 'starting'" class="secondary" :disabled="sessionBusy" @click="changeAgentSessionState(session, 'close')">关闭</button>
                 </li>
               </ul>
+              <div class="topic-inline-form">
+                <input v-model="sessionDraft.agentId" placeholder="agentId，例如 opencode" />
+                <input v-model="sessionDraft.adapterId" placeholder="adapterId（默认同 agentId）" />
+                <input v-model="sessionDraft.sandboxName" placeholder="sandboxName（可选）" />
+                <input v-model="sessionDraft.externalSessionId" placeholder="externalSessionId（可选）" />
+                <button class="secondary" :disabled="sessionBusy" @click="addAgentSession">{{ sessionBusy ? '创建中…' : '创建 AgentSession' }}</button>
+              </div>
+              <p v-if="sessionError" class="error-text">{{ sessionError }}</p>
             </article>
+
             <article class="card wide">
               <h3>Tasks</h3>
               <p v-if="selectedTopic.tasks.length === 0" class="muted">Topic 下还没有 task。</p>

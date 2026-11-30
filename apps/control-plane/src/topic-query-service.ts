@@ -28,7 +28,7 @@ export interface TopicQueryDeps {
 
 const RUNNING_TASK_STATUSES = new Set(['dispatching', 'submitted', 'running'])
 
-function taskView(task: Task): GatewayTaskSnapshot {
+export function topicTaskView(task: Task): GatewayTaskSnapshot {
   return {
     taskId: task.id,
     topicId: task.topicId,
@@ -57,7 +57,7 @@ function taskView(task: Task): GatewayTaskSnapshot {
   }
 }
 
-function bindingView(binding: ConversationBinding): ConversationBindingView {
+export function topicBindingView(binding: ConversationBinding): ConversationBindingView {
   return {
     id: binding.id,
     topicId: binding.topicId,
@@ -72,7 +72,7 @@ function bindingView(binding: ConversationBinding): ConversationBindingView {
   }
 }
 
-function sessionView(session: AgentSession): AgentSessionView {
+export function topicSessionView(session: AgentSession): AgentSessionView {
   return {
     id: session.id,
     topicId: session.topicId,
@@ -86,10 +86,11 @@ function sessionView(session: AgentSession): AgentSessionView {
     ...(session.lastActivityAt === undefined ? {} : { lastActivityAt: session.lastActivityAt }),
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
+    ...(session.metadata === undefined ? {} : { metadata: session.metadata }),
   }
 }
 
-function topicSummary(topic: Topic, sessions: readonly AgentSession[], tasks: readonly Task[]): TopicSummaryView {
+export function topicSummaryView(topic: Topic, sessions: readonly AgentSession[], tasks: readonly Task[]): TopicSummaryView {
   return {
     id: topic.id,
     title: topic.title,
@@ -122,7 +123,7 @@ export class TopicQueryService {
         this.deps.sessions.listByTopic(topic.id),
         this.deps.tasks.listByTopic(topic.id),
       ])
-      return topicSummary(topic, sessions, tasks)
+      return topicSummaryView(topic, sessions, tasks)
     }))
   }
 
@@ -135,18 +136,18 @@ export class TopicQueryService {
       this.deps.tasks.listByTopic(topic.id),
     ])
     return {
-      ...topicSummary(topic, sessions, tasks),
-      bindings: bindings.map(bindingView),
-      sessions: sessions.map(sessionView),
-      tasks: tasks.map(taskView),
+      ...topicSummaryView(topic, sessions, tasks),
+      bindings: bindings.map(topicBindingView),
+      sessions: sessions.map(topicSessionView),
+      tasks: tasks.map(topicTaskView),
     }
   }
 
   async listBindings(topicId: string): Promise<readonly ConversationBindingView[]> {
-    return (await this.deps.bindings.listByTopic(topicId)).map(bindingView)
+    return (await this.deps.bindings.listByTopic(topicId)).map(topicBindingView)
   }
 
   async listSessions(topicId: string): Promise<readonly AgentSessionView[]> {
-    return (await this.deps.sessions.listByTopic(topicId)).map(sessionView)
+    return (await this.deps.sessions.listByTopic(topicId)).map(topicSessionView)
   }
 }

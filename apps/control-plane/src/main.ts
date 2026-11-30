@@ -5,13 +5,13 @@ import { constants as fsConstants } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { SequentialIdGenerator, SystemClock, TaskService } from '@she/control'
-import type { AgentModelRef, AgentRuntimeStatus, GatewayWorkerHealth, WorkspaceAccessView } from '@she/protocol'
+import { SequentialIdGenerator, SystemClock, TopicManagementService, TaskService } from '@she/control'
+import type { AgentModelRef, AgentRuntimeStatus, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateTopicRequest, GatewayWorkerHealth, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
 import { SheCommandService } from './command-service.js'
-import { TopicQueryService } from './topic-query-service.js'
+import { TopicQueryService, topicBindingView, topicSessionView } from './topic-query-service.js'
 import { TaskWorker } from './worker.js'
 
 export interface ControlPlaneConfig {
@@ -234,12 +234,51 @@ async function main(): Promise<void> {
     bindings: store.conversationBindings,
     sessions: store.agentSessions,
   })
+  const topicManagement = new TopicManagementService({
+    clock,
+    ids,
+    topics: store.topics,
+    tasks: store.tasks,
+    bindings: store.conversationBindings,
+    sessions: store.agentSessions,
+    events: store.events,
+  })
+  const requireTopicView = async (topicId: string) => {
+    const view = await topicQuery.getTopic(topicId)
+    if (view === undefined) throw new Error(`topic disappeared after mutation: ${topicId}`)
+    return view
+  }
+  const topicHandlers = {
+    listTopics: () => topicQuery.listTopics(),
+    getTopic: (topicId: string) => topicQuery.getTopic(topicId),
+    listBindings: (topicId: string) => topicQuery.listBindings(topicId),
+    listSessions: (topicId: string) => topicQuery.listSessions(topicId),
+    createTopic: async (input: CreateTopicRequest) => {
+      const topic = await topicManagement.createTopic(input)
+      return await requireTopicView(topic.id)
+    },
+    updateTopic: async (topicId: string, input: UpdateTopicRequest) => {
+      const topic = await topicManagement.updateTopic(topicId, input)
+      return await requireTopicView(topic.id)
+    },
+    archiveTopic: async (topicId: string) => {
+      const topic = await topicManagement.archiveTopic(topicId)
+      return await requireTopicView(topic.id)
+    },
+    createBinding: async (topicId: string, input: CreateConversationBindingRequest) =>
+      topicBindingView(await topicManagement.createBinding(topicId, input)),
+    unbind: async (bindingId: string) => topicBindingView(await topicManagement.unbind(bindingId)),
+    createSession: async (topicId: string, input: CreateAgentSessionRequest) =>
+      topicSessionView(await topicManagement.createSession(topicId, input)),
+    resumeSession: async (sessionId: string) => topicSessionView(await topicManagement.resumeSession(sessionId)),
+    closeSession: async (sessionId: string) => topicSessionView(await topicManagement.closeSession(sessionId)),
+  }
   const server = new ControlPlaneServer({
     socketPath: config.socketPath,
     ...(await readOptionalToken(join(expandHome(config.tokenFile))).then(token => token === undefined ? {} : { token })),
     serverVersion: config.serverVersion,
     handlers: service,
-    topics: topicQuery,
+    topics: topicHandlers,
     eventStore: store.events,
     clock,
     workerStatus,

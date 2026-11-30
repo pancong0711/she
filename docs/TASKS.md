@@ -249,3 +249,4 @@
 - 2026-11-30：准备 companion 0.7.21，发布 Sandbox 表单语义澄清和 localOnly fallback 镜像处理。
 - 2026-11-30：新增 Update Center：将 App Shell/Core/PWA/launcher 的检查与更新操作集中到 Install & Doctor，Settings 只保留连接、生命周期、worker、sandbox、SHE_HOME 和 autostart；新增 sandbox image pull NDJSON 进度流、PWA 拉取日志和 elapsed、Agent bootstrap 卡片状态。Docker pull 改为无总时长限制、仅 120s 无输出 stalled 检测（可配置 SHE_DOCKER_PULL_STALL_TIMEOUT_MS）。
 - 2026-11-30：准备 companion 0.7.22 / core 0.3.8：发布 Update Center、sandbox image pull NDJSON 进度、stall-only timeout 和 Agent bootstrap 状态。
+- 2026-11-30：准备 companion 0.7.23 / core 0.3.9：Topic/Binding/AgentSession 写 API，PWA Topic 管理动作（创建/编辑/归档、绑定、session 生命周期），CLI 写命令与 companion PATCH CORS。Vitest 45 files / 160 tests。

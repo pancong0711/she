@@ -20,8 +20,12 @@ import type {
   SheError,
   AgentSessionView,
   ConversationBindingView,
+  CreateAgentSessionRequest,
+  CreateConversationBindingRequest,
+  CreateTopicRequest,
   TopicDetailView,
   TopicSummaryView,
+  UpdateTopicRequest,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
 import {
@@ -170,6 +174,55 @@ export class SheClient {
     return unwrapResult<readonly ConversationBindingView[]>(response, 'topic bindings failed')
   }
 
+  /** Create an independent project topic and return its composed management view. */
+  async createTopic(input: CreateTopicRequest, signal?: AbortSignal): Promise<TopicDetailView> {
+    const response = await this.requestJson<unknown>('POST', '/v1/topics', input, signal)
+    return unwrapResult<TopicDetailView>(response, 'topic create failed')
+  }
+
+  async updateTopic(topicId: string, input: UpdateTopicRequest, signal?: AbortSignal): Promise<TopicDetailView> {
+    const response = await this.requestJson<unknown>('PATCH', `/v1/topics/${encodeURIComponent(topicId)}`, input, signal)
+    return unwrapResult<TopicDetailView>(response, 'topic update failed')
+  }
+
+  async archiveTopic(topicId: string, signal?: AbortSignal): Promise<TopicDetailView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/topics/${encodeURIComponent(topicId)}/archive`, {}, signal)
+    return unwrapResult<TopicDetailView>(response, 'topic archive failed')
+  }
+
+  async createTopicBinding(
+    topicId: string,
+    input: CreateConversationBindingRequest,
+    signal?: AbortSignal,
+  ): Promise<ConversationBindingView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/topics/${encodeURIComponent(topicId)}/bindings`, input, signal)
+    return unwrapResult<ConversationBindingView>(response, 'conversation binding failed')
+  }
+
+  async unbindConversation(bindingId: string, signal?: AbortSignal): Promise<ConversationBindingView> {
+    const response = await this.requestJson<unknown>('DELETE', `/v1/bindings/${encodeURIComponent(bindingId)}`, undefined, signal)
+    return unwrapResult<ConversationBindingView>(response, 'conversation unbind failed')
+  }
+
+  async createTopicSession(
+    topicId: string,
+    input: CreateAgentSessionRequest,
+    signal?: AbortSignal,
+  ): Promise<AgentSessionView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/topics/${encodeURIComponent(topicId)}/sessions`, input, signal)
+    return unwrapResult<AgentSessionView>(response, 'agent session create failed')
+  }
+
+  async resumeAgentSession(sessionId: string, signal?: AbortSignal): Promise<AgentSessionView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/sessions/${encodeURIComponent(sessionId)}/resume`, {}, signal)
+    return unwrapResult<AgentSessionView>(response, 'agent session resume failed')
+  }
+
+  async closeAgentSession(sessionId: string, signal?: AbortSignal): Promise<AgentSessionView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/sessions/${encodeURIComponent(sessionId)}/close`, {}, signal)
+    return unwrapResult<AgentSessionView>(response, 'agent session close failed')
+  }
+
   /** Read-only OpenCode adapter health and worker workspace authorization view. */
   async agents(signal?: AbortSignal): Promise<AgentRuntimeStatus> {
     const response = await this.requestJson<unknown>('GET', '/v1/agents', undefined, signal)
@@ -270,7 +323,7 @@ export class SheClient {
   }
 
   private async requestJson<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body: unknown,
     signal?: AbortSignal,
@@ -301,7 +354,7 @@ export class SheClient {
   }
 
   private async openRequest(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body: unknown,
     signal?: AbortSignal,

@@ -24,9 +24,13 @@ import type {
   ArtifactListItem,
   AgentSessionView,
   ConversationBindingView,
+  CreateAgentSessionRequest,
+  CreateConversationBindingRequest,
+  CreateTopicRequest,
   SheError,
   TopicDetailView,
   TopicSummaryView,
+  UpdateTopicRequest,
 } from '@she/protocol'
 import {
   CHANNEL_CAPABILITIES_V1,
@@ -47,6 +51,14 @@ export interface TopicQueryHandlers {
   getTopic(topicId: string): Promise<TopicDetailView | undefined>
   listBindings(topicId: string): Promise<readonly ConversationBindingView[]>
   listSessions(topicId: string): Promise<readonly AgentSessionView[]>
+  createTopic(input: CreateTopicRequest): Promise<TopicDetailView>
+  updateTopic(topicId: string, input: UpdateTopicRequest): Promise<TopicDetailView>
+  archiveTopic(topicId: string): Promise<TopicDetailView>
+  createBinding(topicId: string, input: CreateConversationBindingRequest): Promise<ConversationBindingView>
+  unbind(bindingId: string): Promise<ConversationBindingView>
+  createSession(topicId: string, input: CreateAgentSessionRequest): Promise<AgentSessionView>
+  resumeSession(sessionId: string): Promise<AgentSessionView>
+  closeSession(sessionId: string): Promise<AgentSessionView>
 }
 
 export type GatewayEventMapper = (stored: StoredEvent<SheDomainEvent>) => GatewayServerEvent | undefined
@@ -118,6 +130,74 @@ function resultOk<T>(value: T): { ok: true; value: T } {
 
 function resultErr(error: SheError): { ok: false; error: SheError } {
   return { ok: false, error }
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+function optionalStringArray(value: unknown): readonly string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) return undefined
+  return value as readonly string[]
+}
+
+function isCreateTopicRequest(value: unknown): value is CreateTopicRequest {
+  if (!isRecord(value)) return false
+  return typeof value.title === 'string'
+    && typeof value.workspaceKey === 'string'
+    && (value.description === undefined || typeof value.description === 'string')
+    && (value.defaultAgentId === undefined || typeof value.defaultAgentId === 'string')
+    && (value.conversationKey === undefined || typeof value.conversationKey === 'string')
+    && (value.concurrencyPolicy === undefined
+      || value.concurrencyPolicy === 'serial'
+      || value.concurrencyPolicy === 'per-agent'
+      || value.concurrencyPolicy === 'per-session'
+      || value.concurrencyPolicy === 'parallel')
+    && (value.tags === undefined || optionalStringArray(value.tags) !== undefined)
+}
+
+function isUpdateTopicRequest(value: unknown): value is UpdateTopicRequest {
+  if (!isRecord(value)) return false
+  return (value.title === undefined || typeof value.title === 'string')
+    && (value.description === undefined || value.description === null || typeof value.description === 'string')
+    && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
+    && (value.defaultAgentId === undefined || value.defaultAgentId === null || typeof value.defaultAgentId === 'string')
+    && (value.concurrencyPolicy === undefined
+      || value.concurrencyPolicy === 'serial'
+      || value.concurrencyPolicy === 'per-agent'
+      || value.concurrencyPolicy === 'per-session'
+      || value.concurrencyPolicy === 'parallel')
+    && (value.tags === undefined || value.tags === null || optionalStringArray(value.tags) !== undefined)
+    && (value.status === undefined || value.status === 'active' || value.status === 'paused' || value.status === 'archived')
+}
+
+function isCreateBindingRequest(value: unknown): value is CreateConversationBindingRequest {
+  if (!isRecord(value) || typeof value.conversationKey !== 'string') return false
+  return (value.channel === undefined || typeof value.channel === 'string')
+    && (value.externalChatId === undefined || typeof value.externalChatId === 'string')
+    && (value.externalThreadId === undefined || typeof value.externalThreadId === 'string')
+    && (value.displayName === undefined || typeof value.displayName === 'string')
+}
+
+function isCreateSessionRequest(value: unknown): value is CreateAgentSessionRequest {
+  if (!isRecord(value) || typeof value.agentId !== 'string') return false
+  const states = ['starting', 'ready', 'busy', 'idle', 'failed', 'closed']
+  return (value.adapterId === undefined || typeof value.adapterId === 'string')
+    && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
+    && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
+    && (value.externalSessionId === undefined || typeof value.externalSessionId === 'string')
+    && (value.state === undefined || (typeof value.state === 'string' && states.includes(value.state)))
+}
+
+function topicHandlerError(error: unknown): { status: number; error: SheError } {
+  const code = (error as { readonly code?: unknown } | null)?.code
+  const message = error instanceof Error ? error.message : String(error)
+  if (code === 'invalid_request') return { status: 400, error: sheError('invalid_request', message) }
+  if (code === 'not_found') return { status: 404, error: sheError('not_found', message) }
+  if (code === 'conflict') return { status: 409, error: sheError('conflict', message) }
+  if (code === 'invalid_transition') return { status: 409, error: sheError('conflict', message) }
+  return { status: 500, error: asSheError(error) }
 }
 
 /**
@@ -394,6 +474,24 @@ export class ControlPlaneServer {
         jsonWrite(response, 200, resultOk(await this.topics.listTopics()))
         return
       }
+      if (request.method === 'POST' && url.pathname === '/v1/topics') {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        const body = await this.readJson(request)
+        if (!isCreateTopicRequest(body)) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid create topic request')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.topics.createTopic(body)))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
       const topicMatch = /^\/v1\/topics\/([^/]+)$/.exec(url.pathname)
       if (request.method === 'GET' && topicMatch !== null) {
         if (this.topics === undefined) {
@@ -408,7 +506,57 @@ export class ControlPlaneServer {
         jsonWrite(response, 200, resultOk(topic))
         return
       }
+      if (request.method === 'PATCH' && topicMatch !== null) {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        const body = await this.readJson(request)
+        if (!isUpdateTopicRequest(body)) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid update topic request')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.topics.updateTopic(decodeURIComponent(topicMatch[1] ?? ''), body)))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
+      const topicArchiveMatch = /^\/v1\/topics\/([^/]+)\/archive$/.exec(url.pathname)
+      if (request.method === 'POST' && topicArchiveMatch !== null) {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.topics.archiveTopic(decodeURIComponent(topicArchiveMatch[1] ?? ''))))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
       const topicSessionsMatch = /^\/v1\/topics\/([^/]+)\/sessions$/.exec(url.pathname)
+      if (request.method === 'POST' && topicSessionsMatch !== null) {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        const body = await this.readJson(request)
+        if (!isCreateSessionRequest(body)) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid create agent session request')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.topics.createSession(decodeURIComponent(topicSessionsMatch[1] ?? ''), body)))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
       if (request.method === 'GET' && topicSessionsMatch !== null) {
         if (this.topics === undefined) {
           jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
@@ -418,12 +566,63 @@ export class ControlPlaneServer {
         return
       }
       const topicBindingsMatch = /^\/v1\/topics\/([^/]+)\/bindings$/.exec(url.pathname)
+      if (request.method === 'POST' && topicBindingsMatch !== null) {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        const body = await this.readJson(request)
+        if (!isCreateBindingRequest(body)) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid create conversation binding request')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.topics.createBinding(decodeURIComponent(topicBindingsMatch[1] ?? ''), body)))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
       if (request.method === 'GET' && topicBindingsMatch !== null) {
         if (this.topics === undefined) {
           jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
           return
         }
         jsonWrite(response, 200, resultOk(await this.topics.listBindings(decodeURIComponent(topicBindingsMatch[1] ?? ''))))
+        return
+      }
+      const bindingMatch = /^\/v1\/bindings\/([^/]+)$/.exec(url.pathname)
+      if (request.method === 'DELETE' && bindingMatch !== null) {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        try {
+          jsonWrite(response, 200, resultOk(await this.topics.unbind(decodeURIComponent(bindingMatch[1] ?? ''))))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
+      const sessionActionMatch = /^\/v1\/sessions\/([^/]+)\/(resume|close)$/.exec(url.pathname)
+      if (request.method === 'POST' && sessionActionMatch !== null) {
+        if (this.topics === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'topic management is not configured')))
+          return
+        }
+        try {
+          const sessionId = decodeURIComponent(sessionActionMatch[1] ?? '')
+          const action = sessionActionMatch[2]
+          const value = action === 'resume'
+            ? await this.topics.resumeSession(sessionId)
+            : await this.topics.closeSession(sessionId)
+          jsonWrite(response, 200, resultOk(value))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
         return
       }
       if (request.method === 'GET' && url.pathname === '/v1/agents') {

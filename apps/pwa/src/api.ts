@@ -1,6 +1,11 @@
 import type {
   AgentRuntimeStatus,
+  AgentSessionView,
   ArtifactListItem,
+  ConversationBindingView,
+  CreateAgentSessionRequest,
+  CreateConversationBindingRequest,
+  CreateTopicRequest,
   GatewayHealth,
   GatewaySnapshot,
   SandboxBrokerHealth,
@@ -12,8 +17,18 @@ import type {
   SandboxView,
   TopicDetailView,
   TopicSummaryView,
+  UpdateTopicRequest,
 } from '@she/protocol'
-export type { TopicDetailView, TopicSummaryView } from '@she/protocol'
+export type {
+  AgentSessionView,
+  ConversationBindingView,
+  CreateAgentSessionRequest,
+  CreateConversationBindingRequest,
+  CreateTopicRequest,
+  TopicDetailView,
+  TopicSummaryView,
+  UpdateTopicRequest,
+} from '@she/protocol'
 
 export interface SnapshotResult {
   readonly health: GatewayHealth
@@ -58,7 +73,7 @@ function companionNetworkError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error)
   return new Error(
     `无法连接本地 companion（${companionTargetLabel()}）：${detail}。`
-    + '请确认 companion v0.7.22+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
+    + '请确认 companion v0.7.23+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
   )
 }
 
@@ -82,6 +97,31 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
 async function getResult<T>(path: string, signal?: AbortSignal): Promise<T> {
   const payload = await getJson<{ ok: boolean; value?: T; error?: { message?: string } }>(path, signal)
   if (!payload.ok) throw new Error(payload.error?.message ?? 'SHE request failed')
+  return payload.value as T
+}
+
+async function mutateResult<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`${apiBase()}${path}`, {
+      method,
+      headers: {
+        accept: 'application/json',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      cache: 'no-store',
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  } catch (cause) {
+    throw companionNetworkError(cause)
+  }
+  let payload: { ok?: boolean; value?: T; error?: { message?: string } }
+  try {
+    payload = await response.json() as typeof payload
+  } catch {
+    throw new Error(`HTTP ${response.status}: invalid JSON response`)
+  }
+  if (!response.ok || !payload.ok) throw new Error(payload.error?.message ?? `HTTP ${response.status}: request failed`)
   return payload.value as T
 }
 
@@ -116,6 +156,44 @@ export async function loadTopics(signal?: AbortSignal): Promise<readonly TopicSu
 
 export async function loadTopic(topicId: string, signal?: AbortSignal): Promise<TopicDetailView> {
   return await getResult<TopicDetailView>(`/v1/topics/${encodeURIComponent(topicId)}`, signal)
+}
+
+export async function createTopic(input: CreateTopicRequest): Promise<TopicDetailView> {
+  return await mutateResult<TopicDetailView>('POST', '/v1/topics', input)
+}
+
+export async function updateTopic(topicId: string, input: UpdateTopicRequest): Promise<TopicDetailView> {
+  return await mutateResult<TopicDetailView>('PATCH', `/v1/topics/${encodeURIComponent(topicId)}`, input)
+}
+
+export async function archiveTopic(topicId: string): Promise<TopicDetailView> {
+  return await mutateResult<TopicDetailView>('POST', `/v1/topics/${encodeURIComponent(topicId)}/archive`, {})
+}
+
+export async function createConversationBinding(
+  topicId: string,
+  input: CreateConversationBindingRequest,
+): Promise<ConversationBindingView> {
+  return await mutateResult<ConversationBindingView>('POST', `/v1/topics/${encodeURIComponent(topicId)}/bindings`, input)
+}
+
+export async function unbindConversation(bindingId: string): Promise<ConversationBindingView> {
+  return await mutateResult<ConversationBindingView>('DELETE', `/v1/bindings/${encodeURIComponent(bindingId)}`)
+}
+
+export async function createAgentSession(
+  topicId: string,
+  input: CreateAgentSessionRequest,
+): Promise<AgentSessionView> {
+  return await mutateResult<AgentSessionView>('POST', `/v1/topics/${encodeURIComponent(topicId)}/sessions`, input)
+}
+
+export async function resumeAgentSession(sessionId: string): Promise<AgentSessionView> {
+  return await mutateResult<AgentSessionView>('POST', `/v1/sessions/${encodeURIComponent(sessionId)}/resume`, {})
+}
+
+export async function closeAgentSession(sessionId: string): Promise<AgentSessionView> {
+  return await mutateResult<AgentSessionView>('POST', `/v1/sessions/${encodeURIComponent(sessionId)}/close`, {})
 }
 
 export async function loadAgentRuntime(signal?: AbortSignal): Promise<AgentRuntimeStatus> {
@@ -863,10 +941,10 @@ export interface CoreUpdateCheck {
 
 export const DEFAULT_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.22'
+export const COMPANION_RELEASE_VERSION = '0.7.23'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.22'
-export const COMPANION_RELEASE_TAG = 'v0.7.22-companion.1'
+export const COMPANION_MIN_VERSION = '0.7.23'
+export const COMPANION_RELEASE_TAG = 'v0.7.23-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const COMPANION_BUNDLE_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/she-companion-${COMPANION_RELEASE_VERSION}.tar.gz`

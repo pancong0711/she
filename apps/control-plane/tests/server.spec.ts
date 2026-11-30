@@ -13,8 +13,12 @@ import {
   type GatewayInteractionResponse,
   type GatewayMessageEvent,
   type AgentRuntimeStatus,
+  type CreateAgentSessionRequest,
+  type CreateConversationBindingRequest,
+  type CreateTopicRequest,
+  type UpdateTopicRequest,
 } from '@she/protocol'
-import { ControlPlaneServer } from '@she/control-plane'
+import { ControlPlaneServer, type TopicQueryHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
 
@@ -117,11 +121,46 @@ async function harness() {
     }],
     tasks: [GATEWAY_V1_FIXTURES.snapshot.tasks[0]],
   }
-  const topics = {
+  const topics: TopicQueryHandlers = {
     async listTopics() { return [topicSummary] },
-    async getTopic(topicId: string) { return topicId === 'topic-1' ? topicDetail : undefined },
+    async getTopic(topicId: string) { return topicId === 'topic-1' || topicId === 'topic-created' ? topicDetail : undefined },
     async listBindings(topicId: string) { return topicId === 'topic-1' ? topicDetail.bindings : [] },
     async listSessions(topicId: string) { return topicId === 'topic-1' ? topicDetail.sessions : [] },
+    async createTopic(input: CreateTopicRequest) {
+      return { ...topicDetail, id: 'topic-created', title: input.title, concurrencyPolicy: input.concurrencyPolicy ?? 'per-session' }
+    },
+    async updateTopic(topicId: string, input: UpdateTopicRequest) {
+      return { ...topicDetail, id: topicId, ...(input.title === undefined ? {} : { title: input.title }) }
+    },
+    async archiveTopic(topicId: string) {
+      return { ...topicDetail, id: topicId, status: 'archived' as const }
+    },
+    async createBinding(topicId: string, input: CreateConversationBindingRequest) {
+      return {
+        id: 'binding-new', topicId, conversationKey: input.conversationKey, channel: input.channel ?? 'unknown',
+        active: true, createdAt: 1_700_000_000_000, lastSeenAt: 1_700_000_000_000,
+      }
+    },
+    async unbind(bindingId: string) {
+      return {
+        id: bindingId, topicId: 'topic-1', conversationKey: 'feishu:chat-1', channel: 'feishu',
+        active: false, createdAt: 1_700_000_000_000, lastSeenAt: 1_700_000_000_000,
+      }
+    },
+    async createSession(topicId: string, input: CreateAgentSessionRequest) {
+      return {
+        id: 'session-new', topicId, agentId: input.agentId, adapterId: input.adapterId ?? input.agentId,
+        ...(input.sandboxName === undefined ? {} : { sandboxName: input.sandboxName }),
+        workspaceKey: input.workspaceKey ?? 'default', state: input.state ?? 'idle' as const,
+        createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000,
+      }
+    },
+    async resumeSession(sessionId: string) {
+      return { ...topicDetail.sessions[0]!, id: sessionId, state: 'idle' as const }
+    },
+    async closeSession(sessionId: string) {
+      return { ...topicDetail.sessions[0]!, id: sessionId, state: 'closed' as const }
+    },
   }
   const server = new ControlPlaneServer({
     socketPath,
@@ -200,6 +239,28 @@ describe('control-plane gateway.v1 server', () => {
     expect(await client.topicSessions('topic-1')).toHaveLength(1)
     expect(await client.topicBindings('topic-1')).toHaveLength(1)
     await expect(client.topic('missing')).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('writes topics, bindings and sessions through the management API', async () => {
+    const { client } = await harness()
+    const created = await client.createTopic({ title: 'Created topic', workspaceKey: 'default' })
+    expect(created).toMatchObject({ id: 'topic-created', title: 'Created topic', concurrencyPolicy: 'per-session' })
+    const updated = await client.updateTopic('topic-created', { title: 'Renamed topic' })
+    expect(updated.title).toBe('Renamed topic')
+    expect((await client.archiveTopic('topic-created')).status).toBe('archived')
+
+    const binding = await client.createTopicBinding('topic-1', {
+      conversationKey: 'feishu:chat-2', channel: 'feishu',
+    })
+    expect(binding).toMatchObject({ id: 'binding-new', conversationKey: 'feishu:chat-2', active: true })
+    expect((await client.unbindConversation('binding-new')).active).toBe(false)
+
+    const session = await client.createTopicSession('topic-1', {
+      agentId: 'opencode', adapterId: 'opencode', sandboxName: 'sbx-1',
+    })
+    expect(session).toMatchObject({ id: 'session-new', state: 'idle', sandboxName: 'sbx-1' })
+    expect((await client.resumeAgentSession('session-new')).state).toBe('idle')
+    expect((await client.closeAgentSession('session-new')).state).toBe('closed')
   })
 
   it('serves read-only agent health and workspace authorization status', async () => {

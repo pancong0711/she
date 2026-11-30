@@ -309,3 +309,11 @@ input:focus { outline: 2px solid #0ea5e9; outline-offset: 1px; }
   background: rgba(127, 127, 127, 0.06);
   font-size: 0.8rem;
 }
+
+/* Topic management workbench */
+.topic-detail { margin-top: 22px; display: grid; gap: 16px; }
+.topic-editor { margin-top: 16px; border-style: dashed; }
+.topic-editor h3 { margin: 0 0 10px; }
+.topic-inline-form { display: grid; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px dashed #334155; }
+.topic-inline-form input, .settings-grid select { width: 100%; }
+.settings-grid select { border: 1px solid #334155; background: #020617; color: #e2e8f0; border-radius: 10px; padding: 11px 12px; font: inherit; }

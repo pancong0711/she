@@ -1,15 +1,19 @@
-/** Read-only topic/session management views for PWA, CLI and AI clients. */
+/** Read/write topic-centric management contracts for PWA, CLI and AI clients. */
 
 import type { GatewayTaskSnapshot } from './gateway.js'
+
+export type TopicStatusView = 'active' | 'paused' | 'archived'
+export type TopicConcurrencyPolicyView = 'serial' | 'per-agent' | 'per-session' | 'parallel'
+export type AgentSessionStateView = 'starting' | 'ready' | 'busy' | 'idle' | 'failed' | 'closed'
 
 export interface TopicSummaryView {
   readonly id: string
   readonly title: string
   readonly description?: string
-  readonly status: 'active' | 'paused' | 'archived'
+  readonly status: TopicStatusView
   readonly workspaceKey: string
   readonly defaultAgentId?: string
-  readonly concurrencyPolicy: 'serial' | 'per-agent' | 'per-session' | 'parallel'
+  readonly concurrencyPolicy: TopicConcurrencyPolicyView
   readonly tags?: readonly string[]
   readonly counts: {
     readonly agents: number
@@ -43,15 +47,57 @@ export interface AgentSessionView {
   readonly sandboxName?: string
   readonly workspaceKey: string
   readonly externalSessionId?: string
-  readonly state: 'starting' | 'ready' | 'busy' | 'idle' | 'failed' | 'closed'
+  readonly state: AgentSessionStateView
   readonly lastTaskId?: string
   readonly lastActivityAt?: number
   readonly createdAt: number
   readonly updatedAt: number
+  readonly metadata?: Readonly<Record<string, string>>
 }
 
 export interface TopicDetailView extends TopicSummaryView {
   readonly bindings: readonly ConversationBindingView[]
   readonly sessions: readonly AgentSessionView[]
   readonly tasks: readonly GatewayTaskSnapshot[]
+}
+
+/** Create an independent project topic. Omit conversationKey for PWA/CLI-only topics. */
+export interface CreateTopicRequest {
+  readonly title: string
+  readonly workspaceKey: string
+  readonly description?: string
+  readonly defaultAgentId?: string
+  readonly concurrencyPolicy?: TopicConcurrencyPolicyView
+  readonly tags?: readonly string[]
+  /** Optional legacy-compatible external conversation entry. */
+  readonly conversationKey?: string
+}
+
+/** Patch project metadata. `null` clears optional values. */
+export interface UpdateTopicRequest {
+  readonly title?: string
+  readonly description?: string | null
+  readonly workspaceKey?: string
+  readonly defaultAgentId?: string | null
+  readonly concurrencyPolicy?: TopicConcurrencyPolicyView
+  readonly tags?: readonly string[] | null
+  readonly status?: TopicStatusView
+}
+
+export interface CreateConversationBindingRequest {
+  readonly conversationKey: string
+  readonly channel?: string
+  readonly externalChatId?: string
+  readonly externalThreadId?: string
+  readonly displayName?: string
+}
+
+export interface CreateAgentSessionRequest {
+  readonly agentId: string
+  readonly adapterId?: string
+  readonly sandboxName?: string
+  readonly workspaceKey?: string
+  readonly externalSessionId?: string
+  readonly state?: AgentSessionStateView
+  readonly metadata?: Readonly<Record<string, string>>
 }

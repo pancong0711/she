@@ -1,7 +1,7 @@
-# SHE CLI（首版只读）
+# SHE CLI（只读 + Topic/Session 写命令）
 
 > 日期：2026-11-30
-> 状态：只读基础命令已实现
+> 状态：Topic/Binding/AgentSession 写命令已实现
 > 入口：`@she/cli` → `she`
 
 ## 1. 当前位置
@@ -33,7 +33,18 @@ she --socket /path/to/control.sock --token-file /path/to/token ...
 she status
 she topic list
 she topic get <topic-id>
+she topic create --title <title> --workspace <workspace-key> [--policy per-session] [--agent opencode]
+she topic update <topic-id> [--title ...] [--description ...] [--workspace ...] [--agent ...] [--policy ...] [--tags a,b]
+she topic pause <topic-id>
+she topic resume <topic-id>
+she topic archive <topic-id>
+she topic bind <topic-id> --conversation <conversation-key> [--channel feishu]
+she topic unbind <topic-id> --conversation <conversation-key>
+she topic bindings <topic-id>
 she session list --topic <topic-id>
+she session create --topic <topic-id> --agent <agent-id> [--adapter ...] [--sandbox ...]
+she session resume <session-id>
+she session close <session-id>
 she task list [--topic <topic-id>]
 she task get <task-id>
 she agent list
@@ -53,7 +64,9 @@ she sandbox exec <name> -- <command...>
 she --json status
 she --json topic list
 she --json topic get topic-000001
+she --json topic create --title "Paper" --workspace research
 she --json session list --topic topic-000001
+she --json session create --topic topic-000001 --agent opencode
 she --json task list --topic topic-000001
 she --json sandbox list
 ```
@@ -101,19 +114,26 @@ Exit codes：
 
 ## 4. 后续写命令
 
-规划：
+已实现：
 
 ```sh
-she topic create / bind / archive
+she topic create / update / pause / resume / archive
+she topic bind / unbind / bindings
+she session create / resume / close
+```
+
+后续：
+
+```sh
 she task submit / cancel / retry / watch
-she session create / close / resume
 she agent register / health / enable
 she schedule create / run-now / pause / runs
 she update check / apply
 she mcp serve
 ```
 
-写命令需要 `--yes`、`--idempotency-key` 和审计 scope。
+不需要确认的高频元数据写入直接执行；删除、归档、取消等破坏性动作由 PWA 弹窗或
+CLI 显式命令表达。后续 task 写入会增加 `--yes`、`--idempotency-key` 与审计 scope。
 
 ## 5. 当前限制
 

@@ -26,7 +26,7 @@ export function corsHeadersForOrigin(origin, allowedOrigins) {
   if (!allowedOrigins.has(origin)) return undefined
   return {
     'access-control-allow-origin': origin,
-    'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+    'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'access-control-allow-headers': CORS_ALLOWED_REQUEST_HEADERS,
     'access-control-expose-headers': CORS_EXPOSED_RESPONSE_HEADERS,
     'access-control-max-age': '600',

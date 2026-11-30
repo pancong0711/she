@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { SandboxBrokerClient, SheClient, SheClientError } from '@she/client'
-import type { SandboxView, TopicSummaryView } from '@she/protocol'
+import type { AgentSessionView, ConversationBindingView, SandboxView, TopicConcurrencyPolicyView, TopicSummaryView } from '@she/protocol'
 
 interface CliOptions {
   readonly json: boolean
@@ -15,6 +15,20 @@ interface CliOptions {
   readonly tokenFile?: string
   readonly brokerTokenFile?: string
   readonly topic?: string
+  readonly title?: string
+  readonly description?: string
+  readonly workspace?: string
+  readonly agent?: string
+  readonly adapter?: string
+  readonly sandbox?: string
+  readonly conversation?: string
+  readonly channel?: string
+  readonly displayName?: string
+  readonly externalChatId?: string
+  readonly externalSessionId?: string
+  readonly policy?: string
+  readonly tags?: string
+  readonly bindingId?: string
 }
 
 function expandHome(path: string): string {
@@ -49,7 +63,29 @@ async function readOptionalToken(path: string | undefined): Promise<string | und
 
 function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptions } {
   const args: string[] = []
-  const options: { json: boolean; socket?: string; brokerSocket?: string; token?: string; tokenFile?: string; brokerTokenFile?: string; topic?: string } = { json: false }
+  const options: {
+    json: boolean
+    socket?: string
+    brokerSocket?: string
+    token?: string
+    tokenFile?: string
+    brokerTokenFile?: string
+    topic?: string
+    title?: string
+    description?: string
+    workspace?: string
+    agent?: string
+    adapter?: string
+    sandbox?: string
+    conversation?: string
+    channel?: string
+    displayName?: string
+    externalChatId?: string
+    externalSessionId?: string
+    policy?: string
+    tags?: string
+    bindingId?: string
+  } = { json: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === undefined) break
@@ -65,6 +101,20 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--token-file') { options.tokenFile = value(); continue }
     if (arg === '--broker-token-file') { options.brokerTokenFile = value(); continue }
     if (arg === '--topic') { options.topic = value(); continue }
+    if (arg === '--title') { options.title = value(); continue }
+    if (arg === '--description') { options.description = value(); continue }
+    if (arg === '--workspace') { options.workspace = value(); continue }
+    if (arg === '--agent') { options.agent = value(); continue }
+    if (arg === '--adapter') { options.adapter = value(); continue }
+    if (arg === '--sandbox') { options.sandbox = value(); continue }
+    if (arg === '--conversation') { options.conversation = value(); continue }
+    if (arg === '--channel') { options.channel = value(); continue }
+    if (arg === '--display-name') { options.displayName = value(); continue }
+    if (arg === '--external-chat-id') { options.externalChatId = value(); continue }
+    if (arg === '--external-session-id') { options.externalSessionId = value(); continue }
+    if (arg === '--policy') { options.policy = value(); continue }
+    if (arg === '--tags') { options.tags = value(); continue }
+    if (arg === '--binding-id') { options.bindingId = value(); continue }
     args.push(arg)
   }
   return { args, options }
@@ -86,6 +136,36 @@ function printHumanTopics(topics: readonly TopicSummaryView[]): string {
     lines.push(`${topic.id}\t${topic.status}\t${topic.counts.agents}\t${topic.counts.sessions}\t${topic.counts.tasks}\t${topic.title}`)
   }
   return lines.join('\n')
+}
+
+function printHumanBindings(bindings: readonly ConversationBindingView[]): string {
+  if (bindings.length === 0) return 'No conversation bindings.'
+  const lines = ['ID\tACTIVE\tCHANNEL\tCONVERSATION\tNAME']
+  for (const binding of bindings) {
+    lines.push(`${binding.id}\t${binding.active ? 'yes' : 'no'}\t${binding.channel}\t${binding.conversationKey}\t${binding.displayName ?? ''}`)
+  }
+  return lines.join('\n')
+}
+
+function printHumanSessions(sessions: readonly AgentSessionView[]): string {
+  if (sessions.length === 0) return 'No agent sessions.'
+  const lines = ['ID\tSTATE\tAGENT\tADAPTER\tSANDBOX\tEXTERNAL']
+  for (const session of sessions) {
+    lines.push(`${session.id}\t${session.state}\t${session.agentId}\t${session.adapterId}\t${session.sandboxName ?? '-'}\t${session.externalSessionId ?? '-'}`)
+  }
+  return lines.join('\n')
+}
+
+function parsePolicy(value: string | undefined): TopicConcurrencyPolicyView | undefined {
+  if (value === undefined) return undefined
+  if (value === 'serial' || value === 'per-agent' || value === 'per-session' || value === 'parallel') return value
+  throw new SheClientError('invalid_request', `invalid policy: ${value}`)
+}
+
+function parseTags(value: string | undefined): readonly string[] | undefined {
+  if (value === undefined) return undefined
+  const tags = value.split(',').map(tag => tag.trim()).filter(tag => tag !== '')
+  return tags.length === 0 ? undefined : tags
 }
 
 function printHumanSandboxes(sandboxes: readonly SandboxView[]): string {
@@ -121,11 +201,109 @@ async function main(): Promise<void> {
       output(options, 'topic.get', topic)
       return
     }
+    if (args[0] === 'topic' && args[1] === 'create') {
+      if (options.title === undefined || options.title.trim() === '') {
+        throw new SheClientError('invalid_request', 'topic create requires --title <title>')
+      }
+      if (options.workspace === undefined || options.workspace.trim() === '') {
+        throw new SheClientError('invalid_request', 'topic create requires --workspace <workspace-key>')
+      }
+      const policy = parsePolicy(options.policy)
+      const tags = parseTags(options.tags)
+      const topic = await client.createTopic({
+        title: options.title.trim(),
+        workspaceKey: options.workspace.trim(),
+        ...(options.description === undefined ? {} : { description: options.description }),
+        ...(options.agent === undefined ? {} : { defaultAgentId: options.agent }),
+        ...(policy === undefined ? {} : { concurrencyPolicy: policy }),
+        ...(tags === undefined ? {} : { tags }),
+        ...(options.conversation === undefined ? {} : { conversationKey: options.conversation }),
+      })
+      output(options, 'topic.create', topic)
+      return
+    }
+    if (args[0] === 'topic' && (args[1] === 'update' || args[1] === 'edit') && args[2] !== undefined) {
+      const policy = parsePolicy(options.policy)
+      const tags = parseTags(options.tags)
+      const patch = {
+        ...(options.title === undefined ? {} : { title: options.title }),
+        ...(options.description === undefined ? {} : { description: options.description }),
+        ...(options.workspace === undefined ? {} : { workspaceKey: options.workspace }),
+        ...(options.agent === undefined ? {} : { defaultAgentId: options.agent }),
+        ...(policy === undefined ? {} : { concurrencyPolicy: policy }),
+        ...(tags === undefined ? {} : { tags }),
+      }
+      if (Object.keys(patch).length === 0) throw new SheClientError('invalid_request', 'topic update requires at least one field flag')
+      output(options, 'topic.update', await client.updateTopic(args[2], patch))
+      return
+    }
+    if (args[0] === 'topic' && args[1] === 'archive' && args[2] !== undefined) {
+      output(options, 'topic.archive', await client.archiveTopic(args[2]))
+      return
+    }
+    if (args[0] === 'topic' && (args[1] === 'pause' || args[1] === 'resume') && args[2] !== undefined) {
+      output(options, `topic.${args[1]}`, await client.updateTopic(args[2], { status: args[1] === 'pause' ? 'paused' : 'active' }))
+      return
+    }
+    if (args[0] === 'topic' && args[1] === 'bind' && args[2] !== undefined) {
+      if (options.conversation === undefined || options.conversation.trim() === '') {
+        throw new SheClientError('invalid_request', 'topic bind requires --conversation <conversation-key>')
+      }
+      const binding = await client.createTopicBinding(args[2], {
+        conversationKey: options.conversation.trim(),
+        ...(options.channel === undefined ? {} : { channel: options.channel }),
+        ...(options.displayName === undefined ? {} : { displayName: options.displayName }),
+        ...(options.externalChatId === undefined ? {} : { externalChatId: options.externalChatId }),
+      })
+      output(options, 'topic.bind', binding)
+      return
+    }
+    if (args[0] === 'topic' && args[1] === 'unbind' && args[2] !== undefined) {
+      let bindingId = options.bindingId
+      if (bindingId === undefined) {
+        if (options.conversation === undefined) {
+          throw new SheClientError('invalid_request', 'topic unbind requires --binding-id or --conversation')
+        }
+        const bindings = await client.topicBindings(args[2])
+        const binding = bindings.find(item => item.active && item.conversationKey === options.conversation)
+        if (binding === undefined) throw new SheClientError('not_found', `active binding not found: ${options.conversation}`)
+        bindingId = binding.id
+      }
+      output(options, 'topic.unbind', await client.unbindConversation(bindingId))
+      return
+    }
+    if (args[0] === 'topic' && args[1] === 'bindings' && args[2] !== undefined) {
+      const bindings = await client.topicBindings(args[2])
+      output(options, 'topic.bindings', options.json ? bindings : printHumanBindings(bindings))
+      return
+    }
     if (args[0] === 'session' && args[1] === 'list') {
       const topicId = options.topic ?? args[2]
       if (topicId === undefined) throw new SheClientError('invalid_request', 'session list requires --topic <topic-id>')
       const sessions = await client.topicSessions(topicId)
       output(options, 'session.list', sessions)
+      return
+    }
+    if (args[0] === 'session' && args[1] === 'create') {
+      const topicId = options.topic ?? args[2]
+      if (topicId === undefined) throw new SheClientError('invalid_request', 'session create requires --topic <topic-id> or positional topic id')
+      if (options.agent === undefined) throw new SheClientError('invalid_request', 'session create requires --agent <agent-id>')
+      const session = await client.createTopicSession(topicId, {
+        agentId: options.agent,
+        ...(options.adapter === undefined ? {} : { adapterId: options.adapter }),
+        ...(options.sandbox === undefined ? {} : { sandboxName: options.sandbox }),
+        ...(options.workspace === undefined ? {} : { workspaceKey: options.workspace }),
+        ...(options.externalSessionId === undefined ? {} : { externalSessionId: options.externalSessionId }),
+      })
+      output(options, 'session.create', session)
+      return
+    }
+    if (args[0] === 'session' && args[1] === 'resume' && args[2] !== undefined) {
+      output(options, 'session.resume', await client.resumeAgentSession(args[2]))
+      return
+    }
+    if (args[0] === 'session' && args[1] === 'close' && args[2] !== undefined) {
+      output(options, 'session.close', await client.closeAgentSession(args[2]))
       return
     }
     if (args[0] === 'agent' && args[1] === 'list') {

@@ -13,6 +13,7 @@ describe('companion CORS headers', () => {
       'access-control-allow-private-network': 'true',
       vary: 'Origin',
     })
+    expect((headers as Record<string, string>)['access-control-allow-methods']).toContain('PATCH')
     expect(CORS_ALLOWED_REQUEST_HEADERS).toContain('cache-control')
     expect(CORS_ALLOWED_REQUEST_HEADERS).toContain('x-she-local-action')
     expect(CORS_ALLOWED_REQUEST_HEADERS).toContain('content-type')
