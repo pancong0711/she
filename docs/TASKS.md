@@ -244,3 +244,4 @@
 - 2026-11-30：执行 Topic 中心 A/B 基础切片：`@she/core` 新增 ConversationBinding、AgentSession、Topic 管理字段、Task target/source 字段；SQLite v3 迁移新增 bindings/sessions 表与 topic/task 列；InMemory/SQLite repositories 完成并测试；TaskService 支持显式 topicId 与 target。Vitest 42 files / 147 tests 通过；协议 API/PWA 接入留待下一阶段。
 - 2026-11-30：完成 Topic 只读管理链路：`@she/protocol` 增加 Topic/Binding/Session views；control-plane 新增 `/v1/topics`、topic detail、bindings、sessions；`@she/client` 增加 topics/topic/topicSessions/topicBindings；PWA 增加 Topics 页和 Topic 详情基础展示；新增只读 `she` CLI（status/topic/session/task/agent/sandbox）。Vitest 44 files / 150 tests。
 - 2026-11-30：准备 companion 0.7.20 / core 0.3.6：发布 Topic 只读 API、PWA Topics 页、只读 she CLI 和 SQLite v3 基础模型。
+- 2026-11-30：修复 sandbox 创建时 Docker 镜像拉取被固定 20s 超时误杀：broker 现在先显式 pull（默认 600s，可 SHE_DOCKER_PULL_TIMEOUT_MS 覆盖），再 docker run --pull=never；错误详情携带 stderr 尾部。新增 fake docker 回归测试。准备 core 0.3.7。

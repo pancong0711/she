@@ -80,6 +80,7 @@ export function bindMountArg(source: string, destination: string, readOnly: bool
 export function buildDockerRunArgs(spec: DockerContainerSpec): string[] {
   const args = [
     'run', '-d',
+    '--pull=never',
     '--name', spec.containerName,
     '--hostname', spec.sandboxName,
     '--read-only',
@@ -139,21 +140,51 @@ function parseBytes(value: string | undefined): number | undefined {
   return Math.round(number * (factors[unit] ?? 1))
 }
 
+function dockerErrorDetail(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  const stderr = typeof (error as { stderr?: unknown }).stderr === 'string'
+    ? (error as unknown as { stderr: string }).stderr.trim()
+    : ''
+  const stdout = typeof (error as { stdout?: unknown }).stdout === 'string'
+    ? (error as unknown as { stdout: string }).stdout.trim()
+    : ''
+  const killed = Boolean((error as { killed?: unknown }).killed)
+  const detail = stderr || stdout
+  return `${error.message}${killed ? ' (command timed out or was killed)' : ''}${detail === '' ? '' : `\n${detail.slice(-4_000)}`}`
+}
+
 /** Docker CLI runtime. Arguments are fixed by SHE, never supplied by agents. */
 export class DockerCliRuntime implements DockerRuntime {
-  constructor(private readonly dockerBin = 'docker', private readonly timeoutMs = 20_000) {}
+  private readonly pullTimeoutMs: number
 
-  private async run(args: readonly string[]): Promise<string> {
+  constructor(
+    private readonly dockerBin = 'docker',
+    private readonly timeoutMs = 20_000,
+    pullTimeoutMs?: number,
+  ) {
+    const configured = pullTimeoutMs ?? Number(process.env.SHE_DOCKER_PULL_TIMEOUT_MS ?? 600_000)
+    this.pullTimeoutMs = Number.isInteger(configured) && configured > 0 ? configured : 600_000
+  }
+
+  private async run(args: readonly string[], timeoutMs = this.timeoutMs): Promise<string> {
     try {
       const { stdout } = await execFileAsync(this.dockerBin, [...args], {
-        timeout: this.timeoutMs,
+        timeout: timeoutMs,
         maxBuffer: 8 * 1024 * 1024,
         encoding: 'utf8',
       })
       return String(stdout)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      throw new BrokerError('docker_failed', `docker ${args[0] ?? ''} failed: ${message}`)
+      throw new BrokerError('docker_failed', `docker ${args[0] ?? ''} failed: ${dockerErrorDetail(error)}`)
+    }
+  }
+
+  /** Pull explicitly with a long timeout before creating the container. */
+  private async ensureImage(image: string): Promise<void> {
+    try {
+      await this.run(['image', 'inspect', image])
+    } catch {
+      await this.run(['pull', image], this.pullTimeoutMs)
     }
   }
 
@@ -167,6 +198,7 @@ export class DockerCliRuntime implements DockerRuntime {
   }
 
   async createContainer(spec: DockerContainerSpec): Promise<void> {
+    await this.ensureImage(spec.image)
     await this.run(buildDockerRunArgs(spec))
   }
 

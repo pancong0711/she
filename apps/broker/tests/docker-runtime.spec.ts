@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { bindMountArg, buildDockerRunArgs, sandboxEnvironment, type DockerContainerSpec } from '@she/broker'
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { DockerCliRuntime, bindMountArg, buildDockerRunArgs, sandboxEnvironment, type DockerContainerSpec } from '@she/broker'
+
+const cleanup: string[] = []
+afterEach(async () => { await Promise.all(cleanup.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
 
 function spec(overrides: Partial<DockerContainerSpec> = {}): DockerContainerSpec {
   return {
@@ -56,9 +62,32 @@ describe('Docker run argv', () => {
     expect(bindMountArg('/src', '/dst', true)).toBe('type=bind,src=/src,dst=/dst,readonly')
     expect(args).toContain('--read-only')
     expect(args).toContain('no-new-privileges')
+    expect(args).toContain('--pull=never')
     expect(args).toContain('NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/')
     expect(args).toContain('sleep')
     expect(args.slice(-2)).toEqual(['sleep', 'infinity'])
     expect(mountValues(args)[0]).toContain(',readonly')
+  })
+})
+
+describe('Docker CLI image acquisition', () => {
+  it('pulls a missing image explicitly before docker run', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-runtime-'))
+    cleanup.push(root)
+    const callsPath = join(root, 'calls.log')
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh\necho "$@" >> "$CALLS"\nif [ "$1" = image ]; then exit 1; fi\nif [ "$1" = pull ]; then exit 0; fi\nif [ "$1" = run ]; then exit 0; fi\nexit 0\n`)
+    await chmod(fakeDocker, 0o755)
+    process.env.CALLS = callsPath
+    try {
+      const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+      await runtime.createContainer(spec())
+      const calls = (await readFile(callsPath, 'utf8')).trim().split('\n')
+      expect(calls[0]).toContain('image inspect node:24-bookworm')
+      expect(calls[1]).toContain('pull node:24-bookworm')
+      expect(calls[2]).toContain('run -d --pull=never')
+    } finally {
+      delete process.env.CALLS
+    }
   })
 })
