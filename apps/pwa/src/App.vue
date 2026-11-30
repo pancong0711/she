@@ -38,6 +38,8 @@ import {
   loadAgentRegistry,
   loadAgentRuntime,
   loadAgentSessions,
+  refreshAgentHealth,
+  updateAgentRegistration,
   loadArtifactText,
   loadAutostart,
   loadCompanionHealth,
@@ -163,6 +165,7 @@ const agentRuntime = ref<AgentRuntimeStatus | null>(null)
 const agentRuntimeError = ref('')
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const agentRegistryError = ref('')
+const agentRegistryBusy = ref('')
 const selectedChatAgentId = ref('')
 const chatSessions = ref<readonly AgentSessionView[]>([])
 const selectedChatSessionId = ref('')
@@ -1592,6 +1595,57 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
   }
 }
 
+async function refreshAgentRegistryOnly(): Promise<void> {
+  try {
+    agentRegistry.value = await loadAgentRegistry()
+    agentRegistryError.value = ''
+  } catch (cause) {
+    agentRegistryError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function toggleAgentEnabled(agent: AgentInstanceView): Promise<void> {
+  if (agentRegistryBusy.value !== '') return
+  agentRegistryBusy.value = agent.id
+  try {
+    await updateAgentRegistration(agent.id, { enabled: !agent.enabled })
+    await refreshAgentRegistryOnly()
+  } catch (cause) {
+    agentRegistryError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    agentRegistryBusy.value = ''
+  }
+}
+
+async function testAgentHealth(agent: AgentInstanceView): Promise<void> {
+  if (agentRegistryBusy.value !== '') return
+  agentRegistryBusy.value = agent.id
+  try {
+    const updated = await refreshAgentHealth(agent.id)
+    agentRegistry.value = agentRegistry.value.map(item => item.id === updated.id ? updated : item)
+    agentRegistryError.value = ''
+  } catch (cause) {
+    agentRegistryError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    agentRegistryBusy.value = ''
+  }
+}
+
+async function renameAgentInstance(agent: AgentInstanceView): Promise<void> {
+  if (agentRegistryBusy.value !== '') return
+  const displayName = window.prompt('Agent 显示名（留空恢复默认）', agent.displayName)
+  if (displayName === null) return
+  agentRegistryBusy.value = agent.id
+  try {
+    await updateAgentRegistration(agent.id, { displayName: displayName.trim() === '' ? null : displayName.trim() })
+    await refreshAgentRegistryOnly()
+  } catch (cause) {
+    agentRegistryError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    agentRegistryBusy.value = ''
+  }
+}
+
 async function loadChatAgentSessions(): Promise<void> {
   if (selectedChatAgentId.value === '') {
     chatSessions.value = []
@@ -2039,15 +2093,22 @@ onBeforeUnmount(() => {
             <p v-if="agentRegistryError" class="error-text">{{ agentRegistryError }}</p>
             <div class="support-table-wrap">
               <table class="support-table">
-                <thead><tr><th>ID</th><th>Runtime</th><th>Endpoint / Sandbox</th><th>Health</th><th>Version</th><th>Workspace</th></tr></thead>
+                <thead><tr><th>ID</th><th>Runtime</th><th>Endpoint / Sandbox</th><th>Health</th><th>Version</th><th>Workspace</th><th>Actions</th></tr></thead>
                 <tbody>
                   <tr v-for="agent in agentRegistry" :key="agent.id">
-                    <td><code>{{ agent.id }}</code><br /><small>{{ agent.displayName }}</small></td>
+                    <td><code>{{ agent.id }}</code><br /><small>{{ agent.displayName }}</small><br /><small v-if="agent.detail" class="error-text">{{ agent.detail }}</small></td>
                     <td>{{ agent.runtime }}</td>
                     <td><code>{{ agent.endpoint ?? '-' }}</code><br /><small>{{ agent.sandboxName ?? 'host' }}</small></td>
-                    <td><span :class="['pill', agent.enabled ? 'succeeded' : 'failed']">{{ agent.health }}</span></td>
+                    <td><span :class="['pill', agent.enabled ? 'succeeded' : 'failed']">{{ agent.enabled ? agent.health : 'disabled' }}</span></td>
                     <td>{{ agent.version ?? '-' }}</td>
                     <td><code>{{ agent.workspaceKey ?? '-' }}</code></td>
+                    <td>
+                      <div class="job-actions">
+                        <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="testAgentHealth(agent)">测健康</button>
+                        <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="toggleAgentEnabled(agent)">{{ agent.enabled ? '禁用' : '启用' }}</button>
+                        <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="renameAgentInstance(agent)">重命名</button>
+                      </div>
+                    </td>
                   </tr>
                 </tbody>
               </table>

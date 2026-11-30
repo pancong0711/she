@@ -2,7 +2,8 @@
 
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import type { SandboxBrokerClient } from '@she/client'
-import type { AgentInstanceView, AgentModelRef, SandboxView } from '@she/protocol'
+import type { AgentInstanceView, AgentModelRef, SandboxView, UpdateAgentRegistrationRequest } from '@she/protocol'
+import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
 
 export const HOST_OPENCODE_AGENT_ID = 'host:opencode-default'
 
@@ -36,9 +37,89 @@ export class AgentRuntimeManager {
   constructor(
     private readonly host: HostAgentRuntimeConfig,
     private readonly broker: SandboxBrokerClient | undefined,
+    private readonly registrations?: AgentRegistrationRepository,
+    private readonly now: () => number = Date.now,
   ) {}
 
   async list(): Promise<readonly AgentInstanceView[]> {
+    const dynamic = await this.discover()
+    if (this.registrations === undefined) return dynamic
+    const stored = new Map((await this.registrations.listAll()).map(item => [item.id, item]))
+    const seen = new Set<string>()
+    const merged: AgentInstanceView[] = []
+    for (const view of dynamic) {
+      seen.add(view.id)
+      const existing = stored.get(view.id)
+      const userDisabled = existing?.metadata?.userDisabled === 'true'
+      const displayName = existing?.metadata?.displayNameOverride?.trim()
+      const next: AgentInstanceView = {
+        ...view,
+        ...(displayName === undefined || displayName === '' ? {} : { displayName }),
+        enabled: userDisabled ? false : view.enabled,
+      }
+      merged.push(next)
+      await this.registrations.save(this.registrationOf(next, existing))
+    }
+    for (const existing of stored.values()) {
+      if (seen.has(existing.id)) continue
+      merged.push({
+        id: existing.id,
+        displayName: existing.displayName,
+        kind: existing.kind,
+        adapterId: existing.adapterId,
+        runtime: existing.runtime,
+        ...(existing.endpoint === undefined ? {} : { endpoint: existing.endpoint }),
+        ...(existing.sandboxName === undefined ? {} : { sandboxName: existing.sandboxName }),
+        ...(existing.workspaceKey === undefined ? {} : { workspaceKey: existing.workspaceKey }),
+        health: 'unhealthy',
+        enabled: false,
+        ...(existing.version === undefined ? {} : { version: existing.version }),
+        detail: existing.detail ?? 'agent runtime is not currently discovered',
+        capabilities: existing.capabilities,
+        ...(existing.lastCheckedAt === undefined ? {} : { lastCheckedAt: existing.lastCheckedAt }),
+      })
+    }
+    return merged
+  }
+
+  async get(agentId: string): Promise<AgentInstanceView | undefined> {
+    return (await this.list()).find(agent => agent.id === agentId)
+  }
+
+  async update(agentId: string, input: UpdateAgentRegistrationRequest): Promise<AgentInstanceView | undefined> {
+    if (this.registrations === undefined) return undefined
+    await this.list()
+    const current = await this.registrations.get(agentId)
+    if (current === undefined) return undefined
+    const metadata: Record<string, string> = { ...(current.metadata ?? {}) }
+    if (input.enabled !== undefined) {
+      if (input.enabled) delete metadata.userDisabled
+      else metadata.userDisabled = 'true'
+    }
+    if (input.displayName !== undefined) {
+      const value = input.displayName?.trim() ?? ''
+      if (value === '') delete metadata.displayNameOverride
+      else metadata.displayNameOverride = value
+    }
+    const { metadata: _previousMetadata, ...base } = current
+    await this.registrations.save({
+      ...base,
+      ...(input.displayName === undefined
+        ? {}
+        : { displayName: input.displayName?.trim() || current.displayName }),
+      ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+      ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
+      updatedAt: this.now(),
+    })
+    return (await this.list()).find(agent => agent.id === agentId)
+  }
+
+  async refreshHealth(agentId: string): Promise<AgentInstanceView | undefined> {
+    this.sandboxHealthCache.delete(agentId)
+    return (await this.list()).find(agent => agent.id === agentId)
+  }
+
+  private async discover(): Promise<readonly AgentInstanceView[]> {
     const host = await this.hostView()
     if (this.broker === undefined) return [host]
     let sandboxes: readonly SandboxView[]
@@ -55,8 +136,31 @@ export class AgentRuntimeManager {
     return [host, ...sandboxAgents]
   }
 
-  async get(agentId: string): Promise<AgentInstanceView | undefined> {
-    return (await this.list()).find(agent => agent.id === agentId)
+  private registrationOf(view: AgentInstanceView, existing: AgentRegistration | undefined): AgentRegistration {
+    const now = this.now()
+    return {
+      id: view.id,
+      displayName: view.displayName,
+      kind: view.kind,
+      adapterId: view.adapterId,
+      runtime: view.runtime,
+      ...(view.endpoint === undefined ? {} : { endpoint: view.endpoint }),
+      ...(view.sandboxName === undefined ? {} : { sandboxName: view.sandboxName }),
+      ...(view.workspaceKey === undefined ? {} : { workspaceKey: view.workspaceKey }),
+      ...(view.runtime === 'sandbox'
+        ? (view.sandboxName === undefined ? {} : { credentialRef: `sandbox-exec:${view.sandboxName}:${SANDBOX_CREDENTIAL_PATH}` })
+        : { credentialRef: this.host.credentialFile }),
+      capabilities: view.capabilities,
+      health: view.health,
+      enabled: view.enabled,
+      ...(view.version === undefined ? {} : { version: view.version }),
+      ...(view.detail === undefined ? {} : { detail: view.detail }),
+      ...(existing?.metadata === undefined ? {} : { metadata: existing.metadata }),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      ...(view.lastCheckedAt === undefined ? {} : { lastCheckedAt: view.lastCheckedAt }),
+      lastSeenAt: now,
+    }
   }
 
   async resolve(agentId: string | undefined): Promise<ResolvedAgentRuntime> {

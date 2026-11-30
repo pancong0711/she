@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SandboxBrokerClient } from '@she/client'
 import type { SandboxView } from '@she/protocol'
+import { InMemoryAgentRegistrationRepository } from '@she/control'
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from '../src/agent-runtime-manager.js'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -43,12 +44,13 @@ describe('AgentRuntimeManager', () => {
         stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2,
       }),
     } as unknown as SandboxBrokerClient
+    const registrations = new InMemoryAgentRegistrationRepository()
     const manager = new AgentRuntimeManager({
       endpoint,
       username: 'opencode',
       credentialFile,
       workspacePath: dir,
-    }, broker)
+    }, broker, registrations, () => 1_700_000_000_000)
 
     const agents = await manager.list()
     expect(agents.map(agent => agent.id)).toEqual([HOST_OPENCODE_AGENT_ID, 'sandbox:sbx-research:opencode'])
@@ -57,5 +59,18 @@ describe('AgentRuntimeManager', () => {
     })
     const resolved = await manager.resolve('sandbox:sbx-research:opencode')
     expect(resolved).toMatchObject({ agentId: 'sandbox:sbx-research:opencode', workspacePath: '/workspace', sandboxName: 'sbx-research' })
+
+    const disabled = await manager.update('sandbox:sbx-research:opencode', { enabled: false, displayName: 'Research Agent' })
+    expect(disabled).toMatchObject({ displayName: 'Research Agent', enabled: false, health: 'healthy' })
+    expect(await registrations.get('sandbox:sbx-research:opencode')).toMatchObject({
+      enabled: false,
+      metadata: { userDisabled: 'true', displayNameOverride: 'Research Agent' },
+    })
+    const relisted = await manager.list()
+    expect(relisted.find(agent => agent.id === 'sandbox:sbx-research:opencode')).toMatchObject({
+      displayName: 'Research Agent', enabled: false,
+    })
+    const refreshed = await manager.refreshHealth('sandbox:sbx-research:opencode')
+    expect(refreshed).toMatchObject({ health: 'healthy', enabled: false })
   })
 })

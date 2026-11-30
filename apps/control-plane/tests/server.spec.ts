@@ -178,6 +178,20 @@ async function harness() {
           health: 'healthy' as const, enabled: true, version: '2.4.2', capabilities: ['agent.prompt'], lastCheckedAt: 1_700_000_000_000,
         }]
       },
+      async updateAgent(agentId: string) {
+        return {
+          id: agentId, displayName: 'Renamed Agent', kind: 'opencode', adapterId: 'opencode', runtime: 'sandbox' as const,
+          sandboxName: 'sbx-1', workspaceKey: 'workspace', health: 'healthy' as const, enabled: false,
+          capabilities: ['agent.prompt'], lastCheckedAt: 1_700_000_000_000,
+        }
+      },
+      async refreshAgentHealth() {
+        return {
+          id: 'sandbox:sbx-1:opencode', displayName: 'sbx-1 · OpenCode', kind: 'opencode', adapterId: 'opencode', runtime: 'sandbox' as const,
+          sandboxName: 'sbx-1', workspaceKey: 'workspace', health: 'healthy' as const, enabled: true,
+          capabilities: ['agent.prompt'], lastCheckedAt: 1_700_000_000_000,
+        }
+      },
       async submitTask(input: SubmitTaskRequest) {
         return {
           task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId: 'task-submitted', agentId: input.agentId },
@@ -294,6 +308,14 @@ describe('control-plane gateway.v1 server', () => {
       task: { taskId: 'task-submitted', agentId: 'sandbox:sbx-1:opencode' },
     })
     expect(await client.agentSessions({ agentId: 'opencode' })).toHaveLength(1)
+  })
+
+  it('updates agent registration preferences and refreshes health', async () => {
+    const { client } = await harness()
+    const updated = await client.updateAgent('sandbox:sbx-1:opencode', { enabled: false, displayName: 'Renamed Agent' })
+    expect(updated).toMatchObject({ id: 'sandbox:sbx-1:opencode', displayName: 'Renamed Agent', enabled: false })
+    const healthy = await client.refreshAgentHealth('sandbox:sbx-1:opencode')
+    expect(healthy).toMatchObject({ health: 'healthy', enabled: true })
   })
 
   it('serves read-only agent health and workspace authorization status', async () => {

@@ -27,6 +27,7 @@ import type {
   SubmitTaskRequest,
   SubmitTaskResponse,
   TopicDetailView,
+  UpdateAgentRegistrationRequest,
   TopicSummaryView,
   UpdateTopicRequest,
 } from '@she/protocol'
@@ -236,6 +237,16 @@ export class SheClient {
   async agentRegistry(signal?: AbortSignal): Promise<readonly AgentInstanceView[]> {
     const response = await this.requestJson<unknown>('GET', '/v1/agent-registry', undefined, signal)
     return unwrapResult<readonly AgentInstanceView[]>(response, 'agent registry failed')
+  }
+
+  async updateAgent(agentId: string, input: UpdateAgentRegistrationRequest, signal?: AbortSignal): Promise<AgentInstanceView> {
+    const response = await this.requestJson<unknown>('PATCH', `/v1/agents/${encodeURIComponent(agentId)}`, input, signal)
+    return unwrapResult<AgentInstanceView>(response, 'agent update failed')
+  }
+
+  async refreshAgentHealth(agentId: string, signal?: AbortSignal): Promise<AgentInstanceView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/agents/${encodeURIComponent(agentId)}/health`, {}, signal)
+    return unwrapResult<AgentInstanceView>(response, 'agent health refresh failed')
   }
 
   async agentSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string } = {}, signal?: AbortSignal): Promise<readonly AgentSessionView[]> {

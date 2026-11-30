@@ -65,6 +65,30 @@ export interface ConversationBinding {
   readonly lastSeenAt: number
 }
 
+/** Persisted, routable host or sandbox agent instance. */
+export interface AgentRegistration {
+  readonly id: string
+  readonly displayName: string
+  readonly kind: string
+  readonly adapterId: string
+  readonly runtime: 'host' | 'sandbox'
+  readonly endpoint?: string
+  readonly sandboxName?: string
+  readonly workspaceKey?: string
+  /** Path/reference only; never the credential value. */
+  readonly credentialRef?: string
+  readonly capabilities: readonly string[]
+  readonly health: 'unknown' | 'healthy' | 'degraded' | 'unhealthy'
+  readonly enabled: boolean
+  readonly version?: string
+  readonly detail?: string
+  readonly metadata?: Readonly<Record<string, string>>
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly lastCheckedAt?: number
+  readonly lastSeenAt?: number
+}
+
 /** A durable agent session scoped to one Topic. */
 export interface AgentSession {
   readonly id: string

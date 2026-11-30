@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentSession, Artifact, ArtifactId, ConversationBinding, Task, TaskId, Topic, TopicId } from './domain.js'
+import type { AgentRegistration, AgentSession, Artifact, ArtifactId, ConversationBinding, Task, TaskId, Topic, TopicId } from './domain.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -25,6 +25,13 @@ export interface ConversationBindingRepository {
   findActiveByConversation(conversationKey: string): Promise<ConversationBinding | undefined>
   listByTopic(topicId: TopicId): Promise<readonly ConversationBinding[]>
   save(binding: ConversationBinding): Promise<void>
+}
+
+export interface AgentRegistrationRepository {
+  get(id: string): Promise<AgentRegistration | undefined>
+  findBySandbox(sandboxName: string): Promise<AgentRegistration | undefined>
+  listAll(): Promise<readonly AgentRegistration[]>
+  save(registration: AgentRegistration): Promise<void>
 }
 
 export interface AgentSessionRepository {

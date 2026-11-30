@@ -66,6 +66,8 @@ SHE_VERSION
 | GET | `/v1/snapshot` | cursor 过期或重连后的只读状态重建 |
 | GET | `/v1/agents` | OpenCode health、worker 配置和 workspace 授权只读视图 |
 | GET | `/v1/agent-registry` | 可路由 host/sandbox Agent 实例 |
+| PATCH | `/v1/agents/:id` | 更新 Agent 显示名与启用状态 |
+| POST | `/v1/agents/:id/health` | 强制刷新单个 Agent health |
 | POST | `/v1/tasks` | 按 agent/session/sandbox target 提交任务 |
 | GET | `/v1/sessions` | 按 topicId/agentId/conversationKey 查询 AgentSession |
 | GET | `/v1/artifacts?taskId=...` | 任务报告/产物元数据 |

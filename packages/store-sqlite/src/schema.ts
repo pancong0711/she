@@ -163,4 +163,36 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON agent_sessions(sandbox_name, created_at);
     `,
   },
+  {
+    version: 4,
+    name: 'persisted agent registrations',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_registrations (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        adapter_id TEXT NOT NULL,
+        runtime TEXT NOT NULL,
+        endpoint TEXT,
+        sandbox_name TEXT,
+        workspace_key TEXT,
+        credential_ref TEXT,
+        capabilities_json TEXT NOT NULL,
+        health TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        version TEXT,
+        detail TEXT,
+        metadata_json TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        last_checked_at INTEGER,
+        last_seen_at INTEGER
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_registrations_sandbox
+        ON agent_registrations(sandbox_name)
+        WHERE sandbox_name IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_agent_registrations_runtime
+        ON agent_registrations(runtime, updated_at);
+    `,
+  },
 ]

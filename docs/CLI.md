@@ -51,6 +51,9 @@ she task list [--topic <topic-id>]
 she task get <task-id>
 she agent list
 she agent status
+she agent health <agent-instance-id>
+she agent enable <agent-instance-id>
+she agent disable <agent-instance-id>
 she sandbox list
 she sandbox exec <name> -- <command...>
 ```
@@ -132,7 +135,7 @@ she agent list（host + sandbox 实例）
 
 ```sh
 she task cancel / retry / watch
-she agent register / health / enable
+she agent register
 she schedule create / run-now / pause / runs
 she update check / apply
 she mcp serve

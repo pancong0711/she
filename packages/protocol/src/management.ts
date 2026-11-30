@@ -136,6 +136,12 @@ export interface SubmitTaskRequest {
   readonly idempotencyKey?: string
 }
 
+export interface UpdateAgentRegistrationRequest {
+  readonly enabled?: boolean
+  /** `null` clears the user display-name override. */
+  readonly displayName?: string | null
+}
+
 export interface SubmitTaskResponse {
   readonly task: GatewayTaskSnapshot
   readonly topicId: string

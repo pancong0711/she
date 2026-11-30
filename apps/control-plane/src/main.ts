@@ -7,7 +7,7 @@ import { join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { SystemClock, TimeOrderedIdGenerator, TopicManagementService, TaskService } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import type { AgentModelRef, AgentRuntimeStatus, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateTopicRequest, GatewayWorkerHealth, SubmitTaskRequest, SubmitTaskResponse, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
+import type { AgentModelRef, AgentRuntimeStatus, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateTopicRequest, GatewayWorkerHealth, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
@@ -186,7 +186,7 @@ async function main(): Promise<void> {
     credentialFile: join(expandHome(config.opencodePasswordFile)),
     workspacePath,
     ...(config.model === undefined ? {} : { model: config.model }),
-  }, brokerClient)
+  }, brokerClient, store.agentRegistrations, () => clock.now())
   if (config.workerEnabled) {
     try {
       const credential = await readOpenCodeCredential(join(expandHome(config.opencodePasswordFile)))
@@ -309,6 +309,8 @@ async function main(): Promise<void> {
   }
   const agentTasks = {
     listAgents: () => agentRuntime.list(),
+    updateAgent: (agentId: string, input: UpdateAgentRegistrationRequest) => agentRuntime.update(agentId, input),
+    refreshAgentHealth: (agentId: string) => agentRuntime.refreshHealth(agentId),
     submitTask: (input: SubmitTaskRequest): Promise<SubmitTaskResponse> => taskSubmission.submit(input),
     listSessions: async (query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }) => {
       const topicId = query.topicId ?? (query.conversationKey === undefined

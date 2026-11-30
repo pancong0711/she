@@ -32,6 +32,7 @@ import type {
   SubmitTaskRequest,
   SubmitTaskResponse,
   TopicDetailView,
+  UpdateAgentRegistrationRequest,
   TopicSummaryView,
   UpdateTopicRequest,
 } from '@she/protocol'
@@ -66,6 +67,8 @@ export interface TopicQueryHandlers {
 
 export interface AgentTaskManagementHandlers {
   listAgents(): Promise<readonly AgentInstanceView[]>
+  updateAgent(agentId: string, input: UpdateAgentRegistrationRequest): Promise<AgentInstanceView | undefined>
+  refreshAgentHealth(agentId: string): Promise<AgentInstanceView | undefined>
   submitTask(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
   listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
 }
@@ -201,6 +204,12 @@ function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest {
     && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
     && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
     && (value.idempotencyKey === undefined || typeof value.idempotencyKey === 'string')
+}
+
+function isUpdateAgentRequest(value: unknown): value is UpdateAgentRegistrationRequest {
+  if (!isRecord(value)) return false
+  return (value.enabled === undefined || typeof value.enabled === 'boolean')
+    && (value.displayName === undefined || value.displayName === null || typeof value.displayName === 'string')
 }
 
 function isCreateSessionRequest(value: unknown): value is CreateAgentSessionRequest {
@@ -656,6 +665,43 @@ export class ControlPlaneServer {
           return
         }
         jsonWrite(response, 200, resultOk(await this.agentTasks.listAgents()))
+        return
+      }
+      const agentHealthMatch = /^\/v1\/agents\/([^/]+)\/health$/.exec(url.pathname)
+      if (request.method === 'POST' && agentHealthMatch !== null) {
+        if (this.agentTasks === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'agent registry is not configured')))
+          return
+        }
+        try {
+          const agent = await this.agentTasks.refreshAgentHealth(decodeURIComponent(agentHealthMatch[1] ?? ''))
+          if (agent === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent not found')))
+          else jsonWrite(response, 200, resultOk(agent))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
+      const agentMatch = /^\/v1\/agents\/([^/]+)$/.exec(url.pathname)
+      if (request.method === 'PATCH' && agentMatch !== null) {
+        if (this.agentTasks === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'agent registry is not configured')))
+          return
+        }
+        const body = await this.readJson(request)
+        if (!isUpdateAgentRequest(body)) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid agent update request')))
+          return
+        }
+        try {
+          const agent = await this.agentTasks.updateAgent(decodeURIComponent(agentMatch[1] ?? ''), body)
+          if (agent === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent not found')))
+          else jsonWrite(response, 200, resultOk(agent))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
         return
       }
       if (request.method === 'POST' && url.pathname === '/v1/tasks') {

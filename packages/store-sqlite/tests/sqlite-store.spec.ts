@@ -53,7 +53,7 @@ describe('SQLite store', () => {
       request: 'persist me',
       idempotencyKey: 'idem-persist',
     })
-    expect(first.schemaVersion()).toBe(3)
+    expect(first.schemaVersion()).toBe(4)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -65,7 +65,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(3)
+    expect(second.schemaVersion()).toBe(4)
     second.close()
   })
 
@@ -74,7 +74,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(3)
+    expect(store.schemaVersion()).toBe(4)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -223,6 +223,40 @@ describe('SQLite store', () => {
       active: true, createdAt: now + 1, lastSeenAt: now + 1,
     })).rejects.toThrow()
     store.close()
+  })
+
+  it('persists agent registrations and enforces one primary agent per sandbox', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const now = 1_700_000_000_000
+    await store.agentRegistrations.save({
+      id: 'host:opencode-default', displayName: 'Local OpenCode', kind: 'opencode', adapterId: 'opencode',
+      runtime: 'host', endpoint: 'http://127.0.0.1:49375', workspaceKey: 'host-default',
+      credentialRef: '/home/user/.local/state/opencode/service.json',
+      capabilities: ['agent.prompt'], health: 'healthy', enabled: true, version: '2.4.2',
+      createdAt: now, updatedAt: now, lastCheckedAt: now, lastSeenAt: now,
+      metadata: { displayNameOverride: 'My OpenCode' },
+    })
+    await store.agentRegistrations.save({
+      id: 'sandbox:sbx-a:opencode', displayName: 'sbx-a OpenCode', kind: 'opencode', adapterId: 'opencode',
+      runtime: 'sandbox', endpoint: 'http://127.0.0.1:49152', sandboxName: 'sbx-a', workspaceKey: 'workspace',
+      credentialRef: 'sandbox-exec:sbx-a:/home/agent/.local/state/opencode/service.json',
+      capabilities: ['agent.prompt'], health: 'healthy', enabled: true,
+      createdAt: now, updatedAt: now, lastSeenAt: now,
+    })
+    expect(await store.agentRegistrations.findBySandbox('sbx-a')).toMatchObject({ id: 'sandbox:sbx-a:opencode' })
+    await expect(store.agentRegistrations.save({
+      id: 'sandbox:sbx-a:other', displayName: 'Other', kind: 'other', adapterId: 'other',
+      runtime: 'sandbox', sandboxName: 'sbx-a', capabilities: [], health: 'unknown', enabled: false,
+      createdAt: now, updatedAt: now,
+    })).rejects.toThrow()
+    store.close()
+
+    const reopened = SqliteStore.open(path)
+    expect(await reopened.agentRegistrations.get('host:opencode-default')).toMatchObject({
+      displayName: 'Local OpenCode', metadata: { displayNameOverride: 'My OpenCode' },
+    })
+    reopened.close()
   })
 
   it('exposes a small in-memory compatibility path for control tests', () => {

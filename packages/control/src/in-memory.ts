@@ -1,6 +1,8 @@
 /** In-memory repository/event-store implementations for pure control-plane tests. */
 
 import type {
+  AgentRegistration,
+  AgentRegistrationRepository,
   AgentSession,
   AgentSessionRepository,
   Artifact,
@@ -80,6 +82,32 @@ export class InMemoryConversationBindingRepository implements ConversationBindin
 
   async save(binding: ConversationBinding): Promise<void> {
     this.bindings.set(binding.id, binding)
+  }
+}
+
+export class InMemoryAgentRegistrationRepository implements AgentRegistrationRepository {
+  private readonly registrations = new Map<string, AgentRegistration>()
+
+  async get(id: string): Promise<AgentRegistration | undefined> {
+    return this.registrations.get(id)
+  }
+
+  async findBySandbox(sandboxName: string): Promise<AgentRegistration | undefined> {
+    return [...this.registrations.values()].find(item => item.sandboxName === sandboxName)
+  }
+
+  async listAll(): Promise<readonly AgentRegistration[]> {
+    return [...this.registrations.values()].sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async save(registration: AgentRegistration): Promise<void> {
+    if (registration.sandboxName !== undefined) {
+      const conflict = [...this.registrations.values()].find(item =>
+        item.id !== registration.id && item.sandboxName === registration.sandboxName,
+      )
+      if (conflict !== undefined) throw new Error(`sandbox already has a primary agent: ${registration.sandboxName}`)
+    }
+    this.registrations.set(registration.id, registration)
   }
 }
 
