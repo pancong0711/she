@@ -16,6 +16,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   readlink,
   rename,
   rm,
@@ -153,22 +154,37 @@ async function downloadBundle(manifest) {
   throw lastError instanceof Error ? lastError : new Error('companion bundle download failed')
 }
 
+async function cleanupStaging() {
+  const staging = join(installRoot, 'staging')
+  let entries
+  try { entries = await readdir(staging) } catch { return }
+  for (const entry of entries) {
+    await rm(join(staging, entry), { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 async function ensureInstalled(targetManifest) {
   const currentVersion = await readCurrentVersion()
   if (currentVersion === targetManifest.version) return currentVersion
   log(`installing companion ${targetManifest.version}${currentVersion === undefined ? '' : ` (current ${currentVersion})`}`)
-  const download = await downloadBundle(targetManifest)
-  await installCompanionBundle({
-    archivePath: download.path,
-    expectedVersion: targetManifest.version,
-    expectedSha256: download.sha256,
-    installRoot,
-    binDir,
-    platform: process.platform,
-    sourceArchive: download.path.split(/[\\/]/).pop(),
-  })
-  await writeCompanionCommand({ installRoot, binDir, platform: process.platform })
-  return targetManifest.version
+  let download
+  try {
+    download = await downloadBundle(targetManifest)
+    await installCompanionBundle({
+      archivePath: download.path,
+      expectedVersion: targetManifest.version,
+      expectedSha256: download.sha256,
+      installRoot,
+      binDir,
+      platform: process.platform,
+      sourceArchive: download.path.split(/[\\/]/).pop(),
+    })
+    await writeCompanionCommand({ installRoot, binDir, platform: process.platform })
+    return targetManifest.version
+  } finally {
+    if (download !== undefined) await rm(download.path, { force: true }).catch(() => undefined)
+    await cleanupStaging()
+  }
 }
 
 async function removeCurrentPointer() {
@@ -209,7 +225,13 @@ async function readPending() {
 async function clearPending(reason) {
   const pending = await readPending()
   if (pending === undefined) return
-  await rename(pendingPath, join(installRoot, `update-pending.${reason}.json`)).catch(() => undefined)
+  await writeFile(join(installRoot, 'last-update.json'), `${JSON.stringify({
+    schema: 1,
+    ...pending,
+    result: reason,
+    finishedAt: new Date().toISOString(),
+  }, null, 2)}\n`, { mode: 0o600 }).catch(() => undefined)
+  await unlink(pendingPath).catch(() => undefined)
 }
 
 async function rollbackIfPending(reason = 'rolled-back') {

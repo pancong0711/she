@@ -150,10 +150,29 @@ export async function installCompanionBundle(options) {
       ...(options.sourceArchive === undefined ? {} : { sourceArchive: options.sourceArchive }),
     }, null, 2)}\n`, { mode: 0o600 })
     await writeCompanionCommand({ installRoot, binDir: options.binDir, platform: options.platform ?? process.platform })
+    await pruneCompanionVersions(installRoot, [expectedVersion, previousTarget])
     return { version: expectedVersion, previousTarget, destination }
   } finally {
     await rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
   }
+}
+
+
+/** Keep only the current and immediately previous version directories. */
+export async function pruneCompanionVersions(installRoot, keepTargets = []) {
+  const versionsDir = join(resolve(String(installRoot ?? '')), 'versions')
+  const keep = new Set(keepTargets
+    .filter(value => typeof value === 'string' && value.trim() !== '')
+    .map(value => value.replace(/\\/g, '/').split('/').pop()))
+  let entries
+  try { entries = await readdir(versionsDir, { withFileTypes: true }) } catch { return [] }
+  const removed = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || keep.has(entry.name)) continue
+    await rm(join(versionsDir, entry.name), { recursive: true, force: true })
+    removed.push(entry.name)
+  }
+  return removed
 }
 
 /** Write the user-visible command only when the stable launcher is present. */

@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 
 // @ts-expect-error dependency-free companion ESM helper
-import { installCompanionBundle, sha256File, writeCompanionCommand } from '../companion-installer.mjs'
+import { installCompanionBundle, pruneCompanionVersions, sha256File, writeCompanionCommand } from '../companion-installer.mjs'
 
 const execFileAsync = promisify(execFile)
 const cleanup: Array<() => Promise<void>> = []
@@ -56,6 +56,19 @@ describe('companion installer', () => {
     })
     expect(secondResult.previousTarget).toBe('versions/1.2.3')
     expect(await readlink(join(installRoot, 'current'))).toBe('versions/1.2.4')
+
+    const third = await makeArchive(root, '1.2.5')
+    await installCompanionBundle({
+      archivePath: third,
+      expectedVersion: '1.2.5',
+      expectedSha256: await sha256File(third),
+      installRoot,
+      binDir,
+      platform: 'linux',
+    })
+    expect(await readlink(join(installRoot, 'current'))).toBe('versions/1.2.5')
+    await expect(access(join(installRoot, 'versions', '1.2.3'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(access(join(installRoot, 'versions', '1.2.4'))).resolves.toBeUndefined()
   })
 
   it('rejects a checksum mismatch without touching current', async () => {

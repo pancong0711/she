@@ -60,6 +60,18 @@ cat > "$CORE_ROOT/state.json" <<JSON
 }
 JSON
 
+# Keep the current and immediately previous versions only. Staging archives
+# are cleaned by the caller after a successful/failed update.
+PREVIOUS_TARGET="$(readlink "$CORE_ROOT/previous" 2>/dev/null || true)"
+for version_dir in "$CORE_ROOT/versions"/*; do
+  [ -d "$version_dir" ] || continue
+  name="$(basename "$version_dir")"
+  if [ "$name" = "$VERSION" ] || [ "versions/$name" = "$PREVIOUS_TARGET" ]; then
+    continue
+  fi
+  rm -rf "$version_dir"
+done
+
 echo "✓ installed SHE core $VERSION"
 echo "  current: $CORE_ROOT/current -> versions/$VERSION"
 echo "  entrypoint: $CORE_ROOT/current/run-core.sh"

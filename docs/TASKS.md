@@ -235,3 +235,5 @@
 - 2026-11-27：继续审核 Sandbox Agent recipe 生命周期，修复异步验证窗口固定 200s 短于 recipe bootstrap timeout（最长 300s）的问题；轮询改为 timeout+60s，并在超时后显示明确错误。准备 companion 0.7.16。Vitest 136/136。
 - 2026-11-27：实测受限网络 Sandbox 镜像获取路线：Docker Hub 直连失败、1Panel Ubuntu 代理成功、ECR Public Ubuntu 成功、ECR Node/大镜像不稳定；新增可重复的 TUNA Ubuntu-base rootfs + docker import + TUNA APT + npmmirror Node 本地构建脚本 `scripts/build-sandbox-fallback-image.sh`，实测 fallback 镜像内安装 @opencode/cli@2.4.2 成功。新增文档 `docs/SANDBOX-IMAGE-FALLBACKS.md`，并给 sandbox 固定注入 npmmirror NPM registry。
 - 2026-11-27：新增 Sandbox fallback 镜像预设与 core npm registry 注入；准备 companion 0.7.17 / core 0.3.5。实测 TUNA rootfs 本地构建镜像可重复，OpenCode 安装通过。
+- 2026-11-27：整理 SHE 文件保存/清理/卸载策略：App/Core staging 下载包与解压临时目录自动清理，版本目录只保留 current + previous，pending 合并为单个 last-update.json；新增 docs/STORAGE-AND-UNINSTALL.md，明确 SHE_HOME 自定义安装和删除边界的 Docker/自启动残留。
+- 2026-11-27：准备 companion 0.7.18，发布 staging/版本目录自动清理和 last-update 合并；新增存储与卸载文档。

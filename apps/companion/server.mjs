@@ -8,7 +8,7 @@
  */
 
 import { createReadStream, existsSync } from 'node:fs'
-import { access, mkdir, mkdtemp, readFile, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest } from 'node:http'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -1042,32 +1042,46 @@ async function downloadCompanionBundle(manifestUrl, manifest) {
   throw lastError instanceof Error ? lastError : new Error('companion bundle download failed')
 }
 
+async function cleanupCompanionStaging() {
+  if (companionInstallRoot === undefined) return
+  const staging = join(companionInstallRoot, 'staging')
+  let entries
+  try { entries = await readdir(staging) } catch { return }
+  for (const entry of entries) await rm(join(staging, entry), { recursive: true, force: true }).catch(() => undefined)
+}
+
 async function applyCompanionUpdate(manifestUrl) {
   if (!companionSupervised || companionInstallRoot === undefined) {
     throw new Error('companion is not running under the launcher supervisor; restart/update from the page is unavailable')
   }
   const checked = await checkCompanionUpdate(manifestUrl)
   if (!checked.needsUpdate) throw new Error(`companion is already ${companionVersion}`)
-  const download = await downloadCompanionBundle(manifestUrl, checked.manifest)
-  const installed = await installCompanionBundle({
-    archivePath: download.path,
-    expectedVersion: checked.manifest.version,
-    expectedSha256: download.sha256,
-    installRoot: companionInstallRoot,
-    binDir: companionBinDir,
-    platform: process.platform,
-    sourceArchive: download.path.split(/[\\/]/).pop(),
-  })
-  if (typeof installed.previousTarget !== 'string') throw new Error('cannot resolve companion current version for rollback')
-  await writeFile(join(companionInstallRoot, 'update-pending.json'), `${JSON.stringify({
-    schema: 1,
-    from: companionVersion,
-    to: checked.manifest.version,
-    previousTarget: installed.previousTarget,
-    bundleSha256: download.sha256,
-    createdAt: Date.now(),
-  }, null, 2)}\n`, { mode: 0o600 })
-  return { from: companionVersion, to: checked.manifest.version, bundleSha256: download.sha256, restarting: true }
+  let download
+  try {
+    download = await downloadCompanionBundle(manifestUrl, checked.manifest)
+    const installed = await installCompanionBundle({
+      archivePath: download.path,
+      expectedVersion: checked.manifest.version,
+      expectedSha256: download.sha256,
+      installRoot: companionInstallRoot,
+      binDir: companionBinDir,
+      platform: process.platform,
+      sourceArchive: download.path.split(/[\\/]/).pop(),
+    })
+    if (typeof installed.previousTarget !== 'string') throw new Error('cannot resolve companion current version for rollback')
+    await writeFile(join(companionInstallRoot, 'update-pending.json'), `${JSON.stringify({
+      schema: 1,
+      from: companionVersion,
+      to: checked.manifest.version,
+      previousTarget: installed.previousTarget,
+      bundleSha256: download.sha256,
+      createdAt: Date.now(),
+    }, null, 2)}\n`, { mode: 0o600 })
+    return { from: companionVersion, to: checked.manifest.version, bundleSha256: download.sha256, restarting: true }
+  } finally {
+    if (download !== undefined) await rm(download.path, { force: true }).catch(() => undefined)
+    await cleanupCompanionStaging()
+  }
 }
 
 async function sandboxPreferencesStatus() {
@@ -1322,6 +1336,13 @@ async function downloadBundle(manifestUrl, manifest, job) {
   throw lastError instanceof Error ? lastError : new Error('bundle download failed')
 }
 
+async function cleanupCoreStaging() {
+  const staging = join(coreRoot, 'staging')
+  let entries
+  try { entries = await readdir(staging) } catch { return }
+  for (const entry of entries) await rm(join(staging, entry), { recursive: true, force: true }).catch(() => undefined)
+}
+
 async function executeCoreUpdate(job) {
   const manifestUrl = String(job.input?.manifestUrl ?? '').trim()
   if (manifestUrl === '') throw new Error('manifestUrl is required')
@@ -1330,38 +1351,44 @@ async function executeCoreUpdate(job) {
   const current = await readCurrentCoreVersion()
   lastUpdate = { at: Date.now(), manifestUrl, from: current?.version ?? null, to: manifest.version, status: 'downloading' }
   appendJobEvent(job, { type: 'system', text: `core update ${current?.version ?? 'none'} -> ${manifest.version}` })
-  const download = await downloadBundle(manifestUrl, manifest, job)
-  const pending = {
-    schema: 1,
-    version: manifest.version,
-    bundle: download,
-    manifestUrl,
-    createdAt: Date.now(),
-  }
-  await writeFile(join(coreRoot, 'pending.json'), `${JSON.stringify(pending, null, 2)}\n`, { mode: 0o600 })
-  lastUpdate.status = 'stopping'
-  await stopCore(job)
-  const installScript = join(repoRoot, 'scripts/install-core-bundle.sh')
-  const install = await runCommand(job, 'bash', [installScript, download.path, '--sha256', download.sha256, '--core-root', coreRoot, '--force'])
-  if (!install.ok) {
-    lastUpdate.status = 'rolling-back'
-    const rolled = await rollbackCore(job)
-    lastUpdate.status = rolled.ok ? 'rolled-back' : 'failed'
-    throw new Error(`core bundle installation failed; rollback ${rolled.ok ? 'succeeded' : 'failed'}`)
-  }
-  lastUpdate.status = 'starting'
-  await startCore(job)
-  const health = await waitForCoreHealthy()
-  if (!health.ok) {
-    lastUpdate.status = 'rolling-back'
+  let download
+  try {
+    download = await downloadBundle(manifestUrl, manifest, job)
+    const pending = {
+      schema: 1,
+      version: manifest.version,
+      bundle: download,
+      manifestUrl,
+      createdAt: Date.now(),
+    }
+    await writeFile(join(coreRoot, 'pending.json'), `${JSON.stringify(pending, null, 2)}\n`, { mode: 0o600 })
+    lastUpdate.status = 'stopping'
     await stopCore(job)
-    const rolled = await rollbackCore(job)
-    lastUpdate.status = rolled.ok ? 'rolled-back' : 'failed'
-    throw new Error(`new core failed health check (${health.error ?? 'unhealthy'}); rollback ${rolled.ok ? 'succeeded' : 'failed'}`)
+    const installScript = join(repoRoot, 'scripts/install-core-bundle.sh')
+    const install = await runCommand(job, 'bash', [installScript, download.path, '--sha256', download.sha256, '--core-root', coreRoot, '--force'])
+    if (!install.ok) {
+      lastUpdate.status = 'rolling-back'
+      const rolled = await rollbackCore(job)
+      lastUpdate.status = rolled.ok ? 'rolled-back' : 'failed'
+      throw new Error(`core bundle installation failed; rollback ${rolled.ok ? 'succeeded' : 'failed'}`)
+    }
+    lastUpdate.status = 'starting'
+    await startCore(job)
+    const health = await waitForCoreHealthy()
+    if (!health.ok) {
+      lastUpdate.status = 'rolling-back'
+      await stopCore(job)
+      const rolled = await rollbackCore(job)
+      lastUpdate.status = rolled.ok ? 'rolled-back' : 'failed'
+      throw new Error(`new core failed health check (${health.error ?? 'unhealthy'}); rollback ${rolled.ok ? 'succeeded' : 'failed'}`)
+    }
+    await unlink(join(coreRoot, 'pending.json')).catch(() => undefined)
+    lastUpdate.status = 'succeeded'
+    appendJobEvent(job, { type: 'system', text: `core ${manifest.version} is healthy` })
+  } finally {
+    if (download !== undefined) await rm(download.path, { force: true }).catch(() => undefined)
+    await cleanupCoreStaging()
   }
-  await unlink(join(coreRoot, 'pending.json')).catch(() => undefined)
-  lastUpdate.status = 'succeeded'
-  appendJobEvent(job, { type: 'system', text: `core ${manifest.version} is healthy` })
 }
 
 async function checkCoreUpdate(manifestUrl) {
