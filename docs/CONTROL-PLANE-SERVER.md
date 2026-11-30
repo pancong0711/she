@@ -69,7 +69,7 @@ SHE_SCHEDULER_LEASE_TTL_MS
 | GET | `/v1/snapshot` | cursor 过期或重连后的只读状态重建 |
 | GET | `/v1/agents` | OpenCode health、worker 配置和 workspace 授权只读视图 |
 | GET | `/v1/agent-registry` | 可路由 host/sandbox Agent 实例 |
-| GET | `/v1/schedules` | 按 topicId/status 查询 Schedule |
+| GET | `/v1/schedules` | 按 topicId/status/limit/offset 查询 Schedule |
 | POST | `/v1/schedules` | 创建 once/interval/cron Schedule |
 | GET | `/v1/schedules/:id` | Schedule 详情与 run history |
 | PATCH | `/v1/schedules/:id` | 更新 Schedule 字段 |
@@ -81,7 +81,7 @@ SHE_SCHEDULER_LEASE_TTL_MS
 | POST | `/v1/agents/:id/health` | 强制刷新单个 Agent health |
 | GET | `/v1/agents/:id/diagnostics` | endpoint/credential/model/health 诊断（不含 secret） |
 | POST | `/v1/tasks` | 按 agent/session/sandbox target 提交任务 |
-| GET | `/v1/tasks` | 按 topicId/status 查询 Task |
+| GET | `/v1/tasks` | 按 topicId/status/limit/offset 查询 Task |
 | GET | `/v1/tasks/:id` | Task 详情、session、artifact、事件时间线 |
 | POST | `/v1/tasks/:id/cancel` | 取消 queued/running Task |
 | POST | `/v1/tasks/:id/retry` | 重试为新的 Task |
@@ -162,7 +162,7 @@ workspace 只读视图不会修改权限。root、home 本身会标记 `leafAuth
 - 默认命令 help/list/status/submit/cancel；
 - 环境配置解析。
 
-当前全仓测试：`pnpm test` **53 files / 199 tests**（以实际输出为准）。
+当前全仓测试：`pnpm test` **54 files / 206 tests**（以实际输出为准）。
 
 ## 7. systemd user service 草案
 

@@ -135,4 +135,20 @@ describe('TaskSubmissionService', () => {
     expect((await tasks.get(result.task.taskId))?.scheduleId).toBe('schedule-1')
   })
 
+  it('rejects new tasks when the explicit topic is paused or archived', async () => {
+    const { service, topics } = harness()
+    const first = await service.submit({
+      request: 'first', conversationKey: 'pwa:local', agentId: sandboxAgent.id, sessionMode: 'new',
+    })
+    const topic = await topics.get(first.topicId)
+    await topics.save({ ...topic!, status: 'paused' })
+    await expect(service.submit({
+      request: 'paused', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
+    })).rejects.toMatchObject({ code: 'conflict' })
+    await topics.save({ ...topic!, status: 'archived' })
+    await expect(service.submit({
+      request: 'archived', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
 })

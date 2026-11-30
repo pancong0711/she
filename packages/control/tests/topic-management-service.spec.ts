@@ -3,6 +3,7 @@ import {
   InMemoryAgentSessionRepository,
   InMemoryConversationBindingRepository,
   InMemoryEventStore,
+  InMemoryScheduleRepository,
   InMemoryTaskRepository,
   InMemoryTopicRepository,
   SequentialIdGenerator,
@@ -17,6 +18,7 @@ function harness() {
   const bindings = new InMemoryConversationBindingRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const events = new InMemoryEventStore()
+  const schedules = new InMemoryScheduleRepository()
   const service = new TopicManagementService({
     clock: new SystemClock(),
     ids: new SequentialIdGenerator(),
@@ -25,8 +27,9 @@ function harness() {
     bindings,
     sessions,
     events,
+    schedules,
   })
-  return { service, topics, bindings, sessions, events }
+  return { service, topics, bindings, sessions, events, schedules }
 }
 
 describe('TopicManagementService', () => {
@@ -130,4 +133,18 @@ describe('TopicManagementService', () => {
     await expect(service.closeSession('missing'))
       .rejects.toMatchObject({ code: 'not_found' })
   })
+  it('pauses active schedules when the topic is paused or archived', async () => {
+    const { service, schedules } = harness()
+    const topic = await service.createTopic({ title: 'Scheduled project', workspaceKey: 'default' })
+    const now = Date.now()
+    await schedules.save({
+      id: 'schedule-1', topicId: topic.id, title: 'Hourly', request: 'work',
+      status: 'active', trigger: { type: 'interval', everyMs: 60_000 }, missedRunPolicy: 'run_once',
+      sessionMode: 'new', priority: 'background', risk: 'workspace-write', nextRunAt: now + 60_000,
+      lastRunAt: null, lastTaskId: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
+    })
+    await service.updateTopic(topic.id, { status: 'paused' })
+    expect(await schedules.get('schedule-1')).toMatchObject({ status: 'paused', lastError: 'topic paused' })
+  })
+
 })

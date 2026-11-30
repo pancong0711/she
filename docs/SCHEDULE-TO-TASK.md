@@ -176,9 +176,9 @@ she schedule runs <schedule-id>
 
 - 创建 cron / interval / once schedule；
 - 选择 Topic、Agent、sessionMode 和 missedRunPolicy；
-- 查看状态、next/last run、last task 和 last error；
+- 查看状态、next/last run、last task、last task status 和 last error；
 - pause/resume/run-now；
-- 查看每次 occurrence 的 run history，并跳转 task id（后续深链）。
+- 查看每次 occurrence 的 run history，显示 Task 当前状态，并可跳转 Task 详情。
 
 ## 10. 已知边界
 

@@ -36,13 +36,16 @@ export interface TaskLifecycleDeps {
 export class TaskLifecycleService {
   constructor(private readonly deps: TaskLifecycleDeps) {}
 
-  async list(query: { readonly topicId?: string; readonly status?: string } = {}): Promise<readonly GatewayTaskSnapshot[]> {
+  async list(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}): Promise<readonly GatewayTaskSnapshot[]> {
+    const limit = query.limit ?? 200
+    const offset = query.offset ?? 0
     const tasks = query.topicId === undefined
       ? await this.deps.tasks.listAll()
       : await this.deps.tasks.listByTopic(query.topicId)
     return tasks
       .filter(task => query.status === undefined || task.status === query.status)
       .sort((left, right) => right.createdAt - left.createdAt || right.seq - left.seq)
+      .slice(offset, offset + limit)
       .map(topicTaskView)
   }
 

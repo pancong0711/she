@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added global optimization Wave 1: topic status guards, schedule auto-pause, agent capability checks, schedule run task-status aggregation, grouped PWA navigation with hash deep links, page-aware polling, unsaved-form protection, bounded task/schedule lists, and Topic list N+1 removal.
 - Added WP6 Schedule → Task: SQLite v5 schedules/schedule_runs/scheduler_leases, once/interval/cron triggers with IANA timezones, missedRunPolicy, scheduler leader lease, occurrence idempotency, run history, standard Task dispatch with `scheduleId`, PWA Schedules page, and CLI `she schedule ...` commands.
 
 ### Fixed

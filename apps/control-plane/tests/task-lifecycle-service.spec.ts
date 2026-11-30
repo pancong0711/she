@@ -95,4 +95,19 @@ describe('TaskLifecycleService', () => {
     await requests.delete(submitted.task.taskId)
     await expect(lifecycle.retry(submitted.task.taskId, {})).rejects.toMatchObject({ code: 'conflict' })
   })
+  it('bounds task lists with limit and offset', async () => {
+    const { taskSubmission, lifecycle } = harness()
+    for (let index = 0; index < 5; index += 1) {
+      await taskSubmission.submit({
+        request: `task ${index}`, conversationKey: 'pwa:page', agentId: agent.id, sessionMode: 'new',
+      })
+    }
+    const first = await lifecycle.list({ limit: 2, offset: 0 })
+    const second = await lifecycle.list({ limit: 2, offset: 2 })
+    expect(first).toHaveLength(2)
+    expect(second).toHaveLength(2)
+    expect(first.map(task => task.taskId)).not.toEqual(second.map(task => task.taskId))
+    expect(await lifecycle.list({ limit: 20 })).toHaveLength(5)
+  })
+
 })

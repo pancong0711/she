@@ -117,14 +117,28 @@ export class TopicQueryService {
   constructor(private readonly deps: TopicQueryDeps) {}
 
   async listTopics(): Promise<readonly TopicSummaryView[]> {
-    const topics = await this.deps.topics.listAll()
-    return Promise.all(topics.map(async topic => {
-      const [sessions, tasks] = await Promise.all([
-        this.deps.sessions.listByTopic(topic.id),
-        this.deps.tasks.listByTopic(topic.id),
-      ])
-      return topicSummaryView(topic, sessions, tasks)
-    }))
+    const [topics, sessions, tasks] = await Promise.all([
+      this.deps.topics.listAll(),
+      this.deps.sessions.listAll(),
+      this.deps.tasks.listAll(),
+    ])
+    const sessionsByTopic = new Map<string, AgentSession[]>()
+    for (const session of sessions) {
+      const items = sessionsByTopic.get(session.topicId) ?? []
+      items.push(session)
+      sessionsByTopic.set(session.topicId, items)
+    }
+    const tasksByTopic = new Map<string, Task[]>()
+    for (const task of tasks) {
+      const items = tasksByTopic.get(task.topicId) ?? []
+      items.push(task)
+      tasksByTopic.set(task.topicId, items)
+    }
+    return topics.map(topic => topicSummaryView(
+      topic,
+      sessionsByTopic.get(topic.id) ?? [],
+      tasksByTopic.get(topic.id) ?? [],
+    ))
   }
 
   async getTopic(topicId: string): Promise<TopicDetailView | undefined> {
@@ -139,7 +153,7 @@ export class TopicQueryService {
       ...topicSummaryView(topic, sessions, tasks),
       bindings: bindings.map(topicBindingView),
       sessions: sessions.map(topicSessionView),
-      tasks: tasks.map(topicTaskView),
+      tasks: tasks.slice(-200).map(topicTaskView),
     }
   }
 

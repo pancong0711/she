@@ -81,7 +81,7 @@ export interface AgentTaskManagementHandlers {
   updateAgent(agentId: string, input: UpdateAgentRegistrationRequest): Promise<AgentInstanceView | undefined>
   refreshAgentHealth(agentId: string): Promise<AgentInstanceView | undefined>
   getAgentDiagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined>
-  listTasks(query: { readonly topicId?: string; readonly status?: string }): Promise<readonly GatewayTaskSnapshot[]>
+  listTasks(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly GatewayTaskSnapshot[]>
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
   retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
@@ -90,7 +90,7 @@ export interface AgentTaskManagementHandlers {
 }
 
 export interface ScheduleManagementHandlers {
-  listSchedules(query: { readonly topicId?: string; readonly status?: string }): Promise<readonly ScheduleView[]>
+  listSchedules(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly ScheduleView[]>
   getSchedule(scheduleId: string): Promise<ScheduleDetailView | undefined>
   createSchedule(input: CreateScheduleRequest): Promise<ScheduleDetailView>
   updateSchedule(scheduleId: string, input: UpdateScheduleRequest): Promise<ScheduleDetailView>
@@ -176,6 +176,15 @@ function resultErr(error: SheError): { ok: false; error: SheError } {
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
+}
+
+function parseBoundedInt(raw: string | null, name: string, defaultValue: number, min: number, max: number): number {
+  if (raw === null || raw.trim() === '') return defaultValue
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new ControlPlaneHttpError(400, sheError('invalid_request', `${name} must be an integer between ${min} and ${max}`))
+  }
+  return value
 }
 
 function optionalStringArray(value: unknown): readonly string[] | undefined {
@@ -817,9 +826,13 @@ export class ControlPlaneServer {
         }
         const topicId = url.searchParams.get('topicId') ?? undefined
         const status = url.searchParams.get('status') ?? undefined
+        const limit = parseBoundedInt(url.searchParams.get('limit'), 'limit', 100, 1, 500)
+        const offset = parseBoundedInt(url.searchParams.get('offset'), 'offset', 0, 0, 100_000)
         jsonWrite(response, 200, resultOk(await this.schedules.listSchedules({
           ...(topicId === undefined ? {} : { topicId }),
           ...(status === undefined ? {} : { status }),
+          limit,
+          offset,
         })))
         return
       }
@@ -930,9 +943,13 @@ export class ControlPlaneServer {
         }
         const topicId = url.searchParams.get('topicId') ?? undefined
         const status = url.searchParams.get('status') ?? undefined
+        const limit = parseBoundedInt(url.searchParams.get('limit'), 'limit', 200, 1, 500)
+        const offset = parseBoundedInt(url.searchParams.get('offset'), 'offset', 0, 0, 100_000)
         jsonWrite(response, 200, resultOk(await this.agentTasks.listTasks({
           ...(topicId === undefined ? {} : { topicId }),
           ...(status === undefined ? {} : { status }),
+          limit,
+          offset,
         })))
         return
       }

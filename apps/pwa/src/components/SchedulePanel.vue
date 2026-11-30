@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { AgentInstanceView, CreateScheduleRequest, ScheduleDetailView, ScheduleTriggerView, ScheduleView, TopicSummaryView } from '../api'
 import {
   createSchedule,
@@ -13,6 +13,12 @@ import {
 const props = defineProps<{
   readonly topics: readonly TopicSummaryView[]
   readonly agents: readonly AgentInstanceView[]
+  readonly initialScheduleId?: string
+}>()
+const emit = defineEmits<{
+  openTask: [taskId: string]
+  openSchedule: [scheduleId: string]
+  closeSchedule: []
 }>()
 
 const schedules = ref<readonly ScheduleView[]>([])
@@ -57,11 +63,17 @@ async function openDetail(scheduleId: string): Promise<void> {
   error.value = ''
   try {
     selected.value = await loadSchedule(scheduleId)
+    emit('openSchedule', scheduleId)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     busy.value = ''
   }
+}
+
+function closeDetail(): void {
+  selected.value = null
+  emit('closeSchedule')
 }
 
 function defaultTitle(): string {
@@ -151,7 +163,17 @@ function triggerLabel(schedule: ScheduleView): string {
 onMounted(() => {
   if (props.agents.length > 0) draft.value.agentId = availableAgents.value[0]?.id ?? ''
   if (props.topics.length > 0) draft.value.topicId = props.topics[0]?.id ?? ''
-  void refresh()
+  void refresh().then(() => {
+    if (props.initialScheduleId !== undefined && props.initialScheduleId !== '') void openDetail(props.initialScheduleId)
+  })
+})
+
+watch(() => props.initialScheduleId, scheduleId => {
+  if (scheduleId === undefined || scheduleId === '') {
+    selected.value = null
+    return
+  }
+  if (selected.value?.schedule.id !== scheduleId) void openDetail(scheduleId)
 })
 </script>
 
@@ -260,7 +282,7 @@ onMounted(() => {
           <h3>{{ selected.schedule.title }}</h3>
           <p class="muted"><code>{{ selected.schedule.id }}</code> · {{ triggerLabel(selected.schedule) }}</p>
         </div>
-        <button class="secondary" @click="selected = null">关闭详情</button>
+        <button class="secondary" @click="closeDetail">关闭详情</button>
       </div>
       <div class="support-grid">
         <div><span>status</span><b>{{ selected.schedule.status }}</b></div>
@@ -268,7 +290,7 @@ onMounted(() => {
         <div><span>agent</span><b>{{ selected.schedule.agentId ?? 'topic default' }}</b></div>
         <div><span>session</span><b>{{ selected.schedule.agentSessionId ?? '-' }} · {{ selected.schedule.sessionMode }}</b></div>
         <div><span>next / last</span><b>{{ fmt(selected.schedule.nextRunAt) }} / {{ fmt(selected.schedule.lastRunAt) }}</b></div>
-        <div><span>last task</span><b>{{ selected.schedule.lastTaskId ?? '-' }}</b></div>
+        <div><span>last task</span><b>{{ selected.schedule.lastTaskId ?? '-' }} · {{ selected.schedule.lastTaskStatus ?? '-' }}</b></div>
       </div>
       <p v-if="selected.schedule.lastError" class="error">{{ selected.schedule.lastError }}</p>
       <h3>Run history</h3>
@@ -281,8 +303,11 @@ onMounted(() => {
               <td><code>{{ run.id }}</code></td>
               <td>{{ fmt(run.scheduledFor) }}</td>
               <td>{{ run.cause }}</td>
-              <td><span class="pill" :class="run.status">{{ run.status }}</span></td>
-              <td><code>{{ run.taskId ?? '-' }}</code></td>
+              <td><span class="pill" :class="run.status">{{ run.status }}</span><br /><small v-if="run.taskStatus">{{ run.taskStatus }}</small></td>
+              <td>
+                <button v-if="run.taskId" class="link-button" @click="emit('openTask', run.taskId)"><code>{{ run.taskId }}</code></button>
+                <code v-else>-</code>
+              </td>
               <td>{{ run.error ?? '-' }}</td>
             </tr>
           </tbody>

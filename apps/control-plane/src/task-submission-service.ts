@@ -52,6 +52,9 @@ export class TaskSubmissionService {
     if (explicitTopicId !== undefined && topic === undefined) {
       throw new TopicManagementError('not_found', `topic not found: ${explicitTopicId}`)
     }
+    if (topic !== undefined && topic.status !== 'active') {
+      throw new TopicManagementError('conflict', `topic ${topic.id} is ${topic.status}; only active topics accept new tasks`)
+    }
 
     const requestedAgentId = input.agentId?.trim() || topic?.defaultAgentId || HOST_OPENCODE_AGENT_ID
     let agent = await this.deps.getAgent(requestedAgentId)
@@ -59,6 +62,9 @@ export class TaskSubmissionService {
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${requestedAgentId}`)
     if (!agent.enabled) {
       throw new TopicManagementError('conflict', `agent is not available: ${agent.displayName}${agent.detail === undefined ? '' : ` (${agent.detail})`}`)
+    }
+    if (!agent.capabilities.includes('agent.prompt')) {
+      throw new TopicManagementError('conflict', `agent ${agent.id} does not declare the agent.prompt capability`)
     }
 
     if (topic === undefined) {

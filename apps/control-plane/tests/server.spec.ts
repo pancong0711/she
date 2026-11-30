@@ -506,4 +506,10 @@ describe('control-plane gateway.v1 server', () => {
     expect(await client.scheduleRuns('schedule-1')).toHaveLength(1)
   })
 
+  it('validates bounded task and schedule list queries', async () => {
+    const { client } = await harness()
+    await expect(client.tasks({ limit: 0 })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(client.schedules({ limit: 501 })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
 })

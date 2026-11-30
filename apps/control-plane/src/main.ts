@@ -279,6 +279,7 @@ async function main(): Promise<void> {
     bindings: store.conversationBindings,
     sessions: store.agentSessions,
     events: store.events,
+    schedules: store.schedules,
   })
   const taskSubmission = new TaskSubmissionService({
     commands,
@@ -295,6 +296,7 @@ async function main(): Promise<void> {
     topics: store.topics,
     schedules: store.schedules,
     runs: store.scheduleRuns,
+    tasks: store.tasks,
     events: store.events,
     dispatcher: taskSubmission,
   })
@@ -351,7 +353,7 @@ async function main(): Promise<void> {
     updateAgent: (agentId: string, input: UpdateAgentRegistrationRequest) => agentRuntime.update(agentId, input),
     refreshAgentHealth: (agentId: string) => agentRuntime.refreshHealth(agentId),
     getAgentDiagnostics: (agentId: string) => agentRuntime.diagnostics(agentId),
-    listTasks: (query: { readonly topicId?: string; readonly status?: string }) => taskLifecycle.list(query),
+    listTasks: (query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }) => taskLifecycle.list(query),
     getTask: (taskId: string) => taskLifecycle.get(taskId),
     cancelTask: (taskId: string, input: CancelTaskRequest) => taskLifecycle.cancel(taskId, input),
     retryTask: (taskId: string, input: RetryTaskRequest) => taskLifecycle.retry(taskId, input),
@@ -362,7 +364,7 @@ async function main(): Promise<void> {
         : (await store.topics.findActiveByConversation(query.conversationKey))?.id)
       let sessions = topicId === undefined
         ? query.agentId === undefined
-          ? (await Promise.all((await store.topics.listAll()).map(topic => store.agentSessions.listByTopic(topic.id)))).flat()
+          ? await store.agentSessions.listAll()
           : await store.agentSessions.listByAgent(query.agentId)
         : await store.agentSessions.listByTopic(topicId)
       if (query.agentId !== undefined) sessions = sessions.filter(session => session.agentId === query.agentId)
@@ -370,7 +372,7 @@ async function main(): Promise<void> {
     },
   }
   const scheduleHandlers = {
-    listSchedules: (query: { readonly topicId?: string; readonly status?: string }): Promise<readonly ScheduleView[]> =>
+    listSchedules: (query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly ScheduleView[]> =>
       scheduleService.list(query),
     getSchedule: (scheduleId: string): Promise<ScheduleDetailView | undefined> => scheduleService.get(scheduleId),
     createSchedule: (input: CreateScheduleRequest): Promise<ScheduleDetailView> => scheduleService.create(input),

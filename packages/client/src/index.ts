@@ -274,10 +274,12 @@ export class SheClient {
     return unwrapResult<readonly AgentSessionView[]>(response, 'agent session list failed')
   }
 
-  async schedules(query: { readonly topicId?: string; readonly status?: string } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {
+  async schedules(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {
     const params = new URLSearchParams()
     if (query.topicId !== undefined) params.set('topicId', query.topicId)
     if (query.status !== undefined) params.set('status', query.status)
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    if (query.offset !== undefined) params.set('offset', String(query.offset))
     const suffix = params.size === 0 ? '' : `?${params.toString()}`
     const response = await this.requestJson<unknown>('GET', `/v1/schedules${suffix}`, undefined, signal)
     return unwrapResult<readonly ScheduleView[]>(response, 'schedule list failed')
@@ -323,10 +325,12 @@ export class SheClient {
     return unwrapResult<SubmitTaskResponse>(response, 'task submit failed')
   }
 
-  async tasks(query: { readonly topicId?: string; readonly status?: string } = {}, signal?: AbortSignal): Promise<readonly GatewayTaskSnapshot[]> {
+  async tasks(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}, signal?: AbortSignal): Promise<readonly GatewayTaskSnapshot[]> {
     const params = new URLSearchParams()
     if (query.topicId !== undefined) params.set('topicId', query.topicId)
     if (query.status !== undefined) params.set('status', query.status)
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    if (query.offset !== undefined) params.set('offset', String(query.offset))
     const suffix = params.size === 0 ? '' : `?${params.toString()}`
     const response = await this.requestJson<unknown>('GET', `/v1/tasks${suffix}`, undefined, signal)
     return unwrapResult<readonly GatewayTaskSnapshot[]>(response, 'task list failed')

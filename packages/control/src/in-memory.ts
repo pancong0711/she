@@ -124,6 +124,10 @@ export class InMemoryAgentSessionRepository implements AgentSessionRepository {
     return this.sessions.get(id)
   }
 
+  async listAll(): Promise<readonly AgentSession[]> {
+    return [...this.sessions.values()].sort((left, right) => left.createdAt - right.createdAt)
+  }
+
   async listByTopic(topicId: string): Promise<readonly AgentSession[]> {
     return [...this.sessions.values()]
       .filter(session => session.topicId === topicId)

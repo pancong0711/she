@@ -40,6 +40,8 @@ interface CliOptions {
   readonly missedPolicy?: string
   readonly priority?: string
   readonly risk?: string
+  readonly limit?: string
+  readonly offset?: string
 }
 
 function expandHome(path: string): string {
@@ -107,6 +109,8 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     missedPolicy?: string
     priority?: string
     risk?: string
+    limit?: string
+    offset?: string
   } = { json: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -148,6 +152,8 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--missed-policy') { options.missedPolicy = value(); continue }
     if (arg === '--priority') { options.priority = value(); continue }
     if (arg === '--risk') { options.risk = value(); continue }
+    if (arg === '--limit') { options.limit = value(); continue }
+    if (arg === '--offset') { options.offset = value(); continue }
     args.push(arg)
   }
   return { args, options }
@@ -532,8 +538,19 @@ async function main(): Promise<void> {
       return
     }
     if (args[0] === 'task' && args[1] === 'list') {
-      const snapshot = await client.snapshot()
-      const tasks = options.topic === undefined ? snapshot.tasks : snapshot.tasks.filter(task => task.topicId === options.topic)
+      const limit = options.limit === undefined ? 100 : Number(options.limit)
+      const offset = options.offset === undefined ? 0 : Number(options.offset)
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+        throw new SheClientError('invalid_request', 'task list --limit must be between 1 and 500')
+      }
+      if (!Number.isSafeInteger(offset) || offset < 0) {
+        throw new SheClientError('invalid_request', 'task list --offset must be a non-negative integer')
+      }
+      const tasks = await client.tasks({
+        ...(options.topic === undefined ? {} : { topicId: options.topic }),
+        limit,
+        offset,
+      })
       output(options, 'task.list', tasks)
       return
     }

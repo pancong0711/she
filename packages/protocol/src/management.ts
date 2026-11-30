@@ -254,6 +254,7 @@ export interface ScheduleView {
   readonly nextRunAt: number | null
   readonly lastRunAt: number | null
   readonly lastTaskId: string | null
+  readonly lastTaskStatus?: string
   readonly lastError: string | null
   readonly createdAt: number
   readonly updatedAt: number
@@ -267,6 +268,7 @@ export interface ScheduleRunView {
   readonly cause: 'scheduled' | 'manual'
   readonly status: ScheduleRunStatusView
   readonly taskId: string | null
+  readonly taskStatus?: string
   readonly error: string | null
   readonly createdAt: number
   readonly updatedAt: number

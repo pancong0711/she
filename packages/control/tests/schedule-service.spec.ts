@@ -4,6 +4,7 @@ import {
   InMemoryEventStore,
   InMemoryScheduleRepository,
   InMemoryScheduleRunRepository,
+  InMemoryTaskRepository,
   InMemoryTopicRepository,
   ScheduleService,
   SequentialIdGenerator,
@@ -49,6 +50,7 @@ async function harness() {
   const topics = new InMemoryTopicRepository()
   const schedules = new InMemoryScheduleRepository()
   const runs = new InMemoryScheduleRunRepository()
+  const tasks = new InMemoryTaskRepository()
   const events = new InMemoryEventStore()
   await topics.save(topic(clock.now()))
   const submitted: SubmitTaskRequest[] = []
@@ -58,6 +60,7 @@ async function harness() {
     topics,
     schedules,
     runs,
+    tasks,
     events,
     dispatcher: {
       async submit(input) {
@@ -67,7 +70,7 @@ async function harness() {
     },
     missedGraceMs: 60_000,
   })
-  return { clock, topics, schedules, runs, events, submitted, service }
+  return { clock, topics, schedules, runs, tasks, events, submitted, service }
 }
 
 describe('ScheduleService', () => {
@@ -183,7 +186,7 @@ describe('ScheduleService', () => {
   })
 
   it('advances a failed recurring run and exposes the error for diagnostics', async () => {
-    const { clock, service, schedules } = await harness()
+    const { clock, service, schedules, tasks } = await harness()
     const detail = await service.create({
       topicId: 'topic-1',
       title: 'Failure',
@@ -197,6 +200,7 @@ describe('ScheduleService', () => {
       topics: (service as unknown as { deps: { topics: InMemoryTopicRepository } }).deps.topics,
       schedules,
       runs: new InMemoryScheduleRunRepository(),
+      tasks,
       events: new InMemoryEventStore(),
       dispatcher: { async submit() { throw new Error('agent unavailable') } },
     })
@@ -207,4 +211,23 @@ describe('ScheduleService', () => {
     expect(updated?.lastError).toContain('agent unavailable')
     expect(updated?.nextRunAt).toBeGreaterThan(clock.now())
   })
+  it('auto-pauses due schedules when their topic is no longer active', async () => {
+    const { clock, service, topics, schedules, submitted } = await harness()
+    const detail = await service.create({
+      topicId: 'topic-1',
+      title: 'Paused topic',
+      request: 'should not run',
+      trigger: { type: 'interval', everyMs: 60_000 },
+    })
+    const currentTopic = await topics.get('topic-1')
+    await topics.save({ ...currentTopic!, status: 'paused' })
+    clock.advance(detail.schedule.nextRunAt! - clock.now())
+    const result = await service.tickDue()
+    expect(result.paused).toBe(1)
+    expect(result.dispatched).toBe(0)
+    expect(submitted).toHaveLength(0)
+    expect((await schedules.get(detail.schedule.id))?.status).toBe('paused')
+    await expect(service.runNow(detail.schedule.id)).rejects.toMatchObject({ code: 'conflict' })
+  })
+
 })

@@ -662,6 +662,12 @@ class SqliteAgentSessionRepository implements AgentSessionRepository {
     return row === undefined ? undefined : agentSessionOf(row)
   }
 
+  async listAll(): Promise<readonly AgentSession[]> {
+    const rows = this.db.prepare('SELECT * FROM agent_sessions ORDER BY created_at ASC, id ASC')
+      .all() as unknown as AgentSessionRow[]
+    return rows.map(agentSessionOf)
+  }
+
   async listByTopic(topicId: string): Promise<readonly AgentSession[]> {
     const rows = this.db.prepare('SELECT * FROM agent_sessions WHERE topic_id = ? ORDER BY created_at ASC')
       .all(topicId) as unknown as AgentSessionRow[]

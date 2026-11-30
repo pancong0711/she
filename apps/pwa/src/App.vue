@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import HelpPanel from './components/HelpPanel.vue'
 import AgentMigrationPanel from './components/AgentMigrationPanel.vue'
 import WorkspaceAuthorizationPanel from './components/WorkspaceAuthorizationPanel.vue'
@@ -7,6 +7,7 @@ import GatewayPanel from './components/GatewayPanel.vue'
 import SchedulePanel from './components/SchedulePanel.vue'
 import SandboxToolsPanel from './components/SandboxToolsPanel.vue'
 import { SANDBOX_RECIPE_PLACEHOLDER, sandboxBootstrapPollAttempts, sandboxCommandForCreate } from './sandbox'
+import { parseHashRoute as parseRouteHash, routeHash, type DeepLinkRoute } from './route'
 import { extractAgentReportText } from './chat'
 import type { AgentDiagnosticsView, AgentInstanceView, AgentRuntimeStatus, AgentSessionView, ArtifactListItem, ConversationBindingView, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView, TaskDetailView, TopicConcurrencyPolicyView } from '@she/protocol'
 import {
@@ -113,22 +114,36 @@ import {
 
 type Tab = 'dashboard' | 'topics' | 'tasks' | 'agents' | 'schedules' | 'workspaces' | 'sandboxes' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'settings' | 'help'
 
-const tabs: Array<{ id: Tab; label: string }> = [
-  { id: 'dashboard', label: 'Dashboard' },
-  { id: 'topics', label: 'Topics' },
-  { id: 'tasks', label: 'Tasks' },
-  { id: 'agents', label: 'Agents' },
-  { id: 'schedules', label: 'Schedules' },
-  { id: 'workspaces', label: 'Workspaces' },
-  { id: 'sandboxes', label: 'Sandboxes' },
-  { id: 'chat', label: 'Chat' },
-  { id: 'migrate', label: 'Agent Migration' },
-  { id: 'setup', label: 'Install & Doctor' },
-  { id: 'packages', label: 'Packages' },
-  { id: 'gateway', label: 'Gateway' },
-  { id: 'settings', label: 'Settings' },
-  { id: 'help', label: 'Help' },
+interface NavGroup {
+  readonly label: string
+  readonly tabs: readonly { readonly id: Tab; readonly label: string }[]
+}
+
+const navGroups: readonly NavGroup[] = [
+  { label: '工作台', tabs: [
+    { id: 'dashboard', label: 'Dashboard' },
+    { id: 'chat', label: 'Chat' },
+    { id: 'topics', label: 'Topics' },
+    { id: 'tasks', label: 'Tasks' },
+    { id: 'schedules', label: 'Schedules' },
+  ] },
+  { label: '运行面', tabs: [
+    { id: 'agents', label: 'Agents' },
+    { id: 'sandboxes', label: 'Sandboxes' },
+    { id: 'workspaces', label: 'Workspaces' },
+  ] },
+  { label: '接入', tabs: [
+    { id: 'gateway', label: 'Gateway' },
+  ] },
+  { label: '运维', tabs: [
+    { id: 'setup', label: 'Install & Doctor' },
+    { id: 'packages', label: 'Packages' },
+    { id: 'migrate', label: 'Agent Migration' },
+    { id: 'settings', label: 'Settings' },
+    { id: 'help', label: 'Help' },
+  ] },
 ]
+const tabs: Array<{ id: Tab; label: string }> = navGroups.flatMap(group => [...group.tabs])
 
 const active = ref<Tab>('dashboard')
 const health = ref<GatewayHealth | null>(null)
@@ -138,6 +153,7 @@ const topicsError = ref('')
 const selectedTopic = ref<TopicDetailView | null>(null)
 const selectedTopicError = ref('')
 const selectedTaskDetail = ref<TaskDetailView | null>(null)
+const scheduleRouteId = ref('')
 const taskDetailError = ref('')
 const taskActionBusy = ref('')
 const topicCreateOpen = ref(false)
@@ -257,6 +273,7 @@ const workerConfig = ref<WorkerConfig | null>(null)
 const workerConfigError = ref('')
 const workerConfigMessage = ref('')
 const workerConfigSaving = ref(false)
+const workerConfigDirty = ref(false)
 const detectedModelKey = ref('')
 const companionActionRunning = ref('')
 const companionUpdateCheck = ref<CompanionUpdateCheck | null>(null)
@@ -288,6 +305,7 @@ const sandboxPreferenceForm = ref<SandboxPreferences | null>(null)
 const sandboxPreferenceError = ref('')
 const sandboxPreferenceMessage = ref('')
 const sandboxPreferenceSaving = ref(false)
+const sandboxPreferencesDirty = ref(false)
 let sandboxImageSourceInitialized = false
 let timer: ReturnType<typeof setInterval> | undefined
 
@@ -328,6 +346,74 @@ const companionOutdated = computed(() => companion.value !== null && isVersionOl
 const selectedChatAgent = computed(() => agentRegistry.value.find(agent => agent.id === selectedChatAgentId.value))
 const enabledAgentRegistry = computed(() => agentRegistry.value.filter(agent => agent.enabled))
 const selectedChatSession = computed(() => chatSessions.value.find(session => session.id === selectedChatSessionId.value))
+
+function markWorkerDirty(): void {
+  workerConfigDirty.value = true
+  workerConfigMessage.value = ''
+}
+
+function markSandboxPreferencesDirty(): void {
+  sandboxPreferencesDirty.value = true
+  sandboxPreferenceMessage.value = ''
+}
+
+async function refreshLive(): Promise<void> {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  const jobs: Promise<void>[] = [
+    loadSnapshot().then(result => {
+      health.value = result.health
+      snapshot.value = result.snapshot
+      error.value = ''
+      const activeChatTaskId = chatTaskId.value
+      if (activeChatTaskId !== null && result.snapshot.tasks.some(task => task.taskId === activeChatTaskId && task.status === 'succeeded')) {
+        void finalizeChatTask(activeChatTaskId)
+      }
+    }).catch(cause => {
+      health.value = null
+      snapshot.value = null
+      error.value = cause instanceof Error ? cause.message : String(cause)
+    }),
+  ]
+  if (['dashboard', 'topics', 'tasks', 'schedules', 'chat'].includes(active.value)) {
+    jobs.push(loadTopics().then(result => {
+      topics.value = result
+      topicsError.value = ''
+    }).catch(cause => {
+      topics.value = []
+      topicsError.value = cause instanceof Error ? cause.message : String(cause)
+    }))
+  }
+  if (['dashboard', 'agents', 'sandboxes', 'chat', 'schedules'].includes(active.value)) {
+    jobs.push(loadAgentRegistry().then(result => {
+      agentRegistry.value = result
+      agentRegistryError.value = ''
+      const current = result.find(agent => agent.id === selectedChatAgentId.value)
+      if (current === undefined) {
+        selectedChatAgentId.value = result.find(agent => agent.enabled)?.id
+          ?? result.find(agent => agent.id === 'host:opencode-default')?.id
+          ?? ''
+        selectedChatSessionId.value = ''
+        chatSessionMode.value = 'new'
+        void loadChatAgentSessions()
+      }
+    }).catch(cause => {
+      agentRegistry.value = []
+      agentRegistryError.value = cause instanceof Error ? cause.message : String(cause)
+    }))
+  }
+  if (['dashboard', 'sandboxes', 'chat'].includes(active.value)) {
+    jobs.push(loadSandboxes().then(result => {
+      brokerHealth.value = result.health
+      sandboxes.value = result.sandboxes
+      sandboxError.value = ''
+    }).catch(cause => {
+      brokerHealth.value = null
+      sandboxes.value = []
+      sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+    }))
+  }
+  await Promise.allSettled(jobs)
+}
 
 async function refresh(): Promise<void> {
   loading.value = true
@@ -443,7 +529,9 @@ async function refresh(): Promise<void> {
   }
   if (sandboxPreferencesResult.status === 'fulfilled') {
     sandboxPreferences.value = sandboxPreferencesResult.value
-    sandboxPreferenceForm.value = { ...sandboxPreferencesResult.value.config, resources: { ...sandboxPreferencesResult.value.config.resources } }
+    if (!sandboxPreferencesDirty.value) {
+      sandboxPreferenceForm.value = { ...sandboxPreferencesResult.value.config, resources: { ...sandboxPreferencesResult.value.config.resources } }
+    }
     if (!sandboxImageSourceInitialized) {
       sandboxDraft.value.imageSource = sandboxPreferencesResult.value.config.imageSource
       sandboxImageSourceInitialized = true
@@ -465,9 +553,11 @@ async function refresh(): Promise<void> {
   }
   if (workerConfigResult.status === 'fulfilled') {
     workerConfigResponse.value = workerConfigResult.value
-    workerConfig.value = {
-      ...workerConfigResult.value.config,
-      model: workerConfigResult.value.config.model ?? { providerId: '', modelId: '' },
+    if (!workerConfigDirty.value) {
+      workerConfig.value = {
+        ...workerConfigResult.value.config,
+        model: workerConfigResult.value.config.model ?? { providerId: '', modelId: '' },
+      }
     }
     workerConfigError.value = ''
   } else {
@@ -492,6 +582,7 @@ async function saveWorker(restart: boolean): Promise<void> {
     }
     workerConfigResponse.value = await saveWorkerConfig(payload)
     workerConfig.value = workerConfigResponse.value.config
+    workerConfigDirty.value = false
     if (restart && coreStatus.value?.installed.current !== null) {
       await runCoreAction('restart')
       await refresh()
@@ -555,16 +646,96 @@ async function refreshTopicsOnly(): Promise<void> {
   }
 }
 
+function parseHashRoute(): DeepLinkRoute<Tab> | undefined {
+  return parseRouteHash(window.location.hash, tabs.map(tab => tab.id))
+}
+
+function setRouteHash(tab: Tab, id?: string, replace = false): void {
+  const hash = routeHash(tab, id)
+  if (window.location.hash === hash) return
+  if (replace) history.replaceState(null, '', hash)
+  else history.pushState(null, '', hash)
+}
+
+function navigateTo(tab: Tab, id?: string): void {
+  if (id === undefined) {
+    if (tab !== 'topics') selectedTopic.value = null
+    if (tab !== 'tasks') selectedTaskDetail.value = null
+    if (tab === 'topics') selectedTopic.value = null
+    if (tab === 'tasks') selectedTaskDetail.value = null
+    if (tab === 'schedules') scheduleRouteId.value = ''
+  }
+  active.value = tab
+  setRouteHash(tab, id)
+}
+
+function handleVisibilityChange(): void {
+  if (document.visibilityState === 'visible') void refreshLive()
+}
+
+function handleHistoryNavigation(): void {
+  applyHashRoute()
+}
+
+function applyHashRoute(): void {
+  const route = parseHashRoute()
+  if (route === undefined) {
+    setRouteHash(active.value, undefined, true)
+    return
+  }
+  active.value = route.tab
+  if (route.tab === 'topics') {
+    if (route.id === undefined) selectedTopic.value = null
+    else void openTopic(route.id)
+  } else if (route.tab === 'tasks') {
+    if (route.id === undefined) selectedTaskDetail.value = null
+    else void openTaskDetail(route.id)
+  } else if (route.tab === 'schedules') {
+    scheduleRouteId.value = route.id ?? ''
+  }
+}
+
+watch(active, tab => {
+  const route = parseHashRoute()
+  if (route?.tab !== tab) setRouteHash(tab)
+})
+
 async function openTopic(topicId: string): Promise<void> {
   selectedTopicError.value = ''
   try {
     selectedTopic.value = await loadTopic(topicId)
     applyTopicEditDraft(selectedTopic.value)
     topicEditError.value = ''
+    setRouteHash('topics', topicId, true)
   } catch (cause) {
     selectedTopic.value = null
     selectedTopicError.value = cause instanceof Error ? cause.message : String(cause)
   }
+}
+
+function closeTopicDetail(): void {
+  selectedTopic.value = null
+  setRouteHash('topics', undefined, true)
+}
+
+function closeTaskDetail(): void {
+  selectedTaskDetail.value = null
+  setRouteHash('tasks', undefined, true)
+}
+
+function openScheduleFromPanel(scheduleId: string): void {
+  scheduleRouteId.value = scheduleId
+  setRouteHash('schedules', scheduleId, true)
+}
+
+function closeScheduleDetail(): void {
+  scheduleRouteId.value = ''
+  setRouteHash('schedules', undefined, true)
+}
+
+async function openTaskFromSchedule(taskId: string): Promise<void> {
+  navigateTo('tasks')
+  await openTaskDetail(taskId)
 }
 
 async function createTopicAction(): Promise<void> {
@@ -1030,6 +1201,7 @@ async function saveSandboxPreference(): Promise<void> {
   try {
     sandboxPreferences.value = await saveSandboxPreferences(sandboxPreferenceForm.value)
     sandboxPreferenceForm.value = { ...sandboxPreferences.value.config, resources: { ...sandboxPreferences.value.config.resources } }
+    sandboxPreferencesDirty.value = false
     sandboxPreferenceMessage.value = 'Sandbox 默认镜像与资源配置已保存；Agent Migration 新计划会使用这些默认值。'
   } catch (cause) {
     sandboxPreferenceError.value = cause instanceof Error ? cause.message : String(cause)
@@ -1611,6 +1783,7 @@ async function openTaskDetail(taskId: string): Promise<void> {
   taskActionBusy.value = taskId
   try {
     selectedTaskDetail.value = await loadTaskDetail(taskId)
+    setRouteHash('tasks', taskId, true)
   } catch (cause) {
     selectedTaskDetail.value = null
     taskDetailError.value = cause instanceof Error ? cause.message : String(cause)
@@ -1830,14 +2003,20 @@ async function chatEventLoop(signal: AbortSignal): Promise<void> {
 }
 
 onMounted(() => {
-  void refresh()
+  void refresh().then(() => applyHashRoute())
   void loadSandboxRecipes()
-  timer = setInterval(() => void refresh(), 5000)
+  timer = setInterval(() => void refreshLive(), 5000)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  window.addEventListener('popstate', handleHistoryNavigation)
+  window.addEventListener('hashchange', handleHistoryNavigation)
   chatAbortController = new AbortController()
   void chatEventLoop(chatAbortController.signal)
 })
 onBeforeUnmount(() => {
   if (timer !== undefined) clearInterval(timer)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  window.removeEventListener('popstate', handleHistoryNavigation)
+  window.removeEventListener('hashchange', handleHistoryNavigation)
   chatAbortController?.abort()
 })
 </script>
@@ -1853,14 +2032,17 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <nav>
-        <button
-          v-for="tab in tabs"
-          :key="tab.id"
-          :class="{ active: active === tab.id }"
-          @click="active = tab.id"
-        >
-          {{ tab.label }}
-        </button>
+        <div v-for="group in navGroups" :key="group.label" class="nav-group">
+          <span class="nav-group-label">{{ group.label }}</span>
+          <button
+            v-for="tab in group.tabs"
+            :key="tab.id"
+            :class="{ active: active === tab.id }"
+            @click="navigateTo(tab.id)"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
       </nav>
       <div class="sidebar-foot">
         <span :class="['dot', companionOnline ? 'ok' : 'bad']"></span>
@@ -2041,7 +2223,7 @@ onBeforeUnmount(() => {
               <button v-if="selectedTopic.status !== 'active'" class="secondary" @click="setTopicStatus('active')">恢复为 active</button>
               <button v-if="selectedTopic.status === 'active'" class="secondary" @click="setTopicStatus('paused')">暂停</button>
               <button class="secondary" :disabled="selectedTopic.status === 'archived'" @click="setTopicStatus('archived')">归档</button>
-              <button class="secondary" @click="selectedTopic = null">关闭详情</button>
+              <button class="secondary" @click="closeTopicDetail">关闭详情</button>
             </div>
           </div>
 
@@ -2175,7 +2357,7 @@ onBeforeUnmount(() => {
                 <h3>{{ selectedTaskDetail.task.excerpt }}</h3>
                 <p class="muted"><code>{{ selectedTaskDetail.task.taskId }}</code> · {{ selectedTaskDetail.task.status }} · {{ selectedTaskDetail.task.agentId ?? 'agent?' }}</p>
               </div>
-              <button class="secondary" @click="selectedTaskDetail = null">关闭详情</button>
+              <button class="secondary" @click="closeTaskDetail">关闭详情</button>
             </div>
             <div class="grid">
               <article class="card wide">
@@ -2383,7 +2565,14 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else-if="active === 'schedules'" class="schedules-page">
-        <SchedulePanel :topics="topics" :agents="agentRegistry" />
+        <SchedulePanel
+          :topics="topics"
+          :agents="agentRegistry"
+          :initial-schedule-id="scheduleRouteId"
+          @open-task="openTaskFromSchedule"
+          @open-schedule="openScheduleFromPanel"
+          @close-schedule="closeScheduleDetail"
+        />
       </section>
 
       <section v-else-if="active === 'workspaces'">
@@ -3214,7 +3403,7 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="sandboxPreferenceError" class="error-text">{{ sandboxPreferenceError }}</p>
           <p v-if="sandboxPreferenceMessage" class="success-text">{{ sandboxPreferenceMessage }}</p>
-          <div v-if="sandboxPreferenceForm && sandboxPreferences" class="sandbox-preferences-form">
+          <div v-if="sandboxPreferenceForm && sandboxPreferences" class="sandbox-preferences-form" @input="markSandboxPreferencesDirty" @change="markSandboxPreferencesDirty">
             <label>
               默认镜像预设
               <select v-model="sandboxPreferenceForm.defaultImage">
@@ -3257,6 +3446,7 @@ onBeforeUnmount(() => {
           </p>
           <p v-if="sandboxPreferences" class="muted small-note">config: <code>{{ sandboxPreferences.path }}</code></p>
           <div class="job-actions">
+            <p v-if="sandboxPreferencesDirty" class="warn-text">有未保存的 Sandbox 默认配置；页面自动刷新不会覆盖。</p>
             <button class="primary" :disabled="sandboxPreferenceSaving || sandboxPreferenceForm === null" @click="saveSandboxPreference">{{ sandboxPreferenceSaving ? '保存中…' : '保存 Sandbox 默认配置' }}</button>
             <button class="secondary" :disabled="loading" @click="refresh">刷新镜像列表</button>
           </div>
@@ -3447,7 +3637,8 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="workerConfigError" class="error-text">{{ workerConfigError }}</p>
           <p v-if="workerConfigMessage" class="success-text">{{ workerConfigMessage }}</p>
-          <div v-if="workerConfig" class="settings-grid">
+          <p v-if="workerConfigDirty" class="warn-text">有未保存的 worker 配置；页面自动刷新不会覆盖正在编辑的内容。</p>
+          <div v-if="workerConfig" class="settings-grid" @input="markWorkerDirty" @change="markWorkerDirty">
             <label class="check-row"><input v-model="workerConfig.enabled" type="checkbox" /> 启用 worker</label>
             <label>OpenCode URL<input v-model="workerConfig.opencodeUrl" placeholder="http://127.0.0.1:49375" /></label>
             <label>OpenCode username<input v-model="workerConfig.opencodeUsername" /></label>

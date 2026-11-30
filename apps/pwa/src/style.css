@@ -13,8 +13,10 @@ button { font: inherit; }
 .brand img { width: 44px; height: 44px; }
 .brand strong { display: block; font-size: 20px; letter-spacing: .08em; }
 .brand span { color: #64748b; font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
-nav { display: grid; gap: 6px; }
-nav button { border: 0; background: transparent; color: #94a3b8; text-align: left; padding: 11px 12px; border-radius: 10px; cursor: pointer; }
+nav { display: grid; gap: 16px; }
+.nav-group { display: grid; gap: 4px; }
+.nav-group-label { color: #475569; font-size: 10px; font-weight: 700; letter-spacing: .16em; padding: 0 12px 4px; text-transform: uppercase; }
+nav button { border: 0; background: transparent; color: #94a3b8; text-align: left; padding: 9px 12px; border-radius: 10px; cursor: pointer; }
 nav button:hover { background: #1e293b; color: #e2e8f0; }
 nav button.active { background: #0ea5e9; color: white; }
 .sidebar-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; color: #94a3b8; font-size: 12px; }
@@ -54,7 +56,9 @@ td small { color: #64748b; }
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid #1e293b; }
-  nav { grid-template-columns: repeat(3, 1fr); }
+  nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .nav-group { display: contents; }
+  .nav-group-label { grid-column: 1 / -1; padding: 4px 0 0; }
   nav button { text-align: center; }
   .grid { grid-template-columns: 1fr; }
   main { padding: 20px; }

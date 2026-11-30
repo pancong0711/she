@@ -61,6 +61,7 @@ describe('Schedule -> standard Task integration', () => {
       topics,
       schedules,
       runs,
+      tasks,
       events,
       dispatcher: taskSubmission,
     })
@@ -76,6 +77,7 @@ describe('Schedule -> standard Task integration', () => {
     expect(tick.dispatched).toBe(1)
     const run = (await runs.listBySchedule(detail.schedule.id))[0]
     expect(run).toMatchObject({ status: 'dispatched' })
+    expect((await service.get(detail.schedule.id))?.runs[0]).toMatchObject({ taskStatus: 'queued' })
     const task = await tasks.get(run!.taskId!)
     expect(task).toMatchObject({
       scheduleId: detail.schedule.id,

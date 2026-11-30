@@ -10,6 +10,7 @@ import type {
   ScheduleRunRepository,
   SchedulerLease,
   SchedulerLeaseRepository,
+  TaskRepository,
   TopicRepository,
 } from '@she/core'
 import type {
@@ -46,6 +47,7 @@ export interface ScheduleServiceDeps {
   readonly topics: TopicRepository
   readonly schedules: ScheduleRepository
   readonly runs: ScheduleRunRepository
+  readonly tasks: TaskRepository
   readonly events: EventStore
   readonly dispatcher: ScheduleTaskDispatcher
   /** Recurring runs overdue by more than this are skipped when policy is `skip`. Default 60s. */
@@ -57,6 +59,7 @@ export interface TickScheduleResult {
   readonly dispatched: number
   readonly skipped: number
   readonly failed: number
+  readonly paused: number
 }
 
 export interface SchedulerLoopStatus {
@@ -138,7 +141,9 @@ export class ScheduleService {
     }
   }
 
-  async list(filter: { readonly topicId?: string; readonly status?: string } = {}): Promise<readonly ScheduleView[]> {
+  async list(filter: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}): Promise<readonly ScheduleView[]> {
+    const limit = filter.limit ?? 100
+    const offset = filter.offset ?? 0
     const schedules = filter.topicId === undefined
       ? await this.deps.schedules.listAll()
       : await this.deps.schedules.listByTopic(filter.topicId)
@@ -147,7 +152,7 @@ export class ScheduleService {
       if (filter.status !== undefined && schedule.status !== filter.status) continue
       views.push(await this.toView(schedule))
     }
-    return views.sort((left, right) => right.updatedAt - left.updatedAt)
+    return views.sort((left, right) => right.updatedAt - left.updatedAt).slice(offset, offset + limit)
   }
 
   async get(scheduleId: string): Promise<ScheduleDetailView | undefined> {
@@ -155,14 +160,14 @@ export class ScheduleService {
     if (schedule === undefined) return undefined
     return {
       schedule: await this.toView(schedule),
-      runs: (await this.deps.runs.listBySchedule(schedule.id, 100)).map(runView),
+      runs: await this.runViews(await this.deps.runs.listBySchedule(schedule.id, 100)),
     }
   }
 
   async listRuns(scheduleId: string): Promise<readonly ScheduleRunView[]> {
     const schedule = await this.deps.schedules.get(scheduleId)
     if (schedule === undefined) throw new ScheduleServiceError('not_found', `schedule not found: ${scheduleId}`)
-    return (await this.deps.runs.listBySchedule(scheduleId, 100)).map(runView)
+    return await this.runViews(await this.deps.runs.listBySchedule(scheduleId, 100))
   }
 
   async create(input: CreateScheduleRequest): Promise<ScheduleDetailView> {
@@ -170,6 +175,9 @@ export class ScheduleService {
     if (topicId === '') throw new ScheduleServiceError('invalid_request', 'topicId must not be empty')
     const topic = await this.deps.topics.get(topicId)
     if (topic === undefined) throw new ScheduleServiceError('not_found', `topic not found: ${topicId}`)
+    if (topic.status !== 'active') {
+      throw new ScheduleServiceError('conflict', `topic ${topic.id} is ${topic.status}; schedules require an active topic`)
+    }
     const request = validateRequestValue(input.request)
     const now = this.deps.clock.now()
     const trigger = triggerOf(input.trigger)
@@ -324,6 +332,11 @@ export class ScheduleService {
     const schedule = await this.deps.schedules.get(scheduleId)
     if (schedule === undefined) throw new ScheduleServiceError('not_found', `schedule not found: ${scheduleId}`)
     if (schedule.status === 'completed') throw new ScheduleServiceError('conflict', 'completed schedules cannot be run manually')
+    const topic = await this.deps.topics.get(schedule.topicId)
+    if (topic === undefined) throw new ScheduleServiceError('not_found', `topic not found: ${schedule.topicId}`)
+    if (topic.status !== 'active') {
+      throw new ScheduleServiceError('conflict', `topic ${topic.id} is ${topic.status}; resume the topic before running the schedule`)
+    }
     const now = this.deps.clock.now()
     let scheduledFor = now
     let claimed = await this.claimManualRun(schedule, scheduledFor, now)
@@ -341,7 +354,23 @@ export class ScheduleService {
     let dispatched = 0
     let skipped = 0
     let failed = 0
+    let paused = 0
     for (const schedule of due) {
+      const topic = await this.deps.topics.get(schedule.topicId)
+      if (topic === undefined || topic.status !== 'active') {
+        const reason = topic === undefined
+          ? `topic not found: ${schedule.topicId}`
+          : `topic is ${topic.status}`
+        await this.deps.schedules.save({
+          ...schedule,
+          status: 'paused',
+          lastError: reason,
+          updatedAt: now,
+        })
+        await this.eventsUpdated(schedule.id, schedule.topicId, 'paused', ['status'], now)
+        paused += 1
+        continue
+      }
       const scheduledFor = schedule.nextRunAt
       if (scheduledFor === null) continue
       const recurring = schedule.trigger.type !== 'once'
@@ -372,7 +401,7 @@ export class ScheduleService {
         failed += 1
       }
     }
-    return { due: due.length, dispatched, skipped, failed }
+    return { due: due.length, dispatched, skipped, failed, paused }
   }
 
   private async dispatchRun(
@@ -518,8 +547,20 @@ export class ScheduleService {
     }])
   }
 
+  private async runViews(runs: readonly ScheduleRun[]): Promise<readonly ScheduleRunView[]> {
+    const result: ScheduleRunView[] = []
+    for (const run of runs) {
+      const task = run.taskId === null ? undefined : await this.deps.tasks.get(run.taskId)
+      result.push(runView(run, task?.status))
+    }
+    return result
+  }
+
   private async toView(schedule: Schedule): Promise<ScheduleView> {
-    const topic = await this.deps.topics.get(schedule.topicId)
+    const [topic, lastTask] = await Promise.all([
+      this.deps.topics.get(schedule.topicId),
+      schedule.lastTaskId === null ? Promise.resolve(undefined) : this.deps.tasks.get(schedule.lastTaskId),
+    ])
     return {
       id: schedule.id,
       topicId: schedule.topicId,
@@ -537,6 +578,7 @@ export class ScheduleService {
       nextRunAt: schedule.nextRunAt,
       lastRunAt: schedule.lastRunAt,
       lastTaskId: schedule.lastTaskId,
+      ...(lastTask === undefined ? {} : { lastTaskStatus: lastTask.status }),
       lastError: schedule.lastError,
       createdAt: schedule.createdAt,
       updatedAt: schedule.updatedAt,
@@ -551,7 +593,7 @@ export class ScheduleService {
   }
 }
 
-function runView(run: ScheduleRun): ScheduleRunView {
+function runView(run: ScheduleRun, taskStatus?: string): ScheduleRunView {
   return {
     id: run.id,
     scheduleId: run.scheduleId,
@@ -559,6 +601,7 @@ function runView(run: ScheduleRun): ScheduleRunView {
     cause: run.cause,
     status: run.status,
     taskId: run.taskId,
+    ...(taskStatus === undefined ? {} : { taskStatus }),
     error: run.error,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,

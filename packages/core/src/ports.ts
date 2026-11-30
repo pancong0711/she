@@ -36,6 +36,7 @@ export interface AgentRegistrationRepository {
 
 export interface AgentSessionRepository {
   get(id: string): Promise<AgentSession | undefined>
+  listAll(): Promise<readonly AgentSession[]>
   listByTopic(topicId: TopicId): Promise<readonly AgentSession[]>
   listByAgent(agentId: string): Promise<readonly AgentSession[]>
   listBySandbox(sandboxName: string): Promise<readonly AgentSession[]>
