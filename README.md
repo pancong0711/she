@@ -181,6 +181,7 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [SHE CLI 首版](docs/CLI.md)
 - [Topic / Binding / AgentSession 管理 API](docs/TOPIC-MANAGEMENT-API.md)
 - [需求：Sandbox Agent 通过 Chat 执行任务](docs/20261130-需求-Sandbox-Agent-Chat-Worker.md)
+- [长任务计划：多 Agent 运行面](docs/20261130-长任务计划-多Agent运行面.md)
 - [Topic 中心的可视化管理与执行模型](docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md)
 - [全局迭代与反馈双轨任务计划](docs/20261130-任务计划-全局迭代与反馈双轨.md)
 - [需求：Topic/Conversation/AgentSession](docs/20261130-需求-Topic-Conversation-AgentSession.md)
