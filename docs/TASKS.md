@@ -238,3 +238,4 @@
 - 2026-11-27：整理 SHE 文件保存/清理/卸载策略：App/Core staging 下载包与解压临时目录自动清理，版本目录只保留 current + previous，pending 合并为单个 last-update.json；新增 docs/STORAGE-AND-UNINSTALL.md，明确 SHE_HOME 自定义安装和删除边界的 Docker/自启动残留。
 - 2026-11-27：准备 companion 0.7.18，发布 staging/版本目录自动清理和 last-update 合并；新增存储与卸载文档。
 - 2026-11-27：start.sh/bat 默认安装到脚本所在目录，兼容已有 XDG 安装；新增全局 SHE_HOME pointer 与 PWA 自动迁移/重启流程；新增 home-relocation 测试。准备 companion 0.7.19。Vitest 142/142。
+- 2026-11-27：新增控制面/PWA/CLI 总体规划 `docs/CONTROL-SURFACE-AND-CLI-ROADMAP.md`：定义 Agent registry、Task target、durable Schedule → Task、PWA Console 信息架构、`she` CLI JSON/NDJSON 契约和 MCP/AI 工具面；本轮只做规划，不改变运行时代码。

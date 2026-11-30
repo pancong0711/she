@@ -169,6 +169,7 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [Agent Runtime Recipes：sandbox 自带 agent](docs/AGENT-RUNTIME-RECIPES.md)
 - [Sandboxes 页面与容器创建](docs/SANDBOXES.md)
 - [多 Agent 任务路由设计](docs/MULTI-AGENT-ROUTING.md)
+- [PWA 控制面、调试能力与 CLI 路线](docs/CONTROL-SURFACE-AND-CLI-ROADMAP.md)
 - [SHE companion 0.3.0 发布说明](docs/RELEASE-0.3.0-COMPANION.md)
 - [SHE companion 0.3.1 发布说明](docs/RELEASE-0.3.1-COMPANION.md)
 - [SHE companion 0.3.2 发布说明](docs/RELEASE-0.3.2-COMPANION.md)
