@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "@she/protocol": "workspace:*",
-    "@she/client": "workspace:*"
+    "@she/client": "workspace:*",
+    "@she/credential-store": "workspace:*"
   },
   "bin": {
     "she": "./dist/index.js"

@@ -12,27 +12,29 @@ const emit = defineEmits<{
 }>()
 
 const selectionKey = ref('')
-const variant = ref('')
-const effort = ref('')
+const thinkingEffort = ref('')
 const saving = ref(false)
 const error = ref('')
 const message = ref('')
 
 const selectedModel = computed(() => props.diagnostics.models.find(model => `${model.providerId}/${model.modelId}` === selectionKey.value))
 const variants = computed(() => selectedModel.value?.variants ?? [])
+const thinkingEffortOptions = computed(() => {
+  const common = ['low', 'medium', 'high', 'xhigh']
+  return [...new Set([...variants.value, ...common])]
+})
 
 function syncFromDiagnostics(): void {
   const configured = props.diagnostics.agent.model
   selectionKey.value = configured === undefined ? '' : `${configured.providerId}/${configured.modelId}`
-  variant.value = configured?.variant ?? ''
-  effort.value = configured?.effort ?? ''
+  thinkingEffort.value = configured?.variant ?? configured?.effort ?? ''
   error.value = ''
   message.value = ''
 }
 
 watch(() => props.diagnostics.agent.id, syncFromDiagnostics, { immediate: true })
 watch(selectionKey, () => {
-  if (variant.value !== '' && !variants.value.includes(variant.value)) variant.value = ''
+  thinkingEffort.value = ''
 })
 
 async function apply(): Promise<void> {
@@ -46,12 +48,13 @@ async function apply(): Promise<void> {
   error.value = ''
   message.value = ''
   try {
+    const effortValue = thinkingEffort.value.trim()
+    const useVariant = effortValue !== '' && variants.value.includes(effortValue)
     const updated = await updateAgentRegistration(props.diagnostics.agent.id, {
       model: {
         providerId: option.providerId,
         modelId: option.modelId,
-        ...(variant.value.trim() === '' ? {} : { variant: variant.value.trim() }),
-        ...(effort.value.trim() === '' ? {} : { effort: effort.value.trim() }),
+        ...(effortValue === '' ? {} : useVariant ? { variant: effortValue } : { effort: effortValue }),
       },
     })
     const diagnostics = await loadAgentDiagnostics(props.diagnostics.agent.id)
@@ -88,7 +91,7 @@ async function clear(): Promise<void> {
       <div>
         <h4>模型与思考强度</h4>
         <p class="muted small-note">
-          模型列表来自该 agent 的 OpenCode <code>/api/model</code>。SHE 只保存非 secret 的 provider/model/variant/effort 选择。当前 provider auth 仍在 sandbox 内，属于过渡方案；目标是由宿主侧 credential broker 注入，不把 raw key 放进 sandbox。
+          模型列表来自该 agent 的 runtime 模型发现接口。Thinking effort 是同一个语义：模型声明了 variants 时保存为 variant，否则保存为 effort fallback。SHE 只保存非 secret 的 provider/model/thinking 选择。
         </p>
       </div>
       <span class="pill">{{ diagnostics.models.length }} models</span>
@@ -106,20 +109,11 @@ async function clear(): Promise<void> {
           </option>
         </select>
       </label>
-      <label>Thinking / variant
-        <select v-model="variant">
-          <option value="">provider 默认</option>
-          <option v-for="item in variants" :key="item" :value="item">{{ item }}</option>
-        </select>
+      <label>Thinking effort
+        <input v-model="thinkingEffort" list="agent-thinking-effort-options" placeholder="provider 默认或 high" />
       </label>
-      <label>Effort（可选；variant 为空时作为 fallback）
-        <input v-model="effort" list="agent-effort-options" placeholder="例如 high" />
-      </label>
-      <datalist id="agent-effort-options">
-        <option value="low" />
-        <option value="medium" />
-        <option value="high" />
-        <option value="xhigh" />
+      <datalist id="agent-thinking-effort-options">
+        <option v-for="item in thinkingEffortOptions" :key="item" :value="item" />
       </datalist>
     </div>
     <div class="job-actions">

@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { SandboxBrokerClient, SheClient, SheClientError } from '@she/client'
+import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import type { AgentInstanceView, AgentSessionView, ConversationBindingView, CreateScheduleRequest, ScheduleRunView, ScheduleTriggerView, SandboxView, ScheduleView, TopicConcurrencyPolicyView, TopicSummaryView } from '@she/protocol'
 
 interface CliOptions {
@@ -24,6 +25,7 @@ interface CliOptions {
   readonly conversation?: string
   readonly channel?: string
   readonly displayName?: string
+  readonly label?: string
   readonly externalChatId?: string
   readonly externalSessionId?: string
   readonly policy?: string
@@ -98,6 +100,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     conversation?: string
     channel?: string
     displayName?: string
+    label?: string
     externalChatId?: string
     externalSessionId?: string
     policy?: string
@@ -147,6 +150,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--conversation') { options.conversation = value(); continue }
     if (arg === '--channel') { options.channel = value(); continue }
     if (arg === '--display-name') { options.displayName = value(); continue }
+    if (arg === '--label') { options.label = value(); continue }
     if (arg === '--external-chat-id') { options.externalChatId = value(); continue }
     if (arg === '--external-session-id') { options.externalSessionId = value(); continue }
     if (arg === '--policy') { options.policy = value(); continue }
@@ -302,6 +306,83 @@ function printHumanSandboxes(sandboxes: readonly SandboxView[]): string {
   return lines.join('\n')
 }
 
+async function readSecretFromStdin(): Promise<string> {
+  if (process.stdin.isTTY) {
+    return await new Promise<string>((resolvePromise, rejectPromise) => {
+      process.stderr.write('Credential secret (input hidden): ')
+      const stdin = process.stdin
+      let value = ''
+      const cleanup = (): void => {
+        stdin.off('data', onData)
+        stdin.setRawMode(false)
+        stdin.pause()
+        process.stderr.write('\n')
+      }
+      const onData = (chunk: Buffer | string): void => {
+        const text = String(chunk)
+        for (const char of text) {
+          if (char === '\r' || char === '\n') {
+            cleanup()
+            resolvePromise(value)
+            return
+          }
+          if (char === '\u0003') {
+            cleanup()
+            rejectPromise(new SheClientError('cancelled', 'credential input cancelled'))
+            return
+          }
+          if (char === '\u007f' || char === '\b') value = value.slice(0, -1)
+          else value += char
+        }
+      }
+      stdin.setRawMode(true)
+      stdin.resume()
+      stdin.on('data', onData)
+    })
+  }
+  const chunks: Buffer[] = []
+  for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  return Buffer.concat(chunks).toString('utf8').trim()
+}
+
+function credentialStoreFromEnv(): FileCredentialStore {
+  return new FileCredentialStore(defaultCredentialRoot())
+}
+
+async function credentialCommand(args: readonly string[], options: CliOptions): Promise<void> {
+  const store = credentialStoreFromEnv()
+  try {
+    if (args[1] === 'list') {
+      const credentials = await store.list()
+      output(options, 'credential.list', credentials)
+      return
+    }
+    if (args[1] === 'set' && args[2] !== undefined) {
+      if (options.provider === undefined || options.provider.trim() === '') {
+        throw new SheClientError('invalid_request', 'credential set requires --provider <provider>')
+      }
+      const secret = await readSecretFromStdin()
+      const metadata = await store.set({
+        id: args[2],
+        provider: options.provider,
+        ...(options.label === undefined ? {} : { label: options.label }),
+        secret,
+      })
+      output(options, 'credential.set', metadata)
+      return
+    }
+    if (args[1] === 'remove' && args[2] !== undefined) {
+      const removed = await store.remove(args[2])
+      output(options, 'credential.remove', { id: args[2], removed })
+      return
+    }
+    throw new SheClientError('invalid_request', 'usage: she credential list | set <id> --provider <provider> [--label <label>] | remove <id>')
+  } catch (error) {
+    if (error instanceof SheClientError) throw error
+    throw new SheClientError('invalid_request', error instanceof Error ? error.message : String(error))
+  }
+}
+
 async function main(): Promise<void> {
   const { args, options } = parseArgs(process.argv.slice(2))
   const defaults = defaultPaths()
@@ -313,6 +394,10 @@ async function main(): Promise<void> {
   const broker = new SandboxBrokerClient({ socketPath: brokerSocket, ...(brokerToken === undefined ? {} : { token: brokerToken }) })
   const command = args.slice(0, 2).join(' ')
   try {
+    if (args[0] === 'credential') {
+      await credentialCommand(args, options)
+      return
+    }
     if (args[0] === 'status') {
       const health = await client.health()
       output(options, 'status', health)

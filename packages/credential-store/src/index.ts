@@ -1,0 +1,200 @@
+/** Local host-side credential store. Secret values never cross the public list API. */
+
+import { chmod, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+export type CredentialBackend = 'file'
+
+export interface CredentialMetadata {
+  readonly id: string
+  readonly provider: string
+  readonly label?: string
+  readonly backend: CredentialBackend
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface StoredCredential extends CredentialMetadata {
+  readonly secret: string
+}
+
+export interface SetCredentialInput {
+  readonly id: string
+  readonly provider: string
+  readonly label?: string
+  readonly secret: string
+}
+
+interface CredentialFile {
+  readonly schema: 1
+  readonly id: string
+  readonly provider: string
+  readonly label?: string
+  readonly backend: CredentialBackend
+  readonly secret: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const MAX_SECRET_BYTES = 16 * 1024
+
+function credentialId(value: string): string {
+  const id = value.trim()
+  if (!ID_PATTERN.test(id)) throw new Error('credential id must match [a-z0-9][a-z0-9._-]{0,63}')
+  return id
+}
+
+function required(value: string, field: string, max = 256): string {
+  const text = value.trim()
+  if (text === '') throw new Error(`${field} must not be empty`)
+  if (text.length > max) throw new Error(`${field} is too long`)
+  return text
+}
+
+function metadataOf(file: CredentialFile): CredentialMetadata {
+  return {
+    id: file.id,
+    provider: file.provider,
+    ...(file.label === undefined ? {} : { label: file.label }),
+    backend: file.backend,
+    createdAt: file.createdAt,
+    updatedAt: file.updatedAt,
+  }
+}
+
+/** Resolve the default user-scoped credential directory without reading process env implicitly. */
+export function defaultCredentialRoot(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  const explicit = env.SHE_CREDENTIAL_ROOT?.trim()
+  if (explicit !== undefined && explicit !== '') return resolve(explicit)
+  const configHome = env.SHE_CONFIG_HOME?.trim()
+    || (env.SHE_HOME?.trim() ? join(env.SHE_HOME.trim(), 'config') : join(home, '.config', 'she'))
+  return join(configHome, 'credentials')
+}
+
+/**
+ * File-backed credential store.
+ *
+ * The directory is 0700 and each JSON file is 0600. Writes are atomic
+ * (temp file + rename). `list()` intentionally omits the secret value.
+ */
+export class FileCredentialStore {
+  readonly root: string
+
+  constructor(root: string) {
+    if (root.trim() === '') throw new Error('credential root must not be empty')
+    this.root = resolve(root)
+  }
+
+  private pathOf(id: string): string {
+    return join(this.root, `${credentialId(id)}.json`)
+  }
+
+  private async ensureRoot(): Promise<void> {
+    await mkdir(this.root, { recursive: true, mode: 0o700 })
+    await chmod(this.root, 0o700)
+  }
+
+  async set(input: SetCredentialInput): Promise<CredentialMetadata> {
+    const id = credentialId(input.id)
+    const provider = required(input.provider, 'provider', 128)
+    const secret = String(input.secret ?? '')
+    if (secret.trim() === '') throw new Error('credential secret must not be empty')
+    if (Buffer.byteLength(secret) > MAX_SECRET_BYTES) throw new Error(`credential secret exceeds ${String(MAX_SECRET_BYTES)} bytes`)
+    const label = input.label?.trim()
+    const now = Date.now()
+    let previous: CredentialFile | undefined
+    try {
+      previous = await this.readFile(id)
+    } catch {
+      // New credential or unreadable previous file; set replaces it atomically.
+    }
+    await this.ensureRoot()
+    const target = this.pathOf(id)
+    const temp = join(this.root, `.${id}.${randomUUID()}.tmp`)
+    const file: CredentialFile = {
+      schema: 1,
+      id,
+      provider,
+      ...(label === undefined || label === '' ? {} : { label }),
+      backend: 'file',
+      secret,
+      createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+    }
+    try {
+      await writeFile(temp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
+      await chmod(temp, 0o600)
+      await rename(temp, target)
+      await chmod(target, 0o600)
+    } finally {
+      await rm(temp, { force: true }).catch(() => undefined)
+    }
+    return metadataOf(file)
+  }
+
+  async get(id: string): Promise<StoredCredential | undefined> {
+    const file = await this.readFile(credentialId(id)).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw error
+    })
+    if (file === undefined) return undefined
+    return { ...metadataOf(file), secret: file.secret }
+  }
+
+  async list(): Promise<readonly CredentialMetadata[]> {
+    let names: readonly string[]
+    try {
+      names = await readdir(this.root)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const result: CredentialMetadata[] = []
+    for (const name of names) {
+      if (!name.endsWith('.json') || name.startsWith('.')) continue
+      try {
+        result.push(metadataOf(await this.readFile(name.slice(0, -'.json'.length))))
+      } catch {
+        // Ignore malformed/unrelated files rather than leaking their contents.
+      }
+    }
+    return result.sort((left, right) => left.id.localeCompare(right.id))
+  }
+
+  async remove(id: string): Promise<boolean> {
+    const path = this.pathOf(id)
+    try {
+      await rm(path)
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      throw error
+    }
+  }
+
+  private async readFile(id: string): Promise<CredentialFile> {
+    const path = this.pathOf(id)
+    const info = await lstat(path)
+    if (info.isSymbolicLink()) throw new Error('credential files must not be symlinks')
+    if (!info.isFile()) throw new Error('credential path is not a regular file')
+    if ((info.mode & 0o077) !== 0) await chmod(path, 0o600)
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as Partial<CredentialFile>
+    if (
+      parsed.schema !== 1
+      || parsed.id !== id
+      || typeof parsed.provider !== 'string'
+      || parsed.provider.trim() === ''
+      || parsed.backend !== 'file'
+      || typeof parsed.secret !== 'string'
+      || parsed.secret === ''
+      || typeof parsed.createdAt !== 'number'
+      || typeof parsed.updatedAt !== 'number'
+    ) {
+      throw new Error('invalid credential file')
+    }
+    return parsed as CredentialFile
+  }
+}

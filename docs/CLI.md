@@ -167,3 +167,18 @@ CLI 显式命令表达。后续 task 写入会增加 `--yes`、`--idempotency-ke
 - `sandbox exec` 是首版非交互执行，不是 PTY；
 - Schedule 使用内置五段 cron，不支持秒字段和 `@daily` 等宏；
 - CLI 目前主要在源码构建环境使用；发布版路径和 npm package 仍需后续处理。
+
+
+## Credential store
+
+Host-only provider credentials are stored outside sandboxes:
+
+```sh
+printf '%s' "$OPENAI_API_KEY" | \
+  she credential set openai-main --provider openai --label "OpenAI main"
+
+she credential list --json
+she credential remove openai-main
+```
+
+`list` never returns secret values. See `docs/CREDENTIAL-STORE.md`.

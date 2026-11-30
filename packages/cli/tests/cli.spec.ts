@@ -173,4 +173,28 @@ describe('she CLI', () => {
     })
   })
 
+  it('manages host credentials without exposing secret values', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-cli-credential-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const env = { ...process.env, SHE_CREDENTIAL_ROOT: join(root, 'credentials') }
+    const setResult = await execFileAsync('sh', ['-c', `printf '%s' 'sk-cli-test-secret' | ${JSON.stringify(process.execPath)} packages/cli/dist/index.js --json credential set openai-main --provider openai --label Main`], {
+      cwd: process.cwd(), env, timeout: 10_000,
+    })
+    expect(JSON.parse(setResult.stdout)).toMatchObject({
+      schema: 'she.cli.v1', ok: true, command: 'credential.set',
+      data: { id: 'openai-main', provider: 'openai', label: 'Main', backend: 'file' },
+    })
+    const listed = await execFileAsync(process.execPath, ['packages/cli/dist/index.js', '--json', 'credential', 'list'], {
+      cwd: process.cwd(), env, timeout: 10_000,
+    })
+    expect(listed.stdout).not.toContain('sk-cli-test-secret')
+    expect(JSON.parse(listed.stdout)).toMatchObject({
+      ok: true, command: 'credential.list', data: [{ id: 'openai-main', provider: 'openai' }],
+    })
+    const removed = await execFileAsync(process.execPath, ['packages/cli/dist/index.js', '--json', 'credential', 'remove', 'openai-main'], {
+      cwd: process.cwd(), env, timeout: 10_000,
+    })
+    expect(JSON.parse(removed.stdout)).toMatchObject({ ok: true, command: 'credential.remove', data: { removed: true } })
+  })
+
 })

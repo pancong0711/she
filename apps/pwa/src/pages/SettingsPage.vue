@@ -552,7 +552,7 @@ onMounted(() => {
             <label>Workspace path<input v-model="workerConfig.workspacePath" placeholder="/home/user/projects/my-workspace" /></label>
             <label>Model provider<input v-model="workerConfig.model!.providerId" placeholder="opencode-go" /></label>
             <label>Model ID<input v-model="workerConfig.model!.modelId" placeholder="deepseek-v4.1-flash" /></label>
-            <label>Model variant<input v-model="workerConfig.model!.variant" placeholder="high（可选）" /></label>
+            <label>Thinking effort<input v-model="workerConfig.model!.variant" placeholder="high（可选）" /></label>
             <label>Poll interval (ms)<input v-model.number="workerConfig.pollIntervalMs" type="number" min="100" /></label>
             <label>Lease TTL (ms)<input v-model.number="workerConfig.leaseTtlMs" type="number" min="1000" /></label>
             <label>Worker concurrency<input v-model.number="workerConfig.concurrency" type="number" min="1" max="32" /></label>

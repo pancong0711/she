@@ -1,0 +1,133 @@
+# 本机 Credential Store
+
+> 日期：2026-11-30
+> 状态：Phase 1 文件后端已实现；host model proxy 尚未实现
+> 关联：`docs/ADR-0006-model-credential-boundary.md`
+
+## 1. 范围
+
+本阶段先把 provider secret 从 sandbox 移到宿主用户目录，并提供只读 metadata CLI。
+
+当前实现：
+
+```text
+@she/credential-store
+  FileCredentialStore
+
+she credential set <id> --provider <provider> [--label <label>]
+she credential list
+she credential remove <id>
+```
+
+当前未实现：
+
+- OS keychain backend；
+- control-plane model credential broker / egress proxy；
+- sandbox agent 自动使用 credential ref；
+- provider 级配额、审计和轮换 UI。
+
+## 2. 存储位置与权限
+
+默认目录：
+
+```text
+$SHE_CONFIG_HOME/credentials/
+或
+$SHE_HOME/config/credentials/
+或
+~/.config/she/credentials/
+```
+
+可通过以下环境变量显式覆盖：
+
+```text
+SHE_CREDENTIAL_ROOT
+```
+
+安全属性：
+
+- 目录 0700；
+- credential 文件 0600；
+- 一个 credential 一个 JSON 文件；
+- 写入使用临时文件 + rename，避免半文件；
+- 读取拒绝 symlink；
+- 读取时若发现权限过宽，会收紧到 0600；
+- `list()` 只返回 metadata，不返回 secret；
+- CLI 不从 argv 读取 secret。
+
+文件内容示例（**不要提交或打印**）：
+
+```json
+{
+  "schema": 1,
+  "id": "openai-main",
+  "provider": "openai",
+  "label": "Main",
+  "backend": "file",
+  "secret": "<secret>",
+  "createdAt": 0,
+  "updatedAt": 0
+}
+```
+
+## 3. CLI 使用
+
+推荐通过 stdin 输入 secret：
+
+```sh
+printf '%s' "$OPENAI_API_KEY" | \
+  she credential set openai-main --provider openai --label "OpenAI main"
+```
+
+也可以直接运行：
+
+```sh
+she credential set openai-main --provider openai
+```
+
+TTY 模式下 CLI 会关闭回显读取 secret。
+
+查询只返回 metadata：
+
+```sh
+she credential list --json
+
+she credential remove openai-main
+```
+
+不要：
+
+- 把 secret 放在 CLI 参数；
+- 把 secret 写进 shell history；
+- 把 credential 文件放到 sandbox 可读的 workspace；
+- 把 credential JSON 输出到日志、artifact 或 PWA。
+
+## 4. 与 sandbox 的关系
+
+本阶段 credential store 只在宿主侧使用，还没有自动注入 sandbox。
+
+目标链路仍是：
+
+```text
+sandbox agent
+  → opaque per-sandbox capability
+  → host model credential proxy
+  → 读取 host credential store
+  → 注入 provider Authorization
+  → provider API
+```
+
+在 proxy 完成前，sandbox 内 OpenCode/Qwen/dsh 的 provider auth 仍是过渡方案。
+
+## 5. 后续阶段
+
+1. 只读 control-plane API：
+   - `GET /v1/admin/model-credentials` 只返回 id/provider/backend/available；
+   - 不提供 secret 读取。
+2. host model proxy MVP：
+   - OpenAI-compatible provider；
+   - per-sandbox opaque token；
+   - egress allowlist；
+   - header 注入和日志脱敏。
+3. OS keychain backend。
+4. 轮换、审计、配额和 PWA 只读状态。

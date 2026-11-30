@@ -108,14 +108,15 @@ PWA 永远不展示 secret 回显。即使未来支持在 PWA 输入新 key，�
 - 诊断/日志/prompt/artifact 不包含 secret；
 - PWA 只展示 provider/model/variant/effort 等非 secret 选择。
 
-### Phase 1：Host credential store
+### Phase 1：Host credential store（文件后端已实现）
 
 - `she credential add <provider> --stdin`（TTY/stdin，不进入 argv）；
 - `she credential list` 只显示 id/provider/backend/available；
 - `she credential remove <id>`；
 - `credentialRef` 仅保存引用，不保存值；
-- 增加 `GET /v1/admin/model-credentials` 等只读诊断 API；
-- 审计事件：created/rotated/removed，不记录 secret。
+- `@she/credential-store` 文件后端已实现（0700 dir / 0600 atomic file / list 不含 secret）；
+- `she credential set/list/remove` 已实现；
+- 待实现：`GET /v1/admin/model-credentials` 只读诊断 API、审计事件、OS keychain backend。
 
 ### Phase 2：Model proxy MVP（单 provider / OpenAI-compatible）
 

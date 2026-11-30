@@ -57,17 +57,20 @@ Agents → 诊断 → 模型与思考强度
 
 - provider；
 - model；
-- variant（通常对应 thinking/reasoning 强度）；
-- 可选 effort；当前 OpenCode adapter 将 effort 作为 variant 的 fallback 别名。
+- thinking effort（单一语义）；
+- 如果模型声明了 variants，保存为 `modelVariant`；
+- 否则保存为 `modelEffort`，OpenCode adapter 将其作为 variant fallback。
 
 选择结果写入 `agent_registrations.metadata`，不包含 secret：
 
 ```text
 modelProvider
 modelId
-modelVariant
-modelEffort
+modelVariant   # 模型 variants 存在时
+modelEffort    # variant 不存在时的 thinking effort fallback
 ```
+
+PWA 只显示一个 `Thinking effort` 控件，不再同时显示 variant 和 effort 两个字段。
 
 新创建的 AgentSession 会把这个 selection 传给 OpenCode `createSession`。
 已有 session 可能保留原模型；需要切换时在 Chat 选择“新建 session”。

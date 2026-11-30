@@ -147,8 +147,13 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
+  packages/credential-store: {}
+
   packages/cli:
     dependencies:
+      '@she/credential-store':
+        specifier: workspace:*
+        version: link:../credential-store
       '@she/client':
         specifier: workspace:*
         version: link:../client
