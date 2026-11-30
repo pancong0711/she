@@ -2,7 +2,7 @@
 
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import type { SandboxBrokerClient } from '@she/client'
-import type { AgentInstanceView, AgentModelRef, SandboxView, UpdateAgentRegistrationRequest } from '@she/protocol'
+import type { AgentDiagnosticCheckView, AgentDiagnosticsView, AgentInstanceView, AgentModelOptionView, AgentModelRef, SandboxView, UpdateAgentRegistrationRequest } from '@she/protocol'
 import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
 
 export const HOST_OPENCODE_AGENT_ID = 'host:opencode-default'
@@ -22,6 +22,8 @@ export interface ResolvedAgentRuntime {
   readonly workspacePath: string
   readonly sandboxName?: string
   readonly model?: AgentModelRef
+  /** Sandbox agents use their in-container OpenCode config instead of host model. */
+  readonly ignoreDefaultModel?: boolean
 }
 
 interface SandboxCredential {
@@ -293,7 +295,143 @@ export class AgentRuntimeManager {
       workspaceKey: 'workspace',
       workspacePath: '/workspace',
       sandboxName,
-      ...(this.host.model === undefined ? {} : { model: this.host.model }),
+      ignoreDefaultModel: true,
+    }
+  }
+
+  async diagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined> {
+    const agent = await this.get(agentId)
+    if (agent === undefined) return undefined
+    const checks: AgentDiagnosticCheckView[] = []
+    let credentialAvailable = false
+    let password: string | undefined
+    let endpoint = agent.endpoint
+    let credentialError: string | undefined
+    try {
+      if (agent.runtime === 'sandbox') {
+        if (agent.sandboxName === undefined || this.broker === undefined) throw new Error('sandbox broker is not configured')
+        const sandbox = await this.broker.inspect(agent.sandboxName)
+        endpoint = sandbox?.agentRuntime?.endpoint ?? endpoint
+        const credential = await this.readSandboxCredential(agent.sandboxName)
+        password = credential.password
+        credentialAvailable = true
+      } else {
+        const credential = await this.readHostCredential()
+        password = credential.password
+        credentialAvailable = true
+      }
+    } catch (error) {
+      credentialError = error instanceof Error ? error.message : String(error)
+    }
+    checks.push({
+      id: 'credential',
+      status: credentialAvailable ? 'ok' : 'fail',
+      label: credentialAvailable ? 'credential reference is readable' : 'credential cannot be read',
+      ...(credentialError === undefined ? {} : { detail: credentialError }),
+    })
+    checks.push({
+      id: 'enabled',
+      status: agent.enabled ? 'ok' : 'warn',
+      label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user',
+    })
+
+    let info: Record<string, unknown> | undefined
+    const models: AgentModelOptionView[] = []
+    if (endpoint !== undefined && password !== undefined) {
+      try {
+        const auth = `Basic ${Buffer.from(`opencode:${password}`, 'utf8').toString('base64')}`
+        const infoResponse = await fetch(`${endpoint}/api/info`, {
+          headers: { accept: 'application/json', authorization: auth },
+          signal: AbortSignal.timeout(5_000),
+          redirect: 'error',
+        })
+        if (!infoResponse.ok) throw new Error(`OpenCode HTTP ${String(infoResponse.status)}`)
+        const body = await infoResponse.json() as unknown
+        info = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {}
+        checks.push({ id: 'endpoint', status: 'ok', label: 'OpenCode endpoint is reachable' })
+      } catch (error) {
+        checks.push({
+          id: 'endpoint', status: 'fail', label: 'OpenCode endpoint is not reachable',
+          detail: error instanceof Error ? error.message : String(error),
+        })
+      }
+      if (checks.find(check => check.id === 'endpoint')?.status === 'ok') {
+        try {
+          const auth = `Basic ${Buffer.from(`opencode:${password}`, 'utf8').toString('base64')}`
+          const response = await fetch(`${endpoint}/api/model`, {
+            headers: { accept: 'application/json', authorization: auth },
+            signal: AbortSignal.timeout(5_000),
+            redirect: 'error',
+          })
+          if (!response.ok) throw new Error(`OpenCode model endpoint HTTP ${String(response.status)}`)
+          const body = await response.json() as { data?: readonly Record<string, unknown>[] }
+          for (const item of body.data ?? []) {
+            if (typeof item.providerID !== 'string' || typeof item.modelID !== 'string') continue
+            models.push({
+              providerId: item.providerID,
+              modelId: item.modelID,
+              ...(typeof item.name === 'string' ? { name: item.name } : {}),
+              variants: Array.isArray(item.variants)
+                ? item.variants.flatMap(variant => {
+                    if (typeof variant === 'string') return [variant]
+                    if (typeof variant === 'object' && variant !== null && typeof (variant as { id?: unknown }).id === 'string') {
+                      return [(variant as { id: string }).id]
+                    }
+                    return []
+                  })
+                : [],
+            })
+          }
+          checks.push({
+            id: 'models',
+            status: models.length > 0 ? 'ok' : 'fail',
+            label: models.length > 0 ? `${String(models.length)} models are available` : 'no models are available',
+            ...(models.length === 0 ? { detail: 'Configure an OpenCode provider/auth inside the sandbox home, then restart the agent service.' } : {}),
+          })
+        } catch (error) {
+          checks.push({
+            id: 'models', status: 'fail', label: 'model catalog is unavailable',
+            detail: error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
+    } else {
+      checks.push({ id: 'endpoint', status: 'fail', label: 'agent endpoint is unavailable' })
+    }
+    if (agent.runtime === 'host' && this.host.model !== undefined) {
+      const found = models.some(model => model.providerId === this.host.model?.providerId && model.modelId === this.host.model?.modelId)
+      checks.push({
+        id: 'configured_model',
+        status: found ? 'ok' : 'warn',
+        label: found ? `configured host model is available: ${this.host.model.providerId}/${this.host.model.modelId}` : `configured host model is not listed: ${this.host.model.providerId}/${this.host.model.modelId}`,
+      })
+    } else if (agent.runtime === 'sandbox') {
+      checks.push({
+        id: 'configured_model',
+        status: 'warn',
+        label: 'sandbox model comes from its own OpenCode config',
+        detail: 'SHE does not copy host credentials or override the sandbox model.',
+      })
+    }
+    return {
+      agent,
+      credentialAvailable,
+      ...(info === undefined ? {} : { info }),
+      models,
+      checks,
+      checkedAt: this.now(),
+    }
+  }
+
+  private async readHostCredential(): Promise<SandboxCredential> {
+    const { readFile } = await import('node:fs/promises')
+    const parsed = JSON.parse(await readFile(this.host.credentialFile, 'utf8')) as { password?: unknown; version?: unknown }
+    if (typeof parsed.password !== 'string' || parsed.password === '') {
+      throw new Error('host OpenCode credential file has no password')
+    }
+    return {
+      password: parsed.password,
+      ...(typeof parsed.version === 'string' ? { version: parsed.version } : {}),
     }
   }
 

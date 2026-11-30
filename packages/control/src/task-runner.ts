@@ -31,6 +31,7 @@ export interface ResolvedTaskAgent {
   readonly workspacePath?: string
   readonly sandboxName?: string
   readonly model?: AgentModelRef
+  readonly ignoreDefaultModel?: boolean
 }
 
 export interface TaskRunnerDeps extends TopicQueueDeps {
@@ -243,7 +244,7 @@ export class TaskRunner {
   ): Promise<{ readonly ref: AgentSessionRef; readonly sheSessionId?: string }> {
     const sessions = this.deps.sessions
     const workspacePath = runtime.workspacePath ?? input.workspacePath
-    const model = runtime.model ?? input.model
+    const model = runtime.ignoreDefaultModel === true ? undefined : (runtime.model ?? input.model)
     const workspace = {
       key: runtime.workspaceKey ?? topic.workspaceKey,
       ...(workspacePath === undefined ? {} : { path: workspacePath }),

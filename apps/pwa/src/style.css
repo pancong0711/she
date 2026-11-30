@@ -327,3 +327,7 @@ input:focus { outline: 2px solid #0ea5e9; outline-offset: 1px; }
 .sandbox-policy-note { border-color: #0c4a6e; background: #0c4a6e33; }
 .sandbox-policy-note p { margin: 8px 0 0; }
 .task-event-json { margin: 6px 0 0; padding: 8px; font-size: 11px; max-height: 120px; overflow: auto; }
+
+.agent-diagnostics { margin-top: 16px; padding: 16px; border: 1px solid #334155; border-radius: 14px; background: #02061788; display: grid; gap: 14px; }
+.agent-diagnostics h3 { margin: 0; }
+.agent-diagnostics h4 { margin: 8px 0 0; }

@@ -186,3 +186,27 @@ export interface RetryTaskRequest {
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
   readonly title?: string
 }
+
+
+export interface AgentModelOptionView {
+  readonly providerId: string
+  readonly modelId: string
+  readonly name?: string
+  readonly variants: readonly string[]
+}
+
+export interface AgentDiagnosticCheckView {
+  readonly id: string
+  readonly status: 'ok' | 'warn' | 'fail'
+  readonly label: string
+  readonly detail?: string
+}
+
+export interface AgentDiagnosticsView {
+  readonly agent: AgentInstanceView
+  readonly credentialAvailable: boolean
+  readonly info?: Readonly<Record<string, unknown>>
+  readonly models: readonly AgentModelOptionView[]
+  readonly checks: readonly AgentDiagnosticCheckView[]
+  readonly checkedAt: number
+}

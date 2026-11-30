@@ -19,7 +19,11 @@ describe('AgentRuntimeManager', () => {
     await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
     const server = createServer((request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ version: '2.4.2' }))
+      if (request.url === '/api/model') {
+        response.end(JSON.stringify({ data: [{ providerID: 'opencode-go', modelID: 'deepseek-v4.1-flash', name: 'DeepSeek', variants: [{ id: 'high' }] }] }))
+      } else {
+        response.end(JSON.stringify({ version: '2.4.2' }))
+      }
     })
     await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
     cleanup.push(() => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
@@ -72,5 +76,15 @@ describe('AgentRuntimeManager', () => {
     })
     const refreshed = await manager.refreshHealth('sandbox:sbx-research:opencode')
     expect(refreshed).toMatchObject({ health: 'healthy', enabled: false })
+
+    const diagnostics = await manager.diagnostics('sandbox:sbx-research:opencode')
+    expect(diagnostics).toMatchObject({
+      credentialAvailable: true,
+      agent: { id: 'sandbox:sbx-research:opencode', runtime: 'sandbox' },
+      models: [{ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', name: 'DeepSeek', variants: ['high'] }],
+    })
+    expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
+      ['credential', 'ok'], ['enabled', 'warn'], ['endpoint', 'ok'], ['models', 'ok'], ['configured_model', 'warn'],
+    ])
   })
 })

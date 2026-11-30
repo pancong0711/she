@@ -23,6 +23,7 @@ import type {
   GatewayWorkerHealth,
   AgentRuntimeStatus,
   ArtifactListItem,
+  AgentDiagnosticsView,
   AgentInstanceView,
   AgentSessionView,
   CancelTaskRequest,
@@ -73,6 +74,7 @@ export interface AgentTaskManagementHandlers {
   listAgents(): Promise<readonly AgentInstanceView[]>
   updateAgent(agentId: string, input: UpdateAgentRegistrationRequest): Promise<AgentInstanceView | undefined>
   refreshAgentHealth(agentId: string): Promise<AgentInstanceView | undefined>
+  getAgentDiagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined>
   listTasks(query: { readonly topicId?: string; readonly status?: string }): Promise<readonly GatewayTaskSnapshot[]>
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
@@ -686,6 +688,22 @@ export class ControlPlaneServer {
           return
         }
         jsonWrite(response, 200, resultOk(await this.agentTasks.listAgents()))
+        return
+      }
+      const agentDiagnosticsMatch = /^\/v1\/agents\/([^/]+)\/diagnostics$/.exec(url.pathname)
+      if (request.method === 'GET' && agentDiagnosticsMatch !== null) {
+        if (this.agentTasks === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'agent registry is not configured')))
+          return
+        }
+        try {
+          const diagnostics = await this.agentTasks.getAgentDiagnostics(decodeURIComponent(agentDiagnosticsMatch[1] ?? ''))
+          if (diagnostics === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent not found')))
+          else jsonWrite(response, 200, resultOk(diagnostics))
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
         return
       }
       const agentHealthMatch = /^\/v1\/agents\/([^/]+)\/health$/.exec(url.pathname)

@@ -344,6 +344,10 @@ async function main(): Promise<void> {
       output(options, 'agent.health', await client.refreshAgentHealth(args[2]))
       return
     }
+    if (args[0] === 'agent' && args[1] === 'diagnostics' && args[2] !== undefined) {
+      output(options, 'agent.diagnostics', await client.agentDiagnostics(args[2]))
+      return
+    }
     if (args[0] === 'agent' && (args[1] === 'enable' || args[1] === 'disable') && args[2] !== undefined) {
       output(options, `agent.${args[1]}`, await client.updateAgent(args[2], { enabled: args[1] === 'enable' }))
       return

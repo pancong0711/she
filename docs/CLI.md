@@ -54,6 +54,7 @@ she task retry <task-id> [--prompt "..."] [--mode new|reuse|resume]
 she agent list
 she agent status
 she agent health <agent-instance-id>
+she agent diagnostics <agent-instance-id>
 she agent enable <agent-instance-id>
 she agent disable <agent-instance-id>
 she sandbox list

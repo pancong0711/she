@@ -326,6 +326,7 @@ async function main(): Promise<void> {
     listAgents: () => agentRuntime.list(),
     updateAgent: (agentId: string, input: UpdateAgentRegistrationRequest) => agentRuntime.update(agentId, input),
     refreshAgentHealth: (agentId: string) => agentRuntime.refreshHealth(agentId),
+    getAgentDiagnostics: (agentId: string) => agentRuntime.diagnostics(agentId),
     listTasks: (query: { readonly topicId?: string; readonly status?: string }) => taskLifecycle.list(query),
     getTask: (taskId: string) => taskLifecycle.get(taskId),
     cancelTask: (taskId: string, input: CancelTaskRequest) => taskLifecycle.cancel(taskId, input),

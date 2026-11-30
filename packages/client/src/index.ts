@@ -15,6 +15,7 @@ import type {
   GatewaySnapshot,
   GatewayTaskSnapshot,
   GatewayWelcome,
+  AgentDiagnosticsView,
   AgentInstanceView,
   AgentRuntimeStatus,
   ArtifactListItem,
@@ -251,6 +252,11 @@ export class SheClient {
   async refreshAgentHealth(agentId: string, signal?: AbortSignal): Promise<AgentInstanceView> {
     const response = await this.requestJson<unknown>('POST', `/v1/agents/${encodeURIComponent(agentId)}/health`, {}, signal)
     return unwrapResult<AgentInstanceView>(response, 'agent health refresh failed')
+  }
+
+  async agentDiagnostics(agentId: string, signal?: AbortSignal): Promise<AgentDiagnosticsView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/agents/${encodeURIComponent(agentId)}/diagnostics`, undefined, signal)
+    return unwrapResult<AgentDiagnosticsView>(response, 'agent diagnostics failed')
   }
 
   async agentSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string } = {}, signal?: AbortSignal): Promise<readonly AgentSessionView[]> {

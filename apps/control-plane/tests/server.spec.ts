@@ -192,6 +192,19 @@ async function harness() {
           capabilities: ['agent.prompt'], lastCheckedAt: 1_700_000_000_000,
         }
       },
+      async getAgentDiagnostics() {
+        return {
+          agent: {
+            id: 'sandbox:sbx-1:opencode', displayName: 'sbx-1 · OpenCode', kind: 'opencode', adapterId: 'opencode', runtime: 'sandbox' as const,
+            sandboxName: 'sbx-1', workspaceKey: 'workspace', health: 'healthy' as const, enabled: true,
+            capabilities: ['agent.prompt'], lastCheckedAt: 1_700_000_000_000,
+          },
+          credentialAvailable: true,
+          models: [{ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', name: 'DeepSeek', variants: ['high'] }],
+          checks: [{ id: 'endpoint', status: 'ok' as const, label: 'OpenCode endpoint is reachable' }],
+          checkedAt: 1_700_000_000_000,
+        }
+      },
       async listTasks() {
         return [GATEWAY_V1_FIXTURES.snapshot.tasks[0]!]
       },
@@ -341,6 +354,11 @@ describe('control-plane gateway.v1 server', () => {
     expect(updated).toMatchObject({ id: 'sandbox:sbx-1:opencode', displayName: 'Renamed Agent', enabled: false })
     const healthy = await client.refreshAgentHealth('sandbox:sbx-1:opencode')
     expect(healthy).toMatchObject({ health: 'healthy', enabled: true })
+    const diagnostics = await client.agentDiagnostics('sandbox:sbx-1:opencode')
+    expect(diagnostics).toMatchObject({
+      credentialAvailable: true,
+      models: [{ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' }],
+    })
   })
 
   it('serves task detail, cancel and retry lifecycle actions', async () => {

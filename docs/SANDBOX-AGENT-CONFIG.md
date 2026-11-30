@@ -1,0 +1,138 @@
+# Sandbox Agent 配置与诊断
+
+> 日期：2026-11-30
+> 适用：OpenCode sandbox worker
+> 关联：`docs/AGENT-RUNTIME-RECIPES.md`、`docs/20261130-需求-Sandbox-Agent-Chat-Worker.md`
+
+## 1. 原则
+
+- 一个 sandbox 推荐只运行一个主要 agent；
+- sandbox 使用自己的 `/home/agent` 配置和凭据；
+- SHE 不自动复制宿主 OpenCode 的 auth/config；
+- SHE 不在 PWA、日志、task prompt 或 artifact 中展示 secret value；
+- 宿主 model 配置不再覆盖 sandbox model；
+- 诊断只返回配置是否存在、endpoint 是否可达、模型列表和检查结果。
+
+## 2. Agent 诊断
+
+PWA：
+
+```text
+Agents → 选择一个 Agent → 诊断
+```
+
+CLI：
+
+```sh
+she agent diagnostics sandbox:sbx-research:opencode
+she agent health sandbox:sbx-research:opencode
+```
+
+诊断内容包括：
+
+- credential reference 是否可读取；
+- agent 是否 enabled；
+- OpenCode endpoint 是否可达；
+- OpenCode `/api/model` 返回的模型列表；
+- 宿主 model 是否在列表中存在（仅 host agent）；
+- sandbox model 由 sandbox 自身 OpenCode 配置决定。
+
+API：
+
+```text
+GET /v1/agents/:id/diagnostics
+```
+
+不返回 password、API key、auth token 或文件内容。
+
+## 3. Sandbox 内配置位置
+
+OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路径为：
+
+```text
+/home/agent/.config/opencode/opencode.jsonc
+/home/agent/.local/share/opencode/auth.json
+/home/agent/.local/share/opencode/
+```
+
+`opencode.jsonc` 可选择默认模型，例如：
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "provider/model"
+}
+```
+
+`auth.json` 是 OpenCode 管理的 provider 凭据文件。用户必须通过 OpenCode 支持的方式配置，SHE 不提供凭据值输入框。
+
+## 4. 操作步骤
+
+1. 创建 OpenCode recipe sandbox；
+2. 等 recipe 安装并启动 `opencode serve --service`；
+3. 在 sandbox 的持久 home 中配置 OpenCode provider/auth；
+4. 重启 sandbox，或重启 sandbox 中的 agent 进程；
+5. 回到 Agents 点击“测健康”；
+6. 打开“诊断”，确认 endpoint 可达且模型列表非空；
+7. Chat 选择该 agent，新建 session 提交 smoke prompt。
+
+## 5. 常见诊断结果
+
+### `no models are available`
+
+含义：
+
+- OpenCode endpoint 可达；
+- 但 `/api/model` 没有返回模型。
+
+处理：
+
+- 检查 sandbox 内 OpenCode provider/auth；
+- 确认沙箱有 egress；
+- 重启 sandbox agent 服务；
+- 不要把宿主 auth 自动复制到 sandbox，除非用户明确选择迁移/挂载。
+
+### `credential cannot be read`
+
+含义：
+
+- `opencode serve --service` 还没有写出 service.json，或 sandbox 未启动完成。
+
+处理：
+
+- 查看 sandbox 状态和启动日志；
+- 等 bootstrap 完成；
+- 重启 sandbox 后再检查。
+
+### `endpoint is not reachable`
+
+含义：
+
+- broker 还没有发布端口，或 agent 进程没运行。
+
+处理：
+
+- 确认 sandbox 状态 running；
+- 确认 recipe 启动命令为 `opencode serve --service`；
+- 必要时重建旧 sandbox；旧版本没有 agentRuntime 端口元数据。
+
+### `Model unavailable: provider/model`
+
+含义：
+
+- OpenCode 服务正常，但指定模型不可用或 provider 未授权。
+
+处理：
+
+- 诊断模型列表；
+- 在 sandbox 内切换可用模型或配置 provider；
+- 不需要重新创建 Topic/Task。
+
+## 6. 安全边界
+
+- 诊断通过 loopback endpoint + OpenCode service credential 访问；
+- broker 只发布 `127.0.0.1` 随机端口；
+- credential 仅 core 读取，PWA 只看到 `credentialAvailable`；
+- agent diagnostics 不包含 raw auth/config 文件；
+- 不自动信任任意 sandbox 监听端口；
+- 只有声明 `agentRuntime` 的已知 recipe sandbox 会进入 Agent Registry。

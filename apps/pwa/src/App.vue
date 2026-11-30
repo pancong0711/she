@@ -7,7 +7,7 @@ import GatewayPanel from './components/GatewayPanel.vue'
 import SandboxToolsPanel from './components/SandboxToolsPanel.vue'
 import { SANDBOX_RECIPE_PLACEHOLDER, sandboxBootstrapPollAttempts, sandboxCommandForCreate } from './sandbox'
 import { extractAgentReportText } from './chat'
-import type { AgentInstanceView, AgentRuntimeStatus, AgentSessionView, ArtifactListItem, ConversationBindingView, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView, TaskDetailView, TopicConcurrencyPolicyView } from '@she/protocol'
+import type { AgentDiagnosticsView, AgentInstanceView, AgentRuntimeStatus, AgentSessionView, ArtifactListItem, ConversationBindingView, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView, TaskDetailView, TopicConcurrencyPolicyView } from '@she/protocol'
 import {
   BROKER_COMMANDS,
   COMPANION_BUNDLE_URL,
@@ -36,6 +36,7 @@ import {
   coreAction,
   getCompanionUrl,
   isLocalOrigin,
+  loadAgentDiagnostics,
   loadAgentRegistry,
   loadAgentRuntime,
   loadAgentSessions,
@@ -172,6 +173,8 @@ const agentRuntimeError = ref('')
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const agentRegistryError = ref('')
 const agentRegistryBusy = ref('')
+const selectedAgentDiagnostics = ref<AgentDiagnosticsView | null>(null)
+const agentDiagnosticsError = ref('')
 const selectedChatAgentId = ref('')
 const chatSessions = ref<readonly AgentSessionView[]>([])
 const selectedChatSessionId = ref('')
@@ -1683,6 +1686,20 @@ async function toggleAgentEnabled(agent: AgentInstanceView): Promise<void> {
   }
 }
 
+async function openAgentDiagnostics(agent: AgentInstanceView): Promise<void> {
+  if (agentRegistryBusy.value !== '') return
+  agentRegistryBusy.value = agent.id
+  agentDiagnosticsError.value = ''
+  try {
+    selectedAgentDiagnostics.value = await loadAgentDiagnostics(agent.id)
+  } catch (cause) {
+    selectedAgentDiagnostics.value = null
+    agentDiagnosticsError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    agentRegistryBusy.value = ''
+  }
+}
+
 async function testAgentHealth(agent: AgentInstanceView): Promise<void> {
   if (agentRegistryBusy.value !== '') return
   agentRegistryBusy.value = agent.id
@@ -2235,6 +2252,7 @@ onBeforeUnmount(() => {
                     <td><code>{{ agent.workspaceKey ?? '-' }}</code></td>
                     <td>
                       <div class="job-actions">
+                        <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="openAgentDiagnostics(agent)">诊断</button>
                         <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="testAgentHealth(agent)">测健康</button>
                         <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="toggleAgentEnabled(agent)">{{ agent.enabled ? '禁用' : '启用' }}</button>
                         <button class="secondary" :disabled="agentRegistryBusy !== ''" @click="renameAgentInstance(agent)">重命名</button>
@@ -2243,6 +2261,55 @@ onBeforeUnmount(() => {
                   </tr>
                 </tbody>
               </table>
+            </div>
+            <p v-if="agentDiagnosticsError" class="error-text">{{ agentDiagnosticsError }}</p>
+            <div v-if="selectedAgentDiagnostics" class="agent-diagnostics">
+              <div class="section-head">
+                <div>
+                  <h3>Agent 诊断 · {{ selectedAgentDiagnostics.agent.displayName }}</h3>
+                  <p class="muted">
+                    {{ selectedAgentDiagnostics.agent.id }} ·
+                    credential {{ selectedAgentDiagnostics.credentialAvailable ? 'readable' : 'unavailable' }} ·
+                    {{ selectedAgentDiagnostics.models.length }} models
+                  </p>
+                </div>
+                <button class="secondary" @click="selectedAgentDiagnostics = null">关闭诊断</button>
+              </div>
+              <ul class="task-list">
+                <li v-for="check in selectedAgentDiagnostics.checks" :key="check.id">
+                  <span :class="['pill', check.status === 'ok' ? 'succeeded' : check.status === 'warn' ? 'warn' : 'failed']">{{ check.status }}</span>
+                  <div>
+                    <strong>{{ check.label }}</strong>
+                    <small v-if="check.detail">{{ check.detail }}</small>
+                  </div>
+                </li>
+              </ul>
+              <div v-if="selectedAgentDiagnostics.models.length > 0">
+                <h4>可用模型</h4>
+                <div class="support-table-wrap">
+                  <table class="support-table">
+                    <thead><tr><th>Provider</th><th>Model</th><th>Name</th><th>Variants</th></tr></thead>
+                    <tbody>
+                      <tr v-for="model in selectedAgentDiagnostics.models.slice(0, 100)" :key="`${model.providerId}/${model.modelId}`">
+                        <td><code>{{ model.providerId }}</code></td>
+                        <td><code>{{ model.modelId }}</code></td>
+                        <td>{{ model.name ?? '-' }}</td>
+                        <td>{{ model.variants.join(', ') || '-' }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div v-if="selectedAgentDiagnostics.agent.runtime === 'sandbox'" class="container-setting-explain">
+                <p><b>Sandbox 配置位置</b>：OpenCode 配置和凭据只存在于该 sandbox 的持久 home 中。容器内路径：</p>
+                <pre><code>配置: /home/agent/.config/opencode/opencode.jsonc
+凭据: /home/agent/.local/share/opencode/auth.json
+模型缓存/登录态: /home/agent/.local/share/opencode/</code></pre>
+                <p class="muted small-note">
+                  SHE 不复制宿主 OpenCode 的 auth，也不在 PWA/日志中展示 secret。配置后重启该 sandbox 的 agent 服务，再点“测健康”和“诊断”。
+                  当前 sandbox 只会使用自己的 OpenCode 配置，不再被宿主 model 覆盖。
+                </p>
+              </div>
             </div>
             <p class="muted small-note">
               <strong>默认布局建议：一个 sandbox 只运行一个 agent。</strong>

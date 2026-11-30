@@ -68,6 +68,7 @@ SHE_VERSION
 | GET | `/v1/agent-registry` | 可路由 host/sandbox Agent 实例 |
 | PATCH | `/v1/agents/:id` | 更新 Agent 显示名与启用状态 |
 | POST | `/v1/agents/:id/health` | 强制刷新单个 Agent health |
+| GET | `/v1/agents/:id/diagnostics` | endpoint/credential/model/health 诊断（不含 secret） |
 | POST | `/v1/tasks` | 按 agent/session/sandbox target 提交任务 |
 | GET | `/v1/tasks` | 按 topicId/status 查询 Task |
 | GET | `/v1/tasks/:id` | Task 详情、session、artifact、事件时间线 |
