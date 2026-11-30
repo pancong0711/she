@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { GatewayTaskSnapshot, TaskDetailView } from '../api'
 import {
   artifactDownloadUrl,
@@ -29,6 +29,20 @@ const error = ref('')
 const detailError = ref('')
 const busy = ref('')
 let timer: ReturnType<typeof setInterval> | undefined
+
+const activeLanes = computed(() => {
+  const groups = new Map<string, { topicId: string; laneKey: string; statuses: string[]; tasks: string[] }>()
+  for (const task of tasks.value) {
+    if (!['queued', 'dispatching', 'submitted', 'running'].includes(task.status)) continue
+    const laneKey = task.laneKey ?? 'serial'
+    const key = `${task.topicId}:${laneKey}`
+    const item = groups.get(key) ?? { topicId: task.topicId, laneKey, statuses: [], tasks: [] }
+    item.statuses.push(task.status)
+    item.tasks.push(task.taskId)
+    groups.set(key, item)
+  }
+  return [...groups.values()]
+})
 
 const CANCEL_STATUSES = new Set(['queued', 'dispatching', 'submitted', 'running'])
 const RETRY_STATUSES = new Set(['succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled'])
@@ -151,6 +165,17 @@ watch(() => props.initialTaskId, taskId => {
         <button class="secondary" :disabled="loading" @click="refresh()">刷新</button>
       </div>
       <p v-if="error" class="error-text">{{ error }}</p>
+      <div v-if="activeLanes.length > 0" class="card wide lane-summary">
+        <h3>Active lanes</h3>
+        <div class="lane-grid">
+          <div v-for="lane in activeLanes" :key="`${lane.topicId}:${lane.laneKey}`" class="lane-card">
+            <code>{{ lane.laneKey }}</code>
+            <small>{{ lane.topicId }}</small>
+            <span class="pill running">{{ lane.statuses.join(' / ') }}</span>
+            <small>{{ lane.tasks.join(', ') }}</small>
+          </div>
+        </div>
+      </div>
       <div class="support-table-wrap">
         <table class="support-table">
           <thead><tr><th>Status</th><th>Task</th><th>Target / Lane</th><th>Updated</th><th>Actions</th></tr></thead>
@@ -195,6 +220,8 @@ watch(() => props.initialTaskId, taskId => {
               <div><span>session state</span><b>{{ selected.session?.state ?? '-' }}</b></div>
               <div><span>lane</span><b><code>{{ selected.task.laneKey ?? 'serial' }}</code></b></div>
               <div><span>mode</span><b>{{ selected.task.sessionMode ?? '-' }}</b></div>
+              <div v-if="selected.lease"><span>lease</span><b><code>{{ selected.lease.id }}</code> · {{ selected.lease.ownerId }}</b></div>
+              <div v-if="selected.lease"><span>lease expiry</span><b>{{ relativeTime(selected.lease.expiresAt) }} · TTL {{ selected.lease.ttlMs }}ms</b></div>
               <div><span>started / finished</span><b>{{ relativeTime(selected.task.startedAt) }} / {{ relativeTime(selected.task.finishedAt) }}</b></div>
             </div>
             <div class="job-actions">
@@ -228,5 +255,10 @@ watch(() => props.initialTaskId, taskId => {
         </div>
       </div>
     </template>
+
+<style scoped>
+.lane-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
+.lane-card { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 10px; }
+</style>
   </section>
 </template>

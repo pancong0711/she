@@ -9,7 +9,7 @@ import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, To
 import { SandboxBrokerClient } from '@she/client'
 import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
-import { SqliteStore } from '@she/store-sqlite'
+import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
 import { SheCommandService } from './command-service.js'
 import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } from './topic-query-service.js'
@@ -38,6 +38,7 @@ export interface ControlPlaneConfig {
   readonly schedulerPollIntervalMs: number
   readonly schedulerLeaseTtlMs: number
   readonly slowTransactionMs: number
+  readonly backupRetention: number
   readonly model?: AgentModelRef
 }
 
@@ -71,6 +72,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const schedulerPollIntervalMs = Number(env.SHE_SCHEDULER_POLL_MS ?? 5_000)
   const schedulerLeaseTtlMs = Number(env.SHE_SCHEDULER_LEASE_TTL_MS ?? 30_000)
   const slowTransactionMs = Number(env.SHE_SLOW_TRANSACTION_MS ?? 1_000)
+  const backupRetention = Number(env.SHE_BACKUP_RETENTION ?? 10)
   const providerId = env.SHE_AGENT_MODEL_PROVIDER?.trim()
   const modelId = env.SHE_AGENT_MODEL_ID?.trim()
   const variant = env.SHE_AGENT_MODEL_VARIANT?.trim()
@@ -94,6 +96,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     schedulerPollIntervalMs: Number.isInteger(schedulerPollIntervalMs) && schedulerPollIntervalMs > 0 ? schedulerPollIntervalMs : 5_000,
     schedulerLeaseTtlMs: Number.isInteger(schedulerLeaseTtlMs) && schedulerLeaseTtlMs >= 1_000 ? schedulerLeaseTtlMs : 30_000,
     slowTransactionMs: Number.isInteger(slowTransactionMs) && slowTransactionMs >= 0 ? slowTransactionMs : 1_000,
+    backupRetention: Number.isInteger(backupRetention) && backupRetention >= 1 ? backupRetention : 10,
     ...(providerId !== undefined && providerId !== '' && modelId !== undefined && modelId !== ''
       ? { model: { providerId, modelId, ...(variant === undefined || variant === '' ? {} : { variant }) } }
       : {}),
@@ -327,6 +330,7 @@ async function main(): Promise<void> {
     tasks: store.tasks,
     sessions: store.agentSessions,
     artifacts: store.artifacts,
+    leases: store.leases,
     requests: store.requests,
     events: store.events,
     cancelRunningTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
@@ -428,7 +432,12 @@ async function main(): Promise<void> {
     },
     storeIntegrity: () => store.integrityReport(),
     storeStats: () => store.transactionStats(),
-    backupStore: () => store.backupTo(join(dirname(config.databasePath), 'backups', `she-${new Date().toISOString().replace(/[:.]/g, '-')}.db`)),
+    backupStore: async () => {
+      const backupDir = join(dirname(config.databasePath), 'backups')
+      const result = await store.backupTo(join(backupDir, `she-${new Date().toISOString().replace(/[:.]/g, '-')}.db`))
+      await pruneBackups(backupDir, config.backupRetention)
+      return result
+    },
   })
   await server.start()
   if (scheduler !== undefined) {

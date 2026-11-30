@@ -162,6 +162,15 @@ export interface TaskTimelineEventView {
   readonly payload: unknown
 }
 
+export interface TaskLeaseView {
+  readonly id: string
+  readonly ownerId: string
+  readonly acquiredAt: number
+  readonly heartbeatAt: number
+  readonly expiresAt: number
+  readonly ttlMs: number
+}
+
 export interface TaskDetailView {
   readonly task: GatewayTaskSnapshot
   readonly topic: {
@@ -172,6 +181,7 @@ export interface TaskDetailView {
     readonly concurrencyPolicy: TopicConcurrencyPolicyView
   } | null
   readonly session: AgentSessionView | null
+  readonly lease: TaskLeaseView | null
   readonly artifacts: readonly ArtifactListItem[]
   readonly events: readonly TaskTimelineEventView[]
 }
@@ -333,4 +343,22 @@ export interface StoreBackupResultView {
   readonly path: string
   readonly bytes: number
   readonly createdAt: number
+}
+
+
+export interface EventInspectorItemView {
+  readonly eventId: string
+  readonly cursor: string
+  readonly sequence: number
+  readonly aggregateType: string
+  readonly aggregateId: string
+  readonly type: string
+  readonly occurredAt: number
+  readonly payload: unknown
+}
+
+export interface EventInspectorPageView {
+  readonly events: readonly EventInspectorItemView[]
+  readonly nextCursor: string | null
+  readonly hasMore: boolean
 }

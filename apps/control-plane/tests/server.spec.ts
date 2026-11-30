@@ -213,6 +213,7 @@ async function harness() {
           task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId },
           topic: { id: 'topic-1', title: 'Topic 1', status: 'active' as const, workspaceKey: 'default', concurrencyPolicy: 'per-session' as const },
           session: topicDetail.sessions[0]!,
+          lease: null,
           artifacts: [],
           events: [{ eventId: 'event-1', sequence: 1, cursor: 'evt:1', type: 'task.enqueued', occurredAt: 1_700_000_000_000, payload: { taskId } }],
         }
@@ -221,7 +222,7 @@ async function harness() {
         return {
           task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId, status: 'cancelled' },
           topic: { id: 'topic-1', title: 'Topic 1', status: 'active' as const, workspaceKey: 'default', concurrencyPolicy: 'per-session' as const },
-          session: topicDetail.sessions[0]!, artifacts: [], events: [],
+          session: topicDetail.sessions[0]!, lease: null, artifacts: [], events: [],
         }
       },
       async retryTask(taskId: string) {
@@ -520,6 +521,19 @@ describe('control-plane gateway.v1 server', () => {
     await expect(client.storeIntegrity()).resolves.toMatchObject({ ok: true, issues: [] })
     await expect(client.storeStats()).resolves.toMatchObject({ total: 2, committed: 1, rolledBack: 1 })
     await expect(client.storeBackup()).resolves.toMatchObject({ path: '/tmp/she-backup.db', bytes: 123 })
+  })
+
+  it('inspects persisted events through the admin event route', async () => {
+    const { client, eventStore } = await harness()
+    await eventStore.append([domainTaskEvent('event-inspector-1', 1)])
+    const page = await client.inspectEvents({ aggregateType: 'task', aggregateId: 'task-1' })
+    expect(page.events).toMatchObject([{
+      eventId: 'event-inspector-1',
+      aggregateType: 'task',
+      aggregateId: 'task-1',
+      type: 'task.enqueued',
+    }])
+    await expect(client.inspectEvents({ limit: 0 })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
 })

@@ -219,4 +219,9 @@ New writes that violate a relationship are rejected by SQLite.
 - `she store stats` prints the same report.
 - `POST /v1/admin/store-backup` creates a consistent `VACUUM INTO` backup under the state backup directory.
 - `she store backup` triggers the backup through the control-plane.
+- `SHE_BACKUP_RETENTION` keeps only the newest N backups.
+- `scripts/restore-store.mjs` provides offline integrity-checked restore with a safety copy.
 - v5 → v6 populated migration is covered by tests.
+- nested transactions use SQLite savepoints; rollback of an inner transaction does not abort the outer one.
+
+See `docs/BACKUP-RESTORE.md`.

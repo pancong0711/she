@@ -4,6 +4,7 @@ import type {
   AgentSessionRepository,
   ArtifactRepository,
   EventStore,
+  LeaseRepository,
   TaskRepository,
   TaskRequestStore,
   TopicRepository,
@@ -29,6 +30,7 @@ export interface TaskLifecycleDeps {
   readonly tasks: TaskRepository
   readonly sessions: AgentSessionRepository
   readonly artifacts: ArtifactRepository
+  readonly leases: LeaseRepository
   readonly requests: TaskRequestStore
   readonly events: EventStore
   readonly cancelRunningTask?: (taskId: string, reason: string) => void
@@ -57,9 +59,10 @@ export class TaskLifecycleService {
   async get(taskId: string): Promise<TaskDetailView | undefined> {
     const task = await this.deps.tasks.get(taskId)
     if (task === undefined) return undefined
-    const [topic, session, artifacts, events] = await Promise.all([
+    const [topic, session, lease, artifacts, events] = await Promise.all([
       this.deps.topics.get(task.topicId),
       task.agentSessionId === null ? Promise.resolve(undefined) : this.deps.sessions.get(task.agentSessionId),
+      this.deps.leases.findByTaskId(task.id),
       this.deps.artifacts.listByTask(task.id),
       this.deps.events.listByAggregate('task', task.id, 500),
     ])
@@ -81,6 +84,14 @@ export class TaskLifecycleService {
         concurrencyPolicy: topic.concurrencyPolicy ?? 'serial',
       },
       session: session === undefined ? null : topicSessionView(session),
+      lease: lease === undefined ? null : {
+        id: lease.id,
+        ownerId: lease.ownerId,
+        acquiredAt: lease.acquiredAt,
+        heartbeatAt: lease.heartbeatAt,
+        expiresAt: lease.expiresAt,
+        ttlMs: lease.ttlMs,
+      },
       artifacts: artifactViews,
       events: events.map(stored => ({
         eventId: stored.event.eventId,

@@ -269,3 +269,5 @@
 - 2026-11-30：准备 companion 0.7.35 / core 0.3.21：SqliteDatabaseExecutor + UnitOfWork 基础实现、repository 全面接入 executor、事务回滚/并发/nested 测试、应用服务事务接入。Vitest 55 files / 221 tests。
 - 2026-11-30：UnitOfWork 扩展至 TopicQueue/TaskLifecycle/TaskRunner；v6 trigger invariants；慢事务 stats/API/CLI；VACUUM INTO backup；v5→v6 migration test；control-plane artifacts/admin/gateway routes；PWA jobs/updates API 与 PackagesPage 拆出。Vitest 55 files / 225 tests。
 - 2026-11-30：准备 companion 0.7.36 / core 0.3.22：UnitOfWork 全覆盖扩围、v6 triggers、慢事务观测、备份、v5→v6 migration test、剩余 route/API/Packages 页面拆分。Vitest 55 files / 225 tests。
+- 2026-11-30：savepoint nested transaction；backup retention + offline restore；slow transaction stats；Event Inspector API/PWA；task lease + active lane summary；agent/event deep links；PWA jobs/updates/gateway/runtime/events API 分域；PackagesPage。Vitest 55 files / 228 tests。
+- 2026-11-30：准备 companion 0.7.37 / core 0.3.23：savepoint、备份保留/恢复、慢事务、Event Inspector、lease/lane 可视化、agent/event deep links、API 分域与 Packages/Events 页面。Vitest 55 files / 228 tests。

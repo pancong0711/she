@@ -26,7 +26,8 @@
     "install:core": "bash scripts/install-core-bundle.sh",
     "build:feishu-gateway": "pnpm --filter @she/feishu-gateway build",
     "build:companion": "bash scripts/build-companion-bundle.sh",
-    "sandbox:fallback-image": "bash scripts/build-sandbox-fallback-image.sh"
+    "sandbox:fallback-image": "bash scripts/build-sandbox-fallback-image.sh",
+    "store:restore": "node scripts/restore-store.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

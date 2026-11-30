@@ -4,6 +4,7 @@ import {
   InMemoryArtifactRepository,
   InMemoryConversationBindingRepository,
   InMemoryEventStore,
+  InMemoryLeaseRepository,
   InMemoryTaskRepository,
   InMemoryTaskRequestStore,
   InMemoryTopicRepository,
@@ -32,6 +33,7 @@ function harness() {
   const events = new InMemoryEventStore()
   const bindings = new InMemoryConversationBindingRepository()
   const sessions = new InMemoryAgentSessionRepository()
+  const leases = new InMemoryLeaseRepository()
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
   const taskSubmission = new TaskSubmissionService({
@@ -41,15 +43,15 @@ function harness() {
   })
   const cancelledRunning: string[] = []
   const lifecycle = new TaskLifecycleService({
-    commands, taskSubmission, topics, tasks, sessions, artifacts, requests, events,
+    commands, taskSubmission, topics, tasks, sessions, artifacts, leases, requests, events,
     cancelRunningTask: taskId => { cancelledRunning.push(taskId) },
   })
-  return { taskSubmission, lifecycle, tasks, artifacts, sessions, events, requests, cancelledRunning }
+  return { taskSubmission, lifecycle, tasks, artifacts, sessions, leases, events, requests, cancelledRunning }
 }
 
 describe('TaskLifecycleService', () => {
   it('composes task detail with topic, session, artifact and event timeline', async () => {
-    const { taskSubmission, lifecycle, artifacts } = harness()
+    const { taskSubmission, lifecycle, artifacts, leases } = harness()
     const submitted = await taskSubmission.submit({
       request: 'lifecycle detail', conversationKey: 'pwa:lifecycle', agentId: agent.id, sessionMode: 'new',
     })
@@ -57,11 +59,16 @@ describe('TaskLifecycleService', () => {
       id: 'artifact-1', taskId: submitted.task.taskId, kind: 'report', fileName: 'report.md', bytes: 12,
       sha256: 'a'.repeat(64), storageRef: '.she/reports/report.md', createdAt: 1_000,
     })
+    await leases.save({
+      id: 'lease-1', taskId: submitted.task.taskId, topicId: submitted.topicId, ownerId: 'worker-1',
+      acquiredAt: 1_000, heartbeatAt: 1_000, expiresAt: 2_000, ttlMs: 1_000,
+    })
     const detail = await lifecycle.get(submitted.task.taskId)
     expect(detail).toMatchObject({
       task: { taskId: submitted.task.taskId, agentId: agent.id, sandboxName: 'sbx-lifecycle' },
       topic: { id: submitted.topicId, concurrencyPolicy: 'per-session' },
       session: { id: submitted.agentSessionId, agentId: agent.id },
+      lease: { id: 'lease-1', ownerId: 'worker-1', ttlMs: 1_000 },
       artifacts: [{ id: 'artifact-1', downloadPath: '/v1/artifacts/artifact-1/download' }],
     })
     expect(detail?.events.map(event => event.type)).toContain('task.enqueued')

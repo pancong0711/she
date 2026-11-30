@@ -164,12 +164,19 @@ leases.task_id
 8. `VACUUM INTO` 一致性备份；
 9. populated v5 → v6 migration upgrade test。
 
+已进一步完成：
+
+1. 嵌套 transaction 使用 SQLite SAVEPOINT / RELEASE / ROLLBACK TO；
+2. 慢事务 stats、callback、API、CLI；
+3. backup retention 与 offline restore 脚本；
+4. v5→v6 trigger invariant migration test；
+5. TopicQueue/TaskLifecycle/TaskRunner/worker 的 UnitOfWork 扩围。
+
 仍待：
 
-1. 更细的 savepoint / transaction nesting 策略；
-2. 慢事务采样与指标导出；
-3. backup retention / restore workflow；
-4. foreign keys 全面替代 triggers 的评估。
+1. 更细的 transaction 指标导出；
+2. foreign keys 全面替代 triggers 的评估；
+3. restore 后自动健康检查。
 
 ## 7. 决策
 

@@ -10,6 +10,7 @@ import TopicsPage from './pages/TopicsPage.vue'
 import TasksPage from './pages/TasksPage.vue'
 import AgentsPage from './pages/AgentsPage.vue'
 import PackagesPage from './pages/PackagesPage.vue'
+import EventsPage from './pages/EventsPage.vue'
 import SandboxToolsPanel from './components/SandboxToolsPanel.vue'
 import { SANDBOX_RECIPE_PLACEHOLDER, sandboxBootstrapPollAttempts, sandboxCommandForCreate } from './sandbox'
 import { parseHashRoute as parseRouteHash, routeHash, type DeepLinkRoute } from './route'
@@ -100,7 +101,7 @@ import {
   type WorkspaceAuthorization,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'tasks' | 'agents' | 'schedules' | 'workspaces' | 'sandboxes' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'tasks' | 'agents' | 'schedules' | 'workspaces' | 'sandboxes' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
 
 interface NavGroup {
   readonly label: string
@@ -126,6 +127,7 @@ const navGroups: readonly NavGroup[] = [
   { label: '运维', tabs: [
     { id: 'setup', label: 'Install & Doctor' },
     { id: 'packages', label: 'Packages' },
+    { id: 'events', label: 'Events' },
     { id: 'migrate', label: 'Agent Migration' },
     { id: 'settings', label: 'Settings' },
     { id: 'help', label: 'Help' },
@@ -141,6 +143,7 @@ const topicsError = ref('')
 const scheduleRouteId = ref('')
 const topicRouteId = ref('')
 const taskRouteId = ref('')
+const agentRouteId = ref('')
 const sandboxes = ref<readonly SandboxView[]>([])
 const brokerHealth = ref<SandboxBrokerHealth | null>(null)
 const agentRuntime = ref<AgentRuntimeStatus | null>(null)
@@ -576,6 +579,7 @@ function navigateTo(tab: Tab, id?: string): void {
     if (tab === 'topics') topicRouteId.value = ''
     if (tab === 'tasks') taskRouteId.value = ''
     if (tab === 'schedules') scheduleRouteId.value = ''
+    if (tab === 'agents') agentRouteId.value = ''
   }
   active.value = tab
   setRouteHash(tab, id)
@@ -602,6 +606,8 @@ function applyHashRoute(): void {
     taskRouteId.value = route.id ?? ''
   } else if (route.tab === 'schedules') {
     scheduleRouteId.value = route.id ?? ''
+  } else if (route.tab === 'agents') {
+    agentRouteId.value = route.id ?? ''
   }
 }
 
@@ -613,6 +619,16 @@ watch(active, tab => {
 function closeTaskDetail(): void {
   taskRouteId.value = ''
   setRouteHash('tasks', undefined, true)
+}
+
+function openAgentDeepLink(agentId: string): void {
+  agentRouteId.value = agentId
+  setRouteHash('agents', agentId, true)
+}
+
+function closeAgentDeepLink(): void {
+  agentRouteId.value = ''
+  setRouteHash('agents', undefined, true)
 }
 
 function openScheduleFromPanel(scheduleId: string): void {
@@ -1689,8 +1705,11 @@ onBeforeUnmount(() => {
 
       <section v-else-if="active === 'agents'">
         <AgentsPage
+          :initial-agent-id="agentRouteId"
           @open-settings="navigateTo('settings')"
           @open-setup="navigateTo('setup')"
+          @open-agent="openAgentDeepLink"
+          @close-agent="closeAgentDeepLink"
         />
       </section>
 
@@ -2439,6 +2458,10 @@ onBeforeUnmount(() => {
 
       <section v-else-if="active === 'gateway'">
         <GatewayPanel />
+      </section>
+
+      <section v-else-if="active === 'events'">
+        <EventsPage />
       </section>
 
       <section v-else-if="active === 'settings'" class="card settings-card">

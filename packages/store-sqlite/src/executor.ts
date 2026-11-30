@@ -49,6 +49,7 @@ export class SqliteDatabaseExecutor {
   private slowTransactions = 0
   private maxTransactionDurationMs = 0
   private lastSlowAt: number | undefined
+  private savepointCounter = 0
 
   constructor(db: DatabaseSync, options: SqliteDatabaseExecutorOptions = {}) {
     this.db = db
@@ -93,7 +94,19 @@ export class SqliteDatabaseExecutor {
   }
 
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.inTransaction()) return await fn()
+    if (this.inTransaction()) {
+      const savepoint = `she_sp_${++this.savepointCounter}`
+      this.db.exec(`SAVEPOINT ${savepoint}`)
+      try {
+        const result = await fn()
+        this.db.exec(`RELEASE ${savepoint}`)
+        return result
+      } catch (error) {
+        this.db.exec(`ROLLBACK TO ${savepoint}`)
+        this.db.exec(`RELEASE ${savepoint}`)
+        throw error
+      }
+    }
     return await this.mutex.runExclusive(() => this.executionContext.run({ transaction: true }, async () => {
       const startedAt = this.now()
       this.totalTransactions += 1

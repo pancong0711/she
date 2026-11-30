@@ -19,6 +19,7 @@ import type {
   StoreIntegrityReportView,
   StoreTransactionStatsView,
   StoreBackupResultView,
+  EventInspectorPageView,
   AgentInstanceView,
   AgentRuntimeStatus,
   ArtifactListItem,
@@ -379,6 +380,17 @@ export class SheClient {
   async storeIntegrity(signal?: AbortSignal): Promise<StoreIntegrityReportView> {
     const response = await this.requestJson<unknown>('GET', '/v1/admin/store-integrity', undefined, signal)
     return unwrapResult<StoreIntegrityReportView>(response, 'store integrity check failed')
+  }
+
+  async inspectEvents(query: { readonly aggregateType?: string; readonly aggregateId?: string; readonly cursor?: string; readonly limit?: number } = {}, signal?: AbortSignal): Promise<EventInspectorPageView> {
+    const params = new URLSearchParams()
+    if (query.aggregateType !== undefined) params.set('aggregateType', query.aggregateType)
+    if (query.aggregateId !== undefined) params.set('aggregateId', query.aggregateId)
+    if (query.cursor !== undefined) params.set('cursor', query.cursor)
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/admin/events${suffix}`, undefined, signal)
+    return unwrapResult<EventInspectorPageView>(response, 'event inspection failed')
   }
 
   async storeStats(signal?: AbortSignal): Promise<StoreTransactionStatsView> {

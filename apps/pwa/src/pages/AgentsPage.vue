@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { AgentDiagnosticsView, AgentInstanceView, AgentRuntimeStatus, GatewayHealth } from '../api'
 import {
   loadAgentDiagnostics,
@@ -11,9 +11,15 @@ import {
 } from '../api'
 import { relativeTime } from '../format'
 
+const props = defineProps<{
+  readonly initialAgentId?: string
+}>()
+
 const emit = defineEmits<{
   openSettings: []
   openSetup: []
+  openAgent: [agentId: string]
+  closeAgent: []
 }>()
 
 const health = ref<GatewayHealth | null>(null)
@@ -95,6 +101,7 @@ async function openDiagnostics(agent: AgentInstanceView): Promise<void> {
   diagnosticsError.value = ''
   try {
     diagnostics.value = await loadAgentDiagnostics(agent.id)
+    emit('openAgent', agent.id)
   } catch (cause) {
     diagnostics.value = null
     diagnosticsError.value = cause instanceof Error ? cause.message : String(cause)
@@ -103,8 +110,27 @@ async function openDiagnostics(agent: AgentInstanceView): Promise<void> {
   }
 }
 
+function closeDiagnostics(): void {
+  diagnostics.value = null
+  emit('closeAgent')
+}
+
 onMounted(() => {
-  void refresh()
+  void refresh().then(() => {
+    if (props.initialAgentId !== undefined && props.initialAgentId !== '') {
+      const agent = registry.value.find(item => item.id === props.initialAgentId)
+      if (agent !== undefined) void openDiagnostics(agent)
+    }
+  })
+})
+
+watch(() => props.initialAgentId, agentId => {
+  if (agentId === undefined || agentId === '') {
+    diagnostics.value = null
+    return
+  }
+  const agent = registry.value.find(item => item.id === agentId)
+  if (agent !== undefined && diagnostics.value?.agent.id !== agentId) void openDiagnostics(agent)
 })
 </script>
 
@@ -159,7 +185,7 @@ onMounted(() => {
                 {{ diagnostics.models.length }} models
               </p>
             </div>
-            <button class="secondary" @click="diagnostics = null">关闭诊断</button>
+            <button class="secondary" @click="closeDiagnostics">关闭诊断</button>
           </div>
           <ul class="task-list">
             <li v-for="check in diagnostics.checks" :key="check.id">

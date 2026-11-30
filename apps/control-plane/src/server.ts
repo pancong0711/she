@@ -61,6 +61,7 @@ import { jsonWrite, resultErr, resultOk } from './http/respond.js'
 import { handleAdminRoutes } from './routes/admin.js'
 import { handleAgentRoutes } from './routes/agents.js'
 import { handleArtifactRoutes } from './routes/artifacts.js'
+import { handleEventInspectorRoutes } from './routes/events.js'
 import { handleGatewayRoutes } from './routes/gateway.js'
 import { handleScheduleRoutes } from './routes/schedules.js'
 import { handleTopicRoutes } from './routes/topics.js'
@@ -452,6 +453,7 @@ export class ControlPlaneServer {
         return
       }
       if (await handleArtifactRoutes(routeContext, this.artifacts, this.artifactRoot)) return
+      if (await handleEventInspectorRoutes(routeContext, this.eventStore)) return
       if (await handleAdminRoutes(routeContext, {
         ...(this.requestShutdown === undefined ? {} : { requestShutdown: this.requestShutdown }),
         ...(this.storeIntegrity === undefined ? {} : { storeIntegrity: this.storeIntegrity }),

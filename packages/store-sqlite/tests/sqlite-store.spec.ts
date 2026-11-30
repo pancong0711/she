@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +10,7 @@ import {
   TopicQueue,
 } from '@she/control'
 import type { EventStore } from '@she/core'
-import { SQLITE_STORE_MIGRATIONS, SqliteStore } from '@she/store-sqlite'
+import { SQLITE_STORE_MIGRATIONS, SqliteStore, pruneBackups } from '@she/store-sqlite'
 
 const cleanup: (() => Promise<void>)[] = []
 
@@ -454,6 +454,28 @@ describe('SQLite store', () => {
     store.close()
   })
 
+  it('rolls nested transactions back to a savepoint without aborting the outer transaction', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const now = 1_000
+    await store.run(async () => {
+      await store.topics.save({
+        id: 'outer-topic', conversationKey: 'outer', displayNo: '1', title: 'Outer', workspaceKey: 'default',
+        status: 'active', activeTaskId: null, createdAt: now, updatedAt: now, lastActiveAt: now,
+      })
+      await expect(store.transaction(async () => {
+        await store.topics.save({
+          id: 'inner-topic', conversationKey: 'inner', displayNo: '1', title: 'Inner', workspaceKey: 'default',
+          status: 'active', activeTaskId: null, createdAt: now, updatedAt: now, lastActiveAt: now,
+        })
+        throw new Error('nested rollback')
+      })).rejects.toThrow('nested rollback')
+    })
+    expect(await store.topics.get('outer-topic')).toBeDefined()
+    expect(await store.topics.get('inner-topic')).toBeUndefined()
+    store.close()
+  })
+
   it('serializes concurrent transactions and allows nested transaction calls', async () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
@@ -599,6 +621,22 @@ describe('SQLite store', () => {
       bytes: 1, sha256: 'a'.repeat(64), storageRef: '.she/bad.md', createdAt: 1_000,
     })).rejects.toThrow('artifacts.task_id references missing task')
     store.close()
+  })
+
+  it('prunes old backup files while keeping the newest configured count', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-backups-'))
+    cleanup.push(async () => rm(dir, { recursive: true, force: true }))
+    const names = ['she-a.db', 'she-b.db', 'she-c.db']
+    for (const [index, name] of names.entries()) {
+      const path = join(dir, name)
+      await writeFile(path, 'x')
+      const at = new Date(1_000 + index * 10_000)
+      await utimes(path, at, at)
+    }
+    const result = await pruneBackups(dir, 2)
+    expect(result.kept).toHaveLength(2)
+    expect(result.removed).toHaveLength(1)
+    expect(result.removed[0]).toContain('she-a.db')
   })
 
 })

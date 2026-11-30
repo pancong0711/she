@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added savepoint-backed nested transactions, backup retention/offline restore, event inspector, task lease/lane visualization, agent/event deep links, and further PWA API/page modularization.
 - Extended UnitOfWork through worker/TopicQueue/TaskLifecycle/TaskRunner, added v6 aggregate relationship triggers, slow transaction stats, VACUUM INTO backups, v5→v6 migration tests, artifact/admin/gateway routes, and PWA jobs/updates/Packages modules.
 - Implemented SqliteDatabaseExecutor and UnitOfWork with transaction-aware repository access, nested transaction support, rollback tests, and application-service integration.
 - Added SQLite integrity diagnostics, `GET /v1/admin/store-integrity`, CLI `she store integrity`, ADR-0003 unit-of-work design, and PWA broker API domain split.

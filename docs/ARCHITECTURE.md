@@ -72,6 +72,7 @@ apps/pwa/src/
     TasksPage.vue        Task 列表、详情、cancel/retry/artifact/timeline
     AgentsPage.vue       Agent registry、health、diagnostics、workspace
     PackagesPage.vue     Packages / platform / sandbox preference
+    EventsPage.vue       Raw persisted event inspector
   components/
     SchedulePanel.vue
     GatewayPanel.vue
@@ -101,7 +102,7 @@ apps/pwa/src/
 - `SandboxesPage.vue`；
 - `ChatPage.vue`；
 - `SetupPage.vue`；
-- `api/companion.ts`；
+- `api/companion.ts`（facade 仍包含 companion/admin contracts）；
 - `App.vue` 最终只保留 shell + navigation + connectivity。
 
 ## 4. Control-plane HTTP 模块
@@ -126,6 +127,7 @@ apps/control-plane/src/routes/
   schedules.ts
   artifacts.ts
   admin.ts
+  events.ts
   gateway.ts
 ```
 
@@ -233,7 +235,7 @@ packages/store-sqlite/src/repositories/
 
 下一阶段：
 
-- savepoint 与更细 transaction 策略；
+- savepoint 已完成首版；
 - schema migration 目录化；
 - backup retention/restore workflow；
 - 更多慢事务指标导出。
