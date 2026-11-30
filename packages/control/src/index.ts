@@ -1,5 +1,6 @@
 export * from './in-memory.js'
 export * from './task-service.js'
+export * from './lane.js'
 export * from './topic-queue.js'
 export * from './topic-management-service.js'
 export * from './task-runner.js'

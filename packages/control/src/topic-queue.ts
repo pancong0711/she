@@ -13,6 +13,7 @@ import {
   type TopicRepository,
 } from '@she/core'
 import { TaskService, TaskServiceError, type TaskServiceDeps } from './task-service.js'
+import { taskLane } from './lane.js'
 
 const ACTIVE_TASK_STATUSES = new Set<Task['status']>(['dispatching', 'submitted', 'running'])
 
@@ -96,30 +97,30 @@ export class TopicQueue {
       if (topic === undefined || topic.status !== 'active') return undefined
 
       const tasks = await this.deps.tasks.listByTopic(topicId)
-      const active = tasks.find(task => ACTIVE_TASK_STATUSES.has(task.status))
-      if (active !== undefined) {
-        if (topic.activeTaskId !== active.id) {
+      const active = tasks.filter(task => ACTIVE_TASK_STATUSES.has(task.status))
+      const activeLanes = new Set(active.map(task => taskLane(topic, task)))
+      const activeSessionIds = new Set(
+        active.flatMap(task => task.agentSessionId === null ? [] : [task.agentSessionId]),
+      )
+      const next = tasks
+        .filter(task => task.status === 'queued')
+        .sort((left, right) => left.seq - right.seq)
+        .find(task => {
+          if (activeLanes.has(taskLane(topic, task))) return false
+          if (task.agentSessionId !== null && activeSessionIds.has(task.agentSessionId)) return false
+          return true
+        })
+      if (next === undefined) {
+        const activeTaskId = active[0]?.id ?? null
+        if (topic.activeTaskId !== activeTaskId) {
           await this.deps.topics.save({
             ...topic,
-            activeTaskId: active.id,
+            activeTaskId,
             updatedAt: this.deps.clock.now(),
           })
         }
         return undefined
       }
-
-      if (topic.activeTaskId !== null) {
-        await this.deps.topics.save({
-          ...topic,
-          activeTaskId: null,
-          updatedAt: this.deps.clock.now(),
-        })
-      }
-
-      const next = tasks
-        .filter(task => task.status === 'queued')
-        .sort((left, right) => left.seq - right.seq)[0]
-      if (next === undefined) return undefined
 
       const existingLease = await this.deps.leases.findByTaskId(next.id)
       if (existingLease !== undefined && !isLeaseExpired(existingLease, this.deps.clock.now())) {
@@ -140,7 +141,7 @@ export class TopicQueue {
       const transitioned = await this.taskService.transitionTask(next, 'dispatching', 'claimed')
       const updatedTopic: Topic = {
         ...transitioned.topic ?? topic,
-        activeTaskId: next.id,
+        activeTaskId: active[0]?.id ?? next.id,
         updatedAt: now,
         lastActiveAt: now,
       }

@@ -251,3 +251,4 @@
 - 2026-11-30：准备 companion 0.7.22 / core 0.3.8：发布 Update Center、sandbox image pull NDJSON 进度、stall-only timeout 和 Agent bootstrap 状态。
 - 2026-11-30：准备 companion 0.7.23 / core 0.3.9：Topic/Binding/AgentSession 写 API，PWA Topic 管理动作（创建/编辑/归档、绑定、session 生命周期），CLI 写命令与 companion PATCH CORS。Vitest 45 files / 160 tests。
 - 2026-11-30：准备 companion 0.7.24 / core 0.3.10：Sandbox OpenCode 自动启动、loopback agent port、运行时 host/sandbox Agent Registry、Chat Agent/Session 选择、Task target 路由、AgentSession externalSessionId 复用，以及时间有序 ID 生成修复。Vitest 47 files / 170 tests。
+- 2026-11-30：准备 companion 0.7.25 / core 0.3.11：per-session/per-agent/parallel lane、同 AgentSession 并发屏障、多 claim loop worker、Settings worker concurrency、Sandbox 卡片一键跳转 Chat。Vitest 48 files / 174 tests。

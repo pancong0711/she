@@ -218,11 +218,13 @@ AgentSession.state              starting / ready / busy / idle / failed / closed
 
 ### Phase 2：多个 agent
 
+- [x] 运行时多 adapter 调度（worker 按 task.agentId 解析 host/sandbox）；
+- [x] per-session / per-agent / parallel lane；
+- [x] 同一 AgentSession 的硬并发屏障；
+- [x] worker 并发 claim loop（`SHE_WORKER_CONCURRENCY` / Settings concurrency）；
+- [x] Chat 可选择多个 sandbox agent；
 - [ ] AgentRegistration 持久化与 enable/disable；
-- [ ] 多 worker 或单 worker 多 adapter 调度；
-- [ ] per-session / per-agent lane；
-- [ ] Topic 中配置多 agent 路由；
-- [ ] Chat 选择多 sandbox agent；
+- [ ] Topic 中配置多 agent 路由策略；
 - [ ] 任务重试/切换 session；
 - [ ] Agent/Sandbox/Task 全链路详情与审计。
 

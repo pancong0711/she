@@ -65,6 +65,9 @@ SHE_VERSION
 | POST | `/v1/interactions` | 卡片/表单交互请求，返回 `Result<GatewayInteractionResult>` |
 | GET | `/v1/snapshot` | cursor 过期或重连后的只读状态重建 |
 | GET | `/v1/agents` | OpenCode health、worker 配置和 workspace 授权只读视图 |
+| GET | `/v1/agent-registry` | 可路由 host/sandbox Agent 实例 |
+| POST | `/v1/tasks` | 按 agent/session/sandbox target 提交任务 |
+| GET | `/v1/sessions` | 按 topicId/agentId/conversationKey 查询 AgentSession |
 | GET | `/v1/artifacts?taskId=...` | 任务报告/产物元数据 |
 | GET | `/v1/artifacts/:id/download` | 下载任务报告/产物 |
 | POST | `/v1/admin/shutdown` | 受 bearer token 保护的优雅停止；供 companion 接管外部/遗留 core |

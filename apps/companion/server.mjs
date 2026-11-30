@@ -517,6 +517,7 @@ function defaultWorkerConfig(openCodeService) {
     workspacePath: process.env.SHE_WORKSPACE_PATH?.trim() || join(paths.workspaceRoot, 'default'),
     pollIntervalMs: Number(process.env.SHE_WORKER_POLL_MS ?? 1_000),
     leaseTtlMs: Number(process.env.SHE_WORKER_LEASE_TTL_MS ?? 300_000),
+    concurrency: Number(process.env.SHE_WORKER_CONCURRENCY ?? 2),
     ...(providerId !== '' && modelId !== '' ? { model: { providerId, modelId, ...(variant === '' ? {} : { variant }) } } : {}),
   }
 }
@@ -532,6 +533,7 @@ async function readWorkerConfig(openCodeService) {
       ...parsed,
       pollIntervalMs: Number(parsed.pollIntervalMs ?? defaults.pollIntervalMs),
       leaseTtlMs: Number(parsed.leaseTtlMs ?? defaults.leaseTtlMs),
+      concurrency: Number(parsed.concurrency ?? defaults.concurrency),
     }
     // Old versions filled the Settings form with a hard-coded URL/config path.
     // If OpenCode's --service state file advertises a different loopback URL
@@ -554,8 +556,10 @@ function validateWorkerConfig(input, defaults = defaultWorkerConfig()) {
   if (!/^https?:\/\//.test(opencodeUrl)) throw new Error('opencodeUrl must be http(s)')
   const pollIntervalMs = Number(input.pollIntervalMs ?? defaults.pollIntervalMs)
   const leaseTtlMs = Number(input.leaseTtlMs ?? defaults.leaseTtlMs)
+  const concurrency = Number(input.concurrency ?? defaults.concurrency)
   if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 100) throw new Error('pollIntervalMs must be >= 100')
   if (!Number.isInteger(leaseTtlMs) || leaseTtlMs < 1_000) throw new Error('leaseTtlMs must be >= 1000')
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32) throw new Error('concurrency must be an integer between 1 and 32')
   const modelInput = input.model
   const model = modelInput !== undefined && modelInput !== null
     ? {
@@ -574,6 +578,7 @@ function validateWorkerConfig(input, defaults = defaultWorkerConfig()) {
     workspacePath: resolve(workspacePath),
     pollIntervalMs,
     leaseTtlMs,
+    concurrency,
     ...(model === undefined ? {} : { model }),
   }
 }
@@ -599,6 +604,7 @@ function workerEnvFromConfig(config) {
     SHE_WORKSPACE_PATH: config.workspacePath,
     SHE_WORKER_POLL_MS: String(config.pollIntervalMs),
     SHE_WORKER_LEASE_TTL_MS: String(config.leaseTtlMs),
+    SHE_WORKER_CONCURRENCY: String(config.concurrency ?? 2),
     ...(config.model === undefined ? {} : {
       SHE_AGENT_MODEL_PROVIDER: config.model.providerId,
       SHE_AGENT_MODEL_ID: config.model.modelId,

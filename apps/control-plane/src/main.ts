@@ -31,6 +31,7 @@ export interface ControlPlaneConfig {
   readonly workspacePath: string
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
+  readonly workerConcurrency: number
   readonly model?: AgentModelRef
 }
 
@@ -60,6 +61,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const tokenFile = env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token')
   const workerPollIntervalMs = Number(env.SHE_WORKER_POLL_MS ?? 1_000)
   const workerLeaseTtlMs = Number(env.SHE_WORKER_LEASE_TTL_MS ?? 5 * 60_000)
+  const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
   const providerId = env.SHE_AGENT_MODEL_PROVIDER?.trim()
   const modelId = env.SHE_AGENT_MODEL_ID?.trim()
   const variant = env.SHE_AGENT_MODEL_VARIANT?.trim()
@@ -78,6 +80,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
       || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
+    workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
     ...(providerId !== undefined && providerId !== '' && modelId !== undefined && modelId !== ''
       ? { model: { providerId, modelId, ...(variant === undefined || variant === '' ? {} : { variant }) } }
       : {}),
@@ -209,6 +212,7 @@ async function main(): Promise<void> {
         workspacePath,
         pollIntervalMs: config.workerPollIntervalMs,
         leaseTtlMs: config.workerLeaseTtlMs,
+        concurrency: config.workerConcurrency,
         ...(config.model === undefined ? {} : { model: config.model }),
       })
       worker.start()

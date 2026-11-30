@@ -2,6 +2,7 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import type { AttachmentRef } from '@she/protocol'
+import { resolveTaskLane } from './lane.js'
 import {
   canTransitionTask,
   transitionTask,
@@ -165,10 +166,15 @@ export class TaskService {
     const resolvedSandboxName = input.sandboxName?.trim()
     const resolvedScheduleId = input.scheduleId?.trim()
     const resolvedParentTaskId = input.parentTaskId?.trim()
-    const resolvedLaneKey = input.laneKey?.trim()
+    const taskId = this.deps.ids.next('task')
+    const resolvedLaneKey = input.laneKey?.trim() || resolveTaskLane(topic, {
+      taskId,
+      ...(resolvedAgentId === undefined || resolvedAgentId === '' ? {} : { agentId: resolvedAgentId }),
+      ...(resolvedAgentSessionId === undefined || resolvedAgentSessionId === '' ? {} : { agentSessionId: resolvedAgentSessionId }),
+    })
     const queuePosition = existingTasks.filter(task => task.status === 'queued').length + 1
     const task: Task = {
-      id: this.deps.ids.next('task'),
+      id: taskId,
       topicId: topic.id,
       seq,
       status: 'queued',
@@ -183,7 +189,7 @@ export class TaskService {
       ...(resolvedAgentId === undefined || resolvedAgentId === '' ? {} : { agentId: resolvedAgentId }),
       ...(resolvedScheduleId === undefined || resolvedScheduleId === '' ? {} : { scheduleId: resolvedScheduleId }),
       ...(resolvedParentTaskId === undefined || resolvedParentTaskId === '' ? {} : { parentTaskId: resolvedParentTaskId }),
-      ...(resolvedLaneKey === undefined || resolvedLaneKey === '' ? {} : { laneKey: resolvedLaneKey }),
+      laneKey: resolvedLaneKey,
       ...(input.sessionMode === undefined ? {} : { sessionMode: input.sessionMode }),
       reportArtifactId: null,
       error: null,
@@ -275,9 +281,15 @@ export class TaskService {
     const stored = await this.deps.events.append([event])
     const topic = await this.deps.topics.get(next.topicId)
     let updatedTopic = topic
-    if (topic !== undefined && topic.activeTaskId === next.id && (to === 'succeeded' || to === 'failed' || to === 'interrupted' || to === 'needs_attention' || to === 'cancelled')) {
-      updatedTopic = { ...topic, activeTaskId: null, updatedAt: now, lastActiveAt: now }
-      await this.deps.topics.save(updatedTopic)
+    if (topic !== undefined && (to === 'succeeded' || to === 'failed' || to === 'interrupted' || to === 'needs_attention' || to === 'cancelled')) {
+      const activeTasks = (await this.deps.tasks.listByTopic(next.topicId))
+        .filter(item => ['dispatching', 'submitted', 'running'].includes(item.status))
+        .sort((left, right) => left.seq - right.seq)
+      const activeTaskId = activeTasks[0]?.id ?? null
+      if (topic.activeTaskId !== activeTaskId) {
+        updatedTopic = { ...topic, activeTaskId, updatedAt: now, lastActiveAt: now }
+        await this.deps.topics.save(updatedTopic)
+      }
     }
     return { topic: updatedTopic, task: next, event: stored[0] }
   }

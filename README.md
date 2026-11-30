@@ -72,7 +72,7 @@ pnpm typecheck
 pnpm test
 ```
 
-当前进度：M0 基线完成；M1 完成（core/control、队列与租约、SQLite 持久化、TaskRunner + fake agent 闭环）；T4.0–T4.1 完成（feishu4dsh 对齐、`@she/client`）；PWA 已接入 Agent Worker/Chat、host/sandbox Agent 实例选择、AgentSession 新建/复用、Sandbox Agent recipe 自动启动与本机 AI agent 容器化迁移工作台。
+当前进度：M0 基线完成；M1 完成（core/control、队列与租约、SQLite 持久化、TaskRunner + fake agent 闭环）；T4.0–T4.1 完成（feishu4dsh 对齐、`@she/client`）；PWA 已接入 Agent Worker/Chat、host/sandbox Agent 实例选择、AgentSession 新建/复用、Sandbox Agent recipe 自动启动、per-session/per-agent lane 并发，以及本机 AI agent 容器化迁移工作台。
 
 ## PWA 本地控制台
 
@@ -139,6 +139,7 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [SHE core 0.3.8 发布说明](docs/RELEASE-0.3.8-CORE.md)
 - [SHE core 0.3.9 发布说明](docs/RELEASE-0.3.9-CORE.md)
 - [SHE core 0.3.10 发布说明](docs/RELEASE-0.3.10-CORE.md)
+- [SHE core 0.3.11 发布说明](docs/RELEASE-0.3.11-CORE.md)
 - [SHE companion bundle 0.1.0](docs/RELEASE-0.1.0-COMPANION.md)
 - [Control-plane gateway.v1 server](docs/CONTROL-PLANE-SERVER.md)
 - [OpenCode agent adapter](docs/OPENCODE-ADAPTER.md)
@@ -232,6 +233,7 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [SHE companion 0.7.22 发布说明](docs/RELEASE-0.7.22-COMPANION.md)
 - [SHE companion 0.7.23 发布说明](docs/RELEASE-0.7.23-COMPANION.md)
 - [SHE companion 0.7.24 发布说明](docs/RELEASE-0.7.24-COMPANION.md)
+- [SHE companion 0.7.25 发布说明](docs/RELEASE-0.7.25-COMPANION.md)
 - [Public packages compatibility update](docs/RELEASE-0.1.0-PACKAGES.2.md)
 - [feishu4dsh 侧复核：切换到 SHE packages.1](docs/20261127-需求-feishu4dsh-切换到SHE-packages.1.md)
 - [Public packages direct-message update](docs/RELEASE-0.1.1-PACKAGES.1.md)

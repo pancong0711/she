@@ -1,4 +1,4 @@
-/** Minimal OpenCode-backed task worker for the local control plane. */
+/** Concurrent host/sandbox agent task worker. */
 
 import type { GatewayWorkerHealth } from '@she/protocol'
 import { TaskRunner, type ResolvedTaskAgent, type TopicQueueDeps } from '@she/control'
@@ -14,18 +14,27 @@ export interface TaskWorkerOptions {
   readonly pollIntervalMs: number
   readonly leaseTtlMs?: number
   readonly model?: AgentModelRef
+  /** Number of independent claim loops. TopicQueue still enforces lane/session serialization. */
+  readonly concurrency?: number
 }
 
 export class TaskWorker {
   private readonly runner: TaskRunner
   private readonly controller = new AbortController()
+  private readonly concurrency: number
+  private readonly activeTaskIds = new Set<string>()
+  private loopPromises: Promise<void>[] = []
   private state: GatewayWorkerHealth['state'] = 'idle'
   private lastTaskId: string | undefined
   private lastError: string | undefined
   private updatedAt = Date.now()
-  private loopPromise: Promise<void> | undefined
 
   constructor(private readonly options: TaskWorkerOptions) {
+    const concurrency = options.concurrency ?? 1
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32) {
+      throw new Error('worker concurrency must be an integer between 1 and 32')
+    }
+    this.concurrency = concurrency
     this.runner = new TaskRunner(
       {
         ...options.deps,
@@ -37,16 +46,17 @@ export class TaskWorker {
   }
 
   start(): void {
-    if (this.loopPromise !== undefined) return
+    if (this.loopPromises.length > 0) return
     this.state = 'idle'
     this.updatedAt = Date.now()
-    this.loopPromise = this.loop()
+    this.loopPromises = Array.from({ length: this.concurrency }, (_, index) => this.loop(index + 1))
   }
 
   async stop(): Promise<void> {
     this.controller.abort()
-    await this.loopPromise?.catch(() => undefined)
-    this.loopPromise = undefined
+    await Promise.all(this.loopPromises.map(promise => promise.catch(() => undefined)))
+    this.loopPromises = []
+    this.activeTaskIds.clear()
     this.state = 'stopped'
     this.updatedAt = Date.now()
   }
@@ -54,14 +64,15 @@ export class TaskWorker {
   status(): GatewayWorkerHealth {
     return {
       enabled: true,
-      state: this.state,
+      state: this.activeTaskIds.size > 0 ? 'running' : this.state,
       ...(this.lastTaskId === undefined ? {} : { lastTaskId: this.lastTaskId }),
       ...(this.lastError === undefined ? {} : { lastError: this.lastError }),
       updatedAt: this.updatedAt,
     }
   }
 
-  private async loop(): Promise<void> {
+  private async loop(index: number): Promise<void> {
+    const ownerId = `control-plane-worker-${String(index)}`
     while (!this.controller.signal.aborted) {
       let worked = false
       try {
@@ -71,10 +82,11 @@ export class TaskWorker {
           if (topic.status !== 'active') continue
           const result = await this.runner.runNext({
             topicId: topic.id,
-            ownerId: 'control-plane-worker',
+            ownerId,
             workspacePath: this.options.workspacePath,
             ...(this.options.model === undefined ? {} : { model: this.options.model }),
             onClaim: task => {
+              this.activeTaskIds.add(task.id)
               this.state = 'running'
               this.lastTaskId = task.id
               this.lastError = undefined
@@ -83,6 +95,7 @@ export class TaskWorker {
           })
           if (result !== undefined) {
             worked = true
+            this.activeTaskIds.delete(result.task.id)
             this.lastTaskId = result.task.id
             this.lastError = result.task.error?.message
             this.updatedAt = Date.now()
@@ -95,13 +108,13 @@ export class TaskWorker {
         this.updatedAt = Date.now()
       }
       if (!worked) {
-        this.state = 'idle'
+        if (this.activeTaskIds.size === 0) this.state = 'idle'
         this.updatedAt = Date.now()
         await new Promise<void>(resolvePromise => {
           const timer = setTimeout(resolvePromise, this.options.pollIntervalMs)
           timer.unref()
         })
-      } else {
+      } else if (this.activeTaskIds.size > 0) {
         this.state = 'running'
       }
     }

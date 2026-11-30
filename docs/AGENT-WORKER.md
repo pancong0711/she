@@ -120,7 +120,15 @@ while not stopped:
 任务执行期间 `/v1/health.worker.state` 现在会显示 `running`，并在结束后回到 `idle`；
 如果执行失败，`worker.lastError` 和 task.error 会保留可操作错误。
 
-当前是单 worker，多个 Topic 按顺序处理；同一 Topic 始终串行。
+当前 worker 支持多个并发 claim loop。每个 loop 独立 claim task，但队列仍执行 lane 规则：
+
+- `serial`：同一 Topic 串行；
+- `per-agent`：同一 Topic 内同一 agent 串行，不同 agent 可并行；
+- `per-session`：不同 AgentSession 可并行；
+- `parallel`：任务级并行；
+- 无论 Topic 策略如何，同一个 AgentSession 绝不允许两个 prompt 并发。
+
+并发 loop 数量由 `SHE_WORKER_CONCURRENCY` 或 Settings → worker concurrency 控制，默认 2。
 
 ## 5. 事件映射
 
