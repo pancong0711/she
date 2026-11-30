@@ -6,6 +6,7 @@ import {
   InMemoryEventStore,
   InMemoryTaskRepository,
   InMemoryTaskRequestStore,
+  InMemoryTopicAgentSessionPreferenceRepository,
   InMemoryTopicRepository,
   SequentialIdGenerator,
   SystemClock,
@@ -41,6 +42,7 @@ function harness() {
   const events = new InMemoryEventStore()
   const bindings = new InMemoryConversationBindingRepository()
   const sessions = new InMemoryAgentSessionRepository()
+  const preferences = new InMemoryTopicAgentSessionPreferenceRepository()
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
   const service = new TaskSubmissionService({
@@ -48,11 +50,12 @@ function harness() {
     topics,
     tasks,
     sessions,
+    preferences,
     topicManagement,
     getAgent: async agentId => agentId === sandboxAgent.id ? sandboxAgent : undefined,
     now: () => clock.now(),
   })
-  return { service, topics, tasks, sessions, bindings }
+  return { service, topics, tasks, sessions, bindings, preferences, topicManagement }
 }
 
 describe('TaskSubmissionService', () => {
@@ -103,6 +106,30 @@ describe('TaskSubmissionService', () => {
     expect(second.agentSessionId).toBe(first.agentSessionId)
     expect(second.task.agentSessionId).toBe(first.agentSessionId)
     expect(await sessions.listByTopic(first.topicId)).toHaveLength(1)
+  })
+
+  it('uses the persisted preferred session instead of the latest session', async () => {
+    const { service, sessions, preferences, topicManagement } = harness()
+    const first = await service.submit({
+      request: 'first', conversationKey: 'pwa:local', agentId: sandboxAgent.id, sessionMode: 'new',
+    })
+    const preferred = await preferences.get(first.topicId, sandboxAgent.id)
+    expect(preferred?.sessionId).toBe(first.agentSessionId)
+
+    const newer = await topicManagement.createSession(first.topicId, {
+      agentId: sandboxAgent.id,
+      adapterId: sandboxAgent.adapterId,
+      sandboxName: sandboxAgent.sandboxName,
+      workspaceKey: 'workspace',
+      state: 'idle',
+    })
+    await sessions.save({ ...newer, updatedAt: newer.updatedAt + 10_000 })
+
+    const reused = await service.submit({
+      request: 'second', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'reuse',
+    })
+    expect(reused.agentSessionId).toBe(first.agentSessionId)
+    expect(await sessions.listByTopic(first.topicId)).toHaveLength(2)
   })
 
   it('rejects unavailable sandbox agents before enqueueing a task', async () => {

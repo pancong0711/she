@@ -61,9 +61,10 @@ store.close()
 - 失败 rollback 并抛错；
 - `schemaVersion()` 可用于 `she doctor` / 健康检查输出。
 
-当前 schema version：`2`。
+当前 schema version：`7`。
 
 v2 新增 `task_requests`，作为短生命周期原文 spool；任务 terminal 后由 `TaskRunner` 删除。
+v7 新增 `topic_agent_session_preferences`，为 Topic + Agent 持久化默认继续的 AgentSession。
 
 ## 3. 表结构
 
@@ -75,6 +76,7 @@ v2 新增 `task_requests`，作为短生命周期原文 spool；任务 terminal 
 | `leases` | 每 task 唯一租约、owner、expiry |
 | `events` | 持久化事件、全局 sequence、cursor、幂等 event_id |
 | `task_requests` | 任务原文短生命周期 spool（不进入 Task 表） |
+| `topic_agent_session_preferences` | Topic + Agent 的 preferred AgentSession 路由元数据 |
 | `schema_migrations` | 迁移版本 |
 
 重要约束：
@@ -199,7 +201,7 @@ same transaction. See `docs/ADR-0003-sqlite-unit-of-work.md`.
 
 ## Relationship invariants
 
-Schema v6 adds trigger-based aggregate relationship checks for:
+Schema v7 adds `topic_agent_session_preferences` with triggers requiring the referenced session to belong to the same Topic and Agent. Schema v6 adds trigger-based aggregate relationship checks for:
 
 - tasks.topic_id；
 - agent_sessions.topic_id；

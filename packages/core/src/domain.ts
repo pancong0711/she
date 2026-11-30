@@ -97,6 +97,19 @@ export interface AgentRegistration {
   readonly lastSeenAt?: number
 }
 
+/**
+ * Preferred AgentSession for a Topic + Agent pair.
+ *
+ * This is routing metadata only. Historical Tasks keep their immutable
+ * `agentSessionId`; changing the preference never rewrites them.
+ */
+export interface TopicAgentSessionPreference {
+  readonly topicId: TopicId
+  readonly agentId: string
+  readonly sessionId: string
+  readonly updatedAt: number
+}
+
 /** A durable agent session scoped to one Topic. */
 export interface AgentSession {
   readonly id: string

@@ -6,6 +6,7 @@ import {
   InMemoryEventStore,
   InMemoryTaskRepository,
   InMemoryTaskRequestStore,
+  InMemoryTopicAgentSessionPreferenceRepository,
   InMemoryTopicRepository,
   SequentialIdGenerator,
   SystemClock,
@@ -19,6 +20,7 @@ describe('TopicQueryService', () => {
     const tasks = new InMemoryTaskRepository()
     const bindings = new InMemoryConversationBindingRepository()
     const sessions = new InMemoryAgentSessionRepository()
+    const topicSessionPreferences = new InMemoryTopicAgentSessionPreferenceRepository()
     const service = new TaskService({
       clock: new SystemClock(),
       ids: new SequentialIdGenerator(),
@@ -54,7 +56,13 @@ describe('TopicQueryService', () => {
       createdAt: 1_000,
       updatedAt: 1_000,
     })
-    const query = new TopicQueryService({ topics, tasks, bindings, sessions })
+    await topicSessionPreferences.save({
+      topicId: submitted.topic.id,
+      agentId: 'opencode',
+      sessionId: 'session-1',
+      updatedAt: 1_100,
+    })
+    const query = new TopicQueryService({ topics, tasks, bindings, sessions, topicSessionPreferences })
 
     const list = await query.listTopics()
     expect(list).toHaveLength(1)
@@ -67,6 +75,7 @@ describe('TopicQueryService', () => {
     const detail = await query.getTopic(submitted.topic.id)
     expect(detail?.bindings[0]?.conversationKey).toBe('feishu:chat-1')
     expect(detail?.sessions[0]?.externalSessionId).toBe('ses_external')
+    expect(detail?.preferredSessions?.[0]).toMatchObject({ agentId: 'opencode', sessionId: 'session-1' })
     expect(detail?.tasks[0]).toMatchObject({ taskId: submitted.task.id, agentId: 'opencode' })
     expect(await query.getTopic('missing')).toBeUndefined()
   })

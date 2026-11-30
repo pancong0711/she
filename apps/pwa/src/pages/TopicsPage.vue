@@ -429,6 +429,12 @@ watch(() => props.initialTopicId, topicId => {
 
           <article class="card">
             <h3>Agent sessions</h3>
+            <p v-if="selected.preferredSessions && selected.preferredSessions.length > 0" class="muted small-note">
+              preferred:
+              <span v-for="preference in selected.preferredSessions" :key="preference.agentId" class="pill">
+                {{ preference.agentId }} → {{ preference.sessionId }}
+              </span>
+            </p>
             <p v-if="selected.sessions.length === 0" class="muted">尚未创建 agent session。</p>
             <ul v-else class="task-list">
               <li v-for="session in selected.sessions" :key="session.id">

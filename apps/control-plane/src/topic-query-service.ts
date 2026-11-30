@@ -8,12 +8,14 @@ import type {
   Task,
   TaskRepository,
   Topic,
+  TopicAgentSessionPreferenceRepository,
   TopicRepository,
 } from '@she/core'
 import type {
   AgentSessionView,
   ConversationBindingView,
   GatewayTaskSnapshot,
+  TopicAgentSessionPreferenceView,
   TopicDetailView,
   TopicSummaryView,
 } from '@she/protocol'
@@ -24,6 +26,7 @@ export interface TopicQueryDeps {
   readonly tasks: TaskRepository
   readonly bindings: ConversationBindingRepository
   readonly sessions: AgentSessionRepository
+  readonly topicSessionPreferences?: TopicAgentSessionPreferenceRepository
 }
 
 const RUNNING_TASK_STATUSES = new Set(['dispatching', 'submitted', 'running'])
@@ -152,16 +155,25 @@ export class TopicQueryService {
   async getTopic(topicId: string): Promise<TopicDetailView | undefined> {
     const topic = await this.deps.topics.get(topicId)
     if (topic === undefined) return undefined
-    const [bindings, sessions, tasks] = await Promise.all([
+    const [bindings, sessions, tasks, preferences] = await Promise.all([
       this.deps.bindings.listByTopic(topic.id),
       this.deps.sessions.listByTopic(topic.id),
       this.deps.tasks.listByTopic(topic.id),
+      this.deps.topicSessionPreferences?.listByTopic(topic.id) ?? Promise.resolve([]),
     ])
     return {
       ...topicSummaryView(topic, sessions, tasks),
       bindings: bindings.map(topicBindingView),
       sessions: sessions.map(topicSessionView),
       tasks: tasks.slice(-200).map(topicTaskView),
+      ...(preferences.length === 0 ? {} : {
+        preferredSessions: preferences.map((preference): TopicAgentSessionPreferenceView => ({
+          topicId: preference.topicId,
+          agentId: preference.agentId,
+          sessionId: preference.sessionId,
+          updatedAt: preference.updatedAt,
+        })),
+      }),
     }
   }
 

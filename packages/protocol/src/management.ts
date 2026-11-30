@@ -55,10 +55,19 @@ export interface AgentSessionView {
   readonly metadata?: Readonly<Record<string, string>>
 }
 
+export interface TopicAgentSessionPreferenceView {
+  readonly topicId: string
+  readonly agentId: string
+  readonly sessionId: string
+  readonly updatedAt: number
+}
+
 export interface TopicDetailView extends TopicSummaryView {
   readonly bindings: readonly ConversationBindingView[]
   readonly sessions: readonly AgentSessionView[]
   readonly tasks: readonly GatewayTaskSnapshot[]
+  /** Preferred continuation session per Agent. Historical tasks remain unchanged. */
+  readonly preferredSessions?: readonly TopicAgentSessionPreferenceView[]
 }
 
 /** Create an independent project topic. Omit conversationKey for PWA/CLI-only topics. */

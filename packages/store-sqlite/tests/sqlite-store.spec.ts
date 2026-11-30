@@ -55,7 +55,7 @@ describe('SQLite store', () => {
       request: 'persist me',
       idempotencyKey: 'idem-persist',
     })
-    expect(first.schemaVersion()).toBe(6)
+    expect(first.schemaVersion()).toBe(7)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -67,7 +67,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(6)
+    expect(second.schemaVersion()).toBe(7)
     second.close()
   })
 
@@ -76,7 +76,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(6)
+    expect(store.schemaVersion()).toBe(7)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -577,6 +577,35 @@ describe('SQLite store', () => {
     store.close()
   })
 
+  it('persists topic agent session preferences and rejects invalid references', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    await store.topics.save({
+      id: 'topic-pref', conversationKey: 'pref', displayNo: '1', title: 'Preference',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+    })
+    await store.agentSessions.save({
+      id: 'session-pref', topicId: 'topic-pref', agentId: 'agent-a', adapterId: 'opencode',
+      workspaceKey: 'default', state: 'idle', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await store.topicSessionPreferences.save({
+      topicId: 'topic-pref', agentId: 'agent-a', sessionId: 'session-pref', updatedAt: 1_100,
+    })
+    expect(await store.topicSessionPreferences.get('topic-pref', 'agent-a')).toMatchObject({
+      sessionId: 'session-pref', updatedAt: 1_100,
+    })
+    await expect(store.topicSessionPreferences.save({
+      topicId: 'topic-pref', agentId: 'agent-b', sessionId: 'session-pref', updatedAt: 1_200,
+    })).rejects.toThrow('topic session preference references invalid topic/agent/session')
+    expect(store.integrityReport().ok).toBe(true)
+    store.close()
+
+    const reopened = SqliteStore.open(path)
+    expect((await reopened.topicSessionPreferences.listByTopic('topic-pref'))).toHaveLength(1)
+    reopened.close()
+  })
+
   it('creates a consistent VACUUM INTO backup that can be reopened', async () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
@@ -594,7 +623,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(6)
+    expect(reopened.schemaVersion()).toBe(7)
     reopened.close()
   })
 
@@ -614,7 +643,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(6)
+    expect(store.schemaVersion()).toBe(7)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

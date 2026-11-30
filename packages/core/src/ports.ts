@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentRegistration, AgentSession, Artifact, ArtifactId, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicId } from './domain.js'
+import type { AgentRegistration, AgentSession, Artifact, ArtifactId, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicAgentSessionPreference, TopicId } from './domain.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -53,6 +53,13 @@ export interface AgentSessionRepository {
   listBySandbox(sandboxName: string): Promise<readonly AgentSession[]>
   summarizeByTopic(): Promise<readonly TopicSessionSummary[]>
   save(session: AgentSession): Promise<void>
+}
+
+export interface TopicAgentSessionPreferenceRepository {
+  get(topicId: TopicId, agentId: string): Promise<TopicAgentSessionPreference | undefined>
+  listByTopic(topicId: TopicId): Promise<readonly TopicAgentSessionPreference[]>
+  save(preference: TopicAgentSessionPreference): Promise<void>
+  delete(topicId: TopicId, agentId: string): Promise<void>
 }
 
 export interface TopicTaskSummary {

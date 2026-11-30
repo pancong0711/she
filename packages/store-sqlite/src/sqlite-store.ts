@@ -33,6 +33,7 @@ import type {
   ScheduleRun,
   ScheduleRunRepository,
   Topic,
+  TopicAgentSessionPreferenceRepository,
   TopicConcurrencyPolicy,
   TopicRepository,
   TopicStatus,
@@ -53,6 +54,7 @@ import {
   SqliteSchedulerLeaseRepository,
   SqliteTaskRepository,
   SqliteTaskRequestStore,
+  SqliteTopicAgentSessionPreferenceRepository,
   SqliteTopicRepository,
 } from './repositories/index.js'
 
@@ -100,6 +102,7 @@ export class SqliteStore implements UnitOfWork {
   readonly conversationBindings: ConversationBindingRepository
   readonly agentRegistrations: AgentRegistrationRepository
   readonly agentSessions: AgentSessionRepository
+  readonly topicSessionPreferences: TopicAgentSessionPreferenceRepository
   readonly tasks: TaskRepository
   readonly artifacts: ArtifactRepository
   readonly leases: LeaseRepository
@@ -117,6 +120,7 @@ export class SqliteStore implements UnitOfWork {
     this.conversationBindings = new SqliteConversationBindingRepository(this.executor)
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
     this.agentSessions = new SqliteAgentSessionRepository(this.executor)
+    this.topicSessionPreferences = new SqliteTopicAgentSessionPreferenceRepository(this.executor)
     this.tasks = new SqliteTaskRepository(this.executor)
     this.artifacts = new SqliteArtifactRepository(this.executor)
     this.leases = new SqliteLeaseRepository(this.executor)
@@ -180,6 +184,7 @@ export class SqliteStore implements UnitOfWork {
     const checks: readonly { readonly check: string; readonly sql: string; readonly detail: string }[] = [
       { check: 'tasks.topic_id', sql: 'SELECT COUNT(*) AS count FROM tasks t LEFT JOIN topics p ON p.id = t.topic_id WHERE p.id IS NULL', detail: 'tasks reference a missing topic' },
       { check: 'agent_sessions.topic_id', sql: 'SELECT COUNT(*) AS count FROM agent_sessions s LEFT JOIN topics p ON p.id = s.topic_id WHERE p.id IS NULL', detail: 'agent sessions reference a missing topic' },
+      { check: 'topic_agent_session_preferences.session', sql: 'SELECT COUNT(*) AS count FROM topic_agent_session_preferences pref LEFT JOIN agent_sessions s ON s.id = pref.session_id AND s.topic_id = pref.topic_id AND s.agent_id = pref.agent_id WHERE s.id IS NULL', detail: 'topic session preferences reference an invalid topic/agent/session' },
       { check: 'conversation_bindings.topic_id', sql: 'SELECT COUNT(*) AS count FROM conversation_bindings b LEFT JOIN topics p ON p.id = b.topic_id WHERE p.id IS NULL', detail: 'conversation bindings reference a missing topic' },
       { check: 'schedules.topic_id', sql: 'SELECT COUNT(*) AS count FROM schedules s LEFT JOIN topics p ON p.id = s.topic_id WHERE p.id IS NULL', detail: 'schedules reference a missing topic' },
       { check: 'schedule_runs.schedule_id', sql: 'SELECT COUNT(*) AS count FROM schedule_runs r LEFT JOIN schedules s ON s.id = r.schedule_id WHERE s.id IS NULL', detail: 'schedule runs reference a missing schedule' },

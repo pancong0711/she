@@ -162,7 +162,8 @@ leases.task_id
 6. `integrityReport()` 保留用于 legacy orphan 数据诊断；
 7. 慢事务统计、回调、API 和 CLI；
 8. `VACUUM INTO` 一致性备份；
-9. populated v5 → v6 migration upgrade test。
+9. populated v5 → v7 migration upgrade test；
+10. v7 Topic + Agent preferred AgentSession 表、trigger 与 integrity 检查。
 
 已进一步完成：
 

@@ -13,6 +13,7 @@ import type {
   TaskRepository,
   Topic,
   TopicConcurrencyPolicy,
+  TopicAgentSessionPreferenceRepository,
   TopicRepository,
   TopicStatus,
   UnitOfWork,
@@ -43,6 +44,7 @@ export interface TopicManagementDeps {
   readonly tasks: TaskRepository
   readonly bindings: ConversationBindingRepository
   readonly sessions: AgentSessionRepository
+  readonly topicSessionPreferences?: TopicAgentSessionPreferenceRepository
   readonly events: EventStore
   /** Optional schedule dependency; when present, pausing/archiving a topic also pauses its active schedules. */
   readonly schedules?: ScheduleRepository

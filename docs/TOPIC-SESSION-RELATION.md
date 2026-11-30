@@ -122,21 +122,42 @@ Task detail 同时返回 Task 和其 `agentSessionId` 对应的 AgentSession。
 - 用户仍可显式选择“新建 session”；
 - Chat 消息会显示 task、topic、session id。
 
-## 6. 后续改进
+## 6. 持久化 preferred session
 
-当前还没有持久化“每个 Topic + Agent 默认继续哪个 session”的偏好。下一步建议增加：
+SQLite schema v7 增加：
 
 ```text
-TopicAgentSessionPreference
-  topicId
-  agentId
-  preferredSessionId
-  updatedAt
+topic_agent_session_preferences
+  topic_id
+  agent_id
+  session_id
+  updated_at
+  PRIMARY KEY(topic_id, agent_id)
 ```
 
-它只用于选择默认 session，Task 仍保存当时的实际 `agentSessionId`。
+规则：
 
-还可以增加：
+- 每个 Topic + Agent 最多一个 preferred session；
+- trigger 强制该 session 必须属于同一个 Topic 和 Agent；
+- 每次任务解析出实际 session 后，会更新 preference；
+- `sessionMode=reuse/resume` 且未显式指定 session 时，优先使用 preference；
+- preference 失效或状态不满足时，回退到该 Topic + Agent 最近的 session；
+- 新建 session 后，preference 指向新 session；
+- 历史 Task 的 `agentSessionId` 永不因 preference 更新而改变。
+
+`TopicDetailView` 通过可选字段暴露：
+
+```ts
+preferredSessions?: readonly TopicAgentSessionPreferenceView[]
+```
+
+PWA Chat 打开 Topic 深链时会读取 preference；Topics 详情页也会显示：
+
+```text
+preferred: agent-id → session-id
+```
+
+## 7. 后续改进
 
 - `#/chat/:topicId/session/:sessionId` 更细深链；
 - session rename/archive；

@@ -15,6 +15,7 @@ import {
   loadAgentSessions,
   loadArtifactText,
   loadTaskArtifacts,
+  loadTopic,
   submitTaskToTarget,
   subscribeGatewayEvents,
 } from '../api'
@@ -135,7 +136,16 @@ async function loadSessions(): Promise<void> {
       sessionMode.value = 'new'
     }
     if (selectedSessionId.value === '') {
-      const preferred = pickPreferredAgentSession(sessions.value)
+      const topicDetail = activeTopicId.value === ''
+        ? undefined
+        : await loadTopic(activeTopicId.value).catch(() => undefined)
+      const preferredSessionId = topicDetail?.preferredSessions
+        ?.find(item => item.agentId === selectedAgentId.value)
+        ?.sessionId
+      const persistedPreference = preferredSessionId === undefined
+        ? undefined
+        : sessions.value.find(session => session.id === preferredSessionId)
+      const preferred = persistedPreference ?? pickPreferredAgentSession(sessions.value)
       if (preferred !== undefined) {
         selectedSessionId.value = preferred.id
         sessionMode.value = preferred.state === 'failed' || preferred.state === 'closed' ? 'resume' : 'reuse'

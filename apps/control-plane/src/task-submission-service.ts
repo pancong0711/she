@@ -1,6 +1,6 @@
 /** Submit tasks to explicit agent/sandbox targets and bind them to durable sessions. */
 
-import type { AgentSessionRepository, TaskRepository, Topic, TopicRepository, UnitOfWork } from '@she/core'
+import type { AgentSessionRepository, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
 import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
 import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse } from '@she/protocol'
 import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
@@ -11,6 +11,7 @@ export interface TaskSubmissionDeps {
   readonly topics: TopicRepository
   readonly tasks: TaskRepository
   readonly sessions: AgentSessionRepository
+  readonly preferences?: TopicAgentSessionPreferenceRepository
   readonly topicManagement: TopicManagementService
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly now: () => number
@@ -101,11 +102,25 @@ export class TaskSubmissionService {
         throw new TopicManagementError('invalid_request', 'sessionMode=new cannot be combined with agentSessionId')
       }
     } else if (sessionMode === 'reuse' || sessionMode === 'resume') {
-      const candidates = (await this.deps.sessions.listByTopic(topic.id))
-        .filter(item => item.agentId === agent!.id)
-        .filter(item => sessionMode === 'resume' ? true : item.state !== 'closed')
-        .sort((left, right) => right.updatedAt - left.updatedAt)
-      session = candidates[0]
+      const preferred = await this.deps.preferences?.get(topic.id, agent.id)
+      if (preferred !== undefined) {
+        const candidate = await this.deps.sessions.get(preferred.sessionId)
+        if (
+          candidate !== undefined
+          && candidate.topicId === topic.id
+          && candidate.agentId === agent.id
+          && (sessionMode === 'resume' || candidate.state !== 'closed')
+        ) {
+          session = candidate
+        }
+      }
+      if (session === undefined) {
+        const candidates = (await this.deps.sessions.listByTopic(topic.id))
+          .filter(item => item.agentId === agent!.id)
+          .filter(item => sessionMode === 'resume' ? true : item.state !== 'closed')
+          .sort((left, right) => right.updatedAt - left.updatedAt)
+        session = candidates[0]
+      }
     }
     if (session === undefined) {
       session = await this.deps.topicManagement.createSession(topic.id, {
@@ -116,6 +131,12 @@ export class TaskSubmissionService {
         state: 'starting',
       })
     }
+    await this.deps.preferences?.save({
+      topicId: topic.id,
+      agentId: agent.id,
+      sessionId: session.id,
+      updatedAt: this.deps.now(),
+    })
 
     const submitted = await this.deps.commands.submit({
       topicId: topic.id,

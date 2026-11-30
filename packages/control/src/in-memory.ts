@@ -26,6 +26,8 @@ import type {
   TaskRequestStore,
   TaskRepository,
   Topic,
+  TopicAgentSessionPreference,
+  TopicAgentSessionPreferenceRepository,
   TopicRepository,
 } from '@she/core'
 import { eventCursor, parseEventCursor } from '@she/core'
@@ -163,6 +165,28 @@ export class InMemoryAgentSessionRepository implements AgentSessionRepository {
 
   async save(session: AgentSession): Promise<void> {
     this.sessions.set(session.id, session)
+  }
+}
+
+export class InMemoryTopicAgentSessionPreferenceRepository implements TopicAgentSessionPreferenceRepository {
+  private readonly preferences = new Map<string, TopicAgentSessionPreference>()
+
+  async get(topicId: string, agentId: string): Promise<TopicAgentSessionPreference | undefined> {
+    return this.preferences.get(`${topicId}\u0000${agentId}`)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly TopicAgentSessionPreference[]> {
+    return [...this.preferences.values()]
+      .filter(item => item.topicId === topicId)
+      .sort((left, right) => left.agentId.localeCompare(right.agentId))
+  }
+
+  async save(preference: TopicAgentSessionPreference): Promise<void> {
+    this.preferences.set(`${preference.topicId}\u0000${preference.agentId}`, preference)
+  }
+
+  async delete(topicId: string, agentId: string): Promise<void> {
+    this.preferences.delete(`${topicId}\u0000${agentId}`)
   }
 }
 

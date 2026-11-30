@@ -323,4 +323,39 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       BEGIN SELECT RAISE(ABORT, 'leases.task_id references missing task'); END;
     `,
   },
+  {
+    version: 7,
+    name: 'topic agent session preferences',
+    sql: `
+      CREATE TABLE IF NOT EXISTS topic_agent_session_preferences (
+        topic_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (topic_id, agent_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_topic_session_preferences_session
+        ON topic_agent_session_preferences(session_id);
+
+      CREATE TRIGGER IF NOT EXISTS trg_topic_session_preferences_insert
+      BEFORE INSERT ON topic_agent_session_preferences
+      WHEN NOT EXISTS (
+        SELECT 1 FROM agent_sessions s
+        WHERE s.id = NEW.session_id
+          AND s.topic_id = NEW.topic_id
+          AND s.agent_id = NEW.agent_id
+      )
+      BEGIN SELECT RAISE(ABORT, 'topic session preference references invalid topic/agent/session'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_topic_session_preferences_update
+      BEFORE UPDATE ON topic_agent_session_preferences
+      WHEN NOT EXISTS (
+        SELECT 1 FROM agent_sessions s
+        WHERE s.id = NEW.session_id
+          AND s.topic_id = NEW.topic_id
+          AND s.agent_id = NEW.agent_id
+      )
+      BEGIN SELECT RAISE(ABORT, 'topic session preference references invalid topic/agent/session'); END;
+    `,
+  },
+
 ]

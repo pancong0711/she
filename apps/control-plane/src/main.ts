@@ -289,6 +289,7 @@ async function main(): Promise<void> {
     tasks: store.tasks,
     bindings: store.conversationBindings,
     sessions: store.agentSessions,
+    topicSessionPreferences: store.topicSessionPreferences,
   })
   const topicManagement = new TopicManagementService({
     clock,
@@ -297,6 +298,7 @@ async function main(): Promise<void> {
     tasks: store.tasks,
     bindings: store.conversationBindings,
     sessions: store.agentSessions,
+    topicSessionPreferences: store.topicSessionPreferences,
     events: store.events,
     schedules: store.schedules,
     unitOfWork: store,
@@ -306,6 +308,7 @@ async function main(): Promise<void> {
     topics: store.topics,
     tasks: store.tasks,
     sessions: store.agentSessions,
+    preferences: store.topicSessionPreferences,
     topicManagement,
     getAgent: agentId => agentRuntime.get(agentId),
     now: () => clock.now(),
