@@ -12,6 +12,7 @@ import type {
   SchedulerLeaseRepository,
   TaskRepository,
   TopicRepository,
+  UnitOfWork,
 } from '@she/core'
 import type {
   CreateScheduleRequest,
@@ -52,6 +53,7 @@ export interface ScheduleServiceDeps {
   readonly dispatcher: ScheduleTaskDispatcher
   /** Recurring runs overdue by more than this are skipped when policy is `skip`. Default 60s. */
   readonly missedGraceMs?: number
+  readonly unitOfWork?: UnitOfWork
 }
 
 export interface TickScheduleResult {
@@ -141,6 +143,10 @@ export class ScheduleService {
     }
   }
 
+  private async atomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
+  }
+
   async list(filter: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}): Promise<readonly ScheduleView[]> {
     const limit = filter.limit ?? 100
     const offset = filter.offset ?? 0
@@ -171,6 +177,7 @@ export class ScheduleService {
   }
 
   async create(input: CreateScheduleRequest): Promise<ScheduleDetailView> {
+    return await this.atomic(async () => {
     const topicId = input.topicId.trim()
     if (topicId === '') throw new ScheduleServiceError('invalid_request', 'topicId must not be empty')
     const topic = await this.deps.topics.get(topicId)
@@ -225,9 +232,11 @@ export class ScheduleService {
       },
     }])
     return await this.requireDetail(schedule.id)
-  }
+  
+    })}
 
   async update(scheduleId: string, input: UpdateScheduleRequest): Promise<ScheduleDetailView> {
+    return await this.atomic(async () => {
     const current = await this.deps.schedules.get(scheduleId)
     if (current === undefined) throw new ScheduleServiceError('not_found', `schedule not found: ${scheduleId}`)
     const now = this.deps.clock.now()
@@ -301,9 +310,11 @@ export class ScheduleService {
       },
     }])
     return await this.requireDetail(updated.id)
-  }
+  
+    })}
 
   async pause(scheduleId: string): Promise<ScheduleDetailView> {
+    return await this.atomic(async () => {
     const schedule = await this.deps.schedules.get(scheduleId)
     if (schedule === undefined) throw new ScheduleServiceError('not_found', `schedule not found: ${scheduleId}`)
     if (schedule.status === 'completed') throw new ScheduleServiceError('conflict', 'completed schedules cannot be paused')
@@ -312,9 +323,11 @@ export class ScheduleService {
     await this.deps.schedules.save({ ...schedule, status: 'paused', updatedAt: now })
     await this.eventsUpdated(schedule.id, schedule.topicId, 'paused', ['status'], now)
     return await this.requireDetail(scheduleId)
-  }
+  
+    })}
 
   async resume(scheduleId: string): Promise<ScheduleDetailView> {
+    return await this.atomic(async () => {
     const schedule = await this.deps.schedules.get(scheduleId)
     if (schedule === undefined) throw new ScheduleServiceError('not_found', `schedule not found: ${scheduleId}`)
     if (schedule.status === 'completed') throw new ScheduleServiceError('conflict', 'completed schedules cannot be resumed')
@@ -326,9 +339,11 @@ export class ScheduleService {
     await this.deps.schedules.save({ ...schedule, status: 'active', nextRunAt, updatedAt: now })
     await this.eventsUpdated(schedule.id, schedule.topicId, 'active', ['status'], now)
     return await this.requireDetail(scheduleId)
-  }
+  
+    })}
 
   async runNow(scheduleId: string): Promise<ScheduleDetailView> {
+    return await this.atomic(async () => {
     const schedule = await this.deps.schedules.get(scheduleId)
     if (schedule === undefined) throw new ScheduleServiceError('not_found', `schedule not found: ${scheduleId}`)
     if (schedule.status === 'completed') throw new ScheduleServiceError('conflict', 'completed schedules cannot be run manually')
@@ -346,10 +361,12 @@ export class ScheduleService {
     }
     await this.dispatchRun(schedule, claimed.run, now, false)
     return await this.requireDetail(scheduleId)
-  }
+  
+    })}
 
   /** Process all due schedules once. Safe to call repeatedly; occurrence claims are idempotent. */
   async tickDue(now = this.deps.clock.now()): Promise<TickScheduleResult> {
+    return await this.atomic(async () => {
     const due = await this.deps.schedules.listDue(now)
     let dispatched = 0
     let skipped = 0
@@ -402,7 +419,8 @@ export class ScheduleService {
       }
     }
     return { due: due.length, dispatched, skipped, failed, paused }
-  }
+  
+    })}
 
   private async dispatchRun(
     schedule: Schedule,

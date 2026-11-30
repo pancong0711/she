@@ -265,3 +265,5 @@
 - 2026-11-30：准备 companion 0.7.33 / core 0.3.19：control-plane routes 模块化、凭据操作事件记录与强制授权规则、route 边界测试。Vitest 55 files / 216 tests。
 - 2026-11-30：SQLite 增加 integrityReport 与 /v1/admin/store-integrity、CLI store integrity；新增 ADR-0003 明确 UnitOfWork/事务执行器设计，拒绝 naive BEGIN/COMMIT；PWA API 拆出 broker 域。Vitest 55 files / 218 tests。
 - 2026-11-30：准备 companion 0.7.34 / core 0.3.20：store integrity 诊断、ADR-0003 UnitOfWork 设计、PWA broker API 分域。Vitest 55 files / 218 tests。
+- 2026-11-30：SQLite 实现 SqliteDatabaseExecutor（async mutex + AsyncLocalStorage transaction context），SqliteStore 实现 UnitOfWork；全部 repository 接入 executor；TaskService/TopicManagement/TaskSubmission/ScheduleService 接入事务；新增 commit/rollback、并发串行化、nested transaction、Task aggregate 回滚测试。Vitest 55 files / 221 tests。
+- 2026-11-30：准备 companion 0.7.35 / core 0.3.21：SqliteDatabaseExecutor + UnitOfWork 基础实现、repository 全面接入 executor、事务回滚/并发/nested 测试、应用服务事务接入。Vitest 55 files / 221 tests。

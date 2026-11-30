@@ -1,6 +1,7 @@
 /** SQLite conversation-binding implementation. */
 
 import type { DatabaseSync } from 'node:sqlite'
+import type { SqliteDatabaseExecutor } from '../executor.js'
 import type { ConversationBinding, ConversationBindingRepository } from '@she/core'
 
 interface ConversationBindingRow {
@@ -32,28 +33,39 @@ function bindingOf(row: ConversationBindingRow): ConversationBinding {
 }
 
 export class SqliteConversationBindingRepository implements ConversationBindingRepository {
-  constructor(private readonly db: DatabaseSync) {}
-
-  async get(id: string): Promise<ConversationBinding | undefined> {
-    const row = this.db.prepare('SELECT * FROM conversation_bindings WHERE id = ?').get(id) as ConversationBindingRow | undefined
-    return row === undefined ? undefined : bindingOf(row)
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
   }
 
+  private readonly db: DatabaseSync
+
+  async get(id: string): Promise<ConversationBinding | undefined> {
+    return await this.executor.read(async () => {
+    const row = this.db.prepare('SELECT * FROM conversation_bindings WHERE id = ?').get(id) as ConversationBindingRow | undefined
+    return row === undefined ? undefined : bindingOf(row)
+  
+    })}
+
   async findActiveByConversation(conversationKey: string): Promise<ConversationBinding | undefined> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare(
       'SELECT * FROM conversation_bindings WHERE conversation_key = ? AND active = 1 ORDER BY created_at DESC LIMIT 1',
     ).get(conversationKey) as ConversationBindingRow | undefined
     return row === undefined ? undefined : bindingOf(row)
-  }
+  
+    })}
 
   async listByTopic(topicId: string): Promise<readonly ConversationBinding[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare(
       'SELECT * FROM conversation_bindings WHERE topic_id = ? ORDER BY created_at ASC',
     ).all(topicId) as unknown as ConversationBindingRow[]
     return rows.map(bindingOf)
-  }
+  
+    })}
 
   async save(binding: ConversationBinding): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO conversation_bindings (
         id, topic_id, conversation_key, channel, external_chat_id,
@@ -80,5 +92,6 @@ export class SqliteConversationBindingRepository implements ConversationBindingR
       binding.createdAt,
       binding.lastSeenAt,
     )
-  }
+  
+    })}
 }

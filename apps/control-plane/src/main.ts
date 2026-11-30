@@ -174,6 +174,7 @@ async function main(): Promise<void> {
     artifacts: store.artifacts,
     requests: store.requests,
     events: store.events,
+    unitOfWork: store,
   })
   const service = new SheCommandService({
     commands,
@@ -280,6 +281,7 @@ async function main(): Promise<void> {
     sessions: store.agentSessions,
     events: store.events,
     schedules: store.schedules,
+    unitOfWork: store,
   })
   const taskSubmission = new TaskSubmissionService({
     commands,
@@ -289,6 +291,7 @@ async function main(): Promise<void> {
     topicManagement,
     getAgent: agentId => agentRuntime.get(agentId),
     now: () => clock.now(),
+    unitOfWork: store,
   })
   const scheduleService = new ScheduleService({
     clock,
@@ -299,6 +302,7 @@ async function main(): Promise<void> {
     tasks: store.tasks,
     events: store.events,
     dispatcher: taskSubmission,
+    unitOfWork: store,
   })
   const scheduler = config.schedulerEnabled
     ? new SchedulerLoop(scheduleService, store.schedulerLeases, clock, {

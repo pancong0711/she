@@ -1,6 +1,7 @@
 /** SQLite event-store implementation. */
 
 import type { DatabaseSync } from 'node:sqlite'
+import type { SqliteDatabaseExecutor } from '../executor.js'
 import type { DomainAggregateType, EventPage, EventStore, EventStoreBounds, SheDomainEvent, StoredEvent } from '@she/core'
 import { eventCursor, parseEventCursor } from '@she/core'
 import { parseJson } from './support.js'
@@ -34,54 +35,58 @@ function eventOf(row: EventRow): StoredEvent<SheDomainEvent> {
 }
 
 export class SqliteEventStore implements EventStore {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
+  }
+
+  private readonly db: DatabaseSync
 
   async append(events: readonly SheDomainEvent[]): Promise<readonly StoredEvent<SheDomainEvent>[]> {
-    if (events.length === 0) return []
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
-      const stored: StoredEvent<SheDomainEvent>[] = []
-      for (const event of events) {
-        const existing = this.db.prepare('SELECT * FROM events WHERE event_id = ?')
-          .get(event.eventId) as EventRow | undefined
-        if (existing !== undefined) {
-          stored.push(eventOf(existing))
-          continue
+    return await this.executor.write(async () => {
+      if (events.length === 0) return []
+      const ownsTransaction = !this.executor.inTransaction()
+      if (ownsTransaction) this.db.exec('BEGIN IMMEDIATE')
+      try {
+        const stored: StoredEvent<SheDomainEvent>[] = []
+        for (const event of events) {
+          const existing = this.db.prepare('SELECT * FROM events WHERE event_id = ?')
+            .get(event.eventId) as EventRow | undefined
+          if (existing !== undefined) {
+            stored.push(eventOf(existing))
+            continue
+          }
+          const next = this.db.prepare('SELECT COALESCE(MAX(sequence), 0) + 1 AS next FROM events')
+            .get() as { next: number }
+          const cursor = eventCursor(next.next)
+          this.db.prepare(`
+            INSERT INTO events (
+              sequence, event_id, cursor, aggregate_type, aggregate_id, type,
+              occurred_at, idempotency_key, payload_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            next.next,
+            event.eventId,
+            cursor,
+            event.aggregateType,
+            event.aggregateId,
+            event.type,
+            event.occurredAt,
+            event.idempotencyKey ?? null,
+            JSON.stringify(event.payload),
+          )
+          stored.push({ sequence: next.next, cursor, event })
         }
-        const next = this.db.prepare('SELECT COALESCE(MAX(sequence), 0) + 1 AS next FROM events')
-          .get() as { next: number }
-        const cursor = eventCursor(next.next)
-        this.db.prepare(`
-          INSERT INTO events (
-            sequence, event_id, cursor, aggregate_type, aggregate_id, type,
-            occurred_at, idempotency_key, payload_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          next.next,
-          event.eventId,
-          cursor,
-          event.aggregateType,
-          event.aggregateId,
-          event.type,
-          event.occurredAt,
-          event.idempotencyKey ?? null,
-          JSON.stringify(event.payload),
-        )
-        stored.push({
-          sequence: next.next,
-          cursor,
-          event,
-        })
+        if (ownsTransaction) this.db.exec('COMMIT')
+        return stored
+      } catch (error) {
+        if (ownsTransaction) this.db.exec('ROLLBACK')
+        throw error
       }
-      this.db.exec('COMMIT')
-      return stored
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
+    })
   }
 
   async readAfter(cursor: string | null, limit = 100): Promise<EventPage> {
+    return await this.executor.read(async () => {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
     const after = cursor === null ? 0 : parseEventCursor(cursor)
     const rows = this.db.prepare(
@@ -94,17 +99,21 @@ export class SqliteEventStore implements EventStore {
       nextCursor: last?.cursor ?? cursor,
       hasMore: rows.length > limit,
     }
-  }
+  
+    })}
 
   async listByAggregate(aggregateType: string, aggregateId: string, limit = 200): Promise<readonly StoredEvent<SheDomainEvent>[]> {
+    return await this.executor.read(async () => {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
     const rows = this.db.prepare(
       'SELECT * FROM events WHERE aggregate_type = ? AND aggregate_id = ? ORDER BY sequence ASC LIMIT ?',
     ).all(aggregateType, aggregateId, limit) as unknown as EventRow[]
     return rows.map(eventOf)
-  }
+  
+    })}
 
   async bounds(): Promise<EventStoreBounds> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare(`
       SELECT
         MIN(sequence) AS oldest_sequence,
@@ -119,10 +128,13 @@ export class SqliteEventStore implements EventStore {
       oldestOccurredAt: row.oldest_occurred_at,
       count: row.count,
     }
-  }
+  
+    })}
 
   async pruneBefore(sequence: number): Promise<number> {
+    return await this.executor.write(async () => {
     const result = this.db.prepare('DELETE FROM events WHERE sequence < ?').run(sequence)
     return Number(result.changes)
-  }
+  
+    })}
 }

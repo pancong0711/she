@@ -1,6 +1,6 @@
 /** Submit tasks to explicit agent/sandbox targets and bind them to durable sessions. */
 
-import type { AgentSessionRepository, TaskRepository, Topic, TopicRepository } from '@she/core'
+import type { AgentSessionRepository, TaskRepository, Topic, TopicRepository, UnitOfWork } from '@she/core'
 import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
 import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse } from '@she/protocol'
 import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
@@ -14,6 +14,7 @@ export interface TaskSubmissionDeps {
   readonly topicManagement: TopicManagementService
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly now: () => number
+  readonly unitOfWork?: UnitOfWork
 }
 
 function commentExcerpt(value: string): string {
@@ -24,7 +25,12 @@ function commentExcerpt(value: string): string {
 export class TaskSubmissionService {
   constructor(private readonly deps: TaskSubmissionDeps) {}
 
+  private async atomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
+  }
+
   async submit(input: SubmitTaskRequest): Promise<SubmitTaskResponse> {
+    return await this.atomic(async () => {
     const request = input.request.trim()
     if (request === '') throw new TopicManagementError('invalid_request', 'request must not be empty')
     const idempotencyKey = input.idempotencyKey?.trim() || undefined
@@ -130,5 +136,6 @@ export class TaskSubmissionService {
       sessionMode,
       deduplicated: submitted.deduplicated,
     }
-  }
+  
+    })}
 }

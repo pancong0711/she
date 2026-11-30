@@ -1,6 +1,7 @@
 /** SQLite Schedule, occurrence and scheduler lease repositories. */
 
 import type { DatabaseSync } from 'node:sqlite'
+import type { SqliteDatabaseExecutor } from '../executor.js'
 import type {
   Schedule,
   ScheduleRepository,
@@ -124,26 +125,37 @@ function schedulerLeaseOf(row: SchedulerLeaseRow): SchedulerLease {
 }
 
 export class SqliteScheduleRepository implements ScheduleRepository {
-  constructor(private readonly db: DatabaseSync) {}
-
-  async get(id: string): Promise<Schedule | undefined> {
-    const row = this.db.prepare('SELECT * FROM schedules WHERE id = ?').get(id) as ScheduleRow | undefined
-    return row === undefined ? undefined : scheduleOf(row)
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
   }
 
+  private readonly db: DatabaseSync
+
+  async get(id: string): Promise<Schedule | undefined> {
+    return await this.executor.read(async () => {
+    const row = this.db.prepare('SELECT * FROM schedules WHERE id = ?').get(id) as ScheduleRow | undefined
+    return row === undefined ? undefined : scheduleOf(row)
+  
+    })}
+
   async listByTopic(topicId: string): Promise<readonly Schedule[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM schedules WHERE topic_id = ? ORDER BY created_at ASC')
       .all(topicId) as unknown as ScheduleRow[]
     return rows.map(scheduleOf)
-  }
+  
+    })}
 
   async listAll(): Promise<readonly Schedule[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM schedules ORDER BY created_at ASC, id ASC')
       .all() as unknown as ScheduleRow[]
     return rows.map(scheduleOf)
-  }
+  
+    })}
 
   async listPage(query: { readonly topicId?: string; readonly status?: Schedule['status']; readonly limit: number; readonly offset: number }): Promise<readonly Schedule[]> {
+    return await this.executor.read(async () => {
     const clauses: string[] = []
     const params: SqlValue[] = []
     if (query.topicId !== undefined) { clauses.push('topic_id = ?'); params.push(query.topicId) }
@@ -153,16 +165,20 @@ export class SqliteScheduleRepository implements ScheduleRepository {
       `SELECT * FROM schedules ${where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
     ).all(...params, query.limit, query.offset) as unknown as ScheduleRow[]
     return rows.map(scheduleOf)
-  }
+  
+    })}
 
   async listDue(at: number): Promise<readonly Schedule[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare(
       "SELECT * FROM schedules WHERE status = 'active' AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC, id ASC",
     ).all(at) as unknown as ScheduleRow[]
     return rows.map(scheduleOf)
-  }
+  
+    })}
 
   async save(schedule: Schedule): Promise<void> {
+    return await this.executor.write(async () => {
     const trigger = schedule.trigger
     this.db.prepare(`
       INSERT INTO schedules (
@@ -219,33 +235,45 @@ export class SqliteScheduleRepository implements ScheduleRepository {
       schedule.updatedAt,
       schedule.completedAt,
     )
-  }
+  
+    })}
 }
 
 export class SqliteScheduleRunRepository implements ScheduleRunRepository {
-  constructor(private readonly db: DatabaseSync) {}
-
-  async get(id: string): Promise<ScheduleRun | undefined> {
-    const row = this.db.prepare('SELECT * FROM schedule_runs WHERE id = ?').get(id) as ScheduleRunRow | undefined
-    return row === undefined ? undefined : scheduleRunOf(row)
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
   }
 
+  private readonly db: DatabaseSync
+
+  async get(id: string): Promise<ScheduleRun | undefined> {
+    return await this.executor.read(async () => {
+    const row = this.db.prepare('SELECT * FROM schedule_runs WHERE id = ?').get(id) as ScheduleRunRow | undefined
+    return row === undefined ? undefined : scheduleRunOf(row)
+  
+    })}
+
   async findByOccurrence(scheduleId: string, scheduledFor: number): Promise<ScheduleRun | undefined> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare(
       'SELECT * FROM schedule_runs WHERE schedule_id = ? AND scheduled_for = ?',
     ).get(scheduleId, scheduledFor) as ScheduleRunRow | undefined
     return row === undefined ? undefined : scheduleRunOf(row)
-  }
+  
+    })}
 
   async listBySchedule(scheduleId: string, limit = 100): Promise<readonly ScheduleRun[]> {
+    return await this.executor.read(async () => {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid schedule run limit: ${limit}`)
     const rows = this.db.prepare(
       'SELECT * FROM schedule_runs WHERE schedule_id = ? ORDER BY scheduled_for DESC, created_at DESC LIMIT ?',
     ).all(scheduleId, limit) as unknown as ScheduleRunRow[]
     return rows.map(scheduleRunOf)
-  }
+  
+    })}
 
   async claim(run: ScheduleRun): Promise<{ readonly run: ScheduleRun; readonly created: boolean }> {
+    return await this.executor.write(async () => {
     const result = this.db.prepare(`
       INSERT INTO schedule_runs (
         id, schedule_id, scheduled_for, cause, status, task_id, error, created_at, updated_at
@@ -265,9 +293,11 @@ export class SqliteScheduleRunRepository implements ScheduleRunRepository {
     const stored = await this.findByOccurrence(run.scheduleId, run.scheduledFor)
     if (stored === undefined) throw new Error(`failed to claim schedule run for ${run.scheduleId}@${run.scheduledFor}`)
     return { run: stored, created: Number(result.changes) > 0 }
-  }
+  
+    })}
 
   async save(run: ScheduleRun): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO schedule_runs (
         id, schedule_id, scheduled_for, cause, status, task_id, error, created_at, updated_at
@@ -289,51 +319,63 @@ export class SqliteScheduleRunRepository implements ScheduleRunRepository {
       run.createdAt,
       run.updatedAt,
     )
-  }
+  
+    })}
 }
 
 export class SqliteSchedulerLeaseRepository implements SchedulerLeaseRepository {
-  constructor(private readonly db: DatabaseSync) {}
-
-  async get(id: string): Promise<SchedulerLease | undefined> {
-    const row = this.db.prepare('SELECT * FROM scheduler_leases WHERE id = ?').get(id) as SchedulerLeaseRow | undefined
-    return row === undefined ? undefined : schedulerLeaseOf(row)
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
   }
 
+  private readonly db: DatabaseSync
+
+  async get(id: string): Promise<SchedulerLease | undefined> {
+    return await this.executor.read(async () => {
+    const row = this.db.prepare('SELECT * FROM scheduler_leases WHERE id = ?').get(id) as SchedulerLeaseRow | undefined
+    return row === undefined ? undefined : schedulerLeaseOf(row)
+  
+    })}
+
   async tryAcquire(lease: SchedulerLease, at: number): Promise<boolean> {
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
-      const current = this.db.prepare('SELECT * FROM scheduler_leases WHERE id = ?').get(lease.id) as SchedulerLeaseRow | undefined
-      if (current !== undefined && current.owner_id !== lease.ownerId && current.expires_at > at) {
-        this.db.exec('COMMIT')
-        return false
+    return await this.executor.write(async () => {
+      const ownsTransaction = !this.executor.inTransaction()
+      if (ownsTransaction) this.db.exec('BEGIN IMMEDIATE')
+      try {
+        const current = this.db.prepare('SELECT * FROM scheduler_leases WHERE id = ?').get(lease.id) as SchedulerLeaseRow | undefined
+        if (current !== undefined && current.owner_id !== lease.ownerId && current.expires_at > at) {
+          if (ownsTransaction) this.db.exec('COMMIT')
+          return false
+        }
+        this.db.prepare(`
+          INSERT INTO scheduler_leases (id, owner_id, acquired_at, heartbeat_at, expires_at, ttl_ms)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            owner_id = excluded.owner_id,
+            acquired_at = CASE WHEN scheduler_leases.owner_id = excluded.owner_id THEN scheduler_leases.acquired_at ELSE excluded.acquired_at END,
+            heartbeat_at = excluded.heartbeat_at,
+            expires_at = excluded.expires_at,
+            ttl_ms = excluded.ttl_ms
+        `).run(
+          lease.id,
+          lease.ownerId,
+          lease.acquiredAt,
+          lease.heartbeatAt,
+          lease.expiresAt,
+          lease.ttlMs,
+        )
+        if (ownsTransaction) this.db.exec('COMMIT')
+        return true
+      } catch (error) {
+        if (ownsTransaction) this.db.exec('ROLLBACK')
+        throw error
       }
-      this.db.prepare(`
-        INSERT INTO scheduler_leases (id, owner_id, acquired_at, heartbeat_at, expires_at, ttl_ms)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          owner_id = excluded.owner_id,
-          acquired_at = CASE WHEN scheduler_leases.owner_id = excluded.owner_id THEN scheduler_leases.acquired_at ELSE excluded.acquired_at END,
-          heartbeat_at = excluded.heartbeat_at,
-          expires_at = excluded.expires_at,
-          ttl_ms = excluded.ttl_ms
-      `).run(
-        lease.id,
-        lease.ownerId,
-        lease.acquiredAt,
-        lease.heartbeatAt,
-        lease.expiresAt,
-        lease.ttlMs,
-      )
-      this.db.exec('COMMIT')
-      return true
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
+    })
   }
 
   async delete(id: string): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare('DELETE FROM scheduler_leases WHERE id = ?').run(id)
-  }
+  
+    })}
 }

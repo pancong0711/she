@@ -1,6 +1,7 @@
 /** SQLite artifact implementation. */
 
 import type { DatabaseSync } from 'node:sqlite'
+import type { SqliteDatabaseExecutor } from '../executor.js'
 import type { Artifact, ArtifactRepository } from '@she/core'
 
 interface ArtifactRow {
@@ -28,20 +29,29 @@ function artifactOf(row: ArtifactRow): Artifact {
 }
 
 export class SqliteArtifactRepository implements ArtifactRepository {
-  constructor(private readonly db: DatabaseSync) {}
-
-  async get(id: string): Promise<Artifact | undefined> {
-    const row = this.db.prepare('SELECT * FROM artifacts WHERE id = ?').get(id) as ArtifactRow | undefined
-    return row === undefined ? undefined : artifactOf(row)
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
   }
 
+  private readonly db: DatabaseSync
+
+  async get(id: string): Promise<Artifact | undefined> {
+    return await this.executor.read(async () => {
+    const row = this.db.prepare('SELECT * FROM artifacts WHERE id = ?').get(id) as ArtifactRow | undefined
+    return row === undefined ? undefined : artifactOf(row)
+  
+    })}
+
   async listByTask(taskId: string): Promise<readonly Artifact[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM artifacts WHERE task_id = ? ORDER BY created_at ASC')
       .all(taskId) as unknown as ArtifactRow[]
     return rows.map(artifactOf)
-  }
+  
+    })}
 
   async save(artifact: Artifact): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO artifacts (
         id, task_id, kind, file_name, bytes, sha256, storage_ref, created_at
@@ -62,5 +72,6 @@ export class SqliteArtifactRepository implements ArtifactRepository {
       artifact.storageRef,
       artifact.createdAt,
     )
-  }
+  
+    })}
 }

@@ -163,7 +163,7 @@ workspace 只读视图不会修改权限。root、home 本身会标记 `leafAuth
 - 默认命令 help/list/status/submit/cancel；
 - 环境配置解析。
 
-当前全仓测试：`pnpm test` **55 files / 218 tests**（以实际输出为准）。
+当前全仓测试：`pnpm test` **55 files / 221 tests**（以实际输出为准）。
 
 ## 7. systemd user service 草案
 

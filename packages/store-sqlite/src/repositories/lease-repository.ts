@@ -1,6 +1,7 @@
 /** SQLite lease implementation. */
 
 import type { DatabaseSync } from 'node:sqlite'
+import type { SqliteDatabaseExecutor } from '../executor.js'
 import type { LeaseRepository, TaskLease } from '@she/core'
 
 interface LeaseRow {
@@ -28,25 +29,36 @@ function leaseOf(row: LeaseRow): TaskLease {
 }
 
 export class SqliteLeaseRepository implements LeaseRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
+  }
+
+  private readonly db: DatabaseSync
 
   async get(id: string): Promise<TaskLease | undefined> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare('SELECT * FROM leases WHERE id = ?').get(id) as LeaseRow | undefined
     return row === undefined ? undefined : leaseOf(row)
-  }
+  
+    })}
 
   async findByTaskId(taskId: string): Promise<TaskLease | undefined> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare('SELECT * FROM leases WHERE task_id = ?').get(taskId) as LeaseRow | undefined
     return row === undefined ? undefined : leaseOf(row)
-  }
+  
+    })}
 
   async listExpired(at: number): Promise<readonly TaskLease[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM leases WHERE expires_at <= ? ORDER BY expires_at ASC')
       .all(at) as unknown as LeaseRow[]
     return rows.map(leaseOf)
-  }
+  
+    })}
 
   async save(lease: TaskLease): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO leases (
         id, task_id, topic_id, owner_id, acquired_at, heartbeat_at, expires_at, ttl_ms
@@ -66,9 +78,12 @@ export class SqliteLeaseRepository implements LeaseRepository {
       lease.expiresAt,
       lease.ttlMs,
     )
-  }
+  
+    })}
 
   async delete(id: string): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare('DELETE FROM leases WHERE id = ?').run(id)
-  }
+  
+    })}
 }

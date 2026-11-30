@@ -8,6 +8,7 @@ import {
   TaskService,
   TopicQueue,
 } from '@she/control'
+import type { EventStore } from '@she/core'
 import { SqliteStore } from '@she/store-sqlite'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -377,6 +378,89 @@ describe('SQLite store', () => {
     const report = store.integrityReport()
     expect(report.ok).toBe(false)
     expect(report.issues).toContainEqual(expect.objectContaining({ check: 'artifacts.task_id', count: 1 }))
+    store.close()
+  })
+
+  it('commits and rolls back multi-repository transactions atomically', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const now = 1_000
+    await store.run(async () => {
+      await store.topics.save({
+        id: 'topic-tx', conversationKey: 'tx', displayNo: '1', title: 'TX', workspaceKey: 'default',
+        status: 'active', activeTaskId: null, createdAt: now, updatedAt: now, lastActiveAt: now,
+      })
+      await store.tasks.save({
+        id: 'task-tx', topicId: 'topic-tx', seq: 1, status: 'queued', priority: 'interactive',
+        risk: 'workspace-write', requestHash: 'hash', requestExcerpt: 'tx', idempotencyKey: null,
+        attachments: [], agentSessionId: null, sandboxName: null, reportArtifactId: null, error: null,
+        createdAt: now, updatedAt: now, startedAt: null, finishedAt: null,
+      })
+      await store.events.append([{
+        eventId: 'event-tx', aggregateType: 'topic', aggregateId: 'topic-tx', type: 'topic.created',
+        occurredAt: now, payload: { topicId: 'topic-tx', conversationKey: 'tx', workspaceKey: 'default', displayNo: '1' },
+      }])
+    })
+    expect(await store.topics.get('topic-tx')).toBeDefined()
+    expect(await store.tasks.get('task-tx')).toBeDefined()
+    expect((await store.events.readAfter(null)).events).toHaveLength(1)
+
+    await expect(store.run(async () => {
+      await store.topics.save({
+        id: 'topic-rollback', conversationKey: 'rollback', displayNo: '2', title: 'Rollback', workspaceKey: 'default',
+        status: 'active', activeTaskId: null, createdAt: now, updatedAt: now, lastActiveAt: now,
+      })
+      throw new Error('rollback')
+    })).rejects.toThrow('rollback')
+    expect(await store.topics.get('topic-rollback')).toBeUndefined()
+    store.close()
+  })
+
+  it('serializes concurrent transactions and allows nested transaction calls', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const order: string[] = []
+    const first = store.run(async () => {
+      order.push('a1')
+      await new Promise(resolve => setTimeout(resolve, 20))
+      await store.transaction(async () => {
+        order.push('nested')
+      })
+      order.push('a2')
+    })
+    const second = store.run(async () => {
+      order.push('b1')
+      order.push('b2')
+    })
+    await Promise.all([first, second])
+    expect(order).toEqual(['a1', 'nested', 'a2', 'b1', 'b2'])
+    store.close()
+  })
+
+  it('rolls back task aggregate writes when event persistence fails', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const failingEvents: EventStore = {
+      append: async () => { throw new Error('event store unavailable') },
+      readAfter: (cursor, limit) => store.events.readAfter(cursor, limit),
+      listByAggregate: (type, id, limit) => store.events.listByAggregate(type, id, limit),
+      bounds: () => store.events.bounds(),
+      pruneBefore: sequence => store.events.pruneBefore(sequence),
+    }
+    const service = new TaskService({
+      clock: { now: () => 1_000 },
+      ids: new SequentialIdGenerator(),
+      topics: store.topics,
+      tasks: store.tasks,
+      artifacts: store.artifacts,
+      requests: store.requests,
+      events: failingEvents,
+      unitOfWork: store,
+    })
+    await expect(service.submit({ conversationKey: 'tx-fail', workspaceKey: 'default', request: 'must rollback' }))
+      .rejects.toThrow('event store unavailable')
+    expect(await store.topics.listAll()).toHaveLength(0)
+    expect(await store.tasks.listAll()).toHaveLength(0)
     store.close()
   })
 

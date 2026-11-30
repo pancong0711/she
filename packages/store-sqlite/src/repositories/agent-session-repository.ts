@@ -1,6 +1,7 @@
 /** SQLite agent-session implementation. */
 
 import type { DatabaseSync } from 'node:sqlite'
+import type { SqliteDatabaseExecutor } from '../executor.js'
 import type { AgentSession, AgentSessionRepository } from '@she/core'
 import { parseJson } from './support.js'
 
@@ -39,47 +40,64 @@ function agentSessionOf(row: AgentSessionRow): AgentSession {
 }
 
 export class SqliteAgentSessionRepository implements AgentSessionRepository {
-  constructor(private readonly db: DatabaseSync) {}
-
-  async get(id: string): Promise<AgentSession | undefined> {
-    const row = this.db.prepare('SELECT * FROM agent_sessions WHERE id = ?').get(id) as AgentSessionRow | undefined
-    return row === undefined ? undefined : agentSessionOf(row)
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
   }
 
+  private readonly db: DatabaseSync
+
+  async get(id: string): Promise<AgentSession | undefined> {
+    return await this.executor.read(async () => {
+    const row = this.db.prepare('SELECT * FROM agent_sessions WHERE id = ?').get(id) as AgentSessionRow | undefined
+    return row === undefined ? undefined : agentSessionOf(row)
+  
+    })}
+
   async listAll(): Promise<readonly AgentSession[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM agent_sessions ORDER BY created_at ASC, id ASC')
       .all() as unknown as AgentSessionRow[]
     return rows.map(agentSessionOf)
-  }
+  
+    })}
 
   async listByTopic(topicId: string): Promise<readonly AgentSession[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM agent_sessions WHERE topic_id = ? ORDER BY created_at ASC')
       .all(topicId) as unknown as AgentSessionRow[]
     return rows.map(agentSessionOf)
-  }
+  
+    })}
 
   async listByAgent(agentId: string): Promise<readonly AgentSession[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM agent_sessions WHERE agent_id = ? ORDER BY created_at ASC')
       .all(agentId) as unknown as AgentSessionRow[]
     return rows.map(agentSessionOf)
-  }
+  
+    })}
 
   async listBySandbox(sandboxName: string): Promise<readonly AgentSession[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM agent_sessions WHERE sandbox_name = ? ORDER BY created_at ASC')
       .all(sandboxName) as unknown as AgentSessionRow[]
     return rows.map(agentSessionOf)
-  }
+  
+    })}
 
   async summarizeByTopic(): Promise<readonly { topicId: string; sessions: number; agents: number }[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare(`
       SELECT topic_id, COUNT(*) AS sessions, COUNT(DISTINCT agent_id) AS agents
       FROM agent_sessions
       GROUP BY topic_id
     `).all() as unknown as { topic_id: string; sessions: number; agents: number }[]
     return rows.map(row => ({ topicId: row.topic_id, sessions: row.sessions, agents: row.agents }))
-  }
+  
+    })}
 
   async save(session: AgentSession): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO agent_sessions (
         id, topic_id, agent_id, adapter_id, sandbox_name, workspace_key,
@@ -113,5 +131,6 @@ export class SqliteAgentSessionRepository implements AgentSessionRepository {
       session.updatedAt,
       session.metadata === undefined ? null : JSON.stringify(session.metadata),
     )
-  }
+  
+    })}
 }

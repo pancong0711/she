@@ -1,6 +1,7 @@
 /** SQLite agent-registration implementation. */
 
 import type { DatabaseSync } from 'node:sqlite'
+import type { SqliteDatabaseExecutor } from '../executor.js'
 import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
 import { parseJson } from './support.js'
 
@@ -51,25 +52,36 @@ function agentRegistrationOf(row: AgentRegistrationRow): AgentRegistration {
 }
 
 export class SqliteAgentRegistrationRepository implements AgentRegistrationRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
+  }
+
+  private readonly db: DatabaseSync
 
   async get(id: string): Promise<AgentRegistration | undefined> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare('SELECT * FROM agent_registrations WHERE id = ?').get(id) as AgentRegistrationRow | undefined
     return row === undefined ? undefined : agentRegistrationOf(row)
-  }
+  
+    })}
 
   async findBySandbox(sandboxName: string): Promise<AgentRegistration | undefined> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare('SELECT * FROM agent_registrations WHERE sandbox_name = ?').get(sandboxName) as AgentRegistrationRow | undefined
     return row === undefined ? undefined : agentRegistrationOf(row)
-  }
+  
+    })}
 
   async listAll(): Promise<readonly AgentRegistration[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM agent_registrations ORDER BY runtime ASC, created_at ASC')
       .all() as unknown as AgentRegistrationRow[]
     return rows.map(agentRegistrationOf)
-  }
+  
+    })}
 
   async save(registration: AgentRegistration): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO agent_registrations (
         id, display_name, kind, adapter_id, runtime, endpoint, sandbox_name,
@@ -115,5 +127,6 @@ export class SqliteAgentRegistrationRepository implements AgentRegistrationRepos
       registration.lastCheckedAt ?? null,
       registration.lastSeenAt ?? null,
     )
-  }
+  
+    })}
 }

@@ -15,6 +15,7 @@ import type {
   TopicConcurrencyPolicy,
   TopicRepository,
   TopicStatus,
+  UnitOfWork,
 } from '@she/core'
 import type {
   CreateAgentSessionRequest,
@@ -45,6 +46,7 @@ export interface TopicManagementDeps {
   readonly events: EventStore
   /** Optional schedule dependency; when present, pausing/archiving a topic also pauses its active schedules. */
   readonly schedules?: ScheduleRepository
+  readonly unitOfWork?: UnitOfWork
 }
 
 const TOPIC_STATUSES = new Set<TopicStatus>(['active', 'paused', 'archived'])
@@ -78,7 +80,12 @@ function changedFields(input: UpdateTopicRequest): readonly string[] {
 export class TopicManagementService {
   constructor(private readonly deps: TopicManagementDeps) {}
 
+  private async atomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
+  }
+
   async createTopic(input: CreateTopicRequest): Promise<Topic> {
+    return await this.atomic(async () => {
     const title = requiredText(input.title, 'title')
     const workspaceKey = requiredText(input.workspaceKey, 'workspaceKey')
     const concurrencyPolicy = input.concurrencyPolicy ?? 'per-session'
@@ -158,9 +165,11 @@ export class TopicManagementService {
     }
     await this.deps.events.append(events)
     return topic
-  }
+  
+    })}
 
   async updateTopic(topicId: string, input: UpdateTopicRequest): Promise<Topic> {
+    return await this.atomic(async () => {
     const current = await this.requireTopic(topicId)
     const fields = changedFields(input)
     if (fields.length === 0) throw new TopicManagementError('invalid_request', 'at least one topic field is required')
@@ -211,9 +220,11 @@ export class TopicManagementService {
       payload: { topicId: current.id, status: persisted.status, changedFields: fields },
     }])
     return persisted
-  }
+  
+    })}
 
   async archiveTopic(topicId: string): Promise<Topic> {
+    return await this.atomic(async () => {
     const current = await this.requireTopic(topicId)
     if (current.status === 'archived') return current
     const now = this.deps.clock.now()
@@ -234,7 +245,8 @@ export class TopicManagementService {
       payload: { topicId: current.id, status: 'archived', changedFields: ['status'] },
     }])
     return next
-  }
+  
+    })}
 
   private async pauseSchedulesForTopic(topicId: string, reason: string, now: number): Promise<void> {
     const schedules = this.deps.schedules
@@ -265,6 +277,7 @@ export class TopicManagementService {
   }
 
   async createBinding(topicId: string, input: CreateConversationBindingRequest): Promise<ConversationBinding> {
+    return await this.atomic(async () => {
     const topic = await this.requireTopic(topicId)
     const conversationKey = requiredText(input.conversationKey, 'conversationKey')
     const channel = optionalText(input.channel) ?? 'unknown'
@@ -304,9 +317,11 @@ export class TopicManagementService {
       },
     }])
     return binding
-  }
+  
+    })}
 
   async unbind(bindingId: string): Promise<ConversationBinding> {
+    return await this.atomic(async () => {
     const binding = await this.deps.bindings.get(bindingId)
     if (binding === undefined) throw new TopicManagementError('not_found', `binding not found: ${bindingId}`)
     if (!binding.active) return binding
@@ -328,9 +343,11 @@ export class TopicManagementService {
       },
     }])
     return next
-  }
+  
+    })}
 
   async createSession(topicId: string, input: CreateAgentSessionRequest): Promise<AgentSession> {
+    return await this.atomic(async () => {
     const topic = await this.requireTopic(topicId)
     const agentId = requiredText(input.agentId, 'agentId')
     const adapterId = optionalText(input.adapterId) ?? agentId
@@ -365,25 +382,30 @@ export class TopicManagementService {
       payload: { sessionId: session.id, topicId: topic.id, agentId, state },
     }])
     return session
-  }
+  
+    })}
 
   async resumeSession(sessionId: string): Promise<AgentSession> {
+    return await this.atomic(async () => {
     const session = await this.requireSession(sessionId)
     if (session.state === 'busy' || session.state === 'starting') {
       throw new TopicManagementError('invalid_transition', `cannot resume session in state ${session.state}`)
     }
     if (session.state === 'ready' || session.state === 'idle') return session
     return await this.updateSessionState(session, 'idle')
-  }
+  
+    })}
 
   async closeSession(sessionId: string): Promise<AgentSession> {
+    return await this.atomic(async () => {
     const session = await this.requireSession(sessionId)
     if (session.state === 'closed') return session
     if (session.state === 'busy' || session.state === 'starting') {
       throw new TopicManagementError('invalid_transition', `cannot close session in state ${session.state}`)
     }
     return await this.updateSessionState(session, 'closed')
-  }
+  
+    })}
 
   private async updateSessionState(session: AgentSession, state: AgentSession['state']): Promise<AgentSession> {
     const now = this.deps.clock.now()

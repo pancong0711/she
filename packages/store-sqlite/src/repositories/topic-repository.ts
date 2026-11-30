@@ -1,6 +1,7 @@
 /** SQLite topic implementation. */
 
 import type { DatabaseSync } from 'node:sqlite'
+import type { SqliteDatabaseExecutor } from '../executor.js'
 import type { Topic, TopicConcurrencyPolicy, TopicRepository, TopicStatus } from '@she/core'
 import { parseJson } from './support.js'
 
@@ -41,40 +42,55 @@ function topicOf(row: TopicRow): Topic {
 }
 
 export class SqliteTopicRepository implements TopicRepository {
-  constructor(private readonly db: DatabaseSync) {}
-
-  async get(id: string): Promise<Topic | undefined> {
-    const row = this.db.prepare('SELECT * FROM topics WHERE id = ?').get(id) as TopicRow | undefined
-    return row === undefined ? undefined : topicOf(row)
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
   }
 
+  private readonly db: DatabaseSync
+
+  async get(id: string): Promise<Topic | undefined> {
+    return await this.executor.read(async () => {
+    const row = this.db.prepare('SELECT * FROM topics WHERE id = ?').get(id) as TopicRow | undefined
+    return row === undefined ? undefined : topicOf(row)
+  
+    })}
+
   async findActiveByConversation(conversationKey: string): Promise<Topic | undefined> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare(
       "SELECT * FROM topics WHERE conversation_key = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1",
     ).get(conversationKey) as TopicRow | undefined
     return row === undefined ? undefined : topicOf(row)
-  }
+  
+    })}
 
   async listByConversation(conversationKey: string): Promise<readonly Topic[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare(
       'SELECT * FROM topics WHERE conversation_key = ? ORDER BY created_at ASC',
     ).all(conversationKey) as unknown as TopicRow[]
     return rows.map(topicOf)
-  }
+  
+    })}
 
   async listAll(): Promise<readonly Topic[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM topics ORDER BY created_at ASC').all() as unknown as TopicRow[]
     return rows.map(topicOf)
-  }
+  
+    })}
 
   async nextDisplayNo(conversationKey: string): Promise<string> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare(
       'SELECT COALESCE(MAX(CAST(display_no AS INTEGER)), 0) + 1 AS next FROM topics WHERE conversation_key = ?',
     ).get(conversationKey) as { next: number }
     return String(row.next)
-  }
+  
+    })}
 
   async save(topic: Topic): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO topics (
         id, conversation_key, display_no, title, workspace_key, status,
@@ -110,5 +126,6 @@ export class SqliteTopicRepository implements TopicRepository {
       topic.concurrencyPolicy ?? null,
       topic.tags === undefined ? null : JSON.stringify(topic.tags),
     )
-  }
+  
+    })}
 }

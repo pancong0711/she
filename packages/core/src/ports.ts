@@ -7,6 +7,11 @@ export interface Clock {
   now(): number
 }
 
+/** Execute a business operation atomically across repositories. */
+export interface UnitOfWork {
+  run<T>(fn: () => Promise<T>): Promise<T>
+}
+
 export interface IdGenerator {
   next(prefix: string): string
 }

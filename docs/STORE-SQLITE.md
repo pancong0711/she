@@ -182,7 +182,16 @@ It checks:
 
 This is a diagnostic, not a foreign-key constraint.
 
-Naive `BEGIN/COMMIT` around multiple async repository calls is intentionally avoided because
-the `DatabaseSync` connection is shared and other async requests can interleave at await
-boundaries. The planned transaction executor and repository migration are documented in
-`docs/ADR-0003-sqlite-unit-of-work.md`.
+`packages/store-sqlite/src/executor.ts` now provides serialized SQLite execution and
+async-local transaction context. `SqliteStore` implements `UnitOfWork`:
+
+```ts
+await store.run(async () => {
+  await store.topics.save(topic)
+  await store.tasks.save(task)
+  await store.events.append(events)
+})
+```
+
+All repositories use the same executor. Nested repository calls inside a transaction reuse the
+same transaction. See `docs/ADR-0003-sqlite-unit-of-work.md`.

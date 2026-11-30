@@ -218,22 +218,26 @@ packages/store-sqlite/src/repositories/
 - Task/Schedule SQL `LIMIT/OFFSET` 分页；
 - Session/Task 的 `summarizeByTopic()` 聚合，Topic 列表不再加载全部历史行。
 
-当前补偿控制：
+已实现：
 
-- Task idempotency；
-- Schedule occurrence claim；
-- scheduler/task lease；
+- `SqliteDatabaseExecutor`：async mutex + AsyncLocalStorage context；
+- `SqliteStore` 实现 `UnitOfWork`；
+- 全部 repository 使用 executor；
+- TaskService / TopicManagementService / TaskSubmissionService / ScheduleService 接入 UnitOfWork；
+- transaction 内 EventStore.append 不重复 BEGIN；
+- commit/rollback、并发串行化、nested transaction 测试；
 - `SqliteStore.integrityReport()`；
 - `GET /v1/admin/store-integrity`；
 - CLI `she store integrity`。
 
-下一阶段必须同时处理：
+下一阶段：
 
-- `SqliteDatabaseExecutor` + UnitOfWork；
+- worker/TopicQueue 多仓库写入接入 UnitOfWork；
 - foreign keys / aggregate invariants；
 - schema migration 目录化；
 - migration upgrade tests；
-- backup/export。
+- backup/export；
+- 慢事务观测。
 
 事务设计见 `docs/ADR-0003-sqlite-unit-of-work.md`。
 

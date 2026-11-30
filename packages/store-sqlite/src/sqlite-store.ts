@@ -36,9 +36,11 @@ import type {
   TopicConcurrencyPolicy,
   TopicRepository,
   TopicStatus,
+  UnitOfWork,
 } from '@she/core'
 import { eventCursor, parseEventCursor } from '@she/core'
 import { SQLITE_STORE_MIGRATIONS } from './schema.js'
+import { SqliteDatabaseExecutor } from './executor.js'
 import {
   SqliteAgentRegistrationRepository,
   SqliteAgentSessionRepository,
@@ -93,7 +95,7 @@ function applyMigrations(db: DatabaseSync): void {
  * Opening the store applies idempotent schema migrations. Call `close()` before
  * reopening the same file in tests or service shutdown paths.
  */
-export class SqliteStore {
+export class SqliteStore implements UnitOfWork {
   readonly topics: TopicRepository
   readonly conversationBindings: ConversationBindingRepository
   readonly agentRegistrations: AgentRegistrationRepository
@@ -107,19 +109,31 @@ export class SqliteStore {
   readonly requests: TaskRequestStore
   readonly events: EventStore
 
+  private readonly executor: SqliteDatabaseExecutor
+
   private constructor(private readonly db: DatabaseSync) {
-    this.topics = new SqliteTopicRepository(db)
-    this.conversationBindings = new SqliteConversationBindingRepository(db)
-    this.agentRegistrations = new SqliteAgentRegistrationRepository(db)
-    this.agentSessions = new SqliteAgentSessionRepository(db)
-    this.tasks = new SqliteTaskRepository(db)
-    this.artifacts = new SqliteArtifactRepository(db)
-    this.leases = new SqliteLeaseRepository(db)
-    this.schedules = new SqliteScheduleRepository(db)
-    this.scheduleRuns = new SqliteScheduleRunRepository(db)
-    this.schedulerLeases = new SqliteSchedulerLeaseRepository(db)
-    this.requests = new SqliteTaskRequestStore(db)
-    this.events = new SqliteEventStore(db)
+    this.executor = new SqliteDatabaseExecutor(db)
+    this.topics = new SqliteTopicRepository(this.executor)
+    this.conversationBindings = new SqliteConversationBindingRepository(this.executor)
+    this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
+    this.agentSessions = new SqliteAgentSessionRepository(this.executor)
+    this.tasks = new SqliteTaskRepository(this.executor)
+    this.artifacts = new SqliteArtifactRepository(this.executor)
+    this.leases = new SqliteLeaseRepository(this.executor)
+    this.schedules = new SqliteScheduleRepository(this.executor)
+    this.scheduleRuns = new SqliteScheduleRunRepository(this.executor)
+    this.schedulerLeases = new SqliteSchedulerLeaseRepository(this.executor)
+    this.requests = new SqliteTaskRequestStore(this.executor)
+    this.events = new SqliteEventStore(this.executor)
+  }
+
+  /** Execute multiple repository operations atomically on this store. */
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    return await this.executor.transaction(fn)
+  }
+
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    return await this.executor.transaction(fn)
   }
 
   static open(path: string): SqliteStore {

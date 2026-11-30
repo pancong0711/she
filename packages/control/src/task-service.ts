@@ -19,6 +19,7 @@ import {
   type TaskRisk,
   type TaskStatus,
   type TaskTransitionPatch,
+  type UnitOfWork,
   type Topic,
   type TopicRepository,
 } from '@she/core'
@@ -83,6 +84,7 @@ export interface TaskServiceDeps {
   readonly artifacts: ArtifactRepository
   readonly requests: TaskRequestStore
   readonly events: EventStore
+  readonly unitOfWork?: UnitOfWork
 }
 
 function excerptTwenty(raw: string): string {
@@ -96,7 +98,12 @@ function hashRequest(raw: string): string {
 export class TaskService {
   constructor(private readonly deps: TaskServiceDeps) {}
 
+  private async atomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
+  }
+
   async submit(input: SubmitTaskInput): Promise<SubmitTaskResult> {
+    return await this.atomic(async () => {
     const request = input.request
     if (request.trim() === '') throw new TaskServiceError('invalid_request', 'task request must not be empty')
     const explicitTopicId = input.topicId?.trim() || undefined
@@ -222,7 +229,8 @@ export class TaskService {
       events: stored,
       deduplicated: false,
     }
-  }
+  
+    })}
 
   async getTask(taskId: string): Promise<Task | undefined> {
     return this.deps.tasks.get(taskId)
@@ -240,13 +248,15 @@ export class TaskService {
   }
 
   async cancelTask(taskId: string, reason?: string): Promise<CancelTaskResult> {
+    return await this.atomic(async () => {
     const task = await this.deps.tasks.get(taskId)
     if (task === undefined) throw new TaskServiceError('not_found', `task not found: ${taskId}`)
     if (!canTransitionTask(task.status, 'cancelled')) {
       throw new TaskServiceError('invalid_transition', `cannot cancel task in status ${task.status}`)
     }
     return this.transitionTask(task, 'cancelled', reason)
-  }
+  
+    })}
 
   async transitionTask(
     taskOrId: Task | string,
@@ -254,6 +264,7 @@ export class TaskService {
     reason?: string,
     patch: TaskTransitionPatch = {},
   ): Promise<CancelTaskResult> {
+    return await this.atomic(async () => {
     const task = typeof taskOrId === 'string' ? await this.deps.tasks.get(taskOrId) : taskOrId
     if (task === undefined) throw new TaskServiceError('not_found', `task not found: ${taskOrId}`)
     if (!canTransitionTask(task.status, to)) {
@@ -292,7 +303,8 @@ export class TaskService {
       }
     }
     return { topic: updatedTopic, task: next, event: stored[0] }
-  }
+  
+    })}
 }
 
 export class SystemClock implements Clock {

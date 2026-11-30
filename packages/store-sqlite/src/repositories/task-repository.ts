@@ -1,6 +1,7 @@
 /** SQLite Task repository. */
 
 import type { DatabaseSync } from 'node:sqlite'
+import type { SqliteDatabaseExecutor } from '../executor.js'
 import type { Task, TaskPriority, TaskRepository, TaskRisk, TaskStatus } from '@she/core'
 import { parseJson, type SqlValue } from './support.js'
 
@@ -59,31 +60,44 @@ function taskOf(row: TaskRow): Task {
 }
 
 export class SqliteTaskRepository implements TaskRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly executor: SqliteDatabaseExecutor) {
+    this.db = executor.db
+  }
+
+  private readonly db: DatabaseSync
 
   async get(id: string): Promise<Task | undefined> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as TaskRow | undefined
     return row === undefined ? undefined : taskOf(row)
-  }
+  
+    })}
 
   async findByIdempotencyKey(key: string): Promise<Task | undefined> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare('SELECT * FROM tasks WHERE idempotency_key = ?').get(key) as TaskRow | undefined
     return row === undefined ? undefined : taskOf(row)
-  }
+  
+    })}
 
   async listByTopic(topicId: string): Promise<readonly Task[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM tasks WHERE topic_id = ? ORDER BY seq ASC')
       .all(topicId) as unknown as TaskRow[]
     return rows.map(taskOf)
-  }
+  
+    })}
 
   async listAll(): Promise<readonly Task[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM tasks ORDER BY created_at ASC, topic_id ASC, seq ASC')
       .all() as unknown as TaskRow[]
     return rows.map(taskOf)
-  }
+  
+    })}
 
   async listPage(query: { readonly topicId?: string; readonly status?: TaskStatus; readonly limit: number; readonly offset: number }): Promise<readonly Task[]> {
+    return await this.executor.read(async () => {
     const clauses: string[] = []
     const params: SqlValue[] = []
     if (query.topicId !== undefined) { clauses.push('topic_id = ?'); params.push(query.topicId) }
@@ -93,9 +107,11 @@ export class SqliteTaskRepository implements TaskRepository {
       `SELECT * FROM tasks ${where} ORDER BY created_at DESC, seq DESC LIMIT ? OFFSET ?`,
     ).all(...params, query.limit, query.offset) as unknown as TaskRow[]
     return rows.map(taskOf)
-  }
+  
+    })}
 
   async summarizeByTopic(): Promise<readonly { topicId: string; total: number; running: number }[]> {
+    return await this.executor.read(async () => {
     const rows = this.db.prepare(`
       SELECT topic_id, COUNT(*) AS total,
         SUM(CASE WHEN status IN ('dispatching', 'submitted', 'running') THEN 1 ELSE 0 END) AS running
@@ -103,16 +119,20 @@ export class SqliteTaskRepository implements TaskRepository {
       GROUP BY topic_id
     `).all() as unknown as { topic_id: string; total: number; running: number }[]
     return rows.map(row => ({ topicId: row.topic_id, total: row.total, running: row.running }))
-  }
+  
+    })}
 
   async nextSeq(topicId: string): Promise<number> {
+    return await this.executor.read(async () => {
     const row = this.db.prepare(
       'SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM tasks WHERE topic_id = ?',
     ).get(topicId) as { next: number }
     return row.next
-  }
+  
+    })}
 
   async save(task: Task): Promise<void> {
+    return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO tasks (
         id, topic_id, seq, status, priority, risk, request_hash, request_excerpt,
@@ -162,5 +182,6 @@ export class SqliteTaskRepository implements TaskRepository {
       task.laneKey ?? null,
       task.sessionMode ?? null,
     )
-  }
+  
+    })}
 }

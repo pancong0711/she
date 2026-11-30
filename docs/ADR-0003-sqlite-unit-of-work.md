@@ -1,7 +1,7 @@
 # ADR-0003：SQLite Unit-of-Work 与完整性边界
 
 > 日期：2026-11-30
-> 状态：Accepted，基础诊断已实现；事务执行器待实现
+> 状态：Accepted，SqliteDatabaseExecutor 与 UnitOfWork 基础实现已完成
 > 关联：
 > - `docs/STORE-SQLITE.md`
 > - `docs/ARCHITECTURE.md`
@@ -48,11 +48,11 @@ db.exec('COMMIT')
 
 因此不能为了“看起来有事务”而直接使用 naive BEGIN/COMMIT。
 
-## 3. 目标设计
+## 3. 已实现设计
 
-### 3.1 SqliteDatabaseExecutor
+### 3.1 SqliteDatabaseExecutor（已实现）
 
-引入统一 SQLite 执行器：
+`packages/store-sqlite/src/executor.ts` 已实现统一 SQLite 执行器：
 
 ```ts
 interface SqliteDatabaseExecutor {
@@ -62,17 +62,17 @@ interface SqliteDatabaseExecutor {
 }
 ```
 
-实现要求：
+实现结果：
 
-- 使用一个全局 async mutex 串行化写操作；
-- 使用 `AsyncLocalStorage` 识别当前是否处于 transaction context；
-- transaction 内部写操作复用当前 context，不重复加锁；
-- transaction 外写操作等待当前 transaction 完成；
-- rollback 必须覆盖 transaction context 内所有 await；
-- 读操作可选择在 transaction 内直读，外读使用快照/串行策略；
-- 禁止在 transaction 内启动另一个独立 transaction，除非实现 savepoint。
+- async mutex 串行化 read/write/transaction；
+- `AsyncLocalStorage` 持有 execution context；
+- transaction context 内嵌套 repository 调用不会重复加锁；
+- 普通 read/write context 内调用其他 repository 方法也不会死锁；
+- transaction 内部再次 `store.run()` 复用外层事务；
+- 异常抛出时执行 `ROLLBACK`；
+- `EventStore.append()` 和 scheduler lease claim 在已有事务中不重复 `BEGIN`。
 
-### 3.2 Repository 改造
+### 3.2 Repository 改造（已完成）
 
 所有 repository 构造函数改为接收 `SqliteDatabaseExecutor`，而不是裸 `DatabaseSync`：
 
@@ -83,20 +83,22 @@ SqliteScheduleRepository(executor)
 ...
 ```
 
-每个方法：
+每个方法使用 executor 的 read/write context：
 
 ```ts
 async save(task) {
-  return await this.executor.write(() => {
+  return await this.executor.write(async () => {
     this.db.prepare(...).run(...)
   })
 }
 ```
 
-### 3.3 Application Service 使用
+`SqliteStore` 已实现 `UnitOfWork.run()`，并在构造 repository 时共享单例 executor。
 
-`TaskService`、`ScheduleService`、`TopicManagementService` 等 application service 增加可选
-`unitOfWork` 依赖，在需要原子性的命令中包裹：
+### 3.3 Application Service 使用（已完成首版）
+
+`TaskService`、`TopicManagementService`、`TaskSubmissionService`、`ScheduleService`
+已接入可选 `unitOfWork`，在命令方法中包裹：
 
 ```ts
 return await this.deps.unitOfWork.run(async () => {
@@ -110,7 +112,7 @@ return await this.deps.unitOfWork.run(async () => {
 
 ## 4. 当前补偿控制
 
-在事务执行器落地前，系统已具备：
+除 UnitOfWork 外，系统仍保留：
 
 - Task idempotency key；
 - Schedule occurrence unique claim；
@@ -139,14 +141,23 @@ leases.task_id
 
 输出只包含计数和检查项，不修改数据。
 
-## 6. 后续步骤
+## 6. 当前测试与后续步骤
 
-1. 实现 `SqliteDatabaseExecutor`；
-2. repository 全部改为 executor；
-3. 增加 transaction context 并发测试；
-4. 为 TaskService/ScheduleService 接入 UnitOfWork；
-5. 评估 foreign keys / triggers；
-6. 增加数据库备份/恢复与 migration 升级测试。
+已增加：
+
+- commit/rollback 测试；
+- 并发 transaction 串行化测试；
+- nested transaction 测试；
+- EventStore.append 在 transaction 内工作；
+- TaskService 在 event 持久化失败时完整回滚 topic/task 写入；
+- scheduler lease 与 schedule run claim 回归测试。
+
+后续：
+
+1. 为 worker/TopicQueue 的多仓库写入补齐 UnitOfWork；
+2. 评估 foreign keys / triggers；
+3. 增加数据库备份/恢复与 migration 升级测试；
+4. 为长事务增加耗时观测与慢事务告警。
 
 ## 7. 决策
 
