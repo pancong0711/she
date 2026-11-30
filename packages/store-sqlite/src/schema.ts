@@ -255,4 +255,72 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       );
     `,
   },
+  {
+    version: 6,
+    name: 'aggregate relationship triggers',
+    sql: `
+      CREATE TRIGGER IF NOT EXISTS trg_tasks_topic_insert
+      BEFORE INSERT ON tasks
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'tasks.topic_id references missing topic'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_tasks_topic_update
+      BEFORE UPDATE OF topic_id ON tasks
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'tasks.topic_id references missing topic'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_agent_sessions_topic_insert
+      BEFORE INSERT ON agent_sessions
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'agent_sessions.topic_id references missing topic'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_agent_sessions_topic_update
+      BEFORE UPDATE OF topic_id ON agent_sessions
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'agent_sessions.topic_id references missing topic'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_bindings_topic_insert
+      BEFORE INSERT ON conversation_bindings
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'conversation_bindings.topic_id references missing topic'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_bindings_topic_update
+      BEFORE UPDATE OF topic_id ON conversation_bindings
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'conversation_bindings.topic_id references missing topic'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_schedules_topic_insert
+      BEFORE INSERT ON schedules
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'schedules.topic_id references missing topic'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_schedules_topic_update
+      BEFORE UPDATE OF topic_id ON schedules
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'schedules.topic_id references missing topic'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_schedule_runs_schedule_insert
+      BEFORE INSERT ON schedule_runs
+      WHEN NOT EXISTS (SELECT 1 FROM schedules WHERE id = NEW.schedule_id)
+      BEGIN SELECT RAISE(ABORT, 'schedule_runs.schedule_id references missing schedule'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_schedule_runs_schedule_update
+      BEFORE UPDATE OF schedule_id ON schedule_runs
+      WHEN NOT EXISTS (SELECT 1 FROM schedules WHERE id = NEW.schedule_id)
+      BEGIN SELECT RAISE(ABORT, 'schedule_runs.schedule_id references missing schedule'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_artifacts_task_insert
+      BEFORE INSERT ON artifacts
+      WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE id = NEW.task_id)
+      BEGIN SELECT RAISE(ABORT, 'artifacts.task_id references missing task'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_artifacts_task_update
+      BEFORE UPDATE OF task_id ON artifacts
+      WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE id = NEW.task_id)
+      BEGIN SELECT RAISE(ABORT, 'artifacts.task_id references missing task'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_leases_task_insert
+      BEFORE INSERT ON leases
+      WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE id = NEW.task_id)
+      BEGIN SELECT RAISE(ABORT, 'leases.task_id references missing task'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_leases_task_update
+      BEFORE UPDATE OF task_id ON leases
+      WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE id = NEW.task_id)
+      BEGIN SELECT RAISE(ABORT, 'leases.task_id references missing task'); END;
+    `,
+  },
 ]

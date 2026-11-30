@@ -195,3 +195,28 @@ await store.run(async () => {
 
 All repositories use the same executor. Nested repository calls inside a transaction reuse the
 same transaction. See `docs/ADR-0003-sqlite-unit-of-work.md`.
+
+
+## Relationship invariants
+
+Schema v6 adds trigger-based aggregate relationship checks for:
+
+- tasks.topic_id；
+- agent_sessions.topic_id；
+- conversation_bindings.topic_id；
+- schedules.topic_id；
+- schedule_runs.schedule_id；
+- artifacts.task_id；
+- leases.task_id。
+
+Existing legacy orphan rows are not deleted by migration; `integrityReport()` detects them.
+New writes that violate a relationship are rejected by SQLite.
+
+## Transaction observability and backup
+
+- `SHE_SLOW_TRANSACTION_MS` controls the slow transaction threshold.
+- `GET /v1/admin/store-stats` returns transaction counts and slow stats.
+- `she store stats` prints the same report.
+- `POST /v1/admin/store-backup` creates a consistent `VACUUM INTO` backup under the state backup directory.
+- `she store backup` triggers the backup through the control-plane.
+- v5 → v6 populated migration is covered by tests.

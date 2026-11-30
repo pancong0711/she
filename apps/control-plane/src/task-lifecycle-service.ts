@@ -7,6 +7,7 @@ import type {
   TaskRepository,
   TaskRequestStore,
   TopicRepository,
+  UnitOfWork,
 } from '@she/core'
 import { TaskService, TopicManagementError } from '@she/control'
 import { TASK_TERMINAL_STATUSES } from '@she/core'
@@ -31,10 +32,15 @@ export interface TaskLifecycleDeps {
   readonly requests: TaskRequestStore
   readonly events: EventStore
   readonly cancelRunningTask?: (taskId: string, reason: string) => void
+  readonly unitOfWork?: UnitOfWork
 }
 
 export class TaskLifecycleService {
   constructor(private readonly deps: TaskLifecycleDeps) {}
+
+  private async atomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
+  }
 
   async list(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}): Promise<readonly GatewayTaskSnapshot[]> {
     const limit = query.limit ?? 200
@@ -88,6 +94,7 @@ export class TaskLifecycleService {
   }
 
   async cancel(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView> {
+    return await this.atomic(async () => {
     const task = await this.deps.tasks.get(taskId)
     if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
     const reason = input.reason?.trim() || 'api cancel'
@@ -96,9 +103,11 @@ export class TaskLifecycleService {
     const detail = await this.get(taskId)
     if (detail === undefined) throw new TopicManagementError('not_found', `task disappeared after cancel: ${taskId}`)
     return detail
+    })
   }
 
   async retry(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse> {
+    return await this.atomic(async () => {
     const task = await this.deps.tasks.get(taskId)
     if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
     if (!TASK_TERMINAL_STATUSES.has(task.status)) {
@@ -117,6 +126,7 @@ export class TaskLifecycleService {
       sessionMode: input.sessionMode ?? 'new',
       ...(input.title === undefined ? {} : { title: input.title }),
       idempotencyKey: `retry:${task.id}:${Date.now().toString(36)}`,
+    })
     })
   }
 }

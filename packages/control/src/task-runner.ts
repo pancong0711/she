@@ -20,6 +20,7 @@ import {
   type TaskStatus,
   type TaskTransitionPatch,
   type Topic,
+  type UnitOfWork,
 } from '@she/core'
 import { TaskService, type TaskServiceDeps } from './task-service.js'
 import { TopicQueue, type TopicQueueDeps, type TopicQueueOptions } from './topic-queue.js'
@@ -95,6 +96,10 @@ export class TaskRunner {
   ) {
     this.taskService = new TaskService(deps)
     this.queue = new TopicQueue(deps, options)
+  }
+
+  private async atomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
   }
 
   /**
@@ -369,21 +374,23 @@ export class TaskRunner {
         storageRef: relative,
         createdAt: now,
       }
-      await this.deps.artifacts.save(artifact)
-      await this.deps.events.append([{
-        eventId: this.deps.ids.next('event'),
-        aggregateType: 'artifact',
-        aggregateId: artifact.id,
-        type: 'artifact.created',
-        occurredAt: now,
-        payload: {
-          artifactId: artifact.id,
-          taskId: artifact.taskId,
-          kind: artifact.kind,
-          fileName: artifact.fileName,
-          bytes: artifact.bytes,
-        },
-      }])
+      await this.atomic(async () => {
+        await this.deps.artifacts.save(artifact)
+        await this.deps.events.append([{
+          eventId: this.deps.ids.next('event'),
+          aggregateType: 'artifact',
+          aggregateId: artifact.id,
+          type: 'artifact.created',
+          occurredAt: now,
+          payload: {
+            artifactId: artifact.id,
+            taskId: artifact.taskId,
+            kind: artifact.kind,
+            fileName: artifact.fileName,
+            bytes: artifact.bytes,
+          },
+        }])
+      })
       return artifact.id
     } catch {
       return undefined

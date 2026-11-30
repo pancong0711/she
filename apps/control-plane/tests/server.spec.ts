@@ -290,6 +290,8 @@ async function harness() {
     artifactRoot,
     requestShutdown: () => { shutdownCalls += 1 },
     storeIntegrity: () => ({ ok: true, checkedAt: 1_700_000_000_000, issues: [] }),
+    storeStats: () => ({ total: 2, committed: 1, rolledBack: 1, slow: 0, maxDurationMs: 3 }),
+    backupStore: () => ({ path: '/tmp/she-backup.db', bytes: 123, createdAt: 1_700_000_000_000 }),
     eventPollIntervalMs: 5,
     heartbeatIntervalMs: 10_000,
     clock: { now: () => 1_700_000_000_000 },
@@ -513,9 +515,11 @@ describe('control-plane gateway.v1 server', () => {
     await expect(client.schedules({ limit: 501 })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
-  it('exposes read-only store integrity diagnostics', async () => {
+  it('exposes read-only store integrity and transaction stats diagnostics', async () => {
     const { client } = await harness()
     await expect(client.storeIntegrity()).resolves.toMatchObject({ ok: true, issues: [] })
+    await expect(client.storeStats()).resolves.toMatchObject({ total: 2, committed: 1, rolledBack: 1 })
+    await expect(client.storeBackup()).resolves.toMatchObject({ path: '/tmp/she-backup.db', bytes: 123 })
   })
 
 })

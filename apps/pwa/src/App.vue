@@ -9,9 +9,11 @@ import DashboardPage from './pages/DashboardPage.vue'
 import TopicsPage from './pages/TopicsPage.vue'
 import TasksPage from './pages/TasksPage.vue'
 import AgentsPage from './pages/AgentsPage.vue'
+import PackagesPage from './pages/PackagesPage.vue'
 import SandboxToolsPanel from './components/SandboxToolsPanel.vue'
 import { SANDBOX_RECIPE_PLACEHOLDER, sandboxBootstrapPollAttempts, sandboxCommandForCreate } from './sandbox'
 import { parseHashRoute as parseRouteHash, routeHash, type DeepLinkRoute } from './route'
+import { dockerInstallSources, selectedDockerInstallSource, selectedPlatformDockerSteps } from './package-helpers'
 import { extractAgentReportText } from './chat'
 import type { AgentInstanceView, AgentRuntimeStatus, AgentSessionView, ArtifactListItem, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView } from '@she/protocol'
 import {
@@ -44,7 +46,6 @@ import {
   loadCompanionHealth,
   loadHomeStatus,
   loadCoreStatus,
-  loadPackages,
   loadPlatformStatus,
   loadPreflight,
   loadSandboxAgentRecipes,
@@ -85,7 +86,6 @@ import {
   type HomeRelocationReport,
   type JobEvent,
   type JobSummary,
-  type PackageInfo,
   type PackageInstallAlternative,
   type PackageInstallInfo,
   type PackageInstallStep,
@@ -209,9 +209,6 @@ const coreActionMessage = ref('')
 const coreManifestUrl = ref(DEFAULT_CORE_MANIFEST_URL)
 const coreUpdateCheck = ref<CoreUpdateCheck | null>(null)
 const coreUpdateError = ref('')
-const packages = ref<readonly PackageInfo[]>([])
-const packageError = ref('')
-const copiedPackageId = ref('')
 const copiedDockerGuide = ref(false)
 const sandboxRecipeCopied = ref(false)
 const copiedInstallAlternative = ref('')
@@ -370,13 +367,12 @@ async function refreshLive(): Promise<void> {
 
 async function refresh(): Promise<void> {
   loading.value = true
-  const [snapshotResult, topicsResult, sandboxResult, companionResult, coreStatusResult, packageResult, workerConfigResult, preflightResult, agentRuntimeResult, agentRegistryResult, platformResult, autostartResult, sandboxPreferencesResult, workspaceResult] = await Promise.allSettled([
+  const [snapshotResult, topicsResult, sandboxResult, companionResult, coreStatusResult, workerConfigResult, preflightResult, agentRuntimeResult, agentRegistryResult, platformResult, autostartResult, sandboxPreferencesResult, workspaceResult] = await Promise.allSettled([
     loadSnapshot(),
     loadTopics(),
     loadSandboxes(),
     loadCompanionHealth(),
     loadCoreStatus(),
-    loadPackages(),
     loadWorkerConfig(),
     loadPreflight(),
     loadAgentRuntime(),
@@ -428,13 +424,6 @@ async function refresh(): Promise<void> {
   } else {
     coreStatus.value = null
     coreError.value = coreStatusResult.reason instanceof Error ? coreStatusResult.reason.message : String(coreStatusResult.reason)
-  }
-  if (packageResult.status === 'fulfilled') {
-    packages.value = packageResult.value
-    packageError.value = ''
-  } else {
-    packages.value = []
-    packageError.value = packageResult.reason instanceof Error ? packageResult.reason.message : String(packageResult.reason)
   }
   if (preflightResult.status === 'fulfilled') {
     preflight.value = preflightResult.value
@@ -1221,54 +1210,6 @@ function jobEventText(event: JobEvent): string {
   return `done: ${event.status} (exit ${String(event.exitCode)})`
 }
 
-function packageStateClass(item: PackageInfo): string {
-  if (['missing', 'unsupported', 'not-installed'].includes(item.state)) return 'failed'
-  if (item.state.startsWith('ready') || item.state === 'installed') return 'succeeded'
-  return 'warn'
-}
-
-interface DockerInstallSource {
-  readonly id: string
-  readonly label: string
-  readonly steps: readonly PackageInstallStep[]
-}
-
-function dockerInstallSources(install: PackageInstallInfo): readonly DockerInstallSource[] {
-  return [
-    { id: 'official', label: 'Docker 官方源（download.docker.com）', steps: install.steps ?? [] },
-    ...(install.alternatives ?? []).map((alternative, index) => ({
-      id: `mirror-${index}`,
-      label: alternative.label,
-      steps: alternative.steps,
-    })),
-  ]
-}
-
-function selectedDockerInstallSource(install: PackageInstallInfo): DockerInstallSource {
-  const sources = dockerInstallSources(install)
-  return sources.find(source => source.id === selectedDockerSource.value) ?? sources[0]!
-}
-
-function displayInstallSteps(item: PackageInfo): readonly PackageInstallStep[] {
-  const install = packageInstall(item)
-  if (item.id === 'docker-runtime') return selectedDockerInstallSource(install).steps
-  return install.steps ?? []
-}
-
-function selectedPlatformDockerSteps(): readonly PackageInstallStep[] {
-  const install = platformStatus.value?.docker.install
-  return install === undefined ? [] : selectedDockerInstallSource(install).steps
-}
-
-function packageInstall(item: PackageInfo): PackageInstallInfo {
-  return item.install ?? {
-    mode: item.management,
-    title: '安装/修复说明',
-    commands: [],
-    note: `当前本地 companion ${companion.value?.version ?? 'unknown'} 低于 PWA 期望的 ${COMPANION_MIN_VERSION}，因此 /api/packages 没有返回 install 字段。旧进程仍在运行；升级文件并不会自动替换它。`,
-  }
-}
-
 async function copyInstallAlternative(key: string, alternative: PackageInstallAlternative): Promise<void> {
   try {
     await navigator.clipboard.writeText(alternative.steps.map(step => step.command).join('\n'))
@@ -1282,7 +1223,7 @@ async function copyInstallAlternative(key: string, alternative: PackageInstallAl
 }
 
 async function copyDockerGuideCommands(): Promise<void> {
-  const steps = selectedPlatformDockerSteps()
+  const steps = selectedPlatformDockerSteps(platformStatus.value, selectedDockerSource.value)
   const commands = steps.length > 0 ? steps.map(step => step.command) : (platformStatus.value?.docker.install?.commands ?? [])
   if (commands.length === 0) return
   try {
@@ -1294,18 +1235,6 @@ async function copyDockerGuideCommands(): Promise<void> {
   }
 }
 
-async function copyPackageCommands(item: PackageInfo): Promise<void> {
-  try {
-    const steps = displayInstallSteps(item)
-    await navigator.clipboard.writeText((steps.length > 0 ? steps.map(step => step.command) : packageInstall(item).commands).join('\n'))
-    copiedPackageId.value = item.id
-    setTimeout(() => {
-      if (copiedPackageId.value === item.id) copiedPackageId.value = ''
-    }, 1500)
-  } catch {
-    copiedPackageId.value = ''
-  }
-}
 
 function relativeTime(at?: number): string {
   if (at === undefined) return '-'
@@ -2498,160 +2427,14 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <section v-else-if="active === 'packages'" class="packages-page">
-        <div v-if="companionOutdated" class="alert companion-outdated-alert">
-          <strong>Packages 数据来自旧 companion，安装方法不可用</strong>
-          <p>
-            当前本地 companion：<b>{{ companion?.version ?? 'unknown' }}</b>，
-            PWA 期望至少：<b>{{ COMPANION_MIN_VERSION }}</b>。
-            Docker/Node 等卡片的安装命令需要新版 companion 的 <code>/api/packages</code> 返回 <code>install</code> 字段。
-          </p>
-          <p>
-            优先在 Install & Doctor → 版本与更新中检查并安装 App Shell。稳定 launcher 会切换到新版本并回滚启动失败的新版本。
-            只有在页面内更新不可用（例如首次从很旧的直接启动方式迁移）时，才需要停止旧 companion 后运行一次新版 <code>start.sh</code>。
-          </p>
-          <div class="package-actions">
-            <button class="primary" @click="active = 'setup'">打开更新中心</button>
-            <button class="secondary" :disabled="loading" @click="refresh">重新连接并刷新</button>
-          </div>
-        </div>
-        <div v-if="packageError" class="alert">
-          <strong>Package catalog 不可用</strong>
-          <p>{{ packageError }}</p>
-        </div>
-        <div class="card">
-          <div class="section-head">
-            <div>
-              <h2>软件包、运行时与依赖</h2>
-              <p class="muted">
-                依赖分为 SHE 托管组件、基础运行时、sandbox/agent 运行时。除已白名单化的 pnpm/core 操作外，
-                下方命令只展示安装方法，由你本人确认后执行；SHE 不执行 sudo，不请求 root。
-              </p>
-            </div>
-            <button class="secondary" :disabled="loading" @click="refresh">Refresh</button>
-          </div>
-          <div class="package-grid">
-            <article v-for="item in packages" :key="item.id" :class="['package-card', { 'package-missing': ['missing', 'unsupported', 'not-installed'].includes(item.state) }]">
-              <div class="sandbox-head">
-                <div>
-                  <strong>{{ item.name }}</strong>
-                  <small>{{ item.kind }} · {{ item.requirement }} · {{ item.management }}</small>
-                </div>
-                <span :class="['pill', packageStateClass(item)]">{{ item.state }}</span>
-              </div>
-              <div class="sandbox-meta">
-                <span>installed <b>{{ item.installedVersion ?? 'not detected' }}</b></span>
-                <span v-if="item.previousVersion">previous <b>{{ item.previousVersion }}</b></span>
-              </div>
-              <p class="muted small-note">用于：{{ (item.requiredFor ?? []).join(' · ') || '—' }}</p>
-              <p class="muted small-note">{{ item.note }}</p>
-              <div class="package-install">
-                <div class="package-install-head">
-                  <strong>{{ packageInstall(item).title }}</strong>
-                  <span class="pill">{{ packageInstall(item).mode }}</span>
-                </div>
-                <p class="muted small-note">{{ packageInstall(item).note }}</p>
-                <label v-if="item.id === 'docker-runtime' && packageInstall(item).alternatives?.length" class="install-source-select">
-                  Docker 安装源
-                  <select v-model="selectedDockerSource">
-                    <option v-for="source in dockerInstallSources(packageInstall(item))" :key="source.id" :value="source.id">{{ source.label }}</option>
-                  </select>
-                </label>
-                <div v-if="displayInstallSteps(item).length" class="package-install-steps">
-                  <div v-for="(step, index) in displayInstallSteps(item)" :key="`${item.id}-${index}`" class="package-install-step">
-                    <div class="package-install-step-head">
-                      <span class="step-number">{{ index + 1 }}</span>
-                      <code>{{ step.command }}</code>
-                    </div>
-                    <p>{{ step.explanation }}</p>
-                    <div class="install-step-badges">
-                      <span v-if="step.requiresRoot" class="pill warn">需要管理员权限</span>
-                      <span v-if="step.optional" class="pill">可选</span>
-                    </div>
-                    <p v-if="step.note" class="muted small-note">{{ step.note }}</p>
-                  </div>
-                </div>
-                <pre v-else-if="packageInstall(item).commands.length > 0" class="package-commands"><code>{{ packageInstall(item).commands.join('\n') }}</code></pre>
-                <div class="package-actions">
-                  <button v-if="packageInstall(item).commands.length > 0" class="secondary" @click="copyPackageCommands(item)">
-                    {{ copiedPackageId === item.id ? '已复制' : '复制安装命令' }}
-                  </button>
-                  <a v-if="packageInstall(item).url" class="secondary" :href="packageInstall(item).url" target="_blank" rel="noreferrer">官方文档 ↗</a>
-                  <template v-if="item.management === 'launcher'">
-                    <a class="secondary" href="./start.bat" download>Windows launcher</a>
-                    <a class="secondary" href="./start.command" download>macOS launcher</a>
-                    <a class="secondary" href="./start.sh" download>Linux launcher</a>
-                  </template>
-                  <button v-else-if="item.management === 'core-update' && coreStatus?.installed.current === null" class="primary" :disabled="jobRunning" @click="installCore">{{ jobRunning ? '安装中…' : '安装 Core' }}</button>
-                  <button v-else-if="item.management === 'core-update'" class="primary" @click="active = 'setup'">打开 Core 更新</button>
-                  <button v-else-if="item.management === 'bootstrap'" class="primary" :disabled="jobRunning" @click="runJob('bootstrap')">用户级准备 pnpm</button>
-                </div>
-                <p v-if="item.management === 'instructions-only'" class="muted small-note package-manual-note">
-                  系统/运行时安装由你本人执行；SHE 只做检测和说明，不调用 sudo。
-                </p>
-              </div>
-            </article>
-          </div>
-        </div>
-
-        <div class="card sandbox-preferences-card">
-          <div class="section-head">
-            <div>
-              <h2>Sandbox 镜像与默认资源</h2>
-              <p class="muted">这里是 Packages 中的 sandbox runtime 配置入口。Agent Migration 新计划会使用这里的默认镜像、网络和资源配置。</p>
-            </div>
-            <span class="pill">{{ sandboxPreferences?.localImages.length ?? 0 }} local images</span>
-          </div>
-          <p v-if="sandboxPreferenceError" class="error-text">{{ sandboxPreferenceError }}</p>
-          <p v-if="sandboxPreferenceMessage" class="success-text">{{ sandboxPreferenceMessage }}</p>
-          <div v-if="sandboxPreferenceForm && sandboxPreferences" class="sandbox-preferences-form" @input="markSandboxPreferencesDirty" @change="markSandboxPreferencesDirty">
-            <label>
-              默认镜像预设
-              <select v-model="sandboxPreferenceForm.defaultImage">
-                <option v-for="preset in sandboxPreferences.catalog" :key="preset.id" :value="preset.image">
-                  {{ preset.label }} — {{ preset.image }}
-                </option>
-                <option v-if="!sandboxPreferences.catalog.some(preset => preset.image === sandboxPreferenceForm?.defaultImage)" :value="sandboxPreferenceForm.defaultImage">
-                  自定义：{{ sandboxPreferenceForm.defaultImage }}
-                </option>
-              </select>
-            </label>
-            <label>
-              自定义镜像
-              <input v-model="sandboxPreferenceForm.defaultImage" placeholder="node:24-bookworm 或 your-agent:1.0.0" />
-            </label>
-            <label>
-              默认镜像源
-              <select v-model="sandboxPreferenceForm.imageSource">
-                <option v-for="source in sandboxImageSources" :key="source.id" :value="source.id">{{ source.label }}</option>
-              </select>
-            </label>
-            <label>
-              默认网络
-              <select v-model="sandboxPreferenceForm.networkMode">
-                <option value="egress">egress（访问模型/API）</option>
-                <option value="none">none（离线）</option>
-              </select>
-            </label>
-            <label>CPUs<input v-model.number="sandboxPreferenceForm.resources.cpus" type="number" min="0.1" max="64" step="0.1" /></label>
-            <label>Memory MB<input v-model.number="sandboxPreferenceForm.resources.memoryMb" type="number" min="128" max="131072" /></label>
-            <label>PIDs<input v-model.number="sandboxPreferenceForm.resources.pids" type="number" min="16" max="16384" /></label>
-          </div>
-          <p v-if="sandboxPreferences && sandboxPreferenceForm" class="muted small-note">
-            实际镜像：<code>{{ resolvedPreferenceImage }}</code>。
-            当前镜像{{ sandboxPreferences.localImages.includes(resolvedPreferenceImage) ? '已存在于本机' : '尚未在本机检测到' }}。
-            拉取命令：<code>docker pull {{ resolvedPreferenceImage }}</code>
-          </p>
-          <p v-if="selectedPreferenceImageSource && selectedPreferenceImageSource.id !== 'official'" class="muted small-note">
-            {{ selectedPreferenceImageSource.description }} 仅 Docker Hub 镜像会被重写。
-          </p>
-          <p v-if="sandboxPreferences" class="muted small-note">config: <code>{{ sandboxPreferences.path }}</code></p>
-          <div class="job-actions">
-            <p v-if="sandboxPreferencesDirty" class="warn-text">有未保存的 Sandbox 默认配置；页面自动刷新不会覆盖。</p>
-            <button class="primary" :disabled="sandboxPreferenceSaving || sandboxPreferenceForm === null" @click="saveSandboxPreference">{{ sandboxPreferenceSaving ? '保存中…' : '保存 Sandbox 默认配置' }}</button>
-            <button class="secondary" :disabled="loading" @click="refresh">刷新镜像列表</button>
-          </div>
-        </div>
+      <section v-else-if="active === 'packages'">
+        <PackagesPage
+          :core-installed="coreStatus?.installed.current !== null"
+          :job-running="jobRunning"
+          @open-setup="navigateTo('setup')"
+          @install-core="installCore"
+          @run-bootstrap="runJob('bootstrap')"
+        />
       </section>
 
       <section v-else-if="active === 'gateway'">

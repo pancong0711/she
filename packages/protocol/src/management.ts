@@ -317,3 +317,20 @@ export interface StoreIntegrityReportView {
   readonly checkedAt: number
   readonly issues: readonly StoreIntegrityIssueView[]
 }
+
+
+export interface StoreTransactionStatsView {
+  readonly total: number
+  readonly committed: number
+  readonly rolledBack: number
+  readonly slow: number
+  readonly maxDurationMs: number
+  readonly lastSlowAt?: number
+}
+
+
+export interface StoreBackupResultView {
+  readonly path: string
+  readonly bytes: number
+  readonly createdAt: number
+}

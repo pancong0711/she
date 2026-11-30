@@ -3,7 +3,7 @@
 
 import { constants as fsConstants } from 'node:fs'
 import { homedir, hostname } from 'node:os'
-import { join, parse } from 'node:path'
+import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementService, TaskService } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
@@ -37,6 +37,7 @@ export interface ControlPlaneConfig {
   readonly schedulerEnabled: boolean
   readonly schedulerPollIntervalMs: number
   readonly schedulerLeaseTtlMs: number
+  readonly slowTransactionMs: number
   readonly model?: AgentModelRef
 }
 
@@ -69,6 +70,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
   const schedulerPollIntervalMs = Number(env.SHE_SCHEDULER_POLL_MS ?? 5_000)
   const schedulerLeaseTtlMs = Number(env.SHE_SCHEDULER_LEASE_TTL_MS ?? 30_000)
+  const slowTransactionMs = Number(env.SHE_SLOW_TRANSACTION_MS ?? 1_000)
   const providerId = env.SHE_AGENT_MODEL_PROVIDER?.trim()
   const modelId = env.SHE_AGENT_MODEL_ID?.trim()
   const variant = env.SHE_AGENT_MODEL_VARIANT?.trim()
@@ -91,6 +93,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     schedulerEnabled: env.SHE_SCHEDULER_ENABLED !== '0',
     schedulerPollIntervalMs: Number.isInteger(schedulerPollIntervalMs) && schedulerPollIntervalMs > 0 ? schedulerPollIntervalMs : 5_000,
     schedulerLeaseTtlMs: Number.isInteger(schedulerLeaseTtlMs) && schedulerLeaseTtlMs >= 1_000 ? schedulerLeaseTtlMs : 30_000,
+    slowTransactionMs: Number.isInteger(slowTransactionMs) && slowTransactionMs >= 0 ? slowTransactionMs : 1_000,
     ...(providerId !== undefined && providerId !== '' && modelId !== undefined && modelId !== ''
       ? { model: { providerId, modelId, ...(variant === undefined || variant === '' ? {} : { variant }) } }
       : {}),
@@ -162,7 +165,12 @@ async function inspectWorkspace(path: string): Promise<WorkspaceAccessView> {
 
 async function main(): Promise<void> {
   const config = resolveControlPlaneConfig()
-  const store = SqliteStore.open(config.databasePath)
+  const store = SqliteStore.open(config.databasePath, {
+    slowTransactionMs: config.slowTransactionMs,
+    onSlowTransaction: observation => {
+      process.stderr.write(`she-control-plane slow sqlite transaction: ${observation.durationMs}ms (${observation.outcome})\n`)
+    },
+  })
   const clock = new SystemClock()
   const ids = new TimeOrderedIdGenerator()
   const taskCancellations = new TaskCancellationRegistry()
@@ -219,6 +227,7 @@ async function main(): Promise<void> {
           events: store.events,
           leases: store.leases,
           sessions: store.agentSessions,
+          unitOfWork: store,
         },
         resolveAgent: async task => await agentRuntime.resolve(task.agentId),
         workspacePath,
@@ -321,6 +330,7 @@ async function main(): Promise<void> {
     requests: store.requests,
     events: store.events,
     cancelRunningTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
+    unitOfWork: store,
   })
   const requireTopicView = async (topicId: string) => {
     const view = await topicQuery.getTopic(topicId)
@@ -417,6 +427,8 @@ async function main(): Promise<void> {
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), 250).unref()
     },
     storeIntegrity: () => store.integrityReport(),
+    storeStats: () => store.transactionStats(),
+    backupStore: () => store.backupTo(join(dirname(config.databasePath), 'backups', `she-${new Date().toISOString().replace(/[:.]/g, '-')}.db`)),
   })
   await server.start()
   if (scheduler !== undefined) {

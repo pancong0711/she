@@ -34,6 +34,7 @@ import type {
   UpdateScheduleRequest,
   UpdateTopicRequest,
 } from '@she/protocol'
+import { startJob, type JobSummary } from './api/jobs.js'
 import {
   DEFAULT_COMPANION_URL,
   apiBase,
@@ -56,6 +57,8 @@ export {
 } from './api/http.js'
 export * from './api/core.js'
 export * from './api/broker.js'
+export * from './api/jobs.js'
+export * from './api/updates.js'
 export type {
   AgentDiagnosticsView,
   AgentInstanceView,
@@ -117,32 +120,6 @@ export interface CompanionHealth {
   readonly launcherVersion?: string
   readonly launcherInstalled?: boolean
 }
-
-export interface JobSummary {
-  readonly id: string
-  readonly kind: string
-  readonly status: 'queued' | 'running' | 'succeeded' | 'failed'
-  readonly createdAt: number
-  readonly startedAt: number | null
-  readonly finishedAt: number | null
-  readonly exitCode: number | null
-}
-
-export type JobEvent =
-  | { readonly at: number; readonly type: 'log'; readonly stream: 'stdout' | 'stderr'; readonly text: string }
-  | { readonly at: number; readonly type: 'system'; readonly text: string }
-  | {
-      readonly at: number
-      readonly type: 'check'
-      readonly status: 'ok' | 'warn' | 'fail'
-      readonly label: string
-      readonly detail: string
-      readonly requirement?: 'required' | 'recommended' | 'sandbox' | 'runtime' | 'development' | string
-      readonly feature?: string
-      readonly remediation?: string
-    }
-  | { readonly at: number; readonly type: 'status'; readonly status: JobSummary['status'] }
-  | { readonly at: number; readonly type: 'done'; readonly status: JobSummary['status']; readonly exitCode: number }
 
 export async function loadCompanionHealth(signal?: AbortSignal): Promise<CompanionHealth> {
   const payload = await getJson<{ ok: boolean; value?: CompanionHealth; error?: { message?: string } }>('/api/health', signal)
@@ -418,102 +395,6 @@ export async function setAutostart(enabled: boolean): Promise<AutostartStatus> {
   return payload.value
 }
 
-export interface CompanionUpdateCheck {
-  readonly current: string
-  readonly available: string
-  readonly needsUpdate: boolean
-  readonly manifest: unknown
-}
-
-async function companionAction(action: 'restart' | 'shutdown'): Promise<void> {
-  const response = await fetch(`${apiBase()}/api/companion/${action}`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-  })
-  const payload = await response.json() as { ok: boolean; error?: { message?: string } }
-  if (!response.ok || !payload.ok) throw new Error(payload.error?.message ?? `companion ${action} failed: HTTP ${response.status}`)
-}
-
-export async function restartCompanion(): Promise<void> {
-  await companionAction('restart')
-}
-
-export async function shutdownCompanion(): Promise<void> {
-  await companionAction('shutdown')
-}
-
-export async function checkCompanionUpdate(manifestUrl: string): Promise<CompanionUpdateCheck> {
-  const response = await fetch(`${apiBase()}/api/companion/update/check`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-    body: JSON.stringify({ manifestUrl }),
-  })
-  const payload = await response.json() as { ok: boolean; value?: CompanionUpdateCheck; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `companion update check failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
-export async function applyCompanionUpdate(manifestUrl: string): Promise<{ from: string; to: string; restarting: boolean }> {
-  const response = await fetch(`${apiBase()}/api/companion/update/apply`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-    body: JSON.stringify({ manifestUrl }),
-  })
-  const payload = await response.json() as { ok: boolean; value?: { from: string; to: string; restarting: boolean }; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `companion update failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
-export async function startJob(kind: string, options: Readonly<Record<string, unknown>> = {}): Promise<JobSummary> {
-  const response = await fetch(`${apiBase()}/api/jobs`, {
-    method: 'POST',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-      'x-she-local-action': '1',
-    },
-    body: JSON.stringify({ kind, ...options }),
-  })
-  const payload = await response.json() as { ok: boolean; value?: JobSummary; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `job start failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
-export async function* streamJobEvents(jobId: string, signal?: AbortSignal): AsyncIterable<JobEvent> {
-  const response = await fetch(`${apiBase()}/api/jobs/${encodeURIComponent(jobId)}/events`, {
-    headers: { accept: 'application/x-ndjson' },
-    ...(signal === undefined ? {} : { signal }),
-  })
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`)
-  if (response.body === null) return
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let newline = buffer.indexOf('\n')
-      while (newline >= 0) {
-        const line = buffer.slice(0, newline).trim()
-        buffer = buffer.slice(newline + 1)
-        if (line !== '') yield JSON.parse(line) as JobEvent
-        newline = buffer.indexOf('\n')
-      }
-    }
-    const tail = buffer.trim()
-    if (tail !== '') yield JSON.parse(tail) as JobEvent
-  } finally {
-    reader.releaseLock()
-  }
-}
 
 export interface PreflightCheck {
   readonly type: 'check'
@@ -641,181 +522,16 @@ export async function loadPlatformStatus(signal?: AbortSignal): Promise<Platform
   return payload.value
 }
 
-export interface CoreStatus {
-  readonly companion: string
-  readonly supervisor: {
-    readonly state: 'running' | 'stopped'
-    readonly external?: boolean
-    readonly pid: number | null
-    readonly startedAt: number | null
-    readonly lastError: string | null
-    readonly logs: readonly { readonly at: number; readonly stream: string; readonly text: string }[]
-  }
-  readonly installed: {
-    readonly root: string
-    readonly current: string | null
-    readonly currentTarget: string | null
-    readonly previous: string | null
-    readonly previousTarget: string | null
-  }
-  readonly controlPlane: { readonly reachable: boolean; readonly httpStatus?: number; readonly response?: unknown; readonly error?: string }
-  readonly broker: { readonly reachable: boolean; readonly httpStatus?: number; readonly response?: unknown; readonly error?: string }
-  readonly lastUpdate: {
-    readonly at: number
-    readonly manifestUrl: string
-    readonly from: string | null
-    readonly to: string
-    readonly status: string
-  } | null
-}
-
-export interface CoreUpdateCheck {
-  readonly current: string | null
-  readonly available: string | null
-  readonly needsUpdate: boolean
-  readonly manifest: unknown
-}
-
 export const DEFAULT_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.35'
+export const COMPANION_RELEASE_VERSION = '0.7.36'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.35'
-export const COMPANION_RELEASE_TAG = 'v0.7.35-companion.1'
+export const COMPANION_MIN_VERSION = '0.7.36'
+export const COMPANION_RELEASE_TAG = 'v0.7.36-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const COMPANION_BUNDLE_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/she-companion-${COMPANION_RELEASE_VERSION}.tar.gz`
 export const COMPANION_INSTALLER_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/install-companion.sh`
-
-export interface UpdateStatusItem {
-  readonly manifestUrl: string
-  readonly current: string | null
-  readonly available: string | null
-  readonly needsUpdate: boolean
-  readonly error?: string
-}
-
-export interface HomeMigrationItem {
-  readonly name: 'app' | 'config' | 'state' | string
-  readonly from: string
-  readonly to: string
-  readonly sourceExists: boolean
-  readonly targetExists: boolean
-  readonly needed: boolean
-  readonly reason?: string
-}
-
-export interface HomeStatus {
-  readonly schema: 1
-  readonly sheHome: string
-  readonly paths: Readonly<Record<string, unknown>>
-  readonly migration: readonly HomeMigrationItem[]
-}
-
-export interface HomeRelocationReport {
-  readonly schema: 1
-  readonly from: string
-  readonly to: string
-  readonly pointerPath: string
-  readonly migratedAt: string
-  readonly restarting: boolean
-  readonly note: string
-}
-
-export async function relocateHome(targetHome: string): Promise<HomeRelocationReport> {
-  const response = await fetch(`${apiBase()}/api/home/relocate`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-    body: JSON.stringify({ targetHome }),
-  })
-  const payload = await response.json() as { ok: boolean; value?: HomeRelocationReport; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `SHE_HOME relocation failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
-export interface HomeMigrationReport {
-  readonly schema: 1
-  readonly migratedAt: string
-  readonly sheHome: string
-  readonly copied: readonly HomeMigrationItem[]
-  readonly skipped: readonly HomeMigrationItem[]
-  readonly note: string
-}
-
-export async function loadHomeStatus(signal?: AbortSignal): Promise<HomeStatus> {
-  const payload = await getJson<{ ok: boolean; value?: HomeStatus; error?: { message?: string } }>('/api/home/status', signal)
-  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'SHE_HOME status unavailable')
-  return payload.value
-}
-
-export async function migrateHome(): Promise<HomeMigrationReport> {
-  const response = await fetch(`${apiBase()}/api/home/migrate`, { method: 'POST', headers: localActionHeaders() })
-  const payload = await response.json() as { ok: boolean; value?: HomeMigrationReport; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `SHE_HOME migration failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
-export interface UpdatesStatus {
-  readonly schema: 1
-  readonly checkedAt: number
-  readonly sheHome: string
-  readonly app: UpdateStatusItem
-  readonly core: UpdateStatusItem
-}
-
-export async function loadUpdatesStatus(signal?: AbortSignal): Promise<UpdatesStatus> {
-  const payload = await getJson<{ ok: boolean; value?: UpdatesStatus; error?: { message?: string } }>('/api/updates/status', signal)
-  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'update status unavailable')
-  return payload.value
-}
-
-export async function loadCoreStatus(signal?: AbortSignal): Promise<CoreStatus> {
-  const payload = await getJson<{ ok: boolean; value?: CoreStatus; error?: { message?: string } }>('/api/core/status', signal)
-  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'core status unavailable')
-  return payload.value
-}
-
-export interface CoreActionResult {
-  readonly action: 'start' | 'stop' | 'restart'
-  readonly health: {
-    readonly ok?: boolean
-    readonly external?: boolean
-    readonly control?: unknown
-    readonly broker?: unknown
-    readonly error?: string
-  }
-  readonly status: CoreStatus
-}
-
-export async function coreAction(action: 'start' | 'stop' | 'restart'): Promise<CoreActionResult> {
-  const response = await fetch(`${apiBase()}/api/core/${action}`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-    signal: AbortSignal.timeout(30_000),
-  })
-  const payload = await response.json() as { ok: boolean; value?: CoreActionResult; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value?.status === undefined) {
-    throw new Error(payload.error?.message ?? `core action failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
-export async function checkCoreUpdate(manifestUrl: string): Promise<CoreUpdateCheck> {
-  const response = await fetch(`${apiBase()}/api/core/update/check`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-    body: JSON.stringify({ manifestUrl }),
-  })
-  const payload = await response.json() as { ok: boolean; value?: CoreUpdateCheck; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `update check failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
 
 export interface PackageInstallStep {
   readonly command: string
@@ -853,19 +569,6 @@ export interface PackageInfo {
   readonly manifestUrl?: string
   readonly note: string
   readonly install?: PackageInstallInfo
-}
-
-export function isVersionOlder(current: string | undefined, minimum: string): boolean {
-  if (current === undefined) return true
-  const parse = (value: string): number[] => value.replace(/^v/, '').split('.').map(part => Number.parseInt(part, 10) || 0)
-  const left = parse(current)
-  const right = parse(minimum)
-  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-    const a = left[index] ?? 0
-    const b = right[index] ?? 0
-    if (a !== b) return a < b
-  }
-  return false
 }
 
 export async function loadPackages(signal?: AbortSignal): Promise<readonly PackageInfo[]> {

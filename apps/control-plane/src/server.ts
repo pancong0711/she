@@ -38,6 +38,8 @@ import type {
   ScheduleView,
   SheError,
   StoreIntegrityReportView,
+  StoreTransactionStatsView,
+  StoreBackupResultView,
   RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
@@ -56,7 +58,10 @@ import {
 } from '@she/protocol'
 import { ControlPlaneHttpError, asSheError, domainErrorToHttp as topicHandlerError } from './http/errors.js'
 import { jsonWrite, resultErr, resultOk } from './http/respond.js'
+import { handleAdminRoutes } from './routes/admin.js'
 import { handleAgentRoutes } from './routes/agents.js'
+import { handleArtifactRoutes } from './routes/artifacts.js'
+import { handleGatewayRoutes } from './routes/gateway.js'
 import { handleScheduleRoutes } from './routes/schedules.js'
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
@@ -134,6 +139,8 @@ export interface ControlPlaneServerOptions {
   readonly artifactRoot?: string
   readonly requestShutdown?: () => void
   readonly storeIntegrity?: () => StoreIntegrityReportView | Promise<StoreIntegrityReportView>
+  readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
+  readonly backupStore?: () => StoreBackupResultView | Promise<StoreBackupResultView>
 }
 
 const SYSTEM_CLOCK: Clock = { now: () => Date.now() }
@@ -340,6 +347,8 @@ export class ControlPlaneServer {
   private readonly artifactRoot: string | undefined
   private readonly requestShutdown: (() => void) | undefined
   private readonly storeIntegrity: (() => StoreIntegrityReportView | Promise<StoreIntegrityReportView>) | undefined
+  private readonly storeStats: (() => StoreTransactionStatsView | Promise<StoreTransactionStatsView>) | undefined
+  private readonly backupStore: (() => StoreBackupResultView | Promise<StoreBackupResultView>) | undefined
   private httpServer: Server | undefined
   private readonly streams = new Set<ServerResponse>()
 
@@ -367,6 +376,8 @@ export class ControlPlaneServer {
     this.artifactRoot = options.artifactRoot
     this.requestShutdown = options.requestShutdown
     this.storeIntegrity = options.storeIntegrity
+    this.storeStats = options.storeStats
+    this.backupStore = options.backupStore
     if (this.eventPollIntervalMs < 1) throw new Error('eventPollIntervalMs must be positive')
     if (this.eventBatchSize < 1) throw new Error('eventBatchSize must be positive')
   }
@@ -440,162 +451,18 @@ export class ControlPlaneServer {
         jsonWrite(response, 200, resultOk(await this.agentStatus()))
         return
       }
-      if (request.method === 'POST' && url.pathname === '/v1/admin/shutdown') {
-        if (this.requestShutdown === undefined) {
-          jsonWrite(response, 503, resultErr(sheError('unavailable', 'shutdown callback is not configured')))
-          return
-        }
-        jsonWrite(response, 200, resultOk({ shuttingDown: true }))
-        this.requestShutdown()
-        return
-      }
-      if (request.method === 'GET' && url.pathname === '/v1/admin/store-integrity') {
-        if (this.storeIntegrity === undefined) {
-          jsonWrite(response, 404, resultErr(sheError('not_found', 'store integrity diagnostics are not configured')))
-          return
-        }
-        jsonWrite(response, 200, resultOk(await this.storeIntegrity()))
-        return
-      }
-      if (request.method === 'GET' && url.pathname === '/v1/artifacts') {
-        if (this.artifacts === undefined) {
-          jsonWrite(response, 404, resultErr(sheError('not_found', 'artifact store is not configured')))
-          return
-        }
-        const taskId = url.searchParams.get('taskId')?.trim() ?? ''
-        if (taskId === '') {
-          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'taskId query parameter is required')))
-          return
-        }
-        const artifacts = await this.artifacts.listByTask(taskId)
-        const value: ArtifactListItem[] = artifacts.map(artifact => ({
-          id: artifact.id,
-          fileName: artifact.fileName,
-          bytes: artifact.bytes,
-          sha256: artifact.sha256,
-          taskId: artifact.taskId,
-          downloadPath: `/v1/artifacts/${encodeURIComponent(artifact.id)}/download`,
-        }))
-        jsonWrite(response, 200, resultOk(value))
-        return
-      }
-      if (request.method === 'GET' && /^\/v1\/artifacts\/[^/]+\/download$/.test(url.pathname)) {
-        if (this.artifacts === undefined || this.artifactRoot === undefined) {
-          jsonWrite(response, 404, resultErr(sheError('not_found', 'artifact download is not configured')))
-          return
-        }
-        const artifactId = decodeURIComponent(url.pathname.split('/')[3] ?? '')
-        const artifact = await this.artifacts.get(artifactId)
-        if (artifact === undefined) {
-          jsonWrite(response, 404, resultErr(sheError('not_found', `artifact not found: ${artifactId}`)))
-          return
-        }
-        const storageRef = artifact.storageRef.replace(/\\/g, '/')
-        const filePath = resolve(this.artifactRoot, storageRef)
-        const rel = relative(resolve(this.artifactRoot), filePath)
-        if (isAbsolute(storageRef) || rel.startsWith('..') || isAbsolute(rel)) {
-          jsonWrite(response, 403, resultErr(sheError('forbidden', 'artifact storage path escapes the workspace')))
-          return
-        }
-        try {
-          const bytes = await readFile(filePath)
-          response.writeHead(200, {
-            'content-type': 'text/markdown; charset=utf-8',
-            'content-length': bytes.byteLength,
-            'content-disposition': `attachment; filename="${artifact.fileName.replace(/["\\\r\n]/g, '_')}"`,
-            'cache-control': 'no-store',
-          })
-          response.end(bytes)
-        } catch {
-          jsonWrite(response, 404, resultErr(sheError('not_found', 'artifact file is missing')))
-        }
-        return
-      }
-      if (request.method === 'POST' && url.pathname === '/v1/hello') {
-        const body = await this.readJson(request)
-        const hello = body as GatewayHello
-        if (!Array.isArray(hello.protocolVersions) || !hello.protocolVersions.includes(GATEWAY_PROTOCOL_VERSION)) {
-          jsonWrite(response, 400, resultErr(sheError('protocol_mismatch', 'gateway.v1 is required')))
-          return
-        }
-        const welcome: GatewayWelcome = {
-          protocolVersion: GATEWAY_PROTOCOL_VERSION,
-          serverVersion: this.serverVersion,
-          capabilities: this.capabilities,
-        }
-        jsonWrite(response, 200, welcome)
-        return
-      }
-      if (request.method === 'POST' && url.pathname === '/v1/messages') {
-        const body = await this.readJson(request) as Partial<GatewayMessageRequest>
-        if (body.protocolVersion !== GATEWAY_PROTOCOL_VERSION
-          || body.message === undefined
-          || body.message.kind !== 'message'
-          || typeof body.message.text !== 'string'
-          || body.message.text.trim() === ''
-          || typeof body.message.requestId !== 'string'
-          || body.message.requestId.trim() === ''
-          || body.message.actor === undefined
-          || typeof body.message.actor.id !== 'string'
-          || body.message.actor.id.trim() === ''
-          || body.message.conversation === undefined
-          || typeof body.message.conversation.id !== 'string'
-          || body.message.conversation.id.trim() === '') {
-          jsonWrite(response, 400, resultErr(sheError('protocol_mismatch', 'invalid message request')))
-          return
-        }
-        try {
-          const value = await this.handlers.message(body.message)
-          jsonWrite(response, 200, resultOk(value))
-        } catch (error) {
-          const typed = error instanceof ControlPlaneHttpError ? error : undefined
-          const code = (error as { readonly code?: unknown } | null)?.code
-          if (typed !== undefined) jsonWrite(response, typed.status, resultErr(typed.error))
-          else if (code === 'invalid_request') jsonWrite(response, 400, resultErr(sheError('invalid_request', error instanceof Error ? error.message : String(error))))
-          else if (code === 'not_found') jsonWrite(response, 404, resultErr(sheError('not_found', error instanceof Error ? error.message : String(error))))
-          else if (code === 'conflict') jsonWrite(response, 409, resultErr(sheError('conflict', error instanceof Error ? error.message : String(error))))
-          else jsonWrite(response, 500, resultErr(asSheError(error)))
-        }
-        return
-      }
-      if (request.method === 'POST' && url.pathname === '/v1/commands') {
-        const body = await this.readJson(request) as Partial<GatewayCommandRequest>
-        if (body.protocolVersion !== GATEWAY_PROTOCOL_VERSION || body.command === undefined) {
-          jsonWrite(response, 400, resultErr(sheError('protocol_mismatch', 'invalid command request')))
-          return
-        }
-        try {
-          const value = await this.handlers.command(body.command)
-          jsonWrite(response, 200, resultOk(value))
-        } catch (error) {
-          const typed = error instanceof ControlPlaneHttpError ? error : undefined
-          jsonWrite(response, typed?.status ?? 500, resultErr(asSheError(error)))
-        }
-        return
-      }
-      if (request.method === 'POST' && url.pathname === '/v1/interactions') {
-        const body = await this.readJson(request) as Partial<GatewayInteractionRequest>
-        if (body.protocolVersion !== GATEWAY_PROTOCOL_VERSION || body.interaction === undefined) {
-          jsonWrite(response, 400, resultErr(sheError('protocol_mismatch', 'invalid interaction request')))
-          return
-        }
-        try {
-          const value = await this.handlers.interaction(body.interaction)
-          jsonWrite(response, 200, resultOk(value))
-        } catch (error) {
-          const typed = error instanceof ControlPlaneHttpError ? error : undefined
-          jsonWrite(response, typed?.status ?? 500, resultErr(asSheError(error)))
-        }
-        return
-      }
-      if (request.method === 'GET' && url.pathname === '/v1/snapshot') {
-        try {
-          jsonWrite(response, 200, resultOk(await this.handlers.snapshot()))
-        } catch (error) {
-          jsonWrite(response, 500, resultErr(asSheError(error)))
-        }
-        return
-      }
+      if (await handleArtifactRoutes(routeContext, this.artifacts, this.artifactRoot)) return
+      if (await handleAdminRoutes(routeContext, {
+        ...(this.requestShutdown === undefined ? {} : { requestShutdown: this.requestShutdown }),
+        ...(this.storeIntegrity === undefined ? {} : { storeIntegrity: this.storeIntegrity }),
+        ...(this.storeStats === undefined ? {} : { storeStats: this.storeStats }),
+        ...(this.backupStore === undefined ? {} : { backupStore: this.backupStore }),
+      })) return
+      if (await handleGatewayRoutes(routeContext, this.handlers, {
+        serverVersion: this.serverVersion,
+        capabilities: this.capabilities,
+      })) return
+
       if (request.method === 'GET' && url.pathname === '/v1/events') {
         await this.handleEvents(url, request, response)
         return

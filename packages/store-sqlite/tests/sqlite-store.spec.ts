@@ -1,4 +1,5 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -9,7 +10,7 @@ import {
   TopicQueue,
 } from '@she/control'
 import type { EventStore } from '@she/core'
-import { SqliteStore } from '@she/store-sqlite'
+import { SQLITE_STORE_MIGRATIONS, SqliteStore } from '@she/store-sqlite'
 
 const cleanup: (() => Promise<void>)[] = []
 
@@ -54,7 +55,7 @@ describe('SQLite store', () => {
       request: 'persist me',
       idempotencyKey: 'idem-persist',
     })
-    expect(first.schemaVersion()).toBe(5)
+    expect(first.schemaVersion()).toBe(6)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -66,7 +67,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(5)
+    expect(second.schemaVersion()).toBe(6)
     second.close()
   })
 
@@ -75,7 +76,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(5)
+    expect(store.schemaVersion()).toBe(6)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -129,6 +130,18 @@ describe('SQLite store', () => {
   it('persists artifacts and keeps event cursor ordering', async () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
+    const now = 1_000
+    await store.topics.save({
+      id: 'topic-artifact', conversationKey: 'artifact', displayNo: '1', title: 'Artifact',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: now, updatedAt: now, lastActiveAt: now,
+    })
+    await store.tasks.save({
+      id: 'task-1', topicId: 'topic-artifact', seq: 1, status: 'succeeded', priority: 'interactive',
+      risk: 'workspace-write', requestHash: 'hash', requestExcerpt: 'artifact', idempotencyKey: null,
+      attachments: [], agentSessionId: null, sandboxName: null, reportArtifactId: null, error: null,
+      createdAt: now, updatedAt: now, startedAt: now, finishedAt: now,
+    })
     const base = {
       eventId: 'event-1',
       aggregateType: 'artifact' as const,
@@ -166,6 +179,11 @@ describe('SQLite store', () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
     const now = 1_700_000_000_000
+    await store.topics.save({
+      id: 'topic-1', conversationKey: 'feishu:chat-1', displayNo: '1', title: 'Topic 1',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: now, updatedAt: now, lastActiveAt: now,
+    })
     await store.conversationBindings.save({
       id: 'binding-1',
       topicId: 'topic-1',
@@ -216,6 +234,13 @@ describe('SQLite store', () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
     const now = 1_700_000_000_000
+    for (const topicId of ['topic-1', 'topic-2']) {
+      await store.topics.save({
+        id: topicId, conversationKey: topicId, displayNo: '1', title: topicId,
+        workspaceKey: 'default', status: 'active', activeTaskId: null,
+        createdAt: now, updatedAt: now, lastActiveAt: now,
+      })
+    }
     await store.conversationBindings.save({
       id: 'binding-1', topicId: 'topic-1', conversationKey: 'chat-1', channel: 'pwa',
       active: true, createdAt: now, lastSeenAt: now,
@@ -269,6 +294,11 @@ describe('SQLite store', () => {
     const path = await databasePath()
     const now = 1_700_000_000_000
     const first = SqliteStore.open(path)
+    await first.topics.save({
+      id: 'topic-1', conversationKey: 'schedule', displayNo: '1', title: 'Schedule',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: now, updatedAt: now, lastActiveAt: now,
+    })
     await first.schedules.save({
       id: 'schedule-1',
       topicId: 'topic-1',
@@ -369,12 +399,20 @@ describe('SQLite store', () => {
 
   it('reports referential integrity issues without mutating data', async () => {
     const path = await databasePath()
+    const first = SqliteStore.open(path)
+    expect(first.integrityReport()).toMatchObject({ ok: true, issues: [] })
+    first.close()
+
+    // Simulate a legacy database that predates relationship triggers.
+    const legacy = new DatabaseSync(path)
+    legacy.exec('DROP TRIGGER IF EXISTS trg_artifacts_task_insert')
+    legacy.prepare(`
+      INSERT INTO artifacts (id, task_id, kind, file_name, bytes, sha256, storage_ref, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('orphan-artifact', 'missing-task', 'report', 'orphan.md', 1, 'a'.repeat(64), '.she/orphan.md', 1)
+    legacy.close()
+
     const store = SqliteStore.open(path)
-    expect(store.integrityReport()).toMatchObject({ ok: true, issues: [] })
-    await store.artifacts.save({
-      id: 'orphan-artifact', taskId: 'missing-task', kind: 'report', fileName: 'orphan.md',
-      bytes: 1, sha256: 'a'.repeat(64), storageRef: '.she/orphan.md', createdAt: 1,
-    })
     const report = store.integrityReport()
     expect(report.ok).toBe(false)
     expect(report.issues).toContainEqual(expect.objectContaining({ check: 'artifacts.task_id', count: 1 }))
@@ -461,6 +499,105 @@ describe('SQLite store', () => {
       .rejects.toThrow('event store unavailable')
     expect(await store.topics.listAll()).toHaveLength(0)
     expect(await store.tasks.listAll()).toHaveLength(0)
+    store.close()
+  })
+
+  it('rolls back queue claim when lease persistence fails', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const taskService = new TaskService({
+      clock, ids, topics: store.topics, tasks: store.tasks, artifacts: store.artifacts,
+      requests: store.requests, events: store.events, unitOfWork: store,
+    })
+    const submitted = await taskService.submit({
+      conversationKey: 'queue-tx', workspaceKey: 'workspace', request: 'claim atomically', idempotencyKey: 'queue-tx-1',
+    })
+    const failingLeases = {
+      get: store.leases.get.bind(store.leases),
+      findByTaskId: store.leases.findByTaskId.bind(store.leases),
+      listExpired: store.leases.listExpired.bind(store.leases),
+      save: async (): Promise<void> => { throw new Error('lease write failed') },
+      delete: store.leases.delete.bind(store.leases),
+    }
+    const queue = new TopicQueue({
+      clock, ids, topics: store.topics, tasks: store.tasks, artifacts: store.artifacts,
+      requests: store.requests, events: store.events, leases: failingLeases, unitOfWork: store,
+    })
+    await expect(queue.claimNext({ topicId: submitted.topic.id, ownerId: 'worker-tx' })).rejects.toThrow('lease write failed')
+    expect(await store.tasks.get(submitted.task.id)).toMatchObject({ status: 'queued' })
+    expect((await store.topics.get(submitted.topic.id))?.activeTaskId).toBeNull()
+    store.close()
+  })
+
+  it('records transaction stats and reports slow transactions', async () => {
+    const path = await databasePath()
+    const observations: Array<{ durationMs: number; outcome: string }> = []
+    let now = 1_000
+    const store = SqliteStore.open(path, {
+      slowTransactionMs: 5,
+      now: () => now,
+      onSlowTransaction: observation => observations.push(observation),
+    })
+    await store.run(async () => {
+      now += 10
+    })
+    expect(store.transactionStats()).toMatchObject({
+      total: 1, committed: 1, rolledBack: 0, slow: 1, maxDurationMs: 10,
+    })
+    expect(observations).toEqual([{ durationMs: 10, outcome: 'committed' }])
+    await expect(store.run(async () => {
+      now += 2
+      throw new Error('rollback stats')
+    })).rejects.toThrow('rollback stats')
+    expect(store.transactionStats()).toMatchObject({ total: 2, committed: 1, rolledBack: 1 })
+    store.close()
+  })
+
+  it('creates a consistent VACUUM INTO backup that can be reopened', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const now = 1_000
+    await store.topics.save({
+      id: 'topic-backup', conversationKey: 'backup', displayNo: '1', title: 'Backup',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: now, updatedAt: now, lastActiveAt: now,
+    })
+    const backupPath = join(path, '..', 'backup.db')
+    const result = await store.backupTo(backupPath)
+    expect(result.bytes).toBeGreaterThan(0)
+    expect((await stat(backupPath)).mode & 0o777).toBe(0o600)
+    store.close()
+
+    const reopened = SqliteStore.open(backupPath)
+    expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
+    expect(reopened.schemaVersion()).toBe(6)
+    reopened.close()
+  })
+
+  it('upgrades a populated v5 database and activates relationship triggers', async () => {
+    const path = await databasePath()
+    const legacy = new DatabaseSync(path)
+    legacy.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);`)
+    for (const migration of SQLITE_STORE_MIGRATIONS.filter(item => item.version <= 5)) {
+      legacy.exec(migration.sql)
+      legacy.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)')
+        .run(migration.version, migration.name, 1_000)
+    }
+    legacy.prepare(`
+      INSERT INTO topics (id, conversation_key, display_no, title, workspace_key, status, active_task_id, created_at, updated_at, last_active_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('legacy-topic', 'legacy', '1', 'Legacy', 'default', 'active', null, 1_000, 1_000, 1_000)
+    legacy.close()
+
+    const store = SqliteStore.open(path)
+    expect(store.schemaVersion()).toBe(6)
+    expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
+    await expect(store.artifacts.save({
+      id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
+      bytes: 1, sha256: 'a'.repeat(64), storageRef: '.she/bad.md', createdAt: 1_000,
+    })).rejects.toThrow('artifacts.task_id references missing task')
     store.close()
   })
 

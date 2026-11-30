@@ -1,7 +1,7 @@
 /** SQLite-backed implementation of SHE core repositories and event store. */
 
-import { chmodSync, mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { chmodSync, mkdirSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type {
   AgentRegistration,
@@ -40,7 +40,7 @@ import type {
 } from '@she/core'
 import { eventCursor, parseEventCursor } from '@she/core'
 import { SQLITE_STORE_MIGRATIONS } from './schema.js'
-import { SqliteDatabaseExecutor } from './executor.js'
+import { SqliteDatabaseExecutor, type SqliteDatabaseExecutorOptions } from './executor.js'
 import {
   SqliteAgentRegistrationRepository,
   SqliteAgentSessionRepository,
@@ -111,8 +111,8 @@ export class SqliteStore implements UnitOfWork {
 
   private readonly executor: SqliteDatabaseExecutor
 
-  private constructor(private readonly db: DatabaseSync) {
-    this.executor = new SqliteDatabaseExecutor(db)
+  private constructor(private readonly db: DatabaseSync, executorOptions: SqliteDatabaseExecutorOptions = {}) {
+    this.executor = new SqliteDatabaseExecutor(db, executorOptions)
     this.topics = new SqliteTopicRepository(this.executor)
     this.conversationBindings = new SqliteConversationBindingRepository(this.executor)
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
@@ -136,7 +136,7 @@ export class SqliteStore implements UnitOfWork {
     return await this.executor.transaction(fn)
   }
 
-  static open(path: string): SqliteStore {
+  static open(path: string, executorOptions: SqliteDatabaseExecutorOptions = {}): SqliteStore {
     if (path.trim() === '') throw new Error('SQLite store path must not be empty')
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     const db = new DatabaseSync(path)
@@ -145,7 +145,30 @@ export class SqliteStore implements UnitOfWork {
     db.exec('PRAGMA busy_timeout = 5000')
     if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL')
     applyMigrations(db)
-    return new SqliteStore(db)
+    return new SqliteStore(db, executorOptions)
+  }
+
+  /** Create a consistent SQLite backup using VACUUM INTO. */
+  async backupTo(path: string): Promise<{ readonly path: string; readonly bytes: number; readonly createdAt: number }> {
+    const target = resolve(path)
+    if (target.trim() === '' || !isAbsolute(target)) throw new Error('backup path must be absolute')
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
+    return await this.executor.write(async () => {
+      this.db.prepare('VACUUM INTO ?').run(target)
+      chmodSync(target, 0o600)
+      return { path: target, bytes: statSync(target).size, createdAt: Date.now() }
+    })
+  }
+
+  transactionStats(): {
+    readonly total: number
+    readonly committed: number
+    readonly rolledBack: number
+    readonly slow: number
+    readonly maxDurationMs: number
+    readonly lastSlowAt?: number
+  } {
+    return this.executor.transactionStats()
   }
 
   /** Read-only referential integrity diagnostics for orphaned aggregate rows. */

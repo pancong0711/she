@@ -11,6 +11,7 @@ import {
   type Topic,
   type TopicId,
   type TopicRepository,
+  type UnitOfWork,
 } from '@she/core'
 import { TaskService, TaskServiceError, type TaskServiceDeps } from './task-service.js'
 import { taskLane } from './lane.js'
@@ -72,6 +73,10 @@ export class TopicQueue {
     this.taskService = new TaskService(deps)
   }
 
+  private async atomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
+  }
+
   /**
    * Claim the next queued task for a topic.
    *
@@ -92,7 +97,7 @@ export class TopicQueue {
       throw new TaskServiceError('invalid_request', 'leaseTtlMs must be positive')
     }
 
-    return this.runExclusive(topicId, async () => {
+    return this.runExclusive(topicId, async () => await this.atomic(async () => {
       const topic = await this.deps.topics.get(topicId)
       if (topic === undefined || topic.status !== 'active') return undefined
 
@@ -148,7 +153,7 @@ export class TopicQueue {
       await this.deps.topics.save(updatedTopic)
       await this.deps.leases.save(lease)
       return { task: transitioned.task, topic: updatedTopic, lease }
-    })
+    }))
   }
 
   /**
@@ -156,6 +161,7 @@ export class TopicQueue {
    * recovery must be run explicitly instead of reviving the lease.
    */
   async heartbeat(leaseId: string, ownerId: string, at = this.deps.clock.now()): Promise<TaskLease> {
+    return await this.atomic(async () => {
     const lease = await this.deps.leases.get(leaseId)
     if (lease === undefined) throw new TaskServiceError('not_found', `lease not found: ${leaseId}`)
     if (lease.ownerId !== ownerId) {
@@ -171,6 +177,7 @@ export class TopicQueue {
     }
     await this.deps.leases.save(updated)
     return updated
+    })
   }
 
   /**
@@ -181,6 +188,7 @@ export class TopicQueue {
    * decide whether a new attempt is safe.
    */
   async recoverExpiredLeases(at = this.deps.clock.now()): Promise<readonly RecoveredLease[]> {
+    return await this.atomic(async () => {
     const expired = await this.deps.leases.listExpired(at)
     const recovered: RecoveredLease[] = []
     for (const lease of expired) {
@@ -213,6 +221,7 @@ export class TopicQueue {
       })
     }
     return recovered
+    })
   }
 
   /** Read a lease by id (read-only diagnostic helper). */
@@ -227,12 +236,14 @@ export class TopicQueue {
    * terminal or otherwise move it to a non-active state.
    */
   async releaseLease(leaseId: string, ownerId: string): Promise<void> {
+    return await this.atomic(async () => {
     const lease = await this.deps.leases.get(leaseId)
     if (lease === undefined) return
     if (lease.ownerId !== ownerId) {
       throw new TaskServiceError('forbidden', `lease ${leaseId} is owned by another worker`)
     }
     await this.deps.leases.delete(leaseId)
+    })
   }
 
   private runExclusive<T>(topicId: TopicId, task: () => Promise<T>): Promise<T> {

@@ -1,7 +1,7 @@
 # ADR-0003：SQLite Unit-of-Work 与完整性边界
 
 > 日期：2026-11-30
-> 状态：Accepted，SqliteDatabaseExecutor 与 UnitOfWork 基础实现已完成
+> 状态：Accepted，Executor / UnitOfWork / worker / queue / lifecycle 接入已完成
 > 关联：
 > - `docs/STORE-SQLITE.md`
 > - `docs/ARCHITECTURE.md`
@@ -152,12 +152,24 @@ leases.task_id
 - TaskService 在 event 持久化失败时完整回滚 topic/task 写入；
 - scheduler lease 与 schedule run claim 回归测试。
 
-后续：
+已进一步完成：
 
-1. 为 worker/TopicQueue 的多仓库写入补齐 UnitOfWork；
-2. 评估 foreign keys / triggers；
-3. 增加数据库备份/恢复与 migration 升级测试；
-4. 为长事务增加耗时观测与慢事务告警。
+1. TopicQueue claim/heartbeat/recover/release 全部接入 UnitOfWork；
+2. TaskLifecycle cancel/retry 接入 UnitOfWork；
+3. TaskWorker 通过 queue/TaskRunner 使用共享 UnitOfWork；
+4. TaskRunner artifact/event 持久化使用 UnitOfWork；
+5. v6 migration 增加 aggregate relationship triggers；
+6. `integrityReport()` 保留用于 legacy orphan 数据诊断；
+7. 慢事务统计、回调、API 和 CLI；
+8. `VACUUM INTO` 一致性备份；
+9. populated v5 → v6 migration upgrade test。
+
+仍待：
+
+1. 更细的 savepoint / transaction nesting 策略；
+2. 慢事务采样与指标导出；
+3. backup retention / restore workflow；
+4. foreign keys 全面替代 triggers 的评估。
 
 ## 7. 决策
 

@@ -307,6 +307,14 @@ async function main(): Promise<void> {
       output(options, 'store.integrity', await client.storeIntegrity())
       return
     }
+    if (args[0] === 'store' && args[1] === 'stats') {
+      output(options, 'store.stats', await client.storeStats())
+      return
+    }
+    if (args[0] === 'store' && args[1] === 'backup') {
+      output(options, 'store.backup', await client.storeBackup())
+      return
+    }
     if (args[0] === 'topic' && args[1] === 'list') {
       const topics = await client.topics()
       output(options, 'topic.list', options.json ? topics : printHumanTopics(topics))

@@ -71,6 +71,7 @@ apps/pwa/src/
     TopicsPage.vue       Topic / Binding / Session / Topic tasks
     TasksPage.vue        Task 列表、详情、cancel/retry/artifact/timeline
     AgentsPage.vue       Agent registry、health、diagnostics、workspace
+    PackagesPage.vue     Packages / platform / sandbox preference
   components/
     SchedulePanel.vue
     GatewayPanel.vue
@@ -100,11 +101,7 @@ apps/pwa/src/
 - `SandboxesPage.vue`；
 - `ChatPage.vue`；
 - `SetupPage.vue`；
-- `PackagesPage.vue`；
-- `api/broker.ts`；
 - `api/companion.ts`；
-- `api/updates.ts`；
-- `api/jobs.ts`；
 - `App.vue` 最终只保留 shell + navigation + connectivity。
 
 ## 4. Control-plane HTTP 模块
@@ -127,24 +124,20 @@ apps/control-plane/src/routes/
   tasks.ts
   agents.ts
   schedules.ts
+  artifacts.ts
+  admin.ts
+  gateway.ts
 ```
 
-`server.ts` 从约 1258 行降至约 679 行，继续负责：
+`server.ts` 降至约 553 行，只保留：
 
-- lifecycle / auth / event stream；
-- gateway.v1 兼容接口；
-- admin shutdown；
-- artifact download；
-- 尚未拆出的少量通用路由。
+- lifecycle / auth；
+- health；
+- event stream；
+- 少量 session/list 兼容接口。
 
-后续继续拆：
-
-```text
-routes/artifacts.ts
-routes/events.ts
-routes/admin.ts
-routes/gateway.ts
-```
+Gateway command/message/interaction/hello/snapshot、artifact、admin 和 schedule/task/topic/
+agent 管理路由均已模块化。
 
 原则：
 
@@ -230,14 +223,20 @@ packages/store-sqlite/src/repositories/
 - `GET /v1/admin/store-integrity`；
 - CLI `she store integrity`。
 
+已完成：
+
+- worker/TopicQueue/TaskLifecycle UnitOfWork 接入；
+- trigger-based aggregate relationship invariants；
+- v5→v6 populated migration test；
+- backup/export；
+- slow transaction stats 与回调。
+
 下一阶段：
 
-- worker/TopicQueue 多仓库写入接入 UnitOfWork；
-- foreign keys / aggregate invariants；
+- savepoint 与更细 transaction 策略；
 - schema migration 目录化；
-- migration upgrade tests；
-- backup/export；
-- 慢事务观测。
+- backup retention/restore workflow；
+- 更多慢事务指标导出。
 
 事务设计见 `docs/ADR-0003-sqlite-unit-of-work.md`。
 

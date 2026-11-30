@@ -17,6 +17,8 @@ import type {
   GatewayWelcome,
   AgentDiagnosticsView,
   StoreIntegrityReportView,
+  StoreTransactionStatsView,
+  StoreBackupResultView,
   AgentInstanceView,
   AgentRuntimeStatus,
   ArtifactListItem,
@@ -377,6 +379,16 @@ export class SheClient {
   async storeIntegrity(signal?: AbortSignal): Promise<StoreIntegrityReportView> {
     const response = await this.requestJson<unknown>('GET', '/v1/admin/store-integrity', undefined, signal)
     return unwrapResult<StoreIntegrityReportView>(response, 'store integrity check failed')
+  }
+
+  async storeStats(signal?: AbortSignal): Promise<StoreTransactionStatsView> {
+    const response = await this.requestJson<unknown>('GET', '/v1/admin/store-stats', undefined, signal)
+    return unwrapResult<StoreTransactionStatsView>(response, 'store transaction stats failed')
+  }
+
+  async storeBackup(signal?: AbortSignal): Promise<StoreBackupResultView> {
+    const response = await this.requestJson<unknown>('POST', '/v1/admin/store-backup', {}, signal)
+    return unwrapResult<StoreBackupResultView>(response, 'store backup failed')
   }
 
   async shutdown(): Promise<{ readonly shuttingDown: boolean }> {
