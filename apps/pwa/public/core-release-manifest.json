@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "name": "she",
-  "version": "0.3.23",
-  "commit": "3fce1d0211dd566e5739680e0aaf2ce1c4d38de1",
-  "generatedAt": "2026-11-30T12:53:46.308Z",
+  "version": "0.3.24",
+  "commit": "e3c81a17f938e9af57796daeee7ddbe70b53b195",
+  "generatedAt": "2026-11-30T13:12:09.306Z",
   "protocols": {
     "companionApi": "v1",
     "gateway": "v1",
@@ -16,10 +16,10 @@
     "args": []
   },
   "bundle": {
-    "file": "she-core-0.3.23.tar.gz",
-    "url": "https://pancong0711.github.io/she/she-core-0.3.23.tar.gz",
-    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/v0.3.23-core.1/she-core-0.3.23.tar.gz",
-    "bytes": 66379,
-    "sha256": "a07db51f9fd1b6e8d57869244b087ed570280ce8df8946320627ef94328c6952"
+    "file": "she-core-0.3.24.tar.gz",
+    "url": "https://pancong0711.github.io/she/she-core-0.3.24.tar.gz",
+    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/v0.3.24-core.1/she-core-0.3.24.tar.gz",
+    "bytes": 67173,
+    "sha256": "607b5760061019dfde598c2526d4302bd048fa7bd325a7a863555b43f0e45210"
   }
 }

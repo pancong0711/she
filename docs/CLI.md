@@ -55,6 +55,8 @@ she agent list
 she agent status
 she agent health <agent-instance-id>
 she agent diagnostics <agent-instance-id>
+she agent model <agent-instance-id> --provider <provider> --model <model> [--variant high] [--effort high]
+she agent model <agent-instance-id> --clear
 she agent enable <agent-instance-id>
 she agent disable <agent-instance-id>
 she schedule list [--topic <topic-id>]

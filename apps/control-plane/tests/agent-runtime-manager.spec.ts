@@ -64,11 +64,23 @@ describe('AgentRuntimeManager', () => {
     const resolved = await manager.resolve('sandbox:sbx-research:opencode')
     expect(resolved).toMatchObject({ agentId: 'sandbox:sbx-research:opencode', workspacePath: '/workspace', sandboxName: 'sbx-research' })
 
-    const disabled = await manager.update('sandbox:sbx-research:opencode', { enabled: false, displayName: 'Research Agent' })
-    expect(disabled).toMatchObject({ displayName: 'Research Agent', enabled: false, health: 'healthy' })
+    const disabled = await manager.update('sandbox:sbx-research:opencode', {
+      enabled: false,
+      displayName: 'Research Agent',
+      model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
+    })
+    expect(disabled).toMatchObject({
+      displayName: 'Research Agent',
+      enabled: false,
+      health: 'healthy',
+      model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
+    })
     expect(await registrations.get('sandbox:sbx-research:opencode')).toMatchObject({
       enabled: false,
-      metadata: { userDisabled: 'true', displayNameOverride: 'Research Agent' },
+      metadata: {
+        userDisabled: 'true', displayNameOverride: 'Research Agent',
+        modelProvider: 'opencode-go', modelId: 'deepseek-v4.1-flash', modelVariant: 'high', modelEffort: 'high',
+      },
     })
     const relisted = await manager.list()
     expect(relisted.find(agent => agent.id === 'sandbox:sbx-research:opencode')).toMatchObject({
@@ -76,6 +88,12 @@ describe('AgentRuntimeManager', () => {
     })
     const refreshed = await manager.refreshHealth('sandbox:sbx-research:opencode')
     expect(refreshed).toMatchObject({ health: 'healthy', enabled: false })
+    const configuredRuntime = await manager.resolve('sandbox:sbx-research:opencode')
+    expect(configuredRuntime).toMatchObject({
+      sandboxName: 'sbx-research',
+      model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
+    })
+    expect(configuredRuntime.ignoreDefaultModel).toBeUndefined()
 
     const diagnostics = await manager.diagnostics('sandbox:sbx-research:opencode')
     expect(diagnostics).toMatchObject({
@@ -84,7 +102,8 @@ describe('AgentRuntimeManager', () => {
       models: [{ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', name: 'DeepSeek', variants: ['high'] }],
     })
     expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
-      ['credential', 'ok'], ['enabled', 'warn'], ['endpoint', 'ok'], ['models', 'ok'], ['configured_model', 'warn'],
+      ['credential', 'ok'], ['enabled', 'warn'], ['endpoint', 'ok'], ['models', 'ok'], ['configured_model', 'ok'],
     ])
+    expect(diagnostics?.agent.model).toMatchObject({ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high' })
   })
 })

@@ -335,3 +335,8 @@ input:focus { outline: 2px solid #0ea5e9; outline-offset: 1px; }
 .agent-diagnostics { margin-top: 16px; padding: 16px; border: 1px solid #334155; border-radius: 14px; background: #02061788; display: grid; gap: 14px; }
 .agent-diagnostics h3 { margin: 0; }
 .agent-diagnostics h4 { margin: 8px 0 0; }
+
+
+.sandbox-lifecycle-actions { margin-top: 12px; }
+.sandbox-delete-panel { margin-top: 10px; padding: 12px; border: 1px solid #7f1d1d; border-radius: 12px; background: #450a0a33; display: grid; gap: 8px; }
+.danger { border-color: #7f1d1d; color: #fca5a5; }

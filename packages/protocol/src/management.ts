@@ -120,6 +120,8 @@ export interface AgentInstanceView {
   readonly detail?: string
   readonly capabilities: readonly string[]
   readonly lastCheckedAt?: number
+  /** Per-agent model selected in SHE; sandbox sessions use this for new sessions. */
+  readonly model?: import('./agent.js').AgentModelRef
 }
 
 /** Submit a task to an explicit agent/session target. */
@@ -142,6 +144,8 @@ export interface UpdateAgentRegistrationRequest {
   readonly enabled?: boolean
   /** `null` clears the user display-name override. */
   readonly displayName?: string | null
+  /** `null` clears the per-agent model override. */
+  readonly model?: import('./agent.js').AgentModelRef | null
 }
 
 export interface SubmitTaskResponse {

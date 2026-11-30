@@ -272,14 +272,21 @@ describe('sandbox broker service', () => {
     await mkdir(credentials, { recursive: true })
     await writeFile(join(workspace, 'README.md'), 'workspace', 'utf8')
 
-    await service.create(sandboxSpec('sbx-host-mount', {
+    const createdView = await service.create(sandboxSpec('sbx-host-mount', {
       command: ['sleep', 'infinity'],
+      labels: { 'she.workspace.authorization': 'ws-test', 'she.workspace.label': 'Test' },
       hostMounts: [
-        { source: workspace, target: { kind: 'workspace' } },
+        { source: workspace, target: { kind: 'workspace' }, readOnly: false },
         { source: legacy, target: { kind: 'legacy' }, readOnly: true },
         { source: credentials, target: { kind: 'home', path: '.config/she-test' }, readOnly: true },
       ],
     }))
+    expect(createdView.workspaceMount).toEqual({
+      source: workspace,
+      readOnly: false,
+      authorizationId: 'ws-test',
+      label: 'Test',
+    })
     const container = docker.containers.get('she-sbx-host-mount')
     expect(container?.workspacePath).toBe(await realpath(workspace))
     expect(container?.command).toEqual(['sleep', 'infinity'])
@@ -349,6 +356,9 @@ describe('sandbox broker service', () => {
     expect(events.at(-1)).toBe('done')
     const execResult = await client.exec('sbx-0001', { command: ['sh', '-lc', 'echo via-socket'], cwd: '/workspace' })
     expect(execResult.exitCode).toBe(0)
+    expect((await client.stop('sbx-0001')).status).toBe('stopped')
+    expect((await client.start('sbx-0001')).status).toBe('running')
+    expect((await client.restart('sbx-0001')).status).toBe('running')
     await client.destroy('sbx-0001', { preserveData: true })
     expect(await client.inspect('sbx-0001')).toBeUndefined()
   })

@@ -45,7 +45,45 @@ GET /v1/agents/:id/diagnostics
 
 不返回 password、API key、auth token 或文件内容。
 
-## 3. Sandbox 内配置位置
+## 3. 模型与思考强度（SHE Agent Registry）
+
+PWA：
+
+```text
+Agents → 诊断 → 模型与思考强度
+```
+
+可以选择：
+
+- provider；
+- model；
+- variant（通常对应 thinking/reasoning 强度）；
+- 可选 effort。
+
+选择结果写入 `agent_registrations.metadata`，不包含 secret：
+
+```text
+modelProvider
+modelId
+modelVariant
+modelEffort
+```
+
+新创建的 AgentSession 会把这个 selection 传给 OpenCode `createSession`。
+已有 session 可能保留原模型；需要切换时在 Chat 选择“新建 session”。
+
+清除 SHE 覆盖后，新 session 回退到 sandbox 内 `opencode.jsonc` 默认模型。
+
+CLI：
+
+```sh
+she agent model sandbox:sbx-research:opencode   --provider opencode-go --model deepseek-v4.1-flash --variant high
+she agent model sandbox:sbx-research:opencode --clear
+```
+
+API key 和 provider auth 仍由 sandbox 内 OpenCode 管理，SHE 不提供 secret 输入框，也不会回显凭据。
+
+## 4. Sandbox 内配置位置
 
 OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路径为：
 
@@ -66,7 +104,7 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 
 `auth.json` 是 OpenCode 管理的 provider 凭据文件。用户必须通过 OpenCode 支持的方式配置，SHE 不提供凭据值输入框。
 
-## 4. 操作步骤
+## 5. 操作步骤
 
 1. 创建 OpenCode recipe sandbox；
 2. 等 recipe 安装并启动 `opencode serve --service`；
@@ -76,7 +114,7 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 6. 打开“诊断”，确认 endpoint 可达且模型列表非空；
 7. Chat 选择该 agent，新建 session 提交 smoke prompt。
 
-## 5. 常见诊断结果
+## 6. 常见诊断结果
 
 ### `no models are available`
 
@@ -128,7 +166,7 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 - 在 sandbox 内切换可用模型或配置 provider；
 - 不需要重新创建 Topic/Task。
 
-## 6. 安全边界
+## 7. 安全边界
 
 - 诊断通过 loopback endpoint + OpenCode service credential 访问；
 - broker 只发布 `127.0.0.1` 随机端口；

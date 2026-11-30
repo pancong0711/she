@@ -30,8 +30,15 @@ const registryError = ref('')
 const busy = ref('')
 const diagnostics = ref<AgentDiagnosticsView | null>(null)
 const diagnosticsError = ref('')
+const modelSelectionKey = ref('')
+const modelVariant = ref('')
+const modelEffort = ref('')
+const modelSaving = ref(false)
+const modelMessage = ref('')
 
 const enabledRegistry = computed(() => registry.value.filter(agent => agent.enabled))
+const selectedModelOption = computed(() => diagnostics.value?.models.find(model => `${model.providerId}/${model.modelId}` === modelSelectionKey.value))
+const availableVariants = computed(() => selectedModelOption.value?.variants ?? [])
 
 async function refresh(): Promise<void> {
   busy.value = 'refresh'
@@ -101,12 +108,72 @@ async function openDiagnostics(agent: AgentInstanceView): Promise<void> {
   diagnosticsError.value = ''
   try {
     diagnostics.value = await loadAgentDiagnostics(agent.id)
+    const configured = diagnostics.value.agent.model
+    modelSelectionKey.value = configured === undefined ? '' : `${configured.providerId}/${configured.modelId}`
+    modelVariant.value = configured?.variant ?? ''
+    modelEffort.value = configured?.effort ?? ''
+    modelMessage.value = ''
     emit('openAgent', agent.id)
   } catch (cause) {
     diagnostics.value = null
     diagnosticsError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     busy.value = ''
+  }
+}
+
+async function applyModelSelection(): Promise<void> {
+  const current = diagnostics.value
+  if (current === null || modelSaving.value) return
+  const option = selectedModelOption.value
+  if (option === undefined) {
+    diagnosticsError.value = '请选择一个模型。'
+    return
+  }
+  modelSaving.value = true
+  diagnosticsError.value = ''
+  modelMessage.value = ''
+  try {
+    const updated = await updateAgentRegistration(current.agent.id, {
+      model: {
+        providerId: option.providerId,
+        modelId: option.modelId,
+        ...(modelVariant.value.trim() === '' ? {} : { variant: modelVariant.value.trim() }),
+        ...(modelEffort.value.trim() === '' ? {} : { effort: modelEffort.value.trim() }),
+      },
+    })
+    registry.value = registry.value.map(item => item.id === updated.id ? updated : item)
+    diagnostics.value = await loadAgentDiagnostics(current.agent.id)
+    const configured = diagnostics.value.agent.model
+    modelSelectionKey.value = configured === undefined ? '' : `${configured.providerId}/${configured.modelId}`
+    modelVariant.value = configured?.variant ?? ''
+    modelEffort.value = configured?.effort ?? ''
+    modelMessage.value = '模型配置已保存。新建 AgentSession 会使用该模型；已有 session 可能保留旧模型。'
+  } catch (cause) {
+    diagnosticsError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    modelSaving.value = false
+  }
+}
+
+async function clearModelSelection(): Promise<void> {
+  const current = diagnostics.value
+  if (current === null || modelSaving.value) return
+  modelSaving.value = true
+  diagnosticsError.value = ''
+  modelMessage.value = ''
+  try {
+    const updated = await updateAgentRegistration(current.agent.id, { model: null })
+    registry.value = registry.value.map(item => item.id === updated.id ? updated : item)
+    diagnostics.value = await loadAgentDiagnostics(current.agent.id)
+    modelSelectionKey.value = ''
+    modelVariant.value = ''
+    modelEffort.value = ''
+    modelMessage.value = '已清除 SHE 模型覆盖；新 session 将使用 sandbox 自身 OpenCode 默认配置。'
+  } catch (cause) {
+    diagnosticsError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    modelSaving.value = false
   }
 }
 
@@ -196,6 +263,36 @@ watch(() => props.initialAgentId, agentId => {
               </div>
             </li>
           </ul>
+          <div class="model-config-card">
+            <h4>模型与思考强度</h4>
+            <p class="muted small-note">
+              API key/provider 凭据必须在该 sandbox 内通过 OpenCode auth 配置，SHE 不接收 secret。
+              这里只保存 model provider/id/variant 选择。变体（variants）通常对应 provider 的 thinking/reasoning 强度。
+            </p>
+            <div class="settings-grid">
+              <label>模型
+                <select v-model="modelSelectionKey">
+                  <option value="">使用 sandbox OpenCode 默认模型</option>
+                  <option v-for="model in diagnostics.models" :key="`${model.providerId}/${model.modelId}`" :value="`${model.providerId}/${model.modelId}`">
+                    {{ model.providerId }} / {{ model.modelId }}{{ model.name ? ` · ${model.name}` : '' }}
+                  </option>
+                </select>
+              </label>
+              <label>Thinking / variant
+                <select v-model="modelVariant">
+                  <option value="">provider 默认</option>
+                  <option v-for="variant in availableVariants" :key="variant" :value="variant">{{ variant }}</option>
+                </select>
+              </label>
+              <label>Effort（可选）<input v-model="modelEffort" placeholder="例如 high" /></label>
+            </div>
+            <div class="job-actions">
+              <button class="primary" :disabled="modelSaving || modelSelectionKey === ''" @click="applyModelSelection">{{ modelSaving ? '保存中…' : '应用模型配置' }}</button>
+              <button class="secondary" :disabled="modelSaving" @click="clearModelSelection">清除 SHE 覆盖</button>
+            </div>
+            <p v-if="modelMessage" class="success-text">{{ modelMessage }}</p>
+            <p class="muted small-note">已有 AgentSession 可能保留原模型；需要切换时在 Chat 选择“新建 session”。</p>
+          </div>
           <div v-if="diagnostics.models.length > 0">
             <h4>可用模型</h4>
             <div class="support-table-wrap">

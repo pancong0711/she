@@ -9,7 +9,7 @@ import type {
   SandboxStats,
   SandboxView,
 } from '@she/protocol'
-import { apiBase, brokerBase, getJson, getResult, localActionHeaders } from './http.js'
+import { apiBase, brokerBase, getJson, getResult, localActionHeaders, mutateResult } from './http.js'
 
 export interface SandboxResult {
   readonly health: SandboxBrokerHealth
@@ -35,6 +35,22 @@ export async function createSandbox(spec: SandboxSpec): Promise<SandboxView> {
     throw new Error(payload.error?.message ?? `sandbox create failed: HTTP ${response.status}`)
   }
   return payload.value
+}
+
+export async function startSandbox(name: string): Promise<SandboxView> {
+  return await mutateResult<SandboxView>('POST', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/start`, {})
+}
+
+export async function stopSandbox(name: string): Promise<SandboxView> {
+  return await mutateResult<SandboxView>('POST', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/stop`, {})
+}
+
+export async function restartSandbox(name: string): Promise<SandboxView> {
+  return await mutateResult<SandboxView>('POST', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/restart`, {})
+}
+
+export async function destroySandbox(name: string, preserveData: boolean): Promise<void> {
+  await mutateResult<null>('DELETE', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}?preserveData=${String(preserveData)}`)
 }
 
 export async function pullSandboxImage(

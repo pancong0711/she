@@ -41,6 +41,11 @@ interface CliOptions {
   readonly priority?: string
   readonly risk?: string
   readonly limit?: string
+  readonly provider?: string
+  readonly model?: string
+  readonly variant?: string
+  readonly effort?: string
+  readonly clear?: boolean
   readonly offset?: string
 }
 
@@ -110,6 +115,11 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     priority?: string
     risk?: string
     limit?: string
+    provider?: string
+    model?: string
+    variant?: string
+    effort?: string
+    clear?: boolean
     offset?: string
   } = { json: false }
   for (let index = 0; index < argv.length; index += 1) {
@@ -121,6 +131,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
       return next
     }
     if (arg === '--json') { options.json = true; continue }
+    if (arg === '--clear') { options.clear = true; continue }
     if (arg === '--socket') { options.socket = value(); continue }
     if (arg === '--broker-socket') { options.brokerSocket = value(); continue }
     if (arg === '--token') { options.token = value(); continue }
@@ -153,6 +164,10 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--priority') { options.priority = value(); continue }
     if (arg === '--risk') { options.risk = value(); continue }
     if (arg === '--limit') { options.limit = value(); continue }
+    if (arg === '--provider') { options.provider = value(); continue }
+    if (arg === '--model') { options.model = value(); continue }
+    if (arg === '--variant') { options.variant = value(); continue }
+    if (arg === '--effort') { options.effort = value(); continue }
     if (arg === '--offset') { options.offset = value(); continue }
     args.push(arg)
   }
@@ -453,6 +468,24 @@ async function main(): Promise<void> {
     }
     if (args[0] === 'agent' && (args[1] === 'enable' || args[1] === 'disable') && args[2] !== undefined) {
       output(options, `agent.${args[1]}`, await client.updateAgent(args[2], { enabled: args[1] === 'enable' }))
+      return
+    }
+    if (args[0] === 'agent' && args[1] === 'model' && args[2] !== undefined) {
+      if (options.clear === true) {
+        output(options, 'agent.model', await client.updateAgent(args[2], { model: null }))
+        return
+      }
+      if (options.provider === undefined || options.model === undefined) {
+        throw new SheClientError('invalid_request', 'agent model requires --provider <provider> --model <model> or --clear')
+      }
+      output(options, 'agent.model', await client.updateAgent(args[2], {
+        model: {
+          providerId: options.provider.trim(),
+          modelId: options.model.trim(),
+          ...(options.variant === undefined || options.variant.trim() === '' ? {} : { variant: options.variant.trim() }),
+          ...(options.effort === undefined || options.effort.trim() === '' ? {} : { effort: options.effort.trim() }),
+        },
+      }))
       return
     }
     if (args[0] === 'schedule' && args[1] === 'list') {

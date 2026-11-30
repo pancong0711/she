@@ -178,11 +178,12 @@ async function harness() {
           health: 'healthy' as const, enabled: true, version: '2.4.2', capabilities: ['agent.prompt'], lastCheckedAt: 1_700_000_000_000,
         }]
       },
-      async updateAgent(agentId: string) {
+      async updateAgent(agentId: string, input: import('@she/protocol').UpdateAgentRegistrationRequest) {
         return {
           id: agentId, displayName: 'Renamed Agent', kind: 'opencode', adapterId: 'opencode', runtime: 'sandbox' as const,
           sandboxName: 'sbx-1', workspaceKey: 'workspace', health: 'healthy' as const, enabled: false,
           capabilities: ['agent.prompt'], lastCheckedAt: 1_700_000_000_000,
+          ...(input.model === undefined || input.model === null ? {} : { model: input.model }),
         }
       },
       async refreshAgentHealth() {
@@ -399,8 +400,19 @@ describe('control-plane gateway.v1 server', () => {
 
   it('updates agent registration preferences and refreshes health', async () => {
     const { client } = await harness()
-    const updated = await client.updateAgent('sandbox:sbx-1:opencode', { enabled: false, displayName: 'Renamed Agent' })
-    expect(updated).toMatchObject({ id: 'sandbox:sbx-1:opencode', displayName: 'Renamed Agent', enabled: false })
+    const updated = await client.updateAgent('sandbox:sbx-1:opencode', {
+      enabled: false,
+      displayName: 'Renamed Agent',
+      model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
+    })
+    expect(updated).toMatchObject({
+      id: 'sandbox:sbx-1:opencode',
+      displayName: 'Renamed Agent',
+      enabled: false,
+      model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
+    })
+    await expect(client.updateAgent('sandbox:sbx-1:opencode', { model: { providerId: '', modelId: '' } as never }))
+      .rejects.toMatchObject({ code: 'invalid_request' })
     const healthy = await client.refreshAgentHealth('sandbox:sbx-1:opencode')
     expect(healthy).toMatchObject({ health: 'healthy', enabled: true })
     const diagnostics = await client.agentDiagnostics('sandbox:sbx-1:opencode')

@@ -137,3 +137,39 @@ Sandbox    = 可重建的执行环境和运行时存储
 - [x] Agent Migration 强制绑定授权 ID；
 - [ ] worker/sandbox 统一读取授权策略；
 - [ ] macOS/Windows 真机验收。
+
+
+## 9. 当前语义澄清（重要）
+
+Workspaces 页面不是“对所有 sandbox agent 自动开放目录”的全局 ACL。
+
+准确语义：
+
+```text
+Workspace Grant
+  = 安全目录白名单 + read-only/read-write 权限意图
+```
+
+Sandbox 创建时必须显式选择一个 Grant，PWA 才会生成：
+
+```text
+hostMounts[target.kind=workspace]
+```
+
+Broker 会再次 realpath 校验后挂载；未选择时 `/workspace` 是 sandbox scratch。
+
+当前限制：
+
+- 一个 sandbox 最多一个 workspace mount；
+- 同一个 Grant 可被多个 sandbox 重复选择，当前没有 writer lock；
+- 删除 Grant 只影响未来创建选择，不会卸载已有容器；
+- 修改 Grant 权限不会动态更新已运行 sandbox；
+- `workspaceAuthorizationId` 作为 sandbox label 记录，SandboxView 暴露 workspaceMount 供 UI 展示使用情况；
+- worker 直接模式仍不读取该 Grant registry。
+
+后续建议：
+
+- 增加 WorkspaceGrant ↔ SandboxBinding 持久化；
+- 删除被引用 Grant 时显示受影响 sandbox；
+- 增加同一目录多 writer 警告或排他策略；
+- 将 Grant 审批、挂载和生命周期审计统一到 Topic/Agent 资源模型。

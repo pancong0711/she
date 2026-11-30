@@ -541,6 +541,22 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(inspect.startedAt === undefined ? {} : { startedAt: inspect.startedAt }),
       health: inspect.state === 'running' ? 'ok' : inspect.state === 'unknown' ? 'unknown' : 'degraded',
       ...(record.spec.labels === undefined ? {} : { labels: record.spec.labels }),
+      ...(() => {
+        const mount = record.spec.hostMounts?.find(item => item.target.kind === 'workspace')
+        if (mount === undefined) return {}
+        return {
+          workspaceMount: {
+            source: mount.source,
+            readOnly: mount.readOnly !== false,
+            ...(record.spec.labels?.['she.workspace.authorization'] === undefined
+              ? {}
+              : { authorizationId: record.spec.labels['she.workspace.authorization'] }),
+            ...(record.spec.labels?.['she.workspace.label'] === undefined
+              ? {}
+              : { label: record.spec.labels['she.workspace.label'] }),
+          },
+        }
+      })(),
       ...(record.spec.agentRuntime === undefined ? {} : {
         agentRuntime: (() => {
           const hostPort = inspect.publishedPorts?.[`${String(record.spec.agentRuntime.containerPort)}/tcp`]

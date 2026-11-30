@@ -2,13 +2,16 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   authorizeWorkspace,
+  loadSandboxes,
   loadWorkspaces,
   removeWorkspace,
+  type SandboxView,
   type WorkspaceAuthorization,
   type WorkspaceListResponse,
 } from '../api'
 
 const registry = ref<WorkspaceListResponse | null>(null)
+const sandboxes = ref<readonly SandboxView[]>([])
 const loading = ref(false)
 const error = ref('')
 const message = ref('')
@@ -22,13 +25,19 @@ const writableCount = computed(() => (registry.value?.workspaces ?? []).filter(i
 async function refresh(): Promise<void> {
   loading.value = true
   error.value = ''
-  try {
-    registry.value = await loadWorkspaces()
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    loading.value = false
+  const [workspaceResult, sandboxResult] = await Promise.allSettled([loadWorkspaces(), loadSandboxes()])
+  if (workspaceResult.status === 'fulfilled') {
+    registry.value = workspaceResult.value
+    error.value = ''
+  } else {
+    error.value = workspaceResult.reason instanceof Error ? workspaceResult.reason.message : String(workspaceResult.reason)
   }
+  if (sandboxResult.status === 'fulfilled') {
+    sandboxes.value = sandboxResult.value.sandboxes
+  } else {
+    sandboxes.value = []
+  }
+  loading.value = false
 }
 
 async function add(): Promise<void> {
@@ -49,9 +58,21 @@ async function add(): Promise<void> {
   }
 }
 
+function usedBy(item: WorkspaceAuthorization): readonly SandboxView[] {
+  return sandboxes.value.filter(sandbox =>
+    sandbox.workspaceMount?.authorizationId === item.id
+    || sandbox.workspaceMount?.source === item.realPath
+    || sandbox.workspaceMount?.source === item.path,
+  )
+}
+
 async function remove(item: WorkspaceAuthorization): Promise<void> {
   if (removing.value !== '') return
-  if (!window.confirm(`删除 workspace 授权？\n\n${item.path}`)) return
+  const usage = usedBy(item)
+  const warning = usage.length === 0
+    ? `删除 workspace 授权？\n\n${item.path}`
+    : `删除 workspace 授权？\n\n${item.path}\n\n仍被 ${usage.length} 个 sandbox 挂载：\n${usage.map(sandbox => `- ${sandbox.name}`).join('\n')}\n\n删除只阻止未来创建时选择；不会卸载运行中容器。需要重建这些 sandbox 才会解除挂载。`
+  if (!window.confirm(warning)) return
   removing.value = item.id
   error.value = ''
   message.value = ''
@@ -78,10 +99,11 @@ onMounted(refresh)
       <div class="section-head">
         <div>
           <p class="eyebrow">WORKSPACE AUTHORIZATION</p>
-          <h2>叶子目录授权</h2>
+          <h2>Workspace Grants · 可被 Sandbox 选用的目录</h2>
           <p class="muted">
-            只登记明确的叶子目录，不授权文件系统根目录、用户 home 本身或受保护系统路径。
-            授权记录用于后续 broker 挂载；SHE 只保存路径和权限意图，不读取目录内容。
+            这里是安全目录白名单和权限意图，不会自动授予所有 sandbox agent。
+            每次创建 Sandbox 时选择一个授权目录；不选择时使用 sandbox 本地 scratch。
+            实际挂载由 broker 再次 realpath 校验后执行。
           </p>
         </div>
         <button class="secondary" :disabled="loading" @click="refresh">{{ loading ? '刷新中…' : '刷新' }}</button>
@@ -111,8 +133,8 @@ onMounted(refresh)
         <button class="primary" :disabled="loading || path.trim() === ''" @click="add">授权目录</button>
       </div>
       <p class="muted small-note">
-        当前页面只保存授权策略。真正的只读/读写强制发生在通过 broker 创建 sandbox 时；
-        worker 的直接 workspace 模式不会因这里选择 read-only 而自动变成只读。
+        授权记录只影响未来创建 Sandbox 时可选择的目录；read-only/read-write 在创建时转换为
+        broker host mount 权限。删除授权不会自动卸载已有容器，也不会删除外部目录。
       </p>
     </div>
 
@@ -137,6 +159,11 @@ onMounted(refresh)
             <span>leaf <b>{{ item.leafAuthorized ? 'yes' : 'no' }}</b></span>
           </div>
           <p v-for="warning in item.warnings" :key="warning" class="warn-text">! {{ warning }}</p>
+          <p v-if="usedBy(item).length > 0" class="muted small-note">
+            used by:
+            <span v-for="sandbox in usedBy(item)" :key="sandbox.name" class="pill">{{ sandbox.name }} · {{ sandbox.workspaceMount?.readOnly ? 'ro' : 'rw' }}</span>
+          </p>
+          <p v-else class="muted small-note">当前没有 Sandbox 挂载此授权。</p>
           <button class="secondary danger" :disabled="removing !== ''" @click="remove(item)">
             {{ removing === item.id ? '删除中…' : '删除授权' }}
           </button>

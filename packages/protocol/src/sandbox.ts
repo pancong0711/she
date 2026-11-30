@@ -152,6 +152,12 @@ export interface SandboxView {
   readonly health?: 'ok' | 'degraded' | 'unknown'
   readonly labels?: Readonly<Record<string, string>>
   readonly agentRuntime?: SandboxAgentRuntimeView
+  readonly workspaceMount?: {
+    readonly source: string
+    readonly readOnly: boolean
+    readonly authorizationId?: string
+    readonly label?: string
+  }
 }
 
 export interface SandboxStats {

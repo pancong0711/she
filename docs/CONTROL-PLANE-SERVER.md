@@ -77,7 +77,7 @@ SHE_SCHEDULER_LEASE_TTL_MS
 | POST | `/v1/schedules/:id/resume` | 恢复 Schedule |
 | POST | `/v1/schedules/:id/run-now` | 立即派发一次标准 Task |
 | GET | `/v1/schedules/:id/runs` | Schedule occurrence 历史 |
-| PATCH | `/v1/agents/:id` | 更新 Agent 显示名与启用状态 |
+| PATCH | `/v1/agents/:id` | 更新 Agent 显示名、启用状态与 per-agent model/variant/effort |
 | POST | `/v1/agents/:id/health` | 强制刷新单个 Agent health |
 | GET | `/v1/agents/:id/diagnostics` | endpoint/credential/model/health 诊断（不含 secret） |
 | POST | `/v1/tasks` | 按 agent/session/sandbox target 提交任务 |

@@ -86,10 +86,19 @@ export function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest 
     && (value.scheduleId === undefined || typeof value.scheduleId === 'string')
 }
 
+function isAgentModelRef(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.providerId === 'string' && value.providerId.trim() !== ''
+    && typeof value.modelId === 'string' && value.modelId.trim() !== ''
+    && (value.variant === undefined || typeof value.variant === 'string')
+    && (value.effort === undefined || typeof value.effort === 'string')
+}
+
 export function isUpdateAgentRequest(value: unknown): value is UpdateAgentRegistrationRequest {
   if (!isRecord(value)) return false
   return (value.enabled === undefined || typeof value.enabled === 'boolean')
     && (value.displayName === undefined || value.displayName === null || typeof value.displayName === 'string')
+    && (value.model === undefined || value.model === null || isAgentModelRef(value.model))
 }
 
 export function isCancelTaskRequest(value: unknown): value is CancelTaskRequest {

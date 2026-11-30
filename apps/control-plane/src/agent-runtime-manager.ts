@@ -43,6 +43,20 @@ export class AgentRuntimeManager {
     private readonly now: () => number = Date.now,
   ) {}
 
+  private async configuredModel(agentId: string, fallback?: AgentModelRef): Promise<AgentModelRef | undefined> {
+    const registration = this.registrations === undefined ? undefined : await this.registrations.get(agentId)
+    const metadata = registration?.metadata
+    const providerId = metadata?.modelProvider?.trim()
+    const modelId = metadata?.modelId?.trim()
+    if (providerId === undefined || providerId === '' || modelId === undefined || modelId === '') return fallback
+    return {
+      providerId,
+      modelId,
+      ...(metadata?.modelVariant?.trim() ? { variant: metadata.modelVariant.trim() } : {}),
+      ...(metadata?.modelEffort?.trim() ? { effort: metadata.modelEffort.trim() } : {}),
+    }
+  }
+
   async list(): Promise<readonly AgentInstanceView[]> {
     const dynamic = await this.discover()
     if (this.registrations === undefined) return dynamic
@@ -54,10 +68,12 @@ export class AgentRuntimeManager {
       const existing = stored.get(view.id)
       const userDisabled = existing?.metadata?.userDisabled === 'true'
       const displayName = existing?.metadata?.displayNameOverride?.trim()
+      const model = await this.configuredModel(view.id, view.model)
       const next: AgentInstanceView = {
         ...view,
         ...(displayName === undefined || displayName === '' ? {} : { displayName }),
         enabled: userDisabled ? false : view.enabled,
+        ...(model === undefined ? {} : { model }),
       }
       merged.push(next)
       await this.registrations.save(this.registrationOf(next, existing))
@@ -79,6 +95,19 @@ export class AgentRuntimeManager {
         detail: existing.detail ?? 'agent runtime is not currently discovered',
         capabilities: existing.capabilities,
         ...(existing.lastCheckedAt === undefined ? {} : { lastCheckedAt: existing.lastCheckedAt }),
+        ...(() => {
+          const providerId = existing.metadata?.modelProvider?.trim()
+          const modelId = existing.metadata?.modelId?.trim()
+          if (providerId === undefined || providerId === '' || modelId === undefined || modelId === '') return {}
+          return {
+            model: {
+              providerId,
+              modelId,
+              ...(existing.metadata?.modelVariant?.trim() ? { variant: existing.metadata.modelVariant.trim() } : {}),
+              ...(existing.metadata?.modelEffort?.trim() ? { effort: existing.metadata.modelEffort.trim() } : {}),
+            },
+          }
+        })(),
       })
     }
     return merged
@@ -102,6 +131,24 @@ export class AgentRuntimeManager {
       const value = input.displayName?.trim() ?? ''
       if (value === '') delete metadata.displayNameOverride
       else metadata.displayNameOverride = value
+    }
+    if (input.model !== undefined) {
+      if (input.model === null) {
+        delete metadata.modelProvider
+        delete metadata.modelId
+        delete metadata.modelVariant
+        delete metadata.modelEffort
+      } else {
+        const providerId = input.model.providerId.trim()
+        const modelId = input.model.modelId.trim()
+        if (providerId === '' || modelId === '') throw new Error('agent model providerId and modelId must not be empty')
+        metadata.modelProvider = providerId
+        metadata.modelId = modelId
+        if (input.model.variant?.trim()) metadata.modelVariant = input.model.variant.trim()
+        else delete metadata.modelVariant
+        if (input.model.effort?.trim()) metadata.modelEffort = input.model.effort.trim()
+        else delete metadata.modelEffort
+      }
     }
     const { metadata: _previousMetadata, ...base } = current
     await this.registrations.save({
@@ -167,12 +214,13 @@ export class AgentRuntimeManager {
 
   async resolve(agentId: string | undefined): Promise<ResolvedAgentRuntime> {
     if (agentId === undefined || agentId === '' || agentId === HOST_OPENCODE_AGENT_ID) {
+      const model = await this.configuredModel(HOST_OPENCODE_AGENT_ID, this.host.model)
       return {
         agentId: HOST_OPENCODE_AGENT_ID,
         agent: await this.hostAdapterWithCredential(),
         workspaceKey: 'host-default',
         workspacePath: this.host.workspacePath,
-        ...(this.host.model === undefined ? {} : { model: this.host.model }),
+        ...(model === undefined ? {} : { model }),
       }
     }
     if (agentId.startsWith('sandbox:')) return await this.resolveSandbox(agentId)
@@ -285,6 +333,7 @@ export class AgentRuntimeManager {
       throw new Error(`sandbox agent endpoint is not available: ${sandboxName}`)
     }
     const credential = await this.readSandboxCredential(sandboxName)
+    const model = await this.configuredModel(agentId)
     return {
       agentId,
       agent: new OpenCodeAgentAdapter({
@@ -295,7 +344,7 @@ export class AgentRuntimeManager {
       workspaceKey: 'workspace',
       workspacePath: '/workspace',
       sandboxName,
-      ignoreDefaultModel: true,
+      ...(model === undefined ? { ignoreDefaultModel: true } : { model }),
     }
   }
 
@@ -398,19 +447,25 @@ export class AgentRuntimeManager {
     } else {
       checks.push({ id: 'endpoint', status: 'fail', label: 'agent endpoint is unavailable' })
     }
-    if (agent.runtime === 'host' && this.host.model !== undefined) {
-      const found = models.some(model => model.providerId === this.host.model?.providerId && model.modelId === this.host.model?.modelId)
+    const selectedModel = agent.model ?? (agent.runtime === 'host' ? this.host.model : undefined)
+    if (selectedModel !== undefined) {
+      const found = models.some(model => model.providerId === selectedModel.providerId && model.modelId === selectedModel.modelId)
       checks.push({
         id: 'configured_model',
         status: found ? 'ok' : 'warn',
-        label: found ? `configured host model is available: ${this.host.model.providerId}/${this.host.model.modelId}` : `configured host model is not listed: ${this.host.model.providerId}/${this.host.model.modelId}`,
+        label: found
+          ? `configured model is available: ${selectedModel.providerId}/${selectedModel.modelId}${selectedModel.variant === undefined ? '' : ` · ${selectedModel.variant}`}`
+          : `configured model is not listed: ${selectedModel.providerId}/${selectedModel.modelId}`,
+        ...(agent.runtime === 'sandbox'
+          ? { detail: 'New sandbox AgentSessions use this SHE model selection; existing OpenCode sessions may keep their previous model.' }
+          : {}),
       })
     } else if (agent.runtime === 'sandbox') {
       checks.push({
         id: 'configured_model',
         status: 'warn',
-        label: 'sandbox model comes from its own OpenCode config',
-        detail: 'SHE does not copy host credentials or override the sandbox model.',
+        label: 'no per-agent model override is configured',
+        detail: 'New sessions fall back to the sandbox OpenCode config. Configure auth/models inside the sandbox, or choose a model in Agents diagnostics.',
       })
     }
     return {

@@ -32,6 +32,10 @@ import {
   applyCompanionUpdate,
   artifactDownloadUrl,
   createSandbox,
+  destroySandbox,
+  startSandbox,
+  stopSandbox,
+  restartSandbox,
   execSandbox,
   pullSandboxImage,
   checkCompanionUpdate,
@@ -157,6 +161,9 @@ const chatSessionsLoading = ref(false)
 const sandboxStats = ref<Record<string, SandboxStats>>({})
 const sandboxError = ref('')
 const sandboxCreateOpen = ref(false)
+const sandboxLifecycleBusy = ref('')
+const sandboxDeleteTarget = ref('')
+const sandboxDeletePurge = ref(false)
 const sandboxCreating = ref(false)
 const sandboxCreateError = ref('')
 const sandboxPullStage = ref('')
@@ -1095,6 +1102,49 @@ async function monitorAgentBootstrap(sandboxName: string, recipe: SandboxAgentRe
   sandboxError.value = `Agent ${recipe.label}@${version} 安装验证超时（${Math.round((recipe.bootstrap.timeoutMs + 60_000) / 1000)}s）。`
 }
 
+async function sandboxLifecycle(sandbox: SandboxView, action: 'start' | 'stop' | 'restart'): Promise<void> {
+  if (sandboxLifecycleBusy.value !== '') return
+  sandboxLifecycleBusy.value = `${action}:${sandbox.name}`
+  sandboxError.value = ''
+  try {
+    if (action === 'start') await startSandbox(sandbox.name)
+    else if (action === 'stop') await stopSandbox(sandbox.name)
+    else await restartSandbox(sandbox.name)
+    await refresh()
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sandboxLifecycleBusy.value = ''
+  }
+}
+
+function openSandboxDelete(sandbox: SandboxView): void {
+  sandboxDeleteTarget.value = sandbox.name
+  sandboxDeletePurge.value = false
+  sandboxError.value = ''
+}
+
+async function confirmSandboxDelete(sandbox: SandboxView): Promise<void> {
+  if (sandboxLifecycleBusy.value !== '') return
+  const purge = sandboxDeletePurge.value
+  const warning = purge
+    ? `永久删除 sandbox ${sandbox.name} 及其持久数据？容器、网络和 SHE_HOME/sandboxes/${sandbox.name} 都会被删除。外部 Workspace 不会删除。`
+    : `删除 sandbox ${sandbox.name}？容器和网络会删除，但持久数据目录会保留。外部 Workspace 不会删除。`
+  if (!window.confirm(warning)) return
+  sandboxLifecycleBusy.value = `destroy:${sandbox.name}`
+  sandboxError.value = ''
+  try {
+    await destroySandbox(sandbox.name, !purge)
+    sandboxDeleteTarget.value = ''
+    sandboxDeletePurge.value = false
+    await refresh()
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sandboxLifecycleBusy.value = ''
+  }
+}
+
 async function submitSandbox(): Promise<void> {
   if (sandboxCreating.value) return
   const draft = sandboxDraft.value
@@ -1160,7 +1210,13 @@ async function submitSandbox(): Promise<void> {
       allowedCallers: ['main'],
       ...(selectedWorkspace === undefined
         ? {}
-        : { hostMounts: [{ source: selectedWorkspace.realPath, target: { kind: 'workspace' as const }, readOnly: selectedWorkspace.mode !== 'read-write' }] }),
+        : {
+            hostMounts: [{ source: selectedWorkspace.realPath, target: { kind: 'workspace' as const }, readOnly: selectedWorkspace.mode !== 'read-write' }],
+            labels: {
+              'she.workspace.authorization': selectedWorkspace.id,
+              'she.workspace.label': selectedWorkspace.label,
+            },
+          }),
       ...(createCommand === undefined ? {} : { command: [...createCommand] }),
       ...(recipe?.runtime === undefined ? {} : {
         agentRuntime: {
@@ -1923,6 +1979,26 @@ onBeforeUnmount(() => {
                   在 Chat 中使用该 Agent
                 </button>
               </div>
+              <div class="job-actions sandbox-lifecycle-actions">
+                <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'start')">Start</button>
+                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'stop')">Stop</button>
+                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'restart')">Restart</button>
+                <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxDelete(sandbox)">删除 Sandbox</button>
+              </div>
+              <div v-if="sandboxDeleteTarget === sandbox.name" class="sandbox-delete-panel">
+                <strong>删除 {{ sandbox.name }}</strong>
+                <label class="check-row"><input v-model="sandboxDeletePurge" type="checkbox" /> 同时永久删除 sandbox 持久数据目录</label>
+                <p class="muted small-note">默认保留数据，便于以后排查或重建。外部 Workspace 授权目录不会删除。</p>
+                <div class="job-actions">
+                  <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="confirmSandboxDelete(sandbox)">{{ sandboxDeletePurge ? '永久删除' : '删除并保留数据' }}</button>
+                  <button class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxDeleteTarget = ''">取消</button>
+                </div>
+              </div>
+              <p v-if="sandbox.workspaceMount" class="muted small-note">
+                workspace: <code>{{ sandbox.workspaceMount.source }}</code>
+                · {{ sandbox.workspaceMount.readOnly ? 'read-only' : 'read-write' }}
+                <span v-if="sandbox.workspaceMount.authorizationId"> · grant <code>{{ sandbox.workspaceMount.authorizationId }}</code></span>
+              </p>
               <SandboxToolsPanel :sandbox="sandbox" :broker-online="brokerOnline" />
             </article>
           </div>
