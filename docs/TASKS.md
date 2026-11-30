@@ -253,3 +253,4 @@
 - 2026-11-30：准备 companion 0.7.24 / core 0.3.10：Sandbox OpenCode 自动启动、loopback agent port、运行时 host/sandbox Agent Registry、Chat Agent/Session 选择、Task target 路由、AgentSession externalSessionId 复用，以及时间有序 ID 生成修复。Vitest 47 files / 170 tests。
 - 2026-11-30：准备 companion 0.7.25 / core 0.3.11：per-session/per-agent/parallel lane、同 AgentSession 并发屏障、多 claim loop worker、Settings worker concurrency、Sandbox 卡片一键跳转 Chat。Vitest 48 files / 174 tests。
 - 2026-11-30：准备 companion 0.7.26 / core 0.3.12：SQLite v4 persistent Agent Registry、host/sandbox 实例持久化、enable/disable/rename、单 sandbox 单 primary agent 约束、Agent health API 与 PWA/CLI 管理。Vitest 48 files / 176 tests。
+- 2026-11-30：准备 companion 0.7.27 / core 0.3.13：Task detail/event timeline、cancel/retry、运行中任务协作取消、Per-task AbortSignal、EventStore aggregate 查询、PWA Tasks 管理视图与 CLI task cancel/retry。Vitest 50 files / 182 tests。

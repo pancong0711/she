@@ -49,6 +49,8 @@ she session close <session-id>
 she task submit --topic <topic-id> --agent <agent-instance-id> --prompt "..." [--session <session-id> --mode reuse]
 she task list [--topic <topic-id>]
 she task get <task-id>
+she task cancel <task-id> [--text "reason"]
+she task retry <task-id> [--prompt "..."] [--mode new|reuse|resume]
 she agent list
 she agent status
 she agent health <agent-instance-id>

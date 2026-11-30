@@ -40,6 +40,8 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly resolveAgent?: (task: Task, topic: Topic) => Promise<ResolvedTaskAgent>
   /** Durable SHE sessions; when present, tasks reuse/resume adapter sessions. */
   readonly sessions?: AgentSessionRepository
+  /** Optional per-task abort signal, used by control-plane cancellation. */
+  readonly signalForTask?: (taskId: string) => AbortSignal | undefined
 }
 
 export interface RunNextInput {
@@ -125,6 +127,7 @@ export class TaskRunner {
         }
       }
 
+      const taskSignal = this.deps.signalForTask?.(claimed.task.id)
       const runtime = await this.resolveTaskAgent(claimed.task, claimed.topic, input)
       const prepared = await this.prepareAgentSession(claimed.task, claimed.topic, runtime, input)
       agentSession = prepared.ref
@@ -152,7 +155,7 @@ export class TaskRunner {
       timer.unref()
 
       try {
-        const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata)
+        const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal)
         agentEvents = outcome.events
         if (heartbeatFailure !== undefined) {
           final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
@@ -392,6 +395,7 @@ export class TaskRunner {
     session: AgentSessionRef,
     requestText: string,
     promptMetadata: Readonly<Record<string, string>> | undefined,
+    signal: AbortSignal | undefined,
   ): Promise<{
     readonly events: readonly AgentEventEnvelope[]
     readonly failure: DomainError | undefined

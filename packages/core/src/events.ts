@@ -108,6 +108,8 @@ export interface EventStoreBounds {
 export interface EventStore {
   append(events: readonly SheDomainEvent[]): Promise<readonly StoredEvent<SheDomainEvent>[]>
   readAfter(cursor: string | null, limit?: number): Promise<EventPage>
+  /** Read events for one aggregate in sequence order. */
+  listByAggregate(aggregateType: string, aggregateId: string, limit?: number): Promise<readonly StoredEvent<SheDomainEvent>[]>
   bounds(): Promise<EventStoreBounds>
   /** Remove events with sequence below the given sequence. Returns deleted count. */
   pruneBefore(sequence: number): Promise<number>

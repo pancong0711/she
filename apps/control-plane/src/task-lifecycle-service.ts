@@ -1,0 +1,120 @@
+/** Task read model, cancellation and retry-as-new-task service. */
+
+import type {
+  AgentSessionRepository,
+  ArtifactRepository,
+  EventStore,
+  TaskRepository,
+  TaskRequestStore,
+  TopicRepository,
+} from '@she/core'
+import { TaskService, TopicManagementError } from '@she/control'
+import { TASK_TERMINAL_STATUSES } from '@she/core'
+import type {
+  ArtifactListItem,
+  CancelTaskRequest,
+  GatewayTaskSnapshot,
+  RetryTaskRequest,
+  SubmitTaskResponse,
+  TaskDetailView,
+} from '@she/protocol'
+import { topicSessionView, topicTaskView } from './topic-query-service.js'
+import type { TaskSubmissionService } from './task-submission-service.js'
+
+export interface TaskLifecycleDeps {
+  readonly commands: TaskService
+  readonly taskSubmission: TaskSubmissionService
+  readonly topics: TopicRepository
+  readonly tasks: TaskRepository
+  readonly sessions: AgentSessionRepository
+  readonly artifacts: ArtifactRepository
+  readonly requests: TaskRequestStore
+  readonly events: EventStore
+  readonly cancelRunningTask?: (taskId: string, reason: string) => void
+}
+
+export class TaskLifecycleService {
+  constructor(private readonly deps: TaskLifecycleDeps) {}
+
+  async list(query: { readonly topicId?: string; readonly status?: string } = {}): Promise<readonly GatewayTaskSnapshot[]> {
+    const tasks = query.topicId === undefined
+      ? await this.deps.tasks.listAll()
+      : await this.deps.tasks.listByTopic(query.topicId)
+    return tasks
+      .filter(task => query.status === undefined || task.status === query.status)
+      .sort((left, right) => right.createdAt - left.createdAt || right.seq - left.seq)
+      .map(topicTaskView)
+  }
+
+  async get(taskId: string): Promise<TaskDetailView | undefined> {
+    const task = await this.deps.tasks.get(taskId)
+    if (task === undefined) return undefined
+    const [topic, session, artifacts, events] = await Promise.all([
+      this.deps.topics.get(task.topicId),
+      task.agentSessionId === null ? Promise.resolve(undefined) : this.deps.sessions.get(task.agentSessionId),
+      this.deps.artifacts.listByTask(task.id),
+      this.deps.events.listByAggregate('task', task.id, 500),
+    ])
+    const artifactViews: ArtifactListItem[] = artifacts.map(artifact => ({
+      id: artifact.id,
+      fileName: artifact.fileName,
+      bytes: artifact.bytes,
+      sha256: artifact.sha256,
+      taskId: artifact.taskId,
+      downloadPath: `/v1/artifacts/${encodeURIComponent(artifact.id)}/download`,
+    }))
+    return {
+      task: topicTaskView(task),
+      topic: topic === undefined ? null : {
+        id: topic.id,
+        title: topic.title,
+        status: topic.status,
+        workspaceKey: topic.workspaceKey,
+        concurrencyPolicy: topic.concurrencyPolicy ?? 'serial',
+      },
+      session: session === undefined ? null : topicSessionView(session),
+      artifacts: artifactViews,
+      events: events.map(stored => ({
+        eventId: stored.event.eventId,
+        sequence: stored.sequence,
+        cursor: stored.cursor,
+        type: stored.event.type,
+        occurredAt: stored.event.occurredAt,
+        payload: stored.event.payload,
+      })),
+    }
+  }
+
+  async cancel(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView> {
+    const task = await this.deps.tasks.get(taskId)
+    if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
+    const reason = input.reason?.trim() || 'api cancel'
+    await this.deps.commands.cancelTask(taskId, reason)
+    this.deps.cancelRunningTask?.(taskId, reason)
+    const detail = await this.get(taskId)
+    if (detail === undefined) throw new TopicManagementError('not_found', `task disappeared after cancel: ${taskId}`)
+    return detail
+  }
+
+  async retry(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse> {
+    const task = await this.deps.tasks.get(taskId)
+    if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
+    if (!TASK_TERMINAL_STATUSES.has(task.status)) {
+      throw new TopicManagementError('conflict', `only terminal tasks can be retried; current status is ${task.status}`)
+    }
+    const request = input.request?.trim() || await this.deps.requests.get(task.id)
+    if (request === undefined || request.trim() === '') {
+      throw new TopicManagementError('conflict', 'raw task request is no longer retained; provide request to retry')
+    }
+    const agentId = input.agentId?.trim() || task.agentId
+    return await this.deps.taskSubmission.submit({
+      request,
+      topicId: task.topicId,
+      ...(agentId === undefined ? {} : { agentId }),
+      ...(input.agentSessionId === undefined ? {} : { agentSessionId: input.agentSessionId }),
+      sessionMode: input.sessionMode ?? 'new',
+      ...(input.title === undefined ? {} : { title: input.title }),
+      idempotencyKey: `retry:${task.id}:${Date.now().toString(36)}`,
+    })
+  }
+}

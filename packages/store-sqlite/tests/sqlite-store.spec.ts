@@ -141,6 +141,7 @@ describe('SQLite store', () => {
     expect(page.events).toHaveLength(1)
     expect(page.nextCursor).toBe('evt:1')
     expect(page.hasMore).toBe(false)
+    expect(await store.events.listByAggregate('artifact', 'artifact-1')).toHaveLength(1)
 
     await store.artifacts.save({
       id: 'artifact-1',

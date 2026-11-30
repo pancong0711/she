@@ -326,3 +326,4 @@ input:focus { outline: 2px solid #0ea5e9; outline-offset: 1px; }
 
 .sandbox-policy-note { border-color: #0c4a6e; background: #0c4a6e33; }
 .sandbox-policy-note p { margin: 8px 0 0; }
+.task-event-json { margin: 6px 0 0; padding: 8px; font-size: 11px; max-height: 120px; overflow: auto; }

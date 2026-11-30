@@ -16,8 +16,11 @@ import type {
   SandboxSpec,
   SandboxStats,
   SandboxView,
+  CancelTaskRequest,
+  RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
+  TaskDetailView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
@@ -30,8 +33,11 @@ export type {
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  CancelTaskRequest,
+  RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
+  TaskDetailView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
@@ -81,7 +87,7 @@ function companionNetworkError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error)
   return new Error(
     `无法连接本地 companion（${companionTargetLabel()}）：${detail}。`
-    + '请确认 companion v0.7.26+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
+    + '请确认 companion v0.7.27+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
   )
 }
 
@@ -231,6 +237,18 @@ export async function loadAgentSessions(agentId?: string, topicId?: string, conv
 
 export async function submitTaskToTarget(input: SubmitTaskRequest): Promise<SubmitTaskResponse> {
   return await mutateResult<SubmitTaskResponse>('POST', '/v1/tasks', input)
+}
+
+export async function loadTaskDetail(taskId: string, signal?: AbortSignal): Promise<TaskDetailView> {
+  return await getResult<TaskDetailView>(`/v1/tasks/${encodeURIComponent(taskId)}`, signal)
+}
+
+export async function cancelTaskRequest(taskId: string, input: CancelTaskRequest = {}): Promise<TaskDetailView> {
+  return await mutateResult<TaskDetailView>('POST', `/v1/tasks/${encodeURIComponent(taskId)}/cancel`, input)
+}
+
+export async function retryTaskRequest(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse> {
+  return await mutateResult<SubmitTaskResponse>('POST', `/v1/tasks/${encodeURIComponent(taskId)}/retry`, input)
 }
 
 export async function loadSandboxes(signal?: AbortSignal): Promise<SandboxResult> {
@@ -980,10 +998,10 @@ export interface CoreUpdateCheck {
 
 export const DEFAULT_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.26'
+export const COMPANION_RELEASE_VERSION = '0.7.27'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.26'
-export const COMPANION_RELEASE_TAG = 'v0.7.26-companion.1'
+export const COMPANION_MIN_VERSION = '0.7.27'
+export const COMPANION_RELEASE_TAG = 'v0.7.27-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const COMPANION_BUNDLE_URL = `https://github.com/pancong0711/she/releases/download/${COMPANION_RELEASE_TAG}/she-companion-${COMPANION_RELEASE_VERSION}.tar.gz`

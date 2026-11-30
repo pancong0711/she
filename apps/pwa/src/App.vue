@@ -7,7 +7,7 @@ import GatewayPanel from './components/GatewayPanel.vue'
 import SandboxToolsPanel from './components/SandboxToolsPanel.vue'
 import { SANDBOX_RECIPE_PLACEHOLDER, sandboxBootstrapPollAttempts, sandboxCommandForCreate } from './sandbox'
 import { extractAgentReportText } from './chat'
-import type { AgentInstanceView, AgentRuntimeStatus, AgentSessionView, ArtifactListItem, ConversationBindingView, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView, TopicConcurrencyPolicyView } from '@she/protocol'
+import type { AgentInstanceView, AgentRuntimeStatus, AgentSessionView, ArtifactListItem, ConversationBindingView, GatewayHealth, GatewayServerEvent, GatewaySnapshot, RenderIntent, SandboxBrokerHealth, SandboxStats, SandboxView, TaskDetailView, TopicConcurrencyPolicyView } from '@she/protocol'
 import {
   BROKER_COMMANDS,
   COMPANION_BUNDLE_URL,
@@ -23,6 +23,7 @@ import {
   applyCompanionUpdate,
   archiveTopic,
   artifactDownloadUrl,
+  cancelTaskRequest,
   closeAgentSession,
   createAgentSession,
   createConversationBinding,
@@ -56,6 +57,7 @@ import {
   loadSandboxStats,
   loadSandboxes,
   loadSnapshot,
+  loadTaskDetail,
   loadTopics,
   loadTopic,
   loadUpdatesStatus,
@@ -66,6 +68,7 @@ import {
   loadWorkspaces,
   restartCompanion,
   resolveSandboxImage,
+  retryTaskRequest,
   saveSandboxPreferences,
   saveWorkerConfig,
   setAutostart,
@@ -131,6 +134,9 @@ const topics = ref<readonly TopicSummaryView[]>([])
 const topicsError = ref('')
 const selectedTopic = ref<TopicDetailView | null>(null)
 const selectedTopicError = ref('')
+const selectedTaskDetail = ref<TaskDetailView | null>(null)
+const taskDetailError = ref('')
+const taskActionBusy = ref('')
 const topicCreateOpen = ref(false)
 const topicCreateBusy = ref(false)
 const topicCreateError = ref('')
@@ -1595,6 +1601,66 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
   }
 }
 
+async function openTaskDetail(taskId: string): Promise<void> {
+  taskDetailError.value = ''
+  taskActionBusy.value = taskId
+  try {
+    selectedTaskDetail.value = await loadTaskDetail(taskId)
+  } catch (cause) {
+    selectedTaskDetail.value = null
+    taskDetailError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    taskActionBusy.value = ''
+  }
+}
+
+async function cancelTaskAction(taskId: string): Promise<void> {
+  if (!window.confirm(`取消任务 ${taskId}？`)) return
+  taskActionBusy.value = taskId
+  taskDetailError.value = ''
+  try {
+    selectedTaskDetail.value = await cancelTaskRequest(taskId, { reason: 'PWA cancel' })
+    await refresh()
+  } catch (cause) {
+    taskDetailError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    taskActionBusy.value = ''
+  }
+}
+
+async function retryTaskAction(task: TaskDetailView['task']): Promise<void> {
+  const promptText = window.prompt('重试为新任务。确认或修改 prompt：', task.excerpt)
+  if (promptText === null || promptText.trim() === '') return
+  taskActionBusy.value = task.taskId
+  taskDetailError.value = ''
+  try {
+    const result = await retryTaskRequest(task.taskId, { request: promptText.trim(), sessionMode: 'new' })
+    await refresh()
+    await openTaskDetail(result.task.taskId)
+  } catch (cause) {
+    taskDetailError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    taskActionBusy.value = ''
+  }
+}
+
+function taskCanCancel(status: string): boolean {
+  return ['queued', 'dispatching', 'submitted', 'running'].includes(status)
+}
+
+function taskCanRetry(status: string): boolean {
+  return ['succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled'].includes(status)
+}
+
+function jsonPreview(value: unknown): string {
+  try {
+    const text = JSON.stringify(value)
+    return text.length > 500 ? `${text.slice(0, 500)}…` : text
+  } catch {
+    return String(value)
+  }
+}
+
 async function refreshAgentRegistryOnly(): Promise<void> {
   try {
     agentRegistry.value = await loadAgentRegistry()
@@ -2052,25 +2118,90 @@ onBeforeUnmount(() => {
         <div v-if="!health" class="offline-card compact">
           <h2>Tasks 需要控制面</h2>
           <p class="muted">先连接 companion 并启动 control plane。</p>
-          <button class="primary" @click="active = 'setup'">打开 Install & Doctor</button>
+          <button class="primary" @click="active = 'setup'">打开 Install &amp; Doctor</button>
         </div>
         <template v-else>
-          <h2>Task snapshot</h2>
-          <p class="muted">Read-only snapshot. Live task events are available through the control-plane event stream.</p>
+          <div class="section-head">
+            <div>
+              <h2>Tasks</h2>
+              <p class="muted">查看 target、AgentSession、lane、artifact 与持久化事件时间线，并可取消失败/运行中任务或重试为新任务。</p>
+            </div>
+            <button class="secondary" :disabled="loading" @click="refresh">刷新</button>
+          </div>
           <table>
-            <thead><tr><th>Status</th><th>Task</th><th>Priority</th><th>Updated</th></tr></thead>
+            <thead><tr><th>Status</th><th>Task</th><th>Target / Lane</th><th>Updated</th><th>Actions</th></tr></thead>
             <tbody>
               <tr v-for="task in tasks" :key="task.taskId">
                 <td><span :class="['pill', task.status]">{{ task.status }}</span></td>
                 <td>
-                  <strong>{{ task.excerpt }}</strong><br /><small>{{ task.taskId }}</small>
+                  <button class="link-button" @click="openTaskDetail(task.taskId)"><strong>{{ task.excerpt }}</strong></button><br /><small>{{ task.taskId }}</small>
                   <p v-if="task.error" class="error-text small-note">错误：{{ task.error.message }} <span class="muted">({{ String((task.error.details as any)?.domainCode ?? task.error.code) }})</span></p>
                 </td>
-                <td>{{ task.priority }}</td>
+                <td><small>{{ task.agentId ?? '-' }}<br />{{ task.sandboxName ?? 'no sandbox' }} · {{ task.laneKey ?? 'serial' }}</small></td>
                 <td>{{ relativeTime(task.updatedAt) }}</td>
+                <td>
+                  <div class="job-actions">
+                    <button class="secondary" @click="openTaskDetail(task.taskId)">详情</button>
+                    <button v-if="taskCanCancel(task.status)" class="secondary" :disabled="taskActionBusy === task.taskId" @click="cancelTaskAction(task.taskId)">取消</button>
+                    <button v-if="taskCanRetry(task.status)" class="secondary" :disabled="taskActionBusy === task.taskId" @click="retryTaskAction(task)">重试</button>
+                  </div>
+                </td>
               </tr>
             </tbody>
           </table>
+          <p v-if="taskDetailError" class="error-text">{{ taskDetailError }}</p>
+          <div v-if="selectedTaskDetail" class="topic-detail">
+            <div class="section-head">
+              <div>
+                <h3>{{ selectedTaskDetail.task.excerpt }}</h3>
+                <p class="muted"><code>{{ selectedTaskDetail.task.taskId }}</code> · {{ selectedTaskDetail.task.status }} · {{ selectedTaskDetail.task.agentId ?? 'agent?' }}</p>
+              </div>
+              <button class="secondary" @click="selectedTaskDetail = null">关闭详情</button>
+            </div>
+            <div class="grid">
+              <article class="card wide">
+                <h3>执行目标</h3>
+                <div class="health-grid">
+                  <div><span>topic</span><b>{{ selectedTaskDetail.topic?.title ?? '-' }} · {{ selectedTaskDetail.topic?.id ?? '-' }}</b></div>
+                  <div><span>agent</span><b>{{ selectedTaskDetail.task.agentId ?? '-' }}</b></div>
+                  <div><span>sandbox</span><b>{{ selectedTaskDetail.task.sandboxName ?? '-' }}</b></div>
+                  <div><span>session</span><b>{{ selectedTaskDetail.task.agentSessionId ?? '-' }}</b></div>
+                  <div><span>external session</span><b>{{ selectedTaskDetail.session?.externalSessionId ?? '-' }}</b></div>
+                  <div><span>session state</span><b>{{ selectedTaskDetail.session?.state ?? '-' }}</b></div>
+                  <div><span>lane</span><b><code>{{ selectedTaskDetail.task.laneKey ?? 'serial' }}</code></b></div>
+                  <div><span>mode</span><b>{{ selectedTaskDetail.task.sessionMode ?? '-' }}</b></div>
+                  <div><span>started / finished</span><b>{{ relativeTime(selectedTaskDetail.task.startedAt) }} / {{ relativeTime(selectedTaskDetail.task.finishedAt) }}</b></div>
+                </div>
+                <div class="job-actions">
+                  <button v-if="taskCanCancel(selectedTaskDetail.task.status)" class="secondary" @click="cancelTaskAction(selectedTaskDetail.task.taskId)">取消任务</button>
+                  <button v-if="taskCanRetry(selectedTaskDetail.task.status)" class="secondary" @click="retryTaskAction(selectedTaskDetail.task)">重试为新任务</button>
+                </div>
+              </article>
+              <article class="card">
+                <h3>Artifacts</h3>
+                <p v-if="selectedTaskDetail.artifacts.length === 0" class="muted">没有 artifact。</p>
+                <ul v-else class="task-list">
+                  <li v-for="artifact in selectedTaskDetail.artifacts" :key="artifact.id">
+                    <a :href="artifactDownloadUrl(artifact.id)" target="_blank" rel="noreferrer">{{ artifact.fileName }}</a>
+                    <small>{{ formatBytes(artifact.bytes) }}</small>
+                  </li>
+                </ul>
+              </article>
+              <article class="card wide">
+                <h3>事件时间线</h3>
+                <p v-if="selectedTaskDetail.events.length === 0" class="muted">没有持久化事件。</p>
+                <ul v-else class="task-list">
+                  <li v-for="event in selectedTaskDetail.events" :key="event.eventId">
+                    <span class="pill">{{ event.type }}</span>
+                    <div>
+                      <small>{{ event.cursor }} · {{ relativeTime(event.occurredAt) }}</small>
+                      <pre class="task-event-json"><code>{{ jsonPreview(event.payload) }}</code></pre>
+                    </div>
+                  </li>
+                </ul>
+              </article>
+            </div>
+          </div>
         </template>
       </section>
 

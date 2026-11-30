@@ -5,6 +5,7 @@ import { TaskRunner, type ResolvedTaskAgent, type TopicQueueDeps } from '@she/co
 import type { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import type { AgentSessionRepository, Task, Topic } from '@she/core'
 import type { AgentModelRef } from '@she/protocol'
+import type { TaskCancellationRegistry } from './task-cancellation.js'
 
 export interface TaskWorkerOptions {
   readonly deps: TopicQueueDeps & { readonly sessions?: AgentSessionRepository }
@@ -16,6 +17,7 @@ export interface TaskWorkerOptions {
   readonly model?: AgentModelRef
   /** Number of independent claim loops. TopicQueue still enforces lane/session serialization. */
   readonly concurrency?: number
+  readonly cancellations?: TaskCancellationRegistry
 }
 
 export class TaskWorker {
@@ -40,6 +42,7 @@ export class TaskWorker {
         ...options.deps,
         ...(options.agent === undefined ? {} : { agent: options.agent }),
         ...(options.resolveAgent === undefined ? {} : { resolveAgent: options.resolveAgent }),
+        ...(options.cancellations === undefined ? {} : { signalForTask: taskId => options.cancellations!.begin(taskId) }),
       },
       options.leaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.leaseTtlMs },
     )
@@ -56,6 +59,7 @@ export class TaskWorker {
     this.controller.abort()
     await Promise.all(this.loopPromises.map(promise => promise.catch(() => undefined)))
     this.loopPromises = []
+    this.options.cancellations?.cancelAll()
     this.activeTaskIds.clear()
     this.state = 'stopped'
     this.updatedAt = Date.now()
@@ -86,6 +90,7 @@ export class TaskWorker {
             workspacePath: this.options.workspacePath,
             ...(this.options.model === undefined ? {} : { model: this.options.model }),
             onClaim: task => {
+              this.options.cancellations?.begin(task.id)
               this.activeTaskIds.add(task.id)
               this.state = 'running'
               this.lastTaskId = task.id
@@ -95,6 +100,7 @@ export class TaskWorker {
           })
           if (result !== undefined) {
             worked = true
+            this.options.cancellations?.finish(result.task.id)
             this.activeTaskIds.delete(result.task.id)
             this.lastTaskId = result.task.id
             this.lastError = result.task.error?.message

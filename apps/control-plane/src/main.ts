@@ -7,7 +7,7 @@ import { join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { SystemClock, TimeOrderedIdGenerator, TopicManagementService, TaskService } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import type { AgentModelRef, AgentRuntimeStatus, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateTopicRequest, GatewayWorkerHealth, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
+import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateTopicRequest, GatewayWorkerHealth, RetryTaskRequest, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
@@ -15,6 +15,8 @@ import { SheCommandService } from './command-service.js'
 import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } from './topic-query-service.js'
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
 import { TaskSubmissionService } from './task-submission-service.js'
+import { TaskLifecycleService } from './task-lifecycle-service.js'
+import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
 
 export interface ControlPlaneConfig {
@@ -155,6 +157,7 @@ async function main(): Promise<void> {
   const store = SqliteStore.open(config.databasePath)
   const clock = new SystemClock()
   const ids = new TimeOrderedIdGenerator()
+  const taskCancellations = new TaskCancellationRegistry()
   const commands = new TaskService({
     clock,
     ids,
@@ -213,6 +216,7 @@ async function main(): Promise<void> {
         pollIntervalMs: config.workerPollIntervalMs,
         leaseTtlMs: config.workerLeaseTtlMs,
         concurrency: config.workerConcurrency,
+        cancellations: taskCancellations,
         ...(config.model === undefined ? {} : { model: config.model }),
       })
       worker.start()
@@ -277,6 +281,17 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     now: () => clock.now(),
   })
+  const taskLifecycle = new TaskLifecycleService({
+    commands,
+    taskSubmission,
+    topics: store.topics,
+    tasks: store.tasks,
+    sessions: store.agentSessions,
+    artifacts: store.artifacts,
+    requests: store.requests,
+    events: store.events,
+    cancelRunningTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
+  })
   const requireTopicView = async (topicId: string) => {
     const view = await topicQuery.getTopic(topicId)
     if (view === undefined) throw new Error(`topic disappeared after mutation: ${topicId}`)
@@ -311,6 +326,10 @@ async function main(): Promise<void> {
     listAgents: () => agentRuntime.list(),
     updateAgent: (agentId: string, input: UpdateAgentRegistrationRequest) => agentRuntime.update(agentId, input),
     refreshAgentHealth: (agentId: string) => agentRuntime.refreshHealth(agentId),
+    listTasks: (query: { readonly topicId?: string; readonly status?: string }) => taskLifecycle.list(query),
+    getTask: (taskId: string) => taskLifecycle.get(taskId),
+    cancelTask: (taskId: string, input: CancelTaskRequest) => taskLifecycle.cancel(taskId, input),
+    retryTask: (taskId: string, input: RetryTaskRequest) => taskLifecycle.retry(taskId, input),
     submitTask: (input: SubmitTaskRequest): Promise<SubmitTaskResponse> => taskSubmission.submit(input),
     listSessions: async (query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }) => {
       const topicId = query.topicId ?? (query.conversationKey === undefined

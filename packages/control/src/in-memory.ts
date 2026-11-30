@@ -229,6 +229,13 @@ export class InMemoryEventStore implements EventStore {
     }
   }
 
+  async listByAggregate(aggregateType: string, aggregateId: string, limit = 200): Promise<readonly StoredEvent<SheDomainEvent>[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
+    return this.ordered
+      .filter(item => item.event.aggregateType === aggregateType && item.event.aggregateId === aggregateId)
+      .slice(0, limit)
+  }
+
   async bounds(): Promise<EventStoreBounds> {
     const first = this.ordered[0]
     const last = this.ordered.at(-1)

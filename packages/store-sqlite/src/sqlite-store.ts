@@ -857,6 +857,14 @@ class SqliteEventStore implements EventStore {
     }
   }
 
+  async listByAggregate(aggregateType: string, aggregateId: string, limit = 200): Promise<readonly StoredEvent<SheDomainEvent>[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
+    const rows = this.db.prepare(
+      'SELECT * FROM events WHERE aggregate_type = ? AND aggregate_id = ? ORDER BY sequence ASC LIMIT ?',
+    ).all(aggregateType, aggregateId, limit) as unknown as EventRow[]
+    return rows.map(eventOf)
+  }
+
   async bounds(): Promise<EventStoreBounds> {
     const row = this.db.prepare(`
       SELECT

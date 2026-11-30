@@ -32,6 +32,7 @@ interface CliOptions {
   readonly prompt?: string
   readonly session?: string
   readonly mode?: string
+  readonly text?: string
 }
 
 function expandHome(path: string): string {
@@ -91,6 +92,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     prompt?: string
     session?: string
     mode?: string
+    text?: string
   } = { json: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -124,6 +126,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--prompt') { options.prompt = value(); continue }
     if (arg === '--session') { options.session = value(); continue }
     if (arg === '--mode') { options.mode = value(); continue }
+    if (arg === '--text') { options.text = value(); continue }
     args.push(arg)
   }
   return { args, options }
@@ -376,10 +379,24 @@ async function main(): Promise<void> {
       return
     }
     if (args[0] === 'task' && args[1] === 'get' && args[2] !== undefined) {
-      const snapshot = await client.snapshot()
-      const task = snapshot.tasks.find(item => item.taskId === args[2])
-      if (task === undefined) throw new SheClientError('not_found', `task not found: ${args[2]}`)
-      output(options, 'task.get', task)
+      output(options, 'task.get', await client.task(args[2]))
+      return
+    }
+    if (args[0] === 'task' && args[1] === 'cancel' && args[2] !== undefined) {
+      output(options, 'task.cancel', await client.cancelTask(args[2], { reason: options.text ?? 'CLI cancel' }))
+      return
+    }
+    if (args[0] === 'task' && args[1] === 'retry' && args[2] !== undefined) {
+      const sessionMode = options.mode ?? 'new'
+      if (sessionMode !== 'new' && sessionMode !== 'reuse' && sessionMode !== 'resume') {
+        throw new SheClientError('invalid_request', `invalid session mode: ${sessionMode}`)
+      }
+      output(options, 'task.retry', await client.retryTask(args[2], {
+        ...(options.prompt === undefined ? {} : { request: options.prompt }),
+        ...(options.agent === undefined ? {} : { agentId: options.agent }),
+        ...(options.session === undefined ? {} : { agentSessionId: options.session }),
+        sessionMode,
+      }))
       return
     }
     if (args[0] === 'sandbox' && args[1] === 'list') {

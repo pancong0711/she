@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest'
+import {
+  InMemoryAgentSessionRepository,
+  InMemoryArtifactRepository,
+  InMemoryConversationBindingRepository,
+  InMemoryEventStore,
+  InMemoryTaskRepository,
+  InMemoryTaskRequestStore,
+  InMemoryTopicRepository,
+  SequentialIdGenerator,
+  SystemClock,
+  TaskService,
+  TopicManagementService,
+} from '@she/control'
+import type { AgentInstanceView } from '@she/protocol'
+import { TaskSubmissionService } from '../src/task-submission-service.js'
+import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
+
+const agent: AgentInstanceView = {
+  id: 'sandbox:sbx-lifecycle:opencode', displayName: 'Lifecycle Agent', kind: 'opencode', adapterId: 'opencode',
+  runtime: 'sandbox', sandboxName: 'sbx-lifecycle', workspaceKey: 'workspace', health: 'healthy', enabled: true,
+  capabilities: ['agent.prompt'], lastCheckedAt: 1_000,
+}
+
+function harness() {
+  const clock = new SystemClock()
+  const ids = new SequentialIdGenerator()
+  const topics = new InMemoryTopicRepository()
+  const tasks = new InMemoryTaskRepository()
+  const artifacts = new InMemoryArtifactRepository()
+  const requests = new InMemoryTaskRequestStore()
+  const events = new InMemoryEventStore()
+  const bindings = new InMemoryConversationBindingRepository()
+  const sessions = new InMemoryAgentSessionRepository()
+  const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
+  const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
+  const taskSubmission = new TaskSubmissionService({
+    commands, topics, tasks, sessions, topicManagement,
+    getAgent: async id => id === agent.id ? agent : undefined,
+    now: () => clock.now(),
+  })
+  const cancelledRunning: string[] = []
+  const lifecycle = new TaskLifecycleService({
+    commands, taskSubmission, topics, tasks, sessions, artifacts, requests, events,
+    cancelRunningTask: taskId => { cancelledRunning.push(taskId) },
+  })
+  return { taskSubmission, lifecycle, tasks, artifacts, sessions, events, requests, cancelledRunning }
+}
+
+describe('TaskLifecycleService', () => {
+  it('composes task detail with topic, session, artifact and event timeline', async () => {
+    const { taskSubmission, lifecycle, artifacts } = harness()
+    const submitted = await taskSubmission.submit({
+      request: 'lifecycle detail', conversationKey: 'pwa:lifecycle', agentId: agent.id, sessionMode: 'new',
+    })
+    await artifacts.save({
+      id: 'artifact-1', taskId: submitted.task.taskId, kind: 'report', fileName: 'report.md', bytes: 12,
+      sha256: 'a'.repeat(64), storageRef: '.she/reports/report.md', createdAt: 1_000,
+    })
+    const detail = await lifecycle.get(submitted.task.taskId)
+    expect(detail).toMatchObject({
+      task: { taskId: submitted.task.taskId, agentId: agent.id, sandboxName: 'sbx-lifecycle' },
+      topic: { id: submitted.topicId, concurrencyPolicy: 'per-session' },
+      session: { id: submitted.agentSessionId, agentId: agent.id },
+      artifacts: [{ id: 'artifact-1', downloadPath: '/v1/artifacts/artifact-1/download' }],
+    })
+    expect(detail?.events.map(event => event.type)).toContain('task.enqueued')
+    expect(await lifecycle.get('missing')).toBeUndefined()
+  })
+
+  it('cancels queued tasks and retries as a new targeted task', async () => {
+    const { taskSubmission, lifecycle, tasks, cancelledRunning } = harness()
+    const submitted = await taskSubmission.submit({
+      request: 'cancel me', conversationKey: 'pwa:cancel', agentId: agent.id, sessionMode: 'new',
+    })
+    const cancelled = await lifecycle.cancel(submitted.task.taskId, { reason: 'test cancel' })
+    expect(cancelled.task.status).toBe('cancelled')
+    expect(cancelled.events.at(-1)?.type).toBe('task.status_changed')
+    expect(cancelledRunning).toEqual([submitted.task.taskId])
+
+    const retried = await lifecycle.retry(submitted.task.taskId, { request: 'retry me', sessionMode: 'new' })
+    expect(retried.task.taskId).not.toBe(submitted.task.taskId)
+    expect(retried).toMatchObject({ topicId: submitted.topicId, sessionMode: 'new', deduplicated: false })
+    expect(await tasks.get(retried.task.taskId)).toMatchObject({
+      status: 'queued', agentId: agent.id, sandboxName: 'sbx-lifecycle', agentSessionId: retried.agentSessionId,
+    })
+  })
+
+  it('requires an explicit prompt when a retry cannot recover the raw request', async () => {
+    const { taskSubmission, lifecycle, requests } = harness()
+    const submitted = await taskSubmission.submit({
+      request: 'lost prompt', conversationKey: 'pwa:lost', agentId: agent.id, sessionMode: 'new',
+    })
+    await lifecycle.cancel(submitted.task.taskId, {})
+    await requests.delete(submitted.task.taskId)
+    await expect(lifecycle.retry(submitted.task.taskId, {})).rejects.toMatchObject({ code: 'conflict' })
+  })
+})

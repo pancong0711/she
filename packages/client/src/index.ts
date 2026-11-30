@@ -13,6 +13,7 @@ import type {
   GatewayMessageResult,
   GatewayServerEvent,
   GatewaySnapshot,
+  GatewayTaskSnapshot,
   GatewayWelcome,
   AgentInstanceView,
   AgentRuntimeStatus,
@@ -24,8 +25,11 @@ import type {
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  CancelTaskRequest,
+  RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
+  TaskDetailView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
@@ -262,6 +266,30 @@ export class SheClient {
   async submitTask(input: SubmitTaskRequest, signal?: AbortSignal): Promise<SubmitTaskResponse> {
     const response = await this.requestJson<unknown>('POST', '/v1/tasks', input, signal)
     return unwrapResult<SubmitTaskResponse>(response, 'task submit failed')
+  }
+
+  async tasks(query: { readonly topicId?: string; readonly status?: string } = {}, signal?: AbortSignal): Promise<readonly GatewayTaskSnapshot[]> {
+    const params = new URLSearchParams()
+    if (query.topicId !== undefined) params.set('topicId', query.topicId)
+    if (query.status !== undefined) params.set('status', query.status)
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/tasks${suffix}`, undefined, signal)
+    return unwrapResult<readonly GatewayTaskSnapshot[]>(response, 'task list failed')
+  }
+
+  async task(taskId: string, signal?: AbortSignal): Promise<TaskDetailView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/tasks/${encodeURIComponent(taskId)}`, undefined, signal)
+    return unwrapResult<TaskDetailView>(response, 'task detail failed')
+  }
+
+  async cancelTask(taskId: string, input: CancelTaskRequest = {}, signal?: AbortSignal): Promise<TaskDetailView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/tasks/${encodeURIComponent(taskId)}/cancel`, input, signal)
+    return unwrapResult<TaskDetailView>(response, 'task cancel failed')
+  }
+
+  async retryTask(taskId: string, input: RetryTaskRequest, signal?: AbortSignal): Promise<SubmitTaskResponse> {
+    const response = await this.requestJson<unknown>('POST', `/v1/tasks/${encodeURIComponent(taskId)}/retry`, input, signal)
+    return unwrapResult<SubmitTaskResponse>(response, 'task retry failed')
   }
 
   async downloadArtifact(artifactId: string, signal?: AbortSignal): Promise<{

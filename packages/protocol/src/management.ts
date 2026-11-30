@@ -1,6 +1,6 @@
 /** Read/write topic-centric management contracts for PWA, CLI and AI clients. */
 
-import type { GatewayTaskSnapshot } from './gateway.js'
+import type { ArtifactListItem, GatewayTaskSnapshot } from './gateway.js'
 
 export type TopicStatusView = 'active' | 'paused' | 'archived'
 export type TopicConcurrencyPolicyView = 'serial' | 'per-agent' | 'per-session' | 'parallel'
@@ -148,4 +148,41 @@ export interface SubmitTaskResponse {
   readonly agentSessionId?: string
   readonly sessionMode: 'new' | 'reuse' | 'resume'
   readonly deduplicated: boolean
+}
+
+
+export interface TaskTimelineEventView {
+  readonly eventId: string
+  readonly sequence: number
+  readonly cursor: string
+  readonly type: string
+  readonly occurredAt: number
+  readonly payload: unknown
+}
+
+export interface TaskDetailView {
+  readonly task: GatewayTaskSnapshot
+  readonly topic: {
+    readonly id: string
+    readonly title: string
+    readonly status: TopicStatusView
+    readonly workspaceKey: string
+    readonly concurrencyPolicy: TopicConcurrencyPolicyView
+  } | null
+  readonly session: AgentSessionView | null
+  readonly artifacts: readonly ArtifactListItem[]
+  readonly events: readonly TaskTimelineEventView[]
+}
+
+export interface CancelTaskRequest {
+  readonly reason?: string
+}
+
+export interface RetryTaskRequest {
+  /** Required when the original raw prompt is no longer retained. */
+  readonly request?: string
+  readonly agentId?: string
+  readonly agentSessionId?: string
+  readonly sessionMode?: 'new' | 'reuse' | 'resume'
+  readonly title?: string
 }

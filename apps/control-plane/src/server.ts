@@ -18,19 +18,23 @@ import type {
   GatewayMessageResult,
   GatewayServerEvent,
   GatewaySnapshot,
+  GatewayTaskSnapshot,
   GatewayWelcome,
   GatewayWorkerHealth,
   AgentRuntimeStatus,
   ArtifactListItem,
   AgentInstanceView,
   AgentSessionView,
+  CancelTaskRequest,
   ConversationBindingView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
   SheError,
+  RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
+  TaskDetailView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
@@ -69,6 +73,10 @@ export interface AgentTaskManagementHandlers {
   listAgents(): Promise<readonly AgentInstanceView[]>
   updateAgent(agentId: string, input: UpdateAgentRegistrationRequest): Promise<AgentInstanceView | undefined>
   refreshAgentHealth(agentId: string): Promise<AgentInstanceView | undefined>
+  listTasks(query: { readonly topicId?: string; readonly status?: string }): Promise<readonly GatewayTaskSnapshot[]>
+  getTask(taskId: string): Promise<TaskDetailView | undefined>
+  cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
+  retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
   submitTask(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
   listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
 }
@@ -210,6 +218,19 @@ function isUpdateAgentRequest(value: unknown): value is UpdateAgentRegistrationR
   if (!isRecord(value)) return false
   return (value.enabled === undefined || typeof value.enabled === 'boolean')
     && (value.displayName === undefined || value.displayName === null || typeof value.displayName === 'string')
+}
+
+function isCancelTaskRequest(value: unknown): value is CancelTaskRequest {
+  return isRecord(value) && (value.reason === undefined || typeof value.reason === 'string')
+}
+
+function isRetryTaskRequest(value: unknown): value is RetryTaskRequest {
+  if (!isRecord(value)) return false
+  return (value.request === undefined || typeof value.request === 'string')
+    && (value.agentId === undefined || typeof value.agentId === 'string')
+    && (value.agentSessionId === undefined || typeof value.agentSessionId === 'string')
+    && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
+    && (value.title === undefined || typeof value.title === 'string')
 }
 
 function isCreateSessionRequest(value: unknown): value is CreateAgentSessionRequest {
@@ -720,6 +741,58 @@ export class ControlPlaneServer {
           const mapped = topicHandlerError(error)
           jsonWrite(response, mapped.status, resultErr(mapped.error))
         }
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/v1/tasks') {
+        if (this.agentTasks === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'task management is not configured')))
+          return
+        }
+        const topicId = url.searchParams.get('topicId') ?? undefined
+        const status = url.searchParams.get('status') ?? undefined
+        jsonWrite(response, 200, resultOk(await this.agentTasks.listTasks({
+          ...(topicId === undefined ? {} : { topicId }),
+          ...(status === undefined ? {} : { status }),
+        })))
+        return
+      }
+      const taskActionMatch = /^\/v1\/tasks\/([^/]+)\/(cancel|retry)$/.exec(url.pathname)
+      if (request.method === 'POST' && taskActionMatch !== null) {
+        if (this.agentTasks === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'task management is not configured')))
+          return
+        }
+        const body = await this.readJson(request)
+        try {
+          const taskId = decodeURIComponent(taskActionMatch[1] ?? '')
+          if (taskActionMatch[2] === 'cancel') {
+            if (!isCancelTaskRequest(body)) {
+              jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid cancel task request')))
+              return
+            }
+            jsonWrite(response, 200, resultOk(await this.agentTasks.cancelTask(taskId, body)))
+          } else {
+            if (!isRetryTaskRequest(body)) {
+              jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid retry task request')))
+              return
+            }
+            jsonWrite(response, 200, resultOk(await this.agentTasks.retryTask(taskId, body)))
+          }
+        } catch (error) {
+          const mapped = topicHandlerError(error)
+          jsonWrite(response, mapped.status, resultErr(mapped.error))
+        }
+        return
+      }
+      const taskDetailMatch = /^\/v1\/tasks\/([^/]+)$/.exec(url.pathname)
+      if (request.method === 'GET' && taskDetailMatch !== null) {
+        if (this.agentTasks === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', 'task management is not configured')))
+          return
+        }
+        const task = await this.agentTasks.getTask(decodeURIComponent(taskDetailMatch[1] ?? ''))
+        if (task === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'task not found')))
+        else jsonWrite(response, 200, resultOk(task))
         return
       }
       if (request.method === 'GET' && url.pathname === '/v1/sessions') {

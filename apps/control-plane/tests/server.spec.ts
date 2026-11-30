@@ -192,6 +192,31 @@ async function harness() {
           capabilities: ['agent.prompt'], lastCheckedAt: 1_700_000_000_000,
         }
       },
+      async listTasks() {
+        return [GATEWAY_V1_FIXTURES.snapshot.tasks[0]!]
+      },
+      async getTask(taskId: string) {
+        return {
+          task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId },
+          topic: { id: 'topic-1', title: 'Topic 1', status: 'active' as const, workspaceKey: 'default', concurrencyPolicy: 'per-session' as const },
+          session: topicDetail.sessions[0]!,
+          artifacts: [],
+          events: [{ eventId: 'event-1', sequence: 1, cursor: 'evt:1', type: 'task.enqueued', occurredAt: 1_700_000_000_000, payload: { taskId } }],
+        }
+      },
+      async cancelTask(taskId: string) {
+        return {
+          task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId, status: 'cancelled' },
+          topic: { id: 'topic-1', title: 'Topic 1', status: 'active' as const, workspaceKey: 'default', concurrencyPolicy: 'per-session' as const },
+          session: topicDetail.sessions[0]!, artifacts: [], events: [],
+        }
+      },
+      async retryTask(taskId: string) {
+        return {
+          task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId: 'task-retried', agentId: 'sandbox:sbx-1:opencode' },
+          topicId: 'topic-1', agentSessionId: 'session-new', sessionMode: 'new' as const, deduplicated: false,
+        }
+      },
       async submitTask(input: SubmitTaskRequest) {
         return {
           task: { ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, taskId: 'task-submitted', agentId: input.agentId },
@@ -316,6 +341,24 @@ describe('control-plane gateway.v1 server', () => {
     expect(updated).toMatchObject({ id: 'sandbox:sbx-1:opencode', displayName: 'Renamed Agent', enabled: false })
     const healthy = await client.refreshAgentHealth('sandbox:sbx-1:opencode')
     expect(healthy).toMatchObject({ health: 'healthy', enabled: true })
+  })
+
+  it('serves task detail, cancel and retry lifecycle actions', async () => {
+    const { client } = await harness()
+    const list = await client.tasks()
+    expect(list).toHaveLength(1)
+    const detail = await client.task('task-1')
+    expect(detail).toMatchObject({
+      task: { taskId: 'task-1' },
+      topic: { id: 'topic-1', concurrencyPolicy: 'per-session' },
+      session: { id: 'session-1' },
+    })
+    expect(detail.events[0]).toMatchObject({ type: 'task.enqueued' })
+
+    const cancelled = await client.cancelTask('task-1', { reason: 'test' })
+    expect(cancelled.task.status).toBe('cancelled')
+    const retried = await client.retryTask('task-1', { request: 'retry', sessionMode: 'new' })
+    expect(retried).toMatchObject({ task: { taskId: 'task-retried' }, sessionMode: 'new' })
   })
 
   it('serves read-only agent health and workspace authorization status', async () => {
