@@ -209,6 +209,13 @@ const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandbo
 }])
 const selectedSandboxImageSource = computed(() => sandboxImageSources.value.find(source => source.id === sandboxDraft.value.imageSource))
 const selectedSandboxImagePreset = computed(() => sandboxPreferences.value?.catalog.find(preset => preset.image === sandboxDraft.value.image))
+const preinstalledAgentNeedsBuild = computed(() => {
+  const recipe = selectedSandboxAgentRecipe.value
+  return recipe !== undefined
+    && sandboxDraft.value.agentPreinstalled
+    && sandboxDraft.value.image.trim() === recipe.image
+})
+
 const sandboxResolvedImage = computed(() => resolveSandboxImage(
   sandboxDraft.value.image,
   selectedSandboxImageSource.value,
@@ -423,9 +430,10 @@ async function confirmSandboxDelete(sandbox: SandboxView): Promise<void> {
   }
 }
 
-async function buildPreinstalledAgentImage(): Promise<void> {
+async function buildPreinstalledAgentImage(): Promise<string | undefined> {
   const recipe = selectedSandboxAgentRecipe.value
-  if (recipe === undefined || agentImageBuilding.value) return
+  if (recipe === undefined || agentImageBuilding.value) return undefined
+  let builtTag: string | undefined
   agentImageBuilding.value = true
   agentImageBuildMessage.value = '正在启动镜像构建…'
   agentImageBuildLines.value = []
@@ -455,6 +463,7 @@ async function buildPreinstalledAgentImage(): Promise<void> {
             image: tag,
             agentPreinstalled: true,
           }
+          builtTag = tag
           agentImageBuildMessage.value = `已构建 ${tag}。创建时将使用该本地镜像。`
           await loadCreateContext()
         } else {
@@ -468,6 +477,7 @@ async function buildPreinstalledAgentImage(): Promise<void> {
   } finally {
     agentImageBuilding.value = false
   }
+  return builtTag
 }
 
 async function submitSandbox(): Promise<void> {
@@ -507,11 +517,17 @@ async function submitSandbox(): Promise<void> {
     const selectedImageValue = preinstalledImageMode
       ? (draft.image.trim() || recipe?.image || '')
       : (recipe?.image ?? draft.image.trim())
-    const resolvedImage = resolveSandboxImage(
+    let resolvedImage = resolveSandboxImage(
       selectedImageValue,
       selectedImageSource,
       preinstalledImageMode || (recipe === undefined && selectedImagePreset?.localOnly === true),
     )
+    if (preinstalledImageMode && recipe !== undefined && draft.image.trim() === recipe.image) {
+      sandboxPullStage.value = `当前镜像不包含 Agent，正在自动构建预装 ${recipe.binary} 的本地镜像…`
+      const builtTag = await buildPreinstalledAgentImage()
+      if (builtTag === undefined) throw new Error('预装 Agent 镜像构建失败；请查看构建日志后重试。')
+      resolvedImage = resolveSandboxImage(builtTag, selectedImageSource, true)
+    }
     if (preinstalledImageMode) {
       sandboxPullStage.value = `使用本地预装 Agent 镜像 ${resolvedImage}`
     } else if (recipe === undefined && selectedImagePreset?.localOnly === true) {
@@ -919,6 +935,9 @@ onBeforeUnmount(() => {
                       {{ agentImageBuilding ? '构建 Agent 镜像中…' : `构建预装 ${selectedSandboxAgentRecipe.binary} 的本地镜像` }}
                     </button>
                   </div>
+                  <p v-if="preinstalledAgentNeedsBuild" class="warn-text small-note">
+                    当前镜像仍是 recipe base，不包含 Agent。点击创建时会先自动构建预装镜像。
+                  </p>
                   <p v-if="agentImageBuildMessage" class="muted small-note">{{ agentImageBuildMessage }}</p>
                   <pre v-if="agentImageBuildLines.length > 0" class="small-note"><code>{{ agentImageBuildLines.slice(-12).join('\n') }}</code></pre>
                 </div>

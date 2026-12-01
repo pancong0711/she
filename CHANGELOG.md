@@ -7,6 +7,7 @@ All notable changes to SHE are documented here.
 ### Added
 
 - Added explicit sandbox container-log diagnostics through broker `GET /v1/sandboxes/:name/logs`, client/PWA APIs, and a Sandbox card log panel; logs are displayed locally only and are not persisted to events/artifacts/audit.
+- The Sandboxes create flow now auto-builds the local preinstalled-Agent image when the user checks “preinstalled Agent” but the selected image is still the recipe base, then re-runs the broker binary check before creation.
 - Added companion `agent-image-build` action for both egress and model-proxy recipe sandboxes, allowing bootstrap-independent local preinstalled-Agent images.
 - Added companion `agent-image-build` job and a Sandboxes UI action that builds a local preinstalled-Agent image from the selected recipe/base image, with streamed build logs and automatic switch to preinstalled-Agent mode.
 - Derived agent registry now deletes persisted sandbox agent registrations once the corresponding sandbox disappears from a successful broker listing, while retaining them when the broker is unavailable; Agents page refreshes the registry every 30 seconds.

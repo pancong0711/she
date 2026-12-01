@@ -175,7 +175,7 @@ https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
 - 在创建表单勾选“镜像已预装该 Agent（跳过安装）”；
 - 创建前 broker 会用一次无网络、只读、cap-drop ALL 的临时容器执行 `command -v <binary>` 验证镜像中确实存在 Agent；
   binary 不存在时 PWA 直接阻止创建，避免容器启动后因 `exec: ... not found` 自动 stopped；
-- 创建表单提供“构建预装 <binary> 的本地镜像”按钮（egress 和 model-proxy 模式均可用）：companion 的 `agent-image-build` job 会以当前镜像源作为 base，
+- 创建表单提供“构建预装 <binary> 的本地镜像”按钮（egress 和 model-proxy 模式均可用）；若勾选预装但镜像仍是 recipe base image，点击创建也会自动构建；
   在 Docker build 中安装固定版本 Agent，生成 `she-agent-<kind>:<version>` 本地镜像，并自动切换到“预装 Agent”模式；
 - 构建日志通过 companion job events 流式显示；
 - PWA 使用 recipe 的 runtime command 启动 agent，而不是运行 bootstrap installer；
