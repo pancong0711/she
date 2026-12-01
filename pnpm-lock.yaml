@@ -149,6 +149,12 @@ importers:
 
   packages/credential-store: {}
 
+  packages/model-proxy:
+    dependencies:
+      '@she/credential-store':
+        specifier: workspace:*
+        version: link:../credential-store
+
   packages/cli:
     dependencies:
       '@she/credential-store':

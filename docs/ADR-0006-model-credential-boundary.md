@@ -110,7 +110,7 @@ PWA 永远不展示 secret 回显。即使未来支持在 PWA 输入新 key，�
 
 ### Phase 1：Host credential store（文件后端已实现）
 
-- `she credential add <provider> --stdin`（TTY/stdin，不进入 argv）；
+- `she credential set <id> --provider <provider>`（TTY/stdin，不进入 argv）；
 - `she credential list` 只显示 id/provider/backend/available；
 - `she credential remove <id>`；
 - `credentialRef` 仅保存引用，不保存值；
@@ -118,9 +118,10 @@ PWA 永远不展示 secret 回显。即使未来支持在 PWA 输入新 key，�
 - `she credential set/list/remove` 已实现；
 - 待实现：`GET /v1/admin/model-credentials` 只读诊断 API、审计事件、OS keychain backend。
 
-### Phase 2：Model proxy MVP（单 provider / OpenAI-compatible）
+### Phase 2：Model proxy MVP（HostModelProxy 已实现，sandbox 网络接入待完成）
 
-- broker 启动 host-side proxy；
+- `@she/model-proxy` 已实现 host-side proxy、opaque capability、path/model allowlist、credential 注入和审计 metadata；
+- broker/control-plane 尚未把 proxy 接入 sandbox 内部网络；
 - sandbox 获得短期 opaque capability；
 - OpenCode 使用 proxy base URL；
 - 将 sandbox 的 `auth.json` 从推荐流程中移除；

@@ -1,0 +1,100 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { FileCredentialStore } from '@she/credential-store'
+import { HostModelProxy, ModelProxyCapabilityManager } from '../src/index.js'
+
+const cleanup: (() => Promise<void>)[] = []
+afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
+
+async function upstreamServer(): Promise<{ url: string; seenAuth: string[]; close: () => Promise<void> }> {
+  const seenAuth: string[] = []
+  const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
+    seenAuth.push(String(request.headers.authorization ?? ''))
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { model?: string; messages?: unknown[] }
+    response.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'should-not-forward' })
+    response.end(JSON.stringify({ ok: true, authSeen: request.headers.authorization, model: body.model, count: body.messages?.length ?? 0 }))
+  })
+  await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('upstream did not bind')
+  return {
+    url: `http://127.0.0.1:${String(address.port)}`,
+    seenAuth,
+    close: () => new Promise<void>((resolvePromise, rejectPromise) => server.close(error => error === undefined ? resolvePromise() : rejectPromise(error))),
+  }
+}
+
+describe('HostModelProxy', () => {
+  it('replaces an opaque sandbox token with the host provider key', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const audit: string[] = []
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials, host: '127.0.0.1', onAudit: event => audit.push(`${event.sandboxName}:${event.status}:${event.upstreamHost}`) })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-main',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: upstream.url,
+      allowedModels: ['gpt-test'],
+    })
+
+    const response = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-test', messages: [{ role: 'user', content: 'hello' }] }),
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('set-cookie')).toBeNull()
+    const payload = await response.json() as { authSeen: string; model: string }
+    expect(payload).toMatchObject({ authSeen: 'Bearer sk-real-provider-secret', model: 'gpt-test' })
+    expect(JSON.stringify(payload)).not.toContain(capability.token)
+    expect(upstream.seenAuth).toEqual(['Bearer sk-real-provider-secret'])
+    expect(audit).toEqual([`sbx-main:200:${new URL(upstream.url).host}`])
+  })
+
+  it('rejects invalid, expired, disallowed-model and revoked capabilities without leaking secrets', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    let now = 1_000
+    const manager = new ModelProxyCapabilityManager({ now: () => now })
+    const proxy = new HostModelProxy({ manager, credentials })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', body: '{}' })).status).toBe(401)
+    const expired = manager.issue({ sandboxName: 'sbx-expired', provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: upstream.url, ttlMs: 1_000 })
+    now += 1_001
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST', headers: { authorization: `Bearer ${expired.token}`, 'content-type': 'application/json' }, body: '{}',
+    })).status).toBe(401)
+
+    const scoped = manager.issue({
+      sandboxName: 'sbx-scoped', provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: upstream.url, allowedModels: ['allowed-model'],
+    })
+    const denied = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST', headers: { authorization: `Bearer ${scoped.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'other-model' }),
+    })
+    expect(denied.status).toBe(403)
+    expect(await denied.text()).not.toContain('sk-real-provider-secret')
+    expect(manager.revoke(scoped.token)).toBe(true)
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST', headers: { authorization: `Bearer ${scoped.token}`, 'content-type': 'application/json' }, body: '{}',
+    })).status).toBe(401)
+  })
+})

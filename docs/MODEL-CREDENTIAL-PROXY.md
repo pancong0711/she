@@ -1,0 +1,224 @@
+# Model Credential Proxy 原理与实现
+
+> 日期：2026-11-30
+> 状态：HostModelProxy MVP 已实现；sandbox 网络接入尚未完成
+> 关联：`docs/ADR-0006-model-credential-boundary.md`、`docs/CREDENTIAL-STORE.md`
+
+## 1. 一句话原理
+
+**真实 API key 只存在于宿主侧；sandbox 里的 agent 拿到的是一个假的、短期的、可撤销的 capability token。**
+
+sandbox agent 以为自己在调用模型 provider，实际调用的是 SHE 宿主侧 model credential proxy。
+proxy 在请求离开宿主前，把 capability token 替换成真实 provider key。
+
+```text
+sandbox agent
+  Authorization: Bearer she-cap-xxxxx
+        │
+        ▼
+SHE host model proxy
+  ├─ 校验 capability token
+  ├─ 校验 provider / path / model / TTL
+  ├─ 从 host credential store 读取真实 key
+  └─ 替换 Authorization
+        │
+        ▼
+provider API
+  Authorization: Bearer sk-real-provider-key
+```
+
+provider 只看到真实 key；sandbox 永远看不到真实 key。
+
+## 2. 为什么不是直接把 key 传给 sandbox
+
+如果通过环境变量、argv、stdin 或临时文件把 raw key 放进 sandbox：
+
+- agent 的 shell/tool 可以读取；
+- prompt injection 可以诱导 agent 执行 `env`、读 `/proc`、读临时文件；
+- 临时文件仍可能被日志、崩溃报告、tool output 捕获；
+- 短期注入只缩小时间窗口，不改变“agent 能持有 key”这个事实。
+
+proxy 方案改变的是权限模型：
+
+```text
+以前：agent 持有长期 provider key
+现在：agent 持有短期、受限、可撤销的 capability
+```
+
+即使 capability 被泄露，攻击者也只能在额度、模型、路径和有效期内滥用它，不能拿到长期 provider key，也不能跨 sandbox 使用。
+
+## 3. 实际调用流程
+
+### 第一步：宿主保存真实 key
+
+```sh
+printf '%s' "$OPENAI_API_KEY" | \
+  she credential set openai-main --provider openai --label "OpenAI main"
+```
+
+真实 key 存储在宿主机：
+
+```text
+$SHE_CONFIG_HOME/credentials/openai-main.json
+权限 0600
+```
+
+### 第二步：为 sandbox 签发 capability
+
+控制面/broker 为该 sandbox 创建：
+
+```ts
+{
+  capabilityId: 'cap-...',
+  sandboxName: 'sbx-main',
+  provider: 'openai',
+  credentialId: 'openai-main',
+  upstreamBaseUrl: 'https://api.openai.com',
+  allowedPathPrefixes: ['/v1/'],
+  allowedModels: ['gpt-5.1', 'gpt-5.1-mini'],
+  expiresAt: now + 1h
+}
+```
+
+并生成 opaque token：
+
+```text
+she-cap-<random>
+```
+
+真实 key 不进入 capability，也不进入 token。
+
+### 第三步：sandbox agent 使用假 token
+
+在 OpenCode/Qwen/dsh 的 provider 配置中填写：
+
+```text
+Base URL: http://<she-model-proxy>/v1
+API key:  she-cap-<random>
+```
+
+agent 发出的请求：
+
+```http
+POST /v1/chat/completions
+Authorization: Bearer she-cap-<random>
+
+{"model":"gpt-5.1",...}
+```
+
+### 第四步：proxy 注入真实 key
+
+proxy 处理：
+
+1. 从 `Authorization` 提取 opaque token；
+2. 用 SHA-256 hash 查 capability；
+3. 检查 token 是否过期；
+4. 检查 path 是否在 allowlist；
+5. 检查 JSON body 的 `model` 是否在 allowlist；
+6. 从 host credential store 读取真实 provider secret；
+7. 删除 sandbox 的 authorization header；
+8. 注入真实 `Authorization: Bearer <provider-key>`；
+9. 转发到 capability 固定的 upstream；
+10. 响应流式回传；
+11. 记录不含 secret 的审计 metadata。
+
+## 4. 当前实现
+
+新增：
+
+```text
+packages/model-proxy
+```
+
+包含：
+
+- `ModelProxyCapabilityManager`：
+  - 签发 capability；
+  - token 只保存 hash；
+  - TTL 过期；
+  - 按 token 或 capability id 撤销。
+- `HostModelProxy`：
+  - OpenAI-compatible HTTP 代理；
+  - Bearer capability 校验；
+  - path allowlist；
+  - model allowlist；
+  - host credential store 注入；
+  - 不向客户端暴露 upstream `set-cookie`；
+  - 审计事件不含 key/body。
+
+测试覆盖：
+
+- opaque token 替换为真实 key；
+- 无效/过期 token 返回 401；
+- model allowlist 返回 403；
+- revoke 后失效；
+- 响应不包含真实 key。
+
+## 5. 当前还未完成
+
+### 5.1 Sandbox 网络接入
+
+当前 `HostModelProxy` 是一个 host-side HTTP server MVP。sandbox 不能直接访问宿主 loopback。生产部署需要：
+
+```text
+sandbox
+  → 内部 Docker network
+  → model proxy sidecar / broker-managed proxy
+  → 受控 egress network
+  → provider
+```
+
+要求：
+
+- sandbox 只能访问 proxy，不能直连公网；
+- proxy 可以访问 provider；
+- proxy 停止时 fail closed；
+- proxy 不能被 sandbox 读取进程内存或文件；
+- 默认不使用宿主 `0.0.0.0` 暴露到 LAN。
+
+### 5.2 配额与审计
+
+还需要：
+
+- per-sandbox token/请求/费用限制；
+- 模型 allowlist 之外的 provider endpoint 限制；
+- 审计事件持久化；
+- PWA 只读状态；
+- capability 轮换；
+- proxy 重启后 capability 恢复策略。
+
+### 5.3 各 Agent 配置映射
+
+OpenCode/Qwen/dsh 的 provider 配置方式不同，后续统一为：
+
+```text
+proxy base URL + opaque capability
+```
+
+真实 provider auth 永远不写进 sandbox。
+
+## 6. 安全边界总结
+
+这个方案能防：
+
+- sandbox 直接读取长期 provider key；
+- prompt injection 把 raw key 带出 sandbox；
+- 一个 sandbox 使用另一个 sandbox 的 provider 权限；
+- 无限期滥用；
+- proxy 被绕过时仍直连 provider（前提是 egress 被正确封锁）。
+
+这个方案不能自动防：
+
+- capability token 被泄露后在有效期内滥用；
+- agent 通过 proxy 发起恶意但合法的模型请求；
+- provider 侧数据泄露；
+- sandbox 的 workspace/文件系统被破坏。
+
+因此仍需要：
+
+- 短期 TTL；
+- 最小模型/路径权限；
+- 配额；
+- 撤销；
+- 审计；
+- 沙箱 workspace 和工具权限隔离。

@@ -117,7 +117,7 @@ sandbox agent
   → provider API
 ```
 
-在 proxy 完成前，sandbox 内 OpenCode/Qwen/dsh 的 provider auth 仍是过渡方案。
+`@she/model-proxy` 已实现 host-side proxy MVP，但 sandbox 网络接入尚未完成。完成前，sandbox 内 OpenCode/Qwen/dsh 的 provider auth 仍是过渡方案。详见 `docs/MODEL-CREDENTIAL-PROXY.md`。
 
 ## 5. 后续阶段
 
