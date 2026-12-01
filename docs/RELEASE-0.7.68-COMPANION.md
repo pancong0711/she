@@ -22,6 +22,15 @@ PWA 对 stopped sandbox 新增：
 - 旧容器先 rename 为 backup，失败自动恢复；
 - 成功后写入 `sandbox.container_recreated` audit。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.68-companion.1
+code:    f100f61
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
+```
+
 ## 发布产物
 
 ```text

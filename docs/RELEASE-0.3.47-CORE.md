@@ -39,6 +39,14 @@ POST /v1/sandboxes/:name/recreate
 release: https://github.com/pancong0711/she/releases/tag/v0.3.47-core.1
 ```
 
+## 发布状态补充
+
+```text
+code:    f100f61
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
+```
+
 ## 发布产物
 
 ```text
