@@ -323,3 +323,4 @@
 - 2026-12-01：预装 Agent 镜像构建按钮扩展到 egress 模式；当 egress 容器内 npm bootstrap 受网络/registry 影响失败时，可先用同一按钮构建本地预装镜像，再以预装模式创建 sandbox。发布 companion 0.7.60。
 - 2026-12-01：修复“勾选预装 Agent 后直接创建仍报 binary 缺失”：当 image 仍是 recipe base image 时，submit 流程自动调用 companion `agent-image-build` 构建本地预装镜像、更新 image 字段并重新执行 agent-check；UI 显示自动构建提示与流式日志。已发布 companion `v0.7.61-companion.1`，Pages manifest 与在线 bundle SHA 校验通过。
 - 2026-12-01：Sandbox repair 诊断/修复 API：新增 `GET /v1/sandboxes/:name/diagnostics` 与 `POST /v1/sandboxes/:name/repair`，检查 container/image/home/network/sidecar/capability/token 漂移；可安全修复 stopped container/sidecar、缺失 token（rotate）和缺失 sidecar（本地重建），PWA 卡片新增诊断/修复面板。已发布 companion `v0.7.62-companion.1` / core `v0.3.43-core.1`，Pages manifest、在线 bundle SHA 与 PWA 诊断/修复面板均已校验。
+- 2026-12-01：Agent 镜像构建可验证性：companion `agent-image-build` 在 build 成功后用无网络/只读临时容器执行 `command -v <binary>`，失败则 job 失败并输出明确日志；成功输出 image ID；Sandboxes 表单新增“检查当前镜像的 Agent”按钮。发布 companion 0.7.63。

@@ -94,6 +94,8 @@ const sandboxRecipeCopied = ref(false)
 const agentImageBuilding = ref(false)
 const agentImageBuildMessage = ref('')
 const agentImageBuildLines = ref<string[]>([])
+const agentImageCheckMessage = ref('')
+const agentImageChecking = ref(false)
 let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
 
 const sandboxDraft = ref({
@@ -438,6 +440,30 @@ async function confirmSandboxDelete(sandbox: SandboxView): Promise<void> {
   }
 }
 
+async function checkSelectedAgentImage(): Promise<void> {
+  const recipe = selectedSandboxAgentRecipe.value
+  if (recipe === undefined || agentImageChecking.value) return
+  agentImageChecking.value = true
+  agentImageCheckMessage.value = ''
+  sandboxCreateError.value = ''
+  try {
+    const selectedImageSource = sandboxImageSources.value.find(source => source.id === sandboxDraft.value.imageSource)
+    const image = resolveSandboxImage(
+      sandboxDraft.value.image.trim() || recipe.image,
+      selectedImageSource,
+      sandboxDraft.value.agentPreinstalled,
+    )
+    const result = await checkSandboxAgentImage({ image, binary: recipe.binary })
+    agentImageCheckMessage.value = result.available
+      ? `${image} 中已找到 ${recipe.binary}${result.detail === undefined ? '' : ` · ${result.detail}`}`
+      : `${image} 中没有找到 ${recipe.binary}${result.detail === undefined ? '' : ` · ${result.detail}`}`
+  } catch (cause) {
+    agentImageCheckMessage.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    agentImageChecking.value = false
+  }
+}
+
 async function buildPreinstalledAgentImage(): Promise<string | undefined> {
   const recipe = selectedSandboxAgentRecipe.value
   if (recipe === undefined || agentImageBuilding.value) return undefined
@@ -472,7 +498,8 @@ async function buildPreinstalledAgentImage(): Promise<string | undefined> {
             agentPreinstalled: true,
           }
           builtTag = tag
-          agentImageBuildMessage.value = `已构建 ${tag}。创建时将使用该本地镜像。`
+          agentImageBuildMessage.value = `已构建并验证 ${tag}，镜像内已找到 ${recipe.binary}。`
+          agentImageCheckMessage.value = ''
           await loadCreateContext()
         } else {
           sandboxCreateError.value = `预装 Agent 镜像构建失败（exit ${event.exitCode}）。`
@@ -975,7 +1002,11 @@ onBeforeUnmount(() => {
                     <button type="button" class="secondary" :disabled="agentImageBuilding" @click="buildPreinstalledAgentImage">
                       {{ agentImageBuilding ? '构建 Agent 镜像中…' : `构建预装 ${selectedSandboxAgentRecipe.binary} 的本地镜像` }}
                     </button>
+                    <button type="button" class="secondary" :disabled="agentImageChecking" @click="checkSelectedAgentImage">
+                      {{ agentImageChecking ? '检查中…' : '检查当前镜像的 Agent' }}
+                    </button>
                   </div>
+                  <p v-if="agentImageCheckMessage" class="muted small-note">{{ agentImageCheckMessage }}</p>
                   <p v-if="preinstalledAgentNeedsBuild" class="warn-text small-note">
                     当前镜像仍是 recipe base，不包含 Agent。点击创建时会先自动构建预装镜像。
                   </p>

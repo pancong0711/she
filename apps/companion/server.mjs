@@ -1511,9 +1511,24 @@ async function executeAgentImageBuild(job) {
     ])
     job.exitCode = build.code
     if (build.ok) {
+      appendJobEvent(job, { type: 'system', text: `build completed; verifying ${recipe.binary} inside ${tag}` })
+      const verify = await runCommand(job, 'docker', [
+        'run', '--rm', '--pull=never', '--network', 'none', '--read-only',
+        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+        '--entrypoint', 'sh', tag, '-lc', `command -v ${recipe.binary}`,
+      ])
+      if (!verify.ok) {
+        job.exitCode = 1
+        appendJobEvent(job, {
+          type: 'system',
+          text: `image verification failed: ${recipe.binary} was not found in ${tag}; inspect build logs above`,
+        })
+        return
+      }
+      const imageId = await captureCommand(undefined, 'docker', ['image', 'inspect', '--format', '{{.Id}}', tag])
       appendJobEvent(job, {
         type: 'system',
-        text: `agent image ready: ${tag}; select this image with the preinstalled-Agent checkbox`,
+        text: `agent image ready: ${tag}${imageId.ok && imageId.stdout.trim() !== '' ? ` (${imageId.stdout.trim()})` : ''}; select this image with the preinstalled-Agent checkbox`,
       })
     }
   } finally {
