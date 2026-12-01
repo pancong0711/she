@@ -234,11 +234,30 @@ sandbox
 - audit JSONL；
 - PWA 只读 proxy 状态与 usage。
 
+已支持：
+
+- capability token 轮换；
+  - 保留 capability id、额度和 usage；
+  - 旧 token 立即失效；
+  - broker 原子更新 sidecar 只读目录中的 token 文件；
+  - sidecar 每个请求重新读取 token，无需重启。
+
+健康检查：
+
+```text
+GET /v1/sandboxes/:name/model-proxy/health
+```
+
+broker 会在 sidecar 内执行固定 Node probe，检查：
+
+- capability token 文件可读；
+- sidecar HTTP listener 正常；
+- host model proxy Unix socket `/health` 可达。
+
 还需要：
 
 - token/费用预算与 provider usage 解析；
 - 并发限制；
-- capability 轮换与 sidecar 重建；
 - 更多 provider adapter 的 endpoint 语义。
 
 ### 6.3 各 Agent 配置映射

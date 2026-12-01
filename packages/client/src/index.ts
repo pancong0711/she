@@ -25,6 +25,7 @@ import type {
   ModelProxyStatusView,
   IssueModelProxyCapabilityRequest,
   IssueModelProxyCapabilityResult,
+  RotateModelProxyCapabilityResult,
   AgentInstanceView,
   AgentRuntimeStatus,
   ArtifactListItem,
@@ -426,6 +427,11 @@ export class SheClient {
   async issueModelProxyCapability(input: IssueModelProxyCapabilityRequest): Promise<IssueModelProxyCapabilityResult> {
     const response = await this.requestJson<unknown>('POST', '/v1/admin/model-proxy/capabilities', input)
     return unwrapResult<IssueModelProxyCapabilityResult>(response, 'model proxy capability issue failed')
+  }
+
+  async rotateModelProxyCapability(capabilityId: string): Promise<RotateModelProxyCapabilityResult> {
+    const response = await this.requestJson<unknown>('POST', `/v1/admin/model-proxy/capabilities/${encodeURIComponent(capabilityId)}/rotate`, {})
+    return unwrapResult<RotateModelProxyCapabilityResult>(response, 'model proxy capability rotate failed')
   }
 
   async revokeModelProxyCapability(capabilityId: string): Promise<{ readonly revoked: boolean }> {

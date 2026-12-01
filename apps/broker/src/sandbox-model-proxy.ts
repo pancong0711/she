@@ -1,6 +1,6 @@
 /** Model-proxy sidecar naming, validation and token-file lifecycle for sandboxes. */
 
-import { lstat, mkdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { SandboxSpec } from '@she/protocol'
 import { BrokerError } from './errors.js'
@@ -102,7 +102,14 @@ export async function writeModelProxyBinding(homeRoot: string, input: ModelProxy
 export async function writeModelProxyToken(root: string, token: string): Promise<void> {
   const path = modelProxyTokenPath(root)
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  await writeFile(path, `${token}\n`, { mode: 0o600 })
+  const temporary = `${path}.${String(process.pid)}.${Date.now()}.tmp`
+  try {
+    await writeFile(temporary, `${token}\n`, { mode: 0o600, flag: 'wx' })
+    await rename(temporary, path)
+    await chmod(path, 0o600)
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined)
+  }
 }
 
 export async function removeModelProxyToken(root: string): Promise<void> {

@@ -47,6 +47,7 @@ describe('HostModelProxy', () => {
     const proxy = new HostModelProxy({ manager, credentials, host: '127.0.0.1', onAudit: event => audit.push(`${event.sandboxName}:${event.status}:${event.upstreamHost}`) })
     await proxy.start()
     cleanup.push(() => proxy.close())
+    expect((await fetch(`${proxy.url}/health`)).status).toBe(200)
     const capability = manager.issue({
       sandboxName: 'sbx-main',
       provider: 'openai',
@@ -92,6 +93,29 @@ describe('HostModelProxy', () => {
     expect(reopened.resolve(issued.token)).toMatchObject({ id: issued.capability.id })
     expect(reopened.reserve(issued.capability.id)).toMatchObject({ requestCount: 1 })
     expect(reopened.list()).toMatchObject([{ requestCount: 1 }])
+  })
+
+  it('rotates only the opaque token while preserving capability id and persisted usage', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const stateFile = join(root, 'capabilities.json')
+    const manager = new ModelProxyCapabilityManager({ filePath: stateFile })
+    const issued = manager.issue({
+      sandboxName: 'sbx-rotate', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com', maxRequests: 10,
+    })
+    expect(manager.reserve(issued.capability.id)).toMatchObject({ requestCount: 1 })
+    const rotated = manager.rotate(issued.capability.id)
+    expect(rotated.capability.id).toBe(issued.capability.id)
+    expect(rotated.capability.requestCount).toBe(1)
+    expect(rotated.token).not.toBe(issued.token)
+    expect(manager.resolve(issued.token)).toBeUndefined()
+    expect(manager.resolve(rotated.token)).toMatchObject({ id: issued.capability.id })
+
+    const reopened = new ModelProxyCapabilityManager({ filePath: stateFile })
+    expect(reopened.resolve(issued.token)).toBeUndefined()
+    expect(reopened.resolve(rotated.token)).toMatchObject({ id: issued.capability.id })
+    expect(reopened.list()).toMatchObject([{ id: issued.capability.id, requestCount: 1 }])
   })
 
   it('enforces per-capability request and body quotas and emits metadata-only audit events', async () => {

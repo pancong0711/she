@@ -56,7 +56,9 @@ Authorization 替换都发生在宿主 control-plane 进程内。
 - sidecar 以宿主运行用户 UID/GID 启动（POSIX）；
 - sidecar 或 host proxy 停止时返回 502；不会回退直连；
 - capability 校验、路径/模型 allowlist、请求配额和审计仍由 HostModelProxy 执行；
-- sidecar 的 capability token 文件不属于 sandbox 的 workspace/home/cache 挂载。
+- sidecar 的 capability token 目录不属于 sandbox 的 workspace/home/cache 挂载；
+- token 文件通过目录挂载进入 sidecar，轮换时使用 atomic rename，sidecar 每次请求重新读取，
+  因此无需重启 sidecar。
 
 ## 4. 镜像
 
@@ -129,7 +131,6 @@ HostModelProxy 的审计、path/model allowlist、配额与错误处理见 `docs
 仍未完成：
 
 - agent provider 配置自动写入 sidecar endpoint（当前 PWA 可创建自动 provisioned sandbox，但 OpenCode/Qwen/dsh 的 provider 文件尚未自动改写）；
-- capability 轮换与 sidecar 重建；
 - proxy 到 provider 的 DNS/域名 allowlist（当前 capability 固定 upstream base URL）；
 - Windows Docker Desktop Unix socket bind mount 真机验收；
 - mac/Linux rootless Docker 真机验收；

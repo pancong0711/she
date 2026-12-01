@@ -214,7 +214,7 @@ describe('she CLI', () => {
       modelCredentials: () => [{ id: 'openai-main', provider: 'openai', backend: 'file', createdAt: 1, updatedAt: 1 }],
       modelProxyCapabilities: () => [{
         id: 'cap-1', sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
-        upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/'], createdAt: 1, expiresAt: 2,
+        upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/'], createdAt: 1, expiresAt: 2, requestCount: 0,
       }],
       issueModelProxyCapability: input => ({
         capability: {
@@ -222,10 +222,20 @@ describe('she CLI', () => {
           credentialId: input.credentialId, upstreamBaseUrl: input.upstreamBaseUrl,
           allowedPathPrefixes: input.allowedPathPrefixes ?? ['/v1/'],
           ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
-          createdAt: 1, expiresAt: 2,
+          createdAt: 1, expiresAt: 2, requestCount: 0,
         },
         token: 'she-cap-token',
       }),
+      rotateModelProxyCapability: capabilityId => capabilityId === 'cap-1'
+        ? {
+            capability: {
+              id: 'cap-1', sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
+              upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/'],
+              createdAt: 1, expiresAt: 2, requestCount: 3,
+            },
+            token: 'she-cap-rotated',
+          }
+        : undefined,
       revokeModelProxyCapability: capabilityId => capabilityId === 'cap-1',
     })
     await server.start()
@@ -243,6 +253,11 @@ describe('she CLI', () => {
       '--upstream', 'https://api.openai.com', '--ttl', '1h', '--models', 'gpt-test,gpt-mini',
     ], { cwd: process.cwd(), timeout: 10_000 })
     expect(JSON.parse(issued.stdout)).toMatchObject({ ok: true, command: 'proxy.issue', data: { token: 'she-cap-token' } })
+
+    const rotated = await execFileAsync(process.execPath, ['packages/cli/dist/index.js', '--socket', socketPath, '--json', 'proxy', 'rotate', 'cap-1'], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(rotated.stdout)).toMatchObject({
+      ok: true, command: 'proxy.rotate', data: { capability: { id: 'cap-1' }, token: 'she-cap-rotated' },
+    })
 
     const revoked = await execFileAsync(process.execPath, ['packages/cli/dist/index.js', '--socket', socketPath, '--json', 'proxy', 'revoke', 'cap-1'], { cwd: process.cwd(), timeout: 10_000 })
     expect(JSON.parse(revoked.stdout)).toMatchObject({ ok: true, command: 'proxy.revoke', data: { revoked: true } })

@@ -151,6 +151,8 @@ DELETE /v1/admin/model-proxy/capabilities/:id
 - token 文件只读挂载进 sidecar，不挂进 sandbox；
 - sidecar 在转发前注入 Authorization；
 - sandbox destroy 时 revoke；
+- model-proxy rotate 通过 broker 更新 capability token 与 sidecar token 文件；
+- model-proxy health 在 sidecar 内检查 capability 文件、sidecar listener 和 host proxy `/health`；
 - control-plane 不可用或 sidecar 启动失败时 create fail closed；
 - sandbox 内写入非 secret binding：`/home/agent/.config/she/model-proxy.json`；
 - sandbox env 注入 `SHE_MODEL_PROXY_BASE_URL` / `SHE_MODEL_PROXY_API_KEY=she-sidecar-managed`；
@@ -171,6 +173,8 @@ GET    /v1/sandboxes/:name/stats
 POST   /v1/sandboxes/:name/start
 POST   /v1/sandboxes/:name/stop
 POST   /v1/sandboxes/:name/restart
+POST   /v1/sandboxes/:name/model-proxy/rotate
+GET    /v1/sandboxes/:name/model-proxy/health
 POST   /v1/sandboxes/:name/messages
 DELETE /v1/sandboxes/:name?preserveData=true|false
 ```

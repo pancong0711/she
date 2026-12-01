@@ -322,6 +322,17 @@ async function harness() {
       token: 'she-cap-issued-token',
     }),
     revokeModelProxyCapability: (capabilityId) => capabilityId === 'cap-1',
+    rotateModelProxyCapability: (capabilityId) => capabilityId === 'cap-1'
+      ? {
+          capability: {
+            id: 'cap-1', sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
+            upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/'],
+            allowedModels: ['gpt-test'], createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000,
+            requestCount: 2, lastUsedAt: 1_700_000_000_500,
+          },
+          token: 'she-cap-rotated-token',
+        }
+      : undefined,
     eventPollIntervalMs: 5,
     heartbeatIntervalMs: 10_000,
     clock: { now: () => 1_700_000_000_000 },
@@ -571,6 +582,10 @@ describe('control-plane gateway.v1 server', () => {
     await expect(client.issueModelProxyCapability({
       sandboxName: 'sbx-new', provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: 'https://api.openai.com',
     })).resolves.toMatchObject({ capability: { id: 'cap-issued' }, token: 'she-cap-issued-token' })
+    await expect(client.rotateModelProxyCapability('cap-1')).resolves.toMatchObject({
+      capability: { id: 'cap-1', requestCount: 2 }, token: 'she-cap-rotated-token',
+    })
+    await expect(client.rotateModelProxyCapability('missing')).rejects.toMatchObject({ code: 'not_found' })
     await expect(client.revokeModelProxyCapability('cap-1')).resolves.toMatchObject({ revoked: true })
     await expect(client.revokeModelProxyCapability('missing')).rejects.toMatchObject({ code: 'not_found' })
   })

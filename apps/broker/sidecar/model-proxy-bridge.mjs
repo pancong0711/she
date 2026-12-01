@@ -21,18 +21,11 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   process.stderr.write('SHE_MODEL_PROXY_LISTEN_PORT is invalid\n')
   process.exit(1)
 }
-let capabilityToken = ''
-if (capabilityFile !== '') {
-  try {
-    capabilityToken = readFileSync(capabilityFile, 'utf8').trim()
-  } catch {
-    process.stderr.write('SHE_MODEL_PROXY_CAPABILITY_FILE is unreadable\n')
-    process.exit(1)
-  }
-  if (capabilityToken === '') {
-    process.stderr.write('SHE_MODEL_PROXY_CAPABILITY_FILE is empty\n')
-    process.exit(1)
-  }
+function readCapabilityToken() {
+  if (capabilityFile === '') return ''
+  const token = readFileSync(capabilityFile, 'utf8').trim()
+  if (token === '') throw new Error('SHE_MODEL_PROXY_CAPABILITY_FILE is empty')
+  return token
 }
 
 const HOP_BY_HOP = new Set([
@@ -48,10 +41,49 @@ function reply(response, status, message) {
   response.end(JSON.stringify({ error: { type: 'api_error', message } }))
 }
 
+function probeHostProxy() {
+  return new Promise(resolve => {
+    const request = httpRequest({
+      socketPath,
+      path: '/health',
+      method: 'GET',
+      timeout: 1_500,
+    }, response => {
+      response.resume()
+      resolve(response.statusCode === 200)
+    })
+    request.on('timeout', () => {
+      request.destroy()
+      resolve(false)
+    })
+    request.on('error', () => resolve(false))
+    request.end()
+  })
+}
+
+async function health(response) {
+  let capability = true
+  try {
+    readCapabilityToken()
+  } catch {
+    capability = false
+  }
+  const hostProxy = await probeHostProxy()
+  const ok = capability && hostProxy
+  response.writeHead(ok ? 200 : 503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+  response.end(JSON.stringify({ ok, capability, hostProxy }))
+}
+
 const server = createServer((request, response) => {
   if (request.method === 'GET' && request.url === '/__she/health') {
-    response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-    response.end(JSON.stringify({ ok: true }))
+    void health(response)
+    return
+  }
+  let capabilityToken
+  try {
+    capabilityToken = readCapabilityToken()
+  } catch {
+    reply(response, 502, 'host model proxy capability is unavailable')
     return
   }
   const headers = {}

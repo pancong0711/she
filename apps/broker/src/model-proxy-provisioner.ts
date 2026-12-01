@@ -17,6 +17,7 @@ export interface ModelProxyCapabilityProvision {
 /** Injectable capability lifecycle interface used by SandboxBrokerService. */
 export interface ModelProxyProvisioner {
   issue(input: ModelProxyCapabilityProvisionInput): Promise<ModelProxyCapabilityProvision>
+  rotate(capabilityId: string): Promise<ModelProxyCapabilityProvision>
   revoke(capabilityId: string): Promise<void>
 }
 
@@ -61,6 +62,10 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
     })
+    return this.parseProvision(response)
+  }
+
+  private parseProvision(response: { readonly value?: unknown }): ModelProxyCapabilityProvision {
     const value = response.value as {
       readonly token?: unknown
       readonly capability?: { readonly id?: unknown; readonly expiresAt?: unknown }
@@ -69,6 +74,11 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
     if (typeof value.capability?.id !== 'string' || value.capability.id === '') throw new Error('control-plane returned an invalid model proxy capability id')
     if (typeof value.capability.expiresAt !== 'number') throw new Error('control-plane returned an invalid model proxy expiry')
     return { capabilityId: value.capability.id, token: value.token, expiresAt: value.capability.expiresAt }
+  }
+
+  async rotate(capabilityId: string): Promise<ModelProxyCapabilityProvision> {
+    const response = await this.request('POST', `/v1/admin/model-proxy/capabilities/${encodeURIComponent(capabilityId)}/rotate`, {})
+    return this.parseProvision(response)
   }
 
   async revoke(capabilityId: string): Promise<void> {

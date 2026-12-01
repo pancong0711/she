@@ -366,6 +366,29 @@ export class ModelProxyCapabilityManager {
     return statusOf(updated)
   }
 
+  /** Rotates the opaque token while preserving capability id, limits and usage counters. */
+  rotate(capabilityId: string): IssuedModelProxyCapability {
+    const record = this.findRecord(capabilityId)
+    if (record === undefined) throw new ModelProxyCapabilityError('not_found', 'model proxy capability not found')
+    if (record.capability.expiresAt <= this.now()) {
+      this.records.delete(record.tokenHash)
+      this.persist()
+      throw new ModelProxyCapabilityError('expired', 'model proxy capability has expired')
+    }
+    const token = randomBytes(32).toString('base64url')
+    const updated: CapabilityRecord = { ...record, tokenHash: hashToken(token) }
+    this.records.delete(record.tokenHash)
+    this.records.set(updated.tokenHash, updated)
+    try {
+      this.persist()
+    } catch (error) {
+      this.records.delete(updated.tokenHash)
+      this.records.set(record.tokenHash, record)
+      throw error
+    }
+    return { token, capability: statusOf(updated) }
+  }
+
   revoke(tokenOrCapabilityId: string): boolean {
     const byToken = this.records.get(hashToken(tokenOrCapabilityId))
     if (byToken !== undefined) {
@@ -579,6 +602,11 @@ export class HostModelProxy {
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const startedAt = Date.now()
+    if (request.method === 'GET' && request.url === '/health') {
+      response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      response.end(JSON.stringify({ ok: true }))
+      return
+    }
     const token = bearerToken(request)
     const capability = token === undefined ? undefined : this.manager.resolve(token)
     if (capability === undefined) {

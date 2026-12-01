@@ -199,6 +199,13 @@ export interface SandboxView {
   }
 }
 
+export interface SandboxModelProxyHealthView {
+  readonly ok: boolean
+  readonly sidecarName: string
+  readonly checkedAt: number
+  readonly detail?: string
+}
+
 export interface SandboxStats {
   readonly name: string
   readonly cpuPercent?: number

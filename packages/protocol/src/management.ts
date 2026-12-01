@@ -373,6 +373,8 @@ export interface IssueModelProxyCapabilityResult {
   readonly token: string
 }
 
+export type RotateModelProxyCapabilityResult = IssueModelProxyCapabilityResult
+
 export interface ModelProxyStatusView {
   readonly enabled: boolean
   readonly state: 'disabled' | 'starting' | 'running' | 'error'

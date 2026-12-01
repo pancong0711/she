@@ -121,6 +121,17 @@ class FakeDocker implements DockerRuntime {
         finishedAt: 1_700_000_000_001,
       }
     }
+    if (containerName.endsWith('-model-proxy')) {
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, capability: true, hostProxy: true }),
+        stderr: '',
+        truncated: false,
+        timedOut: false,
+        startedAt: 1_700_000_000_000,
+        finishedAt: 1_700_000_000_001,
+      }
+    }
     return {
       exitCode: 0,
       stdout: `ran:${request.command.join(' ')}`,
@@ -135,11 +146,17 @@ class FakeDocker implements DockerRuntime {
 
 class FakeModelProxyProvisioner implements ModelProxyProvisioner {
   readonly issued: ModelProxyCapabilityProvisionInput[] = []
+  readonly rotated: string[] = []
   readonly revoked: string[] = []
 
   async issue(input: ModelProxyCapabilityProvisionInput): Promise<ModelProxyCapabilityProvision> {
     this.issued.push(input)
     return { capabilityId: 'cap-fake-1', token: 'she-cap-opaque-secret', expiresAt: 1_700_003_600_000 }
+  }
+
+  async rotate(capabilityId: string): Promise<ModelProxyCapabilityProvision> {
+    this.rotated.push(capabilityId)
+    return { capabilityId, token: 'she-cap-rotated-secret', expiresAt: 1_700_003_600_000 }
   }
 
   async revoke(capabilityId: string): Promise<void> {
@@ -330,6 +347,13 @@ describe('sandbox broker service', () => {
     const registryText = await readFile(join(dir, 'broker', 'registry.json'), 'utf8')
     expect(registryText).not.toContain('she-cap-opaque-secret')
     expect(registryText).toContain('cap-fake-1')
+
+    await service.rotateModelProxy('sbx-auto-proxy')
+    expect(modelProxyProvisioner.rotated).toEqual(['cap-fake-1'])
+    expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-rotated-secret\n')
+    await expect(service.modelProxyHealth('sbx-auto-proxy')).resolves.toMatchObject({
+      ok: true, sidecarName: 'she-sbx-auto-proxy-model-proxy',
+    })
 
     await service.destroy('sbx-auto-proxy', { preserveData: true })
     expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1'])
@@ -554,6 +578,35 @@ describe('sandbox broker service', () => {
     await client.destroy('sbx-0001', { preserveData: true })
     expect(await client.inspect('sbx-0001')).toBeUndefined()
   })
+  it('serves model-proxy rotate and health over the broker socket', async () => {
+    const { dir, service, modelProxyProvisioner } = await harness()
+    const modelSocketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(modelSocketPath), { recursive: true })
+    const modelSocketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      modelSocketServer.once('error', rejectPromise)
+      modelSocketServer.listen(modelSocketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => modelSocketServer.close(() => resolvePromise())))
+    const brokerSocketPath = join(dir, 'broker.sock')
+    const server = new BrokerServer({ socketPath: brokerSocketPath, service, token: 'broker-token', brokerVersion: '0.1.0' })
+    await server.start()
+    cleanup.push(async () => server.close())
+    const client = new SandboxBrokerClient({ socketPath: brokerSocketPath, token: 'broker-token' })
+    await client.create(sandboxSpec('sbx-broker-proxy', {
+      networkMode: 'model-proxy',
+      modelProxy: { provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: 'https://api.openai.com' },
+    }))
+    await expect(client.rotateModelProxy('sbx-broker-proxy')).resolves.toMatchObject({
+      modelProxy: { capabilityId: 'cap-fake-1' },
+    })
+    expect(modelProxyProvisioner.rotated).toEqual(['cap-fake-1'])
+    await expect(client.modelProxyHealth('sbx-broker-proxy')).resolves.toMatchObject({
+      ok: true, sidecarName: 'she-sbx-broker-proxy-model-proxy',
+    })
+    await client.destroy('sbx-broker-proxy', { preserveData: true })
+  })
+
   it('registers command-mode agent runtimes without publishing a port', async () => {
     const { docker, service } = await harness()
     const created = await service.create(sandboxSpec('sbx-qwen', {

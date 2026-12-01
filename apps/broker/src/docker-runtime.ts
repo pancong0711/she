@@ -1,6 +1,7 @@
 /** Docker runtime abstraction and CLI-backed implementation. */
 
 import { execFile, spawn } from 'node:child_process'
+import { dirname, basename } from 'node:path'
 import { promisify } from 'node:util'
 import type { SandboxExecRequest, SandboxExecResult, SandboxImagePullEvent, SandboxNetworkMode, SandboxResources, SandboxStats } from '@she/protocol'
 import { BrokerError } from './errors.js'
@@ -165,8 +166,8 @@ export function buildModelProxySidecarArgs(spec: DockerProxySidecarSpec): string
     ...(spec.capabilityTokenFile === undefined
       ? []
       : [
-          '--env', 'SHE_MODEL_PROXY_CAPABILITY_FILE=/run/she/model-proxy-capability',
-          '--mount', bindMountArg(spec.capabilityTokenFile, '/run/she/model-proxy-capability', true),
+          '--env', `SHE_MODEL_PROXY_CAPABILITY_FILE=/run/she/model-proxy/${basename(spec.capabilityTokenFile)}`,
+          '--mount', bindMountArg(dirname(spec.capabilityTokenFile), '/run/she/model-proxy', true),
         ]),
     '--mount', bindMountArg(spec.socketPath, socketDestination, true),
     '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m',

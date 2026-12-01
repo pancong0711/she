@@ -161,9 +161,11 @@ SHE_MODEL_PROXY_CREDENTIAL_ID
    - OpenCode/Qwen/dsh 的 provider 文件格式不同；
    - 当前只提供 endpoint、placeholder key 和 binding 文件，不自动改写 agent 配置。
 
-2. **Capability 轮换**
-   - 当前 token 在 sandbox 生命周期内固定；
-   - sidecar 只在启动时读取 token；轮换需要重新下发并重启 sidecar。
+2. **Capability 轮换（已实现）**
+   - control-plane admin API 支持 rotate；
+   - broker 提供 `/model-proxy/rotate`；
+   - token 文件使用 atomic rename，sidecar 每个请求重新读取；
+   - PWA 提供“轮换 Proxy Token”操作。
 
 3. **Token/费用预算**
    - 当前只有请求数和请求体大小；
@@ -173,9 +175,11 @@ SHE_MODEL_PROXY_CREDENTIAL_ID
    - 已有 FakeDocker、provisioner、sidecar bridge 自动化测试；
    - 仍需 real Docker 下验证 Unix socket bind mount、internal network DNS、rootless Docker。
 
-5. **Sidecar/host proxy 健康探测**
-   - `SandboxView.modelProxy.state` 目前基于 Docker inspect，不探测 host proxy 端到端健康；
-   - 需增加 sidecar health endpoint 与 broker/control-plane 交叉检查。
+5. **Sidecar/host proxy 健康探测（已实现基础端到端检查）**
+   - sidecar `/__she/health` 检查 capability 文件与 host proxy `/health`；
+   - broker `GET /v1/sandboxes/:name/model-proxy/health` 在 sidecar 内用 Node 发起检查；
+   - PWA 提供“检查 Proxy 健康”按钮；
+   - Docker inspect 仍作为 sidecar running 的快速状态，端到端健康由显式 probe 提供。
 
 6. **工程拆分**
    - `packages/model-proxy/src/index.ts` 可拆为 types/store/manager/proxy；

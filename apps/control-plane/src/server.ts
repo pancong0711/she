@@ -45,6 +45,7 @@ import type {
   ModelProxyStatusView,
   IssueModelProxyCapabilityRequest,
   IssueModelProxyCapabilityResult,
+  RotateModelProxyCapabilityResult,
   RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
@@ -152,6 +153,7 @@ export interface ControlPlaneServerOptions {
   readonly modelProxyCapabilities?: () => readonly ModelProxyCapabilityView[] | Promise<readonly ModelProxyCapabilityView[]>
   readonly issueModelProxyCapability?: (input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>
   readonly revokeModelProxyCapability?: (capabilityId: string) => boolean | Promise<boolean>
+  readonly rotateModelProxyCapability?: (capabilityId: string) => RotateModelProxyCapabilityResult | undefined | Promise<RotateModelProxyCapabilityResult | undefined>
 }
 
 const SYSTEM_CLOCK: Clock = { now: () => Date.now() }
@@ -365,6 +367,7 @@ export class ControlPlaneServer {
   private readonly modelProxyCapabilities: (() => readonly ModelProxyCapabilityView[] | Promise<readonly ModelProxyCapabilityView[]>) | undefined
   private readonly issueModelProxyCapability: ((input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>) | undefined
   private readonly revokeModelProxyCapability: ((capabilityId: string) => boolean | Promise<boolean>) | undefined
+  private readonly rotateModelProxyCapability: ((capabilityId: string) => RotateModelProxyCapabilityResult | undefined | Promise<RotateModelProxyCapabilityResult | undefined>) | undefined
   private httpServer: Server | undefined
   private readonly streams = new Set<ServerResponse>()
 
@@ -399,6 +402,7 @@ export class ControlPlaneServer {
     this.modelProxyCapabilities = options.modelProxyCapabilities
     this.issueModelProxyCapability = options.issueModelProxyCapability
     this.revokeModelProxyCapability = options.revokeModelProxyCapability
+    this.rotateModelProxyCapability = options.rotateModelProxyCapability
     if (this.eventPollIntervalMs < 1) throw new Error('eventPollIntervalMs must be positive')
     if (this.eventBatchSize < 1) throw new Error('eventBatchSize must be positive')
   }
@@ -484,6 +488,7 @@ export class ControlPlaneServer {
         ...(this.modelProxyCapabilities === undefined ? {} : { modelProxyCapabilities: this.modelProxyCapabilities }),
         ...(this.issueModelProxyCapability === undefined ? {} : { issueModelProxyCapability: this.issueModelProxyCapability }),
         ...(this.revokeModelProxyCapability === undefined ? {} : { revokeModelProxyCapability: this.revokeModelProxyCapability }),
+        ...(this.rotateModelProxyCapability === undefined ? {} : { rotateModelProxyCapability: this.rotateModelProxyCapability }),
       })) return
       if (await handleGatewayRoutes(routeContext, this.handlers, {
         serverVersion: this.serverVersion,

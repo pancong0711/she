@@ -5,13 +5,14 @@ import type {
   SandboxExecRequest,
   SandboxExecResult,
   SandboxImagePullEvent,
+  SandboxModelProxyHealthView,
   SandboxSpec,
   SandboxStats,
   SandboxView,
 } from '@she/protocol'
 import { apiBase, brokerBase, getJson, getResult, localActionHeaders, mutateResult } from './http.js'
 
-export type { SandboxSpec } from '@she/protocol'
+export type { SandboxModelProxyHealthView, SandboxSpec } from '@she/protocol'
 
 export interface SandboxResult {
   readonly health: SandboxBrokerHealth
@@ -49,6 +50,14 @@ export async function stopSandbox(name: string): Promise<SandboxView> {
 
 export async function restartSandbox(name: string): Promise<SandboxView> {
   return await mutateResult<SandboxView>('POST', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/restart`, {})
+}
+
+export async function rotateSandboxModelProxy(name: string): Promise<SandboxView> {
+  return await mutateResult<SandboxView>('POST', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/rotate`, {})
+}
+
+export async function checkSandboxModelProxyHealth(name: string): Promise<SandboxModelProxyHealthView> {
+  return await getResult<SandboxModelProxyHealthView>(`${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/health`)
 }
 
 export async function destroySandbox(name: string, preserveData: boolean): Promise<void> {

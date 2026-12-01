@@ -93,6 +93,15 @@ describe('Docker run argv', () => {
     expect(args).not.toContain('--publish')
   })
 
+  it('mounts the capability directory so atomic token rotation is visible to the sidecar', () => {
+    const args = buildModelProxySidecarArgs(sidecarSpec({ capabilityTokenFile: '/host/sandboxes/sbx-test/model-proxy/token' }))
+    expect(args).toEqual(expect.arrayContaining([
+      '--env', 'SHE_MODEL_PROXY_CAPABILITY_FILE=/run/she/model-proxy/token',
+    ]))
+    expect(mountValues(args)).toContain('type=bind,src=/host/sandboxes/sbx-test/model-proxy,dst=/run/she/model-proxy,readonly')
+    expect(mountValues(args)).not.toContain('type=bind,src=/host/sandboxes/sbx-test/model-proxy/token,dst=/run/she/model-proxy/token,readonly')
+  })
+
   it('marks a read-only workspace and preserves fixed hardening flags', () => {
     const args = buildDockerRunArgs(spec({ workspaceReadOnly: true }))
     expect(bindMountArg('/src', '/dst', false)).toBe('type=bind,src=/src,dst=/dst')

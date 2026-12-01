@@ -699,6 +699,10 @@ async function main(): Promise<void> {
       output(options, 'proxy.issue', issued)
       return
     }
+    if (args[0] === 'proxy' && args[1] === 'rotate' && args[2] !== undefined) {
+      output(options, 'proxy.rotate', await client.rotateModelProxyCapability(args[2]))
+      return
+    }
     if (args[0] === 'proxy' && args[1] === 'revoke' && args[2] !== undefined) {
       output(options, 'proxy.revoke', await client.revokeModelProxyCapability(args[2]))
       return

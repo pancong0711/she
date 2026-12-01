@@ -83,6 +83,19 @@ describe('model proxy sidecar bridge', () => {
     })
     expect(response.status).toBe(200)
     expect(await response.text()).not.toContain('she-cap-sidecar')
-    expect(seenAuth).toEqual(['Bearer she-cap-sidecar'])
+
+    await writeFile(capabilityFile, 'she-cap-rotated\n', { mode: 0o600 })
+    const rotatedResponse = await fetch(`http://127.0.0.1:${String(port)}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer sandbox-placeholder', 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(rotatedResponse.status).toBe(200)
+    expect(await rotatedResponse.text()).not.toContain('she-cap-rotated')
+    expect(seenAuth).toEqual(['Bearer she-cap-sidecar', 'Bearer she-cap-rotated'])
+
+    const health = await fetch(`http://127.0.0.1:${String(port)}/__she/health`)
+    expect(health.status).toBe(200)
+    await expect(health.json()).resolves.toEqual({ ok: true, capability: true, hostProxy: true })
   })
 })

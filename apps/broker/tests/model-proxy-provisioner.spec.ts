@@ -37,6 +37,13 @@ async function controlServer(): Promise<{
       }))
       return
     }
+    if (request.method === 'POST' && request.url === '/v1/admin/model-proxy/capabilities/cap-1/rotate') {
+      response.end(JSON.stringify({
+        ok: true,
+        value: { capability: { id: 'cap-1', expiresAt: 1_700_003_600_000 }, token: 'she-cap-rotated' },
+      }))
+      return
+    }
     if (request.method === 'DELETE' && request.url === '/v1/admin/model-proxy/capabilities/cap-1') {
       response.end(JSON.stringify({ ok: true, value: { revoked: true } }))
       return
@@ -69,9 +76,12 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       allowedModels: ['gpt-test'],
       maxRequests: 10,
     })).resolves.toEqual({ capabilityId: 'cap-1', token: 'she-cap-once', expiresAt: 1_700_003_600_000 })
+    await expect(provisioner.rotate('cap-1')).resolves.toEqual({
+      capabilityId: 'cap-1', token: 'she-cap-rotated', expiresAt: 1_700_003_600_000,
+    })
     await provisioner.revoke('cap-1')
 
-    expect(control.requests).toHaveLength(2)
+    expect(control.requests).toHaveLength(3)
     expect(control.requests[0]).toMatchObject({
       method: 'POST',
       path: '/v1/admin/model-proxy/capabilities',
@@ -82,6 +92,9 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       },
     })
     expect(control.requests[1]).toMatchObject({
+      method: 'POST', path: '/v1/admin/model-proxy/capabilities/cap-1/rotate', authorization: 'Bearer control-token',
+    })
+    expect(control.requests[2]).toMatchObject({
       method: 'DELETE', path: '/v1/admin/model-proxy/capabilities/cap-1', authorization: 'Bearer control-token',
     })
   })

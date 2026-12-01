@@ -199,7 +199,8 @@ she proxy issue \
   --models gpt-5.1,gpt-5.1-mini \
   --max-requests 100 \
   --max-request-bytes 1048576
+she proxy rotate <capability-id>
 she proxy revoke <capability-id>
 ```
 
-`proxy issue` returns the opaque capability token once. It is not the provider API key. `proxy list` returns non-secret usage metadata including `requestCount`, `lastUsedAt`, and optional limits. `proxy status` reports host proxy endpoint, persistence/audit paths, and active capability count.
+`proxy issue` returns the opaque capability token once. It is not the provider API key. `proxy rotate` invalidates the old opaque token, returns the new token once, and preserves capability id/limits/usage. `proxy list` returns non-secret usage metadata including `requestCount`, `lastUsedAt`, and optional limits. `proxy status` reports host proxy endpoint, persistence/audit paths, and active capability count.

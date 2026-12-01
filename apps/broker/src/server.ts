@@ -205,6 +205,14 @@ export class BrokerServer {
           jsonWrite(response, 200, resultOk(await this.service.exec(name, body as unknown as import('@she/protocol').SandboxExecRequest)))
           return
         }
+        if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'rotate' && request.method === 'POST') {
+          jsonWrite(response, 200, resultOk(await this.service.rotateModelProxy(name)))
+          return
+        }
+        if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'health' && request.method === 'GET') {
+          jsonWrite(response, 200, resultOk(await this.service.modelProxyHealth(name)))
+          return
+        }
         if (parts.length === 4 && parts[3] === 'messages' && request.method === 'POST') {
           const body = await readJson(request, this.maxBodyBytes)
           const message: SandboxMessageRequest = {

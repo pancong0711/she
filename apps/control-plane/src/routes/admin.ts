@@ -6,6 +6,7 @@ import type {
   ModelCredentialMetadataView,
   ModelProxyCapabilityView,
   ModelProxyStatusView,
+  RotateModelProxyCapabilityResult,
   StoreBackupResultView,
   StoreIntegrityReportView,
   StoreTransactionStatsView,
@@ -24,6 +25,7 @@ export interface AdminRouteHandlers {
   readonly modelProxyCapabilities?: () => readonly ModelProxyCapabilityView[] | Promise<readonly ModelProxyCapabilityView[]>
   readonly issueModelProxyCapability?: (input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>
   readonly revokeModelProxyCapability?: (capabilityId: string) => boolean | Promise<boolean>
+  readonly rotateModelProxyCapability?: (capabilityId: string) => RotateModelProxyCapabilityResult | undefined | Promise<RotateModelProxyCapabilityResult | undefined>
 }
 
 export async function handleAdminRoutes(context: RouteContext, handlers: AdminRouteHandlers): Promise<boolean> {
@@ -113,6 +115,22 @@ export async function handleAdminRoutes(context: RouteContext, handlers: AdminRo
     }
     try {
       jsonWrite(response, 200, resultOk(await handlers.issueModelProxyCapability(body as IssueModelProxyCapabilityRequest)))
+    } catch (error) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', error instanceof Error ? error.message : String(error))))
+    }
+    return true
+  }
+
+  const rotateMatch = /^\/v1\/admin\/model-proxy\/capabilities\/([^/]+)\/rotate$/.exec(url.pathname)
+  if (request.method === 'POST' && rotateMatch !== null) {
+    if (handlers.rotateModelProxyCapability === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'model proxy capability manager is not configured')))
+      return true
+    }
+    try {
+      const result = await handlers.rotateModelProxyCapability(decodeURIComponent(rotateMatch[1] ?? ''))
+      if (result === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'model proxy capability not found')))
+      else jsonWrite(response, 200, resultOk(result))
     } catch (error) {
       jsonWrite(response, 400, resultErr(sheError('invalid_request', error instanceof Error ? error.message : String(error))))
     }

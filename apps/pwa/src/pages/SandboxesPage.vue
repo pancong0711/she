@@ -6,6 +6,7 @@ import type {
   SandboxPreferences,
   SandboxPreferencesResponse,
   SandboxSpec,
+  SandboxModelProxyHealthView,
   SandboxStats,
   SandboxView,
   HostCredentialMetadata,
@@ -13,6 +14,7 @@ import type {
 } from '../api'
 import {
   BROKER_COMMANDS,
+  checkSandboxModelProxyHealth,
   createSandbox,
   destroySandbox,
   execSandbox,
@@ -27,6 +29,7 @@ import {
   resolveSandboxAgentVersion,
   resolveSandboxImage,
   restartSandbox,
+  rotateSandboxModelProxy,
   startSandbox,
   stopSandbox,
   type SandboxAgentRecipe,
@@ -61,6 +64,7 @@ const sandboxPullStage = ref('')
 const sandboxPullLines = ref<string[]>([])
 const sandboxPullElapsedSeconds = ref(0)
 const sandboxBootstrapStates = ref<Record<string, { state: 'installing' | 'verified' | 'failed'; message: string; startedAt: number }>>({})
+const sandboxModelProxyHealth = ref<Record<string, SandboxModelProxyHealthView>>({})
 const loadingStats = ref('')
 const sandboxRecipeCopied = ref(false)
 let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
@@ -436,6 +440,35 @@ async function submitSandbox(): Promise<void> {
   }
 }
 
+async function checkModelProxyHealth(sandbox: SandboxView): Promise<void> {
+  if (sandboxLifecycleBusy.value !== '') return
+  sandboxLifecycleBusy.value = `health:${sandbox.name}`
+  sandboxError.value = ''
+  try {
+    const health = await checkSandboxModelProxyHealth(sandbox.name)
+    sandboxModelProxyHealth.value = { ...sandboxModelProxyHealth.value, [sandbox.name]: health }
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sandboxLifecycleBusy.value = ''
+  }
+}
+
+async function rotateModelProxyCapability(sandbox: SandboxView): Promise<void> {
+  if (sandboxLifecycleBusy.value !== '') return
+  if (!window.confirm(`轮换 ${sandbox.name} 的 model proxy capability？旧 token 会立即失效，sidecar 会自动读取新 token。`)) return
+  sandboxLifecycleBusy.value = `rotate:${sandbox.name}`
+  sandboxError.value = ''
+  try {
+    await rotateSandboxModelProxy(sandbox.name)
+    await refresh()
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sandboxLifecycleBusy.value = ''
+  }
+}
+
 async function loadStats(name: string): Promise<void> {
   loadingStats.value = name
   try {
@@ -689,6 +722,11 @@ onBeforeUnmount(() => {
               <p v-if="sandbox.modelProxy?.state !== undefined && sandbox.modelProxy.state !== 'running'" class="warn-text small-note">
                 Model proxy sidecar 不可用；sandbox 处于 fail-closed 状态，不会回退到公网直连。请 restart 或检查 broker/control-plane/sidecar。
               </p>
+              <p v-if="sandboxModelProxyHealth[sandbox.name]" :class="sandboxModelProxyHealth[sandbox.name]?.ok ? 'success-text small-note' : 'warn-text small-note'">
+                Proxy health: <b>{{ sandboxModelProxyHealth[sandbox.name]?.ok ? 'ok' : 'failed' }}</b>
+                · capability/host proxy 端到端检查
+                <span v-if="sandboxModelProxyHealth[sandbox.name]?.detail"> · {{ sandboxModelProxyHealth[sandbox.name]?.detail }}</span>
+              </p>
               <div v-if="sandboxStats[sandbox.name]" class="sandbox-stats">
                 <span>CPU <b>{{ sandboxStats[sandbox.name]?.cpuPercent?.toFixed(1) ?? '-' }}%</b></span>
                 <span>MEM <b>{{ formatBytes(sandboxStats[sandbox.name]?.memoryBytes) }}</b></span>
@@ -713,6 +751,12 @@ onBeforeUnmount(() => {
                 <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'start')">Start</button>
                 <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'stop')">Stop</button>
                 <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'restart')">Restart</button>
+                <button v-if="sandbox.modelProxy?.capabilityId" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="rotateModelProxyCapability(sandbox)">
+                  {{ sandboxLifecycleBusy === `rotate:${sandbox.name}` ? '轮换中…' : '轮换 Proxy Token' }}
+                </button>
+                <button v-if="sandbox.modelProxy" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="checkModelProxyHealth(sandbox)">
+                  {{ sandboxLifecycleBusy === `health:${sandbox.name}` ? '检查中…' : '检查 Proxy 健康' }}
+                </button>
                 <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxDelete(sandbox)">删除 Sandbox</button>
               </div>
               <div v-if="sandboxDeleteTarget === sandbox.name" class="sandbox-delete-panel">

@@ -12,6 +12,7 @@ import type {
   SandboxExecResult,
   SandboxMessageReceipt,
   SandboxMessageRequest,
+  SandboxModelProxyHealthView,
   SandboxProviderHealth,
   SandboxImagePullEvent,
   SandboxSpec,
@@ -463,6 +464,98 @@ export class SandboxBrokerService implements SandboxProvider {
     }
     await this.options.docker.restart(record.containerName)
     return this.touch(record, 'sandbox.restarted')
+  }
+
+  /** Probes the sidecar health endpoint from inside the sidecar container. */
+  async modelProxyHealth(name: string): Promise<SandboxModelProxyHealthView> {
+    const record = this.requireRecord(name)
+    const sidecarName = modelProxyContainerName(record.name)
+    if (record.spec.networkMode !== 'model-proxy') {
+      throw new BrokerError('invalid_request', `sandbox has no model proxy sidecar: ${name}`)
+    }
+    const inspect = await this.options.docker.inspect(sidecarName)
+    if (inspect.state !== 'running') {
+      return {
+        ok: false,
+        sidecarName,
+        checkedAt: this.now(),
+        detail: `sidecar state is ${inspect.state}`,
+      }
+    }
+    const port = this.options.modelProxy?.sidecarPort ?? 8080
+    const code = [
+      `fetch('http://127.0.0.1:${String(port)}/__she/health')`,
+      `.then(async response => { process.stdout.write(await response.text()); process.exit(response.ok ? 0 : 1) })`,
+      `.catch(error => { process.stderr.write(String(error)); process.exit(1) })`,
+    ].join('')
+    let result: SandboxExecResult
+    try {
+      result = await this.options.docker.exec(sidecarName, {
+        command: ['node', '-e', code],
+        cwd: '/tmp',
+        timeoutMs: 8_000,
+      })
+    } catch (error) {
+      return {
+        ok: false,
+        sidecarName,
+        checkedAt: this.now(),
+        detail: `health probe could not run: ${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
+    let parsed: { readonly ok?: unknown; readonly capability?: unknown; readonly hostProxy?: unknown } | undefined
+    try {
+      parsed = JSON.parse(result.stdout.trim()) as typeof parsed
+    } catch {
+      parsed = undefined
+    }
+    const ok = result.exitCode === 0 && parsed?.ok === true
+    return {
+      ok,
+      sidecarName,
+      checkedAt: this.now(),
+      ...(ok
+        ? {}
+        : {
+            detail: [
+              result.exitCode === 0 ? '' : `probe exit ${String(result.exitCode)}`,
+              parsed?.capability === false ? 'capability file unavailable' : '',
+              parsed?.hostProxy === false ? 'host model proxy unavailable' : '',
+              result.stderr.trim(),
+              result.stdout.trim(),
+            ].filter(Boolean).join('; ') || 'model proxy health probe failed',
+          }),
+    }
+  }
+
+  /** Rotates the opaque model proxy capability without changing sandbox identity or limits. */
+  async rotateModelProxy(name: string): Promise<SandboxView> {
+    const record = this.requireRecord(name)
+    if (record.spec.networkMode !== 'model-proxy' || record.spec.modelProxy === undefined) {
+      throw new BrokerError('invalid_request', `sandbox has no automatic model proxy capability: ${name}`)
+    }
+    if (record.modelProxyCapabilityId === undefined || this.options.modelProxyProvisioner === undefined) {
+      throw new BrokerError('unavailable', `model proxy capability rotation is not configured for sandbox: ${name}`)
+    }
+    const rotated = await this.options.modelProxyProvisioner.rotate(record.modelProxyCapabilityId)
+    if (rotated.capabilityId !== record.modelProxyCapabilityId) {
+      throw new BrokerError('invalid_request', 'control-plane returned a different capability id during rotation')
+    }
+    try {
+      await writeModelProxyToken(record.paths.root, rotated.token)
+    } catch (error) {
+      await this.audit.append('sandbox.model_proxy_rotate_failed', {
+        name,
+        capabilityId: record.modelProxyCapabilityId,
+        error: error instanceof Error ? error.message : String(error),
+      }, this.now()).catch(() => undefined)
+      throw new BrokerError('unavailable', 'model proxy capability was rotated but the sidecar token file could not be updated')
+    }
+    await this.audit.append('sandbox.model_proxy_rotated', {
+      name,
+      capabilityId: record.modelProxyCapabilityId,
+    }, this.now()).catch(() => undefined)
+    return this.viewOf(record)
   }
 
   async destroy(name: string, options: { readonly preserveData: boolean }): Promise<void> {
