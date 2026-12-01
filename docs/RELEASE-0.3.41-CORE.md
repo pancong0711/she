@@ -25,6 +25,14 @@ AgentRegistrationRepository.delete(id)
 
 InMemory 与 SQLite 后端均已实现；SQLite delete 返回是否实际删除。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.3.41-core.1
+target:  2223c527219d7d212b64e46e2de3d142719e4b93
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text

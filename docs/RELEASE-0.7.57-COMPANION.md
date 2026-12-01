@@ -15,6 +15,16 @@ Agent registry 之前会把历史 `sandbox:<name>:<kind>` registration 一直保
 - Agents 页面每 30 秒静默刷新 registry；
 - 已删除 sandbox 对应 agent 不再长期显示。
 
+## 发布状态
+
+```text
+companion release: https://github.com/pancong0711/she/releases/tag/v0.7.57-companion.1
+core release:      https://github.com/pancong0711/she/releases/tag/v0.3.41-core.1
+target commit:     2223c527219d7d212b64e46e2de3d142719e4b93
+Pages manifests:   deployed
+online SHA:        companion/core verified
+```
+
 ## 发布产物
 
 ```text
