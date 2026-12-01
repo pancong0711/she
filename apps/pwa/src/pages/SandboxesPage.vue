@@ -19,6 +19,7 @@ import {
   BROKER_COMMANDS,
   checkSandboxAgentImage,
   checkSandboxModelProxyHealth,
+  convertSandboxToModelProxy,
   createSandbox,
   destroySandbox,
   execSandbox,
@@ -72,6 +73,21 @@ const sandboxDeleteTarget = ref('')
 const sandboxDeletePurge = ref(false)
 const sandboxCreating = ref(false)
 const sandboxCreateError = ref('')
+const sandboxConvertTarget = ref('')
+const sandboxConverting = ref(false)
+const sandboxConvertError = ref('')
+const sandboxConvertDraft = ref({
+  credentialId: '',
+  upstreamPreset: 'openai',
+  upstream: 'https://api.openai.com/v1',
+  headers: [{ name: '', value: '' }],
+  models: '',
+  maxRequests: 1000,
+  maxTotalTokens: 0,
+  maxEstimatedCostUsd: 0,
+  autoConfigureAgent: true,
+  expectedBinary: '',
+})
 const sandboxPullStage = ref('')
 const sandboxPullLines = ref<string[]>([])
 const sandboxPullElapsedSeconds = ref(0)
@@ -136,6 +152,8 @@ const sandboxAgentVersionChecking = ref(false)
 const selectedSandboxAgentRecipe = computed(() => sandboxAgentRecipes.value.find(item => item.id === sandboxAgentRecipeId.value))
 const selectedSandboxModelProxyCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId))
+const selectedSandboxConvertCredential = computed(() =>
+  sandboxHostCredentials.value.find(item => item.id === sandboxConvertDraft.value.credentialId))
 
 const MODEL_PROXY_UPSTREAM_OPTIONS = [
   { id: 'opencode-go', label: 'OpenCode Go（需要 x-opencode-session）', url: 'https://opencode.ai/inference/go/openai/v1' },
@@ -208,6 +226,151 @@ function applyModelProxyUpstreamPreset(): void {
 
 function markModelProxyUpstreamCustom(): void {
   sandboxDraft.value = { ...sandboxDraft.value, modelProxyUpstreamPreset: 'custom' }
+}
+
+function ensureConvertOpenCodeGoSessionHeader(): void {
+  const headers = [...sandboxConvertDraft.value.headers]
+  const existing = headers.find(header => header.name.trim().toLowerCase() === 'x-opencode-session' && header.value.trim() !== '')
+  if (existing !== undefined) return
+  const empty = headers.find(header => header.name.trim() === '' && header.value.trim() === '')
+  const next = { name: 'x-opencode-session', value: crypto.randomUUID() }
+  if (empty === undefined) headers.push(next)
+  else Object.assign(empty, next)
+  sandboxConvertDraft.value = { ...sandboxConvertDraft.value, headers }
+}
+
+function applyConvertModelProxyCredentialPreset(): void {
+  const credential = selectedSandboxConvertCredential.value
+  const presetId = credential === undefined ? undefined : MODEL_PROXY_CREDENTIAL_PRESETS[credential.provider.toLowerCase()]
+  const preset = MODEL_PROXY_UPSTREAM_OPTIONS.find(option => option.id === presetId)
+  if (preset === undefined) return
+  sandboxConvertDraft.value = {
+    ...sandboxConvertDraft.value,
+    upstreamPreset: preset.id,
+    ...(preset.url === '' ? {} : { upstream: preset.url }),
+  }
+  if (preset.id === 'opencode-go') ensureConvertOpenCodeGoSessionHeader()
+}
+
+function applyConvertModelProxyUpstreamPreset(): void {
+  const preset = MODEL_PROXY_UPSTREAM_OPTIONS.find(option => option.id === sandboxConvertDraft.value.upstreamPreset)
+  if (preset === undefined || preset.url === '') return
+  sandboxConvertDraft.value = { ...sandboxConvertDraft.value, upstream: preset.url }
+  if (preset.id === 'opencode-go') ensureConvertOpenCodeGoSessionHeader()
+}
+
+function addConvertModelProxyHeader(): void {
+  sandboxConvertDraft.value = {
+    ...sandboxConvertDraft.value,
+    headers: [...sandboxConvertDraft.value.headers, { name: '', value: '' }],
+  }
+}
+
+function removeConvertModelProxyHeader(index: number): void {
+  sandboxConvertDraft.value = {
+    ...sandboxConvertDraft.value,
+    headers: sandboxConvertDraft.value.headers.filter((_header, itemIndex) => itemIndex !== index),
+  }
+}
+
+function openSandboxConvert(sandbox: SandboxView): void {
+  if (sandbox.status === 'running') {
+    sandboxError.value = '请先 Stop sandbox，再执行 model-proxy 转换。'
+    return
+  }
+  const recipe = sandboxAgentRecipes.value.find(item => item.id === sandbox.agentId)
+  sandboxConvertTarget.value = sandbox.name
+  sandboxConvertError.value = ''
+  sandboxConvertDraft.value = {
+    credentialId: sandboxHostCredentials.value[0]?.id ?? '',
+    upstreamPreset: 'openai',
+    upstream: 'https://api.openai.com/v1',
+    headers: [{ name: '', value: '' }],
+    models: '',
+    maxRequests: 1000,
+    maxTotalTokens: 0,
+    maxEstimatedCostUsd: 0,
+    autoConfigureAgent: true,
+    expectedBinary: recipe?.binary ?? '',
+  }
+}
+
+function buildConvertModelProxySpec(): NonNullable<SandboxSpec['modelProxy']> {
+  const form = sandboxConvertDraft.value
+  const credential = selectedSandboxConvertCredential.value
+  if (credential === undefined) throw new Error('转换必须选择一个宿主 credential。请先在 Model Access 页面保存 API key。')
+  const upstream = form.upstream.trim()
+  if (!/^https?:\/\//.test(upstream)) throw new Error('model-proxy upstream 必须是 http(s) URL。')
+  const models = form.models.split(',').map(value => value.trim()).filter(value => value !== '')
+  const maxRequests = Number(form.maxRequests)
+  if (!Number.isSafeInteger(maxRequests) || maxRequests < 0) throw new Error('model-proxy max requests 必须是非负整数（0 表示不限制）。')
+  const maxTotalTokens = Number(form.maxTotalTokens)
+  if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
+  const maxEstimatedCostUsd = Number(form.maxEstimatedCostUsd)
+  if (!Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd < 0) throw new Error('model-proxy max estimated cost USD 必须是非负数。')
+  const upstreamHeaders: Record<string, string> = {}
+  for (const header of form.headers) {
+    const name = header.name.trim().toLowerCase()
+    const value = header.value.trim()
+    if (name === '' && value === '') continue
+    if (name === '' || value === '') throw new Error('model-proxy 请求头必须同时填写名称和值。')
+    if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/.test(name)) throw new Error(`model-proxy 请求头名称不合法：${header.name}`)
+    if (['authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'set-cookie', 'te', 'trailer', 'upgrade'].includes(name) || name.startsWith('proxy-')) {
+      throw new Error(`model-proxy 不允许覆盖请求头：${name}`)
+    }
+    if (value.length > 1_024 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`model-proxy 请求头值不合法：${name}`)
+    if (upstreamHeaders[name] !== undefined) throw new Error(`model-proxy 请求头重复：${name}`)
+    upstreamHeaders[name] = value
+  }
+  if (form.upstreamPreset === 'opencode-go' && upstreamHeaders['x-opencode-session'] === undefined) {
+    throw new Error('OpenCode Go 预设需要 x-opencode-session 请求头。请填写 session id 或重新选择预设自动生成。')
+  }
+  if (form.autoConfigureAgent && models.length === 0) {
+    throw new Error('自动配置 Agent provider 需要至少一个 allowed model。')
+  }
+  return {
+    provider: credential.provider,
+    credentialId: credential.id,
+    upstreamBaseUrl: upstream,
+    ...(models.length === 0 ? {} : { allowedModels: models }),
+    ...(Object.keys(upstreamHeaders).length === 0 ? {} : { upstreamHeaders }),
+    ...(maxRequests === 0 ? {} : { maxRequests }),
+    ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
+    ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
+    autoConfigureAgent: form.autoConfigureAgent,
+  }
+}
+
+async function confirmSandboxConvert(sandbox: SandboxView): Promise<void> {
+  if (sandboxLifecycleBusy.value !== '' || sandboxConverting.value) return
+  sandboxConvertError.value = ''
+  let modelProxy: NonNullable<SandboxSpec['modelProxy']>
+  try {
+    modelProxy = buildConvertModelProxySpec()
+  } catch (cause) {
+    sandboxConvertError.value = cause instanceof Error ? cause.message : String(cause)
+    return
+  }
+  const warning = `将停止并替换 ${sandbox.name} 的容器和网络为 model-proxy internal network？home/cache/workspace/inbox/outbox 会保留，旧 egress 容器删除；失败时会尝试恢复旧容器。`
+  if (!window.confirm(warning)) return
+  sandboxConverting.value = true
+  sandboxLifecycleBusy.value = `convert:${sandbox.name}`
+  try {
+    const expectedBinary = sandboxConvertDraft.value.expectedBinary.trim()
+    await convertSandboxToModelProxy(sandbox.name, {
+      modelProxy,
+      ...(expectedBinary === '' ? {} : { expectedBinary }),
+    })
+    sandboxConvertTarget.value = ''
+    await refresh()
+    await Promise.allSettled([checkModelProxyHealth(sandbox)])
+  } catch (cause) {
+    sandboxConvertError.value = cause instanceof Error ? cause.message : String(cause)
+    await refresh()
+  } finally {
+    sandboxConverting.value = false
+    sandboxLifecycleBusy.value = ''
+  }
 }
 let sandboxImageSourceInitialized = false
 
@@ -454,9 +617,15 @@ async function checkSelectedAgentImage(): Promise<void> {
       sandboxDraft.value.agentPreinstalled,
     )
     const result = await checkSandboxAgentImage({ image, binary: recipe.binary })
+    const metadata = result.metadata
+    const provenance = metadata === undefined
+      ? ' · 未声明 SHE 构建元数据（可能是外部/手工镜像）'
+      : ` · ${metadata.agentId ?? recipe.id}@${metadata.agentVersion ?? '?'}`
+        + `${metadata.imageId === undefined ? '' : ` · ${metadata.imageId.slice(0, 19)}…`}`
+        + `${metadata.modelProxyCompatible === true ? ' · model-proxy compatible' : ''}`
     agentImageCheckMessage.value = result.available
-      ? `${image} 中已找到 ${recipe.binary}${result.detail === undefined ? '' : ` · ${result.detail}`}`
-      : `${image} 中没有找到 ${recipe.binary}${result.detail === undefined ? '' : ` · ${result.detail}`}`
+      ? `${image} 中已找到 ${recipe.binary}${provenance}${result.detail === undefined ? '' : ` · ${result.detail}`}`
+      : `${image} 中没有找到 ${recipe.binary}${provenance}${result.detail === undefined ? '' : ` · ${result.detail}`}`
   } catch (cause) {
     agentImageCheckMessage.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -464,7 +633,7 @@ async function checkSelectedAgentImage(): Promise<void> {
   }
 }
 
-async function buildPreinstalledAgentImage(): Promise<string | undefined> {
+async function buildPreinstalledAgentImage(forceRebuild = false): Promise<string | undefined> {
   const recipe = selectedSandboxAgentRecipe.value
   if (recipe === undefined || agentImageBuilding.value) return undefined
   let builtTag: string | undefined
@@ -477,7 +646,13 @@ async function buildPreinstalledAgentImage(): Promise<string | undefined> {
     const selectedImageSource = sandboxImageSources.value.find(source => source.id === sandboxDraft.value.imageSource)
     const baseImage = resolveSandboxImage(recipe.image, selectedImageSource, false)
     const tag = `she-agent-${recipe.id}:${version.replace(/[^A-Za-z0-9_.-]/g, '-')}`
-    const job = await startJob('agent-image-build', { agentId: recipe.id, version, baseImage, tag })
+    const job = await startJob('agent-image-build', {
+      agentId: recipe.id,
+      version,
+      baseImage,
+      tag,
+      ...(forceRebuild ? { noCache: true } : {}),
+    })
     for await (const event of streamJobEvents(job.id)) {
       const line = event.type === 'log'
         ? event.text
@@ -585,9 +760,19 @@ async function submitSandbox(): Promise<void> {
         throw new Error('model-proxy 使用 internal network，容器内无法访问 npm registry 安装 Agent。请使用已预装 Agent 的镜像，并勾选“镜像已预装 Agent（跳过安装）”。')
       }
       sandboxPullStage.value = `校验镜像中的 Agent：${recipe.binary}`
-      const agentCheck = await checkSandboxAgentImage({ image: resolvedImage, binary: recipe.binary })
+      let agentCheck = await checkSandboxAgentImage({ image: resolvedImage, binary: recipe.binary })
       if (!agentCheck.available) {
-        throw new Error(`镜像 ${resolvedImage} 中没有找到 Agent binary “${recipe.binary}”。请换用已预装该 Agent 的镜像；${agentCheck.detail ?? ''}`)
+        sandboxPullStage.value = `镜像 ${resolvedImage} 未通过 Agent 校验，正在无缓存重建受管本地镜像…`
+        const rebuiltTag = await buildPreinstalledAgentImage(true)
+        if (rebuiltTag === undefined) {
+          throw new Error(`镜像 ${resolvedImage} 中没有找到 Agent binary “${recipe.binary}”，自动重建也失败；${agentCheck.detail ?? ''}`)
+        }
+        resolvedImage = resolveSandboxImage(rebuiltTag, selectedImageSource, true)
+        sandboxPullStage.value = `重新校验重建镜像中的 Agent：${recipe.binary}`
+        agentCheck = await checkSandboxAgentImage({ image: resolvedImage, binary: recipe.binary })
+        if (!agentCheck.available) {
+          throw new Error(`重建后的镜像 ${resolvedImage} 仍未找到 Agent binary “${recipe.binary}”；${agentCheck.detail ?? ''}`)
+        }
       }
     }
     const createCommand = recipe !== undefined && draft.agentPreinstalled
@@ -635,6 +820,7 @@ async function submitSandbox(): Promise<void> {
         ...(Object.keys(upstreamHeaders).length === 0 ? {} : { upstreamHeaders }),
         ...(maxRequests === 0 ? {} : { maxRequests }),
         ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
+        ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
         autoConfigureAgent: draft.modelProxyAutoConfigureAgent,
       }
     }
@@ -999,7 +1185,7 @@ onBeforeUnmount(() => {
                 <label v-if="selectedSandboxAgentRecipe" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
                 <div v-if="selectedSandboxAgentRecipe" class="wide-label">
                   <div class="job-actions">
-                    <button type="button" class="secondary" :disabled="agentImageBuilding" @click="buildPreinstalledAgentImage">
+                    <button type="button" class="secondary" :disabled="agentImageBuilding" @click="buildPreinstalledAgentImage()">
                       {{ agentImageBuilding ? '构建 Agent 镜像中…' : `构建预装 ${selectedSandboxAgentRecipe.binary} 的本地镜像` }}
                     </button>
                     <button type="button" class="secondary" :disabled="agentImageChecking" @click="checkSelectedAgentImage">
@@ -1118,7 +1304,7 @@ onBeforeUnmount(() => {
               <div class="sandbox-head">
                 <div>
                   <strong>{{ sandbox.name }}</strong>
-                  <small>{{ sandbox.agentId }} · {{ sandbox.role }}</small>
+                  <small>{{ sandbox.agentId }} · {{ sandbox.role }} · {{ sandbox.networkMode }}</small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>
               </div>
@@ -1237,6 +1423,9 @@ onBeforeUnmount(() => {
                 <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed' || sandbox.status === 'unknown'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'start')">Start</button>
                 <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'stop')">Stop</button>
                 <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'restart')">Restart</button>
+                <button v-if="sandbox.networkMode === 'egress' && sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxConvert(sandbox)">
+                  {{ sandboxLifecycleBusy === `convert:${sandbox.name}` ? '转换中…' : '转换为 model-proxy' }}
+                </button>
                 <button v-if="sandbox.modelProxy?.capabilityId" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="rotateModelProxyCapability(sandbox)">
                   {{ sandboxLifecycleBusy === `rotate:${sandbox.name}` ? '轮换中…' : '轮换 Proxy Token' }}
                 </button>
@@ -1264,6 +1453,53 @@ onBeforeUnmount(() => {
                 <div class="job-actions">
                   <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="confirmSandboxDelete(sandbox)">{{ sandboxDeletePurge ? '永久删除' : '删除并保留数据' }}</button>
                   <button class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxDeleteTarget = ''">取消</button>
+                </div>
+              </div>
+              <div v-if="sandboxConvertTarget === sandbox.name" class="sandbox-delete-panel">
+                <strong>将 {{ sandbox.name }} 转换为 model-proxy</strong>
+                <p class="muted small-note">
+                  保留 home/cache/inbox/outbox/workspace，删除旧 egress 容器，创建 internal network 与 capability sidecar。
+                  转换要求 sandbox 已停止；成功后仍保持 stopped，确认无误再 Start。
+                </p>
+                <label>宿主 credential
+                  <select v-model="sandboxConvertDraft.credentialId" @change="applyConvertModelProxyCredentialPreset">
+                    <option v-if="sandboxHostCredentials.length === 0" value="">没有宿主 credential，请先到 Model Access 保存</option>
+                    <option v-for="credential in sandboxHostCredentials" :key="credential.id" :value="credential.id">
+                      {{ credential.id }} — {{ credential.provider }}{{ credential.label === undefined ? '' : ` (${credential.label})` }}
+                    </option>
+                  </select>
+                </label>
+                <label>供应商 Base URL 预设
+                  <select v-model="sandboxConvertDraft.upstreamPreset" @change="applyConvertModelProxyUpstreamPreset">
+                    <option v-for="option in MODEL_PROXY_UPSTREAM_OPTIONS" :key="option.id" :value="option.id">
+                      {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
+                    </option>
+                  </select>
+                </label>
+                <label>模型供应商 Base URL<input v-model="sandboxConvertDraft.upstream" placeholder="https://api.openai.com/v1" /></label>
+                <div>
+                  <strong>上游请求头（非 secret）</strong>
+                  <div v-for="(header, index) in sandboxConvertDraft.headers" :key="index" class="job-actions" style="margin-top: 0.35rem;">
+                    <input v-model="header.name" placeholder="x-opencode-session" style="flex: 1 1 180px;" />
+                    <input v-model="header.value" placeholder="请求头值" style="flex: 1 1 240px;" />
+                    <button type="button" class="secondary" @click="removeConvertModelProxyHeader(index)">移除</button>
+                  </div>
+                  <button type="button" class="secondary" @click="addConvertModelProxyHeader">添加请求头</button>
+                </div>
+                <label>Allowed models（逗号分隔，可选）<input v-model="sandboxConvertDraft.models" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
+                <label>Max requests（0 = 不限制）<input v-model.number="sandboxConvertDraft.maxRequests" type="number" min="0" /></label>
+                <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxConvertDraft.maxTotalTokens" type="number" min="0" /></label>
+                <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxConvertDraft.maxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
+                <label class="check-row"><input v-model="sandboxConvertDraft.autoConfigureAgent" type="checkbox" /> 自动写入 OpenCode/Qwen 非 secret provider 配置</label>
+                <label>预检 Agent binary（在保留的 home/PATH 中执行 command -v）
+                  <input v-model="sandboxConvertDraft.expectedBinary" placeholder="opencode（留空则跳过）" />
+                </label>
+                <p v-if="sandboxConvertError" class="error-text">{{ sandboxConvertError }}</p>
+                <div class="job-actions">
+                  <button class="secondary danger" :disabled="sandboxConverting || sandboxLifecycleBusy !== ''" @click="confirmSandboxConvert(sandbox)">
+                    {{ sandboxConverting ? '转换中…' : '确认转换' }}
+                  </button>
+                  <button class="secondary" :disabled="sandboxConverting" @click="sandboxConvertTarget = ''">取消</button>
                 </div>
               </div>
               <p v-if="sandbox.workspaceMount" class="muted small-note">

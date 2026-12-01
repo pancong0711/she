@@ -1450,6 +1450,8 @@ function validateAgentImageBuildInput(input) {
   const version = String(input?.version ?? '').trim()
   const baseImage = String(input?.baseImage ?? '').trim()
   const requestedTag = String(input?.tag ?? '').trim()
+  const noCache = input?.noCache === true
+  if (input?.noCache !== undefined && typeof input.noCache !== 'boolean') throw new Error('noCache must be a boolean')
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(agentId)) throw new Error('agentId is invalid')
   if (!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.test(version)) throw new Error('agent version is invalid')
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(baseImage)) throw new Error('baseImage is invalid')
@@ -1458,11 +1460,11 @@ function validateAgentImageBuildInput(input) {
   const defaultTag = `she-agent-${agentId}:${version.replace(/[^A-Za-z0-9_.-]/g, '-')}`
   const tag = requestedTag === '' ? defaultTag : requestedTag
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(tag)) throw new Error('image tag is invalid')
-  return { agentId, version, baseImage, tag, recipe }
+  return { agentId, version, baseImage, tag, recipe, noCache }
 }
 
 async function executeAgentImageBuild(job) {
-  const { agentId, version, baseImage, tag, recipe } = validateAgentImageBuildInput(job.input)
+  const { agentId, version, baseImage, tag, recipe, noCache } = validateAgentImageBuildInput(job.input)
   const script = [
     'set -eu',
     'export HOME=/home/agent',
@@ -1490,6 +1492,12 @@ async function executeAgentImageBuild(job) {
     `RUN echo '${encoded}' | base64 -d > /tmp/she-agent-install.sh && sh /tmp/she-agent-install.sh && rm -f /tmp/she-agent-install.sh`,
     'LABEL she.agent.id=' + agentId,
     'LABEL she.agent.version=' + version,
+    'LABEL she.agent.binary=' + recipe.binary,
+    'LABEL she.agent.package=' + recipe.packageName,
+    'LABEL she.agent.runtime=' + (recipe.runtime?.kind ?? 'install-only'),
+    'LABEL she.agent.model-proxy-compatible=true',
+    'LABEL she.agent.build-schema=1',
+    'LABEL she.agent.base-image=' + baseImage,
     'CMD ["sleep", "infinity"]',
     '',
   ].join('\n')
@@ -1507,7 +1515,7 @@ async function executeAgentImageBuild(job) {
     }
     appendJobEvent(job, { type: 'system', text: `building ${tag} from ${baseImage}` })
     const build = await runCommand(job, 'docker', [
-      'build', '--pull=false', '-f', join(contextDir, 'Dockerfile'), '-t', tag, contextDir,
+      'build', '--pull=false', ...(noCache ? ['--no-cache'] : []), '-f', join(contextDir, 'Dockerfile'), '-t', tag, contextDir,
     ])
     job.exitCode = build.code
     if (build.ok) {

@@ -92,7 +92,12 @@ export interface DockerRuntime {
   networkExists(networkName: string): Promise<boolean>
   hasImage(image: string): Promise<boolean>
   buildImage(spec: DockerImageBuildSpec): Promise<void>
-  checkImageBinary(image: string, binary: string): Promise<{ readonly available: boolean; readonly detail?: string }>
+  checkImageBinary(image: string, binary: string): Promise<{
+    readonly available: boolean
+    readonly detail?: string
+    readonly imageId?: string
+    readonly labels?: Readonly<Record<string, string>>
+  }>
   logs(containerName: string, tail: number): Promise<{ readonly lines: readonly string[]; readonly truncated: boolean }>
   pull(image: string, onEvent?: (event: SandboxImagePullEvent) => void): Promise<DockerImagePullResult>
   inspect(containerName: string): Promise<DockerInspectResult>
@@ -280,16 +285,39 @@ export class DockerCliRuntime implements DockerRuntime {
     }
   }
 
-  async checkImageBinary(image: string, binary: string): Promise<{ readonly available: boolean; readonly detail?: string }> {
+  async checkImageBinary(image: string, binary: string): Promise<{
+    readonly available: boolean
+    readonly detail?: string
+    readonly imageId?: string
+    readonly labels?: Readonly<Record<string, string>>
+  }> {
+    let imageId: string | undefined
+    let labels: Readonly<Record<string, string>> | undefined
+    try {
+      imageId = (await this.run(['image', 'inspect', '--format', '{{.Id}}', image], 15_000)).trim() || undefined
+      const rawLabels = (await this.run(['image', 'inspect', '--format', '{{json .Config.Labels}}', image], 15_000)).trim()
+      const parsed = JSON.parse(rawLabels) as unknown
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        labels = Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
+          .filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+      }
+    } catch {
+      // Provenance metadata is optional; the binary probe below remains authoritative.
+    }
     try {
       await this.run([
         'run', '--rm', '--pull=never', '--network', 'none', '--read-only',
         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
         '--entrypoint', 'sh', image, '-lc', `command -v ${binary} >/dev/null 2>&1`,
       ], 60_000)
-      return { available: true }
+      return { available: true, ...(imageId === undefined ? {} : { imageId }), ...(labels === undefined ? {} : { labels }) }
     } catch (error) {
-      return { available: false, detail: error instanceof Error ? error.message : String(error) }
+      return {
+        available: false,
+        detail: error instanceof Error ? error.message : String(error),
+        ...(imageId === undefined ? {} : { imageId }),
+        ...(labels === undefined ? {} : { labels }),
+      }
     }
   }
 

@@ -103,7 +103,7 @@
 | T6.13 | Sandboxes 创建表单与 Agent Migration 镜像/网络/资源说明 | T6.3/T6.9 | [x] | PWA 调用 broker create；说明镜像/命令/网络/挂载/资源 |
 | T6.14 | Sandbox 启动命令解析、CPU/内存/PID/网络语义与 worker/agent 边界说明 | T6.13 | [x] | 引号命令不被错误拆分；worker 明确不在 sandbox；Chat 快速验证入口 |
 | T6.15 | feishu4dsh 安装前置检查与 PWA 受控 dsh 插件安装 | T6.7/T4.6 | [~] | 不读 secret；无 sudo；不自动装服务；真机联调待 T4.6 |
-| T6.16 | Agent Runtime Recipe：预构建 agent 镜像、digest 锁定与 sandbox 路由 | T6.13/T5.2 | [ ] | 不在只读 rootfs 自动安装；secret 不进镜像；失败回滚 |
+| T6.16 | Agent Runtime Recipe：预构建 agent 镜像、digest 锁定与 sandbox 路由 | T6.13/T5.2 | [~] | 不在只读 rootfs 自动安装；secret 不进镜像；失败回滚 |
 | T6.4f | Packages 依赖目录与缺失依赖安装指引 | T6.4e | [x] | requirement/用途/状态/安装命令/官方文档；不自动执行系统安装 |
 
 ## M7 Companion / Core 分层与自更新
@@ -125,12 +125,13 @@
 |---|---|---|---|---|
 | T8.1 | Global readiness dashboard：companion/control/broker/proxy/credential/capability/sandbox/agent/task 聚合 | M6/T5.3 | [x] | 纯函数 readiness 测试 + PWA 深链 |
 | T8.2 | Sandbox repair 诊断/修复 API | T3.5/T5.3 | [x] | container/image/network/sidecar/token 诊断；安全 repair；测试 |
-| T8.3 | 预构建 Agent 镜像规范与 recipe 关联 | T6.16 | [ ] | digest pin；无 secret；runtime smoke |
+| T8.3 | 预构建 Agent 镜像规范与 recipe 关联 | T6.16 | [~] | digest pin；无 secret；runtime smoke |
 | T8.4 | dsh provider/profile patch overlay | T5.1/T8.3 | [ ] | patch 不覆盖用户 provider；真实 dsh smoke |
 | T8.5 | OS keychain credential backend | T5.3 | [ ] | Linux Secret Service/macOS Keychain/Windows Credential Manager |
 | T8.6 | Unified Operational Health API | T8.1 | [ ] | checks + remediation + target route |
 | T8.7 | Windows/macOS Docker Desktop 验收 | T3.7 | [ ] | lifecycle/proxy/workspace 真机矩阵 |
 | T8.8 | PWA browser E2E 与可访问性基线 | T6.3 | [ ] | 关键路径自动化 |
+| T8.9 | 已停止 egress sandbox → model-proxy 安全转换（保留 home/cache/workspace，失败回滚） | T8.2/T6.16 | [x] | 转换 API/PWA/audit；expectedBinary 预检；real-Docker smoke |
 
 ## 当前执行记录
 
@@ -324,3 +325,5 @@
 - 2026-12-01：修复“勾选预装 Agent 后直接创建仍报 binary 缺失”：当 image 仍是 recipe base image 时，submit 流程自动调用 companion `agent-image-build` 构建本地预装镜像、更新 image 字段并重新执行 agent-check；UI 显示自动构建提示与流式日志。已发布 companion `v0.7.61-companion.1`，Pages manifest 与在线 bundle SHA 校验通过。
 - 2026-12-01：Sandbox repair 诊断/修复 API：新增 `GET /v1/sandboxes/:name/diagnostics` 与 `POST /v1/sandboxes/:name/repair`，检查 container/image/home/network/sidecar/capability/token 漂移；可安全修复 stopped container/sidecar、缺失 token（rotate）和缺失 sidecar（本地重建），PWA 卡片新增诊断/修复面板。已发布 companion `v0.7.62-companion.1` / core `v0.3.43-core.1`，Pages manifest、在线 bundle SHA 与 PWA 诊断/修复面板均已校验。
 - 2026-12-01：Agent 镜像构建可验证性：companion `agent-image-build` 在 build 成功后用无网络/只读临时容器执行 `command -v <binary>`，失败则 job 失败并输出明确日志；成功输出 image ID；Sandboxes 表单新增“检查当前镜像的 Agent”按钮。发布 companion 0.7.63。
+- 2026-12-01：Egress → model-proxy 安全转换与 Agent 镜像可观测性：broker 新增 `POST /v1/sandboxes/:name/model-proxy/convert`，仅允许已停止的 egress sandbox，保留 home/cache/inbox/outbox/workspace，替换为 per-sandbox internal network + capability sidecar；可选 `expectedBinary` 在提交前验证保留 home/PATH 中的 Agent，失败时撤销 capability、恢复旧 descriptor 并尽力重建旧 egress 容器；新增 PWA 转换表单、client API、metadata-only convert audit。agent-image-build 增加 `she.agent.*` labels 与 `noCache` rebuild；broker agent-check 返回 image ID/版本/model-proxy compatibility，PWA 在受管镜像校验失败时自动无缓存重建并复检。修复创建表单未传递 `maxEstimatedCostUsd`。Vitest 65 files / 299 tests；real-Docker E2E 覆盖 home 中 Agent 保留、sidecar credential 注入与 convert audit。新增 `docs/SANDBOX-MODEL-PROXY-CONVERSION.md`。
+

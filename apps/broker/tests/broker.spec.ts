@@ -29,6 +29,7 @@ class FakeDocker implements DockerRuntime {
   readonly networks = new Set<string>()
   readonly images = new Set<string>(['she-model-proxy-sidecar:test', 'she-opencode:test', 'she-sandbox-node:24.04'])
   readonly builds: string[] = []
+  failNextProxy = false
   private running = new Map<string, boolean>()
 
   async health(): Promise<{ ok: boolean; version?: string }> {
@@ -52,6 +53,10 @@ class FakeDocker implements DockerRuntime {
   }
 
   async createProxySidecar(spec: DockerProxySidecarSpec): Promise<void> {
+    if (this.failNextProxy) {
+      this.failNextProxy = false
+      throw new Error('injected sidecar failure')
+    }
     this.calls.push(`proxy:${spec.containerName}:${spec.networkName}`)
     this.sidecars.set(spec.containerName, spec)
     this.running.set(spec.containerName, true)
@@ -97,10 +102,27 @@ class FakeDocker implements DockerRuntime {
     return { lines: ['bootstrap failed', 'npm ERR! test failure'], truncated: false }
   }
 
-  async checkImageBinary(image: string, binary: string): Promise<{ readonly available: boolean; readonly detail?: string }> {
+  async checkImageBinary(image: string, binary: string): Promise<{
+    readonly available: boolean
+    readonly detail?: string
+    readonly imageId?: string
+    readonly labels?: Readonly<Record<string, string>>
+  }> {
     this.calls.push(`image-check:${image}:${binary}`)
     return this.images.has(image)
-      ? { available: true }
+      ? {
+          available: true,
+          imageId: 'sha256:test-agent-image',
+          labels: {
+            'she.agent.id': 'opencode',
+            'she.agent.version': '2.4.2',
+            'she.agent.package': '@opencode/cli',
+            'she.agent.runtime': 'opencode',
+            'she.agent.model-proxy-compatible': 'true',
+            'she.agent.build-schema': '1',
+            'she.agent.base-image': 'node:24-bookworm',
+          },
+        }
       : { available: false, detail: 'image missing' }
   }
 
@@ -507,6 +529,120 @@ describe('sandbox broker service', () => {
     await expect(readFile(tokenFile!, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('converts a stopped egress sandbox to model-proxy while preserving its persistent home', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+
+    await service.create(sandboxSpec('sbx-convert', {
+      networkMode: 'egress',
+      command: ['sleep', 'infinity'],
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096 },
+    }))
+    const homeFile = join(dir, 'sandboxes', 'sbx-convert', 'home', 'agent-installed.txt')
+    await writeFile(homeFile, 'preserved\n', { mode: 0o600 })
+    await service.stop('sbx-convert')
+
+    const converted = await service.convertToModelProxy('sbx-convert', {
+      expectedBinary: 'opencode',
+      modelProxy: {
+        provider: 'deepseek',
+        credentialId: 'deepseek-main',
+        upstreamBaseUrl: 'https://api.deepseek.com/v1',
+        allowedModels: ['deepseek-chat'],
+        maxTotalTokens: 5_000,
+        maxEstimatedCostUsd: 1.25,
+      },
+    })
+    expect(converted).toMatchObject({
+      name: 'sbx-convert',
+      networkMode: 'model-proxy',
+      status: 'stopped',
+      modelProxy: {
+        capabilityId: 'cap-fake-1',
+        provider: 'deepseek',
+        credentialId: 'deepseek-main',
+        state: 'stopped',
+        agentConfig: { status: 'configured', agentKind: 'opencode' },
+      },
+    })
+    const container = docker.containers.get('she-sbx-convert')
+    expect(container).toMatchObject({
+      networkMode: 'model-proxy',
+      networkName: 'she-sbx-convert',
+      homePath: join(dir, 'sandboxes', 'sbx-convert', 'home'),
+      environment: {
+        SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-convert-model-proxy:8080/v1',
+        SHE_MODEL_PROXY_PROVIDER: 'deepseek',
+        SHE_MODEL_PROXY_CREDENTIAL_ID: 'deepseek-main',
+      },
+    })
+    expect(container?.publishedPorts).toEqual([4096])
+    expect(docker.sidecars.get('she-sbx-convert-model-proxy')).toMatchObject({
+      networkName: 'she-sbx-convert',
+      capabilityTokenFile: join(dir, 'sandboxes', 'sbx-convert', 'model-proxy', 'token'),
+    })
+    expect(await readFile(homeFile, 'utf8')).toBe('preserved\n')
+    expect(await readFile(join(dir, 'sandboxes', 'sbx-convert', 'model-proxy', 'token'), 'utf8')).toBe('she-cap-opaque-secret\n')
+    expect(JSON.parse(await readFile(join(dir, 'sandboxes', 'sbx-convert', 'sandbox.json'), 'utf8'))).toMatchObject({
+      spec: { networkMode: 'model-proxy', modelProxy: { credentialId: 'deepseek-main' } },
+    })
+    expect(modelProxyProvisioner.issued).toEqual([{
+      sandboxName: 'sbx-convert',
+      provider: 'deepseek',
+      credentialId: 'deepseek-main',
+      upstreamBaseUrl: 'https://api.deepseek.com/v1',
+      allowedModels: ['deepseek-chat'],
+      maxTotalTokens: 5_000,
+      maxEstimatedCostUsd: 1.25,
+    }])
+    const registryText = await readFile(join(dir, 'broker', 'registry.json'), 'utf8')
+    expect(registryText).toContain('model-proxy')
+    expect(registryText).not.toContain('she-cap-opaque-secret')
+    await expect(service.modelProxyAudit('sbx-convert')).resolves.toMatchObject([
+      { type: 'sandbox.created' },
+      { type: 'sandbox.model_proxy_converted', capabilityId: 'cap-fake-1', provider: 'deepseek' },
+    ])
+  })
+
+  it('rejects converting a running sandbox and rolls back a failed replacement', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+
+    await service.create(sandboxSpec('sbx-convert-fail', { networkMode: 'egress' }))
+    await expect(service.convertToModelProxy('sbx-convert-fail', {
+      modelProxy: { provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: 'https://api.openai.com/v1' },
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    await service.stop('sbx-convert-fail')
+    docker.failNextProxy = true
+    await expect(service.convertToModelProxy('sbx-convert-fail', {
+      modelProxy: { provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: 'https://api.openai.com/v1' },
+    })).rejects.toThrow('injected sidecar failure')
+    const restored = await service.inspect('sbx-convert-fail')
+    expect(restored).toMatchObject({ networkMode: 'egress', status: 'stopped' })
+    expect(docker.containers.get('she-sbx-convert-fail')).toMatchObject({ networkMode: 'egress' })
+    await expect(readFile(join(dir, 'sandboxes', 'sbx-convert-fail', 'model-proxy', 'token'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(modelProxyProvisioner.revoked).toContain('cap-fake-1')
+    expect(JSON.parse(await readFile(join(dir, 'sandboxes', 'sbx-convert-fail', 'sandbox.json'), 'utf8'))).toMatchObject({
+      spec: { networkMode: 'egress' },
+    })
+    expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.model_proxy_convert_failed')
+  })
+
   it('returns bounded container logs for explicit diagnostics', async () => {
     const { service, docker } = await harness()
     await service.create(sandboxSpec('sbx-log-test'))
@@ -522,7 +658,16 @@ describe('sandbox broker service', () => {
   it('checks an image for an agent binary without starting the agent network', async () => {
     const { service, docker } = await harness()
     await expect(service.checkAgentImage({ image: 'she-opencode:test', binary: 'opencode' })).resolves.toMatchObject({
-      image: 'she-opencode:test', binary: 'opencode', available: true,
+      image: 'she-opencode:test',
+      binary: 'opencode',
+      available: true,
+      metadata: {
+        imageId: 'sha256:test-agent-image',
+        agentId: 'opencode',
+        agentVersion: '2.4.2',
+        modelProxyCompatible: true,
+        buildSchema: 1,
+      },
     })
     await expect(service.checkAgentImage({ image: 'missing:test', binary: 'opencode' })).resolves.toMatchObject({
       available: false,

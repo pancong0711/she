@@ -117,6 +117,12 @@ docker rm
 - 会从 broker registry 移除 sandbox；
 - 这是“删除 sandbox”的动作。
 
+### Egress → model-proxy 转换
+
+已停止的 egress sandbox 可以通过 broker `/model-proxy/convert` 或 PWA“转换为 model-proxy”
+替换为 internal network + sidecar。转换保留 `home/cache/inbox/outbox/workspace`，删除旧 egress
+容器；失败时尝试恢复旧容器。详见 `docs/SANDBOX-MODEL-PROXY-CONVERSION.md`。
+
 ## 2.1 Docker 镜像缓存
 
 Docker 镜像由 Docker daemon 全局缓存，不按 sandbox 复制：

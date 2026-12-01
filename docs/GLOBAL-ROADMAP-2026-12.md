@@ -70,7 +70,9 @@ PWA / CLI / Gateway
 - pinned recipe、版本注册表；
 - model-proxy + preinstalled Agent 模式；
 - Agent 安装状态检测与按钮隐藏；
-- agent runtime metadata。
+- agent runtime metadata；
+- 预构建镜像声明 `she.agent.*` 构建元数据，broker agent-check 返回 image ID/Agent 版本/兼容性；
+- 已停止 egress sandbox → model-proxy 的安全替换流程，保留 home/cache/workspace 与已安装 Agent。
 
 后续：
 

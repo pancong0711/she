@@ -19,6 +19,7 @@ import type {
   SandboxModelProxyAgentConfigView,
   SandboxModelProxyAssignmentRequest,
   SandboxModelProxyAuditEventView,
+  SandboxModelProxyConversionRequest,
   SandboxModelProxyHealthView,
   SandboxProviderHealth,
   SandboxRepairResultView,
@@ -30,7 +31,7 @@ import type {
 } from '@she/protocol'
 import { BrokerError } from './errors.js'
 import { BrokerAuditLog, BrokerRegistryStore, type BrokerRegistry, type BrokerSandboxRecord } from './registry.js'
-import type { DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
+import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
 import { assertModelProxySocket, assertModelProxySpec, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
@@ -74,6 +75,9 @@ const MODEL_PROXY_AUDIT_TYPES = new Set([
   'sandbox.model_proxy_credential_assigned',
   'sandbox.model_proxy_token_repaired',
   'sandbox.model_proxy_detached',
+  'sandbox.model_proxy_converted',
+  'sandbox.model_proxy_convert_failed',
+  'sandbox.model_proxy_convert_rollback_failed',
 ])
 
 function modelProxyAuditViewOf(record: Readonly<Record<string, unknown>>): SandboxModelProxyAuditEventView | undefined {
@@ -320,11 +324,27 @@ export class SandboxBrokerService implements SandboxProvider {
       }
     }
     const result = await this.options.docker.checkImageBinary(image, binary)
+    const labels = result.labels ?? {}
+    const metadata = {
+      ...(result.imageId === undefined ? {} : { imageId: result.imageId }),
+      ...(labels['she.agent.id'] === undefined ? {} : { agentId: labels['she.agent.id'] }),
+      ...(labels['she.agent.version'] === undefined ? {} : { agentVersion: labels['she.agent.version'] }),
+      ...(labels['she.agent.package'] === undefined ? {} : { packageName: labels['she.agent.package'] }),
+      ...(labels['she.agent.runtime'] === undefined ? {} : { runtimeKind: labels['she.agent.runtime'] }),
+      ...(labels['she.agent.model-proxy-compatible'] === undefined ? {} : { modelProxyCompatible: labels['she.agent.model-proxy-compatible'] === 'true' }),
+      ...(() => {
+        if (labels['she.agent.build-schema'] === undefined) return {}
+        const buildSchema = Number(labels['she.agent.build-schema'])
+        return Number.isSafeInteger(buildSchema) && buildSchema > 0 ? { buildSchema } : {}
+      })(),
+      ...(labels['she.agent.base-image'] === undefined ? {} : { baseImage: labels['she.agent.base-image'] }),
+    }
     return {
       image,
       binary,
       available: result.available,
       ...(result.detail === undefined ? {} : { detail: result.detail }),
+      ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
       checkedAt: this.now(),
     }
   }
@@ -566,6 +586,47 @@ export class SandboxBrokerService implements SandboxProvider {
     }
   }
 
+  private mainContainerSpec(
+    name: string,
+    spec: SandboxSpec,
+    paths: import('./paths.js').SandboxPaths,
+    hostMounts: ResolvedHostMounts,
+    command: readonly string[] | undefined,
+    networkMode: SandboxSpec['networkMode'] = spec.networkMode,
+  ): DockerContainerSpec {
+    const usesModelProxy = networkMode === 'model-proxy'
+    return {
+      containerName: `she-${name}`,
+      sandboxName: name,
+      role: spec.role,
+      image: spec.image,
+      networkMode,
+      ...(usesModelProxy ? { networkName: `she-${name}` } : {}),
+      workspacePath: hostMounts.workspacePath,
+      workspaceReadOnly: hostMounts.workspaceReadOnly,
+      inboxPath: paths.inbox,
+      outboxPath: paths.outbox,
+      homePath: paths.home,
+      cachePath: paths.cache,
+      ...(spec.resources === undefined ? {} : { resources: spec.resources }),
+      ...(spec.labels === undefined ? {} : { labels: spec.labels }),
+      ...(usesModelProxy
+        ? {
+            environment: modelProxyEnvironment({
+              endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
+              ...(spec.modelProxy === undefined ? {} : { provider: spec.modelProxy.provider, credentialId: spec.modelProxy.credentialId }),
+              ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
+            }),
+          }
+        : {}),
+      ...(hostMounts.extraMounts.length === 0 ? {} : { extraMounts: hostMounts.extraMounts }),
+      ...(command === undefined ? {} : { command }),
+      ...(spec.agentRuntime === undefined || (spec.agentRuntime.mode ?? 'http') === 'command'
+        ? {}
+        : { publishedPorts: [spec.agentRuntime.containerPort!] }),
+    }
+  }
+
   async create(spec: SandboxSpec): Promise<SandboxView> {
     const name = assertSandboxName(spec.name)
     if (this.registry.sandboxes.some(record => record.name === name)) {
@@ -643,34 +704,7 @@ export class SandboxBrokerService implements SandboxProvider {
     }
     try {
       if (usesModelProxy) await this.options.docker.createNetwork(networkName, { internal: true })
-      await this.options.docker.createContainer({
-        containerName,
-        sandboxName: name,
-        role: spec.role,
-        image: spec.image,
-        networkMode: spec.networkMode,
-        ...(usesModelProxy ? { networkName } : {}),
-        workspacePath: hostMounts.workspacePath,
-        workspaceReadOnly: hostMounts.workspaceReadOnly,
-        inboxPath: paths.inbox,
-        outboxPath: paths.outbox,
-        homePath: paths.home,
-        cachePath: paths.cache,
-        ...(spec.resources === undefined ? {} : { resources: spec.resources }),
-        ...(spec.labels === undefined ? {} : { labels: spec.labels }),
-        ...(usesModelProxy
-          ? {
-              environment: modelProxyEnvironment({
-                endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
-                ...(spec.modelProxy === undefined ? {} : { provider: spec.modelProxy.provider, credentialId: spec.modelProxy.credentialId }),
-                ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
-              }),
-            }
-          : {}),
-        ...(hostMounts.extraMounts.length === 0 ? {} : { extraMounts: hostMounts.extraMounts }),
-        ...(command === undefined ? {} : { command }),
-        ...(spec.agentRuntime === undefined || (spec.agentRuntime.mode ?? 'http') === 'command' ? {} : { publishedPorts: [spec.agentRuntime.containerPort!] }),
-      })
+      await this.options.docker.createContainer(this.mainContainerSpec(name, spec, paths, hostMounts, command))
       if (usesModelProxy) {
         if (spec.modelProxy !== undefined) {
           issuedCapability = await this.options.modelProxyProvisioner!.issue({ sandboxName: name, ...spec.modelProxy })
@@ -736,6 +770,188 @@ export class SandboxBrokerService implements SandboxProvider {
       return await this.viewOf(record)
     } catch (error) {
       await rollback()
+      throw error
+    }
+  }
+
+  /**
+   * Convert a stopped egress sandbox to the internal model-proxy boundary.
+   *
+   * This is an explicit, fail-closed replacement: the old container is removed
+   * only after the sidecar image and model-proxy socket are verified. The
+   * persistent home/cache/inbox/outbox/workspace mounts are reused in place.
+   * On failure the old egress container is recreated and no capability is kept.
+   */
+  async convertToModelProxy(name: string, input: SandboxModelProxyConversionRequest): Promise<SandboxView> {
+    const record = this.requireRecord(name)
+    if (record.spec.networkMode !== 'egress') {
+      throw new BrokerError('invalid_request', `only egress sandboxes can be converted to model-proxy: ${name}`)
+    }
+    if (record.spec.modelProxy !== undefined || record.modelProxyCapabilityId !== undefined) {
+      throw new BrokerError('conflict', `sandbox already has model-proxy state: ${name}`)
+    }
+    if (input === null || typeof input !== 'object' || input.modelProxy === null || typeof input.modelProxy !== 'object') {
+      throw new BrokerError('invalid_request', 'modelProxy conversion input is required')
+    }
+    if (typeof input.modelProxy.provider !== 'string'
+      || typeof input.modelProxy.credentialId !== 'string'
+      || typeof input.modelProxy.upstreamBaseUrl !== 'string') {
+      throw new BrokerError('invalid_request', 'modelProxy.provider, credentialId and upstreamBaseUrl are required strings')
+    }
+    if (this.options.modelProxy === undefined) {
+      throw new BrokerError('unavailable', 'model-proxy network mode requires broker model proxy configuration')
+    }
+    if (this.options.modelProxy.sidecarImage.trim() === '') {
+      throw new BrokerError('invalid_request', 'model proxy sidecar image must not be empty')
+    }
+    if (this.options.modelProxyProvisioner === undefined) {
+      throw new BrokerError('unavailable', 'automatic model proxy provisioning is not configured')
+    }
+    await assertModelProxySocket(this.options.modelProxy.socketPath)
+
+    const image = input.image === undefined ? record.spec.image : String(input.image).trim()
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(image)) {
+      throw new BrokerError('invalid_request', 'image name is invalid')
+    }
+    const expectedBinary = input.expectedBinary === undefined ? undefined : String(input.expectedBinary).trim()
+    if (expectedBinary !== undefined && expectedBinary !== '' && !/^[A-Za-z0-9._-]{1,64}$/.test(expectedBinary)) {
+      throw new BrokerError('invalid_request', 'expectedBinary must be a simple executable name')
+    }
+    const nextSpec: SandboxSpec = {
+      ...record.spec,
+      image,
+      networkMode: 'model-proxy',
+      modelProxy: input.modelProxy,
+    }
+    assertModelProxySpec(nextSpec)
+    const command = assertCommand(nextSpec.command)
+    const hostMounts = await resolveHostMounts(nextSpec.hostMounts, record.paths.scratch, this.options.homeDir ?? homedir())
+
+    const state = await this.options.docker.inspect(record.containerName)
+    if (state.state === 'running') {
+      throw new BrokerError('conflict', `stop sandbox before converting it to model-proxy: ${name}`)
+    }
+    if (state.state === 'unknown') {
+      throw new BrokerError('unavailable', `cannot inspect sandbox container before conversion: ${name}`)
+    }
+
+    await this.ensureModelProxySidecarImage(image)
+    const previousRegistry = this.registry
+    const previousDescriptor = await readFile(record.paths.descriptor, 'utf8').catch(() => undefined)
+    const proxyContainerName = modelProxyContainerName(name)
+    const tokenPath = modelProxyTokenPath(record.paths.root)
+    let issuedCapability: ModelProxyCapabilityProvision | undefined
+    let networkCreated = false
+    let mainCreated = false
+    let sidecarCreated = false
+    let modelProxyAgentConfig: SandboxModelProxyAgentConfigView | undefined
+    try {
+      issuedCapability = await this.options.modelProxyProvisioner.issue({ sandboxName: name, ...input.modelProxy })
+      await writeModelProxyToken(record.paths.root, issuedCapability.token)
+      await this.options.docker.removeContainer(record.containerName)
+      await this.options.docker.removeContainer(proxyContainerName).catch(() => undefined)
+      await this.options.docker.removeNetwork(record.networkName)
+      await this.options.docker.createNetwork(record.networkName, { internal: true })
+      networkCreated = true
+      await this.options.docker.createContainer(this.mainContainerSpec(name, nextSpec, record.paths, hostMounts, command))
+      mainCreated = true
+      await this.options.docker.createProxySidecar({
+        containerName: proxyContainerName,
+        sandboxName: name,
+        image: this.options.modelProxy.sidecarImage,
+        networkName: record.networkName,
+        socketPath: this.options.modelProxy.socketPath,
+        capabilityTokenFile: tokenPath,
+        ...(this.options.modelProxy.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy.sidecarPort }),
+        labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
+      })
+      sidecarCreated = true
+      await writeModelProxyBinding(record.paths.home, {
+        endpoint: modelProxyEndpoint(name, this.options.modelProxy.sidecarPort, nextSpec.modelProxy?.upstreamBaseUrl),
+        ...(nextSpec.modelProxy === undefined ? {} : { provider: nextSpec.modelProxy.provider, credentialId: nextSpec.modelProxy.credentialId }),
+        ...(issuedCapability === undefined ? {} : { capabilityId: issuedCapability.capabilityId }),
+        ...(nextSpec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: nextSpec.modelProxy.allowedModels }),
+      })
+      if (expectedBinary !== undefined && expectedBinary !== '') {
+        const binaryCheck = await this.options.docker.exec(record.containerName, {
+          command: ['sh', '-lc', `command -v ${expectedBinary}`],
+          cwd: '/home/agent',
+          timeoutMs: 30_000,
+        })
+        if (binaryCheck.exitCode !== 0) {
+          throw new BrokerError(
+            'unavailable',
+            `conversion aborted: agent binary ${expectedBinary} is not available in the preserved home/PATH`,
+          )
+        }
+      }
+      if (nextSpec.modelProxy?.autoConfigureAgent !== false) {
+        modelProxyAgentConfig = await configureAgentForModelProxy({
+          homeRoot: record.paths.home,
+          agentKind: nextSpec.agentRuntime?.kind ?? nextSpec.agentId,
+          endpoint: modelProxyEndpoint(name, this.options.modelProxy.sidecarPort, nextSpec.modelProxy?.upstreamBaseUrl),
+          ...(nextSpec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: nextSpec.modelProxy.allowedModels }),
+        })
+      }
+      await writeFile(record.paths.descriptor, `${JSON.stringify({ schema: 1, spec: nextSpec, paths: record.paths }, null, 2)}\n`, { mode: 0o600 })
+      const now = this.now()
+      const nextRecord: BrokerSandboxRecord = {
+        ...record,
+        image: nextSpec.image,
+        spec: nextSpec,
+        ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
+        ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfig }),
+        updatedAt: now,
+      }
+      this.registry = {
+        ...this.registry,
+        sandboxes: this.registry.sandboxes.map(item => item.name === name ? nextRecord : item),
+        updatedAt: now,
+      }
+      await this.store.save(this.registry)
+      await this.audit.append('sandbox.model_proxy_converted', {
+        name,
+        previousNetworkMode: record.spec.networkMode,
+        capabilityId: issuedCapability?.capabilityId,
+        provider: nextSpec.modelProxy?.provider,
+        credentialId: nextSpec.modelProxy?.credentialId,
+        ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfigStatus: modelProxyAgentConfig.status, modelProxyAgentKind: modelProxyAgentConfig.agentKind }),
+      }, now)
+      // Preserve the stopped lifecycle of the source sandbox; activation stays explicit.
+      await this.options.docker.stop(record.containerName).catch(() => undefined)
+      await this.options.docker.stop(proxyContainerName).catch(() => undefined)
+      return await this.viewOf(nextRecord)
+    } catch (error) {
+      if (sidecarCreated) await this.options.docker.removeContainer(proxyContainerName).catch(() => undefined)
+      if (mainCreated) await this.options.docker.removeContainer(record.containerName).catch(() => undefined)
+      if (networkCreated) await this.options.docker.removeNetwork(record.networkName).catch(() => undefined)
+      await removeModelProxyToken(record.paths.root).catch(() => undefined)
+      if (issuedCapability !== undefined) {
+        await this.options.modelProxyProvisioner?.revoke(issuedCapability.capabilityId).catch(() => undefined)
+      }
+      this.registry = previousRegistry
+      await this.store.save(previousRegistry).catch(() => undefined)
+      if (previousDescriptor !== undefined) {
+        await writeFile(record.paths.descriptor, previousDescriptor, { mode: 0o600 }).catch(() => undefined)
+      }
+      // Best-effort restore of the original egress container. Persistent data was never deleted.
+      try {
+        const previousMounts = await resolveHostMounts(record.spec.hostMounts, record.paths.scratch, this.options.homeDir ?? homedir())
+        const previousCommand = assertCommand(record.spec.command)
+        await this.options.docker.createContainer(
+          this.mainContainerSpec(name, record.spec, record.paths, previousMounts, previousCommand, record.spec.networkMode),
+        )
+        await this.options.docker.stop(record.containerName).catch(() => undefined)
+      } catch (restoreError) {
+        await this.audit.append('sandbox.model_proxy_convert_rollback_failed', {
+          name,
+          error: restoreError instanceof Error ? restoreError.message : String(restoreError),
+        }, this.now()).catch(() => undefined)
+      }
+      await this.audit.append('sandbox.model_proxy_convert_failed', {
+        name,
+        error: error instanceof Error ? error.message : String(error),
+      }, this.now()).catch(() => undefined)
       throw error
     }
   }
@@ -1295,6 +1511,7 @@ export class SandboxBrokerService implements SandboxProvider {
       role: record.role,
       agentId: record.agentId,
       status: mapStatus(inspect),
+      networkMode: record.spec.networkMode,
       image: record.image,
       createdAt: record.createdAt,
       ...(inspect.startedAt === undefined ? {} : { startedAt: inspect.startedAt }),

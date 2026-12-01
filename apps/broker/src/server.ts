@@ -244,6 +244,11 @@ export class BrokerServer {
           jsonWrite(response, 200, resultOk(await this.service.rotateModelProxy(name)))
           return
         }
+        if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'convert' && request.method === 'POST') {
+          const body = await readJson(request, this.maxBodyBytes)
+          jsonWrite(response, 200, resultOk(await this.service.convertToModelProxy(name, body as unknown as import('@she/protocol').SandboxModelProxyConversionRequest)))
+          return
+        }
         if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'assign' && request.method === 'POST') {
           const body = await readJson(request, this.maxBodyBytes)
           jsonWrite(response, 200, resultOk(await this.service.assignModelProxyCredential(name, body as unknown as SandboxModelProxyAssignmentRequest)))

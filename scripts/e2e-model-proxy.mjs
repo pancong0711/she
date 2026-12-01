@@ -29,6 +29,7 @@ const root = await mkdtemp(join(ROOT, '.she-e2e-model-proxy-'))
 let proxy
 let service
 let upstream
+let conversionSandboxName
 
 async function docker(args) {
   try {
@@ -259,6 +260,68 @@ try {
     }
   }
 
+  conversionSandboxName = `sbx-e2e-convert-${randomUUID().slice(0, 8)}`
+  await service.create({
+    name: conversionSandboxName,
+    role: 'utility',
+    agentId: 'opencode',
+    image: sandboxImage,
+    networkMode: 'egress',
+    command: ['sh', '-lc', 'echo conversion-boot; exec sleep infinity'],
+  })
+  const installProbe = await service.exec(conversionSandboxName, {
+    command: ['sh', '-lc', 'mkdir -p /home/agent/.local/bin && printf "#!/bin/sh\nprintf converted-agent-binary\n" > /home/agent/.local/bin/convert-probe && chmod +x /home/agent/.local/bin/convert-probe'],
+    cwd: '/home/agent',
+    timeoutMs: 10_000,
+  })
+  if (installProbe.exitCode !== 0) throw new Error(`could not install conversion probe binary: ${installProbe.stderr.trim()}`)
+  await service.stop(conversionSandboxName)
+  const converted = await service.convertToModelProxy(conversionSandboxName, {
+    expectedBinary: 'convert-probe',
+    modelProxy: {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: `http://127.0.0.1:${String(address.port)}/v1`,
+      allowedModels: ['gpt-test'],
+    },
+  })
+  if (converted.networkMode !== 'model-proxy' || converted.status !== 'stopped') {
+    throw new Error(`conversion did not commit a stopped model-proxy sandbox: ${JSON.stringify(converted)}`)
+  }
+  const conversionTokenPath = join(root, 'sandboxes', conversionSandboxName, 'model-proxy', 'token')
+  if (!(await readFile(conversionTokenPath, 'utf8').then(value => value.trim() !== '').catch(() => false))) {
+    throw new Error('conversion did not create a sidecar capability token')
+  }
+  await service.start(conversionSandboxName)
+  const preservedProbe = await service.exec(conversionSandboxName, {
+    command: ['sh', '-lc', 'command -v convert-probe && convert-probe'],
+    cwd: '/home/agent',
+    timeoutMs: 10_000,
+  })
+  if (preservedProbe.exitCode !== 0 || !preservedProbe.stdout.includes('converted-agent-binary')) {
+    throw new Error('conversion did not preserve the installed Agent binary in home')
+  }
+  const conversionCall = await service.exec(conversionSandboxName, {
+    command: [
+      'curl', '-sS', '--max-time', '5',
+      '-H', 'authorization: Bearer sandbox-placeholder',
+      '-H', 'content-type: application/json',
+      '-d', '{"model":"gpt-test"}',
+      `http://she-${conversionSandboxName}-model-proxy:8080/v1/chat/completions`,
+    ],
+    cwd: '/tmp',
+    timeoutMs: 10_000,
+  })
+  if (conversionCall.exitCode !== 0) throw new Error(`converted sandbox sidecar call failed: ${conversionCall.stderr.trim()}`)
+  const conversionPayload = JSON.parse(conversionCall.stdout)
+  if (conversionPayload.auth !== 'Bearer sk-e2e-provider-key') {
+    throw new Error('converted sandbox sidecar did not inject the selected host credential')
+  }
+  const conversionAudit = await service.modelProxyAudit(conversionSandboxName, 20)
+  if (!conversionAudit.some(event => event.type === 'sandbox.model_proxy_converted')) {
+    throw new Error('conversion audit event is missing')
+  }
+
   process.stdout.write(`${JSON.stringify({
     ok: true,
     sandboxName,
@@ -283,9 +346,20 @@ try {
     modelProxyAuditEvents: auditTypes,
     centralModelProxyAuditEvents: centralAudit.filter(event => event.sandboxName === sandboxName).map(event => event.type),
     health,
+    conversion: {
+      sandboxName: conversionSandboxName,
+      status: converted.status,
+      networkMode: converted.networkMode,
+      agentBinaryPreserved: true,
+      sidecarCredentialInjected: true,
+      auditEvent: 'sandbox.model_proxy_converted',
+    },
   }, null, 2)}\n`)
 } finally {
   if (service !== undefined) {
+    if (conversionSandboxName !== undefined) {
+      await service.destroy(conversionSandboxName, { preserveData: false }).catch(() => undefined)
+    }
     await service.destroy(sandboxName, { preserveData: false }).catch(() => undefined)
   } else {
     await docker(['rm', '-f', `she-${sandboxName}`, `she-${sandboxName}-model-proxy`]).catch(() => undefined)

@@ -90,6 +90,16 @@ export interface SandboxModelProxySpec {
 }
 
 /** Reassigns an existing sandbox capability to another host credential without exposing secrets. */
+/** Converts an existing stopped egress sandbox into a model-proxy sandbox while preserving its home/cache/workspace. */
+export interface SandboxModelProxyConversionRequest {
+  /** Credential/provider intent for the replacement sidecar. */
+  readonly modelProxy: SandboxModelProxySpec
+  /** Optional replacement image. Defaults to the stopped sandbox's current image. */
+  readonly image?: string
+  /** Optional agent binary expected in the preserved home/PATH; checked before conversion commits. */
+  readonly expectedBinary?: string
+}
+
 export interface SandboxModelProxyAssignmentRequest {
   readonly provider: string
   readonly credentialId: string
@@ -205,6 +215,8 @@ export interface SandboxView {
   readonly role: SandboxRole
   readonly agentId: string
   readonly status: SandboxStatus
+  /** Declared network boundary of the sandbox. */
+  readonly networkMode: SandboxNetworkMode
   readonly image?: string
   readonly imageDigest?: string
   readonly createdAt?: number
@@ -258,11 +270,25 @@ export interface SandboxAgentImageCheckRequest {
   readonly binary: string
 }
 
+/** Non-secret provenance declared by SHE' prebuilt Agent image builder. */
+export interface SandboxAgentImageMetadataView {
+  readonly imageId?: string
+  readonly agentId?: string
+  readonly agentVersion?: string
+  readonly packageName?: string
+  readonly runtimeKind?: string
+  readonly modelProxyCompatible?: boolean
+  readonly buildSchema?: number
+  readonly baseImage?: string
+}
+
 export interface SandboxAgentImageCheckResult {
   readonly image: string
   readonly binary: string
   readonly available: boolean
   readonly detail?: string
+  /** Present when the local image exposes SHE Agent build labels. */
+  readonly metadata?: SandboxAgentImageMetadataView
   readonly checkedAt: number
 }
 
