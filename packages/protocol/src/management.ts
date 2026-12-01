@@ -124,7 +124,10 @@ export interface AgentInstanceView {
   readonly sandboxName?: string
   readonly workspaceKey?: string
   readonly health: AgentRuntimeHealthView
+  /** Effective routing state. False can mean user-disabled or unhealthy. */
   readonly enabled: boolean
+  /** True only when the user explicitly disabled this Agent registration. */
+  readonly disabledByUser?: boolean
   readonly version?: string
   readonly detail?: string
   readonly capabilities: readonly string[]

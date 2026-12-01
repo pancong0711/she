@@ -4,6 +4,24 @@
 > 日期：2026-11-30
 > 关联：`docs/ADR-0006-model-credential-boundary.md`、`docs/MODEL-CREDENTIAL-PROXY.md`、`docs/SANDBOX-BROKER.md`
 
+## 0. Agent HTTP tunnel（2026-12-01 补充）
+
+model-proxy sandbox 的 main container 只连接 internal network。Docker 不会为
+internal-only network 发布 `NetworkSettings.Ports`，rootless host 也不能直接访问
+容器 internal IP。因此 OpenCode HTTP runtime 不能依赖 host-published TCP port。
+
+sidecar `0.2.0` 增加一条只在 internal network 内可达的 Agent HTTP 隧道：
+
+```text
+host UDS: <sandbox-root>/agent-runtime/agent.sock
+sidecar:  /run/she-agent/agent.sock
+upstream: she-<sandbox>:<agent-port>
+```
+
+host 目录以可写 bind mount 挂给 sidecar，其他 sidecar 权限仍保持只读 rootfs、
+cap-drop ALL、internal-only network。control-plane 使用 UDS HTTP transport
+访问 Agent，不向 host 发布 Agent TCP 端口，也不扩大 main container 的 egress。
+
 ## 1. 决策
 
 SHE 增加 `model-proxy` sandbox network mode：
@@ -76,7 +94,7 @@ apps/broker/sidecar/Dockerfile
 pnpm model-proxy:sidecar-image
 # 或
 SHE_MODEL_PROXY_BASE_IMAGE=she-sandbox-node:24.04 \
-SHE_MODEL_PROXY_SIDECAR_IMAGE=she-model-proxy-sidecar:0.1.0 \
+SHE_MODEL_PROXY_SIDECAR_IMAGE=she-model-proxy-sidecar:0.2.0 \
 pnpm model-proxy:sidecar-image
 ```
 
@@ -89,7 +107,7 @@ SHE_MODEL_PROXY_ENABLED=0|1             # control-plane host proxy，默认 1
 SHE_MODEL_PROXY_SOCKET=<path>           # 默认 $SHE_RUNTIME_DIR/model-proxy.sock
 SHE_MODEL_PROXY_CAPABILITIES=<path>     # 默认 $SHE_STATE_HOME/model-proxy/capabilities.json
 SHE_MODEL_PROXY_AUDIT=<path>            # 默认 $SHE_STATE_HOME/model-proxy/audit.jsonl
-SHE_MODEL_PROXY_SIDECAR_IMAGE=<image>   # default she-model-proxy-sidecar:0.1.0
+SHE_MODEL_PROXY_SIDECAR_IMAGE=<image>   # default she-model-proxy-sidecar:0.2.0
 SHE_MODEL_PROXY_SIDECAR_PORT=<port>     # default 8080
 ```
 

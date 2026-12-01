@@ -5,6 +5,8 @@ export interface OpenCodeClientOptions {
   readonly username: string
   readonly credential: string
   readonly timeoutMs?: number
+  /** Optional fetch-compatible transport; used for host Unix-socket agent tunnels. */
+  readonly fetchImpl?: typeof fetch
 }
 
 export interface OpenCodeSessionInfo {
@@ -65,12 +67,14 @@ export class OpenCodeClient {
   private readonly baseUrl: string
   private readonly authorization: string
   private readonly timeoutMs: number
+  private readonly fetchImpl: typeof fetch
 
   constructor(options: OpenCodeClientOptions) {
     if (options.baseUrl.trim() === '') throw new OpenCodeError('invalid_request', 'baseUrl must not be empty')
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.authorization = basicAuth(options.username, options.credential)
     this.timeoutMs = options.timeoutMs ?? 10_000
+    this.fetchImpl = options.fetchImpl ?? fetch
   }
 
   async info(): Promise<{ readonly version?: string }> {
@@ -136,7 +140,7 @@ export class OpenCodeClient {
   private async request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
     let response: Response
     try {
-      response = await fetch(`${this.baseUrl}${path}`, {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method,
         headers: {
           authorization: this.authorization,

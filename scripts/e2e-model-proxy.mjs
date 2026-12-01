@@ -8,10 +8,11 @@
  *   a local sandbox image such as she-sandbox-node:24.04
  */
 
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -22,10 +23,10 @@ import { DockerCliRuntime, SandboxBrokerService } from '../apps/broker/dist/inde
 const execFileAsync = promisify(execFile)
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 const sandboxImage = process.env.SHE_E2E_SANDBOX_IMAGE?.trim() || 'she-sandbox-node:24.04'
-const sidecarImage = process.env.SHE_E2E_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.1.0'
+const sidecarImage = process.env.SHE_E2E_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.2.0'
 const keep = process.env.SHE_E2E_KEEP === '1'
 const sandboxName = `sbx-e2e-${randomUUID().slice(0, 8)}`
-const root = await mkdtemp(join(ROOT, '.she-e2e-model-proxy-'))
+const root = await mkdtemp(join(ROOT, '.e2e-'))
 let proxy
 let service
 let upstream
@@ -38,6 +39,29 @@ async function docker(args) {
     const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : ''
     throw new Error(`docker ${args[0] ?? ''} failed${stderr === '' ? '' : `: ${stderr}`}`)
   }
+}
+
+function unixHttpGet(socketPath, requestPath) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const request = httpRequest({ socketPath, path: requestPath, method: 'GET', headers: { accept: 'application/json' } }, response => {
+      const chunks = []
+      response.on('data', chunk => chunks.push(Buffer.from(chunk)))
+      response.on('end', () => resolvePromise({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }))
+    })
+    request.on('error', rejectPromise)
+    request.end()
+  })
+}
+
+async function waitForAgentTunnel(service, name) {
+  let last
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    last = await service.inspect(name)
+    const runtime = last?.agentRuntime
+    if (runtime?.transport === 'unix' && runtime.socketPath !== undefined && runtime.state === 'running') return runtime
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 250))
+  }
+  throw new Error(`Agent Unix tunnel did not become ready: ${JSON.stringify(last?.agentRuntime)}`)
 }
 
 try {
@@ -125,7 +149,8 @@ try {
     agentId: 'opencode',
     image: sandboxImage,
     networkMode: 'model-proxy',
-    command: ['sh', '-lc', 'echo boot-ok; exec sleep infinity'],
+    command: ['sh', '-lc', `echo boot-ok; exec node -e 'require("http").createServer((q,s)=>{s.setHeader("content-type","application/json");s.end(q.url==="/api/info"?JSON.stringify({version:"e2e"}):JSON.stringify({data:[]}))}).listen(4096,"0.0.0.0")'`],
+    agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info' },
     modelProxy: {
       provider: 'opencode-go',
       credentialId: 'opencode-go-main',
@@ -139,6 +164,11 @@ try {
 
   const sandboxLogs = await service.logs(sandboxName, 20)
   if (!sandboxLogs.lines.some(line => line.includes('boot-ok'))) throw new Error('sandbox log diagnostics did not return the container startup log')
+  const agentTunnel = await waitForAgentTunnel(service, sandboxName)
+  const agentInfo = await unixHttpGet(agentTunnel.socketPath, '/api/info')
+  if (agentInfo.status !== 200 || JSON.parse(agentInfo.body).version !== 'e2e') {
+    throw new Error(`Agent HTTP Unix tunnel failed: HTTP ${String(agentInfo.status)} ${agentInfo.body}`)
+  }
   const openCodeConfig = await service.exec(sandboxName, {
     command: ['cat', '/home/agent/.config/opencode/opencode.jsonc'],
     cwd: '/tmp',
@@ -341,6 +371,11 @@ try {
   }
   const restartedAfterRecreate = await service.start(sandboxName)
   if (restartedAfterRecreate.status !== 'running') throw new Error('sandbox did not start after container recreate')
+  const recreatedTunnel = await waitForAgentTunnel(service, sandboxName)
+  const recreatedAgentInfo = await unixHttpGet(recreatedTunnel.socketPath, '/api/info')
+  if (recreatedAgentInfo.status !== 200 || JSON.parse(recreatedAgentInfo.body).version !== 'e2e') {
+    throw new Error('Agent HTTP Unix tunnel did not survive container recreate')
+  }
 
   process.stdout.write(`${JSON.stringify({
     ok: true,
@@ -366,6 +401,12 @@ try {
     modelProxyAuditEvents: auditTypes,
     centralModelProxyAuditEvents: centralAudit.filter(event => event.sandboxName === sandboxName).map(event => event.type),
     health,
+    agentTunnel: {
+      transport: agentTunnel.transport,
+      socketPath: agentTunnel.socketPath,
+      httpStatus: agentInfo.status,
+      version: JSON.parse(agentInfo.body).version,
+    },
     containerRecreate: {
       status: recreated.status,
       image: recreated.image,

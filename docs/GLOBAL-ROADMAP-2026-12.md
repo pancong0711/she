@@ -1,8 +1,8 @@
 # SHE 全局建设路线图（2026-12）
 
 > 日期：2026-12-01
-> 当前发布基线：Companion `0.7.68` / Core `0.3.47`
-> 当前质量基线：67 test files / 312 tests；real rootless Docker E2E
+> 当前发布基线：Companion `0.7.69` / Core `0.3.48`
+> 当前质量基线：67 test files / 315 tests；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 
 ## 1. 当前项目判断
@@ -46,7 +46,9 @@ PWA / CLI / Gateway
 - stopped model-proxy sandbox 启动时自动修复 token；
 - sandbox start 失败时停止 sidecar，避免半启动；
 - health 自动刷新与跨 sandbox audit；
-- stopped sandbox 用当前镜像重建 main container，保留 home/cache/workspace、capability 与 credential；失败自动恢复旧容器。
+- stopped sandbox 用当前镜像重建 main container，保留 home/cache/workspace、capability 与 credential；失败自动恢复旧容器；
+- internal-network model-proxy sandbox 的 OpenCode HTTP runtime 通过 sidecar `0.2.0` host UDS tunnel 暴露给 control-plane，不发布 Agent TCP 端口、不扩大 egress；
+- Agent `disabledByUser` 与 health-derived not-routable 状态分离，诊断与 PWA 显示真实原因。
 
 后续：
 

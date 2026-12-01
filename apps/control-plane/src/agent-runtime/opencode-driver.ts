@@ -1,6 +1,7 @@
 /** OpenCode sandbox runtime driver (HTTP service + service credential). */
 
-import { OpenCodeAgentAdapter } from '@she/agent-opencode'
+import { request as httpRequest } from 'node:http'
+import { OpenCodeAgentAdapter, OpenCodeClient } from '@she/agent-opencode'
 import type { AgentAdapter } from '@she/agent-sdk'
 import type {
   AgentDiagnosticCheckView,
@@ -18,6 +19,60 @@ import type {
 } from './driver.js'
 
 const SANDBOX_CREDENTIAL_PATH = '/home/agent/.local/state/opencode/service.json'
+
+function requestBodyBuffer(body: RequestInit['body']): Buffer | undefined {
+  if (body === null || body === undefined) return undefined
+  if (typeof body === 'string') return Buffer.from(body, 'utf8')
+  if (body instanceof Uint8Array) return Buffer.from(body)
+  if (body instanceof ArrayBuffer) return Buffer.from(body)
+  throw new Error('Unix-socket Agent transport only supports buffered request bodies')
+}
+
+/** Fetch-compatible HTTP transport over a host Unix domain socket. */
+export function createUnixSocketFetch(socketPath: string): typeof fetch {
+  return async (input, init = {}) => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const url = new URL(rawUrl)
+    const headers = new Headers(init.headers)
+    const body = requestBodyBuffer(init.body)
+    if (body !== undefined && !headers.has('content-length')) headers.set('content-length', String(body.byteLength))
+    return await new Promise<Response>((resolvePromise, rejectPromise) => {
+      const request = httpRequest({
+        socketPath,
+        path: `${url.pathname}${url.search}`,
+        method: init.method ?? 'GET',
+        headers: Object.fromEntries(headers.entries()),
+      }, response => {
+        const chunks: Buffer[] = []
+        response.on('data', chunk => chunks.push(Buffer.from(chunk)))
+        response.on('error', rejectPromise)
+        response.on('end', () => {
+          const responseHeaders = new Headers()
+          for (const [key, value] of Object.entries(response.headers)) {
+            if (value === undefined) continue
+            if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item)
+            else responseHeaders.set(key, value)
+          }
+          resolvePromise(new Response(Buffer.concat(chunks), {
+            status: response.statusCode ?? 502,
+            headers: responseHeaders,
+          }))
+        })
+      })
+      request.on('error', rejectPromise)
+      const signal = init.signal
+      const onAbort = (): void => { request.destroy(new Error('agent request aborted')) }
+      if (signal?.aborted === true) {
+        onAbort()
+        return
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      request.once('close', () => signal?.removeEventListener('abort', onAbort))
+      if (body === undefined) request.end()
+      else request.end(body)
+    })
+  }
+}
 
 interface SandboxCredential {
   readonly password: string
@@ -41,6 +96,26 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
 
   credentialRef(sandboxName: string): string {
     return `sandbox-exec:${sandboxName}:${SANDBOX_CREDENTIAL_PATH}`
+  }
+
+  private transport(sandbox: SandboxView): { readonly baseUrl: string; readonly fetchImpl?: typeof fetch } {
+    const socketPath = sandbox.agentRuntime?.socketPath
+    if (socketPath !== undefined && socketPath !== '') {
+      return { baseUrl: 'http://she-agent-socket', fetchImpl: createUnixSocketFetch(socketPath) }
+    }
+    const endpoint = sandbox.agentRuntime?.endpoint
+    if (endpoint === undefined) throw new Error(`sandbox agent endpoint is not available: ${sandbox.name}`)
+    return { baseUrl: endpoint.replace(/\/+$/, '') }
+  }
+
+  private async response(sandbox: SandboxView, path: string, headers: RequestInit['headers'], timeoutMs: number): Promise<Response> {
+    const transport = this.transport(sandbox)
+    const fetchImpl = transport.fetchImpl ?? fetch
+    return await fetchImpl(`${transport.baseUrl}${path}`, {
+      ...(headers === undefined ? {} : { headers }),
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'error',
+    })
   }
 
   async readCredential(broker: SandboxBrokerClient, sandboxName: string): Promise<SandboxCredential> {
@@ -71,20 +146,12 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
     if (sandbox.status !== 'running') {
       return { ok: false, detail: `sandbox is ${sandbox.status}`, checkedAt: Date.now() }
     }
-    const endpoint = sandbox.agentRuntime?.endpoint
-    if (endpoint === undefined) {
-      return { ok: false, detail: 'OpenCode endpoint is not published yet', checkedAt: Date.now() }
-    }
     try {
       const credential = await this.readCredential(broker, sandbox.name)
-      const response = await fetch(`${endpoint}${sandbox.agentRuntime?.healthPath ?? '/api/info'}`, {
-        headers: {
-          accept: 'application/json',
-          authorization: `Basic ${Buffer.from(`opencode:${credential.password}`, 'utf8').toString('base64')}`,
-        },
-        signal: AbortSignal.timeout(3_000),
-        redirect: 'error',
-      })
+      const response = await this.response(sandbox, sandbox.agentRuntime?.healthPath ?? '/api/info', {
+        accept: 'application/json',
+        authorization: `Basic ${Buffer.from(`opencode:${credential.password}`, 'utf8').toString('base64')}`,
+      }, 3_000)
       if (!response.ok) {
         return {
           ok: false,
@@ -101,13 +168,18 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
   }
 
   async createAdapter(context: SandboxDriverContext): Promise<AgentAdapter> {
-    const endpoint = context.sandbox.agentRuntime?.endpoint
-    if (endpoint === undefined) throw new Error(`sandbox agent endpoint is not available: ${context.sandbox.name}`)
+    const transport = this.transport(context.sandbox)
     const credential = await this.readCredential(context.broker, context.sandbox.name)
     return new OpenCodeAgentAdapter({
-      baseUrl: endpoint,
+      baseUrl: transport.baseUrl,
       username: 'opencode',
       credential: credential.password,
+      client: new OpenCodeClient({
+        baseUrl: transport.baseUrl,
+        username: 'opencode',
+        credential: credential.password,
+        ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
+      }),
     })
   }
 
@@ -116,7 +188,7 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
     const checks: AgentDiagnosticCheckView[] = []
     let credentialAvailable = false
     let password: string | undefined
-    let endpoint = agent.endpoint ?? sandbox.agentRuntime?.endpoint
+    const endpoint = agent.endpoint ?? sandbox.agentRuntime?.endpoint
     try {
       const credential = await this.readCredential(broker, sandbox.name)
       password = credential.password
@@ -136,11 +208,10 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
     if (endpoint !== undefined && password !== undefined) {
       try {
         const auth = `Basic ${Buffer.from(`opencode:${password}`, 'utf8').toString('base64')}`
-        const response = await fetch(`${endpoint}${sandbox.agentRuntime?.healthPath ?? '/api/info'}`, {
-          headers: { accept: 'application/json', authorization: auth },
-          signal: AbortSignal.timeout(5_000),
-          redirect: 'error',
-        })
+        const response = await this.response(sandbox, sandbox.agentRuntime?.healthPath ?? '/api/info', {
+          accept: 'application/json',
+          authorization: auth,
+        }, 5_000)
         if (!response.ok) throw new Error(`OpenCode HTTP ${String(response.status)}`)
         const body = await response.json() as unknown
         info = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {}
@@ -154,11 +225,10 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
       if (checks.find(check => check.id === 'endpoint')?.status === 'ok') {
         try {
           const auth = `Basic ${Buffer.from(`opencode:${password}`, 'utf8').toString('base64')}`
-          const response = await fetch(`${endpoint}/api/model`, {
-            headers: { accept: 'application/json', authorization: auth },
-            signal: AbortSignal.timeout(5_000),
-            redirect: 'error',
-          })
+          const response = await this.response(sandbox, '/api/model', {
+            accept: 'application/json',
+            authorization: auth,
+          }, 5_000)
           if (!response.ok) throw new Error(`OpenCode model endpoint HTTP ${String(response.status)}`)
           const body = await response.json() as { data?: readonly Record<string, unknown>[] }
           for (const item of body.data ?? []) {

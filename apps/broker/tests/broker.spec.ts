@@ -304,7 +304,7 @@ describe('sandbox broker configuration', () => {
     expect(config.auditPath).toBe('/srv/she/state/broker/audit.jsonl')
     expect(config.tokenFile).toBe('/srv/she/config/broker-token')
     expect(config.modelProxySocketPath).toBe('/run/she/model-proxy.sock')
-    expect(config.modelProxySidecarImage).toBe('she-model-proxy-sidecar:0.1.0')
+    expect(config.modelProxySidecarImage).toBe('she-model-proxy-sidecar:0.2.0')
     expect(config.modelProxySidecarBaseImage).toBe('she-sandbox-node:24.04')
     expect(config.controlSocketPath).toBe('/run/she/control.sock')
     expect(config.controlTokenFile).toBe('/srv/she/config/token')

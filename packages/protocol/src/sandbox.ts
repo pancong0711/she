@@ -142,8 +142,15 @@ export interface SandboxAgentRuntimeView {
   readonly mode: 'http' | 'command'
   readonly containerPort?: number
   readonly healthPath?: string
-  /** Loopback URL on the host, only present when Docker published the port. */
+  /**
+   * `tcp` uses a loopback-published port; `unix` uses a host Unix socket
+   * forwarded by the trusted per-sandbox sidecar on internal networks.
+   */
+  readonly transport?: 'tcp' | 'unix'
+  /** Loopback URL for TCP or a display-only unix:// URL for Unix transport. */
   readonly endpoint?: string
+  /** Host Unix socket path for `transport: 'unix'`. */
+  readonly socketPath?: string
   readonly state: 'starting' | 'running' | 'stopped' | 'unreachable'
 }
 

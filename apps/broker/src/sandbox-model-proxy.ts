@@ -13,6 +13,11 @@ export function modelProxyTokenPath(root: string): string {
   return join(root, 'model-proxy', 'token')
 }
 
+/** Host Unix socket created by the sidecar to forward the agent HTTP API. */
+export function modelProxyAgentSocketPath(root: string): string {
+  return join(root, 'agent-runtime', 'agent.sock')
+}
+
 export function modelProxyAgentPath(upstreamBaseUrl: string | undefined): string {
   if (upstreamBaseUrl === undefined) return '/v1'
   try {

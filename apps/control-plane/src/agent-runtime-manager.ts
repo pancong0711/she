@@ -91,6 +91,7 @@ export class AgentRuntimeManager {
         ...view,
         ...(displayName === undefined || displayName === '' ? {} : { displayName }),
         enabled: userDisabled ? false : view.enabled,
+        ...(userDisabled ? { disabledByUser: true } : {}),
         ...(model === undefined ? {} : { model }),
       }
       merged.push(next)
@@ -113,6 +114,7 @@ export class AgentRuntimeManager {
         ...(existing.workspaceKey === undefined ? {} : { workspaceKey: existing.workspaceKey }),
         health: 'unhealthy',
         enabled: false,
+        ...(existing.metadata?.userDisabled === 'true' ? { disabledByUser: true } : {}),
         ...(existing.version === undefined ? {} : { version: existing.version }),
         detail: existing.detail ?? 'agent runtime is not currently discovered',
         capabilities: existing.capabilities,
@@ -367,6 +369,20 @@ export class AgentRuntimeManager {
     }
   }
 
+  private routingCheck(agent: AgentInstanceView): AgentDiagnosticCheckView {
+    if (agent.enabled) return { id: 'enabled', status: 'ok', label: 'agent is enabled for routing' }
+    if (agent.disabledByUser === true) {
+      return {
+        id: 'enabled', status: 'warn', label: 'agent is disabled by user',
+        detail: 'Click Enable in Agents to allow routing after the health issue is resolved.',
+      }
+    }
+    return {
+      id: 'enabled', status: 'warn', label: 'agent is not routable because health is unhealthy',
+      detail: agent.detail ?? 'Fix the Agent endpoint/credential checks, then refresh health.',
+    }
+  }
+
   async diagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined> {
     const agent = await this.get(agentId)
     if (agent === undefined) return undefined
@@ -381,7 +397,7 @@ export class AgentRuntimeManager {
         models: [],
         checks: [
           { id: 'credential', status: 'fail', label: 'sandbox broker is not configured' },
-          { id: 'enabled', status: agent.enabled ? 'ok' : 'warn', label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user' },
+          this.routingCheck(agent),
         ],
         checkedAt: this.now(),
       }
@@ -398,7 +414,7 @@ export class AgentRuntimeManager {
         models: [],
         checks: [
           { id: 'credential', status: 'fail', label: `unsupported agent runtime kind: ${agent.kind}` },
-          { id: 'enabled', status: agent.enabled ? 'ok' : 'warn', label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user' },
+          this.routingCheck(agent),
         ],
         checkedAt: this.now(),
       }
@@ -411,11 +427,7 @@ export class AgentRuntimeManager {
       ...(model === undefined ? {} : { model }),
     })
     const checks: AgentDiagnosticCheckView[] = [...result.checks]
-    checks.splice(Math.min(1, checks.length), 0, {
-      id: 'enabled',
-      status: agent.enabled ? 'ok' : 'warn',
-      label: agent.enabled ? 'agent is enabled for routing' : 'agent is disabled by user',
-    })
+    checks.splice(Math.min(1, checks.length), 0, this.routingCheck(agent))
     if (!result.modelDiscovery && !checks.some(check => check.id === 'models')) {
       checks.push({
         id: 'models',

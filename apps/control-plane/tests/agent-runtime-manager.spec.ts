@@ -72,6 +72,7 @@ describe('AgentRuntimeManager', () => {
     expect(disabled).toMatchObject({
       displayName: 'Research Agent',
       enabled: false,
+      disabledByUser: true,
       health: 'healthy',
       model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
     })
@@ -104,8 +105,91 @@ describe('AgentRuntimeManager', () => {
     expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
       ['credential', 'ok'], ['enabled', 'warn'], ['endpoint', 'ok'], ['models', 'ok'], ['configured_model', 'ok'],
     ])
+    expect(diagnostics?.checks.find(check => check.id === 'enabled')).toMatchObject({
+      label: 'agent is disabled by user',
+    })
     expect(diagnostics?.agent.model).toMatchObject({ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high' })
   })
+  it('uses the sidecar Unix-socket tunnel for model-proxy OpenCode health and diagnostics', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-agent-unix-runtime-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const agentSocketPath = join(dir, 'agent.sock')
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      if (request.url === '/api/model') {
+        response.end(JSON.stringify({ data: [{ providerID: 'opencode-go', modelID: 'deepseek-v4.1-flash', name: 'DeepSeek' }] }))
+      } else {
+        response.end(JSON.stringify({ version: '2.4.3' }))
+      }
+    })
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      server.once('error', rejectPromise)
+      server.listen(agentSocketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+    const sandbox: SandboxView = {
+      name: 'sbx-unix-agent',
+      role: 'worker',
+      agentId: 'opencode',
+      status: 'running',
+      image: 'she-agent-opencode:2.4.3',
+      createdAt: 1,
+      health: 'ok',
+      agentRuntime: {
+        kind: 'opencode',
+        mode: 'http',
+        containerPort: 4096,
+        healthPath: '/api/info',
+        transport: 'unix',
+        endpoint: `unix://${agentSocketPath}`,
+        socketPath: agentSocketPath,
+        state: 'running',
+      },
+    }
+    const broker = {
+      list: async () => [sandbox],
+      inspect: async () => sandbox,
+      exec: async () => ({
+        exitCode: 0, stdout: JSON.stringify({ password: 'sandbox-secret', version: '2.4.3' }),
+        stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2,
+      }),
+    } as unknown as SandboxBrokerClient
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1',
+      username: 'opencode',
+      credentialFile,
+      workspacePath: dir,
+    }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
+    const agent = (await manager.list()).find(item => item.id === 'sandbox:sbx-unix-agent:opencode')
+    expect(agent).toMatchObject({
+      health: 'healthy', version: '2.4.3', enabled: true,
+      endpoint: `unix://${agentSocketPath}`,
+    })
+    const diagnostics = await manager.diagnostics('sandbox:sbx-unix-agent:opencode')
+    expect(diagnostics).toMatchObject({
+      credentialAvailable: true,
+      models: [{ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' }],
+    })
+    expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
+      ['credential', 'ok'], ['enabled', 'ok'], ['endpoint', 'ok'], ['models', 'ok'], ['configured_model', 'warn'],
+    ])
+    const resolved = await manager.resolve('sandbox:sbx-unix-agent:opencode')
+    const health = await resolved.agent.health()
+    expect(health).toMatchObject({ ok: true, version: '2.4.3' })
+
+    sandbox.status = 'stopped'
+    if (sandbox.agentRuntime !== undefined) sandbox.agentRuntime = { ...sandbox.agentRuntime, state: 'stopped' }
+    const stopped = await manager.refreshHealth('sandbox:sbx-unix-agent:opencode')
+    expect(stopped).toMatchObject({ enabled: false, health: 'unhealthy' })
+    expect(stopped?.disabledByUser).toBeUndefined()
+    const stoppedDiagnostics = await manager.diagnostics('sandbox:sbx-unix-agent:opencode')
+    expect(stoppedDiagnostics?.checks.find(check => check.id === 'enabled')).toMatchObject({
+      label: 'agent is not routable because health is unhealthy',
+    })
+  })
+
   it('deletes stale sandbox agent registrations after sandbox removal', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-agent-runtime-stale-'))
     cleanup.push(() => rm(dir, { recursive: true, force: true }))

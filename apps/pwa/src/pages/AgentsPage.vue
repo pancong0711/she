@@ -83,7 +83,7 @@ async function refreshHealth(agent: AgentInstanceView): Promise<void> {
 async function toggleEnabled(agent: AgentInstanceView): Promise<void> {
   busy.value = `toggle:${agent.id}`
   try {
-    const updated = await updateAgentRegistration(agent.id, { enabled: !agent.enabled })
+    const updated = await updateAgentRegistration(agent.id, { enabled: agent.disabledByUser === true })
     registry.value = registry.value.map(item => item.id === updated.id ? updated : item)
   } catch (cause) {
     registryError.value = cause instanceof Error ? cause.message : String(cause)
@@ -183,14 +183,20 @@ watch(() => props.initialAgentId, agentId => {
                 <td><code>{{ agent.id }}</code><br /><small>{{ agent.displayName }}</small><br /><small v-if="agent.detail" class="error-text">{{ agent.detail }}</small></td>
                 <td>{{ agent.runtime }}</td>
                 <td><code>{{ agent.endpoint ?? '-' }}</code><br /><small>{{ agent.sandboxName ?? 'host' }}</small></td>
-                <td><span :class="['pill', agent.enabled ? 'succeeded' : 'failed']">{{ agent.enabled ? agent.health : 'disabled' }}</span></td>
+                <td>
+                  <span :class="['pill', agent.disabledByUser ? 'warn' : agent.health === 'healthy' ? 'succeeded' : 'failed']">
+                    {{ agent.disabledByUser ? 'disabled by user' : agent.health }}
+                  </span>
+                  <br />
+                  <small>{{ agent.enabled ? 'routable' : 'not routable' }}</small>
+                </td>
                 <td>{{ agent.version ?? '-' }}</td>
                 <td><code>{{ agent.workspaceKey ?? '-' }}</code></td>
                 <td>
                   <div class="job-actions">
                     <button class="secondary" :disabled="busy !== ''" @click="openDiagnostics(agent)">诊断</button>
                     <button class="secondary" :disabled="busy !== ''" @click="refreshHealth(agent)">测健康</button>
-                    <button class="secondary" :disabled="busy !== ''" @click="toggleEnabled(agent)">{{ agent.enabled ? '禁用' : '启用' }}</button>
+                    <button class="secondary" :disabled="busy !== ''" @click="toggleEnabled(agent)">{{ agent.disabledByUser ? '启用' : '禁用' }}</button>
                     <button class="secondary" :disabled="busy !== ''" @click="rename(agent)">重命名</button>
                   </div>
                 </td>

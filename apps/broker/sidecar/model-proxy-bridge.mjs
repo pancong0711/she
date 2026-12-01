@@ -7,12 +7,25 @@
  * mount of the host control-plane model-proxy Unix socket.
  */
 
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
+import { dirname } from 'node:path'
 
 const socketPath = process.env.SHE_MODEL_PROXY_SOCKET?.trim() || ''
 const capabilityFile = process.env.SHE_MODEL_PROXY_CAPABILITY_FILE?.trim() || ''
 const port = Number(process.env.SHE_MODEL_PROXY_LISTEN_PORT ?? 8080)
+const agentUpstream = process.env.SHE_AGENT_UPSTREAM?.trim() || ''
+const agentSocketPath = process.env.SHE_AGENT_SOCKET?.trim() || ''
+const [agentUpstreamHost, agentUpstreamPortText] = agentUpstream.split(':')
+const agentUpstreamPort = Number(agentUpstreamPortText)
+if (agentUpstream !== '' && (agentUpstreamHost === undefined || agentUpstreamHost === '' || !Number.isInteger(agentUpstreamPort) || agentUpstreamPort < 1 || agentUpstreamPort > 65535)) {
+  process.stderr.write('SHE_AGENT_UPSTREAM must use host:port\n')
+  process.exit(1)
+}
+if ((agentUpstream === '') !== (agentSocketPath === '')) {
+  process.stderr.write('SHE_AGENT_UPSTREAM and SHE_AGENT_SOCKET must be configured together\n')
+  process.exit(1)
+}
 if (socketPath === '') {
   process.stderr.write('SHE_MODEL_PROXY_SOCKET is required\n')
   process.exit(1)
@@ -39,6 +52,40 @@ const HOP_BY_HOP = new Set([
 function reply(response, status, message) {
   response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   response.end(JSON.stringify({ error: { type: 'api_error', message } }))
+}
+
+function upstreamHeaders(headers, stripHost = false) {
+  const result = {}
+  for (const [key, value] of Object.entries(headers)) {
+    if (value === undefined || HOP_BY_HOP.has(key.toLowerCase())) continue
+    if (stripHost && key.toLowerCase() === 'host') continue
+    result[key] = value
+  }
+  return result
+}
+
+function forwardToAgent(request, response) {
+  const upstream = httpRequest({
+    host: agentUpstreamHost,
+    port: agentUpstreamPort,
+    path: request.url ?? '/',
+    method: request.method ?? 'GET',
+    headers: upstreamHeaders(request.headers, true),
+  }, upstreamResponse => {
+    const responseHeaders = {}
+    for (const [key, value] of Object.entries(upstreamResponse.headers)) {
+      if (value === undefined || HOP_BY_HOP.has(key.toLowerCase()) || key.toLowerCase() === 'set-cookie') continue
+      responseHeaders[key] = value
+    }
+    response.writeHead(upstreamResponse.statusCode ?? 502, responseHeaders)
+    upstreamResponse.pipe(response)
+  })
+  upstream.setTimeout(120_000, () => upstream.destroy(new Error('agent tunnel upstream timeout')))
+  upstream.on('error', () => {
+    if (!response.headersSent) reply(response, 502, 'sandbox agent endpoint is unavailable')
+    else response.destroy()
+  })
+  request.pipe(upstream)
 }
 
 function probeHostProxy() {
@@ -86,11 +133,7 @@ const server = createServer((request, response) => {
     reply(response, 502, 'host model proxy capability is unavailable')
     return
   }
-  const headers = {}
-  for (const [key, value] of Object.entries(request.headers)) {
-    if (value === undefined || HOP_BY_HOP.has(key.toLowerCase())) continue
-    headers[key] = value
-  }
+  const headers = upstreamHeaders(request.headers)
   if (capabilityToken !== '') headers.authorization = `Bearer ${capabilityToken}`
   const upstream = httpRequest({
     socketPath,
@@ -118,8 +161,31 @@ server.listen(port, '0.0.0.0', () => {
   process.stdout.write(`she model proxy sidecar listening on 0.0.0.0:${String(port)}\n`)
 })
 
+let agentServer
+if (agentSocketPath !== '') {
+  mkdirSync(dirname(agentSocketPath), { recursive: true, mode: 0o700 })
+  rmSync(agentSocketPath, { force: true })
+  agentServer = createServer(forwardToAgent)
+  agentServer.listen(agentSocketPath, () => {
+    process.stdout.write(`she agent tunnel listening on ${agentSocketPath} -> ${agentUpstream}\n`)
+  })
+  agentServer.on('error', error => {
+    process.stderr.write(`agent tunnel failed: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.exit(1)
+  })
+}
+
 const shutdown = () => {
-  server.close(() => process.exit(0))
+  server.close(() => {
+    if (agentServer === undefined) {
+      process.exit(0)
+      return
+    }
+    agentServer.close(() => {
+      rmSync(agentSocketPath, { force: true })
+      process.exit(0)
+    })
+  })
   setTimeout(() => process.exit(1), 5_000).unref()
 }
 process.once('SIGTERM', shutdown)

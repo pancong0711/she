@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer as createHttpServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -97,5 +97,59 @@ describe('model proxy sidecar bridge', () => {
     const health = await fetch(`http://127.0.0.1:${String(port)}/__she/health`)
     expect(health.status).toBe(200)
     await expect(health.json()).resolves.toEqual({ ok: true, capability: true, hostProxy: true })
+  })
+
+  it('forwards the sandbox Agent HTTP API over a host Unix socket', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-agent-tunnel-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const modelSocketPath = join(root, 'missing-model-proxy.sock')
+    const agentSocketPath = join(root, 'agent.sock')
+    const seen: { readonly url?: string; readonly authorization?: string }[] = []
+    const upstream = createHttpServer((request: IncomingMessage, response: ServerResponse) => {
+      seen.push({ url: request.url, authorization: String(request.headers.authorization ?? '') })
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ ok: true, version: 'e2e' }))
+    })
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      upstream.once('error', rejectPromise)
+      upstream.listen(0, '127.0.0.1', () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => upstream.close(() => resolvePromise())))
+    const address = upstream.address()
+    if (address === null || typeof address === 'string') throw new Error('agent upstream did not bind')
+    const port = await freePort()
+    const child = spawn(process.execPath, [join(process.cwd(), 'apps/broker/sidecar/model-proxy-bridge.mjs')], {
+      env: {
+        ...process.env,
+        SHE_MODEL_PROXY_SOCKET: modelSocketPath,
+        SHE_MODEL_PROXY_LISTEN_PORT: String(port),
+        SHE_AGENT_UPSTREAM: `127.0.0.1:${String(address.port)}`,
+        SHE_AGENT_SOCKET: agentSocketPath,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    cleanup.push(async () => {
+      if (child.exitCode === null) child.kill('SIGTERM')
+      await new Promise<void>(resolvePromise => child.once('exit', () => resolvePromise()))
+    })
+    await waitForLine(child, line => line.includes('agent tunnel listening'))
+
+    const payload = await new Promise<{ status: number; body: string }>((resolvePromise, rejectPromise) => {
+      const request = httpRequest({
+        socketPath: agentSocketPath,
+        path: '/api/info',
+        method: 'GET',
+        headers: { authorization: 'Basic dGVzdDpzZWNyZXQ=', accept: 'application/json' },
+      }, response => {
+        const chunks: Buffer[] = []
+        response.on('data', chunk => chunks.push(Buffer.from(chunk)))
+        response.on('end', () => resolvePromise({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }))
+      })
+      request.on('error', rejectPromise)
+      request.end()
+    })
+    expect(payload.status).toBe(200)
+    expect(JSON.parse(payload.body)).toEqual({ ok: true, version: 'e2e' })
+    expect(seen).toEqual([{ url: '/api/info', authorization: 'Basic dGVzdDpzZWNyZXQ=' }])
   })
 })

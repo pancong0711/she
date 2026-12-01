@@ -49,6 +49,10 @@ export interface DockerProxySidecarSpec {
   readonly socketDestination?: string
   /** Optional 0600 file containing an opaque capability token for the sidecar to inject. */
   readonly capabilityTokenFile?: string
+  /** Optional internal-network upstream (`she-<sandbox>:<port>`) for the Agent HTTP tunnel. */
+  readonly agentUpstream?: string
+  /** Optional host Unix socket file created by the sidecar for the Agent HTTP tunnel. */
+  readonly agentSocketFile?: string
   readonly listenPort?: number
   readonly command?: readonly string[]
   /** Optional container user. Rootless Docker should omit this so container root maps to the host user. */
@@ -190,6 +194,15 @@ export function buildModelProxySidecarArgs(spec: DockerProxySidecarSpec): string
       : [
           '--env', `SHE_MODEL_PROXY_CAPABILITY_FILE=/run/she/model-proxy/${basename(spec.capabilityTokenFile)}`,
           '--mount', bindMountArg(dirname(spec.capabilityTokenFile), '/run/she/model-proxy', true),
+        ]),
+    ...(spec.agentUpstream === undefined
+      ? []
+      : ['--env', `SHE_AGENT_UPSTREAM=${spec.agentUpstream}`]),
+    ...(spec.agentSocketFile === undefined
+      ? []
+      : [
+          '--env', 'SHE_AGENT_SOCKET=/run/she-agent/agent.sock',
+          '--mount', bindMountArg(dirname(spec.agentSocketFile), '/run/she-agent', false),
         ]),
     '--mount', bindMountArg(spec.socketPath, socketDestination, true),
     '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m',

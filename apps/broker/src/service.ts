@@ -1,7 +1,7 @@
 /** Policy-enforcing sandbox broker service. */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
 import type { SandboxProvider } from '@she/sandbox-sdk'
@@ -35,7 +35,7 @@ import { BrokerAuditLog, BrokerRegistryStore, type BrokerRegistry, type BrokerSa
 import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
-import { assertModelProxySocket, assertModelProxySpec, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
+import { assertModelProxySocket, assertModelProxySpec, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
 import { configureAgentForModelProxy } from './agent-model-proxy-config.js'
 
 export interface BrokerModelProxyOptions {
@@ -133,6 +133,14 @@ async function pathExists(path: string): Promise<boolean> {
   try {
     await access(path)
     return true
+  } catch {
+    return false
+  }
+}
+
+async function pathIsSocket(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isSocket()
   } catch {
     return false
   }
@@ -387,6 +395,53 @@ export class SandboxBrokerService implements SandboxProvider {
       detail: homeAvailable ? record.paths.home : `missing persistent home: ${record.paths.home}`,
       repairable: false,
     })
+
+    if (record.spec.agentRuntime !== undefined) {
+      const mode = record.spec.agentRuntime.mode ?? 'http'
+      if (mode === 'http') {
+        if (record.spec.networkMode === 'model-proxy') {
+          const sidecar = await this.options.docker.inspect(modelProxyContainerName(record.name))
+          const agentSocketPath = modelProxyAgentSocketPath(record.paths.root)
+          const socketReady = await pathIsSocket(agentSocketPath)
+          checks.push({
+            id: 'agent-runtime',
+            label: 'Agent HTTP tunnel',
+            status: main.state !== 'running' ? 'warn' : sidecar.state === 'running' && socketReady ? 'ok' : 'fail',
+            detail: main.state !== 'running'
+              ? 'sandbox container is not running'
+              : sidecar.state !== 'running'
+                ? `Agent tunnel sidecar is ${sidecar.state}`
+                : socketReady
+                  ? `internal Agent port ${String(record.spec.agentRuntime.containerPort)} is exposed through ${agentSocketPath}`
+                  : 'Agent tunnel socket is missing; repair can recreate the sidecar with the current bridge image',
+            repairable: main.state === 'running' && sidecar.state !== 'unknown',
+          })
+        } else {
+          const port = record.spec.agentRuntime.containerPort
+          const hostPort = port === undefined ? undefined : main.publishedPorts?.[`${String(port)}/tcp`]
+          checks.push({
+            id: 'agent-runtime',
+            label: 'Agent runtime port',
+            status: main.state !== 'running' ? 'warn' : hostPort === undefined ? 'fail' : 'ok',
+            detail: main.state !== 'running'
+              ? 'sandbox container is not running'
+              : hostPort === undefined
+                ? `HTTP Agent port ${String(port ?? '?')} is not published on 127.0.0.1; use “用当前镜像重建容器”`
+                : `published on 127.0.0.1:${String(hostPort)}`,
+            repairable: false,
+          })
+        }
+      } else {
+        checks.push({
+          id: 'agent-runtime',
+          label: 'Agent command runtime',
+          status: main.state === 'running' ? 'ok' : 'warn',
+          detail: main.state === 'running' ? 'command runtime uses broker exec; no host port required' : 'sandbox container is not running',
+          repairable: false,
+        })
+      }
+    }
+
     if (record.spec.networkMode === 'model-proxy') {
       const network = await this.options.docker.networkExists(record.networkName)
       checks.push({
@@ -460,26 +515,29 @@ export class SandboxBrokerService implements SandboxProvider {
         await this.ensureModelProxyTokenFile(record)
         actions.push('rotated capability and restored sidecar token')
       }
-      if (record.spec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined) {
-        const sidecarName = modelProxyContainerName(record.name)
-        const sidecar = await this.options.docker.inspect(sidecarName)
-        if (sidecar.state === 'missing') {
-          await this.ensureModelProxySidecarImage(record.image)
-          await this.options.docker.createProxySidecar({
-            containerName: sidecarName,
-            sandboxName: record.name,
-            image: this.options.modelProxy!.sidecarImage,
-            networkName: record.networkName,
-            socketPath: this.options.modelProxy!.socketPath,
-            capabilityTokenFile: modelProxyTokenPath(record.paths.root),
-            ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
-            labels: { 'she.sandbox': record.name, 'she.role': 'model-proxy' },
-          })
-          actions.push('recreated missing sidecar')
-        } else if (sidecar.state === 'stopped') {
-          await this.options.docker.start(sidecarName)
-          actions.push('started stopped sidecar')
-        }
+      const sidecarName = modelProxyContainerName(record.name)
+      const sidecar = await this.options.docker.inspect(sidecarName)
+      const agentTunnel = await this.modelProxyAgentTunnelOptions(record.name, record.spec, record.paths)
+      const tunnelSocketMissing = agentTunnel.agentSocketFile !== undefined && !(await pathIsSocket(agentTunnel.agentSocketFile))
+      const canUseCapabilityToken = record.spec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined
+      if (tunnelSocketMissing || (sidecar.state === 'missing' && canUseCapabilityToken)) {
+        await this.options.docker.removeContainer(sidecarName).catch(() => undefined)
+        await this.ensureModelProxySidecarImage(record.image)
+        await this.options.docker.createProxySidecar({
+          containerName: sidecarName,
+          sandboxName: record.name,
+          image: this.options.modelProxy!.sidecarImage,
+          networkName: record.networkName,
+          socketPath: this.options.modelProxy!.socketPath,
+          ...(canUseCapabilityToken ? { capabilityTokenFile: modelProxyTokenPath(record.paths.root) } : {}),
+          ...agentTunnel,
+          ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
+          labels: { 'she.sandbox': record.name, 'she.role': 'model-proxy' },
+        })
+        actions.push(tunnelSocketMissing ? 'recreated sidecar with Agent HTTP tunnel' : 'recreated missing sidecar')
+      } else if (sidecar.state === 'stopped') {
+        await this.options.docker.start(sidecarName)
+        actions.push('started stopped sidecar')
       }
     }
     const main = await this.options.docker.inspect(record.containerName)
@@ -589,6 +647,24 @@ export class SandboxBrokerService implements SandboxProvider {
       )
     } finally {
       await rm(contextDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
+
+  private async modelProxyAgentTunnelOptions(
+    name: string,
+    spec: SandboxSpec,
+    paths: import('./paths.js').SandboxPaths,
+  ): Promise<{ readonly agentUpstream?: string; readonly agentSocketFile?: string }> {
+    const runtime = spec.agentRuntime
+    if (runtime === undefined || (runtime.mode ?? 'http') !== 'http') return {}
+    const port = runtime.containerPort
+    if (port === undefined) return {}
+    const agentSocketFile = modelProxyAgentSocketPath(paths.root)
+    await mkdir(dirname(agentSocketFile), { recursive: true, mode: 0o700 })
+    await chmod(dirname(agentSocketFile), 0o700).catch(() => undefined)
+    return {
+      agentUpstream: `she-${name}:${String(port)}`,
+      agentSocketFile,
     }
   }
 
@@ -718,6 +794,7 @@ export class SandboxBrokerService implements SandboxProvider {
           await writeModelProxyToken(paths.root, issuedCapability.token)
         }
         await this.ensureModelProxySidecarImage(spec.image)
+        const agentTunnel = await this.modelProxyAgentTunnelOptions(name, spec, paths)
         await this.options.docker.createProxySidecar({
           containerName: proxyContainerName,
           sandboxName: name,
@@ -725,6 +802,7 @@ export class SandboxBrokerService implements SandboxProvider {
           networkName,
           socketPath: this.options.modelProxy!.socketPath,
           ...(spec.modelProxy === undefined ? {} : { capabilityTokenFile: tokenPath }),
+          ...agentTunnel,
           ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
           labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
         })
@@ -862,6 +940,7 @@ export class SandboxBrokerService implements SandboxProvider {
       networkCreated = true
       await this.options.docker.createContainer(this.mainContainerSpec(name, nextSpec, record.paths, hostMounts, command))
       mainCreated = true
+      const agentTunnel = await this.modelProxyAgentTunnelOptions(name, nextSpec, record.paths)
       await this.options.docker.createProxySidecar({
         containerName: proxyContainerName,
         sandboxName: name,
@@ -869,6 +948,7 @@ export class SandboxBrokerService implements SandboxProvider {
         networkName: record.networkName,
         socketPath: this.options.modelProxy.socketPath,
         capabilityTokenFile: tokenPath,
+        ...agentTunnel,
         ...(this.options.modelProxy.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy.sidecarPort }),
         labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
       })
@@ -1000,7 +1080,10 @@ export class SandboxBrokerService implements SandboxProvider {
       }
       const sidecar = await this.options.docker.inspect(sidecarName)
       sidecarWasRunning = sidecar.state === 'running'
-      if (sidecar.state === 'missing' && nextSpec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined) {
+      const agentTunnel = await this.modelProxyAgentTunnelOptions(name, nextSpec, record.paths)
+      const canUseCapabilityToken = nextSpec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined
+      if (agentTunnel.agentSocketFile !== undefined || (sidecar.state === 'missing' && canUseCapabilityToken)) {
+        await this.options.docker.removeContainer(sidecarName).catch(() => undefined)
         await this.ensureModelProxySidecarImage(image)
         await this.options.docker.createProxySidecar({
           containerName: sidecarName,
@@ -1008,10 +1091,12 @@ export class SandboxBrokerService implements SandboxProvider {
           image: this.options.modelProxy!.sidecarImage,
           networkName: record.networkName,
           socketPath: this.options.modelProxy!.socketPath,
-          capabilityTokenFile: modelProxyTokenPath(record.paths.root),
+          ...(canUseCapabilityToken ? { capabilityTokenFile: modelProxyTokenPath(record.paths.root) } : {}),
+          ...agentTunnel,
           ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
           labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
         })
+        sidecarWasRunning = false
       }
     }
 
@@ -1656,6 +1741,12 @@ export class SandboxBrokerService implements SandboxProvider {
       ? await this.options.docker.inspect(modelProxyContainerName(record.name))
       : undefined
     const proxyRunning = proxyInspect?.state === 'running'
+    const agentSocketPath = record.spec.agentRuntime !== undefined
+      && (record.spec.agentRuntime.mode ?? 'http') === 'http'
+      && record.spec.networkMode === 'model-proxy'
+      ? modelProxyAgentSocketPath(record.paths.root)
+      : undefined
+    const agentSocketReady = agentSocketPath === undefined ? false : await pathIsSocket(agentSocketPath)
     return {
       name: record.name,
       role: record.role,
@@ -1708,14 +1799,22 @@ export class SandboxBrokerService implements SandboxProvider {
           const hostPort = record.spec.agentRuntime.containerPort === undefined
             ? undefined
             : inspect.publishedPorts?.[`${String(record.spec.agentRuntime.containerPort)}/tcp`]
+          const usesUnixTunnel = agentSocketPath !== undefined
+          const endpoint = usesUnixTunnel
+            ? `unix://${agentSocketPath}`
+            : hostPort === undefined
+              ? undefined
+              : `http://127.0.0.1:${String(hostPort)}`
           return {
             kind: record.spec.agentRuntime.kind,
             mode,
+            ...(usesUnixTunnel ? { transport: 'unix' as const } : hostPort === undefined ? {} : { transport: 'tcp' as const }),
             ...(record.spec.agentRuntime.containerPort === undefined ? {} : { containerPort: record.spec.agentRuntime.containerPort }),
             ...(record.spec.agentRuntime.healthPath === undefined ? {} : { healthPath: record.spec.agentRuntime.healthPath }),
-            ...(hostPort === undefined ? {} : { endpoint: `http://127.0.0.1:${String(hostPort)}` }),
+            ...(endpoint === undefined ? {} : { endpoint }),
+            ...(agentSocketPath === undefined ? {} : { socketPath: agentSocketPath }),
             state: inspect.state === 'running'
-              ? (mode === 'command' || hostPort !== undefined ? 'running' : 'starting')
+              ? (mode === 'command' || (usesUnixTunnel ? proxyRunning && agentSocketReady : hostPort !== undefined) ? 'running' : 'starting')
               : (inspect.state === 'unknown' ? 'unreachable' : 'stopped'),
           }
         })(),

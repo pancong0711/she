@@ -93,6 +93,22 @@ describe('Docker run argv', () => {
     expect(args).not.toContain('--publish')
   })
 
+  it('adds only the writable Agent UDS directory to the internal-network sidecar', () => {
+    const args = buildModelProxySidecarArgs(sidecarSpec({
+      agentUpstream: 'she-sbx-test:4096',
+      agentSocketFile: '/host/sandboxes/sbx-test/agent-runtime/agent.sock',
+    }))
+    expect(args).toEqual(expect.arrayContaining([
+      '--env', 'SHE_AGENT_UPSTREAM=she-sbx-test:4096',
+      '--env', 'SHE_AGENT_SOCKET=/run/she-agent/agent.sock',
+    ]))
+    expect(mountValues(args)).toEqual([
+      'type=bind,src=/host/sandboxes/sbx-test/agent-runtime,dst=/run/she-agent',
+      'type=bind,src=/run/user/1000/she/model-proxy.sock,dst=/run/she/model-proxy.sock,readonly',
+    ])
+    expect(args).not.toContain('--publish')
+  })
+
   it('uses an explicit host user only for rootful Docker sidecars', () => {
     const rootful = buildModelProxySidecarArgs(sidecarSpec({ user: '1000:1000' }))
     expect(rootful).toEqual(expect.arrayContaining(['--user', '1000:1000']))
