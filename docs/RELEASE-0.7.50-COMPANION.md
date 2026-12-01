@@ -25,6 +25,16 @@ GET /v1/sandboxes/:name/model-proxy/audit?limit=50
 
 `SandboxBrokerClient.modelProxyAudit()` 与 PWA API 已接入。
 
+## 发布状态
+
+```text
+companion release: https://github.com/pancong0711/she/releases/tag/v0.7.50-companion.1
+core release:      https://github.com/pancong0711/she/releases/tag/v0.3.35-core.1
+target commit:     a67ba4463850259e114b669d468ac75895b312c0
+Pages manifests:   deployed
+online SHA:        companion/core verified
+```
+
 ## 发布产物
 
 ```text

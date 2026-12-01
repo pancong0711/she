@@ -25,6 +25,14 @@ sandbox.model_proxy_credential_assigned
 
 `@she/client` 新增 `SandboxBrokerClient.modelProxyAudit()`。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.3.35-core.1
+target:  a67ba4463850259e114b669d468ac75895b312c0
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text
