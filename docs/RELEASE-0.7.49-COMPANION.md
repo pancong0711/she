@@ -26,6 +26,18 @@ $SHE_STATE_HOME/model-proxy/prices.json
 
 价格表缺失或模型未匹配时只记录 token usage，不伪造费用。真实费用以 provider 账单为准。
 
+## 发布状态
+
+```text
+companion release: https://github.com/pancong0711/she/releases/tag/v0.7.49-companion.1
+core release:      https://github.com/pancong0711/she/releases/tag/v0.3.33-core.1
+target commit:     ef9dc8e6759103218b02213852b2e249f6fb1517
+Pages manifest:    https://pancong0711.github.io/she/companion-release-manifest.json
+Pages status:      deployed
+online SHA:        verified
+update smoke:      0.7.44 -> 0.7.49 via live Pages manifest
+```
+
 ## 发布产物
 
 ```text
