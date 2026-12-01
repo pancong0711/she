@@ -19,7 +19,7 @@ importers:
         version: 5.9.2
       vitest:
         specifier: ^4.1.0
-        version: 4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))
+        version: 4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1))
 
   apps/broker:
     dependencies:
@@ -29,6 +29,9 @@ importers:
       '@she/sandbox-sdk':
         specifier: workspace:*
         version: link:../../packages/sandbox-sdk
+      yaml:
+        specifier: 2.8.1
+        version: 2.8.1
     devDependencies:
       '@she/client':
         specifier: workspace:*
@@ -38,12 +41,12 @@ importers:
 
   apps/control-plane:
     dependencies:
-      '@she/agent-opencode':
-        specifier: workspace:*
-        version: link:../../packages/adapters/agent-opencode
       '@she/agent-dsh':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-dsh
+      '@she/agent-opencode':
+        specifier: workspace:*
+        version: link:../../packages/adapters/agent-opencode
       '@she/agent-qwen-code':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-qwen-code
@@ -56,15 +59,15 @@ importers:
       '@she/control':
         specifier: workspace:*
         version: link:../../packages/control
+      '@she/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@she/credential-store':
         specifier: workspace:*
         version: link:../../packages/credential-store
       '@she/model-proxy':
         specifier: workspace:*
         version: link:../../packages/model-proxy
-      '@she/core':
-        specifier: workspace:*
-        version: link:../../packages/core
       '@she/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -99,13 +102,22 @@ importers:
     devDependencies:
       '@vitejs/plugin-vue':
         specifier: ^6.0.11
-        version: 6.0.11(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))(vue@3.5.46(typescript@5.9.2))
+        version: 6.0.11(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1))(vue@3.5.46(typescript@5.9.2))
       vite:
         specifier: ^8.3.8
-        version: 8.3.8(@types/node@22.20.5)(esbuild@0.28.2)
+        version: 8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1)
       vue-tsc:
         specifier: ^3.3.14
         version: 3.3.14(typescript@5.9.2)
+
+  packages/adapters/agent-dsh:
+    dependencies:
+      '@she/agent-sdk':
+        specifier: workspace:*
+        version: link:../../agent-sdk
+      '@she/protocol':
+        specifier: workspace:*
+        version: link:../../protocol
 
   packages/adapters/agent-opencode:
     dependencies:
@@ -119,15 +131,6 @@ importers:
       '@she/control':
         specifier: workspace:*
         version: link:../../control
-
-  packages/adapters/agent-dsh:
-    dependencies:
-      '@she/agent-sdk':
-        specifier: workspace:*
-        version: link:../../agent-sdk
-      '@she/protocol':
-        specifier: workspace:*
-        version: link:../../protocol
 
   packages/adapters/agent-qwen-code:
     dependencies:
@@ -153,22 +156,14 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
-  packages/credential-store: {}
-
-  packages/model-proxy:
-    dependencies:
-      '@she/credential-store':
-        specifier: workspace:*
-        version: link:../credential-store
-
   packages/cli:
     dependencies:
-      '@she/credential-store':
-        specifier: workspace:*
-        version: link:../credential-store
       '@she/client':
         specifier: workspace:*
         version: link:../client
+      '@she/credential-store':
+        specifier: workspace:*
+        version: link:../credential-store
       '@she/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -197,6 +192,8 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
+  packages/credential-store: {}
+
   packages/gateway-sdk:
     dependencies:
       '@she/client':
@@ -205,6 +202,12 @@ importers:
       '@she/protocol':
         specifier: workspace:*
         version: link:../protocol
+
+  packages/model-proxy:
+    dependencies:
+      '@she/credential-store':
+        specifier: workspace:*
+        version: link:../credential-store
 
   packages/protocol: {}
 
@@ -1160,6 +1163,11 @@ packages:
       utf-8-validate:
         optional: true
 
+  yaml@2.8.1:
+    resolution: {integrity: sha512-lcYcMxX2PO9XMGvAJkJ3OsNMw+/7FKes7/hgerGUYWIoWu5j/+YQqcZr5JnPZWzOsEBgMbSbiSTn/dv/69Mkpw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
 snapshots:
 
   '@babel/helper-string-parser@7.29.15': {}
@@ -1389,10 +1397,10 @@ snapshots:
     dependencies:
       undici-types: 6.21.0
 
-  '@vitejs/plugin-vue@6.0.11(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))(vue@3.5.46(typescript@5.9.2))':
+  '@vitejs/plugin-vue@6.0.11(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1))(vue@3.5.46(typescript@5.9.2))':
     dependencies:
       '@rolldown/pluginutils': 1.1.1
-      vite: 8.3.8(@types/node@22.20.5)(esbuild@0.28.2)
+      vite: 8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1)
       vue: 3.5.46(typescript@5.9.2)
 
   '@vitest/expect@4.1.12':
@@ -1404,13 +1412,13 @@ snapshots:
       chai: 6.3.0
       tinyrainbow: 3.2.0
 
-  '@vitest/mocker@4.1.12(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))':
+  '@vitest/mocker@4.1.12(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1))':
     dependencies:
       '@vitest/spy': 4.1.12
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 8.3.8(@types/node@22.20.5)(esbuild@0.28.2)
+      vite: 8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1)
 
   '@vitest/pretty-format@4.1.12':
     dependencies:
@@ -1884,7 +1892,7 @@ snapshots:
 
   undici-types@6.21.0: {}
 
-  vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2):
+  vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -1895,11 +1903,12 @@ snapshots:
       '@types/node': 22.20.5
       esbuild: 0.28.2
       fsevents: 2.3.3
+      yaml: 2.8.1
 
-  vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)):
+  vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1)):
     dependencies:
       '@vitest/expect': 4.1.12
-      '@vitest/mocker': 4.1.12(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))
+      '@vitest/mocker': 4.1.12(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1))
       '@vitest/pretty-format': 4.1.12
       '@vitest/runner': 4.1.12
       '@vitest/snapshot': 4.1.12
@@ -1916,7 +1925,7 @@ snapshots:
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
       tinyrainbow: 3.2.0
-      vite: 8.3.8(@types/node@22.20.5)(esbuild@0.28.2)
+      vite: 8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.8.1)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 22.20.5
@@ -1958,3 +1967,5 @@ snapshots:
       stackback: 0.0.2
 
   ws@8.23.0: {}
+
+  yaml@2.8.1: {}

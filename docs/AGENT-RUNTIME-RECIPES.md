@@ -216,7 +216,7 @@ Chat 选择 agent instance
 - host OpenCode 与 sandbox OpenCode 使用不同实例 id；
 - 多 agent 默认通过多个 sandbox 实现隔离，再由 SHE 统一编排；
 - 未知 agent/镜像不会自动注册为 worker；
-- 模型 provider/API key/profile 需在 sandbox 的 `/home/agent` 中配置，SHE 不复制宿主 secret；
+- OpenCode/Qwen/dsh 等受支持 runtime 在 model-proxy 模式下由 broker 写入非 secret provider 配置；其他 agent 或 egress 模式仍需在 sandbox 内配置，SHE 不复制宿主 secret；
 - 旧 sandbox 若没有 agentRuntime 端口元数据，需要重建或后续显式升级。
 
 路线：

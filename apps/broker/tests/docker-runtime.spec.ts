@@ -73,6 +73,16 @@ describe('Docker run argv', () => {
     expect(args).not.toContain('SHE_MODEL_PROXY_API_KEY')
   })
 
+  it('keeps main-container /tmp executable for agent toolchains while retaining isolation', () => {
+    const args = buildDockerRunArgs(spec())
+    expect(args).toEqual(expect.arrayContaining([
+      '--tmpfs', '/tmp:rw,exec,nosuid,size=256m',
+    ]))
+    expect(args).toContain('--read-only')
+    expect(args).toContain('--cap-drop')
+    expect(args).not.toContain('--privileged')
+  })
+
   it('publishes only declared agent ports on loopback', () => {
     const args = buildDockerRunArgs(spec({ publishedPorts: [4096] }))
     const publishIndex = args.indexOf('--publish')

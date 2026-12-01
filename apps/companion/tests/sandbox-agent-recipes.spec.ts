@@ -34,6 +34,7 @@ describe('sandbox agent recipes', () => {
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh')).toMatchObject({
       capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: false },
       runtime: { kind: 'dsh', mode: 'command' },
+      modelProxySupport: { mode: 'managed-config' },
     })
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'qwen')).toMatchObject({
       capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: true },

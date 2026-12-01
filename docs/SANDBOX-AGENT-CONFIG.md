@@ -106,7 +106,7 @@ SHE_MODEL_PROXY_CREDENTIAL_ID
 - OpenCode：自动写入 `/home/agent/.config/opencode/opencode.jsonc` 的 `providers.she-proxy`；
 - Qwen Code：自动合并 `/home/agent/.qwen/settings.json` 的 `modelProviders.openai`；
 - 配置只引用 `SHE_MODEL_PROXY_API_KEY` 环境变量，不写入 capability token 或 provider key；
-- dsh 当前不自动写 profile，使用通用 binding/env 手工配置。
+- dsh：合并 `/home/agent/.dsh/profiles/headless/cordis.patch.yml`，只新增/更新 `llm-pi-ai.providers.she-proxy` 和缺失的 `agent-default-model`，保留用户其他 provider 与 YAML 注释；详见 `docs/DSH-MODEL-PROXY-PATCH.md`。
 
 OpenCode 的 `opencode.jsonc` 使用 JSONC 解析和局部文本编辑：
 
@@ -272,7 +272,8 @@ dsh --profile headless "<job>"
 - 这是 one-shot persisted session，命令输出最终答案后退出；
 - 当前没有原生 session resume；
 - SHE AgentSession 只作为逻辑分组，后续 task 不会恢复 dsh 原生上下文；
-- provider/auth/profile 仍需在 sandbox 的 `/home/agent/.dsh` 中配置；
+- model-proxy 模式下 broker 自动写入 headless profile 的 managed `she-proxy` provider；用户其他 provider 保留；
+- egress 模式仍需自行完成 dsh provider/auth/profile 配置；
 - 模型发现与 SHE model override 尚未实现；
 - 取消仍受 broker exec 非流式限制。
 

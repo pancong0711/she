@@ -3,6 +3,7 @@
 import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
+import { isMap, isSeq, parseDocument } from 'yaml'
 
 export interface AgentModelProxyConfigInput {
   readonly homeRoot: string
@@ -528,6 +529,156 @@ async function configurePi(input: AgentModelProxyConfigInput, models: readonly s
   }
 }
 
+interface DshPatchMerge {
+  readonly text: string
+  readonly addedDefaultModel: boolean
+  readonly preservedDefaultModel?: string
+}
+
+function dshProvider(endpoint: string, models: readonly string[]): JsonRecord {
+  return {
+    displayName: 'SHE model proxy',
+    apiKeyEnv: 'SHE_MODEL_PROXY_API_KEY',
+    api: 'openai-completions',
+    baseURL: endpoint,
+    // Many OpenAI-compatible gateways reject the `developer` role and
+    // `max_completion_tokens`. These are safe defaults for the managed route;
+    // the upstream model proxy forwards the payload without rewriting it.
+    compat: {
+      supportsDeveloperRole: false,
+      maxTokensField: 'max_tokens',
+    },
+    models: models.map(model => ({ id: model, name: model })),
+  }
+}
+
+/**
+ * Merge SHE's dsh headless overlay into an existing `cordis.patch.yml`.
+ *
+ * The dsh patch format is an ordered YAML list of plugin configs. A top-level
+ * entry replaces the same plugin id from lower layers, so editing the user's
+ * file in place is the only safe way to add `llm-pi-ai.providers.she-proxy`
+ * without replacing their other providers. We touch exactly:
+ *
+ * - `llm-pi-ai.config.providers.she-proxy`;
+ * - a missing `agent-default-model` entry, or an existing entry that already
+ *   selects `she-proxy`.
+ *
+ * Every other plugin, provider, field and YAML comment is preserved. Malformed
+ * YAML or unexpected structures are left untouched and reported as preserved.
+ */
+function mergeDshPatch(source: string, endpoint: string, models: readonly string[]): DshPatchMerge {
+  // yaml's parsed-node generics are intentionally broader than the narrow
+  // subset we manipulate; keep the AST dynamic and verify the serialized
+  // output below.
+  const doc: any = parseDocument(source)
+  if (doc.errors.length > 0) throw new Error(doc.errors[0]?.message ?? 'invalid YAML')
+  let root: any = doc.contents
+  if (root === null) {
+    doc.contents = doc.createNode([])
+    root = doc.contents
+  }
+  if (!isSeq(root)) throw new Error('dsh patch root must be a YAML list')
+  const entries: any[] = root.items
+  const findEntries = (id: string): number[] => entries.flatMap((item: any, index: number) => (
+    isMap(item) && item.get('id') === id ? [index] : []
+  ))
+  const llmIndexes = findEntries('llm-pi-ai')
+  if (llmIndexes.length > 1) throw new Error('dsh patch contains duplicate llm-pi-ai entries')
+  const provider = dshProvider(endpoint, models)
+  let llmIndex = llmIndexes[0]
+  if (llmIndex === undefined) {
+    root.add(doc.createNode({
+      id: 'llm-pi-ai',
+      config: { providers: { 'she-proxy': provider } },
+    }))
+    llmIndex = entries.length - 1
+  } else {
+    const entry = entries[llmIndex]
+    if (!isMap(entry)) throw new Error('dsh llm-pi-ai entry must be a YAML mapping')
+    const config = entry.get('config', true)
+    if (config !== null && config !== undefined && !isMap(config)) {
+      throw new Error('dsh llm-pi-ai.config must be a YAML mapping')
+    }
+    const providers = isMap(config) ? config.get('providers', true) : undefined
+    if (providers !== null && providers !== undefined && !isMap(providers)) {
+      throw new Error('dsh llm-pi-ai.config.providers must be a YAML mapping')
+    }
+  }
+  doc.setIn([llmIndex, 'config', 'providers', 'she-proxy'], provider)
+
+  const defaultIndexes = findEntries('agent-default-model')
+  if (defaultIndexes.length > 1) throw new Error('dsh patch contains duplicate agent-default-model entries')
+  let defaultIndex = defaultIndexes[0]
+  let addedDefaultModel = false
+  let preservedDefaultModel: string | undefined
+  if (defaultIndex === undefined) {
+    root.add(doc.createNode({
+      id: 'agent-default-model',
+      config: { provider: 'she-proxy', model: models[0]! },
+    }))
+    addedDefaultModel = true
+  } else {
+    const entry = entries[defaultIndex]
+    if (!isMap(entry)) throw new Error('dsh agent-default-model entry must be a YAML mapping')
+    const config = entry.get('config', true)
+    if (config !== null && config !== undefined && !isMap(config)) {
+      throw new Error('dsh agent-default-model.config must be a YAML mapping')
+    }
+    const providerValue: unknown = isMap(config) ? config.get('provider') : undefined
+    const modelValue: unknown = isMap(config) ? config.get('model') : undefined
+    if (typeof providerValue === 'string' && providerValue !== 'she-proxy') {
+      preservedDefaultModel = `${providerValue}/${String(modelValue ?? '?')}`
+    } else if (providerValue === 'she-proxy' && typeof modelValue === 'string' && modelValue !== models[0]) {
+      doc.setIn([defaultIndex, 'config', 'model'], models[0])
+    } else if (providerValue === undefined || providerValue === null) {
+      doc.setIn([defaultIndex, 'config', 'provider'], 'she-proxy')
+      doc.setIn([defaultIndex, 'config', 'model'], models[0])
+    }
+  }
+  const text = doc.toString()
+  const verification = parseDocument(text)
+  if (verification.errors.length > 0) throw new Error('generated dsh patch failed YAML verification')
+  return {
+    text,
+    addedDefaultModel,
+    ...(preservedDefaultModel === undefined ? {} : { preservedDefaultModel }),
+  }
+}
+
+async function configureDsh(input: AgentModelProxyConfigInput, models: readonly string[]): Promise<SandboxModelProxyAgentConfigView> {
+  const path = join(input.homeRoot, '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
+  let current: { readonly exists: boolean; readonly text?: string }
+  try {
+    current = await readConfigText(path)
+  } catch (error) {
+    return {
+      status: 'preserved', agentKind: 'dsh', path,
+      detail: `${error instanceof Error ? error.message : String(error)}; existing patch was not modified`,
+    }
+  }
+  try {
+    const merged = mergeDshPatch(current.text ?? '', input.endpoint, models)
+    const header = current.exists
+      ? ''
+      : '# Managed by SHE. Only provider she-proxy is owned by SHE; other providers are preserved.\n'
+    await writeConfigText(path, `${header}${merged.text}`)
+    return {
+      status: current.exists ? 'merged' : 'configured',
+      agentKind: 'dsh',
+      path,
+      detail: merged.preservedDefaultModel === undefined
+        ? 'managed llm-pi-ai provider she-proxy and default model are configured'
+        : `managed llm-pi-ai provider she-proxy was merged; existing default model ${merged.preservedDefaultModel} preserved`,
+    }
+  } catch (error) {
+    return {
+      status: 'preserved', agentKind: 'dsh', path,
+      detail: `${error instanceof Error ? error.message : String(error)}; existing patch was not modified`,
+    }
+  }
+}
+
 /** Writes a provider config when SHE knows the agent's native config format. */
 export async function configureAgentForModelProxy(input: AgentModelProxyConfigInput): Promise<SandboxModelProxyAgentConfigView> {
   const agentKind = input.agentKind.trim().toLowerCase()
@@ -550,12 +701,7 @@ export async function configureAgentForModelProxy(input: AgentModelProxyConfigIn
     if (normalized === 'qwen') return await configureQwen(input, models)
     if (normalized === 'kimi') return await configureKimi(input, models)
     if (normalized === 'pi') return await configurePi(input, models)
-    if (normalized === 'dsh') {
-      return {
-        status: 'skipped', agentKind: normalized,
-        detail: 'dsh profile configuration is deployment-specific; SHE sets OPENAI_*/DEEPSEEK_* non-secret proxy aliases and the model-proxy binding. A user profile patch may still be required.',
-      }
-    }
+    if (normalized === 'dsh') return await configureDsh(input, models)
     if (normalized === 'hermes') {
       return {
         status: 'unsupported', agentKind: normalized,

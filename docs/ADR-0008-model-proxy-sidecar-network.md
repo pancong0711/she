@@ -171,7 +171,7 @@ pnpm e2e:model-proxy
 仍未完成：
 
 - OpenCode/Qwen provider 配置自动写入 sidecar endpoint；
-- dsh 仍使用 deployment-specific profile，当前只提供通用 binding/env；
+- dsh 的 headless profile 由 broker 安全合并 managed `she-proxy` provider，保留用户其他 provider；主容器 `/tmp` 需 `exec` 以支持 dsh native-addon loader，sidecar `/tmp` 仍 `noexec`；
 - proxy 到 provider 的 DNS/域名 allowlist（当前 capability 固定 upstream base URL）；
 - Windows Docker Desktop Unix socket bind mount 真机验收；
 - mac/Linux rootless Docker 真机验收；

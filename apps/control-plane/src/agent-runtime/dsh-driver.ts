@@ -72,6 +72,23 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
         detail: error instanceof Error ? error.message : String(error),
       })
     }
+    const agentConfig = context.sandbox.modelProxy?.agentConfig
+    if (agentConfig !== undefined) {
+      const managed = agentConfig.status === 'configured' || agentConfig.status === 'merged'
+      checks.push({
+        id: 'profile-patch',
+        status: managed ? 'ok' : 'warn',
+        label: managed ? 'SHE model-proxy dsh profile patch is configured' : `dsh profile patch is ${agentConfig.status}`,
+        detail: `${agentConfig.path ?? '/home/agent/.dsh/profiles/headless/cordis.patch.yml'}: ${agentConfig.detail ?? 'managed she-proxy provider'}`,
+      })
+    } else if (context.sandbox.networkMode === 'model-proxy') {
+      checks.push({
+        id: 'profile-patch',
+        status: 'warn',
+        label: 'dsh model-proxy profile patch is not configured',
+        detail: 'Create the sandbox with dsh auto-config enabled or attach a user profile that routes through the SHE model proxy.',
+      })
+    }
     const health = await this.health(context)
     checks.push({
       id: 'runtime',
@@ -89,6 +106,11 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
         adapter: 'dsh',
         runtime: 'command',
         sessionResume: false,
+        modelProxyMode: 'managed-profile-patch',
+        ...(agentConfig === undefined ? {} : {
+          profilePatchStatus: agentConfig.status,
+          ...(agentConfig.path === undefined ? {} : { profilePatchPath: agentConfig.path }),
+        }),
         ...(health.version === undefined ? {} : { version: health.version }),
       },
     }

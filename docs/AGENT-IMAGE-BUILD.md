@@ -119,7 +119,7 @@ builder falls back to normal npm behavior instead of failing the build.
 | Recipe | Install source | Smoke | Model-proxy status |
 |---|---|---|---|
 | OpenCode | `@opencode/cli@2.4.2` | `opencode --version` | managed OpenCode provider config |
-| dsh | `@deepseek-ai/dsh@0.2.2-rc.5` | `dsh --version` | env aliases; default headless may use `/v1/messages`, profile patch may be needed |
+| dsh | `@deepseek-ai/dsh@0.2.2-rc.5` | `dsh --version` | managed YAML merge of `llm-pi-ai.providers.she-proxy` in the headless profile; real headless smoke |
 | Hermes | `hermes-agent@0.23.4` | `hermes --version` | not managed; build needs GitHub/uv/upstream network |
 | Pi | `@mariozechner/pi-coding-agent@0.73.1` | `pi --version` | managed `~/.pi/agent/models.json` |
 | Kimi Code | `@moonshot-ai/kimi-code@2.8.1` | `kimi --version` | managed new `~/.kimi-code/config.toml` |

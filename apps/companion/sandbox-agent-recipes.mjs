@@ -122,14 +122,15 @@ export const SANDBOX_AGENT_RECIPES = [
     packageName: '@deepseek-ai/dsh',
     version: '0.2.2-rc.5',
     binary: 'dsh',
-    requirements: ['Node.js >= 24.9', '可用 npm registry', 'profile 配置需用户提供'],
+    requirements: ['Node.js >= 24.9', '可用 npm registry', 'headless profile 首次使用自动初始化'],
     notes: [
-      'dsh 是 profile/plugin CLI；headless profile 首次使用会自动初始化，但 provider/auth 仍需在 sandbox 内配置。',
+      'dsh 是 profile/plugin CLI；headless profile 首次使用会自动初始化。',
+      'SHE model-proxy 模式会以 YAML merge 方式只追加 llm-pi-ai.providers.she-proxy 和缺失的 agent-default-model，保留用户其他 provider。',
       'SHE 使用 `dsh --profile headless "<job>"` 作为 command runtime；这是 one-shot session，当前不提供原生会话续接。',
       '当前 recipe 使用 node:24-bookworm，若镜像内 Node 低于 24.9 会在安装时失败。',
     ],
     capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: false },
-    modelProxySupport: { mode: 'environment', detail: 'Sets OpenAI/DeepSeek-compatible SHE proxy environment aliases; profile-specific model routing may still need a user patch.' },
+    modelProxySupport: { mode: 'managed-config', detail: 'Merges ~/.dsh/profiles/headless/cordis.patch.yml: adds llm-pi-ai.providers.she-proxy and a missing agent-default-model while preserving user providers and comments.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'dsh',

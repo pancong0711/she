@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configureAgentForModelProxy } from '@she/broker'
+import { parse as parseYaml } from 'yaml'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -224,14 +225,126 @@ describe('agent model proxy config writers', () => {
     expect(parsed.model).toEqual({ name: 'qwen-test' })
   })
 
-  it('skips when models are absent and reports unsupported dsh without writing files', async () => {
+  it('skips when models are absent', async () => {
     const root = await home()
     await expect(configureAgentForModelProxy({
       homeRoot: root, agentKind: 'opencode', endpoint: 'http://proxy/v1',
     })).resolves.toMatchObject({ status: 'skipped' })
     await expect(configureAgentForModelProxy({
-      homeRoot: root, agentKind: 'dsh', endpoint: 'http://proxy/v1', allowedModels: ['deepseek-test'],
+      homeRoot: root, agentKind: 'dsh', endpoint: 'http://proxy/v1',
     })).resolves.toMatchObject({ status: 'skipped', agentKind: 'dsh' })
+  })
+
+  it('writes a dsh headless patch with a managed she-proxy provider and default model', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'dsh', endpoint: 'http://she-sbx-model-proxy:8080/v1', allowedModels: ['deepseek-test', 'deepseek-mini'],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'dsh' })
+    const path = join(root, '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
+    const text = await readFile(path, 'utf8')
+    expect(text).toContain('Managed by SHE')
+    const parsed = parseYaml(text) as any[]
+    expect(parsed.find(entry => entry.id === 'llm-pi-ai').config.providers['she-proxy']).toEqual({
+      displayName: 'SHE model proxy',
+      apiKeyEnv: 'SHE_MODEL_PROXY_API_KEY',
+      api: 'openai-completions',
+      baseURL: 'http://she-sbx-model-proxy:8080/v1',
+      compat: { supportsDeveloperRole: false, maxTokensField: 'max_tokens' },
+      models: [
+        { id: 'deepseek-test', name: 'deepseek-test' },
+        { id: 'deepseek-mini', name: 'deepseek-mini' },
+      ],
+    })
+    expect(parsed.find(entry => entry.id === 'agent-default-model').config).toEqual({
+      provider: 'she-proxy', model: 'deepseek-test',
+    })
+    expect(text).not.toContain('sk-')
+    expect(text).not.toContain('she-cap-')
+  })
+
+  it('merges dsh providers without replacing user providers, comments or an existing default model', async () => {
+    const root = await home()
+    const path = join(root, '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
+    await mkdir(dirname(path), { recursive: true })
+    const original = `# user-managed dsh patch
+- id: llm-pi-ai
+  config:
+    providers:
+      # keep my provider
+      my-gateway:
+        apiKeyEnv: MY_GATEWAY_KEY
+        api: openai-completions
+        baseURL: https://my.example/v1
+        models:
+          - id: my-model
+- id: agent-default-model
+  config:
+    provider: my-gateway
+    model: my-model
+- id: other-plugin
+  config:
+    keep: true
+`
+    await writeFile(path, original, { mode: 0o600 })
+    const result = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'dsh', endpoint: 'http://proxy/v2', allowedModels: ['deepseek-test'],
+    })
+    expect(result).toMatchObject({
+      status: 'merged', agentKind: 'dsh',
+      detail: expect.stringContaining('existing default model my-gateway/my-model preserved'),
+    })
+    const text = await readFile(path, 'utf8')
+    expect(text).toContain('# user-managed dsh patch')
+    expect(text).toContain('# keep my provider')
+    expect(text).toContain('other-plugin')
+    expect(text).not.toContain('Managed by SHE')
+    const parsed = parseYaml(text) as any[]
+    const llm = parsed.find(entry => entry.id === 'llm-pi-ai')
+    expect(llm.config.providers['my-gateway']).toEqual({
+      apiKeyEnv: 'MY_GATEWAY_KEY',
+      api: 'openai-completions',
+      baseURL: 'https://my.example/v1',
+      models: [{ id: 'my-model' }],
+    })
+    expect(llm.config.providers['she-proxy'].baseURL).toBe('http://proxy/v2')
+    expect(parsed.find(entry => entry.id === 'agent-default-model').config).toEqual({
+      provider: 'my-gateway', model: 'my-model',
+    })
+    const second = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'dsh', endpoint: 'http://proxy/v3', allowedModels: ['deepseek-test', 'deepseek-mini'],
+    })
+    expect(second.status).toBe('merged')
+    const secondText = await readFile(path, 'utf8')
+    expect(secondText.match(/id: llm-pi-ai/g)).toHaveLength(1)
+    expect(secondText.match(/id: agent-default-model/g)).toHaveLength(1)
+    expect(secondText).toContain('http://proxy/v3')
+  })
+
+  it('updates an existing she-proxy dsh default model and preserves malformed YAML', async () => {
+    const root = await home()
+    const path = join(root, '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, `- id: agent-default-model
+  config:
+    provider: she-proxy
+    model: old-model
+`, { mode: 0o600 })
+    await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'dsh', endpoint: 'http://proxy/v1', allowedModels: ['new-model'],
+    })
+    const parsed = parseYaml(await readFile(path, 'utf8')) as any[]
+    expect(parsed.find(entry => entry.id === 'agent-default-model').config).toEqual({
+      provider: 'she-proxy', model: 'new-model',
+    })
+
+    const malformed = '- id: llm-pi-ai\n  config: [\n'
+    await writeFile(path, malformed, { mode: 0o600 })
+    const result = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'dsh', endpoint: 'http://proxy/v2', allowedModels: ['new-model'],
+    })
+    expect(result.status).toBe('preserved')
+    expect(await readFile(path, 'utf8')).toBe(malformed)
   })
 
   it('writes a Kimi config.toml with an env-key provider and preserves an existing config', async () => {

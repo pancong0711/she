@@ -1,6 +1,6 @@
 {
   "name": "@she/control-plane",
-  "version": "0.3.49",
+  "version": "0.3.50",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

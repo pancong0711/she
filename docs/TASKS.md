@@ -67,7 +67,7 @@
 
 | ID | 任务 | 依赖 | 状态 | 验收 |
 |---|---|---|---|---|
-| T5.1 | dsh agent adapter（后置） | T2.4 | [ ] | adapter 契约测试 |
+| T5.1 | dsh agent adapter（后置） | T2.4 | [x] | command runtime adapter、managed model-proxy profile patch、真实 headless smoke |
 | T5.2 | 角色/调用关系/深度/fanout/预算策略 | T1.4 | [ ] | 策略负例测试 |
 | T5.3 | model proxy / secret boundary | T4.4 | [ ] | 凭据不落盘测试 |
 | T5.4 | 升级/回滚/审计与发布矩阵 | T4.5 | [ ] | 运维验收 |
@@ -126,7 +126,7 @@
 | T8.1 | Global readiness dashboard：companion/control/broker/proxy/credential/capability/sandbox/agent/task 聚合 | M6/T5.3 | [x] | 纯函数 readiness 测试 + PWA 深链 |
 | T8.2 | Sandbox repair 诊断/修复 API | T3.5/T5.3 | [x] | container/image/network/sidecar/token 诊断；安全 repair；测试 |
 | T8.3 | 预构建 Agent 镜像规范与 recipe 关联 | T6.16 | [x] | image ID/registry digest pin；recipe/version 标签校验；无 secret；runtime smoke |
-| T8.4 | dsh provider/profile patch overlay | T5.1/T8.3 | [ ] | patch 不覆盖用户 provider；真实 dsh smoke |
+| T8.4 | dsh provider/profile patch overlay | T5.1/T8.3 | [x] | YAML 局部 merge 不覆盖用户 provider/注释；真实 dsh headless model-proxy smoke |
 | T8.5 | OS keychain credential backend | T5.3 | [ ] | Linux Secret Service/macOS Keychain/Windows Credential Manager |
 | T8.6 | Unified Operational Health API | T8.1 | [x] | checks + remediation + target route |
 | T8.7 | Windows/macOS Docker Desktop 验收 | T3.7 | [ ] | lifecycle/proxy/workspace 真机矩阵 |
@@ -335,3 +335,4 @@
 - 2026-12-01：Sandbox container recreate：新增 broker `POST /v1/sandboxes/:name/recreate`、client/PWA“用当前镜像重建容器”，用于 image tag 重建后旧容器 rootfs 不更新的场景。仅允许 stopped sandbox；创建临时 replacement container，套用真实 home/workspace mounts，可选 `expectedBinary` 预检，随后 rename 旧容器为 backup、替换稳定容器名、成功后删除 backup；失败时恢复旧容器。model-proxy capability/token、credential 分配与持久数据保持不变。新增 rename runtime primitive、fake-Docker 正常/回滚测试；real-Docker E2E 验证 capability/token 保留、audit 与重启。Vitest 67 files / 312 tests。新增 `docs/SANDBOX-CONTAINER-RECREATE.md`。已发布 companion `v0.7.68-companion.1` / core `v0.3.47-core.1`；CI success，Pages success，在线 manifest 与 bundle SHA 已校验。
 - 2026-12-01：修复 model-proxy sandbox 的 Agent HTTP endpoint 不可达：Docker internal-only network 不发布端口且 rootless host 无法直连容器 internal IP，导致 sandbox running / agent starting / endpoint unavailable。model-proxy sidecar 升级 `0.2.0`，在 internal network 内把 `she-<sandbox>:<agent-port>` 通过 host UDS `<sandbox>/agent-runtime/agent.sock` 暴露给 control-plane；新增 `SandboxAgentRuntimeView.transport/socketPath`、OpenCode client fetch transport、sidecar UDS HTTP forwarder、Agent tunnel diagnostics/repair/recreate 逻辑。另修复 Agent disabled 语义：新增 `disabledByUser`，health 失败不再显示为“用户禁用”，PWA 启用/禁用按钮与诊断文案按真实原因区分。新增 bridge UDS test、control-plane Unix-socket runtime test、real-Docker model-proxy Agent `/api/info` tunnel 与 recreate token 保留验证。Vitest 67 files / 315 tests。新增 `docs/AGENT-HTTP-TUNNEL.md`。已发布 companion `v0.7.69-companion.1` / core `v0.3.48-core.1`；CI success，Pages success，在线 manifest 与 bundle SHA 已校验。
 - 2026-12-01：完成 T8.3：预构建 Agent 镜像 identity pin（local image ID + 可选 repository digest）、`she.agent.id/version/binary/install-prefix` 标签校验、broker `/v1/images/agent-check` compatible/issues 结果、SandboxSpec.agentImage 创建/重建绑定、SandboxView.agentImage 版本视图、PWA 创建自动 pin 与重建显式 pin，以及 real-Docker image matrix identity assertions。
+- 2026-12-01：完成 T5.1/T8.4：dsh headless model-proxy profile patch。broker 使用 YAML document 局部 merge `/home/agent/.dsh/profiles/headless/cordis.patch.yml`，只管理 `llm-pi-ai.providers.she-proxy` 和缺失的 `agent-default-model`，保留用户其他 provider、注释与未知插件；`preserved` fail-closed；dsh driver 诊断展示 profile patch 状态。真实 Docker 发现并修复主容器 `/tmp` 的 `noexec` 导致 dsh native-addon loader 失败的问题。新增 `pnpm e2e:dsh-model-proxy`，真实 dsh `0.2.2-rc.5` headless 经 sidecar 调用 fake OpenAI 上游，验证 host key 注入且 sandbox 无 provider key/capability token。Vitest 68 files / 323 tests。

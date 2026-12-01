@@ -2,7 +2,7 @@
 
 > 日期：2026-12-01
 > 当前发布基线：Companion `0.7.70` / Core `0.3.49`
-> 当前质量基线：67 test files / 318 tests；real rootless Docker E2E
+> 当前质量基线：68 test files / 323 tests；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 
 ## 1. 当前项目判断
@@ -80,14 +80,15 @@ PWA / CLI / Gateway
 - npm postinstall 受控 `--allow-scripts`、Kimi/Pi model-proxy provider writers、OpenAI/DeepSeek env aliases；
 - real-Docker Agent image matrix：opencode/dsh/pi/kimi/qwen/zcode；Hermes/ZCode 限制明确化。
 - 预构建 Agent 镜像 image ID/repository digest pin、recipe/version label 校验、sandbox 版本绑定与 PWA pin 流程。
+- dsh headless profile 的 managed model-proxy YAML merge、真实 dsh headless smoke，以及主容器 `/tmp` exec 修正。
 
 后续：
 
-1. dsh provider/profile patch 管理（优先使用 `--patch` overlay）；
-2. Hermes/Pi/ZCode 真实 runtime smoke；
-3. Agent 安装/升级/回滚历史视图；
-4. 长 dataRoot 的 Agent UDS short-path fallback；
-5. recipe→image 的 registry push/provenance 与 CI artifact 发布。
+1. Hermes/Pi/ZCode 真实 runtime smoke；
+2. Agent 安装/升级/回滚历史视图；
+3. 长 dataRoot 的 Agent UDS short-path fallback；
+4. recipe→image 的 registry push/provenance 与 CI artifact 发布；
+5. dsh 原生 session resume / streaming transport 评估。
 
 ### C. 模型访问与安全（P1）
 
@@ -211,8 +212,8 @@ Pages success
 
 ## 5. 当前最近 5 项
 
-1. dsh provider/profile patch overlay + 真实 dsh smoke；
-2. 长 dataRoot 的 Agent UDS short-path fallback；
-3. OS keychain credential backend；
-4. PWA browser E2E 与可访问性基线；
+1. 长 dataRoot 的 Agent UDS short-path fallback；
+2. OS keychain credential backend；
+3. PWA browser E2E 与可访问性基线；
+4. Hermes/Pi/ZCode 真实 runtime smoke；
 5. Windows/macOS Docker Desktop 验收任务单。

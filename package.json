@@ -30,7 +30,8 @@
     "store:restore": "node scripts/restore-store.mjs",
     "model-proxy:sidecar-image": "bash scripts/build-model-proxy-sidecar.sh",
     "e2e:model-proxy": "node scripts/e2e-model-proxy.mjs",
-    "e2e:agent-images": "node scripts/e2e-agent-images.mjs"
+    "e2e:agent-images": "node scripts/e2e-agent-images.mjs",
+    "e2e:dsh-model-proxy": "node scripts/e2e-dsh-model-proxy.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

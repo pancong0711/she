@@ -167,7 +167,12 @@ export function buildDockerRunArgs(spec: DockerContainerSpec): string[] {
     '--mount', bindMountArg(spec.outboxPath, '/outbox', false),
     '--mount', bindMountArg(spec.homePath, '/home/agent', false),
     '--mount', bindMountArg(spec.cachePath, '/cache', false),
-    '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m',
+    // The main container is the untrusted workload and must be able to run
+    // agent toolchains. Some Node agents (notably dsh's native-addon loader)
+    // materialize and dlopen helper binaries in os.tmpdir(); noexec there
+    // produces a false "no usable native binding" failure. /tmp remains an
+    // isolated, size-bounded tmpfs with nosuid and no-new-privileges.
+    '--tmpfs', '/tmp:rw,exec,nosuid,size=256m',
     '--label', `she.sandbox=${spec.sandboxName}`,
     '--label', `she.role=${spec.role}`,
   ]

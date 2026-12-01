@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "@she/protocol": "workspace:*",
-    "@she/sandbox-sdk": "workspace:*"
+    "@she/sandbox-sdk": "workspace:*",
+    "yaml": "2.8.1"
   },
   "devDependencies": {
     "@she/client": "workspace:*"
