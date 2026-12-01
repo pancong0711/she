@@ -31,6 +31,14 @@ request:  /compatible-mode/v1/chat/completions
 target:   https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
 ```
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.3.38-core.1
+target:  28dd2d6846924827d80095285d9a24dbccd56073
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text

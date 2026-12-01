@@ -48,6 +48,17 @@ https://opencode.ai/zen/v1
 OpenCode/Qwen 自动配置会使用包含 provider path 的 sidecar endpoint。capability 默认
 allowed path prefix 也会从 upstream pathname 推导，不再固定为 `/v1/`。
 
+## 发布状态
+
+```text
+companion release: https://github.com/pancong0711/she/releases/tag/v0.7.53-companion.1
+core release:      https://github.com/pancong0711/she/releases/tag/v0.3.38-core.1
+target commit:     28dd2d6846924827d80095285d9a24dbccd56073
+Pages manifests:   deployed
+online SHA:        companion/core verified
+PWA presets:       OpenCode Zen / DeepSeek / Aliyun / Zhipu / Kimi / custom verified
+```
+
 ## 发布产物
 
 ```text
