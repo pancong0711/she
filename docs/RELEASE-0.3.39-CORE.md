@@ -34,6 +34,14 @@ stopped model-proxy sandbox 再次 start 时：
 
 审计新增 `sandbox.model_proxy_token_repaired`。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.3.39-core.1
+target:  03fb19c3964562e2e0a6ce3b03c0e18d1be4d670
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text

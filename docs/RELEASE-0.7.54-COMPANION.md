@@ -48,6 +48,17 @@ Docker image 由 daemon 全局缓存复用：
 - sidecar 镜像首次本地构建后复用；
 - sandbox 的 home/cache/workspace 仍隔离。
 
+## 发布状态
+
+```text
+companion release: https://github.com/pancong0711/she/releases/tag/v0.7.54-companion.1
+core release:      https://github.com/pancong0711/she/releases/tag/v0.3.39-core.1
+target commit:     03fb19c3964562e2e0a6ce3b03c0e18d1be4d670
+Pages manifests:   deployed
+online SHA:        companion/core verified
+PWA asset:         OpenCode Go / x-opencode-session / header editor verified
+```
+
 ## 发布产物
 
 ```text
