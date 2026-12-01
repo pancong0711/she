@@ -138,6 +138,25 @@ describe('Docker CLI image acquisition', () => {
     expect(events.at(-1)).toBe('done')
   })
 
+  it('returns bounded container logs from stdout and stderr', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-logs-'))
+    cleanup.push(root)
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh
+if [ "$1" = logs ]; then
+  echo "stdout line"
+  echo "stderr line" >&2
+  exit 0
+fi
+exit 0
+`)
+    await chmod(fakeDocker, 0o755)
+    const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+    await expect(runtime.logs('she-test', 100)).resolves.toEqual({
+      lines: ['stdout line', 'stderr line'], truncated: false,
+    })
+  })
+
   it('checks an image for an agent binary in a no-network throwaway container', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-agent-check-'))
     cleanup.push(root)

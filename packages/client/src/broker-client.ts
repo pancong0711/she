@@ -9,6 +9,7 @@ import type {
   SandboxExecRequest,
   SandboxExecResult,
   SandboxImagePullEvent,
+  SandboxLogView,
   SandboxMessageReceipt,
   SandboxMessageRequest,
   SandboxModelProxyAssignmentRequest,
@@ -209,6 +210,11 @@ export class SandboxBrokerClient {
       'DELETE',
       `/v1/sandboxes/${encodeURIComponent(name)}?preserveData=${String(options.preserveData)}`,
     ), 'destroy')
+  }
+
+  async logs(name: string, tail = 200): Promise<SandboxLogView> {
+    const safeTail = Math.max(1, Math.min(1_000, Math.trunc(tail)))
+    return unwrapResult(await this.requestJson<unknown>('GET', `/v1/sandboxes/${encodeURIComponent(name)}/logs?tail=${String(safeTail)}`), 'logs')
   }
 
   async stats(name: string): Promise<SandboxStats | undefined> {

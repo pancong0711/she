@@ -88,6 +88,11 @@ class FakeDocker implements DockerRuntime {
     return this.images.has(image)
   }
 
+  async logs(containerName: string, tail: number): Promise<{ readonly lines: readonly string[]; readonly truncated: boolean }> {
+    this.calls.push(`logs:${containerName}:${String(tail)}`)
+    return { lines: ['bootstrap failed', 'npm ERR! test failure'], truncated: false }
+  }
+
   async checkImageBinary(image: string, binary: string): Promise<{ readonly available: boolean; readonly detail?: string }> {
     this.calls.push(`image-check:${image}:${binary}`)
     return this.images.has(image)
@@ -490,6 +495,18 @@ describe('sandbox broker service', () => {
     await expect(readFile(tokenFile!, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('returns bounded container logs for explicit diagnostics', async () => {
+    const { service, docker } = await harness()
+    await service.create(sandboxSpec('sbx-log-test'))
+    await expect(service.logs('sbx-log-test', 20)).resolves.toMatchObject({
+      name: 'sbx-log-test',
+      lines: ['bootstrap failed', 'npm ERR! test failure'],
+      truncated: false,
+    })
+    expect(docker.calls).toContain('logs:she-sbx-log-test:20')
+    await expect(service.logs('missing', 20)).rejects.toMatchObject({ code: 'not_found' })
+  })
+
   it('checks an image for an agent binary without starting the agent network', async () => {
     const { service, docker } = await harness()
     await expect(service.checkAgentImage({ image: 'she-opencode:test', binary: 'opencode' })).resolves.toMatchObject({
@@ -741,6 +758,9 @@ describe('sandbox broker service', () => {
     expect(events.at(-1)).toBe('done')
     const execResult = await client.exec('sbx-0001', { command: ['sh', '-lc', 'echo via-socket'], cwd: '/workspace' })
     expect(execResult.exitCode).toBe(0)
+    await expect(client.logs('sbx-0001', 20)).resolves.toMatchObject({
+      name: 'sbx-0001', lines: ['bootstrap failed', 'npm ERR! test failure'],
+    })
     expect((await client.stop('sbx-0001')).status).toBe('stopped')
     expect((await client.start('sbx-0001')).status).toBe('running')
     expect((await client.restart('sbx-0001')).status).toBe('running')

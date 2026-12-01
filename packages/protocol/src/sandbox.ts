@@ -266,6 +266,13 @@ export interface SandboxAgentImageCheckResult {
   readonly checkedAt: number
 }
 
+export interface SandboxLogView {
+  readonly name: string
+  readonly lines: readonly string[]
+  readonly truncated: boolean
+  readonly collectedAt: number
+}
+
 export interface SandboxStats {
   readonly name: string
   readonly cpuPercent?: number

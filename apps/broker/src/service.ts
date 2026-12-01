@@ -20,6 +20,7 @@ import type {
   SandboxModelProxyHealthView,
   SandboxProviderHealth,
   SandboxImagePullEvent,
+  SandboxLogView,
   SandboxSpec,
   SandboxStats,
   SandboxView,
@@ -322,6 +323,19 @@ export class SandboxBrokerService implements SandboxProvider {
       available: result.available,
       ...(result.detail === undefined ? {} : { detail: result.detail }),
       checkedAt: this.now(),
+    }
+  }
+
+  /** Returns bounded container logs for an explicit local diagnostic request. */
+  async logs(name: string, tail = 200): Promise<SandboxLogView> {
+    const record = this.requireRecord(name)
+    const safeTail = Number.isSafeInteger(tail) && tail > 0 ? Math.min(tail, 1_000) : 200
+    const result = await this.options.docker.logs(record.containerName, safeTail)
+    return {
+      name,
+      lines: result.lines,
+      truncated: result.truncated,
+      collectedAt: this.now(),
     }
   }
 

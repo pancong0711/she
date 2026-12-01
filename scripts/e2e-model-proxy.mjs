@@ -124,7 +124,7 @@ try {
     agentId: 'opencode',
     image: sandboxImage,
     networkMode: 'model-proxy',
-    command: ['sleep', 'infinity'],
+    command: ['sh', '-lc', 'echo boot-ok; exec sleep infinity'],
     modelProxy: {
       provider: 'opencode-go',
       credentialId: 'opencode-go-main',
@@ -136,6 +136,8 @@ try {
     },
   })
 
+  const sandboxLogs = await service.logs(sandboxName, 20)
+  if (!sandboxLogs.lines.some(line => line.includes('boot-ok'))) throw new Error('sandbox log diagnostics did not return the container startup log')
   const openCodeConfig = await service.exec(sandboxName, {
     command: ['cat', '/home/agent/.config/opencode/opencode.jsonc'],
     cwd: '/tmp',
@@ -263,6 +265,7 @@ try {
     sidecarImage,
     sidecarWasCached,
     agentImageProbe: { node: agentImageProbe.available, missingBinary: missingBinaryProbe.available },
+    logDiagnostics: 'boot-ok',
     usageBeforeRotate,
     usageAfterRotate,
     usageAfterAssign,

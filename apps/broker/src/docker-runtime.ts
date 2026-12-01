@@ -92,6 +92,7 @@ export interface DockerRuntime {
   hasImage(image: string): Promise<boolean>
   buildImage(spec: DockerImageBuildSpec): Promise<void>
   checkImageBinary(image: string, binary: string): Promise<{ readonly available: boolean; readonly detail?: string }>
+  logs(containerName: string, tail: number): Promise<{ readonly lines: readonly string[]; readonly truncated: boolean }>
   pull(image: string, onEvent?: (event: SandboxImagePullEvent) => void): Promise<DockerImagePullResult>
   inspect(containerName: string): Promise<DockerInspectResult>
   stats(containerName: string): Promise<SandboxStats | undefined>
@@ -288,6 +289,21 @@ export class DockerCliRuntime implements DockerRuntime {
       return { available: true }
     } catch (error) {
       return { available: false, detail: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  async logs(containerName: string, tail: number): Promise<{ readonly lines: readonly string[]; readonly truncated: boolean }> {
+    try {
+      const { stdout, stderr } = await execFileAsync(this.dockerBin, ['logs', '--tail', String(tail), containerName], {
+        timeout: 15_000,
+        maxBuffer: 2 * 1024 * 1024,
+        encoding: 'utf8',
+      })
+      const text = `${String(stdout)}${String(stderr)}`.replace(/\r/g, '')
+      const lines = text.split('\n').filter(line => line !== '')
+      return { lines: lines.slice(-tail), truncated: lines.length > tail }
+    } catch (error) {
+      throw new BrokerError('docker_failed', `docker logs failed: ${dockerErrorDetail(error)}`)
     }
   }
 

@@ -217,6 +217,16 @@ export class BrokerServer {
           jsonWrite(response, 200, resultOk(await this.service.restart(name)))
           return
         }
+        if (parts.length === 4 && parts[3] === 'logs' && request.method === 'GET') {
+          const rawTail = url.searchParams.get('tail')
+          const tail = rawTail === null ? 200 : Number(rawTail)
+          if (!Number.isSafeInteger(tail) || tail < 1 || tail > 1_000) {
+            jsonWrite(response, 400, resultErr('tail must be an integer between 1 and 1000'))
+            return
+          }
+          jsonWrite(response, 200, resultOk(await this.service.logs(name, tail)))
+          return
+        }
         if (parts.length === 4 && parts[3] === 'exec' && request.method === 'POST') {
           const body = await readJson(request, this.maxBodyBytes)
           jsonWrite(response, 200, resultOk(await this.service.exec(name, body as unknown as import('@she/protocol').SandboxExecRequest)))

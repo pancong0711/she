@@ -7,6 +7,7 @@ import type {
   SandboxPreferencesResponse,
   SandboxSpec,
   SandboxModelProxyAuditEventView,
+  SandboxLogView,
   SandboxModelProxyHealthView,
   SandboxStats,
   SandboxView,
@@ -24,6 +25,7 @@ import {
   loadSandboxAgentRecipes,
   loadSandboxModelProxyAudit,
   loadSandboxPreferences,
+  loadSandboxLogs,
   loadSandboxes,
   loadSandboxStats,
   loadWorkspaces,
@@ -74,6 +76,9 @@ const sandboxBootstrapStates = ref<Record<string, { state: 'installing' | 'verif
 const sandboxModelProxyHealth = ref<Record<string, SandboxModelProxyHealthView>>({})
 const sandboxModelProxyAudit = ref<Record<string, readonly SandboxModelProxyAuditEventView[]>>({})
 const sandboxModelProxyAuditOpen = ref<Record<string, boolean>>({})
+const sandboxLogs = ref<Record<string, SandboxLogView>>({})
+const sandboxLogsOpen = ref<Record<string, boolean>>({})
+const loadingSandboxLogs = ref('')
 const loadingModelProxyAudit = ref('')
 const loadingStats = ref('')
 let modelProxyHealthTimer: ReturnType<typeof setInterval> | undefined
@@ -715,6 +720,22 @@ async function refreshAllModelProxyHealth(): Promise<void> {
   sandboxModelProxyHealth.value = next
 }
 
+async function toggleSandboxLogs(sandbox: SandboxView): Promise<void> {
+  const open = sandboxLogsOpen.value[sandbox.name] === true
+  sandboxLogsOpen.value = { ...sandboxLogsOpen.value, [sandbox.name]: !open }
+  if (open || loadingSandboxLogs.value !== '') return
+  loadingSandboxLogs.value = sandbox.name
+  sandboxError.value = ''
+  try {
+    const logs = await loadSandboxLogs(sandbox.name, 200)
+    sandboxLogs.value = { ...sandboxLogs.value, [sandbox.name]: logs }
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    loadingSandboxLogs.value = ''
+  }
+}
+
 async function loadStats(name: string): Promise<void> {
   loadingStats.value = name
   try {
@@ -1035,6 +1056,16 @@ onBeforeUnmount(() => {
                 Model proxy 已解绑 API key；sandbox 在 Model Access 中重新分配 key 前不会获得模型访问。
               </p>
               <p v-if="sandbox.lastError" class="error-text small-note">Last container error: {{ sandbox.lastError }}</p>
+              <div v-if="sandboxLogsOpen[sandbox.name]" class="sandbox-audit-panel">
+                <div class="section-head">
+                  <strong>容器日志（最近 200 行）</strong>
+                  <button class="secondary" :disabled="loadingSandboxLogs !== ''" @click="toggleSandboxLogs(sandbox)">
+                    {{ loadingSandboxLogs === sandbox.name ? '读取中…' : '刷新日志' }}
+                  </button>
+                </div>
+                <p class="muted small-note">日志仅在本机 PWA 显示，不写入 event、artifact 或 audit。</p>
+                <pre v-if="sandboxLogs[sandbox.name]" class="small-note"><code>{{ sandboxLogs[sandbox.name]?.lines.join('\n') || '(no logs)' }}</code></pre>
+              </div>
               <p v-if="sandboxModelProxyHealth[sandbox.name]" :class="sandboxModelProxyHealth[sandbox.name]?.ok ? 'success-text small-note' : 'warn-text small-note'">
                 Proxy health: <b>{{ sandboxModelProxyHealth[sandbox.name]?.ok ? 'ok' : 'failed' }}</b>
                 · capability/host proxy 端到端检查
@@ -1092,6 +1123,9 @@ onBeforeUnmount(() => {
                 </button>
                 <button v-if="sandbox.modelProxy" class="secondary" @click="toggleModelProxyAudit(sandbox)">
                   {{ sandboxModelProxyAuditOpen[sandbox.name] ? '收起变更记录' : '查看变更记录' }}
+                </button>
+                <button class="secondary" @click="toggleSandboxLogs(sandbox)">
+                  {{ sandboxLogsOpen[sandbox.name] ? '收起日志' : '查看容器日志' }}
                 </button>
                 <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxDelete(sandbox)">删除 Sandbox</button>
               </div>

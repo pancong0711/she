@@ -81,6 +81,19 @@ docker restart
 - 不删除数据；
 - 不改变镜像和主命令。
 
+### 容器日志诊断
+
+Sandbox 卡片提供“查看容器日志”按钮，按需读取最近 200 行：
+
+```text
+GET /v1/sandboxes/:name/logs?tail=200
+```
+
+- 日志只在本地 PWA 显示；
+- 不写入 event、artifact 或 audit；
+- 用于定位 bootstrap/npm/agent 启动失败；
+- tail 范围 1–1000。
+
 ### 容错诊断
 
 SandboxView 会暴露最近一次容器级错误：

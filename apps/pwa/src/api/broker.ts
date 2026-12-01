@@ -7,6 +7,7 @@ import type {
   SandboxExecRequest,
   SandboxExecResult,
   SandboxImagePullEvent,
+  SandboxLogView,
   SandboxModelProxyAssignmentRequest,
   SandboxModelProxyAuditEventView,
   SandboxModelProxyHealthView,
@@ -18,6 +19,7 @@ import { apiBase, brokerBase, getJson, getResult, localActionHeaders, mutateResu
 
 export type {
   SandboxAgentImageCheckRequest,
+  SandboxLogView,
   SandboxAgentImageCheckResult,
   SandboxModelProxyAssignmentRequest,
   SandboxModelProxyAuditEventView,
@@ -253,6 +255,11 @@ export async function loadSandboxAgentRecipes(signal?: AbortSignal): Promise<rea
   const payload = await getJson<{ ok: boolean; value?: readonly SandboxAgentRecipe[]; error?: { message?: string } }>('/api/sandbox/agent-recipes', signal)
   if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'sandbox agent recipes unavailable')
   return payload.value
+}
+
+export async function loadSandboxLogs(name: string, tail = 200, signal?: AbortSignal): Promise<SandboxLogView> {
+  const safeTail = Math.max(1, Math.min(1_000, Math.trunc(tail)))
+  return await getResult<SandboxLogView>(`${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/logs?tail=${String(safeTail)}`, signal)
 }
 
 export async function loadSandboxStats(name: string, signal?: AbortSignal): Promise<SandboxStats | undefined> {
