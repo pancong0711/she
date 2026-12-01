@@ -43,7 +43,9 @@ try {
   await docker(['image', 'inspect', sandboxImage])
   const sidecarWasCached = await docker(['image', 'inspect', sidecarImage]).then(() => true).catch(() => false)
 
+  const upstreamPaths = []
   upstream = createServer(async (request, response) => {
+    upstreamPaths.push(new URL(request.url ?? '/', 'http://upstream.invalid').pathname)
     for await (const _chunk of request) { /* drain */ }
     response.writeHead(200, { 'content-type': 'application/json' })
     response.end(JSON.stringify({
@@ -120,7 +122,7 @@ try {
     modelProxy: {
       provider: 'openai',
       credentialId: 'openai-main',
-      upstreamBaseUrl: `http://127.0.0.1:${String(address.port)}`,
+      upstreamBaseUrl: `http://127.0.0.1:${String(address.port)}/compatible-mode/v1`,
       allowedModels: ['gpt-test'],
       maxTotalTokens: 100,
       maxEstimatedCostUsd: 0.001,
@@ -132,8 +134,10 @@ try {
     cwd: '/tmp',
     timeoutMs: 5_000,
   })
-  if (openCodeConfig.exitCode !== 0 || !openCodeConfig.stdout.includes('SHE_MODEL_PROXY_API_KEY')) {
-    throw new Error('OpenCode provider config was not generated')
+  if (openCodeConfig.exitCode !== 0
+    || !openCodeConfig.stdout.includes('SHE_MODEL_PROXY_API_KEY')
+    || !openCodeConfig.stdout.includes('/compatible-mode/v1')) {
+    throw new Error('OpenCode provider config was not generated with the provider base path')
   }
 
   const userJsonc = `{
@@ -162,7 +166,7 @@ try {
         '-H', 'authorization: Bearer sandbox-placeholder',
         '-H', 'content-type: application/json',
         '-d', '{"model":"gpt-test"}',
-        `http://she-${sandboxName}-model-proxy:8080/v1/chat/completions`,
+        `http://she-${sandboxName}-model-proxy:8080/compatible-mode/v1/chat/completions`,
       ],
       cwd: '/tmp',
       timeoutMs: 10_000,
@@ -192,7 +196,7 @@ try {
     || !mergedJsonc.stdout.includes('// existing provider comment')
     || !mergedJsonc.stdout.includes('"other"')
     || !mergedJsonc.stdout.includes('"she-proxy"')
-    || !mergedJsonc.stdout.includes('http://she-' + sandboxName + '-model-proxy:8080/v1')) {
+    || !mergedJsonc.stdout.includes('http://she-' + sandboxName + '-model-proxy:8080/compatible-mode/v1')) {
     throw new Error('OpenCode JSONC merge did not preserve comments or the managed provider')
   }
   const tokenAfterAssign = (await readFile(tokenPath, 'utf8')).trim()
@@ -203,6 +207,9 @@ try {
   const audit = await service.modelProxyAudit(sandboxName, 20)
   const centralAudit = await service.modelProxyAuditAll(20)
 
+  if (upstreamPaths.some(path => path !== '/compatible-mode/v1/chat/completions')) {
+    throw new Error(`provider base path was not preserved: ${upstreamPaths.join(', ')}`)
+  }
   if (first.auth !== 'Bearer sk-e2e-provider-key') throw new Error('first request did not inject provider key')
   if (second.auth !== 'Bearer sk-e2e-provider-key') throw new Error('rotated request did not inject provider key')
   if (third.auth !== 'Bearer sk-e2e-openrouter-key') throw new Error('rebind request did not inject the assigned provider key')
@@ -231,6 +238,7 @@ try {
     credentialAssign: { provider: 'openrouter', credentialId: 'openrouter-team', tokenPreserved: true },
     openCodeConfig: 'generated',
     openCodeJsoncMerge: 'comments-preserved',
+    providerPath: '/compatible-mode/v1',
     modelProxyAuditEvents: auditTypes,
     centralModelProxyAuditEvents: centralAudit.filter(event => event.sandboxName === sandboxName).map(event => event.type),
     health,

@@ -13,8 +13,18 @@ export function modelProxyTokenPath(root: string): string {
   return join(root, 'model-proxy', 'token')
 }
 
-export function modelProxyEndpoint(sandboxName: string, port = 8080): string {
-  return `http://${modelProxyContainerName(sandboxName)}:${String(port)}/v1`
+export function modelProxyAgentPath(upstreamBaseUrl: string | undefined): string {
+  if (upstreamBaseUrl === undefined) return '/v1'
+  try {
+    const pathname = new URL(upstreamBaseUrl).pathname.replace(/\/+$/, '')
+    return pathname === '' || pathname === '/' ? '/v1' : pathname
+  } catch {
+    return '/v1'
+  }
+}
+
+export function modelProxyEndpoint(sandboxName: string, port = 8080, upstreamBaseUrl?: string): string {
+  return `http://${modelProxyContainerName(sandboxName)}:${String(port)}${modelProxyAgentPath(upstreamBaseUrl)}`
 }
 
 export function assertModelProxySpec(spec: SandboxSpec): void {

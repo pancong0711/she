@@ -243,6 +243,11 @@ function hasUnsafePathEncoding(value: string): boolean {
     || /%2e|%2f|%5c/i.test(value)
 }
 
+function defaultPathPrefixForUpstream(upstream: URL): string {
+  const pathname = upstream.pathname.replace(/\/+$/, '')
+  return pathname === '' || pathname === '/' ? '/v1/' : `${pathname}/`
+}
+
 function normalizePathPrefixes(value: readonly string[] | undefined): readonly string[] {
   const prefixes = value ?? ['/v1/']
   if (prefixes.length === 0) throw new Error('allowedPathPrefixes must not be empty')
@@ -469,7 +474,7 @@ export class ModelProxyCapabilityManager {
       provider,
       credentialId,
       upstreamBaseUrl: upstream.toString().replace(/\/+$/, ''),
-      allowedPathPrefixes: normalizePathPrefixes(input.allowedPathPrefixes),
+      allowedPathPrefixes: normalizePathPrefixes(input.allowedPathPrefixes ?? [defaultPathPrefixForUpstream(upstream)]),
       ...(allowedModels === undefined ? {} : { allowedModels }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),

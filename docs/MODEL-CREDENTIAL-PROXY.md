@@ -405,6 +405,26 @@ sidecar endpoint 还通过 sandbox 内的非 secret binding 暴露：
 
 安全审计与修复记录见 `docs/CODE-AUDIT-2026-12-01.md`。
 
+### 6.3.0 Provider Base URL 与路径
+
+`upstreamBaseUrl` 可以包含 provider API 路径前缀，例如：
+
+```text
+https://api.deepseek.com/v1
+https://dashscope.aliyuncs.com/compatible-mode/v1
+https://open.bigmodel.cn/api/paas/v4
+https://api.moonshot.cn/v1
+```
+
+broker 会把该 pathname 同步到 sandbox sidecar endpoint：
+
+```text
+http://she-<sandbox>-model-proxy:8080<provider-path>
+```
+
+因此 OpenCode/Qwen 调用 `/chat/completions` 时会形成正确的 provider URL。PWA 提供
+OpenCode Zen / DeepSeek / 阿里云 / 智谱 / Kimi / OpenAI 预设，也允许手动输入自定义 Base URL。
+
 ### 6.3.1 费用估算与 USD 软预算
 
 通过 `$SHE_MODEL_PROXY_PRICES`（默认 `$SHE_STATE_HOME/model-proxy/prices.json`）加载 provider/model 价格表：

@@ -470,7 +470,7 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(usesModelProxy
           ? {
               environment: modelProxyEnvironment({
-                endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+                endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
                 ...(spec.modelProxy === undefined ? {} : { provider: spec.modelProxy.provider, credentialId: spec.modelProxy.credentialId }),
                 ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
               }),
@@ -497,7 +497,7 @@ export class SandboxBrokerService implements SandboxProvider {
           labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
         })
         await writeModelProxyBinding(paths.home, {
-          endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+          endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
           ...(spec.modelProxy === undefined ? {} : { provider: spec.modelProxy.provider, credentialId: spec.modelProxy.credentialId }),
           ...(issuedCapability === undefined ? {} : { capabilityId: issuedCapability.capabilityId }),
           ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
@@ -506,7 +506,7 @@ export class SandboxBrokerService implements SandboxProvider {
           modelProxyAgentConfig = await configureAgentForModelProxy({
             homeRoot: paths.home,
             agentKind: spec.agentRuntime?.kind ?? spec.agentId,
-            endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+            endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
             ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
           })
         }
@@ -730,7 +730,7 @@ export class SandboxBrokerService implements SandboxProvider {
       }
       await this.store.save(this.registry)
       const binding = {
-        endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+        endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, nextModelProxy.upstreamBaseUrl),
         provider: nextModelProxy.provider,
         credentialId: nextModelProxy.credentialId,
         capabilityId: record.modelProxyCapabilityId,
@@ -778,7 +778,7 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(previous.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: previous.maxEstimatedCostUsd }),
       }).catch(() => undefined)
       await writeModelProxyBinding(record.paths.home, {
-        endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+        endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, previous.upstreamBaseUrl),
         provider: previous.provider,
         credentialId: previous.credentialId,
         capabilityId: record.modelProxyCapabilityId,
@@ -1046,7 +1046,7 @@ export class SandboxBrokerService implements SandboxProvider {
       })(),
       ...(record.spec.networkMode !== 'model-proxy' ? {} : {
         modelProxy: {
-          endpoint: modelProxyEndpoint(record.name, this.options.modelProxy?.sidecarPort),
+          endpoint: modelProxyEndpoint(record.name, this.options.modelProxy?.sidecarPort, record.spec.modelProxy?.upstreamBaseUrl),
           sidecarName: modelProxyContainerName(record.name),
           state: proxyRunning ? 'running' as const : proxyInspect?.state === 'stopped' ? 'stopped' as const : 'unreachable' as const,
           ...(record.modelProxyCapabilityId === undefined ? {} : { capabilityId: record.modelProxyCapabilityId }),

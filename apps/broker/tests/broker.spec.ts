@@ -8,6 +8,7 @@ import type { SandboxExecRequest, SandboxExecResult, SandboxSpec } from '@she/pr
 import {
   BrokerServer,
   SandboxBrokerService,
+  modelProxyEndpoint,
   resolveBrokerConfig,
   type DockerContainerSpec,
   type DockerInspectResult,
@@ -244,6 +245,17 @@ describe('sandbox broker configuration', () => {
     expect(config.modelProxySidecarBaseImage).toBe('she-sandbox-node:24.04')
     expect(config.controlSocketPath).toBe('/run/she/control.sock')
     expect(config.controlTokenFile).toBe('/srv/she/config/token')
+  })
+})
+
+describe('model proxy endpoint paths', () => {
+  it('keeps provider base paths on the sidecar endpoint', () => {
+    expect(modelProxyEndpoint('sbx-test', 8080, 'https://api.openai.com')).toBe('http://she-sbx-test-model-proxy:8080/v1')
+    expect(modelProxyEndpoint('sbx-test', 8080, 'https://api.openai.com/v1')).toBe('http://she-sbx-test-model-proxy:8080/v1')
+    expect(modelProxyEndpoint('sbx-test', 8080, 'https://dashscope.aliyuncs.com/compatible-mode/v1'))
+      .toBe('http://she-sbx-test-model-proxy:8080/compatible-mode/v1')
+    expect(modelProxyEndpoint('sbx-test', 8080, 'https://open.bigmodel.cn/api/paas/v4'))
+      .toBe('http://she-sbx-test-model-proxy:8080/api/paas/v4')
   })
 })
 

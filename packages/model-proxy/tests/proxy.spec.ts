@@ -13,10 +13,12 @@ afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) }
 async function upstreamServer(options: {
   readonly usage?: { readonly prompt_tokens: number; readonly completion_tokens: number; readonly total_tokens: number }
   readonly sse?: boolean
-} = {}): Promise<{ url: string; seenAuth: string[]; close: () => Promise<void> }> {
+} = {}): Promise<{ url: string; seenAuth: string[]; seenPaths: string[]; close: () => Promise<void> }> {
   const seenAuth: string[] = []
+  const seenPaths: string[] = []
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     seenAuth.push(String(request.headers.authorization ?? ''))
+    seenPaths.push(new URL(request.url ?? '/', 'http://upstream.invalid').pathname)
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
     const raw = Buffer.concat(chunks).toString('utf8')
@@ -46,6 +48,7 @@ async function upstreamServer(options: {
   return {
     url: `http://127.0.0.1:${String(address.port)}`,
     seenAuth,
+    seenPaths,
     close: () => new Promise<void>((resolvePromise, rejectPromise) => server.close(error => error === undefined ? resolvePromise() : rejectPromise(error))),
   }
 }
@@ -84,6 +87,33 @@ describe('HostModelProxy', () => {
     expect(JSON.stringify(payload)).not.toContain(capability.token)
     expect(upstream.seenAuth).toEqual(['Bearer sk-real-provider-secret'])
     expect(audit).toEqual([`sbx-main:200:${new URL(upstream.url).host}`])
+  })
+
+  it('keeps provider base paths in agent endpoints and forwards the matching request path', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'aliyun-main', provider: 'aliyun', secret: 'sk-aliyun-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-aliyun', provider: 'aliyun', credentialId: 'aliyun-main',
+      upstreamBaseUrl: `${upstream.url}/compatible-mode/v1`,
+      allowedModels: ['qwen-test'],
+    })
+    expect(capability.capability.allowedPathPrefixes).toEqual(['/compatible-mode/v1/'])
+    const response = await fetch(`${proxy.url}/compatible-mode/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen-test' }),
+    })
+    expect(response.status).toBe(200)
+    expect(upstream.seenPaths).toEqual(['/compatible-mode/v1/chat/completions'])
+    expect(upstream.seenAuth).toEqual(['Bearer sk-aliyun-secret'])
   })
 
   it('persists only token hashes and restores capabilities after restart', async () => {

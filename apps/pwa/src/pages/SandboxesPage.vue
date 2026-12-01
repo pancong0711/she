@@ -89,7 +89,8 @@ const sandboxDraft = ref({
   command: 'sleep infinity',
   workspaceAuthorizationId: '',
   modelProxyCredentialId: '',
-  modelProxyUpstream: 'https://api.openai.com',
+  modelProxyUpstream: 'https://api.openai.com/v1',
+  modelProxyUpstreamPreset: 'openai',
   modelProxyModels: '',
   modelProxyMaxRequests: 1000,
   modelProxyMaxTotalTokens: 0,
@@ -113,21 +114,48 @@ const selectedSandboxAgentRecipe = computed(() => sandboxAgentRecipes.value.find
 const selectedSandboxModelProxyCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId))
 
-const MODEL_PROXY_UPSTREAM_PRESETS: Readonly<Record<string, string>> = {
-  openai: 'https://api.openai.com',
-  anthropic: 'https://api.anthropic.com',
-  openrouter: 'https://openrouter.ai/api',
-  deepseek: 'https://api.deepseek.com',
+const MODEL_PROXY_UPSTREAM_OPTIONS = [
+  { id: 'opencode', label: 'OpenCode Zen', url: 'https://opencode.ai/zen/v1' },
+  { id: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
+  { id: 'aliyun', label: '阿里云 DashScope（OpenAI compatible）', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { id: 'zhipu', label: '智谱 GLM', url: 'https://open.bigmodel.cn/api/paas/v4' },
+  { id: 'kimi', label: 'Kimi / Moonshot', url: 'https://api.moonshot.cn/v1' },
+  { id: 'openai', label: 'OpenAI', url: 'https://api.openai.com/v1' },
+  { id: 'custom', label: '自定义（手动输入）', url: '' },
+] as const
+
+const MODEL_PROXY_CREDENTIAL_PRESETS: Readonly<Record<string, string>> = {
+  opencode: 'opencode',
+  deepseek: 'deepseek',
+  aliyun: 'aliyun',
+  dashscope: 'aliyun',
+  zhipu: 'zhipu',
+  bigmodel: 'zhipu',
+  kimi: 'kimi',
+  moonshot: 'kimi',
+  openai: 'openai',
 }
 
 function applyModelProxyCredentialPreset(): void {
   const credential = selectedSandboxModelProxyCredential.value
-  const preset = credential === undefined ? undefined : MODEL_PROXY_UPSTREAM_PRESETS[credential.provider.toLowerCase()]
+  const presetId = credential === undefined ? undefined : MODEL_PROXY_CREDENTIAL_PRESETS[credential.provider.toLowerCase()]
+  const preset = MODEL_PROXY_UPSTREAM_OPTIONS.find(option => option.id === presetId)
   if (preset === undefined) return
-  const current = sandboxDraft.value.modelProxyUpstream.trim()
-  if (current === '' || Object.values(MODEL_PROXY_UPSTREAM_PRESETS).includes(current)) {
-    sandboxDraft.value = { ...sandboxDraft.value, modelProxyUpstream: preset }
+  sandboxDraft.value = {
+    ...sandboxDraft.value,
+    modelProxyUpstreamPreset: preset.id,
+    ...(preset.url === '' ? {} : { modelProxyUpstream: preset.url }),
   }
+}
+
+function applyModelProxyUpstreamPreset(): void {
+  const preset = MODEL_PROXY_UPSTREAM_OPTIONS.find(option => option.id === sandboxDraft.value.modelProxyUpstreamPreset)
+  if (preset === undefined || preset.url === '') return
+  sandboxDraft.value = { ...sandboxDraft.value, modelProxyUpstream: preset.url }
+}
+
+function markModelProxyUpstreamCustom(): void {
+  sandboxDraft.value = { ...sandboxDraft.value, modelProxyUpstreamPreset: 'custom' }
 }
 let sandboxImageSourceInitialized = false
 
@@ -717,14 +745,15 @@ onBeforeUnmount(() => {
                     </option>
                   </select>
                 </label>
-                <label>模型供应商 Base URL
-                  <input v-model="sandboxDraft.modelProxyUpstream" list="model-proxy-upstream-options" placeholder="https://api.openai.com" />
-                  <datalist id="model-proxy-upstream-options">
-                    <option value="https://api.openai.com" />
-                    <option value="https://api.anthropic.com" />
-                    <option value="https://openrouter.ai/api" />
-                    <option value="https://api.deepseek.com" />
-                  </datalist>
+                <label>供应商 Base URL 预设
+                  <select v-model="sandboxDraft.modelProxyUpstreamPreset" @change="applyModelProxyUpstreamPreset">
+                    <option v-for="option in MODEL_PROXY_UPSTREAM_OPTIONS" :key="option.id" :value="option.id">
+                      {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
+                    </option>
+                  </select>
+                </label>
+                <label>模型供应商 Base URL（可手动修改）
+                  <input v-model="sandboxDraft.modelProxyUpstream" @input="markModelProxyUpstreamCustom" placeholder="https://api.openai.com/v1" />
                 </label>
                 <label>Allowed models（逗号分隔，可选）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
                 <label>Max requests（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="0" /></label>
@@ -733,8 +762,9 @@ onBeforeUnmount(() => {
                 <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为 OpenCode/Qwen 写入非 secret provider 配置</label>
                 <label v-if="selectedSandboxAgentRecipe" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
                 <p class="muted small-note wide-label">
-                  Base URL 是实际模型供应商地址：OpenAI 用 <code>https://api.openai.com</code>，不是完整的 <code>/v1/chat/completions</code> 路径；
-                  agent 侧仍统一使用 sidecar 的 <code>.../v1</code> endpoint。Max requests 是模型 HTTP 请求次数，不是 bash/tool 调用次数；
+                  Base URL 是实际模型供应商 API 根地址，需要包含供应商要求的版本/兼容路径，但不要包含 <code>/chat/completions</code>；
+                  例如阿里云用 <code>.../compatible-mode/v1</code>，智谱用 <code>.../api/paas/v4</code>。
+                  broker 会把该路径同步成 sandbox 内的 sidecar endpoint，因此 OpenCode/Qwen 会自动使用正确路径。Max requests 是模型 HTTP 请求次数，不是 bash/tool 调用次数；
                   长任务建议设为 0（不限制）或更高，并用 token/费用预算控制成本。
                 </p>
                 <p v-if="selectedSandboxAgentRecipe" class="warn-text small-note wide-label">

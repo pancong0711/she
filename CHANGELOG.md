@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added provider Base URL presets (OpenCode Zen, DeepSeek, Aliyun DashScope, Zhipu GLM, Kimi/Moonshot, OpenAI) with manual override, plus path-aware sidecar endpoints so provider path prefixes such as `/compatible-mode/v1` and `/api/paas/v4` are preserved end-to-end.
 - Added on-demand model-proxy sidecar image builds from a locally available Node-capable base image, avoiding Docker Hub pulls of local-only sidecar tags in restricted mirror setups.
 - Added model-proxy support in the Agent recipe creation path with explicit preinstalled-agent mode, provider Base URL guidance, `maxRequests = 0` unlimited semantics, and clearer credential/key reuse instructions.
 - Hidden the sandbox “Install Agent” action once the sandbox already has a verified agent installation.

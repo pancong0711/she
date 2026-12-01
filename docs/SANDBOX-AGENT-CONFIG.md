@@ -138,6 +138,32 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 
 `auth.json` 是 OpenCode 管理的 provider 凭据文件。用户必须通过 OpenCode 支持的方式配置，SHE 不提供凭据值输入框。
 
+### Provider Base URL presets
+
+Sandbox 创建表单提供以下 Base URL 预设，也可手动输入自定义值：
+
+```text
+OpenCode Zen:  https://opencode.ai/zen/v1
+DeepSeek:      https://api.deepseek.com/v1
+Aliyun:        https://dashscope.aliyuncs.com/compatible-mode/v1
+Zhipu GLM:     https://open.bigmodel.cn/api/paas/v4
+Kimi/Moonshot: https://api.moonshot.cn/v1
+OpenAI:        https://api.openai.com/v1
+```
+
+Base URL 需要包含供应商要求的版本/兼容路径，但不要包含 `/chat/completions`。broker 会按
+Base URL 的 pathname 生成 sandbox 内 sidecar endpoint；例如阿里云 sandbox endpoint 为：
+
+```text
+http://she-<sandbox>-model-proxy:8080/compatible-mode/v1
+```
+
+agent 发出的 `/chat/completions` 会转发到：
+
+```text
+https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
+```
+
 ### Model-proxy + Agent recipe
 
 `model-proxy` sandbox 只加入 internal Docker network，不能访问 npm registry，因此不能在容器内执行
