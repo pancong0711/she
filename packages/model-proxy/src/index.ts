@@ -19,6 +19,8 @@ export interface ModelProxyCapabilityInput {
   readonly allowedPathPrefixes?: readonly string[]
   /** Optional model allowlist. If set, request JSON `model` must match. */
   readonly allowedModels?: readonly string[]
+  /** Non-secret headers injected into upstream provider requests. */
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
   /** Optional lifetime request quota. Enforced before the upstream call. */
   readonly maxRequests?: number
   /** Optional per-request body limit. The proxy's global body limit always applies as well. */
@@ -37,6 +39,8 @@ export interface ModelProxyCapability {
   readonly upstreamBaseUrl: string
   readonly allowedPathPrefixes: readonly string[]
   readonly allowedModels?: readonly string[]
+  /** Non-secret headers injects into upstream provider requests. */
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
@@ -294,6 +298,34 @@ function normalizeModels(value: readonly string[] | undefined): readonly string[
   return models
 }
 
+const FORBIDDEN_UPSTREAM_HEADERS = new Set([
+  'authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive',
+  'cookie', 'set-cookie', 'te', 'trailer', 'upgrade', 'proxy-authenticate', 'proxy-authorization',
+])
+
+function normalizeUpstreamHeaders(value: unknown): Readonly<Record<string, string>> | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('upstreamHeaders must be an object')
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+  if (entries.length === 0) throw new Error('upstreamHeaders must not be empty')
+  if (entries.length > 16) throw new Error('upstreamHeaders supports at most 16 headers')
+  const headers: Record<string, string> = {}
+  for (const [rawName, rawValue] of entries) {
+    const name = rawName.trim().toLowerCase()
+    if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/.test(name)) throw new Error(`upstream header name is invalid: ${rawName}`)
+    if (FORBIDDEN_UPSTREAM_HEADERS.has(name) || name.startsWith('proxy-')) {
+      throw new Error(`upstream header is not allowed: ${name}`)
+    }
+    if (typeof rawValue !== 'string' || rawValue.length === 0 || rawValue.length > 1_024 || /[\u0000-\u001f\u007f]/.test(rawValue)) {
+      throw new Error(`upstream header value is invalid: ${name}`)
+    }
+    headers[name] = rawValue
+  }
+  return headers
+}
+
 function validateCapability(value: unknown): CapabilityRecord {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('invalid capability record')
   const record = value as Partial<CapabilityRecord>
@@ -336,12 +368,14 @@ function validateCapability(value: unknown): CapabilityRecord {
     throw new Error('invalid capability last cost')
   }
   const allowedModels = normalizeModels(capability.allowedModels)
+  const upstreamHeaders = normalizeUpstreamHeaders(capability.upstreamHeaders)
   return {
     tokenHash: record.tokenHash,
     capability: {
       ...capability as ModelProxyCapability,
       allowedPathPrefixes: normalizePathPrefixes(capability.allowedPathPrefixes),
       ...(allowedModels === undefined ? {} : { allowedModels }),
+      ...(upstreamHeaders === undefined ? {} : { upstreamHeaders }),
     },
     requestCount: record.requestCount,
     ...(record.lastUsedAt === undefined ? {} : { lastUsedAt: record.lastUsedAt }),
@@ -466,6 +500,7 @@ export class ModelProxyCapabilityManager {
     assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
     assertPositiveCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
     const allowedModels = normalizeModels(input.allowedModels)
+    const upstreamHeaders = normalizeUpstreamHeaders(input.upstreamHeaders)
     const token = randomBytes(32).toString('base64url')
     const createdAt = this.now()
     const capability: ModelProxyCapability = {
@@ -476,6 +511,7 @@ export class ModelProxyCapabilityManager {
       upstreamBaseUrl: upstream.toString().replace(/\/+$/, ''),
       allowedPathPrefixes: normalizePathPrefixes(input.allowedPathPrefixes ?? [defaultPathPrefixForUpstream(upstream)]),
       ...(allowedModels === undefined ? {} : { allowedModels }),
+      ...(upstreamHeaders === undefined ? {} : { upstreamHeaders }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
@@ -586,6 +622,7 @@ export class ModelProxyCapabilityManager {
     readonly credentialId: string
     readonly upstreamBaseUrl: string
     readonly allowedModels?: readonly string[]
+    readonly upstreamHeaders?: Readonly<Record<string, string>>
     readonly maxRequests?: number
     readonly maxRequestBytes?: number
     readonly maxTotalTokens?: number
@@ -619,6 +656,7 @@ export class ModelProxyCapabilityManager {
     assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
     assertPositiveCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
     const allowedModels = normalizeModels(input.allowedModels)
+    const upstreamHeaders = normalizeUpstreamHeaders(input.upstreamHeaders)
     const capability: ModelProxyCapability = {
       id: record.capability.id,
       sandboxName: record.capability.sandboxName,
@@ -627,6 +665,7 @@ export class ModelProxyCapabilityManager {
       upstreamBaseUrl: upstream.toString().replace(/\/+$/, ''),
       allowedPathPrefixes: record.capability.allowedPathPrefixes,
       ...(allowedModels === undefined ? {} : { allowedModels }),
+      ...(upstreamHeaders === undefined ? {} : { upstreamHeaders }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
@@ -828,7 +867,11 @@ async function readBody(request: IncomingMessage, maxBytes = 8 * 1024 * 1024): P
   return Buffer.concat(chunks)
 }
 
-function forwardedHeaders(request: IncomingMessage, credentialSecret: string): Record<string, string> {
+function forwardedHeaders(
+  request: IncomingMessage,
+  credentialSecret: string,
+  upstreamHeaders: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
   const headers = new Headers()
   for (const [key, value] of Object.entries(request.headers)) {
     if (value === undefined) continue
@@ -840,6 +883,7 @@ function forwardedHeaders(request: IncomingMessage, credentialSecret: string): R
     if (Array.isArray(value)) for (const item of value) headers.append(key, item)
     else headers.set(key, value)
   }
+  for (const [name, value] of Object.entries(upstreamHeaders ?? {})) headers.set(name, value)
   headers.set('authorization', `Bearer ${credentialSecret}`)
   return Object.fromEntries(headers.entries())
 }
@@ -1063,7 +1107,7 @@ export class HostModelProxy {
     try {
       upstream = await fetch(upstreamUrl, {
         method: request.method ?? 'GET',
-        headers: forwardedHeaders(request, credential.secret),
+        headers: forwardedHeaders(request, credential.secret, capability.upstreamHeaders),
         ...(request.method === 'GET' || request.method === 'HEAD' ? {} : { body }),
         redirect: 'error',
         signal: AbortSignal.timeout(120_000),

@@ -71,6 +71,7 @@ function auditLabel(type: string): string {
     case 'sandbox.model_proxy_rotated': return '轮换 capability token'
     case 'sandbox.model_proxy_rotate_failed': return '轮换失败'
     case 'sandbox.model_proxy_credential_assigned': return '切换宿主 credential'
+    case 'sandbox.model_proxy_token_repaired': return '修复 sidecar token'
     default: return type
   }
 }
@@ -216,6 +217,7 @@ async function changeAssignment(credential: HostCredentialMetadata, sandbox: San
       credentialId: credential.id,
       upstreamBaseUrl: capability.upstreamBaseUrl,
       ...(capability.allowedModels === undefined ? {} : { allowedModels: capability.allowedModels }),
+      ...(capability.upstreamHeaders === undefined ? {} : { upstreamHeaders: capability.upstreamHeaders }),
       ...(capability.maxRequests === undefined ? {} : { maxRequests: capability.maxRequests }),
       ...(capability.maxRequestBytes === undefined ? {} : { maxRequestBytes: capability.maxRequestBytes }),
       ...(capability.maxTotalTokens === undefined ? {} : { maxTotalTokens: capability.maxTotalTokens }),

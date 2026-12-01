@@ -13,12 +13,14 @@ afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) }
 async function upstreamServer(options: {
   readonly usage?: { readonly prompt_tokens: number; readonly completion_tokens: number; readonly total_tokens: number }
   readonly sse?: boolean
-} = {}): Promise<{ url: string; seenAuth: string[]; seenPaths: string[]; close: () => Promise<void> }> {
+} = {}): Promise<{ url: string; seenAuth: string[]; seenPaths: string[]; seenHeaders: Array<Record<string, string | string[] | undefined>>; close: () => Promise<void> }> {
   const seenAuth: string[] = []
   const seenPaths: string[] = []
+  const seenHeaders: Array<Record<string, string | string[] | undefined>> = []
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     seenAuth.push(String(request.headers.authorization ?? ''))
     seenPaths.push(new URL(request.url ?? '/', 'http://upstream.invalid').pathname)
+    seenHeaders.push({ ...request.headers })
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
     const raw = Buffer.concat(chunks).toString('utf8')
@@ -49,6 +51,7 @@ async function upstreamServer(options: {
     url: `http://127.0.0.1:${String(address.port)}`,
     seenAuth,
     seenPaths,
+    seenHeaders,
     close: () => new Promise<void>((resolvePromise, rejectPromise) => server.close(error => error === undefined ? resolvePromise() : rejectPromise(error))),
   }
 }
@@ -114,6 +117,42 @@ describe('HostModelProxy', () => {
     expect(response.status).toBe(200)
     expect(upstream.seenPaths).toEqual(['/compatible-mode/v1/chat/completions'])
     expect(upstream.seenAuth).toEqual(['Bearer sk-aliyun-secret'])
+  })
+
+  it('injects configured non-secret upstream headers and prevents unsafe header overrides', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'opencode-go-main', provider: 'opencode-go', secret: 'sk-opencode-go' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-opencode-go', provider: 'opencode-go', credentialId: 'opencode-go-main',
+      upstreamBaseUrl: `${upstream.url}/inference/go`,
+      allowedModels: ['deepseek-v4.1-flash'],
+      upstreamHeaders: { 'x-opencode-session': 'session-stable-123' },
+    })
+    const response = await fetch(`${proxy.url}/inference/go/chat/completions`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${capability.token}`,
+        'content-type': 'application/json',
+        'x-opencode-session': 'sandbox-cannot-override',
+      },
+      body: JSON.stringify({ model: 'deepseek-v4.1-flash' }),
+    })
+    expect(response.status).toBe(200)
+    expect(upstream.seenHeaders[0]?.['x-opencode-session']).toBe('session-stable-123')
+    expect(upstream.seenAuth).toEqual(['Bearer sk-opencode-go'])
+    expect(() => manager.issue({
+      sandboxName: 'sbx-bad-header', provider: 'opencode-go', credentialId: 'opencode-go-main',
+      upstreamBaseUrl: upstream.url,
+      upstreamHeaders: { authorization: 'Bearer bypass' },
+    })).toThrowError(/not allowed/)
   })
 
   it('persists only token hashes and restores capabilities after restart', async () => {

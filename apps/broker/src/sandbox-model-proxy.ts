@@ -71,6 +71,25 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
       throw new BrokerError('invalid_request', 'modelProxy.allowedModels entries are invalid')
     }
   }
+  if (modelProxy.upstreamHeaders !== undefined) {
+    const entries = Object.entries(modelProxy.upstreamHeaders)
+    if (entries.length === 0 || entries.length > 16) {
+      throw new BrokerError('invalid_request', 'modelProxy.upstreamHeaders must contain 1-16 headers')
+    }
+    for (const [name, value] of entries) {
+      if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/i.test(name.trim())) {
+        throw new BrokerError('invalid_request', `modelProxy.upstreamHeaders has an invalid name: ${name}`)
+      }
+      const normalized = name.trim().toLowerCase()
+      if (['authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'set-cookie', 'te', 'trailer', 'upgrade'].includes(normalized)
+        || normalized.startsWith('proxy-')) {
+        throw new BrokerError('invalid_request', `modelProxy.upstreamHeaders must not override ${normalized}`)
+      }
+      if (typeof value !== 'string' || value.length === 0 || value.length > 1_024 || /[\u0000-\u001f\u007f]/.test(value)) {
+        throw new BrokerError('invalid_request', `modelProxy.upstreamHeaders value is invalid: ${name}`)
+      }
+    }
+  }
 }
 
 export async function assertModelProxySocket(path: string): Promise<void> {

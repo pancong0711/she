@@ -66,7 +66,10 @@ docker start
 
 - 重新启动同一个容器；
 - 使用原有主命令；
-- 保留 workspace/home。
+- 保留 workspace/home；
+- model-proxy sandbox 启动时会检查 sidecar capability token 文件；若文件缺失，会通过
+  control-plane 轮换 capability 并原子重建 token，然后启动 sidecar 和 sandbox；
+- 如果 sidecar 启动后 sandbox 启动失败，broker 会停止 sidecar，避免留下半启动状态。
 
 ### restart
 
@@ -89,6 +92,17 @@ docker rm
 - 只有显式 `preserveData=false` 才删除数据目录；
 - 会从 broker registry 移除 sandbox；
 - 这是“删除 sandbox”的动作。
+
+## 2.1 Docker 镜像缓存
+
+Docker 镜像由 Docker daemon 全局缓存，不按 sandbox 复制：
+
+- 同一个 image 拉取一次后可被多个 sandbox 复用；
+- PWA 的 image pull 会先执行 `docker image inspect`，已存在时不会再次下载；
+- model-proxy sidecar 镜像只在第一次需要时本地构建，后续复用；
+- sandbox 的 home/cache/workspace 数据目录仍然彼此隔离。
+
+因此网络只在首次拉取/构建缺少的镜像时需要，后续创建同类 sandbox 不会重复下载。
 
 ## 3. 升级 Agent 版本
 

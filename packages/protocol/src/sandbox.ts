@@ -77,6 +77,8 @@ export interface SandboxModelProxySpec {
   readonly credentialId: string
   readonly upstreamBaseUrl: string
   readonly allowedModels?: readonly string[]
+  /** Non-secret headers injected into upstream provider requests. */
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly ttlMs?: number
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
@@ -95,6 +97,8 @@ export interface SandboxModelProxyAssignmentRequest {
   readonly upstreamBaseUrl?: string
   /** Defaults to the existing capability model allowlist when omitted. */
   readonly allowedModels?: readonly string[]
+  /** Non-secret headers injected into upstream provider requests. */
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number

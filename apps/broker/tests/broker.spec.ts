@@ -345,6 +345,7 @@ describe('sandbox broker service', () => {
         credentialId: 'openai-main',
         upstreamBaseUrl: 'https://api.openai.com',
         allowedModels: ['gpt-test'],
+        upstreamHeaders: { 'x-opencode-session': 'session-123' },
         maxRequests: 20,
         maxTotalTokens: 2_000,
         maxEstimatedCostUsd: 0.25,
@@ -360,6 +361,7 @@ describe('sandbox broker service', () => {
       credentialId: 'openai-main',
       upstreamBaseUrl: 'https://api.openai.com',
       allowedModels: ['gpt-test'],
+      upstreamHeaders: { 'x-opencode-session': 'session-123' },
       maxRequests: 20,
       maxTotalTokens: 2_000,
       maxEstimatedCostUsd: 0.25,
@@ -414,6 +416,7 @@ describe('sandbox broker service', () => {
         credentialId: 'openrouter-team',
         upstreamBaseUrl: 'https://api.openai.com',
         allowedModels: ['gpt-test'],
+        upstreamHeaders: { 'x-opencode-session': 'session-123' },
         maxRequests: 20,
         maxTotalTokens: 2_000,
         maxEstimatedCostUsd: 0.25,
@@ -439,6 +442,18 @@ describe('sandbox broker service', () => {
     await expect(service.modelProxyHealth('sbx-auto-proxy')).resolves.toMatchObject({
       ok: true, sidecarName: 'she-sbx-auto-proxy-model-proxy',
     })
+
+    await rm(tokenFile!)
+    await service.stop('sbx-auto-proxy')
+    await expect(service.start('sbx-auto-proxy')).resolves.toMatchObject({ name: 'sbx-auto-proxy', status: 'running' })
+    expect(modelProxyProvisioner.rotated).toEqual(['cap-fake-1', 'cap-fake-1'])
+    expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-rotated-secret\n')
+    await expect(service.modelProxyAudit('sbx-auto-proxy')).resolves.toMatchObject([
+      { type: 'sandbox.created' },
+      { type: 'sandbox.model_proxy_rotated' },
+      { type: 'sandbox.model_proxy_credential_assigned' },
+      { type: 'sandbox.model_proxy_token_repaired' },
+    ])
 
     await service.destroy('sbx-auto-proxy', { preserveData: true })
     expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1'])

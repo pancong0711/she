@@ -66,6 +66,7 @@ const MODEL_PROXY_AUDIT_TYPES = new Set([
   'sandbox.model_proxy_rotated',
   'sandbox.model_proxy_rotate_failed',
   'sandbox.model_proxy_credential_assigned',
+  'sandbox.model_proxy_token_repaired',
 ])
 
 function modelProxyAuditViewOf(record: Readonly<Record<string, unknown>>): SandboxModelProxyAuditEventView | undefined {
@@ -549,15 +550,39 @@ export class SandboxBrokerService implements SandboxProvider {
     }
   }
 
+  /** Recreate a missing sidecar token file by rotating the existing capability. */
+  private async ensureModelProxyTokenFile(record: BrokerSandboxRecord): Promise<void> {
+    if (record.spec.modelProxy === undefined) return
+    const tokenPath = modelProxyTokenPath(record.paths.root)
+    if (await pathExists(tokenPath)) return
+    if (record.modelProxyCapabilityId === undefined || this.options.modelProxyProvisioner === undefined) {
+      throw new BrokerError('unavailable', `model proxy capability is missing for sandbox: ${record.name}`)
+    }
+    const rotated = await this.options.modelProxyProvisioner.rotate(record.modelProxyCapabilityId)
+    if (rotated.capabilityId !== record.modelProxyCapabilityId) {
+      throw new BrokerError('unavailable', 'control-plane returned a different capability id while repairing sidecar token')
+    }
+    await writeModelProxyToken(record.paths.root, rotated.token)
+    await this.audit.append('sandbox.model_proxy_token_repaired', {
+      name: record.name,
+      capabilityId: record.modelProxyCapabilityId,
+    }, this.now()).catch(() => undefined)
+  }
+
   async start(name: string): Promise<SandboxView> {
     const record = this.requireRecord(name)
     if (record.spec.networkMode === 'model-proxy') {
-      if (record.spec.modelProxy !== undefined && !(await pathExists(modelProxyTokenPath(record.paths.root)))) {
-        throw new BrokerError('unavailable', `model proxy capability file is missing for sandbox: ${name}`)
+      await this.ensureModelProxyTokenFile(record)
+      try {
+        await this.options.docker.start(modelProxyContainerName(record.name))
+        await this.options.docker.start(record.containerName)
+      } catch (error) {
+        await this.options.docker.stop(modelProxyContainerName(record.name)).catch(() => undefined)
+        throw error
       }
-      await this.options.docker.start(modelProxyContainerName(record.name))
+    } else {
+      await this.options.docker.start(record.containerName)
     }
-    await this.options.docker.start(record.containerName)
     return this.touch(record, 'sandbox.started')
   }
 
@@ -576,9 +601,7 @@ export class SandboxBrokerService implements SandboxProvider {
   async restart(name: string): Promise<SandboxView> {
     const record = this.requireRecord(name)
     if (record.spec.networkMode === 'model-proxy') {
-      if (record.spec.modelProxy !== undefined && !(await pathExists(modelProxyTokenPath(record.paths.root)))) {
-        throw new BrokerError('unavailable', `model proxy capability file is missing for sandbox: ${name}`)
-      }
+      await this.ensureModelProxyTokenFile(record)
       await this.options.docker.restart(modelProxyContainerName(record.name))
     }
     await this.options.docker.restart(record.containerName)
@@ -712,6 +735,7 @@ export class SandboxBrokerService implements SandboxProvider {
         credentialId: nextModelProxy.credentialId,
         upstreamBaseUrl: nextModelProxy.upstreamBaseUrl,
         ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
+        ...(nextModelProxy.upstreamHeaders === undefined ? {} : { upstreamHeaders: nextModelProxy.upstreamHeaders }),
         ...(nextModelProxy.maxRequests === undefined ? {} : { maxRequests: nextModelProxy.maxRequests }),
         ...(nextModelProxy.maxRequestBytes === undefined ? {} : { maxRequestBytes: nextModelProxy.maxRequestBytes }),
         ...(nextModelProxy.maxTotalTokens === undefined ? {} : { maxTotalTokens: nextModelProxy.maxTotalTokens }),
@@ -772,6 +796,7 @@ export class SandboxBrokerService implements SandboxProvider {
         credentialId: previous.credentialId,
         upstreamBaseUrl: previous.upstreamBaseUrl,
         ...(previous.allowedModels === undefined ? {} : { allowedModels: previous.allowedModels }),
+        ...(previous.upstreamHeaders === undefined ? {} : { upstreamHeaders: previous.upstreamHeaders }),
         ...(previous.maxRequests === undefined ? {} : { maxRequests: previous.maxRequests }),
         ...(previous.maxRequestBytes === undefined ? {} : { maxRequestBytes: previous.maxRequestBytes }),
         ...(previous.maxTotalTokens === undefined ? {} : { maxTotalTokens: previous.maxTotalTokens }),

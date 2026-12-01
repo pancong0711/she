@@ -143,6 +143,7 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 Sandbox 创建表单提供以下 Base URL 预设，也可手动输入自定义值：
 
 ```text
+OpenCode Go:   https://opencode.ai/inference/go  (header: x-opencode-session)
 OpenCode Zen:  https://opencode.ai/zen/v1
 DeepSeek:      https://api.deepseek.com/v1
 Aliyun:        https://dashscope.aliyuncs.com/compatible-mode/v1
@@ -151,8 +152,9 @@ Kimi/Moonshot: https://api.moonshot.cn/v1
 OpenAI:        https://api.openai.com/v1
 ```
 
-Base URL 需要包含供应商要求的版本/兼容路径，但不要包含 `/chat/completions`。broker 会按
-Base URL 的 pathname 生成 sandbox 内 sidecar endpoint；例如阿里云 sandbox endpoint 为：
+Base URL 需要包含供应商要求的版本/兼容路径，但不要包含 `/chat/completions`。OpenCode Go
+还需要 `x-opencode-session` 请求头；PWA 预设会生成稳定 UUID，用户也可以手动填写。
+broker 会按 Base URL 的 pathname 生成 sandbox 内 sidecar endpoint；例如阿里云 sandbox endpoint 为：
 
 ```text
 http://she-<sandbox>-model-proxy:8080/compatible-mode/v1

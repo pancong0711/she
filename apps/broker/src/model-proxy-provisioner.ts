@@ -14,6 +14,7 @@ export interface ModelProxyCapabilityRebindInput {
   readonly credentialId: string
   readonly upstreamBaseUrl: string
   readonly allowedModels?: readonly string[]
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
@@ -71,6 +72,7 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
       credentialId: input.credentialId,
       upstreamBaseUrl: input.upstreamBaseUrl,
       ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
+      ...(input.upstreamHeaders === undefined ? {} : { upstreamHeaders: input.upstreamHeaders }),
       ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
@@ -102,6 +104,7 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
       credentialId: input.credentialId,
       upstreamBaseUrl: input.upstreamBaseUrl,
       ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
+      ...(input.upstreamHeaders === undefined ? {} : { upstreamHeaders: input.upstreamHeaders }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),

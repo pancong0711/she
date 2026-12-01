@@ -346,6 +346,8 @@ export interface ModelProxyCapabilityView {
   readonly upstreamBaseUrl: string
   readonly allowedPathPrefixes: readonly string[]
   readonly allowedModels?: readonly string[]
+  /** Non-secret headers injected into upstream provider requests. */
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
@@ -372,6 +374,7 @@ export interface IssueModelProxyCapabilityRequest {
   readonly ttlMs?: number
   readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
@@ -384,6 +387,7 @@ export interface RebindModelProxyCapabilityRequest {
   readonly credentialId: string
   readonly upstreamBaseUrl: string
   readonly allowedModels?: readonly string[]
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number

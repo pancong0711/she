@@ -44,8 +44,10 @@ try {
   const sidecarWasCached = await docker(['image', 'inspect', sidecarImage]).then(() => true).catch(() => false)
 
   const upstreamPaths = []
+  const upstreamSessionHeaders = []
   upstream = createServer(async (request, response) => {
     upstreamPaths.push(new URL(request.url ?? '/', 'http://upstream.invalid').pathname)
+    upstreamSessionHeaders.push(String(request.headers['x-opencode-session'] ?? ''))
     for await (const _chunk of request) { /* drain */ }
     response.writeHead(200, { 'content-type': 'application/json' })
     response.end(JSON.stringify({
@@ -64,6 +66,7 @@ try {
   const credentials = new FileCredentialStore(join(root, 'credentials'))
   await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-e2e-provider-key' })
   await credentials.set({ id: 'openrouter-team', provider: 'openrouter', secret: 'sk-e2e-openrouter-key' })
+  await credentials.set({ id: 'opencode-go-main', provider: 'opencode-go', secret: 'sk-e2e-opencode-go-key' })
   const priceTable = ModelProxyPriceTable.fromJson({
     schema: 1,
     prices: [
@@ -120,10 +123,11 @@ try {
     networkMode: 'model-proxy',
     command: ['sleep', 'infinity'],
     modelProxy: {
-      provider: 'openai',
-      credentialId: 'openai-main',
-      upstreamBaseUrl: `http://127.0.0.1:${String(address.port)}/compatible-mode/v1`,
+      provider: 'opencode-go',
+      credentialId: 'opencode-go-main',
+      upstreamBaseUrl: `http://127.0.0.1:${String(address.port)}/inference/go`,
       allowedModels: ['gpt-test'],
+      upstreamHeaders: { 'x-opencode-session': 'session-e2e-stable' },
       maxTotalTokens: 100,
       maxEstimatedCostUsd: 0.001,
     },
@@ -136,7 +140,7 @@ try {
   })
   if (openCodeConfig.exitCode !== 0
     || !openCodeConfig.stdout.includes('SHE_MODEL_PROXY_API_KEY')
-    || !openCodeConfig.stdout.includes('/compatible-mode/v1')) {
+    || !openCodeConfig.stdout.includes('/inference/go')) {
     throw new Error('OpenCode provider config was not generated with the provider base path')
   }
 
@@ -166,7 +170,7 @@ try {
         '-H', 'authorization: Bearer sandbox-placeholder',
         '-H', 'content-type: application/json',
         '-d', '{"model":"gpt-test"}',
-        `http://she-${sandboxName}-model-proxy:8080/compatible-mode/v1/chat/completions`,
+        `http://she-${sandboxName}-model-proxy:8080/inference/go/chat/completions`,
       ],
       cwd: '/tmp',
       timeoutMs: 10_000,
@@ -196,30 +200,41 @@ try {
     || !mergedJsonc.stdout.includes('// existing provider comment')
     || !mergedJsonc.stdout.includes('"other"')
     || !mergedJsonc.stdout.includes('"she-proxy"')
-    || !mergedJsonc.stdout.includes('http://she-' + sandboxName + '-model-proxy:8080/compatible-mode/v1')) {
+    || !mergedJsonc.stdout.includes('http://she-' + sandboxName + '-model-proxy:8080/inference/go')) {
     throw new Error('OpenCode JSONC merge did not preserve comments or the managed provider')
   }
   const tokenAfterAssign = (await readFile(tokenPath, 'utf8')).trim()
   const third = await callSidecar()
   const usageAfterAssign = manager.list()[0]?.totalTokens
+  await rm(tokenPath, { force: true })
+  await service.stop(sandboxName)
+  const restarted = await service.start(sandboxName)
+  const repairedTokenExists = await readFile(tokenPath, 'utf8').then(value => value.trim() !== '').catch(() => false)
+  const fourth = await callSidecar()
+  const usageAfterRepair = manager.list()[0]?.totalTokens
   const estimatedCostUsd = manager.list()[0]?.estimatedCostUsd
   const health = await service.modelProxyHealth(sandboxName)
   const audit = await service.modelProxyAudit(sandboxName, 20)
   const centralAudit = await service.modelProxyAuditAll(20)
 
-  if (upstreamPaths.some(path => path !== '/compatible-mode/v1/chat/completions')) {
+  if (upstreamPaths.some(path => path !== '/inference/go/chat/completions')) {
     throw new Error(`provider base path was not preserved: ${upstreamPaths.join(', ')}`)
   }
-  if (first.auth !== 'Bearer sk-e2e-provider-key') throw new Error('first request did not inject provider key')
-  if (second.auth !== 'Bearer sk-e2e-provider-key') throw new Error('rotated request did not inject provider key')
+  if (upstreamSessionHeaders.some(header => header !== 'session-e2e-stable')) {
+    throw new Error(`opencode-go session header was not preserved: ${upstreamSessionHeaders.join(', ')}`)
+  }
+  if (first.auth !== 'Bearer sk-e2e-opencode-go-key') throw new Error('first request did not inject provider key')
+  if (second.auth !== 'Bearer sk-e2e-opencode-go-key') throw new Error('rotated request did not inject provider key')
   if (third.auth !== 'Bearer sk-e2e-openrouter-key') throw new Error('rebind request did not inject the assigned provider key')
-  if (usageBeforeRotate !== 5 || usageAfterRotate !== 10 || usageAfterAssign !== 15) throw new Error('token usage accounting failed')
-  if (typeof estimatedCostUsd !== 'number' || Math.abs(estimatedCostUsd - 0.000024) > 1e-9) throw new Error(`estimated cost accounting failed: ${String(estimatedCostUsd)}`)
+  if (fourth.auth !== 'Bearer sk-e2e-openrouter-key') throw new Error('repaired sidecar token did not inject the assigned provider key')
+  if (restarted.status !== 'running' || !repairedTokenExists) throw new Error('stopped model-proxy sandbox did not restart with a repaired capability token')
+  if (usageBeforeRotate !== 5 || usageAfterRotate !== 10 || usageAfterAssign !== 15 || usageAfterRepair !== 20) throw new Error('token usage accounting failed')
+  if (typeof estimatedCostUsd !== 'number' || Math.abs(estimatedCostUsd - 0.000032) > 1e-9) throw new Error(`estimated cost accounting failed: ${String(estimatedCostUsd)}`)
   if (tokenBeforeAssign !== tokenAfterAssign) throw new Error('credential assignment unexpectedly changed the sidecar capability token')
   if (assigned.modelProxy?.credentialId !== 'openrouter-team') throw new Error('sandbox view did not reflect the assigned credential')
   if (health.ok !== true) throw new Error('sidecar health probe failed')
   const auditTypes = audit.map(event => event.type)
-  for (const expected of ['sandbox.created', 'sandbox.model_proxy_rotated', 'sandbox.model_proxy_credential_assigned']) {
+  for (const expected of ['sandbox.created', 'sandbox.model_proxy_rotated', 'sandbox.model_proxy_credential_assigned', 'sandbox.model_proxy_token_repaired']) {
     if (!auditTypes.includes(expected)) throw new Error(`model proxy audit history is missing ${expected}`)
     if (!centralAudit.some(event => event.sandboxName === sandboxName && event.type === expected)) {
       throw new Error(`central model proxy audit feed is missing ${expected}`)
@@ -234,11 +249,14 @@ try {
     usageBeforeRotate,
     usageAfterRotate,
     usageAfterAssign,
+    usageAfterRepair,
     estimatedCostUsd,
+    tokenRepairOnStart: repairedTokenExists,
     credentialAssign: { provider: 'openrouter', credentialId: 'openrouter-team', tokenPreserved: true },
     openCodeConfig: 'generated',
     openCodeJsoncMerge: 'comments-preserved',
-    providerPath: '/compatible-mode/v1',
+    providerPath: '/inference/go',
+    openCodeGoSessionHeader: 'session-e2e-stable',
     modelProxyAuditEvents: auditTypes,
     centralModelProxyAuditEvents: centralAudit.filter(event => event.sandboxName === sandboxName).map(event => event.type),
     health,

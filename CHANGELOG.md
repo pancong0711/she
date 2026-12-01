@@ -6,6 +6,9 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added OpenCode Go Base URL preset with safe upstream request headers (`x-opencode-session`), generic capability `upstreamHeaders`, PWA header editor, and real-Docker verification.
+- Added model-proxy start self-repair: a missing sidecar token file is re-created by rotating the existing capability, with sidecar rollback if sandbox start fails.
+- Added image-cache and lifecycle records clarifying that Docker images are reused globally across sandboxes.
 - Added provider Base URL presets (OpenCode Zen, DeepSeek, Aliyun DashScope, Zhipu GLM, Kimi/Moonshot, OpenAI) with manual override, plus path-aware sidecar endpoints so provider path prefixes such as `/compatible-mode/v1` and `/api/paas/v4` are preserved end-to-end.
 - Added on-demand model-proxy sidecar image builds from a locally available Node-capable base image, avoiding Docker Hub pulls of local-only sidecar tags in restricted mirror setups.
 - Added model-proxy support in the Agent recipe creation path with explicit preinstalled-agent mode, provider Base URL guidance, `maxRequests = 0` unlimited semantics, and clearer credential/key reuse instructions.

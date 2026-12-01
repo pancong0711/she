@@ -425,6 +425,31 @@ http://she-<sandbox>-model-proxy:8080<provider-path>
 因此 OpenCode/Qwen 调用 `/chat/completions` 时会形成正确的 provider URL。PWA 提供
 OpenCode Zen / DeepSeek / 阿里云 / 智谱 / Kimi / OpenAI 预设，也允许手动输入自定义 Base URL。
 
+### 6.3.0.1 上游请求头
+
+capability 支持非 secret 的上游请求头：
+
+```json
+{
+  "upstreamHeaders": {
+    "x-opencode-session": "stable-session-id"
+  }
+}
+```
+
+broker 在转发 provider 请求时会注入这些头，并覆盖 sandbox 发来的同名值。
+禁止覆盖 `authorization`、`host`、cookie、Content-Length 和 hop-by-hop headers。
+
+OpenCode Go 的预设：
+
+```text
+Base URL: https://opencode.ai/inference/go
+Header:   x-opencode-session: <stable session id>
+```
+
+PWA 选择 OpenCode Go 预设时会自动生成一个稳定 UUID，用户可以修改。该 header 只用于
+provider 路由/缓存会话，不是 provider API key。
+
 ### 6.3.1 费用估算与 USD 软预算
 
 通过 `$SHE_MODEL_PROXY_PRICES`（默认 `$SHE_STATE_HOME/model-proxy/prices.json`）加载 provider/model 价格表：

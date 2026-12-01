@@ -91,6 +91,7 @@ const sandboxDraft = ref({
   modelProxyCredentialId: '',
   modelProxyUpstream: 'https://api.openai.com/v1',
   modelProxyUpstreamPreset: 'openai',
+  modelProxyHeaders: [{ name: '', value: '' }],
   modelProxyModels: '',
   modelProxyMaxRequests: 1000,
   modelProxyMaxTotalTokens: 0,
@@ -115,6 +116,7 @@ const selectedSandboxModelProxyCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId))
 
 const MODEL_PROXY_UPSTREAM_OPTIONS = [
+  { id: 'opencode-go', label: 'OpenCode Go（需要 x-opencode-session）', url: 'https://opencode.ai/inference/go' },
   { id: 'opencode', label: 'OpenCode Zen', url: 'https://opencode.ai/zen/v1' },
   { id: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
   { id: 'aliyun', label: '阿里云 DashScope（OpenAI compatible）', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
@@ -125,6 +127,7 @@ const MODEL_PROXY_UPSTREAM_OPTIONS = [
 ] as const
 
 const MODEL_PROXY_CREDENTIAL_PRESETS: Readonly<Record<string, string>> = {
+  'opencode-go': 'opencode-go',
   opencode: 'opencode',
   deepseek: 'deepseek',
   aliyun: 'aliyun',
@@ -134,6 +137,31 @@ const MODEL_PROXY_CREDENTIAL_PRESETS: Readonly<Record<string, string>> = {
   kimi: 'kimi',
   moonshot: 'kimi',
   openai: 'openai',
+}
+
+function ensureOpenCodeGoSessionHeader(): void {
+  const headers = [...sandboxDraft.value.modelProxyHeaders]
+  const existing = headers.find(header => header.name.trim().toLowerCase() === 'x-opencode-session' && header.value.trim() !== '')
+  if (existing !== undefined) return
+  const empty = headers.find(header => header.name.trim() === '' && header.value.trim() === '')
+  const next = { name: 'x-opencode-session', value: crypto.randomUUID() }
+  if (empty === undefined) headers.push(next)
+  else Object.assign(empty, next)
+  sandboxDraft.value = { ...sandboxDraft.value, modelProxyHeaders: headers }
+}
+
+function addModelProxyHeader(): void {
+  sandboxDraft.value = {
+    ...sandboxDraft.value,
+    modelProxyHeaders: [...sandboxDraft.value.modelProxyHeaders, { name: '', value: '' }],
+  }
+}
+
+function removeModelProxyHeader(index: number): void {
+  sandboxDraft.value = {
+    ...sandboxDraft.value,
+    modelProxyHeaders: sandboxDraft.value.modelProxyHeaders.filter((_header, itemIndex) => itemIndex !== index),
+  }
 }
 
 function applyModelProxyCredentialPreset(): void {
@@ -146,12 +174,14 @@ function applyModelProxyCredentialPreset(): void {
     modelProxyUpstreamPreset: preset.id,
     ...(preset.url === '' ? {} : { modelProxyUpstream: preset.url }),
   }
+  if (preset.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
 }
 
 function applyModelProxyUpstreamPreset(): void {
   const preset = MODEL_PROXY_UPSTREAM_OPTIONS.find(option => option.id === sandboxDraft.value.modelProxyUpstreamPreset)
   if (preset === undefined || preset.url === '') return
   sandboxDraft.value = { ...sandboxDraft.value, modelProxyUpstream: preset.url }
+  if (preset.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
 }
 
 function markModelProxyUpstreamCustom(): void {
@@ -454,6 +484,23 @@ async function submitSandbox(): Promise<void> {
       if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
       const maxEstimatedCostUsd = Number(draft.modelProxyMaxEstimatedCostUsd)
       if (!Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd < 0) throw new Error('model-proxy max estimated cost USD 必须是非负数。')
+      const upstreamHeaders: Record<string, string> = {}
+      for (const header of draft.modelProxyHeaders) {
+        const name = header.name.trim().toLowerCase()
+        const value = header.value.trim()
+        if (name === '' && value === '') continue
+        if (name === '' || value === '') throw new Error('model-proxy 请求头必须同时填写名称和值。')
+        if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/.test(name)) throw new Error(`model-proxy 请求头名称不合法：${header.name}`)
+        if (['authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'set-cookie', 'te', 'trailer', 'upgrade'].includes(name) || name.startsWith('proxy-')) {
+          throw new Error(`model-proxy 不允许覆盖请求头：${name}`)
+        }
+        if (value.length > 1_024 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`model-proxy 请求头值不合法：${name}`)
+        if (upstreamHeaders[name] !== undefined) throw new Error(`model-proxy 请求头重复：${name}`)
+        upstreamHeaders[name] = value
+      }
+      if (draft.modelProxyUpstreamPreset === 'opencode-go' && upstreamHeaders['x-opencode-session'] === undefined) {
+        throw new Error('OpenCode Go 预设需要 x-opencode-session 请求头。请填写 session id 或重新选择预设自动生成。')
+      }
       if (draft.modelProxyAutoConfigureAgent && models.length === 0) {
         throw new Error('自动配置 Agent provider 需要至少一个 allowed model。')
       }
@@ -462,6 +509,7 @@ async function submitSandbox(): Promise<void> {
         credentialId: credential.id,
         upstreamBaseUrl: upstream,
         ...(models.length === 0 ? {} : { allowedModels: models }),
+        ...(Object.keys(upstreamHeaders).length === 0 ? {} : { upstreamHeaders }),
         ...(maxRequests === 0 ? {} : { maxRequests }),
         ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
         autoConfigureAgent: draft.modelProxyAutoConfigureAgent,
@@ -550,6 +598,7 @@ function modelProxyAuditLabel(type: string): string {
     case 'sandbox.model_proxy_rotated': return '轮换 capability token'
     case 'sandbox.model_proxy_rotate_failed': return '轮换失败'
     case 'sandbox.model_proxy_credential_assigned': return '切换宿主 credential'
+    case 'sandbox.model_proxy_token_repaired': return '修复 sidecar token'
     default: return type
   }
 }
@@ -755,6 +804,21 @@ onBeforeUnmount(() => {
                 <label>模型供应商 Base URL（可手动修改）
                   <input v-model="sandboxDraft.modelProxyUpstream" @input="markModelProxyUpstreamCustom" placeholder="https://api.openai.com/v1" />
                 </label>
+                <div class="wide-label">
+                  <strong>上游请求头（非 secret）</strong>
+                  <div v-for="(header, index) in sandboxDraft.modelProxyHeaders" :key="index" class="job-actions" style="margin-top: 0.35rem;">
+                    <input v-model="header.name" placeholder="x-opencode-session" style="flex: 1 1 180px;" />
+                    <input v-model="header.value" placeholder="请求头值" style="flex: 1 1 240px;" />
+                    <button type="button" class="secondary" @click="removeModelProxyHeader(index)">移除</button>
+                  </div>
+                  <div class="job-actions" style="margin-top: 0.35rem;">
+                    <button type="button" class="secondary" @click="addModelProxyHeader">添加请求头</button>
+                  </div>
+                  <p class="muted small-note">
+                    OpenCode Go 预设会自动生成稳定的 <code>x-opencode-session</code>；其他 provider 通常不需要请求头。
+                    这里只填写非 secret metadata，不要填写 provider API key。
+                  </p>
+                </div>
                 <label>Allowed models（逗号分隔，可选）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
                 <label>Max requests（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="0" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
@@ -937,7 +1001,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div class="job-actions sandbox-lifecycle-actions">
-                <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'start')">Start</button>
+                <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed' || sandbox.status === 'unknown'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'start')">Start</button>
                 <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'stop')">Stop</button>
                 <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'restart')">Restart</button>
                 <button v-if="sandbox.modelProxy?.capabilityId" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="rotateModelProxyCapability(sandbox)">
