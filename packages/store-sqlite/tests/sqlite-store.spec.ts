@@ -277,12 +277,15 @@ describe('SQLite store', () => {
       runtime: 'sandbox', sandboxName: 'sbx-a', capabilities: [], health: 'unknown', enabled: false,
       createdAt: now, updatedAt: now,
     })).rejects.toThrow()
+    expect(await store.agentRegistrations.delete('sandbox:sbx-a:opencode')).toBe(true)
+    expect(await store.agentRegistrations.delete('sandbox:sbx-a:opencode')).toBe(false)
     store.close()
 
     const reopened = SqliteStore.open(path)
     expect(await reopened.agentRegistrations.get('host:opencode-default')).toMatchObject({
       displayName: 'Local OpenCode', metadata: { displayNameOverride: 'My OpenCode' },
     })
+    expect(await reopened.agentRegistrations.get('sandbox:sbx-a:opencode')).toBeUndefined()
     reopened.close()
   })
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { AgentDiagnosticsView, AgentInstanceView, AgentRuntimeStatus, GatewayHealth } from '../api'
 import {
   loadAgentDiagnostics,
@@ -57,6 +57,15 @@ async function refresh(): Promise<void> {
     registryError.value = registryResult.reason instanceof Error ? registryResult.reason.message : String(registryResult.reason)
   }
   busy.value = ''
+}
+
+async function refreshRegistry(): Promise<void> {
+  try {
+    registry.value = await loadAgentRegistry()
+    registryError.value = ''
+  } catch (cause) {
+    registryError.value = cause instanceof Error ? cause.message : String(cause)
+  }
 }
 
 async function refreshHealth(agent: AgentInstanceView): Promise<void> {
@@ -121,6 +130,8 @@ function closeDiagnostics(): void {
   emit('closeAgent')
 }
 
+let registryTimer: ReturnType<typeof setInterval> | undefined
+
 onMounted(() => {
   void refresh().then(() => {
     if (props.initialAgentId !== undefined && props.initialAgentId !== '') {
@@ -128,6 +139,12 @@ onMounted(() => {
       if (agent !== undefined) void openDiagnostics(agent)
     }
   })
+  registryTimer = setInterval(() => {
+    if (document.visibilityState === 'visible' && busy.value === '') void refreshRegistry()
+  }, 30_000)
+})
+onBeforeUnmount(() => {
+  if (registryTimer !== undefined) clearInterval(registryTimer)
 })
 
 watch(() => props.initialAgentId, agentId => {

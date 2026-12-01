@@ -206,3 +206,13 @@ control-plane 新增 `GET /v1/agents`，返回 `AgentRuntimeStatus`：
 - worker workspace 的 realpath、存在性、r/w/x、readOnly、leafAuthorized 和 warning。
 
 PWA 的 Agents 页面只读展示这些信息，不读取凭据内容，也不修改 workspace 权限。目录授权编辑仍归 T6.5。
+
+## Agent registration cleanup
+
+Sandbox agent registrations are derived from the live broker sandbox list:
+
+- `GET /v1/agent-registry` refreshes sandbox discoveries;
+- when a sandbox is deleted, its `sandbox:<name>:<kind>` registration is removed from the store;
+- if the broker is temporarily unavailable, stored registrations are retained and shown disabled/unhealthy;
+- this avoids deleting settings merely because the broker is offline;
+- Agents 页面每 30 秒静默刷新 registry，删除 sandbox 后不会长期残留旧 agent。

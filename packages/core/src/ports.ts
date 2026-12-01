@@ -37,6 +37,7 @@ export interface AgentRegistrationRepository {
   findBySandbox(sandboxName: string): Promise<AgentRegistration | undefined>
   listAll(): Promise<readonly AgentRegistration[]>
   save(registration: AgentRegistration): Promise<void>
+  delete(id: string): Promise<boolean>
 }
 
 export interface TopicSessionSummary {

@@ -129,4 +129,12 @@ export class SqliteAgentRegistrationRepository implements AgentRegistrationRepos
     )
   
     })}
+
+
+  async delete(id: string): Promise<boolean> {
+    return await this.executor.write(async () => {
+      const result = this.db.prepare('DELETE FROM agent_registrations WHERE id = ?').run(id)
+      return result.changes > 0
+    })
+  }
 }

@@ -106,6 +106,61 @@ describe('AgentRuntimeManager', () => {
     ])
     expect(diagnostics?.agent.model).toMatchObject({ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high' })
   })
+  it('deletes stale sandbox agent registrations after sandbox removal', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-agent-runtime-stale-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ version: '2.4.2' }))
+    })
+    await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+    cleanup.push(() => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('test server has no port')
+    const endpoint = `http://127.0.0.1:${String(address.port)}`
+    let sandboxes: readonly SandboxView[] = [{
+      name: 'sbx-deleted', role: 'worker', agentId: 'opencode', status: 'running',
+      image: 'she-sandbox-node:24.04', createdAt: 1, health: 'ok',
+      agentRuntime: { kind: 'opencode', containerPort: 4096, healthPath: '/api/info', endpoint, state: 'running' },
+    }]
+    let brokerUnavailable = false
+    const broker = {
+      list: async () => {
+        if (brokerUnavailable) throw new Error('broker offline')
+        return sandboxes
+      },
+      inspect: async () => sandboxes[0],
+      exec: async () => ({
+        exitCode: 0, stdout: JSON.stringify({ password: 'sandbox-secret', version: '2.4.2' }),
+        stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2,
+      }),
+    } as unknown as SandboxBrokerClient
+    const registrations = new InMemoryAgentRegistrationRepository()
+    const manager = new AgentRuntimeManager({
+      endpoint, username: 'opencode', credentialFile, workspacePath: dir,
+    }, broker, registrations, () => 1_700_000_000_000)
+
+    expect((await manager.list()).some(agent => agent.id === 'sandbox:sbx-deleted:opencode')).toBe(true)
+    expect(await registrations.get('sandbox:sbx-deleted:opencode')).toBeDefined()
+
+    sandboxes = []
+    expect((await manager.list()).some(agent => agent.id === 'sandbox:sbx-deleted:opencode')).toBe(false)
+    expect(await registrations.get('sandbox:sbx-deleted:opencode')).toBeUndefined()
+
+    sandboxes = [{
+      name: 'sbx-offline', role: 'worker', agentId: 'opencode', status: 'running',
+      image: 'she-sandbox-node:24.04', createdAt: 1, health: 'ok',
+      agentRuntime: { kind: 'opencode', containerPort: 4096, healthPath: '/api/info', endpoint, state: 'running' },
+    }]
+    expect((await manager.list()).some(agent => agent.id === 'sandbox:sbx-offline:opencode')).toBe(true)
+    brokerUnavailable = true
+    const offline = await manager.list()
+    expect(offline.find(agent => agent.id === 'sandbox:sbx-offline:opencode')).toMatchObject({ enabled: false })
+    expect(await registrations.get('sandbox:sbx-offline:opencode')).toBeDefined()
+  })
+
   it('registers a Qwen Code sandbox as a command runtime', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-qwen-runtime-'))
     cleanup.push(() => rm(dir, { recursive: true, force: true }))

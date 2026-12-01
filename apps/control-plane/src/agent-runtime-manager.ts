@@ -75,7 +75,8 @@ export class AgentRuntimeManager {
   }
 
   async list(): Promise<readonly AgentInstanceView[]> {
-    const dynamic = await this.discover()
+    const discovery = await this.discover()
+    const dynamic = discovery.agents
     if (this.registrations === undefined) return dynamic
     const stored = new Map((await this.registrations.listAll()).map(item => [item.id, item]))
     const seen = new Set<string>()
@@ -97,6 +98,10 @@ export class AgentRuntimeManager {
     }
     for (const existing of stored.values()) {
       if (seen.has(existing.id)) continue
+      if (discovery.sandboxDiscoveryOk && existing.runtime === 'sandbox') {
+        await this.registrations.delete(existing.id)
+        continue
+      }
       merged.push({
         id: existing.id,
         displayName: existing.displayName,
@@ -183,21 +188,21 @@ export class AgentRuntimeManager {
     return (await this.list()).find(agent => agent.id === agentId)
   }
 
-  private async discover(): Promise<readonly AgentInstanceView[]> {
+  private async discover(): Promise<{ readonly agents: readonly AgentInstanceView[]; readonly sandboxDiscoveryOk: boolean }> {
     const host = await this.hostView()
-    if (this.broker === undefined) return [host]
+    if (this.broker === undefined) return { agents: [host], sandboxDiscoveryOk: false }
     let sandboxes: readonly SandboxView[]
     try {
       sandboxes = await this.broker.list()
     } catch {
-      return [host]
+      return { agents: [host], sandboxDiscoveryOk: false }
     }
     const sandboxAgents = await Promise.all(
       sandboxes
         .filter(sandbox => sandbox.agentRuntime !== undefined)
         .map(sandbox => this.sandboxView(sandbox)),
     )
-    return [host, ...sandboxAgents]
+    return { agents: [host, ...sandboxAgents], sandboxDiscoveryOk: true }
   }
 
   private registrationOf(view: AgentInstanceView, existing: AgentRegistration | undefined): AgentRegistration {

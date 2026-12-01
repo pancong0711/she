@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Derived agent registry now deletes persisted sandbox agent registrations once the corresponding sandbox disappears from a successful broker listing, while retaining them when the broker is unavailable; Agents page refreshes the registry every 30 seconds.
 - Added preflight agent-binary checks for model-proxy preinstalled-Agent images, preventing auto-stop from missing executables, and surfaced container `lastError` on sandbox cards.
 - Added model-proxy detach/reattach and safe API-key deletion: stopped sandboxes can be unassigned before key removal, while running sandboxes block deletion.
 - Fixed OpenCode Go preset to the OpenAI Chat Completions base path `https://opencode.ai/inference/go/openai/v1`.

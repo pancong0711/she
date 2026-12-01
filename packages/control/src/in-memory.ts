@@ -117,6 +117,10 @@ export class InMemoryAgentRegistrationRepository implements AgentRegistrationRep
     }
     this.registrations.set(registration.id, registration)
   }
+
+  async delete(id: string): Promise<boolean> {
+    return this.registrations.delete(id)
+  }
 }
 
 export class InMemoryAgentSessionRepository implements AgentSessionRepository {
