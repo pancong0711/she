@@ -40,6 +40,15 @@ Dashboard 新增全局就绪卡，聚合：
 每个检查提供 PWA 深链和 remediation 提示；页面可见时每 30 秒刷新一次。新增纯函数
 `buildOperationalReadiness()` 与 3 个回归测试。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.55-companion.1
+target:  53996e66926eb53b4cdf2dda64a5e1280d052fc6
+Pages:   deployed / online SHA verified
+PWA:     Operational readiness verified
+```
+
 ## 发布产物
 
 ```text
