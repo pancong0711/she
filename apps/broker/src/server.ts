@@ -142,6 +142,16 @@ export class BrokerServer {
         jsonWrite(response, 200, resultOk(await this.service.list()))
         return
       }
+      if (request.method === 'GET' && url.pathname === '/v1/model-proxy/audit') {
+        const rawLimit = url.searchParams.get('limit')
+        const limit = rawLimit === null ? 100 : Number(rawLimit)
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+          jsonWrite(response, 400, resultErr('limit must be an integer between 1 and 500'))
+          return
+        }
+        jsonWrite(response, 200, resultOk(await this.service.modelProxyAuditAll(limit)))
+        return
+      }
       if (request.method === 'POST' && url.pathname === '/v1/images/pull') {
         const body = await readJson(request, this.maxBodyBytes)
         const image = String(body.image ?? '').trim()

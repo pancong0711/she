@@ -177,6 +177,7 @@ POST   /v1/sandboxes/:name/model-proxy/rotate
 POST   /v1/sandboxes/:name/model-proxy/assign
 GET    /v1/sandboxes/:name/model-proxy/health
 GET    /v1/sandboxes/:name/model-proxy/audit?limit=50
+GET    /v1/model-proxy/audit?limit=100
 POST   /v1/sandboxes/:name/messages
 DELETE /v1/sandboxes/:name?preserveData=true|false
 ```

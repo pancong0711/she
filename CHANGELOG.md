@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added centralized model-proxy activity feed: broker `GET /v1/model-proxy/audit`, client `modelProxyAuditAll()`, and a PWA Model Access activity table across all current model-proxy sandboxes, plus real-Docker E2E coverage.
 - Added model-proxy lifecycle audit history and UI: broker `GET /v1/sandboxes/:name/model-proxy/audit`, safe metadata-only created/rotated/rotate-failed/credential-assigned records, PWA audit panel, automatic 30s sidecar health refresh, and real-Docker E2E assertions.
 - Added comment-preserving JSONC merging for OpenCode provider configuration: line/block comments and trailing commas are parsed safely, only `providers.she-proxy` and SHE-managed default model are edited, unknown fields and user comments are preserved, and unsafe duplicates/malformed files remain untouched.
 - Added model proxy estimated-cost accounting: provider/model price table via `SHE_MODEL_PROXY_PRICES`, per-capability `maxEstimatedCostUsd` soft budgets, persisted `estimatedCostUsd`/`lastCostUsd`, admin/PWA cost display, CLI `--max-estimated-cost-usd`, and real-Docker E2E assertions.

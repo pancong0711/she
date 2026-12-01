@@ -5,12 +5,14 @@ import type {
   HostCredentialStoreResponse,
   ModelProxyCapabilityView,
   ModelProxyStatusView,
+  SandboxModelProxyAuditEventView,
   SandboxView,
 } from '../api'
 import {
   assignSandboxModelProxyCredential,
   deleteHostCredential,
   loadHostCredentials,
+  loadModelProxyAudit,
   loadModelProxyCapabilities,
   loadModelProxyStatus,
   loadSandboxes,
@@ -25,6 +27,9 @@ const credentials = ref<HostCredentialStoreResponse | null>(null)
 const capabilities = ref<readonly ModelProxyCapabilityView[]>([])
 const sandboxes = ref<readonly SandboxView[]>([])
 const proxyStatus = ref<ModelProxyStatusView | null>(null)
+const auditEvents = ref<readonly SandboxModelProxyAuditEventView[]>([])
+const auditLoading = ref(false)
+const auditError = ref('')
 const loading = ref(false)
 const error = ref('')
 const message = ref('')
@@ -58,6 +63,30 @@ function sandboxAssignmentLabel(sandbox: SandboxView): string {
 function capabilityUsage(capability: ModelProxyCapabilityView | undefined): string {
   if (capability === undefined) return 'capability 不可用'
   return `${String(capability.requestCount)} requests · ${String(capability.totalTokens)} tokens · $${(capability.estimatedCostUsd ?? 0).toFixed(6)}`
+}
+
+function auditLabel(type: string): string {
+  switch (type) {
+    case 'sandbox.created': return '创建并签发 capability'
+    case 'sandbox.model_proxy_rotated': return '轮换 capability token'
+    case 'sandbox.model_proxy_rotate_failed': return '轮换失败'
+    case 'sandbox.model_proxy_credential_assigned': return '切换宿主 credential'
+    default: return type
+  }
+}
+
+async function refreshAudit(): Promise<void> {
+  if (auditLoading.value) return
+  auditLoading.value = true
+  auditError.value = ''
+  try {
+    auditEvents.value = await loadModelProxyAudit(100)
+  } catch (cause) {
+    auditEvents.value = []
+    auditError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    auditLoading.value = false
+  }
 }
 
 async function refresh(): Promise<void> {
@@ -194,6 +223,7 @@ async function changeAssignment(credential: HostCredentialMetadata, sandbox: San
     })
     message.value = `API key “${credential.id}” 已分配给 ${sandbox.name}（${sandbox.agentId}）。opaque capability 与 sidecar token 保持不变。`
     await refresh()
+    await refreshAudit()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
     await refresh()
@@ -202,7 +232,10 @@ async function changeAssignment(credential: HostCredentialMetadata, sandbox: San
   }
 }
 
-onMounted(() => { void refresh() })
+onMounted(() => {
+  void refresh()
+  void refreshAudit()
+})
 </script>
 
 <template>
@@ -304,6 +337,32 @@ onMounted(() => { void refresh() })
             </template>
           </div>
         </article>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-heading">
+        <div>
+          <h2>最近 Proxy 活动</h2>
+          <p class="muted">跨 model-proxy sandbox 的 metadata-only 生命周期记录；不包含 provider key、capability token、prompt 或响应正文。</p>
+        </div>
+        <button class="secondary" :disabled="auditLoading" @click="refreshAudit">{{ auditLoading ? '刷新中…' : '刷新活动' }}</button>
+      </div>
+      <p v-if="auditError" class="error-text">{{ auditError }}</p>
+      <p v-else-if="auditEvents.length === 0" class="muted">还没有 lifecycle 记录。</p>
+      <div v-else class="support-table-wrap">
+        <table class="support-table">
+          <thead><tr><th>时间</th><th>Sandbox</th><th>事件</th><th>Provider / Credential</th><th>Detail</th></tr></thead>
+          <tbody>
+            <tr v-for="event in [...auditEvents].reverse()" :key="`${event.at}:${event.type}:${event.sandboxName}:${event.capabilityId ?? ''}`">
+              <td>{{ new Date(event.at).toLocaleString() }}</td>
+              <td><code>{{ event.sandboxName }}</code></td>
+              <td><b>{{ auditLabel(event.type) }}</b><template v-if="event.capabilityId"><br /><code>{{ event.capabilityId.slice(0, 8) }}…</code></template></td>
+              <td>{{ event.provider ?? '-' }}<template v-if="event.credentialId"><br /><code>{{ event.credentialId }}</code></template></td>
+              <td>{{ event.detail ?? '-' }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 

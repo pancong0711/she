@@ -230,6 +230,7 @@ export interface SandboxView {
 export interface SandboxModelProxyAuditEventView {
   readonly at: number
   readonly type: string
+  readonly sandboxName: string
   readonly capabilityId?: string
   readonly provider?: string
   readonly credentialId?: string

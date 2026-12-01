@@ -405,6 +405,11 @@ describe('sandbox broker service', () => {
       { type: 'sandbox.model_proxy_rotated', capabilityId: 'cap-fake-1' },
       { type: 'sandbox.model_proxy_credential_assigned', provider: 'openrouter', credentialId: 'openrouter-team' },
     ])
+    await expect(service.modelProxyAuditAll(20)).resolves.toMatchObject([
+      { sandboxName: 'sbx-auto-proxy', type: 'sandbox.created', capabilityId: 'cap-fake-1' },
+      { sandboxName: 'sbx-auto-proxy', type: 'sandbox.model_proxy_rotated' },
+      { sandboxName: 'sbx-auto-proxy', type: 'sandbox.model_proxy_credential_assigned', credentialId: 'openrouter-team' },
+    ])
     await expect(service.modelProxyHealth('sbx-auto-proxy')).resolves.toMatchObject({
       ok: true, sidecarName: 'she-sbx-auto-proxy-model-proxy',
     })
@@ -659,8 +664,12 @@ describe('sandbox broker service', () => {
       ok: true, sidecarName: 'she-sbx-broker-proxy-model-proxy',
     })
     await expect(client.modelProxyAudit('sbx-broker-proxy', 10)).resolves.toMatchObject([
-      { type: 'sandbox.created', capabilityId: 'cap-fake-1' },
-      { type: 'sandbox.model_proxy_rotated', capabilityId: 'cap-fake-1' },
+      { sandboxName: 'sbx-broker-proxy', type: 'sandbox.created', capabilityId: 'cap-fake-1' },
+      { sandboxName: 'sbx-broker-proxy', type: 'sandbox.model_proxy_rotated', capabilityId: 'cap-fake-1' },
+    ])
+    await expect(client.modelProxyAuditAll(10)).resolves.toMatchObject([
+      { sandboxName: 'sbx-broker-proxy', type: 'sandbox.created', capabilityId: 'cap-fake-1' },
+      { sandboxName: 'sbx-broker-proxy', type: 'sandbox.model_proxy_rotated', capabilityId: 'cap-fake-1' },
     ])
     await client.destroy('sbx-broker-proxy', { preserveData: true })
   })

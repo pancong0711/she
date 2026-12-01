@@ -166,6 +166,14 @@ export class SandboxBrokerClient {
     )
   }
 
+  async modelProxyAuditAll(limit = 100): Promise<readonly SandboxModelProxyAuditEventView[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)))
+    return unwrapResult(
+      await this.requestJson<unknown>('GET', `/v1/model-proxy/audit?limit=${String(safeLimit)}`),
+      'modelProxyAuditAll',
+    )
+  }
+
   async modelProxyAudit(name: string, limit = 50): Promise<readonly SandboxModelProxyAuditEventView[]> {
     return unwrapResult(
       await this.requestJson<unknown>(

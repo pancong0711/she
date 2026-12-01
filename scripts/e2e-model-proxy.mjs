@@ -195,6 +195,7 @@ try {
   const estimatedCostUsd = manager.list()[0]?.estimatedCostUsd
   const health = await service.modelProxyHealth(sandboxName)
   const audit = await service.modelProxyAudit(sandboxName, 20)
+  const centralAudit = await service.modelProxyAuditAll(20)
 
   if (first.auth !== 'Bearer sk-e2e-provider-key') throw new Error('first request did not inject provider key')
   if (second.auth !== 'Bearer sk-e2e-provider-key') throw new Error('rotated request did not inject provider key')
@@ -207,6 +208,9 @@ try {
   const auditTypes = audit.map(event => event.type)
   for (const expected of ['sandbox.created', 'sandbox.model_proxy_rotated', 'sandbox.model_proxy_credential_assigned']) {
     if (!auditTypes.includes(expected)) throw new Error(`model proxy audit history is missing ${expected}`)
+    if (!centralAudit.some(event => event.sandboxName === sandboxName && event.type === expected)) {
+      throw new Error(`central model proxy audit feed is missing ${expected}`)
+    }
   }
 
   process.stdout.write(`${JSON.stringify({
@@ -221,6 +225,7 @@ try {
     openCodeConfig: 'generated',
     openCodeJsoncMerge: 'comments-preserved',
     modelProxyAuditEvents: auditTypes,
+    centralModelProxyAuditEvents: centralAudit.filter(event => event.sandboxName === sandboxName).map(event => event.type),
     health,
   }, null, 2)}\n`)
 } finally {

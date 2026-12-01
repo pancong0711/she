@@ -299,9 +299,11 @@ PWA Sandboxes 页面会在可见时每 30 秒自动刷新所有 model-proxy sand
 
 ```text
 GET /v1/sandboxes/:name/model-proxy/audit?limit=50
+GET /v1/model-proxy/audit?limit=100
 ```
 
-返回最近的安全事件类型：
+单 sandbox 端点返回该 sandbox 最近的安全事件；集中端点只汇总当前 registry 中 model-proxy sandbox 的事件。
+PWA Model Access 页面展示集中活动表，Sandbox 卡片展示单 sandbox 历史。事件类型：
 
 ```text
 sandbox.created

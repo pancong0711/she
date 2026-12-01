@@ -78,6 +78,17 @@ export async function checkSandboxModelProxyHealth(name: string): Promise<Sandbo
   return await getResult<SandboxModelProxyHealthView>(`${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/health`)
 }
 
+export async function loadModelProxyAudit(
+  limit = 100,
+  signal?: AbortSignal,
+): Promise<readonly SandboxModelProxyAuditEventView[]> {
+  const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)))
+  return await getResult<readonly SandboxModelProxyAuditEventView[]>(
+    `${brokerBase()}/v1/model-proxy/audit?limit=${String(safeLimit)}`,
+    signal,
+  )
+}
+
 export async function loadSandboxModelProxyAudit(
   name: string,
   limit = 50,

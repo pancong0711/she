@@ -57,6 +57,41 @@ function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+const MODEL_PROXY_AUDIT_TYPES = new Set([
+  'sandbox.created',
+  'sandbox.model_proxy_rotated',
+  'sandbox.model_proxy_rotate_failed',
+  'sandbox.model_proxy_credential_assigned',
+])
+
+function modelProxyAuditViewOf(record: Readonly<Record<string, unknown>>): SandboxModelProxyAuditEventView | undefined {
+  const type = typeof record.type === 'string' ? record.type : ''
+  const sandboxName = typeof record.name === 'string' ? record.name : ''
+  if (sandboxName === '' || !MODEL_PROXY_AUDIT_TYPES.has(type)) return undefined
+  const at = typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : Date.now()
+  const capabilityId = typeof record.capabilityId === 'string'
+    ? record.capabilityId
+    : typeof record.modelProxyCapabilityId === 'string'
+      ? record.modelProxyCapabilityId
+      : undefined
+  const provider = typeof record.provider === 'string' ? record.provider : undefined
+  const credentialId = typeof record.credentialId === 'string' ? record.credentialId : undefined
+  const detail = typeof record.error === 'string'
+    ? record.error
+    : typeof record.modelProxyAgentConfigStatus === 'string'
+      ? `agent config: ${record.modelProxyAgentConfigStatus}`
+      : undefined
+  return {
+    at,
+    type,
+    sandboxName,
+    ...(capabilityId === undefined ? {} : { capabilityId }),
+    ...(provider === undefined ? {} : { provider }),
+    ...(credentialId === undefined ? {} : { credentialId }),
+    ...(detail === undefined ? {} : { detail }),
+  }
+}
+
 function assertMessageId(value: string): string {
   if (!/^msg-[a-zA-Z0-9._-]{1,100}$/.test(value)) {
     throw new BrokerError('invalid_request', 'invalid message id')
@@ -550,40 +585,27 @@ export class SandboxBrokerService implements SandboxProvider {
       throw new BrokerError('invalid_request', `sandbox has no model proxy sidecar: ${name}`)
     }
     const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 50
-    const allowed = new Set([
-      'sandbox.created',
-      'sandbox.model_proxy_rotated',
-      'sandbox.model_proxy_rotate_failed',
-      'sandbox.model_proxy_credential_assigned',
-    ])
     const records = await this.audit.tail(Math.max(safeLimit * 10, 200))
-    const events: SandboxModelProxyAuditEventView[] = []
-    for (const record of records) {
-      const type = typeof record.type === 'string' ? record.type : ''
-      if (!allowed.has(type) || record.name !== name) continue
-      const at = typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : Date.now()
-      const capabilityId = typeof record.capabilityId === 'string'
-        ? record.capabilityId
-        : typeof record.modelProxyCapabilityId === 'string'
-          ? record.modelProxyCapabilityId
-          : undefined
-      const provider = typeof record.provider === 'string' ? record.provider : undefined
-      const credentialId = typeof record.credentialId === 'string' ? record.credentialId : undefined
-      const detail = typeof record.error === 'string'
-        ? record.error
-        : typeof record.modelProxyAgentConfigStatus === 'string'
-          ? `agent config: ${record.modelProxyAgentConfigStatus}`
-          : undefined
-      events.push({
-        at,
-        type,
-        ...(capabilityId === undefined ? {} : { capabilityId }),
-        ...(provider === undefined ? {} : { provider }),
-        ...(credentialId === undefined ? {} : { credentialId }),
-        ...(detail === undefined ? {} : { detail }),
-      })
-    }
-    return events.slice(-safeLimit)
+    return records
+      .map(modelProxyAuditViewOf)
+      .filter((event): event is SandboxModelProxyAuditEventView => event !== undefined && event.sandboxName === name)
+      .slice(-safeLimit)
+  }
+
+  /** Returns a centralized, bounded model-proxy lifecycle feed across current sandboxes. */
+  async modelProxyAuditAll(limit = 100): Promise<readonly SandboxModelProxyAuditEventView[]> {
+    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 500) : 100
+    const sandboxNames = new Set(
+      this.registry.sandboxes
+        .filter(record => record.spec.networkMode === 'model-proxy')
+        .map(record => record.name),
+    )
+    if (sandboxNames.size === 0) return []
+    const records = await this.audit.tail(Math.max(safeLimit * 10, 500))
+    return records
+      .map(modelProxyAuditViewOf)
+      .filter((event): event is SandboxModelProxyAuditEventView => event !== undefined && sandboxNames.has(event.sandboxName))
+      .slice(-safeLimit)
   }
 
   /**
