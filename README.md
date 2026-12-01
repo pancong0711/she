@@ -298,6 +298,8 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [SHE companion 0.7.60 发布说明](docs/RELEASE-0.7.60-COMPANION.md)
 - [SHE companion 0.7.61 发布说明](docs/RELEASE-0.7.61-COMPANION.md)
 - [SHE companion 0.7.62 发布说明](docs/RELEASE-0.7.62-COMPANION.md)
+- [SHE companion 0.7.65 发布说明](docs/RELEASE-0.7.65-COMPANION.md)
+- [SHE core 0.3.45 发布说明](docs/RELEASE-0.3.45-CORE.md)
 - [SHE companion 0.7.64 发布说明](docs/RELEASE-0.7.64-COMPANION.md)
 - [SHE core 0.3.44 发布说明](docs/RELEASE-0.3.44-CORE.md)
 - [SHE companion 0.7.63 发布说明](docs/RELEASE-0.7.63-COMPANION.md)
