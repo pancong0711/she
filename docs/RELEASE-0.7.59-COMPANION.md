@@ -14,6 +14,15 @@ Sandbox 卡片新增“查看容器日志”面板：
 - 日志只在本机 PWA 显示；
 - 不写入 event、artifact 或 audit。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.59-companion.1
+target:  70f89fb3aa19261c3d734e79ade794fa5b623809
+Pages:   deployed / online SHA verified
+PWA:     container log diagnostics verified
+```
+
 ## 发布产物
 
 ```text

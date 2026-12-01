@@ -17,6 +17,14 @@ GET /v1/sandboxes/:name/logs?tail=200
 - 日志不写入 event/artifact/audit；
 - `@she/client` 新增 `SandboxBrokerClient.logs()`。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.3.42-core.1
+target:  70f89fb3aa19261c3d734e79ade794fa5b623809
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text
