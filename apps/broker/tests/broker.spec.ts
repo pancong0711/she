@@ -31,6 +31,10 @@ class FakeDocker implements DockerRuntime {
     return { ok: true, version: 'fake-27.0' }
   }
 
+  async isRootless(): Promise<boolean> {
+    return true
+  }
+
   async createNetwork(networkName: string, options: { readonly internal: boolean }): Promise<void> {
     this.calls.push(`network-create:${networkName}:${options.internal ? 'internal' : 'egress'}`)
     this.networks.add(networkName)
@@ -310,6 +314,7 @@ describe('sandbox broker service', () => {
         upstreamBaseUrl: 'https://api.openai.com',
         allowedModels: ['gpt-test'],
         maxRequests: 20,
+        maxTotalTokens: 2_000,
       },
     }))
     expect(created.modelProxy).toMatchObject({
@@ -322,6 +327,7 @@ describe('sandbox broker service', () => {
       upstreamBaseUrl: 'https://api.openai.com',
       allowedModels: ['gpt-test'],
       maxRequests: 20,
+      maxTotalTokens: 2_000,
     }])
     const sidecar = docker.sidecars.get('she-sbx-auto-proxy-model-proxy')
     expect(sidecar?.capabilityTokenFile).toBe(join(dir, 'sandboxes', 'sbx-auto-proxy', 'model-proxy', 'token'))

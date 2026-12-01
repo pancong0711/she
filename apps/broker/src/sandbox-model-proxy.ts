@@ -48,6 +48,10 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
   if (modelProxy.allowedModels !== undefined && modelProxy.allowedModels.length === 0) {
     throw new BrokerError('invalid_request', 'modelProxy.allowedModels must not be empty when provided')
   }
+  if (modelProxy.maxTotalTokens !== undefined
+    && (!Number.isSafeInteger(modelProxy.maxTotalTokens) || modelProxy.maxTotalTokens < 1 || modelProxy.maxTotalTokens > 1_000_000_000)) {
+    throw new BrokerError('invalid_request', 'modelProxy.maxTotalTokens must be a positive integer')
+  }
   for (const model of modelProxy.allowedModels ?? []) {
     if (model.trim() === '' || model.length > 200 || /[\u0000-\u001f]/.test(model)) {
       throw new BrokerError('invalid_request', 'modelProxy.allowedModels entries are invalid')

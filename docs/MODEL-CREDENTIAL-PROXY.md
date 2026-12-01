@@ -236,11 +236,25 @@ sandbox
 
 已支持：
 
+- per-capability total token 软预算：
+  - `maxTotalTokens`；
+  - 从 OpenAI-compatible JSON 与 SSE 响应中提取 `usage`；
+  - 兼容 `prompt_tokens`/`completion_tokens` 与 `input_tokens`/`output_tokens`；
+  - 达到预算后后续请求返回 429；
+  - usage 持久化到 capability metadata；
 - capability token 轮换；
   - 保留 capability id、额度和 usage；
   - 旧 token 立即失效；
   - broker 原子更新 sidecar 只读目录中的 token 文件；
   - sidecar 每个请求重新读取 token，无需重启。
+
+真实 Docker smoke：
+
+```sh
+pnpm build
+pnpm model-proxy:sidecar-image
+pnpm e2e:model-proxy
+```
 
 健康检查：
 
@@ -256,8 +270,8 @@ broker 会在 sidecar 内执行固定 Node probe，检查：
 
 还需要：
 
-- token/费用预算与 provider usage 解析；
-- 并发限制；
+- 费用预算与 provider price table；
+- 硬并发限制；
 - 更多 provider adapter 的 endpoint 语义。
 
 ### 6.3 各 Agent 配置映射
@@ -286,7 +300,8 @@ http://she-<sandbox-name>-model-proxy:8080/v1
     "credentialId": "openai-main",
     "upstreamBaseUrl": "https://api.openai.com",
     "allowedModels": ["gpt-5.1"],
-    "maxRequests": 100
+    "maxRequests": 100,
+    "maxTotalTokens": 100000
   }
 }
 ```

@@ -711,13 +711,14 @@ onMounted(() => {
           <p v-if="modelProxyStatus?.lastError" class="error-text">{{ modelProxyStatus.lastError }}</p>
           <div v-if="modelProxyCapabilities.length > 0" class="support-table-wrap">
             <table class="support-table">
-              <thead><tr><th>Capability</th><th>Sandbox</th><th>Provider</th><th>Requests</th><th>Expires</th></tr></thead>
+              <thead><tr><th>Capability</th><th>Sandbox</th><th>Provider</th><th>Requests</th><th>Tokens</th><th>Expires</th></tr></thead>
               <tbody>
                 <tr v-for="capability in modelProxyCapabilities" :key="capability.id">
                   <td><code>{{ capability.id.slice(0, 8) }}…</code></td>
                   <td>{{ capability.sandboxName }}</td>
                   <td>{{ capability.provider }}</td>
                   <td>{{ capability.requestCount }}<template v-if="capability.maxRequests !== undefined"> / {{ capability.maxRequests }}</template></td>
+                  <td>{{ capability.totalTokens }}<template v-if="capability.maxTotalTokens !== undefined"> / {{ capability.maxTotalTokens }}</template></td>
                   <td>{{ relativeTime(capability.expiresAt) }}</td>
                 </tr>
               </tbody>

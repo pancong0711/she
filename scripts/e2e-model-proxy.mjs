@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+/**
+ * Real-Docker smoke test for model-proxy sidecar, UDS mount, token rotation and health.
+ *
+ * Prerequisites:
+ *   pnpm build
+ *   pnpm model-proxy:sidecar-image
+ *   a local sandbox image such as she-sandbox-node:24.04
+ */
+
+import { createServer } from 'node:http'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { randomUUID } from 'node:crypto'
+import { FileCredentialStore } from '../packages/credential-store/dist/index.js'
+import { HostModelProxy, ModelProxyCapabilityManager } from '../packages/model-proxy/dist/index.js'
+import { DockerCliRuntime, SandboxBrokerService } from '../apps/broker/dist/index.js'
+
+const execFileAsync = promisify(execFile)
+const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..')
+const sandboxImage = process.env.SHE_E2E_SANDBOX_IMAGE?.trim() || 'she-sandbox-node:24.04'
+const sidecarImage = process.env.SHE_E2E_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.1.0'
+const keep = process.env.SHE_E2E_KEEP === '1'
+const sandboxName = `sbx-e2e-${randomUUID().slice(0, 8)}`
+const root = await mkdtemp(join(ROOT, '.she-e2e-model-proxy-'))
+let proxy
+let service
+let upstream
+
+async function docker(args) {
+  try {
+    return await execFileAsync('docker', args, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 })
+  } catch (error) {
+    const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : ''
+    throw new Error(`docker ${args[0] ?? ''} failed${stderr === '' ? '' : `: ${stderr}`}`)
+  }
+}
+
+try {
+  await docker(['image', 'inspect', sandboxImage])
+  await docker(['image', 'inspect', sidecarImage])
+
+  upstream = createServer(async (request, response) => {
+    for await (const _chunk of request) { /* drain */ }
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({
+      ok: true,
+      auth: request.headers.authorization,
+      usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+    }))
+  })
+  await new Promise((resolvePromise, rejectPromise) => {
+    upstream.once('error', rejectPromise)
+    upstream.listen(0, '127.0.0.1', () => resolvePromise())
+  })
+  const address = upstream.address()
+  if (address === null || typeof address === 'string') throw new Error('upstream did not bind')
+
+  const credentials = new FileCredentialStore(join(root, 'credentials'))
+  await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-e2e-provider-key' })
+  const manager = new ModelProxyCapabilityManager({ filePath: join(root, 'state', 'capabilities.json') })
+  const socketPath = join(root, 'run', 'model-proxy.sock')
+  proxy = new HostModelProxy({ manager, credentials, socketPath })
+  await proxy.start()
+
+  const provisioner = {
+    async issue(input) {
+      const issued = manager.issue(input)
+      return { capabilityId: issued.capability.id, token: issued.token, expiresAt: issued.capability.expiresAt }
+    },
+    async rotate(capabilityId) {
+      const issued = manager.rotate(capabilityId)
+      return { capabilityId: issued.capability.id, token: issued.token, expiresAt: issued.capability.expiresAt }
+    },
+    async revoke(capabilityId) {
+      manager.revoke(capabilityId)
+    },
+  }
+
+  service = new SandboxBrokerService({
+    dataRoot: join(root, 'sandboxes'),
+    registryPath: join(root, 'broker', 'registry.json'),
+    auditPath: join(root, 'broker', 'audit.jsonl'),
+    docker: new DockerCliRuntime(),
+    mainActorId: 'main:e2e',
+    modelProxy: { socketPath, sidecarImage, sidecarPort: 8080 },
+    modelProxyProvisioner: provisioner,
+  })
+  await service.init()
+  await service.create({
+    name: sandboxName,
+    role: 'utility',
+    agentId: 'opencode',
+    image: sandboxImage,
+    networkMode: 'model-proxy',
+    command: ['sleep', 'infinity'],
+    modelProxy: {
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: `http://127.0.0.1:${String(address.port)}`,
+      maxTotalTokens: 100,
+    },
+  })
+
+  const callSidecar = async () => {
+    const result = await service.exec(sandboxName, {
+      command: [
+        'curl', '-sS', '--max-time', '5',
+        '-H', 'authorization: Bearer sandbox-placeholder',
+        '-H', 'content-type: application/json',
+        '-d', '{"model":"gpt-test"}',
+        `http://she-${sandboxName}-model-proxy:8080/v1/chat/completions`,
+      ],
+      cwd: '/tmp',
+      timeoutMs: 10_000,
+    })
+    if (result.exitCode !== 0) throw new Error(`sandbox curl failed: ${result.stderr.trim()}`)
+    return JSON.parse(result.stdout)
+  }
+
+  const first = await callSidecar()
+  const usageBeforeRotate = manager.list()[0]?.totalTokens
+  await service.rotateModelProxy(sandboxName)
+  const second = await callSidecar()
+  const usageAfterRotate = manager.list()[0]?.totalTokens
+  const health = await service.modelProxyHealth(sandboxName)
+
+  if (first.auth !== 'Bearer sk-e2e-provider-key') throw new Error('first request did not inject provider key')
+  if (second.auth !== 'Bearer sk-e2e-provider-key') throw new Error('rotated request did not inject provider key')
+  if (usageBeforeRotate !== 5 || usageAfterRotate !== 10) throw new Error('token usage accounting failed')
+  if (health.ok !== true) throw new Error('sidecar health probe failed')
+
+  process.stdout.write(`${JSON.stringify({
+    ok: true,
+    sandboxName,
+    sidecarImage,
+    usageBeforeRotate,
+    usageAfterRotate,
+    health,
+  }, null, 2)}\n`)
+} finally {
+  if (service !== undefined) {
+    await service.destroy(sandboxName, { preserveData: false }).catch(() => undefined)
+  } else {
+    await docker(['rm', '-f', `she-${sandboxName}`, `she-${sandboxName}-model-proxy`]).catch(() => undefined)
+    await docker(['network', 'rm', `she-${sandboxName}`]).catch(() => undefined)
+  }
+  await proxy?.close().catch(() => undefined)
+  if (upstream !== undefined) await new Promise(resolvePromise => upstream.close(() => resolvePromise()))
+  if (!keep) await rm(root, { recursive: true, force: true })
+  else process.stdout.write(`kept E2E data at ${root}\n`)
+}

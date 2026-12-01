@@ -348,11 +348,16 @@ export interface ModelProxyCapabilityView {
   readonly allowedModels?: readonly string[]
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
+  readonly maxTotalTokens?: number
   readonly createdAt: number
   readonly expiresAt: number
   /** Number of requests reserved against this capability. */
   readonly requestCount: number
   readonly lastUsedAt?: number
+  readonly promptTokens: number
+  readonly completionTokens: number
+  readonly totalTokens: number
+  readonly lastUsageAt?: number
 }
 
 export interface IssueModelProxyCapabilityRequest {
@@ -365,6 +370,7 @@ export interface IssueModelProxyCapabilityRequest {
   readonly allowedModels?: readonly string[]
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
+  readonly maxTotalTokens?: number
 }
 
 export interface IssueModelProxyCapabilityResult {

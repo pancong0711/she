@@ -44,3 +44,6 @@ scratch/
 
 # Local session/compact archives (may contain private conversation data)
 .feishu4dsh/
+
+# Real Docker E2E scratch directories
+.she-e2e-*

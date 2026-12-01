@@ -10,7 +10,10 @@ import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager } 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
 
-async function upstreamServer(): Promise<{ url: string; seenAuth: string[]; close: () => Promise<void> }> {
+async function upstreamServer(options: {
+  readonly usage?: { readonly prompt_tokens: number; readonly completion_tokens: number; readonly total_tokens: number }
+  readonly sse?: boolean
+} = {}): Promise<{ url: string; seenAuth: string[]; close: () => Promise<void> }> {
   const seenAuth: string[] = []
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     seenAuth.push(String(request.headers.authorization ?? ''))
@@ -21,8 +24,21 @@ async function upstreamServer(): Promise<{ url: string; seenAuth: string[]; clos
     if (raw !== '') {
       try { body = JSON.parse(raw) as typeof body } catch { /* discovery and streaming requests may be empty */ }
     }
+    if (options.sse === true) {
+      response.writeHead(200, { 'content-type': 'text/event-stream', 'set-cookie': 'should-not-forward' })
+      response.write('data: {"choices":[{"delta":{"content":"hello"}}]}\n\n')
+      response.write(`data: ${JSON.stringify({ usage: options.usage ?? { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } })}\n\n`)
+      response.end('data: [DONE]\n\n')
+      return
+    }
     response.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'should-not-forward' })
-    response.end(JSON.stringify({ ok: true, authSeen: request.headers.authorization, model: body.model, count: body.messages?.length ?? 0 }))
+    response.end(JSON.stringify({
+      ok: true,
+      authSeen: request.headers.authorization,
+      model: body.model,
+      count: body.messages?.length ?? 0,
+      ...(options.usage === undefined ? {} : { usage: options.usage }),
+    }))
   })
   await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
   const address = server.address()
@@ -92,7 +108,61 @@ describe('HostModelProxy', () => {
     const reopened = new ModelProxyCapabilityManager({ filePath: stateFile })
     expect(reopened.resolve(issued.token)).toMatchObject({ id: issued.capability.id })
     expect(reopened.reserve(issued.capability.id)).toMatchObject({ requestCount: 1 })
-    expect(reopened.list()).toMatchObject([{ requestCount: 1 }])
+    expect(reopened.recordUsage(issued.capability.id, { promptTokens: 2, completionTokens: 3, totalTokens: 5 })).toMatchObject({
+      requestCount: 1, promptTokens: 2, completionTokens: 3, totalTokens: 5,
+    })
+    const reopenedAgain = new ModelProxyCapabilityManager({ filePath: stateFile })
+    expect(reopenedAgain.list()).toMatchObject([{ requestCount: 1, promptTokens: 2, completionTokens: 3, totalTokens: 5 }])
+  })
+
+  it('records provider usage and enforces a soft total-token budget', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await upstreamServer({ usage: { prompt_tokens: 4, completion_tokens: 6, total_tokens: 10 } })
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-token-budget', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: upstream.url, maxTotalTokens: 10,
+    })
+    const headers = { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' }
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers, body: '{}' })).status).toBe(200)
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 5))
+    expect(manager.list()).toMatchObject([{
+      id: capability.capability.id, promptTokens: 4, completionTokens: 6, totalTokens: 10, lastUsageAt: expect.any(Number),
+    }])
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers, body: '{}' })).status).toBe(429)
+  })
+
+  it('extracts usage from SSE responses without buffering the stream', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await upstreamServer({ sse: true, usage: { prompt_tokens: 7, completion_tokens: 5, total_tokens: 12 } })
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-sse-usage', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: upstream.url, maxTotalTokens: 100,
+    })
+    const response = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('data: [DONE]')
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 5))
+    expect(manager.list()).toMatchObject([{ totalTokens: 12, promptTokens: 7, completionTokens: 5 }])
   })
 
   it('rotates only the opaque token while preserving capability id and persisted usage', async () => {

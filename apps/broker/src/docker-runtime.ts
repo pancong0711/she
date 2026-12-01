@@ -51,6 +51,8 @@ export interface DockerProxySidecarSpec {
   readonly capabilityTokenFile?: string
   readonly listenPort?: number
   readonly command?: readonly string[]
+  /** Optional container user. Rootless Docker should omit this so container root maps to the host user. */
+  readonly user?: string
   readonly labels?: Readonly<Record<string, string>>
 }
 
@@ -68,6 +70,7 @@ export interface DockerInspectResult {
 
 export interface DockerRuntime {
   health(): Promise<{ ok: boolean; version?: string; detail?: string }>
+  isRootless(): Promise<boolean>
   createNetwork(networkName: string, options: { readonly internal: boolean }): Promise<void>
   createContainer(spec: DockerContainerSpec): Promise<void>
   createProxySidecar(spec: DockerProxySidecarSpec): Promise<void>
@@ -148,8 +151,6 @@ export function buildDockerRunArgs(spec: DockerContainerSpec): string[] {
 export function buildModelProxySidecarArgs(spec: DockerProxySidecarSpec): string[] {
   const socketDestination = spec.socketDestination ?? '/run/she/model-proxy.sock'
   const listenPort = spec.listenPort ?? 8080
-  const userId = process.getuid?.()
-  const groupId = process.getgid?.()
   const args = [
     'run', '-d',
     '--pull=never',
@@ -159,7 +160,7 @@ export function buildModelProxySidecarArgs(spec: DockerProxySidecarSpec): string
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
     '--network', spec.networkName,
-    ...(userId === undefined || groupId === undefined ? [] : ['--user', `${String(userId)}:${String(groupId)}`]),
+    ...(spec.user === undefined ? [] : ['--user', spec.user]),
     '--env', 'HOME=/tmp',
     '--env', `SHE_MODEL_PROXY_SOCKET=${socketDestination}`,
     '--env', `SHE_MODEL_PROXY_LISTEN_PORT=${String(listenPort)}`,
@@ -227,6 +228,7 @@ function dockerErrorDetail(error: unknown): string {
 /** Docker CLI runtime. Arguments are fixed by SHE, never supplied by agents. */
 export class DockerCliRuntime implements DockerRuntime {
   private readonly pullStallTimeoutMs: number
+  private rootlessCache: boolean | undefined
 
   constructor(
     private readonly dockerBin = 'docker',
@@ -322,6 +324,18 @@ export class DockerCliRuntime implements DockerRuntime {
     }
   }
 
+  async isRootless(): Promise<boolean> {
+    if (this.rootlessCache !== undefined) return this.rootlessCache
+    try {
+      const raw = (await this.run(['info', '--format', '{{json .SecurityOptions}}'])).trim()
+      const options = JSON.parse(raw) as unknown
+      this.rootlessCache = Array.isArray(options) && options.some(option => typeof option === 'string' && option.includes('rootless'))
+    } catch {
+      this.rootlessCache = false
+    }
+    return this.rootlessCache
+  }
+
   async createNetwork(networkName: string, options: { readonly internal: boolean }): Promise<void> {
     await this.run(['network', 'create', ...(options.internal ? ['--internal'] : []), networkName], 60_000)
   }
@@ -333,7 +347,16 @@ export class DockerCliRuntime implements DockerRuntime {
 
   async createProxySidecar(spec: DockerProxySidecarSpec): Promise<void> {
     await this.ensureImage(spec.image)
-    await this.run(buildModelProxySidecarArgs(spec))
+    const rootless = await this.isRootless()
+    const userId = process.getuid?.()
+    const groupId = process.getgid?.()
+    const user = rootless || userId === undefined || groupId === undefined
+      ? undefined
+      : `${String(userId)}:${String(groupId)}`
+    await this.run(buildModelProxySidecarArgs({
+      ...spec,
+      ...(user === undefined ? {} : { user }),
+    }))
   }
 
   async start(containerName: string): Promise<void> {

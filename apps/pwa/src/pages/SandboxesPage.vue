@@ -85,6 +85,7 @@ const sandboxDraft = ref({
   modelProxyUpstream: 'https://api.openai.com',
   modelProxyModels: '',
   modelProxyMaxRequests: 100,
+  modelProxyMaxTotalTokens: 0,
 })
 
 const sandboxPreferences = ref<SandboxPreferencesResponse | null>(null)
@@ -388,12 +389,15 @@ async function submitSandbox(): Promise<void> {
       const models = draft.modelProxyModels.split(',').map(value => value.trim()).filter(value => value !== '')
       const maxRequests = Number(draft.modelProxyMaxRequests)
       if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error('model-proxy max requests 必须是正整数。')
+      const maxTotalTokens = Number(draft.modelProxyMaxTotalTokens)
+      if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
       modelProxySpec = {
         provider: credential.provider,
         credentialId: credential.id,
         upstreamBaseUrl: upstream,
         ...(models.length === 0 ? {} : { allowedModels: models }),
         maxRequests,
+        ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
       }
     }
     sandboxPullStage.value = '创建 sandbox 容器…'
@@ -611,6 +615,7 @@ onBeforeUnmount(() => {
                 <label>Upstream base URL<input v-model="sandboxDraft.modelProxyUpstream" placeholder="https://api.openai.com" /></label>
                 <label>Allowed models（逗号分隔，可选）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
                 <label>Max requests<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="1" /></label>
+                <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
                 <p class="muted small-note wide-label">
                   broker 会通过 control-plane 自动签发 opaque capability，只写入 sidecar 可读的 0600 文件；
                   sandbox 不接触真实 provider key，也不持久化 capability token。销毁 sandbox 时自动 revoke。

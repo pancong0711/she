@@ -61,6 +61,7 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
       ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
+      ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
     })
     return this.parseProvision(response)
   }

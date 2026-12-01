@@ -266,7 +266,7 @@ client 只依赖 `@she/protocol` + Node 标准库。
 - host mount 首版只支持目录，不支持单文件凭据或隐藏路径；
 - 文件传输暂只支持 outbox 文件和文本 manifest，artifact 共享卷后续补；
 - 多 broker 实例共享同一 registry/数据根不支持；
-- model-proxy sidecar 的 Unix socket bind mount 仍需 Windows/macOS 真机验收；
+- model-proxy sidecar 的 Unix socket bind mount 已在 Linux rootless Docker 验证，仍需 Windows/macOS 真机验收；
 - agent provider endpoint/capability 自动写入尚未完成。
 
 ## 10. 运维命令草案

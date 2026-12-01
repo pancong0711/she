@@ -50,6 +50,7 @@ interface CliOptions {
   readonly models?: string
   readonly maxRequests?: string
   readonly maxRequestBytes?: string
+  readonly maxTotalTokens?: string
   readonly model?: string
   readonly variant?: string
   readonly effort?: string
@@ -131,6 +132,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     models?: string
     maxRequests?: string
     maxRequestBytes?: string
+    maxTotalTokens?: string
     model?: string
     variant?: string
     effort?: string
@@ -187,6 +189,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--models') { options.models = value(); continue }
     if (arg === '--max-requests') { options.maxRequests = value(); continue }
     if (arg === '--max-request-bytes') { options.maxRequestBytes = value(); continue }
+    if (arg === '--max-total-tokens') { options.maxTotalTokens = value(); continue }
     if (arg === '--model') { options.model = value(); continue }
     if (arg === '--variant') { options.variant = value(); continue }
     if (arg === '--effort') { options.effort = value(); continue }
@@ -695,6 +698,7 @@ async function main(): Promise<void> {
           : { allowedModels: options.models.split(',').map(value => value.trim()).filter(value => value !== '') }),
         ...(options.maxRequests === undefined ? {} : { maxRequests: parsePositiveInteger(options.maxRequests, '--max-requests') }),
         ...(options.maxRequestBytes === undefined ? {} : { maxRequestBytes: parsePositiveInteger(options.maxRequestBytes, '--max-request-bytes') }),
+        ...(options.maxTotalTokens === undefined ? {} : { maxTotalTokens: parsePositiveInteger(options.maxTotalTokens, '--max-total-tokens') }),
       })
       output(options, 'proxy.issue', issued)
       return

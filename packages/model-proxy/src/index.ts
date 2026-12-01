@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { FileCredentialStore } from '@she/credential-store'
 
@@ -23,6 +23,8 @@ export interface ModelProxyCapabilityInput {
   readonly maxRequests?: number
   /** Optional per-request body limit. The proxy's global body limit always applies as well. */
   readonly maxRequestBytes?: number
+  /** Optional lifetime token budget. Usage is recovered from provider JSON/SSE responses. */
+  readonly maxTotalTokens?: number
 }
 
 export interface ModelProxyCapability {
@@ -35,14 +37,25 @@ export interface ModelProxyCapability {
   readonly allowedModels?: readonly string[]
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
+  readonly maxTotalTokens?: number
   readonly createdAt: number
   readonly expiresAt: number
+}
+
+export interface ModelProxyTokenUsage {
+  readonly promptTokens: number
+  readonly completionTokens: number
+  readonly totalTokens: number
 }
 
 /** Capability metadata plus non-secret usage counters for admin/PWA views. */
 export interface ModelProxyCapabilityStatus extends ModelProxyCapability {
   readonly requestCount: number
   readonly lastUsedAt?: number
+  readonly promptTokens: number
+  readonly completionTokens: number
+  readonly totalTokens: number
+  readonly lastUsageAt?: number
 }
 
 export interface IssuedModelProxyCapability {
@@ -65,6 +78,7 @@ export interface ModelProxyAuditEvent {
   readonly requestBytes?: number
   readonly model?: string
   readonly durationMs?: number
+  readonly usage?: ModelProxyTokenUsage
 }
 
 export type ModelProxyCapabilityErrorCode = 'not_found' | 'expired' | 'quota_exceeded'
@@ -81,6 +95,10 @@ interface CapabilityRecord {
   readonly capability: ModelProxyCapability
   readonly requestCount: number
   readonly lastUsedAt?: number
+  readonly promptTokens: number
+  readonly completionTokens: number
+  readonly totalTokens: number
+  readonly lastUsageAt?: number
 }
 
 interface ModelProxyCapabilitySnapshot {
@@ -185,6 +203,17 @@ function validateCapability(value: unknown): CapabilityRecord {
   if (record.lastUsedAt !== undefined && (typeof record.lastUsedAt !== 'number' || !Number.isSafeInteger(record.lastUsedAt))) {
     throw new Error('invalid capability last-used timestamp')
   }
+  for (const [field, value] of [
+    ['promptTokens', record.promptTokens], ['completionTokens', record.completionTokens],
+    ['totalTokens', record.totalTokens],
+  ] as const) {
+    if (value !== undefined && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)) {
+      throw new Error(`invalid capability ${field}`)
+    }
+  }
+  if (record.lastUsageAt !== undefined && (typeof record.lastUsageAt !== 'number' || !Number.isSafeInteger(record.lastUsageAt))) {
+    throw new Error('invalid capability last-usage timestamp')
+  }
   const allowedModels = normalizeModels(capability.allowedModels)
   return {
     tokenHash: record.tokenHash,
@@ -195,6 +224,10 @@ function validateCapability(value: unknown): CapabilityRecord {
     },
     requestCount: record.requestCount,
     ...(record.lastUsedAt === undefined ? {} : { lastUsedAt: record.lastUsedAt }),
+    promptTokens: record.promptTokens ?? 0,
+    completionTokens: record.completionTokens ?? 0,
+    totalTokens: record.totalTokens ?? 0,
+    ...(record.lastUsageAt === undefined ? {} : { lastUsageAt: record.lastUsageAt }),
   }
 }
 
@@ -305,6 +338,7 @@ export class ModelProxyCapabilityManager {
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000) throw new Error('ttlMs must be at least 1000')
     assertPositiveInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
     assertPositiveInteger(input.maxRequestBytes, 'maxRequestBytes', 1_024, 32 * 1024 * 1024)
+    assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
     const allowedModels = normalizeModels(input.allowedModels)
     const token = randomBytes(32).toString('base64url')
     const createdAt = this.now()
@@ -318,10 +352,18 @@ export class ModelProxyCapabilityManager {
       ...(allowedModels === undefined ? {} : { allowedModels }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
+      ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
       createdAt,
       expiresAt: createdAt + ttlMs,
     }
-    const record: CapabilityRecord = { tokenHash: hashToken(token), capability, requestCount: 0 }
+    const record: CapabilityRecord = {
+      tokenHash: hashToken(token),
+      capability,
+      requestCount: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+    }
     this.records.set(record.tokenHash, record)
     try {
       this.persist()
@@ -356,6 +398,9 @@ export class ModelProxyCapabilityManager {
     if (record.capability.maxRequests !== undefined && record.requestCount >= record.capability.maxRequests) {
       throw new ModelProxyCapabilityError('quota_exceeded', 'model proxy capability request quota exceeded')
     }
+    if (record.capability.maxTotalTokens !== undefined && record.totalTokens >= record.capability.maxTotalTokens) {
+      throw new ModelProxyCapabilityError('quota_exceeded', 'model proxy capability token budget exceeded')
+    }
     const updated: CapabilityRecord = {
       ...record,
       requestCount: record.requestCount + 1,
@@ -363,6 +408,31 @@ export class ModelProxyCapabilityManager {
     }
     this.records.set(record.tokenHash, updated)
     this.persist()
+    return statusOf(updated)
+  }
+
+  /** Records provider-reported token usage after a response completes. */
+  recordUsage(capabilityId: string, usage: ModelProxyTokenUsage): ModelProxyCapabilityStatus | undefined {
+    const record = this.findRecord(capabilityId)
+    if (record === undefined) return undefined
+    const safe = (value: number): number => Number.isSafeInteger(value) && value > 0 ? value : 0
+    const promptTokens = safe(usage.promptTokens)
+    const completionTokens = safe(usage.completionTokens)
+    const totalTokens = safe(usage.totalTokens) || promptTokens + completionTokens
+    const updated: CapabilityRecord = {
+      ...record,
+      promptTokens: record.promptTokens + promptTokens,
+      completionTokens: record.completionTokens + completionTokens,
+      totalTokens: record.totalTokens + totalTokens,
+      lastUsageAt: this.now(),
+    }
+    this.records.set(record.tokenHash, updated)
+    try {
+      this.persist()
+    } catch (error) {
+      this.records.set(record.tokenHash, record)
+      throw error
+    }
     return statusOf(updated)
   }
 
@@ -446,7 +516,86 @@ function statusOf(record: CapabilityRecord): ModelProxyCapabilityStatus {
     ...record.capability,
     requestCount: record.requestCount,
     ...(record.lastUsedAt === undefined ? {} : { lastUsedAt: record.lastUsedAt }),
+    promptTokens: record.promptTokens,
+    completionTokens: record.completionTokens,
+    totalTokens: record.totalTokens,
+    ...(record.lastUsageAt === undefined ? {} : { lastUsageAt: record.lastUsageAt }),
   }
+}
+
+const MAX_USAGE_CAPTURE_BYTES = 1024 * 1024
+
+function nonNegativeInteger(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0
+}
+
+function usageFromObject(value: unknown, accumulated?: ModelProxyTokenUsage): ModelProxyTokenUsage | undefined {
+  if (typeof value !== 'object' || value === null) return accumulated
+  const record = value as Record<string, unknown>
+  const direct = typeof record.usage === 'object' && record.usage !== null
+    ? record.usage as Record<string, unknown>
+    : undefined
+  const message = typeof record.message === 'object' && record.message !== null
+    ? record.message as Record<string, unknown>
+    : undefined
+  const nestedMessageUsage = message !== undefined && typeof message.usage === 'object' && message.usage !== null
+    ? message.usage as Record<string, unknown>
+    : undefined
+  const usage = direct ?? nestedMessageUsage
+  if (usage === undefined) return accumulated
+  const promptTokens = nonNegativeInteger(usage.prompt_tokens ?? usage.input_tokens) || accumulated?.promptTokens || 0
+  const completionTokens = nonNegativeInteger(usage.completion_tokens ?? usage.output_tokens) || accumulated?.completionTokens || 0
+  const explicitTotal = nonNegativeInteger(usage.total_tokens)
+  const totalTokens = explicitTotal || promptTokens + completionTokens
+  if (promptTokens === 0 && completionTokens === 0 && totalTokens === 0) return accumulated
+  return { promptTokens, completionTokens, totalTokens }
+}
+
+function extractUsage(text: string): ModelProxyTokenUsage | undefined {
+  if (text.trim() === '') return undefined
+  try {
+    return usageFromObject(JSON.parse(text) as unknown)
+  } catch {
+    // SSE responses are parsed event-by-event below.
+  }
+  let accumulated: ModelProxyTokenUsage | undefined
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue
+    const data = line.slice(5).trim()
+    if (data === '' || data === '[DONE]') continue
+    try {
+      accumulated = usageFromObject(JSON.parse(data) as unknown, accumulated)
+    } catch {
+      // Ignore malformed SSE frames; the response has already been forwarded.
+    }
+  }
+  return accumulated
+}
+
+function usageCollector(onUsage: (usage: ModelProxyTokenUsage) => void): Transform {
+  let captured = ''
+  let capturedBytes = 0
+  return new Transform({
+    transform(chunk: Buffer | string, _encoding, callback) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      if (capturedBytes < MAX_USAGE_CAPTURE_BYTES) {
+        const remaining = MAX_USAGE_CAPTURE_BYTES - capturedBytes
+        const slice = buffer.subarray(0, remaining)
+        captured += slice.toString('utf8')
+        capturedBytes += slice.byteLength
+      }
+      callback(null, chunk)
+    },
+    flush(callback) {
+      try {
+        const usage = extractUsage(captured)
+        if (usage !== undefined) onUsage(usage)
+      } catch {
+        // Usage extraction is best-effort and never fails the proxied response.
+      }
+      callback()
+    },
+  })
 }
 
 function bearerToken(request: IncomingMessage): string | undefined {
@@ -725,8 +874,15 @@ export class HostModelProxy {
       response.end()
       return
     }
+    const collector = usageCollector(usage => {
+      try {
+        this.manager.recordUsage(reserved.id, usage)
+      } catch (error) {
+        this.onAuditError?.(error)
+      }
+    })
     try {
-      await pipeline(Readable.fromWeb(upstream.body as never), response)
+      await pipeline(Readable.fromWeb(upstream.body as never), collector, response)
     } catch {
       response.destroy()
     }

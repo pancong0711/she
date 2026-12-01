@@ -53,7 +53,8 @@ Authorization 替换都发生在宿主 control-plane 进程内。
 - sidecar 不挂载 sandbox workspace/home/cache；
 - sidecar 不包含 credential store；
 - Unix socket 只读挂载，权限 0600；
-- sidecar 以宿主运行用户 UID/GID 启动（POSIX）；
+- rootful Docker 下 sidecar 以宿主运行用户 UID/GID 启动（POSIX）；
+- rootless Docker 下 sidecar 使用 container root（映射到宿主用户），避免 subordinate UID 无法读取 0600 socket/token；
 - sidecar 或 host proxy 停止时返回 502；不会回退直连；
 - capability 校验、路径/模型 allowlist、请求配额和审计仍由 HostModelProxy 执行；
 - sidecar 的 capability token 目录不属于 sandbox 的 workspace/home/cache 挂载；
@@ -113,6 +114,27 @@ SHE_MODEL_PROXY_CREDENTIAL_ID=<credential-id>
 
 这些只用于发现 endpoint；真实 capability token 仍只存在于 sidecar 文件。
 HostModelProxy 的审计、path/model allowlist、配额与错误处理见 `docs/CODE-AUDIT-2026-12-01.md`。
+
+## 5.2 Real Docker E2E
+
+Linux rootless Docker 基线已通过：
+
+```sh
+pnpm build
+pnpm model-proxy:sidecar-image
+pnpm e2e:model-proxy
+```
+
+覆盖：
+
+- per-sandbox internal network；
+- sandbox → sidecar DNS；
+- host proxy UDS bind mount；
+- capability 文件只读目录挂载；
+- sidecar Authorization 注入；
+- token 轮换后无重启生效；
+- JSON usage 记账；
+- sidecar + host proxy 端到端 health。
 
 ## 6. 当前边界
 

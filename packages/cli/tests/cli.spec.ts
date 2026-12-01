@@ -251,6 +251,7 @@ describe('she CLI', () => {
       'packages/cli/dist/index.js', '--socket', socketPath, '--json', 'proxy', 'issue',
       '--sandbox', 'sbx-main', '--provider', 'openai', '--credential-id', 'openai-main',
       '--upstream', 'https://api.openai.com', '--ttl', '1h', '--models', 'gpt-test,gpt-mini',
+      '--max-requests', '10', '--max-total-tokens', '1000',
     ], { cwd: process.cwd(), timeout: 10_000 })
     expect(JSON.parse(issued.stdout)).toMatchObject({ ok: true, command: 'proxy.issue', data: { token: 'she-cap-token' } })
 

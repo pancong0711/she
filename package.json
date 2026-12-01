@@ -28,7 +28,8 @@
     "build:companion": "bash scripts/build-companion-bundle.sh",
     "sandbox:fallback-image": "bash scripts/build-sandbox-fallback-image.sh",
     "store:restore": "node scripts/restore-store.mjs",
-    "model-proxy:sidecar-image": "bash scripts/build-model-proxy-sidecar.sh"
+    "model-proxy:sidecar-image": "bash scripts/build-model-proxy-sidecar.sh",
+    "e2e:model-proxy": "node scripts/e2e-model-proxy.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

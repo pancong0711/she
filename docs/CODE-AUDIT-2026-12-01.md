@@ -167,13 +167,18 @@ SHE_MODEL_PROXY_CREDENTIAL_ID
    - token 文件使用 atomic rename，sidecar 每个请求重新读取；
    - PWA 提供“轮换 Proxy Token”操作。
 
-3. **Token/费用预算**
-   - 当前只有请求数和请求体大小；
-   - 尚未解析 provider usage、token 数与费用。
+3. **Token 预算（已实现基础软预算）**
+   - capability 支持 `maxTotalTokens`；
+   - 从 provider JSON/SSE usage 中提取 prompt/completion/total tokens；
+   - usage 持久化并在达到预算后拒绝后续请求；
+   - 费用预算仍需 provider price table。
 
-4. **真实 Docker E2E**
-   - 已有 FakeDocker、provisioner、sidecar bridge 自动化测试；
-   - 仍需 real Docker 下验证 Unix socket bind mount、internal network DNS、rootless Docker。
+4. **真实 Docker E2E（已完成 Linux rootless Docker 基线）**
+   - 新增 `scripts/e2e-model-proxy.mjs` / `pnpm e2e:model-proxy`；
+   - 实测 internal network DNS、Unix socket bind mount、sidecar capability 注入、
+     token 轮换、usage 记账和健康检查；
+   - 修复 rootless Docker 下 sidecar `--user` UID 映射导致 token/socket 不可读的问题；
+   - Windows/macOS Docker Desktop 仍待真机验收。
 
 5. **Sidecar/host proxy 健康探测（已实现基础端到端检查）**
    - sidecar `/__she/health` 检查 capability 文件与 host proxy `/health`；

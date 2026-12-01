@@ -80,6 +80,7 @@ export interface SandboxModelProxySpec {
   readonly ttlMs?: number
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
+  readonly maxTotalTokens?: number
 }
 
 /** Optional agent runtime metadata. HTTP runtimes publish one loopback-only port; command runtimes use broker exec. */

@@ -93,6 +93,13 @@ describe('Docker run argv', () => {
     expect(args).not.toContain('--publish')
   })
 
+  it('uses an explicit host user only for rootful Docker sidecars', () => {
+    const rootful = buildModelProxySidecarArgs(sidecarSpec({ user: '1000:1000' }))
+    expect(rootful).toEqual(expect.arrayContaining(['--user', '1000:1000']))
+    const rootless = buildModelProxySidecarArgs(sidecarSpec())
+    expect(rootless).not.toContain('--user')
+  })
+
   it('mounts the capability directory so atomic token rotation is visible to the sidecar', () => {
     const args = buildModelProxySidecarArgs(sidecarSpec({ capabilityTokenFile: '/host/sandboxes/sbx-test/model-proxy/token' }))
     expect(args).toEqual(expect.arrayContaining([

@@ -75,6 +75,7 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       upstreamBaseUrl: 'https://api.openai.com',
       allowedModels: ['gpt-test'],
       maxRequests: 10,
+      maxTotalTokens: 1_000,
     })).resolves.toEqual({ capabilityId: 'cap-1', token: 'she-cap-once', expiresAt: 1_700_003_600_000 })
     await expect(provisioner.rotate('cap-1')).resolves.toEqual({
       capabilityId: 'cap-1', token: 'she-cap-rotated', expiresAt: 1_700_003_600_000,
@@ -88,7 +89,7 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       authorization: 'Bearer control-token',
       body: {
         sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
-        upstreamBaseUrl: 'https://api.openai.com', allowedModels: ['gpt-test'], maxRequests: 10,
+        upstreamBaseUrl: 'https://api.openai.com', allowedModels: ['gpt-test'], maxRequests: 10, maxTotalTokens: 1_000,
       },
     })
     expect(control.requests[1]).toMatchObject({
