@@ -22,9 +22,9 @@
 
 ```text
 release: https://github.com/pancong0711/she/releases/tag/v0.3.49-core.1
-code:    pending
-CI:      pending
-Pages:   pending
+code:    1efac78
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
 ```
 
 ## 发布产物
