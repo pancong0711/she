@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { createServer as createNetServer } from 'node:net'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SandboxBrokerClient } from '@she/client'
 import type { SandboxExecRequest, SandboxExecResult, SandboxSpec } from '@she/protocol'
@@ -10,6 +11,7 @@ import {
   resolveBrokerConfig,
   type DockerContainerSpec,
   type DockerInspectResult,
+  type DockerProxySidecarSpec,
   type DockerRuntime,
 } from '@she/broker'
 
@@ -18,15 +20,29 @@ const cleanup: (() => Promise<void>)[] = []
 class FakeDocker implements DockerRuntime {
   readonly calls: string[] = []
   readonly containers = new Map<string, DockerContainerSpec>()
+  readonly sidecars = new Map<string, DockerProxySidecarSpec>()
+  readonly networks = new Set<string>()
   private running = new Map<string, boolean>()
 
   async health(): Promise<{ ok: boolean; version?: string }> {
     return { ok: true, version: 'fake-27.0' }
   }
 
+  async createNetwork(networkName: string, options: { readonly internal: boolean }): Promise<void> {
+    this.calls.push(`network-create:${networkName}:${options.internal ? 'internal' : 'egress'}`)
+    this.networks.add(networkName)
+    this.running.set(`network:${networkName}`, true)
+  }
+
   async createContainer(spec: DockerContainerSpec): Promise<void> {
     this.calls.push(`create:${spec.containerName}`)
     this.containers.set(spec.containerName, spec)
+    this.running.set(spec.containerName, true)
+  }
+
+  async createProxySidecar(spec: DockerProxySidecarSpec): Promise<void> {
+    this.calls.push(`proxy:${spec.containerName}:${spec.networkName}`)
+    this.sidecars.set(spec.containerName, spec)
     this.running.set(spec.containerName, true)
   }
 
@@ -48,16 +64,20 @@ class FakeDocker implements DockerRuntime {
   async removeContainer(containerName: string): Promise<void> {
     this.calls.push(`remove:${containerName}`)
     this.containers.delete(containerName)
+    this.sidecars.delete(containerName)
+    this.running.delete(containerName)
   }
 
   async removeNetwork(networkName: string): Promise<void> {
     this.calls.push(`network:${networkName}`)
+    this.networks.delete(networkName)
   }
 
   async inspect(containerName: string): Promise<DockerInspectResult> {
     const spec = this.containers.get(containerName)
-    if (spec === undefined) return { state: 'missing' }
-    const publishedPorts = Object.fromEntries((spec.publishedPorts ?? []).map(port => [`${String(port)}/tcp`, 49_152]))
+    const sidecar = this.sidecars.get(containerName)
+    if (spec === undefined && sidecar === undefined) return { state: 'missing' }
+    const publishedPorts = Object.fromEntries((spec?.publishedPorts ?? []).map(port => [`${String(port)}/tcp`, 49_152]))
     return {
       state: this.running.get(containerName) === true ? 'running' : 'stopped',
       startedAt: 1_700_000_000_000,
@@ -137,6 +157,11 @@ async function harness() {
     mainActorId: 'main:test',
     brokerVersion: '0.1.0',
     homeDir,
+    modelProxy: {
+      socketPath: join(dir, 'run', 'model-proxy.sock'),
+      sidecarImage: 'she-model-proxy-sidecar:test',
+      sidecarPort: 8080,
+    },
     now: () => 1_700_000_000_000,
   })
   await service.init()
@@ -155,6 +180,8 @@ describe('sandbox broker configuration', () => {
     expect(config.registryPath).toBe('/srv/she/state/broker/registry.json')
     expect(config.auditPath).toBe('/srv/she/state/broker/audit.jsonl')
     expect(config.tokenFile).toBe('/srv/she/config/broker-token')
+    expect(config.modelProxySocketPath).toBe('/run/she/model-proxy.sock')
+    expect(config.modelProxySidecarImage).toBe('she-model-proxy-sidecar:0.1.0')
   })
 })
 
@@ -188,6 +215,48 @@ describe('sandbox broker service', () => {
     await reopened.destroy('sbx-0001', { preserveData: true })
     expect(await reopened.list()).toHaveLength(0)
     expect(docker.calls).toContain('remove:she-sbx-0001')
+  })
+
+  it('runs a model-proxy sandbox on an internal network with a fail-closed sidecar', async () => {
+    const { dir, docker, service } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+
+    const created = await service.create(sandboxSpec('sbx-proxy', { networkMode: 'model-proxy' }))
+    expect(created).toMatchObject({
+      name: 'sbx-proxy',
+      health: 'ok',
+      modelProxy: {
+        endpoint: 'http://she-sbx-proxy-model-proxy:8080/v1',
+        sidecarName: 'she-sbx-proxy-model-proxy',
+        state: 'running',
+      },
+    })
+    expect(docker.calls).toContain('network-create:she-sbx-proxy:internal')
+    expect(docker.calls).toContain('proxy:she-sbx-proxy-model-proxy:she-sbx-proxy')
+    expect(docker.containers.get('she-sbx-proxy')?.networkName).toBe('she-sbx-proxy')
+    expect(docker.sidecars.get('she-sbx-proxy-model-proxy')).toMatchObject({
+      image: 'she-model-proxy-sidecar:test', socketPath, networkName: 'she-sbx-proxy',
+    })
+
+    await service.stop('sbx-proxy')
+    expect(docker.calls).toContain('stop:she-sbx-proxy-model-proxy')
+    await service.start('sbx-proxy')
+    expect(docker.calls.indexOf('start:she-sbx-proxy-model-proxy')).toBeLessThan(docker.calls.indexOf('start:she-sbx-proxy'))
+    await service.destroy('sbx-proxy', { preserveData: true })
+    expect(docker.calls).toContain('remove:she-sbx-proxy-model-proxy')
+  })
+
+  it('fails closed when model-proxy mode has no available host socket', async () => {
+    const { service } = await harness()
+    await expect(service.create(sandboxSpec('sbx-proxy-missing', { networkMode: 'model-proxy' })))
+      .rejects.toMatchObject({ code: 'unavailable' })
   })
 
   it('publishes a declared agent runtime on loopback and rejects it without networking', async () => {

@@ -298,10 +298,16 @@ async function harness() {
       id: 'openai-main', provider: 'openai', label: 'Main', backend: 'file' as const,
       createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000,
     }],
+    modelProxyStatus: () => ({
+      enabled: true, state: 'running', endpoint: 'unix:///tmp/she-model-proxy.sock',
+      activeCapabilities: 1, capabilitiesPath: '/tmp/capabilities.json', auditPath: '/tmp/audit.jsonl',
+      updatedAt: 1_700_000_000_000,
+    }),
     modelProxyCapabilities: () => [{
       id: 'cap-1', sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
       upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/'],
       allowedModels: ['gpt-test'], createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000,
+      requestCount: 2, lastUsedAt: 1_700_000_000_500,
     }],
     issueModelProxyCapability: (input) => ({
       capability: {
@@ -309,7 +315,9 @@ async function harness() {
         credentialId: input.credentialId, upstreamBaseUrl: input.upstreamBaseUrl,
         allowedPathPrefixes: input.allowedPathPrefixes ?? ['/v1/'],
         ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
-        createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000,
+        ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
+        ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
+        createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000, requestCount: 0,
       },
       token: 'she-cap-issued-token',
     }),
@@ -558,7 +566,8 @@ describe('control-plane gateway.v1 server', () => {
   it('exposes model credential and proxy capability metadata', async () => {
     const { client } = await harness()
     await expect(client.modelCredentials()).resolves.toMatchObject([{ id: 'openai-main', provider: 'openai' }])
-    await expect(client.modelProxyCapabilities()).resolves.toMatchObject([{ id: 'cap-1', sandboxName: 'sbx-main' }])
+    await expect(client.modelProxyStatus()).resolves.toMatchObject({ state: 'running', activeCapabilities: 1 })
+    await expect(client.modelProxyCapabilities()).resolves.toMatchObject([{ id: 'cap-1', sandboxName: 'sbx-main', requestCount: 2 }])
     await expect(client.issueModelProxyCapability({
       sandboxName: 'sbx-new', provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: 'https://api.openai.com',
     })).resolves.toMatchObject({ capability: { id: 'cap-issued' }, token: 'she-cap-issued-token' })

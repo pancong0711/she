@@ -16,6 +16,9 @@ export interface BrokerConfig {
   readonly tokenFile: string
   readonly mainActorId: string
   readonly brokerVersion: string
+  readonly modelProxySocketPath: string
+  readonly modelProxySidecarImage: string
+  readonly modelProxySidecarPort: number
 }
 
 function expandHome(path: string): string {
@@ -48,6 +51,12 @@ export function resolveBrokerConfig(env: NodeJS.ProcessEnv = process.env): Broke
     tokenFile: env.SHE_BROKER_TOKEN_FILE?.trim() || join(configHome, 'broker-token'),
     mainActorId: env.SHE_MAIN_ACTOR_ID?.trim() || `main:${host}:${user}`,
     brokerVersion: env.SHE_VERSION?.trim() || '0.1.0',
+    modelProxySocketPath: env.SHE_MODEL_PROXY_SOCKET?.trim() || join(runtimeDir, 'model-proxy.sock'),
+    modelProxySidecarImage: env.SHE_MODEL_PROXY_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.1.0',
+    modelProxySidecarPort: (() => {
+      const port = Number(env.SHE_MODEL_PROXY_SIDECAR_PORT ?? 8080)
+      return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 8080
+    })(),
   }
 }
 
@@ -69,6 +78,11 @@ async function main(): Promise<void> {
     docker: new DockerCliRuntime(),
     mainActorId: config.mainActorId,
     brokerVersion: config.brokerVersion,
+    modelProxy: {
+      socketPath: config.modelProxySocketPath,
+      sidecarImage: config.modelProxySidecarImage,
+      sidecarPort: config.modelProxySidecarPort,
+    },
   })
   await service.init()
   const token = await readOptionalToken(expandHome(config.tokenFile))

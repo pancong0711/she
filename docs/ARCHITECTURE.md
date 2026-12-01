@@ -309,7 +309,9 @@ pnpm build:companion
 
 ## Model credentials
 
-Long-lived model provider credentials must remain on the host side. The target design is a host-side model credential broker / egress proxy; sandboxes receive only an opaque per-sandbox capability token. See `docs/ADR-0006-model-credential-boundary.md`.
+Long-lived model provider credentials remain on the host side. The control-plane starts `HostModelProxy` on a private 0600 Unix socket, persists capability metadata/token hashes, enforces path/model/request limits, and writes metadata-only audit records. Sandboxes receive only an opaque per-sandbox capability token.
+
+For `networkMode: 'model-proxy'`, the broker creates a per-sandbox `--internal` Docker network and a locked-down `she-<name>-model-proxy` sidecar. The sidecar mounts only the host proxy Unix socket and forwards HTTP; the sandbox has no other egress. This keeps provider keys out of the sandbox while preserving a fail-closed path to model APIs. See `docs/ADR-0006-model-credential-boundary.md`, `docs/ADR-0008-model-proxy-sidecar-network.md`, and `docs/MODEL-CREDENTIAL-PROXY.md`.
 
 
 ## Agent runtime drivers

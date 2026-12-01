@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DockerCliRuntime, bindMountArg, buildDockerRunArgs, sandboxEnvironment, type DockerContainerSpec } from '@she/broker'
+import { DockerCliRuntime, bindMountArg, buildDockerRunArgs, buildModelProxySidecarArgs, sandboxEnvironment, type DockerContainerSpec, type DockerProxySidecarSpec } from '@she/broker'
 
 const cleanup: string[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
@@ -21,6 +21,17 @@ function spec(overrides: Partial<DockerContainerSpec> = {}): DockerContainerSpec
     cachePath: '/host/sandboxes/sbx-test/cache',
     resources: { cpus: 1, memoryMb: 1024, pids: 256 },
     command: ['sleep', 'infinity'],
+    ...overrides,
+  }
+}
+
+function sidecarSpec(overrides: Partial<DockerProxySidecarSpec> = {}): DockerProxySidecarSpec {
+  return {
+    containerName: 'she-sbx-test-model-proxy',
+    sandboxName: 'sbx-test',
+    image: 'she-model-proxy-sidecar:test',
+    networkName: 'she-sbx-test',
+    socketPath: '/run/user/1000/she/model-proxy.sock',
     ...overrides,
   }
 }
@@ -61,6 +72,19 @@ describe('Docker run argv', () => {
     const publishIndex = args.indexOf('--publish')
     expect(publishIndex).toBeGreaterThan(0)
     expect(args[publishIndex + 1]).toBe('127.0.0.1::4096')
+  })
+
+  it('builds a locked-down sidecar on the internal network with only the private socket mount', () => {
+    const args = buildModelProxySidecarArgs(sidecarSpec())
+    expect(args).toEqual(expect.arrayContaining([
+      '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+      '--network', 'she-sbx-test',
+      '--env', 'SHE_MODEL_PROXY_LISTEN_PORT=8080',
+      '--env', 'SHE_MODEL_PROXY_SOCKET=/run/she/model-proxy.sock',
+    ]))
+    expect(mountValues(args)).toEqual(['type=bind,src=/run/user/1000/she/model-proxy.sock,dst=/run/she/model-proxy.sock,readonly'])
+    expect(args.slice(-2)).toEqual(['node', '/opt/she/model-proxy-bridge.mjs'])
+    expect(args).not.toContain('--publish')
   })
 
   it('marks a read-only workspace and preserves fixed hardening flags', () => {

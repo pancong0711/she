@@ -106,7 +106,7 @@ export function validateSandboxImageSource(imageSource, fallback = 'official') {
 export function validateSandboxPreferences(input, current = defaultSandboxPreferences()) {
   const image = validateSandboxImage(input?.defaultImage ?? current.defaultImage)
   const imageSource = validateSandboxImageSource(input?.imageSource, current.imageSource)
-  const networkMode = input?.networkMode === 'none' ? 'none' : input?.networkMode === 'egress' ? 'egress' : current.networkMode
+  const networkMode = input?.networkMode === 'none' ? 'none' : input?.networkMode === 'egress' ? 'egress' : input?.networkMode === 'model-proxy' ? 'model-proxy' : current.networkMode
   const cpus = input?.resources?.cpus === undefined ? current.resources.cpus : Number(input.resources.cpus)
   const memoryMb = input?.resources?.memoryMb === undefined ? current.resources.memoryMb : Number(input.resources.memoryMb)
   const pids = input?.resources?.pids === undefined ? current.resources.pids : Number(input.resources.pids)

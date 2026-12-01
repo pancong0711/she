@@ -12,6 +12,8 @@ import type {
   WorkerConfig,
   CoreStatus,
   HostCredentialStoreResponse,
+  ModelProxyCapabilityView,
+  ModelProxyStatusView,
 } from '../api'
 import {
   backupStore,
@@ -24,6 +26,8 @@ import {
   loadCompanionHealth,
   loadHomeStatus,
   loadHostCredentials,
+  loadModelProxyCapabilities,
+  loadModelProxyStatus,
   loadStoreIntegrity,
   loadStoreStats,
   loadWorkerConfig,
@@ -93,6 +97,9 @@ const credentialSaving = ref(false)
 const credentialError = ref('')
 const credentialMessage = ref('')
 const credentialDraft = ref({ id: '', provider: '', label: '', secret: '' })
+const modelProxyStatus = ref<ModelProxyStatusView | null>(null)
+const modelProxyCapabilities = ref<readonly ModelProxyCapabilityView[]>([])
+const modelProxyLoading = ref(false)
 
 
 const coreStatus = ref<CoreStatus | null>(null)
@@ -379,6 +386,27 @@ async function loadCredentialStore(): Promise<void> {
   }
 }
 
+async function loadProxyStatus(): Promise<void> {
+  if (modelProxyLoading.value) return
+  modelProxyLoading.value = true
+  try {
+    const [status, capabilities] = await Promise.all([loadModelProxyStatus(), loadModelProxyCapabilities()])
+    modelProxyStatus.value = status
+    modelProxyCapabilities.value = capabilities
+  } catch (cause) {
+    modelProxyStatus.value = {
+      enabled: false,
+      state: 'error',
+      activeCapabilities: 0,
+      lastError: cause instanceof Error ? cause.message : String(cause),
+      updatedAt: Date.now(),
+    }
+    modelProxyCapabilities.value = []
+  } finally {
+    modelProxyLoading.value = false
+  }
+}
+
 async function addHostCredential(): Promise<void> {
   if (credentialSaving.value) return
   const draft = credentialDraft.value
@@ -426,6 +454,7 @@ onMounted(() => {
   void reloadAutostart()
   void reloadWorkerConfig()
   void loadCredentialStore()
+  void loadProxyStatus()
 })
 </script>
 
@@ -670,6 +699,31 @@ onMounted(() => {
             当前这些凭据由宿主 credential store 管理，但 sandbox 还没有自动通过 model proxy 使用它们。
             后续 proxy 网络接入完成后，agent 只配置 opaque capability，不接触真实 key。
           </p>
+          <h3>Model proxy 状态</h3>
+          <div class="job-actions">
+            <button class="secondary" :disabled="modelProxyLoading" @click="loadProxyStatus">{{ modelProxyLoading ? '刷新中…' : '刷新 proxy 状态' }}</button>
+          </div>
+          <p v-if="modelProxyStatus" class="muted small-note">
+            state: <b>{{ modelProxyStatus.state }}</b>
+            · active capabilities: <b>{{ modelProxyStatus.activeCapabilities }}</b>
+            <template v-if="modelProxyStatus.endpoint"> · endpoint: <code>{{ modelProxyStatus.endpoint }}</code></template>
+          </p>
+          <p v-if="modelProxyStatus?.lastError" class="error-text">{{ modelProxyStatus.lastError }}</p>
+          <div v-if="modelProxyCapabilities.length > 0" class="support-table-wrap">
+            <table class="support-table">
+              <thead><tr><th>Capability</th><th>Sandbox</th><th>Provider</th><th>Requests</th><th>Expires</th></tr></thead>
+              <tbody>
+                <tr v-for="capability in modelProxyCapabilities" :key="capability.id">
+                  <td><code>{{ capability.id.slice(0, 8) }}…</code></td>
+                  <td>{{ capability.sandboxName }}</td>
+                  <td>{{ capability.provider }}</td>
+                  <td>{{ capability.requestCount }}<template v-if="capability.maxRequests !== undefined"> / {{ capability.maxRequests }}</template></td>
+                  <td>{{ relativeTime(capability.expiresAt) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="muted">还没有 model proxy capability。capability token 只在签发时返回一次，不会出现在此列表中。</p>
         </div>
         <div class="worker-settings">
           <h2>Store 一致性 / 事务 / 备份</h2>

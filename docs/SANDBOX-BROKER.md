@@ -1,7 +1,7 @@
 # Sandbox Broker 与 Docker provider
 
-> 日期：2026-11-25
-> 状态：M3 完成（T3.1–T3.5）
+> 日期：2026-11-30
+> 状态：M3 完成；新增 model-proxy internal network + sidecar
 > 代码：
 > - `packages/sandbox-sdk/src/index.ts`
 > - `packages/client/src/broker-client.ts`
@@ -87,7 +87,9 @@ broker 会先 `realpath` 再校验：
 ```ts
 interface DockerRuntime {
   health(): Promise<{ ok: boolean; version?: string; detail?: string }>
+  createNetwork(networkName: string, options: { internal: boolean }): Promise<void>
   createContainer(spec: DockerContainerSpec): Promise<void>
+  createProxySidecar(spec: DockerProxySidecarSpec): Promise<void>
   start(containerName: string): Promise<void>
   stop(containerName: string): Promise<void>
   restart(containerName: string): Promise<void>
@@ -112,6 +114,28 @@ interface DockerRuntime {
 - `--tmpfs /tmp`
 - CPU/memory/pids 限额
 - label `she.sandbox` / `she.role`
+
+`SandboxNetworkMode` 为：
+
+```text
+none         # --network none
+egress       # Docker bridge
+model-proxy  # per-sandbox --internal network + model-proxy sidecar
+```
+
+`model-proxy` 模式要求宿主机存在 control-plane model proxy Unix socket。broker 会：
+
+1. 创建 `she-<name>` internal network；
+2. 创建 sandbox 容器并只加入该 network；
+3. 创建 `she-<name>-model-proxy` sidecar；
+4. sidecar 只读挂载 model proxy socket，不发布端口；
+5. start 时先启动 sidecar 再启动 sandbox，stop/destroy 时一并清理。
+
+sidecar 镜像必须包含 `apps/broker/sidecar/model-proxy-bridge.mjs`，构建命令：
+
+```sh
+pnpm model-proxy:sidecar-image
+```
 
 测试使用 `FakeDocker`，不要求真实 Docker。
 
@@ -142,7 +166,8 @@ DELETE /v1/sandboxes/:name?preserveData=true|false
 ## 5. 生命周期
 
 - `create()` 创建固定目录、写 descriptor、调用 Docker create；
-- `start/stop/restart` 只操作已注册 sandbox；
+- `model-proxy` 模式额外创建 internal network 与 sidecar；
+- `start/stop/restart` 只操作已注册 sandbox；model-proxy 模式同时管理 sidecar；
 - `destroy({preserveData:true})` 删除容器但保留数据；
 - `destroy({preserveData:false})` 删除容器并删除 sandbox 根目录；
 - registry 原子写入 `registry.json`；
@@ -217,7 +242,9 @@ client 只依赖 `@she/protocol` + Node 标准库。
 - 资源限额/挂载模板需要真机安全验收；
 - host mount 首版只支持目录，不支持单文件凭据或隐藏路径；
 - 文件传输暂只支持 outbox 文件和文本 manifest，artifact 共享卷后续补；
-- 多 broker 实例共享同一 registry/数据根不支持。
+- 多 broker 实例共享同一 registry/数据根不支持；
+- model-proxy sidecar 的 Unix socket bind mount 仍需 Windows/macOS 真机验收；
+- agent provider endpoint/capability 自动写入尚未完成。
 
 ## 10. 运维命令草案
 

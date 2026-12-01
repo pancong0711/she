@@ -22,6 +22,7 @@ import type {
   EventInspectorPageView,
   ModelCredentialMetadataView,
   ModelProxyCapabilityView,
+  ModelProxyStatusView,
   IssueModelProxyCapabilityRequest,
   IssueModelProxyCapabilityResult,
   AgentInstanceView,
@@ -410,6 +411,11 @@ export class SheClient {
   async modelCredentials(signal?: AbortSignal): Promise<readonly ModelCredentialMetadataView[]> {
     const response = await this.requestJson<unknown>('GET', '/v1/admin/model-credentials', undefined, signal)
     return unwrapResult<readonly ModelCredentialMetadataView[]>(response, 'model credential list failed')
+  }
+
+  async modelProxyStatus(signal?: AbortSignal): Promise<ModelProxyStatusView> {
+    const response = await this.requestJson<unknown>('GET', '/v1/admin/model-proxy/status', undefined, signal)
+    return unwrapResult<ModelProxyStatusView>(response, 'model proxy status failed')
   }
 
   async modelProxyCapabilities(signal?: AbortSignal): Promise<readonly ModelProxyCapabilityView[]> {

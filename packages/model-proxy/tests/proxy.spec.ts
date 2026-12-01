@@ -1,10 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { request as httpRequest } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FileCredentialStore } from '@she/credential-store'
-import { HostModelProxy, ModelProxyCapabilityManager } from '../src/index.js'
+import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager } from '../src/index.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -62,6 +63,99 @@ describe('HostModelProxy', () => {
     expect(JSON.stringify(payload)).not.toContain(capability.token)
     expect(upstream.seenAuth).toEqual(['Bearer sk-real-provider-secret'])
     expect(audit).toEqual([`sbx-main:200:${new URL(upstream.url).host}`])
+  })
+
+  it('persists only token hashes and restores capabilities after restart', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const stateFile = join(root, 'capabilities.json')
+    const first = new ModelProxyCapabilityManager({ filePath: stateFile })
+    const issued = first.issue({
+      sandboxName: 'sbx-persisted',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com',
+      allowedModels: ['gpt-test'],
+      maxRequests: 2,
+    })
+    expect(issued.capability.requestCount).toBe(0)
+    expect(first.list()).toMatchObject([{ id: issued.capability.id, requestCount: 0, maxRequests: 2 }])
+    const persisted = await readFile(stateFile, 'utf8')
+    expect(persisted).not.toContain(issued.token)
+    expect(persisted).toContain('"tokenHash"')
+
+    const reopened = new ModelProxyCapabilityManager({ filePath: stateFile })
+    expect(reopened.resolve(issued.token)).toMatchObject({ id: issued.capability.id })
+    expect(reopened.reserve(issued.capability.id)).toMatchObject({ requestCount: 1 })
+    expect(reopened.list()).toMatchObject([{ requestCount: 1 }])
+  })
+
+  it('enforces per-capability request and body quotas and emits metadata-only audit events', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const auditPath = join(root, 'audit.jsonl')
+    const auditLog = new JsonlModelProxyAuditLog(auditPath)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials, onAudit: event => auditLog.append(event) })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const quota = manager.issue({
+      sandboxName: 'sbx-quota', provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: upstream.url, maxRequests: 1,
+    })
+    const headers = { authorization: `Bearer ${quota.token}`, 'content-type': 'application/json' }
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers, body: '{}' })).status).toBe(200)
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers, body: '{}' })).status).toBe(429)
+
+    const small = manager.issue({
+      sandboxName: 'sbx-small', provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: upstream.url, maxRequestBytes: 1_024,
+    })
+    const tooLarge = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${small.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-test', messages: [{ role: 'user', content: 'x'.repeat(2_000) }] }),
+    })
+    expect(tooLarge.status).toBe(413)
+
+    const audit = await readFile(auditPath, 'utf8')
+    expect(audit).toContain('"status":429')
+    expect(audit).toContain('"status":413')
+    expect(audit).not.toContain('sk-real-provider-secret')
+    expect(audit).not.toContain(quota.token)
+    expect(manager.list().find(item => item.id === quota.capability.id)).toMatchObject({ requestCount: 1, lastUsedAt: expect.any(Number) })
+  })
+
+  it('supports a private Unix socket transport for a Docker sidecar bridge', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const socketPath = join(root, 'run', 'model-proxy.sock')
+    const proxy = new HostModelProxy({ manager, credentials, socketPath })
+    const started = await proxy.start()
+    cleanup.push(() => proxy.close())
+    expect(started.endpoint).toBe(`unix://${socketPath}`)
+    const capability = manager.issue({ sandboxName: 'sbx-uds', provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: upstream.url })
+    const accepts = await new Promise<number>((resolvePromise, rejectPromise) => {
+      const request = httpRequest({
+        socketPath,
+        path: '/v1/chat/completions',
+        method: 'POST',
+        headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      }, response => {
+        response.resume()
+        resolvePromise(response.statusCode ?? 0)
+      })
+      request.on('error', rejectPromise)
+      request.end('{}')
+    })
+    expect(accepts).toBe(200)
   })
 
   it('rejects invalid, expired, disallowed-model and revoked capabilities without leaking secrets', async () => {

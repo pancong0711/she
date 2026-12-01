@@ -41,7 +41,7 @@ export interface SandboxWelcome extends ProtocolWelcome {
 }
 
 export type SandboxRole = 'standalone' | 'main' | 'worker' | 'observer' | 'utility'
-export type SandboxNetworkMode = 'none' | 'egress'
+export type SandboxNetworkMode = 'none' | 'egress' | 'model-proxy'
 export type SandboxStatus = 'pending' | 'running' | 'stopped' | 'failed' | 'destroyed' | 'unknown'
 
 export interface SandboxResources {
@@ -170,6 +170,12 @@ export interface SandboxView {
     readonly readOnly: boolean
     readonly authorizationId?: string
     readonly label?: string
+  }
+  /** Present when the sandbox is attached only to an internal model-proxy network. */
+  readonly modelProxy?: {
+    readonly endpoint: string
+    readonly sidecarName: string
+    readonly state: 'running' | 'stopped' | 'unreachable'
   }
 }
 

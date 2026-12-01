@@ -1,7 +1,7 @@
 /** Policy-enforcing sandbox broker service. */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { access, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, parse, relative, resolve } from 'node:path'
 import type { SandboxProvider } from '@she/sandbox-sdk'
@@ -23,6 +23,15 @@ import { BrokerAuditLog, BrokerRegistryStore, type BrokerRegistry, type BrokerSa
 import type { DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 
+export interface BrokerModelProxyOptions {
+  /** Host-side control-plane proxy Unix socket. It is mounted read-only into the sidecar. */
+  readonly socketPath: string
+  /** Prebuilt image containing /opt/she/model-proxy-bridge.mjs. */
+  readonly sidecarImage: string
+  /** Container-internal sidecar listen port. Defaults to 8080. */
+  readonly sidecarPort?: number
+}
+
 export interface BrokerServiceOptions {
   readonly dataRoot: string
   readonly registryPath: string
@@ -31,6 +40,7 @@ export interface BrokerServiceOptions {
   readonly mainActorId: string
   readonly brokerVersion?: string
   readonly homeDir?: string
+  readonly modelProxy?: BrokerModelProxyOptions
   readonly now?: () => number
 }
 
@@ -142,6 +152,23 @@ function assertExecRequest(request: SandboxExecRequest): { readonly command: rea
     stdin = request.stdin
   }
   return { command, cwd: normalized, timeoutMs, ...(stdin === undefined ? {} : { stdin }) }
+}
+
+function modelProxyContainerName(sandboxName: string): string {
+  return `she-${sandboxName}-model-proxy`
+}
+
+async function assertModelProxySocket(path: string): Promise<void> {
+  if (!isAbsolute(path)) throw new BrokerError('invalid_request', 'model proxy socket path must be absolute')
+  let info
+  try {
+    info = await lstat(path)
+  } catch {
+    throw new BrokerError('unavailable', `model proxy socket is not available: ${path}`)
+  }
+  if (info.isSymbolicLink() || !info.isSocket()) {
+    throw new BrokerError('forbidden', `model proxy socket must be a Unix domain socket, not a symlink: ${path}`)
+  }
 }
 
 async function resolveHostMounts(
@@ -274,6 +301,16 @@ export class SandboxBrokerService implements SandboxProvider {
         throw new BrokerError('invalid_request', 'agentRuntime requires egress/bridge networking')
       }
     }
+    const usesModelProxy = spec.networkMode === 'model-proxy'
+    if (usesModelProxy) {
+      if (this.options.modelProxy === undefined) {
+        throw new BrokerError('unavailable', 'model-proxy network mode requires broker model proxy configuration')
+      }
+      if (this.options.modelProxy.sidecarImage.trim() === '') {
+        throw new BrokerError('invalid_request', 'model proxy sidecar image must not be empty')
+      }
+      await assertModelProxySocket(this.options.modelProxy.socketPath)
+    }
     const command = assertCommand(spec.command)
     const paths = sandboxPaths(this.options.dataRoot, name)
     const hostMounts = await resolveHostMounts(spec.hostMounts, paths.scratch, this.options.homeDir ?? homedir())
@@ -298,13 +335,16 @@ export class SandboxBrokerService implements SandboxProvider {
 
     const containerName = `she-${name}`
     const networkName = `she-${name}`
+    const proxyContainerName = modelProxyContainerName(name)
     try {
+      if (usesModelProxy) await this.options.docker.createNetwork(networkName, { internal: true })
       await this.options.docker.createContainer({
         containerName,
         sandboxName: name,
         role: spec.role,
         image: spec.image,
         networkMode: spec.networkMode,
+        ...(usesModelProxy ? { networkName } : {}),
         workspacePath: hostMounts.workspacePath,
         workspaceReadOnly: hostMounts.workspaceReadOnly,
         inboxPath: paths.inbox,
@@ -317,8 +357,21 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(command === undefined ? {} : { command }),
         ...(spec.agentRuntime === undefined || (spec.agentRuntime.mode ?? 'http') === 'command' ? {} : { publishedPorts: [spec.agentRuntime.containerPort!] }),
       })
+      if (usesModelProxy) {
+        await this.options.docker.createProxySidecar({
+          containerName: proxyContainerName,
+          sandboxName: name,
+          image: this.options.modelProxy!.sidecarImage,
+          networkName,
+          socketPath: this.options.modelProxy!.socketPath,
+          ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
+          labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
+        })
+      }
     } catch (error) {
+      await this.options.docker.removeContainer(proxyContainerName).catch(() => undefined)
       await this.options.docker.removeContainer(containerName).catch(() => undefined)
+      if (usesModelProxy) await this.options.docker.removeNetwork(networkName).catch(() => undefined)
       await rm(paths.root, { recursive: true, force: true }).catch(() => undefined)
       throw error
     }
@@ -350,18 +403,30 @@ export class SandboxBrokerService implements SandboxProvider {
 
   async start(name: string): Promise<SandboxView> {
     const record = this.requireRecord(name)
+    if (record.spec.networkMode === 'model-proxy') {
+      await this.options.docker.start(modelProxyContainerName(record.name))
+    }
     await this.options.docker.start(record.containerName)
     return this.touch(record, 'sandbox.started')
   }
 
   async stop(name: string): Promise<SandboxView> {
     const record = this.requireRecord(name)
-    await this.options.docker.stop(record.containerName)
+    try {
+      await this.options.docker.stop(record.containerName)
+    } finally {
+      if (record.spec.networkMode === 'model-proxy') {
+        await this.options.docker.stop(modelProxyContainerName(record.name)).catch(() => undefined)
+      }
+    }
     return this.touch(record, 'sandbox.stopped')
   }
 
   async restart(name: string): Promise<SandboxView> {
     const record = this.requireRecord(name)
+    if (record.spec.networkMode === 'model-proxy') {
+      await this.options.docker.restart(modelProxyContainerName(record.name))
+    }
     await this.options.docker.restart(record.containerName)
     return this.touch(record, 'sandbox.restarted')
   }
@@ -369,6 +434,9 @@ export class SandboxBrokerService implements SandboxProvider {
   async destroy(name: string, options: { readonly preserveData: boolean }): Promise<void> {
     const record = this.requireRecord(name)
     await this.options.docker.removeContainer(record.containerName)
+    if (record.spec.networkMode === 'model-proxy') {
+      await this.options.docker.removeContainer(modelProxyContainerName(record.name)).catch(() => undefined)
+    }
     await this.options.docker.removeNetwork(record.networkName)
     if (!options.preserveData) await rm(record.paths.root, { recursive: true, force: true })
     const now = this.now()
@@ -542,6 +610,10 @@ export class SandboxBrokerService implements SandboxProvider {
 
   private async viewOf(record: BrokerSandboxRecord): Promise<SandboxView> {
     const inspect = await this.options.docker.inspect(record.containerName)
+    const proxyInspect = record.spec.networkMode === 'model-proxy'
+      ? await this.options.docker.inspect(modelProxyContainerName(record.name))
+      : undefined
+    const proxyRunning = proxyInspect?.state === 'running'
     return {
       name: record.name,
       role: record.role,
@@ -550,7 +622,9 @@ export class SandboxBrokerService implements SandboxProvider {
       image: record.image,
       createdAt: record.createdAt,
       ...(inspect.startedAt === undefined ? {} : { startedAt: inspect.startedAt }),
-      health: inspect.state === 'running' ? 'ok' : inspect.state === 'unknown' ? 'unknown' : 'degraded',
+      health: inspect.state === 'running'
+        ? (proxyInspect !== undefined && !proxyRunning ? 'degraded' : 'ok')
+        : inspect.state === 'unknown' ? 'unknown' : 'degraded',
       ...(record.spec.labels === undefined ? {} : { labels: record.spec.labels }),
       ...(() => {
         const mount = record.spec.hostMounts?.find(item => item.target.kind === 'workspace')
@@ -566,6 +640,13 @@ export class SandboxBrokerService implements SandboxProvider {
           },
         }
       })(),
+      ...(record.spec.networkMode !== 'model-proxy' ? {} : {
+        modelProxy: {
+          endpoint: `http://${modelProxyContainerName(record.name)}:${String(this.options.modelProxy?.sidecarPort ?? 8080)}/v1`,
+          sidecarName: modelProxyContainerName(record.name),
+          state: proxyRunning ? 'running' as const : proxyInspect?.state === 'stopped' ? 'stopped' as const : 'unreachable' as const,
+        },
+      }),
       ...(record.spec.agentRuntime === undefined ? {} : {
         agentRuntime: (() => {
           const mode = record.spec.agentRuntime.mode ?? 'http'

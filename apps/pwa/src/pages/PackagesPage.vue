@@ -261,7 +261,7 @@ onMounted(() => { void refresh() })
         </label>
         <label>自定义镜像<input v-model="sandboxPreferenceForm.defaultImage" placeholder="node:24-bookworm" /></label>
         <label>默认镜像源<select v-model="sandboxPreferenceForm.imageSource"><option v-for="source in sandboxImageSources" :key="source.id" :value="source.id">{{ source.label }}</option></select></label>
-        <label>默认网络<select v-model="sandboxPreferenceForm.networkMode"><option value="egress">egress</option><option value="none">none</option></select></label>
+        <label>默认网络<select v-model="sandboxPreferenceForm.networkMode"><option value="egress">egress</option><option value="model-proxy">model-proxy</option><option value="none">none</option></select></label>
         <label>CPUs<input v-model.number="sandboxPreferenceForm.resources.cpus" type="number" min="0.1" max="64" step="0.1" /></label>
         <label>Memory MB<input v-model.number="sandboxPreferenceForm.resources.memoryMb" type="number" min="128" /></label>
         <label>PIDs<input v-model.number="sandboxPreferenceForm.resources.pids" type="number" min="16" /></label>

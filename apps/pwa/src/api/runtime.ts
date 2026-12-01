@@ -133,7 +133,7 @@ export interface MigrationRequest {
   readonly agents: readonly MigrationAgentInput[]
   readonly image: string
   readonly command: readonly string[]
-  readonly networkMode: 'none' | 'egress'
+  readonly networkMode: 'none' | 'egress' | 'model-proxy'
   readonly resources: { readonly cpus: number; readonly memoryMb: number; readonly pids: number }
 }
 
@@ -167,7 +167,7 @@ export interface AgentMigrationPlan {
   readonly agents: readonly MigrationPlanAgent[]
   readonly image: string
   readonly command: readonly string[]
-  readonly networkMode: 'none' | 'egress'
+  readonly networkMode: 'none' | 'egress' | 'model-proxy'
   readonly resources: { readonly cpus: number; readonly memoryMb: number; readonly pids: number }
   readonly warnings: readonly MigrationPlanMessage[]
   readonly errors: readonly MigrationPlanMessage[]

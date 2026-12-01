@@ -85,6 +85,19 @@ pnpm sandbox:fallback-image
 
 如果本地没有该镜像，选择它只会报 `image not found`，不会自动拉取。
 
+### 2.0.2 Model proxy sidecar 镜像
+
+`networkMode: 'model-proxy'` 还需要一个 sidecar 镜像，用于把 sandbox internal network
+中的 HTTP 请求转发到宿主 control-plane 的 model proxy Unix socket：
+
+```sh
+pnpm model-proxy:sidecar-image
+```
+
+默认从本地 `she-sandbox-node:24.04` 构建 `she-model-proxy-sidecar:0.1.0`。
+sidecar 不包含 provider key，不挂载 workspace/home/cache，只读挂载 model proxy socket。
+详见 `docs/ADR-0008-model-proxy-sidecar-network.md`。
+
 ### 2.1 镜像源
 
 Sandbox 创建表单和 Packages 默认镜像配置都支持镜像源下拉：

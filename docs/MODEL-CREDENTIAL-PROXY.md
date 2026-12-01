@@ -1,7 +1,7 @@
 # Model Credential Proxy 原理与实现
 
 > 日期：2026-11-30
-> 状态：HostModelProxy MVP 已实现；sandbox 网络接入尚未完成
+> 状态：HostModelProxy、capability 持久化/额度/审计与 sandbox sidecar 网络已实现；agent 自动配置仍待完成
 > 关联：`docs/ADR-0006-model-credential-boundary.md`、`docs/CREDENTIAL-STORE.md`
 
 ## 1. 一句话原理
@@ -175,11 +175,21 @@ packages/model-proxy
 - `HostModelProxy`：
   - OpenAI-compatible HTTP 代理；
   - Bearer capability 校验；
-  - path allowlist；
-  - model allowlist；
+  - path/model allowlist；
+  - per-capability 请求数/请求体额度；
   - host credential store 注入；
   - 不向客户端暴露 upstream `set-cookie`；
-  - 审计事件不含 key/body。
+  - 审计事件不含 key/body；
+  - 支持 loopback TCP 与 0600 Unix socket。
+- `FileModelProxyCapabilityStore`：
+  - capability metadata 持久化到 0600 JSON；
+  - token 只保存 SHA-256 hash；
+  - control-plane 重启后已有 opaque token 仍可校验；
+  - symlink/非普通文件拒绝。
+- `JsonlModelProxyAuditLog`：
+  - metadata-only JSONL；
+  - 记录 capability/sandbox/provider/path/status/requestCount；
+  - 不记录 Authorization、provider key、完整 body 或 token。
 
 测试覆盖：
 
@@ -191,36 +201,45 @@ packages/model-proxy
 
 ## 6. 当前还未完成
 
-### 6.1 Sandbox 网络接入
+### 6.1 Sandbox 网络接入（已实现基础路径）
 
-当前 `HostModelProxy` 是一个 host-side HTTP server MVP。sandbox 不能直接访问宿主 loopback。Control-plane 已提供 credential/capability 管理 API，但还没有把 proxy 接入 sandbox 网络。生产部署需要：
+新增 `model-proxy` sandbox network mode：
 
 ```text
 sandbox
-  → 内部 Docker network
-  → model proxy sidecar / broker-managed proxy
-  → 受控 egress network
-  → provider
+  → per-sandbox --internal Docker network
+  → she-<sandbox>-model-proxy sidecar
+  → control-plane HostModelProxy Unix socket
+  → 固定 upstream provider
 ```
 
-要求：
+要求与实现：
 
-- sandbox 只能访问 proxy，不能直连公网；
-- proxy 可以访问 provider；
-- proxy 停止时 fail closed；
-- proxy 不能被 sandbox 读取进程内存或文件；
-- 默认不使用宿主 `0.0.0.0` 暴露到 LAN。
+- sandbox 只加入 internal network，不加入 bridge；
+- sidecar 不发布端口、不接触 credential store；
+- sidecar 只读挂载 host proxy Unix socket；
+- proxy/sidecar 停止时请求返回 502，失败关闭；
+- 默认只在宿主 `$SHE_RUNTIME_DIR/model-proxy.sock` 暴露 0600 UDS；
+- sidecar 镜像构建：`pnpm model-proxy:sidecar-image`；
+- 详见 `docs/ADR-0008-model-proxy-sidecar-network.md`。
 
-### 6.2 配额与审计
+### 6.2 配额与审计（基础实现）
+
+已实现：
+
+- per-capability `maxRequests`；
+- per-capability `maxRequestBytes`；
+- path/model allowlist；
+- capability metadata 持久化；
+- audit JSONL；
+- PWA 只读 proxy 状态与 usage。
 
 还需要：
 
-- per-sandbox token/请求/费用限制；
-- 模型 allowlist 之外的 provider endpoint 限制；
-- 审计事件持久化；
-- PWA 只读状态；
-- capability 轮换；
-- proxy 重启后 capability 恢复策略。
+- token/费用预算与 provider usage 解析；
+- 并发限制；
+- capability 自动轮换/撤销；
+- 更多 provider adapter 的 endpoint 语义。
 
 ### 6.3 各 Agent 配置映射
 
@@ -231,6 +250,14 @@ proxy base URL + opaque capability
 ```
 
 真实 provider auth 永远不写进 sandbox。
+
+当前 sandbox endpoint 形如：
+
+```text
+http://she-<sandbox-name>-model-proxy:8080/v1
+```
+
+仍需后续把该 endpoint 与签发 token 自动写入 OpenCode/Qwen/dsh 的 provider 配置。
 
 ## 7. 安全边界总结
 

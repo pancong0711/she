@@ -7,7 +7,7 @@ import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementService, TaskService } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
+import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, ModelProxyStatusView, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
@@ -19,7 +19,7 @@ import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
-import { ModelProxyCapabilityManager } from '@she/model-proxy'
+import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager } from '@she/model-proxy'
 
 export interface ControlPlaneConfig {
   readonly socketPath: string
@@ -41,6 +41,10 @@ export interface ControlPlaneConfig {
   readonly schedulerLeaseTtlMs: number
   readonly slowTransactionMs: number
   readonly backupRetention: number
+  readonly modelProxyEnabled: boolean
+  readonly modelProxySocketPath: string
+  readonly modelProxyCapabilitiesPath: string
+  readonly modelProxyAuditPath: string
   readonly model?: AgentModelRef
 }
 
@@ -100,6 +104,10 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     schedulerLeaseTtlMs: Number.isInteger(schedulerLeaseTtlMs) && schedulerLeaseTtlMs >= 1_000 ? schedulerLeaseTtlMs : 30_000,
     slowTransactionMs: Number.isInteger(slowTransactionMs) && slowTransactionMs >= 0 ? slowTransactionMs : 1_000,
     backupRetention: Number.isInteger(backupRetention) && backupRetention >= 1 ? backupRetention : 10,
+    modelProxyEnabled: env.SHE_MODEL_PROXY_ENABLED !== '0',
+    modelProxySocketPath: env.SHE_MODEL_PROXY_SOCKET?.trim() || join(runtimeDir, 'model-proxy.sock'),
+    modelProxyCapabilitiesPath: env.SHE_MODEL_PROXY_CAPABILITIES?.trim() || join(stateHome, 'model-proxy', 'capabilities.json'),
+    modelProxyAuditPath: env.SHE_MODEL_PROXY_AUDIT?.trim() || join(stateHome, 'model-proxy', 'audit.jsonl'),
     ...(providerId !== undefined && providerId !== '' && modelId !== undefined && modelId !== ''
       ? { model: {
           providerId,
@@ -212,7 +220,45 @@ async function main(): Promise<void> {
     timeoutMs: 15_000,
   })
   const credentialStore = new FileCredentialStore(defaultCredentialRoot(process.env))
-  const modelProxyCapabilities = new ModelProxyCapabilityManager()
+  const modelProxyCapabilities = new ModelProxyCapabilityManager({ filePath: config.modelProxyCapabilitiesPath })
+  const modelProxyAudit = new JsonlModelProxyAuditLog(config.modelProxyAuditPath)
+  let modelProxy: HostModelProxy | undefined
+  let modelProxyState: ModelProxyStatusView['state'] = config.modelProxyEnabled ? 'starting' : 'disabled'
+  let modelProxyEndpoint: string | undefined
+  let modelProxyError: string | undefined
+  if (config.modelProxyEnabled) {
+    try {
+      modelProxy = new HostModelProxy({
+        manager: modelProxyCapabilities,
+        credentials: credentialStore,
+        socketPath: config.modelProxySocketPath,
+        onAudit: event => modelProxyAudit.append(event),
+        onAuditError: error => {
+          process.stderr.write(`she-control-plane model proxy audit error: ${error instanceof Error ? error.message : String(error)}\n`)
+        },
+      })
+      const started = await modelProxy.start()
+      modelProxyEndpoint = started.endpoint
+      modelProxyState = 'running'
+      process.stdout.write(`she-control-plane model proxy listening on ${started.endpoint}\n`)
+    } catch (error) {
+      modelProxyState = 'error'
+      modelProxyError = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`she-control-plane model proxy disabled: ${modelProxyError}\n`)
+    }
+  } else {
+    process.stdout.write('she-control-plane model proxy disabled (SHE_MODEL_PROXY_ENABLED=0)\n')
+  }
+  const modelProxyStatus = (): ModelProxyStatusView => ({
+    enabled: config.modelProxyEnabled,
+    state: modelProxyState,
+    ...(modelProxyEndpoint === undefined ? {} : { endpoint: modelProxyEndpoint }),
+    activeCapabilities: modelProxyCapabilities.list().length,
+    capabilitiesPath: config.modelProxyCapabilitiesPath,
+    auditPath: config.modelProxyAuditPath,
+    ...(modelProxyError === undefined ? {} : { lastError: modelProxyError }),
+    updatedAt: clock.now(),
+  })
 
   const agentRuntime = new AgentRuntimeManager({
     endpoint: config.opencodeUrl,
@@ -453,6 +499,7 @@ async function main(): Promise<void> {
       return result
     },
     modelCredentials: async () => await credentialStore.list(),
+    modelProxyStatus,
     modelProxyCapabilities: () => modelProxyCapabilities.list(),
     issueModelProxyCapability: (input) => {
       const issued = modelProxyCapabilities.issue(input)
@@ -473,6 +520,7 @@ async function main(): Promise<void> {
     process.stdout.write(`she-control-plane shutting down (${signal})\n`)
     await scheduler?.stop()
     await worker?.stop()
+    await modelProxy?.close()
     await server.close()
     store.close()
     process.exit(0)

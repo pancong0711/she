@@ -19,6 +19,8 @@ export interface DockerContainerSpec {
   readonly role: string
   readonly image: string
   readonly networkMode: SandboxNetworkMode
+  /** Actual Docker network name. Defaults to bridge/none from networkMode. */
+  readonly networkName?: string
   readonly workspacePath: string
   readonly workspaceReadOnly?: boolean
   readonly inboxPath: string
@@ -32,6 +34,19 @@ export interface DockerContainerSpec {
   readonly command?: readonly string[]
   /** Container ports to publish on 127.0.0.1 using random host ports. */
   readonly publishedPorts?: readonly number[]
+}
+
+export interface DockerProxySidecarSpec {
+  readonly containerName: string
+  readonly sandboxName: string
+  readonly image: string
+  readonly networkName: string
+  /** Host Unix socket owned by the control-plane model proxy. */
+  readonly socketPath: string
+  readonly socketDestination?: string
+  readonly listenPort?: number
+  readonly command?: readonly string[]
+  readonly labels?: Readonly<Record<string, string>>
 }
 
 export interface DockerImagePullResult {
@@ -48,7 +63,9 @@ export interface DockerInspectResult {
 
 export interface DockerRuntime {
   health(): Promise<{ ok: boolean; version?: string; detail?: string }>
+  createNetwork(networkName: string, options: { readonly internal: boolean }): Promise<void>
   createContainer(spec: DockerContainerSpec): Promise<void>
+  createProxySidecar(spec: DockerProxySidecarSpec): Promise<void>
   start(containerName: string): Promise<void>
   stop(containerName: string): Promise<void>
   restart(containerName: string): Promise<void>
@@ -95,7 +112,7 @@ export function buildDockerRunArgs(spec: DockerContainerSpec): string[] {
     '--read-only',
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
-    '--network', spec.networkMode === 'none' ? 'none' : 'bridge',
+    '--network', spec.networkName ?? (spec.networkMode === 'none' ? 'none' : 'bridge'),
     ...sandboxEnvironment().flatMap(value => ['--env', value]),
     '--mount', bindMountArg(spec.workspacePath, '/workspace', spec.workspaceReadOnly === true),
     '--mount', bindMountArg(spec.inboxPath, '/inbox', true),
@@ -118,6 +135,36 @@ export function buildDockerRunArgs(spec: DockerContainerSpec): string[] {
   for (const [key, value] of Object.entries(spec.labels ?? {})) args.push('--label', `${key}=${value}`)
   args.push(spec.image)
   for (const arg of spec.command ?? []) args.push(arg)
+  return args
+}
+
+/** Build the complete `docker run` argv for the credential-proxy sidecar. Exported for tests. */
+export function buildModelProxySidecarArgs(spec: DockerProxySidecarSpec): string[] {
+  const socketDestination = spec.socketDestination ?? '/run/she/model-proxy.sock'
+  const listenPort = spec.listenPort ?? 8080
+  const userId = process.getuid?.()
+  const groupId = process.getgid?.()
+  const args = [
+    'run', '-d',
+    '--pull=never',
+    '--name', spec.containerName,
+    '--hostname', spec.containerName,
+    '--read-only',
+    '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges',
+    '--network', spec.networkName,
+    ...(userId === undefined || groupId === undefined ? [] : ['--user', `${String(userId)}:${String(groupId)}`]),
+    '--env', 'HOME=/tmp',
+    '--env', `SHE_MODEL_PROXY_SOCKET=${socketDestination}`,
+    '--env', `SHE_MODEL_PROXY_LISTEN_PORT=${String(listenPort)}`,
+    '--mount', bindMountArg(spec.socketPath, socketDestination, true),
+    '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m',
+    '--label', `she.sandbox=${spec.sandboxName}`,
+    '--label', 'she.role=model-proxy',
+  ]
+  for (const [key, value] of Object.entries(spec.labels ?? {})) args.push('--label', `${key}=${value}`)
+  args.push(spec.image)
+  for (const arg of spec.command ?? ['node', '/opt/she/model-proxy-bridge.mjs']) args.push(arg)
   return args
 }
 
@@ -263,9 +310,18 @@ export class DockerCliRuntime implements DockerRuntime {
     }
   }
 
+  async createNetwork(networkName: string, options: { readonly internal: boolean }): Promise<void> {
+    await this.run(['network', 'create', ...(options.internal ? ['--internal'] : []), networkName], 60_000)
+  }
+
   async createContainer(spec: DockerContainerSpec): Promise<void> {
     await this.ensureImage(spec.image)
     await this.run(buildDockerRunArgs(spec))
+  }
+
+  async createProxySidecar(spec: DockerProxySidecarSpec): Promise<void> {
+    await this.ensureImage(spec.image)
+    await this.run(buildModelProxySidecarArgs(spec))
   }
 
   async start(containerName: string): Promise<void> {

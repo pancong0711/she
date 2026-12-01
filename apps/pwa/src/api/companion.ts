@@ -44,7 +44,7 @@ export interface SandboxPreferences {
   readonly schema: 1
   readonly defaultImage: string
   readonly imageSource: string
-  readonly networkMode: 'none' | 'egress'
+  readonly networkMode: 'none' | 'egress' | 'model-proxy'
   readonly resources: { readonly cpus: number; readonly memoryMb: number; readonly pids: number }
 }
 

@@ -359,7 +359,7 @@ async function submitSandbox(): Promise<void> {
       role: draft.role as 'standalone' | 'main' | 'worker' | 'observer' | 'utility',
       agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
       image: resolvedImage,
-      networkMode: recipe?.networkMode ?? draft.networkMode as 'none' | 'egress',
+      networkMode: recipe?.networkMode ?? draft.networkMode as 'none' | 'egress' | 'model-proxy',
       resources: { cpus: draft.cpus, memoryMb: draft.memoryMb, pids: draft.pids },
       allowedCallers: ['main'],
       ...(selectedWorkspace === undefined
@@ -522,6 +522,7 @@ onBeforeUnmount(() => {
               <label>网络
                 <select v-model="sandboxDraft.networkMode">
                   <option value="egress">egress（Docker bridge，仅出站）</option>
+                  <option value="model-proxy">model-proxy（internal network + credential sidecar，无直接出站）</option>
                   <option value="none">none（完全离线）</option>
                 </select>
               </label>

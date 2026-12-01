@@ -1,7 +1,7 @@
 # 本机 Credential Store
 
 > 日期：2026-11-30
-> 状态：Phase 1 文件后端已实现；host model proxy 尚未实现
+> 状态：文件后端、host model proxy、sidecar 网络与基础配额/审计已实现
 > 关联：`docs/ADR-0006-model-credential-boundary.md`
 
 ## 1. 范围
@@ -29,9 +29,9 @@ Settings → 宿主模型凭据
 当前未实现：
 
 - OS keychain backend；
-- control-plane model credential broker / egress proxy；
-- sandbox agent 自动使用 credential ref；
-- provider 级配额、审计和轮换 UI。
+- sandbox agent 自动写入 proxy endpoint/capability；
+- token/费用级预算与自动轮换；
+- Windows/macOS sandbox 真机验收。
 
 ## 2. 存储位置与权限
 
@@ -132,7 +132,7 @@ sandbox agent
   → provider API
 ```
 
-`@she/model-proxy` 已实现 host-side proxy MVP，但 sandbox 网络接入尚未完成。完成前，sandbox 内 OpenCode/Qwen/dsh 的 provider auth 仍是过渡方案。详见 `docs/MODEL-CREDENTIAL-PROXY.md`。
+`@she/model-proxy` 已实现 host-side proxy、capability 持久化/额度/审计，以及 `model-proxy` internal Docker network + sidecar。sandbox 内 agent 后续只需配置 container-only proxy endpoint 与 opaque capability；真实 provider key 不进入 sandbox。详见 `docs/MODEL-CREDENTIAL-PROXY.md` 和 `docs/ADR-0008-model-proxy-sidecar-network.md`。agent provider 自动配置仍未完成。
 
 ## 5. Companion API
 
@@ -154,9 +154,8 @@ DELETE /api/credentials/:id
    - `GET /v1/admin/model-credentials` 只返回 id/provider/backend/available；
    - 不提供 secret 读取。
 2. sandbox proxy 网络接入：
-   - patch host model proxy 到 internal Docker network；
-   - per-sandbox capability 生命周期；
-   - egress allowlist；
-   - header 注入和日志脱敏。
+   - 已完成 internal Docker network + sidecar + Unix socket；
+   - 已完成 header 注入、日志脱敏、请求额度和持久化；
+   - 待完成 per-sandbox capability 自动签发/轮换与 agent provider 自动配置。
 3. OS keychain backend。
 4. 轮换、审计、配额和 PWA 只读 proxy 状态。

@@ -1,0 +1,117 @@
+# ADR-0008: Model Proxy Sidecar and Internal Sandbox Network
+
+> 状态：Accepted / implemented for Linux Docker local runtime
+> 日期：2026-11-30
+> 关联：`docs/ADR-0006-model-credential-boundary.md`、`docs/MODEL-CREDENTIAL-PROXY.md`、`docs/SANDBOX-BROKER.md`
+
+## 1. 决策
+
+SHE 增加 `model-proxy` sandbox network mode：
+
+```text
+sandbox container
+  │ internal Docker network only
+  ▼
+she-<sandbox>-model-proxy sidecar
+  │ read-only bind mount of host Unix socket
+  ▼
+control-plane HostModelProxy (Unix socket 0600)
+  │ host credential store + capability validation
+  ▼
+provider API
+```
+
+- sandbox 不加入 Docker bridge/default network；
+- 每个 `model-proxy` sandbox 有一个独立 `--internal` Docker network；
+- sidecar 只加入该 internal network，不发布端口，不拥有 provider key；
+- sidecar 只额外挂载 control-plane 的 model-proxy Unix socket，并只读；
+- proxy 或 sidecar 不可用时 fail closed：任务不能回退到直连公网；
+- control-plane 默认在 `$SHE_RUNTIME_DIR/model-proxy.sock` 启动代理；
+- capability token 仍是 sandbox 唯一的模型调用凭据。
+
+## 2. 为什么使用 sidecar
+
+Host 进程无法直接加入每个 Docker internal network。直接把 sandbox 接到 Docker bridge 再访问
+宿主 loopback 既不跨平台，也无法保证 sandbox 不能直连公网。sidecar 方案把“唯一可达路径”
+固定为：
+
+```text
+internal network → sidecar HTTP listener → host proxy Unix socket
+```
+
+sidecar 不需要理解 capability，也不读取真实 secret；它只转发 HTTP 请求。真实 key 的读取和
+Authorization 替换都发生在宿主 control-plane 进程内。
+
+## 3. 安全属性
+
+- internal Docker network 没有默认网关；
+- sidecar 不发布宿主端口；
+- sidecar `--read-only`、`--cap-drop ALL`、`no-new-privileges`；
+- sidecar 不挂载 sandbox workspace/home/cache；
+- sidecar 不包含 credential store；
+- Unix socket 只读挂载，权限 0600；
+- sidecar 以宿主运行用户 UID/GID 启动（POSIX）；
+- sidecar 或 host proxy 停止时返回 502；不会回退直连；
+- capability 校验、路径/模型 allowlist、请求配额和审计仍由 HostModelProxy 执行。
+
+## 4. 镜像
+
+sidecar 需要 Node.js 运行时和 bridge 脚本：
+
+```text
+apps/broker/sidecar/model-proxy-bridge.mjs
+apps/broker/sidecar/Dockerfile
+```
+
+构建：
+
+```sh
+pnpm model-proxy:sidecar-image
+# 或
+SHE_MODEL_PROXY_BASE_IMAGE=she-sandbox-node:24.04 \
+SHE_MODEL_PROXY_SIDECAR_IMAGE=she-model-proxy-sidecar:0.1.0 \
+pnpm model-proxy:sidecar-image
+```
+
+基础镜像必须已经在本机；受限网络环境可先运行 `pnpm sandbox:fallback-image`。
+
+## 5. 运维变量
+
+```text
+SHE_MODEL_PROXY_ENABLED=0|1             # control-plane host proxy，默认 1
+SHE_MODEL_PROXY_SOCKET=<path>           # 默认 $SHE_RUNTIME_DIR/model-proxy.sock
+SHE_MODEL_PROXY_CAPABILITIES=<path>     # 默认 $SHE_STATE_HOME/model-proxy/capabilities.json
+SHE_MODEL_PROXY_AUDIT=<path>            # 默认 $SHE_STATE_HOME/model-proxy/audit.jsonl
+SHE_MODEL_PROXY_SIDECAR_IMAGE=<image>   # default she-model-proxy-sidecar:0.1.0
+SHE_MODEL_PROXY_SIDECAR_PORT=<port>     # default 8080
+```
+
+control-plane 与 broker 必须使用相同的 `SHE_MODEL_PROXY_SOCKET`。
+
+## 6. 当前边界
+
+已完成：
+
+- host proxy UDS/TCP listener；
+- capability 持久化与额度；
+- audit JSONL；
+- broker internal network + sidecar 生命周期；
+- sidecar fail-closed 网络路径；
+- sandbox view 暴露 container-only proxy endpoint。
+
+仍未完成：
+
+- agent provider 配置自动写入 sidecar endpoint + capability；
+- 每 sandbox 自动签发/轮换/撤销 capability；
+- proxy 到 provider 的 DNS/域名 allowlist（当前 capability 固定 upstream base URL）；
+- Windows Docker Desktop Unix socket bind mount 真机验收；
+- mac/Linux rootless Docker 真机验收；
+- token 级费用/token usage 预算（当前只有请求数和请求体大小额度）。
+
+## 7. 拒绝的方案
+
+- 把 provider key 注入 sandbox 环境变量或临时文件；
+- 让 sandbox 使用 host bridge 访问宿主 loopback；
+- 用 Docker bridge 后仅靠 iptables 约束；
+- 在 sandbox 内运行持有真实 key 的 proxy；
+- proxy 不可用时自动降级为公网直连。

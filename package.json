@@ -27,7 +27,8 @@
     "build:feishu-gateway": "pnpm --filter @she/feishu-gateway build",
     "build:companion": "bash scripts/build-companion-bundle.sh",
     "sandbox:fallback-image": "bash scripts/build-sandbox-fallback-image.sh",
-    "store:restore": "node scripts/restore-store.mjs"
+    "store:restore": "node scripts/restore-store.mjs",
+    "model-proxy:sidecar-image": "bash scripts/build-model-proxy-sidecar.sh"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

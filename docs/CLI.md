@@ -187,6 +187,7 @@ she credential remove openai-main
 ## Model proxy capabilities
 
 ```sh
+she proxy status
 she proxy credentials
 she proxy list
 she proxy issue \
@@ -195,8 +196,10 @@ she proxy issue \
   --credential-id openai-main \
   --upstream https://api.openai.com \
   --ttl 1h \
-  --models gpt-5.1,gpt-5.1-mini
+  --models gpt-5.1,gpt-5.1-mini \
+  --max-requests 100 \
+  --max-request-bytes 1048576
 she proxy revoke <capability-id>
 ```
 
-`proxy issue` returns the opaque capability token once. It is not the provider API key.
+`proxy issue` returns the opaque capability token once. It is not the provider API key. `proxy list` returns non-secret usage metadata including `requestCount`, `lastUsedAt`, and optional limits. `proxy status` reports host proxy endpoint, persistence/audit paths, and active capability count.

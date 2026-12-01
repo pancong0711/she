@@ -115,7 +115,7 @@ async function loadSandboxDefaults(): Promise<void> {
     imageSources.value = response.imageSources ?? [{ id: 'official', label: 'Docker Hub 官方源', registryPrefix: null, description: '直接使用 docker.io。' }]
     image.value = sandboxPreferences.value.defaultImage
     imageSource.value = sandboxPreferences.value.imageSource
-    networkMode.value = sandboxPreferences.value.networkMode
+    networkMode.value = sandboxPreferences.value.networkMode === 'none' ? 'none' : 'egress'
     cpus.value = sandboxPreferences.value.resources.cpus
     memoryMb.value = sandboxPreferences.value.resources.memoryMb
     pids.value = sandboxPreferences.value.resources.pids

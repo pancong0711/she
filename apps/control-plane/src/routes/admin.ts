@@ -5,6 +5,7 @@ import type {
   IssueModelProxyCapabilityResult,
   ModelCredentialMetadataView,
   ModelProxyCapabilityView,
+  ModelProxyStatusView,
   StoreBackupResultView,
   StoreIntegrityReportView,
   StoreTransactionStatsView,
@@ -19,6 +20,7 @@ export interface AdminRouteHandlers {
   readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
   readonly backupStore?: () => StoreBackupResultView | Promise<StoreBackupResultView>
   readonly modelCredentials?: () => readonly ModelCredentialMetadataView[] | Promise<readonly ModelCredentialMetadataView[]>
+  readonly modelProxyStatus?: () => ModelProxyStatusView | Promise<ModelProxyStatusView>
   readonly modelProxyCapabilities?: () => readonly ModelProxyCapabilityView[] | Promise<readonly ModelProxyCapabilityView[]>
   readonly issueModelProxyCapability?: (input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>
   readonly revokeModelProxyCapability?: (capabilityId: string) => boolean | Promise<boolean>
@@ -78,6 +80,15 @@ export async function handleAdminRoutes(context: RouteContext, handlers: AdminRo
     } catch (error) {
       jsonWrite(response, 500, resultErr(sheError('internal', error instanceof Error ? error.message : String(error))))
     }
+    return true
+  }
+
+  if (request.method === 'GET' && url.pathname === '/v1/admin/model-proxy/status') {
+    if (handlers.modelProxyStatus === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'model proxy status is not configured')))
+      return true
+    }
+    jsonWrite(response, 200, resultOk(await handlers.modelProxyStatus()))
     return true
   }
 

@@ -42,6 +42,7 @@ import type {
   StoreBackupResultView,
   ModelCredentialMetadataView,
   ModelProxyCapabilityView,
+  ModelProxyStatusView,
   IssueModelProxyCapabilityRequest,
   IssueModelProxyCapabilityResult,
   RetryTaskRequest,
@@ -147,6 +148,7 @@ export interface ControlPlaneServerOptions {
   readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
   readonly backupStore?: () => StoreBackupResultView | Promise<StoreBackupResultView>
   readonly modelCredentials?: () => readonly ModelCredentialMetadataView[] | Promise<readonly ModelCredentialMetadataView[]>
+  readonly modelProxyStatus?: () => ModelProxyStatusView | Promise<ModelProxyStatusView>
   readonly modelProxyCapabilities?: () => readonly ModelProxyCapabilityView[] | Promise<readonly ModelProxyCapabilityView[]>
   readonly issueModelProxyCapability?: (input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>
   readonly revokeModelProxyCapability?: (capabilityId: string) => boolean | Promise<boolean>
@@ -359,6 +361,7 @@ export class ControlPlaneServer {
   private readonly storeStats: (() => StoreTransactionStatsView | Promise<StoreTransactionStatsView>) | undefined
   private readonly backupStore: (() => StoreBackupResultView | Promise<StoreBackupResultView>) | undefined
   private readonly modelCredentials: (() => readonly ModelCredentialMetadataView[] | Promise<readonly ModelCredentialMetadataView[]>) | undefined
+  private readonly modelProxyStatus: (() => ModelProxyStatusView | Promise<ModelProxyStatusView>) | undefined
   private readonly modelProxyCapabilities: (() => readonly ModelProxyCapabilityView[] | Promise<readonly ModelProxyCapabilityView[]>) | undefined
   private readonly issueModelProxyCapability: ((input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>) | undefined
   private readonly revokeModelProxyCapability: ((capabilityId: string) => boolean | Promise<boolean>) | undefined
@@ -392,6 +395,7 @@ export class ControlPlaneServer {
     this.storeStats = options.storeStats
     this.backupStore = options.backupStore
     this.modelCredentials = options.modelCredentials
+    this.modelProxyStatus = options.modelProxyStatus
     this.modelProxyCapabilities = options.modelProxyCapabilities
     this.issueModelProxyCapability = options.issueModelProxyCapability
     this.revokeModelProxyCapability = options.revokeModelProxyCapability
@@ -476,6 +480,7 @@ export class ControlPlaneServer {
         ...(this.storeStats === undefined ? {} : { storeStats: this.storeStats }),
         ...(this.backupStore === undefined ? {} : { backupStore: this.backupStore }),
         ...(this.modelCredentials === undefined ? {} : { modelCredentials: this.modelCredentials }),
+        ...(this.modelProxyStatus === undefined ? {} : { modelProxyStatus: this.modelProxyStatus }),
         ...(this.modelProxyCapabilities === undefined ? {} : { modelProxyCapabilities: this.modelProxyCapabilities }),
         ...(this.issueModelProxyCapability === undefined ? {} : { issueModelProxyCapability: this.issueModelProxyCapability }),
         ...(this.revokeModelProxyCapability === undefined ? {} : { revokeModelProxyCapability: this.revokeModelProxyCapability }),

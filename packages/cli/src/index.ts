@@ -48,6 +48,8 @@ interface CliOptions {
   readonly upstream?: string
   readonly ttl?: string
   readonly models?: string
+  readonly maxRequests?: string
+  readonly maxRequestBytes?: string
   readonly model?: string
   readonly variant?: string
   readonly effort?: string
@@ -127,6 +129,8 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     upstream?: string
     ttl?: string
     models?: string
+    maxRequests?: string
+    maxRequestBytes?: string
     model?: string
     variant?: string
     effort?: string
@@ -181,6 +185,8 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--upstream') { options.upstream = value(); continue }
     if (arg === '--ttl') { options.ttl = value(); continue }
     if (arg === '--models') { options.models = value(); continue }
+    if (arg === '--max-requests') { options.maxRequests = value(); continue }
+    if (arg === '--max-request-bytes') { options.maxRequestBytes = value(); continue }
     if (arg === '--model') { options.model = value(); continue }
     if (arg === '--variant') { options.variant = value(); continue }
     if (arg === '--effort') { options.effort = value(); continue }
@@ -265,6 +271,12 @@ function parseDuration(value: string): number {
   const unit = match[2]
   const multiplier = unit === 'ms' ? 1 : unit === 's' ? 1_000 : unit === 'm' ? 60_000 : unit === 'h' ? 3_600_000 : 86_400_000
   return amount * multiplier
+}
+
+function parsePositiveInteger(value: string, flag: string): number {
+  const number = Number(value)
+  if (!Number.isSafeInteger(number) || number < 1) throw new SheClientError('invalid_request', `${flag} requires a positive integer`)
+  return number
 }
 
 function parseScheduleTrigger(options: CliOptions): ScheduleTriggerView | undefined {
@@ -659,6 +671,10 @@ async function main(): Promise<void> {
       output(options, 'proxy.credentials', await client.modelCredentials())
       return
     }
+    if (args[0] === 'proxy' && args[1] === 'status') {
+      output(options, 'proxy.status', await client.modelProxyStatus())
+      return
+    }
     if (args[0] === 'proxy' && args[1] === 'list') {
       output(options, 'proxy.list', await client.modelProxyCapabilities())
       return
@@ -677,6 +693,8 @@ async function main(): Promise<void> {
         ...(options.models === undefined || options.models.trim() === ''
           ? {}
           : { allowedModels: options.models.split(',').map(value => value.trim()).filter(value => value !== '') }),
+        ...(options.maxRequests === undefined ? {} : { maxRequests: parsePositiveInteger(options.maxRequests, '--max-requests') }),
+        ...(options.maxRequestBytes === undefined ? {} : { maxRequestBytes: parsePositiveInteger(options.maxRequestBytes, '--max-request-bytes') }),
       })
       output(options, 'proxy.issue', issued)
       return

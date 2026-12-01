@@ -346,8 +346,13 @@ export interface ModelProxyCapabilityView {
   readonly upstreamBaseUrl: string
   readonly allowedPathPrefixes: readonly string[]
   readonly allowedModels?: readonly string[]
+  readonly maxRequests?: number
+  readonly maxRequestBytes?: number
   readonly createdAt: number
   readonly expiresAt: number
+  /** Number of requests reserved against this capability. */
+  readonly requestCount: number
+  readonly lastUsedAt?: number
 }
 
 export interface IssueModelProxyCapabilityRequest {
@@ -358,12 +363,26 @@ export interface IssueModelProxyCapabilityRequest {
   readonly ttlMs?: number
   readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
+  readonly maxRequests?: number
+  readonly maxRequestBytes?: number
 }
 
 export interface IssueModelProxyCapabilityResult {
   readonly capability: ModelProxyCapabilityView
-  /** Returned once to the local caller; never persisted by the control plane. */
+  /** Returned once to the local caller; only its SHA-256 hash is persisted. */
   readonly token: string
+}
+
+export interface ModelProxyStatusView {
+  readonly enabled: boolean
+  readonly state: 'disabled' | 'starting' | 'running' | 'error'
+  /** Private Unix socket or loopback endpoint used by the host-side proxy. */
+  readonly endpoint?: string
+  readonly activeCapabilities: number
+  readonly capabilitiesPath?: string
+  readonly auditPath?: string
+  readonly lastError?: string
+  readonly updatedAt: number
 }
 
 export interface StoreIntegrityIssueView {
