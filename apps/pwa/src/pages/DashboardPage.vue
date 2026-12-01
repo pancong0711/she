@@ -5,10 +5,11 @@ import type {
   GatewayHealth,
   GatewaySnapshot,
   ModelProxyStatusView,
+  OperationalHealthReport,
   SandboxView,
   TopicSummaryView,
 } from '../api'
-import { loadHostCredentials, loadModelProxyCapabilities, loadModelProxyStatus } from '../api'
+import { loadHostCredentials, loadModelProxyCapabilities, loadModelProxyStatus, loadOperationalHealth } from '../api'
 import { relativeTime } from '../format'
 import { buildOperationalReadiness, type ReadinessTarget } from '../readiness'
 
@@ -37,11 +38,12 @@ const activeTopics = computed(() => props.topics.filter(topic => topic.status ==
 const modelProxyStatus = ref<ModelProxyStatusView | null>(null)
 const credentialCount = ref<number | null>(null)
 const capabilityCount = ref<number | null>(null)
+const unifiedHealth = ref<OperationalHealthReport | null>(null)
 const operationsLoading = ref(false)
 const operationsError = ref('')
 let operationsTimer: ReturnType<typeof setInterval> | undefined
 
-const readiness = computed(() => buildOperationalReadiness({
+const localReadiness = computed(() => buildOperationalReadiness({
   companionOnline: props.companionOnline,
   controlOnline: props.online,
   brokerOnline: props.brokerOnline,
@@ -52,20 +54,28 @@ const readiness = computed(() => buildOperationalReadiness({
   agents: props.agents,
   tasks: props.snapshot?.tasks ?? [],
 }))
+const readiness = computed(() => unifiedHealth.value ?? localReadiness.value)
+const readinessChecks = computed(() => readiness.value.checks.map(item => ({
+  ...item,
+  remediation: 'remediation' in item && typeof item.remediation === 'string' ? item.remediation : undefined,
+})))
+const readinessSource = computed(() => unifiedHealth.value === null ? 'local fallback' : `unified API · ${relativeTime(unifiedHealth.value.generatedAt)}`)
 
 async function refreshOperationalSignals(): Promise<void> {
   if (operationsLoading.value) return
   operationsLoading.value = true
   operationsError.value = ''
-  const [statusResult, credentialResult, capabilityResult] = await Promise.allSettled([
+  const [healthResult, statusResult, credentialResult, capabilityResult] = await Promise.allSettled([
+    loadOperationalHealth(),
     loadModelProxyStatus(),
     loadHostCredentials(),
     loadModelProxyCapabilities(),
   ])
+  unifiedHealth.value = healthResult.status === 'fulfilled' ? healthResult.value : null
   modelProxyStatus.value = statusResult.status === 'fulfilled' ? statusResult.value : null
   credentialCount.value = credentialResult.status === 'fulfilled' ? credentialResult.value.credentials.length : null
   capabilityCount.value = capabilityResult.status === 'fulfilled' ? capabilityResult.value.length : null
-  const errors = [statusResult, credentialResult, capabilityResult]
+  const errors = [healthResult, statusResult, credentialResult, capabilityResult]
     .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
     .map(result => result.reason instanceof Error ? result.reason.message : String(result.reason))
   if (errors.length > 0) operationsError.value = errors.join(' · ')
@@ -133,21 +143,24 @@ onBeforeUnmount(() => {
           </div>
           <div class="job-actions">
             <span :class="['pill', readiness.status]">{{ readiness.status }} · {{ readiness.ok }} ok / {{ readiness.warn }} warn / {{ readiness.fail }} fail</span>
+            <small class="muted">{{ readinessSource }}</small>
             <button class="secondary" :disabled="operationsLoading" @click="refreshOperationalSignals">{{ operationsLoading ? '检查中…' : '重新检查' }}</button>
           </div>
         </div>
         <p v-if="operationsError" class="warn-text small-note">{{ operationsError }}</p>
         <div class="health-grid">
           <button
-            v-for="check in readiness.checks"
+            v-for="check in readinessChecks"
             :key="check.id"
             class="secondary readiness-check"
             :disabled="check.target === undefined"
+            :title="check.remediation"
             @click="openReadinessTarget(check.target)"
           >
             <span :class="['pill', check.status]">{{ check.status }}</span>
             <b>{{ check.label }}</b>
             <small>{{ check.detail }}</small>
+            <small v-if="check.status !== 'ok' && check.remediation" class="muted">修复：{{ check.remediation }}</small>
           </button>
         </div>
       </article>

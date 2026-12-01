@@ -495,3 +495,43 @@ export async function deleteHostCredential(id: string): Promise<HostCredentialSt
   }
   return payload.value
 }
+
+export type OperationalHealthStatus = 'ok' | 'warn' | 'fail'
+
+export interface OperationalHealthCheck {
+  readonly id: string
+  readonly label: string
+  readonly status: OperationalHealthStatus
+  readonly detail: string
+  readonly remediation: string
+  readonly target?: 'setup' | 'model-access' | 'sandboxes' | 'agents' | 'tasks'
+  readonly route?: string
+}
+
+export interface OperationalHealthReport {
+  readonly schema: 1
+  readonly generatedAt: number
+  readonly status: OperationalHealthStatus
+  readonly ok: number
+  readonly warn: number
+  readonly fail: number
+  readonly checks: readonly OperationalHealthCheck[]
+  readonly components: {
+    readonly companion: { readonly version: string | null; readonly supervised: boolean }
+    readonly control: { readonly reachable: boolean; readonly worker: string | null; readonly schedulerLeader: boolean }
+    readonly broker: { readonly reachable: boolean }
+    readonly modelProxy: { readonly state: string | null; readonly activeCapabilities: number | null }
+    readonly credentials: { readonly count: number | null }
+    readonly capabilities: { readonly count: number | null }
+    readonly sandboxes: { readonly total: number; readonly running: number; readonly failed: number; readonly proxyDegraded: number }
+    readonly agents: { readonly enabled: number; readonly unhealthy: number }
+    readonly tasks: { readonly total: number; readonly running: number; readonly attention: number }
+  }
+  readonly errors?: readonly string[]
+}
+
+export async function loadOperationalHealth(signal?: AbortSignal): Promise<OperationalHealthReport> {
+  const payload = await getJson<{ ok: boolean; value?: OperationalHealthReport; error?: { message?: string } }>('/api/operational-health', signal)
+  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'operational health unavailable')
+  return payload.value
+}

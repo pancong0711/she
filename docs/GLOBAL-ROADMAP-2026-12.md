@@ -1,8 +1,8 @@
 # SHE 全局建设路线图（2026-12）
 
 > 日期：2026-12-01
-> 当前发布基线：Companion `0.7.55` / Core `0.3.39`
-> 当前质量基线：65 test files / 292 tests；real rootless Docker E2E
+> 当前发布基线：Companion `0.7.66` / Core `0.3.45`
+> 当前质量基线：67 test files / 309 tests；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 
 ## 1. 当前项目判断
@@ -118,14 +118,12 @@ PWA / CLI / Gateway
 - model-proxy health 自动刷新；
 - cross-sandbox audit feed；
 - task/schedule/event inspector 基础；
-- store integrity/stats/backup。
+- store integrity/stats/backup；
+- Unified Operational Health API：companion `/api/operational-health` 聚合 control/broker/proxy/credential/capability/sandbox/agent/task，返回 checks、remediation、target/route；Dashboard 优先使用统一 API，旧 companion 自动 fallback。
 
 后续：
 
-1. 统一 Operational Health API：
-   - companion / core / broker / proxy / sandbox / agent 聚合；
-   - checks、targets、remediation；
-2. Agent health history 与 sandbox lifecycle timeline；
+1. Agent health history 与 sandbox lifecycle timeline；
 3. Task attempt、tool-call、token/cost 汇总；
 4. PWA 审计筛选、分页、导出；
 5. 告警规则与本地通知。

@@ -36,6 +36,7 @@ import { migrateSheHome, planSheHomeMigration } from './home-migration.mjs'
 import { relocateSheHome } from './home-relocation.mjs'
 import { FeishuGatewayManager } from './feishu-gateway-manager.mjs'
 import { defaultCredentialRoot, listCredentials, removeCredential, setCredential } from './credentials.mjs'
+import { buildOperationalHealth } from './operational-health.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../..')
@@ -647,6 +648,59 @@ async function readPreviousCoreVersion() {
   } catch {
     return undefined
   }
+}
+
+async function operationalHealthStatus() {
+  const probes = await Promise.all([
+    probeSocket(controlSocketPath, controlTokenFile),
+    probeSocket(brokerSocketPath, brokerTokenFile),
+    listCredentials(credentialStoreRoot).catch(error => error),
+  ])
+  const controlProbe = probes[0]
+  const brokerProbe = probes[1]
+  const credentialsResult = probes[2]
+  const errors = []
+  if (controlProbe.reachable !== true) errors.push(`control plane: ${controlProbe.error ?? 'unreachable'}`)
+  if (brokerProbe.reachable !== true) errors.push(`broker: ${brokerProbe.error ?? 'unreachable'}`)
+  const credentialCount = Array.isArray(credentialsResult) ? credentialsResult.length : null
+  if (!Array.isArray(credentialsResult)) errors.push(`credentials: ${credentialsResult instanceof Error ? credentialsResult.message : String(credentialsResult)}`)
+
+  const [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult] = await Promise.allSettled([
+    controlProbe.reachable === true ? requestControlJson('GET', '/v1/health') : Promise.reject(new Error('control plane unreachable')),
+    controlProbe.reachable === true ? requestControlJson('GET', '/v1/snapshot') : Promise.reject(new Error('control plane unreachable')),
+    controlProbe.reachable === true ? requestControlJson('GET', '/v1/agents') : Promise.reject(new Error('control plane unreachable')),
+    controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/status') : Promise.reject(new Error('control plane unreachable')),
+    controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/capabilities') : Promise.reject(new Error('control plane unreachable')),
+    brokerProbe.reachable === true ? requestBrokerJson('GET', '/v1/sandboxes') : Promise.reject(new Error('broker unreachable')),
+  ])
+  const values = [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult]
+  const labels = ['control health', 'control snapshot', 'agents', 'model proxy status', 'model proxy capabilities', 'sandboxes']
+  for (let index = 0; index < values.length; index += 1) {
+    const result = values[index]
+    if (result.status === 'rejected') errors.push(`${labels[index]}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`)
+  }
+  return buildOperationalHealth({
+    now: Date.now(),
+    companion: { version: companionVersion, supervised: companionSupervised },
+    control: {
+      reachable: controlProbe.reachable === true,
+      ...(controlProbe.error === undefined ? {} : { error: controlProbe.error }),
+    },
+    controlHealth: healthResult.status === 'fulfilled' ? healthResult.value : null,
+    broker: {
+      reachable: brokerProbe.reachable === true,
+      ...(brokerProbe.error === undefined ? {} : { error: brokerProbe.error }),
+    },
+    modelProxy: proxyStatusResult.status === 'fulfilled' ? proxyStatusResult.value : null,
+    credentialCount,
+    capabilityCount: capabilitiesResult.status === 'fulfilled' && Array.isArray(capabilitiesResult.value)
+      ? capabilitiesResult.value.length
+      : null,
+    sandboxes: sandboxesResult.status === 'fulfilled' && Array.isArray(sandboxesResult.value) ? sandboxesResult.value : [],
+    agents: agentsResult.status === 'fulfilled' && Array.isArray(agentsResult.value) ? agentsResult.value : [],
+    tasks: snapshotResult.status === 'fulfilled' && Array.isArray(snapshotResult.value?.tasks) ? snapshotResult.value.tasks : [],
+    errors,
+  })
 }
 
 async function coreStatus() {
@@ -2039,12 +2093,20 @@ async function handleCompanionApi(request, response) {
     }
     return
   }
+  if (request.method === 'GET' && url.pathname === '/api/operational-health') {
+    try {
+      sendJsonWithCors(request, response, 200, { ok: true, value: await operationalHealthStatus() })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error instanceof Error ? error.message : String(error), retryable: false } })
+    }
+    return
+  }
   if (request.method === 'GET' && url.pathname === '/api/capabilities') {
     sendJsonWithCors(request, response, 200, {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },

@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -29,10 +32,12 @@ afterEach(() => {
 describe('companion cross-origin API', () => {
   it('answers CORS preflight with the headers used by GitHub Pages', async () => {
     const port = await freePort()
+    const sheHome = await mkdtemp(join(tmpdir(), 'she-operational-health-'))
     const child = spawn(process.execPath, ['apps/companion/server.mjs'], {
       cwd: process.cwd(),
       env: {
         ...process.env,
+        SHE_HOME: sheHome,
         SHE_PWA_PORT: String(port),
         SHE_CONTROL_SOCKET: '/tmp/she-test-missing-control.sock',
         SHE_BROKER_SOCKET: '/tmp/she-test-missing-broker.sock',
@@ -76,5 +81,34 @@ describe('companion cross-origin API', () => {
       expect(proxyError.status).toBe(503)
       expect(proxyError.headers.get('access-control-allow-origin')).toBe('https://pancong0711.github.io')
     }
+
+    const operational = await fetch(`http://127.0.0.1:${port}/api/operational-health`, {
+      headers: { origin: 'https://pancong0711.github.io', accept: 'application/json' },
+    })
+    expect(operational.status).toBe(200)
+    expect(operational.headers.get('access-control-allow-origin')).toBe('https://pancong0711.github.io')
+    const payload = await operational.json() as {
+      ok: boolean
+      value: {
+        schema: number
+        status: string
+        checks: { id: string; status: string; remediation: string; target?: string; route?: string }[]
+        components: { companion: { version: string }; control: { reachable: boolean }; broker: { reachable: boolean } }
+      }
+    }
+    expect(payload).toMatchObject({
+      ok: true,
+      value: {
+        schema: 1,
+        status: 'fail',
+        components: { control: { reachable: false }, broker: { reachable: false } },
+      },
+    })
+    expect(payload.value.checks.find(item => item.id === 'companion')?.status).toBe('ok')
+    expect(payload.value.checks.find(item => item.id === 'control-plane')).toMatchObject({
+      status: 'fail', target: 'setup', route: '#/setup',
+    })
+    expect(payload.value.checks.every(item => item.remediation.length > 0)).toBe(true)
+    await rm(sheHome, { recursive: true, force: true })
   })
 })
