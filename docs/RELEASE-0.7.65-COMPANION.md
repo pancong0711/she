@@ -36,6 +36,15 @@ zcode    0.98.0（仅 ACP bridge）
 
 Hermes 需要 npm postinstall 从 GitHub Releases 下载 uv、clone 上游 checkout 并 `uv sync`；在受限 GitHub 网络下应使用 egress sandbox + 转换为 model-proxy，或提供完整预构建自定义镜像。详见 `docs/AGENT-IMAGE-BUILD.md`。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.65-companion.1
+code:    01e69b6
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
+```
+
 ## 发布产物
 
 ```text
