@@ -6,6 +6,7 @@ import type {
   SandboxPreferences,
   SandboxPreferencesResponse,
   SandboxSpec,
+  SandboxModelProxyAuditEventView,
   SandboxModelProxyHealthView,
   SandboxStats,
   SandboxView,
@@ -20,6 +21,7 @@ import {
   execSandbox,
   loadHostCredentials,
   loadSandboxAgentRecipes,
+  loadSandboxModelProxyAudit,
   loadSandboxPreferences,
   loadSandboxes,
   loadSandboxStats,
@@ -66,7 +68,11 @@ const sandboxPullLines = ref<string[]>([])
 const sandboxPullElapsedSeconds = ref(0)
 const sandboxBootstrapStates = ref<Record<string, { state: 'installing' | 'verified' | 'failed'; message: string; startedAt: number }>>({})
 const sandboxModelProxyHealth = ref<Record<string, SandboxModelProxyHealthView>>({})
+const sandboxModelProxyAudit = ref<Record<string, readonly SandboxModelProxyAuditEventView[]>>({})
+const sandboxModelProxyAuditOpen = ref<Record<string, boolean>>({})
+const loadingModelProxyAudit = ref('')
 const loadingStats = ref('')
+let modelProxyHealthTimer: ReturnType<typeof setInterval> | undefined
 const sandboxRecipeCopied = ref(false)
 let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
 
@@ -475,11 +481,70 @@ async function rotateModelProxyCapability(sandbox: SandboxView): Promise<void> {
   try {
     await rotateSandboxModelProxy(sandbox.name)
     await refresh()
+    await Promise.allSettled([
+      checkModelProxyHealth(sandbox),
+      sandboxModelProxyAuditOpen.value[sandbox.name] === true ? loadModelProxyAudit(sandbox) : Promise.resolve(),
+    ])
   } catch (cause) {
     sandboxError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     sandboxLifecycleBusy.value = ''
   }
+}
+
+function modelProxyAuditLabel(type: string): string {
+  switch (type) {
+    case 'sandbox.created': return '创建并签发 capability'
+    case 'sandbox.model_proxy_rotated': return '轮换 capability token'
+    case 'sandbox.model_proxy_rotate_failed': return '轮换失败'
+    case 'sandbox.model_proxy_credential_assigned': return '切换宿主 credential'
+    default: return type
+  }
+}
+
+async function loadModelProxyAudit(sandbox: SandboxView): Promise<void> {
+  if (loadingModelProxyAudit.value !== '') return
+  loadingModelProxyAudit.value = sandbox.name
+  sandboxError.value = ''
+  try {
+    const events = await loadSandboxModelProxyAudit(sandbox.name, 50)
+    sandboxModelProxyAudit.value = { ...sandboxModelProxyAudit.value, [sandbox.name]: events }
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    loadingModelProxyAudit.value = ''
+  }
+}
+
+async function toggleModelProxyAudit(sandbox: SandboxView): Promise<void> {
+  const open = sandboxModelProxyAuditOpen.value[sandbox.name] === true
+  sandboxModelProxyAuditOpen.value = { ...sandboxModelProxyAuditOpen.value, [sandbox.name]: !open }
+  if (!open) await loadModelProxyAudit(sandbox)
+}
+
+async function refreshAllModelProxyHealth(): Promise<void> {
+  const targets = sandboxes.value.filter(sandbox => sandbox.modelProxy !== undefined)
+  if (targets.length === 0) return
+  const results = await Promise.allSettled(targets.map(async sandbox => ({
+    name: sandbox.name,
+    health: await checkSandboxModelProxyHealth(sandbox.name),
+  })))
+  const next = { ...sandboxModelProxyHealth.value }
+  for (const result of results) {
+    if (result.status === 'fulfilled') next[result.value.name] = result.value.health
+    else {
+      const target = targets[results.indexOf(result)]
+      if (target !== undefined) {
+        next[target.name] = {
+          ok: false,
+          sidecarName: `she-${target.name}-model-proxy`,
+          checkedAt: Date.now(),
+          detail: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        }
+      }
+    }
+  }
+  sandboxModelProxyHealth.value = next
 }
 
 async function loadStats(name: string): Promise<void> {
@@ -511,12 +576,19 @@ function useSandboxAgentInChat(sandbox: SandboxView): void {
 }
 
 onMounted(() => {
-  void refresh()
+  void (async () => {
+    await refresh()
+    await refreshAllModelProxyHealth()
+  })()
   void loadRecipes()
   void loadCreateContext()
+  modelProxyHealthTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') void refreshAllModelProxyHealth()
+  }, 30_000)
 })
 onBeforeUnmount(() => {
   if (sandboxPullTimer !== undefined) clearInterval(sandboxPullTimer)
+  if (modelProxyHealthTimer !== undefined) clearInterval(modelProxyHealthTimer)
 })
 </script>
 
@@ -753,6 +825,26 @@ onBeforeUnmount(() => {
                 · capability/host proxy 端到端检查
                 <span v-if="sandboxModelProxyHealth[sandbox.name]?.detail"> · {{ sandboxModelProxyHealth[sandbox.name]?.detail }}</span>
               </p>
+              <div v-if="sandbox.modelProxy && sandboxModelProxyAuditOpen[sandbox.name]" class="sandbox-audit-panel">
+                <div class="section-head">
+                  <strong>Proxy 变更记录</strong>
+                  <button class="secondary" :disabled="loadingModelProxyAudit !== ''" @click="loadModelProxyAudit(sandbox)">
+                    {{ loadingModelProxyAudit === sandbox.name ? '加载中…' : '刷新记录' }}
+                  </button>
+                </div>
+                <p v-if="loadingModelProxyAudit === sandbox.name" class="muted small-note">正在读取 broker audit metadata…</p>
+                <p v-else-if="(sandboxModelProxyAudit[sandbox.name]?.length ?? 0) === 0" class="muted small-note">还没有 model proxy 生命周期记录。</p>
+                <ul v-else class="muted small-note">
+                  <li v-for="event in sandboxModelProxyAudit[sandbox.name]" :key="`${event.at}:${event.type}:${event.capabilityId ?? ''}`">
+                    {{ relativeTime(event.at) }} ·
+                    <b>{{ modelProxyAuditLabel(event.type) }}</b>
+                    <template v-if="event.capabilityId"> · <code>{{ event.capabilityId.slice(0, 8) }}…</code></template>
+                    <template v-if="event.provider"> · {{ event.provider }}</template>
+                    <template v-if="event.credentialId"> / <code>{{ event.credentialId }}</code></template>
+                    <template v-if="event.detail"> · {{ event.detail }}</template>
+                  </li>
+                </ul>
+              </div>
               <div v-if="sandboxStats[sandbox.name]" class="sandbox-stats">
                 <span>CPU <b>{{ sandboxStats[sandbox.name]?.cpuPercent?.toFixed(1) ?? '-' }}%</b></span>
                 <span>MEM <b>{{ formatBytes(sandboxStats[sandbox.name]?.memoryBytes) }}</b></span>
@@ -782,6 +874,9 @@ onBeforeUnmount(() => {
                 </button>
                 <button v-if="sandbox.modelProxy" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="checkModelProxyHealth(sandbox)">
                   {{ sandboxLifecycleBusy === `health:${sandbox.name}` ? '检查中…' : '检查 Proxy 健康' }}
+                </button>
+                <button v-if="sandbox.modelProxy" class="secondary" @click="toggleModelProxyAudit(sandbox)">
+                  {{ sandboxModelProxyAuditOpen[sandbox.name] ? '收起变更记录' : '查看变更记录' }}
                 </button>
                 <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxDelete(sandbox)">删除 Sandbox</button>
               </div>

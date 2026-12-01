@@ -6,6 +6,7 @@ import type {
   SandboxExecResult,
   SandboxImagePullEvent,
   SandboxModelProxyAssignmentRequest,
+  SandboxModelProxyAuditEventView,
   SandboxModelProxyHealthView,
   SandboxSpec,
   SandboxStats,
@@ -13,7 +14,12 @@ import type {
 } from '@she/protocol'
 import { apiBase, brokerBase, getJson, getResult, localActionHeaders, mutateResult } from './http.js'
 
-export type { SandboxModelProxyAssignmentRequest, SandboxModelProxyHealthView, SandboxSpec } from '@she/protocol'
+export type {
+  SandboxModelProxyAssignmentRequest,
+  SandboxModelProxyAuditEventView,
+  SandboxModelProxyHealthView,
+  SandboxSpec,
+} from '@she/protocol'
 
 export interface SandboxResult {
   readonly health: SandboxBrokerHealth
@@ -70,6 +76,18 @@ export async function assignSandboxModelProxyCredential(
 
 export async function checkSandboxModelProxyHealth(name: string): Promise<SandboxModelProxyHealthView> {
   return await getResult<SandboxModelProxyHealthView>(`${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/health`)
+}
+
+export async function loadSandboxModelProxyAudit(
+  name: string,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<readonly SandboxModelProxyAuditEventView[]> {
+  const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)))
+  return await getResult<readonly SandboxModelProxyAuditEventView[]>(
+    `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/audit?limit=${String(safeLimit)}`,
+    signal,
+  )
 }
 
 export async function destroySandbox(name: string, preserveData: boolean): Promise<void> {

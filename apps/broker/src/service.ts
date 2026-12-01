@@ -14,6 +14,7 @@ import type {
   SandboxMessageRequest,
   SandboxModelProxyAgentConfigView,
   SandboxModelProxyAssignmentRequest,
+  SandboxModelProxyAuditEventView,
   SandboxModelProxyHealthView,
   SandboxProviderHealth,
   SandboxImagePullEvent,
@@ -540,6 +541,49 @@ export class SandboxBrokerService implements SandboxProvider {
             ].filter(Boolean).join('; ') || 'model proxy health probe failed',
           }),
     }
+  }
+
+  /** Returns bounded, metadata-only model-proxy lifecycle events for one sandbox. */
+  async modelProxyAudit(name: string, limit = 50): Promise<readonly SandboxModelProxyAuditEventView[]> {
+    const record = this.requireRecord(name)
+    if (record.spec.networkMode !== 'model-proxy') {
+      throw new BrokerError('invalid_request', `sandbox has no model proxy sidecar: ${name}`)
+    }
+    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 50
+    const allowed = new Set([
+      'sandbox.created',
+      'sandbox.model_proxy_rotated',
+      'sandbox.model_proxy_rotate_failed',
+      'sandbox.model_proxy_credential_assigned',
+    ])
+    const records = await this.audit.tail(Math.max(safeLimit * 10, 200))
+    const events: SandboxModelProxyAuditEventView[] = []
+    for (const record of records) {
+      const type = typeof record.type === 'string' ? record.type : ''
+      if (!allowed.has(type) || record.name !== name) continue
+      const at = typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : Date.now()
+      const capabilityId = typeof record.capabilityId === 'string'
+        ? record.capabilityId
+        : typeof record.modelProxyCapabilityId === 'string'
+          ? record.modelProxyCapabilityId
+          : undefined
+      const provider = typeof record.provider === 'string' ? record.provider : undefined
+      const credentialId = typeof record.credentialId === 'string' ? record.credentialId : undefined
+      const detail = typeof record.error === 'string'
+        ? record.error
+        : typeof record.modelProxyAgentConfigStatus === 'string'
+          ? `agent config: ${record.modelProxyAgentConfigStatus}`
+          : undefined
+      events.push({
+        at,
+        type,
+        ...(capabilityId === undefined ? {} : { capabilityId }),
+        ...(provider === undefined ? {} : { provider }),
+        ...(credentialId === undefined ? {} : { credentialId }),
+        ...(detail === undefined ? {} : { detail }),
+      })
+    }
+    return events.slice(-safeLimit)
   }
 
   /**

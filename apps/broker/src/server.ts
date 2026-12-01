@@ -219,6 +219,16 @@ export class BrokerServer {
           jsonWrite(response, 200, resultOk(await this.service.modelProxyHealth(name)))
           return
         }
+        if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'audit' && request.method === 'GET') {
+          const rawLimit = url.searchParams.get('limit')
+          const limit = rawLimit === null ? 50 : Number(rawLimit)
+          if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
+            jsonWrite(response, 400, resultErr('limit must be an integer between 1 and 200'))
+            return
+          }
+          jsonWrite(response, 200, resultOk(await this.service.modelProxyAudit(name, limit)))
+          return
+        }
         if (parts.length === 4 && parts[3] === 'messages' && request.method === 'POST') {
           const body = await readJson(request, this.maxBodyBytes)
           const message: SandboxMessageRequest = {

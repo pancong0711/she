@@ -290,6 +290,29 @@ broker 会在 sidecar 内执行固定 Node probe，检查：
 - sidecar HTTP listener 正常；
 - host model proxy Unix socket `/health` 可达。
 
+PWA Sandboxes 页面会在可见时每 30 秒自动刷新所有 model-proxy sandbox 的端到端 health，
+手动检查仍可用于即时刷新。健康请求不读取 provider secret。
+
+### 6.2.1 生命周期审计历史
+
+`broker` 提供 metadata-only 生命周期记录：
+
+```text
+GET /v1/sandboxes/:name/model-proxy/audit?limit=50
+```
+
+返回最近的安全事件类型：
+
+```text
+sandbox.created
+sandbox.model_proxy_rotated
+sandbox.model_proxy_rotate_failed
+sandbox.model_proxy_credential_assigned
+```
+
+每条记录只包含时间、事件类型、capability id、provider、credential id 和错误/config 状态，
+不包含 capability token、provider key、完整请求 body 或 prompt。PWA Sandbox 卡片可展开查看并刷新记录。
+
 还需要：
 
 - 费用预算与 provider price table；

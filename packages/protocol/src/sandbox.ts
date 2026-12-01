@@ -226,6 +226,16 @@ export interface SandboxView {
   }
 }
 
+/** Safe metadata-only model-proxy lifecycle history for one sandbox. */
+export interface SandboxModelProxyAuditEventView {
+  readonly at: number
+  readonly type: string
+  readonly capabilityId?: string
+  readonly provider?: string
+  readonly credentialId?: string
+  readonly detail?: string
+}
+
 export interface SandboxModelProxyHealthView {
   readonly ok: boolean
   readonly sidecarName: string

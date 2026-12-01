@@ -194,6 +194,7 @@ try {
   const usageAfterAssign = manager.list()[0]?.totalTokens
   const estimatedCostUsd = manager.list()[0]?.estimatedCostUsd
   const health = await service.modelProxyHealth(sandboxName)
+  const audit = await service.modelProxyAudit(sandboxName, 20)
 
   if (first.auth !== 'Bearer sk-e2e-provider-key') throw new Error('first request did not inject provider key')
   if (second.auth !== 'Bearer sk-e2e-provider-key') throw new Error('rotated request did not inject provider key')
@@ -203,6 +204,10 @@ try {
   if (tokenBeforeAssign !== tokenAfterAssign) throw new Error('credential assignment unexpectedly changed the sidecar capability token')
   if (assigned.modelProxy?.credentialId !== 'openrouter-team') throw new Error('sandbox view did not reflect the assigned credential')
   if (health.ok !== true) throw new Error('sidecar health probe failed')
+  const auditTypes = audit.map(event => event.type)
+  for (const expected of ['sandbox.created', 'sandbox.model_proxy_rotated', 'sandbox.model_proxy_credential_assigned']) {
+    if (!auditTypes.includes(expected)) throw new Error(`model proxy audit history is missing ${expected}`)
+  }
 
   process.stdout.write(`${JSON.stringify({
     ok: true,
@@ -215,6 +220,7 @@ try {
     credentialAssign: { provider: 'openrouter', credentialId: 'openrouter-team', tokenPreserved: true },
     openCodeConfig: 'generated',
     openCodeJsoncMerge: 'comments-preserved',
+    modelProxyAuditEvents: auditTypes,
     health,
   }, null, 2)}\n`)
 } finally {

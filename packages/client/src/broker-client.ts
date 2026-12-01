@@ -10,6 +10,7 @@ import type {
   SandboxMessageReceipt,
   SandboxMessageRequest,
   SandboxModelProxyAssignmentRequest,
+  SandboxModelProxyAuditEventView,
   SandboxModelProxyHealthView,
   SandboxSpec,
   SandboxStats,
@@ -162,6 +163,16 @@ export class SandboxBrokerClient {
     return unwrapResult(
       await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/assign`, input),
       'assignModelProxyCredential',
+    )
+  }
+
+  async modelProxyAudit(name: string, limit = 50): Promise<readonly SandboxModelProxyAuditEventView[]> {
+    return unwrapResult(
+      await this.requestJson<unknown>(
+        'GET',
+        `/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/audit?limit=${String(Math.max(1, Math.min(200, Math.trunc(limit))))}`,
+      ),
+      'modelProxyAudit',
     )
   }
 

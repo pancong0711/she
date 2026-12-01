@@ -83,4 +83,27 @@ export class BrokerAuditLog {
     await appendFile(this.path, `${line}\n`, { mode: 0o600 })
     await chmod(this.path, 0o600).catch(() => undefined)
   }
+
+  /** Read the most recent parseable audit records without exposing malformed lines. */
+  async tail(maxLines = 500): Promise<readonly Readonly<Record<string, unknown>>[]> {
+    try {
+      const raw = await readFile(this.path, 'utf8')
+      const lines = raw.split('\n').filter(line => line.trim() !== '')
+      const records: Readonly<Record<string, unknown>>[] = []
+      for (const line of lines.slice(-Math.max(1, Math.min(maxLines, 10_000)))) {
+        try {
+          const parsed = JSON.parse(line) as unknown
+          if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+            records.push(parsed as Readonly<Record<string, unknown>>)
+          }
+        } catch {
+          // Ignore a torn final line or malformed record.
+        }
+      }
+      return records
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+  }
 }
