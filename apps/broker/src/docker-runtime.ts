@@ -308,11 +308,14 @@ export class DockerCliRuntime implements DockerRuntime {
       await this.run([
         'run', '--rm', '--pull=never', '--network', 'none', '--read-only',
         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+        // SHE bind-mounts the persistent sandbox home over /home/agent. Hide
+        // the image's /home/agent the same way so an Agent installed only in
+        // the image layer is not reported as usable.
+        '--tmpfs', '/home/agent:rw,exec,nosuid,size=16m',
         '--entrypoint', 'sh', image, '-lc',
         // Official Debian/Node images reset PATH in /etc/profile for login
-        // shells. Re-export the Agent install path so this is a binary probe,
-        // not a false negative caused by shell startup files.
-        `export PATH="/home/agent/.local/bin:$PATH"; command -v ${binary} >/dev/null 2>&1`,
+        // shells. Re-export the deterministic Agent paths.
+        `export HOME=/home/agent; export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin"; command -v ${binary} >/dev/null 2>&1`,
       ], 60_000)
       return { available: true, ...(imageId === undefined ? {} : { imageId }), ...(labels === undefined ? {} : { labels }) }
     } catch (error) {

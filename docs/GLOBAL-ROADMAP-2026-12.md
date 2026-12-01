@@ -1,7 +1,7 @@
 # SHE 全局建设路线图（2026-12）
 
 > 日期：2026-12-01
-> 当前发布基线：Companion `0.7.66` / Core `0.3.45`
+> 当前发布基线：Companion `0.7.67` / Core `0.3.46`
 > 当前质量基线：67 test files / 309 tests；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 

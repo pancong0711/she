@@ -35,13 +35,40 @@ export function validateAgentImageBuildInput(input, recipes = undefined) {
   return { agentId, version, baseImage, tag, recipe, noCache }
 }
 
-/** Use the same reviewed install script for image builds and in-sandbox bootstrap. */
+/**
+ * Build-time install script.
+ *
+ * The sandbox later bind-mounts its persistent home over /home/agent, which
+ * hides anything installed under /home/agent in the image. Preinstalled Agent
+ * binaries therefore must live in the image rootfs outside that mount. We use
+ * /opt/she/agents/<id>/<version> and expose only a /usr/local/bin symlink.
+ */
 export function agentImageInstallScript(recipe) {
-  const command = recipe?.install?.command
-  if (!Array.isArray(command) || command.length < 3 || command[0] !== 'sh' || command[2] === undefined) {
-    throw new Error('agent recipe install command is invalid')
+  if (recipe === null || typeof recipe !== 'object') throw new Error('agent recipe is invalid')
+  if (typeof recipe.id !== 'string' || typeof recipe.version !== 'string' || typeof recipe.binary !== 'string' || typeof recipe.packageName !== 'string') {
+    throw new Error('agent recipe install metadata is invalid')
   }
-  return String(command[2])
+  const prefix = `/opt/she/agents/${recipe.id}/${recipe.version}`
+  return [
+    'set -eu',
+    'export HOME=/root',
+    'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    `export NPM_CONFIG_PREFIX="${prefix}"`,
+    'export NPM_CONFIG_REGISTRY="${NPM_CONFIG_REGISTRY:-https://registry.npmmirror.com/}"',
+    `PREFIX="${prefix}"`,
+    'rm -rf "$PREFIX"',
+    'mkdir -p "$PREFIX" /usr/local/bin /cache/npm',
+    'ALLOW_SCRIPTS_ARG=""',
+    'if npm install --help 2>/dev/null | grep -q -- "--allow-scripts"; then',
+    `  ALLOW_SCRIPTS_ARG="--allow-scripts=${recipe.packageName}"`,
+    'fi',
+    `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
+    `ln -sfn "$PREFIX/bin/${recipe.binary}" "/usr/local/bin/${recipe.binary}"`,
+    `ln -sfn "$PREFIX" "/opt/she/agents/${recipe.id}/current"`,
+    `test -x "/usr/local/bin/${recipe.binary}"`,
+    `command -v ${recipe.binary}`,
+    '',
+  ].join('\n')
 }
 
 export function agentImageDockerfile(recipe, baseImage) {
@@ -52,10 +79,10 @@ export function agentImageDockerfile(recipe, baseImage) {
   return [
     `FROM ${baseImage}`,
     'ENV HOME=/home/agent',
-    'ENV PATH=/home/agent/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-    'ENV NPM_CONFIG_PREFIX=/home/agent/.local',
+    'ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin',
+    `ENV NPM_CONFIG_PREFIX=/opt/she/agents/${recipe.id}/${recipe.version}`,
     'ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/',
-    'RUN mkdir -p /home/agent/.local /home/agent/.config /home/agent/.local/share /home/agent/.agents /cache/npm',
+    `RUN mkdir -p /opt/she/agents/${recipe.id}/${recipe.version} /usr/local/bin /home/agent /cache/npm`,
     'COPY she-agent-install.sh /tmp/she-agent-install.sh',
     'RUN sh /tmp/she-agent-install.sh && rm -f /tmp/she-agent-install.sh',
     `LABEL she.agent.id=${dockerfileLabel(recipe.id)}`,
@@ -67,6 +94,8 @@ export function agentImageDockerfile(recipe, baseImage) {
     `LABEL she.agent.model-proxy-compatible=${recipe.modelProxySupport?.mode === 'unsupported' ? 'false' : 'true'}`,
     `LABEL she.agent.build-schema=${String(AGENT_IMAGE_BUILD_SCHEMA)}`,
     `LABEL she.agent.base-image=${dockerfileLabel(baseImage)}`,
+    `LABEL she.agent.install-prefix=${dockerfileLabel(`/opt/she/agents/${recipe.id}/${recipe.version}`)}`,
+    `LABEL she.agent.command=${dockerfileLabel(recipe.binary)}`,
     'CMD ["sleep", "infinity"]',
     '',
   ].join('\n')
@@ -81,17 +110,18 @@ export function agentImageSmokeShell(recipe) {
   const command = smoke.command.map(shellQuote).join(' ')
   return [
     'set -eu',
-    'export HOME=/tmp',
-    'export PATH=/home/agent/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-    'export XDG_CONFIG_HOME=/tmp/.config',
-    'export XDG_DATA_HOME=/tmp/.local/share',
-    'export XDG_CACHE_HOME=/tmp/.cache',
+    'export HOME=/home/agent',
+    'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin',
+    'export XDG_CONFIG_HOME=/home/agent/.config',
+    'export XDG_DATA_HOME=/home/agent/.local/share',
+    'export XDG_CACHE_HOME=/home/agent/.cache',
     'export SHE_MODEL_PROXY_API_KEY=she-sidecar-managed',
     'export NO_COLOR=1',
     'export TERM=dumb',
     'export CI=1',
-    'mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"',
+    'mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"',
     `command -v ${recipe.binary}`,
+    `test -x "/usr/local/bin/${recipe.binary}"`,
     `if command -v timeout >/dev/null 2>&1; then timeout ${String(timeoutSeconds)}s ${command}; else ${command}; fi`,
   ].join('\n')
 }
@@ -101,6 +131,9 @@ export function agentImageVerifyArgs(tag, recipe) {
     'run', '--rm', '--pull=never', '--network', 'none', '--read-only',
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--tmpfs', '/tmp:rw,exec,nosuid,size=128m',
+    // Simulate the real sandbox home bind mount. Anything installed only in
+    // the image's /home/agent is hidden and must not be treated as preinstalled.
+    '--tmpfs', '/home/agent:rw,exec,nosuid,size=256m',
     '--entrypoint', 'sh', tag, '-lc', agentImageSmokeShell(recipe),
   ]
 }

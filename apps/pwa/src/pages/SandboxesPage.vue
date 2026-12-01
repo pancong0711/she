@@ -1269,7 +1269,13 @@ onBeforeUnmount(() => {
               <p v-if="selectedSandboxAgentRecipe.imageBuildWarning" class="warn-text small-note">
                 {{ selectedSandboxAgentRecipe.imageBuildWarning }}
               </p>
-              <p class="muted small-note">版本目录：<code>/home/agent/.agents/{{ selectedSandboxAgentRecipe.id }}/&lt;version&gt;</code>；当前链接：<code>/home/agent/.local/bin/{{ selectedSandboxAgentRecipe.binary }}</code>。创建后可在 Sandboxes 卡片里执行验证命令。</p>
+              <p class="muted small-note">
+                egress bootstrap 版本目录：<code>/home/agent/.agents/{{ selectedSandboxAgentRecipe.id }}/&lt;version&gt;</code>；
+                当前链接：<code>/home/agent/.local/bin/{{ selectedSandboxAgentRecipe.binary }}</code>。
+                预构建镜像必须安装到 <code>/opt/she/agents/{{ selectedSandboxAgentRecipe.id }}/&lt;version&gt;</code> 并在
+                <code>/usr/local/bin/{{ selectedSandboxAgentRecipe.binary }}</code> 暴露命令，因为 sandbox 会用持久 home 挂载覆盖
+                <code>/home/agent</code>。
+              </p>
               <ul>
                 <li v-for="requirement in selectedSandboxAgentRecipe.requirements" :key="requirement">{{ requirement }}</li>
               </ul>

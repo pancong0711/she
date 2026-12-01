@@ -173,7 +173,9 @@ exit 0
       await expect(runtime.checkImageBinary('agent:test', 'opencode')).resolves.toEqual({ available: true })
       const call = (await readFile(callsPath, 'utf8')).trim()
       expect(call).toContain('run --rm --pull=never --network none --read-only')
-      expect(call).toContain('export PATH="/home/agent/.local/bin:$PATH"')
+      expect(call).toContain('--tmpfs /home/agent:rw,exec,nosuid,size=16m')
+      expect(call).toContain('export HOME=/home/agent')
+      expect(call).toContain('export PATH="/usr/local/sbin:/usr/local/bin:')
       expect(call).toContain('command -v opencode')
     } finally {
       delete process.env.CALLS

@@ -19,13 +19,37 @@ For each recipe:
 2. `npm install --global --prefix /home/agent/.agents/<id>/<version> <pkg>@<version>`;
 3. create `/home/agent/.local/bin/<binary>`;
 4. verify `command -v <binary>` during build;
-5. after build, start a throwaway no-network container with a writable `/tmp`;
-6. re-check the binary with an **explicit** `/home/agent/.local/bin` PATH;
+5. after build, start a throwaway no-network container with writable `/tmp`
+   **and an empty `/home/agent` tmpfs that simulates the real sandbox home mount**;
+6. re-check the binary with an explicit rootfs `/usr/local/bin` PATH;
 7. execute the recipe smoke command such as `opencode --version`;
 8. only then print `agent image ready` and return the image ID.
 
 The resulting image contains no host API key, opaque capability token, provider
 secret, or model-proxy token. It is safe to use inside a model-proxy sandbox.
+
+## 1.1 Rootfs layout and the persistent-home mount
+
+Prebuilt Agent binaries **must not live under `/home/agent` in the image**. At
+sandbox creation the broker bind-mounts the persistent sandbox home over
+`/home/agent`; that mount hides the image layer's `/home/agent` contents.
+
+The image builder therefore installs to:
+
+```text
+/opt/she/agents/<agent-id>/<version>
+/usr/local/bin/<binary>  ->  /opt/she/agents/<agent-id>/<version>/bin/<binary>
+```
+
+Egress bootstrap and runtime installation still use `/home/agent/.agents`,
+which is correct because that path is backed by the persistent home. The two
+layouts are intentionally different:
+
+| Flow | Install root | Visible after home mount |
+|---|---|---|
+| egress bootstrap in running sandbox | `/home/agent/.agents/...` | yes |
+| prebuilt image | `/opt/she/agents/...` + `/usr/local/bin` | yes |
+| old/broken prebuilt image | `/home/agent/.local/...` | no |
 
 ## 2. Root cause of the reported failure
 
@@ -55,6 +79,23 @@ command -v opencode
 
 The verification now also runs the real binary with a writable `HOME=/tmp`, so a
 symlink that points to a missing/corrupt executable is no longer accepted.
+
+## 2.1 Symptom: `Cannot find module '/opencode'`
+
+If the image contains `opencode` only under `/home/agent/.local/bin`, the
+container can start with this Docker/Node entrypoint error:
+
+```text
+Error: Cannot find module '/opencode'
+```
+
+The Node base image's `docker-entrypoint.sh` tries to resolve the first command;
+when it cannot find `opencode`, it falls back to `node opencode`. This is not an
+OpenCode crash: the binary was hidden by the persistent home bind mount.
+
+The fix is the `/opt/she/agents` layout above. The image check and post-build
+smoke now mount an empty tmpfs at `/home/agent`, so this class of image fails
+verification instead of reaching sandbox creation.
 
 ## 3. npm postinstall scripts
 

@@ -137,7 +137,9 @@ exec sleep infinity
 
 当前预构建镜像构建器已在实际 PWA/companion 中实现。以下细节是本轮审计后修正的：
 
-- 验证容器必须显式 `export PATH=/home/agent/.local/bin:$PATH`，否则 Debian / Node 官方镜像的登录 shell `/etc/profile` 会重置 PATH，产生“binary 不存在”的假阴性；
+- 验证容器必须显式设置 PATH，否则 Debian / Node 官方镜像的登录 shell `/etc/profile` 会重置 PATH，产生“binary 不存在”的假阴性；
+- 预构建镜像不能把 Agent 只装到 `/home/agent`：sandbox 会用持久 home 挂载覆盖该路径，必须安装到 `/opt/she/agents/<id>/<version>` 并在 `/usr/local/bin/<binary>` 暴露命令；
+- 验证容器会用空 tmpfs 覆盖 `/home/agent` 模拟真实 sandbox；只存在于镜像 home 层的 binary 会被正确判为不可用；
 - 验证不仅执行 `command -v`，还会用可写 `HOME=/tmp` 执行 `<binary> --version`；
 - npm 11+ 默认可能跳过包生命周期脚本，安装脚本会特性检测并只对受审 recipe 包启用 `--allow-scripts`；
 - 不可只依赖 `command -v`；Hermes 与 ZCode 有额外运行时/网络限制，见 `docs/AGENT-IMAGE-BUILD.md`。
