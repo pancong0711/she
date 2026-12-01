@@ -179,3 +179,22 @@ companion builder and prints image IDs plus non-secret labels.
 - agents read `SHE_MODEL_PROXY_API_KEY` (dummy value) or provider-specific env
   names, never a real secret;
 - model-proxy sidecar is the only network egress path.
+
+## 8. Recovering an already-created sandbox
+
+Rebuilding an image tag does **not** update the root filesystem of an existing
+Docker container. A sandbox created from the old home-only image remains broken
+even after `she-agent-opencode:<version>` is rebuilt.
+
+Recovery steps:
+
+1. update Companion/Core to the release containing this fix;
+2. rebuild the Agent image;
+3. use **诊断 / 修复** to confirm `agent-check` now passes;
+4. delete the stopped sandbox **with “保留数据/Save data”**;
+5. create a new sandbox with the same name and image tag so it reuses the
+   existing `home/cache/workspace`;
+6. a new model-proxy capability is issued and the sidecar token is recreated.
+
+Do not delete the persistent data directory unless you intentionally want to
+discard the Agent configuration and sessions.
