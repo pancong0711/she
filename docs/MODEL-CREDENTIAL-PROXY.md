@@ -360,8 +360,8 @@ Qwen Code:
 规则：
 
 - 不写真实 provider key 或 capability token；
-- OpenCode 已有合法 JSON 配置时只合并 `providers.she-proxy`，保留未知字段和用户默认模型；
-- 已有 JSONC 注释/无法安全解析时保留原文件，状态标记为 `preserved`；
+- OpenCode 使用 JSONC 局部编辑只合并 `providers.she-proxy`，支持 `//`/`/* */` 注释与尾随逗号，保留未知字段、用户默认模型和用户注释；
+- 只有重复关键属性、结构非法或无法安全插入时才保留原文件，状态标记为 `preserved`；
 - Qwen 只替换 `envKey=SHE_MODEL_PROXY_API_KEY` 的旧 SHE 路由；
 - dsh 的 profile/provider 配置是部署特定格式，当前标记为 `unsupported`，使用通用 binding/env；
 - 配置结果通过 `SandboxView.modelProxy.agentConfig` 暴露，不包含 secret。

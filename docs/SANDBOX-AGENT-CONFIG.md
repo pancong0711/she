@@ -108,8 +108,14 @@ SHE_MODEL_PROXY_CREDENTIAL_ID
 - 配置只引用 `SHE_MODEL_PROXY_API_KEY` 环境变量，不写入 capability token 或 provider key；
 - dsh 当前不自动写 profile，使用通用 binding/env 手工配置。
 
-已有 OpenCode JSONC 注释导致无法安全合并时，SHE 保留原文件并在 `SandboxView.modelProxy.agentConfig`
-标记为 `preserved`。
+OpenCode 的 `opencode.jsonc` 使用 JSONC 解析和局部文本编辑：
+
+- 支持 `//`、`/* */` 注释和尾随逗号；
+- 只替换/新增 `providers.she-proxy` 以及受 SHE 管理的默认 `model`；
+- 保留其他 provider、未知字段和用户注释；
+- 如果文件包含重复关键属性、结构不合法或无法安全插入，则不覆盖原文件，状态标记为 `preserved`。
+
+被替换的 `providers.she-proxy` 值内部注释会随受管配置一起更新；其外部用户注释保留。
 
 ## 4. Sandbox 内配置位置
 

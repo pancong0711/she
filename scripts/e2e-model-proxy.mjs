@@ -130,6 +130,25 @@ try {
     throw new Error('OpenCode provider config was not generated')
   }
 
+  const userJsonc = `{
+  // user comment
+  "custom": true,
+  "providers": {
+    // existing provider comment
+    "other": { "name": "Other" },
+  },
+}
+`
+  const writeJsonc = await service.exec(sandboxName, {
+    command: [
+      'node', '-e',
+      `require('node:fs').writeFileSync('/home/agent/.config/opencode/opencode.jsonc', Buffer.from('${Buffer.from(userJsonc).toString('base64')}', 'base64'))`,
+    ],
+    cwd: '/tmp',
+    timeoutMs: 5_000,
+  })
+  if (writeJsonc.exitCode !== 0) throw new Error(`could not stage commented OpenCode JSONC: ${writeJsonc.stderr.trim()}`)
+
   const callSidecar = async () => {
     const result = await service.exec(sandboxName, {
       command: [
@@ -157,6 +176,19 @@ try {
     provider: 'openrouter',
     credentialId: 'openrouter-team',
   })
+  const mergedJsonc = await service.exec(sandboxName, {
+    command: ['cat', '/home/agent/.config/opencode/opencode.jsonc'],
+    cwd: '/tmp',
+    timeoutMs: 5_000,
+  })
+  if (mergedJsonc.exitCode !== 0) throw new Error(`could not read merged OpenCode JSONC: ${mergedJsonc.stderr.trim()}`)
+  if (!mergedJsonc.stdout.includes('// user comment')
+    || !mergedJsonc.stdout.includes('// existing provider comment')
+    || !mergedJsonc.stdout.includes('"other"')
+    || !mergedJsonc.stdout.includes('"she-proxy"')
+    || !mergedJsonc.stdout.includes('http://she-' + sandboxName + '-model-proxy:8080/v1')) {
+    throw new Error('OpenCode JSONC merge did not preserve comments or the managed provider')
+  }
   const tokenAfterAssign = (await readFile(tokenPath, 'utf8')).trim()
   const third = await callSidecar()
   const usageAfterAssign = manager.list()[0]?.totalTokens
@@ -182,6 +214,7 @@ try {
     estimatedCostUsd,
     credentialAssign: { provider: 'openrouter', credentialId: 'openrouter-team', tokenPreserved: true },
     openCodeConfig: 'generated',
+    openCodeJsoncMerge: 'comments-preserved',
     health,
   }, null, 2)}\n`)
 } finally {

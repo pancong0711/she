@@ -13,6 +13,63 @@ async function home(): Promise<string> {
   return root
 }
 
+function stripJsoncForTest(source: string): string {
+  let output = ''
+  let inString = false
+  let escaped = false
+  let lineComment = false
+  let blockComment = false
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index] ?? ''
+    const next = source[index + 1] ?? ''
+    if (lineComment) {
+      if (character === '\n') {
+        lineComment = false
+        output += character
+      } else {
+        output += ' '
+      }
+      continue
+    }
+    if (blockComment) {
+      if (character === '*' && next === '/') {
+        blockComment = false
+        output += '  '
+        index += 1
+      } else {
+        output += character === '\n' ? '\n' : ' '
+      }
+      continue
+    }
+    if (inString) {
+      output += character
+      if (escaped) escaped = false
+      else if (character === '\\') escaped = true
+      else if (character === '"') inString = false
+      continue
+    }
+    if (character === '"') {
+      inString = true
+      output += character
+      continue
+    }
+    if (character === '/' && next === '/') {
+      lineComment = true
+      output += '  '
+      index += 1
+      continue
+    }
+    if (character === '/' && next === '*') {
+      blockComment = true
+      output += '  '
+      index += 1
+      continue
+    }
+    output += character
+  }
+  return output.replace(/,(\s*[}\]])/g, '$1')
+}
+
 describe('agent model proxy config writers', () => {
   it('writes an OpenCode provider without secrets', async () => {
     const root = await home()
@@ -56,11 +113,81 @@ describe('agent model proxy config writers', () => {
     })
   })
 
-  it('preserves an existing non-JSON OpenCode config instead of overwriting it', async () => {
+  it('merges JSONC with comments and trailing commas while preserving user fields', async () => {
     const root = await home()
     const path = join(root, '.config', 'opencode', 'opencode.jsonc')
     await mkdir(dirname(path), { recursive: true })
-    const original = '{\n  // user comment\n  "model": "custom/model",\n}\n'
+    const original = `{
+  // user comment
+  "theme": "dark",
+  "model": "custom/model",
+  "providers": {
+    // existing provider
+    "other": { "name": "Other" },
+  },
+}
+`
+    await writeFile(path, original, { mode: 0o600 })
+    const result = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'opencode', endpoint: 'http://proxy/v1', allowedModels: ['gpt-test'],
+    })
+    expect(result).toMatchObject({
+      status: 'merged', detail: expect.stringContaining('existing default model custom/model preserved'),
+    })
+    const text = await readFile(path, 'utf8')
+    expect(text).toContain('// user comment')
+    expect(text).toContain('// existing provider')
+    expect(text).toContain('"theme": "dark"')
+    expect(text).toContain('"she-proxy"')
+    const parsed = JSON.parse(stripJsoncForTest(text)) as Record<string, any>
+    expect(parsed).toMatchObject({
+      theme: 'dark', model: 'custom/model',
+      providers: {
+        other: { name: 'Other' },
+        'she-proxy': {
+          env: ['SHE_MODEL_PROXY_API_KEY'],
+          settings: { baseURL: 'http://proxy/v1' },
+          models: { 'gpt-test': { name: 'gpt-test' } },
+        },
+      },
+    })
+
+    const second = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'opencode', endpoint: 'http://proxy/v2', allowedModels: ['gpt-test', 'gpt-mini'],
+    })
+    expect(second.status).toBe('merged')
+    const secondText = await readFile(path, 'utf8')
+    expect(secondText).toContain('// user comment')
+    expect(secondText).toContain('http://proxy/v2')
+    expect(secondText).toContain('gpt-mini')
+  })
+
+  it('adds project providers and managed model to sparse JSONC config', async () => {
+    const root = await home()
+    const path = join(root, '.config', 'opencode', 'opencode.jsonc')
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, `{
+  // sparse config
+  "theme": "light"
+}
+`, { mode: 0o600 })
+    const result = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'opencode', endpoint: 'http://proxy/v1', allowedModels: ['gpt-test'],
+    })
+    expect(result.status).toBe('merged')
+    const text = await readFile(path, 'utf8')
+    expect(text).toContain('// sparse config')
+    const parsed = JSON.parse(stripJsoncForTest(text)) as Record<string, any>
+    expect(parsed.theme).toBe('light')
+    expect(parsed.model).toBe('she-proxy/gpt-test')
+    expect(parsed.providers['she-proxy'].settings.baseURL).toBe('http://proxy/v1')
+  })
+
+  it('preserves malformed OpenCode JSONC instead of overwriting it', async () => {
+    const root = await home()
+    const path = join(root, '.config', 'opencode', 'opencode.jsonc')
+    await mkdir(dirname(path), { recursive: true })
+    const original = '{\n  // user comment\n  "providers": {\n'
     await writeFile(path, original, { mode: 0o600 })
     const result = await configureAgentForModelProxy({
       homeRoot: root, agentKind: 'opencode', endpoint: 'http://proxy/v1', allowedModels: ['gpt-test'],
