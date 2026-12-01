@@ -8,6 +8,7 @@ import type {
   SandboxExecRequest,
   SandboxExecResult,
   SandboxRepairResultView,
+  SandboxRecreateRequest,
   SandboxImagePullEvent,
   SandboxLogView,
   SandboxModelProxyAssignmentRequest,
@@ -27,6 +28,7 @@ export type {
   SandboxDiagnosticsView,
   SandboxModelProxyAssignmentRequest,
   SandboxRepairResultView,
+  SandboxRecreateRequest,
   SandboxModelProxyAuditEventView,
   SandboxModelProxyConversionRequest,
   SandboxModelProxyHealthView,
@@ -283,6 +285,14 @@ export async function loadSandboxAgentRecipes(signal?: AbortSignal): Promise<rea
 
 export async function loadSandboxDiagnostics(name: string, signal?: AbortSignal): Promise<SandboxDiagnosticsView> {
   return await getResult<SandboxDiagnosticsView>(`${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/diagnostics`, signal)
+}
+
+export async function recreateSandbox(name: string, input: SandboxRecreateRequest = {}): Promise<SandboxView> {
+  return await mutateResult<SandboxView>(
+    'POST',
+    `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/recreate`,
+    input,
+  )
 }
 
 export async function repairSandbox(name: string): Promise<SandboxRepairResultView> {

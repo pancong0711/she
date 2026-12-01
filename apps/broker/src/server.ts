@@ -225,6 +225,11 @@ export class BrokerServer {
           jsonWrite(response, 200, resultOk(await this.service.repair(name)))
           return
         }
+        if (parts.length === 4 && parts[3] === 'recreate' && request.method === 'POST') {
+          const body = await readJson(request, this.maxBodyBytes)
+          jsonWrite(response, 200, resultOk(await this.service.recreate(name, body as unknown as import('@she/protocol').SandboxRecreateRequest)))
+          return
+        }
         if (parts.length === 4 && parts[3] === 'logs' && request.method === 'GET') {
           const rawTail = url.searchParams.get('tail')
           const tail = rawTail === null ? 200 : Number(rawTail)

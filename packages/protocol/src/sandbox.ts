@@ -301,6 +301,14 @@ export interface SandboxDiagnosticCheckView {
   readonly repairable: boolean
 }
 
+/** Recreates a stopped sandbox container from the current image while preserving its persistent data. */
+export interface SandboxRecreateRequest {
+  /** Optional replacement image reference; defaults to the sandbox's recorded image. */
+  readonly image?: string
+  /** Optional Agent executable expected in the recreated container after home mounts are applied. */
+  readonly expectedBinary?: string
+}
+
 export interface SandboxDiagnosticsView {
   readonly name: string
   readonly checkedAt: number

@@ -10,6 +10,7 @@ import type {
   SandboxExecRequest,
   SandboxExecResult,
   SandboxRepairResultView,
+  SandboxRecreateRequest,
   SandboxImagePullEvent,
   SandboxLogView,
   SandboxMessageReceipt,
@@ -163,6 +164,13 @@ export class SandboxBrokerClient {
 
   async restart(name: string): Promise<SandboxView> {
     return unwrapResult(await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/restart`), 'restart')
+  }
+
+  async recreate(name: string, input: SandboxRecreateRequest = {}): Promise<SandboxView> {
+    return unwrapResult(
+      await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/recreate`, input),
+      'recreate',
+    )
   }
 
   async rotateModelProxy(name: string): Promise<SandboxView> {

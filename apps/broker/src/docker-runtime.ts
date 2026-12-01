@@ -88,6 +88,7 @@ export interface DockerRuntime {
   stop(containerName: string): Promise<void>
   restart(containerName: string): Promise<void>
   removeContainer(containerName: string): Promise<void>
+  renameContainer(from: string, to: string): Promise<void>
   removeNetwork(networkName: string): Promise<void>
   networkExists(networkName: string): Promise<boolean>
   hasImage(image: string): Promise<boolean>
@@ -474,6 +475,10 @@ export class DockerCliRuntime implements DockerRuntime {
 
   async removeContainer(containerName: string): Promise<void> {
     await this.run(['rm', '-f', containerName])
+  }
+
+  async renameContainer(from: string, to: string): Promise<void> {
+    await this.run(['rename', from, to])
   }
 
   async removeNetwork(networkName: string): Promise<void> {

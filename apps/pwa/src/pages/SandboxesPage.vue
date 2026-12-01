@@ -34,6 +34,7 @@ import {
   loadWorkspaces,
   pullSandboxImage,
   recordSandboxAgentInstall,
+  recreateSandbox,
   repairSandbox,
   resolveSandboxAgentVersion,
   resolveSandboxImage,
@@ -76,6 +77,10 @@ const sandboxCreateError = ref('')
 const sandboxConvertTarget = ref('')
 const sandboxConverting = ref(false)
 const sandboxConvertError = ref('')
+const sandboxRecreateTarget = ref('')
+const sandboxRecreating = ref(false)
+const sandboxRecreateError = ref('')
+const sandboxRecreateDraft = ref({ image: '', expectedBinary: '' })
 const sandboxConvertDraft = ref({
   credentialId: '',
   upstreamPreset: 'openai',
@@ -372,6 +377,50 @@ async function confirmSandboxConvert(sandbox: SandboxView): Promise<void> {
     sandboxLifecycleBusy.value = ''
   }
 }
+function openSandboxRecreate(sandbox: SandboxView): void {
+  if (sandbox.status === 'running') {
+    sandboxError.value = '请先 Stop sandbox，再重建容器。'
+    return
+  }
+  const recipe = sandboxAgentRecipes.value.find(item => item.id === sandbox.agentId)
+  sandboxRecreateTarget.value = sandbox.name
+  sandboxRecreateError.value = ''
+  sandboxRecreateDraft.value = {
+    image: sandbox.image ?? '',
+    expectedBinary: recipe?.binary ?? '',
+  }
+}
+
+async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
+  if (sandboxLifecycleBusy.value !== '' || sandboxRecreating.value) return
+  const image = sandboxRecreateDraft.value.image.trim()
+  if (image === '') {
+    sandboxRecreateError.value = '镜像不能为空。'
+    return
+  }
+  const warning = `用当前镜像 ${image} 重建 ${sandbox.name} 的容器？home/cache/workspace、capability、credential 分配都会保留；旧容器会先改名保留，失败时自动回滚。`
+  if (!window.confirm(warning)) return
+  sandboxRecreating.value = true
+  sandboxLifecycleBusy.value = `recreate:${sandbox.name}`
+  sandboxRecreateError.value = ''
+  try {
+    const expectedBinary = sandboxRecreateDraft.value.expectedBinary.trim()
+    await recreateSandbox(sandbox.name, {
+      image,
+      ...(expectedBinary === '' ? {} : { expectedBinary }),
+    })
+    sandboxRecreateTarget.value = ''
+    await refresh()
+    await loadCreateContext()
+  } catch (cause) {
+    sandboxRecreateError.value = cause instanceof Error ? cause.message : String(cause)
+    await refresh()
+  } finally {
+    sandboxRecreating.value = false
+    sandboxLifecycleBusy.value = ''
+  }
+}
+
 let sandboxImageSourceInitialized = false
 
 const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandboxPreferences.value?.imageSources ?? [{
@@ -909,6 +958,8 @@ function modelProxyAuditLabel(type: string): string {
     case 'sandbox.model_proxy_rotate_failed': return '轮换失败'
     case 'sandbox.model_proxy_credential_assigned': return '切换宿主 credential'
     case 'sandbox.model_proxy_token_repaired': return '修复 sidecar token'
+    case 'sandbox.container_recreated': return '用当前镜像重建容器'
+    case 'sandbox.container_recreate_failed': return '容器重建失败'
     default: return type
   }
 }
@@ -1448,6 +1499,9 @@ onBeforeUnmount(() => {
                 <button v-if="sandbox.networkMode === 'egress' && sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxConvert(sandbox)">
                   {{ sandboxLifecycleBusy === `convert:${sandbox.name}` ? '转换中…' : '转换为 model-proxy' }}
                 </button>
+                <button v-if="sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxRecreate(sandbox)">
+                  {{ sandboxLifecycleBusy === `recreate:${sandbox.name}` ? '重建中…' : '用当前镜像重建容器' }}
+                </button>
                 <button v-if="sandbox.modelProxy?.capabilityId" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="rotateModelProxyCapability(sandbox)">
                   {{ sandboxLifecycleBusy === `rotate:${sandbox.name}` ? '轮换中…' : '轮换 Proxy Token' }}
                 </button>
@@ -1475,6 +1529,24 @@ onBeforeUnmount(() => {
                 <div class="job-actions">
                   <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="confirmSandboxDelete(sandbox)">{{ sandboxDeletePurge ? '永久删除' : '删除并保留数据' }}</button>
                   <button class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxDeleteTarget = ''">取消</button>
+                </div>
+              </div>
+              <div v-if="sandboxRecreateTarget === sandbox.name" class="sandbox-delete-panel">
+                <strong>用当前镜像重建 {{ sandbox.name }} 的容器</strong>
+                <p class="muted small-note">
+                  适用于 image tag 已重新构建、但现有 Docker 容器仍使用旧 rootfs 的情况。
+                  保留 home/cache/inbox/outbox/workspace、model-proxy capability 和 credential 分配；只替换 main container。
+                </p>
+                <label>镜像<input v-model="sandboxRecreateDraft.image" placeholder="she-agent-opencode:2.4.3" /></label>
+                <label>预检 Agent binary（在挂载后的 home/PATH 中执行 command -v）
+                  <input v-model="sandboxRecreateDraft.expectedBinary" placeholder="opencode（留空则跳过）" />
+                </label>
+                <p v-if="sandboxRecreateError" class="error-text">{{ sandboxRecreateError }}</p>
+                <div class="job-actions">
+                  <button class="secondary danger" :disabled="sandboxRecreating || sandboxLifecycleBusy !== ''" @click="confirmSandboxRecreate(sandbox)">
+                    {{ sandboxRecreating ? '重建中…' : '确认重建容器' }}
+                  </button>
+                  <button class="secondary" :disabled="sandboxRecreating" @click="sandboxRecreateTarget = ''">取消</button>
                 </div>
               </div>
               <div v-if="sandboxConvertTarget === sandbox.name" class="sandbox-delete-panel">

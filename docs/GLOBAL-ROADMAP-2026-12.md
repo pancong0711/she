@@ -1,8 +1,8 @@
 # SHE 全局建设路线图（2026-12）
 
 > 日期：2026-12-01
-> 当前发布基线：Companion `0.7.67` / Core `0.3.46`
-> 当前质量基线：67 test files / 309 tests；real rootless Docker E2E
+> 当前发布基线：Companion `0.7.68` / Core `0.3.47`
+> 当前质量基线：67 test files / 312 tests；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 
 ## 1. 当前项目判断
@@ -45,7 +45,8 @@ PWA / CLI / Gateway
 - sidecar 镜像缺失时本地自动构建；
 - stopped model-proxy sandbox 启动时自动修复 token；
 - sandbox start 失败时停止 sidecar，避免半启动；
-- health 自动刷新与跨 sandbox audit。
+- health 自动刷新与跨 sandbox audit；
+- stopped sandbox 用当前镜像重建 main container，保留 home/cache/workspace、capability 与 credential；失败自动恢复旧容器。
 
 后续：
 

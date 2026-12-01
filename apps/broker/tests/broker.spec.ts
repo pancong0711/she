@@ -30,6 +30,7 @@ class FakeDocker implements DockerRuntime {
   readonly images = new Set<string>(['she-model-proxy-sidecar:test', 'she-opencode:test', 'she-sandbox-node:24.04'])
   readonly builds: string[] = []
   failNextProxy = false
+  failNextRename = false
   private running = new Map<string, boolean>()
 
   async health(): Promise<{ ok: boolean; version?: string }> {
@@ -82,6 +83,29 @@ class FakeDocker implements DockerRuntime {
     this.containers.delete(containerName)
     this.sidecars.delete(containerName)
     this.running.delete(containerName)
+  }
+
+  async renameContainer(from: string, to: string): Promise<void> {
+    this.calls.push(`rename:${from}:${to}`)
+    if (this.failNextRename) {
+      this.failNextRename = false
+      throw new Error('injected rename failure')
+    }
+    const spec = this.containers.get(from)
+    if (spec !== undefined) {
+      this.containers.delete(from)
+      this.containers.set(to, { ...spec, containerName: to })
+    }
+    const sidecar = this.sidecars.get(from)
+    if (sidecar !== undefined) {
+      this.sidecars.delete(from)
+      this.sidecars.set(to, { ...sidecar, containerName: to })
+    }
+    const running = this.running.get(from)
+    if (running !== undefined) {
+      this.running.delete(from)
+      this.running.set(to, running)
+    }
   }
 
   async removeNetwork(networkName: string): Promise<void> {
@@ -646,6 +670,95 @@ describe('sandbox broker service', () => {
       spec: { networkMode: 'egress' },
     })
     expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.model_proxy_convert_failed')
+  })
+
+  it('recreates a stopped container from a new image while preserving persistent data', async () => {
+    const { dir, docker, service } = await harness()
+    await service.create(sandboxSpec('sbx-recreate', { networkMode: 'egress', command: ['sleep', 'infinity'] }))
+    const homeFile = join(dir, 'sandboxes', 'sbx-recreate', 'home', 'settings.txt')
+    await writeFile(homeFile, 'keep-me\n', { mode: 0o600 })
+    await service.stop('sbx-recreate')
+
+    const recreated = await service.recreate('sbx-recreate', {
+      image: 'she-opencode:new',
+      expectedBinary: 'opencode',
+    })
+    expect(recreated).toMatchObject({
+      name: 'sbx-recreate',
+      image: 'she-opencode:new',
+      networkMode: 'egress',
+      status: 'stopped',
+    })
+    expect(docker.containers.get('she-sbx-recreate')).toMatchObject({
+      image: 'she-opencode:new',
+      homePath: join(dir, 'sandboxes', 'sbx-recreate', 'home'),
+    })
+    expect(await readFile(homeFile, 'utf8')).toBe('keep-me\n')
+    expect(JSON.parse(await readFile(join(dir, 'sandboxes', 'sbx-recreate', 'sandbox.json'), 'utf8'))).toMatchObject({
+      spec: { image: 'she-opencode:new' },
+    })
+    expect(docker.calls.some(call => call.startsWith('rename:she-sbx-recreate:she-sbx-recreate-old-'))).toBe(true)
+    expect(docker.calls.some(call => call.startsWith('rename:she-sbx-recreate-recreate-'))).toBe(true)
+    expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.container_recreated')
+  })
+
+  it('recreates a model-proxy sandbox without changing its capability or sidecar token', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+    await service.create(sandboxSpec('sbx-recreate-proxy', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    const tokenPath = join(dir, 'sandboxes', 'sbx-recreate-proxy', 'model-proxy', 'token')
+    const tokenBefore = await readFile(tokenPath, 'utf8')
+    await service.stop('sbx-recreate-proxy')
+
+    const recreated = await service.recreate('sbx-recreate-proxy', { expectedBinary: 'opencode' })
+    expect(recreated).toMatchObject({
+      name: 'sbx-recreate-proxy',
+      networkMode: 'model-proxy',
+      status: 'stopped',
+      modelProxy: { capabilityId: 'cap-fake-1', state: 'stopped' },
+    })
+    expect(await readFile(tokenPath, 'utf8')).toBe(tokenBefore)
+    expect(modelProxyProvisioner.rotated).toEqual([])
+    expect(modelProxyProvisioner.revoked).toEqual([])
+    expect(docker.sidecars.get('she-sbx-recreate-proxy-model-proxy')).toMatchObject({
+      networkName: 'she-sbx-recreate-proxy',
+      capabilityTokenFile: tokenPath,
+    })
+  })
+
+  it('rejects recreating a running sandbox and rolls back a failed rename', async () => {
+    const { dir, docker, service } = await harness()
+    await service.create(sandboxSpec('sbx-recreate-fail', { networkMode: 'egress', command: ['sleep', 'infinity'] }))
+    await expect(service.recreate('sbx-recreate-fail')).rejects.toMatchObject({ code: 'conflict' })
+    await service.stop('sbx-recreate-fail')
+    const homeFile = join(dir, 'sandboxes', 'sbx-recreate-fail', 'home', 'settings.txt')
+    await writeFile(homeFile, 'still-here\n', { mode: 0o600 })
+    docker.failNextRename = true
+    await expect(service.recreate('sbx-recreate-fail', { image: 'she-opencode:new' }))
+      .rejects.toThrow('injected rename failure')
+    const view = await service.inspect('sbx-recreate-fail')
+    expect(view).toMatchObject({ image: 'she-opencode:test', status: 'stopped' })
+    expect(docker.containers.get('she-sbx-recreate-fail')).toMatchObject({ image: 'she-opencode:test' })
+    expect(await readFile(homeFile, 'utf8')).toBe('still-here\n')
+    expect(JSON.parse(await readFile(join(dir, 'sandboxes', 'sbx-recreate-fail', 'sandbox.json'), 'utf8'))).toMatchObject({
+      spec: { image: 'she-opencode:test' },
+    })
+    expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.container_recreate_failed')
   })
 
   it('returns bounded container logs for explicit diagnostics', async () => {

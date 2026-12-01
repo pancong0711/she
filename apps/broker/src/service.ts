@@ -23,6 +23,7 @@ import type {
   SandboxModelProxyHealthView,
   SandboxProviderHealth,
   SandboxRepairResultView,
+  SandboxRecreateRequest,
   SandboxImagePullEvent,
   SandboxLogView,
   SandboxSpec,
@@ -78,6 +79,8 @@ const MODEL_PROXY_AUDIT_TYPES = new Set([
   'sandbox.model_proxy_converted',
   'sandbox.model_proxy_convert_failed',
   'sandbox.model_proxy_convert_rollback_failed',
+  'sandbox.container_recreated',
+  'sandbox.container_recreate_failed',
 ])
 
 function modelProxyAuditViewOf(record: Readonly<Record<string, unknown>>): SandboxModelProxyAuditEventView | undefined {
@@ -94,9 +97,11 @@ function modelProxyAuditViewOf(record: Readonly<Record<string, unknown>>): Sandb
   const credentialId = typeof record.credentialId === 'string' ? record.credentialId : undefined
   const detail = typeof record.error === 'string'
     ? record.error
-    : typeof record.modelProxyAgentConfigStatus === 'string'
-      ? `agent config: ${record.modelProxyAgentConfigStatus}`
-      : undefined
+    : typeof record.image === 'string'
+      ? `image: ${record.image}`
+      : typeof record.modelProxyAgentConfigStatus === 'string'
+        ? `agent config: ${record.modelProxyAgentConfigStatus}`
+        : undefined
   return {
     at,
     type,
@@ -594,10 +599,11 @@ export class SandboxBrokerService implements SandboxProvider {
     hostMounts: ResolvedHostMounts,
     command: readonly string[] | undefined,
     networkMode: SandboxSpec['networkMode'] = spec.networkMode,
+    containerName = `she-${name}`,
   ): DockerContainerSpec {
     const usesModelProxy = networkMode === 'model-proxy'
     return {
-      containerName: `she-${name}`,
+      containerName,
       sandboxName: name,
       role: spec.role,
       image: spec.image,
@@ -951,6 +957,149 @@ export class SandboxBrokerService implements SandboxProvider {
       }
       await this.audit.append('sandbox.model_proxy_convert_failed', {
         name,
+        error: error instanceof Error ? error.message : String(error),
+      }, this.now()).catch(() => undefined)
+      throw error
+    }
+  }
+
+  /**
+   * Recreate a stopped sandbox container from its current (possibly rebuilt)
+   * image while preserving the sandbox record, capability, home/cache and host
+   * workspace mounts. The old container is renamed aside first so a failed
+   * replacement can be rolled back without deleting persistent data.
+   */
+  async recreate(name: string, input: SandboxRecreateRequest = {}): Promise<SandboxView> {
+    const record = this.requireRecord(name)
+    if (input === null || typeof input !== 'object') throw new BrokerError('invalid_request', 'recreate input is invalid')
+    const image = input.image === undefined ? record.image : String(input.image).trim()
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(image)) {
+      throw new BrokerError('invalid_request', 'image name is invalid')
+    }
+    const expectedBinary = input.expectedBinary === undefined ? undefined : String(input.expectedBinary).trim()
+    if (expectedBinary !== undefined && expectedBinary !== '' && !/^[A-Za-z0-9._-]{1,64}$/.test(expectedBinary)) {
+      throw new BrokerError('invalid_request', 'expectedBinary must be a simple executable name')
+    }
+    const nextSpec: SandboxSpec = { ...record.spec, image }
+    const command = assertCommand(nextSpec.command)
+    const hostMounts = await resolveHostMounts(nextSpec.hostMounts, record.paths.scratch, this.options.homeDir ?? homedir())
+    const state = await this.options.docker.inspect(record.containerName)
+    if (state.state === 'running') throw new BrokerError('conflict', `stop sandbox before recreating its container: ${name}`)
+    if (state.state === 'unknown') throw new BrokerError('unavailable', `cannot inspect sandbox container before recreate: ${name}`)
+
+    const usesModelProxy = nextSpec.networkMode === 'model-proxy'
+    const sidecarName = modelProxyContainerName(name)
+    let sidecarWasRunning = false
+    if (usesModelProxy) {
+      if (!(await this.options.docker.networkExists(record.networkName))) {
+        throw new BrokerError('unavailable', `internal network is missing; recreate sandbox is unsafe: ${name}`)
+      }
+      if (nextSpec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined
+        && !(await pathExists(modelProxyTokenPath(record.paths.root)))) {
+        await this.ensureModelProxyTokenFile(record)
+      }
+      const sidecar = await this.options.docker.inspect(sidecarName)
+      sidecarWasRunning = sidecar.state === 'running'
+      if (sidecar.state === 'missing' && nextSpec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined) {
+        await this.ensureModelProxySidecarImage(image)
+        await this.options.docker.createProxySidecar({
+          containerName: sidecarName,
+          sandboxName: name,
+          image: this.options.modelProxy!.sidecarImage,
+          networkName: record.networkName,
+          socketPath: this.options.modelProxy!.socketPath,
+          capabilityTokenFile: modelProxyTokenPath(record.paths.root),
+          ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
+          labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
+        })
+      }
+    }
+
+    const suffix = `${String(Date.now())}-${randomUUID().slice(0, 8)}`
+    const temporaryName = `she-${name}-recreate-${suffix}`
+    const backupName = `she-${name}-old-${suffix}`
+    const previousDescriptor = await readFile(record.paths.descriptor, 'utf8').catch(() => undefined)
+    let temporaryCreated = false
+    let oldRenamed = false
+    let newRenamed = false
+    try {
+      await this.options.docker.createContainer(
+        this.mainContainerSpec(name, nextSpec, record.paths, hostMounts, command, nextSpec.networkMode, temporaryName),
+      )
+      temporaryCreated = true
+      const replacement = await this.options.docker.inspect(temporaryName)
+      if (replacement.state !== 'running') {
+        throw new BrokerError(
+          'unavailable',
+          `replacement container did not stay running${replacement.error === undefined ? '' : `: ${replacement.error}`}`,
+        )
+      }
+      if (expectedBinary !== undefined && expectedBinary !== '') {
+        const probe = await this.options.docker.exec(temporaryName, {
+          command: ['sh', '-lc', `export HOME=/home/agent; export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin"; command -v ${expectedBinary}`],
+          cwd: '/home/agent',
+          timeoutMs: 30_000,
+        })
+        if (probe.exitCode !== 0) {
+          throw new BrokerError(
+            'unavailable',
+            `replacement container cannot find Agent binary ${expectedBinary} after applying home mounts`,
+          )
+        }
+      }
+      await this.options.docker.stop(temporaryName)
+      const previous = await this.options.docker.inspect(record.containerName)
+      if (previous.state !== 'missing') {
+        await this.options.docker.renameContainer(record.containerName, backupName)
+        oldRenamed = true
+      }
+      await this.options.docker.renameContainer(temporaryName, record.containerName)
+      newRenamed = true
+      temporaryCreated = false
+
+      await writeFile(record.paths.descriptor, `${JSON.stringify({ schema: 1, spec: nextSpec, paths: record.paths }, null, 2)}\n`, { mode: 0o600 })
+      const now = this.now()
+      const nextRecord: BrokerSandboxRecord = {
+        ...record,
+        image: nextSpec.image,
+        spec: nextSpec,
+        updatedAt: now,
+      }
+      this.registry = {
+        ...this.registry,
+        sandboxes: this.registry.sandboxes.map(item => item.name === name ? nextRecord : item),
+        updatedAt: now,
+      }
+      await this.store.save(this.registry)
+      await this.audit.append('sandbox.container_recreated', {
+        name,
+        image: nextSpec.image,
+        ...(expectedBinary === undefined ? {} : { expectedBinary }),
+        ...(record.modelProxyCapabilityId === undefined ? {} : { capabilityId: record.modelProxyCapabilityId }),
+      }, now)
+      if (oldRenamed) {
+        await this.options.docker.removeContainer(backupName).catch(() => undefined)
+        oldRenamed = false
+      }
+      if (usesModelProxy && !sidecarWasRunning) {
+        await this.options.docker.stop(sidecarName).catch(() => undefined)
+      }
+      return await this.viewOf(nextRecord)
+    } catch (error) {
+      if (newRenamed) {
+        await this.options.docker.renameContainer(record.containerName, temporaryName).catch(() => undefined)
+        if (oldRenamed) await this.options.docker.renameContainer(backupName, record.containerName).catch(() => undefined)
+        await this.options.docker.removeContainer(temporaryName).catch(() => undefined)
+      } else {
+        if (oldRenamed) await this.options.docker.renameContainer(backupName, record.containerName).catch(() => undefined)
+        if (temporaryCreated) await this.options.docker.removeContainer(temporaryName).catch(() => undefined)
+      }
+      if (previousDescriptor !== undefined) {
+        await writeFile(record.paths.descriptor, previousDescriptor, { mode: 0o600 }).catch(() => undefined)
+      }
+      await this.audit.append('sandbox.container_recreate_failed', {
+        name,
+        image,
         error: error instanceof Error ? error.message : String(error),
       }, this.now()).catch(() => undefined)
       throw error

@@ -322,6 +322,26 @@ try {
     throw new Error('conversion audit event is missing')
   }
 
+  const tokenPathBeforeRecreate = join(root, 'sandboxes', sandboxName, 'model-proxy', 'token')
+  const capabilityBeforeRecreate = (await service.inspect(sandboxName))?.modelProxy?.capabilityId
+  const tokenBeforeRecreate = await readFile(tokenPathBeforeRecreate, 'utf8')
+  await service.stop(sandboxName)
+  const recreated = await service.recreate(sandboxName, { expectedBinary: 'node' })
+  const tokenAfterRecreate = await readFile(tokenPathBeforeRecreate, 'utf8')
+  const capabilityAfterRecreate = recreated.modelProxy?.capabilityId
+  if (recreated.status !== 'stopped' || recreated.image !== sandboxImage) {
+    throw new Error(`container recreate did not preserve the stopped sandbox/image: ${JSON.stringify(recreated)}`)
+  }
+  if (tokenBeforeRecreate !== tokenAfterRecreate || capabilityBeforeRecreate !== capabilityAfterRecreate) {
+    throw new Error('container recreate unexpectedly rotated the model-proxy capability/token')
+  }
+  const recreateAudit = await service.modelProxyAudit(sandboxName, 30)
+  if (!recreateAudit.some(event => event.type === 'sandbox.container_recreated')) {
+    throw new Error('container recreate audit event is missing')
+  }
+  const restartedAfterRecreate = await service.start(sandboxName)
+  if (restartedAfterRecreate.status !== 'running') throw new Error('sandbox did not start after container recreate')
+
   process.stdout.write(`${JSON.stringify({
     ok: true,
     sandboxName,
@@ -346,6 +366,14 @@ try {
     modelProxyAuditEvents: auditTypes,
     centralModelProxyAuditEvents: centralAudit.filter(event => event.sandboxName === sandboxName).map(event => event.type),
     health,
+    containerRecreate: {
+      status: recreated.status,
+      image: recreated.image,
+      capabilityPreserved: capabilityBeforeRecreate === capabilityAfterRecreate,
+      tokenPreserved: tokenBeforeRecreate === tokenAfterRecreate,
+      restarted: restartedAfterRecreate.status,
+      auditEvent: 'sandbox.container_recreated',
+    },
     conversion: {
       sandboxName: conversionSandboxName,
       status: converted.status,

@@ -117,6 +117,12 @@ docker rm
 - 会从 broker registry 移除 sandbox；
 - 这是“删除 sandbox”的动作。
 
+### 用当前镜像重建容器
+
+已停止 sandbox 可通过 broker `/recreate` 或 PWA“用当前镜像重建容器”替换 main container，
+保留 home/cache/workspace、capability 与 credential 分配。适用于重新构建 image tag 后，
+旧容器 rootfs 不会自动更新的场景。详见 `docs/SANDBOX-CONTAINER-RECREATE.md`。
+
 ### Egress → model-proxy 转换
 
 已停止的 egress sandbox 可以通过 broker `/model-proxy/convert` 或 PWA“转换为 model-proxy”
