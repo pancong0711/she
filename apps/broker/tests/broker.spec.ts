@@ -319,6 +319,7 @@ describe('sandbox broker service', () => {
     }))
     expect(created.modelProxy).toMatchObject({
       capabilityId: 'cap-fake-1', provider: 'openai', credentialId: 'openai-main',
+      agentConfig: { status: 'configured', agentKind: 'opencode' },
     })
     expect(modelProxyProvisioner.issued).toEqual([{
       sandboxName: 'sbx-auto-proxy',
@@ -350,6 +351,11 @@ describe('sandbox broker service', () => {
       credentialId: 'openai-main',
     })
     expect(bindingText).not.toContain('she-cap-opaque-secret')
+    const openCodeConfigPath = join(dir, 'sandboxes', 'sbx-auto-proxy', 'home', '.config', 'opencode', 'opencode.jsonc')
+    const openCodeConfig = await readFile(openCodeConfigPath, 'utf8')
+    expect(openCodeConfig).toContain('http://she-sbx-auto-proxy-model-proxy:8080/v1')
+    expect(openCodeConfig).toContain('SHE_MODEL_PROXY_API_KEY')
+    expect(openCodeConfig).not.toContain('she-cap-opaque-secret')
     const registryText = await readFile(join(dir, 'broker', 'registry.json'), 'utf8')
     expect(registryText).not.toContain('she-cap-opaque-secret')
     expect(registryText).toContain('cap-fake-1')

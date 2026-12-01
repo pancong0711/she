@@ -101,9 +101,19 @@ try {
       provider: 'openai',
       credentialId: 'openai-main',
       upstreamBaseUrl: `http://127.0.0.1:${String(address.port)}`,
+      allowedModels: ['gpt-test'],
       maxTotalTokens: 100,
     },
   })
+
+  const openCodeConfig = await service.exec(sandboxName, {
+    command: ['cat', '/home/agent/.config/opencode/opencode.jsonc'],
+    cwd: '/tmp',
+    timeoutMs: 5_000,
+  })
+  if (openCodeConfig.exitCode !== 0 || !openCodeConfig.stdout.includes('SHE_MODEL_PROXY_API_KEY')) {
+    throw new Error('OpenCode provider config was not generated')
+  }
 
   const callSidecar = async () => {
     const result = await service.exec(sandboxName, {
@@ -139,6 +149,7 @@ try {
     sidecarImage,
     usageBeforeRotate,
     usageAfterRotate,
+    openCodeConfig: 'generated',
     health,
   }, null, 2)}\n`)
 } finally {

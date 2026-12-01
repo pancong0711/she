@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { appendFile, chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import type { SandboxSpec } from '@she/protocol'
+import type { SandboxModelProxyAgentConfigView, SandboxSpec } from '@she/protocol'
 import { BrokerError } from './errors.js'
 import type { SandboxPaths } from './paths.js'
 
@@ -24,6 +24,8 @@ export interface BrokerSandboxRecord {
   readonly updatedAt: number
   /** Opaque lifecycle handle only; the token is never persisted here. */
   readonly modelProxyCapabilityId?: string
+  /** Non-secret result of writing provider discovery/config into the sandbox home. */
+  readonly modelProxyAgentConfig?: SandboxModelProxyAgentConfigView
 }
 
 export interface BrokerRegistry {

@@ -157,9 +157,12 @@ SHE_MODEL_PROXY_CREDENTIAL_ID
 
 ### 仍需推进
 
-1. **Agent provider 自动配置**
-   - OpenCode/Qwen/dsh 的 provider 文件格式不同；
-   - 当前只提供 endpoint、placeholder key 和 binding 文件，不自动改写 agent 配置。
+1. **Agent provider 自动配置（OpenCode/Qwen 已实现）**
+   - OpenCode 写入 `providers.she-proxy`；
+   - Qwen Code 合并 `modelProviders.openai`；
+   - 配置只引用 `SHE_MODEL_PROXY_API_KEY`，不写 token/key；
+   - dsh 的 profile 是 deployment-specific，仍标记为 unsupported；
+   - 非 JSON/不可安全合并的 OpenCode 配置会保留原文件并标记 `preserved`。
 
 2. **Capability 轮换（已实现）**
    - control-plane admin API 支持 rotate；

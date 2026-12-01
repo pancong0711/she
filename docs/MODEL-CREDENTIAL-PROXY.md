@@ -314,14 +314,44 @@ broker 会：
 4. sidecar 收到请求时注入 `Authorization: Bearer <capability>`；
 5. 在 destroy 时调用 control-plane revoke。
 
-sidecar endpoint 通过 sandbox 内的非 secret binding 暴露：
+### Agent provider 自动配置
+
+设置 `autoConfigureAgent: true`（PWA 默认开启）且存在 `allowedModels` 时，broker 会写非 secret
+provider 配置：
+
+```text
+OpenCode:
+/home/agent/.config/opencode/opencode.jsonc
+  providers.she-proxy
+  package=@opencode/ai/providers/openai-compatible
+  settings.baseURL=<sidecar endpoint>
+  env=[SHE_MODEL_PROXY_API_KEY]
+
+Qwen Code:
+/home/agent/.qwen/settings.json
+  modelProviders.openai[] routes
+  envKey=SHE_MODEL_PROXY_API_KEY
+  baseUrl=<sidecar endpoint>
+  security.auth.selectedType=openai
+```
+
+规则：
+
+- 不写真实 provider key 或 capability token；
+- OpenCode 已有合法 JSON 配置时只合并 `providers.she-proxy`，保留未知字段和用户默认模型；
+- 已有 JSONC 注释/无法安全解析时保留原文件，状态标记为 `preserved`；
+- Qwen 只替换 `envKey=SHE_MODEL_PROXY_API_KEY` 的旧 SHE 路由；
+- dsh 的 profile/provider 配置是部署特定格式，当前标记为 `unsupported`，使用通用 binding/env；
+- 配置结果通过 `SandboxView.modelProxy.agentConfig` 暴露，不包含 secret。
+
+sidecar endpoint 还通过 sandbox 内的非 secret binding 暴露：
 
 ```text
 /home/agent/.config/she/model-proxy.json
 ```
 
 并注入 `SHE_MODEL_PROXY_BASE_URL` / `SHE_MODEL_PROXY_API_KEY=she-sidecar-managed`
-等非 secret 环境变量。OpenCode/Qwen/dsh 的 provider 配置自动改写仍未完成。
+等非 secret 环境变量。OpenCode/Qwen provider 配置可自动生成；dsh 仍需 deployment-specific profile 配置。
 
 安全审计与修复记录见 `docs/CODE-AUDIT-2026-12-01.md`。
 

@@ -81,6 +81,15 @@ export interface SandboxModelProxySpec {
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
+  /** Defaults to true. Writes a non-secret provider config for known agent kinds when possible. */
+  readonly autoConfigureAgent?: boolean
+}
+
+export interface SandboxModelProxyAgentConfigView {
+  readonly status: 'configured' | 'merged' | 'skipped' | 'unsupported' | 'preserved' | 'failed'
+  readonly agentKind: string
+  readonly path?: string
+  readonly detail?: string
 }
 
 /** Optional agent runtime metadata. HTTP runtimes publish one loopback-only port; command runtimes use broker exec. */
@@ -197,6 +206,7 @@ export interface SandboxView {
     readonly capabilityId?: string
     readonly provider?: string
     readonly credentialId?: string
+    readonly agentConfig?: SandboxModelProxyAgentConfigView
   }
 }
 

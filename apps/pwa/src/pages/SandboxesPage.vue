@@ -86,6 +86,7 @@ const sandboxDraft = ref({
   modelProxyModels: '',
   modelProxyMaxRequests: 100,
   modelProxyMaxTotalTokens: 0,
+  modelProxyAutoConfigureAgent: true,
 })
 
 const sandboxPreferences = ref<SandboxPreferencesResponse | null>(null)
@@ -391,6 +392,9 @@ async function submitSandbox(): Promise<void> {
       if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error('model-proxy max requests 必须是正整数。')
       const maxTotalTokens = Number(draft.modelProxyMaxTotalTokens)
       if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
+      if (draft.modelProxyAutoConfigureAgent && models.length === 0) {
+        throw new Error('自动配置 Agent provider 需要至少一个 allowed model。')
+      }
       modelProxySpec = {
         provider: credential.provider,
         credentialId: credential.id,
@@ -398,6 +402,7 @@ async function submitSandbox(): Promise<void> {
         ...(models.length === 0 ? {} : { allowedModels: models }),
         maxRequests,
         ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
+        autoConfigureAgent: draft.modelProxyAutoConfigureAgent,
       }
     }
     sandboxPullStage.value = '创建 sandbox 容器…'
@@ -616,6 +621,7 @@ onBeforeUnmount(() => {
                 <label>Allowed models（逗号分隔，可选）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
                 <label>Max requests<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="1" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
+                <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为 OpenCode/Qwen 写入非 secret provider 配置</label>
                 <p class="muted small-note wide-label">
                   broker 会通过 control-plane 自动签发 opaque capability，只写入 sidecar 可读的 0600 文件；
                   sandbox 不接触真实 provider key，也不持久化 capability token。销毁 sandbox 时自动 revoke。
@@ -723,7 +729,14 @@ onBeforeUnmount(() => {
                 <span v-if="sandbox.modelProxy?.endpoint">proxy endpoint <b><code>{{ sandbox.modelProxy.endpoint }}</code></b></span>
                 <span v-if="sandbox.modelProxy?.capabilityId">capability <b><code>{{ sandbox.modelProxy.capabilityId.slice(0, 8) }}…</code></b></span>
                 <span v-if="sandbox.modelProxy?.provider">provider <b>{{ sandbox.modelProxy.provider }}</b></span>
+                <span v-if="sandbox.modelProxy?.agentConfig">agent config <b>{{ sandbox.modelProxy.agentConfig.status }}</b></span>
               </div>
+              <p v-if="sandbox.modelProxy?.agentConfig" class="muted small-note">
+                Agent provider config: <b>{{ sandbox.modelProxy.agentConfig.agentKind }}</b>
+                · {{ sandbox.modelProxy.agentConfig.status }}
+                <template v-if="sandbox.modelProxy.agentConfig.path"> · <code>{{ sandbox.modelProxy.agentConfig.path }}</code></template>
+                <template v-if="sandbox.modelProxy.agentConfig.detail"> · {{ sandbox.modelProxy.agentConfig.detail }}</template>
+              </p>
               <p v-if="sandbox.modelProxy?.state !== undefined && sandbox.modelProxy.state !== 'running'" class="warn-text small-note">
                 Model proxy sidecar 不可用；sandbox 处于 fail-closed 状态，不会回退到公网直连。请 restart 或检查 broker/control-plane/sidecar。
               </p>

@@ -152,7 +152,8 @@ pnpm e2e:model-proxy
 
 仍未完成：
 
-- agent provider 配置自动写入 sidecar endpoint（当前 PWA 可创建自动 provisioned sandbox，但 OpenCode/Qwen/dsh 的 provider 文件尚未自动改写）；
+- OpenCode/Qwen provider 配置自动写入 sidecar endpoint；
+- dsh 仍使用 deployment-specific profile，当前只提供通用 binding/env；
 - proxy 到 provider 的 DNS/域名 allowlist（当前 capability 固定 upstream base URL）；
 - Windows Docker Desktop Unix socket bind mount 真机验收；
 - mac/Linux rootless Docker 真机验收；

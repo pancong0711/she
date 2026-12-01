@@ -12,6 +12,7 @@ import type {
   SandboxExecResult,
   SandboxMessageReceipt,
   SandboxMessageRequest,
+  SandboxModelProxyAgentConfigView,
   SandboxModelProxyHealthView,
   SandboxProviderHealth,
   SandboxImagePullEvent,
@@ -25,6 +26,7 @@ import type { DockerExtraMount, DockerImagePullResult, DockerInspectResult, Dock
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
 import { assertModelProxySocket, assertModelProxySpec, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
+import { configureAgentForModelProxy } from './agent-model-proxy-config.js'
 
 export interface BrokerModelProxyOptions {
   /** Host-side control-plane proxy Unix socket. It is mounted read-only into the sidecar. */
@@ -331,6 +333,7 @@ export class SandboxBrokerService implements SandboxProvider {
     const tokenPath = modelProxyTokenPath(paths.root)
     const previousRegistry = this.registry
     let issuedCapability: ModelProxyCapabilityProvision | undefined
+    let modelProxyAgentConfig: SandboxModelProxyAgentConfigView | undefined
     const rollback = async (): Promise<void> => {
       if (issuedCapability !== undefined) {
         await this.options.modelProxyProvisioner?.revoke(issuedCapability.capabilityId).catch(() => undefined)
@@ -393,6 +396,14 @@ export class SandboxBrokerService implements SandboxProvider {
           ...(issuedCapability === undefined ? {} : { capabilityId: issuedCapability.capabilityId }),
           ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
         })
+        if (spec.modelProxy?.autoConfigureAgent !== false) {
+          modelProxyAgentConfig = await configureAgentForModelProxy({
+            homeRoot: paths.home,
+            agentKind: spec.agentRuntime?.kind ?? spec.agentId,
+            endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+            ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
+          })
+        }
       }
 
       const now = this.now()
@@ -408,6 +419,7 @@ export class SandboxBrokerService implements SandboxProvider {
         allowedCallers,
         allowedTargets,
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
+        ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfig }),
         createdAt: now,
         updatedAt: now,
       }
@@ -422,6 +434,7 @@ export class SandboxBrokerService implements SandboxProvider {
         role: spec.role,
         agentId: spec.agentId,
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
+        ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfigStatus: modelProxyAgentConfig.status, modelProxyAgentKind: modelProxyAgentConfig.agentKind }),
       }, now)
       return await this.viewOf(record)
     } catch (error) {
@@ -791,6 +804,7 @@ export class SandboxBrokerService implements SandboxProvider {
           ...(record.spec.modelProxy === undefined
             ? {}
             : { provider: record.spec.modelProxy.provider, credentialId: record.spec.modelProxy.credentialId }),
+          ...(record.modelProxyAgentConfig === undefined ? {} : { agentConfig: record.modelProxyAgentConfig }),
         },
       }),
       ...(record.spec.agentRuntime === undefined ? {} : {

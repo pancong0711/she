@@ -101,8 +101,15 @@ SHE_MODEL_PROXY_CREDENTIAL_ID
 `model-proxy.json` 只包含 endpoint、placeholder API key、provider/credential id 和 capability id，
 不包含真实 capability token 或 provider key。真正 token 只由 sidecar 内部的 0600 文件读取并注入。
 
-agent 自己的 provider 配置仍需后续适配器自动生成；当前用户可基于上述 endpoint 手工配置 OpenAI-compatible
-provider，API key 使用 `she-sidecar-managed` 即可。
+`autoConfigureAgent: true` 且提供 `allowedModels` 时：
+
+- OpenCode：自动写入 `/home/agent/.config/opencode/opencode.jsonc` 的 `providers.she-proxy`；
+- Qwen Code：自动合并 `/home/agent/.qwen/settings.json` 的 `modelProviders.openai`；
+- 配置只引用 `SHE_MODEL_PROXY_API_KEY` 环境变量，不写入 capability token 或 provider key；
+- dsh 当前不自动写 profile，使用通用 binding/env 手工配置。
+
+已有 OpenCode JSONC 注释导致无法安全合并时，SHE 保留原文件并在 `SandboxView.modelProxy.agentConfig`
+标记为 `preserved`。
 
 ## 4. Sandbox 内配置位置
 
