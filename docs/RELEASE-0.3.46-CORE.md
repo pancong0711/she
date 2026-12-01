@@ -26,6 +26,14 @@ broker `checkImageBinary` / PWA `agent-check` 现在使用：
 release: https://github.com/pancong0711/she/releases/tag/v0.3.46-core.1
 ```
 
+## 发布状态补充
+
+```text
+code:    820e302
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
+```
+
 ## 发布产物
 
 ```text

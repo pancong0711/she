@@ -46,6 +46,15 @@ Error: Cannot find module '/opencode'
 
 详见 `docs/AGENT-IMAGE-BUILD.md`。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.67-companion.1
+code:    820e302
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
+```
+
 ## 发布产物
 
 ```text
