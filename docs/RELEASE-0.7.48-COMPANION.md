@@ -34,6 +34,20 @@ stable supervisor 在启动宽限期内检测到新进程退出后自动回滚�
 - 展示 request/token usage；
 - 文档说明 model proxy 不介入 sandbox 工具执行，流式转发开销远小于 provider 推理延迟。
 
+## 发布产物
+
+```text
+file:   she-companion-0.7.48.tar.gz
+bytes:  783644
+sha256: 486a6cfd60967148d50d0100a8dad76fdb64c2505c5ff17eca7a228fdbaab481
+```
+
+Pages 稳定 manifest：
+
+```text
+https://pancong0711.github.io/she/companion-release-manifest.json
+```
+
 ## 升级说明
 
 从 0.7.44 或其他旧版本：
