@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added project-wide engineering roadmap and operational readiness dashboard covering companion, control plane, broker, model proxy, credentials, capabilities, sandboxes, agents, and tasks with actionable deep links.
 - Added OpenCode Go Base URL preset with safe upstream request headers (`x-opencode-session`), generic capability `upstreamHeaders`, PWA header editor, and real-Docker verification.
 - Added model-proxy start self-repair: a missing sidecar token file is re-created by rotating the existing capability, with sidecar rollback if sandbox start fails.
 - Added image-cache and lifecycle records clarifying that Docker images are reused globally across sandboxes.

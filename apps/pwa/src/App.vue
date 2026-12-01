@@ -481,8 +481,10 @@ onBeforeUnmount(() => {
           :snapshot="snapshot"
           :topics="topics"
           :sandboxes="sandboxes"
+          :agents="agentRegistry"
           :online="online"
           :broker-online="brokerOnline"
+          :companion-online="companionOnline"
           @open-tab="navigateTo"
           @open-task="openTaskFromDashboard"
         />

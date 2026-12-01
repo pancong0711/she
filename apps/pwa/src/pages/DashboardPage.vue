@@ -1,17 +1,28 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { GatewayHealth, GatewaySnapshot, SandboxView, TopicSummaryView } from '../api'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import type {
+  AgentInstanceView,
+  GatewayHealth,
+  GatewaySnapshot,
+  ModelProxyStatusView,
+  SandboxView,
+  TopicSummaryView,
+} from '../api'
+import { loadHostCredentials, loadModelProxyCapabilities, loadModelProxyStatus } from '../api'
 import { relativeTime } from '../format'
+import { buildOperationalReadiness, type ReadinessTarget } from '../readiness'
 
-type Tab = 'setup' | 'tasks' | 'topics' | 'sandboxes' | 'agents' | 'schedules'
+type Tab = 'setup' | 'tasks' | 'topics' | 'sandboxes' | 'agents' | 'schedules' | 'model-access'
 
 const props = defineProps<{
   readonly health: GatewayHealth | null
   readonly snapshot: GatewaySnapshot | null
   readonly topics: readonly TopicSummaryView[]
   readonly sandboxes: readonly SandboxView[]
+  readonly agents: readonly AgentInstanceView[]
   readonly online: boolean
   readonly brokerOnline: boolean
+  readonly companionOnline: boolean
 }>()
 
 const emit = defineEmits<{
@@ -23,6 +34,57 @@ const tasks = computed(() => [...(props.snapshot?.tasks ?? [])].reverse())
 const runningTasks = computed(() => tasks.value.filter(task => ['dispatching', 'submitted', 'running'].includes(task.status)).length)
 const failedTasks = computed(() => tasks.value.filter(task => ['failed', 'needs_attention'].includes(task.status)).length)
 const activeTopics = computed(() => props.topics.filter(topic => topic.status === 'active').length)
+const modelProxyStatus = ref<ModelProxyStatusView | null>(null)
+const credentialCount = ref<number | null>(null)
+const capabilityCount = ref<number | null>(null)
+const operationsLoading = ref(false)
+const operationsError = ref('')
+let operationsTimer: ReturnType<typeof setInterval> | undefined
+
+const readiness = computed(() => buildOperationalReadiness({
+  companionOnline: props.companionOnline,
+  controlOnline: props.online,
+  brokerOnline: props.brokerOnline,
+  modelProxy: modelProxyStatus.value,
+  credentialCount: credentialCount.value,
+  capabilityCount: capabilityCount.value,
+  sandboxes: props.sandboxes,
+  agents: props.agents,
+  tasks: props.snapshot?.tasks ?? [],
+}))
+
+async function refreshOperationalSignals(): Promise<void> {
+  if (operationsLoading.value) return
+  operationsLoading.value = true
+  operationsError.value = ''
+  const [statusResult, credentialResult, capabilityResult] = await Promise.allSettled([
+    loadModelProxyStatus(),
+    loadHostCredentials(),
+    loadModelProxyCapabilities(),
+  ])
+  modelProxyStatus.value = statusResult.status === 'fulfilled' ? statusResult.value : null
+  credentialCount.value = credentialResult.status === 'fulfilled' ? credentialResult.value.credentials.length : null
+  capabilityCount.value = capabilityResult.status === 'fulfilled' ? capabilityResult.value.length : null
+  const errors = [statusResult, credentialResult, capabilityResult]
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map(result => result.reason instanceof Error ? result.reason.message : String(result.reason))
+  if (errors.length > 0) operationsError.value = errors.join(' · ')
+  operationsLoading.value = false
+}
+
+function openReadinessTarget(target: ReadinessTarget | undefined): void {
+  if (target !== undefined) emit('openTab', target)
+}
+
+onMounted(() => {
+  void refreshOperationalSignals()
+  operationsTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') void refreshOperationalSignals()
+  }, 30_000)
+})
+onBeforeUnmount(() => {
+  if (operationsTimer !== undefined) clearInterval(operationsTimer)
+})
 </script>
 
 <template>
@@ -62,6 +124,32 @@ const activeTopics = computed(() => props.topics.filter(topic => topic.status ==
         <span>Snapshot</span>
         <strong>{{ snapshot?.cursor ?? 'empty' }}</strong>
         <small>generated {{ relativeTime(snapshot?.generatedAt) }}</small>
+      </article>
+      <article class="card wide">
+        <div class="section-head">
+          <div>
+            <h2>Operational readiness</h2>
+            <p class="muted">跨 companion / control plane / broker / model proxy / sandbox / agent 的全局就绪状态。</p>
+          </div>
+          <div class="job-actions">
+            <span :class="['pill', readiness.status]">{{ readiness.status }} · {{ readiness.ok }} ok / {{ readiness.warn }} warn / {{ readiness.fail }} fail</span>
+            <button class="secondary" :disabled="operationsLoading" @click="refreshOperationalSignals">{{ operationsLoading ? '检查中…' : '重新检查' }}</button>
+          </div>
+        </div>
+        <p v-if="operationsError" class="warn-text small-note">{{ operationsError }}</p>
+        <div class="health-grid">
+          <button
+            v-for="check in readiness.checks"
+            :key="check.id"
+            class="secondary readiness-check"
+            :disabled="check.target === undefined"
+            @click="openReadinessTarget(check.target)"
+          >
+            <span :class="['pill', check.status]">{{ check.status }}</span>
+            <b>{{ check.label }}</b>
+            <small>{{ check.detail }}</small>
+          </button>
+        </div>
       </article>
       <article class="card wide">
         <h2>Recent tasks</h2>
