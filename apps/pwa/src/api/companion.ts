@@ -440,3 +440,58 @@ export interface PackageInstallInfo {
   readonly url?: string
   readonly note: string
 }
+
+export interface HostCredentialMetadata {
+  readonly id: string
+  readonly provider: string
+  readonly label?: string
+  readonly backend: 'file'
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface HostCredentialStoreResponse {
+  readonly path: string
+  readonly credentials: readonly HostCredentialMetadata[]
+  readonly credential?: HostCredentialMetadata
+  readonly id?: string
+  readonly removed?: boolean
+}
+
+export async function loadHostCredentials(signal?: AbortSignal): Promise<HostCredentialStoreResponse> {
+  const payload = await getJson<{ ok: boolean; value?: HostCredentialStoreResponse; error?: { message?: string } }>('/api/credentials', signal)
+  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'host credentials unavailable')
+  return payload.value
+}
+
+export async function saveHostCredential(input: {
+  readonly id: string
+  readonly provider: string
+  readonly label?: string
+  readonly secret: string
+}): Promise<HostCredentialStoreResponse> {
+  const response = await fetch(`${apiBase()}/api/credentials`, {
+    method: 'POST',
+    headers: localActionHeaders(),
+    body: JSON.stringify(input),
+    cache: 'no-store',
+  })
+  const payload = await response.json() as { ok: boolean; value?: HostCredentialStoreResponse; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) {
+    throw new Error(payload.error?.message ?? `host credential save failed: HTTP ${response.status}`)
+  }
+  return payload.value
+}
+
+export async function deleteHostCredential(id: string): Promise<HostCredentialStoreResponse> {
+  const response = await fetch(`${apiBase()}/api/credentials/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: localActionHeaders(),
+    cache: 'no-store',
+  })
+  const payload = await response.json() as { ok: boolean; value?: HostCredentialStoreResponse; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) {
+    throw new Error(payload.error?.message ?? `host credential removal failed: HTTP ${response.status}`)
+  }
+  return payload.value
+}

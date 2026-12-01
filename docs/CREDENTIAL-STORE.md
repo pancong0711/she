@@ -14,9 +14,16 @@
 @she/credential-store
   FileCredentialStore
 
+CLI:
 she credential set <id> --provider <provider> [--label <label>]
 she credential list
 she credential remove <id>
+
+PWA:
+Settings → 宿主模型凭据
+  - 保存/更新凭据
+  - 只读 metadata 列表
+  - 删除凭据
 ```
 
 当前未实现：
@@ -95,6 +102,14 @@ she credential list --json
 she credential remove openai-main
 ```
 
+PWA 中也可以：
+
+```text
+Settings → 宿主模型凭据
+```
+
+PWA 只显示 id/provider/label/updatedAt，不回显 secret。secret 提交后不会写入浏览器 localStorage、task、event 或 artifact。
+
 不要：
 
 - 把 secret 放在 CLI 参数；
@@ -119,15 +134,29 @@ sandbox agent
 
 `@she/model-proxy` 已实现 host-side proxy MVP，但 sandbox 网络接入尚未完成。完成前，sandbox 内 OpenCode/Qwen/dsh 的 provider auth 仍是过渡方案。详见 `docs/MODEL-CREDENTIAL-PROXY.md`。
 
-## 5. 后续阶段
+## 5. Companion API
 
-1. 只读 control-plane API：
+```text
+GET    /api/credentials
+POST   /api/credentials
+DELETE /api/credentials/:id
+```
+
+- `GET` 只返回 metadata 和 store path；
+- `POST` 需要 `x-she-local-action: 1`；
+- `DELETE` 需要 `x-she-local-action: 1`；
+- secret 不进入 response；
+- 请求 body 有大小限制。
+
+## 6. 后续阶段
+
+1. control-plane admin API：
    - `GET /v1/admin/model-credentials` 只返回 id/provider/backend/available；
    - 不提供 secret 读取。
-2. host model proxy MVP：
-   - OpenAI-compatible provider；
-   - per-sandbox opaque token；
+2. sandbox proxy 网络接入：
+   - patch host model proxy 到 internal Docker network；
+   - per-sandbox capability 生命周期；
    - egress allowlist；
    - header 注入和日志脱敏。
 3. OS keychain backend。
-4. 轮换、审计、配额和 PWA 只读状态。
+4. 轮换、审计、配额和 PWA 只读 proxy 状态。

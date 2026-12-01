@@ -181,4 +181,4 @@ she credential list --json
 she credential remove openai-main
 ```
 
-`list` never returns secret values. See `docs/CREDENTIAL-STORE.md`.
+`list` never returns secret values. The same metadata/update/remove workflow is available in PWA `Settings → 宿主模型凭据`. See `docs/CREDENTIAL-STORE.md`.

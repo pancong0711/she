@@ -11,6 +11,7 @@ import type {
   StoreTransactionStatsView,
   WorkerConfig,
   CoreStatus,
+  HostCredentialStoreResponse,
 } from '../api'
 import {
   backupStore,
@@ -22,12 +23,15 @@ import {
   loadAutostart,
   loadCompanionHealth,
   loadHomeStatus,
+  loadHostCredentials,
   loadStoreIntegrity,
   loadStoreStats,
   loadWorkerConfig,
   migrateHome,
   relocateHome,
   restartCompanion,
+  saveHostCredential,
+  deleteHostCredential,
   saveWorkerConfig,
   setAutostart,
   setCompanionUrl,
@@ -83,6 +87,13 @@ const storeStats = ref<StoreTransactionStatsView | null>(null)
 const storeBusy = ref('')
 const storeError = ref('')
 const storeMessage = ref('')
+const credentialStore = ref<HostCredentialStoreResponse | null>(null)
+const credentialLoading = ref(false)
+const credentialSaving = ref(false)
+const credentialError = ref('')
+const credentialMessage = ref('')
+const credentialDraft = ref({ id: '', provider: '', label: '', secret: '' })
+
 
 const coreStatus = ref<CoreStatus | null>(null)
 const companionOnline = computed(() => props.companion !== null)
@@ -355,10 +366,66 @@ async function createStoreBackup(): Promise<void> {
   }
 }
 
+async function loadCredentialStore(): Promise<void> {
+  if (credentialLoading.value) return
+  credentialLoading.value = true
+  credentialError.value = ''
+  try {
+    credentialStore.value = await loadHostCredentials()
+  } catch (cause) {
+    credentialError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    credentialLoading.value = false
+  }
+}
+
+async function addHostCredential(): Promise<void> {
+  if (credentialSaving.value) return
+  const draft = credentialDraft.value
+  if (draft.id.trim() === '' || draft.provider.trim() === '' || draft.secret === '') {
+    credentialError.value = 'credential id、provider 和 secret 都不能为空。'
+    return
+  }
+  credentialSaving.value = true
+  credentialError.value = ''
+  credentialMessage.value = ''
+  try {
+    credentialStore.value = await saveHostCredential({
+      id: draft.id.trim(),
+      provider: draft.provider.trim(),
+      ...(draft.label.trim() === '' ? {} : { label: draft.label.trim() }),
+      secret: draft.secret,
+    })
+    credentialDraft.value = { id: '', provider: '', label: '', secret: '' }
+    credentialMessage.value = '凭据已保存到宿主 credential store；secret 不会返回 PWA，也不会发送给 sandbox。'
+  } catch (cause) {
+    credentialError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    credentialSaving.value = false
+  }
+}
+
+async function removeHostCredential(id: string): Promise<void> {
+  if (credentialSaving.value) return
+  if (!window.confirm(`删除宿主凭据 ${id}？sandbox 不会收到任何 secret。`)) return
+  credentialSaving.value = true
+  credentialError.value = ''
+  credentialMessage.value = ''
+  try {
+    credentialStore.value = await deleteHostCredential(id)
+    credentialMessage.value = `宿主凭据 ${id} 已删除。`
+  } catch (cause) {
+    credentialError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    credentialSaving.value = false
+  }
+}
+
 onMounted(() => {
   void refreshHomeStatus()
   void reloadAutostart()
   void reloadWorkerConfig()
+  void loadCredentialStore()
 })
 </script>
 
@@ -564,6 +631,45 @@ onMounted(() => {
             <button class="primary" :disabled="workerConfigSaving || workerConfig === null || coreStatus?.installed.current === null" @click="saveWorker(true)">保存并重启 core</button>
             <button class="secondary" :disabled="health?.worker?.enabled !== true" @click="openWorkerVerification">打开 Chat 快速验证</button>
           </div>
+        </div>
+        <div class="worker-settings">
+          <h2>宿主模型凭据</h2>
+          <p class="muted">
+            凭据只保存到宿主用户的 credential store（目录 0700、文件 0600），不进入 sandbox、task、artifact 或 event。
+            PWA 不会回显 secret，也不需要把 sandbox 配置成读取这个目录。
+          </p>
+          <div class="settings-grid">
+            <label>Credential ID<input v-model="credentialDraft.id" placeholder="openai-main" autocomplete="off" /></label>
+            <label>Provider<input v-model="credentialDraft.provider" placeholder="openai / anthropic / openrouter" autocomplete="off" /></label>
+            <label>标签（可选）<input v-model="credentialDraft.label" placeholder="Main OpenAI key" autocomplete="off" /></label>
+            <label>Secret（只写入本机，不回显）<input v-model="credentialDraft.secret" type="password" autocomplete="new-password" placeholder="粘贴 API key" /></label>
+          </div>
+          <div class="job-actions">
+            <button class="primary" :disabled="credentialSaving" @click="addHostCredential">{{ credentialSaving ? '保存中…' : '保存宿主凭据' }}</button>
+            <button class="secondary" :disabled="credentialLoading" @click="loadCredentialStore">{{ credentialLoading ? '刷新中…' : '刷新凭据列表' }}</button>
+          </div>
+          <p v-if="credentialError" class="error-text">{{ credentialError }}</p>
+          <p v-if="credentialMessage" class="success-text">{{ credentialMessage }}</p>
+          <p v-if="credentialStore?.path" class="muted small-note">store: <code>{{ credentialStore.path }}</code></p>
+          <p v-if="(credentialStore?.credentials.length ?? 0) === 0" class="muted">还没有宿主凭据。保存后 metadata 会显示在这里，secret 不会显示。</p>
+          <div v-else class="support-table-wrap">
+            <table class="support-table">
+              <thead><tr><th>ID</th><th>Provider</th><th>Label</th><th>Updated</th><th>Actions</th></tr></thead>
+              <tbody>
+                <tr v-for="credential in credentialStore?.credentials" :key="credential.id">
+                  <td><code>{{ credential.id }}</code></td>
+                  <td>{{ credential.provider }}</td>
+                  <td>{{ credential.label ?? '-' }}</td>
+                  <td>{{ relativeTime(credential.updatedAt) }}</td>
+                  <td><button class="secondary danger" :disabled="credentialSaving" @click="removeHostCredential(credential.id)">删除</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted small-note">
+            当前这些凭据由宿主 credential store 管理，但 sandbox 还没有自动通过 model proxy 使用它们。
+            后续 proxy 网络接入完成后，agent 只配置 opaque capability，不接触真实 key。
+          </p>
         </div>
         <div class="worker-settings">
           <h2>Store 一致性 / 事务 / 备份</h2>
