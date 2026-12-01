@@ -60,6 +60,15 @@ result: docker build succeeded
 opencode path: /home/agent/.local/bin/opencode
 ```
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.58-companion.1
+target:  d6fb78999975ce6ab932c4eae553f1445c5c98ca
+Pages:   deployed / online SHA verified
+PWA:     preinstalled agent image builder verified
+```
+
 ## 发布产物
 
 ```text
