@@ -913,7 +913,7 @@ onBeforeUnmount(() => {
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
                 <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为 OpenCode/Qwen 写入非 secret provider 配置</label>
                 <label v-if="selectedSandboxAgentRecipe" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
-                <div v-if="selectedSandboxAgentRecipe && sandboxDraft.networkMode === 'model-proxy'" class="wide-label">
+                <div v-if="selectedSandboxAgentRecipe" class="wide-label">
                   <div class="job-actions">
                     <button type="button" class="secondary" :disabled="agentImageBuilding" @click="buildPreinstalledAgentImage">
                       {{ agentImageBuilding ? '构建 Agent 镜像中…' : `构建预装 ${selectedSandboxAgentRecipe.binary} 的本地镜像` }}
