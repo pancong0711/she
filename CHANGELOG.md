@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added model proxy estimated-cost accounting: provider/model price table via `SHE_MODEL_PROXY_PRICES`, per-capability `maxEstimatedCostUsd` soft budgets, persisted `estimatedCostUsd`/`lastCostUsd`, admin/PWA cost display, CLI `--max-estimated-cost-usd`, and real-Docker E2E assertions.
 - Added structured SandboxSpec.workspaceGrant references for auditable Workspace Grant → Sandbox usage.
 - Added OpenCode effort→variant fallback so selected thinking intensity is applied to new sessions.
 - Added PWA sandbox lifecycle/destroy controls with preserve-data confirmation, workspace grant usage visibility, and per-agent model/variant/effort configuration.

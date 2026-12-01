@@ -377,6 +377,21 @@ sidecar endpoint 还通过 sandbox 内的非 secret binding 暴露：
 
 安全审计与修复记录见 `docs/CODE-AUDIT-2026-12-01.md`。
 
+### 6.3.1 费用估算与 USD 软预算
+
+通过 `$SHE_MODEL_PROXY_PRICES`（默认 `$SHE_STATE_HOME/model-proxy/prices.json`）加载 provider/model 价格表：
+
+```json
+{
+  "schema": 1,
+  "prices": [
+    { "provider": "openai", "model": "gpt-5.1", "inputUsdPerMillionTokens": 1.25, "outputUsdPerMillionTokens": 10 }
+  ]
+}
+```
+
+capability 可设置 `maxEstimatedCostUsd`。proxy 根据返回 usage 估算累计费用，达到软预算后拒绝后续请求；capability view 暴露 `estimatedCostUsd`/`lastCostUsd`，PWA Model Access 展示估算费用。价格缺失时只记录 token，不伪造费用。详见 `docs/MODEL-PROXY-PRICING.md`。
+
 ## 6.4 转发延迟与 agent 连续工具调用
 
 proxy 不介入 agent 的 tool-use loop。bash、写文件、编译、测试、调用 sandbox 工具都在 sandbox 内直接执行；

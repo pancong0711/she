@@ -17,6 +17,7 @@ export interface ModelProxyCapabilityRebindInput {
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
+  readonly maxEstimatedCostUsd?: number
 }
 
 export interface ModelProxyCapabilityProvision {
@@ -74,6 +75,7 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+      ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
     })
     return this.parseProvision(response)
   }
@@ -103,6 +105,7 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+      ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
     })
     if (response.ok === false) throw new Error(`model proxy capability rebind failed: ${response.errorMessage ?? `HTTP ${String(response.status)}`}`)
   }

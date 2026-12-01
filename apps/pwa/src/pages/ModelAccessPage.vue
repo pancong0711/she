@@ -57,7 +57,7 @@ function sandboxAssignmentLabel(sandbox: SandboxView): string {
 
 function capabilityUsage(capability: ModelProxyCapabilityView | undefined): string {
   if (capability === undefined) return 'capability 不可用'
-  return `${String(capability.requestCount)} requests · ${String(capability.totalTokens)} tokens`
+  return `${String(capability.requestCount)} requests · ${String(capability.totalTokens)} tokens · $${(capability.estimatedCostUsd ?? 0).toFixed(6)}`
 }
 
 async function refresh(): Promise<void> {
@@ -190,6 +190,7 @@ async function changeAssignment(credential: HostCredentialMetadata, sandbox: San
       ...(capability.maxRequests === undefined ? {} : { maxRequests: capability.maxRequests }),
       ...(capability.maxRequestBytes === undefined ? {} : { maxRequestBytes: capability.maxRequestBytes }),
       ...(capability.maxTotalTokens === undefined ? {} : { maxTotalTokens: capability.maxTotalTokens }),
+      ...(capability.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: capability.maxEstimatedCostUsd }),
     })
     message.value = `API key “${credential.id}” 已分配给 ${sandbox.name}（${sandbox.agentId}）。opaque capability 与 sidecar token 保持不变。`
     await refresh()

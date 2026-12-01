@@ -19,7 +19,7 @@ import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
-import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager } from '@she/model-proxy'
+import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
 
 export interface ControlPlaneConfig {
   readonly socketPath: string
@@ -45,6 +45,7 @@ export interface ControlPlaneConfig {
   readonly modelProxySocketPath: string
   readonly modelProxyCapabilitiesPath: string
   readonly modelProxyAuditPath: string
+  readonly modelProxyPriceTablePath: string
   readonly model?: AgentModelRef
 }
 
@@ -108,6 +109,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     modelProxySocketPath: env.SHE_MODEL_PROXY_SOCKET?.trim() || join(runtimeDir, 'model-proxy.sock'),
     modelProxyCapabilitiesPath: env.SHE_MODEL_PROXY_CAPABILITIES?.trim() || join(stateHome, 'model-proxy', 'capabilities.json'),
     modelProxyAuditPath: env.SHE_MODEL_PROXY_AUDIT?.trim() || join(stateHome, 'model-proxy', 'audit.jsonl'),
+    modelProxyPriceTablePath: env.SHE_MODEL_PROXY_PRICES?.trim() || join(stateHome, 'model-proxy', 'prices.json'),
     ...(providerId !== undefined && providerId !== '' && modelId !== undefined && modelId !== ''
       ? { model: {
           providerId,
@@ -220,7 +222,20 @@ async function main(): Promise<void> {
     timeoutMs: 15_000,
   })
   const credentialStore = new FileCredentialStore(defaultCredentialRoot(process.env))
-  const modelProxyCapabilities = new ModelProxyCapabilityManager({ filePath: config.modelProxyCapabilitiesPath })
+  let modelProxyPriceTable = ModelProxyPriceTable.fromJson({ schema: 1, prices: [] })
+  let modelProxyPriceTableError: string | undefined
+  try {
+    modelProxyPriceTable = ModelProxyPriceTable.fromJson(JSON.parse(await readFile(config.modelProxyPriceTablePath, 'utf8')))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      modelProxyPriceTableError = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`she-control-plane model proxy price table ignored: ${modelProxyPriceTableError}\n`)
+    }
+  }
+  const modelProxyCapabilities = new ModelProxyCapabilityManager({
+    filePath: config.modelProxyCapabilitiesPath,
+    priceTable: modelProxyPriceTable,
+  })
   const modelProxyAudit = new JsonlModelProxyAuditLog(config.modelProxyAuditPath)
   let modelProxy: HostModelProxy | undefined
   let modelProxyState: ModelProxyStatusView['state'] = config.modelProxyEnabled ? 'starting' : 'disabled'
@@ -256,6 +271,9 @@ async function main(): Promise<void> {
     activeCapabilities: modelProxyCapabilities.list().length,
     capabilitiesPath: config.modelProxyCapabilitiesPath,
     auditPath: config.modelProxyAuditPath,
+    priceTablePath: config.modelProxyPriceTablePath,
+    priceTableEntries: modelProxyPriceTable.size,
+    ...(modelProxyPriceTableError === undefined ? {} : { priceTableError: modelProxyPriceTableError }),
     ...(modelProxyError === undefined ? {} : { lastError: modelProxyError }),
     updatedAt: clock.now(),
   })

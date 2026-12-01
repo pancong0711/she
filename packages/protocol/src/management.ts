@@ -349,6 +349,7 @@ export interface ModelProxyCapabilityView {
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
+  readonly maxEstimatedCostUsd?: number
   readonly createdAt: number
   readonly expiresAt: number
   /** Number of requests reserved against this capability. */
@@ -358,6 +359,9 @@ export interface ModelProxyCapabilityView {
   readonly completionTokens: number
   readonly totalTokens: number
   readonly lastUsageAt?: number
+  /** Estimated provider cost in USD; zero when no price table match is available. */
+  readonly estimatedCostUsd: number
+  readonly lastCostUsd?: number
 }
 
 export interface IssueModelProxyCapabilityRequest {
@@ -371,6 +375,7 @@ export interface IssueModelProxyCapabilityRequest {
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
+  readonly maxEstimatedCostUsd?: number
 }
 
 /** Rebind an existing capability to a different host credential while preserving id, usage and token. */
@@ -382,6 +387,7 @@ export interface RebindModelProxyCapabilityRequest {
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
+  readonly maxEstimatedCostUsd?: number
 }
 
 export interface IssueModelProxyCapabilityResult {
@@ -400,6 +406,9 @@ export interface ModelProxyStatusView {
   readonly activeCapabilities: number
   readonly capabilitiesPath?: string
   readonly auditPath?: string
+  readonly priceTablePath?: string
+  readonly priceTableEntries?: number
+  readonly priceTableError?: string
   readonly lastError?: string
   readonly updatedAt: number
 }

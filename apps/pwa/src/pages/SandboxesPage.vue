@@ -87,6 +87,7 @@ const sandboxDraft = ref({
   modelProxyModels: '',
   modelProxyMaxRequests: 100,
   modelProxyMaxTotalTokens: 0,
+  modelProxyMaxEstimatedCostUsd: 0,
   modelProxyAutoConfigureAgent: true,
 })
 
@@ -393,6 +394,8 @@ async function submitSandbox(): Promise<void> {
       if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error('model-proxy max requests 必须是正整数。')
       const maxTotalTokens = Number(draft.modelProxyMaxTotalTokens)
       if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
+      const maxEstimatedCostUsd = Number(draft.modelProxyMaxEstimatedCostUsd)
+      if (!Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd < 0) throw new Error('model-proxy max estimated cost USD 必须是非负数。')
       if (draft.modelProxyAutoConfigureAgent && models.length === 0) {
         throw new Error('自动配置 Agent provider 需要至少一个 allowed model。')
       }
@@ -622,6 +625,7 @@ onBeforeUnmount(() => {
                 <label>Allowed models（逗号分隔，可选）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
                 <label>Max requests<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="1" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
+                <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
                 <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为 OpenCode/Qwen 写入非 secret provider 配置</label>
                 <p class="muted small-note wide-label">
                   broker 会通过 control-plane 自动签发 opaque capability，只写入 sidecar 可读的 0600 文件；

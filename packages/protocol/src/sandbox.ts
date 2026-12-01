@@ -81,6 +81,8 @@ export interface SandboxModelProxySpec {
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
+  /** Optional soft estimated-cost budget in USD using the host price table. */
+  readonly maxEstimatedCostUsd?: number
   /** Defaults to true. Writes a non-secret provider config for known agent kinds when possible. */
   readonly autoConfigureAgent?: boolean
 }
@@ -96,6 +98,7 @@ export interface SandboxModelProxyAssignmentRequest {
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
+  readonly maxEstimatedCostUsd?: number
 }
 
 export interface SandboxModelProxyAgentConfigView {

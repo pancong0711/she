@@ -51,6 +51,7 @@ interface CliOptions {
   readonly maxRequests?: string
   readonly maxRequestBytes?: string
   readonly maxTotalTokens?: string
+  readonly maxEstimatedCostUsd?: string
   readonly model?: string
   readonly variant?: string
   readonly effort?: string
@@ -133,6 +134,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     maxRequests?: string
     maxRequestBytes?: string
     maxTotalTokens?: string
+    maxEstimatedCostUsd?: string
     model?: string
     variant?: string
     effort?: string
@@ -190,6 +192,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--max-requests') { options.maxRequests = value(); continue }
     if (arg === '--max-request-bytes') { options.maxRequestBytes = value(); continue }
     if (arg === '--max-total-tokens') { options.maxTotalTokens = value(); continue }
+    if (arg === '--max-estimated-cost-usd') { options.maxEstimatedCostUsd = value(); continue }
     if (arg === '--model') { options.model = value(); continue }
     if (arg === '--variant') { options.variant = value(); continue }
     if (arg === '--effort') { options.effort = value(); continue }
@@ -280,6 +283,12 @@ function parsePositiveInteger(value: string, flag: string): number {
   const number = Number(value)
   if (!Number.isSafeInteger(number) || number < 1) throw new SheClientError('invalid_request', `${flag} requires a positive integer`)
   return number
+}
+
+function parsePositiveNumber(value: string, flag: string): number {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed <= 0) throw new SheClientError('invalid_request', `${flag} must be a positive number`)
+  return parsed
 }
 
 function parseScheduleTrigger(options: CliOptions): ScheduleTriggerView | undefined {
@@ -699,6 +708,7 @@ async function main(): Promise<void> {
         ...(options.maxRequests === undefined ? {} : { maxRequests: parsePositiveInteger(options.maxRequests, '--max-requests') }),
         ...(options.maxRequestBytes === undefined ? {} : { maxRequestBytes: parsePositiveInteger(options.maxRequestBytes, '--max-request-bytes') }),
         ...(options.maxTotalTokens === undefined ? {} : { maxTotalTokens: parsePositiveInteger(options.maxTotalTokens, '--max-total-tokens') }),
+        ...(options.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: parsePositiveNumber(options.maxEstimatedCostUsd, '--max-estimated-cost-usd') }),
       })
       output(options, 'proxy.issue', issued)
       return

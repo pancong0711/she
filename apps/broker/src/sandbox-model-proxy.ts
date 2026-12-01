@@ -52,6 +52,10 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
     && (!Number.isSafeInteger(modelProxy.maxTotalTokens) || modelProxy.maxTotalTokens < 1 || modelProxy.maxTotalTokens > 1_000_000_000)) {
     throw new BrokerError('invalid_request', 'modelProxy.maxTotalTokens must be a positive integer')
   }
+  if (modelProxy.maxEstimatedCostUsd !== undefined
+    && (typeof modelProxy.maxEstimatedCostUsd !== 'number' || !Number.isFinite(modelProxy.maxEstimatedCostUsd) || modelProxy.maxEstimatedCostUsd <= 0 || modelProxy.maxEstimatedCostUsd > 1_000_000)) {
+    throw new BrokerError('invalid_request', 'modelProxy.maxEstimatedCostUsd must be a positive number no greater than 1000000')
+  }
   for (const model of modelProxy.allowedModels ?? []) {
     if (model.trim() === '' || model.length > 200 || /[\u0000-\u001f]/.test(model)) {
       throw new BrokerError('invalid_request', 'modelProxy.allowedModels entries are invalid')

@@ -80,6 +80,7 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       allowedModels: ['gpt-test'],
       maxRequests: 10,
       maxTotalTokens: 1_000,
+      maxEstimatedCostUsd: 0.25,
     })).resolves.toEqual({ capabilityId: 'cap-1', token: 'she-cap-once', expiresAt: 1_700_003_600_000 })
     await expect(provisioner.rotate('cap-1')).resolves.toEqual({
       capabilityId: 'cap-1', token: 'she-cap-rotated', expiresAt: 1_700_003_600_000,
@@ -91,6 +92,7 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       allowedModels: ['openrouter/test-model'],
       maxRequests: 20,
       maxTotalTokens: 2_000,
+      maxEstimatedCostUsd: 0.5,
     })
     await provisioner.revoke('cap-1')
 
@@ -102,6 +104,7 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       body: {
         sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
         upstreamBaseUrl: 'https://api.openai.com', allowedModels: ['gpt-test'], maxRequests: 10, maxTotalTokens: 1_000,
+        maxEstimatedCostUsd: 0.25,
       },
     })
     expect(control.requests[1]).toMatchObject({
@@ -114,7 +117,7 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       body: {
         provider: 'openrouter', credentialId: 'openrouter-team',
         upstreamBaseUrl: 'https://openrouter.ai/api', allowedModels: ['openrouter/test-model'],
-        maxRequests: 20, maxTotalTokens: 2_000,
+        maxRequests: 20, maxTotalTokens: 2_000, maxEstimatedCostUsd: 0.5,
       },
     })
     expect(control.requests[3]).toMatchObject({

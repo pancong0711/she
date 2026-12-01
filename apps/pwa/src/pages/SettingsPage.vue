@@ -711,7 +711,9 @@ onMounted(() => {
             state: <b>{{ modelProxyStatus.state }}</b>
             · active capabilities: <b>{{ modelProxyStatus.activeCapabilities }}</b>
             <template v-if="modelProxyStatus.endpoint"> · endpoint: <code>{{ modelProxyStatus.endpoint }}</code></template>
+            <template v-if="modelProxyStatus.priceTablePath"> · prices: <code>{{ modelProxyStatus.priceTablePath }}</code> ({{ modelProxyStatus.priceTableEntries ?? 0 }} entries)</template>
           </p>
+          <p v-if="modelProxyStatus?.priceTableError" class="warn-text small-note">price table: {{ modelProxyStatus.priceTableError }}</p>
           <p v-if="modelProxyStatus?.lastError" class="error-text">{{ modelProxyStatus.lastError }}</p>
           <div v-if="modelProxyCapabilities.length > 0" class="support-table-wrap">
             <table class="support-table">

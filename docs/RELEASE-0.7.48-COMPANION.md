@@ -73,7 +73,7 @@ https://pancong0711.github.io/she/companion-release-manifest.json
 ```text
 tsc -b                         ✓
 vue-tsc --noEmit               ✓
-Vitest                         ✓ 64 files / 280 tests
+Vitest                         ✓ 64 files / 282 tests
 build:companion + bundle verify ✓
 companion bundle startup smoke ✓
 ```

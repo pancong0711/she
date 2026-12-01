@@ -566,6 +566,7 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+      ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
     }
     const nextSpec: SandboxSpec = { ...record.spec, modelProxy: nextModelProxy }
     assertModelProxySpec(nextSpec)
@@ -579,6 +580,7 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(nextModelProxy.maxRequests === undefined ? {} : { maxRequests: nextModelProxy.maxRequests }),
         ...(nextModelProxy.maxRequestBytes === undefined ? {} : { maxRequestBytes: nextModelProxy.maxRequestBytes }),
         ...(nextModelProxy.maxTotalTokens === undefined ? {} : { maxTotalTokens: nextModelProxy.maxTotalTokens }),
+        ...(nextModelProxy.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: nextModelProxy.maxEstimatedCostUsd }),
       })
       const now = this.now()
       const updatedRecord: BrokerSandboxRecord = {
@@ -638,6 +640,7 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(previous.maxRequests === undefined ? {} : { maxRequests: previous.maxRequests }),
         ...(previous.maxRequestBytes === undefined ? {} : { maxRequestBytes: previous.maxRequestBytes }),
         ...(previous.maxTotalTokens === undefined ? {} : { maxTotalTokens: previous.maxTotalTokens }),
+        ...(previous.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: previous.maxEstimatedCostUsd }),
       }).catch(() => undefined)
       await writeModelProxyBinding(record.paths.home, {
         endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),

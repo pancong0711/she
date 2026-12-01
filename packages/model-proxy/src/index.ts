@@ -25,6 +25,8 @@ export interface ModelProxyCapabilityInput {
   readonly maxRequestBytes?: number
   /** Optional lifetime token budget. Usage is recovered from provider JSON/SSE responses. */
   readonly maxTotalTokens?: number
+  /** Optional soft estimated-cost budget in USD, priced via the configured price table. */
+  readonly maxEstimatedCostUsd?: number
 }
 
 export interface ModelProxyCapability {
@@ -38,6 +40,7 @@ export interface ModelProxyCapability {
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
+  readonly maxEstimatedCostUsd?: number
   readonly createdAt: number
   readonly expiresAt: number
 }
@@ -56,6 +59,98 @@ export interface ModelProxyCapabilityStatus extends ModelProxyCapability {
   readonly completionTokens: number
   readonly totalTokens: number
   readonly lastUsageAt?: number
+  readonly estimatedCostUsd: number
+  readonly lastCostUsd?: number
+}
+
+export interface ModelProxyPrice {
+  readonly inputUsdPerMillionTokens: number
+  readonly outputUsdPerMillionTokens: number
+}
+
+interface ModelProxyPriceEntry extends ModelProxyPrice {
+  readonly provider: string
+  readonly model: string
+}
+
+/** Immutable model price table used for estimated-cost accounting and soft budgets. */
+export class ModelProxyPriceTable {
+  private readonly prices: ReadonlyMap<string, ModelProxyPrice>
+
+  private constructor(entries: readonly ModelProxyPriceEntry[]) {
+    const prices = new Map<string, ModelProxyPrice>()
+    for (const entry of entries) {
+      const key = `${entry.provider.toLowerCase()}\u0000${entry.model.toLowerCase()}`
+      if (prices.has(key)) throw new Error(`duplicate model price: ${entry.provider}/${entry.model}`)
+      prices.set(key, {
+        inputUsdPerMillionTokens: entry.inputUsdPerMillionTokens,
+        outputUsdPerMillionTokens: entry.outputUsdPerMillionTokens,
+      })
+    }
+    this.prices = prices
+  }
+
+  static fromJson(value: unknown): ModelProxyPriceTable {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new Error('model price table must be a JSON object')
+    }
+    const input = value as { readonly schema?: unknown; readonly prices?: unknown }
+    if (input.schema !== 1 || !Array.isArray(input.prices)) {
+      throw new Error('model price table must use schema 1 and contain a prices array')
+    }
+    const entries: ModelProxyPriceEntry[] = []
+    for (const raw of input.prices) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('invalid model price entry')
+      const entry = raw as Record<string, unknown>
+      const provider = typeof entry.provider === 'string' ? entry.provider.trim() : '*'
+      const model = typeof entry.model === 'string' ? entry.model.trim() : ''
+      if (provider === '' || !/^[A-Za-z0-9*][A-Za-z0-9._*-]{0,127}$/.test(provider)) throw new Error('model price provider is invalid')
+      if (model === '' || model.length > 200 || /[\u0000-\u001f]/.test(model)) throw new Error('model price model is invalid')
+      const inputUsdPerMillionTokens = entry.inputUsdPerMillionTokens
+      const outputUsdPerMillionTokens = entry.outputUsdPerMillionTokens
+      for (const [field, price] of [['inputUsdPerMillionTokens', inputUsdPerMillionTokens], ['outputUsdPerMillionTokens', outputUsdPerMillionTokens]] as const) {
+        if (typeof price !== 'number' || !Number.isFinite(price) || price < 0 || price > 10_000) {
+          throw new Error(`model price ${field} must be a finite non-negative number`)
+        }
+      }
+      entries.push({
+        provider,
+        model,
+        inputUsdPerMillionTokens: inputUsdPerMillionTokens as number,
+        outputUsdPerMillionTokens: outputUsdPerMillionTokens as number,
+      })
+    }
+    return new ModelProxyPriceTable(entries)
+  }
+
+  get size(): number {
+    return this.prices.size
+  }
+
+  resolve(provider: string, model: string | undefined): ModelProxyPrice | undefined {
+    const normalizedProvider = provider.trim().toLowerCase()
+    const normalizedModel = model?.trim().toLowerCase() ?? ''
+    if (normalizedProvider === '' || normalizedModel === '') return undefined
+    return this.prices.get(`${normalizedProvider}\u0000${normalizedModel}`)
+      ?? this.prices.get(`${normalizedProvider}\u0000*`)
+      ?? this.prices.get(`*\u0000${normalizedModel}`)
+      ?? this.prices.get('*\u0000*')
+  }
+
+  estimate(provider: string, model: string | undefined, usage: ModelProxyTokenUsage): number | undefined {
+    const price = this.resolve(provider, model)
+    if (price === undefined) return undefined
+    const promptTokens = Number.isSafeInteger(usage.promptTokens) && usage.promptTokens > 0 ? usage.promptTokens : 0
+    const completionTokens = Number.isSafeInteger(usage.completionTokens) && usage.completionTokens > 0 ? usage.completionTokens : 0
+    return roundUsd(
+      (promptTokens / 1_000_000) * price.inputUsdPerMillionTokens
+      + (completionTokens / 1_000_000) * price.outputUsdPerMillionTokens,
+    )
+  }
+}
+
+function roundUsd(value: number): number {
+  return Math.round(value * 100_000_000) / 100_000_000
 }
 
 export interface IssuedModelProxyCapability {
@@ -99,6 +194,8 @@ interface CapabilityRecord {
   readonly completionTokens: number
   readonly totalTokens: number
   readonly lastUsageAt?: number
+  readonly estimatedCostUsd: number
+  readonly lastCostUsd?: number
 }
 
 interface ModelProxyCapabilitySnapshot {
@@ -111,6 +208,8 @@ export interface ModelProxyCapabilityManagerOptions {
   readonly now?: () => number
   /** Optional 0600 JSON file. Only SHA-256 token hashes are persisted. */
   readonly filePath?: string
+  /** Optional price table used for estimated-cost accounting and budgets. */
+  readonly priceTable?: ModelProxyPriceTable
 }
 
 function hashToken(token: string): string {
@@ -128,6 +227,13 @@ function assertPositiveInteger(value: number | undefined, field: string, min: nu
   if (value === undefined) return
   if (!Number.isSafeInteger(value) || value < min || value > max) {
     throw new Error(`${field} must be an integer between ${String(min)} and ${String(max)}`)
+  }
+}
+
+function assertPositiveCost(value: number | undefined, field: string): void {
+  if (value === undefined) return
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 1_000_000) {
+    throw new Error(`${field} must be a positive number no greater than 1000000`)
   }
 }
 
@@ -214,6 +320,16 @@ function validateCapability(value: unknown): CapabilityRecord {
   if (record.lastUsageAt !== undefined && (typeof record.lastUsageAt !== 'number' || !Number.isSafeInteger(record.lastUsageAt))) {
     throw new Error('invalid capability last-usage timestamp')
   }
+  if (capability.maxEstimatedCostUsd !== undefined
+    && (typeof capability.maxEstimatedCostUsd !== 'number' || !Number.isFinite(capability.maxEstimatedCostUsd) || capability.maxEstimatedCostUsd <= 0 || capability.maxEstimatedCostUsd > 1_000_000)) {
+    throw new Error('invalid capability max estimated cost')
+  }
+  if (record.estimatedCostUsd !== undefined && (typeof record.estimatedCostUsd !== 'number' || !Number.isFinite(record.estimatedCostUsd) || record.estimatedCostUsd < 0)) {
+    throw new Error('invalid capability estimated cost')
+  }
+  if (record.lastCostUsd !== undefined && (typeof record.lastCostUsd !== 'number' || !Number.isFinite(record.lastCostUsd) || record.lastCostUsd < 0)) {
+    throw new Error('invalid capability last cost')
+  }
   const allowedModels = normalizeModels(capability.allowedModels)
   return {
     tokenHash: record.tokenHash,
@@ -228,6 +344,8 @@ function validateCapability(value: unknown): CapabilityRecord {
     completionTokens: record.completionTokens ?? 0,
     totalTokens: record.totalTokens ?? 0,
     ...(record.lastUsageAt === undefined ? {} : { lastUsageAt: record.lastUsageAt }),
+    estimatedCostUsd: record.estimatedCostUsd ?? 0,
+    ...(record.lastCostUsd === undefined ? {} : { lastCostUsd: record.lastCostUsd }),
   }
 }
 
@@ -305,11 +423,13 @@ export class JsonlModelProxyAuditLog {
 export class ModelProxyCapabilityManager {
   private readonly now: () => number
   private readonly store: FileModelProxyCapabilityStore | undefined
+  private readonly priceTable: ModelProxyPriceTable | undefined
   private readonly records = new Map<string, CapabilityRecord>()
 
   constructor(options: ModelProxyCapabilityManagerOptions = {}) {
     this.now = options.now ?? Date.now
     this.store = options.filePath === undefined ? undefined : new FileModelProxyCapabilityStore(options.filePath)
+    this.priceTable = options.priceTable
     for (const record of this.store?.load() ?? []) this.records.set(record.tokenHash, record)
     this.cleanupExpired()
   }
@@ -339,6 +459,7 @@ export class ModelProxyCapabilityManager {
     assertPositiveInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
     assertPositiveInteger(input.maxRequestBytes, 'maxRequestBytes', 1_024, 32 * 1024 * 1024)
     assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
+    assertPositiveCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
     const allowedModels = normalizeModels(input.allowedModels)
     const token = randomBytes(32).toString('base64url')
     const createdAt = this.now()
@@ -353,6 +474,7 @@ export class ModelProxyCapabilityManager {
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+      ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
       createdAt,
       expiresAt: createdAt + ttlMs,
     }
@@ -363,6 +485,7 @@ export class ModelProxyCapabilityManager {
       promptTokens: 0,
       completionTokens: 0,
       totalTokens: 0,
+      estimatedCostUsd: 0,
     }
     this.records.set(record.tokenHash, record)
     try {
@@ -401,6 +524,9 @@ export class ModelProxyCapabilityManager {
     if (record.capability.maxTotalTokens !== undefined && record.totalTokens >= record.capability.maxTotalTokens) {
       throw new ModelProxyCapabilityError('quota_exceeded', 'model proxy capability token budget exceeded')
     }
+    if (record.capability.maxEstimatedCostUsd !== undefined && record.estimatedCostUsd >= record.capability.maxEstimatedCostUsd) {
+      throw new ModelProxyCapabilityError('quota_exceeded', 'model proxy capability estimated-cost budget exceeded')
+    }
     const updated: CapabilityRecord = {
       ...record,
       requestCount: record.requestCount + 1,
@@ -411,19 +537,26 @@ export class ModelProxyCapabilityManager {
     return statusOf(updated)
   }
 
-  /** Records provider-reported token usage after a response completes. */
-  recordUsage(capabilityId: string, usage: ModelProxyTokenUsage): ModelProxyCapabilityStatus | undefined {
+  /** Records provider-reported token usage and estimated cost after a response completes. */
+  recordUsage(capabilityId: string, usage: ModelProxyTokenUsage, model?: string): ModelProxyCapabilityStatus | undefined {
     const record = this.findRecord(capabilityId)
     if (record === undefined) return undefined
     const safe = (value: number): number => Number.isSafeInteger(value) && value > 0 ? value : 0
     const promptTokens = safe(usage.promptTokens)
     const completionTokens = safe(usage.completionTokens)
     const totalTokens = safe(usage.totalTokens) || promptTokens + completionTokens
+    const lastCostUsd = this.priceTable?.estimate(record.capability.provider, model, {
+      promptTokens,
+      completionTokens,
+      totalTokens,
+    })
     const updated: CapabilityRecord = {
       ...record,
       promptTokens: record.promptTokens + promptTokens,
       completionTokens: record.completionTokens + completionTokens,
       totalTokens: record.totalTokens + totalTokens,
+      estimatedCostUsd: roundUsd(record.estimatedCostUsd + (lastCostUsd ?? 0)),
+      ...(lastCostUsd === undefined ? {} : { lastCostUsd }),
       lastUsageAt: this.now(),
     }
     this.records.set(record.tokenHash, updated)
@@ -451,6 +584,7 @@ export class ModelProxyCapabilityManager {
     readonly maxRequests?: number
     readonly maxRequestBytes?: number
     readonly maxTotalTokens?: number
+    readonly maxEstimatedCostUsd?: number
   }): ModelProxyCapabilityStatus {
     const record = this.findRecord(capabilityId)
     if (record === undefined) throw new ModelProxyCapabilityError('not_found', 'model proxy capability not found')
@@ -478,6 +612,7 @@ export class ModelProxyCapabilityManager {
     assertPositiveInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
     assertPositiveInteger(input.maxRequestBytes, 'maxRequestBytes', 1_024, 32 * 1024 * 1024)
     assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
+    assertPositiveCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
     const allowedModels = normalizeModels(input.allowedModels)
     const capability: ModelProxyCapability = {
       id: record.capability.id,
@@ -490,6 +625,7 @@ export class ModelProxyCapabilityManager {
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+      ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
       createdAt: record.capability.createdAt,
       expiresAt: record.capability.expiresAt,
     }
@@ -588,6 +724,8 @@ function statusOf(record: CapabilityRecord): ModelProxyCapabilityStatus {
     completionTokens: record.completionTokens,
     totalTokens: record.totalTokens,
     ...(record.lastUsageAt === undefined ? {} : { lastUsageAt: record.lastUsageAt }),
+    estimatedCostUsd: record.estimatedCostUsd,
+    ...(record.lastCostUsd === undefined ? {} : { lastCostUsd: record.lastCostUsd }),
   }
 }
 
@@ -944,7 +1082,7 @@ export class HostModelProxy {
     }
     const collector = usageCollector(usage => {
       try {
-        this.manager.recordUsage(reserved.id, usage)
+        this.manager.recordUsage(reserved.id, usage, model)
       } catch (error) {
         this.onAuditError?.(error)
       }

@@ -301,6 +301,7 @@ async function harness() {
     modelProxyStatus: () => ({
       enabled: true, state: 'running', endpoint: 'unix:///tmp/she-model-proxy.sock',
       activeCapabilities: 1, capabilitiesPath: '/tmp/capabilities.json', auditPath: '/tmp/audit.jsonl',
+      priceTablePath: '/tmp/prices.json', priceTableEntries: 2,
       updatedAt: 1_700_000_000_000,
     }),
     modelProxyCapabilities: () => [{
@@ -308,6 +309,7 @@ async function harness() {
       upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/'],
       allowedModels: ['gpt-test'], createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000,
       requestCount: 2, lastUsedAt: 1_700_000_000_500,
+      promptTokens: 10, completionTokens: 20, totalTokens: 30, estimatedCostUsd: 0.0123,
     }],
     issueModelProxyCapability: (input) => ({
       capability: {
@@ -318,6 +320,7 @@ async function harness() {
         ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
         ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
         createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000, requestCount: 0,
+        promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedCostUsd: 0,
       },
       token: 'she-cap-issued-token',
     }),
@@ -329,8 +332,10 @@ async function harness() {
           ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
           ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
           ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+          ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
           createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000,
           requestCount: 2, lastUsedAt: 1_700_000_000_500,
+          promptTokens: 10, completionTokens: 20, totalTokens: 30, estimatedCostUsd: 0.0123,
         }
       : undefined,
     revokeModelProxyCapability: (capabilityId) => capabilityId === 'cap-1',
@@ -341,6 +346,7 @@ async function harness() {
             upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/'],
             allowedModels: ['gpt-test'], createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000,
             requestCount: 2, lastUsedAt: 1_700_000_000_500,
+            promptTokens: 10, completionTokens: 20, totalTokens: 30, estimatedCostUsd: 0.0123,
           },
           token: 'she-cap-rotated-token',
         }
@@ -599,9 +605,11 @@ describe('control-plane gateway.v1 server', () => {
     })
     await expect(client.rebindModelProxyCapability('cap-1', {
       provider: 'openrouter', credentialId: 'openrouter-team',
-      upstreamBaseUrl: 'https://openrouter.ai/api', allowedModels: ['openrouter/test-model'], maxTotalTokens: 2_000,
+      upstreamBaseUrl: 'https://openrouter.ai/api', allowedModels: ['openrouter/test-model'],
+      maxTotalTokens: 2_000, maxEstimatedCostUsd: 0.5,
     })).resolves.toMatchObject({
       id: 'cap-1', provider: 'openrouter', credentialId: 'openrouter-team', requestCount: 2,
+      maxEstimatedCostUsd: 0.5,
     })
     await expect(client.rotateModelProxyCapability('missing')).rejects.toMatchObject({ code: 'not_found' })
     await expect(client.revokeModelProxyCapability('cap-1')).resolves.toMatchObject({ revoked: true })

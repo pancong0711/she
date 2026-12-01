@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { request as httpRequest } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FileCredentialStore } from '@she/credential-store'
-import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager } from '../src/index.js'
+import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '../src/index.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -137,6 +137,47 @@ describe('HostModelProxy', () => {
       id: capability.capability.id, promptTokens: 4, completionTokens: 6, totalTokens: 10, lastUsageAt: expect.any(Number),
     }])
     expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers, body: '{}' })).status).toBe(429)
+  })
+
+  it('estimates model cost from a price table and enforces a soft cost budget', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const stateFile = join(root, 'capabilities.json')
+    const priceTable = ModelProxyPriceTable.fromJson({
+      schema: 1,
+      prices: [
+        { provider: 'openai', model: 'gpt-test', inputUsdPerMillionTokens: 1, outputUsdPerMillionTokens: 2 },
+        { provider: '*', model: '*', inputUsdPerMillionTokens: 0.5, outputUsdPerMillionTokens: 1 },
+      ],
+    })
+    const manager = new ModelProxyCapabilityManager({ filePath: stateFile, priceTable })
+    const issued = manager.issue({
+      sandboxName: 'sbx-cost', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com', maxEstimatedCostUsd: 0.002,
+    })
+    expect(manager.reserve(issued.capability.id)).toMatchObject({ estimatedCostUsd: 0 })
+    expect(manager.recordUsage(issued.capability.id, {
+      promptTokens: 1_000, completionTokens: 1_000, totalTokens: 2_000,
+    }, 'gpt-test')).toMatchObject({
+      promptTokens: 1_000, completionTokens: 1_000, totalTokens: 2_000,
+      lastCostUsd: 0.003, estimatedCostUsd: 0.003,
+    })
+    expect(() => manager.reserve(issued.capability.id)).toThrowError(/estimated-cost budget/)
+    const reopened = new ModelProxyCapabilityManager({ filePath: stateFile, priceTable })
+    expect(reopened.list()).toMatchObject([{ estimatedCostUsd: 0.003, lastCostUsd: 0.003 }])
+  })
+
+  it('leaves estimated cost unchanged when the model has no price match', async () => {
+    const manager = new ModelProxyCapabilityManager({
+      priceTable: ModelProxyPriceTable.fromJson({ schema: 1, prices: [] }),
+    })
+    const issued = manager.issue({
+      sandboxName: 'sbx-unpriced', provider: 'custom', credentialId: 'custom-main',
+      upstreamBaseUrl: 'https://example.invalid', maxEstimatedCostUsd: 1,
+    })
+    expect(manager.recordUsage(issued.capability.id, {
+      promptTokens: 10, completionTokens: 5, totalTokens: 15,
+    }, 'unknown-model')).toMatchObject({ estimatedCostUsd: 0 })
   })
 
   it('extracts usage from SSE responses without buffering the stream', async () => {

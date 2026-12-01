@@ -321,6 +321,7 @@ describe('sandbox broker service', () => {
         allowedModels: ['gpt-test'],
         maxRequests: 20,
         maxTotalTokens: 2_000,
+        maxEstimatedCostUsd: 0.25,
       },
     }))
     expect(created.modelProxy).toMatchObject({
@@ -335,6 +336,7 @@ describe('sandbox broker service', () => {
       allowedModels: ['gpt-test'],
       maxRequests: 20,
       maxTotalTokens: 2_000,
+      maxEstimatedCostUsd: 0.25,
     }])
     const sidecar = docker.sidecars.get('she-sbx-auto-proxy-model-proxy')
     expect(sidecar?.capabilityTokenFile).toBe(join(dir, 'sandboxes', 'sbx-auto-proxy', 'model-proxy', 'token'))
@@ -388,6 +390,7 @@ describe('sandbox broker service', () => {
         allowedModels: ['gpt-test'],
         maxRequests: 20,
         maxTotalTokens: 2_000,
+        maxEstimatedCostUsd: 0.25,
       },
     }])
     expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-rotated-secret\n')

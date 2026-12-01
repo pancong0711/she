@@ -128,6 +128,7 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.modelProxyEnabled).toBe(true)
     expect(defaults.modelProxySocketPath).toBe('/srv/she/run/model-proxy.sock')
     expect(defaults.modelProxyCapabilitiesPath).toBe('/srv/she/state/model-proxy/capabilities.json')
+    expect(defaults.modelProxyPriceTablePath).toBe('/srv/she/state/model-proxy/prices.json')
 
     const overridden = resolveControlPlaneConfig({
       SHE_HOME: '/srv/she',

@@ -199,9 +199,10 @@ she proxy issue \
   --models gpt-5.1,gpt-5.1-mini \
   --max-requests 100 \
   --max-request-bytes 1048576 \
-  --max-total-tokens 100000
+  --max-total-tokens 100000 \
+  --max-estimated-cost-usd 0.25
 she proxy rotate <capability-id>
 she proxy revoke <capability-id>
 ```
 
-`proxy issue` returns the opaque capability token once. It is not the provider API key. `proxy rotate` invalidates the old opaque token, returns the new token once, and preserves capability id/limits/usage. `proxy list` returns non-secret usage metadata including `requestCount`, `promptTokens`, `completionTokens`, `totalTokens`, and optional limits. `proxy status` reports host proxy endpoint, persistence/audit paths, and active capability count.
+`proxy issue` returns the opaque capability token once. It is not the provider API key. `proxy rotate` invalidates the old opaque token, returns the new token once, and preserves capability id/limits/usage. `proxy list` returns non-secret usage metadata including `requestCount`, `promptTokens`, `completionTokens`, `totalTokens`, `estimatedCostUsd`, and optional limits. Estimated cost requires a price table at `SHE_MODEL_PROXY_PRICES` (default `$SHE_STATE_HOME/model-proxy/prices.json`). `proxy status` reports host proxy endpoint, persistence/audit paths, and active capability count.
