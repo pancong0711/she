@@ -89,6 +89,7 @@ export interface DockerRuntime {
   restart(containerName: string): Promise<void>
   removeContainer(containerName: string): Promise<void>
   removeNetwork(networkName: string): Promise<void>
+  networkExists(networkName: string): Promise<boolean>
   hasImage(image: string): Promise<boolean>
   buildImage(spec: DockerImageBuildSpec): Promise<void>
   checkImageBinary(image: string, binary: string): Promise<{ readonly available: boolean; readonly detail?: string }>
@@ -442,6 +443,15 @@ export class DockerCliRuntime implements DockerRuntime {
 
   async removeNetwork(networkName: string): Promise<void> {
     await this.run(['network', 'rm', networkName]).catch(() => undefined)
+  }
+
+  async networkExists(networkName: string): Promise<boolean> {
+    try {
+      await this.run(['network', 'inspect', networkName], 15_000)
+      return true
+    } catch {
+      return false
+    }
   }
 
   async inspect(containerName: string): Promise<DockerInspectResult> {

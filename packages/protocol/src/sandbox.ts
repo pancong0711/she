@@ -266,6 +266,28 @@ export interface SandboxAgentImageCheckResult {
   readonly checkedAt: number
 }
 
+export interface SandboxDiagnosticCheckView {
+  readonly id: string
+  readonly label: string
+  readonly status: 'ok' | 'warn' | 'fail'
+  readonly detail: string
+  readonly repairable: boolean
+}
+
+export interface SandboxDiagnosticsView {
+  readonly name: string
+  readonly checkedAt: number
+  readonly ok: boolean
+  readonly checks: readonly SandboxDiagnosticCheckView[]
+}
+
+export interface SandboxRepairResultView {
+  readonly before: SandboxDiagnosticsView
+  readonly after: SandboxDiagnosticsView
+  readonly actions: readonly string[]
+  readonly sandbox: SandboxView
+}
+
 export interface SandboxLogView {
   readonly name: string
   readonly lines: readonly string[]

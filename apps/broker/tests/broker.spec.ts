@@ -84,6 +84,10 @@ class FakeDocker implements DockerRuntime {
     this.networks.delete(networkName)
   }
 
+  async networkExists(networkName: string): Promise<boolean> {
+    return this.networks.has(networkName)
+  }
+
   async hasImage(image: string): Promise<boolean> {
     return this.images.has(image)
   }
@@ -367,6 +371,14 @@ describe('sandbox broker service', () => {
       capabilityId: 'cap-fake-1', provider: 'openai', credentialId: 'openai-main',
       agentConfig: { status: 'configured', agentKind: 'opencode' },
     })
+    await expect(service.diagnostics('sbx-auto-proxy')).resolves.toMatchObject({ name: 'sbx-auto-proxy', ok: true })
+    await docker.removeContainer('she-sbx-auto-proxy-model-proxy')
+    const broken = await service.diagnostics('sbx-auto-proxy')
+    expect(broken.ok).toBe(false)
+    expect(broken.checks.find(check => check.id === 'sidecar')).toMatchObject({ status: 'fail', repairable: true })
+    const repaired = await service.repair('sbx-auto-proxy')
+    expect(repaired.actions).toContain('recreated missing sidecar')
+    expect(repaired.after.ok).toBe(true)
     expect(modelProxyProvisioner.issued).toEqual([{
       sandboxName: 'sbx-auto-proxy',
       provider: 'openai',

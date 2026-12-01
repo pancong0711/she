@@ -4,8 +4,10 @@ import type {
   SandboxAgentImageCheckRequest,
   SandboxAgentImageCheckResult,
   SandboxBrokerHealth,
+  SandboxDiagnosticsView,
   SandboxExecRequest,
   SandboxExecResult,
+  SandboxRepairResultView,
   SandboxImagePullEvent,
   SandboxLogView,
   SandboxModelProxyAssignmentRequest,
@@ -21,7 +23,9 @@ export type {
   SandboxAgentImageCheckRequest,
   SandboxLogView,
   SandboxAgentImageCheckResult,
+  SandboxDiagnosticsView,
   SandboxModelProxyAssignmentRequest,
+  SandboxRepairResultView,
   SandboxModelProxyAuditEventView,
   SandboxModelProxyHealthView,
   SandboxSpec,
@@ -255,6 +259,14 @@ export async function loadSandboxAgentRecipes(signal?: AbortSignal): Promise<rea
   const payload = await getJson<{ ok: boolean; value?: readonly SandboxAgentRecipe[]; error?: { message?: string } }>('/api/sandbox/agent-recipes', signal)
   if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'sandbox agent recipes unavailable')
   return payload.value
+}
+
+export async function loadSandboxDiagnostics(name: string, signal?: AbortSignal): Promise<SandboxDiagnosticsView> {
+  return await getResult<SandboxDiagnosticsView>(`${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/diagnostics`, signal)
+}
+
+export async function repairSandbox(name: string): Promise<SandboxRepairResultView> {
+  return await mutateResult<SandboxRepairResultView>('POST', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/repair`, {})
 }
 
 export async function loadSandboxLogs(name: string, tail = 200, signal?: AbortSignal): Promise<SandboxLogView> {

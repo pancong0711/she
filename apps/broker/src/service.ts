@@ -12,6 +12,8 @@ import type {
   SandboxExecResult,
   SandboxAgentImageCheckRequest,
   SandboxAgentImageCheckResult,
+  SandboxDiagnosticCheckView,
+  SandboxDiagnosticsView,
   SandboxMessageReceipt,
   SandboxMessageRequest,
   SandboxModelProxyAgentConfigView,
@@ -19,6 +21,7 @@ import type {
   SandboxModelProxyAuditEventView,
   SandboxModelProxyHealthView,
   SandboxProviderHealth,
+  SandboxRepairResultView,
   SandboxImagePullEvent,
   SandboxLogView,
   SandboxSpec,
@@ -324,6 +327,147 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(result.detail === undefined ? {} : { detail: result.detail }),
       checkedAt: this.now(),
     }
+  }
+
+  /** Read-only lifecycle diagnostics for container, network, sidecar and token drift. */
+  async diagnostics(name: string): Promise<SandboxDiagnosticsView> {
+    const record = this.requireRecord(name)
+    const checks: SandboxDiagnosticCheckView[] = []
+    const main = await this.options.docker.inspect(record.containerName)
+    checks.push({
+      id: 'container',
+      label: 'Sandbox container',
+      status: main.state === 'running' ? 'ok' : main.state === 'missing' || main.state === 'unknown' ? 'fail' : 'warn',
+      detail: main.state === 'running'
+        ? 'container is running'
+        : main.state === 'stopped'
+          ? `container is stopped${main.exitCode === undefined ? '' : ` (exit ${String(main.exitCode)})`}`
+          : `container state is ${main.state}${main.detail === undefined ? '' : `: ${main.detail}`}`,
+      repairable: main.state === 'stopped',
+    })
+    const imageAvailable = await this.options.docker.hasImage(record.image)
+    checks.push({
+      id: 'image',
+      label: 'Sandbox image',
+      status: imageAvailable ? 'ok' : 'fail',
+      detail: imageAvailable ? `image ${record.image} is local` : `image ${record.image} is not available locally`,
+      repairable: false,
+    })
+    const homeAvailable = await pathExists(record.paths.home)
+    checks.push({
+      id: 'home',
+      label: 'Persistent home',
+      status: homeAvailable ? 'ok' : 'fail',
+      detail: homeAvailable ? record.paths.home : `missing persistent home: ${record.paths.home}`,
+      repairable: false,
+    })
+    if (record.spec.networkMode === 'model-proxy') {
+      const network = await this.options.docker.networkExists(record.networkName)
+      checks.push({
+        id: 'network',
+        label: 'Internal network',
+        status: network ? 'ok' : 'fail',
+        detail: network ? record.networkName : `internal network is missing: ${record.networkName}`,
+        repairable: false,
+      })
+      const sidecar = await this.options.docker.inspect(modelProxyContainerName(record.name))
+      checks.push({
+        id: 'sidecar',
+        label: 'Model proxy sidecar',
+        status: sidecar.state === 'running' ? 'ok' : sidecar.state === 'missing' ? 'fail' : 'warn',
+        detail: sidecar.state === 'running' ? 'sidecar is running' : `sidecar state is ${sidecar.state}`,
+        repairable: network && record.modelProxyCapabilityId !== undefined && sidecar.state !== 'unknown',
+      })
+      if (record.spec.modelProxy === undefined) {
+        checks.push({
+          id: 'capability',
+          label: 'Proxy capability',
+          status: 'warn',
+          detail: 'model-proxy sandbox has no automatic capability template',
+          repairable: false,
+        })
+      } else if (record.modelProxyCapabilityId === undefined) {
+        checks.push({
+          id: 'capability',
+          label: 'Proxy capability',
+          status: 'warn',
+          detail: 'detached: assign an API key in Model Access to reprovision',
+          repairable: false,
+        })
+      } else {
+        checks.push({
+          id: 'capability',
+          label: 'Proxy capability',
+          status: 'ok',
+          detail: record.modelProxyCapabilityId,
+          repairable: false,
+        })
+        const tokenExists = await pathExists(modelProxyTokenPath(record.paths.root))
+        checks.push({
+          id: 'capability-token',
+          label: 'Sidecar capability token',
+          status: tokenExists ? 'ok' : 'fail',
+          detail: tokenExists ? 'token file is readable by the sidecar mount' : 'token file is missing; start repair can rotate it',
+          repairable: this.options.modelProxyProvisioner !== undefined,
+        })
+      }
+    }
+    return {
+      name,
+      checkedAt: this.now(),
+      ok: checks.every(check => check.status !== 'fail'),
+      checks,
+    }
+  }
+
+  /** Repair safe, reversible lifecycle drift without deleting sandbox data. */
+  async repair(name: string): Promise<SandboxRepairResultView> {
+    const before = await this.diagnostics(name)
+    const record = this.requireRecord(name)
+    const actions: string[] = []
+    if (record.spec.networkMode === 'model-proxy') {
+      const network = await this.options.docker.networkExists(record.networkName)
+      if (!network) throw new BrokerError('unavailable', `internal network is missing; recreate sandbox ${name}`)
+      if (record.spec.modelProxy !== undefined
+        && record.modelProxyCapabilityId !== undefined
+        && !(await pathExists(modelProxyTokenPath(record.paths.root)))) {
+        await this.ensureModelProxyTokenFile(record)
+        actions.push('rotated capability and restored sidecar token')
+      }
+      if (record.spec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined) {
+        const sidecarName = modelProxyContainerName(record.name)
+        const sidecar = await this.options.docker.inspect(sidecarName)
+        if (sidecar.state === 'missing') {
+          await this.ensureModelProxySidecarImage(record.image)
+          await this.options.docker.createProxySidecar({
+            containerName: sidecarName,
+            sandboxName: record.name,
+            image: this.options.modelProxy!.sidecarImage,
+            networkName: record.networkName,
+            socketPath: this.options.modelProxy!.socketPath,
+            capabilityTokenFile: modelProxyTokenPath(record.paths.root),
+            ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
+            labels: { 'she.sandbox': record.name, 'she.role': 'model-proxy' },
+          })
+          actions.push('recreated missing sidecar')
+        } else if (sidecar.state === 'stopped') {
+          await this.options.docker.start(sidecarName)
+          actions.push('started stopped sidecar')
+        }
+      }
+    }
+    const main = await this.options.docker.inspect(record.containerName)
+    if (main.state === 'missing' || main.state === 'unknown') {
+      throw new BrokerError('unavailable', `sandbox container is ${main.state}; recreate sandbox ${name}`)
+    }
+    if (main.state === 'stopped') {
+      await this.options.docker.start(record.containerName)
+      actions.push('started stopped sandbox container')
+    }
+    if (actions.length > 0) await this.audit.append('sandbox.repaired', { name, actions }, this.now())
+    const sandbox = await this.viewOf(record)
+    const after = await this.diagnostics(name)
+    return { before, after, actions, sandbox }
   }
 
   /** Returns bounded container logs for an explicit local diagnostic request. */

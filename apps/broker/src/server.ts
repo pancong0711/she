@@ -217,6 +217,14 @@ export class BrokerServer {
           jsonWrite(response, 200, resultOk(await this.service.restart(name)))
           return
         }
+        if (parts.length === 4 && parts[3] === 'diagnostics' && request.method === 'GET') {
+          jsonWrite(response, 200, resultOk(await this.service.diagnostics(name)))
+          return
+        }
+        if (parts.length === 4 && parts[3] === 'repair' && request.method === 'POST') {
+          jsonWrite(response, 200, resultOk(await this.service.repair(name)))
+          return
+        }
         if (parts.length === 4 && parts[3] === 'logs' && request.method === 'GET') {
           const rawTail = url.searchParams.get('tail')
           const tail = rawTail === null ? 200 : Number(rawTail)

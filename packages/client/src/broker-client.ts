@@ -6,8 +6,10 @@ import type {
   SandboxAgentImageCheckRequest,
   SandboxAgentImageCheckResult,
   SandboxBrokerHealth,
+  SandboxDiagnosticsView,
   SandboxExecRequest,
   SandboxExecResult,
+  SandboxRepairResultView,
   SandboxImagePullEvent,
   SandboxLogView,
   SandboxMessageReceipt,
@@ -210,6 +212,14 @@ export class SandboxBrokerClient {
       'DELETE',
       `/v1/sandboxes/${encodeURIComponent(name)}?preserveData=${String(options.preserveData)}`,
     ), 'destroy')
+  }
+
+  async diagnostics(name: string): Promise<SandboxDiagnosticsView> {
+    return unwrapResult(await this.requestJson<unknown>('GET', `/v1/sandboxes/${encodeURIComponent(name)}/diagnostics`), 'diagnostics')
+  }
+
+  async repair(name: string): Promise<SandboxRepairResultView> {
+    return unwrapResult(await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/repair`, {}), 'repair')
   }
 
   async logs(name: string, tail = 200): Promise<SandboxLogView> {

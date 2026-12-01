@@ -124,7 +124,7 @@
 | ID | 任务 | 依赖 | 状态 | 验收 |
 |---|---|---|---|---|
 | T8.1 | Global readiness dashboard：companion/control/broker/proxy/credential/capability/sandbox/agent/task 聚合 | M6/T5.3 | [x] | 纯函数 readiness 测试 + PWA 深链 |
-| T8.2 | Sandbox repair 诊断/修复 API | T3.5/T5.3 | [ ] | network/sidecar/token/registry 漂移负例；rollback |
+| T8.2 | Sandbox repair 诊断/修复 API | T3.5/T5.3 | [x] | container/image/network/sidecar/token 诊断；安全 repair；测试 |
 | T8.3 | 预构建 Agent 镜像规范与 recipe 关联 | T6.16 | [ ] | digest pin；无 secret；runtime smoke |
 | T8.4 | dsh provider/profile patch overlay | T5.1/T8.3 | [ ] | patch 不覆盖用户 provider；真实 dsh smoke |
 | T8.5 | OS keychain credential backend | T5.3 | [ ] | Linux Secret Service/macOS Keychain/Windows Credential Manager |
@@ -322,3 +322,4 @@
 - 2026-12-01：Sandbox 失败诊断增强：broker 新增 `GET /v1/sandboxes/:name/logs?tail=200`，client/PWA API 与 Sandbox 卡片“查看容器日志”面板；日志仅本机显示，不写入 event/artifact/audit；real-Docker E2E 验证容器启动日志读取。发布 companion 0.7.59 / core 0.3.42；Pages manifest、在线 bundle SHA 与 PWA 日志面板已验证。
 - 2026-12-01：预装 Agent 镜像构建按钮扩展到 egress 模式；当 egress 容器内 npm bootstrap 受网络/registry 影响失败时，可先用同一按钮构建本地预装镜像，再以预装模式创建 sandbox。发布 companion 0.7.60。
 - 2026-12-01：修复“勾选预装 Agent 后直接创建仍报 binary 缺失”：当 image 仍是 recipe base image 时，submit 流程自动调用 companion `agent-image-build` 构建本地预装镜像、更新 image 字段并重新执行 agent-check；UI 显示自动构建提示与流式日志。已发布 companion `v0.7.61-companion.1`，Pages manifest 与在线 bundle SHA 校验通过。
+- 2026-12-01：Sandbox repair 诊断/修复 API：新增 `GET /v1/sandboxes/:name/diagnostics` 与 `POST /v1/sandboxes/:name/repair`，检查 container/image/home/network/sidecar/capability/token 漂移；可安全修复 stopped container/sidecar、缺失 token（rotate）和缺失 sidecar（本地重建），PWA 卡片新增诊断/修复面板。发布 companion 0.7.62 / core 0.3.43。

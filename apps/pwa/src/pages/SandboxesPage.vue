@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type {
   SandboxBrokerHealth,
+  SandboxDiagnosticsView,
   SandboxImageSource,
   SandboxPreferences,
   SandboxPreferencesResponse,
@@ -23,6 +24,7 @@ import {
   execSandbox,
   loadHostCredentials,
   loadSandboxAgentRecipes,
+  loadSandboxDiagnostics,
   loadSandboxModelProxyAudit,
   loadSandboxPreferences,
   loadSandboxLogs,
@@ -31,6 +33,7 @@ import {
   loadWorkspaces,
   pullSandboxImage,
   recordSandboxAgentInstall,
+  repairSandbox,
   resolveSandboxAgentVersion,
   resolveSandboxImage,
   restartSandbox,
@@ -78,6 +81,11 @@ const sandboxModelProxyAudit = ref<Record<string, readonly SandboxModelProxyAudi
 const sandboxModelProxyAuditOpen = ref<Record<string, boolean>>({})
 const sandboxLogs = ref<Record<string, SandboxLogView>>({})
 const sandboxLogsOpen = ref<Record<string, boolean>>({})
+const sandboxDiagnostics = ref<Record<string, SandboxDiagnosticsView>>({})
+const sandboxDiagnosticsOpen = ref<Record<string, boolean>>({})
+const loadingSandboxDiagnostics = ref('')
+const repairingSandbox = ref('')
+const sandboxRepairActions = ref<Record<string, readonly string[]>>({})
 const loadingSandboxLogs = ref('')
 const loadingModelProxyAudit = ref('')
 const loadingStats = ref('')
@@ -736,6 +744,39 @@ async function refreshAllModelProxyHealth(): Promise<void> {
   sandboxModelProxyHealth.value = next
 }
 
+async function toggleSandboxDiagnostics(sandbox: SandboxView): Promise<void> {
+  const open = sandboxDiagnosticsOpen.value[sandbox.name] === true
+  sandboxDiagnosticsOpen.value = { ...sandboxDiagnosticsOpen.value, [sandbox.name]: !open }
+  if (open || loadingSandboxDiagnostics.value !== '') return
+  loadingSandboxDiagnostics.value = sandbox.name
+  sandboxError.value = ''
+  try {
+    const diagnostics = await loadSandboxDiagnostics(sandbox.name)
+    sandboxDiagnostics.value = { ...sandboxDiagnostics.value, [sandbox.name]: diagnostics }
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    loadingSandboxDiagnostics.value = ''
+  }
+}
+
+async function repairSandboxFromCard(sandbox: SandboxView): Promise<void> {
+  if (repairingSandbox.value !== '') return
+  if (!window.confirm(`尝试修复 sandbox ${sandbox.name} 的容器/网络/sidecar/token 漂移？不会删除持久数据。`)) return
+  repairingSandbox.value = sandbox.name
+  sandboxError.value = ''
+  try {
+    const result = await repairSandbox(sandbox.name)
+    sandboxDiagnostics.value = { ...sandboxDiagnostics.value, [sandbox.name]: result.after }
+    sandboxRepairActions.value = { ...sandboxRepairActions.value, [sandbox.name]: result.actions }
+    await refresh()
+  } catch (cause) {
+    sandboxError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    repairingSandbox.value = ''
+  }
+}
+
 async function toggleSandboxLogs(sandbox: SandboxView): Promise<void> {
   const open = sandboxLogsOpen.value[sandbox.name] === true
   sandboxLogsOpen.value = { ...sandboxLogsOpen.value, [sandbox.name]: !open }
@@ -1075,6 +1116,37 @@ onBeforeUnmount(() => {
                 Model proxy 已解绑 API key；sandbox 在 Model Access 中重新分配 key 前不会获得模型访问。
               </p>
               <p v-if="sandbox.lastError" class="error-text small-note">Last container error: {{ sandbox.lastError }}</p>
+              <div v-if="sandboxDiagnosticsOpen[sandbox.name]" class="sandbox-audit-panel">
+                <div class="section-head">
+                  <strong>Sandbox 诊断</strong>
+                  <button class="secondary" :disabled="loadingSandboxDiagnostics !== '' || repairingSandbox !== ''" @click="toggleSandboxDiagnostics(sandbox)">
+                    {{ loadingSandboxDiagnostics === sandbox.name ? '检查中…' : '刷新诊断' }}
+                  </button>
+                </div>
+                <p v-if="sandboxDiagnostics[sandbox.name]" class="muted small-note">
+                  status: <b>{{ sandboxDiagnostics[sandbox.name]?.ok ? 'ok' : 'issues found' }}</b>
+                  · checked {{ relativeTime(sandboxDiagnostics[sandbox.name]?.checkedAt) }}
+                </p>
+                <ul v-if="sandboxDiagnostics[sandbox.name]" class="muted small-note">
+                  <li v-for="check in sandboxDiagnostics[sandbox.name]?.checks" :key="check.id">
+                    <span :class="['pill', check.status]">{{ check.status }}</span>
+                    <b>{{ check.label }}</b> · {{ check.detail }}
+                    <span v-if="check.repairable"> · repairable</span>
+                  </li>
+                </ul>
+                <div class="job-actions">
+                  <button
+                    class="secondary"
+                    :disabled="repairingSandbox !== '' || !(sandboxDiagnostics[sandbox.name]?.checks.some(check => check.repairable))"
+                    @click="repairSandboxFromCard(sandbox)"
+                  >
+                    {{ repairingSandbox === sandbox.name ? '修复中…' : '执行可安全修复项' }}
+                  </button>
+                </div>
+                <p v-if="(sandboxRepairActions[sandbox.name]?.length ?? 0) > 0" class="success-text small-note">
+                  actions: {{ sandboxRepairActions[sandbox.name]?.join(', ') }}
+                </p>
+              </div>
               <div v-if="sandboxLogsOpen[sandbox.name]" class="sandbox-audit-panel">
                 <div class="section-head">
                   <strong>容器日志（最近 200 行）</strong>
@@ -1142,6 +1214,12 @@ onBeforeUnmount(() => {
                 </button>
                 <button v-if="sandbox.modelProxy" class="secondary" @click="toggleModelProxyAudit(sandbox)">
                   {{ sandboxModelProxyAuditOpen[sandbox.name] ? '收起变更记录' : '查看变更记录' }}
+                </button>
+                <button class="secondary" @click="toggleSandboxLogs(sandbox)">
+                  {{ sandboxLogsOpen[sandbox.name] ? '收起日志' : '查看容器日志' }}
+                </button>
+                <button class="secondary" @click="toggleSandboxDiagnostics(sandbox)">
+                  {{ sandboxDiagnosticsOpen[sandbox.name] ? '收起诊断' : '诊断 / 修复' }}
                 </button>
                 <button class="secondary" @click="toggleSandboxLogs(sandbox)">
                   {{ sandboxLogsOpen[sandbox.name] ? '收起日志' : '查看容器日志' }}

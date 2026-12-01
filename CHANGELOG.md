@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added sandbox diagnostics and safe repair APIs: container/image/home/network/sidecar/capability/token drift checks, one-click repair for stopped containers, missing sidecars and missing capability tokens, plus a PWA diagnostics panel.
 - Added explicit sandbox container-log diagnostics through broker `GET /v1/sandboxes/:name/logs`, client/PWA APIs, and a Sandbox card log panel; logs are displayed locally only and are not persisted to events/artifacts/audit.
 - The Sandboxes create flow now auto-builds the local preinstalled-Agent image when the user checks “preinstalled Agent” but the selected image is still the recipe base, then re-runs the broker binary check before creation.
 - Added companion `agent-image-build` action for both egress and model-proxy recipe sandboxes, allowing bootstrap-independent local preinstalled-Agent images.
