@@ -3,6 +3,7 @@
 import type {
   SandboxAgentImageCheckRequest,
   SandboxAgentImageCheckResult,
+  SandboxAgentImagePin,
   SandboxBrokerHealth,
   SandboxDiagnosticsView,
   SandboxExecRequest,
@@ -23,6 +24,7 @@ import { apiBase, brokerBase, getJson, getResult, localActionHeaders, mutateResu
 
 export type {
   SandboxAgentImageCheckRequest,
+  SandboxAgentImagePin,
   SandboxLogView,
   SandboxAgentImageCheckResult,
   SandboxDiagnosticsView,

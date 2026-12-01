@@ -25,6 +25,8 @@ describe('sandbox Agent image build contract', () => {
     expect(dockerfile).toContain('COPY she-agent-install.sh /tmp/she-agent-install.sh')
     expect(dockerfile).toContain('LABEL she.agent.id="opencode"')
     expect(dockerfile).toContain('LABEL she.agent.version="2.4.2"')
+    expect(dockerfile).toContain('LABEL she.agent.binary="opencode"')
+    expect(dockerfile).toContain('LABEL she.agent.install-prefix="/opt/she/agents/opencode/2.4.2"')
     expect(dockerfile).toContain('LABEL she.agent.model-proxy="managed-config"')
     expect(dockerfile).toContain('LABEL she.agent.build-schema=1')
     expect(dockerfile).not.toContain('sk-')

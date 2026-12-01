@@ -173,6 +173,33 @@ exit 0
     })
   })
 
+  it('inspects image ID, repository digests and labels without starting a container', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-image-inspect-'))
+    cleanup.push(root)
+    const imageId = `sha256:${'a'.repeat(64)}`
+    const digest = `she-agent-opencode@sha256:${'b'.repeat(64)}`
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh
+if [ "$1" = image ] && [ "$2" = inspect ]; then
+  printf '%s\n' '{"Id":"${imageId}","RepoDigests":["${digest}"],"Size":123456,"Config":{"Labels":{"she.agent.id":"opencode","she.agent.version":"2.4.2","unrelated":"ignored"}}}'
+  exit 0
+fi
+exit 1
+`)
+    await chmod(fakeDocker, 0o755)
+    const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+    await expect(runtime.inspectImage('she-agent-opencode:2.4.2')).resolves.toEqual({
+      imageId,
+      repoDigests: [digest],
+      sizeBytes: 123456,
+      labels: {
+        'she.agent.id': 'opencode',
+        'she.agent.version': '2.4.2',
+        unrelated: 'ignored',
+      },
+    })
+  })
+
   it('checks an image for an agent binary in a no-network throwaway container', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-agent-check-'))
     cleanup.push(root)

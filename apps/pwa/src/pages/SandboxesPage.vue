@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type {
+  SandboxAgentImagePin,
   SandboxBrokerHealth,
   SandboxDiagnosticsView,
   SandboxImageSource,
@@ -80,7 +81,7 @@ const sandboxConvertError = ref('')
 const sandboxRecreateTarget = ref('')
 const sandboxRecreating = ref(false)
 const sandboxRecreateError = ref('')
-const sandboxRecreateDraft = ref({ image: '', expectedBinary: '' })
+const sandboxRecreateDraft = ref({ image: '', expectedBinary: '', expectedImageId: '' })
 const sandboxConvertDraft = ref({
   credentialId: '',
   upstreamPreset: 'openai',
@@ -388,6 +389,7 @@ function openSandboxRecreate(sandbox: SandboxView): void {
   sandboxRecreateDraft.value = {
     image: sandbox.image ?? '',
     expectedBinary: recipe?.binary ?? '',
+    expectedImageId: '',
   }
 }
 
@@ -405,9 +407,23 @@ async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
   sandboxRecreateError.value = ''
   try {
     const expectedBinary = sandboxRecreateDraft.value.expectedBinary.trim()
+    const expectedImageId = sandboxRecreateDraft.value.expectedImageId.trim()
+    if (expectedImageId !== '' && !/^sha256:[a-f0-9]{64}$/.test(expectedImageId)) {
+      throw new Error('固定 image ID 必须匹配 sha256:<64 lowercase hex>。')
+    }
     await recreateSandbox(sandbox.name, {
       image,
       ...(expectedBinary === '' ? {} : { expectedBinary }),
+      ...(expectedImageId === '' ? {} : {
+        agentImage: {
+          expectedImageId,
+          ...(sandbox.agentImage?.imageDigest === undefined || sandbox.agentImage.imageId !== expectedImageId
+            ? {}
+            : { expectedImageDigest: sandbox.agentImage.imageDigest }),
+          ...(sandbox.agentImage?.agentId === undefined ? {} : { expectedAgentId: sandbox.agentImage.agentId }),
+          ...(sandbox.agentImage?.agentVersion === undefined ? {} : { expectedVersion: sandbox.agentImage.agentVersion }),
+        } satisfies SandboxAgentImagePin,
+      }),
     })
     sandboxRecreateTarget.value = ''
     await refresh()
@@ -665,7 +681,13 @@ async function checkSelectedAgentImage(): Promise<void> {
       selectedImageSource,
       sandboxDraft.value.agentPreinstalled,
     )
-    const result = await checkSandboxAgentImage({ image, binary: recipe.binary })
+    const expectedVersion = sandboxAgentVersion.value.trim() || recipe.version
+    const result = await checkSandboxAgentImage({
+      image,
+      binary: recipe.binary,
+      expectedAgentId: recipe.id,
+      expectedVersion,
+    })
     const metadata = result.metadata
     const provenance = metadata === undefined
       ? ' · 未声明 SHE 构建元数据（可能是外部/手工镜像）'
@@ -673,9 +695,10 @@ async function checkSelectedAgentImage(): Promise<void> {
         + `${metadata.imageId === undefined ? '' : ` · ${metadata.imageId.slice(0, 19)}…`}`
         + `${metadata.modelProxyMode === undefined ? '' : ` · model-proxy ${metadata.modelProxyMode}`}`
         + `${metadata.modelProxyCompatible === true ? ' · compatible' : ''}`
+    const issues = result.issues.length === 0 ? '' : ` · 绑定问题：${result.issues.join('；')}`
     agentImageCheckMessage.value = result.available
-      ? `${image} 中已找到 ${recipe.binary}${provenance}${result.detail === undefined ? '' : ` · ${result.detail}`}`
-      : `${image} 中没有找到 ${recipe.binary}${provenance}${result.detail === undefined ? '' : ` · ${result.detail}`}`
+      ? `${image} 中已找到 ${recipe.binary}${provenance}${issues}${result.detail === undefined ? '' : ` · ${result.detail}`}`
+      : `${image} 中没有找到 ${recipe.binary}${provenance}${issues}${result.detail === undefined ? '' : ` · ${result.detail}`}`
   } catch (cause) {
     agentImageCheckMessage.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -805,12 +828,19 @@ async function submitSandbox(): Promise<void> {
       })
     }
     const effectiveNetworkMode = draft.networkMode as 'none' | 'egress' | 'model-proxy'
-    if (effectiveNetworkMode === 'model-proxy' && recipe !== undefined) {
-      if (!draft.agentPreinstalled) {
-        throw new Error('model-proxy 使用 internal network，容器内无法访问 npm registry 安装 Agent。请使用已预装 Agent 的镜像，并勾选“镜像已预装 Agent（跳过安装）”。')
-      }
-      sandboxPullStage.value = `校验镜像中的 Agent：${recipe.binary}`
-      let agentCheck = await checkSandboxAgentImage({ image: resolvedImage, binary: recipe.binary })
+    if (effectiveNetworkMode === 'model-proxy' && recipe !== undefined && !draft.agentPreinstalled) {
+      throw new Error('model-proxy 使用 internal network，容器内无法访问 npm registry 安装 Agent。请使用已预装 Agent 的镜像，并勾选“镜像已预装 Agent（跳过安装）”。')
+    }
+    let agentImagePin: SandboxAgentImagePin | undefined
+    if (recipe !== undefined && draft.agentPreinstalled) {
+      sandboxPullStage.value = `校验镜像中的 Agent 与 recipe 身份：${recipe.binary}@${resolvedVersion}`
+      const checkImage = async () => await checkSandboxAgentImage({
+        image: resolvedImage,
+        binary: recipe.binary,
+        expectedAgentId: recipe.id,
+        expectedVersion: resolvedVersion,
+      })
+      let agentCheck = await checkImage()
       if (!agentCheck.available) {
         sandboxPullStage.value = `镜像 ${resolvedImage} 未通过 Agent 校验，正在无缓存重建受管本地镜像…`
         const rebuiltTag = await buildPreinstalledAgentImage(true)
@@ -819,10 +849,27 @@ async function submitSandbox(): Promise<void> {
         }
         resolvedImage = resolveSandboxImage(rebuiltTag, selectedImageSource, true)
         sandboxPullStage.value = `重新校验重建镜像中的 Agent：${recipe.binary}`
-        agentCheck = await checkSandboxAgentImage({ image: resolvedImage, binary: recipe.binary })
+        agentCheck = await checkImage()
         if (!agentCheck.available) {
           throw new Error(`重建后的镜像 ${resolvedImage} 仍未找到 Agent binary “${recipe.binary}”；${agentCheck.detail ?? ''}`)
         }
+      }
+      const metadata = agentCheck.metadata
+      const managedImage = resolvedImage.startsWith(`she-agent-${recipe.id}:`) || metadata?.agentId !== undefined
+      if (managedImage && !agentCheck.compatible) {
+        throw new Error(`镜像 ${resolvedImage} 的 Agent 身份校验失败：${agentCheck.issues.join('；') || agentCheck.detail || 'unknown mismatch'}`)
+      }
+      if (metadata?.imageId !== undefined) {
+        agentImagePin = {
+          expectedImageId: metadata.imageId,
+          ...(metadata.imageDigest === undefined ? {} : { expectedImageDigest: metadata.imageDigest }),
+          ...(metadata.agentId === undefined ? {} : { expectedAgentId: metadata.agentId }),
+          ...(metadata.agentVersion === undefined ? {} : { expectedVersion: metadata.agentVersion }),
+          ...(metadata.agentId === undefined || metadata.agentVersion === undefined ? {} : { requireMetadata: true }),
+        }
+        sandboxPullStage.value = `已绑定镜像身份 ${metadata.imageId.slice(0, 19)}…${metadata.agentVersion === undefined ? '' : ` · ${metadata.agentId}@${metadata.agentVersion}`}`
+      } else {
+        sandboxPullStage.value = '镜像通过 Agent binary 校验；外部镜像未声明 SHE recipe metadata，因此没有 version pin。'
       }
     }
     const createCommand = recipe !== undefined && draft.agentPreinstalled
@@ -881,6 +928,7 @@ async function submitSandbox(): Promise<void> {
       agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
       image: resolvedImage,
       networkMode: effectiveNetworkMode,
+      ...(agentImagePin === undefined ? {} : { agentImage: agentImagePin }),
       resources: { cpus: draft.cpus, memoryMb: draft.memoryMb, pids: draft.pids },
       allowedCallers: ['main'],
       ...(modelProxySpec === undefined ? {} : { modelProxy: modelProxySpec }),
@@ -1384,6 +1432,9 @@ onBeforeUnmount(() => {
               <div class="sandbox-meta">
                 <span>health <b>{{ sandbox.health ?? 'unknown' }}</b></span>
                 <span>image <b>{{ sandbox.image ?? '-' }}</b></span>
+                <span v-if="sandbox.agentImage?.imageId">image ID <b><code>{{ sandbox.agentImage.imageId.slice(0, 19) }}…</code></b></span>
+                <span v-if="sandbox.agentImage?.agentId">agent image <b>{{ sandbox.agentImage.agentId }}@{{ sandbox.agentImage.agentVersion ?? '?' }}</b></span>
+                <span v-if="sandbox.agentImage?.pinned" class="pill succeeded">pinned</span>
                 <span>started <b>{{ relativeTime(sandbox.startedAt) }}</b></span>
                 <span v-if="sandbox.agentRuntime">agent <b>{{ sandbox.agentRuntime.kind }} · {{ sandbox.agentRuntime.state }}</b></span>
                 <span v-if="sandbox.agentRuntime?.endpoint">endpoint <b><code>{{ sandbox.agentRuntime.endpoint }}</code></b></span>
@@ -1541,6 +1592,14 @@ onBeforeUnmount(() => {
                 <label>预检 Agent binary（在挂载后的 home/PATH 中执行 command -v）
                   <input v-model="sandboxRecreateDraft.expectedBinary" placeholder="opencode（留空则跳过）" />
                 </label>
+                <label>固定 image ID（可选，sha256:...）
+                  <input v-model="sandboxRecreateDraft.expectedImageId" placeholder="留空则不额外校验；可从 sandbox 卡片复制当前 ID" />
+                </label>
+                <p v-if="sandbox.agentImage?.imageId" class="muted small-note">
+                  当前绑定：<code>{{ sandbox.agentImage.imageId }}</code>
+                  <template v-if="sandbox.agentImage.agentVersion"> · {{ sandbox.agentImage.agentId }}@{{ sandbox.agentImage.agentVersion }}</template>
+                  <template v-if="sandbox.agentImage.pinned"> · pinned</template>
+                </p>
                 <p v-if="sandboxRecreateError" class="error-text">{{ sandboxRecreateError }}</p>
                 <div class="job-actions">
                   <button class="secondary danger" :disabled="sandboxRecreating || sandboxLifecycleBusy !== ''" @click="confirmSandboxRecreate(sandbox)">

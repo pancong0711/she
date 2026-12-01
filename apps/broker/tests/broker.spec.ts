@@ -21,6 +21,8 @@ import {
 } from '@she/broker'
 
 const cleanup: (() => Promise<void>)[] = []
+const TEST_AGENT_IMAGE_ID = `sha256:${'a'.repeat(64)}`
+const TEST_AGENT_IMAGE_DIGEST = `she-agent-opencode@sha256:${'c'.repeat(64)}`
 
 class FakeDocker implements DockerRuntime {
   readonly calls: string[] = []
@@ -28,6 +30,21 @@ class FakeDocker implements DockerRuntime {
   readonly sidecars = new Map<string, DockerProxySidecarSpec>()
   readonly networks = new Set<string>()
   readonly images = new Set<string>(['she-model-proxy-sidecar:test', 'she-opencode:test', 'she-sandbox-node:24.04'])
+  readonly imageLabels = new Map<string, Readonly<Record<string, string>>>([[
+    'she-opencode:test',
+    {
+      'she.agent.id': 'opencode',
+      'she.agent.version': '2.4.2',
+      'she.agent.package': '@opencode/cli',
+      'she.agent.binary': 'opencode',
+      'she.agent.runtime': 'opencode',
+      'she.agent.model-proxy': 'managed-config',
+      'she.agent.model-proxy-compatible': 'true',
+      'she.agent.build-schema': '1',
+      'she.agent.base-image': 'node:24-bookworm',
+      'she.agent.install-prefix': '/opt/she/agents/opencode/2.4.2',
+    },
+  ]])
   readonly builds: string[] = []
   failNextProxy = false
   failNextRename = false
@@ -126,27 +143,38 @@ class FakeDocker implements DockerRuntime {
     return { lines: ['bootstrap failed', 'npm ERR! test failure'], truncated: false }
   }
 
+  async inspectImage(image: string): Promise<{
+    readonly imageId: string
+    readonly repoDigests: readonly string[]
+    readonly labels: Readonly<Record<string, string>>
+    readonly sizeBytes?: number
+  } | undefined> {
+    this.calls.push(`image-inspect:${image}`)
+    if (!this.images.has(image)) return undefined
+    return {
+      imageId: TEST_AGENT_IMAGE_ID,
+      repoDigests: [TEST_AGENT_IMAGE_DIGEST],
+      labels: this.imageLabels.get(image) ?? {},
+      sizeBytes: 123_456,
+    }
+  }
+
   async checkImageBinary(image: string, binary: string): Promise<{
     readonly available: boolean
     readonly detail?: string
     readonly imageId?: string
+    readonly imageDigest?: string
     readonly labels?: Readonly<Record<string, string>>
+    readonly sizeBytes?: number
   }> {
     this.calls.push(`image-check:${image}:${binary}`)
     return this.images.has(image)
       ? {
           available: true,
-          imageId: 'sha256:test-agent-image',
-          labels: {
-            'she.agent.id': 'opencode',
-            'she.agent.version': '2.4.2',
-            'she.agent.package': '@opencode/cli',
-            'she.agent.runtime': 'opencode',
-            'she.agent.model-proxy': 'managed-config',
-            'she.agent.model-proxy-compatible': 'true',
-            'she.agent.build-schema': '1',
-            'she.agent.base-image': 'node:24-bookworm',
-          },
+          imageId: TEST_AGENT_IMAGE_ID,
+          imageDigest: TEST_AGENT_IMAGE_DIGEST,
+          labels: this.imageLabels.get(image) ?? {},
+          sizeBytes: 123_456,
         }
       : { available: false, detail: 'image missing' }
   }
@@ -780,7 +808,7 @@ describe('sandbox broker service', () => {
       binary: 'opencode',
       available: true,
       metadata: {
-        imageId: 'sha256:test-agent-image',
+        imageId: TEST_AGENT_IMAGE_ID,
         agentId: 'opencode',
         agentVersion: '2.4.2',
         modelProxyMode: 'managed-config',
@@ -794,6 +822,69 @@ describe('sandbox broker service', () => {
     await expect(service.checkAgentImage({ image: 'she-opencode:test', binary: 'bad binary' }))
       .rejects.toMatchObject({ code: 'invalid_request' })
     expect(docker.calls).toContain('image-check:she-opencode:test:opencode')
+  })
+
+  it('validates pinned Agent image identity, recipe id and version without exposing secrets', async () => {
+    const { service } = await harness()
+    const pin = {
+      expectedImageId: TEST_AGENT_IMAGE_ID,
+      expectedImageDigest: TEST_AGENT_IMAGE_DIGEST,
+      expectedAgentId: 'opencode',
+      expectedVersion: '2.4.2',
+      requireMetadata: true,
+    }
+    await expect(service.checkAgentImage({ image: 'she-opencode:test', binary: 'opencode', ...pin })).resolves.toMatchObject({
+      available: true,
+      compatible: true,
+      issues: [],
+    })
+    const mismatch = await service.checkAgentImage({
+      image: 'she-opencode:test',
+      binary: 'opencode',
+      ...pin,
+      expectedAgentId: 'qwen',
+      expectedVersion: '9.9.9',
+      expectedImageId: `sha256:${'b'.repeat(64)}`,
+      expectedImageDigest: `sha256:${'d'.repeat(64)}`,
+    })
+    expect(mismatch.compatible).toBe(false)
+    expect(mismatch.issues.join('\n')).toContain('Agent recipe mismatch')
+    expect(mismatch.issues.join('\n')).toContain('Agent version mismatch')
+    expect(mismatch.issues.join('\n')).toContain('image ID mismatch')
+    expect(mismatch.issues.join('\n')).toContain('image digest mismatch')
+    await expect(service.checkAgentImage({
+      image: 'she-opencode:test',
+      binary: 'opencode',
+      expectedImageId: 'not-a-digest',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('binds a pinned Agent image identity to a sandbox and rejects mismatches before creation', async () => {
+    const { docker, service } = await harness()
+    const created = await service.create(sandboxSpec('sbx-pinned-image', {
+      agentImage: {
+        expectedImageId: TEST_AGENT_IMAGE_ID,
+        expectedImageDigest: TEST_AGENT_IMAGE_DIGEST,
+        expectedAgentId: 'opencode',
+        expectedVersion: '2.4.2',
+        requireMetadata: true,
+      },
+    }))
+    expect(created).toMatchObject({
+      image: 'she-opencode:test',
+      imageDigest: TEST_AGENT_IMAGE_DIGEST,
+      agentImage: {
+        imageId: TEST_AGENT_IMAGE_ID,
+        agentId: 'opencode',
+        agentVersion: '2.4.2',
+        binary: 'opencode',
+        pinned: true,
+      },
+    })
+    await expect(service.create(sandboxSpec('sbx-pinned-bad', {
+      agentImage: { expectedAgentId: 'qwen', requireMetadata: true },
+    }))).rejects.toMatchObject({ code: 'invalid_request' })
+    expect(docker.calls).toContain('image-inspect:she-opencode:test')
   })
 
   it('builds a missing sidecar image from a local base image instead of pulling the local tag', async () => {

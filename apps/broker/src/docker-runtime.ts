@@ -71,6 +71,16 @@ export interface DockerImageBuildSpec {
   readonly buildArgs?: Readonly<Record<string, string>>
 }
 
+export interface DockerImageInspectResult {
+  /** Immutable content-addressed Docker image ID. */
+  readonly imageId: string
+  /** Repository digests (`repo@sha256:...`) when published by a registry. */
+  readonly repoDigests: readonly string[]
+  /** Image labels. Callers must filter to the explicitly allowed SHE labels before exposing them. */
+  readonly labels: Readonly<Record<string, string>>
+  readonly sizeBytes?: number
+}
+
 export interface DockerInspectResult {
   readonly state: 'running' | 'stopped' | 'missing' | 'unknown'
   readonly startedAt?: number
@@ -96,12 +106,16 @@ export interface DockerRuntime {
   removeNetwork(networkName: string): Promise<void>
   networkExists(networkName: string): Promise<boolean>
   hasImage(image: string): Promise<boolean>
+  /** Inspect non-secret image identity/labels without starting a container. */
+  inspectImage(image: string): Promise<DockerImageInspectResult | undefined>
   buildImage(spec: DockerImageBuildSpec): Promise<void>
   checkImageBinary(image: string, binary: string): Promise<{
     readonly available: boolean
     readonly detail?: string
     readonly imageId?: string
+    readonly imageDigest?: string
     readonly labels?: Readonly<Record<string, string>>
+    readonly sizeBytes?: number
   }>
   logs(containerName: string, tail: number): Promise<{ readonly lines: readonly string[]; readonly truncated: boolean }>
   pull(image: string, onEvent?: (event: SandboxImagePullEvent) => void): Promise<DockerImagePullResult>
@@ -299,25 +313,54 @@ export class DockerCliRuntime implements DockerRuntime {
     }
   }
 
+  async inspectImage(image: string): Promise<DockerImageInspectResult | undefined> {
+    try {
+      const raw = (await this.run(['image', 'inspect', '--format', '{{json .}}', image], 15_000)).trim()
+      const detail = JSON.parse(raw) as {
+        Id?: unknown
+        RepoDigests?: unknown
+        Size?: unknown
+        Config?: { Labels?: unknown }
+      }
+      if (typeof detail.Id !== 'string' || detail.Id.trim() === '') return undefined
+      const repoDigests = Array.isArray(detail.RepoDigests)
+        ? detail.RepoDigests.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        : []
+      const rawLabels = detail.Config?.Labels
+      const labels = rawLabels !== null && typeof rawLabels === 'object' && !Array.isArray(rawLabels)
+        ? Object.fromEntries(Object.entries(rawLabels as Record<string, unknown>)
+            .filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+        : {}
+      return {
+        imageId: detail.Id.trim(),
+        repoDigests,
+        labels,
+        ...(typeof detail.Size === 'number' && Number.isSafeInteger(detail.Size) && detail.Size >= 0
+          ? { sizeBytes: detail.Size }
+          : {}),
+      }
+    } catch {
+      return undefined
+    }
+  }
+
   async checkImageBinary(image: string, binary: string): Promise<{
     readonly available: boolean
     readonly detail?: string
     readonly imageId?: string
+    readonly imageDigest?: string
     readonly labels?: Readonly<Record<string, string>>
+    readonly sizeBytes?: number
   }> {
-    let imageId: string | undefined
-    let labels: Readonly<Record<string, string>> | undefined
-    try {
-      imageId = (await this.run(['image', 'inspect', '--format', '{{.Id}}', image], 15_000)).trim() || undefined
-      const rawLabels = (await this.run(['image', 'inspect', '--format', '{{json .Config.Labels}}', image], 15_000)).trim()
-      const parsed = JSON.parse(rawLabels) as unknown
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        labels = Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
-          .filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-      }
-    } catch {
-      // Provenance metadata is optional; the binary probe below remains authoritative.
-    }
+    const inspected = await this.inspectImage(image)
+    const identity = inspected === undefined
+      ? {}
+      : {
+          imageId: inspected.imageId,
+          ...(inspected.repoDigests.length === 0 ? {} : { imageDigest: inspected.repoDigests[0] }),
+          labels: inspected.labels,
+          ...(inspected.sizeBytes === undefined ? {} : { sizeBytes: inspected.sizeBytes }),
+        }
     try {
       await this.run([
         'run', '--rm', '--pull=never', '--network', 'none', '--read-only',
@@ -331,13 +374,12 @@ export class DockerCliRuntime implements DockerRuntime {
         // shells. Re-export the deterministic Agent paths.
         `export HOME=/home/agent; export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin"; command -v ${binary} >/dev/null 2>&1`,
       ], 60_000)
-      return { available: true, ...(imageId === undefined ? {} : { imageId }), ...(labels === undefined ? {} : { labels }) }
+      return { available: true, ...identity }
     } catch (error) {
       return {
         available: false,
         detail: error instanceof Error ? error.message : String(error),
-        ...(imageId === undefined ? {} : { imageId }),
-        ...(labels === undefined ? {} : { labels }),
+        ...identity,
       }
     }
   }

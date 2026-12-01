@@ -1,8 +1,8 @@
 # SHE 全局建设路线图（2026-12）
 
 > 日期：2026-12-01
-> 当前发布基线：Companion `0.7.69` / Core `0.3.48`
-> 当前质量基线：67 test files / 315 tests；real rootless Docker E2E
+> 当前发布基线：Companion `0.7.70` / Core `0.3.49`
+> 当前质量基线：67 test files / 318 tests；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 
 ## 1. 当前项目判断
@@ -79,18 +79,15 @@ PWA / CLI / Gateway
 - Agent 镜像构建 PATH/login-shell 假阴性修复，验证改为显式 PATH + writable HOME + 真实 `--version` smoke；
 - npm postinstall 受控 `--allow-scripts`、Kimi/Pi model-proxy provider writers、OpenAI/DeepSeek env aliases；
 - real-Docker Agent image matrix：opencode/dsh/pi/kimi/qwen/zcode；Hermes/ZCode 限制明确化。
+- 预构建 Agent 镜像 image ID/repository digest pin、recipe/version label 校验、sandbox 版本绑定与 PWA pin 流程。
 
 后续：
 
-1. 预构建 Agent 镜像规范：
-   - `she-agent-<kind>:<agent-version>-node<major>`；
-   - digest 固定；
-   - 镜像内不包含 secret；
-   - 镜像 metadata 声明 runtime/binary/model proxy compatibility。
-2. Agent recipe → 镜像构建 PWA 流程；
-3. dsh provider/profile patch 管理（优先使用 `--patch` overlay）；
-4. Hermes/Pi/ZCode 真实 runtime smoke；
-5. Agent 安装/升级/回滚、版本与 sandbox 的绑定视图。
+1. dsh provider/profile patch 管理（优先使用 `--patch` overlay）；
+2. Hermes/Pi/ZCode 真实 runtime smoke；
+3. Agent 安装/升级/回滚历史视图；
+4. 长 dataRoot 的 Agent UDS short-path fallback；
+5. recipe→image 的 registry push/provenance 与 CI artifact 发布。
 
 ### C. 模型访问与安全（P1）
 
@@ -214,8 +211,8 @@ Pages success
 
 ## 5. 当前最近 5 项
 
-1. `sandbox repair` 诊断/修复 API + PWA 按钮；
-2. 预构建 Agent 镜像规范与 recipe 关联；
+1. dsh provider/profile patch overlay + 真实 dsh smoke；
+2. 长 dataRoot 的 Agent UDS short-path fallback；
 3. OS keychain credential backend；
-4. 统一 Operational Health API；
+4. PWA browser E2E 与可访问性基线；
 5. Windows/macOS Docker Desktop 验收任务单。

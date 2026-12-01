@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added prebuilt Agent image identity pinning: content-addressed `expectedImageId`, optional repository `expectedImageDigest`, recipe/version label validation, broker `agentImage.compatible/issues` results, sandbox-level image version binding in `SandboxView`, and PWA creation/recreate pinning windows.
 - Added sandbox diagnostics and safe repair APIs: container/image/home/network/sidecar/capability/token drift checks, one-click repair for stopped containers, missing sidecars and missing capability tokens, plus a PWA diagnostics panel.
 - Added explicit sandbox container-log diagnostics through broker `GET /v1/sandboxes/:name/logs`, client/PWA APIs, and a Sandbox card log panel; logs are displayed locally only and are not persisted to events/artifacts/audit.
 - The agent-image builder now verifies the built image with a no-network throwaway container and logs the image ID; the Sandboxes form also exposes a direct “check current image Agent” diagnostic.

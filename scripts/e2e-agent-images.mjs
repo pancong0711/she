@@ -69,11 +69,29 @@ try {
     const verify = await docker(agentImageVerifyArgs(input.tag, input.recipe), 3 * 60_000)
     const imageId = (await docker(['image', 'inspect', '--format', '{{.Id}}', input.tag], 30_000)).stdout.trim()
     const labels = JSON.parse((await docker(['image', 'inspect', '--format', '{{json .Config.Labels}}', input.tag], 30_000)).stdout)
+    if (!/^sha256:[a-f0-9]{64}$/.test(imageId)) throw new Error(`image ${input.tag} returned a non-content-addressed ID: ${imageId}`)
+    const expectedLabels = {
+      'she.agent.id': input.agentId,
+      'she.agent.version': input.version,
+      'she.agent.binary': input.recipe.binary,
+      'she.agent.package': input.recipe.packageName,
+      'she.agent.install-prefix': `/opt/she/agents/${input.agentId}/${input.version}`,
+    }
+    const labelIssues = Object.entries(expectedLabels)
+      .filter(([key, value]) => labels?.[key] !== value)
+      .map(([key, value]) => `${key}: expected ${value}, got ${String(labels?.[key])}`)
+    if (labelIssues.length > 0) throw new Error(`image ${input.tag} identity labels do not match the recipe: ${labelIssues.join('; ')}`)
     built.push({
       agentId: input.agentId,
       version: input.version,
       tag: input.tag,
       imageId,
+      pinnedIdentity: {
+        expectedImageId: imageId,
+        expectedAgentId: input.agentId,
+        expectedVersion: input.version,
+        requireMetadata: true,
+      },
       smoke: input.recipe.smoke.command.join(' '),
       verifyOutput: `${verify.stdout}${verify.stderr}`.trim().split('\n').slice(-8),
       labels,

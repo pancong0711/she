@@ -1,6 +1,6 @@
 # Preinstalled Agent Image Build
 
-> Status: companion `sandbox-agent-image-build` v1; real-Docker smoke covered by `pnpm e2e:agent-images`.
+> Status: companion `sandbox-agent-image-build` v1; identity pinning and real-Docker smoke covered by `pnpm e2e:agent-images`.
 
 ## 1. What the builder does
 
@@ -148,6 +148,82 @@ Hermes provider routing remains upstream-specific; SHE sets only non-secret
 
 ZCode ACP is likewise not a complete agent runtime. The npm package is only a
 bridge and requires an external ZCode runtime plus ZCode credentials.
+
+## 5.1 Image identity, digest pinning and sandbox version binding
+
+Prebuilt Agent images are content-addressed by Docker. The broker can now bind
+and verify that identity instead of trusting a mutable tag alone:
+
+```json
+{
+  "agentImage": {
+    "expectedImageId": "sha256:<64 lowercase hex>",
+    "expectedImageDigest": "she-agent-opencode@sha256:<64 lowercase hex>",
+    "expectedAgentId": "opencode",
+    "expectedVersion": "2.4.2",
+    "requireMetadata": true
+  }
+}
+```
+
+Fields are optional but fail closed when supplied:
+
+- `expectedImageId` compares the immutable local Docker image ID;
+- `expectedImageDigest` accepts a repository digest or a bare
+  `sha256:<64 hex>` digest;
+- `expectedAgentId` and `expectedVersion` compare the non-secret
+  `she.agent.id` / `she.agent.version` labels;
+- `requireMetadata` rejects unlabeled hand-built images before sandbox
+  creation.
+
+The same checks are available without creating a sandbox:
+
+```http
+POST /v1/images/agent-check
+content-type: application/json
+
+{
+  "image": "she-agent-opencode:2.4.2",
+  "binary": "opencode",
+  "expectedImageId": "sha256:<64 lowercase hex>",
+  "expectedAgentId": "opencode",
+  "expectedVersion": "2.4.2",
+  "requireMetadata": true
+}
+```
+
+The response includes `available`, `compatible`, a metadata-only `issues`
+array, and safe `metadata` such as image ID/digest, recipe ID, Agent version,
+binary, build schema, base image and install prefix. It never contains provider
+keys, capability tokens or other secrets.
+
+When a sandbox is created or recreated, the broker records the resolved
+`agentImage` metadata in the registry and exposes it in `SandboxView`:
+
+```json
+{
+  "image": "she-agent-opencode:2.4.2",
+  "imageDigest": "she-agent-opencode@sha256:...",
+  "agentImage": {
+    "imageId": "sha256:...",
+    "agentId": "opencode",
+    "agentVersion": "2.4.2",
+    "binary": "opencode",
+    "buildSchema": 1,
+    "pinned": true
+  }
+}
+```
+
+PWA creation automatically pins the local image ID and recipe labels after a
+successful Agent check. The Sandboxes card shows the bound image ID/version;
+“用当前镜像重建容器” accepts an optional explicit image ID pin. Replacing an
+image without an explicit pin is treated as a deliberate re-bind, not as a
+silent match for the old image.
+
+Local `docker build` images normally have no `RepoDigests` until pushed, so
+`expectedImageId` is the portable pin primitive. Registry-delivered images can
+additionally use `expectedImageDigest`.
 
 ## 6. Commands
 

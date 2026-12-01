@@ -98,6 +98,8 @@ export interface SandboxModelProxyConversionRequest {
   readonly image?: string
   /** Optional agent binary expected in the preserved home/PATH; checked before conversion commits. */
   readonly expectedBinary?: string
+  /** Optional replacement image identity pin. Defaults to the existing pin when the image is unchanged. */
+  readonly agentImage?: SandboxAgentImagePin
 }
 
 export interface SandboxModelProxyAssignmentRequest {
@@ -187,6 +189,14 @@ export interface SandboxSpec {
     readonly id: string
     readonly label?: string
   }
+  /**
+   * Optional content-addressed identity pin for a prebuilt Agent image.
+   *
+   * The broker validates this metadata before creating or recreating a
+   * container. `expectedImageId` is the local Docker image ID (`sha256:...`);
+   * recipe images additionally expose non-secret `she.agent.*` labels.
+   */
+  readonly agentImage?: SandboxAgentImagePin
 }
 
 export interface SandboxExecRequest {
@@ -226,6 +236,8 @@ export interface SandboxView {
   readonly networkMode: SandboxNetworkMode
   readonly image?: string
   readonly imageDigest?: string
+  /** Resolved non-secret identity/metadata of the container image. */
+  readonly agentImage?: SandboxAgentImageMetadataView
   readonly createdAt?: number
   readonly startedAt?: number
   readonly health?: 'ok' | 'degraded' | 'unknown'
@@ -271,31 +283,57 @@ export interface SandboxModelProxyHealthView {
   readonly detail?: string
 }
 
-export interface SandboxAgentImageCheckRequest {
+/** Optional expectation used to pin and validate a prebuilt Agent image. */
+export interface SandboxAgentImagePin {
+  /** Exact local Docker content ID, for example `sha256:<64 hex chars>`. */
+  readonly expectedImageId?: string
+  /** Expected repository digest (`repo@sha256:...`) or bare `sha256:<64 hex>` digest. */
+  readonly expectedImageDigest?: string
+  /** Expected `she.agent.id` recipe label. */
+  readonly expectedAgentId?: string
+  /** Expected `she.agent.version` package version label. */
+  readonly expectedVersion?: string
+  /** When true, the image must expose SHE Agent recipe metadata labels. */
+  readonly requireMetadata?: boolean
+}
+
+export interface SandboxAgentImageCheckRequest extends SandboxAgentImagePin {
   readonly image: string
   /** Agent binary name, for example `opencode` or `qwen`. */
   readonly binary: string
 }
 
-/** Non-secret provenance declared by SHE' prebuilt Agent image builder. */
+/** Non-secret provenance declared by SHE's prebuilt Agent image builder. */
 export interface SandboxAgentImageMetadataView {
+  /** Immutable local Docker image content ID. */
   readonly imageId?: string
+  /** First repository digest when the image was pulled/pushed by digest (if any). */
+  readonly imageDigest?: string
   readonly agentId?: string
   readonly agentVersion?: string
   readonly packageName?: string
+  readonly binary?: string
   readonly runtimeKind?: string
   readonly modelProxyMode?: string
   readonly modelProxyCompatible?: boolean
   readonly buildSchema?: number
   readonly baseImage?: string
+  readonly installPrefix?: string
+  /** True when the sandbox was created/recreated with an explicit identity pin. */
+  readonly pinned?: boolean
 }
 
 export interface SandboxAgentImageCheckResult {
   readonly image: string
   readonly binary: string
+  /** The binary probe succeeded in a no-network container with an empty /home/agent. */
   readonly available: boolean
+  /** Binary availability plus every requested identity/recipe expectation matched. */
+  readonly compatible: boolean
+  /** Metadata-only explanation for a failed compatibility expectation. Never contains secrets. */
+  readonly issues: readonly string[]
   readonly detail?: string
-  /** Present when the local image exposes SHE Agent build labels. */
+  /** Present when the local image exposes SHE Agent build labels or an image ID. */
   readonly metadata?: SandboxAgentImageMetadataView
   readonly checkedAt: number
 }
@@ -314,6 +352,8 @@ export interface SandboxRecreateRequest {
   readonly image?: string
   /** Optional Agent executable expected in the recreated container after home mounts are applied. */
   readonly expectedBinary?: string
+  /** Optional image identity pin for the replacement image. */
+  readonly agentImage?: SandboxAgentImagePin
 }
 
 export interface SandboxDiagnosticsView {

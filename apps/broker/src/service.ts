@@ -12,6 +12,8 @@ import type {
   SandboxExecResult,
   SandboxAgentImageCheckRequest,
   SandboxAgentImageCheckResult,
+  SandboxAgentImageMetadataView,
+  SandboxAgentImagePin,
   SandboxDiagnosticCheckView,
   SandboxDiagnosticsView,
   SandboxMessageReceipt,
@@ -82,6 +84,121 @@ const MODEL_PROXY_AUDIT_TYPES = new Set([
   'sandbox.container_recreated',
   'sandbox.container_recreate_failed',
 ])
+
+function normalizeAgentImagePin(input: unknown): SandboxAgentImagePin | undefined {
+  if (input === undefined || input === null) return undefined
+  if (typeof input !== 'object' || Array.isArray(input)) {
+    throw new BrokerError('invalid_request', 'agentImage must be an object')
+  }
+  const value = input as Record<string, unknown>
+  const allowed = new Set(['expectedImageId', 'expectedImageDigest', 'expectedAgentId', 'expectedVersion', 'requireMetadata'])
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) throw new BrokerError('invalid_request', `agentImage.${key} is not supported`)
+  }
+  const expectedImageId = value.expectedImageId === undefined ? undefined : String(value.expectedImageId).trim()
+  const expectedImageDigest = value.expectedImageDigest === undefined ? undefined : String(value.expectedImageDigest).trim()
+  const expectedAgentId = value.expectedAgentId === undefined ? undefined : String(value.expectedAgentId).trim()
+  const expectedVersion = value.expectedVersion === undefined ? undefined : String(value.expectedVersion).trim()
+  const requireMetadata = value.requireMetadata === undefined ? undefined : value.requireMetadata
+  if (expectedImageId !== undefined && !/^sha256:[a-f0-9]{64}$/.test(expectedImageId)) {
+    throw new BrokerError('invalid_request', 'agentImage.expectedImageId must be a sha256:<64 lowercase hex> image ID')
+  }
+  if (expectedImageDigest !== undefined
+    && !/^(?:[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,235}@)?sha256:[a-f0-9]{64}$/.test(expectedImageDigest)) {
+    throw new BrokerError('invalid_request', 'agentImage.expectedImageDigest must be repo@sha256:<64 lowercase hex> or sha256:<64 lowercase hex>')
+  }
+  if (expectedAgentId !== undefined && !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(expectedAgentId)) {
+    throw new BrokerError('invalid_request', 'agentImage.expectedAgentId is invalid')
+  }
+  if (expectedVersion !== undefined && !/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.test(expectedVersion)) {
+    throw new BrokerError('invalid_request', 'agentImage.expectedVersion is invalid')
+  }
+  if (requireMetadata !== undefined && typeof requireMetadata !== 'boolean') {
+    throw new BrokerError('invalid_request', 'agentImage.requireMetadata must be a boolean')
+  }
+  if (expectedImageId === undefined && expectedImageDigest === undefined && expectedAgentId === undefined
+    && expectedVersion === undefined && requireMetadata === undefined) {
+    return undefined
+  }
+  return {
+    ...(expectedImageId === undefined ? {} : { expectedImageId }),
+    ...(expectedImageDigest === undefined ? {} : { expectedImageDigest }),
+    ...(expectedAgentId === undefined ? {} : { expectedAgentId }),
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    ...(requireMetadata === undefined ? {} : { requireMetadata }),
+  }
+}
+
+function specWithoutAgentImage(spec: SandboxSpec): SandboxSpec {
+  const { agentImage: _ignored, ...rest } = spec
+  return rest
+}
+
+function agentImageMetadataOf(input: {
+  readonly imageId?: string
+  readonly imageDigest?: string
+  readonly labels?: Readonly<Record<string, string>>
+}): SandboxAgentImageMetadataView {
+  const labels = input.labels ?? {}
+  const buildSchema = labels['she.agent.build-schema'] === undefined ? undefined : Number(labels['she.agent.build-schema'])
+  return {
+    ...(input.imageId === undefined ? {} : { imageId: input.imageId }),
+    ...(input.imageDigest === undefined ? {} : { imageDigest: input.imageDigest }),
+    ...(labels['she.agent.id'] === undefined ? {} : { agentId: labels['she.agent.id'] }),
+    ...(labels['she.agent.version'] === undefined ? {} : { agentVersion: labels['she.agent.version'] }),
+    ...(labels['she.agent.package'] === undefined ? {} : { packageName: labels['she.agent.package'] }),
+    ...(labels['she.agent.binary'] === undefined ? {} : { binary: labels['she.agent.binary'] }),
+    ...(labels['she.agent.runtime'] === undefined ? {} : { runtimeKind: labels['she.agent.runtime'] }),
+    ...(labels['she.agent.model-proxy'] === undefined ? {} : { modelProxyMode: labels['she.agent.model-proxy'] }),
+    ...(labels['she.agent.model-proxy-compatible'] === undefined
+      ? {}
+      : { modelProxyCompatible: labels['she.agent.model-proxy-compatible'] === 'true' }),
+    ...(buildSchema === undefined || !Number.isSafeInteger(buildSchema) || buildSchema <= 0 ? {} : { buildSchema }),
+    ...(labels['she.agent.base-image'] === undefined ? {} : { baseImage: labels['she.agent.base-image'] }),
+    ...(labels['she.agent.install-prefix'] === undefined ? {} : { installPrefix: labels['she.agent.install-prefix'] }),
+  }
+}
+
+function digestOnly(value: string): string {
+  const separator = value.lastIndexOf('@')
+  return separator >= 0 ? value.slice(separator + 1) : value
+}
+
+function agentImagePinIssues(
+  pin: SandboxAgentImagePin | undefined,
+  metadata: SandboxAgentImageMetadataView | undefined,
+): string[] {
+  if (pin === undefined) return []
+  const issues: string[] = []
+  if (pin.requireMetadata === true && (metadata?.agentId === undefined || metadata.agentVersion === undefined)) {
+    issues.push('image does not declare the required she.agent.id and she.agent.version labels')
+  }
+  if (pin.expectedImageId !== undefined) {
+    if (metadata?.imageId === undefined) issues.push('image ID is unavailable')
+    else if (metadata.imageId !== pin.expectedImageId) {
+      issues.push(`image ID mismatch: expected ${pin.expectedImageId}, got ${metadata.imageId}`)
+    }
+  }
+  if (pin.expectedImageDigest !== undefined) {
+    if (metadata?.imageDigest === undefined) issues.push('repository image digest is unavailable')
+    else if (digestOnly(metadata.imageDigest) !== digestOnly(pin.expectedImageDigest)) {
+      issues.push(`image digest mismatch: expected ${pin.expectedImageDigest}, got ${metadata.imageDigest}`)
+    }
+  }
+  if (pin.expectedAgentId !== undefined) {
+    if (metadata?.agentId === undefined) issues.push('image does not declare she.agent.id')
+    else if (metadata.agentId !== pin.expectedAgentId) {
+      issues.push(`Agent recipe mismatch: expected ${pin.expectedAgentId}, got ${metadata.agentId}`)
+    }
+  }
+  if (pin.expectedVersion !== undefined) {
+    if (metadata?.agentVersion === undefined) issues.push('image does not declare she.agent.version')
+    else if (metadata.agentVersion !== pin.expectedVersion) {
+      issues.push(`Agent version mismatch: expected ${pin.expectedVersion}, got ${metadata.agentVersion}`)
+    }
+  }
+  return issues
+}
 
 function modelProxyAuditViewOf(record: Readonly<Record<string, unknown>>): SandboxModelProxyAuditEventView | undefined {
   const type = typeof record.type === 'string' ? record.type : ''
@@ -327,36 +444,37 @@ export class SandboxBrokerService implements SandboxProvider {
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(binary)) {
       throw new BrokerError('invalid_request', 'agent binary name is invalid')
     }
+    const pin = normalizeAgentImagePin({
+      ...(input.expectedImageId === undefined ? {} : { expectedImageId: input.expectedImageId }),
+      ...(input.expectedImageDigest === undefined ? {} : { expectedImageDigest: input.expectedImageDigest }),
+      ...(input.expectedAgentId === undefined ? {} : { expectedAgentId: input.expectedAgentId }),
+      ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }),
+      ...(input.requireMetadata === undefined ? {} : { requireMetadata: input.requireMetadata }),
+    })
     if (!(await this.options.docker.hasImage(image))) {
       return {
         image,
         binary,
         available: false,
+        compatible: false,
+        issues: [],
         detail: 'image is not available locally; pull it before checking the agent binary',
         checkedAt: this.now(),
       }
     }
     const result = await this.options.docker.checkImageBinary(image, binary)
-    const labels = result.labels ?? {}
-    const metadata = {
+    const metadata = agentImageMetadataOf({
       ...(result.imageId === undefined ? {} : { imageId: result.imageId }),
-      ...(labels['she.agent.id'] === undefined ? {} : { agentId: labels['she.agent.id'] }),
-      ...(labels['she.agent.version'] === undefined ? {} : { agentVersion: labels['she.agent.version'] }),
-      ...(labels['she.agent.package'] === undefined ? {} : { packageName: labels['she.agent.package'] }),
-      ...(labels['she.agent.runtime'] === undefined ? {} : { runtimeKind: labels['she.agent.runtime'] }),
-      ...(labels['she.agent.model-proxy'] === undefined ? {} : { modelProxyMode: labels['she.agent.model-proxy'] }),
-      ...(labels['she.agent.model-proxy-compatible'] === undefined ? {} : { modelProxyCompatible: labels['she.agent.model-proxy-compatible'] === 'true' }),
-      ...(() => {
-        if (labels['she.agent.build-schema'] === undefined) return {}
-        const buildSchema = Number(labels['she.agent.build-schema'])
-        return Number.isSafeInteger(buildSchema) && buildSchema > 0 ? { buildSchema } : {}
-      })(),
-      ...(labels['she.agent.base-image'] === undefined ? {} : { baseImage: labels['she.agent.base-image'] }),
-    }
+      ...(result.imageDigest === undefined ? {} : { imageDigest: result.imageDigest }),
+      ...(result.labels === undefined ? {} : { labels: result.labels }),
+    })
+    const issues = agentImagePinIssues(pin, metadata)
     return {
       image,
       binary,
       available: result.available,
+      compatible: result.available && issues.length === 0,
+      issues,
       ...(result.detail === undefined ? {} : { detail: result.detail }),
       ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
       checkedAt: this.now(),
@@ -756,6 +874,24 @@ export class SandboxBrokerService implements SandboxProvider {
       }
     }
 
+    const agentImagePin = normalizeAgentImagePin(spec.agentImage)
+    const normalizedSpec: SandboxSpec = agentImagePin === undefined ? spec : { ...spec, agentImage: agentImagePin }
+    const inspectedImage = await this.options.docker.inspectImage(spec.image)
+    if (agentImagePin !== undefined && inspectedImage === undefined) {
+      throw new BrokerError('invalid_request', `image is not available locally for identity pinning: ${spec.image}`)
+    }
+    const resolvedAgentImage = inspectedImage === undefined
+      ? undefined
+      : agentImageMetadataOf({
+          imageId: inspectedImage.imageId,
+          ...(inspectedImage.repoDigests.length === 0 ? {} : { imageDigest: inspectedImage.repoDigests[0] }),
+          labels: inspectedImage.labels,
+        })
+    const pinIssues = agentImagePinIssues(agentImagePin, resolvedAgentImage)
+    if (pinIssues.length > 0) {
+      throw new BrokerError('invalid_request', `agent image identity check failed: ${pinIssues.join('; ')}`)
+    }
+
     await Promise.all([
       mkdir(paths.root, { recursive: true, mode: 0o700 }),
       mkdir(paths.scratch, { recursive: true, mode: 0o700 }),
@@ -765,7 +901,7 @@ export class SandboxBrokerService implements SandboxProvider {
       mkdir(paths.cache, { recursive: true, mode: 0o700 }),
       mkdir(paths.logs, { recursive: true, mode: 0o700 }),
     ])
-    await writeFile(paths.descriptor, `${JSON.stringify({ schema: 1, spec, paths }, null, 2)}\n`, { mode: 0o600 })
+    await writeFile(paths.descriptor, `${JSON.stringify({ schema: 1, spec: normalizedSpec, paths }, null, 2)}\n`, { mode: 0o600 })
 
     const containerName = `she-${name}`
     const networkName = `she-${name}`
@@ -831,9 +967,10 @@ export class SandboxBrokerService implements SandboxProvider {
         containerName,
         networkName,
         paths,
-        spec,
+        spec: normalizedSpec,
         allowedCallers,
         allowedTargets,
+        ...(resolvedAgentImage === undefined || Object.keys(resolvedAgentImage).length === 0 ? {} : { agentImage: resolvedAgentImage }),
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
         ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfig }),
         createdAt: now,
@@ -849,6 +986,10 @@ export class SandboxBrokerService implements SandboxProvider {
         name,
         role: spec.role,
         agentId: spec.agentId,
+        ...(resolvedAgentImage?.imageId === undefined ? {} : { agentImageId: resolvedAgentImage.imageId }),
+        ...(resolvedAgentImage?.agentId === undefined ? {} : { agentImageAgentId: resolvedAgentImage.agentId }),
+        ...(resolvedAgentImage?.agentVersion === undefined ? {} : { agentImageVersion: resolvedAgentImage.agentVersion }),
+        ...(agentImagePin === undefined ? {} : { agentImagePinned: true }),
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
         ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfigStatus: modelProxyAgentConfig.status, modelProxyAgentKind: modelProxyAgentConfig.agentKind }),
       }, now)
@@ -902,11 +1043,30 @@ export class SandboxBrokerService implements SandboxProvider {
     if (expectedBinary !== undefined && expectedBinary !== '' && !/^[A-Za-z0-9._-]{1,64}$/.test(expectedBinary)) {
       throw new BrokerError('invalid_request', 'expectedBinary must be a simple executable name')
     }
+    const explicitAgentImagePin = input.agentImage === undefined ? undefined : normalizeAgentImagePin(input.agentImage)
+    const agentImagePin = explicitAgentImagePin
+      ?? (image === record.image ? normalizeAgentImagePin(record.spec.agentImage) : undefined)
+    const inspectedImage = await this.options.docker.inspectImage(image)
+    if (agentImagePin !== undefined && inspectedImage === undefined) {
+      throw new BrokerError('invalid_request', `image is not available locally for identity pinning: ${image}`)
+    }
+    const resolvedAgentImage = inspectedImage === undefined
+      ? undefined
+      : agentImageMetadataOf({
+          imageId: inspectedImage.imageId,
+          ...(inspectedImage.repoDigests.length === 0 ? {} : { imageDigest: inspectedImage.repoDigests[0] }),
+          labels: inspectedImage.labels,
+        })
+    const imagePinIssues = agentImagePinIssues(agentImagePin, resolvedAgentImage)
+    if (imagePinIssues.length > 0) {
+      throw new BrokerError('invalid_request', `agent image identity check failed: ${imagePinIssues.join('; ')}`)
+    }
     const nextSpec: SandboxSpec = {
-      ...record.spec,
+      ...specWithoutAgentImage(record.spec),
       image,
       networkMode: 'model-proxy',
       modelProxy: input.modelProxy,
+      ...(agentImagePin === undefined ? {} : { agentImage: agentImagePin }),
     }
     assertModelProxySpec(nextSpec)
     const command = assertCommand(nextSpec.command)
@@ -986,6 +1146,7 @@ export class SandboxBrokerService implements SandboxProvider {
         ...record,
         image: nextSpec.image,
         spec: nextSpec,
+        ...(resolvedAgentImage === undefined ? {} : { agentImage: resolvedAgentImage }),
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
         ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfig }),
         updatedAt: now,
@@ -1002,6 +1163,8 @@ export class SandboxBrokerService implements SandboxProvider {
         capabilityId: issuedCapability?.capabilityId,
         provider: nextSpec.modelProxy?.provider,
         credentialId: nextSpec.modelProxy?.credentialId,
+        ...(resolvedAgentImage?.imageId === undefined ? {} : { agentImageId: resolvedAgentImage.imageId }),
+        ...(resolvedAgentImage?.agentVersion === undefined ? {} : { agentImageVersion: resolvedAgentImage.agentVersion }),
         ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfigStatus: modelProxyAgentConfig.status, modelProxyAgentKind: modelProxyAgentConfig.agentKind }),
       }, now)
       // Preserve the stopped lifecycle of the source sandbox; activation stays explicit.
@@ -1060,7 +1223,29 @@ export class SandboxBrokerService implements SandboxProvider {
     if (expectedBinary !== undefined && expectedBinary !== '' && !/^[A-Za-z0-9._-]{1,64}$/.test(expectedBinary)) {
       throw new BrokerError('invalid_request', 'expectedBinary must be a simple executable name')
     }
-    const nextSpec: SandboxSpec = { ...record.spec, image }
+    const explicitAgentImagePin = input.agentImage === undefined ? undefined : normalizeAgentImagePin(input.agentImage)
+    const agentImagePin = explicitAgentImagePin
+      ?? (image === record.image ? normalizeAgentImagePin(record.spec.agentImage) : undefined)
+    const inspectedImage = await this.options.docker.inspectImage(image)
+    if (agentImagePin !== undefined && inspectedImage === undefined) {
+      throw new BrokerError('invalid_request', `image is not available locally for identity pinning: ${image}`)
+    }
+    const resolvedAgentImage = inspectedImage === undefined
+      ? undefined
+      : agentImageMetadataOf({
+          imageId: inspectedImage.imageId,
+          ...(inspectedImage.repoDigests.length === 0 ? {} : { imageDigest: inspectedImage.repoDigests[0] }),
+          labels: inspectedImage.labels,
+        })
+    const imagePinIssues = agentImagePinIssues(agentImagePin, resolvedAgentImage)
+    if (imagePinIssues.length > 0) {
+      throw new BrokerError('invalid_request', `agent image identity check failed: ${imagePinIssues.join('; ')}`)
+    }
+    const nextSpec: SandboxSpec = {
+      ...specWithoutAgentImage(record.spec),
+      image,
+      ...(agentImagePin === undefined ? {} : { agentImage: agentImagePin }),
+    }
     const command = assertCommand(nextSpec.command)
     const hostMounts = await resolveHostMounts(nextSpec.hostMounts, record.paths.scratch, this.options.homeDir ?? homedir())
     const state = await this.options.docker.inspect(record.containerName)
@@ -1148,6 +1333,7 @@ export class SandboxBrokerService implements SandboxProvider {
         ...record,
         image: nextSpec.image,
         spec: nextSpec,
+        ...(resolvedAgentImage === undefined ? {} : { agentImage: resolvedAgentImage }),
         updatedAt: now,
       }
       this.registry = {
@@ -1160,6 +1346,9 @@ export class SandboxBrokerService implements SandboxProvider {
         name,
         image: nextSpec.image,
         ...(expectedBinary === undefined ? {} : { expectedBinary }),
+        ...(resolvedAgentImage?.imageId === undefined ? {} : { agentImageId: resolvedAgentImage.imageId }),
+        ...(resolvedAgentImage?.agentVersion === undefined ? {} : { agentImageVersion: resolvedAgentImage.agentVersion }),
+        ...(agentImagePin === undefined ? {} : { agentImagePinned: true }),
         ...(record.modelProxyCapabilityId === undefined ? {} : { capabilityId: record.modelProxyCapabilityId }),
       }, now)
       if (oldRenamed) {
@@ -1754,6 +1943,17 @@ export class SandboxBrokerService implements SandboxProvider {
       status: mapStatus(inspect),
       networkMode: record.spec.networkMode,
       image: record.image,
+      ...(record.agentImage?.imageDigest === undefined && record.agentImage?.imageId === undefined
+        ? {}
+        : { imageDigest: record.agentImage.imageDigest ?? record.agentImage.imageId }),
+      ...(record.agentImage === undefined
+        ? {}
+        : {
+            agentImage: {
+              ...record.agentImage,
+              ...(record.spec.agentImage === undefined ? {} : { pinned: true }),
+            },
+          }),
       createdAt: record.createdAt,
       ...(inspect.startedAt === undefined ? {} : { startedAt: inspect.startedAt }),
       ...(inspect.error !== undefined
