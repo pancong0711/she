@@ -25,6 +25,14 @@
 
 如果用户选择的是自定义镜像而不是 recipe base，则不会自动覆盖，仍会显示 binary 缺失错误。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.61-companion.1
+target:  f8d4492329d6c493576d1f3d04f8dff458f3f448
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text
