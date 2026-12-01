@@ -26,6 +26,15 @@ Sandbox 卡片新增“诊断 / 修复”面板：
 
 网络丢失、主容器缺失、镜像丢失等情况会明确提示需要重建 sandbox，不会伪造修复成功。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.62-companion.1
+target:  44f3820
+Pages:   deployed / online SHA verified
+PWA:     diagnostics / repair panel verified
+```
+
 ## 发布产物
 
 ```text

@@ -24,6 +24,14 @@ POST /v1/sandboxes/:name/repair
 
 `@she/client` 新增 `diagnostics()` 与 `repair()`。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.3.43-core.1
+target:  44f3820
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text
