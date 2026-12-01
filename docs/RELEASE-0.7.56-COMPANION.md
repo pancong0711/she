@@ -58,6 +58,17 @@ POST /v1/sandboxes/:name/model-proxy/detach
   - 仅当关联 sandbox 都已停止，PWA 会自动 detach 后删除；
   - 有 running sandbox 时阻止删除并要求先停止或改配。
 
+## 发布状态
+
+```text
+companion release: https://github.com/pancong0711/she/releases/tag/v0.7.56-companion.1
+core release:      https://github.com/pancong0711/she/releases/tag/v0.3.40-core.1
+target commit:     89695041a27077c4b42991dd050a3f9ad80c1a48
+Pages manifests:   deployed
+online SHA:        companion/core verified
+PWA asset:         OpenCode Go URL / lastError / detached verified
+```
+
 ## 发布产物
 
 ```text

@@ -42,6 +42,14 @@ detach 会：
 
 `SandboxView.lastError` 暴露容器退出码/错误/OOM 等 metadata，帮助诊断 agent binary 缺失导致的 stopped。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.3.40-core.1
+target:  89695041a27077c4b42991dd050a3f9ad80c1a48
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text
