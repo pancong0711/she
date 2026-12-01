@@ -224,6 +224,13 @@ export interface SandboxAgentRecipe {
   readonly install: SandboxAgentRecipeCommand
   readonly verify: SandboxAgentRecipeCommand
   readonly bootstrap: SandboxAgentRecipeCommand
+  readonly smoke: SandboxAgentRecipeCommand
+  readonly modelProxySupport: {
+    readonly mode: 'managed-config' | 'environment' | 'unsupported'
+    readonly detail: string
+  }
+  readonly imageBuildNetwork: readonly string[]
+  readonly imageBuildWarning?: string
   readonly runtime?: {
     readonly kind: string
     readonly mode?: 'http' | 'command'

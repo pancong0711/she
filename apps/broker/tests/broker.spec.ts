@@ -118,6 +118,7 @@ class FakeDocker implements DockerRuntime {
             'she.agent.version': '2.4.2',
             'she.agent.package': '@opencode/cli',
             'she.agent.runtime': 'opencode',
+            'she.agent.model-proxy': 'managed-config',
             'she.agent.model-proxy-compatible': 'true',
             'she.agent.build-schema': '1',
             'she.agent.base-image': 'node:24-bookworm',
@@ -420,6 +421,10 @@ describe('sandbox broker service', () => {
     expect(docker.containers.get('she-sbx-auto-proxy')?.environment).toMatchObject({
       SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
       SHE_MODEL_PROXY_API_KEY: 'she-sidecar-managed',
+      OPENAI_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
+      OPENAI_API_KEY: 'she-sidecar-managed',
+      DEEPSEEK_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
+      DEEPSEEK_API_KEY: 'she-sidecar-managed',
       SHE_MODEL_PROXY_PROVIDER: 'openai',
       SHE_MODEL_PROXY_CREDENTIAL_ID: 'openai-main',
     })
@@ -665,6 +670,7 @@ describe('sandbox broker service', () => {
         imageId: 'sha256:test-agent-image',
         agentId: 'opencode',
         agentVersion: '2.4.2',
+        modelProxyMode: 'managed-config',
         modelProxyCompatible: true,
         buildSchema: 1,
       },

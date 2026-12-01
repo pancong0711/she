@@ -12,6 +12,11 @@ describe('sandbox agent recipes', () => {
       expect(item.install.command[0]).toBe('sh')
       expect(item.install.command[1]).toBe('-lc')
       expect(item.install.command[2]).toContain('/home/agent/.local')
+      expect(item.install.command[2]).toContain('npm install --help')
+      expect(item.install.command[2]).toContain(`--allow-scripts=${item.packageName}`)
+      expect(item.smoke.command[0]).toBe(item.binary)
+      expect(item.smoke.command).toContain('--version')
+      expect(item.modelProxySupport.mode).toMatch(/^(managed-config|environment|unsupported)$/)
       if (item.runtime === undefined) {
         expect(item.bootstrap.command[2]).toContain('exec sleep infinity')
       } else {

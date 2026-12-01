@@ -114,9 +114,16 @@ export interface ModelProxyBinding {
 }
 
 export function modelProxyEnvironment(input: ModelProxyBinding): Readonly<Record<string, string>> {
+  // These are non-secret placeholders. The sidecar replaces the Authorization
+  // header with the opaque capability token; neither the provider key nor the
+  // capability token is ever present in the sandbox environment.
   return {
     SHE_MODEL_PROXY_BASE_URL: input.endpoint,
     SHE_MODEL_PROXY_API_KEY: 'she-sidecar-managed',
+    OPENAI_BASE_URL: input.endpoint,
+    OPENAI_API_KEY: 'she-sidecar-managed',
+    DEEPSEEK_BASE_URL: input.endpoint,
+    DEEPSEEK_API_KEY: 'she-sidecar-managed',
     ...(input.provider === undefined ? {} : { SHE_MODEL_PROXY_PROVIDER: input.provider }),
     ...(input.credentialId === undefined ? {} : { SHE_MODEL_PROXY_CREDENTIAL_ID: input.credentialId }),
   }

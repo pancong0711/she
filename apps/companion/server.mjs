@@ -29,6 +29,7 @@ import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, w
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
+import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
 import { installedVersionsFor, readAgentVersionRegistry, recordAgentInstall, resolveSandboxAgentVersion } from './sandbox-agent-versions.mjs'
 import { defaultSheHomePointerPath, resolveShePaths } from './paths.mjs'
 import { migrateSheHome, planSheHomeMigration } from './home-migration.mjs'
@@ -1445,65 +1446,24 @@ async function updatesStatus() {
   }
 }
 
-function validateAgentImageBuildInput(input) {
-  const agentId = String(input?.agentId ?? '').trim()
-  const version = String(input?.version ?? '').trim()
-  const baseImage = String(input?.baseImage ?? '').trim()
-  const requestedTag = String(input?.tag ?? '').trim()
-  const noCache = input?.noCache === true
-  if (input?.noCache !== undefined && typeof input.noCache !== 'boolean') throw new Error('noCache must be a boolean')
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(agentId)) throw new Error('agentId is invalid')
-  if (!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.test(version)) throw new Error('agent version is invalid')
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(baseImage)) throw new Error('baseImage is invalid')
-  const recipe = sandboxAgentRecipeCatalog().find(item => item.id === agentId)
-  if (recipe === undefined) throw new Error(`unknown agent recipe: ${agentId}`)
-  const defaultTag = `she-agent-${agentId}:${version.replace(/[^A-Za-z0-9_.-]/g, '-')}`
-  const tag = requestedTag === '' ? defaultTag : requestedTag
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(tag)) throw new Error('image tag is invalid')
-  return { agentId, version, baseImage, tag, recipe, noCache }
-}
-
 async function executeAgentImageBuild(job) {
-  const { agentId, version, baseImage, tag, recipe, noCache } = validateAgentImageBuildInput(job.input)
-  const script = [
-    'set -eu',
-    'export HOME=/home/agent',
-    'export PATH="/home/agent/.local/bin:$PATH"',
-    `export NPM_CONFIG_PREFIX="/home/agent/.agents/${agentId}/${version}"`,
-    'export NPM_CONFIG_REGISTRY="${NPM_CONFIG_REGISTRY:-https://registry.npmmirror.com/}"',
-    'mkdir -p /home/agent/.local/bin /home/agent/.config /home/agent/.local/share /home/agent/.agents /cache/npm',
-    `PREFIX="/home/agent/.agents/${agentId}/${version}"`,
-    'rm -rf "$PREFIX"',
-    'mkdir -p "$PREFIX"',
-    `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn ${recipe.packageName}@${version}`,
-    `ln -sfn "$PREFIX/bin/${recipe.binary}" "/home/agent/.local/bin/${recipe.binary}"`,
-    `ln -sfn "$PREFIX" "/home/agent/.agents/${agentId}/current"`,
-    `command -v ${recipe.binary}`,
-    '',
-  ].join('\n')
-  const encoded = Buffer.from(script, 'utf8').toString('base64')
-  const dockerfile = [
-    `FROM ${baseImage}`,
-    'ENV HOME=/home/agent',
-    'ENV PATH=/home/agent/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-    'ENV NPM_CONFIG_PREFIX=/home/agent/.local',
-    'ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/',
-    'RUN mkdir -p /home/agent/.local /home/agent/.config /home/agent/.local/share /home/agent/.agents /cache/npm',
-    `RUN echo '${encoded}' | base64 -d > /tmp/she-agent-install.sh && sh /tmp/she-agent-install.sh && rm -f /tmp/she-agent-install.sh`,
-    'LABEL she.agent.id=' + agentId,
-    'LABEL she.agent.version=' + version,
-    'LABEL she.agent.binary=' + recipe.binary,
-    'LABEL she.agent.package=' + recipe.packageName,
-    'LABEL she.agent.runtime=' + (recipe.runtime?.kind ?? 'install-only'),
-    'LABEL she.agent.model-proxy-compatible=true',
-    'LABEL she.agent.build-schema=1',
-    'LABEL she.agent.base-image=' + baseImage,
-    'CMD ["sleep", "infinity"]',
-    '',
-  ].join('\n')
+  const { baseImage, tag, recipe, noCache } = validateAgentImageBuildInput(job.input)
+  const metadata = agentImageBuildLabelMetadata(recipe)
+  const dockerfile = agentImageDockerfile(recipe, baseImage)
+  const installScript = agentImageInstallScript(recipe)
   const contextDir = await mkdtemp(join(paths.home, '.agent-image-'))
   try {
-    await writeFile(join(contextDir, 'Dockerfile'), dockerfile, { mode: 0o600 })
+    await Promise.all([
+      writeFile(join(contextDir, 'Dockerfile'), dockerfile, { mode: 0o600 }),
+      writeFile(join(contextDir, 'she-agent-install.sh'), installScript, { mode: 0o600 }),
+    ])
+    appendJobEvent(job, {
+      type: 'system',
+      text: `agent image recipe: ${metadata.agentId}@${metadata.agentVersion}; binary=${metadata.binary}; model-proxy=${metadata.modelProxy}; smoke=${recipe.smoke.command.join(' ')}`,
+    })
+    if (recipe.imageBuildWarning !== undefined) {
+      appendJobEvent(job, { type: 'system', text: `warning: ${recipe.imageBuildWarning}` })
+    }
     const inspect = await captureCommand(undefined, 'docker', ['image', 'inspect', baseImage])
     if (!inspect.ok) {
       appendJobEvent(job, { type: 'system', text: `base image not local; pulling ${baseImage}` })
@@ -1519,24 +1479,29 @@ async function executeAgentImageBuild(job) {
     ])
     job.exitCode = build.code
     if (build.ok) {
-      appendJobEvent(job, { type: 'system', text: `build completed; verifying ${recipe.binary} inside ${tag}` })
-      const verify = await runCommand(job, 'docker', [
-        'run', '--rm', '--pull=never', '--network', 'none', '--read-only',
-        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-        '--entrypoint', 'sh', tag, '-lc', `command -v ${recipe.binary}`,
-      ])
+      appendJobEvent(job, {
+        type: 'system',
+        text: `build completed; verifying command -v and smoke command inside ${tag} with writable /tmp and explicit Agent PATH`,
+      })
+      const verify = await runCommand(job, 'docker', agentImageVerifyArgs(tag, recipe))
       if (!verify.ok) {
         job.exitCode = 1
         appendJobEvent(job, {
           type: 'system',
-          text: `image verification failed: ${recipe.binary} was not found in ${tag}; inspect build logs above`,
+          text: `image verification failed: ${recipe.binary} could not be executed in ${tag}; inspect the command output above. `
+            + 'The verification uses an explicit /home/agent/.local/bin PATH, so Debian /etc/profile PATH resets do not cause false negatives.',
         })
         return
       }
       const imageId = await captureCommand(undefined, 'docker', ['image', 'inspect', '--format', '{{.Id}}', tag])
       appendJobEvent(job, {
         type: 'system',
-        text: `agent image ready: ${tag}${imageId.ok && imageId.stdout.trim() !== '' ? ` (${imageId.stdout.trim()})` : ''}; select this image with the preinstalled-Agent checkbox`,
+        text: `agent image ready: ${tag}${imageId.ok && imageId.stdout.trim() !== '' ? ` (${imageId.stdout.trim()})` : ''}; binary and smoke command verified; select this image with the preinstalled-Agent checkbox`,
+      })
+    } else {
+      appendJobEvent(job, {
+        type: 'system',
+        text: `build failed for ${tag}; check npm/network output above${recipe.imageBuildWarning === undefined ? '' : `. ${recipe.imageBuildWarning}`}`,
       })
     }
   } finally {

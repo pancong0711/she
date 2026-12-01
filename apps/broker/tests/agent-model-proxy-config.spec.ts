@@ -231,6 +231,47 @@ describe('agent model proxy config writers', () => {
     })).resolves.toMatchObject({ status: 'skipped' })
     await expect(configureAgentForModelProxy({
       homeRoot: root, agentKind: 'dsh', endpoint: 'http://proxy/v1', allowedModels: ['deepseek-test'],
-    })).resolves.toMatchObject({ status: 'unsupported', agentKind: 'dsh' })
+    })).resolves.toMatchObject({ status: 'skipped', agentKind: 'dsh' })
+  })
+
+  it('writes a Kimi config.toml with an env-key provider and preserves an existing config', async () => {
+    const root = await home()
+    const first = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'kimi', endpoint: 'http://proxy/v1', allowedModels: ['kimi-test'],
+    })
+    expect(first).toMatchObject({ status: 'configured', agentKind: 'kimi' })
+    const path = join(root, '.kimi-code', 'config.toml')
+    const text = await readFile(path, 'utf8')
+    expect(text).toContain('default_model = "she-proxy/kimi-test"')
+    expect(text).toContain('[providers.she-proxy]')
+    expect(text).toContain('api_key_env = "SHE_MODEL_PROXY_API_KEY"')
+    expect(text).toContain('base_url = "http://proxy/v1"')
+    expect(text).not.toContain('sk-')
+    await writeFile(path, 'custom = true\n', { mode: 0o600 })
+    const second = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'kimi-code', endpoint: 'http://proxy/v2', allowedModels: ['kimi-test'],
+    })
+    expect(second.status).toBe('preserved')
+    expect(await readFile(path, 'utf8')).toBe('custom = true\n')
+  })
+
+  it('merges a Pi models.json provider without touching other providers', async () => {
+    const root = await home()
+    const path = join(root, '.pi', 'agent', 'models.json')
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, JSON.stringify({ providers: { custom: { baseUrl: 'https://custom/v1', api: 'openai-completions', apiKey: 'CUSTOM_KEY', models: [{ id: 'custom-model' }] } } }), { mode: 0o600 })
+    const result = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'pi', endpoint: 'http://proxy/v1', allowedModels: ['gpt-test', 'gpt-mini'],
+    })
+    expect(result).toMatchObject({ status: 'merged', agentKind: 'pi' })
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as Record<string, any>
+    expect(parsed.providers.custom.models).toEqual([{ id: 'custom-model' }])
+    expect(parsed.providers['she-proxy']).toEqual({
+      baseUrl: 'http://proxy/v1',
+      api: 'openai-completions',
+      apiKey: 'SHE_MODEL_PROXY_API_KEY',
+      models: [{ id: 'gpt-test', name: 'gpt-test' }, { id: 'gpt-mini', name: 'gpt-mini' }],
+    })
+    expect(JSON.stringify(parsed)).not.toContain('sk-')
   })
 })

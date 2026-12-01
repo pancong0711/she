@@ -72,7 +72,10 @@ PWA / CLI / Gateway
 - Agent 安装状态检测与按钮隐藏；
 - agent runtime metadata；
 - 预构建镜像声明 `she.agent.*` 构建元数据，broker agent-check 返回 image ID/Agent 版本/兼容性；
-- 已停止 egress sandbox → model-proxy 的安全替换流程，保留 home/cache/workspace 与已安装 Agent。
+- 已停止 egress sandbox → model-proxy 的安全替换流程，保留 home/cache/workspace 与已安装 Agent；
+- Agent 镜像构建 PATH/login-shell 假阴性修复，验证改为显式 PATH + writable HOME + 真实 `--version` smoke；
+- npm postinstall 受控 `--allow-scripts`、Kimi/Pi model-proxy provider writers、OpenAI/DeepSeek env aliases；
+- real-Docker Agent image matrix：opencode/dsh/pi/kimi/qwen/zcode；Hermes/ZCode 限制明确化。
 
 后续：
 

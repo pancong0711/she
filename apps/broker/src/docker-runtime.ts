@@ -308,7 +308,11 @@ export class DockerCliRuntime implements DockerRuntime {
       await this.run([
         'run', '--rm', '--pull=never', '--network', 'none', '--read-only',
         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-        '--entrypoint', 'sh', image, '-lc', `command -v ${binary} >/dev/null 2>&1`,
+        '--entrypoint', 'sh', image, '-lc',
+        // Official Debian/Node images reset PATH in /etc/profile for login
+        // shells. Re-export the Agent install path so this is a binary probe,
+        // not a false negative caused by shell startup files.
+        `export PATH="/home/agent/.local/bin:$PATH"; command -v ${binary} >/dev/null 2>&1`,
       ], 60_000)
       return { available: true, ...(imageId === undefined ? {} : { imageId }), ...(labels === undefined ? {} : { labels }) }
     } catch (error) {

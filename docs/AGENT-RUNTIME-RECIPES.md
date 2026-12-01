@@ -135,6 +135,13 @@ exec sleep infinity
 
 生产级方案仍应把同样的安装步骤固化到 Docker image，并锁定 image digest。
 
+当前预构建镜像构建器已在实际 PWA/companion 中实现。以下细节是本轮审计后修正的：
+
+- 验证容器必须显式 `export PATH=/home/agent/.local/bin:$PATH`，否则 Debian / Node 官方镜像的登录 shell `/etc/profile` 会重置 PATH，产生“binary 不存在”的假阴性；
+- 验证不仅执行 `command -v`，还会用可写 `HOME=/tmp` 执行 `<binary> --version`；
+- npm 11+ 默认可能跳过包生命周期脚本，安装脚本会特性检测并只对受审 recipe 包启用 `--allow-scripts`；
+- 不可只依赖 `command -v`；Hermes 与 ZCode 有额外运行时/网络限制，见 `docs/AGENT-IMAGE-BUILD.md`。
+
 ## 5. 预构建镜像示例
 
 ```dockerfile

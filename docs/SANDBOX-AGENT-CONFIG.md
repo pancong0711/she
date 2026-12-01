@@ -178,7 +178,10 @@ https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
 - 创建表单提供“构建预装 <binary> 的本地镜像”按钮（egress 和 model-proxy 模式均可用）；若勾选预装但镜像仍是 recipe base image，点击创建也会自动构建；
   在 Docker build 中安装固定版本 Agent，生成 `she-agent-<kind>:<version>` 本地镜像，并自动切换到“预装 Agent”模式；
 - 构建日志通过 companion job events 流式显示；
-- build 成功后 companion 会再用一个无网络、只读容器验证 binary，并输出 image ID；验证失败则 job 失败；
+- build 成功后 companion 会再用一个无网络、只读容器、显式 Agent PATH 和可写 `/tmp` 验证 binary 并执行 `<binary> --version`，然后输出 image ID；验证失败则 job 失败；
+- 验证命令不会再被 Debian/Node 镜像 `/etc/profile` 的 PATH 重置误判；
+- 只对受审 recipe 包启用 npm `--allow-scripts`，避免 npm 11+ 跳过必要的 postinstall；
+- 各 Agent 的 model-proxy 配置支持矩阵与 Hermes/ZCode 限制见 `docs/AGENT-IMAGE-BUILD.md`；
 - 创建表单也提供“检查当前镜像的 Agent”按钮，可手动验证任意已存在的镜像；
 - PWA 使用 recipe 的 runtime command 启动 agent，而不是运行 bootstrap installer；
 - 如果镜像中没有该 binary，Agent 诊断和健康检查会失败，不会误报安装成功。

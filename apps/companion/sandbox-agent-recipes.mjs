@@ -16,7 +16,11 @@ function installScript(recipe) {
     `PREFIX=/home/agent/.agents/${recipe.id}/${recipe.version}`,
     'rm -rf "$PREFIX"',
     'mkdir -p "$PREFIX"',
-    `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn ${recipe.packageName}@${recipe.version}`,
+    'ALLOW_SCRIPTS_ARG=""',
+    'if npm install --help 2>/dev/null | grep -q -- "--allow-scripts"; then',
+    `  ALLOW_SCRIPTS_ARG="--allow-scripts=${recipe.packageName}"`,
+    'fi',
+    `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
     `ln -sfn "$PREFIX/bin/${recipe.binary}" /home/agent/.local/bin/${recipe.binary}`,
     `ln -sfn "$PREFIX" /home/agent/.agents/${recipe.id}/current`,
     `command -v ${recipe.binary}`,
@@ -71,6 +75,16 @@ function recipe(input) {
         command: input.runtime.command,
       },
     }),
+    smoke: {
+      command: [input.binary, ...(input.smokeArgs ?? ['--version'])],
+      timeoutMs: input.smokeTimeoutMs ?? 30_000,
+    },
+    modelProxySupport: input.modelProxySupport ?? {
+      mode: 'unsupported',
+      detail: 'No reviewed model-proxy provider config writer for this agent yet.',
+    },
+    imageBuildNetwork: input.imageBuildNetwork ?? ['npm registry'],
+    ...(input.imageBuildWarning === undefined ? {} : { imageBuildWarning: input.imageBuildWarning }),
     exampleCommand: input.exampleCommand,
   }
 }
@@ -90,6 +104,8 @@ export const SANDBOX_AGENT_RECIPES = [
       '模型 provider、API key 和 OpenCode 配置仍需在该 sandbox 的 /home/agent 中配置。',
     ],
     knownVersions: ['2.4.2', '2.3.2', '2.4.1', '2.4.0'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Writes providers.she-proxy with SHE_MODEL_PROXY_API_KEY.' },
+    smokeArgs: ['--version'],
     runtime: {
       kind: 'opencode',
       mode: 'http',
@@ -113,6 +129,8 @@ export const SANDBOX_AGENT_RECIPES = [
       '当前 recipe 使用 node:24-bookworm，若镜像内 Node 低于 24.9 会在安装时失败。',
     ],
     capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: false },
+    modelProxySupport: { mode: 'environment', detail: 'Sets OpenAI/DeepSeek-compatible SHE proxy environment aliases; profile-specific model routing may still need a user patch.' },
+    smokeArgs: ['--version'],
     runtime: {
       kind: 'dsh',
       mode: 'command',
@@ -132,7 +150,11 @@ export const SANDBOX_AGENT_RECIPES = [
       '首次安装或首次启动可能耗时 1–2 分钟并访问 GitHub。',
       'Hermes 的 profile、模型 API key 和审批配置仍需在容器内单独配置。',
     ],
-    timeoutMs: 300_000,
+    timeoutMs: 900_000,
+    modelProxySupport: { mode: 'unsupported', detail: 'Hermes provisioning downloads uv and the upstream checkout from GitHub on first use; a model-proxy sandbox cannot bootstrap this without network. Use an egress sandbox then convert, or provide a fully provisioned custom image.' },
+    imageBuildNetwork: ['npm registry', 'github.com', 'GitHub Releases (uv)', 'PyPI via uv'],
+    imageBuildWarning: 'Hermes npm postinstall downloads uv from GitHub Releases and clones NousResearch/hermes-agent. Build only on a host with reliable GitHub access; otherwise install in an egress sandbox and convert it to model-proxy.',
+    smokeArgs: ['--version'],
     exampleCommand: 'hermes --help',
   }),
   recipe({
@@ -147,6 +169,8 @@ export const SANDBOX_AGENT_RECIPES = [
       'Pi 的模型 provider/API key 仍需在容器内配置。',
       '当前 recipe 只安装 CLI，不自动启动 agent 进程。',
     ],
+    modelProxySupport: { mode: 'managed-config', detail: 'Writes ~/.pi/agent/models.json provider she-proxy using SHE_MODEL_PROXY_API_KEY.' },
+    smokeArgs: ['--version'],
     exampleCommand: 'pi --help',
   }),
   recipe({
@@ -163,6 +187,8 @@ export const SANDBOX_AGENT_RECIPES = [
       '当前 recipe 只完成安装/验证；Kimi Code 的 session/prompt adapter 尚未接入，不能作为 Chat/Task target。',
     ],
     knownVersions: ['2.8.1', '2.8.0', '2.7.3'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Creates a new ~/.kimi-code/config.toml provider she-proxy with api_key_env=SHE_MODEL_PROXY_API_KEY; existing config is preserved.' },
+    smokeArgs: ['--version'],
     exampleCommand: 'kimi --version',
   }),
   recipe({
@@ -180,6 +206,8 @@ export const SANDBOX_AGENT_RECIPES = [
       '模型发现尚未实现，新 session 使用 agent 自身默认模型；可配置非 secret model override。',
     ],
     knownVersions: ['0.29.1', '0.29.0', '0.28.1'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Merges modelProviders.openai and selectedType=openai into ~/.qwen/settings.json.' },
+    smokeArgs: ['--version'],
     runtime: {
       kind: 'qwen-code',
       mode: 'command',
@@ -202,11 +230,15 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     runtimeStatus: 'bridge-only',
     knownVersions: ['0.98.0', '0.97.0', '0.96.4'],
+    modelProxySupport: { mode: 'unsupported', detail: 'zcode-acp is only a bridge. It requires an external ZCode runtime and ZCode credentials; it is not a standalone model-proxy agent image.' },
+    imageBuildNetwork: ['npm registry', 'external ZCode runtime required at runtime'],
+    imageBuildWarning: 'The built image contains only the zcode-acp bridge, not the ZCode agent runtime. Do not treat it as a complete preinstalled Agent.',
+    smokeArgs: ['--version'],
     exampleCommand: 'zcode-acp --help',
   }),
 ]
 
-export function sandboxAgentRecipeCatalog() {  return SANDBOX_AGENT_RECIPES.map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, runtimeStatus, capabilities, knownVersions, install, verify, bootstrap, runtime, exampleCommand }) => ({
+export function sandboxAgentRecipeCatalog() {  return SANDBOX_AGENT_RECIPES.map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, runtimeStatus, capabilities, knownVersions, install, verify, bootstrap, smoke, modelProxySupport, imageBuildNetwork, imageBuildWarning, runtime, exampleCommand }) => ({
     schema,
     id,
     label,
@@ -224,6 +256,10 @@ export function sandboxAgentRecipeCatalog() {  return SANDBOX_AGENT_RECIPES.map(
     install,
     verify,
     bootstrap,
+    smoke,
+    modelProxySupport,
+    imageBuildNetwork,
+    ...(imageBuildWarning === undefined ? {} : { imageBuildWarning }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(exampleCommand === undefined ? {} : { exampleCommand }),
   }))

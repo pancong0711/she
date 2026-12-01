@@ -331,6 +331,7 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(labels['she.agent.version'] === undefined ? {} : { agentVersion: labels['she.agent.version'] }),
       ...(labels['she.agent.package'] === undefined ? {} : { packageName: labels['she.agent.package'] }),
       ...(labels['she.agent.runtime'] === undefined ? {} : { runtimeKind: labels['she.agent.runtime'] }),
+      ...(labels['she.agent.model-proxy'] === undefined ? {} : { modelProxyMode: labels['she.agent.model-proxy'] }),
       ...(labels['she.agent.model-proxy-compatible'] === undefined ? {} : { modelProxyCompatible: labels['she.agent.model-proxy-compatible'] === 'true' }),
       ...(() => {
         if (labels['she.agent.build-schema'] === undefined) return {}

@@ -622,7 +622,8 @@ async function checkSelectedAgentImage(): Promise<void> {
       ? ' · 未声明 SHE 构建元数据（可能是外部/手工镜像）'
       : ` · ${metadata.agentId ?? recipe.id}@${metadata.agentVersion ?? '?'}`
         + `${metadata.imageId === undefined ? '' : ` · ${metadata.imageId.slice(0, 19)}…`}`
-        + `${metadata.modelProxyCompatible === true ? ' · model-proxy compatible' : ''}`
+        + `${metadata.modelProxyMode === undefined ? '' : ` · model-proxy ${metadata.modelProxyMode}`}`
+        + `${metadata.modelProxyCompatible === true ? ' · compatible' : ''}`
     agentImageCheckMessage.value = result.available
       ? `${image} 中已找到 ${recipe.binary}${provenance}${result.detail === undefined ? '' : ` · ${result.detail}`}`
       : `${image} 中没有找到 ${recipe.binary}${provenance}${result.detail === undefined ? '' : ` · ${result.detail}`}`
@@ -1196,6 +1197,9 @@ onBeforeUnmount(() => {
                   <p v-if="preinstalledAgentNeedsBuild" class="warn-text small-note">
                     当前镜像仍是 recipe base，不包含 Agent。点击创建时会先自动构建预装镜像。
                   </p>
+                  <p v-if="selectedSandboxAgentRecipe.imageBuildWarning" class="warn-text small-note">
+                    {{ selectedSandboxAgentRecipe.imageBuildWarning }}
+                  </p>
                   <p v-if="agentImageBuildMessage" class="muted small-note">{{ agentImageBuildMessage }}</p>
                   <pre v-if="agentImageBuildLines.length > 0" class="small-note"><code>{{ agentImageBuildLines.slice(-12).join('\n') }}</code></pre>
                 </div>
@@ -1240,6 +1244,9 @@ onBeforeUnmount(() => {
               <p><b>{{ selectedSandboxAgentRecipe.label }}</b> · <code>{{ selectedSandboxAgentRecipe.packageName }}@{{ selectedSandboxAgentRecipe.version }}</code></p>
               <p>{{ selectedSandboxAgentRecipe.description }}</p>
               <div class="job-actions">
+                <span :class="['pill', selectedSandboxAgentRecipe.modelProxySupport.mode === 'unsupported' ? 'failed' : selectedSandboxAgentRecipe.modelProxySupport.mode === 'environment' ? 'warn' : 'succeeded']">
+                  {{ selectedSandboxAgentRecipe.modelProxySupport.mode === 'managed-config' ? 'model-proxy managed config' : selectedSandboxAgentRecipe.modelProxySupport.mode === 'environment' ? 'model-proxy env only' : 'model-proxy unsupported' }}
+                </span>
                 <span :class="['pill', selectedSandboxAgentRecipe.capabilities.chatRoutable ? 'succeeded' : 'warn']">
                   {{ selectedSandboxAgentRecipe.capabilities.chatRoutable ? 'Chat/Task routable' : 'install-only' }}
                 </span>
@@ -1252,6 +1259,15 @@ onBeforeUnmount(() => {
               </div>
               <p v-if="!selectedSandboxAgentRecipe.capabilities.chatRoutable" class="warn-text small-note">
                 该 recipe 目前只安装/验证 CLI。SHE 还没有这个 agent 的 AgentRuntimeDriver，因此不会进入 Agent Registry，也不能在 Chat/Task 中选择。
+              </p>
+              <p :class="selectedSandboxAgentRecipe.modelProxySupport.mode === 'unsupported' ? 'warn-text small-note' : 'muted small-note'">
+                <b>Model proxy:</b> {{ selectedSandboxAgentRecipe.modelProxySupport.detail }}
+              </p>
+              <p class="muted small-note">
+                镜像构建联网需求：{{ selectedSandboxAgentRecipe.imageBuildNetwork.join('、') }}。镜像不包含 host API key、capability token 或 provider secret。
+              </p>
+              <p v-if="selectedSandboxAgentRecipe.imageBuildWarning" class="warn-text small-note">
+                {{ selectedSandboxAgentRecipe.imageBuildWarning }}
               </p>
               <p class="muted small-note">版本目录：<code>/home/agent/.agents/{{ selectedSandboxAgentRecipe.id }}/&lt;version&gt;</code>；当前链接：<code>/home/agent/.local/bin/{{ selectedSandboxAgentRecipe.binary }}</code>。创建后可在 Sandboxes 卡片里执行验证命令。</p>
               <ul>

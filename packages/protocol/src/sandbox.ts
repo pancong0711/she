@@ -277,6 +277,7 @@ export interface SandboxAgentImageMetadataView {
   readonly agentVersion?: string
   readonly packageName?: string
   readonly runtimeKind?: string
+  readonly modelProxyMode?: string
   readonly modelProxyCompatible?: boolean
   readonly buildSchema?: number
   readonly baseImage?: string
