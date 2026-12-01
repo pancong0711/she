@@ -40,6 +40,10 @@ import type {
   StoreIntegrityReportView,
   StoreTransactionStatsView,
   StoreBackupResultView,
+  ModelCredentialMetadataView,
+  ModelProxyCapabilityView,
+  IssueModelProxyCapabilityRequest,
+  IssueModelProxyCapabilityResult,
   RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
@@ -142,6 +146,10 @@ export interface ControlPlaneServerOptions {
   readonly storeIntegrity?: () => StoreIntegrityReportView | Promise<StoreIntegrityReportView>
   readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
   readonly backupStore?: () => StoreBackupResultView | Promise<StoreBackupResultView>
+  readonly modelCredentials?: () => readonly ModelCredentialMetadataView[] | Promise<readonly ModelCredentialMetadataView[]>
+  readonly modelProxyCapabilities?: () => readonly ModelProxyCapabilityView[] | Promise<readonly ModelProxyCapabilityView[]>
+  readonly issueModelProxyCapability?: (input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>
+  readonly revokeModelProxyCapability?: (capabilityId: string) => boolean | Promise<boolean>
 }
 
 const SYSTEM_CLOCK: Clock = { now: () => Date.now() }
@@ -350,6 +358,10 @@ export class ControlPlaneServer {
   private readonly storeIntegrity: (() => StoreIntegrityReportView | Promise<StoreIntegrityReportView>) | undefined
   private readonly storeStats: (() => StoreTransactionStatsView | Promise<StoreTransactionStatsView>) | undefined
   private readonly backupStore: (() => StoreBackupResultView | Promise<StoreBackupResultView>) | undefined
+  private readonly modelCredentials: (() => readonly ModelCredentialMetadataView[] | Promise<readonly ModelCredentialMetadataView[]>) | undefined
+  private readonly modelProxyCapabilities: (() => readonly ModelProxyCapabilityView[] | Promise<readonly ModelProxyCapabilityView[]>) | undefined
+  private readonly issueModelProxyCapability: ((input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>) | undefined
+  private readonly revokeModelProxyCapability: ((capabilityId: string) => boolean | Promise<boolean>) | undefined
   private httpServer: Server | undefined
   private readonly streams = new Set<ServerResponse>()
 
@@ -379,6 +391,10 @@ export class ControlPlaneServer {
     this.storeIntegrity = options.storeIntegrity
     this.storeStats = options.storeStats
     this.backupStore = options.backupStore
+    this.modelCredentials = options.modelCredentials
+    this.modelProxyCapabilities = options.modelProxyCapabilities
+    this.issueModelProxyCapability = options.issueModelProxyCapability
+    this.revokeModelProxyCapability = options.revokeModelProxyCapability
     if (this.eventPollIntervalMs < 1) throw new Error('eventPollIntervalMs must be positive')
     if (this.eventBatchSize < 1) throw new Error('eventBatchSize must be positive')
   }
@@ -459,6 +475,10 @@ export class ControlPlaneServer {
         ...(this.storeIntegrity === undefined ? {} : { storeIntegrity: this.storeIntegrity }),
         ...(this.storeStats === undefined ? {} : { storeStats: this.storeStats }),
         ...(this.backupStore === undefined ? {} : { backupStore: this.backupStore }),
+        ...(this.modelCredentials === undefined ? {} : { modelCredentials: this.modelCredentials }),
+        ...(this.modelProxyCapabilities === undefined ? {} : { modelProxyCapabilities: this.modelProxyCapabilities }),
+        ...(this.issueModelProxyCapability === undefined ? {} : { issueModelProxyCapability: this.issueModelProxyCapability }),
+        ...(this.revokeModelProxyCapability === undefined ? {} : { revokeModelProxyCapability: this.revokeModelProxyCapability }),
       })) return
       if (await handleGatewayRoutes(routeContext, this.handlers, {
         serverVersion: this.serverVersion,

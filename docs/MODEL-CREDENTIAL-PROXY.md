@@ -122,7 +122,42 @@ proxy 处理：
 10. 响应流式回传；
 11. 记录不含 secret 的审计 metadata。
 
-## 4. 当前实现
+## 4. Control-plane 管理 API
+
+新增：
+
+```text
+GET    /v1/admin/model-credentials
+GET    /v1/admin/model-proxy/capabilities
+POST   /v1/admin/model-proxy/capabilities
+DELETE /v1/admin/model-proxy/capabilities/:id
+```
+
+- `model-credentials` 只返回 metadata；
+- capability list 不含 token；
+- issue 响应只返回一次 opaque token；
+- revoke 按 capability id。
+
+CLI：
+
+```sh
+she proxy credentials
+she proxy list
+
+she proxy issue \
+  --sandbox sbx-main \
+  --provider openai \
+  --credential-id openai-main \
+  --upstream https://api.openai.com \
+  --ttl 1h \
+  --models gpt-5.1,gpt-5.1-mini
+
+she proxy revoke <capability-id>
+```
+
+issuing 的 token 是给 sandbox agent 的假 key，不是 provider key。
+
+## 5. 当前实现
 
 新增：
 
@@ -154,11 +189,11 @@ packages/model-proxy
 - revoke 后失效；
 - 响应不包含真实 key。
 
-## 5. 当前还未完成
+## 6. 当前还未完成
 
-### 5.1 Sandbox 网络接入
+### 6.1 Sandbox 网络接入
 
-当前 `HostModelProxy` 是一个 host-side HTTP server MVP。sandbox 不能直接访问宿主 loopback。生产部署需要：
+当前 `HostModelProxy` 是一个 host-side HTTP server MVP。sandbox 不能直接访问宿主 loopback。Control-plane 已提供 credential/capability 管理 API，但还没有把 proxy 接入 sandbox 网络。生产部署需要：
 
 ```text
 sandbox
@@ -176,7 +211,7 @@ sandbox
 - proxy 不能被 sandbox 读取进程内存或文件；
 - 默认不使用宿主 `0.0.0.0` 暴露到 LAN。
 
-### 5.2 配额与审计
+### 6.2 配额与审计
 
 还需要：
 
@@ -187,7 +222,7 @@ sandbox
 - capability 轮换；
 - proxy 重启后 capability 恢复策略。
 
-### 5.3 各 Agent 配置映射
+### 6.3 各 Agent 配置映射
 
 OpenCode/Qwen/dsh 的 provider 配置方式不同，后续统一为：
 
@@ -197,7 +232,7 @@ proxy base URL + opaque capability
 
 真实 provider auth 永远不写进 sandbox。
 
-## 6. 安全边界总结
+## 7. 安全边界总结
 
 这个方案能防：
 

@@ -20,6 +20,10 @@ import type {
   StoreTransactionStatsView,
   StoreBackupResultView,
   EventInspectorPageView,
+  ModelCredentialMetadataView,
+  ModelProxyCapabilityView,
+  IssueModelProxyCapabilityRequest,
+  IssueModelProxyCapabilityResult,
   AgentInstanceView,
   AgentRuntimeStatus,
   ArtifactListItem,
@@ -401,6 +405,26 @@ export class SheClient {
   async storeBackup(signal?: AbortSignal): Promise<StoreBackupResultView> {
     const response = await this.requestJson<unknown>('POST', '/v1/admin/store-backup', {}, signal)
     return unwrapResult<StoreBackupResultView>(response, 'store backup failed')
+  }
+
+  async modelCredentials(signal?: AbortSignal): Promise<readonly ModelCredentialMetadataView[]> {
+    const response = await this.requestJson<unknown>('GET', '/v1/admin/model-credentials', undefined, signal)
+    return unwrapResult<readonly ModelCredentialMetadataView[]>(response, 'model credential list failed')
+  }
+
+  async modelProxyCapabilities(signal?: AbortSignal): Promise<readonly ModelProxyCapabilityView[]> {
+    const response = await this.requestJson<unknown>('GET', '/v1/admin/model-proxy/capabilities', undefined, signal)
+    return unwrapResult<readonly ModelProxyCapabilityView[]>(response, 'model proxy capability list failed')
+  }
+
+  async issueModelProxyCapability(input: IssueModelProxyCapabilityRequest): Promise<IssueModelProxyCapabilityResult> {
+    const response = await this.requestJson<unknown>('POST', '/v1/admin/model-proxy/capabilities', input)
+    return unwrapResult<IssueModelProxyCapabilityResult>(response, 'model proxy capability issue failed')
+  }
+
+  async revokeModelProxyCapability(capabilityId: string): Promise<{ readonly revoked: boolean }> {
+    const response = await this.requestJson<unknown>('DELETE', `/v1/admin/model-proxy/capabilities/${encodeURIComponent(capabilityId)}`, undefined)
+    return unwrapResult<{ readonly revoked: boolean }>(response, 'model proxy capability revoke failed')
   }
 
   async shutdown(): Promise<{ readonly shuttingDown: boolean }> {

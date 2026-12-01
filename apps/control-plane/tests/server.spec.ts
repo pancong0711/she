@@ -294,6 +294,26 @@ async function harness() {
     storeIntegrity: () => ({ ok: true, checkedAt: 1_700_000_000_000, issues: [] }),
     storeStats: () => ({ total: 2, committed: 1, rolledBack: 1, slow: 0, maxDurationMs: 3 }),
     backupStore: () => ({ path: '/tmp/she-backup.db', bytes: 123, createdAt: 1_700_000_000_000 }),
+    modelCredentials: () => [{
+      id: 'openai-main', provider: 'openai', label: 'Main', backend: 'file' as const,
+      createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000,
+    }],
+    modelProxyCapabilities: () => [{
+      id: 'cap-1', sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/'],
+      allowedModels: ['gpt-test'], createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000,
+    }],
+    issueModelProxyCapability: (input) => ({
+      capability: {
+        id: 'cap-issued', sandboxName: input.sandboxName, provider: input.provider,
+        credentialId: input.credentialId, upstreamBaseUrl: input.upstreamBaseUrl,
+        allowedPathPrefixes: input.allowedPathPrefixes ?? ['/v1/'],
+        ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
+        createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000,
+      },
+      token: 'she-cap-issued-token',
+    }),
+    revokeModelProxyCapability: (capabilityId) => capabilityId === 'cap-1',
     eventPollIntervalMs: 5,
     heartbeatIntervalMs: 10_000,
     clock: { now: () => 1_700_000_000_000 },
@@ -533,6 +553,17 @@ describe('control-plane gateway.v1 server', () => {
     await expect(client.storeIntegrity()).resolves.toMatchObject({ ok: true, issues: [] })
     await expect(client.storeStats()).resolves.toMatchObject({ total: 2, committed: 1, rolledBack: 1 })
     await expect(client.storeBackup()).resolves.toMatchObject({ path: '/tmp/she-backup.db', bytes: 123 })
+  })
+
+  it('exposes model credential and proxy capability metadata', async () => {
+    const { client } = await harness()
+    await expect(client.modelCredentials()).resolves.toMatchObject([{ id: 'openai-main', provider: 'openai' }])
+    await expect(client.modelProxyCapabilities()).resolves.toMatchObject([{ id: 'cap-1', sandboxName: 'sbx-main' }])
+    await expect(client.issueModelProxyCapability({
+      sandboxName: 'sbx-new', provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: 'https://api.openai.com',
+    })).resolves.toMatchObject({ capability: { id: 'cap-issued' }, token: 'she-cap-issued-token' })
+    await expect(client.revokeModelProxyCapability('cap-1')).resolves.toMatchObject({ revoked: true })
+    await expect(client.revokeModelProxyCapability('missing')).rejects.toMatchObject({ code: 'not_found' })
   })
 
   it('inspects persisted events through the admin event route', async () => {

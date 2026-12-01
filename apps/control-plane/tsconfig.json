@@ -31,6 +31,12 @@
     },
     {
       "path": "../../packages/adapters/agent-dsh"
+    },
+    {
+      "path": "../../packages/credential-store"
+    },
+    {
+      "path": "../../packages/model-proxy"
     }
   ]
 }

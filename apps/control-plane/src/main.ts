@@ -18,6 +18,8 @@ import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
+import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
+import { ModelProxyCapabilityManager } from '@she/model-proxy'
 
 export interface ControlPlaneConfig {
   readonly socketPath: string
@@ -209,6 +211,9 @@ async function main(): Promise<void> {
     ...(brokerToken === undefined ? {} : { token: brokerToken }),
     timeoutMs: 15_000,
   })
+  const credentialStore = new FileCredentialStore(defaultCredentialRoot(process.env))
+  const modelProxyCapabilities = new ModelProxyCapabilityManager()
+
   const agentRuntime = new AgentRuntimeManager({
     endpoint: config.opencodeUrl,
     username: config.opencodeUsername,
@@ -447,6 +452,13 @@ async function main(): Promise<void> {
       await pruneBackups(backupDir, config.backupRetention)
       return result
     },
+    modelCredentials: async () => await credentialStore.list(),
+    modelProxyCapabilities: () => modelProxyCapabilities.list(),
+    issueModelProxyCapability: (input) => {
+      const issued = modelProxyCapabilities.issue(input)
+      return { capability: issued.capability, token: issued.token }
+    },
+    revokeModelProxyCapability: (capabilityId) => modelProxyCapabilities.revoke(capabilityId),
   })
   await server.start()
   if (scheduler !== undefined) {

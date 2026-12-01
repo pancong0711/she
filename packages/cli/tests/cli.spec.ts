@@ -197,4 +197,55 @@ describe('she CLI', () => {
     expect(JSON.parse(removed.stdout)).toMatchObject({ ok: true, command: 'credential.remove', data: { removed: true } })
   })
 
+  it('lists credentials and manages model proxy capabilities through the control plane', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-cli-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const socketPath = join(root, 'control.sock')
+    const server = new ControlPlaneServer({
+      socketPath,
+      serverVersion: 'test',
+      handlers: {
+        async command() { throw new Error('not used') },
+        async message() { throw new Error('not used') },
+        async interaction() { throw new Error('not used') },
+        async snapshot() { return { protocolVersion: 'gateway.v1', generatedAt: 1, cursor: null, tasks: [] } },
+      },
+      eventStore: new InMemoryEventStore(),
+      modelCredentials: () => [{ id: 'openai-main', provider: 'openai', backend: 'file', createdAt: 1, updatedAt: 1 }],
+      modelProxyCapabilities: () => [{
+        id: 'cap-1', sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/'], createdAt: 1, expiresAt: 2,
+      }],
+      issueModelProxyCapability: input => ({
+        capability: {
+          id: 'cap-issued', sandboxName: input.sandboxName, provider: input.provider,
+          credentialId: input.credentialId, upstreamBaseUrl: input.upstreamBaseUrl,
+          allowedPathPrefixes: input.allowedPathPrefixes ?? ['/v1/'],
+          ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
+          createdAt: 1, expiresAt: 2,
+        },
+        token: 'she-cap-token',
+      }),
+      revokeModelProxyCapability: capabilityId => capabilityId === 'cap-1',
+    })
+    await server.start()
+    cleanup.push(() => server.close())
+
+    const credentials = await execFileAsync(process.execPath, ['packages/cli/dist/index.js', '--socket', socketPath, '--json', 'proxy', 'credentials'], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(credentials.stdout)).toMatchObject({ ok: true, command: 'proxy.credentials', data: [{ id: 'openai-main' }] })
+
+    const listed = await execFileAsync(process.execPath, ['packages/cli/dist/index.js', '--socket', socketPath, '--json', 'proxy', 'list'], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(listed.stdout)).toMatchObject({ ok: true, command: 'proxy.list', data: [{ id: 'cap-1' }] })
+
+    const issued = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json', 'proxy', 'issue',
+      '--sandbox', 'sbx-main', '--provider', 'openai', '--credential-id', 'openai-main',
+      '--upstream', 'https://api.openai.com', '--ttl', '1h', '--models', 'gpt-test,gpt-mini',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(issued.stdout)).toMatchObject({ ok: true, command: 'proxy.issue', data: { token: 'she-cap-token' } })
+
+    const revoked = await execFileAsync(process.execPath, ['packages/cli/dist/index.js', '--socket', socketPath, '--json', 'proxy', 'revoke', 'cap-1'], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(revoked.stdout)).toMatchObject({ ok: true, command: 'proxy.revoke', data: { revoked: true } })
+  })
+
 })

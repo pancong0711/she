@@ -56,6 +56,12 @@ importers:
       '@she/control':
         specifier: workspace:*
         version: link:../../packages/control
+      '@she/credential-store':
+        specifier: workspace:*
+        version: link:../../packages/credential-store
+      '@she/model-proxy':
+        specifier: workspace:*
+        version: link:../../packages/model-proxy
       '@she/core':
         specifier: workspace:*
         version: link:../../packages/core

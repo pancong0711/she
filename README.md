@@ -159,6 +159,7 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [SHE core 0.3.29 发布说明](docs/RELEASE-0.3.29-CORE.md)
 - [SHE core 0.3.30 发布说明](docs/RELEASE-0.3.30-CORE.md)
 - [SHE core 0.3.31 发布说明](docs/RELEASE-0.3.31-CORE.md)
+- [SHE core 0.3.32 发布说明](docs/RELEASE-0.3.32-CORE.md)
 - [SHE companion bundle 0.1.0](docs/RELEASE-0.1.0-COMPANION.md)
 - [Control-plane gateway.v1 server](docs/CONTROL-PLANE-SERVER.md)
 - [OpenCode agent adapter](docs/OPENCODE-ADAPTER.md)

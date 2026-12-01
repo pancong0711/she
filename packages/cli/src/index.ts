@@ -44,6 +44,10 @@ interface CliOptions {
   readonly risk?: string
   readonly limit?: string
   readonly provider?: string
+  readonly credentialId?: string
+  readonly upstream?: string
+  readonly ttl?: string
+  readonly models?: string
   readonly model?: string
   readonly variant?: string
   readonly effort?: string
@@ -119,6 +123,10 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     risk?: string
     limit?: string
     provider?: string
+    credentialId?: string
+    upstream?: string
+    ttl?: string
+    models?: string
     model?: string
     variant?: string
     effort?: string
@@ -169,6 +177,10 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--risk') { options.risk = value(); continue }
     if (arg === '--limit') { options.limit = value(); continue }
     if (arg === '--provider') { options.provider = value(); continue }
+    if (arg === '--credential-id') { options.credentialId = value(); continue }
+    if (arg === '--upstream') { options.upstream = value(); continue }
+    if (arg === '--ttl') { options.ttl = value(); continue }
+    if (arg === '--models') { options.models = value(); continue }
     if (arg === '--model') { options.model = value(); continue }
     if (arg === '--variant') { options.variant = value(); continue }
     if (arg === '--effort') { options.effort = value(); continue }
@@ -641,6 +653,36 @@ async function main(): Promise<void> {
     if (args[0] === 'schedule' && args[1] === 'runs' && args[2] !== undefined) {
       const runs = await client.scheduleRuns(args[2])
       output(options, 'schedule.runs', options.json ? runs : printHumanScheduleRuns(runs))
+      return
+    }
+    if (args[0] === 'proxy' && args[1] === 'credentials') {
+      output(options, 'proxy.credentials', await client.modelCredentials())
+      return
+    }
+    if (args[0] === 'proxy' && args[1] === 'list') {
+      output(options, 'proxy.list', await client.modelProxyCapabilities())
+      return
+    }
+    if (args[0] === 'proxy' && args[1] === 'issue') {
+      if (options.sandbox === undefined || options.sandbox.trim() === '') throw new SheClientError('invalid_request', 'proxy issue requires --sandbox <name>')
+      if (options.provider === undefined || options.provider.trim() === '') throw new SheClientError('invalid_request', 'proxy issue requires --provider <provider>')
+      if (options.credentialId === undefined || options.credentialId.trim() === '') throw new SheClientError('invalid_request', 'proxy issue requires --credential-id <id>')
+      if (options.upstream === undefined || options.upstream.trim() === '') throw new SheClientError('invalid_request', 'proxy issue requires --upstream <http(s)-url>')
+      const issued = await client.issueModelProxyCapability({
+        sandboxName: options.sandbox.trim(),
+        provider: options.provider.trim(),
+        credentialId: options.credentialId.trim(),
+        upstreamBaseUrl: options.upstream.trim(),
+        ...(options.ttl === undefined ? {} : { ttlMs: parseDuration(options.ttl) }),
+        ...(options.models === undefined || options.models.trim() === ''
+          ? {}
+          : { allowedModels: options.models.split(',').map(value => value.trim()).filter(value => value !== '') }),
+      })
+      output(options, 'proxy.issue', issued)
+      return
+    }
+    if (args[0] === 'proxy' && args[1] === 'revoke' && args[2] !== undefined) {
+      output(options, 'proxy.revoke', await client.revokeModelProxyCapability(args[2]))
       return
     }
     if (args[0] === 'task' && args[1] === 'submit') {

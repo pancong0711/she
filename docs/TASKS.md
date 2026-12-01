@@ -284,3 +284,4 @@
 - 2026-11-30：PWA 模型配置合并为单一 Thinking effort 控件（model variants 存在时保存 variant，否则 effort fallback）；新增 `@she/credential-store` 文件后端与 `she credential set/list/remove`，目录 0700、文件 0600、atomic write、list 不返回 secret；补充 CREDENTIAL-STORE 文档。Vitest 58 files / 245 tests。
 - 2026-11-30：新增 `@she/model-proxy` host-side credential proxy MVP：opaque capability、SHA-256 token 索引、TTL/撤销、path/model allowlist、host credential store 注入、响应流式回传和脱敏审计 metadata；新增 MODEL-CREDENTIAL-PROXY 原理与接入文档。Vitest 59 files / 247 tests。
 - 2026-11-30：PWA Settings 增加“宿主模型凭据”入口与 companion `/api/credentials` API：可保存/更新/删除宿主 credential store 条目，列表只返回 metadata，secret 不回显、不写入浏览器持久存储；新增 companion credential helper 测试。Vitest 60 files / 249 tests。
+- 2026-11-30：Control-plane 新增 model credential / model proxy capability admin API，client/CLI 支持 `proxy credentials/list/issue/revoke`；issue 返回一次性 opaque token，列表不返回 secret；credential metadata 从宿主 store 读取。Vitest 60 files / 251 tests。

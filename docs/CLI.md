@@ -182,3 +182,21 @@ she credential remove openai-main
 ```
 
 `list` never returns secret values. The same metadata/update/remove workflow is available in PWA `Settings → 宿主模型凭据`. See `docs/CREDENTIAL-STORE.md`.
+
+
+## Model proxy capabilities
+
+```sh
+she proxy credentials
+she proxy list
+she proxy issue \
+  --sandbox sbx-main \
+  --provider openai \
+  --credential-id openai-main \
+  --upstream https://api.openai.com \
+  --ttl 1h \
+  --models gpt-5.1,gpt-5.1-mini
+she proxy revoke <capability-id>
+```
+
+`proxy issue` returns the opaque capability token once. It is not the provider API key.

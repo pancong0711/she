@@ -329,6 +329,43 @@ export interface UpdateScheduleRequest {
 }
 
 
+export interface ModelCredentialMetadataView {
+  readonly id: string
+  readonly provider: string
+  readonly label?: string
+  readonly backend: 'file'
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface ModelProxyCapabilityView {
+  readonly id: string
+  readonly sandboxName: string
+  readonly provider: string
+  readonly credentialId: string
+  readonly upstreamBaseUrl: string
+  readonly allowedPathPrefixes: readonly string[]
+  readonly allowedModels?: readonly string[]
+  readonly createdAt: number
+  readonly expiresAt: number
+}
+
+export interface IssueModelProxyCapabilityRequest {
+  readonly sandboxName: string
+  readonly provider: string
+  readonly credentialId: string
+  readonly upstreamBaseUrl: string
+  readonly ttlMs?: number
+  readonly allowedPathPrefixes?: readonly string[]
+  readonly allowedModels?: readonly string[]
+}
+
+export interface IssueModelProxyCapabilityResult {
+  readonly capability: ModelProxyCapabilityView
+  /** Returned once to the local caller; never persisted by the control plane. */
+  readonly token: string
+}
+
 export interface StoreIntegrityIssueView {
   readonly check: string
   readonly count: number

@@ -1,6 +1,14 @@
 /** Administrative diagnostics and lifecycle routes. */
 
-import type { StoreBackupResultView, StoreIntegrityReportView, StoreTransactionStatsView } from '@she/protocol'
+import type {
+  IssueModelProxyCapabilityRequest,
+  IssueModelProxyCapabilityResult,
+  ModelCredentialMetadataView,
+  ModelProxyCapabilityView,
+  StoreBackupResultView,
+  StoreIntegrityReportView,
+  StoreTransactionStatsView,
+} from '@she/protocol'
 import { sheError } from '@she/protocol'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
@@ -10,10 +18,14 @@ export interface AdminRouteHandlers {
   readonly storeIntegrity?: () => StoreIntegrityReportView | Promise<StoreIntegrityReportView>
   readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
   readonly backupStore?: () => StoreBackupResultView | Promise<StoreBackupResultView>
+  readonly modelCredentials?: () => readonly ModelCredentialMetadataView[] | Promise<readonly ModelCredentialMetadataView[]>
+  readonly modelProxyCapabilities?: () => readonly ModelProxyCapabilityView[] | Promise<readonly ModelProxyCapabilityView[]>
+  readonly issueModelProxyCapability?: (input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>
+  readonly revokeModelProxyCapability?: (capabilityId: string) => boolean | Promise<boolean>
 }
 
 export async function handleAdminRoutes(context: RouteContext, handlers: AdminRouteHandlers): Promise<boolean> {
-  const { request, response, url } = context
+  const { request, response, url, readJson } = context
 
   if (request.method === 'POST' && url.pathname === '/v1/admin/shutdown') {
     if (handlers.requestShutdown === undefined) {
@@ -52,6 +64,62 @@ export async function handleAdminRoutes(context: RouteContext, handlers: AdminRo
       jsonWrite(response, 200, resultOk(await handlers.backupStore()))
     } catch (error) {
       jsonWrite(response, 500, resultErr(sheError('internal', error instanceof Error ? error.message : String(error))))
+    }
+    return true
+  }
+
+  if (request.method === 'GET' && url.pathname === '/v1/admin/model-credentials') {
+    if (handlers.modelCredentials === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'model credential store is not configured')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.modelCredentials()))
+    } catch (error) {
+      jsonWrite(response, 500, resultErr(sheError('internal', error instanceof Error ? error.message : String(error))))
+    }
+    return true
+  }
+
+  if (request.method === 'GET' && url.pathname === '/v1/admin/model-proxy/capabilities') {
+    if (handlers.modelProxyCapabilities === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'model proxy capability manager is not configured')))
+      return true
+    }
+    jsonWrite(response, 200, resultOk(await handlers.modelProxyCapabilities()))
+    return true
+  }
+
+  if (request.method === 'POST' && url.pathname === '/v1/admin/model-proxy/capabilities') {
+    if (handlers.issueModelProxyCapability === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'model proxy capability manager is not configured')))
+      return true
+    }
+    const body = await readJson()
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid model proxy capability request')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.issueModelProxyCapability(body as IssueModelProxyCapabilityRequest)))
+    } catch (error) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', error instanceof Error ? error.message : String(error))))
+    }
+    return true
+  }
+
+  const capabilityMatch = /^\/v1\/admin\/model-proxy\/capabilities\/([^/]+)$/.exec(url.pathname)
+  if (request.method === 'DELETE' && capabilityMatch !== null) {
+    if (handlers.revokeModelProxyCapability === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'model proxy capability manager is not configured')))
+      return true
+    }
+    try {
+      const revoked = await handlers.revokeModelProxyCapability(decodeURIComponent(capabilityMatch[1] ?? ''))
+      if (!revoked) jsonWrite(response, 404, resultErr(sheError('not_found', 'model proxy capability not found')))
+      else jsonWrite(response, 200, resultOk({ revoked: true }))
+    } catch (error) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', error instanceof Error ? error.message : String(error))))
     }
     return true
   }
