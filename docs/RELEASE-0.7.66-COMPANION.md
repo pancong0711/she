@@ -48,6 +48,15 @@ id / label / status / detail / remediation / target / route
 - 非 `ok` check 显示 remediation 文本；
 - 点击 check 跳转到对应页面。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.66-companion.1
+code:    d3139fc
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
+```
+
 ## 发布产物
 
 ```text
