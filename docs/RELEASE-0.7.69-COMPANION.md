@@ -56,6 +56,15 @@ main container (internal only)
 
 如果修复未成功，可对 stopped sandbox 点击“用当前镜像重建容器”；该操作也会刷新 sidecar tunnel，且保留 capability/token。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.69-companion.1
+code:    07e855b
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
+```
+
 ## 发布产物
 
 ```text

@@ -24,6 +24,14 @@
 release: https://github.com/pancong0711/she/releases/tag/v0.3.48-core.1
 ```
 
+## 发布状态补充
+
+```text
+code:    07e855b
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
+```
+
 ## 发布产物
 
 ```text
