@@ -284,6 +284,8 @@ bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-
 - [SHE core 0.3.35 发布说明](docs/RELEASE-0.3.35-CORE.md)
 - [SHE companion 0.7.51 发布说明](docs/RELEASE-0.7.51-COMPANION.md)
 - [SHE core 0.3.36 发布说明](docs/RELEASE-0.3.36-CORE.md)
+- [SHE companion 0.7.52 发布说明](docs/RELEASE-0.7.52-COMPANION.md)
+- [SHE core 0.3.37 发布说明](docs/RELEASE-0.3.37-CORE.md)
 - [Public packages compatibility update](docs/RELEASE-0.1.0-PACKAGES.2.md)
 - [feishu4dsh 侧复核：切换到 SHE packages.1](docs/20261127-需求-feishu4dsh-切换到SHE-packages.1.md)
 - [Public packages direct-message update](docs/RELEASE-0.1.1-PACKAGES.1.md)

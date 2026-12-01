@@ -6,6 +6,9 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added on-demand model-proxy sidecar image builds from a locally available Node-capable base image, avoiding Docker Hub pulls of local-only sidecar tags in restricted mirror setups.
+- Added model-proxy support in the Agent recipe creation path with explicit preinstalled-agent mode, provider Base URL guidance, `maxRequests = 0` unlimited semantics, and clearer credential/key reuse instructions.
+- Hidden the sandbox “Install Agent” action once the sandbox already has a verified agent installation.
 - Added centralized model-proxy activity feed: broker `GET /v1/model-proxy/audit`, client `modelProxyAuditAll()`, and a PWA Model Access activity table across all current model-proxy sandboxes, plus real-Docker E2E coverage.
 - Added model-proxy lifecycle audit history and UI: broker `GET /v1/sandboxes/:name/model-proxy/audit`, safe metadata-only created/rotated/rotate-failed/credential-assigned records, PWA audit panel, automatic 30s sidecar health refresh, and real-Docker E2E assertions.
 - Added comment-preserving JSONC merging for OpenCode provider configuration: line/block comments and trailing commas are parsed safely, only `providers.she-proxy` and SHE-managed default model are edited, unknown fields and user comments are preserved, and unsafe duplicates/malformed files remain untouched.

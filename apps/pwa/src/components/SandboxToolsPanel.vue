@@ -26,8 +26,14 @@ const copiedDockerCommand = ref(false)
 const versionInput = ref('')
 const versionResolution = ref<SandboxAgentVersionResolution | null>(null)
 const versionChecking = ref(false)
+const agentInstalled = ref(false)
 
 const selectedRecipe = computed(() => recipes.value.find(item => item.id === selectedRecipeId.value) ?? recipes.value[0])
+const sandboxRecipe = computed(() => recipes.value.find(item =>
+  item.id === props.sandbox.agentRuntime?.kind
+  || item.runtime?.kind === props.sandbox.agentRuntime?.kind
+  || item.id === props.sandbox.agentId,
+))
 const canRun = computed(() => props.brokerOnline && props.sandbox.status === 'running' && !running.value)
 
 watch(selectedRecipe, recipe => {
@@ -39,15 +45,48 @@ watch(selectedRecipe, recipe => {
 onMounted(async () => {
   try {
     recipes.value = await loadSandboxAgentRecipes()
+    await detectInstalledAgent()
   } catch (cause) {
     recipesError.value = cause instanceof Error ? cause.message : String(cause)
   }
+})
+
+watch(() => props.sandbox.status, status => {
+  if (status === 'running' && recipes.value.length > 0) void detectInstalledAgent()
 })
 
 function open(next: 'install' | 'exec'): void {
   mode.value = mode.value === next ? 'closed' : next
   error.value = ''
   result.value = null
+}
+
+async function detectInstalledAgent(): Promise<void> {
+  const records = recipes.value.flatMap(recipe => (recipe.installedVersions ?? [])
+    .filter(entry => entry.sandboxName === props.sandbox.name)
+    .map(entry => ({ recipeId: recipe.id, version: entry.version })))
+  if (records.length > 0) {
+    agentInstalled.value = true
+    const recorded = records[0]
+    if (recorded !== undefined && selectedRecipeId.value !== recorded.recipeId) selectedRecipeId.value = recorded.recipeId
+    return
+  }
+  const recipe = sandboxRecipe.value
+  if (recipe === undefined || !canRun.value) {
+    agentInstalled.value = false
+    return
+  }
+  selectedRecipeId.value = recipe.id
+  try {
+    const result = await execSandbox(props.sandbox.name, {
+      command: [...recipe.verify.command],
+      cwd: recipe.verify.cwd,
+      timeoutMs: recipe.verify.timeoutMs,
+    })
+    agentInstalled.value = result.exitCode === 0
+  } catch {
+    agentInstalled.value = false
+  }
 }
 
 async function runShell(command: string, workdir = cwd.value, timeout = timeoutMs.value, cwdLocked?: string): Promise<void> {
@@ -102,6 +141,8 @@ async function installSelected(): Promise<void> {
     })
     result.value = installed
     if (installed.exitCode === 0) {
+      agentInstalled.value = true
+      mode.value = 'closed'
       await recordSandboxAgentInstall({
         agentId: recipe.id,
         version: resolution.resolved,
@@ -154,7 +195,8 @@ function formatTime(value: number): string {
 <template>
   <div class="sandbox-tools">
     <div class="sandbox-tool-actions">
-      <button class="secondary" :disabled="!brokerOnline" @click="open('install')">{{ mode === 'install' ? '关闭安装' : '安装 Agent' }}</button>
+      <button v-if="!agentInstalled" class="secondary" :disabled="!brokerOnline" @click="open('install')">{{ mode === 'install' ? '关闭安装' : '安装 Agent' }}</button>
+      <span v-else class="pill succeeded">Agent 已安装</span>
       <button class="secondary" :disabled="!brokerOnline" @click="open('exec')">{{ mode === 'exec' ? '关闭命令' : '执行命令' }}</button>
       <button class="secondary" :disabled="!brokerOnline" @click="copyDockerCommand">{{ copiedDockerCommand ? '已复制' : '复制 docker exec 命令' }}</button>
     </div>

@@ -3,7 +3,7 @@
 
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 import { DockerCliRuntime } from './docker-runtime.js'
 import { ControlPlaneModelProxyProvisioner } from './model-proxy-provisioner.js'
 import { SandboxBrokerService } from './service.js'
@@ -19,6 +19,7 @@ export interface BrokerConfig {
   readonly brokerVersion: string
   readonly modelProxySocketPath: string
   readonly modelProxySidecarImage: string
+  readonly modelProxySidecarBaseImage: string
   readonly modelProxySidecarPort: number
   readonly controlSocketPath: string
   readonly controlTokenFile: string
@@ -56,6 +57,7 @@ export function resolveBrokerConfig(env: NodeJS.ProcessEnv = process.env): Broke
     brokerVersion: env.SHE_VERSION?.trim() || '0.1.0',
     modelProxySocketPath: env.SHE_MODEL_PROXY_SOCKET?.trim() || join(runtimeDir, 'model-proxy.sock'),
     modelProxySidecarImage: env.SHE_MODEL_PROXY_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.1.0',
+    modelProxySidecarBaseImage: env.SHE_MODEL_PROXY_SIDECAR_BASE_IMAGE?.trim() || 'she-sandbox-node:24.04',
     modelProxySidecarPort: (() => {
       const port = Number(env.SHE_MODEL_PROXY_SIDECAR_PORT ?? 8080)
       return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 8080
@@ -74,8 +76,26 @@ async function readOptionalToken(path: string): Promise<string | undefined> {
   }
 }
 
+async function findModelProxyBridgePath(explicit: string | undefined): Promise<string | undefined> {
+  const candidates = [
+    explicit,
+    join(process.cwd(), 'sidecar', 'model-proxy-bridge.mjs'),
+    join(process.cwd(), 'apps', 'broker', 'sidecar', 'model-proxy-bridge.mjs'),
+  ].filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+  for (const candidate of candidates) {
+    try {
+      await access(candidate)
+      return candidate
+    } catch {
+      // Try the next known bundle/source layout.
+    }
+  }
+  return undefined
+}
+
 async function main(): Promise<void> {
   const config = resolveBrokerConfig()
+  const modelProxyBridgePath = await findModelProxyBridgePath(process.env.SHE_MODEL_PROXY_BRIDGE?.trim())
   const service = new SandboxBrokerService({
     dataRoot: config.dataRoot,
     registryPath: config.registryPath,
@@ -86,7 +106,9 @@ async function main(): Promise<void> {
     modelProxy: {
       socketPath: config.modelProxySocketPath,
       sidecarImage: config.modelProxySidecarImage,
+      sidecarBaseImage: config.modelProxySidecarBaseImage,
       sidecarPort: config.modelProxySidecarPort,
+      ...(modelProxyBridgePath === undefined ? {} : { bridgePath: modelProxyBridgePath }),
     },
     modelProxyProvisioner: new ControlPlaneModelProxyProvisioner({
       socketPath: config.controlSocketPath,

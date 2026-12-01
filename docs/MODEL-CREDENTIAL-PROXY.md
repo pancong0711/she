@@ -243,6 +243,9 @@ sandbox
 - proxy/sidecar 停止时请求返回 502，失败关闭；
 - 默认只在宿主 `$SHE_RUNTIME_DIR/model-proxy.sock` 暴露 0600 UDS；
 - sidecar 镜像构建：`pnpm model-proxy:sidecar-image`；
+- 如果 sidecar 镜像不存在，broker 会优先使用本地 `SHE_MODEL_PROXY_SIDECAR_BASE_IMAGE`（默认 `she-sandbox-node:24.04`），
+  否则使用当前 sandbox 已拉取的镜像作为 base，在本地无网络构建 sidecar 镜像后启动；
+- 本地构建失败会 fail closed 并返回可操作错误，不会尝试把 local-only sidecar tag 拉取到 Docker Hub；
 - 详见 `docs/ADR-0008-model-proxy-sidecar-network.md`。
 
 ### 6.2 配额与审计（基础实现）

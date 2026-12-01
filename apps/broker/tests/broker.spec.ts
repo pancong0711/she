@@ -26,6 +26,8 @@ class FakeDocker implements DockerRuntime {
   readonly containers = new Map<string, DockerContainerSpec>()
   readonly sidecars = new Map<string, DockerProxySidecarSpec>()
   readonly networks = new Set<string>()
+  readonly images = new Set<string>(['she-model-proxy-sidecar:test', 'she-opencode:test', 'she-sandbox-node:24.04'])
+  readonly builds: string[] = []
   private running = new Map<string, boolean>()
 
   async health(): Promise<{ ok: boolean; version?: string }> {
@@ -79,6 +81,16 @@ class FakeDocker implements DockerRuntime {
   async removeNetwork(networkName: string): Promise<void> {
     this.calls.push(`network:${networkName}`)
     this.networks.delete(networkName)
+  }
+
+  async hasImage(image: string): Promise<boolean> {
+    return this.images.has(image)
+  }
+
+  async buildImage(spec: import('@she/broker').DockerImageBuildSpec): Promise<void> {
+    this.calls.push(`build:${spec.tag}:${spec.buildArgs?.SHE_MODEL_PROXY_BASE_IMAGE ?? ''}`)
+    this.builds.push(`${spec.tag}:${spec.buildArgs?.SHE_MODEL_PROXY_BASE_IMAGE ?? ''}`)
+    this.images.add(spec.tag)
   }
 
   async inspect(containerName: string): Promise<DockerInspectResult> {
@@ -187,7 +199,7 @@ function sandboxSpec(name: string, overrides: Partial<SandboxSpec> = {}): Sandbo
   }
 }
 
-async function harness() {
+async function harness(modelProxyExtra: Partial<import('@she/broker').BrokerModelProxyOptions> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'she-broker-'))
   cleanup.push(async () => rm(dir, { recursive: true, force: true }))
   const docker = new FakeDocker()
@@ -206,6 +218,7 @@ async function harness() {
       socketPath: join(dir, 'run', 'model-proxy.sock'),
       sidecarImage: 'she-model-proxy-sidecar:test',
       sidecarPort: 8080,
+      ...modelProxyExtra,
     },
     modelProxyProvisioner,
     now: () => 1_700_000_000_000,
@@ -228,6 +241,7 @@ describe('sandbox broker configuration', () => {
     expect(config.tokenFile).toBe('/srv/she/config/broker-token')
     expect(config.modelProxySocketPath).toBe('/run/she/model-proxy.sock')
     expect(config.modelProxySidecarImage).toBe('she-model-proxy-sidecar:0.1.0')
+    expect(config.modelProxySidecarBaseImage).toBe('she-sandbox-node:24.04')
     expect(config.controlSocketPath).toBe('/run/she/control.sock')
     expect(config.controlTokenFile).toBe('/srv/she/config/token')
   })
@@ -417,6 +431,32 @@ describe('sandbox broker service', () => {
     await service.destroy('sbx-auto-proxy', { preserveData: true })
     expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1'])
     await expect(readFile(tokenFile!, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('builds a missing sidecar image from a local base image instead of pulling the local tag', async () => {
+    const bridgePath = join(await mkdtemp(join(tmpdir(), 'she-sidecar-bridge-')), 'model-proxy-bridge.mjs')
+    await writeFile(bridgePath, '// bridge test\n', { mode: 0o600 })
+    cleanup.push(async () => rm(dirname(bridgePath), { recursive: true, force: true }))
+    const { dir, docker, service } = await harness({
+      sidecarBaseImage: 'she-sandbox-node:24.04',
+      bridgePath,
+    })
+    docker.images.delete('she-model-proxy-sidecar:test')
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+    const created = await service.create(sandboxSpec('sbx-build-sidecar', {
+      networkMode: 'model-proxy',
+      modelProxy: { provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: 'https://api.openai.com' },
+    }))
+    expect(created.modelProxy).toMatchObject({ capabilityId: 'cap-fake-1', state: 'running' })
+    expect(docker.builds).toEqual(['she-model-proxy-sidecar:test:she-sandbox-node:24.04'])
+    expect(docker.calls.some(call => call === 'pull:she-model-proxy-sidecar:test')).toBe(false)
   })
 
   it('fails closed when automatic provisioning is not configured', async () => {

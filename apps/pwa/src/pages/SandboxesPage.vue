@@ -91,10 +91,11 @@ const sandboxDraft = ref({
   modelProxyCredentialId: '',
   modelProxyUpstream: 'https://api.openai.com',
   modelProxyModels: '',
-  modelProxyMaxRequests: 100,
+  modelProxyMaxRequests: 1000,
   modelProxyMaxTotalTokens: 0,
   modelProxyMaxEstimatedCostUsd: 0,
   modelProxyAutoConfigureAgent: true,
+  agentPreinstalled: false,
 })
 
 const sandboxPreferences = ref<SandboxPreferencesResponse | null>(null)
@@ -111,6 +112,23 @@ const sandboxAgentVersionChecking = ref(false)
 const selectedSandboxAgentRecipe = computed(() => sandboxAgentRecipes.value.find(item => item.id === sandboxAgentRecipeId.value))
 const selectedSandboxModelProxyCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId))
+
+const MODEL_PROXY_UPSTREAM_PRESETS: Readonly<Record<string, string>> = {
+  openai: 'https://api.openai.com',
+  anthropic: 'https://api.anthropic.com',
+  openrouter: 'https://openrouter.ai/api',
+  deepseek: 'https://api.deepseek.com',
+}
+
+function applyModelProxyCredentialPreset(): void {
+  const credential = selectedSandboxModelProxyCredential.value
+  const preset = credential === undefined ? undefined : MODEL_PROXY_UPSTREAM_PRESETS[credential.provider.toLowerCase()]
+  if (preset === undefined) return
+  const current = sandboxDraft.value.modelProxyUpstream.trim()
+  if (current === '' || Object.values(MODEL_PROXY_UPSTREAM_PRESETS).includes(current)) {
+    sandboxDraft.value = { ...sandboxDraft.value, modelProxyUpstream: preset }
+  }
+}
 let sandboxImageSourceInitialized = false
 
 const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandboxPreferences.value?.imageSources ?? [{
@@ -222,6 +240,7 @@ function applySandboxAgentRecipe(): void {
     image: recipe.image,
     networkMode: recipe.networkMode,
     command: 'sleep infinity',
+    agentPreinstalled: false,
   }
 }
 
@@ -386,9 +405,14 @@ async function submitSandbox(): Promise<void> {
         else if (event.type === 'error') sandboxPullStage.value = `镜像拉取失败：${event.error.message}`
       })
     }
-    const createCommand = sandboxCommandForCreate(recipe, draft.command)
+    const effectiveNetworkMode = draft.networkMode as 'none' | 'egress' | 'model-proxy'
+    if (effectiveNetworkMode === 'model-proxy' && recipe !== undefined && !draft.agentPreinstalled) {
+      throw new Error('model-proxy 使用 internal network，容器内无法访问 npm registry 安装 Agent。请使用已预装 Agent 的镜像，并勾选“镜像已预装 Agent（跳过安装）”。')
+    }
+    const createCommand = recipe !== undefined && draft.agentPreinstalled
+      ? (recipe.runtime === undefined ? sandboxCommandForCreate(undefined, draft.command) : [...recipe.runtime.command])
+      : sandboxCommandForCreate(recipe, draft.command)
     if (draft.command.trim() === SANDBOX_RECIPE_PLACEHOLDER) sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
-    const effectiveNetworkMode = recipe?.networkMode ?? draft.networkMode as 'none' | 'egress' | 'model-proxy'
     let modelProxySpec: SandboxSpec['modelProxy']
     if (effectiveNetworkMode === 'model-proxy') {
       const credential = selectedSandboxModelProxyCredential.value
@@ -397,7 +421,7 @@ async function submitSandbox(): Promise<void> {
       if (!/^https?:\/\//.test(upstream)) throw new Error('model-proxy upstream 必须是 http(s) URL。')
       const models = draft.modelProxyModels.split(',').map(value => value.trim()).filter(value => value !== '')
       const maxRequests = Number(draft.modelProxyMaxRequests)
-      if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error('model-proxy max requests 必须是正整数。')
+      if (!Number.isSafeInteger(maxRequests) || maxRequests < 0) throw new Error('model-proxy max requests 必须是非负整数（0 表示不限制）。')
       const maxTotalTokens = Number(draft.modelProxyMaxTotalTokens)
       if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
       const maxEstimatedCostUsd = Number(draft.modelProxyMaxEstimatedCostUsd)
@@ -410,7 +434,7 @@ async function submitSandbox(): Promise<void> {
         credentialId: credential.id,
         upstreamBaseUrl: upstream,
         ...(models.length === 0 ? {} : { allowedModels: models }),
-        maxRequests,
+        ...(maxRequests === 0 ? {} : { maxRequests }),
         ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
         autoConfigureAgent: draft.modelProxyAutoConfigureAgent,
       }
@@ -445,7 +469,7 @@ async function submitSandbox(): Promise<void> {
         },
       }),
     })
-    if (recipe !== undefined) void monitorAgentBootstrap(draft.name, recipe, resolvedVersion)
+    if (recipe !== undefined && !draft.agentPreinstalled) void monitorAgentBootstrap(draft.name, recipe, resolvedVersion)
     sandboxCreateOpen.value = false
     await refresh()
   } catch (cause) {
@@ -622,7 +646,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-if="sandboxCreateOpen" class="sandbox-create-form">
-            <p class="muted">创建会调用 broker 的 `POST /v1/sandboxes`，需要 Docker/rootless Docker 可用。选择 OpenCode recipe 后，容器启动时会安装 agent 到 <code>/home/agent/.local</code> 并启动 <code>opencode serve --service</code>；broker 只在宿主 127.0.0.1 发布随机端口。推荐一个 sandbox 只放一个 agent。</p>
+            <p class="muted">创建会调用 broker 的 `POST /v1/sandboxes`，需要 Docker/rootless Docker 可用。egress recipe 会在容器启动时安装 agent；model-proxy recipe 必须使用已预装 Agent 的镜像并勾选跳过安装，因为 internal network 不能访问 npm registry。推荐一个 sandbox 只放一个 agent。</p>
             <div class="settings-grid">
               <label>
                 Runtime 一级：Agent / 系统
@@ -669,14 +693,14 @@ onBeforeUnmount(() => {
                 </select>
               </label>
               <label>镜像预设
-                <select v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined">
+                <select v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined && !sandboxDraft.agentPreinstalled">
                   <optgroup label="Docker / 系统镜像">
                     <option v-for="preset in sandboxPreferences?.catalog ?? []" :key="preset.id" :value="preset.image">{{ preset.label }} — {{ preset.image }}</option>
                   </optgroup>
                   <option v-if="sandboxPreferences && !sandboxPreferences.catalog.some(preset => preset.image === sandboxDraft.image)" :value="sandboxDraft.image">自定义：{{ sandboxDraft.image }}</option>
                 </select>
               </label>
-              <label>自定义镜像<input v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined" placeholder="node:24-bookworm 或 your-agent:1.0.0" /></label>
+              <label>自定义镜像<input v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined && !sandboxDraft.agentPreinstalled" placeholder="node:24-bookworm 或 your-agent:1.0.0" /></label>
               <label>网络
                 <select v-model="sandboxDraft.networkMode">
                   <option value="egress">egress（Docker bridge，仅出站）</option>
@@ -684,24 +708,41 @@ onBeforeUnmount(() => {
                   <option value="none">none（完全离线）</option>
                 </select>
               </label>
-              <template v-if="sandboxDraft.networkMode === 'model-proxy' && selectedSandboxAgentRecipe === undefined">
+              <template v-if="sandboxDraft.networkMode === 'model-proxy'">
                 <label class="wide-label">Model proxy credential
-                  <select v-model="sandboxDraft.modelProxyCredentialId">
+                  <select v-model="sandboxDraft.modelProxyCredentialId" @change="applyModelProxyCredentialPreset">
                     <option v-if="sandboxHostCredentials.length === 0" value="">没有宿主 credential，请先到 Model Access 保存</option>
                     <option v-for="credential in sandboxHostCredentials" :key="credential.id" :value="credential.id">
                       {{ credential.id }} — {{ credential.provider }}{{ credential.label === undefined ? '' : ` (${credential.label})` }}
                     </option>
                   </select>
                 </label>
-                <label>Upstream base URL<input v-model="sandboxDraft.modelProxyUpstream" placeholder="https://api.openai.com" /></label>
+                <label>模型供应商 Base URL
+                  <input v-model="sandboxDraft.modelProxyUpstream" list="model-proxy-upstream-options" placeholder="https://api.openai.com" />
+                  <datalist id="model-proxy-upstream-options">
+                    <option value="https://api.openai.com" />
+                    <option value="https://api.anthropic.com" />
+                    <option value="https://openrouter.ai/api" />
+                    <option value="https://api.deepseek.com" />
+                  </datalist>
+                </label>
                 <label>Allowed models（逗号分隔，可选）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
-                <label>Max requests<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="1" /></label>
+                <label>Max requests（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="0" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
                 <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为 OpenCode/Qwen 写入非 secret provider 配置</label>
+                <label v-if="selectedSandboxAgentRecipe" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
                 <p class="muted small-note wide-label">
-                  broker 会通过 control-plane 自动签发 opaque capability，只写入 sidecar 可读的 0600 文件；
-                  sandbox 不接触真实 provider key，也不持久化 capability token。销毁 sandbox 时自动 revoke。
+                  Base URL 是实际模型供应商地址：OpenAI 用 <code>https://api.openai.com</code>，不是完整的 <code>/v1/chat/completions</code> 路径；
+                  agent 侧仍统一使用 sidecar 的 <code>.../v1</code> endpoint。Max requests 是模型 HTTP 请求次数，不是 bash/tool 调用次数；
+                  长任务建议设为 0（不限制）或更高，并用 token/费用预算控制成本。
+                </p>
+                <p v-if="selectedSandboxAgentRecipe" class="warn-text small-note wide-label">
+                  model-proxy sandbox 只有 internal network，无法访问 npm registry。带 Agent 时必须使用已包含该 Agent 的镜像并勾选“镜像已预装该 Agent”。
+                </p>
+                <p class="muted small-note wide-label">
+                  Credential 下拉中的每一项都是宿主机保存的一条 API key；同一个 key 可以分配给多个 sandbox。
+                  只有一条时可以继续使用；需要更多 key 请点击下方“管理 API Keys”。
                 </p>
                 <div class="job-actions wide-label">
                   <button type="button" class="secondary" @click="emit('openModelAccess')">管理 API Keys / 分配模型访问</button>

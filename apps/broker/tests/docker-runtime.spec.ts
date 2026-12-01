@@ -138,6 +138,34 @@ describe('Docker CLI image acquisition', () => {
     expect(events.at(-1)).toBe('done')
   })
 
+  it('builds the sidecar image without registry access using a local base image', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-build-'))
+    cleanup.push(root)
+    const callsPath = join(root, 'calls.log')
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh
+echo "$@" >> "$CALLS"
+exit 0
+`)
+    await chmod(fakeDocker, 0o755)
+    process.env.CALLS = callsPath
+    try {
+      const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+      await runtime.buildImage({
+        contextDir: join(root, 'context'),
+        dockerfile: join(root, 'context', 'Dockerfile'),
+        tag: 'she-model-proxy-sidecar:test',
+        buildArgs: { SHE_MODEL_PROXY_BASE_IMAGE: 'local-node:test' },
+      })
+      const call = (await readFile(callsPath, 'utf8')).trim()
+      expect(call).toContain('build --pull=false --network none')
+      expect(call).toContain('--build-arg SHE_MODEL_PROXY_BASE_IMAGE=local-node:test')
+      expect(call).toContain('-t she-model-proxy-sidecar:test')
+    } finally {
+      delete process.env.CALLS
+    }
+  })
+
   it('pulls a missing image explicitly before docker run', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-runtime-'))
     cleanup.push(root)

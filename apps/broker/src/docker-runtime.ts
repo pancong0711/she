@@ -60,6 +60,13 @@ export interface DockerImagePullResult {
   readonly cached: boolean
 }
 
+export interface DockerImageBuildSpec {
+  readonly contextDir: string
+  readonly dockerfile: string
+  readonly tag: string
+  readonly buildArgs?: Readonly<Record<string, string>>
+}
+
 export interface DockerInspectResult {
   readonly state: 'running' | 'stopped' | 'missing' | 'unknown'
   readonly startedAt?: number
@@ -79,6 +86,8 @@ export interface DockerRuntime {
   restart(containerName: string): Promise<void>
   removeContainer(containerName: string): Promise<void>
   removeNetwork(networkName: string): Promise<void>
+  hasImage(image: string): Promise<boolean>
+  buildImage(spec: DockerImageBuildSpec): Promise<void>
   pull(image: string, onEvent?: (event: SandboxImagePullEvent) => void): Promise<DockerImagePullResult>
   inspect(containerName: string): Promise<DockerInspectResult>
   stats(containerName: string): Promise<SandboxStats | undefined>
@@ -253,6 +262,26 @@ export class DockerCliRuntime implements DockerRuntime {
   }
 
   /** Pull explicitly, aborting only when Docker stops emitting progress. */
+  async hasImage(image: string): Promise<boolean> {
+    try {
+      await this.run(['image', 'inspect', image], 15_000)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async buildImage(spec: DockerImageBuildSpec): Promise<void> {
+    const args = [
+      'build', '--pull=false', '--network', 'none',
+      '-f', spec.dockerfile,
+      '-t', spec.tag,
+      ...Object.entries(spec.buildArgs ?? {}).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]),
+      spec.contextDir,
+    ]
+    await this.run(args, 180_000)
+  }
+
   async pull(image: string, onEvent?: (event: SandboxImagePullEvent) => void): Promise<DockerImagePullResult> {
     onEvent?.({ type: 'status', image, stage: 'inspect', message: `checking local image ${image}` })
     try {

@@ -1,9 +1,9 @@
 /** Policy-enforcing sandbox broker service. */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { access, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, parse, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
 import type { SandboxProvider } from '@she/sandbox-sdk'
 import type {
   ArtifactRef,
@@ -37,6 +37,10 @@ export interface BrokerModelProxyOptions {
   readonly sidecarImage: string
   /** Container-internal sidecar listen port. Defaults to 8080. */
   readonly sidecarPort?: number
+  /** Optional local Node-capable image used to build the sidecar image when it is missing. */
+  readonly sidecarBaseImage?: string
+  /** Host path to sidecar/model-proxy-bridge.mjs for on-demand sidecar image builds. */
+  readonly bridgePath?: string
 }
 
 export interface BrokerServiceOptions {
@@ -307,6 +311,70 @@ export class SandboxBrokerService implements SandboxProvider {
     return record === undefined ? undefined : this.viewOf(record)
   }
 
+  /**
+   * Ensure the model-proxy sidecar image exists.
+   *
+   * Release installs cannot ship a Docker image. When the configured sidecar
+   * image is absent, build it locally from an already-present Node-capable
+   * image (the dedicated fallback image or the sandbox image itself). This
+   * avoids trying to pull a local-only tag from Docker Hub and makes restricted
+   * registry/mirror setups work without an extra manual build step.
+   */
+  private async ensureModelProxySidecarImage(sandboxImage: string): Promise<void> {
+    const proxy = this.options.modelProxy
+    if (proxy === undefined) throw new BrokerError('unavailable', 'model proxy sidecar configuration is unavailable')
+    if (await this.options.docker.hasImage(proxy.sidecarImage)) return
+    const bridgePath = proxy.bridgePath
+    if (bridgePath === undefined || !(await pathExists(bridgePath))) {
+      throw new BrokerError(
+        'unavailable',
+        `model proxy sidecar image ${proxy.sidecarImage} is missing and model-proxy-bridge.mjs could not be located; `
+        + 'run pnpm model-proxy:sidecar-image or reinstall the core bundle',
+      )
+    }
+    const candidates = [...new Set([proxy.sidecarBaseImage, sandboxImage].filter((value): value is string => typeof value === 'string' && value.trim() !== ''))]
+    let baseImage: string | undefined
+    for (const candidate of candidates) {
+      if (await this.options.docker.hasImage(candidate)) {
+        baseImage = candidate
+        break
+      }
+    }
+    if (baseImage === undefined) {
+      throw new BrokerError(
+        'unavailable',
+        `model proxy sidecar image ${proxy.sidecarImage} is missing and no local Node-capable base image is available `
+        + `(tried: ${candidates.join(', ')}). Pull the sandbox image first or run pnpm model-proxy:sidecar-image.`,
+      )
+    }
+    const contextDir = await mkdtemp(join(this.options.dataRoot, '.sidecar-build-'))
+    try {
+      await copyFile(bridgePath, join(contextDir, 'model-proxy-bridge.mjs'))
+      await writeFile(join(contextDir, 'Dockerfile'), [
+        'ARG SHE_MODEL_PROXY_BASE_IMAGE',
+        'FROM ${SHE_MODEL_PROXY_BASE_IMAGE}',
+        'COPY model-proxy-bridge.mjs /opt/she/model-proxy-bridge.mjs',
+        'RUN mkdir -p /run/she && chmod 0755 /run/she /opt/she/model-proxy-bridge.mjs',
+        'CMD ["node", "/opt/she/model-proxy-bridge.mjs"]',
+        '',
+      ].join('\n'), { mode: 0o600 })
+      await this.options.docker.buildImage({
+        contextDir,
+        dockerfile: join(contextDir, 'Dockerfile'),
+        tag: proxy.sidecarImage,
+        buildArgs: { SHE_MODEL_PROXY_BASE_IMAGE: baseImage },
+      })
+    } catch (error) {
+      throw new BrokerError(
+        'unavailable',
+        `model proxy sidecar image ${proxy.sidecarImage} is missing and local build from ${baseImage} failed: `
+        + (error instanceof Error ? error.message : String(error)),
+      )
+    } finally {
+      await rm(contextDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
+
   async create(spec: SandboxSpec): Promise<SandboxView> {
     const name = assertSandboxName(spec.name)
     if (this.registry.sandboxes.some(record => record.name === name)) {
@@ -417,6 +485,7 @@ export class SandboxBrokerService implements SandboxProvider {
           issuedCapability = await this.options.modelProxyProvisioner!.issue({ sandboxName: name, ...spec.modelProxy })
           await writeModelProxyToken(paths.root, issuedCapability.token)
         }
+        await this.ensureModelProxySidecarImage(spec.image)
         await this.options.docker.createProxySidecar({
           containerName: proxyContainerName,
           sandboxName: name,

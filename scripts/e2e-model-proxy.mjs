@@ -41,7 +41,7 @@ async function docker(args) {
 
 try {
   await docker(['image', 'inspect', sandboxImage])
-  await docker(['image', 'inspect', sidecarImage])
+  const sidecarWasCached = await docker(['image', 'inspect', sidecarImage]).then(() => true).catch(() => false)
 
   upstream = createServer(async (request, response) => {
     for await (const _chunk of request) { /* drain */ }
@@ -100,7 +100,13 @@ try {
     auditPath: join(root, 'broker', 'audit.jsonl'),
     docker: new DockerCliRuntime(),
     mainActorId: 'main:e2e',
-    modelProxy: { socketPath, sidecarImage, sidecarPort: 8080 },
+    modelProxy: {
+      socketPath,
+      sidecarImage,
+      sidecarBaseImage: sandboxImage,
+      sidecarPort: 8080,
+      bridgePath: join(ROOT, 'apps', 'broker', 'sidecar', 'model-proxy-bridge.mjs'),
+    },
     modelProxyProvisioner: provisioner,
   })
   await service.init()
@@ -217,6 +223,7 @@ try {
     ok: true,
     sandboxName,
     sidecarImage,
+    sidecarWasCached,
     usageBeforeRotate,
     usageAfterRotate,
     usageAfterAssign,

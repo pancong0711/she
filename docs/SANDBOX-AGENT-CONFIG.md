@@ -138,6 +138,19 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 
 `auth.json` 是 OpenCode 管理的 provider 凭据文件。用户必须通过 OpenCode 支持的方式配置，SHE 不提供凭据值输入框。
 
+### Model-proxy + Agent recipe
+
+`model-proxy` sandbox 只加入 internal Docker network，不能访问 npm registry，因此不能在容器内执行
+`npm install` 安装 agent recipe。若选择 Agent recipe 并切换为 model-proxy：
+
+- 必须提供已经预装该 Agent 的镜像；
+- 在创建表单勾选“镜像已预装该 Agent（跳过安装）”；
+- PWA 使用 recipe 的 runtime command 启动 agent，而不是运行 bootstrap installer；
+- 如果镜像中没有该 binary，Agent 诊断和健康检查会失败，不会误报安装成功。
+
+egress recipe 仍然使用原来的容器内安装流程。同一个 API key 可以分配给多个 model-proxy sandbox；
+Max requests 指模型 HTTP 请求次数（不是 bash/tool 次数），长任务可设为 0 表示不限制，并结合 token/费用预算。
+
 ## 5. 操作步骤
 
 1. 创建 OpenCode recipe sandbox；
