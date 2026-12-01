@@ -42,6 +42,15 @@ bytes:  32660
 sha256: 16fd7b8f5f90dff4652b6a7349c8c5b95e6e6ee85b0c6db49da63f7cf79e0bd9
 ```
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.64-companion.1
+code:    becc2ef
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
+```
+
 ## Verification
 
 ```text

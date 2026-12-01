@@ -39,6 +39,9 @@ broker `POST /v1/images/agent-check` 现在返回：
 
 ```text
 release: https://github.com/pancong0711/she/releases/tag/v0.3.44-core.1
+code:    becc2ef
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
 ```
 
 ## 发布产物
