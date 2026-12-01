@@ -15,6 +15,7 @@ import type {
 } from '../api'
 import {
   BROKER_COMMANDS,
+  checkSandboxAgentImage,
   checkSandboxModelProxyHealth,
   createSandbox,
   destroySandbox,
@@ -116,7 +117,7 @@ const selectedSandboxModelProxyCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId))
 
 const MODEL_PROXY_UPSTREAM_OPTIONS = [
-  { id: 'opencode-go', label: 'OpenCode Go（需要 x-opencode-session）', url: 'https://opencode.ai/inference/go' },
+  { id: 'opencode-go', label: 'OpenCode Go（需要 x-opencode-session）', url: 'https://opencode.ai/inference/go/openai/v1' },
   { id: 'opencode', label: 'OpenCode Zen', url: 'https://opencode.ai/zen/v1' },
   { id: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
   { id: 'aliyun', label: '阿里云 DashScope（OpenAI compatible）', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
@@ -464,8 +465,15 @@ async function submitSandbox(): Promise<void> {
       })
     }
     const effectiveNetworkMode = draft.networkMode as 'none' | 'egress' | 'model-proxy'
-    if (effectiveNetworkMode === 'model-proxy' && recipe !== undefined && !draft.agentPreinstalled) {
-      throw new Error('model-proxy 使用 internal network，容器内无法访问 npm registry 安装 Agent。请使用已预装 Agent 的镜像，并勾选“镜像已预装 Agent（跳过安装）”。')
+    if (effectiveNetworkMode === 'model-proxy' && recipe !== undefined) {
+      if (!draft.agentPreinstalled) {
+        throw new Error('model-proxy 使用 internal network，容器内无法访问 npm registry 安装 Agent。请使用已预装 Agent 的镜像，并勾选“镜像已预装 Agent（跳过安装）”。')
+      }
+      sandboxPullStage.value = `校验镜像中的 Agent：${recipe.binary}`
+      const agentCheck = await checkSandboxAgentImage({ image: resolvedImage, binary: recipe.binary })
+      if (!agentCheck.available) {
+        throw new Error(`镜像 ${resolvedImage} 中没有找到 Agent binary “${recipe.binary}”。请换用已预装该 Agent 的镜像；${agentCheck.detail ?? ''}`)
+      }
     }
     const createCommand = recipe !== undefined && draft.agentPreinstalled
       ? (recipe.runtime === undefined ? sandboxCommandForCreate(undefined, draft.command) : [...recipe.runtime.command])
@@ -955,6 +963,10 @@ onBeforeUnmount(() => {
               <p v-if="sandbox.modelProxy?.state !== undefined && sandbox.modelProxy.state !== 'running'" class="warn-text small-note">
                 Model proxy sidecar 不可用；sandbox 处于 fail-closed 状态，不会回退到公网直连。请 restart 或检查 broker/control-plane/sidecar。
               </p>
+              <p v-if="sandbox.modelProxy?.detached" class="warn-text small-note">
+                Model proxy 已解绑 API key；sandbox 在 Model Access 中重新分配 key 前不会获得模型访问。
+              </p>
+              <p v-if="sandbox.lastError" class="error-text small-note">Last container error: {{ sandbox.lastError }}</p>
               <p v-if="sandboxModelProxyHealth[sandbox.name]" :class="sandboxModelProxyHealth[sandbox.name]?.ok ? 'success-text small-note' : 'warn-text small-note'">
                 Proxy health: <b>{{ sandboxModelProxyHealth[sandbox.name]?.ok ? 'ok' : 'failed' }}</b>
                 · capability/host proxy 端到端检查

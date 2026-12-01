@@ -138,6 +138,28 @@ describe('Docker CLI image acquisition', () => {
     expect(events.at(-1)).toBe('done')
   })
 
+  it('checks an image for an agent binary in a no-network throwaway container', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-agent-check-'))
+    cleanup.push(root)
+    const callsPath = join(root, 'calls.log')
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh
+echo "$@" >> "$CALLS"
+exit 0
+`)
+    await chmod(fakeDocker, 0o755)
+    process.env.CALLS = callsPath
+    try {
+      const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+      await expect(runtime.checkImageBinary('agent:test', 'opencode')).resolves.toEqual({ available: true })
+      const call = (await readFile(callsPath, 'utf8')).trim()
+      expect(call).toContain('run --rm --pull=never --network none --read-only')
+      expect(call).toContain('command -v opencode')
+    } finally {
+      delete process.env.CALLS
+    }
+  })
+
   it('builds the sidecar image without registry access using a local base image', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-build-'))
     cleanup.push(root)

@@ -11,6 +11,7 @@ import type {
 import {
   assignSandboxModelProxyCredential,
   deleteHostCredential,
+  detachSandboxModelProxyCredential,
   loadHostCredentials,
   loadModelProxyAudit,
   loadModelProxyCapabilities,
@@ -171,19 +172,29 @@ async function rotateCredential(credential: HostCredentialMetadata): Promise<voi
 
 async function removeCredential(credential: HostCredentialMetadata): Promise<void> {
   if (saving.value !== '') return
-  const assigned = assignedCount.value.get(credential.id) ?? 0
-  if (assigned > 0) {
-    error.value = `API key “${credential.id}” 仍分配给 ${String(assigned)} 个 sandbox。请先改为其他 key，再删除。`
+  const assignedCapabilities = capabilities.value.filter(capability => capability.credentialId === credential.id)
+  const assignedNames = new Set(assignedCapabilities.map(capability => capability.sandboxName))
+  const assignedSandboxes = sandboxes.value.filter(sandbox => assignedNames.has(sandbox.name))
+  const running = assignedSandboxes.filter(sandbox => sandbox.status === 'running')
+  if (running.length > 0) {
+    error.value = `API key “${credential.id}” 仍分配给运行中的 sandbox：${running.map(sandbox => sandbox.name).join(', ')}。请先停止它们或改用其他 key。`
     return
   }
-  if (!window.confirm(`删除宿主 API key “${credential.id}”？该操作不可撤销。`)) return
+  if (assignedSandboxes.length > 0
+    && !window.confirm(`删除前会先解绑 ${String(assignedSandboxes.length)} 个停止的 sandbox（${assignedSandboxes.map(sandbox => sandbox.name).join(', ')}），这些 sandbox 在重新分配 key 前无法使用模型。继续删除 API key？`)) return
   saving.value = `delete:${credential.id}`
   error.value = ''
   message.value = ''
   try {
+    for (const sandbox of assignedSandboxes) {
+      await detachSandboxModelProxyCredential(sandbox.name)
+    }
     credentials.value = await deleteHostCredential(credential.id)
-    message.value = `API key “${credential.id}” 已删除。`
+    message.value = assignedSandboxes.length === 0
+      ? `API key “${credential.id}” 已删除。`
+      : `API key “${credential.id}” 已删除，并从 ${String(assignedSandboxes.length)} 个停止的 sandbox 解绑。`
     await refresh()
+    await refreshAudit()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -196,33 +207,53 @@ async function changeAssignment(credential: HostCredentialMetadata, sandbox: San
   const checked = (event.target as HTMLInputElement).checked
   const capability = capabilityFor(sandbox)
   if (!checked) {
-    // A model-proxy sandbox always needs an active opaque capability. Switching
-    // keys is a checkbox check on another credential; unchecked is not a state.
-    error.value = '每个 model-proxy sandbox 必须保留一个 API key。若要改用其他 key，请直接勾选另一个 key；若要停止模型访问，请销毁或重建 sandbox。'
-    await refresh()
+    if (capability === undefined || capability.credentialId !== credential.id) {
+      await refresh()
+      return
+    }
+    if (!window.confirm(`从 ${sandbox.name} 解绑 API key “${credential.id}”？capability 会被撤销，sandbox 在重新分配 key 前无法使用模型。`)) {
+      await refresh()
+      return
+    }
+    assigning.value = `${credential.id}:${sandbox.name}:detach`
+    error.value = ''
+    message.value = ''
+    try {
+      await detachSandboxModelProxyCredential(sandbox.name)
+      message.value = `已从 ${sandbox.name} 解绑 API key “${credential.id}”。sandbox 现在处于 model proxy detached 状态。`
+      await refresh()
+      await refreshAudit()
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : String(cause)
+      await refresh()
+    } finally {
+      assigning.value = ''
+    }
     return
   }
-  if (capability === undefined) {
+  if (capability === undefined && sandbox.modelProxy?.detached !== true) {
     error.value = `sandbox ${sandbox.name} 没有可用的 model proxy capability，无法分配 API key。`
     await refresh()
     return
   }
-  if (capability.credentialId === credential.id) return
+  if (capability?.credentialId === credential.id) return
   assigning.value = `${credential.id}:${sandbox.name}`
   error.value = ''
   message.value = ''
   try {
-    await assignSandboxModelProxyCredential(sandbox.name, {
-      provider: credential.provider,
-      credentialId: credential.id,
-      upstreamBaseUrl: capability.upstreamBaseUrl,
-      ...(capability.allowedModels === undefined ? {} : { allowedModels: capability.allowedModels }),
-      ...(capability.upstreamHeaders === undefined ? {} : { upstreamHeaders: capability.upstreamHeaders }),
-      ...(capability.maxRequests === undefined ? {} : { maxRequests: capability.maxRequests }),
-      ...(capability.maxRequestBytes === undefined ? {} : { maxRequestBytes: capability.maxRequestBytes }),
-      ...(capability.maxTotalTokens === undefined ? {} : { maxTotalTokens: capability.maxTotalTokens }),
-      ...(capability.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: capability.maxEstimatedCostUsd }),
-    })
+    await assignSandboxModelProxyCredential(sandbox.name, capability === undefined
+      ? { provider: credential.provider, credentialId: credential.id }
+      : {
+          provider: credential.provider,
+          credentialId: credential.id,
+          upstreamBaseUrl: capability.upstreamBaseUrl,
+          ...(capability.allowedModels === undefined ? {} : { allowedModels: capability.allowedModels }),
+          ...(capability.upstreamHeaders === undefined ? {} : { upstreamHeaders: capability.upstreamHeaders }),
+          ...(capability.maxRequests === undefined ? {} : { maxRequests: capability.maxRequests }),
+          ...(capability.maxRequestBytes === undefined ? {} : { maxRequestBytes: capability.maxRequestBytes }),
+          ...(capability.maxTotalTokens === undefined ? {} : { maxTotalTokens: capability.maxTotalTokens }),
+          ...(capability.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: capability.maxEstimatedCostUsd }),
+        })
     message.value = `API key “${credential.id}” 已分配给 ${sandbox.name}（${sandbox.agentId}）。opaque capability 与 sidecar token 保持不变。`
     await refresh()
     await refreshAudit()
@@ -317,12 +348,12 @@ onMounted(() => {
               <input
                 type="checkbox"
                 :checked="isAssigned(credential, sandbox)"
-                :disabled="assigning !== '' || capabilityFor(sandbox) === undefined"
+                :disabled="assigning !== '' || (capabilityFor(sandbox) === undefined && sandbox.modelProxy?.detached !== true)"
                 @change="changeAssignment(credential, sandbox, $event)"
               />
               <span>
                 <b>{{ sandboxAssignmentLabel(sandbox) }}</b>
-                <small>{{ capabilityUsage(capabilityFor(sandbox)) }}</small>
+                <small>{{ capabilityUsage(capabilityFor(sandbox)) }}<template v-if="sandbox.modelProxy?.detached"> · detached；勾选一条 key 可重新签发 capability</template></small>
               </span>
             </label>
           </div>

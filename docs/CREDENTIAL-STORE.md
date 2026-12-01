@@ -147,6 +147,19 @@ Model Access 页面还会读取 control-plane capability metadata 与 sandbox br
 `POST /v1/sandboxes/:name/model-proxy/assign` 把 sandbox 重新绑定到另一条宿主 key。
 这个操作只改变宿主 sidecar 的 opaque capability 元数据，不改变 sandbox 中的 token/endpoint。
 
+取消勾选当前 key 会调用：
+
+```text
+POST /v1/sandboxes/:name/model-proxy/detach
+```
+
+解绑会 revoke capability、删除 token 并停止 sidecar；sandbox 进入 `detached` 状态，重新勾选任一 key 会签发新的
+capability 并恢复 sidecar。删除 API key 时：
+
+- 全部 assigned sandbox 都已停止时才允许自动 detach 后删除；
+- 只要还有 running sandbox，PWA 会阻止删除并要求先停止或改配；
+- 解绑后的 sandbox 在重新分配 key 前不能访问模型，但仍保持其他 sandbox 数据。
+
 - `GET` 只返回 metadata 和 store path；
 - `POST` 需要 `x-she-local-action: 1`；
 - `DELETE` 需要 `x-she-local-action: 1`；

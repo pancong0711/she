@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type {
   CapabilitySet,
   SandboxBrokerHealth,
+  SandboxAgentImageCheckRequest,
   SandboxMessageRequest,
   SandboxModelProxyAssignmentRequest,
   SandboxSpec,
@@ -152,6 +153,11 @@ export class BrokerServer {
         jsonWrite(response, 200, resultOk(await this.service.modelProxyAuditAll(limit)))
         return
       }
+      if (request.method === 'POST' && url.pathname === '/v1/images/agent-check') {
+        const body = await readJson(request, this.maxBodyBytes)
+        jsonWrite(response, 200, resultOk(await this.service.checkAgentImage(body as unknown as SandboxAgentImageCheckRequest)))
+        return
+      }
       if (request.method === 'POST' && url.pathname === '/v1/images/pull') {
         const body = await readJson(request, this.maxBodyBytes)
         const image = String(body.image ?? '').trim()
@@ -223,6 +229,10 @@ export class BrokerServer {
         if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'assign' && request.method === 'POST') {
           const body = await readJson(request, this.maxBodyBytes)
           jsonWrite(response, 200, resultOk(await this.service.assignModelProxyCredential(name, body as unknown as SandboxModelProxyAssignmentRequest)))
+          return
+        }
+        if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'detach' && request.method === 'POST') {
+          jsonWrite(response, 200, resultOk(await this.service.detachModelProxyCredential(name)))
           return
         }
         if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'health' && request.method === 'GET') {

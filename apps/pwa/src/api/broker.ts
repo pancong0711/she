@@ -1,6 +1,8 @@
 /** Broker/sandbox API domain and sandbox agent recipe contracts. */
 
 import type {
+  SandboxAgentImageCheckRequest,
+  SandboxAgentImageCheckResult,
   SandboxBrokerHealth,
   SandboxExecRequest,
   SandboxExecResult,
@@ -15,6 +17,8 @@ import type {
 import { apiBase, brokerBase, getJson, getResult, localActionHeaders, mutateResult } from './http.js'
 
 export type {
+  SandboxAgentImageCheckRequest,
+  SandboxAgentImageCheckResult,
   SandboxModelProxyAssignmentRequest,
   SandboxModelProxyAuditEventView,
   SandboxModelProxyHealthView,
@@ -74,6 +78,14 @@ export async function assignSandboxModelProxyCredential(
   )
 }
 
+export async function detachSandboxModelProxyCredential(name: string): Promise<SandboxView> {
+  return await mutateResult<SandboxView>(
+    'POST',
+    `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/detach`,
+    {},
+  )
+}
+
 export async function checkSandboxModelProxyHealth(name: string): Promise<SandboxModelProxyHealthView> {
   return await getResult<SandboxModelProxyHealthView>(`${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/health`)
 }
@@ -103,6 +115,10 @@ export async function loadSandboxModelProxyAudit(
 
 export async function destroySandbox(name: string, preserveData: boolean): Promise<void> {
   await mutateResult<null>('DELETE', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}?preserveData=${String(preserveData)}`)
+}
+
+export async function checkSandboxAgentImage(input: SandboxAgentImageCheckRequest): Promise<SandboxAgentImageCheckResult> {
+  return await mutateResult<SandboxAgentImageCheckResult>('POST', `${brokerBase()}/v1/images/agent-check`, input)
 }
 
 export async function pullSandboxImage(

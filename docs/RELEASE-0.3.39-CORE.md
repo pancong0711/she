@@ -19,7 +19,7 @@ Model proxy capability 新增：
 - 禁止 authorization/host/cookie/hop-by-hop 覆盖；
 - proxy 注入并覆盖 sandbox 同名 header；
 - capability rebind 保留 headers；
-- OpenCode Go 使用 `https://opencode.ai/inference/go` 和 `x-opencode-session`。
+- OpenCode Go 使用 `https://opencode.ai/inference/go/openai/v1` 和 `x-opencode-session`。
 
 ## Start Token Repair
 

@@ -10,7 +10,7 @@ Sandbox 创建表单新增：
 
 ```text
 OpenCode Go
-Base URL: https://opencode.ai/inference/go
+Base URL: https://opencode.ai/inference/go/openai/v1
 Header:   x-opencode-session
 ```
 

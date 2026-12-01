@@ -3,6 +3,8 @@
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
 import type {
   Result,
+  SandboxAgentImageCheckRequest,
+  SandboxAgentImageCheckResult,
   SandboxBrokerHealth,
   SandboxExecRequest,
   SandboxExecResult,
@@ -122,6 +124,10 @@ export class SandboxBrokerClient {
     }
   }
 
+  async checkAgentImage(input: SandboxAgentImageCheckRequest): Promise<SandboxAgentImageCheckResult> {
+    return unwrapResult(await this.requestJson<unknown>('POST', '/v1/images/agent-check', input), 'checkAgentImage')
+  }
+
   async health(): Promise<SandboxBrokerHealth> {
     return this.requestJson<SandboxBrokerHealth>('GET', '/v1/health')
   }
@@ -181,6 +187,13 @@ export class SandboxBrokerClient {
         `/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/audit?limit=${String(Math.max(1, Math.min(200, Math.trunc(limit))))}`,
       ),
       'modelProxyAudit',
+    )
+  }
+
+  async detachModelProxyCredential(name: string): Promise<SandboxView> {
+    return unwrapResult(
+      await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/detach`, {}),
+      'detachModelProxyCredential',
     )
   }
 

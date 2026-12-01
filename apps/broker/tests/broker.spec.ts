@@ -88,6 +88,13 @@ class FakeDocker implements DockerRuntime {
     return this.images.has(image)
   }
 
+  async checkImageBinary(image: string, binary: string): Promise<{ readonly available: boolean; readonly detail?: string }> {
+    this.calls.push(`image-check:${image}:${binary}`)
+    return this.images.has(image)
+      ? { available: true }
+      : { available: false, detail: 'image missing' }
+  }
+
   async buildImage(spec: import('@she/broker').DockerImageBuildSpec): Promise<void> {
     this.calls.push(`build:${spec.tag}:${spec.buildArgs?.SHE_MODEL_PROXY_BASE_IMAGE ?? ''}`)
     this.builds.push(`${spec.tag}:${spec.buildArgs?.SHE_MODEL_PROXY_BASE_IMAGE ?? ''}`)
@@ -455,9 +462,45 @@ describe('sandbox broker service', () => {
       { type: 'sandbox.model_proxy_token_repaired' },
     ])
 
-    await service.destroy('sbx-auto-proxy', { preserveData: true })
-    expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1'])
+    const detached = await service.detachModelProxyCredential('sbx-auto-proxy')
+    expect(detached.modelProxy).toMatchObject({ detached: true, state: 'stopped' })
     await expect(readFile(tokenFile!, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    const reattached = await service.assignModelProxyCredential('sbx-auto-proxy', {
+      provider: 'openai',
+      credentialId: 'openai-main',
+    })
+    expect(reattached.modelProxy).toMatchObject({
+      capabilityId: 'cap-fake-1',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      state: 'running',
+    })
+    expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-opaque-secret\n')
+    await expect(service.modelProxyAudit('sbx-auto-proxy')).resolves.toMatchObject([
+      { type: 'sandbox.created' },
+      { type: 'sandbox.model_proxy_rotated' },
+      { type: 'sandbox.model_proxy_credential_assigned' },
+      { type: 'sandbox.model_proxy_token_repaired' },
+      { type: 'sandbox.model_proxy_detached' },
+      { type: 'sandbox.model_proxy_credential_assigned' },
+    ])
+
+    await service.destroy('sbx-auto-proxy', { preserveData: true })
+    expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1', 'cap-fake-1'])
+    await expect(readFile(tokenFile!, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('checks an image for an agent binary without starting the agent network', async () => {
+    const { service, docker } = await harness()
+    await expect(service.checkAgentImage({ image: 'she-opencode:test', binary: 'opencode' })).resolves.toMatchObject({
+      image: 'she-opencode:test', binary: 'opencode', available: true,
+    })
+    await expect(service.checkAgentImage({ image: 'missing:test', binary: 'opencode' })).resolves.toMatchObject({
+      available: false,
+    })
+    await expect(service.checkAgentImage({ image: 'she-opencode:test', binary: 'bad binary' }))
+      .rejects.toMatchObject({ code: 'invalid_request' })
+    expect(docker.calls).toContain('image-check:she-opencode:test:opencode')
   })
 
   it('builds a missing sidecar image from a local base image instead of pulling the local tag', async () => {
@@ -738,6 +781,12 @@ describe('sandbox broker service', () => {
       { sandboxName: 'sbx-broker-proxy', type: 'sandbox.created', capabilityId: 'cap-fake-1' },
       { sandboxName: 'sbx-broker-proxy', type: 'sandbox.model_proxy_rotated', capabilityId: 'cap-fake-1' },
     ])
+    await expect(client.detachModelProxyCredential('sbx-broker-proxy')).resolves.toMatchObject({
+      modelProxy: { detached: true },
+    })
+    await expect(client.assignModelProxyCredential('sbx-broker-proxy', {
+      provider: 'openai', credentialId: 'openai-main',
+    })).resolves.toMatchObject({ modelProxy: { capabilityId: 'cap-fake-1' } })
     await client.destroy('sbx-broker-proxy', { preserveData: true })
   })
 

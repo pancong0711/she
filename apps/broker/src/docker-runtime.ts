@@ -70,6 +70,9 @@ export interface DockerImageBuildSpec {
 export interface DockerInspectResult {
   readonly state: 'running' | 'stopped' | 'missing' | 'unknown'
   readonly startedAt?: number
+  readonly exitCode?: number
+  readonly error?: string
+  readonly oomKilled?: boolean
   readonly detail?: string
   /** Published host ports keyed by Docker port key, e.g. `4096/tcp`. */
   readonly publishedPorts?: Readonly<Record<string, number>>
@@ -88,6 +91,7 @@ export interface DockerRuntime {
   removeNetwork(networkName: string): Promise<void>
   hasImage(image: string): Promise<boolean>
   buildImage(spec: DockerImageBuildSpec): Promise<void>
+  checkImageBinary(image: string, binary: string): Promise<{ readonly available: boolean; readonly detail?: string }>
   pull(image: string, onEvent?: (event: SandboxImagePullEvent) => void): Promise<DockerImagePullResult>
   inspect(containerName: string): Promise<DockerInspectResult>
   stats(containerName: string): Promise<SandboxStats | undefined>
@@ -194,6 +198,9 @@ interface DockerState {
   readonly Status?: string
   readonly Running?: boolean
   readonly StartedAt?: string
+  readonly ExitCode?: number
+  readonly Error?: string
+  readonly OOMKilled?: boolean
 }
 
 function parseTimestamp(value: string | undefined): number | undefined {
@@ -268,6 +275,19 @@ export class DockerCliRuntime implements DockerRuntime {
       return true
     } catch {
       return false
+    }
+  }
+
+  async checkImageBinary(image: string, binary: string): Promise<{ readonly available: boolean; readonly detail?: string }> {
+    try {
+      await this.run([
+        'run', '--rm', '--pull=never', '--network', 'none', '--read-only',
+        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+        '--entrypoint', 'sh', image, '-lc', `command -v ${binary} >/dev/null 2>&1`,
+      ], 60_000)
+      return { available: true }
+    } catch (error) {
+      return { available: false, detail: error instanceof Error ? error.message : String(error) }
     }
   }
 
@@ -416,6 +436,9 @@ export class DockerCliRuntime implements DockerRuntime {
         NetworkSettings?: { Ports?: Record<string, readonly { HostPort?: string }[] | null> }
       }
       const state = detail.State ?? {}
+      const exitCode = typeof state.ExitCode === 'number' && Number.isInteger(state.ExitCode) ? state.ExitCode : undefined
+      const stateError = typeof state.Error === 'string' && state.Error !== '' ? state.Error : undefined
+      const oomKilled = state.OOMKilled === true
       const publishedPorts: Record<string, number> = {}
       for (const [key, bindings] of Object.entries(detail.NetworkSettings?.Ports ?? {})) {
         const hostPort = Number(bindings?.[0]?.HostPort)
@@ -426,7 +449,14 @@ export class DockerCliRuntime implements DockerRuntime {
         const startedAt = parseTimestamp(state.StartedAt)
         return { state: 'running', ...(startedAt === undefined ? {} : { startedAt }), ...portInfo }
       }
-      return { state: 'stopped', ...(state.Status === undefined ? {} : { detail: state.Status }), ...portInfo }
+      return {
+        state: 'stopped',
+        ...(state.Status === undefined ? {} : { detail: state.Status }),
+        ...(exitCode === undefined ? {} : { exitCode }),
+        ...(stateError === undefined ? {} : { error: stateError }),
+        ...(oomKilled ? { oomKilled } : {}),
+        ...portInfo,
+      }
     } catch (error) {
       if (error instanceof BrokerError && /No such object|No such container/i.test(error.message)) {
         return { state: 'missing' }

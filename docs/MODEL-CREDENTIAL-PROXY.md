@@ -443,7 +443,7 @@ broker 在转发 provider 请求时会注入这些头，并覆盖 sandbox 发来
 OpenCode Go 的预设：
 
 ```text
-Base URL: https://opencode.ai/inference/go
+Base URL: https://opencode.ai/inference/go/openai/v1
 Header:   x-opencode-session: <stable session id>
 ```
 

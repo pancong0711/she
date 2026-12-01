@@ -143,7 +143,7 @@ OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路
 Sandbox 创建表单提供以下 Base URL 预设，也可手动输入自定义值：
 
 ```text
-OpenCode Go:   https://opencode.ai/inference/go  (header: x-opencode-session)
+OpenCode Go:   https://opencode.ai/inference/go/openai/v1  (header: x-opencode-session)
 OpenCode Zen:  https://opencode.ai/zen/v1
 DeepSeek:      https://api.deepseek.com/v1
 Aliyun:        https://dashscope.aliyuncs.com/compatible-mode/v1
@@ -173,6 +173,8 @@ https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
 
 - 必须提供已经预装该 Agent 的镜像；
 - 在创建表单勾选“镜像已预装该 Agent（跳过安装）”；
+- 创建前 broker 会用一次无网络、只读、cap-drop ALL 的临时容器执行 `command -v <binary>` 验证镜像中确实存在 Agent；
+  binary 不存在时 PWA 直接阻止创建，避免容器启动后因 `exec: ... not found` 自动 stopped；
 - PWA 使用 recipe 的 runtime command 启动 agent，而不是运行 bootstrap installer；
 - 如果镜像中没有该 binary，Agent 诊断和健康检查会失败，不会误报安装成功。
 

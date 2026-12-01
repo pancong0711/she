@@ -81,6 +81,17 @@ docker restart
 - 不删除数据；
 - 不改变镜像和主命令。
 
+### 容错诊断
+
+SandboxView 会暴露最近一次容器级错误：
+
+```text
+lastError: container exited with code 127
+```
+
+这通常意味着 agent binary 缺失。model-proxy + preinstalled Agent 创建前会先检查镜像中的 binary，
+但运行时仍可能因配置/依赖错误退出；此时卡片会显示 `lastError`，而不是只显示 stopped。
+
 ### destroy
 
 ```text

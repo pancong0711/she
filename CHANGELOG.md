@@ -6,6 +6,9 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added preflight agent-binary checks for model-proxy preinstalled-Agent images, preventing auto-stop from missing executables, and surfaced container `lastError` on sandbox cards.
+- Added model-proxy detach/reattach and safe API-key deletion: stopped sandboxes can be unassigned before key removal, while running sandboxes block deletion.
+- Fixed OpenCode Go preset to the OpenAI Chat Completions base path `https://opencode.ai/inference/go/openai/v1`.
 - Added project-wide engineering roadmap and operational readiness dashboard covering companion, control plane, broker, model proxy, credentials, capabilities, sandboxes, agents, and tasks with actionable deep links.
 - Added OpenCode Go Base URL preset with safe upstream request headers (`x-opencode-session`), generic capability `upstreamHeaders`, PWA header editor, and real-Docker verification.
 - Added model-proxy start self-repair: a missing sidecar token file is re-created by rotating the existing capability, with sidecar rollback if sandbox start fails.

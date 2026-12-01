@@ -210,6 +210,8 @@ export interface SandboxView {
   readonly createdAt?: number
   readonly startedAt?: number
   readonly health?: 'ok' | 'degraded' | 'unknown'
+  /** Last container-level failure, metadata only. */
+  readonly lastError?: string
   readonly labels?: Readonly<Record<string, string>>
   readonly agentRuntime?: SandboxAgentRuntimeView
   readonly workspaceMount?: {
@@ -226,6 +228,8 @@ export interface SandboxView {
     readonly capabilityId?: string
     readonly provider?: string
     readonly credentialId?: string
+    /** True when the sandbox has a sidecar but no active credential/capability. */
+    readonly detached?: boolean
     readonly agentConfig?: SandboxModelProxyAgentConfigView
   }
 }
@@ -246,6 +250,20 @@ export interface SandboxModelProxyHealthView {
   readonly sidecarName: string
   readonly checkedAt: number
   readonly detail?: string
+}
+
+export interface SandboxAgentImageCheckRequest {
+  readonly image: string
+  /** Agent binary name, for example `opencode` or `qwen`. */
+  readonly binary: string
+}
+
+export interface SandboxAgentImageCheckResult {
+  readonly image: string
+  readonly binary: string
+  readonly available: boolean
+  readonly detail?: string
+  readonly checkedAt: number
 }
 
 export interface SandboxStats {
