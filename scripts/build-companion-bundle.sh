@@ -14,7 +14,10 @@ pnpm --filter @she/feishu-gateway build
 rm -rf "$STAGE" "$ARCHIVE"
 mkdir -p "$STAGE/apps/companion" "$STAGE/apps/pwa" "$STAGE/apps/feishu-gateway" "$STAGE/scripts" "$STAGE/bin"
 
-cp apps/companion/server.mjs apps/companion/supervisor.mjs apps/companion/launcher.mjs apps/companion/companion-installer.mjs apps/companion/companion-update.mjs apps/companion/paths.mjs apps/companion/home-migration.mjs apps/companion/home-relocation.mjs apps/companion/cors.mjs apps/companion/local-agents.mjs apps/companion/preflight.mjs apps/companion/workspaces.mjs apps/companion/docker-install.mjs apps/companion/autostart.mjs apps/companion/gateway.mjs apps/companion/feishu4dsh.mjs apps/companion/opencode-service.mjs apps/companion/sandbox-agent-recipes.mjs apps/companion/sandbox-agent-versions.mjs apps/companion/feishu-gateway-manager.mjs apps/companion/core-process.mjs apps/companion/sandbox-preferences.mjs apps/companion/package.json "$STAGE/apps/companion/"
+# Copy every companion runtime module. The previous explicit allowlist silently
+# omitted apps/companion/credentials.mjs, producing 0.7.47 bundles that crashed
+# on startup and were rolled back by the stable supervisor.
+cp apps/companion/*.mjs apps/companion/package.json "$STAGE/apps/companion/"
 cp apps/feishu-gateway/dist/main.cjs "$STAGE/apps/feishu-gateway/main.cjs"
 cp -a apps/pwa/dist "$STAGE/apps/pwa/dist"
 cp scripts/bootstrap-user.sh scripts/bootstrap-user.ps1 scripts/install-core-bundle.sh "$STAGE/scripts/"
@@ -24,6 +27,7 @@ bash scripts/build-launcher-asset.sh "$OUT_DIR/she-launcher.mjs"
 cp "$OUT_DIR/she-launcher.mjs" "$STAGE/bin/she-launcher.mjs"
 chmod 0755 "$STAGE/bin/she-launcher.mjs"
 printf '%s\n' "$VERSION" > "$STAGE/VERSION"
+node scripts/verify-companion-bundle.mjs "$STAGE" --expected-version "$VERSION"
 cat > "$STAGE/bin/she-companion" <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail

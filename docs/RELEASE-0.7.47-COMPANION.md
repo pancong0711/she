@@ -2,6 +2,10 @@
 
 > Release：`v0.7.47-companion.1`
 > 日期：2026-11-30
+>
+> **状态：撤回。** 0.7.47 的发布 bundle 漏打包 `apps/companion/credentials.mjs`，
+> 新进程启动即报 `ERR_MODULE_NOT_FOUND`，supervisor 会回滚到旧版本。
+> 请使用 [SHE companion 0.7.48](RELEASE-0.7.48-COMPANION.md)。
 
 ## PWA 宿主凭据入口
 

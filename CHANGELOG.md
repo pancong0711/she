@@ -22,6 +22,7 @@ All notable changes to SHE are documented here.
 
 ### Fixed
 
+- Fixed companion 0.7.47 upgrade failure: the release bundle omitted `apps/companion/credentials.mjs`, so the new process crashed on startup and the stable supervisor rolled back to 0.7.44. The bundle now copies every runtime module and runs a recursive import-resolution verifier before publishing; companion bumped to 0.7.48.
 - Introduced the unified `SHE_HOME` app layout (app/core/config/state/run/bin/workspaces), with legacy-layout detection and a safe copy migration API/CLI.
 - Start scripts now use an installed launcher immediately and only bootstrap from the network on first install or explicit launcher repair.
 - New installs use `SHE_HOME/bin` and write both `she` and `she-companion` commands; legacy installs keep their old command location.
