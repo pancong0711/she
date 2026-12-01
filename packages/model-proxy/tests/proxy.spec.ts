@@ -188,6 +188,46 @@ describe('HostModelProxy', () => {
     expect(reopened.list()).toMatchObject([{ id: issued.capability.id, requestCount: 1 }])
   })
 
+  it('rebinds a capability to another host credential while preserving token, id and usage', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const stateFile = join(root, 'capabilities.json')
+    const manager = new ModelProxyCapabilityManager({ filePath: stateFile })
+    const issued = manager.issue({
+      sandboxName: 'sbx-rebind', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com', allowedModels: ['gpt-test'],
+      maxRequests: 10, maxTotalTokens: 1_000,
+    })
+    expect(manager.reserve(issued.capability.id)).toMatchObject({ requestCount: 1 })
+    const rebound = manager.rebind(issued.capability.id, {
+      provider: 'openrouter',
+      credentialId: 'openrouter-team',
+      upstreamBaseUrl: 'https://openrouter.ai/api',
+      allowedModels: ['openrouter/test-model'],
+      maxRequests: 20,
+      maxTotalTokens: 2_000,
+    })
+    expect(rebound).toMatchObject({
+      id: issued.capability.id,
+      sandboxName: 'sbx-rebind',
+      provider: 'openrouter',
+      credentialId: 'openrouter-team',
+      upstreamBaseUrl: 'https://openrouter.ai/api',
+      allowedModels: ['openrouter/test-model'],
+      requestCount: 1,
+      maxRequests: 20,
+      maxTotalTokens: 2_000,
+    })
+    expect(manager.resolve(issued.token)).toMatchObject({
+      id: issued.capability.id,
+      provider: 'openrouter',
+      credentialId: 'openrouter-team',
+    })
+    const reopened = new ModelProxyCapabilityManager({ filePath: stateFile })
+    expect(reopened.resolve(issued.token)).toMatchObject({ id: issued.capability.id, credentialId: 'openrouter-team' })
+    expect(reopened.list()).toMatchObject([{ requestCount: 1, credentialId: 'openrouter-team' }])
+  })
+
   it('enforces per-capability request and body quotas and emits metadata-only audit events', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))

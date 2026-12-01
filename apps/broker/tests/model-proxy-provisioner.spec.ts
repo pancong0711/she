@@ -44,6 +44,10 @@ async function controlServer(): Promise<{
       }))
       return
     }
+    if (request.method === 'PATCH' && request.url === '/v1/admin/model-proxy/capabilities/cap-1') {
+      response.end(JSON.stringify({ ok: true, value: { id: 'cap-1', credentialId: 'openrouter-team' } }))
+      return
+    }
     if (request.method === 'DELETE' && request.url === '/v1/admin/model-proxy/capabilities/cap-1') {
       response.end(JSON.stringify({ ok: true, value: { revoked: true } }))
       return
@@ -80,9 +84,17 @@ describe('ControlPlaneModelProxyProvisioner', () => {
     await expect(provisioner.rotate('cap-1')).resolves.toEqual({
       capabilityId: 'cap-1', token: 'she-cap-rotated', expiresAt: 1_700_003_600_000,
     })
+    await provisioner.rebind('cap-1', {
+      provider: 'openrouter',
+      credentialId: 'openrouter-team',
+      upstreamBaseUrl: 'https://openrouter.ai/api',
+      allowedModels: ['openrouter/test-model'],
+      maxRequests: 20,
+      maxTotalTokens: 2_000,
+    })
     await provisioner.revoke('cap-1')
 
-    expect(control.requests).toHaveLength(3)
+    expect(control.requests).toHaveLength(4)
     expect(control.requests[0]).toMatchObject({
       method: 'POST',
       path: '/v1/admin/model-proxy/capabilities',
@@ -96,6 +108,16 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       method: 'POST', path: '/v1/admin/model-proxy/capabilities/cap-1/rotate', authorization: 'Bearer control-token',
     })
     expect(control.requests[2]).toMatchObject({
+      method: 'PATCH',
+      path: '/v1/admin/model-proxy/capabilities/cap-1',
+      authorization: 'Bearer control-token',
+      body: {
+        provider: 'openrouter', credentialId: 'openrouter-team',
+        upstreamBaseUrl: 'https://openrouter.ai/api', allowedModels: ['openrouter/test-model'],
+        maxRequests: 20, maxTotalTokens: 2_000,
+      },
+    })
+    expect(control.requests[3]).toMatchObject({
       method: 'DELETE', path: '/v1/admin/model-proxy/capabilities/cap-1', authorization: 'Bearer control-token',
     })
   })

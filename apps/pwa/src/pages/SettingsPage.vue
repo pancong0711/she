@@ -57,6 +57,7 @@ const emit = defineEmits<{
   companionUrlChanged: [url: string]
   openSetup: []
   openChatPrompt: [prompt: string]
+  openModelAccess: []
 }>()
 
 const companionUrl = ref(getCompanionUrl())
@@ -667,6 +668,9 @@ onMounted(() => {
             凭据只保存到宿主用户的 credential store（目录 0700、文件 0600），不进入 sandbox、task、artifact 或 event。
             PWA 不会回显 secret，也不需要把 sandbox 配置成读取这个目录。
           </p>
+          <div class="job-actions">
+            <button class="secondary" @click="emit('openModelAccess')">打开 Model Access（分配 API key）</button>
+          </div>
           <div class="settings-grid">
             <label>Credential ID<input v-model="credentialDraft.id" placeholder="openai-main" autocomplete="off" /></label>
             <label>Provider<input v-model="credentialDraft.provider" placeholder="openai / anthropic / openrouter" autocomplete="off" /></label>
@@ -696,8 +700,8 @@ onMounted(() => {
             </table>
           </div>
           <p class="muted small-note">
-            当前这些凭据由宿主 credential store 管理，但 sandbox 还没有自动通过 model proxy 使用它们。
-            后续 proxy 网络接入完成后，agent 只配置 opaque capability，不接触真实 key。
+            sandbox 通过 model-proxy sidecar 自动使用这里保存的 key。请在 Model Access 页面把同一个 key 勾选分配给一个或多个
+            model-proxy sandbox；真实 key 不会进入 sandbox，sidecar 只持有可撤销的 opaque capability。
           </p>
           <h3>Model proxy 状态</h3>
           <div class="job-actions">

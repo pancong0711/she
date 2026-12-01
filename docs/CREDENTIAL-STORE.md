@@ -1,7 +1,7 @@
 # 本机 Credential Store
 
 > 日期：2026-11-30
-> 状态：文件后端、host model proxy、sidecar 网络与基础配额/审计已实现
+> 状态：文件后端、host model proxy、sidecar 网络、配额/审计、PWA API key 分配已实现
 > 关联：`docs/ADR-0006-model-credential-boundary.md`
 
 ## 1. 范围
@@ -20,17 +20,18 @@ she credential list
 she credential remove <id>
 
 PWA:
-Settings → 宿主模型凭据
-  - 保存/更新凭据
-  - 只读 metadata 列表
-  - 删除凭据
+Model Access（侧边栏独立页面）
+  - 保存/更新/删除宿主 API key
+  - 只读 metadata 列表，secret 不回显
+  - 勾选分配给一个或多个 model-proxy sandbox
+  - 查看 capability request/token usage
 ```
 
 当前未实现：
 
 - OS keychain backend；
-- sandbox agent provider 配置自动写入 proxy endpoint；
-- token/费用级预算与 capability 轮换；
+- 费用级预算与 provider price table；
+- OS keychain backend；
 - Windows/macOS sandbox 真机验收。
 
 ## 2. 存储位置与权限
@@ -105,7 +106,7 @@ she credential remove openai-main
 PWA 中也可以：
 
 ```text
-Settings → 宿主模型凭据
+Model Access → 新增 API Key
 ```
 
 PWA 只显示 id/provider/label/updatedAt，不回显 secret。secret 提交后不会写入浏览器 localStorage、task、event 或 artifact。
@@ -142,6 +143,10 @@ POST   /api/credentials
 DELETE /api/credentials/:id
 ```
 
+Model Access 页面还会读取 control-plane capability metadata 与 sandbox broker 列表，并通过
+`POST /v1/sandboxes/:name/model-proxy/assign` 把 sandbox 重新绑定到另一条宿主 key。
+这个操作只改变宿主 sidecar 的 opaque capability 元数据，不改变 sandbox 中的 token/endpoint。
+
 - `GET` 只返回 metadata 和 store path；
 - `POST` 需要 `x-she-local-action: 1`；
 - `DELETE` 需要 `x-she-local-action: 1`；
@@ -155,7 +160,7 @@ DELETE /api/credentials/:id
    - 不提供 secret 读取。
 2. sandbox proxy 网络接入：
    - 已完成 internal Docker network + sidecar + Unix socket；
-   - 已完成 header 注入、日志脱敏、请求额度和持久化；
-   - 已完成 per-sandbox capability 自动签发/撤销；待完成轮换与 agent provider 自动配置。
-3. OS keychain backend。
-4. 轮换、审计、配额和 PWA 只读 proxy 状态。
+   - 已完成 header 注入、日志脱敏、请求额度、usage 和持久化；
+   - 已完成 capability 自动签发/撤销/轮换/rebind 与 agent provider 自动配置。
+3. PWA Model Access：宿主 key 管理、多 sandbox 勾选分配、usage 展示。
+4. OS keychain backend、费用预算和 provider price table。

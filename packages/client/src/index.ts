@@ -25,6 +25,7 @@ import type {
   ModelProxyStatusView,
   IssueModelProxyCapabilityRequest,
   IssueModelProxyCapabilityResult,
+  RebindModelProxyCapabilityRequest,
   RotateModelProxyCapabilityResult,
   AgentInstanceView,
   AgentRuntimeStatus,
@@ -432,6 +433,11 @@ export class SheClient {
   async rotateModelProxyCapability(capabilityId: string): Promise<RotateModelProxyCapabilityResult> {
     const response = await this.requestJson<unknown>('POST', `/v1/admin/model-proxy/capabilities/${encodeURIComponent(capabilityId)}/rotate`, {})
     return unwrapResult<RotateModelProxyCapabilityResult>(response, 'model proxy capability rotate failed')
+  }
+
+  async rebindModelProxyCapability(capabilityId: string, input: RebindModelProxyCapabilityRequest): Promise<ModelProxyCapabilityView> {
+    const response = await this.requestJson<unknown>('PATCH', `/v1/admin/model-proxy/capabilities/${encodeURIComponent(capabilityId)}`, input)
+    return unwrapResult<ModelProxyCapabilityView>(response, 'model proxy capability rebind failed')
   }
 
   async revokeModelProxyCapability(capabilityId: string): Promise<{ readonly revoked: boolean }> {

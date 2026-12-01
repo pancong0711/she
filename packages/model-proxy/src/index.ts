@@ -436,6 +436,74 @@ export class ModelProxyCapabilityManager {
     return statusOf(updated)
   }
 
+  /**
+   * Rebinds a capability to another host credential/provider target.
+   *
+   * The opaque token, capability id, expiry and usage counters are preserved,
+   * so a running sandbox can switch host credentials without restarting its
+   * sidecar or learning any provider secret.
+   */
+  rebind(capabilityId: string, input: {
+    readonly provider: string
+    readonly credentialId: string
+    readonly upstreamBaseUrl: string
+    readonly allowedModels?: readonly string[]
+    readonly maxRequests?: number
+    readonly maxRequestBytes?: number
+    readonly maxTotalTokens?: number
+  }): ModelProxyCapabilityStatus {
+    const record = this.findRecord(capabilityId)
+    if (record === undefined) throw new ModelProxyCapabilityError('not_found', 'model proxy capability not found')
+    if (record.capability.expiresAt <= this.now()) {
+      this.records.delete(record.tokenHash)
+      this.persist()
+      throw new ModelProxyCapabilityError('expired', 'model proxy capability has expired')
+    }
+    const provider = input.provider.trim()
+    if (provider === '') throw new Error('provider must not be empty')
+    assertBoundedIdentifier(provider, 'provider')
+    const credentialId = input.credentialId.trim()
+    if (credentialId === '') throw new Error('credentialId must not be empty')
+    assertBoundedIdentifier(credentialId, 'credentialId')
+    let upstream: URL
+    try {
+      upstream = new URL(input.upstreamBaseUrl)
+    } catch {
+      throw new Error('upstreamBaseUrl must be an absolute http(s) URL')
+    }
+    if (upstream.protocol !== 'https:' && upstream.protocol !== 'http:') throw new Error('upstreamBaseUrl must be http(s)')
+    if (upstream.username !== '' || upstream.password !== '') throw new Error('upstreamBaseUrl must not contain userinfo')
+    if (upstream.search !== '' || upstream.hash !== '') throw new Error('upstreamBaseUrl must not contain query or fragment')
+    if (upstream.toString().length > 2_048) throw new Error('upstreamBaseUrl is too long')
+    assertPositiveInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
+    assertPositiveInteger(input.maxRequestBytes, 'maxRequestBytes', 1_024, 32 * 1024 * 1024)
+    assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
+    const allowedModels = normalizeModels(input.allowedModels)
+    const capability: ModelProxyCapability = {
+      id: record.capability.id,
+      sandboxName: record.capability.sandboxName,
+      provider,
+      credentialId,
+      upstreamBaseUrl: upstream.toString().replace(/\/+$/, ''),
+      allowedPathPrefixes: record.capability.allowedPathPrefixes,
+      ...(allowedModels === undefined ? {} : { allowedModels }),
+      ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
+      ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
+      ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+      createdAt: record.capability.createdAt,
+      expiresAt: record.capability.expiresAt,
+    }
+    const updated: CapabilityRecord = { ...record, capability }
+    this.records.set(record.tokenHash, updated)
+    try {
+      this.persist()
+    } catch (error) {
+      this.records.set(record.tokenHash, record)
+      throw error
+    }
+    return statusOf(updated)
+  }
+
   /** Rotates the opaque token while preserving capability id, limits and usage counters. */
   rotate(capabilityId: string): IssuedModelProxyCapability {
     const record = this.findRecord(capabilityId)

@@ -6,6 +6,7 @@ import type {
   ModelCredentialMetadataView,
   ModelProxyCapabilityView,
   ModelProxyStatusView,
+  RebindModelProxyCapabilityRequest,
   RotateModelProxyCapabilityResult,
   StoreBackupResultView,
   StoreIntegrityReportView,
@@ -26,6 +27,7 @@ export interface AdminRouteHandlers {
   readonly issueModelProxyCapability?: (input: IssueModelProxyCapabilityRequest) => IssueModelProxyCapabilityResult | Promise<IssueModelProxyCapabilityResult>
   readonly revokeModelProxyCapability?: (capabilityId: string) => boolean | Promise<boolean>
   readonly rotateModelProxyCapability?: (capabilityId: string) => RotateModelProxyCapabilityResult | undefined | Promise<RotateModelProxyCapabilityResult | undefined>
+  readonly rebindModelProxyCapability?: (capabilityId: string, input: RebindModelProxyCapabilityRequest) => ModelProxyCapabilityView | undefined | Promise<ModelProxyCapabilityView | undefined>
 }
 
 export async function handleAdminRoutes(context: RouteContext, handlers: AdminRouteHandlers): Promise<boolean> {
@@ -115,6 +117,30 @@ export async function handleAdminRoutes(context: RouteContext, handlers: AdminRo
     }
     try {
       jsonWrite(response, 200, resultOk(await handlers.issueModelProxyCapability(body as IssueModelProxyCapabilityRequest)))
+    } catch (error) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', error instanceof Error ? error.message : String(error))))
+    }
+    return true
+  }
+
+  const rebindMatch = /^\/v1\/admin\/model-proxy\/capabilities\/([^/]+)$/.exec(url.pathname)
+  if (request.method === 'PATCH' && rebindMatch !== null) {
+    if (handlers.rebindModelProxyCapability === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'model proxy capability manager is not configured')))
+      return true
+    }
+    const body = await readJson()
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid model proxy rebind request')))
+      return true
+    }
+    try {
+      const result = await handlers.rebindModelProxyCapability(
+        decodeURIComponent(rebindMatch[1] ?? ''),
+        body as unknown as RebindModelProxyCapabilityRequest,
+      )
+      if (result === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'model proxy capability not found')))
+      else jsonWrite(response, 200, resultOk(result))
     } catch (error) {
       jsonWrite(response, 400, resultErr(sheError('invalid_request', error instanceof Error ? error.message : String(error))))
     }

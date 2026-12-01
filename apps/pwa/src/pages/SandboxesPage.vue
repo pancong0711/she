@@ -46,6 +46,7 @@ import SandboxToolsPanel from '../components/SandboxToolsPanel.vue'
 const emit = defineEmits<{
   openChatAgent: [agentId: string]
   openSetup: []
+  openModelAccess: []
 }>()
 
 const sandboxes = ref<readonly SandboxView[]>([])
@@ -384,7 +385,7 @@ async function submitSandbox(): Promise<void> {
     let modelProxySpec: SandboxSpec['modelProxy']
     if (effectiveNetworkMode === 'model-proxy') {
       const credential = selectedSandboxModelProxyCredential.value
-      if (credential === undefined) throw new Error('model-proxy 模式必须选择一个宿主 credential。请先在 Settings 保存凭据。')
+      if (credential === undefined) throw new Error('model-proxy 模式必须选择一个宿主 credential。请先在 Model Access 页面保存 API key。')
       const upstream = draft.modelProxyUpstream.trim()
       if (!/^https?:\/\//.test(upstream)) throw new Error('model-proxy upstream 必须是 http(s) URL。')
       const models = draft.modelProxyModels.split(',').map(value => value.trim()).filter(value => value !== '')
@@ -611,7 +612,7 @@ onBeforeUnmount(() => {
               <template v-if="sandboxDraft.networkMode === 'model-proxy' && selectedSandboxAgentRecipe === undefined">
                 <label class="wide-label">Model proxy credential
                   <select v-model="sandboxDraft.modelProxyCredentialId">
-                    <option v-if="sandboxHostCredentials.length === 0" value="">没有宿主 credential，请先到 Settings 保存</option>
+                    <option v-if="sandboxHostCredentials.length === 0" value="">没有宿主 credential，请先到 Model Access 保存</option>
                     <option v-for="credential in sandboxHostCredentials" :key="credential.id" :value="credential.id">
                       {{ credential.id }} — {{ credential.provider }}{{ credential.label === undefined ? '' : ` (${credential.label})` }}
                     </option>
@@ -626,6 +627,9 @@ onBeforeUnmount(() => {
                   broker 会通过 control-plane 自动签发 opaque capability，只写入 sidecar 可读的 0600 文件；
                   sandbox 不接触真实 provider key，也不持久化 capability token。销毁 sandbox 时自动 revoke。
                 </p>
+                <div class="job-actions wide-label">
+                  <button type="button" class="secondary" @click="emit('openModelAccess')">管理 API Keys / 分配模型访问</button>
+                </div>
               </template>
               <label>启动命令（shell 语法）<input v-model="sandboxDraft.command" :disabled="selectedSandboxAgentRecipe !== undefined" :placeholder="selectedSandboxAgentRecipe ? '由 Agent recipe 生成：安装后启动 agent 服务' : 'sleep infinity 或 sh -lc \'exec ...\''" /></label>
               <label>CPUs<input v-model.number="sandboxDraft.cpus" type="number" min="0.1" max="64" step="0.1" /></label>

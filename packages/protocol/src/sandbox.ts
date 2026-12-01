@@ -85,6 +85,19 @@ export interface SandboxModelProxySpec {
   readonly autoConfigureAgent?: boolean
 }
 
+/** Reassigns an existing sandbox capability to another host credential without exposing secrets. */
+export interface SandboxModelProxyAssignmentRequest {
+  readonly provider: string
+  readonly credentialId: string
+  /** Defaults to the existing capability upstream when omitted. */
+  readonly upstreamBaseUrl?: string
+  /** Defaults to the existing capability model allowlist when omitted. */
+  readonly allowedModels?: readonly string[]
+  readonly maxRequests?: number
+  readonly maxRequestBytes?: number
+  readonly maxTotalTokens?: number
+}
+
 export interface SandboxModelProxyAgentConfigView {
   readonly status: 'configured' | 'merged' | 'skipped' | 'unsupported' | 'preserved' | 'failed'
   readonly agentKind: string

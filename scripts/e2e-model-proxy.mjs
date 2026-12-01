@@ -11,7 +11,7 @@
 import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -61,6 +61,7 @@ try {
 
   const credentials = new FileCredentialStore(join(root, 'credentials'))
   await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-e2e-provider-key' })
+  await credentials.set({ id: 'openrouter-team', provider: 'openrouter', secret: 'sk-e2e-openrouter-key' })
   const manager = new ModelProxyCapabilityManager({ filePath: join(root, 'state', 'capabilities.json') })
   const socketPath = join(root, 'run', 'model-proxy.sock')
   proxy = new HostModelProxy({ manager, credentials, socketPath })
@@ -74,6 +75,9 @@ try {
     async rotate(capabilityId) {
       const issued = manager.rotate(capabilityId)
       return { capabilityId: issued.capability.id, token: issued.token, expiresAt: issued.capability.expiresAt }
+    },
+    async rebind(capabilityId, input) {
+      manager.rebind(capabilityId, input)
     },
     async revoke(capabilityId) {
       manager.revoke(capabilityId)
@@ -136,11 +140,23 @@ try {
   await service.rotateModelProxy(sandboxName)
   const second = await callSidecar()
   const usageAfterRotate = manager.list()[0]?.totalTokens
+  const tokenPath = join(root, 'sandboxes', sandboxName, 'model-proxy', 'token')
+  const tokenBeforeAssign = (await readFile(tokenPath, 'utf8')).trim()
+  const assigned = await service.assignModelProxyCredential(sandboxName, {
+    provider: 'openrouter',
+    credentialId: 'openrouter-team',
+  })
+  const tokenAfterAssign = (await readFile(tokenPath, 'utf8')).trim()
+  const third = await callSidecar()
+  const usageAfterAssign = manager.list()[0]?.totalTokens
   const health = await service.modelProxyHealth(sandboxName)
 
   if (first.auth !== 'Bearer sk-e2e-provider-key') throw new Error('first request did not inject provider key')
   if (second.auth !== 'Bearer sk-e2e-provider-key') throw new Error('rotated request did not inject provider key')
-  if (usageBeforeRotate !== 5 || usageAfterRotate !== 10) throw new Error('token usage accounting failed')
+  if (third.auth !== 'Bearer sk-e2e-openrouter-key') throw new Error('rebind request did not inject the assigned provider key')
+  if (usageBeforeRotate !== 5 || usageAfterRotate !== 10 || usageAfterAssign !== 15) throw new Error('token usage accounting failed')
+  if (tokenBeforeAssign !== tokenAfterAssign) throw new Error('credential assignment unexpectedly changed the sidecar capability token')
+  if (assigned.modelProxy?.credentialId !== 'openrouter-team') throw new Error('sandbox view did not reflect the assigned credential')
   if (health.ok !== true) throw new Error('sidecar health probe failed')
 
   process.stdout.write(`${JSON.stringify({
@@ -149,6 +165,8 @@ try {
     sidecarImage,
     usageBeforeRotate,
     usageAfterRotate,
+    usageAfterAssign,
+    credentialAssign: { provider: 'openrouter', credentialId: 'openrouter-team', tokenPreserved: true },
     openCodeConfig: 'generated',
     health,
   }, null, 2)}\n`)

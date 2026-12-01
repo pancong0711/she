@@ -373,6 +373,17 @@ export interface IssueModelProxyCapabilityRequest {
   readonly maxTotalTokens?: number
 }
 
+/** Rebind an existing capability to a different host credential while preserving id, usage and token. */
+export interface RebindModelProxyCapabilityRequest {
+  readonly provider: string
+  readonly credentialId: string
+  readonly upstreamBaseUrl: string
+  readonly allowedModels?: readonly string[]
+  readonly maxRequests?: number
+  readonly maxRequestBytes?: number
+  readonly maxTotalTokens?: number
+}
+
 export interface IssueModelProxyCapabilityResult {
   readonly capability: ModelProxyCapabilityView
   /** Returned once to the local caller; only its SHA-256 hash is persisted. */

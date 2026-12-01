@@ -13,6 +13,7 @@ import type {
   SandboxMessageReceipt,
   SandboxMessageRequest,
   SandboxModelProxyAgentConfigView,
+  SandboxModelProxyAssignmentRequest,
   SandboxModelProxyHealthView,
   SandboxProviderHealth,
   SandboxImagePullEvent,
@@ -538,6 +539,116 @@ export class SandboxBrokerService implements SandboxProvider {
               result.stdout.trim(),
             ].filter(Boolean).join('; ') || 'model proxy health probe failed',
           }),
+    }
+  }
+
+  /**
+   * Rebinds an existing sandbox capability to another host credential.
+   *
+   * The sidecar token and capability id stay unchanged, so the running agent
+   * does not need a restart and never receives the provider secret.
+   */
+  async assignModelProxyCredential(name: string, input: SandboxModelProxyAssignmentRequest): Promise<SandboxView> {
+    const record = this.requireRecord(name)
+    if (record.spec.networkMode !== 'model-proxy' || record.spec.modelProxy === undefined) {
+      throw new BrokerError('invalid_request', `sandbox has no automatic model proxy capability: ${name}`)
+    }
+    if (record.modelProxyCapabilityId === undefined || this.options.modelProxyProvisioner === undefined) {
+      throw new BrokerError('unavailable', `model proxy capability assignment is not configured for sandbox: ${name}`)
+    }
+    const previous = record.spec.modelProxy
+    const nextModelProxy = {
+      ...previous,
+      provider: String(input.provider ?? '').trim(),
+      credentialId: String(input.credentialId ?? '').trim(),
+      upstreamBaseUrl: input.upstreamBaseUrl === undefined ? previous.upstreamBaseUrl : String(input.upstreamBaseUrl).trim(),
+      ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
+      ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
+      ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
+      ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+    }
+    const nextSpec: SandboxSpec = { ...record.spec, modelProxy: nextModelProxy }
+    assertModelProxySpec(nextSpec)
+    const previousRegistry = this.registry
+    try {
+      await this.options.modelProxyProvisioner.rebind(record.modelProxyCapabilityId, {
+        provider: nextModelProxy.provider,
+        credentialId: nextModelProxy.credentialId,
+        upstreamBaseUrl: nextModelProxy.upstreamBaseUrl,
+        ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
+        ...(nextModelProxy.maxRequests === undefined ? {} : { maxRequests: nextModelProxy.maxRequests }),
+        ...(nextModelProxy.maxRequestBytes === undefined ? {} : { maxRequestBytes: nextModelProxy.maxRequestBytes }),
+        ...(nextModelProxy.maxTotalTokens === undefined ? {} : { maxTotalTokens: nextModelProxy.maxTotalTokens }),
+      })
+      const now = this.now()
+      const updatedRecord: BrokerSandboxRecord = {
+        ...record,
+        spec: nextSpec,
+        updatedAt: now,
+      }
+      this.registry = {
+        ...this.registry,
+        sandboxes: this.registry.sandboxes.map(item => item.name === name ? updatedRecord : item),
+        updatedAt: now,
+      }
+      await this.store.save(this.registry)
+      const binding = {
+        endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+        provider: nextModelProxy.provider,
+        credentialId: nextModelProxy.credentialId,
+        capabilityId: record.modelProxyCapabilityId,
+        ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
+      }
+      await writeModelProxyBinding(record.paths.home, binding)
+      let agentConfig = record.modelProxyAgentConfig
+      if (nextModelProxy.autoConfigureAgent !== false) {
+        agentConfig = await configureAgentForModelProxy({
+          homeRoot: record.paths.home,
+          agentKind: record.spec.agentRuntime?.kind ?? record.spec.agentId,
+          endpoint: binding.endpoint,
+          ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
+        })
+      }
+      const finalRecord: BrokerSandboxRecord = {
+        ...updatedRecord,
+        ...(agentConfig === undefined ? {} : { modelProxyAgentConfig: agentConfig }),
+      }
+      this.registry = {
+        ...this.registry,
+        sandboxes: this.registry.sandboxes.map(item => item.name === name ? finalRecord : item),
+        updatedAt: now,
+      }
+      await this.store.save(this.registry)
+      await this.audit.append('sandbox.model_proxy_credential_assigned', {
+        name,
+        capabilityId: record.modelProxyCapabilityId,
+        provider: nextModelProxy.provider,
+        credentialId: nextModelProxy.credentialId,
+        ...(agentConfig === undefined ? {} : { modelProxyAgentConfigStatus: agentConfig.status }),
+      }, now).catch(() => undefined)
+      return await this.viewOf(finalRecord)
+    } catch (error) {
+      this.registry = previousRegistry
+      await this.store.save(previousRegistry).catch(() => undefined)
+      await this.options.modelProxyProvisioner.rebind(record.modelProxyCapabilityId, {
+        provider: previous.provider,
+        credentialId: previous.credentialId,
+        upstreamBaseUrl: previous.upstreamBaseUrl,
+        ...(previous.allowedModels === undefined ? {} : { allowedModels: previous.allowedModels }),
+        ...(previous.maxRequests === undefined ? {} : { maxRequests: previous.maxRequests }),
+        ...(previous.maxRequestBytes === undefined ? {} : { maxRequestBytes: previous.maxRequestBytes }),
+        ...(previous.maxTotalTokens === undefined ? {} : { maxTotalTokens: previous.maxTotalTokens }),
+      }).catch(() => undefined)
+      await writeModelProxyBinding(record.paths.home, {
+        endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+        provider: previous.provider,
+        credentialId: previous.credentialId,
+        capabilityId: record.modelProxyCapabilityId,
+        ...(previous.allowedModels === undefined ? {} : { allowedModels: previous.allowedModels }),
+      }).catch(() => undefined)
+      throw error instanceof BrokerError
+        ? error
+        : new BrokerError('unavailable', `model proxy credential assignment failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 

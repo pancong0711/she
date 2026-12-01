@@ -174,6 +174,7 @@ POST   /v1/sandboxes/:name/start
 POST   /v1/sandboxes/:name/stop
 POST   /v1/sandboxes/:name/restart
 POST   /v1/sandboxes/:name/model-proxy/rotate
+POST   /v1/sandboxes/:name/model-proxy/assign
 GET    /v1/sandboxes/:name/model-proxy/health
 POST   /v1/sandboxes/:name/messages
 DELETE /v1/sandboxes/:name?preserveData=true|false
@@ -267,7 +268,8 @@ client 只依赖 `@she/protocol` + Node 标准库。
 - 文件传输暂只支持 outbox 文件和文本 manifest，artifact 共享卷后续补；
 - 多 broker 实例共享同一 registry/数据根不支持；
 - model-proxy sidecar 的 Unix socket bind mount 已在 Linux rootless Docker 验证，仍需 Windows/macOS 真机验收；
-- agent provider endpoint/capability 自动写入尚未完成。
+- staging agent provider 配置只保证 OpenCode/Qwen 文件格式，真实 agent runtime smoke test 仍需继续；
+- 费用预算、provider price table 与 OS keychain 尚未实现。
 
 ## 10. 运维命令草案
 

@@ -9,6 +9,7 @@ import type {
   SandboxImagePullEvent,
   SandboxMessageReceipt,
   SandboxMessageRequest,
+  SandboxModelProxyAssignmentRequest,
   SandboxModelProxyHealthView,
   SandboxSpec,
   SandboxStats,
@@ -155,6 +156,13 @@ export class SandboxBrokerClient {
 
   async rotateModelProxy(name: string): Promise<SandboxView> {
     return unwrapResult(await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/rotate`, {}), 'rotateModelProxy')
+  }
+
+  async assignModelProxyCredential(name: string, input: SandboxModelProxyAssignmentRequest): Promise<SandboxView> {
+    return unwrapResult(
+      await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/assign`, input),
+      'assignModelProxyCredential',
+    )
   }
 
   async modelProxyHealth(name: string): Promise<SandboxModelProxyHealthView> {

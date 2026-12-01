@@ -5,6 +5,7 @@ import type {
   SandboxExecRequest,
   SandboxExecResult,
   SandboxImagePullEvent,
+  SandboxModelProxyAssignmentRequest,
   SandboxModelProxyHealthView,
   SandboxSpec,
   SandboxStats,
@@ -12,7 +13,7 @@ import type {
 } from '@she/protocol'
 import { apiBase, brokerBase, getJson, getResult, localActionHeaders, mutateResult } from './http.js'
 
-export type { SandboxModelProxyHealthView, SandboxSpec } from '@she/protocol'
+export type { SandboxModelProxyAssignmentRequest, SandboxModelProxyHealthView, SandboxSpec } from '@she/protocol'
 
 export interface SandboxResult {
   readonly health: SandboxBrokerHealth
@@ -54,6 +55,17 @@ export async function restartSandbox(name: string): Promise<SandboxView> {
 
 export async function rotateSandboxModelProxy(name: string): Promise<SandboxView> {
   return await mutateResult<SandboxView>('POST', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/rotate`, {})
+}
+
+export async function assignSandboxModelProxyCredential(
+  name: string,
+  input: SandboxModelProxyAssignmentRequest,
+): Promise<SandboxView> {
+  return await mutateResult<SandboxView>(
+    'POST',
+    `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/model-proxy/assign`,
+    input,
+  )
 }
 
 export async function checkSandboxModelProxyHealth(name: string): Promise<SandboxModelProxyHealthView> {

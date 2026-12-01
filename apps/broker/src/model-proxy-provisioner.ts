@@ -8,6 +8,17 @@ export interface ModelProxyCapabilityProvisionInput extends SandboxModelProxySpe
   readonly sandboxName: string
 }
 
+/** Non-secret fields that can be rebound on an existing capability. */
+export interface ModelProxyCapabilityRebindInput {
+  readonly provider: string
+  readonly credentialId: string
+  readonly upstreamBaseUrl: string
+  readonly allowedModels?: readonly string[]
+  readonly maxRequests?: number
+  readonly maxRequestBytes?: number
+  readonly maxTotalTokens?: number
+}
+
 export interface ModelProxyCapabilityProvision {
   readonly capabilityId: string
   readonly token: string
@@ -18,6 +29,7 @@ export interface ModelProxyCapabilityProvision {
 export interface ModelProxyProvisioner {
   issue(input: ModelProxyCapabilityProvisionInput): Promise<ModelProxyCapabilityProvision>
   rotate(capabilityId: string): Promise<ModelProxyCapabilityProvision>
+  rebind(capabilityId: string, input: ModelProxyCapabilityRebindInput): Promise<void>
   revoke(capabilityId: string): Promise<void>
 }
 
@@ -82,6 +94,19 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
     return this.parseProvision(response)
   }
 
+  async rebind(capabilityId: string, input: ModelProxyCapabilityRebindInput): Promise<void> {
+    const response = await this.request('PATCH', `/v1/admin/model-proxy/capabilities/${encodeURIComponent(capabilityId)}`, {
+      provider: input.provider,
+      credentialId: input.credentialId,
+      upstreamBaseUrl: input.upstreamBaseUrl,
+      ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
+      ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
+      ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
+      ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+    })
+    if (response.ok === false) throw new Error(`model proxy capability rebind failed: ${response.errorMessage ?? `HTTP ${String(response.status)}`}`)
+  }
+
   async revoke(capabilityId: string): Promise<void> {
     const response = await this.request('DELETE', `/v1/admin/model-proxy/capabilities/${encodeURIComponent(capabilityId)}`, undefined, true)
     if (response.status === 404) return
@@ -89,7 +114,7 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
   }
 
   private async request(
-    method: 'POST' | 'DELETE',
+    method: 'POST' | 'PATCH' | 'DELETE',
     path: string,
     payload: unknown,
     allowNotFound = false,

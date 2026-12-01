@@ -321,6 +321,18 @@ async function harness() {
       },
       token: 'she-cap-issued-token',
     }),
+    rebindModelProxyCapability: (capabilityId, input) => capabilityId === 'cap-1'
+      ? {
+          id: 'cap-1', sandboxName: 'sbx-main', provider: input.provider, credentialId: input.credentialId,
+          upstreamBaseUrl: input.upstreamBaseUrl, allowedPathPrefixes: ['/v1/'],
+          ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
+          ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
+          ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
+          ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+          createdAt: 1_700_000_000_000, expiresAt: 1_700_003_600_000,
+          requestCount: 2, lastUsedAt: 1_700_000_000_500,
+        }
+      : undefined,
     revokeModelProxyCapability: (capabilityId) => capabilityId === 'cap-1',
     rotateModelProxyCapability: (capabilityId) => capabilityId === 'cap-1'
       ? {
@@ -584,6 +596,12 @@ describe('control-plane gateway.v1 server', () => {
     })).resolves.toMatchObject({ capability: { id: 'cap-issued' }, token: 'she-cap-issued-token' })
     await expect(client.rotateModelProxyCapability('cap-1')).resolves.toMatchObject({
       capability: { id: 'cap-1', requestCount: 2 }, token: 'she-cap-rotated-token',
+    })
+    await expect(client.rebindModelProxyCapability('cap-1', {
+      provider: 'openrouter', credentialId: 'openrouter-team',
+      upstreamBaseUrl: 'https://openrouter.ai/api', allowedModels: ['openrouter/test-model'], maxTotalTokens: 2_000,
+    })).resolves.toMatchObject({
+      id: 'cap-1', provider: 'openrouter', credentialId: 'openrouter-team', requestCount: 2,
     })
     await expect(client.rotateModelProxyCapability('missing')).rejects.toMatchObject({ code: 'not_found' })
     await expect(client.revokeModelProxyCapability('cap-1')).resolves.toMatchObject({ revoked: true })

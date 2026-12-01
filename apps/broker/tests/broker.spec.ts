@@ -15,6 +15,7 @@ import {
   type DockerRuntime,
   type ModelProxyCapabilityProvision,
   type ModelProxyCapabilityProvisionInput,
+  type ModelProxyCapabilityRebindInput,
   type ModelProxyProvisioner,
 } from '@she/broker'
 
@@ -151,6 +152,7 @@ class FakeDocker implements DockerRuntime {
 class FakeModelProxyProvisioner implements ModelProxyProvisioner {
   readonly issued: ModelProxyCapabilityProvisionInput[] = []
   readonly rotated: string[] = []
+  readonly rebound: { readonly capabilityId: string; readonly input: ModelProxyCapabilityRebindInput }[] = []
   readonly revoked: string[] = []
 
   async issue(input: ModelProxyCapabilityProvisionInput): Promise<ModelProxyCapabilityProvision> {
@@ -161,6 +163,10 @@ class FakeModelProxyProvisioner implements ModelProxyProvisioner {
   async rotate(capabilityId: string): Promise<ModelProxyCapabilityProvision> {
     this.rotated.push(capabilityId)
     return { capabilityId, token: 'she-cap-rotated-secret', expiresAt: 1_700_003_600_000 }
+  }
+
+  async rebind(capabilityId: string, input: ModelProxyCapabilityRebindInput): Promise<void> {
+    this.rebound.push({ capabilityId, input })
   }
 
   async revoke(capabilityId: string): Promise<void> {
@@ -363,6 +369,34 @@ describe('sandbox broker service', () => {
     await service.rotateModelProxy('sbx-auto-proxy')
     expect(modelProxyProvisioner.rotated).toEqual(['cap-fake-1'])
     expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-rotated-secret\n')
+
+    const assigned = await service.assignModelProxyCredential('sbx-auto-proxy', {
+      provider: 'openrouter',
+      credentialId: 'openrouter-team',
+    })
+    expect(assigned.modelProxy).toMatchObject({
+      capabilityId: 'cap-fake-1',
+      provider: 'openrouter',
+      credentialId: 'openrouter-team',
+    })
+    expect(modelProxyProvisioner.rebound).toEqual([{
+      capabilityId: 'cap-fake-1',
+      input: {
+        provider: 'openrouter',
+        credentialId: 'openrouter-team',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+        maxRequests: 20,
+        maxTotalTokens: 2_000,
+      },
+    }])
+    expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-rotated-secret\n')
+    expect(JSON.parse(await readFile(bindingPath, 'utf8'))).toMatchObject({
+      capabilityId: 'cap-fake-1',
+      provider: 'openrouter',
+      credentialId: 'openrouter-team',
+    })
+    expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.model_proxy_credential_assigned')
     await expect(service.modelProxyHealth('sbx-auto-proxy')).resolves.toMatchObject({
       ok: true, sidecarName: 'she-sbx-auto-proxy-model-proxy',
     })

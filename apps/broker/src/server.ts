@@ -7,6 +7,7 @@ import type {
   CapabilitySet,
   SandboxBrokerHealth,
   SandboxMessageRequest,
+  SandboxModelProxyAssignmentRequest,
   SandboxSpec,
 } from '@she/protocol'
 import { SANDBOX_PROTOCOL_VERSION, makeCapabilitySet, sheError } from '@she/protocol'
@@ -207,6 +208,11 @@ export class BrokerServer {
         }
         if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'rotate' && request.method === 'POST') {
           jsonWrite(response, 200, resultOk(await this.service.rotateModelProxy(name)))
+          return
+        }
+        if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'assign' && request.method === 'POST') {
+          const body = await readJson(request, this.maxBodyBytes)
+          jsonWrite(response, 200, resultOk(await this.service.assignModelProxyCredential(name, body as unknown as SandboxModelProxyAssignmentRequest)))
           return
         }
         if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'health' && request.method === 'GET') {

@@ -13,6 +13,7 @@ import PackagesPage from './pages/PackagesPage.vue'
 import EventsPage from './pages/EventsPage.vue'
 import ChatPage from './pages/ChatPage.vue'
 import SandboxesPage from './pages/SandboxesPage.vue'
+import ModelAccessPage from './pages/ModelAccessPage.vue'
 import SetupPage from './pages/SetupPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import { parseHashRoute as parseRouteHash, routeHash, type DeepLinkRoute } from './route'
@@ -47,7 +48,7 @@ import {
   type JobSummary,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'tasks' | 'agents' | 'schedules' | 'workspaces' | 'sandboxes' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'tasks' | 'agents' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
 
 interface NavGroup {
   readonly label: string
@@ -68,6 +69,7 @@ const navGroups: readonly NavGroup[] = [
     { id: 'workspaces', label: 'Workspaces' },
   ] },
   { label: '接入', tabs: [
+    { id: 'model-access', label: 'Model Access' },
     { id: 'gateway', label: 'Gateway' },
   ] },
   { label: '运维', tabs: [
@@ -535,7 +537,12 @@ onBeforeUnmount(() => {
         <SandboxesPage
           @open-chat-agent="openSandboxAgentInChat"
           @open-setup="navigateTo('setup')"
+          @open-model-access="navigateTo('model-access')"
         />
+      </section>
+
+      <section v-else-if="active === 'model-access'" class="model-access-shell">
+        <ModelAccessPage @open-sandboxes="navigateTo('sandboxes')" />
       </section>
 
       <section v-else-if="active === 'chat'" class="chat-page">
@@ -592,6 +599,7 @@ onBeforeUnmount(() => {
           @companion-url-changed="handleCompanionUrlChanged"
           @open-setup="navigateTo('setup')"
           @open-chat-prompt="openChatPrompt"
+          @open-model-access="navigateTo('model-access')"
         />
       </section>
 

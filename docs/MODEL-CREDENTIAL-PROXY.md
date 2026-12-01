@@ -1,7 +1,7 @@
 # Model Credential Proxy 原理与实现
 
 > 日期：2026-11-30
-> 状态：HostModelProxy、capability 持久化/额度/审计与 sandbox sidecar 网络已实现；agent 自动配置仍待完成
+> 状态：HostModelProxy、capability 持久化/额度/审计、sandbox sidecar 网络、agent 自动配置与 PWA API key 分配已实现
 > 关联：`docs/ADR-0006-model-credential-boundary.md`、`docs/CREDENTIAL-STORE.md`
 
 ## 1. 一句话原理
@@ -130,8 +130,13 @@ proxy 处理：
 GET    /v1/admin/model-credentials
 GET    /v1/admin/model-proxy/capabilities
 POST   /v1/admin/model-proxy/capabilities
+PATCH  /v1/admin/model-proxy/capabilities/:id
 DELETE /v1/admin/model-proxy/capabilities/:id
 ```
+
+`PATCH` 用于把已有 capability 重新绑定到另一条宿主 credential/provider target：
+capability id、opaque token、TTL、usage 计数和 request/token 预算都保持不变。
+因此运行中的 sandbox 不需要重启 sidecar，secret 也从未进入 sandbox。
 
 - `model-credentials` 只返回 metadata；
 - capability list 不含 token；
@@ -156,6 +161,23 @@ she proxy revoke <capability-id>
 ```
 
 issuing 的 token 是给 sandbox agent 的假 key，不是 provider key。
+
+## 4.1 PWA API Key 管理与分配
+
+PWA 侧边栏提供独立的 **Model Access** 页面：
+
+- 新增/更新/删除宿主 API key；
+- secret 输入后只写入宿主 credential store，列表不回显；
+- 每个 model-proxy sandbox 行以 checkbox 显示当前 binding；
+- 一条 key 可以勾选分配给多个 sandbox；
+- 把 sandbox 勾选到另一条 key 时，通过 broker
+  `POST /v1/sandboxes/:name/model-proxy/assign` 原子 rebind capability；
+- 切换 key 不改变 sandbox 的 capability id/token/sidecar endpoint，也不重启 agent；
+- 已分配的 key 不允许直接删除，避免运行中的 agent 突然失去 credential；
+- API key 不会被写入 PWA localStorage、task/event/artifact、sandbox 文件或 proxy audit。
+
+分配关系不是把 key 复制给 agent，而是多个 per-sandbox capability 指向同一条宿主 credential。
+这允许“多个 worker 共用一条 key 并行运行”，同时每个 worker 仍拥有独立、可撤销的 capability 和 usage 预算。
 
 ## 5. 当前实现
 
@@ -354,6 +376,31 @@ sidecar endpoint 还通过 sandbox 内的非 secret binding 暴露：
 等非 secret 环境变量。OpenCode/Qwen provider 配置可自动生成；dsh 仍需 deployment-specific profile 配置。
 
 安全审计与修复记录见 `docs/CODE-AUDIT-2026-12-01.md`。
+
+## 6.4 转发延迟与 agent 连续工具调用
+
+proxy 不介入 agent 的 tool-use loop。bash、写文件、编译、测试、调用 sandbox 工具都在 sandbox 内直接执行；
+只有 agent 每次向模型发起的推理请求会经过：
+
+```text
+sandbox agent
+  → per-sandbox sidecar（本地容器网络）
+  → host Unix domain socket
+  → HostModelProxy
+  → provider
+```
+
+真实成本：
+
+- 额外路径是进程内/本机 UDS + 一次容器内 HTTP 桥接，通常为亚毫秒到几毫秒级；
+- 主要延迟仍是 provider 排队、推理和 token 生成，通常为数秒到数分钟；
+- sidecar 和 HostModelProxy 都使用 chunk/SSE 流式转发，不会等完整响应再返回；
+- 不同 sandbox 的请求可并行，proxy 不会把多个 worker 串行化；
+- 工具执行不经过 proxy，因此不会增加 tool call 的执行延迟。
+
+如果 agent 一次任务包含几十次模型 turn，总开销理论上是“每 turn 少量本地转发延迟”，不是每次 bash/tool
+调用都多一跳。对大多数 provider 推理耗时来说可以忽略；真正影响速度的是 provider 延迟、token 输出长度、
+并发数和 agent 是否串行等待工具结果。
 
 ## 7. 安全边界总结
 

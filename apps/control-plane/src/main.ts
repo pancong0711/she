@@ -511,6 +511,10 @@ async function main(): Promise<void> {
       const issued = modelProxyCapabilities.rotate(capabilityId)
       return { capability: issued.capability, token: issued.token }
     },
+    rebindModelProxyCapability: (capabilityId, input) => {
+      if (modelProxyCapabilities.get(capabilityId) === undefined) return undefined
+      return modelProxyCapabilities.rebind(capabilityId, input)
+    },
   })
   await server.start()
   if (scheduler !== undefined) {
