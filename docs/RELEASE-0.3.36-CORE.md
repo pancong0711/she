@@ -24,6 +24,14 @@ SandboxBrokerClient.modelProxyAuditAll(limit)
 
 单 sandbox endpoint 与集中 endpoint 使用相同的安全事件映射；集中 feed 适合 PWA 跨 sandbox 观察近期轮换和凭据切换。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.3.36-core.1
+target:  2d769c57243ec4eb3df8ec937c0ee9a9e2160ebc
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text

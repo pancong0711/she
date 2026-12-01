@@ -37,6 +37,17 @@ SandboxBrokerClient.modelProxyAuditAll(limit)
 
 只汇总当前 broker registry 中 `networkMode = model-proxy` 的 sandbox，不读取或暴露其他 audit 记录。
 
+## 发布状态
+
+```text
+companion release: https://github.com/pancong0711/she/releases/tag/v0.7.51-companion.1
+core release:      https://github.com/pancong0711/she/releases/tag/v0.3.36-core.1
+target commit:     2d769c57243ec4eb3df8ec937c0ee9a9e2160ebc
+Pages manifests:   deployed
+online SHA:        companion/core verified
+PWA asset:         0.7.51 / centralized activity verified
+```
+
 ## 发布产物
 
 ```text
