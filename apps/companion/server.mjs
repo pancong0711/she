@@ -144,6 +144,7 @@ const JOB_KINDS = new Map([
   ['core-update', 'Core 更新'],
   ['agent-migrate', 'AI agent 容器化迁移'],
   ['feishu4dsh-install', '安装/更新 feishu4dsh dsh 插件'],
+  ['agent-image-build', '构建预装 Agent 的 sandbox 镜像'],
 ])
 const jobs = new Map()
 let activeJobId = null
@@ -1444,6 +1445,82 @@ async function updatesStatus() {
   }
 }
 
+function validateAgentImageBuildInput(input) {
+  const agentId = String(input?.agentId ?? '').trim()
+  const version = String(input?.version ?? '').trim()
+  const baseImage = String(input?.baseImage ?? '').trim()
+  const requestedTag = String(input?.tag ?? '').trim()
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(agentId)) throw new Error('agentId is invalid')
+  if (!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.test(version)) throw new Error('agent version is invalid')
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(baseImage)) throw new Error('baseImage is invalid')
+  const recipe = sandboxAgentRecipeCatalog().find(item => item.id === agentId)
+  if (recipe === undefined) throw new Error(`unknown agent recipe: ${agentId}`)
+  const defaultTag = `she-agent-${agentId}:${version.replace(/[^A-Za-z0-9_.-]/g, '-')}`
+  const tag = requestedTag === '' ? defaultTag : requestedTag
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,299}$/.test(tag)) throw new Error('image tag is invalid')
+  return { agentId, version, baseImage, tag, recipe }
+}
+
+async function executeAgentImageBuild(job) {
+  const { agentId, version, baseImage, tag, recipe } = validateAgentImageBuildInput(job.input)
+  const script = [
+    'set -eu',
+    'export HOME=/home/agent',
+    'export PATH="/home/agent/.local/bin:$PATH"',
+    `export NPM_CONFIG_PREFIX="/home/agent/.agents/${agentId}/${version}"`,
+    'export NPM_CONFIG_REGISTRY="${NPM_CONFIG_REGISTRY:-https://registry.npmmirror.com/}"',
+    'mkdir -p /home/agent/.local/bin /home/agent/.config /home/agent/.local/share /home/agent/.agents /cache/npm',
+    `PREFIX="/home/agent/.agents/${agentId}/${version}"`,
+    'rm -rf "$PREFIX"',
+    'mkdir -p "$PREFIX"',
+    `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn ${recipe.packageName}@${version}`,
+    `ln -sfn "$PREFIX/bin/${recipe.binary}" "/home/agent/.local/bin/${recipe.binary}"`,
+    `ln -sfn "$PREFIX" "/home/agent/.agents/${agentId}/current"`,
+    `command -v ${recipe.binary}`,
+    '',
+  ].join('\n')
+  const encoded = Buffer.from(script, 'utf8').toString('base64')
+  const dockerfile = [
+    `FROM ${baseImage}`,
+    'ENV HOME=/home/agent',
+    'ENV PATH=/home/agent/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    'ENV NPM_CONFIG_PREFIX=/home/agent/.local',
+    'ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/',
+    'RUN mkdir -p /home/agent/.local /home/agent/.config /home/agent/.local/share /home/agent/.agents /cache/npm',
+    `RUN echo '${encoded}' | base64 -d > /tmp/she-agent-install.sh && sh /tmp/she-agent-install.sh && rm -f /tmp/she-agent-install.sh`,
+    'LABEL she.agent.id=' + agentId,
+    'LABEL she.agent.version=' + version,
+    'CMD ["sleep", "infinity"]',
+    '',
+  ].join('\n')
+  const contextDir = await mkdtemp(join(paths.home, '.agent-image-'))
+  try {
+    await writeFile(join(contextDir, 'Dockerfile'), dockerfile, { mode: 0o600 })
+    const inspect = await captureCommand(undefined, 'docker', ['image', 'inspect', baseImage])
+    if (!inspect.ok) {
+      appendJobEvent(job, { type: 'system', text: `base image not local; pulling ${baseImage}` })
+      const pull = await runCommand(job, 'docker', ['pull', baseImage])
+      if (!pull.ok) {
+        job.exitCode = pull.code
+        return
+      }
+    }
+    appendJobEvent(job, { type: 'system', text: `building ${tag} from ${baseImage}` })
+    const build = await runCommand(job, 'docker', [
+      'build', '--pull=false', '-f', join(contextDir, 'Dockerfile'), '-t', tag, contextDir,
+    ])
+    job.exitCode = build.code
+    if (build.ok) {
+      appendJobEvent(job, {
+        type: 'system',
+        text: `agent image ready: ${tag}; select this image with the preinstalled-Agent checkbox`,
+      })
+    }
+  } finally {
+    await rm(contextDir, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 async function executeJob(job) {
   job.status = 'running'
   job.startedAt = Date.now()
@@ -1492,6 +1569,8 @@ async function executeJob(job) {
     } else if (job.kind === 'agent-migrate') {
       await executeAgentMigration(job)
       job.exitCode = 0
+    } else if (job.kind === 'agent-image-build') {
+      await executeAgentImageBuild(job)
     } else if (job.kind === 'feishu4dsh-install') {
       const profile = validateFeishu4dshProfile(job.input?.profile)
       const packageSpec = validateFeishu4dshPackageSpec(job.input?.packageSpec)
@@ -1977,7 +2056,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },

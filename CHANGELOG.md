@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added companion `agent-image-build` job and a Sandboxes UI action that builds a local preinstalled-Agent image from the selected recipe/base image, with streamed build logs and automatic switch to preinstalled-Agent mode.
 - Derived agent registry now deletes persisted sandbox agent registrations once the corresponding sandbox disappears from a successful broker listing, while retaining them when the broker is unavailable; Agents page refreshes the registry every 30 seconds.
 - Added preflight agent-binary checks for model-proxy preinstalled-Agent images, preventing auto-stop from missing executables, and surfaced container `lastError` on sandbox cards.
 - Added model-proxy detach/reattach and safe API-key deletion: stopped sandboxes can be unassigned before key removal, while running sandboxes block deletion.

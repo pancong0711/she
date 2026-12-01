@@ -33,8 +33,11 @@ import {
   resolveSandboxImage,
   restartSandbox,
   rotateSandboxModelProxy,
+  startJob,
   startSandbox,
   stopSandbox,
+  streamJobEvents,
+  type JobEvent,
   type SandboxAgentRecipe,
   type SandboxAgentVersionResolution,
 } from '../api'
@@ -75,6 +78,9 @@ const loadingModelProxyAudit = ref('')
 const loadingStats = ref('')
 let modelProxyHealthTimer: ReturnType<typeof setInterval> | undefined
 const sandboxRecipeCopied = ref(false)
+const agentImageBuilding = ref(false)
+const agentImageBuildMessage = ref('')
+const agentImageBuildLines = ref<string[]>([])
 let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
 
 const sandboxDraft = ref({
@@ -412,6 +418,53 @@ async function confirmSandboxDelete(sandbox: SandboxView): Promise<void> {
   }
 }
 
+async function buildPreinstalledAgentImage(): Promise<void> {
+  const recipe = selectedSandboxAgentRecipe.value
+  if (recipe === undefined || agentImageBuilding.value) return
+  agentImageBuilding.value = true
+  agentImageBuildMessage.value = '正在启动镜像构建…'
+  agentImageBuildLines.value = []
+  sandboxCreateError.value = ''
+  try {
+    const version = (sandboxAgentVersion.value.trim() || recipe.version)
+    const selectedImageSource = sandboxImageSources.value.find(source => source.id === sandboxDraft.value.imageSource)
+    const baseImage = resolveSandboxImage(recipe.image, selectedImageSource, false)
+    const tag = `she-agent-${recipe.id}:${version.replace(/[^A-Za-z0-9_.-]/g, '-')}`
+    const job = await startJob('agent-image-build', { agentId: recipe.id, version, baseImage, tag })
+    for await (const event of streamJobEvents(job.id)) {
+      const line = event.type === 'log'
+        ? event.text
+        : event.type === 'system'
+          ? event.text
+          : event.type === 'check'
+            ? `${event.status}: ${event.label}`
+            : event.type === 'done'
+              ? `done: ${event.status} (exit ${event.exitCode})`
+              : `status: ${event.status}`
+      agentImageBuildLines.value = [...agentImageBuildLines.value.slice(-40), line]
+      agentImageBuildMessage.value = line
+      if (event.type === 'done') {
+        if (event.exitCode === 0) {
+          sandboxDraft.value = {
+            ...sandboxDraft.value,
+            image: tag,
+            agentPreinstalled: true,
+          }
+          agentImageBuildMessage.value = `已构建 ${tag}。创建时将使用该本地镜像。`
+          await loadCreateContext()
+        } else {
+          sandboxCreateError.value = `预装 Agent 镜像构建失败（exit ${event.exitCode}）。`
+        }
+        break
+      }
+    }
+  } catch (cause) {
+    sandboxCreateError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    agentImageBuilding.value = false
+  }
+}
+
 async function submitSandbox(): Promise<void> {
   if (sandboxCreating.value) return
   const draft = sandboxDraft.value
@@ -445,12 +498,18 @@ async function submitSandbox(): Promise<void> {
     }
     const selectedImageSource = sandboxImageSources.value.find(source => source.id === draft.imageSource)
     const selectedImagePreset = sandboxPreferences.value?.catalog.find(preset => preset.image === draft.image)
+    const preinstalledImageMode = recipe !== undefined && draft.agentPreinstalled
+    const selectedImageValue = preinstalledImageMode
+      ? (draft.image.trim() || recipe?.image || '')
+      : (recipe?.image ?? draft.image.trim())
     const resolvedImage = resolveSandboxImage(
-      recipe?.image ?? draft.image.trim(),
+      selectedImageValue,
       selectedImageSource,
-      recipe === undefined && selectedImagePreset?.localOnly === true,
+      preinstalledImageMode || (recipe === undefined && selectedImagePreset?.localOnly === true),
     )
-    if (recipe === undefined && selectedImagePreset?.localOnly === true) {
+    if (preinstalledImageMode) {
+      sandboxPullStage.value = `使用本地预装 Agent 镜像 ${resolvedImage}`
+    } else if (recipe === undefined && selectedImagePreset?.localOnly === true) {
       const localImages = sandboxPreferences.value?.localImages ?? []
       if (!localImages.includes(resolvedImage)) {
         throw new Error(`本地镜像 ${resolvedImage} 不存在。请先运行 pnpm sandbox:fallback-image，或在 Packages 页面确认镜像。`)
@@ -833,6 +892,15 @@ onBeforeUnmount(() => {
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
                 <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为 OpenCode/Qwen 写入非 secret provider 配置</label>
                 <label v-if="selectedSandboxAgentRecipe" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
+                <div v-if="selectedSandboxAgentRecipe && sandboxDraft.networkMode === 'model-proxy'" class="wide-label">
+                  <div class="job-actions">
+                    <button type="button" class="secondary" :disabled="agentImageBuilding" @click="buildPreinstalledAgentImage">
+                      {{ agentImageBuilding ? '构建 Agent 镜像中…' : `构建预装 ${selectedSandboxAgentRecipe.binary} 的本地镜像` }}
+                    </button>
+                  </div>
+                  <p v-if="agentImageBuildMessage" class="muted small-note">{{ agentImageBuildMessage }}</p>
+                  <pre v-if="agentImageBuildLines.length > 0" class="small-note"><code>{{ agentImageBuildLines.slice(-12).join('\n') }}</code></pre>
+                </div>
                 <p class="muted small-note wide-label">
                   Base URL 是实际模型供应商 API 根地址，需要包含供应商要求的版本/兼容路径，但不要包含 <code>/chat/completions</code>；
                   例如阿里云用 <code>.../compatible-mode/v1</code>，智谱用 <code>.../api/paas/v4</code>。
