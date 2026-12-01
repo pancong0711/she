@@ -55,6 +55,17 @@ Sandbox 已有已验证 Agent 安装时：
 - companion agent 安装版本注册表；
 - 对 sandbox runtime 对应 recipe 执行 `command -v` 验证。
 
+## 发布状态
+
+```text
+companion release: https://github.com/pancong0711/she/releases/tag/v0.7.52-companion.1
+core release:      https://github.com/pancong0711/she/releases/tag/v0.3.37-core.1
+target commit:     ff2a35f263f32bfedd68dbfaa6445d624b5fa037
+Pages manifests:   deployed
+online SHA:        companion/core verified
+PWA asset:         preinstalled-agent mode / maxRequests=0 / installed-agent state verified
+```
+
 ## 发布产物
 
 ```text

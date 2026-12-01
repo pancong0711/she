@@ -31,6 +31,14 @@ docker build --pull=false --network none
 - sidecar 仍然只读挂载 UDS 和 capability token 目录；
 - 失败保持 fail closed。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.3.37-core.1
+target:  ff2a35f263f32bfedd68dbfaa6445d624b5fa037
+Pages:   deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text
