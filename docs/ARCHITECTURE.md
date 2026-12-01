@@ -315,7 +315,7 @@ For `networkMode: 'model-proxy'`, the broker creates a per-sandbox `--internal` 
 
 When `SandboxSpec.modelProxy` is present, the broker calls the control-plane admin API through the private control socket to issue a capability. It persists only the capability id, writes the opaque token to a 0600 sidecar-only file, and revokes the capability on sandbox destroy. The sandbox never receives the token or the provider key.
 
-See `docs/ADR-0006-model-credential-boundary.md`, `docs/ADR-0008-model-proxy-sidecar-network.md`, and `docs/MODEL-CREDENTIAL-PROXY.md`.
+See `docs/ADR-0006-model-credential-boundary.md`, `docs/ADR-0008-model-proxy-sidecar-network.md`, `docs/MODEL-CREDENTIAL-PROXY.md`, and the 2026-12-01 structure/security audit in `docs/CODE-AUDIT-2026-12-01.md`.
 
 
 ## Agent runtime drivers

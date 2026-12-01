@@ -151,7 +151,10 @@ DELETE /v1/admin/model-proxy/capabilities/:id
 - token 文件只读挂载进 sidecar，不挂进 sandbox；
 - sidecar 在转发前注入 Authorization；
 - sandbox destroy 时 revoke；
-- control-plane 不可用或 sidecar 启动失败时 create fail closed。
+- control-plane 不可用或 sidecar 启动失败时 create fail closed；
+- sandbox 内写入非 secret binding：`/home/agent/.config/she/model-proxy.json`；
+- sandbox env 注入 `SHE_MODEL_PROXY_BASE_URL` / `SHE_MODEL_PROXY_API_KEY=she-sidecar-managed`；
+- 真实 capability token 不进入这些 env 或 binding。
 
 测试使用 `FakeDocker`，不要求真实 Docker。
 

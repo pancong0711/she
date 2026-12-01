@@ -1,9 +1,9 @@
 /** Policy-enforcing sandbox broker service. */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { access, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, parse, relative, resolve } from 'node:path'
 import type { SandboxProvider } from '@she/sandbox-sdk'
 import type {
   ArtifactRef,
@@ -23,6 +23,7 @@ import { BrokerAuditLog, BrokerRegistryStore, type BrokerRegistry, type BrokerSa
 import type { DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
+import { assertModelProxySocket, assertModelProxySpec, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
 
 export interface BrokerModelProxyOptions {
   /** Host-side control-plane proxy Unix socket. It is mounted read-only into the sidecar. */
@@ -155,52 +156,6 @@ function assertExecRequest(request: SandboxExecRequest): { readonly command: rea
     stdin = request.stdin
   }
   return { command, cwd: normalized, timeoutMs, ...(stdin === undefined ? {} : { stdin }) }
-}
-
-function modelProxyContainerName(sandboxName: string): string {
-  return `she-${sandboxName}-model-proxy`
-}
-
-function modelProxyTokenPath(root: string): string {
-  return join(root, 'model-proxy', 'token')
-}
-
-function assertModelProxySpec(spec: SandboxSpec): void {
-  const modelProxy = spec.modelProxy
-  if (modelProxy === undefined) return
-  if (spec.networkMode !== 'model-proxy') {
-    throw new BrokerError('invalid_request', 'modelProxy provisioning requires networkMode=model-proxy')
-  }
-  if (modelProxy.provider.trim() === '') throw new BrokerError('invalid_request', 'modelProxy.provider must not be empty')
-  if (modelProxy.credentialId.trim() === '') throw new BrokerError('invalid_request', 'modelProxy.credentialId must not be empty')
-  let upstream: URL
-  try {
-    upstream = new URL(modelProxy.upstreamBaseUrl)
-  } catch {
-    throw new BrokerError('invalid_request', 'modelProxy.upstreamBaseUrl must be an absolute URL')
-  }
-  if (upstream.protocol !== 'https:' && upstream.protocol !== 'http:') {
-    throw new BrokerError('invalid_request', 'modelProxy.upstreamBaseUrl must be http(s)')
-  }
-  if (upstream.username !== '' || upstream.password !== '') {
-    throw new BrokerError('invalid_request', 'modelProxy.upstreamBaseUrl must not contain userinfo')
-  }
-  if (modelProxy.allowedModels !== undefined && modelProxy.allowedModels.length === 0) {
-    throw new BrokerError('invalid_request', 'modelProxy.allowedModels must not be empty when provided')
-  }
-}
-
-async function assertModelProxySocket(path: string): Promise<void> {
-  if (!isAbsolute(path)) throw new BrokerError('invalid_request', 'model proxy socket path must be absolute')
-  let info
-  try {
-    info = await lstat(path)
-  } catch {
-    throw new BrokerError('unavailable', `model proxy socket is not available: ${path}`)
-  }
-  if (info.isSymbolicLink() || !info.isSocket()) {
-    throw new BrokerError('forbidden', `model proxy socket must be a Unix domain socket, not a symlink: ${path}`)
-  }
 }
 
 async function resolveHostMounts(
@@ -373,7 +328,19 @@ export class SandboxBrokerService implements SandboxProvider {
     const networkName = `she-${name}`
     const proxyContainerName = modelProxyContainerName(name)
     const tokenPath = modelProxyTokenPath(paths.root)
+    const previousRegistry = this.registry
     let issuedCapability: ModelProxyCapabilityProvision | undefined
+    const rollback = async (): Promise<void> => {
+      if (issuedCapability !== undefined) {
+        await this.options.modelProxyProvisioner?.revoke(issuedCapability.capabilityId).catch(() => undefined)
+      }
+      await this.options.docker.removeContainer(proxyContainerName).catch(() => undefined)
+      await this.options.docker.removeContainer(containerName).catch(() => undefined)
+      if (usesModelProxy) await this.options.docker.removeNetwork(networkName).catch(() => undefined)
+      await rm(paths.root, { recursive: true, force: true }).catch(() => undefined)
+      this.registry = previousRegistry
+      await this.store.save(previousRegistry).catch(() => undefined)
+    }
     try {
       if (usesModelProxy) await this.options.docker.createNetwork(networkName, { internal: true })
       await this.options.docker.createContainer({
@@ -391,6 +358,15 @@ export class SandboxBrokerService implements SandboxProvider {
         cachePath: paths.cache,
         ...(spec.resources === undefined ? {} : { resources: spec.resources }),
         ...(spec.labels === undefined ? {} : { labels: spec.labels }),
+        ...(usesModelProxy
+          ? {
+              environment: modelProxyEnvironment({
+                endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+                ...(spec.modelProxy === undefined ? {} : { provider: spec.modelProxy.provider, credentialId: spec.modelProxy.credentialId }),
+                ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
+              }),
+            }
+          : {}),
         ...(hostMounts.extraMounts.length === 0 ? {} : { extraMounts: hostMounts.extraMounts }),
         ...(command === undefined ? {} : { command }),
         ...(spec.agentRuntime === undefined || (spec.agentRuntime.mode ?? 'http') === 'command' ? {} : { publishedPorts: [spec.agentRuntime.containerPort!] }),
@@ -398,8 +374,7 @@ export class SandboxBrokerService implements SandboxProvider {
       if (usesModelProxy) {
         if (spec.modelProxy !== undefined) {
           issuedCapability = await this.options.modelProxyProvisioner!.issue({ sandboxName: name, ...spec.modelProxy })
-          await mkdir(dirname(tokenPath), { recursive: true, mode: 0o700 })
-          await writeFile(tokenPath, `${issuedCapability.token}\n`, { mode: 0o600 })
+          await writeModelProxyToken(paths.root, issuedCapability.token)
         }
         await this.options.docker.createProxySidecar({
           containerName: proxyContainerName,
@@ -411,47 +386,47 @@ export class SandboxBrokerService implements SandboxProvider {
           ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
           labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
         })
+        await writeModelProxyBinding(paths.home, {
+          endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort),
+          ...(spec.modelProxy === undefined ? {} : { provider: spec.modelProxy.provider, credentialId: spec.modelProxy.credentialId }),
+          ...(issuedCapability === undefined ? {} : { capabilityId: issuedCapability.capabilityId }),
+          ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
+        })
       }
+
+      const now = this.now()
+      const record: BrokerSandboxRecord = {
+        name,
+        role: spec.role,
+        agentId: spec.agentId,
+        image: spec.image,
+        containerName,
+        networkName,
+        paths,
+        spec,
+        allowedCallers,
+        allowedTargets,
+        ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
+        createdAt: now,
+        updatedAt: now,
+      }
+      this.registry = {
+        ...this.registry,
+        sandboxes: [...this.registry.sandboxes, record],
+        updatedAt: now,
+      }
+      await this.store.save(this.registry)
+      await this.audit.append('sandbox.created', {
+        name,
+        role: spec.role,
+        agentId: spec.agentId,
+        ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
+      }, now)
+      return await this.viewOf(record)
     } catch (error) {
-      if (issuedCapability !== undefined) {
-        await this.options.modelProxyProvisioner?.revoke(issuedCapability.capabilityId).catch(() => undefined)
-      }
-      await this.options.docker.removeContainer(proxyContainerName).catch(() => undefined)
-      await this.options.docker.removeContainer(containerName).catch(() => undefined)
-      if (usesModelProxy) await this.options.docker.removeNetwork(networkName).catch(() => undefined)
-      await rm(paths.root, { recursive: true, force: true }).catch(() => undefined)
+      await rollback()
       throw error
     }
-
-    const now = this.now()
-    const record: BrokerSandboxRecord = {
-      name,
-      role: spec.role,
-      agentId: spec.agentId,
-      image: spec.image,
-      containerName,
-      networkName,
-      paths,
-      spec,
-      allowedCallers,
-      allowedTargets,
-      ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
-      createdAt: now,
-      updatedAt: now,
-    }
-    this.registry = {
-      ...this.registry,
-      sandboxes: [...this.registry.sandboxes, record],
-      updatedAt: now,
-    }
-    await this.store.save(this.registry)
-    await this.audit.append('sandbox.created', {
-      name,
-      role: spec.role,
-      agentId: spec.agentId,
-      ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
-    }, now)
-    return this.viewOf(record)
   }
 
   async start(name: string): Promise<SandboxView> {
@@ -511,7 +486,7 @@ export class SandboxBrokerService implements SandboxProvider {
         }, this.now())
       }
     }
-    await rm(dirname(modelProxyTokenPath(record.paths.root)), { recursive: true, force: true }).catch(() => undefined)
+    await removeModelProxyToken(record.paths.root).catch(() => undefined)
     if (!options.preserveData) await rm(record.paths.root, { recursive: true, force: true })
     const now = this.now()
     this.registry = {
@@ -716,7 +691,7 @@ export class SandboxBrokerService implements SandboxProvider {
       })(),
       ...(record.spec.networkMode !== 'model-proxy' ? {} : {
         modelProxy: {
-          endpoint: `http://${modelProxyContainerName(record.name)}:${String(this.options.modelProxy?.sidecarPort ?? 8080)}/v1`,
+          endpoint: modelProxyEndpoint(record.name, this.options.modelProxy?.sidecarPort),
           sidecarName: modelProxyContainerName(record.name),
           state: proxyRunning ? 'running' as const : proxyInspect?.state === 'stopped' ? 'stopped' as const : 'unreachable' as const,
           ...(record.modelProxyCapabilityId === undefined ? {} : { capabilityId: record.modelProxyCapabilityId }),

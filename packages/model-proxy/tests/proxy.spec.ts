@@ -16,7 +16,11 @@ async function upstreamServer(): Promise<{ url: string; seenAuth: string[]; clos
     seenAuth.push(String(request.headers.authorization ?? ''))
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { model?: string; messages?: unknown[] }
+    const raw = Buffer.concat(chunks).toString('utf8')
+    let body: { model?: string; messages?: unknown[] } = {}
+    if (raw !== '') {
+      try { body = JSON.parse(raw) as typeof body } catch { /* discovery and streaming requests may be empty */ }
+    }
     response.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'should-not-forward' })
     response.end(JSON.stringify({ ok: true, authSeen: request.headers.authorization, model: body.model, count: body.messages?.length ?? 0 }))
   })
@@ -156,6 +160,72 @@ describe('HostModelProxy', () => {
       request.end('{}')
     })
     expect(accepts).toBe(200)
+  })
+
+  it('rejects unsafe capability metadata before issuing a token', () => {
+    const manager = new ModelProxyCapabilityManager()
+    expect(() => manager.issue({
+      sandboxName: 'sbx-invalid', provider: 'openai/evil', credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com',
+    })).toThrow('provider')
+    expect(() => manager.issue({
+      sandboxName: 'sbx-invalid', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com?redirect=1',
+    })).toThrow('query')
+    expect(() => manager.issue({
+      sandboxName: 'sbx-invalid', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com', allowedPathPrefixes: ['/v1/../admin'],
+    })).toThrow('allowedPathPrefixes')
+    expect(manager.list()).toEqual([])
+  })
+
+  it('fails closed when the host credential backend throws', async () => {
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({
+      manager,
+      credentials: { get: async () => { throw new Error('credential backend unavailable') } },
+    })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-credential-failure', provider: 'openai', credentialId: 'missing',
+      upstreamBaseUrl: 'https://api.openai.com',
+    })
+    const response = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-test' }),
+    })
+    expect(response.status).toBe(502)
+    expect(await response.text()).not.toContain('credential backend unavailable')
+  })
+
+  it('rejects path traversal, encoded path escapes and model-allowlist bypasses', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'openai-main', provider: 'openai', secret: 'sk-real-provider-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-safe-path', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: upstream.url, allowedModels: ['allowed-model'],
+    })
+    const headers = { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' }
+    expect((await fetch(`${proxy.url}/v1/../admin`, { method: 'POST', headers, body: '{}' })).status).toBe(403)
+    expect((await fetch(`${proxy.url}/v1/%2e%2e/admin`, { method: 'POST', headers, body: '{}' })).status).toBe(403)
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST', headers, body: JSON.stringify({ messages: [] }),
+    })).status).toBe(403)
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: 'POST', headers, body: 'not-json',
+    })).status).toBe(403)
+    expect((await fetch(`${proxy.url}/v1/models`, { headers })).status).toBe(200)
+    expect(upstream.seenAuth).toEqual(['Bearer sk-real-provider-secret'])
   })
 
   it('rejects invalid, expired, disallowed-model and revoked capabilities without leaking secrets', async () => {

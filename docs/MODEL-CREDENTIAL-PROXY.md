@@ -280,7 +280,16 @@ broker 会：
 4. sidecar 收到请求时注入 `Authorization: Bearer <capability>`；
 5. 在 destroy 时调用 control-plane revoke。
 
-仍需后续把 sidecar endpoint 自动写入 OpenCode/Qwen/dsh 的 provider 配置。
+sidecar endpoint 通过 sandbox 内的非 secret binding 暴露：
+
+```text
+/home/agent/.config/she/model-proxy.json
+```
+
+并注入 `SHE_MODEL_PROXY_BASE_URL` / `SHE_MODEL_PROXY_API_KEY=she-sidecar-managed`
+等非 secret 环境变量。OpenCode/Qwen/dsh 的 provider 配置自动改写仍未完成。
+
+安全审计与修复记录见 `docs/CODE-AUDIT-2026-12-01.md`。
 
 ## 7. 安全边界总结
 

@@ -67,6 +67,12 @@ describe('Docker run argv', () => {
     expect(sandboxEnvironment({})).toContain('NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/')
   })
 
+  it('adds only broker-supplied non-secret environment overrides', () => {
+    const args = buildDockerRunArgs(spec({ environment: { SHE_MODEL_PROXY_BASE_URL: 'http://proxy:8080/v1' } }))
+    expect(args).toContain('SHE_MODEL_PROXY_BASE_URL=http://proxy:8080/v1')
+    expect(args).not.toContain('SHE_MODEL_PROXY_API_KEY')
+  })
+
   it('publishes only declared agent ports on loopback', () => {
     const args = buildDockerRunArgs(spec({ publishedPorts: [4096] }))
     const publishIndex = args.indexOf('--publish')

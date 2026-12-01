@@ -311,6 +311,22 @@ describe('sandbox broker service', () => {
     const tokenFile = sidecar?.capabilityTokenFile
     expect(tokenFile).toBeDefined()
     expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-opaque-secret\n')
+    expect(docker.containers.get('she-sbx-auto-proxy')?.environment).toMatchObject({
+      SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
+      SHE_MODEL_PROXY_API_KEY: 'she-sidecar-managed',
+      SHE_MODEL_PROXY_PROVIDER: 'openai',
+      SHE_MODEL_PROXY_CREDENTIAL_ID: 'openai-main',
+    })
+    const bindingPath = join(dir, 'sandboxes', 'sbx-auto-proxy', 'home', '.config', 'she', 'model-proxy.json')
+    const bindingText = await readFile(bindingPath, 'utf8')
+    expect(JSON.parse(bindingText)).toMatchObject({
+      endpoint: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
+      apiKey: 'she-sidecar-managed',
+      capabilityId: 'cap-fake-1',
+      provider: 'openai',
+      credentialId: 'openai-main',
+    })
+    expect(bindingText).not.toContain('she-cap-opaque-secret')
     const registryText = await readFile(join(dir, 'broker', 'registry.json'), 'utf8')
     expect(registryText).not.toContain('she-cap-opaque-secret')
     expect(registryText).toContain('cap-fake-1')

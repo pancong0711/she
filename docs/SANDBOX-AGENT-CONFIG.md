@@ -86,6 +86,24 @@ she agent model sandbox:sbx-research:opencode --clear
 
 API key 和 provider auth 仍由 sandbox 内 OpenCode 管理，SHE 不提供 secret 输入框，也不会回显凭据。
 
+## 3.1 Model proxy sandbox 的发现信息
+
+`networkMode: 'model-proxy'` 且由 broker 自动 provision capability 时，sandbox 内会有：
+
+```text
+/home/agent/.config/she/model-proxy.json
+SHE_MODEL_PROXY_BASE_URL
+SHE_MODEL_PROXY_API_KEY=she-sidecar-managed
+SHE_MODEL_PROXY_PROVIDER
+SHE_MODEL_PROXY_CREDENTIAL_ID
+```
+
+`model-proxy.json` 只包含 endpoint、placeholder API key、provider/credential id 和 capability id，
+不包含真实 capability token 或 provider key。真正 token 只由 sidecar 内部的 0600 文件读取并注入。
+
+agent 自己的 provider 配置仍需后续适配器自动生成；当前用户可基于上述 endpoint 手工配置 OpenAI-compatible
+provider，API key 使用 `she-sidecar-managed` 即可。
+
 ## 4. Sandbox 内配置位置
 
 OpenCode sandbox 的持久 home 挂载在 sandbox 数据目录下；容器内路径为：

@@ -29,6 +29,8 @@ export interface DockerContainerSpec {
   readonly cachePath: string
   readonly resources?: SandboxResources
   readonly labels?: Readonly<Record<string, string>>
+  /** Additional non-secret container environment entries. Keys/values are validated by the broker. */
+  readonly environment?: Readonly<Record<string, string>>
   readonly extraMounts?: readonly DockerExtraMount[]
   /** Command passed after the image. Arguments are never shell-interpreted. */
   readonly command?: readonly string[]
@@ -116,6 +118,7 @@ export function buildDockerRunArgs(spec: DockerContainerSpec): string[] {
     '--security-opt', 'no-new-privileges',
     '--network', spec.networkName ?? (spec.networkMode === 'none' ? 'none' : 'bridge'),
     ...sandboxEnvironment().flatMap(value => ['--env', value]),
+    ...Object.entries(spec.environment ?? {}).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
     '--mount', bindMountArg(spec.workspacePath, '/workspace', spec.workspaceReadOnly === true),
     '--mount', bindMountArg(spec.inboxPath, '/inbox', true),
     '--mount', bindMountArg(spec.outboxPath, '/outbox', false),

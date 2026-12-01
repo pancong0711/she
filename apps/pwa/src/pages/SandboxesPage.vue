@@ -681,7 +681,14 @@ onBeforeUnmount(() => {
                 <span>started <b>{{ relativeTime(sandbox.startedAt) }}</b></span>
                 <span v-if="sandbox.agentRuntime">agent <b>{{ sandbox.agentRuntime.kind }} · {{ sandbox.agentRuntime.state }}</b></span>
                 <span v-if="sandbox.agentRuntime?.endpoint">endpoint <b><code>{{ sandbox.agentRuntime.endpoint }}</code></b></span>
+                <span v-if="sandbox.modelProxy">model proxy <b>{{ sandbox.modelProxy.state }}</b></span>
+                <span v-if="sandbox.modelProxy?.endpoint">proxy endpoint <b><code>{{ sandbox.modelProxy.endpoint }}</code></b></span>
+                <span v-if="sandbox.modelProxy?.capabilityId">capability <b><code>{{ sandbox.modelProxy.capabilityId.slice(0, 8) }}…</code></b></span>
+                <span v-if="sandbox.modelProxy?.provider">provider <b>{{ sandbox.modelProxy.provider }}</b></span>
               </div>
+              <p v-if="sandbox.modelProxy?.state !== undefined && sandbox.modelProxy.state !== 'running'" class="warn-text small-note">
+                Model proxy sidecar 不可用；sandbox 处于 fail-closed 状态，不会回退到公网直连。请 restart 或检查 broker/control-plane/sidecar。
+              </p>
               <div v-if="sandboxStats[sandbox.name]" class="sandbox-stats">
                 <span>CPU <b>{{ sandboxStats[sandbox.name]?.cpuPercent?.toFixed(1) ?? '-' }}%</b></span>
                 <span>MEM <b>{{ formatBytes(sandboxStats[sandbox.name]?.memoryBytes) }}</b></span>

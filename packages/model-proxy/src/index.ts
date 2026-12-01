@@ -99,6 +99,13 @@ function hashToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex')
 }
 
+function assertBoundedIdentifier(value: string, field: string, max = 128): void {
+  if (value.length > max) throw new Error(`${field} must not exceed ${String(max)} characters`)
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) {
+    throw new Error(`${field} must contain only letters, digits, dot, underscore or dash`)
+  }
+}
+
 function assertPositiveInteger(value: number | undefined, field: string, min: number, max: number): void {
   if (value === undefined) return
   if (!Number.isSafeInteger(value) || value < min || value > max) {
@@ -106,23 +113,53 @@ function assertPositiveInteger(value: number | undefined, field: string, min: nu
   }
 }
 
+function hasUnsafePathEncoding(value: string): boolean {
+  return value.includes('\\')
+    || /[\u0000-\u001f]/.test(value)
+    || /%2e|%2f|%5c/i.test(value)
+}
+
 function normalizePathPrefixes(value: readonly string[] | undefined): readonly string[] {
   const prefixes = value ?? ['/v1/']
   if (prefixes.length === 0) throw new Error('allowedPathPrefixes must not be empty')
   return prefixes.map(prefix => {
-    if (typeof prefix !== 'string' || !prefix.startsWith('/') || prefix.includes('\u0000')) {
-      throw new Error('allowedPathPrefixes entries must be absolute paths')
+    if (typeof prefix !== 'string' || !prefix.startsWith('/') || hasUnsafePathEncoding(prefix)) {
+      throw new Error('allowedPathPrefixes entries must be safe absolute paths')
     }
     if (prefix.startsWith('//')) throw new Error('allowedPathPrefixes entries must be a single absolute path')
+    const parsed = new URL(prefix, 'http://she-proxy.invalid')
+    if (parsed.origin !== 'http://she-proxy.invalid' || parsed.pathname !== prefix) {
+      throw new Error('allowedPathPrefixes entries must not contain dot segments or query strings')
+    }
     return prefix
   })
+}
+
+interface SafeProxyPath {
+  readonly pathname: string
+  readonly pathWithQuery: string
+}
+
+/** Canonicalize a proxy request path and reject origin-form or dot-segment escapes. */
+function safeProxyPath(raw: string | undefined): SafeProxyPath | undefined {
+  if (raw === undefined || !raw.startsWith('/') || hasUnsafePathEncoding(raw)) return undefined
+  const parsed = new URL(raw, 'http://she-proxy.invalid')
+  if (parsed.origin !== 'http://she-proxy.invalid') return undefined
+  if (parsed.hash !== '') return undefined
+  return { pathname: parsed.pathname, pathWithQuery: `${parsed.pathname}${parsed.search}` }
+}
+
+function isModelDiscoveryPath(pathname: string): boolean {
+  return pathname.endsWith('/models')
 }
 
 function normalizeModels(value: readonly string[] | undefined): readonly string[] | undefined {
   if (value === undefined) return undefined
   const models = [...new Set(value.map(model => {
     if (typeof model !== 'string' || model.trim() === '') throw new Error('allowedModels entries must be non-empty strings')
-    return model.trim()
+    const normalized = model.trim()
+    if (normalized.length > 200 || /[\u0000-\u001f]/.test(normalized)) throw new Error('allowedModels entries are invalid')
+    return normalized
   }))]
   if (models.length === 0) throw new Error('allowedModels must not be empty')
   return models
@@ -170,6 +207,7 @@ export class FileModelProxyCapabilityStore {
       const info = lstatSync(this.filePath)
       if (info.isSymbolicLink()) throw new Error(`model proxy capability store must not be a symlink: ${this.filePath}`)
       if (!info.isFile()) throw new Error(`model proxy capability store is not a regular file: ${this.filePath}`)
+      chmodSync(this.filePath, 0o600)
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<ModelProxyCapabilitySnapshot>
       if (parsed.schema !== 1 || !Array.isArray(parsed.records)) {
         throw new Error(`invalid model proxy capability store: ${this.filePath}`)
@@ -184,6 +222,7 @@ export class FileModelProxyCapabilityStore {
   save(input: { readonly savedAt: number; readonly records: readonly CapabilityRecord[] }): void {
     const directory = dirname(this.filePath)
     mkdirSync(directory, { recursive: true, mode: 0o700 })
+    chmodSync(directory, 0o700)
     try {
       if (lstatSync(this.filePath).isSymbolicLink()) {
         throw new Error(`model proxy capability store must not be a symlink: ${this.filePath}`)
@@ -193,9 +232,17 @@ export class FileModelProxyCapabilityStore {
     }
     const temporary = `${this.filePath}.${String(process.pid)}.${randomUUID()}.tmp`
     const snapshot: ModelProxyCapabilitySnapshot = { schema: 1, savedAt: input.savedAt, records: input.records }
-    writeFileSync(temporary, `${JSON.stringify(snapshot, null, 2)}\n`, { mode: 0o600 })
-    renameSync(temporary, this.filePath)
-    chmodSync(this.filePath, 0o600)
+    try {
+      writeFileSync(temporary, `${JSON.stringify(snapshot, null, 2)}\n`, { mode: 0o600 })
+      renameSync(temporary, this.filePath)
+      chmodSync(this.filePath, 0o600)
+    } finally {
+      try {
+        unlinkSync(temporary)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
   }
 }
 
@@ -206,6 +253,7 @@ export class JsonlModelProxyAuditLog {
   async append(event: ModelProxyAuditEvent): Promise<void> {
     const directory = dirname(this.filePath)
     mkdirSync(directory, { recursive: true, mode: 0o700 })
+    chmodSync(directory, 0o700)
     try {
       if (lstatSync(this.filePath).isSymbolicLink()) throw new Error(`model proxy audit log must not be a symlink: ${this.filePath}`)
     } catch (error) {
@@ -236,10 +284,13 @@ export class ModelProxyCapabilityManager {
   issue(input: ModelProxyCapabilityInput): IssuedModelProxyCapability {
     const sandboxName = input.sandboxName.trim()
     if (sandboxName === '') throw new Error('sandboxName must not be empty')
+    assertBoundedIdentifier(sandboxName, 'sandboxName')
     const provider = input.provider.trim()
     if (provider === '') throw new Error('provider must not be empty')
+    assertBoundedIdentifier(provider, 'provider')
     const credentialId = input.credentialId.trim()
     if (credentialId === '') throw new Error('credentialId must not be empty')
+    assertBoundedIdentifier(credentialId, 'credentialId')
     let upstream: URL
     try {
       upstream = new URL(input.upstreamBaseUrl)
@@ -248,6 +299,8 @@ export class ModelProxyCapabilityManager {
     }
     if (upstream.protocol !== 'https:' && upstream.protocol !== 'http:') throw new Error('upstreamBaseUrl must be http(s)')
     if (upstream.username !== '' || upstream.password !== '') throw new Error('upstreamBaseUrl must not contain userinfo')
+    if (upstream.search !== '' || upstream.hash !== '') throw new Error('upstreamBaseUrl must not contain query or fragment')
+    if (upstream.toString().length > 2_048) throw new Error('upstreamBaseUrl is too long')
     const ttlMs = input.ttlMs ?? 60 * 60_000
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000) throw new Error('ttlMs must be at least 1000')
     assertPositiveInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
@@ -397,7 +450,10 @@ function forwardedHeaders(request: IncomingMessage, credentialSecret: string): R
   for (const [key, value] of Object.entries(request.headers)) {
     if (value === undefined) continue
     const lower = key.toLowerCase()
-    if (['host', 'authorization', 'connection', 'content-length', 'transfer-encoding', 'x-she-capability'].includes(lower)) continue
+    if ([
+      'host', 'authorization', 'connection', 'content-length', 'transfer-encoding',
+      'te', 'trailer', 'upgrade', 'proxy-authenticate', 'proxy-authorization', 'x-she-capability',
+    ].includes(lower)) continue
     if (Array.isArray(value)) for (const item of value) headers.append(key, item)
     else headers.set(key, value)
   }
@@ -452,7 +508,17 @@ export class HostModelProxy {
     this.maxBodyBytes = options.maxBodyBytes ?? 8 * 1024 * 1024
     this.onAudit = options.onAudit
     this.onAuditError = options.onAuditError
-    this.server = createServer((request, response) => { void this.handle(request, response) })
+    this.server = createServer((request, response) => {
+      void this.handle(request, response).catch(error => {
+        this.onAuditError?.(error)
+        if (response.headersSent) {
+          response.destroy()
+          return
+        }
+        response.writeHead(500, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: { type: 'api_error', message: 'model proxy internal error' } }))
+      })
+    })
   }
 
   async start(): Promise<{ readonly host?: string; readonly port?: number; readonly endpoint: string }> {
@@ -520,13 +586,15 @@ export class HostModelProxy {
       response.end(JSON.stringify({ error: { type: 'invalid_request_error', message: 'invalid or expired proxy capability' } }))
       return
     }
-    const path = request.url ?? '/'
-    if (!capability.allowedPathPrefixes.some(prefix => path.startsWith(prefix))) {
-      await this.audit(request, capability, path, 403, undefined, undefined, startedAt)
+    const rawPath = request.url ?? '/'
+    const safePath = safeProxyPath(rawPath)
+    if (safePath === undefined || !capability.allowedPathPrefixes.some(prefix => safePath.pathname.startsWith(prefix))) {
+      await this.audit(request, capability, rawPath, 403, undefined, undefined, startedAt)
       response.writeHead(403, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ error: { type: 'invalid_request_error', message: 'path is not allowed for this capability' } }))
       return
     }
+    const path = safePath.pathWithQuery
     let body: Buffer
     try {
       body = await readBody(request, this.maxBodyBytes)
@@ -543,19 +611,34 @@ export class HostModelProxy {
       return
     }
     let model: string | undefined
-    if (body.byteLength > 0) {
+    if (capability.allowedModels !== undefined && !isModelDiscoveryPath(safePath.pathname)) {
+      let parsedModel: unknown
+      try {
+        const parsed = body.byteLength === 0 ? undefined : JSON.parse(body.toString('utf8')) as { model?: unknown }
+        parsedModel = parsed?.model
+      } catch {
+        parsedModel = undefined
+      }
+      if (typeof parsedModel !== 'string' || parsedModel.trim() === '') {
+        await this.audit(request, capability, path, 403, undefined, body.byteLength, startedAt)
+        response.writeHead(403, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: { type: 'invalid_request_error', message: 'model allowlist requires a JSON body with a model field' } }))
+        return
+      }
+      model = parsedModel
+      if (!capability.allowedModels.includes(model)) {
+        await this.audit(request, capability, path, 403, model, body.byteLength, startedAt)
+        response.writeHead(403, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: { type: 'invalid_request_error', message: `model is not allowed: ${model}` } }))
+        return
+      }
+    } else if (body.byteLength > 0) {
       try {
         const parsed = JSON.parse(body.toString('utf8')) as { model?: unknown }
         if (typeof parsed.model === 'string') model = parsed.model
       } catch {
-        // Non-JSON requests are forwarded; model allowlisting only applies to JSON bodies.
+        // No allowlist is configured; non-JSON requests are forwarded unchanged.
       }
-    }
-    if (capability.allowedModels !== undefined && model !== undefined && !capability.allowedModels.includes(model)) {
-      await this.audit(request, capability, path, 403, model, body.byteLength, startedAt)
-      response.writeHead(403, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ error: { type: 'invalid_request_error', message: `model is not allowed: ${model}` } }))
-      return
     }
     let reserved: ModelProxyCapabilityStatus
     try {
@@ -572,7 +655,15 @@ export class HostModelProxy {
       response.end(JSON.stringify({ error: { type: 'invalid_request_error', message: 'invalid or expired proxy capability' } }))
       return
     }
-    const credential = await this.credentials.get(capability.credentialId)
+    let credential: Awaited<ReturnType<Pick<FileCredentialStore, 'get'>['get']>>
+    try {
+      credential = await this.credentials.get(capability.credentialId)
+    } catch {
+      await this.audit(request, reserved, path, 502, model, body.byteLength, startedAt)
+      response.writeHead(502, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: { type: 'api_error', message: 'host credential is unavailable' } }))
+      return
+    }
     if (credential === undefined) {
       await this.audit(request, reserved, path, 502, model, body.byteLength, startedAt)
       response.writeHead(502, { 'content-type': 'application/json' })
@@ -597,9 +688,10 @@ export class HostModelProxy {
     }
     await this.audit(request, reserved, path, upstream.status, model, body.byteLength, startedAt)
     const headers = new Headers(upstream.headers)
-    headers.delete('set-cookie')
-    headers.delete('content-encoding')
-    headers.delete('content-length')
+    for (const name of [
+      'set-cookie', 'content-encoding', 'content-length', 'connection', 'keep-alive',
+      'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+    ]) headers.delete(name)
     response.writeHead(upstream.status, Object.fromEntries(headers.entries()))
     if (upstream.body === null) {
       response.end()

@@ -92,6 +92,26 @@ SHE_MODEL_PROXY_SIDECAR_PORT=<port>     # default 8080
 
 control-plane 与 broker 必须使用相同的 `SHE_MODEL_PROXY_SOCKET`。
 
+## 5.1 非 secret 发现信息
+
+自动 provisioned sandbox 会收到：
+
+```text
+SHE_MODEL_PROXY_BASE_URL=http://she-<name>-model-proxy:8080/v1
+SHE_MODEL_PROXY_API_KEY=she-sidecar-managed
+SHE_MODEL_PROXY_PROVIDER=<provider>
+SHE_MODEL_PROXY_CREDENTIAL_ID=<credential-id>
+```
+
+以及持久文件：
+
+```text
+/home/agent/.config/she/model-proxy.json
+```
+
+这些只用于发现 endpoint；真实 capability token 仍只存在于 sidecar 文件。
+HostModelProxy 的审计、path/model allowlist、配额与错误处理见 `docs/CODE-AUDIT-2026-12-01.md`。
+
 ## 6. 当前边界
 
 已完成：
