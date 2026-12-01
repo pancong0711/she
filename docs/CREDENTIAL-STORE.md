@@ -29,8 +29,8 @@ Settings → 宿主模型凭据
 当前未实现：
 
 - OS keychain backend；
-- sandbox agent 自动写入 proxy endpoint/capability；
-- token/费用级预算与自动轮换；
+- sandbox agent provider 配置自动写入 proxy endpoint；
+- token/费用级预算与 capability 轮换；
 - Windows/macOS sandbox 真机验收。
 
 ## 2. 存储位置与权限
@@ -132,7 +132,7 @@ sandbox agent
   → provider API
 ```
 
-`@she/model-proxy` 已实现 host-side proxy、capability 持久化/额度/审计，以及 `model-proxy` internal Docker network + sidecar。sandbox 内 agent 后续只需配置 container-only proxy endpoint 与 opaque capability；真实 provider key 不进入 sandbox。详见 `docs/MODEL-CREDENTIAL-PROXY.md` 和 `docs/ADR-0008-model-proxy-sidecar-network.md`。agent provider 自动配置仍未完成。
+`@she/model-proxy` 已实现 host-side proxy、capability 持久化/额度/审计，以及 `model-proxy` internal Docker network + sidecar。`SandboxSpec.modelProxy` 可让 broker 自动签发 capability；token 只写入 sidecar 独占的 0600 文件并在转发时注入，sandbox 不接触真实 provider key，也不持久化 token。详见 `docs/MODEL-CREDENTIAL-PROXY.md` 和 `docs/ADR-0008-model-proxy-sidecar-network.md`。agent provider 配置文件自动改写仍未完成。
 
 ## 5. Companion API
 
@@ -156,6 +156,6 @@ DELETE /api/credentials/:id
 2. sandbox proxy 网络接入：
    - 已完成 internal Docker network + sidecar + Unix socket；
    - 已完成 header 注入、日志脱敏、请求额度和持久化；
-   - 待完成 per-sandbox capability 自动签发/轮换与 agent provider 自动配置。
+   - 已完成 per-sandbox capability 自动签发/撤销；待完成轮换与 agent provider 自动配置。
 3. OS keychain backend。
 4. 轮换、审计、配额和 PWA 只读 proxy 状态。

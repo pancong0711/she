@@ -238,7 +238,7 @@ sandbox
 
 - token/费用预算与 provider usage 解析；
 - 并发限制；
-- capability 自动轮换/撤销；
+- capability 轮换与 sidecar 重建；
 - 更多 provider adapter 的 endpoint 语义。
 
 ### 6.3 各 Agent 配置映射
@@ -257,7 +257,30 @@ proxy base URL + opaque capability
 http://she-<sandbox-name>-model-proxy:8080/v1
 ```
 
-仍需后续把该 endpoint 与签发 token 自动写入 OpenCode/Qwen/dsh 的 provider 配置。
+使用 `SandboxSpec.modelProxy` 时：
+
+```json
+{
+  "networkMode": "model-proxy",
+  "modelProxy": {
+    "provider": "openai",
+    "credentialId": "openai-main",
+    "upstreamBaseUrl": "https://api.openai.com",
+    "allowedModels": ["gpt-5.1"],
+    "maxRequests": 100
+  }
+}
+```
+
+broker 会：
+
+1. 通过 control-plane admin API 签发 capability；
+2. 将 token 写到 sandbox 数据根下的 0600 文件；
+3. 只把该文件只读挂载进 sidecar；
+4. sidecar 收到请求时注入 `Authorization: Bearer <capability>`；
+5. 在 destroy 时调用 control-plane revoke。
+
+仍需后续把 sidecar endpoint 自动写入 OpenCode/Qwen/dsh 的 provider 配置。
 
 ## 7. 安全边界总结
 

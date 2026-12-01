@@ -71,6 +71,17 @@ export interface SandboxHostMount {
   readonly readOnly?: boolean
 }
 
+/** Non-secret model proxy provisioning intent. The capability token is never stored in this object. */
+export interface SandboxModelProxySpec {
+  readonly provider: string
+  readonly credentialId: string
+  readonly upstreamBaseUrl: string
+  readonly allowedModels?: readonly string[]
+  readonly ttlMs?: number
+  readonly maxRequests?: number
+  readonly maxRequestBytes?: number
+}
+
 /** Optional agent runtime metadata. HTTP runtimes publish one loopback-only port; command runtimes use broker exec. */
 export interface SandboxAgentRuntimeSpec {
   /** Adapter/agent kind, for example `opencode` or `qwen-code`. */
@@ -118,6 +129,12 @@ export interface SandboxSpec {
    * directory; it is not a user project workspace.
    */
   readonly hostMounts?: readonly SandboxHostMount[]
+  /**
+   * Optional automatic model-proxy capability provisioning. Requires
+   * `networkMode: 'model-proxy'`; the broker issues/revokes the opaque token
+   * and injects it into the sidecar without writing it to the registry.
+   */
+  readonly modelProxy?: SandboxModelProxySpec
   /** Optional reference to the companion Workspace Grant used for the workspace mount. */
   readonly workspaceGrant?: {
     readonly id: string
@@ -176,6 +193,9 @@ export interface SandboxView {
     readonly endpoint: string
     readonly sidecarName: string
     readonly state: 'running' | 'stopped' | 'unreachable'
+    readonly capabilityId?: string
+    readonly provider?: string
+    readonly credentialId?: string
   }
 }
 

@@ -22,6 +22,8 @@ export interface BrokerSandboxRecord {
   readonly allowedTargets: readonly string[]
   readonly createdAt: number
   readonly updatedAt: number
+  /** Opaque lifecycle handle only; the token is never persisted here. */
+  readonly modelProxyCapabilityId?: string
 }
 
 export interface BrokerRegistry {

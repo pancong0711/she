@@ -27,7 +27,10 @@ provider API
 - sidecar 只额外挂载 control-plane 的 model-proxy Unix socket，并只读；
 - proxy 或 sidecar 不可用时 fail closed：任务不能回退到直连公网；
 - control-plane 默认在 `$SHE_RUNTIME_DIR/model-proxy.sock` 启动代理；
-- capability token 仍是 sandbox 唯一的模型调用凭据。
+- 自动 provisioning 时，capability token 只写入 broker 数据根下的 0600 文件，并只读挂载进 sidecar；
+- sidecar 在转发前注入 `Authorization: Bearer <capability>`，sandbox 本身不持有 token；
+- broker 只持久化 capability id，不持久化 token；
+- sandbox destroy 时由 broker 调用 control-plane revoke capability。
 
 ## 2. 为什么使用 sidecar
 
@@ -52,7 +55,8 @@ Authorization 替换都发生在宿主 control-plane 进程内。
 - Unix socket 只读挂载，权限 0600；
 - sidecar 以宿主运行用户 UID/GID 启动（POSIX）；
 - sidecar 或 host proxy 停止时返回 502；不会回退直连；
-- capability 校验、路径/模型 allowlist、请求配额和审计仍由 HostModelProxy 执行。
+- capability 校验、路径/模型 allowlist、请求配额和审计仍由 HostModelProxy 执行；
+- sidecar 的 capability token 文件不属于 sandbox 的 workspace/home/cache 挂载。
 
 ## 4. 镜像
 
@@ -97,12 +101,15 @@ control-plane 与 broker 必须使用相同的 `SHE_MODEL_PROXY_SOCKET`。
 - audit JSONL；
 - broker internal network + sidecar 生命周期；
 - sidecar fail-closed 网络路径；
-- sandbox view 暴露 container-only proxy endpoint。
+- sandbox view 暴露 container-only proxy endpoint；
+- `SandboxSpec.modelProxy` 自动签发 capability；
+- destroy 时自动 revoke；
+- 将 opaque token 只挂载进 sidecar，由 sidecar 注入 Authorization。
 
 仍未完成：
 
-- agent provider 配置自动写入 sidecar endpoint + capability；
-- 每 sandbox 自动签发/轮换/撤销 capability；
+- agent provider 配置自动写入 sidecar endpoint（当前 PWA 可创建自动 provisioned sandbox，但 OpenCode/Qwen/dsh 的 provider 文件尚未自动改写）；
+- capability 轮换与 sidecar 重建；
 - proxy 到 provider 的 DNS/域名 allowlist（当前 capability 固定 upstream base URL）；
 - Windows Docker Desktop Unix socket bind mount 真机验收；
 - mac/Linux rootless Docker 真机验收；

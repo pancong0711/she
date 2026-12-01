@@ -11,6 +11,8 @@ import type {
 } from '@she/protocol'
 import { apiBase, brokerBase, getJson, getResult, localActionHeaders, mutateResult } from './http.js'
 
+export type { SandboxSpec } from '@she/protocol'
+
 export interface SandboxResult {
   readonly health: SandboxBrokerHealth
   readonly sandboxes: readonly SandboxView[]

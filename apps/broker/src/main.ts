@@ -5,6 +5,7 @@ import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { DockerCliRuntime } from './docker-runtime.js'
+import { ControlPlaneModelProxyProvisioner } from './model-proxy-provisioner.js'
 import { SandboxBrokerService } from './service.js'
 import { BrokerServer } from './server.js'
 
@@ -19,6 +20,8 @@ export interface BrokerConfig {
   readonly modelProxySocketPath: string
   readonly modelProxySidecarImage: string
   readonly modelProxySidecarPort: number
+  readonly controlSocketPath: string
+  readonly controlTokenFile: string
 }
 
 function expandHome(path: string): string {
@@ -57,6 +60,8 @@ export function resolveBrokerConfig(env: NodeJS.ProcessEnv = process.env): Broke
       const port = Number(env.SHE_MODEL_PROXY_SIDECAR_PORT ?? 8080)
       return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 8080
     })(),
+    controlSocketPath: env.SHE_CONTROL_SOCKET?.trim() || join(runtimeDir, 'control.sock'),
+    controlTokenFile: env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token'),
   }
 }
 
@@ -83,6 +88,10 @@ async function main(): Promise<void> {
       sidecarImage: config.modelProxySidecarImage,
       sidecarPort: config.modelProxySidecarPort,
     },
+    modelProxyProvisioner: new ControlPlaneModelProxyProvisioner({
+      socketPath: config.controlSocketPath,
+      tokenFile: config.controlTokenFile,
+    }),
   })
   await service.init()
   const token = await readOptionalToken(expandHome(config.tokenFile))

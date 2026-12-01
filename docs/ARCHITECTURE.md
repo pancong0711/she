@@ -311,7 +311,11 @@ pnpm build:companion
 
 Long-lived model provider credentials remain on the host side. The control-plane starts `HostModelProxy` on a private 0600 Unix socket, persists capability metadata/token hashes, enforces path/model/request limits, and writes metadata-only audit records. Sandboxes receive only an opaque per-sandbox capability token.
 
-For `networkMode: 'model-proxy'`, the broker creates a per-sandbox `--internal` Docker network and a locked-down `she-<name>-model-proxy` sidecar. The sidecar mounts only the host proxy Unix socket and forwards HTTP; the sandbox has no other egress. This keeps provider keys out of the sandbox while preserving a fail-closed path to model APIs. See `docs/ADR-0006-model-credential-boundary.md`, `docs/ADR-0008-model-proxy-sidecar-network.md`, and `docs/MODEL-CREDENTIAL-PROXY.md`.
+For `networkMode: 'model-proxy'`, the broker creates a per-sandbox `--internal` Docker network and a locked-down `she-<name>-model-proxy` sidecar. The sidecar mounts only the host proxy Unix socket and forwards HTTP; the sandbox has no other egress. This keeps provider keys out of the sandbox while preserving a fail-closed path to model APIs.
+
+When `SandboxSpec.modelProxy` is present, the broker calls the control-plane admin API through the private control socket to issue a capability. It persists only the capability id, writes the opaque token to a 0600 sidecar-only file, and revokes the capability on sandbox destroy. The sandbox never receives the token or the provider key.
+
+See `docs/ADR-0006-model-credential-boundary.md`, `docs/ADR-0008-model-proxy-sidecar-network.md`, and `docs/MODEL-CREDENTIAL-PROXY.md`.
 
 
 ## Agent runtime drivers

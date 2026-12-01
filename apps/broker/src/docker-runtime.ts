@@ -44,6 +44,8 @@ export interface DockerProxySidecarSpec {
   /** Host Unix socket owned by the control-plane model proxy. */
   readonly socketPath: string
   readonly socketDestination?: string
+  /** Optional 0600 file containing an opaque capability token for the sidecar to inject. */
+  readonly capabilityTokenFile?: string
   readonly listenPort?: number
   readonly command?: readonly string[]
   readonly labels?: Readonly<Record<string, string>>
@@ -157,6 +159,12 @@ export function buildModelProxySidecarArgs(spec: DockerProxySidecarSpec): string
     '--env', 'HOME=/tmp',
     '--env', `SHE_MODEL_PROXY_SOCKET=${socketDestination}`,
     '--env', `SHE_MODEL_PROXY_LISTEN_PORT=${String(listenPort)}`,
+    ...(spec.capabilityTokenFile === undefined
+      ? []
+      : [
+          '--env', 'SHE_MODEL_PROXY_CAPABILITY_FILE=/run/she/model-proxy-capability',
+          '--mount', bindMountArg(spec.capabilityTokenFile, '/run/she/model-proxy-capability', true),
+        ]),
     '--mount', bindMountArg(spec.socketPath, socketDestination, true),
     '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m',
     '--label', `she.sandbox=${spec.sandboxName}`,

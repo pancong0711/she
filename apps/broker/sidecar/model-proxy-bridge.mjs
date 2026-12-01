@@ -7,9 +7,11 @@
  * mount of the host control-plane model-proxy Unix socket.
  */
 
+import { readFileSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 
 const socketPath = process.env.SHE_MODEL_PROXY_SOCKET?.trim() || ''
+const capabilityFile = process.env.SHE_MODEL_PROXY_CAPABILITY_FILE?.trim() || ''
 const port = Number(process.env.SHE_MODEL_PROXY_LISTEN_PORT ?? 8080)
 if (socketPath === '') {
   process.stderr.write('SHE_MODEL_PROXY_SOCKET is required\n')
@@ -18,6 +20,19 @@ if (socketPath === '') {
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   process.stderr.write('SHE_MODEL_PROXY_LISTEN_PORT is invalid\n')
   process.exit(1)
+}
+let capabilityToken = ''
+if (capabilityFile !== '') {
+  try {
+    capabilityToken = readFileSync(capabilityFile, 'utf8').trim()
+  } catch {
+    process.stderr.write('SHE_MODEL_PROXY_CAPABILITY_FILE is unreadable\n')
+    process.exit(1)
+  }
+  if (capabilityToken === '') {
+    process.stderr.write('SHE_MODEL_PROXY_CAPABILITY_FILE is empty\n')
+    process.exit(1)
+  }
 }
 
 const HOP_BY_HOP = new Set([
@@ -44,6 +59,7 @@ const server = createServer((request, response) => {
     if (value === undefined || HOP_BY_HOP.has(key.toLowerCase())) continue
     headers[key] = value
   }
+  if (capabilityToken !== '') headers.authorization = `Bearer ${capabilityToken}`
   const upstream = httpRequest({
     socketPath,
     path: request.url ?? '/',

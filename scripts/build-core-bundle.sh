@@ -30,6 +30,22 @@ pnpm exec esbuild apps/broker/src/main.ts \
   --outfile="$STAGE/broker.mjs"
 
 cp run-core.mjs run-core.sh run-core.cmd LICENSE "$STAGE/"
+mkdir -p "$STAGE/sidecar"
+cp apps/broker/sidecar/Dockerfile apps/broker/sidecar/model-proxy-bridge.mjs "$STAGE/sidecar/"
+cat > "$STAGE/build-model-proxy-sidecar.sh" <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BASE_IMAGE="${SHE_MODEL_PROXY_BASE_IMAGE:-she-sandbox-node:24.04}"
+OUTPUT_IMAGE="${SHE_MODEL_PROXY_SIDECAR_IMAGE:-she-model-proxy-sidecar:0.1.0}"
+CONTEXT="$(mktemp -d "${TMPDIR:-/tmp}/she-model-proxy-sidecar.XXXXXX")"
+trap 'rm -rf "$CONTEXT"' EXIT
+mkdir -p "$CONTEXT/apps/broker/sidecar"
+cp "$ROOT/sidecar/model-proxy-bridge.mjs" "$CONTEXT/apps/broker/sidecar/model-proxy-bridge.mjs"
+docker build --build-arg "SHE_MODEL_PROXY_BASE_IMAGE=$BASE_IMAGE"   -f "$ROOT/sidecar/Dockerfile" -t "$OUTPUT_IMAGE" "$CONTEXT"
+printf 'Built %s\n' "$OUTPUT_IMAGE"
+SCRIPT
+chmod 0755 "$STAGE/build-model-proxy-sidecar.sh"
 printf '%s\n' "$VERSION" > "$STAGE/VERSION"
 node -e "const fs=require('fs'); const p=process.argv[1]; fs.writeFileSync(process.argv[2], JSON.stringify({schema:1,name:'she-core',version:process.argv[3],entrypoint:{posix:'run-core.sh',windows:'run-core.cmd'}},null,2)+'\n')" "$ROOT/apps/control-plane/package.json" "$STAGE/bundle.json" "$VERSION"
 chmod 0755 "$STAGE/run-core.sh" "$STAGE/run-core.mjs"

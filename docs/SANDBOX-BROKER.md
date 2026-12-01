@@ -137,6 +137,22 @@ sidecar 镜像必须包含 `apps/broker/sidecar/model-proxy-bridge.mjs`，构建
 pnpm model-proxy:sidecar-image
 ```
 
+### 3.1 自动 model-proxy provisioning
+
+`SandboxSpec.modelProxy` 存在时，broker 会通过 control-plane 的私有 socket 调用：
+
+```text
+POST   /v1/admin/model-proxy/capabilities
+DELETE /v1/admin/model-proxy/capabilities/:id
+```
+
+- broker 只把 capability id 写入 registry；
+- token 写入 `<sandbox-root>/model-proxy/token`（0600）；
+- token 文件只读挂载进 sidecar，不挂进 sandbox；
+- sidecar 在转发前注入 Authorization；
+- sandbox destroy 时 revoke；
+- control-plane 不可用或 sidecar 启动失败时 create fail closed。
+
 测试使用 `FakeDocker`，不要求真实 Docker。
 
 ## 4. Broker HTTP API

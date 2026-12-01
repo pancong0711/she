@@ -1,0 +1,88 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer as createNetServer } from 'node:net'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+const cleanup: (() => Promise<void>)[] = []
+afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
+
+async function freePort(): Promise<number> {
+  const server = createNetServer()
+  await new Promise<void>((resolvePromise, rejectPromise) => {
+    server.once('error', rejectPromise)
+    server.listen(0, '127.0.0.1', () => resolvePromise())
+  })
+  const address = server.address()
+  await new Promise<void>(resolvePromise => server.close(() => resolvePromise()))
+  if (address === null || typeof address === 'string') throw new Error('free port probe failed')
+  return address.port
+}
+
+async function waitForLine(child: ChildProcess, predicate: (line: string) => boolean): Promise<void> {
+  await new Promise<void>((resolvePromise, rejectPromise) => {
+    let buffer = ''
+    const timer = setTimeout(() => rejectPromise(new Error('sidecar bridge did not start in time')), 5_000)
+    const onData = (chunk: Buffer): void => {
+      buffer += chunk.toString('utf8')
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+      if (!lines.some(predicate)) return
+      clearTimeout(timer)
+      child.stdout?.off('data', onData)
+      resolvePromise()
+    }
+    child.stdout?.on('data', onData)
+    child.once('exit', code => {
+      clearTimeout(timer)
+      rejectPromise(new Error(`sidecar bridge exited early with ${String(code)}`))
+    })
+  })
+}
+
+describe('model proxy sidecar bridge', () => {
+  it('injects the sidecar-only capability and does not expose it to the sandbox', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-bridge-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const socketPath = join(root, 'model-proxy.sock')
+    const capabilityFile = join(root, 'capability')
+    await writeFile(capabilityFile, 'she-cap-sidecar\n', { mode: 0o600 })
+    const seenAuth: string[] = []
+    const upstream = createHttpServer(async (request: IncomingMessage, response: ServerResponse) => {
+      seenAuth.push(String(request.headers.authorization ?? ''))
+      for await (const _chunk of request) { /* drain */ }
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ ok: true }))
+    })
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      upstream.once('error', rejectPromise)
+      upstream.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => upstream.close(() => resolvePromise())))
+    const port = await freePort()
+    const child = spawn(process.execPath, [join(process.cwd(), 'apps/broker/sidecar/model-proxy-bridge.mjs')], {
+      env: {
+        ...process.env,
+        SHE_MODEL_PROXY_SOCKET: socketPath,
+        SHE_MODEL_PROXY_CAPABILITY_FILE: capabilityFile,
+        SHE_MODEL_PROXY_LISTEN_PORT: String(port),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    cleanup.push(async () => {
+      if (child.exitCode === null) child.kill('SIGTERM')
+      await new Promise<void>(resolvePromise => child.once('exit', () => resolvePromise()))
+    })
+    await waitForLine(child, line => line.includes('listening on'))
+    const response = await fetch(`http://127.0.0.1:${String(port)}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer sandbox-placeholder', 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(response.status).toBe(200)
+    expect(await response.text()).not.toContain('she-cap-sidecar')
+    expect(seenAuth).toEqual(['Bearer she-cap-sidecar'])
+  })
+})

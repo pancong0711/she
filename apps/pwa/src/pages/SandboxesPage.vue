@@ -5,8 +5,10 @@ import type {
   SandboxImageSource,
   SandboxPreferences,
   SandboxPreferencesResponse,
+  SandboxSpec,
   SandboxStats,
   SandboxView,
+  HostCredentialMetadata,
   WorkspaceAuthorization,
 } from '../api'
 import {
@@ -14,6 +16,7 @@ import {
   createSandbox,
   destroySandbox,
   execSandbox,
+  loadHostCredentials,
   loadSandboxAgentRecipes,
   loadSandboxPreferences,
   loadSandboxes,
@@ -74,11 +77,17 @@ const sandboxDraft = ref({
   pids: 256,
   command: 'sleep infinity',
   workspaceAuthorizationId: '',
+  modelProxyCredentialId: '',
+  modelProxyUpstream: 'https://api.openai.com',
+  modelProxyModels: '',
+  modelProxyMaxRequests: 100,
 })
 
 const sandboxPreferences = ref<SandboxPreferencesResponse | null>(null)
 const sandboxWorkspaceOptions = ref<readonly WorkspaceAuthorization[]>([])
 const sandboxWorkspaceOptionsError = ref('')
+const sandboxHostCredentials = ref<readonly HostCredentialMetadata[]>([])
+const sandboxModelProxyCredentialError = ref('')
 const sandboxAgentRecipes = ref<readonly SandboxAgentRecipe[]>([])
 const sandboxAgentRecipeError = ref('')
 const sandboxAgentRecipeId = ref('')
@@ -86,6 +95,8 @@ const sandboxAgentVersion = ref('')
 const sandboxAgentVersionResolution = ref<SandboxAgentVersionResolution | null>(null)
 const sandboxAgentVersionChecking = ref(false)
 const selectedSandboxAgentRecipe = computed(() => sandboxAgentRecipes.value.find(item => item.id === sandboxAgentRecipeId.value))
+const selectedSandboxModelProxyCredential = computed(() =>
+  sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId))
 let sandboxImageSourceInitialized = false
 
 const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandboxPreferences.value?.imageSources ?? [{
@@ -150,7 +161,7 @@ async function loadRecipes(): Promise<void> {
 }
 
 async function loadCreateContext(): Promise<void> {
-  const [preferences, workspaces] = await Promise.allSettled([loadSandboxPreferences(), loadWorkspaces()])
+  const [preferences, workspaces, credentials] = await Promise.allSettled([loadSandboxPreferences(), loadWorkspaces(), loadHostCredentials()])
   if (preferences.status === 'fulfilled') {
     sandboxPreferences.value = preferences.value
     if (!sandboxImageSourceInitialized) {
@@ -168,6 +179,16 @@ async function loadCreateContext(): Promise<void> {
   } else {
     sandboxWorkspaceOptions.value = []
     sandboxWorkspaceOptionsError.value = workspaces.reason instanceof Error ? workspaces.reason.message : String(workspaces.reason)
+  }
+  if (credentials.status === 'fulfilled') {
+    sandboxHostCredentials.value = credentials.value.credentials
+    sandboxModelProxyCredentialError.value = ''
+    if (sandboxDraft.value.modelProxyCredentialId === '' && credentials.value.credentials.length > 0) {
+      sandboxDraft.value.modelProxyCredentialId = credentials.value.credentials[0]!.id
+    }
+  } else {
+    sandboxHostCredentials.value = []
+    sandboxModelProxyCredentialError.value = credentials.reason instanceof Error ? credentials.reason.message : String(credentials.reason)
   }
 }
 
@@ -353,15 +374,34 @@ async function submitSandbox(): Promise<void> {
     }
     const createCommand = sandboxCommandForCreate(recipe, draft.command)
     if (draft.command.trim() === SANDBOX_RECIPE_PLACEHOLDER) sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
+    const effectiveNetworkMode = recipe?.networkMode ?? draft.networkMode as 'none' | 'egress' | 'model-proxy'
+    let modelProxySpec: SandboxSpec['modelProxy']
+    if (effectiveNetworkMode === 'model-proxy') {
+      const credential = selectedSandboxModelProxyCredential.value
+      if (credential === undefined) throw new Error('model-proxy 模式必须选择一个宿主 credential。请先在 Settings 保存凭据。')
+      const upstream = draft.modelProxyUpstream.trim()
+      if (!/^https?:\/\//.test(upstream)) throw new Error('model-proxy upstream 必须是 http(s) URL。')
+      const models = draft.modelProxyModels.split(',').map(value => value.trim()).filter(value => value !== '')
+      const maxRequests = Number(draft.modelProxyMaxRequests)
+      if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error('model-proxy max requests 必须是正整数。')
+      modelProxySpec = {
+        provider: credential.provider,
+        credentialId: credential.id,
+        upstreamBaseUrl: upstream,
+        ...(models.length === 0 ? {} : { allowedModels: models }),
+        maxRequests,
+      }
+    }
     sandboxPullStage.value = '创建 sandbox 容器…'
     await createSandbox({
       name: draft.name,
       role: draft.role as 'standalone' | 'main' | 'worker' | 'observer' | 'utility',
       agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
       image: resolvedImage,
-      networkMode: recipe?.networkMode ?? draft.networkMode as 'none' | 'egress' | 'model-proxy',
+      networkMode: effectiveNetworkMode,
       resources: { cpus: draft.cpus, memoryMb: draft.memoryMb, pids: draft.pids },
       allowedCallers: ['main'],
+      ...(modelProxySpec === undefined ? {} : { modelProxy: modelProxySpec }),
       ...(selectedWorkspace === undefined
         ? {}
         : {
@@ -526,6 +566,23 @@ onBeforeUnmount(() => {
                   <option value="none">none（完全离线）</option>
                 </select>
               </label>
+              <template v-if="sandboxDraft.networkMode === 'model-proxy' && selectedSandboxAgentRecipe === undefined">
+                <label class="wide-label">Model proxy credential
+                  <select v-model="sandboxDraft.modelProxyCredentialId">
+                    <option v-if="sandboxHostCredentials.length === 0" value="">没有宿主 credential，请先到 Settings 保存</option>
+                    <option v-for="credential in sandboxHostCredentials" :key="credential.id" :value="credential.id">
+                      {{ credential.id }} — {{ credential.provider }}{{ credential.label === undefined ? '' : ` (${credential.label})` }}
+                    </option>
+                  </select>
+                </label>
+                <label>Upstream base URL<input v-model="sandboxDraft.modelProxyUpstream" placeholder="https://api.openai.com" /></label>
+                <label>Allowed models（逗号分隔，可选）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
+                <label>Max requests<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="1" /></label>
+                <p class="muted small-note wide-label">
+                  broker 会通过 control-plane 自动签发 opaque capability，只写入 sidecar 可读的 0600 文件；
+                  sandbox 不接触真实 provider key，也不持久化 capability token。销毁 sandbox 时自动 revoke。
+                </p>
+              </template>
               <label>启动命令（shell 语法）<input v-model="sandboxDraft.command" :disabled="selectedSandboxAgentRecipe !== undefined" :placeholder="selectedSandboxAgentRecipe ? '由 Agent recipe 生成：安装后启动 agent 服务' : 'sleep infinity 或 sh -lc \'exec ...\''" /></label>
               <label>CPUs<input v-model.number="sandboxDraft.cpus" type="number" min="0.1" max="64" step="0.1" /></label>
               <label>Memory MB<input v-model.number="sandboxDraft.memoryMb" type="number" min="128" max="131072" /></label>

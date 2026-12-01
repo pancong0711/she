@@ -13,6 +13,9 @@ import {
   type DockerInspectResult,
   type DockerProxySidecarSpec,
   type DockerRuntime,
+  type ModelProxyCapabilityProvision,
+  type ModelProxyCapabilityProvisionInput,
+  type ModelProxyProvisioner,
 } from '@she/broker'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -130,6 +133,20 @@ class FakeDocker implements DockerRuntime {
   }
 }
 
+class FakeModelProxyProvisioner implements ModelProxyProvisioner {
+  readonly issued: ModelProxyCapabilityProvisionInput[] = []
+  readonly revoked: string[] = []
+
+  async issue(input: ModelProxyCapabilityProvisionInput): Promise<ModelProxyCapabilityProvision> {
+    this.issued.push(input)
+    return { capabilityId: 'cap-fake-1', token: 'she-cap-opaque-secret', expiresAt: 1_700_003_600_000 }
+  }
+
+  async revoke(capabilityId: string): Promise<void> {
+    this.revoked.push(capabilityId)
+  }
+}
+
 function sandboxSpec(name: string, overrides: Partial<SandboxSpec> = {}): SandboxSpec {
   return {
     name,
@@ -147,6 +164,7 @@ async function harness() {
   const dir = await mkdtemp(join(tmpdir(), 'she-broker-'))
   cleanup.push(async () => rm(dir, { recursive: true, force: true }))
   const docker = new FakeDocker()
+  const modelProxyProvisioner = new FakeModelProxyProvisioner()
   const homeDir = join(dir, 'home')
   await mkdir(homeDir, { recursive: true })
   const service = new SandboxBrokerService({
@@ -162,10 +180,11 @@ async function harness() {
       sidecarImage: 'she-model-proxy-sidecar:test',
       sidecarPort: 8080,
     },
+    modelProxyProvisioner,
     now: () => 1_700_000_000_000,
   })
   await service.init()
-  return { dir, docker, service, homeDir }
+  return { dir, docker, service, homeDir, modelProxyProvisioner }
 }
 
 afterEach(async () => {
@@ -182,6 +201,8 @@ describe('sandbox broker configuration', () => {
     expect(config.tokenFile).toBe('/srv/she/config/broker-token')
     expect(config.modelProxySocketPath).toBe('/run/she/model-proxy.sock')
     expect(config.modelProxySidecarImage).toBe('she-model-proxy-sidecar:0.1.0')
+    expect(config.controlSocketPath).toBe('/run/she/control.sock')
+    expect(config.controlTokenFile).toBe('/srv/she/config/token')
   })
 })
 
@@ -251,6 +272,79 @@ describe('sandbox broker service', () => {
     expect(docker.calls.indexOf('start:she-sbx-proxy-model-proxy')).toBeLessThan(docker.calls.indexOf('start:she-sbx-proxy'))
     await service.destroy('sbx-proxy', { preserveData: true })
     expect(docker.calls).toContain('remove:she-sbx-proxy-model-proxy')
+  })
+
+  it('auto-provisions a capability, injects the token only into the sidecar, and revokes on destroy', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+
+    const created = await service.create(sandboxSpec('sbx-auto-proxy', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+        maxRequests: 20,
+      },
+    }))
+    expect(created.modelProxy).toMatchObject({
+      capabilityId: 'cap-fake-1', provider: 'openai', credentialId: 'openai-main',
+    })
+    expect(modelProxyProvisioner.issued).toEqual([{
+      sandboxName: 'sbx-auto-proxy',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com',
+      allowedModels: ['gpt-test'],
+      maxRequests: 20,
+    }])
+    const sidecar = docker.sidecars.get('she-sbx-auto-proxy-model-proxy')
+    expect(sidecar?.capabilityTokenFile).toBe(join(dir, 'sandboxes', 'sbx-auto-proxy', 'model-proxy', 'token'))
+    const tokenFile = sidecar?.capabilityTokenFile
+    expect(tokenFile).toBeDefined()
+    expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-opaque-secret\n')
+    const registryText = await readFile(join(dir, 'broker', 'registry.json'), 'utf8')
+    expect(registryText).not.toContain('she-cap-opaque-secret')
+    expect(registryText).toContain('cap-fake-1')
+
+    await service.destroy('sbx-auto-proxy', { preserveData: true })
+    expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1'])
+    await expect(readFile(tokenFile!, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('fails closed when automatic provisioning is not configured', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-broker-'))
+    cleanup.push(async () => rm(dir, { recursive: true, force: true }))
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+    const service = new SandboxBrokerService({
+      dataRoot: join(dir, 'sandboxes'),
+      registryPath: join(dir, 'broker', 'registry.json'),
+      auditPath: join(dir, 'broker', 'audit.jsonl'),
+      docker: new FakeDocker(),
+      mainActorId: 'main:test',
+      modelProxy: { socketPath, sidecarImage: 'she-model-proxy-sidecar:test' },
+      now: () => 1_700_000_000_000,
+    })
+    await service.init()
+    await expect(service.create(sandboxSpec('sbx-no-provisioner', {
+      networkMode: 'model-proxy',
+      modelProxy: { provider: 'openai', credentialId: 'openai-main', upstreamBaseUrl: 'https://api.openai.com' },
+    }))).rejects.toMatchObject({ code: 'unavailable' })
   })
 
   it('fails closed when model-proxy mode has no available host socket', async () => {

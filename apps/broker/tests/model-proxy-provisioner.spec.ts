@@ -1,0 +1,88 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { ControlPlaneModelProxyProvisioner } from '@she/broker'
+
+const cleanup: (() => Promise<void>)[] = []
+afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
+
+async function readJson(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  return chunks.length === 0 ? undefined : JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+async function controlServer(): Promise<{
+  socketPath: string
+  requests: Array<{ method: string; path: string; authorization: string; body: unknown }>
+}> {
+  const root = await mkdtemp(join(tmpdir(), 'she-provisioner-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const socketPath = join(root, 'control.sock')
+  const requests: Array<{ method: string; path: string; authorization: string; body: unknown }> = []
+  const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
+    requests.push({
+      method: request.method ?? '',
+      path: request.url ?? '',
+      authorization: String(request.headers.authorization ?? ''),
+      body: await readJson(request),
+    })
+    response.setHeader('content-type', 'application/json')
+    if (request.method === 'POST' && request.url === '/v1/admin/model-proxy/capabilities') {
+      response.end(JSON.stringify({
+        ok: true,
+        value: { capability: { id: 'cap-1', expiresAt: 1_700_003_600_000 }, token: 'she-cap-once' },
+      }))
+      return
+    }
+    if (request.method === 'DELETE' && request.url === '/v1/admin/model-proxy/capabilities/cap-1') {
+      response.end(JSON.stringify({ ok: true, value: { revoked: true } }))
+      return
+    }
+    response.statusCode = 404
+    response.end(JSON.stringify({ ok: false, error: { code: 'not_found', message: 'not found', retryable: false } }))
+  })
+  await new Promise<void>((resolvePromise, rejectPromise) => {
+    server.once('error', rejectPromise)
+    server.listen(socketPath, () => resolvePromise())
+  })
+  cleanup.push(async () => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+  return { socketPath, requests }
+}
+
+describe('ControlPlaneModelProxyProvisioner', () => {
+  it('issues and revokes capabilities over the private control socket without leaking tokens in URLs', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-provisioner-token-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const tokenFile = join(root, 'token')
+    await writeFile(tokenFile, 'control-token\n', { mode: 0o600 })
+    const control = await controlServer()
+    const provisioner = new ControlPlaneModelProxyProvisioner({ socketPath: control.socketPath, tokenFile })
+
+    await expect(provisioner.issue({
+      sandboxName: 'sbx-main',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com',
+      allowedModels: ['gpt-test'],
+      maxRequests: 10,
+    })).resolves.toEqual({ capabilityId: 'cap-1', token: 'she-cap-once', expiresAt: 1_700_003_600_000 })
+    await provisioner.revoke('cap-1')
+
+    expect(control.requests).toHaveLength(2)
+    expect(control.requests[0]).toMatchObject({
+      method: 'POST',
+      path: '/v1/admin/model-proxy/capabilities',
+      authorization: 'Bearer control-token',
+      body: {
+        sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com', allowedModels: ['gpt-test'], maxRequests: 10,
+      },
+    })
+    expect(control.requests[1]).toMatchObject({
+      method: 'DELETE', path: '/v1/admin/model-proxy/capabilities/cap-1', authorization: 'Bearer control-token',
+    })
+  })
+})
