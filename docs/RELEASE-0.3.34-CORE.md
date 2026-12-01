@@ -33,6 +33,15 @@
 
 合并后用户注释与 `other` provider 保留，同时新增/更新 `providers.she-proxy`。
 
+## 发布状态
+
+```text
+release:   https://github.com/pancong0711/she/releases/tag/v0.3.34-core.1
+target:    2868a747902d0bbc517e4849940bfd815530e505
+Pages:     https://pancong0711.github.io/she/core-release-manifest.json
+状态:      published / Pages deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text
