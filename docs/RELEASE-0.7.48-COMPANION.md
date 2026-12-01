@@ -34,6 +34,15 @@ stable supervisor 在启动宽限期内检测到新进程退出后自动回滚�
 - 展示 request/token usage；
 - 文档说明 model proxy 不介入 sandbox 工具执行，流式转发开销远小于 provider 推理延迟。
 
+## 发布状态
+
+```text
+release: https://github.com/pancong0711/she/releases/tag/v0.7.48-companion.1
+target:  7fb23431f937056525ebc35b1bd16a4cac6ef84f
+Pages:   https://pancong0711.github.io/she/companion-release-manifest.json
+状态:    published / Pages deployed / online SHA verified
+```
+
 ## 发布产物
 
 ```text
