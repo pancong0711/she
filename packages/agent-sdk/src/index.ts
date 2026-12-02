@@ -4,6 +4,7 @@ import type {
   AgentAdapterDescriptor,
   AgentEventEnvelope,
   AgentHealth,
+  AgentInteractionAnswer,
   AgentPromptRequest,
   AgentSessionRef,
   AgentSessionSpec,
@@ -19,4 +20,10 @@ export interface AgentAdapter {
   cancel(sessionId: string, reason?: string): Promise<void>
   status(sessionId: string): Promise<AgentSessionStatus>
   dispose(sessionId: string): Promise<void>
+  /** Optional interactive turn support (permission/question/form). */
+  replyInteraction?(
+    sessionId: string,
+    interactionId: string,
+    answer: AgentInteractionAnswer,
+  ): Promise<void>
 }

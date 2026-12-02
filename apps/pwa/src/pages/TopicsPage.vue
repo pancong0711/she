@@ -24,7 +24,7 @@ const emit = defineEmits<{
   openTopic: [topicId: string]
   closeTopic: []
   openTask: [taskId: string]
-  openChat: [topicId: string]
+  openChat: [topicId: string, sessionId?: string]
   openSetup: []
 }>()
 
@@ -62,6 +62,20 @@ const bindingError = ref('')
 const sessionDraft = ref({ agentId: 'opencode', adapterId: 'opencode', sandboxName: '', externalSessionId: '', workspaceKey: '' })
 const sessionBusy = ref(false)
 const sessionError = ref('')
+
+function sessionHue(sessionId: string): number {
+  let hash = 0
+  for (const character of sessionId) hash = (hash * 31 + character.charCodeAt(0)) % 360
+  return hash
+}
+
+function sessionStyle(sessionId: string): Record<string, string> {
+  return { '--session-hue': String(sessionHue(sessionId)) }
+}
+
+function sessionLabel(session: AgentSessionView): string {
+  return session.agentId.split(':').slice(-1)[0] ?? session.agentId
+}
 
 function applyEditDraft(topic: TopicDetailView): void {
   editDraft.value = {
@@ -436,13 +450,17 @@ watch(() => props.initialTopicId, topicId => {
               </span>
             </p>
             <p v-if="selected.sessions.length === 0" class="muted">尚未创建 agent session。</p>
-            <ul v-else class="task-list">
-              <li v-for="session in selected.sessions" :key="session.id">
-                <span :class="['pill', session.state]">{{ session.state }}</span>
+            <ul v-else class="task-list topic-session-list">
+              <li v-for="session in selected.sessions" :key="session.id" class="topic-session-row" :style="sessionStyle(session.id)">
+                <span class="session-color-dot"></span>
                 <div style="flex: 1">
-                  <strong>{{ session.agentId }} · {{ session.id }}</strong><br />
-                  <small>{{ session.externalSessionId ?? 'no external session' }} · {{ session.sandboxName ?? 'host' }} · {{ relativeTime(session.updatedAt) }}</small>
+                  <strong>{{ sessionLabel(session) }} · {{ session.id }}</strong><br />
+                  <small>
+                    <span :class="['pill', session.state]">{{ session.state }}</span>
+                    {{ session.externalSessionId ?? 'no external session' }} · {{ session.sandboxName ?? 'host' }} · {{ relativeTime(session.updatedAt) }}
+                  </small>
                 </div>
+                <button class="primary" @click="$emit('openChat', selected.id, session.id)">进入会话</button>
                 <button v-if="session.state === 'closed' || session.state === 'failed'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'resume')">恢复</button>
                 <button v-if="session.state !== 'closed' && session.state !== 'busy' && session.state !== 'starting'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'close')">关闭</button>
               </li>

@@ -29,6 +29,7 @@ export * from './api/runtime.js'
 export type {
   AgentDiagnosticsView,
   AgentInstanceView,
+  AgentInteractionField,
   AgentRuntimeStatus,
   AgentSessionView,
   ArtifactListItem,
@@ -51,6 +52,10 @@ export type {
   ScheduleRunView,
   ScheduleTriggerView,
   ScheduleView,
+  ReplySessionInteractionRequest,
+  SessionInteractionView,
+  SessionMessageView,
+  SessionTranscriptView,
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,

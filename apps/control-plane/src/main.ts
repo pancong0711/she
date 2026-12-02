@@ -18,6 +18,7 @@ import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
+import { SessionTranscriptService } from './session-transcript-service.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
 
@@ -384,6 +385,11 @@ async function main(): Promise<void> {
     sessions: store.agentSessions,
     topicSessionPreferences: store.topicSessionPreferences,
   })
+  const sessionTranscript = new SessionTranscriptService({
+    sessions: store.agentSessions,
+    tasks: store.tasks,
+    events: store.events,
+  })
   const topicManagement = new TopicManagementService({
     clock,
     ids,
@@ -489,6 +495,38 @@ async function main(): Promise<void> {
         : await store.agentSessions.listByTopic(topicId)
       if (query.agentId !== undefined) sessions = sessions.filter(session => session.agentId === query.agentId)
       return sessions.map(topicSessionView)
+    },
+    getSessionTranscript: (sessionId: string, limit?: number) => sessionTranscript.get(sessionId, {
+      ...(limit === undefined ? {} : { limit }),
+    }),
+    replySessionInteraction: async (sessionId: string, interactionId: string, input: { readonly answer: Readonly<Record<string, string | readonly string[]>> }) => {
+      const session = await store.agentSessions.get(sessionId)
+      if (session === undefined) throw new Error(`agent session not found: ${sessionId}`)
+      if (session.state === 'closed') throw new Error(`agent session is closed: ${sessionId}`)
+      if (session.externalSessionId === undefined || session.externalSessionId === '') {
+        throw new Error(`agent session has no external runtime session: ${sessionId}`)
+      }
+      const resolved = await agentRuntime.resolve(session.agentId)
+      if (resolved.agent.replyInteraction === undefined) {
+        throw new Error(`agent runtime does not support interaction replies: ${session.agentId}`)
+      }
+      await resolved.agent.replyInteraction(session.externalSessionId, interactionId, input.answer)
+      if (session.lastTaskId !== undefined) {
+        await store.events.append([{
+          eventId: ids.next('event'),
+          aggregateType: 'task',
+          aggregateId: session.lastTaskId,
+          type: 'task.interaction_replied',
+          occurredAt: clock.now(),
+          payload: {
+            taskId: session.lastTaskId,
+            topicId: session.topicId,
+            agentSessionId: session.id,
+            interactionId,
+          },
+        }])
+      }
+      return { replied: true as const }
     },
   }
   const scheduleHandlers = {

@@ -81,7 +81,7 @@ export interface AgentPromptRequest {
   readonly extensions?: ExtensionBag
 }
 
-export type AgentEventKind = 'text-delta' | 'reasoning-delta' | 'tool-call' | 'usage' | 'turn-end' | 'error'
+export type AgentEventKind = 'text-delta' | 'reasoning-delta' | 'tool-call' | 'interaction-request' | 'usage' | 'turn-end' | 'error'
 
 export interface AgentTextDeltaEvent {
   readonly kind: 'text-delta'
@@ -100,6 +100,32 @@ export interface AgentToolCallEvent {
   readonly status: 'started' | 'completed' | 'failed'
   readonly detail?: string
 }
+
+export interface AgentInteractionOption {
+  readonly value: string
+  readonly label: string
+  readonly description?: string
+}
+
+export interface AgentInteractionField {
+  readonly key: string
+  readonly title: string
+  readonly description?: string
+  readonly type: 'text' | 'select' | 'multiselect'
+  readonly required?: boolean
+  readonly options?: readonly AgentInteractionOption[]
+}
+
+/** Agent asks the human for input while the turn remains active. */
+export interface AgentInteractionRequestEvent {
+  readonly kind: 'interaction-request'
+  readonly interactionId: string
+  readonly title: string
+  readonly body?: string
+  readonly fields: readonly AgentInteractionField[]
+}
+
+export type AgentInteractionAnswer = Readonly<Record<string, string | readonly string[]>>
 
 export interface AgentUsageEvent {
   readonly kind: 'usage'
@@ -123,6 +149,7 @@ export type AgentEvent =
   | AgentTextDeltaEvent
   | AgentReasoningDeltaEvent
   | AgentToolCallEvent
+  | AgentInteractionRequestEvent
   | AgentUsageEvent
   | AgentTurnEndEvent
   | AgentErrorEvent

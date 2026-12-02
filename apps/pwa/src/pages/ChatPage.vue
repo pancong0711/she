@@ -7,6 +7,8 @@ import type {
   ArtifactListItem,
   GatewayHealth,
   GatewayServerEvent,
+  SessionMessageView,
+  TopicConcurrencyPolicyView,
 } from '../api'
 import {
   artifactDownloadUrl,
@@ -14,19 +16,23 @@ import {
   loadAgentRegistry,
   loadAgentSessions,
   loadArtifactText,
+  loadSessionTranscript,
   loadTaskArtifacts,
   loadTopic,
+  replySessionInteraction,
   submitTaskToTarget,
+  updateTopic,
   subscribeGatewayEvents,
 } from '../api'
 import { extractAgentReportText, pickPreferredAgentSession, renderIntentText } from '../chat'
-import { formatBytes } from '../format'
+import { formatBytes, relativeTime } from '../format'
 import AgentModelSelector from '../components/AgentModelSelector.vue'
 
 const props = defineProps<{
   readonly health: GatewayHealth | null
   readonly initialAgentId?: string
   readonly initialTopicId?: string
+  readonly initialSessionId?: string
   readonly initialPrompt?: string
 }>()
 
@@ -34,9 +40,26 @@ const emit = defineEmits<{
   openSetup: []
   openAgents: []
   topicChanged: [topicId: string]
+  sessionChanged: [sessionId: string | undefined]
 }>()
 
-interface ChatMessage { readonly id: string; readonly role: 'user' | 'assistant' | 'system'; text: string; readonly at: number }
+interface ChatMessage {
+  readonly id: string
+  readonly role: 'user' | 'assistant' | 'system' | 'tool' | 'interaction'
+  text: string
+  readonly at: number
+  taskId?: string
+  status?: 'running' | 'completed' | 'failed' | 'interrupted'
+  interaction?: {
+    readonly interactionId: string
+    readonly title: string
+    readonly body?: string
+    readonly fields: readonly import('../api').AgentInteractionField[]
+    resolved?: boolean
+  }
+  answers?: Record<string, string>
+  replyBusy?: boolean
+}
 
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const agentRegistryError = ref('')
@@ -60,6 +83,13 @@ const finalizingTaskId = ref<string | null>(null)
 const textDeltaTaskIds = new Set<string>()
 const lastFailure = ref<{ taskId: string; message: string } | null>(null)
 const seenEvents = new Set<string>()
+const activeTopicTitle = ref('')
+const activeTopicPolicy = ref<TopicConcurrencyPolicyView>('per-session')
+const transcriptLoading = ref(false)
+const unreadBySession = ref<Record<string, number>>({})
+const taskSessionIds = new Map<string, string>()
+const streamMessageByTask = new Map<string, string>()
+let autoSelectSession = true
 
 const diagnostics = ref<AgentDiagnosticsView | null>(null)
 const diagnosticsLoading = ref(false)
@@ -71,26 +101,54 @@ const selectedAgent = computed(() => agentRegistry.value.find(agent => agent.id 
 const selectedSession = computed(() => sessions.value.find(session => session.id === selectedSessionId.value))
 const configuredModel = computed(() => selectedAgent.value?.model)
 
-function append(role: ChatMessage['role'], text: string): string {
+function append(role: ChatMessage['role'], text: string, extra: Partial<ChatMessage> = {}): string {
   const id = crypto.randomUUID()
-  messages.value.push({ id, role, text, at: Date.now() })
+  messages.value.push({ id, role, text, at: Date.now(), ...extra })
   return id
 }
 
-function appendDelta(text: string): void {
+function appendDelta(text: string, task?: string): void {
   if (text === '') return
-  let id = streamMessageId.value
+  const key = task ?? streamMessageId.value ?? 'default'
+  let id = streamMessageByTask.get(key) ?? (task === undefined ? streamMessageId.value : null)
   if (id === null) {
-    id = append('assistant', text)
-    streamMessageId.value = id
+    id = append('assistant', text, task === undefined ? {} : { taskId: task, status: 'running' })
+    streamMessageByTask.set(key, id)
+    if (task === undefined) streamMessageId.value = id
     return
   }
   const message = messages.value.find(item => item.id === id)
   if (message === undefined) {
-    streamMessageId.value = append('assistant', text)
+    id = append('assistant', text, task === undefined ? {} : { taskId: task, status: 'running' })
+    streamMessageByTask.set(key, id)
     return
   }
   message.text += text
+}
+
+function sessionHue(sessionId: string): number {
+  let hash = 0
+  for (const character of sessionId) hash = (hash * 31 + character.charCodeAt(0)) % 360
+  return hash
+}
+
+function sessionStyle(sessionId: string): Record<string, string> {
+  return { '--session-hue': String(sessionHue(sessionId)) }
+}
+
+function sessionLabel(session: AgentSessionView): string {
+  return `${session.agentId.split(':').slice(-1)[0] ?? session.agentId} · ${session.state}`
+}
+
+function markUnread(sessionId: string): void {
+  unreadBySession.value = { ...unreadBySession.value, [sessionId]: (unreadBySession.value[sessionId] ?? 0) + 1 }
+}
+
+function clearUnread(sessionId: string): void {
+  if (unreadBySession.value[sessionId] === undefined) return
+  const next = { ...unreadBySession.value }
+  delete next[sessionId]
+  unreadBySession.value = next
 }
 
 async function refreshRegistry(selectAgentId?: string): Promise<void> {
@@ -119,37 +177,126 @@ async function refreshRegistry(selectAgentId?: string): Promise<void> {
   }
 }
 
-async function loadSessions(): Promise<void> {
-  if (selectedAgentId.value === '') {
+async function loadTranscript(sessionId: string): Promise<void> {
+  transcriptLoading.value = true
+  try {
+    const transcript = await loadSessionTranscript(sessionId)
+    messages.value = transcript.messages.map((message: SessionMessageView): ChatMessage => {
+      const mapped: ChatMessage = {
+        id: message.id,
+        role: message.role,
+        text: message.text,
+        at: message.at,
+        ...(message.taskId === undefined ? {} : { taskId: message.taskId }),
+        ...(message.status === undefined ? {} : { status: message.status }),
+        ...(message.role === 'interaction' ? { answers: {} } : {}),
+      }
+      if (message.interaction !== undefined) {
+        mapped.interaction = { ...message.interaction }
+      }
+      return mapped
+    })
+    streamMessageByTask.clear()
+    streamMessageId.value = null
+    textDeltaTaskIds.clear()
+    for (const task of transcript.tasks) {
+      taskSessionIds.set(task.taskId, sessionId)
+    }
+    const activeTask = [...transcript.tasks].reverse().find(task => ['dispatching', 'submitted', 'running'].includes(task.status))
+    taskId.value = activeTask?.taskId ?? null
+    finalizedTaskId.value = null
+    const latestTask = activeTask ?? transcript.tasks.at(-1)
+    if (latestTask !== undefined) await refreshArtifacts(latestTask.taskId)
+    else artifacts.value = []
+    clearUnread(sessionId)
+  } catch (cause) {
+    messages.value = []
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    transcriptLoading.value = false
+  }
+}
+
+async function enablePerSessionConcurrency(): Promise<void> {
+  if (activeTopicId.value === '') return
+  try {
+    await updateTopic(activeTopicId.value, { concurrencyPolicy: 'per-session' })
+    activeTopicPolicy.value = 'per-session'
+    await loadSessions(false)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function selectSession(sessionId: string | undefined, reload = true): Promise<void> {
+  selectedSessionId.value = sessionId ?? ''
+  const session = sessions.value.find(item => item.id === selectedSessionId.value)
+  if (session !== undefined) {
+    selectedAgentId.value = session.agentId
+    sessionMode.value = session.state === 'closed' || session.state === 'failed' ? 'resume' : 'reuse'
+    diagnostics.value = null
+    diagnosticsError.value = ''
+  } else {
+    sessionMode.value = 'new'
+  }
+  emit('sessionChanged', selectedSessionId.value === '' ? undefined : selectedSessionId.value)
+  if (selectedSessionId.value === '') {
+    messages.value = []
+    artifacts.value = []
+    taskId.value = null
+    return
+  }
+  if (reload) await loadTranscript(selectedSessionId.value)
+}
+
+async function loadSessions(autoSelect = autoSelectSession): Promise<void> {
+  if (activeTopicId.value === '' && selectedAgentId.value === '') {
     sessions.value = []
     return
   }
   sessionsLoading.value = true
   try {
-    sessions.value = await loadAgentSessions(
-      selectedAgentId.value,
-      activeTopicId.value === '' ? undefined : activeTopicId.value,
-      activeTopicId.value === '' ? 'pwa:local' : undefined,
-    )
-    if (selectedSessionId.value !== '' && !sessions.value.some(session => session.id === selectedSessionId.value)) {
-      selectedSessionId.value = ''
-      sessionMode.value = 'new'
-    }
-    if (selectedSessionId.value === '') {
-      const topicDetail = activeTopicId.value === ''
-        ? undefined
-        : await loadTopic(activeTopicId.value).catch(() => undefined)
-      const preferredSessionId = topicDetail?.preferredSessions
-        ?.find(item => item.agentId === selectedAgentId.value)
-        ?.sessionId
-      const persistedPreference = preferredSessionId === undefined
-        ? undefined
-        : sessions.value.find(session => session.id === preferredSessionId)
-      const preferred = persistedPreference ?? pickPreferredAgentSession(sessions.value)
-      if (preferred !== undefined) {
-        selectedSessionId.value = preferred.id
-        sessionMode.value = preferred.state === 'failed' || preferred.state === 'closed' ? 'resume' : 'reuse'
+    sessions.value = activeTopicId.value === ''
+      ? await loadAgentSessions(selectedAgentId.value, undefined, 'pwa:local')
+      : await loadAgentSessions(undefined, activeTopicId.value)
+    if (activeTopicId.value === '') {
+      activeTopicTitle.value = ''
+    } else {
+      const topicDetail = await loadTopic(activeTopicId.value).catch(() => undefined)
+      activeTopicTitle.value = topicDetail?.title ?? activeTopicId.value
+      activeTopicPolicy.value = topicDetail?.concurrencyPolicy ?? 'serial'
+      const requested = props.initialSessionId
+      if (requested !== undefined && requested !== '' && sessions.value.some(session => session.id === requested)) {
+        if (selectedSessionId.value !== requested) {
+          await selectSession(requested)
+          return
+        }
       }
+      if (selectedSessionId.value !== '' && !sessions.value.some(session => session.id === selectedSessionId.value)) {
+        selectedSessionId.value = ''
+        sessionMode.value = 'new'
+      }
+      if (autoSelect && selectedSessionId.value === '') {
+        const preferredSessionId = topicDetail?.preferredSessions
+          ?.find(item => item.agentId === selectedAgentId.value)
+          ?.sessionId
+        const persistedPreference = preferredSessionId === undefined
+          ? undefined
+          : sessions.value.find(session => session.id === preferredSessionId)
+        const candidatePool = selectedAgentId.value === ''
+          ? sessions.value
+          : sessions.value.filter(session => session.agentId === selectedAgentId.value && session.state !== 'closed')
+        const preferred = persistedPreference ?? pickPreferredAgentSession(candidatePool)
+        if (preferred !== undefined) {
+          await selectSession(preferred.id)
+          return
+        }
+      }
+    }
+    if (selectedSessionId.value === '' && autoSelect === false) {
+      messages.value = []
+      artifacts.value = []
+      taskId.value = null
     }
   } catch (cause) {
     sessions.value = []
@@ -160,16 +307,25 @@ async function loadSessions(): Promise<void> {
 }
 
 function changeAgent(): void {
+  autoSelectSession = false
   selectedSessionId.value = ''
   sessionMode.value = 'new'
   diagnostics.value = null
   diagnosticsError.value = ''
-  void loadSessions()
+  messages.value = []
+  artifacts.value = []
+  taskId.value = null
+  emit('sessionChanged', undefined)
 }
 
 function changeSession(): void {
-  const session = selectedSession.value
-  sessionMode.value = session === undefined ? 'new' : session.state === 'closed' || session.state === 'failed' ? 'resume' : 'reuse'
+  autoSelectSession = false
+  void selectSession(selectedSessionId.value === '' ? undefined : selectedSessionId.value)
+}
+
+function startNewSession(): void {
+  autoSelectSession = false
+  void selectSession(undefined)
 }
 
 async function openModelSettings(): Promise<void> {
@@ -202,7 +358,7 @@ async function refreshArtifacts(task: string): Promise<void> {
 async function finalizeTask(task: string): Promise<void> {
   if (finalizedTaskId.value === task || finalizingTaskId.value === task) return
   finalizingTaskId.value = task
-  streamMessageId.value = null
+  streamMessageByTask.delete(task)
   let list: readonly ArtifactListItem[] = []
   try {
     list = await loadTaskArtifacts(task)
@@ -210,29 +366,39 @@ async function finalizeTask(task: string): Promise<void> {
   } catch {
     // The persisted report fallback is best effort.
   }
+  const hasAssistantMessage = messages.value.some(message => message.taskId === task && message.role === 'assistant' && message.text.trim() !== '')
   try {
-    if (!textDeltaTaskIds.has(task)) {
+    if (!textDeltaTaskIds.has(task) && !hasAssistantMessage) {
       const report = list.find(item => item.fileName.toLowerCase().endsWith('.md'))
       if (report !== undefined) {
         const text = extractAgentReportText(await loadArtifactText(report.id))
         if (text !== '') {
-          append('assistant', text)
-          append('system', '实时 agent 文本事件未到达；本回复已从任务报告 artifact 回填。')
+          append('assistant', text, { taskId: task, status: 'completed' })
+          append('system', '实时 agent 文本事件未到达；本回复已从任务报告 artifact 回填。', { taskId: task })
         } else {
-          append('system', '任务已完成，但任务报告为空。请检查 OpenCode 输出与 Agents 页的 lastError。')
+          append('system', '任务已完成，但任务报告为空。请检查 Agent 输出与 Agents 页的 last_error。', { taskId: task })
         }
       } else {
-        append('system', '任务已完成，但没有收到 agent 文本，也没有可读取的任务报告。请检查 event stream、worker 和 OpenCode 状态。')
+        append('system', '任务已完成，但没有收到 agent 文本，也没有可读取的任务报告。请检查 event stream、worker 和 Agent 状态。', { taskId: task })
       }
     }
-    append('system', '任务完成')
+    for (const message of messages.value) {
+      if (message.taskId !== task) continue
+      if (message.role === 'assistant') message.status = 'completed'
+      if (message.role === 'interaction' && message.interaction !== undefined && message.interaction.resolved !== true) {
+        message.interaction.resolved = true
+        message.status = 'completed'
+      }
+    }
+    append('system', '任务完成', { taskId: task, status: 'completed' })
     finalizedTaskId.value = task
   } catch (cause) {
-    append('system', `任务已完成，但读取最终回复失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    append('system', `任务已完成，但读取最终回复失败：${cause instanceof Error ? cause.message : String(cause)}`, { taskId: task })
     finalizedTaskId.value = task
   } finally {
     finalizingTaskId.value = null
     if (taskId.value === task) taskId.value = null
+    void loadSessions(false)
   }
 }
 
@@ -249,15 +415,51 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
   const taskEvent = event.event
   if (seenEvents.has(`event:${taskEvent.eventId}`)) return
   seenEvents.add(`event:${taskEvent.eventId}`)
-  if (taskId.value !== null && taskEvent.taskId !== taskId.value) return
+  const mappedSessionId = taskEvent.agentSessionId ?? taskSessionIds.get(taskEvent.taskId)
+  if (mappedSessionId !== undefined) taskSessionIds.set(taskEvent.taskId, mappedSessionId)
+  if (mappedSessionId !== undefined && selectedSessionId.value !== '' && mappedSessionId !== selectedSessionId.value) {
+    markUnread(mappedSessionId)
+    if (taskEvent.type === 'task.completed' || taskEvent.type === 'task.failed') void loadSessions(false)
+    return
+  }
+  if (selectedSessionId.value === '' && taskEvent.taskId !== taskId.value) return
+
+  if (taskEvent.type === 'user.message') {
+    const duplicate = messages.value.some(message => message.role === 'user' && (
+      message.taskId === taskEvent.taskId
+      || (message.text === taskEvent.text && Math.abs(message.at - taskEvent.emittedAt) < 10_000)
+    ))
+    if (!duplicate) append('user', taskEvent.text, { taskId: taskEvent.taskId })
+    return
+  }
   if (taskEvent.type === 'agent.delta') {
     if (finalizedTaskId.value === taskEvent.taskId) return
     if (taskEvent.channel === 'text') textDeltaTaskIds.add(taskEvent.taskId)
-    appendDelta(taskEvent.text)
+    appendDelta(taskEvent.text, taskEvent.taskId)
+    return
+  }
+  if (taskEvent.type === 'interaction.requested') {
+    const duplicate = messages.value.some(message => message.interaction?.interactionId === taskEvent.interactionId)
+    if (!duplicate) {
+      append('interaction', taskEvent.title, {
+        taskId: taskEvent.taskId,
+        status: 'running',
+        interaction: {
+          interactionId: taskEvent.interactionId,
+          title: taskEvent.title,
+          ...(taskEvent.body === undefined ? {} : { body: taskEvent.body }),
+          fields: taskEvent.fields,
+        },
+        answers: {},
+      })
+    }
     return
   }
   if (taskEvent.type === 'tool.call') {
-    append('system', `tool ${taskEvent.toolName}: ${taskEvent.status}`)
+    append('tool', `${taskEvent.toolName}: ${taskEvent.status}${taskEvent.detail === undefined ? '' : ` · ${taskEvent.detail}`}`, {
+      taskId: taskEvent.taskId,
+      status: taskEvent.status === 'completed' ? 'completed' : taskEvent.status === 'failed' ? 'failed' : 'running',
+    })
     return
   }
   if (taskEvent.type === 'artifact.created') {
@@ -270,13 +472,47 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
     return
   }
   if (taskEvent.type === 'task.failed') {
-    streamMessageId.value = null
+    streamMessageByTask.delete(taskEvent.taskId)
     finalizedTaskId.value = taskEvent.taskId
     lastFailure.value = { taskId: taskEvent.taskId, message: taskEvent.error.message }
-    append('system', `任务失败（${taskEvent.taskId}）：${taskEvent.error.message}`)
+    append('system', `任务失败（${taskEvent.taskId}）：${taskEvent.error.message}`, { taskId: taskEvent.taskId, status: 'failed' })
+    for (const message of messages.value) {
+      if (message.taskId === taskEvent.taskId && message.role === 'assistant') message.status = 'failed'
+    }
     void refreshArtifacts(taskEvent.taskId)
-    taskId.value = null
+    if (taskId.value === taskEvent.taskId) taskId.value = null
+    void loadSessions(false)
   }
+}
+
+async function replyInteraction(message: ChatMessage): Promise<void> {
+  if (message.interaction === undefined || message.replyBusy === true || selectedSessionId.value === '') return
+  const answer: Record<string, string> = {}
+  for (const field of message.interaction.fields) {
+    const value = message.answers?.[field.key]?.trim() ?? ''
+    if (field.required === true && value === '') {
+      error.value = `请回答：${field.title}`
+      return
+    }
+    if (value !== '') answer[field.key] = value
+  }
+  message.replyBusy = true
+  error.value = ''
+  try {
+    await replySessionInteraction(selectedSessionId.value, message.interaction.interactionId, { answer })
+    message.interaction.resolved = true
+    message.status = 'completed'
+    append('system', `已回复：${Object.values(answer).join('、')}`, message.taskId === undefined ? {} : { taskId: message.taskId })
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    message.replyBusy = false
+  }
+}
+
+function interactionReady(message: ChatMessage): boolean {
+  if (message.interaction === undefined || message.answers === undefined) return false
+  return message.interaction.fields.every(field => field.required !== true || (message.answers?.[field.key]?.trim() ?? '') !== '')
 }
 
 async function submit(): Promise<void> {
@@ -286,7 +522,7 @@ async function submit(): Promise<void> {
   error.value = ''
   lastFailure.value = null
   input.value = ''
-  append('user', text)
+  const localUserId = append('user', text)
   streamMessageId.value = null
   taskId.value = null
   finalizedTaskId.value = null
@@ -294,25 +530,36 @@ async function submit(): Promise<void> {
   artifacts.value = []
   try {
     if (selectedAgentId.value === '') throw new Error('请先选择一个可用 Agent。')
+    if (selectedSessionId.value !== '' && selectedSession.value !== undefined && selectedSession.value.agentId !== selectedAgentId.value) {
+      throw new Error('所选 AgentSession 属于另一个 Agent。请重新选择 session 或新建 session。')
+    }
     const result = await submitTaskToTarget({
       request: text,
       ...(activeTopicId.value === '' ? { conversationKey: 'pwa:local' } : { topicId: activeTopicId.value }),
       workspaceKey: 'pwa',
       agentId: selectedAgentId.value,
-      sessionMode: sessionMode.value,
+      sessionMode: selectedSessionId.value === '' ? 'new' : sessionMode.value,
       ...(selectedSessionId.value === '' ? {} : { agentSessionId: selectedSessionId.value }),
     })
     if (finalizedTaskId.value === null) taskId.value = result.task.taskId
     activeTopicId.value = result.topicId
     emit('topicChanged', result.topicId)
+    const localUser = messages.value.find(message => message.id === localUserId)
+    if (localUser !== undefined) localUser.taskId = result.task.taskId
     if (result.agentSessionId !== undefined) {
       selectedSessionId.value = result.agentSessionId
+      taskSessionIds.set(result.task.taskId, result.agentSessionId)
       sessionMode.value = 'reuse'
-      void loadSessions()
+      autoSelectSession = false
+      const session = sessions.value.find(item => item.id === result.agentSessionId)
+      if (session !== undefined) selectedAgentId.value = session.agentId
+      emit('sessionChanged', result.agentSessionId)
+      await loadSessions(false)
     }
     append(
-      'assistant',
-      `Task queued: ${result.task.taskId} · topic: ${result.topicId} · session: ${result.agentSessionId ?? '-'} · target: ${selectedAgent.value?.displayName ?? selectedAgentId.value}`,
+      'system',
+      `任务已入队：${result.task.taskId} · session: ${result.agentSessionId ?? '-'} · target: ${selectedAgent.value?.displayName ?? selectedAgentId.value}`,
+      { taskId: result.task.taskId },
     )
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -345,13 +592,24 @@ function applyInitialPrompt(): void {
 watch(() => props.initialAgentId, agentId => {
   if (agentId !== undefined && agentId !== '') void refreshRegistry(agentId)
 })
-watch(() => props.initialTopicId, topicId => {
+watch(() => props.initialTopicId, async topicId => {
   const next = topicId ?? ''
   if (next === activeTopicId.value) return
   activeTopicId.value = next
   selectedSessionId.value = ''
   sessionMode.value = 'new'
-  void loadSessions()
+  autoSelectSession = true
+  messages.value = []
+  artifacts.value = []
+  taskId.value = null
+  await loadSessions()
+})
+watch(() => props.initialSessionId, sessionId => {
+  if (sessionId === undefined || sessionId === '' || selectedSessionId.value === sessionId) return
+  if (sessions.value.some(session => session.id === sessionId)) {
+    autoSelectSession = false
+    void selectSession(sessionId)
+  }
 })
 watch(() => props.initialPrompt, applyInitialPrompt)
 
@@ -368,12 +626,52 @@ onBeforeUnmount(() => eventAbortController?.abort())
     <div class="card chat-card">
       <div class="section-head">
         <div>
-          <h2>Agent Chat</h2>
-          <p class="muted">conversation: <code>pwa:local</code> · worker: {{ health?.worker?.state ?? 'unknown' }}</p>
+          <h2>{{ activeTopicTitle || 'Agent Chat' }}</h2>
+          <p class="muted">
+            topic: <code>{{ activeTopicId || '未选择' }}</code>
+            · sessions: {{ sessions.length }}
+            · concurrency: {{ activeTopicPolicy }}
+            · worker: {{ health?.worker?.state ?? 'unknown' }}
+          </p>
         </div>
         <span :class="['pill', health?.worker?.state === 'running' ? 'running' : health?.worker?.state === 'idle' ? 'succeeded' : 'failed']">
           {{ health?.worker?.enabled ? health.worker.state : 'worker disabled' }}
         </span>
+      </div>
+
+      <div v-if="activeTopicId" class="chat-session-strip">
+        <div class="section-head compact">
+          <div>
+            <strong>Topic sessions</strong>
+            <p class="muted small-note">不同 session 独立并行；同一 session 内消息按队列串行。颜色用于区分 session。</p>
+          </div>
+          <div class="job-actions">
+            <button class="secondary" :disabled="sessionsLoading" @click="startNewSession">＋ 新建 session</button>
+            <button class="secondary" :disabled="sessionsLoading" @click="loadSessions(false)">刷新</button>
+          </div>
+        </div>
+        <p v-if="activeTopicPolicy === 'serial'" class="warn-text small-note">
+          当前 Topic 是 serial 队列，新 session 仍会排队。不同 session 需要并行时，请切换为 per-session。
+          <button class="secondary" @click="enablePerSessionConcurrency">切换为 per-session</button>
+        </p>
+        <p v-if="sessions.length === 0" class="muted small-note">暂无 AgentSession。发送第一条消息会创建新 session。</p>
+        <div v-else class="chat-session-list">
+          <button
+            v-for="session in sessions"
+            :key="session.id"
+            type="button"
+            :class="['chat-session-chip', selectedSessionId === session.id ? 'active' : '']"
+            :style="sessionStyle(session.id)"
+            @click="autoSelectSession = false; selectSession(session.id)"
+          >
+            <span class="session-color-dot"></span>
+            <span class="session-chip-main">
+              <b>{{ sessionLabel(session) }}</b>
+              <small>{{ session.id }} · {{ relativeTime(session.updatedAt) }}</small>
+            </span>
+            <span v-if="(unreadBySession[session.id] ?? 0) > 0" class="session-unread">{{ unreadBySession[session.id] }}</span>
+          </button>
+        </div>
       </div>
 
       <div class="chat-target">
@@ -447,13 +745,51 @@ onBeforeUnmount(() => eventAbortController?.abort())
         </p>
         <button class="secondary" @click="$emit('openAgents')">打开 Agents 查看 OpenCode 状态</button>
       </div>
+      <p v-if="transcriptLoading" class="muted small-note">正在加载 session transcript…</p>
       <div class="chat-messages">
         <p v-if="messages.length === 0" class="muted">
           先选择执行 Agent 和 AgentSession，再在下方输入任务。SHE 会写入 topic/task target，并按所选 sandbox agent 执行。
         </p>
-        <div v-for="message in messages" :key="message.id" :class="['chat-message', message.role]">
+        <div
+          v-for="message in messages"
+          :key="message.id"
+          :class="['chat-message', message.role]"
+          :style="selectedSessionId ? sessionStyle(selectedSessionId) : undefined"
+        >
           <span>{{ message.role }}</span>
-          <p>{{ message.text }}</p>
+          <div>
+            <p>{{ message.text }}</p>
+            <div v-if="message.role === 'interaction' && message.interaction" class="chat-interaction">
+              <p v-if="message.interaction.body" class="muted small-note">{{ message.interaction.body }}</p>
+              <label v-for="field in message.interaction.fields" :key="field.key" class="chat-interaction-field">
+                <span>{{ field.title }}<template v-if="field.description"> · {{ field.description }}</template></span>
+                <select
+                  v-if="field.options && field.options.length > 0"
+                  v-model="message.answers![field.key]"
+                  :disabled="message.interaction.resolved === true || message.replyBusy === true"
+                >
+                  <option value="" disabled>请选择</option>
+                  <option v-for="option in field.options" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+                <input
+                  v-else
+                  v-model="message.answers![field.key]"
+                  :disabled="message.interaction.resolved === true || message.replyBusy === true"
+                  placeholder="输入回答"
+                />
+              </label>
+              <div class="job-actions">
+                <button
+                  class="primary"
+                  :disabled="message.interaction.resolved === true || message.replyBusy === true || !interactionReady(message)"
+                  @click="replyInteraction(message)"
+                >
+                  {{ message.replyBusy ? '提交中…' : message.interaction.resolved ? '已回复' : '提交回答' }}
+                </button>
+                <span v-if="message.interaction.resolved" class="pill succeeded">resolved</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <div v-if="artifacts.length > 0" class="chat-artifacts">

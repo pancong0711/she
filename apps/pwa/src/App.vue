@@ -7,10 +7,9 @@ import GatewayPanel from './components/GatewayPanel.vue'
 import SchedulePanel from './components/SchedulePanel.vue'
 import DashboardPage from './pages/DashboardPage.vue'
 import TopicsPage from './pages/TopicsPage.vue'
-import TasksPage from './pages/TasksPage.vue'
+import HistoryPage from './pages/HistoryPage.vue'
 import AgentsPage from './pages/AgentsPage.vue'
 import PackagesPage from './pages/PackagesPage.vue'
-import EventsPage from './pages/EventsPage.vue'
 import ChatPage from './pages/ChatPage.vue'
 import SandboxesPage from './pages/SandboxesPage.vue'
 import ModelAccessPage from './pages/ModelAccessPage.vue'
@@ -48,7 +47,7 @@ import {
   type JobSummary,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'tasks' | 'agents' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'agents' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
 
 interface NavGroup {
   readonly label: string
@@ -60,7 +59,7 @@ const navGroups: readonly NavGroup[] = [
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'chat', label: 'Chat' },
     { id: 'topics', label: 'Topics' },
-    { id: 'tasks', label: 'Tasks' },
+    { id: 'history', label: 'History' },
     { id: 'schedules', label: 'Schedules' },
   ] },
   { label: '运行面', tabs: [
@@ -75,7 +74,6 @@ const navGroups: readonly NavGroup[] = [
   { label: '运维', tabs: [
     { id: 'setup', label: 'Install & Doctor' },
     { id: 'packages', label: 'Packages' },
-    { id: 'events', label: 'Events' },
     { id: 'migrate', label: 'Agent Migration' },
     { id: 'settings', label: 'Settings' },
     { id: 'help', label: 'Help' },
@@ -94,6 +92,7 @@ const taskRouteId = ref('')
 const agentRouteId = ref('')
 const chatAgentId = ref('')
 const chatTopicId = ref('')
+const chatSessionId = ref('')
 const chatPrompt = ref('')
 const sandboxes = ref<readonly SandboxView[]>([])
 const brokerHealth = ref<SandboxBrokerHealth | null>(null)
@@ -347,23 +346,30 @@ function closeTopicFromPage(): void {
 function openSandboxAgentInChat(agentId: string): void {
   chatAgentId.value = agentId
   chatTopicId.value = ''
+  chatSessionId.value = ''
   navigateTo('chat')
 }
 
 function openChatPrompt(prompt: string): void {
   chatPrompt.value = prompt
   chatTopicId.value = ''
+  chatSessionId.value = ''
   navigateTo('chat')
 }
 
-function openChatTopic(topicId: string): void {
+function openChatTopic(topicId: string, sessionId?: string): void {
   chatTopicId.value = topicId
+  chatSessionId.value = sessionId ?? ''
   navigateTo('chat', topicId)
 }
 
 function handleChatTopicChanged(topicId: string): void {
   chatTopicId.value = topicId
   setRouteHash('chat', topicId, true)
+}
+
+function handleChatSessionChanged(sessionId: string | undefined): void {
+  chatSessionId.value = sessionId ?? ''
 }
 
 function handleCompanionUrlChanged(url: string): void {
@@ -501,9 +507,10 @@ onBeforeUnmount(() => {
         />
       </section>
 
-      <section v-else-if="active === 'tasks'">
-        <TasksPage
+      <section v-else-if="active === 'history' || active === 'tasks' || active === 'events'">
+        <HistoryPage
           :initial-task-id="taskRouteId"
+          :initial-mode="active === 'events' ? 'events' : 'tasks'"
           @open-task="openTopicTaskDeepLink"
           @close-task="closeTaskDetail"
           @open-setup="navigateTo('setup')"
@@ -552,10 +559,12 @@ onBeforeUnmount(() => {
           :health="health"
           :initial-agent-id="chatAgentId"
           :initial-topic-id="chatTopicId"
+          :initial-session-id="chatSessionId"
           :initial-prompt="chatPrompt"
           @open-setup="navigateTo('setup')"
           @open-agents="navigateTo('agents')"
           @topic-changed="handleChatTopicChanged"
+          @session-changed="handleChatSessionChanged"
         />
       </section>
 
@@ -583,10 +592,6 @@ onBeforeUnmount(() => {
 
       <section v-else-if="active === 'gateway'">
         <GatewayPanel />
-      </section>
-
-      <section v-else-if="active === 'events'">
-        <EventsPage />
       </section>
 
       <section v-else-if="active === 'settings'" class="card settings-card">

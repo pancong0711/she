@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentSession, Task } from '@she/core'
+import {
+  InMemoryAgentSessionRepository,
+  InMemoryEventStore,
+  InMemoryTaskRepository,
+} from '@she/control'
+import { SessionTranscriptService } from '../src/session-transcript-service.js'
+
+function task(overrides: Partial<Task> = {}): Task {
+  return {
+    id: 'task-1',
+    topicId: 'topic-1',
+    seq: 1,
+    status: 'succeeded',
+    priority: 'normal',
+    risk: 'workspace-write',
+    requestHash: 'hash',
+    requestExcerpt: 'legacy excerpt',
+    idempotencyKey: null,
+    attachments: [],
+    agentSessionId: 'session-1',
+    sandboxName: 'sbx-test',
+    agentId: 'sandbox:sbx-test:opencode',
+    reportArtifactId: null,
+    error: null,
+    createdAt: 1_000,
+    updatedAt: 5_000,
+    startedAt: 2_000,
+    finishedAt: 5_000,
+    ...overrides,
+  }
+}
+
+describe('SessionTranscriptService', () => {
+  it('reconstructs user, assistant, tool and interaction history without mixing sessions', async () => {
+    const sessions = new InMemoryAgentSessionRepository()
+    const tasks = new InMemoryTaskRepository()
+    const events = new InMemoryEventStore()
+    const session: AgentSession = {
+      id: 'session-1', topicId: 'topic-1', agentId: 'sandbox:sbx-test:opencode', adapterId: 'opencode',
+      sandboxName: 'sbx-test', workspaceKey: 'workspace', externalSessionId: 'ses-oc-1',
+      state: 'idle', createdAt: 1_000, updatedAt: 5_000,
+    }
+    await sessions.save(session)
+    await sessions.save({ ...session, id: 'session-2', agentId: 'host:opencode-default', createdAt: 6_000, updatedAt: 6_000 })
+    await tasks.save(task())
+    await tasks.save(task({ id: 'task-other', seq: 2, agentSessionId: 'session-2', requestExcerpt: 'other session' }))
+    const occurredAt = 3_000
+    await events.append([
+      {
+        eventId: 'evt-user', aggregateType: 'task', aggregateId: 'task-1', type: 'task.user_message', occurredAt,
+        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', text: 'Please implement it' },
+      },
+      {
+        eventId: 'evt-text', aggregateType: 'task', aggregateId: 'task-1', type: 'task.agent_event', occurredAt: occurredAt + 1,
+        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', event: { kind: 'text-delta', text: 'I need confirmation.' } },
+      },
+      {
+        eventId: 'evt-tool', aggregateType: 'task', aggregateId: 'task-1', type: 'task.agent_event', occurredAt: occurredAt + 2,
+        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', event: { kind: 'tool-call', toolName: 'question', status: 'started' } },
+      },
+      {
+        eventId: 'evt-form', aggregateType: 'task', aggregateId: 'task-1', type: 'task.agent_event', occurredAt: occurredAt + 3,
+        payload: {
+          taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1',
+          event: {
+            kind: 'interaction-request', interactionId: 'frm-1', title: 'Confirm',
+            fields: [{ key: 'q0', title: 'Continue?', type: 'select', required: true, options: [{ value: 'Yes', label: 'Yes' }] }],
+          },
+        },
+      },
+      {
+        eventId: 'evt-other', aggregateType: 'task', aggregateId: 'task-other', type: 'task.user_message', occurredAt: occurredAt + 4,
+        payload: { taskId: 'task-other', topicId: 'topic-1', agentSessionId: 'session-2', text: 'other session' },
+      },
+    ])
+    const service = new SessionTranscriptService({ sessions, tasks, events })
+    const transcript = await service.get('session-1')
+    expect(transcript).toMatchObject({
+      session: { id: 'session-1', agentId: 'sandbox:sbx-test:opencode' },
+      tasks: [{ taskId: 'task-1' }],
+    })
+    expect(transcript?.messages.map(message => [message.role, message.text])).toEqual([
+      ['user', 'Please implement it'],
+      ['assistant', 'I need confirmation.'],
+      ['tool', 'question: started'],
+      ['interaction', 'Confirm'],
+      ['system', '任务完成'],
+    ])
+    expect(JSON.stringify(transcript)).not.toContain('other session')
+    expect(transcript?.messages.find(message => message.role === 'interaction')?.interaction).toMatchObject({
+      interactionId: 'frm-1',
+      resolved: true,
+      fields: [{ key: 'q0', type: 'select' }],
+    })
+  })
+
+  it('marks a replied interaction as resolved while the task is still running', async () => {
+    const sessions = new InMemoryAgentSessionRepository()
+    const tasks = new InMemoryTaskRepository()
+    const events = new InMemoryEventStore()
+    await sessions.save({
+      id: 'session-1', topicId: 'topic-1', agentId: 'sandbox:sbx-test:opencode', adapterId: 'opencode',
+      sandboxName: 'sbx-test', workspaceKey: 'workspace', externalSessionId: 'ses-oc-1',
+      state: 'busy', lastTaskId: 'task-1', createdAt: 1_000, updatedAt: 2_000,
+    })
+    await tasks.save(task({ status: 'running', finishedAt: null }))
+    await events.append([
+      {
+        eventId: 'evt-form', aggregateType: 'task', aggregateId: 'task-1', type: 'task.agent_event', occurredAt: 1_100,
+        payload: {
+          taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1',
+          event: {
+            kind: 'interaction-request', interactionId: 'frm-1', title: 'Confirm',
+            fields: [{ key: 'q0', title: 'Continue?', type: 'text', required: true }],
+          },
+        },
+      },
+      {
+        eventId: 'evt-reply', aggregateType: 'task', aggregateId: 'task-1', type: 'task.interaction_replied', occurredAt: 1_200,
+        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', interactionId: 'frm-1' },
+      },
+    ])
+    const transcript = await new SessionTranscriptService({ sessions, tasks, events }).get('session-1')
+    expect(transcript?.messages.find(message => message.role === 'interaction')).toMatchObject({
+      status: 'completed',
+      interaction: { interactionId: 'frm-1', resolved: true },
+    })
+  })
+})

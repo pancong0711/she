@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InMemoryArtifactRepository, InMemoryEventStore } from '@she/control'
 import { SheClient, SheClientError } from '@she/client'
-import type { SheDomainEvent } from '@she/core'
+import type { SheDomainEvent, StoredEvent } from '@she/core'
 import {
   GATEWAY_PROTOCOL_VERSION,
   GATEWAY_V1_FIXTURES,
@@ -19,7 +19,7 @@ import {
   type SubmitTaskRequest,
   type UpdateTopicRequest,
 } from '@she/protocol'
-import { ControlPlaneServer, type TopicQueryHandlers } from '@she/control-plane'
+import { ControlPlaneServer, mapDomainEventToGateway, type TopicQueryHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
 
@@ -239,6 +239,17 @@ async function harness() {
         }
       },
       async listSessions() { return topicDetail.sessions },
+      async getSessionTranscript(sessionId: string) {
+        return {
+          session: { ...topicDetail.sessions[0]!, id: sessionId },
+          messages: [{
+            id: 'msg-1', sessionId, topicId: 'topic-1', taskId: 'task-1', role: 'user' as const,
+            text: 'hello', at: 1_700_000_000_000,
+          }],
+          tasks: [GATEWAY_V1_FIXTURES.snapshot.tasks[0]!],
+        }
+      },
+      async replySessionInteraction() { return { replied: true as const } },
     },
     schedules: {
       async listSchedules() {
@@ -367,6 +378,41 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map(run => run()))
 })
 
+describe('control-plane gateway event mapping', () => {
+  it('routes user messages and interaction requests with the AgentSession id', () => {
+    const user = mapDomainEventToGateway({
+      cursor: 'evt:1', sequence: 1,
+      event: {
+        eventId: 'event-user', aggregateType: 'task', aggregateId: 'task-1', type: 'task.user_message', occurredAt: 1,
+        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', text: 'hello' },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(user).toMatchObject({
+      type: 'task', event: { type: 'user.message', text: 'hello', agentSessionId: 'session-1' },
+    })
+    const interaction = mapDomainEventToGateway({
+      cursor: 'evt:2', sequence: 2,
+      event: {
+        eventId: 'event-interaction', aggregateType: 'task', aggregateId: 'task-1', type: 'task.agent_event', occurredAt: 2,
+        payload: {
+          taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1',
+          event: {
+            kind: 'interaction-request', interactionId: 'frm-1', title: 'Confirm',
+            fields: [{ key: 'q0', title: 'Continue?', type: 'select', required: true }],
+          },
+        },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(interaction).toMatchObject({
+      type: 'task',
+      event: {
+        type: 'interaction.requested', interactionId: 'frm-1', agentSessionId: 'session-1',
+        fields: [{ key: 'q0', type: 'select' }],
+      },
+    })
+  })
+})
+
 describe('control-plane gateway.v1 server', () => {
   it('serves health, hello, command, interaction and snapshot', async () => {
     const { client } = await harness()
@@ -415,6 +461,17 @@ describe('control-plane gateway.v1 server', () => {
     expect(await client.topicSessions('topic-1')).toHaveLength(1)
     expect(await client.topicBindings('topic-1')).toHaveLength(1)
     await expect(client.topic('missing')).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('loads a session transcript and replies to an agent interaction', async () => {
+    const { client } = await harness()
+    await expect(client.sessionTranscript('session-1')).resolves.toMatchObject({
+      session: { id: 'session-1' },
+      messages: [{ role: 'user', text: 'hello' }],
+      tasks: [{ taskId: 'task-fixture-1' }],
+    })
+    await expect(client.replySessionInteraction('session-1', 'frm-1', { answer: { q0: 'Yes' } }))
+      .resolves.toEqual({ replied: true })
   })
 
   it('writes topics, bindings and sessions through the management API', async () => {

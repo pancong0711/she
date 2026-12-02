@@ -64,7 +64,7 @@ describe('OpenCode adapter + TaskRunner integration', () => {
         return
       }
       if (request.url?.startsWith('/api/session/ses-integration/message')) {
-        json(response, { data: [{ type: 'assistant', content: [{ type: 'text', text: 'task complete' }] }] })
+        json(response, { data: [{ id: 'msg-integration-assistant', type: 'assistant', content: [{ type: 'text', text: 'task complete' }] }, { id: 'msg-integration', type: 'user', text: 'implement the integration' }] })
         return
       }
       if (request.url === '/api/session/ses-integration') {
@@ -118,5 +118,8 @@ describe('OpenCode adapter + TaskRunner integration', () => {
     expect(result?.agentEvents.map(event => event.event.kind)).toEqual(['text-delta', 'turn-end'])
     expect((await tasks.get(submitted.task.id))?.status).toBe('succeeded')
     expect(await requests.get(submitted.task.id)).toBeUndefined()
+    const persistedEvents = await events.listByAggregate('task', submitted.task.id)
+    expect(persistedEvents.some(event => event.event.type === 'task.user_message')).toBe(true)
+    expect(persistedEvents.some(event => event.event.type === 'task.agent_event')).toBe(true)
   })
 })

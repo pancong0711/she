@@ -27,6 +27,7 @@ export interface TaskEnqueuedPayload {
   readonly seq: number
   readonly priority: TaskPriority
   readonly queuePosition: number
+  readonly agentSessionId?: string
 }
 
 export interface TaskStatusChangedPayload {
@@ -35,6 +36,7 @@ export interface TaskStatusChangedPayload {
   readonly from: TaskStatus
   readonly to: TaskStatus
   readonly reason?: string
+  readonly agentSessionId?: string
 }
 
 export interface TopicCreatedPayload {
@@ -76,7 +78,23 @@ export interface AgentSessionChangedPayload {
 export interface TaskAgentEventPayload {
   readonly taskId: string
   readonly topicId: string
+  readonly agentSessionId?: string
   readonly event: AgentEvent
+}
+
+export interface TaskUserMessagePayload {
+  readonly taskId: string
+  readonly topicId: string
+  readonly agentSessionId?: string
+  readonly agentId?: string
+  readonly text: string
+}
+
+export interface TaskInteractionRepliedPayload {
+  readonly taskId: string
+  readonly topicId: string
+  readonly agentSessionId?: string
+  readonly interactionId: string
 }
 
 export interface ScheduleCreatedPayload {
@@ -107,6 +125,8 @@ export type TaskEvent =
   | DomainEvent<'task.enqueued', TaskEnqueuedPayload>
   | DomainEvent<'task.status_changed', TaskStatusChangedPayload>
   | DomainEvent<'task.agent_event', TaskAgentEventPayload>
+  | DomainEvent<'task.user_message', TaskUserMessagePayload>
+  | DomainEvent<'task.interaction_replied', TaskInteractionRepliedPayload>
 
 export type TopicEvent =
   | DomainEvent<'topic.created', TopicCreatedPayload>

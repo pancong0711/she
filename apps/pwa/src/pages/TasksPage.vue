@@ -12,7 +12,7 @@ import {
 import { formatBytes, jsonPreview, relativeTime } from '../format'
 
 const props = defineProps<{
-  readonly initialTaskId?: string
+  readonly initialTaskId?: string | undefined
 }>()
 
 const emit = defineEmits<{

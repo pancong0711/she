@@ -9,6 +9,8 @@ import type {
   AgentEvent,
   AgentEventEnvelope,
   AgentHealth,
+  AgentInteractionAnswer,
+  AgentInteractionField,
   AgentPromptRequest,
   AgentSessionRef,
   AgentSessionSpec,
@@ -37,17 +39,29 @@ export interface OpenCodeAgentAdapterOptions {
   readonly client?: OpenCodeClient
 }
 
-function lastAssistantTextOf(messages: readonly OpenCodeMessageInfo[]): string | undefined {
-  for (const message of messages) {
-    if (message.type !== 'assistant' || !Array.isArray(message.content)) continue
-    const text = message.content
-      .filter(part => part.type === 'text' && typeof part.text === 'string')
-      .map(part => part.text ?? '')
-      .join('\n')
-      .trim()
-    if (text !== '') return text
-  }
-  return undefined
+function assistantMessageText(message: OpenCodeMessageInfo): string {
+  if (message.type !== 'assistant') return ''
+  const contentText = Array.isArray(message.content)
+    ? message.content
+        .filter(part => part.type === 'text' && typeof part.text === 'string')
+        .map(part => part.text ?? '')
+        .join('')
+    : ''
+  return (contentText || message.text || '').trim()
+}
+
+/** Messages are returned newest-first; combine assistant text newer than the prompt. */
+function textAfterPrompt(messages: readonly OpenCodeMessageInfo[], promptMessageId: string): string | undefined {
+  const promptIndex = messages.findIndex(message => message.id === promptMessageId)
+  if (promptIndex < 0) return undefined
+  const text = messages
+    .slice(0, promptIndex)
+    .reverse()
+    .map(assistantMessageText)
+    .filter(value => value !== '')
+    .join('\n\n')
+    .trim()
+  return text === '' ? undefined : text
 }
 
 function lastAssistantErrorOf(messages: readonly OpenCodeMessageInfo[]): string | undefined {
@@ -60,6 +74,23 @@ function lastAssistantErrorOf(messages: readonly OpenCodeMessageInfo[]): string 
     if (message.type === 'idle' && message.error?.message?.trim() !== undefined) return message.error?.message?.trim()
   }
   return undefined
+}
+
+function interactionFieldsOf(form: import('./client.js').OpenCodeFormInfo): readonly AgentInteractionField[] {
+  return (form.fields ?? []).map(field => ({
+    key: field.key,
+    title: field.title,
+    ...(field.description === undefined ? {} : { description: field.description }),
+    type: field.options !== undefined && field.options.length > 0 ? 'select' as const : 'text' as const,
+    required: true,
+    ...(field.options === undefined ? {} : {
+      options: field.options.map(option => ({
+        value: option.value,
+        label: option.label,
+        ...(option.description === undefined ? {} : { description: option.description }),
+      })),
+    }),
+  }))
 }
 
 function wait(ms: number): Promise<void> {
@@ -125,7 +156,7 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     })
     this.promptTimeoutMs = options.promptTimeoutMs ?? 30 * 60_000
-    this.pollIntervalMs = options.pollIntervalMs ?? 1_000
+    this.pollIntervalMs = options.pollIntervalMs ?? 250
     this.maxReportBytes = options.maxReportBytes ?? 2 * 1024 * 1024
     this.permissionRules = options.permissionRules ?? SHE_OPENCODE_PERMISSION_RULES
     if (this.pollIntervalMs < 1) throw new OpenCodeError('invalid_request', 'pollIntervalMs must be positive')
@@ -204,8 +235,13 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
     }
 
     const startedAt = Date.now()
+    const baseline = await this.client.messages(input.sessionId).catch((): readonly OpenCodeMessageInfo[] => [])
+    const baselineIds = new Set(baseline.flatMap(message => message.id === undefined ? [] : [message.id]))
+    const promptMessageId = await this.client.prompt(input.sessionId, input.text)
     let emittedText = ''
-    await this.client.prompt(input.sessionId, input.text)
+    let started = false
+    const emittedInteractions = new Set<string>()
+    const emittedTools = new Map<string, string>()
 
     while (true) {
       if (input.signal?.aborted === true) {
@@ -227,10 +263,14 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
 
       let session: OpenCodeSessionInfo
       let active: Awaited<ReturnType<OpenCodeClient['getActiveSessions']>>
+      let messages: readonly OpenCodeMessageInfo[]
+      let forms: Awaited<ReturnType<OpenCodeClient['forms']>>
       try {
-        ;[session, active] = await Promise.all([
+        ;[session, active, messages, forms] = await Promise.all([
           this.client.getSession(input.sessionId),
           this.client.getActiveSessions().catch((): OpenCodeActiveSessions => ({})),
+          this.client.messages(input.sessionId).catch((): readonly OpenCodeMessageInfo[] => []),
+          this.client.forms(input.sessionId).catch((): Awaited<ReturnType<OpenCodeClient['forms']>> => []),
         ])
       } catch (error) {
         const mapped = toSheError(error)
@@ -239,8 +279,26 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
         return
       }
 
-      const messages = await this.client.messages(input.sessionId).catch(() => [])
-      const lastText = lastAssistantTextOf(messages)
+      const promptSeen = messages.some(message => message.id === promptMessageId)
+      const newMessageSeen = messages.some(message => message.id !== undefined && !baselineIds.has(message.id))
+      // A reused OpenCode session can still expose the previous turn's terminal
+      // outcome before the new prompt starts. Never treat that stale outcome as
+      // completion: require the newly submitted prompt or an active execution.
+      started = started || promptSeen || newMessageSeen || active[input.sessionId]?.type === 'running'
+      if (!started) {
+        if (Date.now() - startedAt > 10_000) {
+          const error = sheError('unavailable', 'OpenCode did not accept the prompt within 10 seconds', { retryable: true })
+          yield nextEvent({ kind: 'error', error })
+          yield nextEvent({ kind: 'turn-end', reason: 'error', detail: error.message })
+          return
+        }
+        await wait(this.pollIntervalMs)
+        continue
+      }
+
+      const promptIndex = messages.findIndex(message => message.id === promptMessageId)
+      const currentMessages = promptIndex < 0 ? [] : messages.slice(0, promptIndex)
+      const lastText = textAfterPrompt(messages, promptMessageId)
       if (lastText !== undefined) {
         if (lastText.startsWith(emittedText)) {
           const delta = lastText.slice(emittedText.length)
@@ -249,6 +307,37 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
           yield nextEvent({ kind: 'text-delta', text: lastText })
         }
         emittedText = lastText
+      }
+
+      // Surface tool progress and interactive questions while the turn is active.
+      for (const message of [...currentMessages].reverse()) {
+        for (const part of message.content ?? []) {
+          if (part.type !== 'tool' || part.id === undefined) continue
+          const status = part.state?.status ?? 'running'
+          const previous = emittedTools.get(part.id)
+          if (part.name === 'question') continue
+          if (previous === status) continue
+          emittedTools.set(part.id, status)
+          yield nextEvent({
+            kind: 'tool-call',
+            toolName: part.name ?? 'tool',
+            status: status === 'completed' ? 'completed' : status === 'failed' || status === 'error' ? 'failed' : 'started',
+            ...(part.state?.input === undefined ? {} : { detail: JSON.stringify(part.state.input).slice(0, 2_000) }),
+          })
+        }
+      }
+      for (const form of forms) {
+        const interactionId = form.id
+        if (emittedInteractions.has(interactionId)) continue
+        emittedInteractions.add(interactionId)
+        const fields = interactionFieldsOf(form)
+        yield nextEvent({
+          kind: 'interaction-request',
+          interactionId,
+          title: form.title || 'Agent 需要你的确认',
+          ...(fields.length === 0 ? {} : { body: fields.map(field => field.description ?? field.title).join('\n') }),
+          fields,
+        })
       }
 
       if (active[input.sessionId]?.type !== 'running') {
@@ -264,7 +353,7 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
           } else if (session.outcome === 'interrupted') {
             yield nextEvent({ kind: 'turn-end', reason: 'cancelled', ...(lastText === undefined ? {} : { detail: lastText }) })
           } else {
-            const error = sheError('internal', lastAssistantErrorOf(messages) ?? lastText ?? 'OpenCode session failed', { retryable: true })
+            const error = sheError('internal', lastAssistantErrorOf(currentMessages) ?? lastText ?? 'OpenCode session failed', { retryable: true })
             yield nextEvent({ kind: 'error', error })
             yield nextEvent({ kind: 'turn-end', reason: 'error', detail: error.message })
           }
@@ -277,6 +366,14 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
 
   async cancel(sessionId: string, _reason?: string): Promise<void> {
     await this.client.interrupt(sessionId)
+  }
+
+  async replyInteraction(
+    sessionId: string,
+    interactionId: string,
+    answer: AgentInteractionAnswer,
+  ): Promise<void> {
+    await this.client.replyForm(sessionId, interactionId, answer)
   }
 
   async status(sessionId: string): Promise<AgentSessionStatus> {

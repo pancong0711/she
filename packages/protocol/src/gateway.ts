@@ -253,6 +253,8 @@ export interface GatewayTaskEventBase {
   readonly emittedAt: number
   readonly taskId: string
   readonly topicId: string
+  /** SHE AgentSession that owns this task when known. */
+  readonly agentSessionId?: string
   readonly extensions?: ExtensionBag
 }
 
@@ -282,6 +284,19 @@ export interface GatewayToolCallEvent extends GatewayTaskEventBase {
   readonly detail?: string
 }
 
+export interface GatewayUserMessageEvent extends GatewayTaskEventBase {
+  readonly type: 'user.message'
+  readonly text: string
+}
+
+export interface GatewayAgentInteractionEvent extends GatewayTaskEventBase {
+  readonly type: 'interaction.requested'
+  readonly interactionId: string
+  readonly title: string
+  readonly body?: string
+  readonly fields: readonly import('./agent.js').AgentInteractionField[]
+}
+
 export interface GatewayApprovalRequestedEvent extends GatewayTaskEventBase {
   readonly type: 'approval.requested'
   readonly interactionId: string
@@ -309,6 +324,8 @@ export type GatewayTaskEvent =
   | GatewayTaskProgressEvent
   | GatewayAgentDeltaEvent
   | GatewayToolCallEvent
+  | GatewayUserMessageEvent
+  | GatewayAgentInteractionEvent
   | GatewayApprovalRequestedEvent
   | GatewayArtifactCreatedEvent
   | GatewayTaskCompletedEvent

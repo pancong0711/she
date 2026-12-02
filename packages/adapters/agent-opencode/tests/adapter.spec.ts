@@ -80,7 +80,7 @@ describe('OpenCodeAgentAdapter', () => {
         return
       }
       if (request.url === '/api/session/ses-1/message?limit=20&order=desc') {
-        json(response, { data: [{ type: 'assistant', content: [{ type: 'text', text: 'done' }] }] })
+        json(response, { data: [{ id: 'msg-2', type: 'assistant', content: [{ type: 'text', text: 'done' }] }, { id: 'msg-1', type: 'user', text: 'implement it' }] })
         return
       }
       if (request.url === '/api/session/ses-1') {
@@ -149,7 +149,7 @@ describe('OpenCodeAgentAdapter', () => {
         return
       }
       if (request.url?.startsWith('/api/session/ses-fail/message')) {
-        json(response, { data: [{ type: 'assistant', error: { type: 'provider.no-route', message: 'Model unavailable: opencode-go/demo' } }] })
+        json(response, { data: [{ id: 'msg-fail-a', type: 'assistant', error: { type: 'provider.no-route', message: 'Model unavailable: opencode-go/demo' } }, { id: 'msg-fail', type: 'user', text: 'fail' }] })
         return
       }
       if (request.url === '/api/session/ses-fail') {
@@ -166,6 +166,118 @@ describe('OpenCodeAgentAdapter', () => {
       kind: 'error',
       error: { message: 'Model unavailable: opencode-go/demo' },
     })
+  })
+
+  it('does not accept a stale terminal outcome before a reused session accepts the new prompt', async () => {
+    let prompted = false
+    let messagePolls = 0
+    const baseUrl = await startServer((request, response) => {
+      if (request.url === '/api/session' && request.method === 'POST') {
+        json(response, { data: { id: 'ses-reused' } })
+        return
+      }
+      if (request.url === '/api/session/ses-reused/prompt') {
+        prompted = true
+        json(response, { data: { id: 'msg-new-user' } })
+        return
+      }
+      if (request.url === '/api/session/active') {
+        json(response, { data: messagePolls > 1 ? { 'ses-reused': { type: 'running' } } : {} })
+        return
+      }
+      if (request.url?.startsWith('/api/session/ses-reused/message')) {
+        messagePolls += 1
+        const stale = [{ id: 'msg-old-assistant', type: 'assistant', content: [{ type: 'text', text: 'old answer' }] }]
+        const fresh = [
+          { id: 'msg-new-assistant', type: 'assistant', content: [{ type: 'text', text: 'new answer' }] },
+          { id: 'msg-new-user', type: 'user', text: 'new question' },
+          { id: 'msg-old-assistant', type: 'assistant', content: [{ type: 'text', text: 'old answer' }] },
+        ]
+        json(response, { data: prompted && messagePolls > 1 ? fresh : stale })
+        return
+      }
+      if (request.url === '/api/session/ses-reused') {
+        json(response, { data: { id: 'ses-reused', ...(prompted ? { outcome: 'succeeded' } : {}) } })
+        return
+      }
+      json(response, { message: 'not found' }, 404)
+    })
+    const dir = await workspace()
+    const adapter = new OpenCodeAgentAdapter({ baseUrl, username: 'opencode', credential: 'pw', pollIntervalMs: 1, promptTimeoutMs: 2_000 })
+    await adapter.createSession({ adapterId: 'opencode', sessionKey: 'reused', workspace: { key: 'workspace-1', path: dir } })
+    const events = await collect(adapter.prompt({ promptId: 'prompt-reused', sessionId: 'ses-reused', text: 'new question' }))
+    expect(events[0]?.event).toMatchObject({ kind: 'text-delta', text: 'new answer' })
+    expect(events.at(-1)?.event).toMatchObject({ kind: 'turn-end', reason: 'completed' })
+    expect(events.some(event => event.event.kind === 'text-delta' && event.event.text.includes('old answer'))).toBe(false)
+  })
+
+  it('surfaces OpenCode question forms and replies without ending the turn', async () => {
+    let repliedBody: unknown
+    const baseUrl = await startServer((request, response, body) => {
+      if (request.url === '/api/session' && request.method === 'POST') {
+        json(response, { data: { id: 'ses-question' } })
+        return
+      }
+      if (request.url === '/api/session/ses-question/prompt') {
+        json(response, { data: { id: 'msg-question-user' } })
+        return
+      }
+      if (request.url === '/api/session/active') {
+        json(response, { data: { 'ses-question': { type: 'running' } } })
+        return
+      }
+      if (request.url?.startsWith('/api/session/ses-question/message')) {
+        json(response, { data: [
+          {
+            id: 'msg-question-assistant', type: 'assistant', content: [{
+              type: 'tool', id: 'call-question-1', name: 'question',
+              state: { status: 'running', input: { questions: [{ question: 'Continue?' }] } },
+            }],
+          },
+          { id: 'msg-question-user', type: 'user', text: 'ask before continuing' },
+        ] })
+        return
+      }
+      if (request.url === '/api/session/ses-question/form') {
+        json(response, { data: [{
+          id: 'frm-question-1', sessionID: 'ses-question', title: 'Questions',
+          metadata: { kind: 'question' },
+          fields: [{
+            key: 'q0', title: 'Confirm', description: 'Should I continue?', type: 'string', custom: true,
+            options: [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }],
+          }],
+        }] })
+        return
+      }
+      if (request.url === '/api/session/ses-question/form/frm-question-1/reply' && request.method === 'POST') {
+        repliedBody = JSON.parse(body)
+        response.writeHead(204)
+        response.end()
+        return
+      }
+      if (request.url === '/api/session/ses-question') {
+        json(response, { data: { id: 'ses-question', time: { busy: Date.now() } } })
+        return
+      }
+      json(response, { message: 'not found' }, 404)
+    })
+    const dir = await workspace()
+    const adapter = new OpenCodeAgentAdapter({ baseUrl, username: 'opencode', credential: 'pw', pollIntervalMs: 1, promptTimeoutMs: 5_000 })
+    await adapter.createSession({ adapterId: 'opencode', sessionKey: 'question', workspace: { key: 'workspace-1', path: dir } })
+    const iterator = adapter.prompt({ promptId: 'prompt-question', sessionId: 'ses-question', text: 'ask me' })[Symbol.asyncIterator]()
+    const first = await iterator.next()
+    expect(first.value.event).toMatchObject({
+      kind: 'interaction-request',
+      interactionId: 'frm-question-1',
+      title: 'Questions',
+      fields: [{
+        key: 'q0', title: 'Confirm', type: 'select',
+        options: [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }],
+      }],
+    })
+    await adapter.replyInteraction?.('ses-question', 'frm-question-1', { q0: 'Yes' })
+    expect(repliedBody).toEqual({ answer: { q0: 'Yes' } })
+    await iterator.return?.()
   })
 
   it('checks the report file path and size after successful completion', async () => {
@@ -185,7 +297,7 @@ describe('OpenCodeAgentAdapter', () => {
         return
       }
       if (request.url?.startsWith('/api/session/ses-report/message')) {
-        json(response, { data: [{ type: 'assistant', content: [{ type: 'text', text: 'report ready' }] }] })
+        json(response, { data: [{ id: 'msg-report-a', type: 'assistant', content: [{ type: 'text', text: 'report ready' }] }, { id: 'msg-report', type: 'user', text: 'write report' }] })
         return
       }
       if (request.url === '/api/session/ses-report') {

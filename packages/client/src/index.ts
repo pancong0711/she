@@ -43,6 +43,8 @@ import type {
   ScheduleDetailView,
   ScheduleRunView,
   ScheduleView,
+  ReplySessionInteractionRequest,
+  SessionTranscriptView,
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
@@ -283,6 +285,26 @@ export class SheClient {
     const suffix = params.size === 0 ? '' : `?${params.toString()}`
     const response = await this.requestJson<unknown>('GET', `/v1/sessions${suffix}`, undefined, signal)
     return unwrapResult<readonly AgentSessionView[]>(response, 'agent session list failed')
+  }
+
+  async sessionTranscript(sessionId: string, limit = 200, signal?: AbortSignal): Promise<SessionTranscriptView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/sessions/${encodeURIComponent(sessionId)}/messages?limit=${String(limit)}`, undefined, signal)
+    return unwrapResult<SessionTranscriptView>(response, 'session transcript failed')
+  }
+
+  async replySessionInteraction(
+    sessionId: string,
+    interactionId: string,
+    input: ReplySessionInteractionRequest,
+    signal?: AbortSignal,
+  ): Promise<{ readonly replied: true }> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(interactionId)}/reply`,
+      input,
+      signal,
+    )
+    return unwrapResult<{ readonly replied: true }>(response, 'session interaction reply failed')
   }
 
   async schedules(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {

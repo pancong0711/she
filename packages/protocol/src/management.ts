@@ -55,6 +55,36 @@ export interface AgentSessionView {
   readonly metadata?: Readonly<Record<string, string>>
 }
 
+export interface SessionInteractionView {
+  readonly interactionId: string
+  readonly title: string
+  readonly body?: string
+  readonly fields: readonly import('./agent.js').AgentInteractionField[]
+  readonly resolved?: boolean
+}
+
+export interface SessionMessageView {
+  readonly id: string
+  readonly sessionId: string
+  readonly topicId: string
+  readonly taskId?: string
+  readonly role: 'user' | 'assistant' | 'tool' | 'system' | 'interaction'
+  readonly text: string
+  readonly at: number
+  readonly status?: 'running' | 'completed' | 'failed' | 'interrupted'
+  readonly interaction?: SessionInteractionView
+}
+
+export interface SessionTranscriptView {
+  readonly session: AgentSessionView
+  readonly messages: readonly SessionMessageView[]
+  readonly tasks: readonly GatewayTaskSnapshot[]
+}
+
+export interface ReplySessionInteractionRequest {
+  readonly answer: import('./agent.js').AgentInteractionAnswer
+}
+
 export interface TopicAgentSessionPreferenceView {
   readonly topicId: string
   readonly agentId: string

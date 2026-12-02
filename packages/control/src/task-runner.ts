@@ -149,6 +149,20 @@ export class TaskRunner {
         'running',
         'agent_prompt_started',
       )
+      await this.deps.events.append([{
+        eventId: this.deps.ids.next('event'),
+        aggregateType: 'task',
+        aggregateId: running.task.id,
+        type: 'task.user_message',
+        occurredAt: this.deps.clock.now(),
+        payload: {
+          taskId: running.task.id,
+          topicId: running.task.topicId,
+          ...(running.task.agentSessionId === null ? {} : { agentSessionId: running.task.agentSessionId }),
+          ...(running.task.agentId === undefined ? {} : { agentId: running.task.agentId }),
+          text: requestText,
+        },
+      }])
 
       const heartbeatInterval = Math.max(10, Math.floor(claimed.lease.ttlMs / 2))
       const timer = setInterval(() => {
@@ -425,6 +439,7 @@ export class TaskRunner {
           envelope.event.kind === 'text-delta'
           || envelope.event.kind === 'reasoning-delta'
           || envelope.event.kind === 'tool-call'
+          || envelope.event.kind === 'interaction-request'
           || envelope.event.kind === 'usage'
         ) {
           await this.deps.events.append([{
@@ -433,7 +448,12 @@ export class TaskRunner {
             aggregateId: task.id,
             type: 'task.agent_event',
             occurredAt: this.deps.clock.now(),
-            payload: { taskId: task.id, topicId: task.topicId, event: envelope.event },
+            payload: {
+              taskId: task.id,
+              topicId: task.topicId,
+              ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
+              event: envelope.event,
+            },
           }])
         }
         if (envelope.event.kind === 'error') {

@@ -19,6 +19,8 @@ import type {
   ScheduleDetailView,
   ScheduleRunView,
   ScheduleView,
+  ReplySessionInteractionRequest,
+  SessionTranscriptView,
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
@@ -176,6 +178,22 @@ export async function refreshAgentHealth(agentId: string): Promise<AgentInstance
 
 export async function loadAgentDiagnostics(agentId: string, signal?: AbortSignal): Promise<AgentDiagnosticsView> {
   return await getResult<AgentDiagnosticsView>(`/v1/agents/${encodeURIComponent(agentId)}/diagnostics`, signal)
+}
+
+export async function loadSessionTranscript(sessionId: string, limit = 200, signal?: AbortSignal): Promise<SessionTranscriptView> {
+  return await getResult<SessionTranscriptView>(`/v1/sessions/${encodeURIComponent(sessionId)}/messages?limit=${String(limit)}`, signal)
+}
+
+export async function replySessionInteraction(
+  sessionId: string,
+  interactionId: string,
+  input: ReplySessionInteractionRequest,
+): Promise<{ readonly replied: true }> {
+  return await mutateResult<{ readonly replied: true }>(
+    'POST',
+    `/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(interactionId)}/reply`,
+    input,
+  )
 }
 
 export async function loadAgentSessions(agentId?: string, topicId?: string, conversationKey?: string, signal?: AbortSignal): Promise<readonly AgentSessionView[]> {

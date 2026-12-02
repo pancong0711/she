@@ -220,6 +220,7 @@ export class TaskService {
         seq,
         priority: task.priority,
         queuePosition,
+        ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
       },
     })
     const stored = await this.deps.events.append(events)
@@ -287,6 +288,7 @@ export class TaskService {
         to,
         ...(reason === undefined ? {} : { reason }),
         ...(error === null ? {} : { error }),
+        ...(next.agentSessionId === null ? {} : { agentSessionId: next.agentSessionId }),
       },
     }
     const stored = await this.deps.events.append([event])

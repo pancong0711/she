@@ -20,10 +20,51 @@ export interface OpenCodeActiveSessions {
   readonly [sessionId: string]: { readonly type?: string }
 }
 
-export interface OpenCodeMessageInfo {
-  readonly type?: string
+export interface OpenCodeToolState {
+  readonly status?: string
+  readonly input?: unknown
   readonly content?: readonly { readonly type?: string; readonly text?: string }[]
+  readonly metadata?: Record<string, unknown>
+}
+
+export interface OpenCodeMessageContent {
+  readonly type?: string
+  readonly text?: string
+  readonly id?: string
+  readonly name?: string
+  readonly state?: OpenCodeToolState
+}
+
+export interface OpenCodeMessageInfo {
+  readonly id?: string
+  readonly type?: string
+  /** Some API versions return user text directly rather than as content parts. */
+  readonly text?: string
+  readonly content?: readonly OpenCodeMessageContent[]
   readonly error?: { readonly type?: string; readonly message?: string; readonly status?: number }
+}
+
+export interface OpenCodeFormOption {
+  readonly value: string
+  readonly label: string
+  readonly description?: string
+}
+
+export interface OpenCodeFormField {
+  readonly key: string
+  readonly title: string
+  readonly description?: string
+  readonly type?: string
+  readonly options?: readonly OpenCodeFormOption[]
+  readonly custom?: boolean
+}
+
+export interface OpenCodeFormInfo {
+  readonly id: string
+  readonly sessionID?: string
+  readonly title: string
+  readonly metadata?: { readonly kind?: string; readonly tool?: { readonly messageID?: string; readonly id?: string } }
+  readonly fields: readonly OpenCodeFormField[]
 }
 
 export interface OpenCodeCreateSessionInput {
@@ -128,6 +169,27 @@ export class OpenCodeClient {
       `/api/session/${encodeURIComponent(sessionId)}/message?limit=20&order=desc`,
     )
     return Array.isArray(response.data) ? response.data : []
+  }
+
+  async forms(sessionId: string): Promise<readonly OpenCodeFormInfo[]> {
+    const response = await this.request<{ data?: OpenCodeFormInfo[] }>(
+      'GET',
+      `/api/session/${encodeURIComponent(sessionId)}/form`,
+    )
+    return Array.isArray(response.data) ? response.data : []
+  }
+
+  /** Reply to one question/form; OpenCode resumes the same agent turn after 204. */
+  async replyForm(
+    sessionId: string,
+    formId: string,
+    answer: Readonly<Record<string, string | readonly string[]>>,
+  ): Promise<void> {
+    await this.request<unknown>(
+      'POST',
+      `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`,
+      { answer },
+    )
   }
 
   async interrupt(sessionId: string): Promise<void> {

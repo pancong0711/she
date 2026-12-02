@@ -104,6 +104,9 @@
 | T6.14 | Sandbox 启动命令解析、CPU/内存/PID/网络语义与 worker/agent 边界说明 | T6.13 | [x] | 引号命令不被错误拆分；worker 明确不在 sandbox；Chat 快速验证入口 |
 | T6.15 | feishu4dsh 安装前置检查与 PWA 受控 dsh 插件安装 | T6.7/T4.6 | [~] | 不读 secret；无 sudo；不自动装服务；真机联调待 T4.6 |
 | T6.16 | Agent Runtime Recipe：预构建 agent 镜像、digest 锁定与 sandbox 路由 | T6.13/T5.2 | [~] | 不在只读 rootfs 自动安装；secret 不进镜像；失败回滚 |
+| T6.17 | Topic 与 Chat 会话模型整合：多 AgentSession 列表、颜色区分、session transcript 与切换隔离 | T6.3/T6.6 | [x] | 不同 session 独立消息；同 session 串行、不同 session per-session 并行；Topic 可直接进入 session |
+| T6.18 | Agent interactive question / form 实时转发与回复 | T6.17/T8.11 | [x] | OpenCode question form → Gateway interaction.requested → PWA reply → 同一 turn 继续 |
+| T6.19 | Tasks 与 Events 合并为 History | T6.3 | [x] | Tasks/Events 双 tab；深链兼容 |
 | T6.4f | Packages 依赖目录与缺失依赖安装指引 | T6.4e | [x] | requirement/用途/状态/安装命令/官方文档；不自动执行系统安装 |
 
 ## M7 Companion / Core 分层与自更新
@@ -341,3 +344,4 @@
 - 2026-12-01：完成 T5.1/T8.4：dsh headless model-proxy profile patch。broker 使用 YAML document 局部 merge `/home/agent/.dsh/profiles/headless/cordis.patch.yml`，只管理 `llm-pi-ai.providers.she-proxy` 和缺失的 `agent-default-model`，保留用户其他 provider、注释与未知插件；`preserved` fail-closed；dsh driver 诊断展示 profile patch 状态。真实 Docker 发现并修复主容器 `/tmp` 的 `noexec` 导致 dsh native-addon loader 失败的问题。新增 `pnpm e2e:dsh-model-proxy`，真实 dsh `0.2.2-rc.5` headless 经 sidecar 调用 fake OpenAI 上游，验证 host key 注入且 sandbox 无 provider key/capability token。Vitest 68 files / 323 tests。
 - 2026-12-02：完成全局代码/功能/结构审核，报告见 `docs/CODE-AUDIT-2026-12-02.md`。修复 T8.13：为 Agent HTTP UDS、control-plane、broker 和 model-proxy host socket 增加 100-byte 安全预算、确定性短路径 fallback（`<shortRoot>/<sha256(sandboxRoot)[:20]>/agent.sock`）、`SHE_AGENT_SOCKET_DIR` override、destroy 清理与 fail-closed 错误；真实 rootless Docker 使用 >100-byte dataRoot 验证 `/api/info` UDS 仍可用。修复 T8.14：model-proxy path prefix 改为路径边界匹配，阻止 `/v1` prefix 匹配 `/v1evil`。新增/更新 socket、config、proxy 单测与 E2E。
 - 2026-12-02：修复真实 Chat/Task `invalid or expired proxy capability`。根因是 model-proxy capability 默认 TTL 仅 1 小时且过期后不会自动恢复。T8.15：默认 TTL 提升到 30 天；capability rotate 同时续期；broker 在 start/restart/health/repair、control-plane 在 sandbox agent resolve 时检查 expiry，进入续期窗口或已过期时通过 admin API reissue、原子替换 sidecar-only token、撤销旧 capability、更新 registry/audit；`SandboxView.modelProxy.expiresAt` 与 PWA 卡片显示到期时间；真实 Docker E2E 通过 revocation 模拟过期并验证健康检查自动 reissue。Vitest 69 files / 331 tests。
+- 2026-12-02：完成 T6.17/T6.18/T6.19。Chat 改为 Topic 内多 AgentSession 模型：顶部列出同 Topic 不同 Agent 的 session 并以稳定色相区分，点击 session 加载独立 transcript，未读事件只标记不混入当前消息；Topic 页面 session 卡片可直接“进入会话”。新增 durable `task.user_message` 事件与 `GET /v1/sessions/:id/messages` transcript 投影；OpenCode adapter 增加 real-time form 轮询、`interaction-request` 事件和 `POST /v1/sessions/:id/interactions/:id/reply` 回复链路；修复复用 session 时 stale outcome 导致提前 turn-end 的竞态。Tasks/Events 合并为 History 双 tab，保留 #/tasks/:id 与 #/events 深链。新增 `docs/CHAT-TOPIC-SESSIONS.md`。

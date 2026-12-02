@@ -55,6 +55,8 @@ import type {
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
   UpdateTopicRequest,
+  ReplySessionInteractionRequest,
+  SessionTranscriptView,
   UpdateScheduleRequest,
 } from '@she/protocol'
 import {
@@ -109,6 +111,12 @@ export interface AgentTaskManagementHandlers {
   retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
   submitTask(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
   listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
+  getSessionTranscript?(sessionId: string, limit?: number): Promise<SessionTranscriptView | undefined>
+  replySessionInteraction?(
+    sessionId: string,
+    interactionId: string,
+    input: ReplySessionInteractionRequest,
+  ): Promise<{ readonly replied: true }>
 }
 
 export interface ScheduleManagementHandlers {
@@ -187,12 +195,14 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       topicId: string
       seq: number
       queuePosition: number
+      agentSessionId?: string
     }
     return {
       type: 'task',
       event: {
         ...base,
         type: 'task.accepted',
+        ...(payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }),
         taskId: payload.taskId,
         topicId: payload.topicId,
         taskRef: String(payload.seq),
@@ -207,13 +217,16 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       from: string
       to: string
       reason?: string
+      agentSessionId?: string
       error?: { code: string; message: string; retryable?: boolean }
     }
+    const sessionRef = payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }
     if (payload.to === 'succeeded') {
       return {
         type: 'task',
         event: {
           ...base,
+          ...sessionRef,
           type: 'task.completed',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -233,6 +246,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         type: 'task',
         event: {
           ...base,
+          ...sessionRef,
           type: 'task.failed',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -256,18 +270,28 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
     const payload = event.payload as {
       taskId: string
       topicId: string
+      agentSessionId?: string
       event:
         | { kind: 'text-delta'; text: string }
         | { kind: 'reasoning-delta'; text: string }
         | { kind: 'tool-call'; toolName: string; status: 'started' | 'completed' | 'failed'; detail?: string }
+        | {
+            kind: 'interaction-request'
+            interactionId: string
+            title: string
+            body?: string
+            fields: readonly import('@she/protocol').AgentInteractionField[]
+          }
         | { kind: 'usage'; inputTokens?: number; outputTokens?: number; totalTokens?: number }
     }
     const agentEvent = payload.event
+    const eventSessionRef = payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }
     if (agentEvent.kind === 'text-delta') {
       return {
         type: 'task',
         event: {
           ...base,
+          ...eventSessionRef,
           type: 'agent.delta',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -281,6 +305,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         type: 'task',
         event: {
           ...base,
+          ...eventSessionRef,
           type: 'agent.delta',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -294,6 +319,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         type: 'task',
         event: {
           ...base,
+          ...eventSessionRef,
           type: 'tool.call',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -303,7 +329,43 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         },
       }
     }
+    if (agentEvent.kind === 'interaction-request') {
+      return {
+        type: 'task',
+        event: {
+          ...base,
+          ...eventSessionRef,
+          type: 'interaction.requested',
+          taskId: payload.taskId,
+          topicId: payload.topicId,
+          interactionId: agentEvent.interactionId,
+          title: agentEvent.title,
+          ...(agentEvent.body === undefined ? {} : { body: agentEvent.body }),
+          fields: agentEvent.fields,
+        },
+      }
+    }
     return undefined
+  }
+  if (event.aggregateType === 'task' && event.type === 'task.user_message') {
+    const payload = event.payload as {
+      taskId: string
+      topicId: string
+      agentSessionId?: string
+      agentId?: string
+      text: string
+    }
+    return {
+      type: 'task',
+      event: {
+        ...base,
+        ...(payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }),
+        type: 'user.message',
+        taskId: payload.taskId,
+        topicId: payload.topicId,
+        text: payload.text,
+      },
+    }
   }
   if (event.aggregateType === 'artifact' && event.type === 'artifact.created') {
     const payload = event.payload as {
