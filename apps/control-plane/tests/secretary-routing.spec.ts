@@ -1,6 +1,9 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { GatewayMessageEvent } from '@she/protocol'
-import { parseSecretaryRoutesConfig, SecretaryRouter } from '../src/secretary-routing.js'
+import { parseSecretaryRoutesConfig, SecretaryRouter, writeSecretaryRoutesConfig } from '../src/secretary-routing.js'
 
 function message(input: {
   actorId?: string
@@ -76,5 +79,44 @@ describe('secretary routing', () => {
       ...message({ actorId: 'ou_other' }),
       text: '/agent agent-a please handle this',
     })).toEqual({})
+  })
+})
+
+
+describe('secretary route persistence', () => {
+  it('writes an atomic 0600 route table and can replace the live router', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-secretary-routes-'))
+    const path = join(dir, 'secretary-routes.json')
+    try {
+      const config = await writeSecretaryRoutesConfig(path, {
+        schema: 1,
+        routes: [{ channel: 'feishu', externalUserId: 'ou_1', agentId: 'secretary-1' }],
+      })
+      const info = await stat(path)
+      expect(info.mode & 0o777).toBe(0o600)
+      expect(await readFile(path, 'utf8')).toContain('secretary-1')
+      const router = new SecretaryRouter({ schema: 1, routes: [] })
+      router.replace(config)
+      expect(router.resolve(message({ actorId: 'ou_1', extensions: { feishu: {} } }))).toEqual({
+        agentId: 'secretary-1',
+        routeId: 'route-1',
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects invalid updates without touching the file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-secretary-routes-'))
+    const path = join(dir, 'secretary-routes.json')
+    try {
+      await expect(writeSecretaryRoutesConfig(path, {
+        schema: 1,
+        routes: [{ agentId: '' }],
+      })).rejects.toThrow()
+      await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
