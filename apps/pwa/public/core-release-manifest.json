@@ -2,8 +2,8 @@
   "schema": 1,
   "name": "she",
   "version": "0.3.53",
-  "commit": "8681412bcc8e6d217d732896699a0ba1c53aa55e",
-  "generatedAt": "2026-12-02T03:14:53.544Z",
+  "commit": "29a71e28ab48601877be9f272538e0c8cc8d32a9",
+  "generatedAt": "2026-12-02T03:31:55.581Z",
   "protocols": {
     "companionApi": "v1",
     "gateway": "v1",
@@ -20,6 +20,6 @@
     "url": "https://pancong0711.github.io/she/she-core-0.3.53.tar.gz",
     "fallbackUrl": "https://github.com/pancong0711/she/releases/download/v0.3.53-core.1/she-core-0.3.53.tar.gz",
     "bytes": 168130,
-    "sha256": "3d3678316a3697ad79420bc9ea1ef07bdb9a09887c73c854b146925a07e93e2e"
+    "sha256": "93426d5e790dfc02fe219dad5608dcbb6c81e301af64be944e508b8149b18bf0"
   }
 }

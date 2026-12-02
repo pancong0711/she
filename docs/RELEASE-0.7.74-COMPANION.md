@@ -84,8 +84,8 @@ Pages:   pending
 
 ```text
 file:   she-companion-0.7.74.tar.gz
-bytes:  808829
-sha256: 6a63769c9cc88654aa4f80460079fb59220d02ed78ac9090062018482c77d62e
+bytes:  808840
+sha256: 3c0f62ec611ded111ee7048637d4a0011338645c0a82e340481d23b901ea9c00
 ```
 
 ```text

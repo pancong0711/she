@@ -36,7 +36,7 @@ Pages:   pending
 ```text
 file:   she-core-0.3.53.tar.gz
 bytes:  168130
-sha256: 3d3678316a3697ad79420bc9ea1ef07bdb9a09887c73c854b146925a07e93e2e
+sha256: 93426d5e790dfc02fe219dad5608dcbb6c81e301af64be944e508b8149b18bf0
 ```
 
 ## Verification
