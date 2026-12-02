@@ -18,11 +18,32 @@ import { GATEWAY_PROTOCOL_VERSION, sheError } from '@she/protocol'
 import { TaskService, TaskServiceError } from '@she/control'
 import type { ControlPlaneHandlers } from './server.js'
 
+export interface GatewayMessageRoute {
+  readonly agentId?: string
+  readonly workspaceKey?: string
+  readonly routeId?: string
+}
+
+export interface GatewayMessageSubmission {
+  readonly taskId: string
+  readonly topicId: string
+}
+
 export interface SheCommandServiceDeps {
   readonly commands: TaskService
   readonly tasks: TaskRepository
   readonly events: EventStore
   readonly clock: Clock
+  /** Resolve a secretary target from the connector message. */
+  readonly resolveMessageRoute?: (message: GatewayMessageEvent) => Promise<GatewayMessageRoute> | GatewayMessageRoute
+  /**
+   * Preferred message submitter. It can reuse the task submission service so a
+   * conversation keeps the same secretary AgentSession across turns.
+   */
+  readonly submitMessage?: (
+    message: GatewayMessageEvent,
+    route: GatewayMessageRoute,
+  ) => Promise<GatewayMessageSubmission>
 }
 
 function textRender(renderId: string, text: string, format: 'plain' | 'markdown' = 'markdown'): RenderIntent {
@@ -125,10 +146,23 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (message.text.trim() === '') {
       throw new TaskServiceError('invalid_request', 'message text must not be empty')
     }
+    const route = this.deps.resolveMessageRoute === undefined
+      ? {}
+      : await this.deps.resolveMessageRoute(message)
+    if (this.deps.submitMessage !== undefined) {
+      const submitted = await this.deps.submitMessage(message, route)
+      return {
+        accepted: true,
+        requestId: message.requestId,
+        taskId: submitted.taskId,
+        topicId: submitted.topicId,
+      }
+    }
     const result = await this.deps.commands.submit({
       conversationKey: message.conversation.id,
-      workspaceKey: message.workspaceKey?.trim() || 'default',
+      workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
       request: message.text,
+      ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
       ...(message.attachments === undefined || message.attachments.length === 0 ? {} : { attachments: message.attachments }),
       ...(message.idempotencyKey === undefined ? {} : { idempotencyKey: message.idempotencyKey }),
     })
