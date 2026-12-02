@@ -71,9 +71,16 @@ export async function probeGatewayAdapter(url) {
     })
     let body
     try { body = await response.json() } catch { body = undefined }
+    // /status returns HTTP 200 even when the connector itself is not ready.
+    // `reachable` means the status endpoint answered; `ready` means the
+    // connector's structured body says it can actually carry traffic.
+    const bodyReady = typeof body === 'object' && body !== null && typeof body.ok === 'boolean'
+      ? body.ok
+      : undefined
     return {
       configured: true,
       reachable: response.ok,
+      ready: response.ok && (bodyReady ?? true),
       httpStatus: response.status,
       ...(body === undefined ? {} : { response: body }),
     }
