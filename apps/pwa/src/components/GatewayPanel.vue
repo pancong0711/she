@@ -2,15 +2,31 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   controlFeishuGateway,
+  loadAgentRegistry,
   loadFeishuGatewayStatus,
   loadGatewayStatus,
+  loadSecretaryRoutes,
   saveGatewayConfig,
+  saveSecretaryRoutes,
+  type AgentInstanceView,
   type FeishuGatewayStatus,
   type GatewayStatus,
+  type SecretaryRouteView,
 } from '../api'
+
+interface EditableRoute {
+  id: string
+  channel: string
+  externalUserId: string
+  conversationKey: string
+  workspaceKey: string
+  agentId: string
+  enabled: boolean
+}
 
 const status = ref<GatewayStatus | null>(null)
 const legacy = ref<FeishuGatewayStatus | null>(null)
+const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const enabled = ref(false)
 const adapterHealthUrl = ref('')
 const loading = ref(false)
@@ -19,6 +35,14 @@ const legacyBusy = ref<'' | 'stop'>('')
 const error = ref('')
 const message = ref('')
 const legacyError = ref('')
+
+const routesLoading = ref(false)
+const routesSaving = ref(false)
+const routesError = ref('')
+const routesMessage = ref('')
+const defaultAgentId = ref('')
+const defaultWorkspaceKey = ref('')
+const routes = ref<EditableRoute[]>([])
 
 const controlCapabilities = computed(() => {
   const response = status.value?.controlPlane.response as { capabilities?: { values?: string[] } } | undefined
@@ -31,13 +55,62 @@ const hasLegacy = computed(() => legacy.value !== null && (
   || legacy.value.envFile.exists
 ))
 
+const healthyAgents = computed(() => agentRegistry.value.filter(agent => agent.enabled))
+
+function routeFromView(route: SecretaryRouteView): EditableRoute {
+  return {
+    id: route.id,
+    channel: route.channel ?? '',
+    externalUserId: route.externalUserId ?? '',
+    conversationKey: route.conversationKey ?? '',
+    workspaceKey: route.workspaceKey ?? '',
+    agentId: route.agentId,
+    enabled: route.enabled !== false,
+  }
+}
+
+function compactRoute(route: EditableRoute): SecretaryRouteView {
+  const base = {
+    id: route.id.trim() || `route-${crypto.randomUUID()}`,
+    agentId: route.agentId.trim(),
+    enabled: route.enabled,
+  }
+  return {
+    ...base,
+    ...(route.channel.trim() === '' ? {} : { channel: route.channel.trim() }),
+    ...(route.externalUserId.trim() === '' ? {} : { externalUserId: route.externalUserId.trim() }),
+    ...(route.conversationKey.trim() === '' ? {} : { conversationKey: route.conversationKey.trim() }),
+    ...(route.workspaceKey.trim() === '' ? {} : { workspaceKey: route.workspaceKey.trim() }),
+  }
+}
+
+function addRoute(): void {
+  routes.value = [...routes.value, {
+    id: `route-${crypto.randomUUID()}`,
+    channel: 'feishu',
+    externalUserId: '',
+    conversationKey: '',
+    workspaceKey: '',
+    agentId: '',
+    enabled: true,
+  }]
+}
+
+function removeRoute(index: number): void {
+  routes.value = routes.value.filter((_route, current) => current !== index)
+}
+
 async function refresh(): Promise<void> {
   loading.value = true
+  routesLoading.value = true
   error.value = ''
   legacyError.value = ''
-  const [gatewayResult, legacyResult] = await Promise.allSettled([
+  routesError.value = ''
+  const [gatewayResult, legacyResult, routesResult, agentsResult] = await Promise.allSettled([
     loadGatewayStatus(),
     loadFeishuGatewayStatus(),
+    loadSecretaryRoutes(),
+    loadAgentRegistry(),
   ])
   if (gatewayResult.status === 'fulfilled') {
     status.value = gatewayResult.value
@@ -52,7 +125,16 @@ async function refresh(): Promise<void> {
     legacy.value = null
     legacyError.value = legacyResult.reason instanceof Error ? legacyResult.reason.message : String(legacyResult.reason)
   }
+  if (routesResult.status === 'fulfilled') {
+    defaultAgentId.value = routesResult.value.defaultAgentId ?? ''
+    defaultWorkspaceKey.value = routesResult.value.defaultWorkspaceKey ?? ''
+    routes.value = routesResult.value.routes.map(routeFromView)
+  } else {
+    routesError.value = routesResult.reason instanceof Error ? routesResult.reason.message : String(routesResult.reason)
+  }
+  agentRegistry.value = agentsResult.status === 'fulfilled' ? agentsResult.value : []
   loading.value = false
+  routesLoading.value = false
 }
 
 async function save(): Promise<void> {
@@ -70,6 +152,29 @@ async function save(): Promise<void> {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     saving.value = false
+  }
+}
+
+async function saveRoutes(): Promise<void> {
+  if (routesSaving.value) return
+  routesSaving.value = true
+  routesError.value = ''
+  routesMessage.value = ''
+  try {
+    const next = await saveSecretaryRoutes({
+      schema: 1,
+      ...(defaultAgentId.value.trim() === '' ? {} : { defaultAgentId: defaultAgentId.value.trim() }),
+      ...(defaultWorkspaceKey.value.trim() === '' ? {} : { defaultWorkspaceKey: defaultWorkspaceKey.value.trim() }),
+      routes: routes.value.map(compactRoute),
+    })
+    defaultAgentId.value = next.defaultAgentId ?? ''
+    defaultWorkspaceKey.value = next.defaultWorkspaceKey ?? ''
+    routes.value = next.routes.map(routeFromView)
+    routesMessage.value = 'Secretary 路由已保存，新消息会立即使用新路由。'
+  } catch (cause) {
+    routesError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    routesSaving.value = false
   }
 }
 
@@ -97,11 +202,10 @@ onMounted(refresh)
       <div class="section-head">
         <div>
           <p class="eyebrow">GATEWAY / CONNECTIONS</p>
-          <h2>飞书连接</h2>
+          <h2>飞书连接与 Secretary 路由</h2>
           <p class="muted">
-            正式链路是外部 feishu4dsh standalone connector → gateway.v1 → SHE。
-            飞书 App Secret 由 connector 持有；SHE 和 agent 都不读取原始 secret。
-            PWA 只展示状态、探测配置和迁移提示。
+            正式链路是外部 feishu4dsh standalone connector → gateway.v1 → SHE → secretary。
+            Feishu App Secret 由 connector 持有；SHE 和 agent 都不读取原始 secret。
           </p>
         </div>
         <button class="secondary" :disabled="loading" @click="refresh">{{ loading ? '刷新中…' : '刷新状态' }}</button>
@@ -111,9 +215,10 @@ onMounted(refresh)
           control plane {{ status?.controlPlane.reachable ? 'reachable' : 'offline' }}
         </span>
         <span :class="['pill', (status?.adapter.ready ?? status?.adapter.reachable) ? 'succeeded' : status?.config.enabled ? 'warn' : 'pill-muted']">
-          connector {{ (status?.adapter.ready ?? status?.adapter.reachable) ? 'ready' : status?.config.enabled ? 'unreachable / not ready' : 'not configured' }}
+          connector {{ (status?.adapter.ready ?? status?.adapter.reachable) ? 'ready' : status?.config.enabled ? 'not ready' : 'not configured' }}
         </span>
         <span class="pill pill-muted">{{ controlCapabilities.length }} gateway capabilities</span>
+        <span class="pill pill-muted">{{ routes.length }} secretary routes</span>
       </div>
       <p v-if="error" class="error-text">{{ error }}</p>
       <p v-if="message" class="success-text">{{ message }}</p>
@@ -125,7 +230,7 @@ onMounted(refresh)
           <div>
             <h2>外部 feishu4dsh connector</h2>
             <p class="muted">
-              connector 必须由 companion/systemd/用户在 SHE 外部启动。SHE 只做 loopback health/status 探测。
+              connector 由 companion/systemd/用户在 SHE 外部启动。SHE 只通过 loopback 探测 status 端点，不读取 connector secret。
             </p>
           </div>
         </div>
@@ -148,55 +253,105 @@ onMounted(refresh)
           <div v-if="status.adapter.detail"><span>detail</span><b class="error-text">{{ status.adapter.detail }}</b></div>
         </div>
         <p class="muted small-note">
-          推荐使用 <code>/status</code> 而不是 <code>/health</code>：<code>/status</code> 的 body.ok 才表示飞书已连接且 SHE 已就绪。
-          如果 connector 未启用状态端点，这里应显示“not configured”，而不是“connected”。
+          推荐使用 <code>/status</code>：HTTP 200 只说明状态端点可达，body.ok 才表示飞书已连接且 SHE 已就绪。
         </p>
       </article>
 
       <article class="card">
         <div class="section-head">
           <div>
-            <h2>Secretary 路由</h2>
-            <p class="muted">
-              每个 Feishu 用户/会话由 SHE 路由到一个 secretary agent。路由由控制面配置，不由 connector 或 agent 自行选择。
-            </p>
+            <h2>Control plane gateway.v1</h2>
+            <p class="muted">connector 通过 Unix socket 向 control plane 提交消息和命令。</p>
           </div>
+          <span :class="['pill', status?.controlPlane.reachable ? 'succeeded' : 'failed']">
+            {{ status?.controlPlane.reachable ? 'reachable' : 'offline' }}
+          </span>
         </div>
-        <div class="gateway-boundary-list">
-          <p>控制面配置文件：</p>
-          <pre class="route-example"><code>$SHE_CONFIG_HOME/secretary-routes.json</code></pre>
-          <p>覆盖路径：</p>
-          <pre class="route-example"><code>SHE_SECRETARY_ROUTES_FILE=/path/to/secretary-routes.json</code></pre>
-          <p>
-            路由优先级：<code>channel + externalUserId</code> → <code>conversationKey</code> → <code>defaultAgentId</code>。
-            普通消息会通过 TaskSubmissionService 复用该 secretary 的 AgentSession。
-          </p>
-          <p class="muted small-note">
-            当前版本尚未在 PWA 中提供路由编辑。请通过 CLI/SSH 写入路由文件；后续会接入 Connections API。
-          </p>
+        <div v-if="status" class="health-grid">
+          <div><span>HTTP</span><b>{{ status.controlPlane.httpStatus ?? '-' }}</b></div>
+          <div><span>protocol</span><b>{{ (status.controlPlane.response as any)?.protocolVersion ?? '-' }}</b></div>
+          <div><span>capabilities</span><b>{{ controlCapabilities.length }}</b></div>
+          <div v-if="status.controlPlane.error"><span>error</span><b class="error-text">{{ status.controlPlane.error }}</b></div>
         </div>
+        <p v-if="!status?.controlPlane.reachable" class="warn-text">
+          请先启动 companion/core。Gateway 页面不会启动 control plane。
+        </p>
       </article>
     </div>
 
-    <article class="card">
+    <article class="card wide route-card">
       <div class="section-head">
         <div>
-          <h2>Control plane gateway.v1</h2>
-          <p class="muted">connector 通过 Unix socket 向 control plane 提交消息和命令。</p>
+          <h2>Secretary 路由</h2>
+          <p class="muted">
+            按 Feishu 用户或会话绑定 secretary agent。路由只依据 connector 提供的身份/会话元数据，不从 prompt 文本推断。
+          </p>
         </div>
-        <span :class="['pill', status?.controlPlane.reachable ? 'succeeded' : 'failed']">
-          {{ status?.controlPlane.reachable ? 'reachable' : 'offline' }}
-        </span>
+        <div class="job-actions route-actions">
+          <button class="secondary" :disabled="routesLoading" @click="refresh">刷新</button>
+          <button class="secondary" :disabled="routesSaving" @click="addRoute">添加路由</button>
+          <button class="primary" :disabled="routesSaving || routesLoading" @click="saveRoutes">
+            {{ routesSaving ? '保存中…' : '保存路由' }}
+          </button>
+        </div>
       </div>
-      <div v-if="status" class="health-grid">
-        <div><span>HTTP</span><b>{{ status.controlPlane.httpStatus ?? '-' }}</b></div>
-        <div><span>protocol</span><b>{{ (status.controlPlane.response as any)?.protocolVersion ?? '-' }}</b></div>
-        <div><span>capabilities</span><b>{{ controlCapabilities.length }}</b></div>
-        <div v-if="status.controlPlane.error"><span>error</span><b class="error-text">{{ status.controlPlane.error }}</b></div>
+      <p v-if="routesError" class="error-text">{{ routesError }}</p>
+      <p v-if="routesMessage" class="success-text">{{ routesMessage }}</p>
+
+      <datalist id="gateway-agent-options">
+        <option v-for="agent in healthyAgents" :key="agent.id" :value="agent.id">
+          {{ agent.displayName }} · {{ agent.runtime }} · {{ agent.health }}
+        </option>
+      </datalist>
+
+      <div class="route-defaults">
+        <label>
+          默认 Agent
+          <input v-model="defaultAgentId" list="gateway-agent-options" placeholder="host:opencode-default" />
+        </label>
+        <label>
+          默认 Workspace
+          <input v-model="defaultWorkspaceKey" placeholder="default" />
+        </label>
       </div>
-      <p v-if="!status?.controlPlane.reachable" class="warn-text">
-        请先启动 companion/core。Gateway 页面不会启动 control plane。
-      </p>
+
+      <div v-if="routes.length === 0" class="empty-routes">
+        还没有显式路由。未匹配时会使用默认 Agent。
+      </div>
+      <div v-for="(route, index) in routes" :key="route.id" class="route-row">
+        <div class="route-row-head">
+          <label class="check-row"><input v-model="route.enabled" type="checkbox" /> 启用</label>
+          <code>{{ route.id }}</code>
+          <button class="danger small-button" type="button" @click="removeRoute(index)">删除</button>
+        </div>
+        <div class="route-grid">
+          <label>
+            Channel
+            <select v-model="route.channel">
+              <option value="feishu">Feishu</option>
+              <option value="dingtalk">DingTalk</option>
+              <option value="wechat-work">WeChat Work</option>
+            </select>
+          </label>
+          <label>
+            External user ID
+            <input v-model="route.externalUserId" placeholder="ou_xxx" />
+          </label>
+          <label>
+            Conversation key
+            <input v-model="route.conversationKey" placeholder="oc_xxx 或 chat:thread" />
+          </label>
+          <label>
+            Secretary Agent
+            <input v-model="route.agentId" list="gateway-agent-options" placeholder="sandbox:secretary-a:opencode" />
+          </label>
+          <label>
+            Workspace key
+            <input v-model="route.workspaceKey" placeholder="tenant-a" />
+          </label>
+        </div>
+        <p class="muted small-note">external user ID 和 conversation key 至少填写一个；同时填写时优先按用户匹配。</p>
+      </div>
     </article>
 
     <details v-if="hasLegacy" class="card legacy-card">
@@ -234,7 +389,7 @@ onMounted(refresh)
       <ul class="gateway-boundary-list">
         <li>Feishu App Secret 由外部 connector 进程持有；</li>
         <li>SHE 不读取、不返回、不把 secret 传给 agent；</li>
-        <li>PWA 只保存 connector 状态探测 URL；</li>
+        <li>PWA 只保存 connector 状态探测 URL 和 secretary 路由；</li>
         <li>secretary/worker agent 只接收会话和任务上下文；</li>
         <li>多个 connector 应各自使用自己的 0600 env 文件。</li>
       </ul>
@@ -250,7 +405,19 @@ onMounted(refresh)
 .gateway-form { display: grid; gap: 12px; margin: 14px 0; }
 .gateway-form label { display: grid; gap: 6px; }
 .gateway-boundary-list { color: #94a3b8; line-height: 1.8; }
-.gateway-boundary-list pre.route-example { margin: 4px 0 12px; padding: 10px; border: 1px solid #334155; border-radius: 8px; overflow: auto; }
 .legacy-card summary { cursor: pointer; color: #fbbf24; font-weight: 600; }
 .small-note { font-size: 0.88rem; }
+.route-card { border-color: #1d4ed8; }
+.route-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.route-defaults { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
+.route-defaults label, .route-grid label { display: grid; gap: 6px; }
+.route-row { margin-top: 12px; padding: 12px; border: 1px solid #334155; border-radius: 10px; background: #0f172a66; }
+.route-row-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.route-row-head code { flex: 1; overflow: auto; }
+.route-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.small-button { padding: 4px 10px; font-size: 0.85rem; }
+.empty-routes { padding: 16px; border: 1px dashed #475569; border-radius: 10px; color: #94a3b8; }
+@media (max-width: 900px) {
+  .route-grid, .route-defaults { grid-template-columns: 1fr; }
+}
 </style>

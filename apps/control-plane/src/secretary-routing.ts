@@ -1,6 +1,8 @@
 /** Explicit conversation/user -> secretary agent routing for gateway messages. */
 
-import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import type { GatewayMessageEvent } from '@she/protocol'
 
 export interface SecretaryRoute {
@@ -123,7 +125,21 @@ function channelOf(message: GatewayMessageEvent): string | undefined {
  * channel connector or the agent.
  */
 export class SecretaryRouter {
-  constructor(private readonly config: SecretaryRoutesConfig) {}
+  private config: SecretaryRoutesConfig
+
+  constructor(config: SecretaryRoutesConfig) {
+    this.config = config
+  }
+
+  /** Return a detached JSON-safe snapshot for read APIs and the PWA. */
+  snapshot(): SecretaryRoutesConfig {
+    return JSON.parse(JSON.stringify(this.config)) as SecretaryRoutesConfig
+  }
+
+  /** Replace the live route table after the persisted file was updated. */
+  replace(config: SecretaryRoutesConfig): void {
+    this.config = config
+  }
 
   resolve(message: GatewayMessageEvent): SecretaryRouteResolution {
     const channel = channelOf(message)
@@ -176,4 +192,15 @@ export async function loadSecretaryRouter(path: string): Promise<SecretaryRouter
   } catch (error) {
     throw new Error(`secretary routes are invalid: ${error instanceof Error ? error.message : String(error)}`)
   }
+}
+
+
+/** Atomically persist a secretary route table with owner-only permissions. */
+export async function writeSecretaryRoutesConfig(path: string, value: unknown): Promise<SecretaryRoutesConfig> {
+  const config = parseSecretaryRoutesConfig(value)
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const temporary = `${path}.${randomUUID()}.tmp`
+  await writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })
+  await rename(temporary, path)
+  return config
 }

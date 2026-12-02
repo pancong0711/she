@@ -48,6 +48,29 @@ $SHE_CONFIG_HOME/secretary-routes.json
 SHE_SECRETARY_ROUTES_FILE=/path/to/secretary-routes.json
 ```
 
+配置入口已经接入 PWA Gateway 页面：
+
+```text
+Gateway → Secretary 路由
+  ├─ 默认 Agent
+  ├─ 默认 Workspace
+  ├─ 添加/删除路由
+  ├─ channel
+  ├─ externalUserId
+  ├─ conversationKey
+  ├─ secretary agent
+  └─ workspaceKey
+```
+
+控制面 API：
+
+```text
+GET /v1/secretary-routes
+PUT /v1/secretary-routes
+```
+
+PWA 通过 companion 的 `/v1` 代理访问；保存使用原子写入和 0600 权限。
+
 示例见：
 
 ```text
@@ -218,7 +241,7 @@ dsh 线若确实需要改 `main.ts`，应先在自己的交付文档中记录冲
 
 1. 真机验证：Feishu bot → connector → SHE → OpenCode secretary；
 2. 增加 Connection/Tenant 模型和 `connectionId`；
-3. 把路由配置管理接入 PWA/CLI；
+3. 增加 Connection/Tenant 模型并增强路由权限；
 4. 与 dsh 长连接线汇合，支持 dsh secretary；
 5. 再进入 secretary→worker 任务通道。
 
@@ -256,7 +279,12 @@ SHE 侧新增的是：
 - legacy 只保留检测和停止入口；
 - connector 探测改用 `/status` 语义提示；
 - companion probe 现在区分 `reachable` 与 `ready`，HTTP 200 + `body.ok=false` 不会显示成 connected；
-- 增加 Secretary 路由配置说明；
+- 增加 Secretary 路由编辑器：
+  - 默认 Agent / Workspace；
+  - 路由列表增删改；
+  - channel、externalUserId、conversationKey、agentId、workspaceKey；
+  - agent 输入支持从健康 Agent Registry 补全；
+  - 保存后立即更新 SHE 内存路由，无需重启 control plane；
 - 明确 SHE/agent 不读取 Feishu secret。
 
 验证：
@@ -273,22 +301,27 @@ cd apps/pwa && ./node_modules/.bin/vite build
 
 ## 13. 另一台电脑通过 PWA 测试
 
-推荐使用 SSH 端口转发，不要把 companion/control socket暴露到公网：
+如果测试电脑上同时安装 SHE、connector 和浏览器，直接打开：
+
+```text
+http://127.0.0.1:8787
+```
+
+不需要 SSH 隧道。
+
+如果从开发电脑访问测试电脑上的 PWA，再使用 SSH 端口转发：
 
 ```sh
-# 在测试电脑上
-ssh -L 8787:127.0.0.1:8787 user@server
-# 浏览器打开
-http://127.0.0.1:8787
+ssh -L 8787:127.0.0.1:8787 user@test-machine
 ```
 
 前提：
 
-1. 服务器上的 companion/core 已启动；
+1. 测试电脑上的 companion/core 已启动；
 2. 外部 feishu4dsh connector 已启动并配置 `/status` 端口；
 3. PWA Gateway 页面填写 connector status URL，例如：
    `http://127.0.0.1:9090/status`；
-4. secretary-routes.json 已放到服务器 `$SHE_CONFIG_HOME` 下；
+4. PWA Gateway → Secretary 路由中填写并保存路由；
 5. control plane 能发现目标 secretary agent，且 agent 健康、支持 `agent.prompt`。
 
 测试顺序：
@@ -296,7 +329,9 @@ http://127.0.0.1:8787
 ```text
 PWA 打开 Gateway
   → 看到 control plane reachable
-  → connector status reachable
+  → connector ready
+  → 在 Secretary 路由中添加 open_id → secretary agent
+  → 保存成功
   → Feishu 私聊 bot
   → connector 发出 message
   → SHE 返回 taskId/topicId

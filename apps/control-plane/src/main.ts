@@ -19,7 +19,7 @@ import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
 import { SessionTranscriptService } from './session-transcript-service.js'
-import { loadSecretaryRouter } from './secretary-routing.js'
+import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-routing.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
 
@@ -578,6 +578,14 @@ async function main(): Promise<void> {
     serverVersion: config.serverVersion,
     handlers: service,
     topics: topicHandlers,
+    secretaryRoutes: {
+      getRoutes: () => secretaryRouter.snapshot(),
+      updateRoutes: async input => {
+        const next = await writeSecretaryRoutesConfig(config.secretaryRoutesPath, input)
+        secretaryRouter.replace(next)
+        return secretaryRouter.snapshot()
+      },
+    },
     agentTasks,
     schedules: scheduleHandlers,
     eventStore: store.events,

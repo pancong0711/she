@@ -61,7 +61,7 @@ export async function getResult<T>(path: string, signal?: AbortSignal): Promise<
   return payload.value as T
 }
 
-export async function mutateResult<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+export async function mutateResult<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
   let response: Response
   try {
     response = await fetch(`${apiBase()}${path}`, {

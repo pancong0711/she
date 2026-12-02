@@ -74,6 +74,7 @@ import { handleArtifactRoutes } from './routes/artifacts.js'
 import { handleEventInspectorRoutes } from './routes/events.js'
 import { handleGatewayRoutes } from './routes/gateway.js'
 import { handleScheduleRoutes } from './routes/schedules.js'
+import { handleSecretaryRouteRoutes, type SecretaryRouteHandlers } from './routes/secretary-routes.js'
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
 
@@ -143,6 +144,7 @@ export interface ControlPlaneServerOptions {
   readonly handlers: ControlPlaneHandlers
   readonly topics?: TopicQueryHandlers
   readonly agentTasks?: AgentTaskManagementHandlers
+  readonly secretaryRoutes?: SecretaryRouteHandlers
   readonly schedules?: ScheduleManagementHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
@@ -412,6 +414,7 @@ export class ControlPlaneServer {
   private readonly handlers: ControlPlaneHandlers
   private readonly topics: TopicQueryHandlers | undefined
   private readonly agentTasks: AgentTaskManagementHandlers | undefined
+  private readonly secretaryRoutes: SecretaryRouteHandlers | undefined
   private readonly schedules: ScheduleManagementHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
@@ -448,6 +451,7 @@ export class ControlPlaneServer {
     this.handlers = options.handlers
     this.topics = options.topics
     this.agentTasks = options.agentTasks
+    this.secretaryRoutes = options.secretaryRoutes
     this.schedules = options.schedules
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
@@ -533,6 +537,7 @@ export class ControlPlaneServer {
         readJson: () => this.readJson(request),
       }
       if (await handleTopicRoutes(routeContext, this.topics)) return
+      if (await handleSecretaryRouteRoutes(routeContext, this.secretaryRoutes)) return
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
