@@ -257,6 +257,8 @@ export interface SandboxView {
     readonly sidecarName: string
     readonly state: 'running' | 'stopped' | 'unreachable'
     readonly capabilityId?: string
+    /** Absolute epoch milliseconds when the current capability expires. */
+    readonly expiresAt?: number
     readonly provider?: string
     readonly credentialId?: string
     /** True when the sandbox has a sidecar but no active credential/capability. */

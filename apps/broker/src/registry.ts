@@ -24,6 +24,8 @@ export interface BrokerSandboxRecord {
   readonly updatedAt: number
   /** Opaque lifecycle handle only; the token is never persisted here. */
   readonly modelProxyCapabilityId?: string
+  /** Absolute capability expiry used for proactive renewal. */
+  readonly modelProxyCapabilityExpiresAt?: number
   /** Non-secret result of writing provider discovery/config into the sandbox home. */
   readonly modelProxyAgentConfig?: SandboxModelProxyAgentConfigView
   /** Resolved non-secret image identity and SHE recipe labels. */

@@ -135,8 +135,14 @@ describe('AgentRuntimeManager', () => {
       agentId: 'opencode',
       status: 'running',
       image: 'she-agent-opencode:2.4.3',
+      networkMode: 'model-proxy',
       createdAt: 1,
       health: 'ok',
+      modelProxy: {
+        endpoint: 'http://she-sbx-unix-agent-model-proxy:8080/v1',
+        sidecarName: 'she-sbx-unix-agent-model-proxy',
+        state: 'running',
+      },
       agentRuntime: {
         kind: 'opencode',
         mode: 'http',
@@ -148,9 +154,14 @@ describe('AgentRuntimeManager', () => {
         state: 'running',
       },
     }
+    let proxyHealthChecks = 0
     const broker = {
       list: async () => [sandbox],
       inspect: async () => sandbox,
+      modelProxyHealth: async () => {
+        proxyHealthChecks += 1
+        return { ok: true, sidecarName: 'she-sbx-unix-agent-model-proxy', checkedAt: Date.now() }
+      },
       exec: async () => ({
         exitCode: 0, stdout: JSON.stringify({ password: 'sandbox-secret', version: '2.4.3' }),
         stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2,
@@ -176,6 +187,7 @@ describe('AgentRuntimeManager', () => {
       ['credential', 'ok'], ['enabled', 'ok'], ['endpoint', 'ok'], ['models', 'ok'], ['configured_model', 'warn'],
     ])
     const resolved = await manager.resolve('sandbox:sbx-unix-agent:opencode')
+    expect(proxyHealthChecks).toBe(1)
     const health = await resolved.agent.health()
     expect(health).toMatchObject({ ok: true, version: '2.4.3' })
 

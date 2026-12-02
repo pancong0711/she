@@ -30,6 +30,16 @@ async function controlServer(): Promise<{
       body: await readJson(request),
     })
     response.setHeader('content-type', 'application/json')
+    if (request.method === 'GET' && request.url === '/v1/admin/model-proxy/capabilities') {
+      response.end(JSON.stringify({
+        ok: true,
+        value: [
+          { id: 'cap-1', sandboxName: 'sbx-main', expiresAt: 1_700_003_600_000 },
+          { id: 'cap-other', sandboxName: 'sbx-other', expiresAt: 1_700_004_600_000 },
+        ],
+      }))
+      return
+    }
     if (request.method === 'POST' && request.url === '/v1/admin/model-proxy/capabilities') {
       response.end(JSON.stringify({
         ok: true,
@@ -72,6 +82,10 @@ describe('ControlPlaneModelProxyProvisioner', () => {
     const control = await controlServer()
     const provisioner = new ControlPlaneModelProxyProvisioner({ socketPath: control.socketPath, tokenFile })
 
+    await expect(provisioner.inspect('cap-1')).resolves.toEqual({
+      capabilityId: 'cap-1', expiresAt: 1_700_003_600_000,
+    })
+    await expect(provisioner.inspect('missing')).resolves.toBeUndefined()
     await expect(provisioner.issue({
       sandboxName: 'sbx-main',
       provider: 'openai',
@@ -96,8 +110,14 @@ describe('ControlPlaneModelProxyProvisioner', () => {
     })
     await provisioner.revoke('cap-1')
 
-    expect(control.requests).toHaveLength(4)
+    expect(control.requests).toHaveLength(6)
     expect(control.requests[0]).toMatchObject({
+      method: 'GET', path: '/v1/admin/model-proxy/capabilities', authorization: 'Bearer control-token',
+    })
+    expect(control.requests[1]).toMatchObject({
+      method: 'GET', path: '/v1/admin/model-proxy/capabilities', authorization: 'Bearer control-token',
+    })
+    expect(control.requests[2]).toMatchObject({
       method: 'POST',
       path: '/v1/admin/model-proxy/capabilities',
       authorization: 'Bearer control-token',
@@ -107,10 +127,10 @@ describe('ControlPlaneModelProxyProvisioner', () => {
         maxEstimatedCostUsd: 0.25,
       },
     })
-    expect(control.requests[1]).toMatchObject({
+    expect(control.requests[3]).toMatchObject({
       method: 'POST', path: '/v1/admin/model-proxy/capabilities/cap-1/rotate', authorization: 'Bearer control-token',
     })
-    expect(control.requests[2]).toMatchObject({
+    expect(control.requests[4]).toMatchObject({
       method: 'PATCH',
       path: '/v1/admin/model-proxy/capabilities/cap-1',
       authorization: 'Bearer control-token',
@@ -120,7 +140,7 @@ describe('ControlPlaneModelProxyProvisioner', () => {
         maxRequests: 20, maxTotalTokens: 2_000, maxEstimatedCostUsd: 0.5,
       },
     })
-    expect(control.requests[3]).toMatchObject({
+    expect(control.requests[5]).toMatchObject({
       method: 'DELETE', path: '/v1/admin/model-proxy/capabilities/cap-1', authorization: 'Bearer control-token',
     })
   })

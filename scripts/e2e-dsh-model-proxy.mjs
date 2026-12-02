@@ -109,6 +109,10 @@ try {
       const issued = manager.issue(input)
       return { capabilityId: issued.capability.id, token: issued.token, expiresAt: issued.capability.expiresAt }
     },
+    async inspect(capabilityId) {
+      const capability = manager.get(capabilityId)
+      return capability === undefined ? undefined : { capabilityId, expiresAt: capability.expiresAt }
+    },
     async rotate(capabilityId) {
       const issued = manager.rotate(capabilityId)
       return { capabilityId: issued.capability.id, token: issued.token, expiresAt: issued.capability.expiresAt }

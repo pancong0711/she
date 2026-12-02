@@ -2,7 +2,7 @@
 
 > 日期：2026-12-01
 > 当前发布基线：Companion `0.7.70` / Core `0.3.49`
-> 当前质量基线：69 test files / 329 tests；real rootless Docker E2E
+> 当前质量基线：69 test files / 331 tests；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 
 ## 1. 当前项目判断
@@ -82,6 +82,7 @@ PWA / CLI / Gateway
 - 预构建 Agent 镜像 image ID/repository digest pin、recipe/version label 校验、sandbox 版本绑定与 PWA pin 流程。
 - dsh headless profile 的 managed model-proxy YAML merge、真实 dsh headless smoke，以及主容器 `/tmp` exec 修正。
 - 全局审核修复：Unix socket 长路径 deterministic short fallback、runtimeDir 短路径选择、model-proxy path prefix 边界匹配。
+- model-proxy capability 默认 30 天 TTL、rotate 续期、start/health/repair/task-resolve 自动 reissue 与 PWA expiry 可见性。
 
 后续：
 

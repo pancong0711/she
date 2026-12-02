@@ -28,8 +28,15 @@ export interface ModelProxyCapabilityProvision {
 }
 
 /** Injectable capability lifecycle interface used by SandboxBrokerService. */
+export interface ModelProxyCapabilityInspection {
+  readonly capabilityId: string
+  readonly expiresAt: number
+}
+
 export interface ModelProxyProvisioner {
   issue(input: ModelProxyCapabilityProvisionInput): Promise<ModelProxyCapabilityProvision>
+  /** Read-only capability lookup used to renew expired/near-expiry grants. */
+  inspect(capabilityId: string): Promise<ModelProxyCapabilityInspection | undefined>
   rotate(capabilityId: string): Promise<ModelProxyCapabilityProvision>
   rebind(capabilityId: string, input: ModelProxyCapabilityRebindInput): Promise<void>
   revoke(capabilityId: string): Promise<void>
@@ -93,6 +100,16 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
     return { capabilityId: value.capability.id, token: value.token, expiresAt: value.capability.expiresAt }
   }
 
+  async inspect(capabilityId: string): Promise<ModelProxyCapabilityInspection | undefined> {
+    const response = await this.request('GET', '/v1/admin/model-proxy/capabilities', undefined)
+    if (!Array.isArray(response.value)) throw new Error('control-plane returned an invalid model proxy capability list')
+    const found = response.value.find(item => typeof item === 'object' && item !== null
+      && (item as { id?: unknown }).id === capabilityId) as { expiresAt?: unknown } | undefined
+    if (found === undefined) return undefined
+    if (typeof found.expiresAt !== 'number') throw new Error('control-plane returned an invalid model proxy expiry')
+    return { capabilityId, expiresAt: found.expiresAt }
+  }
+
   async rotate(capabilityId: string): Promise<ModelProxyCapabilityProvision> {
     const response = await this.request('POST', `/v1/admin/model-proxy/capabilities/${encodeURIComponent(capabilityId)}/rotate`, {})
     return this.parseProvision(response)
@@ -120,7 +137,7 @@ export class ControlPlaneModelProxyProvisioner implements ModelProxyProvisioner 
   }
 
   private async request(
-    method: 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     payload: unknown,
     allowNotFound = false,

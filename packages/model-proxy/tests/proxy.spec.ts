@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { request as httpRequest } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FileCredentialStore } from '@she/credential-store'
-import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '../src/index.js'
+import { DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS, HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '../src/index.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -296,6 +296,23 @@ describe('HostModelProxy', () => {
     expect(reopened.resolve(issued.token)).toBeUndefined()
     expect(reopened.resolve(rotated.token)).toMatchObject({ id: issued.capability.id })
     expect(reopened.list()).toMatchObject([{ id: issued.capability.id, requestCount: 1 }])
+  })
+
+  it('uses a long default capability lifetime and renews it on rotation', () => {
+    let now = 1_000_000
+    const manager = new ModelProxyCapabilityManager({ now: () => now })
+    const issued = manager.issue({
+      sandboxName: 'sbx-long-lived', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com',
+    })
+    expect(issued.capability.expiresAt - issued.capability.createdAt).toBe(DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS)
+    const originalExpiry = issued.capability.expiresAt
+    now += 30 * 60_000
+    const rotated = manager.rotate(issued.capability.id)
+    expect(rotated.capability.expiresAt).toBeGreaterThan(originalExpiry)
+    expect(rotated.capability.createdAt).toBe(now)
+    expect(rotated.capability.expiresAt - rotated.capability.createdAt).toBe(DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS)
+    expect(manager.resolve(rotated.token)).toBeDefined()
   })
 
   it('rebinds a capability to another host credential while preserving token, id and usage', async () => {

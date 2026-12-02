@@ -83,6 +83,9 @@ const MODEL_PROXY_AUDIT_TYPES = new Set([
   'sandbox.model_proxy_rotate_failed',
   'sandbox.model_proxy_credential_assigned',
   'sandbox.model_proxy_token_repaired',
+  'sandbox.model_proxy_capability_reissued',
+  'sandbox.model_proxy_capability_inspect_failed',
+  'sandbox.model_proxy_capability_revoke_failed',
   'sandbox.model_proxy_detached',
   'sandbox.model_proxy_converted',
   'sandbox.model_proxy_convert_failed',
@@ -90,6 +93,10 @@ const MODEL_PROXY_AUDIT_TYPES = new Set([
   'sandbox.container_recreated',
   'sandbox.container_recreate_failed',
 ])
+
+const DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS = 30 * 24 * 60 * 60_000
+const MODEL_PROXY_CAPABILITY_REFRESH_MIN_MS = 5 * 60_000
+const MODEL_PROXY_CAPABILITY_REFRESH_MAX_MS = 60 * 60_000
 
 function normalizeAgentImagePin(input: unknown): SandboxAgentImagePin | undefined {
   if (input === undefined || input === null) return undefined
@@ -600,12 +607,29 @@ export class SandboxBrokerService implements SandboxProvider {
           repairable: false,
         })
       } else {
+        const now = this.now()
+        const ttlMs = record.spec.modelProxy?.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS
+        const refreshWindowMs = Math.min(
+          MODEL_PROXY_CAPABILITY_REFRESH_MAX_MS,
+          Math.max(MODEL_PROXY_CAPABILITY_REFRESH_MIN_MS, Math.floor(ttlMs / 10)),
+        )
+        const expiresAt = record.modelProxyCapabilityExpiresAt
+        const capabilityStatus = expiresAt === undefined
+          ? 'warn'
+          : expiresAt <= now
+            ? 'fail'
+            : expiresAt <= now + refreshWindowMs ? 'warn' : 'ok'
         checks.push({
           id: 'capability',
           label: 'Proxy capability',
-          status: 'ok',
-          detail: record.modelProxyCapabilityId,
-          repairable: false,
+          status: capabilityStatus,
+          detail: [
+            record.modelProxyCapabilityId,
+            expiresAt === undefined
+              ? 'expiry not recorded; repair/health will inspect and renew'
+              : `expires ${new Date(expiresAt).toISOString()}`,
+          ].join(' · '),
+          repairable: this.options.modelProxyProvisioner !== undefined,
         })
         const tokenExists = await pathExists(modelProxyTokenPath(record.paths.root))
         checks.push({
@@ -628,11 +652,14 @@ export class SandboxBrokerService implements SandboxProvider {
   /** Repair safe, reversible lifecycle drift without deleting sandbox data. */
   async repair(name: string): Promise<SandboxRepairResultView> {
     const before = await this.diagnostics(name)
-    const record = this.requireRecord(name)
+    let record = this.requireRecord(name)
     const actions: string[] = []
     if (record.spec.networkMode === 'model-proxy') {
       const network = await this.options.docker.networkExists(record.networkName)
       if (!network) throw new BrokerError('unavailable', `internal network is missing; recreate sandbox ${name}`)
+      const previousCapabilityId = record.modelProxyCapabilityId
+      record = await this.ensureModelProxyCapability(record, 'sandbox-repair')
+      if (record.modelProxyCapabilityId !== previousCapabilityId) actions.push('reissued expired model-proxy capability')
       if (record.spec.modelProxy !== undefined
         && record.modelProxyCapabilityId !== undefined
         && !(await pathExists(modelProxyTokenPath(record.paths.root)))) {
@@ -932,7 +959,7 @@ export class SandboxBrokerService implements SandboxProvider {
       await this.options.docker.createContainer(this.mainContainerSpec(name, spec, paths, hostMounts, command))
       if (usesModelProxy) {
         if (spec.modelProxy !== undefined) {
-          issuedCapability = await this.options.modelProxyProvisioner!.issue({ sandboxName: name, ...spec.modelProxy })
+          issuedCapability = await this.options.modelProxyProvisioner!.issue({ sandboxName: name, ...spec.modelProxy, ttlMs: spec.modelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS })
           await writeModelProxyToken(paths.root, issuedCapability.token)
         }
         await this.ensureModelProxySidecarImage(spec.image)
@@ -978,6 +1005,7 @@ export class SandboxBrokerService implements SandboxProvider {
         allowedTargets,
         ...(resolvedAgentImage === undefined || Object.keys(resolvedAgentImage).length === 0 ? {} : { agentImage: resolvedAgentImage }),
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
+        ...(issuedCapability === undefined ? {} : { modelProxyCapabilityExpiresAt: issuedCapability.expiresAt }),
         ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfig }),
         createdAt: now,
         updatedAt: now,
@@ -1097,7 +1125,7 @@ export class SandboxBrokerService implements SandboxProvider {
     let sidecarCreated = false
     let modelProxyAgentConfig: SandboxModelProxyAgentConfigView | undefined
     try {
-      issuedCapability = await this.options.modelProxyProvisioner.issue({ sandboxName: name, ...input.modelProxy })
+      issuedCapability = await this.options.modelProxyProvisioner.issue({ sandboxName: name, ...input.modelProxy, ttlMs: input.modelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS })
       await writeModelProxyToken(record.paths.root, issuedCapability.token)
       await this.options.docker.removeContainer(record.containerName)
       await this.options.docker.removeContainer(proxyContainerName).catch(() => undefined)
@@ -1154,6 +1182,7 @@ export class SandboxBrokerService implements SandboxProvider {
         spec: nextSpec,
         ...(resolvedAgentImage === undefined ? {} : { agentImage: resolvedAgentImage }),
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
+        ...(issuedCapability === undefined ? {} : { modelProxyCapabilityExpiresAt: issuedCapability.expiresAt }),
         ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfig }),
         updatedAt: now,
       }
@@ -1386,6 +1415,99 @@ export class SandboxBrokerService implements SandboxProvider {
     }
   }
 
+  /**
+   * Keep a long-running model-proxy sandbox usable across capability expiry.
+   *
+   * The sidecar token is an opaque, revocable capability. Before a sandbox is
+   * started or health-checked, inspect its expiry. A missing/expired/near-expiry
+   * capability is replaced in place: issue a new one, atomically replace the
+   * sidecar-only token file, revoke the old grant, then persist the new id and
+   * expiry. The sidecar re-reads the token per request, so no restart is needed.
+   */
+  private async ensureModelProxyCapability(record: BrokerSandboxRecord, reason: string): Promise<BrokerSandboxRecord> {
+    const spec = record.spec.modelProxy
+    if (spec === undefined || record.modelProxyCapabilityId === undefined) return record
+    const provisioner = this.options.modelProxyProvisioner
+    if (provisioner === undefined) return record
+
+    let inspection: Awaited<ReturnType<ModelProxyProvisioner['inspect']>>
+    try {
+      inspection = await provisioner.inspect(record.modelProxyCapabilityId)
+    } catch (error) {
+      await this.audit.append('sandbox.model_proxy_capability_inspect_failed', {
+        name: record.name,
+        capabilityId: record.modelProxyCapabilityId,
+        error: error instanceof Error ? error.message : String(error),
+      }, this.now()).catch(() => undefined)
+      return record
+    }
+
+    const now = this.now()
+    const ttlMs = spec.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS
+    const refreshWindowMs = Math.min(
+      MODEL_PROXY_CAPABILITY_REFRESH_MAX_MS,
+      Math.max(MODEL_PROXY_CAPABILITY_REFRESH_MIN_MS, Math.floor(ttlMs / 10)),
+    )
+    if (inspection !== undefined && inspection.expiresAt > now + refreshWindowMs) {
+      if (record.modelProxyCapabilityExpiresAt === inspection.expiresAt) return record
+      const updated: BrokerSandboxRecord = {
+        ...record,
+        modelProxyCapabilityExpiresAt: inspection.expiresAt,
+        updatedAt: now,
+      }
+      this.registry = {
+        ...this.registry,
+        sandboxes: this.registry.sandboxes.map(item => item.name === record.name ? updated : item),
+        updatedAt: now,
+      }
+      await this.store.save(this.registry)
+      return updated
+    }
+
+    const oldCapabilityId = record.modelProxyCapabilityId
+    const issued = await provisioner.issue({
+      sandboxName: record.name,
+      ...spec,
+      ttlMs,
+    })
+    try {
+      await writeModelProxyToken(record.paths.root, issued.token)
+    } catch (error) {
+      await provisioner.revoke(issued.capabilityId).catch(() => undefined)
+      throw new BrokerError(
+        'unavailable',
+        `model proxy capability was reissued but the sidecar token file could not be written: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    await provisioner.revoke(oldCapabilityId).catch(async error => {
+      await this.audit.append('sandbox.model_proxy_capability_revoke_failed', {
+        name: record.name,
+        capabilityId: oldCapabilityId,
+        error: error instanceof Error ? error.message : String(error),
+      }, this.now()).catch(() => undefined)
+    })
+    const updated: BrokerSandboxRecord = {
+      ...record,
+      modelProxyCapabilityId: issued.capabilityId,
+      modelProxyCapabilityExpiresAt: issued.expiresAt,
+      updatedAt: now,
+    }
+    this.registry = {
+      ...this.registry,
+      sandboxes: this.registry.sandboxes.map(item => item.name === record.name ? updated : item),
+      updatedAt: now,
+    }
+    await this.store.save(this.registry)
+    await this.audit.append('sandbox.model_proxy_capability_reissued', {
+      name: record.name,
+      reason,
+      oldCapabilityId,
+      capabilityId: issued.capabilityId,
+      expiresAt: issued.expiresAt,
+    }, now)
+    return updated
+  }
+
   /** Recreate a missing sidecar token file by rotating the existing capability. */
   private async ensureModelProxyTokenFile(record: BrokerSandboxRecord): Promise<void> {
     if (record.spec.modelProxy === undefined) return
@@ -1407,8 +1529,9 @@ export class SandboxBrokerService implements SandboxProvider {
   }
 
   async start(name: string): Promise<SandboxView> {
-    const record = this.requireRecord(name)
+    let record = this.requireRecord(name)
     if (record.spec.networkMode === 'model-proxy') {
+      record = await this.ensureModelProxyCapability(record, 'sandbox-start')
       await this.ensureModelProxyTokenFile(record)
       try {
         await this.options.docker.start(modelProxyContainerName(record.name))
@@ -1436,8 +1559,9 @@ export class SandboxBrokerService implements SandboxProvider {
   }
 
   async restart(name: string): Promise<SandboxView> {
-    const record = this.requireRecord(name)
+    let record = this.requireRecord(name)
     if (record.spec.networkMode === 'model-proxy') {
+      record = await this.ensureModelProxyCapability(record, 'sandbox-restart')
       await this.ensureModelProxyTokenFile(record)
       await this.options.docker.restart(modelProxyContainerName(record.name))
     }
@@ -1447,11 +1571,12 @@ export class SandboxBrokerService implements SandboxProvider {
 
   /** Probes the sidecar health endpoint from inside the sidecar container. */
   async modelProxyHealth(name: string): Promise<SandboxModelProxyHealthView> {
-    const record = this.requireRecord(name)
+    let record = this.requireRecord(name)
     const sidecarName = modelProxyContainerName(record.name)
     if (record.spec.networkMode !== 'model-proxy') {
       throw new BrokerError('invalid_request', `sandbox has no model proxy sidecar: ${name}`)
     }
+    record = await this.ensureModelProxyCapability(record, 'model-proxy-health')
     const inspect = await this.options.docker.inspect(sidecarName)
     if (inspect.state !== 'running') {
       return {
@@ -1544,14 +1669,16 @@ export class SandboxBrokerService implements SandboxProvider {
    * capability and token. The running agent never receives the provider secret.
    */
   async assignModelProxyCredential(name: string, input: SandboxModelProxyAssignmentRequest): Promise<SandboxView> {
-    const record = this.requireRecord(name)
+    let record = this.requireRecord(name)
     if (record.spec.networkMode !== 'model-proxy' || record.spec.modelProxy === undefined) {
       throw new BrokerError('invalid_request', `sandbox has no automatic model proxy capability: ${name}`)
     }
     if (this.options.modelProxyProvisioner === undefined) {
       throw new BrokerError('unavailable', `model proxy capability assignment is not configured for sandbox: ${name}`)
     }
+    record = await this.ensureModelProxyCapability(record, 'credential-assignment')
     const previous = record.spec.modelProxy
+    if (previous === undefined) throw new BrokerError('invalid_request', `sandbox has no automatic model proxy capability: ${name}`)
     const previousCapabilityId = record.modelProxyCapabilityId
     const nextModelProxy = {
       ...previous,
@@ -1573,7 +1700,11 @@ export class SandboxBrokerService implements SandboxProvider {
     let startedSidecar = false
     try {
       if (previousCapabilityId === undefined) {
-        issuedCapability = await this.options.modelProxyProvisioner.issue({ sandboxName: name, ...nextModelProxy })
+        issuedCapability = await this.options.modelProxyProvisioner.issue({
+          sandboxName: name,
+          ...nextModelProxy,
+          ttlMs: nextModelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
+        })
         activeCapabilityId = issuedCapability.capabilityId
         await writeModelProxyToken(record.paths.root, issuedCapability.token)
         const sandboxInspect = await this.options.docker.inspect(record.containerName)
@@ -1603,6 +1734,9 @@ export class SandboxBrokerService implements SandboxProvider {
         ...record,
         spec: nextSpec,
         modelProxyCapabilityId: activeCapabilityId,
+        ...(issuedCapability === undefined
+          ? (record.modelProxyCapabilityExpiresAt === undefined ? {} : { modelProxyCapabilityExpiresAt: record.modelProxyCapabilityExpiresAt })
+          : { modelProxyCapabilityExpiresAt: issuedCapability.expiresAt }),
         updatedAt: now,
       }
       this.registry = {
@@ -1693,7 +1827,7 @@ export class SandboxBrokerService implements SandboxProvider {
     await removeModelProxyToken(record.paths.root)
     await this.options.docker.stop(modelProxyContainerName(name)).catch(() => undefined)
     const now = this.now()
-    const { modelProxyCapabilityId: _removedCapabilityId, ...rest } = record
+    const { modelProxyCapabilityId: _removedCapabilityId, modelProxyCapabilityExpiresAt: _removedExpiry, ...rest } = record
     const updatedRecord: BrokerSandboxRecord = { ...rest, updatedAt: now }
     this.registry = {
       ...this.registry,
@@ -1708,15 +1842,18 @@ export class SandboxBrokerService implements SandboxProvider {
     return await this.viewOf(updatedRecord)
   }
 
-  /** Rotates the opaque model proxy capability without changing sandbox identity or limits. */
+  /** Rotates and renews the opaque model proxy capability without changing sandbox identity. */
   async rotateModelProxy(name: string): Promise<SandboxView> {
-    const record = this.requireRecord(name)
+    let record = this.requireRecord(name)
     if (record.spec.networkMode !== 'model-proxy' || record.spec.modelProxy === undefined) {
       throw new BrokerError('invalid_request', `sandbox has no automatic model proxy capability: ${name}`)
     }
     if (record.modelProxyCapabilityId === undefined || this.options.modelProxyProvisioner === undefined) {
       throw new BrokerError('unavailable', `model proxy capability rotation is not configured for sandbox: ${name}`)
     }
+    const previousCapabilityId = record.modelProxyCapabilityId
+    record = await this.ensureModelProxyCapability(record, 'manual-rotate')
+    if (record.modelProxyCapabilityId !== previousCapabilityId) return await this.viewOf(record)
     const rotated = await this.options.modelProxyProvisioner.rotate(record.modelProxyCapabilityId)
     if (rotated.capabilityId !== record.modelProxyCapabilityId) {
       throw new BrokerError('invalid_request', 'control-plane returned a different capability id during rotation')
@@ -1731,11 +1868,24 @@ export class SandboxBrokerService implements SandboxProvider {
       }, this.now()).catch(() => undefined)
       throw new BrokerError('unavailable', 'model proxy capability was rotated but the sidecar token file could not be updated')
     }
+    const now = this.now()
+    const updatedRecord: BrokerSandboxRecord = {
+      ...record,
+      modelProxyCapabilityExpiresAt: rotated.expiresAt,
+      updatedAt: now,
+    }
+    this.registry = {
+      ...this.registry,
+      sandboxes: this.registry.sandboxes.map(item => item.name === name ? updatedRecord : item),
+      updatedAt: now,
+    }
+    await this.store.save(this.registry)
     await this.audit.append('sandbox.model_proxy_rotated', {
       name,
       capabilityId: record.modelProxyCapabilityId,
-    }, this.now()).catch(() => undefined)
-    return this.viewOf(record)
+      expiresAt: rotated.expiresAt,
+    }, now).catch(() => undefined)
+    return this.viewOf(updatedRecord)
   }
 
   async destroy(name: string, options: { readonly preserveData: boolean }): Promise<void> {
@@ -1994,6 +2144,7 @@ export class SandboxBrokerService implements SandboxProvider {
           sidecarName: modelProxyContainerName(record.name),
           state: proxyRunning ? 'running' as const : proxyInspect?.state === 'stopped' ? 'stopped' as const : 'unreachable' as const,
           ...(record.modelProxyCapabilityId === undefined ? { detached: true } : { capabilityId: record.modelProxyCapabilityId }),
+          ...(record.modelProxyCapabilityExpiresAt === undefined ? {} : { expiresAt: record.modelProxyCapabilityExpiresAt }),
           ...(record.modelProxyCapabilityId === undefined || record.spec.modelProxy === undefined
             ? {}
             : { provider: record.spec.modelProxy.provider, credentialId: record.spec.modelProxy.credentialId }),

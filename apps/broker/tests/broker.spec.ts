@@ -259,10 +259,19 @@ class FakeModelProxyProvisioner implements ModelProxyProvisioner {
   readonly rotated: string[] = []
   readonly rebound: { readonly capabilityId: string; readonly input: ModelProxyCapabilityRebindInput }[] = []
   readonly revoked: string[] = []
+  readonly inspections = new Map<string, { readonly capabilityId: string; readonly expiresAt: number }>()
+  private issueCount = 0
 
   async issue(input: ModelProxyCapabilityProvisionInput): Promise<ModelProxyCapabilityProvision> {
     this.issued.push(input)
-    return { capabilityId: 'cap-fake-1', token: 'she-cap-opaque-secret', expiresAt: 1_700_003_600_000 }
+    this.issueCount += 1
+    const capabilityId = `cap-fake-${String(this.issueCount)}`
+    const token = this.issueCount === 1 ? 'she-cap-opaque-secret' : `she-cap-reissued-${String(this.issueCount)}`
+    return { capabilityId, token, expiresAt: 1_700_003_600_000 }
+  }
+
+  async inspect(capabilityId: string): Promise<{ readonly capabilityId: string; readonly expiresAt: number } | undefined> {
+    return this.inspections.get(capabilityId) ?? { capabilityId, expiresAt: 9_999_999_999_999 }
   }
 
   async rotate(capabilityId: string): Promise<ModelProxyCapabilityProvision> {
@@ -507,6 +516,7 @@ describe('sandbox broker service', () => {
       maxRequests: 20,
       maxTotalTokens: 2_000,
       maxEstimatedCostUsd: 0.25,
+      ttlMs: 2_592_000_000,
     }])
     const sidecar = docker.sidecars.get('she-sbx-auto-proxy-model-proxy')
     expect(sidecar?.capabilityTokenFile).toBe(join(dir, 'sandboxes', 'sbx-auto-proxy', 'model-proxy', 'token'))
@@ -609,12 +619,12 @@ describe('sandbox broker service', () => {
       credentialId: 'openai-main',
     })
     expect(reattached.modelProxy).toMatchObject({
-      capabilityId: 'cap-fake-1',
+      capabilityId: 'cap-fake-2',
       provider: 'openai',
       credentialId: 'openai-main',
       state: 'running',
     })
-    expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-opaque-secret\n')
+    expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-reissued-2\n')
     await expect(service.modelProxyAudit('sbx-auto-proxy')).resolves.toMatchObject([
       { type: 'sandbox.created' },
       { type: 'sandbox.model_proxy_rotated' },
@@ -625,8 +635,50 @@ describe('sandbox broker service', () => {
     ])
 
     await service.destroy('sbx-auto-proxy', { preserveData: true })
-    expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1', 'cap-fake-1'])
+    expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1', 'cap-fake-2'])
     await expect(readFile(tokenFile!, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('reissues and atomically replaces an expired model-proxy capability during health checks', async () => {
+    const { dir, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+
+    const created = await service.create(sandboxSpec('sbx-expired-proxy', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    expect(created.modelProxy).toMatchObject({ capabilityId: 'cap-fake-1' })
+    const tokenPath = join(dir, 'sandboxes', 'sbx-expired-proxy', 'model-proxy', 'token')
+    expect(await readFile(tokenPath, 'utf8')).toBe('she-cap-opaque-secret\n')
+
+    modelProxyProvisioner.inspections.set('cap-fake-1', { capabilityId: 'cap-fake-1', expiresAt: 1 })
+    const health = await service.modelProxyHealth('sbx-expired-proxy')
+    expect(health.ok).toBe(true)
+    expect(modelProxyProvisioner.issued).toHaveLength(2)
+    expect(modelProxyProvisioner.revoked).toContain('cap-fake-1')
+    expect(await readFile(tokenPath, 'utf8')).toBe('she-cap-reissued-2\n')
+    const inspected = await service.inspect('sbx-expired-proxy')
+    expect(inspected?.modelProxy).toMatchObject({
+      capabilityId: 'cap-fake-2',
+      expiresAt: 1_700_003_600_000,
+      state: 'running',
+    })
+    const audit = await service.modelProxyAudit('sbx-expired-proxy', 20)
+    expect(audit).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'sandbox.model_proxy_capability_reissued', capabilityId: 'cap-fake-2' }),
+    ]))
   })
 
   it('converts a stopped egress sandbox to model-proxy while preserving its persistent home', async () => {
@@ -701,6 +753,7 @@ describe('sandbox broker service', () => {
       allowedModels: ['deepseek-chat'],
       maxTotalTokens: 5_000,
       maxEstimatedCostUsd: 1.25,
+      ttlMs: 2_592_000_000,
     }])
     const registryText = await readFile(join(dir, 'broker', 'registry.json'), 'utf8')
     expect(registryText).toContain('model-proxy')
@@ -1216,7 +1269,7 @@ describe('sandbox broker service', () => {
     })
     await expect(client.assignModelProxyCredential('sbx-broker-proxy', {
       provider: 'openai', credentialId: 'openai-main',
-    })).resolves.toMatchObject({ modelProxy: { capabilityId: 'cap-fake-1' } })
+    })).resolves.toMatchObject({ modelProxy: { capabilityId: 'cap-fake-2' } })
     await client.destroy('sbx-broker-proxy', { preserveData: true })
   })
 

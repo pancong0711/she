@@ -1441,6 +1441,9 @@ onBeforeUnmount(() => {
                 <span v-if="sandbox.modelProxy">model proxy <b>{{ sandbox.modelProxy.state }}</b></span>
                 <span v-if="sandbox.modelProxy?.endpoint">proxy endpoint <b><code>{{ sandbox.modelProxy.endpoint }}</code></b></span>
                 <span v-if="sandbox.modelProxy?.capabilityId">capability <b><code>{{ sandbox.modelProxy.capabilityId.slice(0, 8) }}…</code></b></span>
+                <span v-if="sandbox.modelProxy?.expiresAt" :class="sandbox.modelProxy.expiresAt <= Date.now() ? 'error-text' : ''">
+                  capability expiry <b>{{ new Date(sandbox.modelProxy.expiresAt).toLocaleString() }}</b>
+                </span>
                 <span v-if="sandbox.modelProxy?.provider">provider <b>{{ sandbox.modelProxy.provider }}</b></span>
                 <span v-if="sandbox.modelProxy?.agentConfig">agent config <b>{{ sandbox.modelProxy.agentConfig.status }}</b></span>
               </div>

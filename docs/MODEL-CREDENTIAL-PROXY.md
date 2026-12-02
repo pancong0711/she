@@ -76,7 +76,7 @@ $SHE_CONFIG_HOME/credentials/openai-main.json
   upstreamBaseUrl: 'https://api.openai.com',
   allowedPathPrefixes: ['/v1/'],
   allowedModels: ['gpt-5.1', 'gpt-5.1-mini'],
-  expiresAt: now + 1h
+  expiresAt: now + 30d  // 默认 30 天；交互式 sandbox 不应因 1 小时 TTL 中断
 }
 ```
 
@@ -143,6 +143,26 @@ capability id、opaque token、TTL、usage 计数和 request/token 预算都保�
 - issue 响应只返回一次 opaque token；
 - revoke 按 capability id。
 
+### 4.0 Capability 过期与自动续期
+
+默认 capability TTL 为 **30 天**。Broker 在以下时机检查 capability：
+
+- sandbox start / restart；
+- model-proxy 健康检查；
+- 诊断修复；
+- Agent task/chat resolve（control-plane 先触发一次 model-proxy health）。
+
+当 capability 缺失、已过期或进入续期窗口（TTL 的 10%，限制在 5 分钟到 1 小时）：
+
+1. 通过 control-plane admin API 签发新 capability；
+2. 原子替换 sidecar-only token 文件；
+3. 撤销旧 capability；
+4. 更新 broker registry 中的 capability id/expiresAt；
+5. 写入 metadata-only audit；
+6. sidecar 下一请求自动读取新 token，无需重启。
+
+手动“轮换 Proxy Token”也是续期：保留 capability id/usage，同时从当前时间重新计算完整 TTL。
+
 CLI：
 
 ```sh
@@ -154,7 +174,7 @@ she proxy issue \
   --provider openai \
   --credential-id openai-main \
   --upstream https://api.openai.com \
-  --ttl 1h \
+  --ttl 30d \
   --models gpt-5.1,gpt-5.1-mini
 
 she proxy revoke <capability-id>
@@ -509,7 +529,7 @@ sandbox agent
 
 因此仍需要：
 
-- 短期 TTL；
+- 合理 TTL + 自动续期（默认 30 天，进入续期窗口自动 reissue）；
 - 最小模型/路径权限；
 - 配额；
 - 撤销；

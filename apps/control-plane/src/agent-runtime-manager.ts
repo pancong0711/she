@@ -353,6 +353,13 @@ export class AgentRuntimeManager {
     if (runtime === undefined) throw new Error(`sandbox agent runtime is not available: ${sandboxName}`)
     const driver = this.sandboxDrivers.get(kind)
     if (driver === undefined || runtime.kind !== kind) throw new Error(`unsupported sandbox agent runtime: ${kind}`)
+    // Just-in-time capability renewal: model-proxy health participates in the
+    // broker's expiry check and atomically refreshes the sidecar token. This
+    // prevents a long-running sandbox from failing its first Chat/Task after
+    // the capability TTL elapsed.
+    if (sandbox.networkMode === 'model-proxy') {
+      await this.broker.modelProxyHealth(sandboxName).catch(() => undefined)
+    }
     const model = await this.configuredModel(agentId)
     const agent = await driver.createAdapter({
       sandbox,

@@ -137,6 +137,7 @@
 | T8.12 | Agent disabledByUser 与 health-derived not-routable 语义分离 | T8.6 | [x] | protocol/manager/PWA/diagnostics tests |
 | T8.13 | Unix socket 长路径安全预算与确定性短路径 fallback | T8.11 | [x] | Agent tunnel + control/broker/model-proxy runtime socket；长 dataRoot real-Docker E2E |
 | T8.14 | model-proxy path prefix 边界匹配加固 | T5.3 | [x] | `/v1evil` 不匹配 `/v1`；HTTP 负例测试 |
+| T8.15 | model-proxy capability TTL 与自动续期 | T5.3/T8.13 | [x] | 默认 30 天；start/health/repair/chat resolve 自动 reissue；token 原子替换；过期告警视图 |
 
 ## 当前执行记录
 
@@ -339,3 +340,4 @@
 - 2026-12-01：完成 T8.3：预构建 Agent 镜像 identity pin（local image ID + 可选 repository digest）、`she.agent.id/version/binary/install-prefix` 标签校验、broker `/v1/images/agent-check` compatible/issues 结果、SandboxSpec.agentImage 创建/重建绑定、SandboxView.agentImage 版本视图、PWA 创建自动 pin 与重建显式 pin，以及 real-Docker image matrix identity assertions。
 - 2026-12-01：完成 T5.1/T8.4：dsh headless model-proxy profile patch。broker 使用 YAML document 局部 merge `/home/agent/.dsh/profiles/headless/cordis.patch.yml`，只管理 `llm-pi-ai.providers.she-proxy` 和缺失的 `agent-default-model`，保留用户其他 provider、注释与未知插件；`preserved` fail-closed；dsh driver 诊断展示 profile patch 状态。真实 Docker 发现并修复主容器 `/tmp` 的 `noexec` 导致 dsh native-addon loader 失败的问题。新增 `pnpm e2e:dsh-model-proxy`，真实 dsh `0.2.2-rc.5` headless 经 sidecar 调用 fake OpenAI 上游，验证 host key 注入且 sandbox 无 provider key/capability token。Vitest 68 files / 323 tests。
 - 2026-12-02：完成全局代码/功能/结构审核，报告见 `docs/CODE-AUDIT-2026-12-02.md`。修复 T8.13：为 Agent HTTP UDS、control-plane、broker 和 model-proxy host socket 增加 100-byte 安全预算、确定性短路径 fallback（`<shortRoot>/<sha256(sandboxRoot)[:20]>/agent.sock`）、`SHE_AGENT_SOCKET_DIR` override、destroy 清理与 fail-closed 错误；真实 rootless Docker 使用 >100-byte dataRoot 验证 `/api/info` UDS 仍可用。修复 T8.14：model-proxy path prefix 改为路径边界匹配，阻止 `/v1` prefix 匹配 `/v1evil`。新增/更新 socket、config、proxy 单测与 E2E。
+- 2026-12-02：修复真实 Chat/Task `invalid or expired proxy capability`。根因是 model-proxy capability 默认 TTL 仅 1 小时且过期后不会自动恢复。T8.15：默认 TTL 提升到 30 天；capability rotate 同时续期；broker 在 start/restart/health/repair、control-plane 在 sandbox agent resolve 时检查 expiry，进入续期窗口或已过期时通过 admin API reissue、原子替换 sidecar-only token、撤销旧 capability、更新 registry/audit；`SandboxView.modelProxy.expiresAt` 与 PWA 卡片显示到期时间；真实 Docker E2E 通过 revocation 模拟过期并验证健康检查自动 reissue。Vitest 69 files / 331 tests。

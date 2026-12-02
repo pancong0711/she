@@ -216,6 +216,16 @@ export interface ModelProxyCapabilityManagerOptions {
   readonly priceTable?: ModelProxyPriceTable
 }
 
+/**
+ * Interactive sandboxes commonly stay alive for days. A one-hour capability
+ * TTL caused normal Chat sessions to fail with "invalid or expired proxy
+ * capability"; the default is therefore 30 days. Callers can still request a
+ * shorter explicit TTL for narrow or temporary grants.
+ */
+export const DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS = 30 * 24 * 60 * 60_000
+// A rotated capability must remain at least as long-lived as its original grant.
+const MIN_MODEL_PROXY_CAPABILITY_TTL_MS = 1_000
+
 function hashToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex')
 }
@@ -499,7 +509,7 @@ export class ModelProxyCapabilityManager {
     if (upstream.username !== '' || upstream.password !== '') throw new Error('upstreamBaseUrl must not contain userinfo')
     if (upstream.search !== '' || upstream.hash !== '') throw new Error('upstreamBaseUrl must not contain query or fragment')
     if (upstream.toString().length > 2_048) throw new Error('upstreamBaseUrl is too long')
-    const ttlMs = input.ttlMs ?? 60 * 60_000
+    const ttlMs = input.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000) throw new Error('ttlMs must be at least 1000')
     assertPositiveInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
     assertPositiveInteger(input.maxRequestBytes, 'maxRequestBytes', 1_024, 32 * 1024 * 1024)
@@ -690,7 +700,12 @@ export class ModelProxyCapabilityManager {
     return statusOf(updated)
   }
 
-  /** Rotates the opaque token while preserving capability id, limits and usage counters. */
+  /**
+   * Rotates the opaque token while preserving capability id, limits and usage
+   * counters. Rotation is also a renewal: it restarts the original lifetime
+   * window from now, so an operator can recover a near-expiry sandbox without
+   * creating a new capability.
+   */
   rotate(capabilityId: string): IssuedModelProxyCapability {
     const record = this.findRecord(capabilityId)
     if (record === undefined) throw new ModelProxyCapabilityError('not_found', 'model proxy capability not found')
@@ -700,7 +715,17 @@ export class ModelProxyCapabilityManager {
       throw new ModelProxyCapabilityError('expired', 'model proxy capability has expired')
     }
     const token = randomBytes(32).toString('base64url')
-    const updated: CapabilityRecord = { ...record, tokenHash: hashToken(token) }
+    const createdAt = this.now()
+    const lifetime = Math.max(
+      MIN_MODEL_PROXY_CAPABILITY_TTL_MS,
+      record.capability.expiresAt - record.capability.createdAt,
+    )
+    const capability: ModelProxyCapability = {
+      ...record.capability,
+      createdAt,
+      expiresAt: createdAt + lifetime,
+    }
+    const updated: CapabilityRecord = { ...record, tokenHash: hashToken(token), capability }
     this.records.delete(record.tokenHash)
     this.records.set(updated.tokenHash, updated)
     try {

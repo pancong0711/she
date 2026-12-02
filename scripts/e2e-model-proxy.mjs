@@ -120,6 +120,10 @@ try {
       const issued = manager.issue(input)
       return { capabilityId: issued.capability.id, token: issued.token, expiresAt: issued.capability.expiresAt }
     },
+    async inspect(capabilityId) {
+      const capability = manager.get(capabilityId)
+      return capability === undefined ? undefined : { capabilityId, expiresAt: capability.expiresAt }
+    },
     async rotate(capabilityId) {
       const issued = manager.rotate(capabilityId)
       return { capabilityId: issued.capability.id, token: issued.token, expiresAt: issued.capability.expiresAt }
@@ -190,6 +194,18 @@ try {
     || !openCodeConfig.stdout.includes('SHE_MODEL_PROXY_API_KEY')
     || !openCodeConfig.stdout.includes('/inference/go/openai/v1')) {
     throw new Error('OpenCode provider config was not generated with the provider base path')
+  }
+
+  // Simulate provider-side expiry/revocation, then prove the broker health path
+  // reissues a capability and atomically rotates the sidecar-only token.
+  const capabilityBeforeRecovery = (await service.inspect(sandboxName))?.modelProxy?.capabilityId
+  if (capabilityBeforeRecovery === undefined) throw new Error('sandbox has no model proxy capability before recovery test')
+  manager.revoke(capabilityBeforeRecovery)
+  const recoveryHealth = await service.modelProxyHealth(sandboxName)
+  if (!recoveryHealth.ok) throw new Error(`capability recovery health probe failed: ${recoveryHealth.detail ?? ''}`)
+  const capabilityAfterRecovery = (await service.inspect(sandboxName))?.modelProxy?.capabilityId
+  if (capabilityAfterRecovery === undefined || capabilityAfterRecovery === capabilityBeforeRecovery) {
+    throw new Error('model proxy capability was not reissued after simulated expiry')
   }
 
   const userJsonc = `{
@@ -407,6 +423,11 @@ try {
     detachReattach: { detached: detached.modelProxy?.detached === true, tokenRemoved: detachedTokenRemoved, reattachedCapability: reattached.modelProxy?.capabilityId },
     credentialAssign: { provider: 'openrouter', credentialId: 'openrouter-team', tokenPreserved: true },
     openCodeConfig: 'generated',
+    capabilityRecovery: {
+      previousCapabilityId: capabilityBeforeRecovery,
+      currentCapabilityId: capabilityAfterRecovery,
+      autoReissued: true,
+    },
     openCodeJsoncMerge: 'comments-preserved',
     providerPath: '/inference/go/openai/v1',
     openCodeGoSessionHeader: 'session-e2e-stable',
