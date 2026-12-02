@@ -75,9 +75,9 @@ Tasks 与 Events 合并为一级 `History` 双 tab：
 
 ```text
 release: https://github.com/pancong0711/she/releases/tag/v0.7.74-companion.1
-code:    pending
-CI:      pending
-Pages:   pending
+code:    29a71e2
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
 ```
 
 ## 发布产物
