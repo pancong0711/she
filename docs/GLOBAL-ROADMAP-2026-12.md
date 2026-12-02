@@ -2,7 +2,7 @@
 
 > 日期：2026-12-01
 > 当前发布基线：Companion `0.7.70` / Core `0.3.49`
-> 当前质量基线：70 test files / 340 tests；real rootless Docker E2E
+> 当前质量基线：70 test files / 340 tests + core bundle start smoke；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 
 ## 1. 当前项目判断

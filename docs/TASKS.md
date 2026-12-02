@@ -142,6 +142,7 @@
 | T8.13 | Unix socket 长路径安全预算与确定性短路径 fallback | T8.11 | [x] | Agent tunnel + control/broker/model-proxy runtime socket；长 dataRoot real-Docker E2E |
 | T8.14 | model-proxy path prefix 边界匹配加固 | T5.3 | [x] | `/v1evil` 不匹配 `/v1`；HTTP 负例测试 |
 | T8.15 | model-proxy capability TTL 与自动续期 | T5.3/T8.13 | [x] | 默认 30 天；start/health/repair/chat resolve 自动 reissue；token 原子替换；过期告警视图 |
+| T7.9 | Core bundle ESM/CJS runtime smoke gate | T7.4 | [x] | build:core 启动 control-plane+broker 并做 socket health；捕获 dynamic require 回归 |
 
 ## 当前执行记录
 
@@ -347,3 +348,4 @@
 - 2026-12-02：修复真实 Chat/Task `invalid or expired proxy capability`。根因是 model-proxy capability 默认 TTL 仅 1 小时且过期后不会自动恢复。T8.15：默认 TTL 提升到 30 天；capability rotate 同时续期；broker 在 start/restart/health/repair、control-plane 在 sandbox agent resolve 时检查 expiry，进入续期窗口或已过期时通过 admin API reissue、原子替换 sidecar-only token、撤销旧 capability、更新 registry/audit；`SandboxView.modelProxy.expiresAt` 与 PWA 卡片显示到期时间；真实 Docker E2E 通过 revocation 模拟过期并验证健康检查自动 reissue。Vitest 69 files / 331 tests。
 - 2026-12-02：完成 T6.17/T6.18/T6.19。Chat 改为 Topic 内多 AgentSession 模型：顶部列出同 Topic 不同 Agent 的 session 并以稳定色相区分，点击 session 加载独立 transcript，未读事件只标记不混入当前消息；Topic 页面 session 卡片可直接“进入会话”。新增 durable `task.user_message` 事件与 `GET /v1/sessions/:id/messages` transcript 投影；OpenCode adapter 增加 real-time form 轮询、`interaction-request` 事件和 `POST /v1/sessions/:id/interactions/:id/reply` 回复链路；修复复用 session 时 stale outcome 导致提前 turn-end 的竞态。Tasks/Events 合并为 History 双 tab，保留 #/tasks/:id 与 #/events 深链。新增 `docs/CHAT-TOPIC-SESSIONS.md`。
 - 2026-12-02：完成 T6.20。Chat transcript 增加 `historyClearedAt` 投影边界：`DELETE /v1/sessions/:id/messages` 与 `DELETE /v1/topics/:id/messages` 只清空 Chat 展示，不删除 Task/Event/Artifact 审计历史；Chat/Topics 增加二次确认清空按钮。Chat 消息窗口默认滚动到最新，用户上拉后停止自动跟随并显示“跳到最新消息”。新增 Topic/Session management service、transcript filtering、route/client 测试。
+- 2026-12-02：修复 Core `0.3.53`/`0.3.54` 无法从 `0.3.49` 升级的启动失败。根因是 dsh YAML 合并引入的 CJS `yaml` 包被 esbuild 打进 ESM bundle 后触发 `Dynamic require of "process" is not supported`，broker 启动即退出，companion health check 超时并回滚。Core bundle 构建增加 `createRequire` ESM banner，并新增 `scripts/smoke-core-bundle.mjs`：`build:core` 现在会实际启动 control-plane+broker，校验两个 UDS health 与版本。已实测 `0.3.49` 数据目录升级到 `0.3.55` 后 health 正常。

@@ -21,12 +21,18 @@ pnpm build
 rm -rf "$STAGE" "$ARCHIVE"
 mkdir -p "$STAGE"
 
+# esbuild's ESM output needs a real CommonJS require shim for bundled CJS
+# dependencies (notably `yaml` used by the dsh profile merger).
+ESBUILD_ESM_BANNER='import { createRequire as __sheCreateRequire } from "node:module"; const require = __sheCreateRequire(import.meta.url);'
+
 pnpm exec esbuild apps/control-plane/src/main.ts \
   --bundle --platform=node --format=esm --target=node22 \
+  --banner:js="$ESBUILD_ESM_BANNER" \
   --outfile="$STAGE/control-plane.mjs"
 
 pnpm exec esbuild apps/broker/src/main.ts \
   --bundle --platform=node --format=esm --target=node22 \
+  --banner:js="$ESBUILD_ESM_BANNER" \
   --outfile="$STAGE/broker.mjs"
 
 cp run-core.mjs run-core.sh run-core.cmd LICENSE "$STAGE/"
@@ -52,6 +58,7 @@ chmod 0755 "$STAGE/run-core.sh" "$STAGE/run-core.mjs"
 
 tar -czf "$ARCHIVE" -C "$OUT_DIR" "she-core-$VERSION"
 node scripts/release-manifest.mjs --root "$ROOT" --bundle "$ARCHIVE" --out "$OUT_DIR/release-manifest.json"
+node scripts/smoke-core-bundle.mjs "$STAGE"
 
 echo
 echo "Built core bundle:"
