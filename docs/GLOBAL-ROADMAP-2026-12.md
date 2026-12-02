@@ -2,7 +2,7 @@
 
 > 日期：2026-12-01
 > 当前发布基线：Companion `0.7.70` / Core `0.3.49`
-> 当前质量基线：70 test files / 337 tests；real rootless Docker E2E
+> 当前质量基线：70 test files / 340 tests；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 
 ## 1. 当前项目判断
@@ -84,6 +84,7 @@ PWA / CLI / Gateway
 - 全局审核修复：Unix socket 长路径 deterministic short fallback、runtimeDir 短路径选择、model-proxy path prefix 边界匹配。
 - model-proxy capability 默认 30 天 TTL、rotate 续期、start/health/repair/task-resolve 自动 reissue 与 PWA expiry 可见性。
 - Topic-centric Chat：多 AgentSession 独立 transcript、颜色区分、per-session 并发、interactive form 回复、stale OpenCode outcome 修复、Tasks/Events 合并 History。
+- Chat 历史清空边界（仅隐藏 transcript，不删除审计历史）与最新消息自动滚动/上拉阅读体验。
 
 后续：
 

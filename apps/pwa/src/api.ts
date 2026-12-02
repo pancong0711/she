@@ -46,6 +46,7 @@ export type {
   SandboxView,
   TopicConcurrencyPolicyView,
   CancelTaskRequest,
+  ClearTopicHistoryResultView,
   CreateScheduleRequest,
   RetryTaskRequest,
   ScheduleDetailView,

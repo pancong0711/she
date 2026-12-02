@@ -63,6 +63,8 @@ export class SessionTranscriptService {
       .sort((left, right) => left.seq - right.seq)
     const selectedTasks = allTasks.slice(-limit)
     const messages: MutableSessionMessage[] = []
+    const clearedAt = Number(session.metadata?.historyClearedAt)
+    const clearBoundary = Number.isSafeInteger(clearedAt) && clearedAt > 0 ? clearedAt : 0
 
     for (const task of selectedTasks) {
       const taskEvents = await this.deps.events.listByAggregate('task', task.id, 10_000)
@@ -70,6 +72,7 @@ export class SessionTranscriptService {
       let assistantText = ''
       let assistantAt: number | undefined
       for (const stored of taskEvents) {
+        if (clearBoundary > 0 && stored.event.occurredAt <= clearBoundary) continue
         const payload = eventPayload(stored.event.payload)
         if (stored.event.type === 'task.user_message') {
           const text = typeof payload.text === 'string' ? payload.text : ''
@@ -178,10 +181,15 @@ export class SessionTranscriptService {
     }
 
     messages.sort((left, right) => left.at - right.at)
+    const activeStatuses = new Set<Task['status']>(['queued', 'dispatching', 'submitted', 'running'])
+    const visibleMessages = clearBoundary === 0 ? messages : messages.filter(message => message.at > clearBoundary)
+    const visibleTasks = clearBoundary === 0
+      ? selectedTasks
+      : selectedTasks.filter(task => activeStatuses.has(task.status) || task.updatedAt > clearBoundary || task.createdAt > clearBoundary)
     return {
       session: topicSessionView(session),
-      messages: messages as unknown as readonly SessionMessageView[],
-      tasks: selectedTasks.map(topicTaskView),
+      messages: visibleMessages as unknown as readonly SessionMessageView[],
+      tasks: visibleTasks.map(topicTaskView),
     }
   }
 }

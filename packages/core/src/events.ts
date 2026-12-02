@@ -75,6 +75,18 @@ export interface AgentSessionChangedPayload {
   readonly state: string
 }
 
+export interface AgentSessionHistoryClearedPayload {
+  readonly sessionId: string
+  readonly topicId: string
+  readonly clearedAt: number
+}
+
+export interface TopicHistoryClearedPayload {
+  readonly topicId: string
+  readonly clearedAt: number
+  readonly sessionIds: readonly string[]
+}
+
 export interface TaskAgentEventPayload {
   readonly taskId: string
   readonly topicId: string
@@ -133,6 +145,8 @@ export type TopicEvent =
   | DomainEvent<'topic.updated', TopicUpdatedPayload>
   | DomainEvent<'conversation_binding.changed', ConversationBindingChangedPayload>
   | DomainEvent<'agent_session.changed', AgentSessionChangedPayload>
+  | DomainEvent<'agent_session.history_cleared', AgentSessionHistoryClearedPayload>
+  | DomainEvent<'topic.history_cleared', TopicHistoryClearedPayload>
 export type ArtifactEvent = DomainEvent<'artifact.created', ArtifactCreatedPayload>
 export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>

@@ -107,6 +107,7 @@
 | T6.17 | Topic 与 Chat 会话模型整合：多 AgentSession 列表、颜色区分、session transcript 与切换隔离 | T6.3/T6.6 | [x] | 不同 session 独立消息；同 session 串行、不同 session per-session 并行；Topic 可直接进入 session |
 | T6.18 | Agent interactive question / form 实时转发与回复 | T6.17/T8.11 | [x] | OpenCode question form → Gateway interaction.requested → PWA reply → 同一 turn 继续 |
 | T6.19 | Tasks 与 Events 合并为 History | T6.3 | [x] | Tasks/Events 双 tab；深链兼容 |
+| T6.20 | Topic/Session Chat 历史清空与最新消息滚动 | T6.17 | [x] | 清空仅隐藏 transcript；Task/Event/Artifact 保留；默认滚到最新、上拉阅读历史 |
 | T6.4f | Packages 依赖目录与缺失依赖安装指引 | T6.4e | [x] | requirement/用途/状态/安装命令/官方文档；不自动执行系统安装 |
 
 ## M7 Companion / Core 分层与自更新
@@ -345,3 +346,4 @@
 - 2026-12-02：完成全局代码/功能/结构审核，报告见 `docs/CODE-AUDIT-2026-12-02.md`。修复 T8.13：为 Agent HTTP UDS、control-plane、broker 和 model-proxy host socket 增加 100-byte 安全预算、确定性短路径 fallback（`<shortRoot>/<sha256(sandboxRoot)[:20]>/agent.sock`）、`SHE_AGENT_SOCKET_DIR` override、destroy 清理与 fail-closed 错误；真实 rootless Docker 使用 >100-byte dataRoot 验证 `/api/info` UDS 仍可用。修复 T8.14：model-proxy path prefix 改为路径边界匹配，阻止 `/v1` prefix 匹配 `/v1evil`。新增/更新 socket、config、proxy 单测与 E2E。
 - 2026-12-02：修复真实 Chat/Task `invalid or expired proxy capability`。根因是 model-proxy capability 默认 TTL 仅 1 小时且过期后不会自动恢复。T8.15：默认 TTL 提升到 30 天；capability rotate 同时续期；broker 在 start/restart/health/repair、control-plane 在 sandbox agent resolve 时检查 expiry，进入续期窗口或已过期时通过 admin API reissue、原子替换 sidecar-only token、撤销旧 capability、更新 registry/audit；`SandboxView.modelProxy.expiresAt` 与 PWA 卡片显示到期时间；真实 Docker E2E 通过 revocation 模拟过期并验证健康检查自动 reissue。Vitest 69 files / 331 tests。
 - 2026-12-02：完成 T6.17/T6.18/T6.19。Chat 改为 Topic 内多 AgentSession 模型：顶部列出同 Topic 不同 Agent 的 session 并以稳定色相区分，点击 session 加载独立 transcript，未读事件只标记不混入当前消息；Topic 页面 session 卡片可直接“进入会话”。新增 durable `task.user_message` 事件与 `GET /v1/sessions/:id/messages` transcript 投影；OpenCode adapter 增加 real-time form 轮询、`interaction-request` 事件和 `POST /v1/sessions/:id/interactions/:id/reply` 回复链路；修复复用 session 时 stale outcome 导致提前 turn-end 的竞态。Tasks/Events 合并为 History 双 tab，保留 #/tasks/:id 与 #/events 深链。新增 `docs/CHAT-TOPIC-SESSIONS.md`。
+- 2026-12-02：完成 T6.20。Chat transcript 增加 `historyClearedAt` 投影边界：`DELETE /v1/sessions/:id/messages` 与 `DELETE /v1/topics/:id/messages` 只清空 Chat 展示，不删除 Task/Event/Artifact 审计历史；Chat/Topics 增加二次确认清空按钮。Chat 消息窗口默认滚动到最新，用户上拉后停止自动跟随并显示“跳到最新消息”。新增 Topic/Session management service、transcript filtering、route/client 测试。

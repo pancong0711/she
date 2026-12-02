@@ -32,6 +32,7 @@ import type {
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  ClearTopicHistoryResultView,
   CreateScheduleRequest,
   ScheduleDetailView,
   ScheduleRunView,
@@ -98,6 +99,7 @@ export interface TopicQueryHandlers {
   createSession(topicId: string, input: CreateAgentSessionRequest): Promise<AgentSessionView>
   resumeSession(sessionId: string): Promise<AgentSessionView>
   closeSession(sessionId: string): Promise<AgentSessionView>
+  clearTopicHistory?(topicId: string): Promise<ClearTopicHistoryResultView | undefined>
 }
 
 export interface AgentTaskManagementHandlers {
@@ -117,6 +119,7 @@ export interface AgentTaskManagementHandlers {
     interactionId: string,
     input: ReplySessionInteractionRequest,
   ): Promise<{ readonly replied: true }>
+  clearSessionHistory?(sessionId: string): Promise<AgentSessionView | undefined>
 }
 
 export interface ScheduleManagementHandlers {

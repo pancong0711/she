@@ -52,6 +52,8 @@ export interface AgentSessionView {
   readonly lastActivityAt?: number
   readonly createdAt: number
   readonly updatedAt: number
+  /** Chat transcript projection hides messages at or before this epoch ms. */
+  readonly historyClearedAt?: number
   readonly metadata?: Readonly<Record<string, string>>
 }
 
@@ -83,6 +85,12 @@ export interface SessionTranscriptView {
 
 export interface ReplySessionInteractionRequest {
   readonly answer: import('./agent.js').AgentInteractionAnswer
+}
+
+export interface ClearTopicHistoryResultView {
+  readonly topicId: string
+  readonly clearedAt: number
+  readonly sessions: readonly AgentSessionView[]
 }
 
 export interface TopicAgentSessionPreferenceView {

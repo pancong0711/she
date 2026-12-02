@@ -124,6 +124,24 @@ describe('TopicManagementService', () => {
     await expect(service.closeSession(busy.id)).rejects.toMatchObject({ code: 'invalid_transition' })
   })
 
+  it('clears Chat history markers without deleting tasks, events or session identity', async () => {
+    const { service, sessions, events } = harness()
+    const topic = await service.createTopic({ title: 'History project', workspaceKey: 'default' })
+    const one = await service.createSession(topic.id, { agentId: 'opencode', metadata: { keep: 'value' } })
+    const two = await service.createSession(topic.id, { agentId: 'qwen' })
+    const cleared = await service.clearSessionHistory(one.id)
+    expect(cleared.metadata).toMatchObject({ keep: 'value' })
+    expect(Number(cleared.metadata?.historyClearedAt)).toBeGreaterThan(0)
+    expect((await sessions.get(one.id))?.state).toBe('idle')
+    const topicCleared = await service.clearTopicHistory(topic.id)
+    expect(topicCleared.sessions).toHaveLength(2)
+    expect(topicCleared.sessions.every(session => Number(session.metadata?.historyClearedAt) > 0)).toBe(true)
+    const eventTypes = (await events.readAfter(null)).events.map(event => event.event.type)
+    expect(eventTypes).toContain('agent_session.history_cleared')
+    expect(eventTypes).toContain('topic.history_cleared')
+    expect(await sessions.get(two.id)).toBeDefined()
+  })
+
   it('validates required fields and unknown topic/session ids', async () => {
     const { service } = harness()
     await expect(service.createTopic({ title: ' ', workspaceKey: 'default' }))

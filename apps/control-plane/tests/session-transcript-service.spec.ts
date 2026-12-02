@@ -96,6 +96,41 @@ describe('SessionTranscriptService', () => {
     })
   })
 
+  it('hides messages at or before the session history clear boundary while preserving task history', async () => {
+    const sessions = new InMemoryAgentSessionRepository()
+    const tasks = new InMemoryTaskRepository()
+    const events = new InMemoryEventStore()
+    await sessions.save({
+      id: 'session-1', topicId: 'topic-1', agentId: 'sandbox:sbx-test:opencode', adapterId: 'opencode',
+      sandboxName: 'sbx-test', workspaceKey: 'workspace', externalSessionId: 'ses-oc-1',
+      state: 'idle', createdAt: 1_000, updatedAt: 5_000,
+      metadata: { historyClearedAt: '3000' },
+    })
+    await tasks.save(task())
+    await events.append([
+      {
+        eventId: 'evt-old-user', aggregateType: 'task', aggregateId: 'task-1', type: 'task.user_message', occurredAt: 2_000,
+        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', text: 'old message' },
+      },
+      {
+        eventId: 'evt-old-text', aggregateType: 'task', aggregateId: 'task-1', type: 'task.agent_event', occurredAt: 2_100,
+        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', event: { kind: 'text-delta', text: 'old answer' } },
+      },
+      {
+        eventId: 'evt-new-user', aggregateType: 'task', aggregateId: 'task-1', type: 'task.user_message', occurredAt: 3_100,
+        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', text: 'new message' },
+      },
+      {
+        eventId: 'evt-new-text', aggregateType: 'task', aggregateId: 'task-1', type: 'task.agent_event', occurredAt: 3_200,
+        payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', event: { kind: 'text-delta', text: 'new answer' } },
+      },
+    ])
+    const transcript = await new SessionTranscriptService({ sessions, tasks, events }).get('session-1')
+    expect(transcript?.messages.map(message => message.text)).toEqual(['new message', 'new answer', '任务完成'])
+    expect(JSON.stringify(transcript)).not.toContain('old message')
+    expect(transcript?.tasks).toHaveLength(1)
+  })
+
   it('marks a replied interaction as resolved while the task is still running', async () => {
     const sessions = new InMemoryAgentSessionRepository()
     const tasks = new InMemoryTaskRepository()

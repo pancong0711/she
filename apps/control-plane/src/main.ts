@@ -473,6 +473,14 @@ async function main(): Promise<void> {
       topicSessionView(await topicManagement.createSession(topicId, input)),
     resumeSession: async (sessionId: string) => topicSessionView(await topicManagement.resumeSession(sessionId)),
     closeSession: async (sessionId: string) => topicSessionView(await topicManagement.closeSession(sessionId)),
+    clearTopicHistory: async (topicId: string) => {
+      const cleared = await topicManagement.clearTopicHistory(topicId)
+      return {
+        topicId: cleared.topic.id,
+        clearedAt: cleared.clearedAt,
+        sessions: cleared.sessions.map(topicSessionView),
+      }
+    },
   }
   const agentTasks = {
     listAgents: () => agentRuntime.list(),
@@ -499,6 +507,11 @@ async function main(): Promise<void> {
     getSessionTranscript: (sessionId: string, limit?: number) => sessionTranscript.get(sessionId, {
       ...(limit === undefined ? {} : { limit }),
     }),
+    clearSessionHistory: async (sessionId: string) => {
+      const session = await store.agentSessions.get(sessionId)
+      if (session === undefined) return undefined
+      return topicSessionView(await topicManagement.clearSessionHistory(sessionId))
+    },
     replySessionInteraction: async (sessionId: string, interactionId: string, input: { readonly answer: Readonly<Record<string, string | readonly string[]>> }) => {
       const session = await store.agentSessions.get(sessionId)
       if (session === undefined) throw new Error(`agent session not found: ${sessionId}`)

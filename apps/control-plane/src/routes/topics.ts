@@ -5,6 +5,7 @@ import type {
   ConversationBindingView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
+  ClearTopicHistoryResultView,
   CreateTopicRequest,
   TopicDetailView,
   TopicSummaryView,
@@ -34,6 +35,7 @@ export interface TopicRouteHandlers {
   createSession(topicId: string, input: CreateAgentSessionRequest): Promise<AgentSessionView>
   resumeSession(sessionId: string): Promise<AgentSessionView>
   closeSession(sessionId: string): Promise<AgentSessionView>
+  clearTopicHistory?(topicId: string): Promise<ClearTopicHistoryResultView | undefined>
 }
 
 export async function handleTopicRoutes(context: RouteContext, handlers: TopicRouteHandlers | undefined): Promise<boolean> {
@@ -102,6 +104,22 @@ export async function handleTopicRoutes(context: RouteContext, handlers: TopicRo
     }
     try {
       jsonWrite(response, 200, resultOk(await handlers.archiveTopic(decodeURIComponent(archiveMatch[1] ?? ''))))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const topicHistoryMatch = /^\/v1\/topics\/([^/]+)\/messages$/.exec(url.pathname)
+  if (request.method === 'DELETE' && topicHistoryMatch !== null) {
+    if (handlers?.clearTopicHistory === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'topic history management is not configured')))
+      return true
+    }
+    try {
+      const result = await handlers.clearTopicHistory(decodeURIComponent(topicHistoryMatch[1] ?? ''))
+      if (result === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'topic not found')))
+      else jsonWrite(response, 200, resultOk(result))
     } catch (error) {
       writeError(error)
     }

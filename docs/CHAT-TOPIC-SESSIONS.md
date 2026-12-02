@@ -141,6 +141,33 @@ OpenCode 复用 session 时，新 prompt 刚提交、执行尚未开始时，短
 
 同时只读取 prompt user message 之后的 assistant 内容，避免把上一轮文本重复到新回合。
 
+## 6.1 清空 Chat 历史
+
+Chat 的“清空历史”不是删除 Task/Event 审计数据，而是写入一个每个 session 独立的
+transcript 投影边界：
+
+```text
+AgentSession.metadata.historyClearedAt = epochMs
+```
+
+- `DELETE /v1/sessions/:id/messages`：清空一个 session 的 Chat 投影；
+- `DELETE /v1/topics/:id/messages`：对该 Topic 下所有 session 设置清空边界；
+- 清空后 transcript 只显示 `occurredAt > historyClearedAt` 的事件；
+- Task、Event、Artifact、AgentSession、sandbox 和 registry 均保留；
+- History 页面仍可查看完整 Task/Event 历史；
+- Topic/Session 页面与 Chat 都提供二次确认的清空按钮。
+
+清空后的 session 仍可继续发送消息；新事件按正常方式进入 transcript。
+
+## 6.2 消息滚动
+
+Chat 消息窗口默认定位到最新消息：
+
+- 打开/切换 session 后滚动到底部；
+- 用户位于底部附近时，新消息和流式 delta 自动跟随；
+- 用户向上滚动阅读历史时，停止自动跟随并显示“跳到最新消息”按钮；
+- 点击按钮或滚回底部后恢复自动跟随。
+
 ## 7. Verification
 
 ```sh

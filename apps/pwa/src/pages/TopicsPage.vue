@@ -3,6 +3,8 @@ import { onMounted, ref, watch } from 'vue'
 import type { AgentSessionView, ConversationBindingView, GatewayTaskSnapshot, TopicConcurrencyPolicyView, TopicDetailView, TopicSummaryView } from '../api'
 import {
   archiveTopic,
+  clearSessionHistory,
+  clearTopicHistory,
   closeAgentSession,
   createAgentSession,
   createConversationBinding,
@@ -295,6 +297,38 @@ async function changeSessionState(session: AgentSessionView, action: 'resume' | 
   }
 }
 
+async function clearSessionHistoryAction(session: AgentSessionView): Promise<void> {
+  if (sessionBusy.value) return
+  if (!window.confirm(`清空 ${session.id} 的 Chat 历史？Task/Event/Artifact 与审计记录不会删除。`)) return
+  sessionBusy.value = true
+  sessionError.value = ''
+  try {
+    await clearSessionHistory(session.id)
+    if (selected.value !== null) await openTopic(selected.value.id)
+    mutationMessage.value = `已清空 ${session.id} 的 Chat 历史；底层历史仍保留。`
+  } catch (cause) {
+    sessionError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sessionBusy.value = false
+  }
+}
+
+async function clearTopicHistoryAction(): Promise<void> {
+  if (selected.value === null || sessionBusy.value) return
+  if (!window.confirm(`清空 ${selected.value.title} 下所有 session 的 Chat 历史？Task/Event/Artifact 与审计记录不会删除。`)) return
+  sessionBusy.value = true
+  sessionError.value = ''
+  try {
+    await clearTopicHistory(selected.value.id)
+    await openTopic(selected.value.id)
+    mutationMessage.value = '已清空本 Topic 的 Chat 历史；底层历史仍保留在 History。'
+  } catch (cause) {
+    sessionError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sessionBusy.value = false
+  }
+}
+
 function openTopicTask(task: GatewayTaskSnapshot): void {
   emit('openTask', task.taskId)
 }
@@ -390,6 +424,7 @@ watch(() => props.initialTopicId, topicId => {
             <button v-if="selected.status === 'active'" class="secondary" @click="setStatus('paused')">暂停</button>
             <button class="secondary" :disabled="selected.status === 'archived'" @click="setStatus('archived')">归档</button>
             <button class="primary" @click="$emit('openChat', selected.id)">在 Chat 中继续</button>
+            <button class="secondary danger" :disabled="sessionBusy" @click="clearTopicHistoryAction">清空聊天历史</button>
             <button class="secondary" @click="closeTopic">关闭详情</button>
           </div>
         </div>
@@ -461,6 +496,7 @@ watch(() => props.initialTopicId, topicId => {
                   </small>
                 </div>
                 <button class="primary" @click="$emit('openChat', selected.id, session.id)">进入会话</button>
+                <button class="secondary" :disabled="sessionBusy" @click="clearSessionHistoryAction(session)">清空历史</button>
                 <button v-if="session.state === 'closed' || session.state === 'failed'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'resume')">恢复</button>
                 <button v-if="session.state !== 'closed' && session.state !== 'busy' && session.state !== 'starting'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'close')">关闭</button>
               </li>

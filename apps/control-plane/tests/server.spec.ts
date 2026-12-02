@@ -162,6 +162,13 @@ async function harness() {
     async closeSession(sessionId: string) {
       return { ...topicDetail.sessions[0]!, id: sessionId, state: 'closed' as const }
     },
+    async clearTopicHistory(topicId: string) {
+      return {
+        topicId,
+        clearedAt: 1_700_000_000_000,
+        sessions: topicDetail.sessions.map(session => ({ ...session, historyClearedAt: 1_700_000_000_000 })),
+      }
+    },
   }
   const server = new ControlPlaneServer({
     socketPath,
@@ -250,6 +257,9 @@ async function harness() {
         }
       },
       async replySessionInteraction() { return { replied: true as const } },
+      async clearSessionHistory(sessionId: string) {
+        return { ...topicDetail.sessions[0]!, id: sessionId, historyClearedAt: 1_700_000_000_000 }
+      },
     },
     schedules: {
       async listSchedules() {
@@ -472,6 +482,18 @@ describe('control-plane gateway.v1 server', () => {
     })
     await expect(client.replySessionInteraction('session-1', 'frm-1', { answer: { q0: 'Yes' } }))
       .resolves.toEqual({ replied: true })
+  })
+
+  it('clears session and topic Chat history markers through the client', async () => {
+    const { client } = await harness()
+    await expect(client.clearSessionHistory('session-1')).resolves.toMatchObject({
+      id: 'session-1', historyClearedAt: 1_700_000_000_000,
+    })
+    await expect(client.clearTopicHistory('topic-1')).resolves.toMatchObject({
+      topicId: 'topic-1',
+      clearedAt: 1_700_000_000_000,
+      sessions: [{ historyClearedAt: 1_700_000_000_000 }],
+    })
   })
 
   it('writes topics, bindings and sessions through the management API', async () => {

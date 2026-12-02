@@ -4,6 +4,7 @@ import type {
   AgentDiagnosticsView,
   AgentInstanceView,
   AgentSessionView,
+  ClearTopicHistoryResultView,
   ReplySessionInteractionRequest,
   SessionTranscriptView,
   UpdateAgentRegistrationRequest,
@@ -26,6 +27,7 @@ export interface AgentRouteHandlers {
     interactionId: string,
     input: ReplySessionInteractionRequest,
   ): Promise<{ readonly replied: true }>
+  clearSessionHistory?(sessionId: string): Promise<AgentSessionView | undefined>
 }
 
 export async function handleAgentRoutes(context: RouteContext, handlers: AgentRouteHandlers | undefined): Promise<boolean> {
@@ -132,6 +134,22 @@ export async function handleAgentRoutes(context: RouteContext, handlers: AgentRo
       const transcript = await handlers.getSessionTranscript(decodeURIComponent(transcriptMatch[1] ?? ''), limit)
       if (transcript === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent session not found')))
       else jsonWrite(response, 200, resultOk(transcript))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const clearMessagesMatch = /^\/v1\/sessions\/([^/]+)\/messages$/.exec(url.pathname)
+  if (request.method === 'DELETE' && clearMessagesMatch !== null) {
+    if (handlers?.clearSessionHistory === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'session history management is not configured')))
+      return true
+    }
+    try {
+      const session = await handlers.clearSessionHistory(decodeURIComponent(clearMessagesMatch[1] ?? ''))
+      if (session === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent session not found')))
+      else jsonWrite(response, 200, resultOk(session))
     } catch (error) {
       writeError(error)
     }

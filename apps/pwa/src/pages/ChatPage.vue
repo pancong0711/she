@@ -12,6 +12,8 @@ import type {
 } from '../api'
 import {
   artifactDownloadUrl,
+  clearSessionHistory,
+  clearTopicHistory,
   loadAgentDiagnostics,
   loadAgentRegistry,
   loadAgentSessions,
@@ -89,6 +91,9 @@ const transcriptLoading = ref(false)
 const unreadBySession = ref<Record<string, number>>({})
 const taskSessionIds = new Map<string, string>()
 const streamMessageByTask = new Map<string, string>()
+const messagesEl = ref<HTMLElement | null>(null)
+const stickToBottom = ref(true)
+const showJumpToLatest = ref(false)
 let autoSelectSession = true
 
 const diagnostics = ref<AgentDiagnosticsView | null>(null)
@@ -124,6 +129,24 @@ function appendDelta(text: string, task?: string): void {
     return
   }
   message.text += text
+}
+
+async function scrollToLatest(force = false): Promise<void> {
+  await nextTick()
+  const element = messagesEl.value
+  if (element === null) return
+  if (!force && !stickToBottom.value) return
+  element.scrollTop = element.scrollHeight
+  stickToBottom.value = true
+  showJumpToLatest.value = false
+}
+
+function onMessagesScroll(): void {
+  const element = messagesEl.value
+  if (element === null) return
+  const distance = element.scrollHeight - element.scrollTop - element.clientHeight
+  stickToBottom.value = distance < 80
+  showJumpToLatest.value = distance >= 80
 }
 
 function sessionHue(sessionId: string): number {
@@ -209,11 +232,44 @@ async function loadTranscript(sessionId: string): Promise<void> {
     if (latestTask !== undefined) await refreshArtifacts(latestTask.taskId)
     else artifacts.value = []
     clearUnread(sessionId)
+    stickToBottom.value = true
+    showJumpToLatest.value = false
+    await scrollToLatest(true)
   } catch (cause) {
     messages.value = []
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     transcriptLoading.value = false
+  }
+}
+
+async function clearCurrentSessionHistory(): Promise<void> {
+  if (selectedSessionId.value === '') return
+  if (!window.confirm('清空当前 session 的 Chat 历史？Task、Event、Artifact 和审计记录不会删除，History 页面仍可查看。')) return
+  try {
+    await clearSessionHistory(selectedSessionId.value)
+    await loadTranscript(selectedSessionId.value)
+    await loadSessions(false)
+    append('system', '当前 session 的 Chat 历史已清空；底层 Task/Event 历史仍保留。')
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function clearCurrentTopicHistory(): Promise<void> {
+  if (activeTopicId.value === '') return
+  if (!window.confirm('清空当前 Topic 下所有 session 的 Chat 历史？Task、Event、Artifact 和审计记录不会删除。')) return
+  try {
+    const result = await clearTopicHistory(activeTopicId.value)
+    sessions.value = result.sessions
+    messages.value = []
+    artifacts.value = []
+    taskId.value = null
+    append('system', `本 Topic 的 Chat 历史已清空（${result.sessions.length} 个 session）；底层历史仍保留在 History。`)
+    stickToBottom.value = true
+    await scrollToLatest(true)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
 
@@ -613,6 +669,11 @@ watch(() => props.initialSessionId, sessionId => {
 })
 watch(() => props.initialPrompt, applyInitialPrompt)
 
+watch(
+  () => messages.value.map(message => `${message.id}:${message.text.length}:${message.status ?? ''}`).join('|'),
+  () => { void scrollToLatest() },
+)
+
 onMounted(() => {
   eventAbortController = new AbortController()
   void refreshRegistry(props.initialAgentId).then(applyInitialPrompt)
@@ -648,6 +709,7 @@ onBeforeUnmount(() => eventAbortController?.abort())
           <div class="job-actions">
             <button class="secondary" :disabled="sessionsLoading" @click="startNewSession">＋ 新建 session</button>
             <button class="secondary" :disabled="sessionsLoading" @click="loadSessions(false)">刷新</button>
+            <button class="secondary danger" @click="clearCurrentTopicHistory">清空 Topic 聊天历史</button>
           </div>
         </div>
         <p v-if="activeTopicPolicy === 'serial'" class="warn-text small-note">
@@ -707,6 +769,7 @@ onBeforeUnmount(() => eventAbortController?.abort())
           <button class="secondary" :disabled="selectedAgentId === '' || diagnosticsLoading" @click="openModelSettings">
             {{ diagnosticsLoading ? '读取模型…' : '模型与 effort' }}
           </button>
+          <button v-if="selectedSessionId" class="secondary danger" @click="clearCurrentSessionHistory">清空当前会话历史</button>
         </div>
         <p v-if="agentRegistryError" class="error-text">{{ agentRegistryError }}</p>
         <p class="muted small-note">
@@ -746,7 +809,7 @@ onBeforeUnmount(() => eventAbortController?.abort())
         <button class="secondary" @click="$emit('openAgents')">打开 Agents 查看 OpenCode 状态</button>
       </div>
       <p v-if="transcriptLoading" class="muted small-note">正在加载 session transcript…</p>
-      <div class="chat-messages">
+      <div ref="messagesEl" class="chat-messages" @scroll.passive="onMessagesScroll">
         <p v-if="messages.length === 0" class="muted">
           先选择执行 Agent 和 AgentSession，再在下方输入任务。SHE 会写入 topic/task target，并按所选 sandbox agent 执行。
         </p>
@@ -792,6 +855,7 @@ onBeforeUnmount(() => eventAbortController?.abort())
           </div>
         </div>
       </div>
+      <button v-if="showJumpToLatest" class="secondary chat-jump-latest" @click="scrollToLatest(true)">↓ 跳到最新消息</button>
       <div v-if="artifacts.length > 0" class="chat-artifacts">
         <div class="section-head">
           <h3>报告与产物</h3>

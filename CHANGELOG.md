@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added per-session and per-topic Chat history clearing via transcript clear boundaries (`historyClearedAt`), preserving immutable Task/Event/Artifact audit history; Chat now opens at the latest message, follows live updates while near the bottom, and offers a jump-to-latest control when the user scrolls up to read history.
 - Added topic-centric multi-AgentSession Chat: color-coded session switcher, isolated server-side session transcripts, per-session concurrency guidance, durable `task.user_message` events, unread routing for background sessions, Tasks/Events merged into a History workspace, and OpenCode interactive question/form forwarding with `interaction.requested` events plus reply API. Also fixed stale reused-session outcomes that prematurely completed OpenCode turns before the new prompt or question appeared.
 - Added Unix socket path-budget hardening and deterministic short-path fallbacks for Agent HTTP tunnels and control/broker/model-proxy runtime sockets, with real-Docker long-dataRoot verification; hardened model-proxy path-prefix matching so `/v1` cannot authorize `/v1evil`. Global audit recorded in `docs/CODE-AUDIT-2026-12-02.md`.
 - Added dsh headless model-proxy support: comment-preserving YAML merge of `llm-pi-ai.providers.she-proxy` and a managed default model without replacing user providers, dsh diagnostics for the profile patch, a real-Docker `dsh --profile headless` smoke through the sidecar, and main-container `/tmp` exec support required by dsh's native-addon loader.

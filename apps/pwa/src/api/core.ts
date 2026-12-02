@@ -7,6 +7,7 @@ import type {
   AgentSessionView,
   ArtifactListItem,
   CancelTaskRequest,
+  ClearTopicHistoryResultView,
   ConversationBindingView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
@@ -182,6 +183,14 @@ export async function loadAgentDiagnostics(agentId: string, signal?: AbortSignal
 
 export async function loadSessionTranscript(sessionId: string, limit = 200, signal?: AbortSignal): Promise<SessionTranscriptView> {
   return await getResult<SessionTranscriptView>(`/v1/sessions/${encodeURIComponent(sessionId)}/messages?limit=${String(limit)}`, signal)
+}
+
+export async function clearSessionHistory(sessionId: string): Promise<AgentSessionView> {
+  return await mutateResult<AgentSessionView>('DELETE', `/v1/sessions/${encodeURIComponent(sessionId)}/messages`)
+}
+
+export async function clearTopicHistory(topicId: string): Promise<ClearTopicHistoryResultView> {
+  return await mutateResult<ClearTopicHistoryResultView>('DELETE', `/v1/topics/${encodeURIComponent(topicId)}/messages`)
 }
 
 export async function replySessionInteraction(

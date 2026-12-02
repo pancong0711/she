@@ -89,6 +89,10 @@ export function topicSessionView(session: AgentSession): AgentSessionView {
     ...(session.lastActivityAt === undefined ? {} : { lastActivityAt: session.lastActivityAt }),
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
+    ...(() => {
+      const clearedAt = Number(session.metadata?.historyClearedAt)
+      return Number.isSafeInteger(clearedAt) && clearedAt > 0 ? { historyClearedAt: clearedAt } : {}
+    })(),
     ...(session.metadata === undefined ? {} : { metadata: session.metadata }),
   }
 }

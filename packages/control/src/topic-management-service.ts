@@ -409,6 +409,59 @@ export class TopicManagementService {
   
     })}
 
+  /**
+   * Clear only the Chat transcript projection for one session. Task/event/audit
+   * history remains immutable and remains visible in History.
+   */
+  async clearSessionHistory(sessionId: string): Promise<AgentSession> {
+    return await this.atomic(async () => {
+      const session = await this.requireSession(sessionId)
+      const now = this.deps.clock.now()
+      const updated: AgentSession = {
+        ...session,
+        metadata: { ...(session.metadata ?? {}), historyClearedAt: String(now) },
+        updatedAt: now,
+      }
+      await this.deps.sessions.save(updated)
+      await this.deps.events.append([{
+        eventId: this.deps.ids.next('event'),
+        aggregateType: 'topic',
+        aggregateId: session.topicId,
+        type: 'agent_session.history_cleared',
+        occurredAt: now,
+        payload: { sessionId: session.id, topicId: session.topicId, clearedAt: now },
+      }])
+      return updated
+    })
+  }
+
+  /** Clear the Chat transcript projection for every session under a topic. */
+  async clearTopicHistory(topicId: string): Promise<{ readonly topic: Topic; readonly clearedAt: number; readonly sessions: readonly AgentSession[] }> {
+    return await this.atomic(async () => {
+      const topic = await this.requireTopic(topicId)
+      const sessions = await this.deps.sessions.listByTopic(topic.id)
+      const now = this.deps.clock.now()
+      const updatedSessions = await Promise.all(sessions.map(async session => {
+        const updated: AgentSession = {
+          ...session,
+          metadata: { ...(session.metadata ?? {}), historyClearedAt: String(now) },
+          updatedAt: now,
+        }
+        await this.deps.sessions.save(updated)
+        return updated
+      }))
+      await this.deps.events.append([{
+        eventId: this.deps.ids.next('event'),
+        aggregateType: 'topic',
+        aggregateId: topic.id,
+        type: 'topic.history_cleared',
+        occurredAt: now,
+        payload: { topicId: topic.id, clearedAt: now, sessionIds: updatedSessions.map(session => session.id) },
+      }])
+      return { topic, clearedAt: now, sessions: updatedSessions }
+    })
+  }
+
   private async updateSessionState(session: AgentSession, state: AgentSession['state']): Promise<AgentSession> {
     const now = this.deps.clock.now()
     const next: AgentSession = { ...session, state, updatedAt: now }

@@ -38,6 +38,7 @@ import type {
   CreateConversationBindingRequest,
   CreateTopicRequest,
   CancelTaskRequest,
+  ClearTopicHistoryResultView,
   CreateScheduleRequest,
   RetryTaskRequest,
   ScheduleDetailView,
@@ -290,6 +291,16 @@ export class SheClient {
   async sessionTranscript(sessionId: string, limit = 200, signal?: AbortSignal): Promise<SessionTranscriptView> {
     const response = await this.requestJson<unknown>('GET', `/v1/sessions/${encodeURIComponent(sessionId)}/messages?limit=${String(limit)}`, undefined, signal)
     return unwrapResult<SessionTranscriptView>(response, 'session transcript failed')
+  }
+
+  async clearSessionHistory(sessionId: string, signal?: AbortSignal): Promise<AgentSessionView> {
+    const response = await this.requestJson<unknown>('DELETE', `/v1/sessions/${encodeURIComponent(sessionId)}/messages`, undefined, signal)
+    return unwrapResult<AgentSessionView>(response, 'session history clear failed')
+  }
+
+  async clearTopicHistory(topicId: string, signal?: AbortSignal): Promise<ClearTopicHistoryResultView> {
+    const response = await this.requestJson<unknown>('DELETE', `/v1/topics/${encodeURIComponent(topicId)}/messages`, undefined, signal)
+    return unwrapResult<ClearTopicHistoryResultView>(response, 'topic history clear failed')
   }
 
   async replySessionInteraction(
