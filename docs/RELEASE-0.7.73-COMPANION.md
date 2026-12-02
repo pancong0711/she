@@ -74,9 +74,9 @@ Sandbox 卡片显示 capability expiry。过期或未知状态会显示 warning/
 
 ```text
 release: https://github.com/pancong0711/she/releases/tag/v0.7.73-companion.1
-code:    pending
-CI:      pending
-Pages:   pending
+code:    ee51a2f
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
 ```
 
 ## 发布产物

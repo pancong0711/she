@@ -24,9 +24,9 @@ Chat/Task resolve 会触发 reissue，sidecar 下一请求自动读取新 token�
 
 ```text
 release: https://github.com/pancong0711/she/releases/tag/v0.3.52-core.1
-code:    pending
-CI:      pending
-Pages:   pending
+code:    ee51a2f
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
 ```
 
 ## 发布产物
