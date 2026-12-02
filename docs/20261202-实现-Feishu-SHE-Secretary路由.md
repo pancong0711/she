@@ -221,3 +221,82 @@ dsh 线若确实需要改 `main.ts`，应先在自己的交付文档中记录冲
 3. 把路由配置管理接入 PWA/CLI；
 4. 与 dsh 长连接线汇合，支持 dsh secretary；
 5. 再进入 secretary→worker 任务通道。
+
+
+## 11. 与 feishu4dsh 的关系
+
+本切片**没有从头实现 Feishu 连接器**。
+
+使用的仍是现有 feishu4dsh standalone connector：
+
+```text
+Feishu
+  ↔ feishu4dsh connector（外部进程，持有 App ID/Secret）
+  ↔ gateway.v1
+  ↔ SHE
+  ↔ 路由到 secretary agent
+```
+
+SHE 侧新增的是：
+
+- secretary route resolver；
+- TaskSubmissionService 消息提交；
+- AgentSession 复用；
+- PWA Gateway 页面口径修正。
+
+没有复制 feishu4dsh 的 transport、卡片、文件、审批或飞书 SDK。
+
+## 12. PWA Gateway 页面修正
+
+同一分支修正了 `apps/pwa/src/components/GatewayPanel.vue`：
+
+- 主路径改为外部 feishu4dsh connector；
+- 移除了“在 dsh profile 中安装插件”作为飞书连接前置条件；
+- 移除了 legacy 内置 gateway 的新建/保存表单；
+- legacy 只保留检测和停止入口；
+- connector 探测改用 `/status` 语义提示；
+- 增加 Secretary 路由配置说明；
+- 明确 SHE/agent 不读取 Feishu secret。
+
+验证：
+
+```sh
+apps/pwa/node_modules/.bin/vue-tsc -p apps/pwa/tsconfig.json --noEmit
+cd apps/pwa && ./node_modules/.bin/vite build
+```
+
+均通过。
+
+## 13. 另一台电脑通过 PWA 测试
+
+推荐使用 SSH 端口转发，不要把 companion/control socket暴露到公网：
+
+```sh
+# 在测试电脑上
+ssh -L 8787:127.0.0.1:8787 user@server
+# 浏览器打开
+http://127.0.0.1:8787
+```
+
+前提：
+
+1. 服务器上的 companion/core 已启动；
+2. 外部 feishu4dsh connector 已启动并配置 `/status` 端口；
+3. PWA Gateway 页面填写 connector status URL，例如：
+   `http://127.0.0.1:9090/status`；
+4. secretary-routes.json 已放到服务器 `$SHE_CONFIG_HOME` 下；
+5. control plane 能发现目标 secretary agent，且 agent 健康、支持 `agent.prompt`。
+
+测试顺序：
+
+```text
+PWA 打开 Gateway
+  → 看到 control plane reachable
+  → connector status reachable
+  → Feishu 私聊 bot
+  → connector 发出 message
+  → SHE 返回 taskId/topicId
+  → Feishu 收到 secretary 回复
+```
+
+如果 PWA 页面很旧，先强制刷新或注销 service worker。
