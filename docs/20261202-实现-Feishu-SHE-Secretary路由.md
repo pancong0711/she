@@ -255,6 +255,7 @@ SHE 侧新增的是：
 - 移除了 legacy 内置 gateway 的新建/保存表单；
 - legacy 只保留检测和停止入口；
 - connector 探测改用 `/status` 语义提示；
+- companion probe 现在区分 `reachable` 与 `ready`，HTTP 200 + `body.ok=false` 不会显示成 connected；
 - 增加 Secretary 路由配置说明；
 - 明确 SHE/agent 不读取 Feishu secret。
 
@@ -266,6 +267,9 @@ cd apps/pwa && ./node_modules/.bin/vite build
 ```
 
 均通过。
+
+新增 companion 测试：`/status` 返回 HTTP 200 但 `body.ok=false` 时，
+`reachable=true, ready=false`，不会再误报 connected。
 
 ## 13. 另一台电脑通过 PWA 测试
 

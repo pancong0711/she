@@ -110,8 +110,8 @@ onMounted(refresh)
         <span :class="['pill', status?.controlPlane.reachable ? 'succeeded' : 'failed']">
           control plane {{ status?.controlPlane.reachable ? 'reachable' : 'offline' }}
         </span>
-        <span :class="['pill', status?.adapter.reachable ? 'succeeded' : status?.config.enabled ? 'warn' : 'pill-muted']">
-          connector {{ status?.adapter.reachable ? 'ready' : status?.config.enabled ? 'unreachable' : 'not configured' }}
+        <span :class="['pill', (status?.adapter.ready ?? status?.adapter.reachable) ? 'succeeded' : status?.config.enabled ? 'warn' : 'pill-muted']">
+          connector {{ (status?.adapter.ready ?? status?.adapter.reachable) ? 'ready' : status?.config.enabled ? 'unreachable / not ready' : 'not configured' }}
         </span>
         <span class="pill pill-muted">{{ controlCapabilities.length }} gateway capabilities</span>
       </div>
@@ -142,7 +142,8 @@ onMounted(refresh)
         </div>
         <div v-if="status" class="health-grid">
           <div><span>configured</span><b>{{ status.adapter.configured ? 'yes' : 'no' }}</b></div>
-          <div><span>reachable</span><b>{{ status.adapter.reachable ? 'yes' : 'no' }}</b></div>
+          <div><span>status endpoint</span><b>{{ status.adapter.reachable ? 'reachable' : 'no' }}</b></div>
+          <div><span>connector ready</span><b>{{ (status.adapter.ready ?? status.adapter.reachable) ? 'yes' : 'no' }}</b></div>
           <div><span>HTTP</span><b>{{ status.adapter.httpStatus ?? '-' }}</b></div>
           <div v-if="status.adapter.detail"><span>detail</span><b class="error-text">{{ status.adapter.detail }}</b></div>
         </div>
