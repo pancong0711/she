@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /** Executable entrypoint for the SHE sandbox broker daemon. */
 
+import { existsSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { access, readFile } from 'node:fs/promises'
 import { DockerCliRuntime } from './docker-runtime.js'
 import { ControlPlaneModelProxyProvisioner } from './model-proxy-provisioner.js'
@@ -21,6 +22,7 @@ export interface BrokerConfig {
   readonly modelProxySidecarImage: string
   readonly modelProxySidecarBaseImage: string
   readonly modelProxySidecarPort: number
+  readonly modelProxyAgentSocketRoot: string
   readonly controlSocketPath: string
   readonly controlTokenFile: string
 }
@@ -28,6 +30,29 @@ export interface BrokerConfig {
 function expandHome(path: string): string {
   if (path === '~') return homedir()
   return path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
+}
+
+const UNIX_SOCKET_PATH_MAX_BYTES = 100
+
+function runtimeDirectoryFits(directory: string): boolean {
+  return [
+    join(directory, 'broker.sock'),
+    join(directory, 'model-proxy.sock'),
+    join(directory, 'agent-sockets', `${'x'.repeat(20)}.sock`),
+  ].every(path => Buffer.byteLength(path, 'utf8') <= UNIX_SOCKET_PATH_MAX_BYTES)
+}
+
+function chooseRuntimeDirectory(candidate: string): string {
+  if (process.platform === 'win32' || runtimeDirectoryFits(candidate)) return candidate
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
+  const fallbacks = [
+    uid === undefined ? undefined : join(`/run/user/${uid}`, 'she'),
+    join(homedir(), '.she-runtime'),
+  ].filter((value): value is string => value !== undefined)
+  for (const fallback of fallbacks) {
+    if (runtimeDirectoryFits(fallback) && (existsSync(fallback) || existsSync(dirname(fallback)))) return fallback
+  }
+  return candidate
 }
 
 export function resolveSheHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -41,12 +66,23 @@ export function resolveSheHome(env: NodeJS.ProcessEnv = process.env): string {
 
 export function resolveBrokerConfig(env: NodeJS.ProcessEnv = process.env): BrokerConfig {
   const sheHome = resolveSheHome(env)
-  const runtimeDir = env.SHE_RUNTIME_DIR?.trim()
-    || (env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'she') : join(sheHome, 'run'))
+  const runtimeDir = chooseRuntimeDirectory(env.SHE_RUNTIME_DIR?.trim()
+    || (env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'she') : join(sheHome, 'run')))
   const configHome = env.SHE_CONFIG_HOME?.trim() || join(sheHome, 'config')
   const stateHome = env.SHE_STATE_HOME?.trim() || join(sheHome, 'state')
   const user = userInfo().username.replace(/[^a-zA-Z0-9._-]/g, '-')
   const host = hostname().replace(/[^a-zA-Z0-9._-]/g, '-')
+  const agentSocketRoot = (() => {
+    const explicit = env.SHE_AGENT_SOCKET_DIR?.trim()
+    if (explicit !== undefined && explicit !== '') return expandHome(explicit)
+    // Reserve room for a 25-byte deterministic socket filename.
+    const fits = (directory: string): boolean => Buffer.byteLength(join(directory, `${'x'.repeat(20)}.sock`), 'utf8') <= 100
+    const candidates = [
+      join(runtimeDir, 'agent-sockets'),
+      join(homedir(), '.she-runtime', 'agent-sockets'),
+    ]
+    return candidates.find(fits) ?? candidates[0]!
+  })()
   return {
     socketPath: env.SHE_BROKER_SOCKET?.trim() || join(runtimeDir, 'broker.sock'),
     dataRoot: env.SHE_SANDBOX_ROOT?.trim() || join(sheHome, 'sandboxes'),
@@ -62,6 +98,7 @@ export function resolveBrokerConfig(env: NodeJS.ProcessEnv = process.env): Broke
       const port = Number(env.SHE_MODEL_PROXY_SIDECAR_PORT ?? 8080)
       return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 8080
     })(),
+    modelProxyAgentSocketRoot: agentSocketRoot,
     controlSocketPath: env.SHE_CONTROL_SOCKET?.trim() || join(runtimeDir, 'control.sock'),
     controlTokenFile: env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token'),
   }
@@ -108,6 +145,7 @@ async function main(): Promise<void> {
       sidecarImage: config.modelProxySidecarImage,
       sidecarBaseImage: config.modelProxySidecarBaseImage,
       sidecarPort: config.modelProxySidecarPort,
+      agentSocketRoot: config.modelProxyAgentSocketRoot,
       ...(modelProxyBridgePath === undefined ? {} : { bridgePath: modelProxyBridgePath }),
     },
     modelProxyProvisioner: new ControlPlaneModelProxyProvisioner({

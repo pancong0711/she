@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added Unix socket path-budget hardening and deterministic short-path fallbacks for Agent HTTP tunnels and control/broker/model-proxy runtime sockets, with real-Docker long-dataRoot verification; hardened model-proxy path-prefix matching so `/v1` cannot authorize `/v1evil`. Global audit recorded in `docs/CODE-AUDIT-2026-12-02.md`.
 - Added dsh headless model-proxy support: comment-preserving YAML merge of `llm-pi-ai.providers.she-proxy` and a managed default model without replacing user providers, dsh diagnostics for the profile patch, a real-Docker `dsh --profile headless` smoke through the sidecar, and main-container `/tmp` exec support required by dsh's native-addon loader.
 - Added prebuilt Agent image identity pinning: content-addressed `expectedImageId`, optional repository `expectedImageDigest`, recipe/version label validation, broker `agentImage.compatible/issues` results, sandbox-level image version binding in `SandboxView`, and PWA creation/recreate pinning windows.
 - Added sandbox diagnostics and safe repair APIs: container/image/home/network/sidecar/capability/token drift checks, one-click repair for stopped containers, missing sidecars and missing capability tokens, plus a PWA diagnostics panel.

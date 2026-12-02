@@ -1,6 +1,8 @@
 /** Model-proxy sidecar naming, validation and token-file lifecycle for sandboxes. */
 
-import { chmod, lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { chmod, lstat, mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { SandboxSpec } from '@she/protocol'
 import { BrokerError } from './errors.js'
@@ -13,9 +15,53 @@ export function modelProxyTokenPath(root: string): string {
   return join(root, 'model-proxy', 'token')
 }
 
-/** Host Unix socket created by the sidecar to forward the agent HTTP API. */
-export function modelProxyAgentSocketPath(root: string): string {
-  return join(root, 'agent-runtime', 'agent.sock')
+/**
+ * Linux `sockaddr_un.sun_path` is 108 bytes including the trailing NUL. macOS
+ * is stricter, so keep a small safety margin for cross-platform use.
+ */
+export const UNIX_SOCKET_PATH_MAX_BYTES = 100
+
+export function isUnixSocketPathWithinLimit(path: string): boolean {
+  return Buffer.byteLength(path, 'utf8') <= UNIX_SOCKET_PATH_MAX_BYTES
+}
+
+/**
+ * Host Unix socket created by the sidecar to forward the agent HTTP API.
+ *
+ * The preferred path keeps runtime state next to the sandbox. When a long
+ * `SHE_HOME`/dataRoot would exceed the platform `sun_path` limit, use a
+ * deterministic short path keyed by the sandbox root. The sidecar mounts only
+ * the parent directory, so the control-plane and sidecar still agree on the
+ * same socket while the path remains stable across broker restarts.
+ */
+export function modelProxyAgentSocketPath(root: string, shortRoot?: string): string {
+  const preferred = join(root, 'agent-runtime', 'agent.sock')
+  if (isUnixSocketPathWithinLimit(preferred)) return preferred
+  const base = shortRoot?.trim() || join(homedir(), '.she-runtime', 'agent-sockets')
+  if (!isAbsolute(base)) throw new BrokerError('invalid_request', 'agent socket root must be an absolute path')
+  const key = createHash('sha256').update(root).digest('hex').slice(0, 20)
+  // The sidecar always binds `/run/she-agent/agent.sock`; mounting a unique
+  // host directory keeps the basename identical while avoiding collisions.
+  const fallback = join(base, key, 'agent.sock')
+  if (!isUnixSocketPathWithinLimit(fallback)) {
+    throw new BrokerError(
+      'invalid_request',
+      `Unix socket path is too long even after fallback (${String(Buffer.byteLength(fallback, 'utf8'))} > ${String(UNIX_SOCKET_PATH_MAX_BYTES)} bytes); `
+      + 'set SHE_AGENT_SOCKET_DIR to a short writable directory',
+    )
+  }
+  return fallback
+}
+
+export async function removeModelProxyAgentSocket(root: string, shortRoot?: string): Promise<void> {
+  try {
+    const path = modelProxyAgentSocketPath(root, shortRoot)
+    await rm(path, { force: true })
+    await rmdir(dirname(path)).catch(() => undefined)
+  } catch (error) {
+    if (error instanceof BrokerError) return
+    throw error
+  }
 }
 
 export function modelProxyAgentPath(upstreamBaseUrl: string | undefined): string {

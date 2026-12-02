@@ -130,6 +130,12 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.modelProxyCapabilitiesPath).toBe('/srv/she/state/model-proxy/capabilities.json')
     expect(defaults.modelProxyPriceTablePath).toBe('/srv/she/state/model-proxy/prices.json')
 
+    const longHome = resolveControlPlaneConfig({ SHE_HOME: `/srv/${'x'.repeat(180)}` })
+    expect(Buffer.byteLength(longHome.socketPath, 'utf8')).toBeLessThanOrEqual(100)
+    expect(Buffer.byteLength(longHome.modelProxySocketPath, 'utf8')).toBeLessThanOrEqual(100)
+    expect(Buffer.byteLength(longHome.brokerSocketPath, 'utf8')).toBeLessThanOrEqual(100)
+    expect(longHome.socketPath).not.toContain('x'.repeat(20))
+
     const overridden = resolveControlPlaneConfig({
       SHE_HOME: '/srv/she',
       SHE_RUNTIME_DIR: '/run/user/1000/she',

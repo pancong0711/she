@@ -1,0 +1,48 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { modelProxyAgentSocketPath, removeModelProxyAgentSocket, UNIX_SOCKET_PATH_MAX_BYTES } from '@she/broker'
+
+const cleanup: string[] = []
+afterEach(async () => { await Promise.all(cleanup.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
+
+describe('Agent Unix socket path safety', () => {
+  it('uses the sandbox-local path when it fits the platform limit', () => {
+    const root = '/home/she/sandboxes/sbx-test'
+    const path = modelProxyAgentSocketPath(root, '/run/user/1000/she/agent-sockets')
+    expect(path).toBe('/home/she/sandboxes/sbx-test/agent-runtime/agent.sock')
+  })
+
+  it('falls back to a deterministic short path for a long dataRoot', async () => {
+    const shortRoot = await mkdtemp(join(tmpdir(), 'she-agent-sock-'))
+    cleanup.push(shortRoot)
+    const root = join('/tmp', 'x'.repeat(180), 'sandboxes', 'sbx-test')
+    const first = modelProxyAgentSocketPath(root, shortRoot)
+    const second = modelProxyAgentSocketPath(root, shortRoot)
+    expect(first).toBe(second)
+    expect(first.startsWith(shortRoot)).toBe(true)
+    expect(first.endsWith('/agent.sock')).toBe(true)
+    expect(first).not.toContain('x'.repeat(20))
+    expect(Buffer.byteLength(first, 'utf8')).toBeLessThanOrEqual(UNIX_SOCKET_PATH_MAX_BYTES)
+    const unrelated = modelProxyAgentSocketPath(join('/tmp', 'y'.repeat(180), 'sandboxes', 'sbx-test'), shortRoot)
+    expect(unrelated).not.toBe(first)
+  })
+
+  it('fails with an actionable error when even the configured fallback is too long', () => {
+    const root = join('/tmp', 'x'.repeat(180), 'sandboxes', 'sbx-test')
+    const tooLong = join('/tmp', 'y'.repeat(150))
+    expect(() => modelProxyAgentSocketPath(root, tooLong)).toThrow('SHE_AGENT_SOCKET_DIR')
+  })
+
+  it('removes the external fallback socket on sandbox destroy', async () => {
+    const shortRoot = await mkdtemp(join(tmpdir(), 'she-agent-sock-cleanup-'))
+    cleanup.push(shortRoot)
+    const root = join('/tmp', 'x'.repeat(180), 'sandboxes', 'sbx-test')
+    const path = modelProxyAgentSocketPath(root, shortRoot)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, 'stale-socket-marker')
+    await removeModelProxyAgentSocket(root, shortRoot)
+    await expect(readFile(path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})

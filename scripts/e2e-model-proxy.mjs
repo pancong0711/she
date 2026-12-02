@@ -11,7 +11,7 @@
 import { createServer, request as httpRequest } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,7 +26,14 @@ const sandboxImage = process.env.SHE_E2E_SANDBOX_IMAGE?.trim() || 'she-sandbox-n
 const sidecarImage = process.env.SHE_E2E_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.2.0'
 const keep = process.env.SHE_E2E_KEEP === '1'
 const sandboxName = `sbx-e2e-${randomUUID().slice(0, 8)}`
-const root = await mkdtemp(join(ROOT, '.e2e-'))
+const longSocketPathCase = process.env.SHE_E2E_LONG_SOCKET_PATH === '1'
+const root = await mkdtemp(join(ROOT, longSocketPathCase ? `.e2e-${'x'.repeat(120)}-` : '.e2e-'))
+const shortRuntimeBase = process.env.SHE_E2E_RUNTIME_DIR?.trim()
+  || process.env.XDG_RUNTIME_DIR?.trim()
+  || ROOT
+const shortRuntimeRoot = longSocketPathCase
+  ? join(shortRuntimeBase, '.s', `r-${randomUUID().slice(0, 8)}`)
+  : join(root, 'run')
 let proxy
 let service
 let upstream
@@ -103,7 +110,8 @@ try {
     filePath: join(root, 'state', 'capabilities.json'),
     priceTable,
   })
-  const socketPath = join(root, 'run', 'model-proxy.sock')
+  await mkdir(shortRuntimeRoot, { recursive: true, mode: 0o700 })
+  const socketPath = join(shortRuntimeRoot, 'model-proxy.sock')
   proxy = new HostModelProxy({ manager, credentials, socketPath })
   await proxy.start()
 
@@ -136,6 +144,7 @@ try {
       sidecarBaseImage: sandboxImage,
       sidecarPort: 8080,
       bridgePath: join(ROOT, 'apps', 'broker', 'sidecar', 'model-proxy-bridge.mjs'),
+      ...(longSocketPathCase ? { agentSocketRoot: join(shortRuntimeRoot, 'agent-sockets') } : {}),
     },
     modelProxyProvisioner: provisioner,
   })
@@ -165,6 +174,9 @@ try {
   const sandboxLogs = await service.logs(sandboxName, 20)
   if (!sandboxLogs.lines.some(line => line.includes('boot-ok'))) throw new Error('sandbox log diagnostics did not return the container startup log')
   const agentTunnel = await waitForAgentTunnel(service, sandboxName)
+  if (longSocketPathCase && Buffer.byteLength(agentTunnel.socketPath, 'utf8') > 100) {
+    throw new Error(`long-root Agent tunnel socket path still exceeds the Unix limit: ${agentTunnel.socketPath}`)
+  }
   const agentInfo = await unixHttpGet(agentTunnel.socketPath, '/api/info')
   if (agentInfo.status !== 200 || JSON.parse(agentInfo.body).version !== 'e2e') {
     throw new Error(`Agent HTTP Unix tunnel failed: HTTP ${String(agentInfo.status)} ${agentInfo.body}`)
@@ -404,6 +416,8 @@ try {
     agentTunnel: {
       transport: agentTunnel.transport,
       socketPath: agentTunnel.socketPath,
+      socketPathBytes: Buffer.byteLength(agentTunnel.socketPath, 'utf8'),
+      longSocketPathFallback: longSocketPathCase,
       httpStatus: agentInfo.status,
       version: JSON.parse(agentInfo.body).version,
     },
@@ -425,17 +439,22 @@ try {
     },
   }, null, 2)}\n`)
 } finally {
-  if (service !== undefined) {
-    if (conversionSandboxName !== undefined) {
-      await service.destroy(conversionSandboxName, { preserveData: false }).catch(() => undefined)
+  if (!keep) {
+    if (service !== undefined) {
+      if (conversionSandboxName !== undefined) {
+        await service.destroy(conversionSandboxName, { preserveData: false }).catch(() => undefined)
+      }
+      await service.destroy(sandboxName, { preserveData: false }).catch(() => undefined)
+    } else {
+      await docker(['rm', '-f', `she-${sandboxName}`, `she-${sandboxName}-model-proxy`]).catch(() => undefined)
+      await docker(['network', 'rm', `she-${sandboxName}`]).catch(() => undefined)
     }
-    await service.destroy(sandboxName, { preserveData: false }).catch(() => undefined)
+    if (longSocketPathCase) await rm(shortRuntimeRoot, { recursive: true, force: true }).catch(() => undefined)
+    await rm(root, { recursive: true, force: true })
   } else {
-    await docker(['rm', '-f', `she-${sandboxName}`, `she-${sandboxName}-model-proxy`]).catch(() => undefined)
-    await docker(['network', 'rm', `she-${sandboxName}`]).catch(() => undefined)
+    process.stdout.write(`kept E2E data at ${root}\n`)
+    if (longSocketPathCase) process.stdout.write(`kept short runtime at ${shortRuntimeRoot}\n`)
   }
   await proxy?.close().catch(() => undefined)
   if (upstream !== undefined) await new Promise(resolvePromise => upstream.close(() => resolvePromise()))
-  if (!keep) await rm(root, { recursive: true, force: true })
-  else process.stdout.write(`kept E2E data at ${root}\n`)
 }

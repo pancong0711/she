@@ -1,11 +1,12 @@
 # SHE 架构与模块边界
 
-> 日期：2026-11-30
-> 状态：全局优化 Wave 3 基础实现
+> 日期：2026-12-02
+> 状态：全局审核后基线
 > 关联：
 > - `docs/20261130-全局优化升级计划.md`
 > - `docs/CONTROL-PLANE-SERVER.md`
 > - `docs/STORE-SQLITE.md`
+- `docs/CODE-AUDIT-2026-12-02.md`
 
 ## 1. 宏观分层
 
@@ -306,6 +307,21 @@ pnpm build:companion
 - 新 PWA 页面放在 `src/pages/`；
 - 页面跨跳转使用 URL，不使用共享可变状态。
 
+
+## Unix socket paths
+
+SHE runs control-plane, broker, model-proxy and Agent HTTP tunnel over private Unix
+sockets. All socket consumers use a 100-byte safety budget. When a long `SHE_HOME` or
+sandbox dataRoot exceeds it:
+
+- runtime directories fall back to `XDG_RUNTIME_DIR`, `/run/user/<uid>/she` or a
+  short user runtime directory;
+- Agent tunnel sockets use
+  `<agentSocketRoot>/<sha256(sandboxRoot)[:20]>/agent.sock`;
+- `SHE_AGENT_SOCKET_DIR` can pin the Agent fallback directory;
+- paths that still cannot fit fail before container creation.
+
+See `docs/AGENT-HTTP-TUNNEL.md` and `docs/CODE-AUDIT-2026-12-02.md`.
 
 ## Model credentials
 

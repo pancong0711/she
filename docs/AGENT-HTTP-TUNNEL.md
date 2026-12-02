@@ -1,6 +1,7 @@
 # Agent HTTP Tunnel for Internal-Network Sandboxes
 
-> Status: model-proxy sidecar `0.2.0`; OpenCode HTTP runtime over host Unix socket.
+> Status: model-proxy sidecar `0.2.0`; OpenCode HTTP runtime over host Unix socket;
+> long-dataRoot short-path fallback covered by real-Docker E2E.
 
 ## 1. Problem
 
@@ -37,6 +38,34 @@ routes.
 
 No host TCP port is published for the sandbox. The main container remains on the
 internal network only, so it still cannot reach any provider or arbitrary host.
+
+## 2.1 Unix socket path limits
+
+Linux `sockaddr_un.sun_path` is 108 bytes including the trailing NUL. A long
+`SHE_HOME`/dataRoot can therefore make the preferred path invalid:
+
+```text
+<dataRoot>/sandboxes/<sandbox>/agent-runtime/agent.sock
+```
+
+Broker behavior:
+
+- if the sandbox-local path fits within the 100-byte safety budget, use it;
+- otherwise use a deterministic fallback:
+  - `SHE_AGENT_SOCKET_DIR`, when set; or
+  - `$XDG_RUNTIME_DIR/she/agent-sockets`; or
+  - `/run/user/<uid>/she/agent-sockets` when available; or
+  - `~/.she-runtime/agent-sockets`;
+- the fallback is `<root>/<sha256(sandboxRoot)[:20]>/agent.sock` so the sidecar's
+  fixed container path `/run/she-agent/agent.sock` matches exactly;
+- still-too-long paths fail before container creation with an actionable
+  `SHE_AGENT_SOCKET_DIR` error;
+- sandbox destroy removes the external socket and its unique fallback
+  directory.
+
+Companion, control-plane and broker also choose a short runtime directory when
+`SHE_HOME/run` would exceed limits for `control.sock`, `broker.sock`,
+`model-proxy.sock` or Agent tunnel sockets.
 
 ## 3. Trust boundary
 
@@ -109,4 +138,9 @@ The new optional `disabledByUser` field distinguishes the two:
   - starts an HTTP Agent on internal port 4096;
   - checks broker `transport: unix`;
   - calls `/api/info` over the host UDS;
-  - stops/recreates the container and verifies the tunnel and token survive.
+  - stops/recreates the container and verifies the tunnel and token survive;
+- real rootless Docker long-path E2E:
+  - uses a >100-byte sandbox dataRoot;
+  - verifies control-plane/broker socket fallback;
+  - verifies the Agent tunnel host socket path is ≤100 bytes;
+  - calls `/api/info` through the short fallback socket.

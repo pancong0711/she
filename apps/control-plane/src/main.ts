@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Executable entrypoint for the local SHE control-plane daemon. */
 
-import { constants as fsConstants } from 'node:fs'
+import { constants as fsConstants, existsSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
@@ -54,6 +54,30 @@ function expandHome(path: string): string {
   return path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
 }
 
+const UNIX_SOCKET_PATH_MAX_BYTES = 100
+
+function runtimeDirectoryFits(directory: string): boolean {
+  return [
+    join(directory, 'control.sock'),
+    join(directory, 'broker.sock'),
+    join(directory, 'model-proxy.sock'),
+    join(directory, 'agent-sockets', `${'x'.repeat(20)}.sock`),
+  ].every(path => Buffer.byteLength(path, 'utf8') <= UNIX_SOCKET_PATH_MAX_BYTES)
+}
+
+function chooseRuntimeDirectory(candidate: string): string {
+  if (process.platform === 'win32' || runtimeDirectoryFits(candidate)) return candidate
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
+  const fallbacks = [
+    uid === undefined ? undefined : join(`/run/user/${uid}`, 'she'),
+    join(homedir(), '.she-runtime'),
+  ].filter((value): value is string => value !== undefined)
+  for (const fallback of fallbacks) {
+    if (runtimeDirectoryFits(fallback) && (existsSync(fallback) || existsSync(dirname(fallback)))) return fallback
+  }
+  return candidate
+}
+
 /** Resolve the canonical SHE_HOME without importing app-shell code into core. */
 export function resolveSheHome(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env.SHE_HOME?.trim()
@@ -68,8 +92,8 @@ export function resolveSheHome(env: NodeJS.ProcessEnv = process.env): string {
 
 export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env): ControlPlaneConfig {
   const sheHome = resolveSheHome(env)
-  const runtimeDir = env.SHE_RUNTIME_DIR?.trim()
-    || (env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'she') : join(sheHome, 'run'))
+  const runtimeDir = chooseRuntimeDirectory(env.SHE_RUNTIME_DIR?.trim()
+    || (env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'she') : join(sheHome, 'run')))
   const stateHome = env.SHE_STATE_HOME?.trim() || join(sheHome, 'state')
   const configHome = env.SHE_CONFIG_HOME?.trim() || join(sheHome, 'config')
   const tokenFile = env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token')

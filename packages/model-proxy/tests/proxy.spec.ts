@@ -469,7 +469,17 @@ describe('HostModelProxy', () => {
       method: 'POST', headers, body: 'not-json',
     })).status).toBe(403)
     expect((await fetch(`${proxy.url}/v1/models`, { headers })).status).toBe(200)
-    expect(upstream.seenAuth).toEqual(['Bearer sk-real-provider-secret'])
+    const narrow = manager.issue({
+      sandboxName: 'sbx-narrow-prefix', provider: 'openai', credentialId: 'openai-main',
+      upstreamBaseUrl: upstream.url, allowedPathPrefixes: ['/v1'],
+    })
+    const narrowHeaders = { authorization: `Bearer ${narrow.token}`, 'content-type': 'application/json' }
+    expect((await fetch(`${proxy.url}/v1evil`, { method: 'POST', headers: narrowHeaders, body: '{}' })).status).toBe(403)
+    expect((await fetch(`${proxy.url}/v1/chat/completions`, { method: 'POST', headers: narrowHeaders, body: '{}' })).status).toBe(200)
+    expect(upstream.seenAuth).toEqual([
+      'Bearer sk-real-provider-secret',
+      'Bearer sk-real-provider-secret',
+    ])
   })
 
   it('rejects invalid, expired, disallowed-model and revoked capabilities without leaking secrets', async () => {

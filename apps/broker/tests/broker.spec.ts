@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { createServer as createNetServer } from 'node:net'
@@ -291,7 +292,10 @@ function sandboxSpec(name: string, overrides: Partial<SandboxSpec> = {}): Sandbo
   }
 }
 
-async function harness(modelProxyExtra: Partial<import('@she/broker').BrokerModelProxyOptions> = {}) {
+async function harness(
+  modelProxyExtra: Partial<import('@she/broker').BrokerModelProxyOptions> = {},
+  overrides: { readonly dataRoot?: string } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'she-broker-'))
   cleanup.push(async () => rm(dir, { recursive: true, force: true }))
   const docker = new FakeDocker()
@@ -299,7 +303,7 @@ async function harness(modelProxyExtra: Partial<import('@she/broker').BrokerMode
   const homeDir = join(dir, 'home')
   await mkdir(homeDir, { recursive: true })
   const service = new SandboxBrokerService({
-    dataRoot: join(dir, 'sandboxes'),
+    dataRoot: overrides.dataRoot ?? join(dir, 'sandboxes'),
     registryPath: join(dir, 'broker', 'registry.json'),
     auditPath: join(dir, 'broker', 'audit.jsonl'),
     docker,
@@ -334,8 +338,15 @@ describe('sandbox broker configuration', () => {
     expect(config.modelProxySocketPath).toBe('/run/she/model-proxy.sock')
     expect(config.modelProxySidecarImage).toBe('she-model-proxy-sidecar:0.2.0')
     expect(config.modelProxySidecarBaseImage).toBe('she-sandbox-node:24.04')
+    expect(config.modelProxyAgentSocketRoot).toBe('/run/she/agent-sockets')
     expect(config.controlSocketPath).toBe('/run/she/control.sock')
     expect(config.controlTokenFile).toBe('/srv/she/config/token')
+
+    const longHome = resolveBrokerConfig({ SHE_HOME: `/srv/${'x'.repeat(180)}` })
+    expect(Buffer.byteLength(longHome.socketPath, 'utf8')).toBeLessThanOrEqual(100)
+    expect(Buffer.byteLength(longHome.modelProxySocketPath, 'utf8')).toBeLessThanOrEqual(100)
+    expect(Buffer.byteLength(longHome.modelProxyAgentSocketRoot, 'utf8')).toBeLessThanOrEqual(75)
+    expect(longHome.socketPath).not.toContain('x'.repeat(20))
   })
 })
 
@@ -416,6 +427,38 @@ describe('sandbox broker service', () => {
     expect(docker.calls.indexOf('start:she-sbx-proxy-model-proxy')).toBeLessThan(docker.calls.indexOf('start:she-sbx-proxy'))
     await service.destroy('sbx-proxy', { preserveData: true })
     expect(docker.calls).toContain('remove:she-sbx-proxy-model-proxy')
+  })
+
+  it('uses a short deterministic Agent tunnel socket when the sandbox data root is too long', async () => {
+    const longDataRoot = join('/tmp', 'x'.repeat(160), `she-broker-${randomUUID().slice(0, 8)}`, 'sandboxes')
+    const shortSocketRoot = join('/tmp', `she-agent-sockets-${randomUUID().slice(0, 8)}`)
+    cleanup.push(async () => rm(shortSocketRoot, { recursive: true, force: true }))
+    const { dir, docker, service } = await harness({
+      agentSocketRoot: shortSocketRoot,
+    }, { dataRoot: longDataRoot })
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+
+    const created = await service.create(sandboxSpec('sbx-long-root', {
+      networkMode: 'model-proxy',
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096 },
+    }))
+    const tunnel = created.agentRuntime?.socketPath
+    expect(tunnel).toBeDefined()
+    expect(tunnel).not.toContain(longDataRoot)
+    expect(tunnel).toContain(`${shortSocketRoot}/`)
+    expect(tunnel).toMatch(/\/agent\.sock$/)
+    expect(Buffer.byteLength(tunnel!, 'utf8')).toBeLessThanOrEqual(100)
+    expect(docker.sidecars.get('she-sbx-long-root-model-proxy')?.agentSocketFile).toBe(tunnel)
+    const first = tunnel
+    await service.destroy('sbx-long-root', { preserveData: false })
+    expect(first).toBeDefined()
   })
 
   it('auto-provisions a capability, injects the token only into the sidecar, and revokes on destroy', async () => {

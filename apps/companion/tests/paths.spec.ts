@@ -47,6 +47,16 @@ describe('SHE_HOME path resolution', () => {
     }
   })
 
+  it('falls back to a short runtime root when SHE_HOME would exceed Unix socket limits', () => {
+    const longHome = `/home/user/${'x'.repeat(140)}`
+    const paths = resolveShePaths({ HOME: '/home/user', SHE_HOME: longHome }, { platform: 'linux', exists: () => false })
+    expect(paths.runtimeRoot === '/home/user/.she-runtime' || /^\/run\/user\/[0-9]+\/she$/.test(paths.runtimeRoot)).toBe(true)
+    for (const name of ['control.sock', 'broker.sock', 'model-proxy.sock']) {
+      expect(Buffer.byteLength(`${paths.runtimeRoot}/${name}`, 'utf8')).toBeLessThanOrEqual(100)
+    }
+    expect(Buffer.byteLength(`${paths.runtimeRoot}/agent-sockets/${'x'.repeat(20)}.sock`, 'utf8')).toBeLessThanOrEqual(100)
+  })
+
   it('honors explicit path overrides', () => {
     const paths = resolveShePaths({
       HOME: '/home/user',

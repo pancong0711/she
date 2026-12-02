@@ -52,16 +52,23 @@ packages/
   gateway-sdk/    # channel adapter 契约
   agent-sdk/      # agent runtime adapter 契约
   sandbox-sdk/    # sandbox provider 契约
-  client/         # 供 feishu4dsh/CLI 使用的公开客户端（后续实现）
-  control/        # 控制面用例与编排（后续实现）
-  store-sqlite/   # SQLite 持久化（后续实现）
-  cli/            # CLI（后续实现）
+  client/         # 供 feishu4dsh/CLI 使用的公开客户端
+  control/        # 控制面用例、队列、调度和 worker
+  store-sqlite/   # SQLite repository、migration、UnitOfWork
+  credential-store/ # host-side provider credential store
+  model-proxy/    # host-side credential proxy 与 capability
+  cli/            # CLI
   adapters/
     agent-opencode/
+    agent-qwen-code/
+    agent-dsh/
     sandbox-docker/
 apps/
-  control-plane/  # control daemon（后续实现）
-  broker/         # sandbox broker daemon（后续实现）
+  control-plane/  # control daemon
+  broker/         # sandbox broker daemon
+  companion/      # stable local app shell / PWA host
+  pwa/            # Vue PWA
+  feishu-gateway/ # 内置 legacy Feishu gateway
 ```
 
 ## 开发命令
@@ -72,7 +79,7 @@ pnpm typecheck
 pnpm test
 ```
 
-当前进度：M0 基线完成；M1 完成（core/control、队列与租约、SQLite 持久化、TaskRunner + fake agent 闭环）；T4.0–T4.1 完成（feishu4dsh 对齐、`@she/client`）；PWA 已接入 Agent Worker/Chat、host/sandbox Agent 实例选择与持久化 registry、AgentSession 新建/复用、Sandbox Agent recipe 自动启动、lane 并发、Task 详情/取消/重试/事件时间线，以及本机 AI agent 容器化迁移工作台。
+当前进度：Companion `0.7.71` / Core `0.3.50`；M0–M3 基线、M4 SHE 侧契约、M6 PWA 控制台与 M7 分层更新已完成主要闭环。PWA 已覆盖 Topic/Task/Chat/Agent/Schedule/Sandbox/Workspace/Model Access/Packages/Install & Doctor；Broker 支持 rootless Docker lifecycle、host mount 授权、model-proxy internal network、Agent HTTP UDS tunnel、容器 recreate、egress→model-proxy conversion 与 Agent image identity pin。OpenCode/Qwen/dsh 已有 sandbox runtime driver 和真实 Docker smoke；OS keychain、浏览器 E2E、Windows/macOS Docker Desktop 验收仍待推进。
 
 ## PWA 本地控制台
 
@@ -98,7 +105,7 @@ pnpm companion
 
 # core bundle（供 companion 更新使用）
 pnpm build:core
-bash scripts/install-core-bundle.sh artifacts/core/she-core-0.3.3.tar.gz --core-root ~/.local/share/she/core
+bash scripts/install-core-bundle.sh "artifacts/core/$(node -e "process.stdout.write(require('./artifacts/core/release-manifest.json').bundle.file)")" --core-root "$HOME/.local/share/she/core"
 ```
 
 - 本地同源模式：`http://127.0.0.1:8787`

@@ -2,7 +2,7 @@
 
 > 日期：2026-12-01
 > 当前发布基线：Companion `0.7.70` / Core `0.3.49`
-> 当前质量基线：68 test files / 323 tests；real rootless Docker E2E
+> 当前质量基线：69 test files / 329 tests；real rootless Docker E2E
 > 关联：`docs/PRODUCT-VISION.md`、`docs/ARCHITECTURE.md`、`docs/TASKS.md`、`docs/CODE-AUDIT-2026-12-01.md`
 
 ## 1. 当前项目判断
@@ -81,6 +81,7 @@ PWA / CLI / Gateway
 - real-Docker Agent image matrix：opencode/dsh/pi/kimi/qwen/zcode；Hermes/ZCode 限制明确化。
 - 预构建 Agent 镜像 image ID/repository digest pin、recipe/version label 校验、sandbox 版本绑定与 PWA pin 流程。
 - dsh headless profile 的 managed model-proxy YAML merge、真实 dsh headless smoke，以及主容器 `/tmp` exec 修正。
+- 全局审核修复：Unix socket 长路径 deterministic short fallback、runtimeDir 短路径选择、model-proxy path prefix 边界匹配。
 
 后续：
 
@@ -212,8 +213,9 @@ Pages success
 
 ## 5. 当前最近 5 项
 
-1. 长 dataRoot 的 Agent UDS short-path fallback；
-2. OS keychain credential backend；
-3. PWA browser E2E 与可访问性基线；
-4. Hermes/Pi/ZCode 真实 runtime smoke；
-5. Windows/macOS Docker Desktop 验收任务单。
+1. runtime Docker E2E 进 CI / nightly；
+2. 统一 companion/control-plane credential store 运行时实现；
+3. OS keychain credential backend；
+4. PWA browser E2E 与可访问性基线；
+5. Hermes/Pi/ZCode 真实 runtime smoke；
+6. Windows/macOS Docker Desktop 验收任务单。

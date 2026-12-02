@@ -37,7 +37,7 @@ import { BrokerAuditLog, BrokerRegistryStore, type BrokerRegistry, type BrokerSa
 import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
-import { assertModelProxySocket, assertModelProxySpec, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
+import { assertModelProxySocket, assertModelProxySpec, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
 import { configureAgentForModelProxy } from './agent-model-proxy-config.js'
 
 export interface BrokerModelProxyOptions {
@@ -51,6 +51,12 @@ export interface BrokerModelProxyOptions {
   readonly sidecarBaseImage?: string
   /** Host path to sidecar/model-proxy-bridge.mjs for on-demand sidecar image builds. */
   readonly bridgePath?: string
+  /**
+   * Optional short host directory for Agent HTTP UDS fallback paths.
+   * Required only when `<dataRoot>/<sandbox>/agent-runtime/agent.sock` exceeds
+   * the platform Unix socket path limit.
+   */
+  readonly agentSocketRoot?: string
 }
 
 export interface BrokerServiceOptions {
@@ -519,7 +525,7 @@ export class SandboxBrokerService implements SandboxProvider {
       if (mode === 'http') {
         if (record.spec.networkMode === 'model-proxy') {
           const sidecar = await this.options.docker.inspect(modelProxyContainerName(record.name))
-          const agentSocketPath = modelProxyAgentSocketPath(record.paths.root)
+          const agentSocketPath = modelProxyAgentSocketPath(record.paths.root, this.options.modelProxy?.agentSocketRoot)
           const socketReady = await pathIsSocket(agentSocketPath)
           checks.push({
             id: 'agent-runtime',
@@ -777,7 +783,7 @@ export class SandboxBrokerService implements SandboxProvider {
     if (runtime === undefined || (runtime.mode ?? 'http') !== 'http') return {}
     const port = runtime.containerPort
     if (port === undefined) return {}
-    const agentSocketFile = modelProxyAgentSocketPath(paths.root)
+    const agentSocketFile = modelProxyAgentSocketPath(paths.root, this.options.modelProxy?.agentSocketRoot)
     await mkdir(dirname(agentSocketFile), { recursive: true, mode: 0o700 })
     await chmod(dirname(agentSocketFile), 0o700).catch(() => undefined)
     return {
@@ -1754,6 +1760,7 @@ export class SandboxBrokerService implements SandboxProvider {
       }
     }
     await removeModelProxyToken(record.paths.root).catch(() => undefined)
+    await removeModelProxyAgentSocket(record.paths.root, this.options.modelProxy?.agentSocketRoot).catch(() => undefined)
     if (!options.preserveData) await rm(record.paths.root, { recursive: true, force: true })
     const now = this.now()
     this.registry = {
@@ -1933,7 +1940,7 @@ export class SandboxBrokerService implements SandboxProvider {
     const agentSocketPath = record.spec.agentRuntime !== undefined
       && (record.spec.agentRuntime.mode ?? 'http') === 'http'
       && record.spec.networkMode === 'model-proxy'
-      ? modelProxyAgentSocketPath(record.paths.root)
+      ? modelProxyAgentSocketPath(record.paths.root, this.options.modelProxy?.agentSocketRoot)
       : undefined
     const agentSocketReady = agentSocketPath === undefined ? false : await pathIsSocket(agentSocketPath)
     return {

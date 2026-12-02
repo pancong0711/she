@@ -67,6 +67,37 @@ function existingOr(defaultPath, legacyPath, exists) {
   return exists(defaultPath) || !exists(legacyPath) ? defaultPath : legacyPath
 }
 
+const UNIX_SOCKET_PATH_MAX_BYTES = 100
+
+function runtimeDirectoryFits(api, directory) {
+  if (!api.isAbsolute(directory)) return false
+  const sockets = [
+    api.join(directory, 'model-proxy.sock'),
+    api.join(directory, 'control.sock'),
+    api.join(directory, 'broker.sock'),
+    api.join(directory, 'agent-sockets', `${'x'.repeat(20)}.sock`),
+  ]
+  return sockets.every(path => Buffer.byteLength(path, 'utf8') <= UNIX_SOCKET_PATH_MAX_BYTES)
+}
+
+/**
+ * Keep runtime sockets under the platform sun_path limit. A long SHE_HOME or
+ * explicit runtime override falls back to the user's short hidden runtime dir;
+ * explicit individual socket path overrides are not changed here.
+ */
+function chooseRuntimeRoot(api, candidate, home, platform) {
+  if (platform === 'win32' || runtimeDirectoryFits(api, candidate)) return candidate
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
+  const fallbacks = [
+    uid === undefined ? undefined : api.join(`/run/user/${uid}`, 'she'),
+    api.join(home, '.she-runtime'),
+  ].filter(value => value !== undefined)
+  for (const fallback of fallbacks) {
+    if (runtimeDirectoryFits(api, fallback) && (existsSync(fallback) || existsSync(api.dirname(fallback)))) return fallback
+  }
+  return candidate
+}
+
 /**
  * Resolve every local runtime path from SHE_HOME and the documented overrides.
  * Explicit SHE_* overrides always win.
@@ -91,11 +122,12 @@ export function resolveShePaths(env = process.env, options = {}) {
   const migrationRecordRoot = envPath('SHE_MIGRATION_RECORD_ROOT', existingOr(api.join(sheHome, 'migrations'), legacy.migrationRecordRoot, exists))
   const runtimeOverride = valueOf(env, 'SHE_RUNTIME_DIR')
   const xdgRuntime = valueOf(env, 'XDG_RUNTIME_DIR')
-  const runtimeRoot = runtimeOverride !== undefined
+  const runtimeCandidate = runtimeOverride !== undefined
     ? api.resolve(runtimeOverride)
     : xdgRuntime !== undefined
       ? api.resolve(xdgRuntime, 'she')
       : api.join(sheHome, 'run')
+  const runtimeRoot = chooseRuntimeRoot(api, runtimeCandidate, home, platform)
   const legacyAppSelected = appRoot === legacy.appRoot
   const binDir = envPath('SHE_BIN_DIR', legacyAppSelected && exists(legacy.binDir)
     ? legacy.binDir

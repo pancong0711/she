@@ -286,6 +286,12 @@ function isModelDiscoveryPath(pathname: string): boolean {
   return pathname.endsWith('/models')
 }
 
+function pathMatchesPrefix(pathname: string, prefix: string): boolean {
+  if (pathname === prefix) return true
+  const boundary = prefix.endsWith('/') ? prefix : `${prefix}/`
+  return pathname.startsWith(boundary)
+}
+
 function normalizeModels(value: readonly string[] | undefined): readonly string[] | undefined {
   if (value === undefined) return undefined
   const models = [...new Set(value.map(model => {
@@ -1020,7 +1026,7 @@ export class HostModelProxy {
     }
     const rawPath = request.url ?? '/'
     const safePath = safeProxyPath(rawPath)
-    if (safePath === undefined || !capability.allowedPathPrefixes.some(prefix => safePath.pathname.startsWith(prefix))) {
+    if (safePath === undefined || !capability.allowedPathPrefixes.some(prefix => pathMatchesPrefix(safePath.pathname, prefix))) {
       await this.audit(request, capability, rawPath, 403, undefined, undefined, startedAt)
       response.writeHead(403, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ error: { type: 'invalid_request_error', message: 'path is not allowed for this capability' } }))
