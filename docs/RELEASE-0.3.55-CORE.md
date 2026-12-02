@@ -53,9 +53,9 @@ const require = createRequire(import.meta.url)
 
 ```text
 release: https://github.com/pancong0711/she/releases/tag/v0.3.55-core.1
-code:    pending
-CI:      pending
-Pages:   pending
+code:    1c5331c
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
 ```
 
 ## 发布产物
@@ -73,5 +73,5 @@ tsc -b                                      ✓
 vitest                                      ✓ 70 files / 340 tests
 build:core + real start health smoke        ✓
 real 0.3.49 data upgrade to 0.3.55          ✓
-CI / Pages / online manifest SHA            pending
+CI / Pages / online manifest SHA            ✓
 ```
