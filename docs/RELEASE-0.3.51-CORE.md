@@ -26,9 +26,9 @@
 
 ```text
 release: https://github.com/pancong0711/she/releases/tag/v0.3.51-core.1
-code:    pending
-CI:      pending
-Pages:   pending
+code:    fd8e085
+CI:      success
+Pages:   success / online manifest + bundle SHA verified
 ```
 
 ## 发布产物
