@@ -59,7 +59,7 @@ describe('CommunicationService', () => {
     await communications.save(message('comm-terminal', { attempt: 1 }))
 
     await expect(service.fail('comm-retry', { error: 'temporary', retryable: true }))
-      .resolves.toMatchObject({ state: 'failed', lastError: 'temporary' })
+      .resolves.toMatchObject({ state: 'queued', lastError: 'temporary' })
     await expect(service.fail('comm-terminal', { error: 'permanent', retryable: true }))
       .resolves.toMatchObject({ state: 'dead-letter', lastError: 'permanent' })
     await expect(service.fail('comm-terminal', { error: 'again' }))

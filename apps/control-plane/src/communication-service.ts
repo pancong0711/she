@@ -75,7 +75,7 @@ export class CommunicationService {
     const terminal = input.retryable === false || message.attempt >= maxAttempts
     const next: CommunicationMessage = {
       ...message,
-      state: terminal ? 'dead-letter' : 'failed',
+      state: terminal ? 'dead-letter' : 'queued',
       lastError: input.error,
     }
     await this.deps.communications.save(next)

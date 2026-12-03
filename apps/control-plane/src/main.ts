@@ -22,6 +22,8 @@ import { SessionTranscriptService } from './session-transcript-service.js'
 import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-routing.js'
 import { loadConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
 import { CommunicationService } from './communication-service.js'
+import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
+import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
 
@@ -237,7 +239,15 @@ async function main(): Promise<void> {
     events: store.events,
     unitOfWork: store,
   })
+  const communicationService = new CommunicationService({
+    communications: store.communications,
+    events: store.events,
+    ids,
+    clock,
+  })
+  const agentTurnCoordinator = new AgentTurnCoordinator()
   let worker: TaskWorker | undefined
+  let communicationWorker: CommunicationDeliveryWorker | undefined
   let agent: OpenCodeAgentAdapter | undefined
   let workerDisabledError: string | undefined
   const workspacePath = join(expandHome(config.workspacePath))
@@ -340,9 +350,29 @@ async function main(): Promise<void> {
         leaseTtlMs: config.workerLeaseTtlMs,
         concurrency: config.workerConcurrency,
         cancellations: taskCancellations,
+        runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn),
         ...(config.model === undefined ? {} : { model: config.model }),
       })
       worker.start()
+      communicationWorker = new CommunicationDeliveryWorker({
+        communications: store.communications,
+        sessions: store.agentSessions,
+        service: communicationService,
+        events: store.events,
+        ids,
+        clock,
+        resolveAgent: async agentId => {
+          const resolved = await agentRuntime.resolve(agentId)
+          return {
+            agent: resolved.agent,
+            ...(resolved.workspacePath === undefined ? {} : { workspacePath: resolved.workspacePath }),
+            ...(resolved.sandboxName === undefined ? {} : { sandboxName: resolved.sandboxName }),
+          }
+        },
+        runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn),
+        pollIntervalMs: config.workerPollIntervalMs,
+      })
+      communicationWorker.start()
       process.stdout.write(`she-control-plane worker enabled -> ${config.opencodeUrl}\n`)
     } catch (error) {
       workerDisabledError = error instanceof Error ? error.message : String(error)
@@ -421,12 +451,6 @@ async function main(): Promise<void> {
 
   const secretaryRouter = await loadSecretaryRouter(config.secretaryRoutesPath)
   let connectorRegistry = await loadConnectorRegistry(config.connectorsPath)
-  const communicationService = new CommunicationService({
-    communications: store.communications,
-    events: store.events,
-    ids,
-    clock,
-  })
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -701,6 +725,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     process.stdout.write(`she-control-plane shutting down (${signal})\n`)
     await scheduler?.stop()
+    await communicationWorker?.stop()
     await worker?.stop()
     await modelProxy?.close()
     await server.close()

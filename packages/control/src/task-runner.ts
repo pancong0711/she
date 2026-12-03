@@ -49,6 +49,8 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly signalForTask?: (taskId: string) => AbortSignal | undefined
   /** Durable Communication Log; task reports are appended here when present. */
   readonly communications?: CommunicationRepository
+  /** Optional per-agent serialization shared with inbox delivery. */
+  readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
 }
 
 export interface RunNextInput {
@@ -142,85 +144,90 @@ export class TaskRunner {
 
       const taskSignal = this.deps.signalForTask?.(claimed.task.id)
       const runtime = await this.resolveTaskAgent(claimed.task, claimed.topic, input)
-      executionAgentId = runtime.agentId ?? claimed.task.agentId ?? runtime.agent.descriptor.adapterId
-      const prepared = await this.prepareAgentSession(claimed.task, claimed.topic, runtime, input)
-      agentSession = prepared.ref
+      const agentTurnId = runtime.agentId ?? claimed.task.agentId ?? runtime.agent.descriptor.adapterId
+      executionAgentId = agentTurnId
+      const executeAgentTurn = async (): Promise<void> => {
+        const prepared = await this.prepareAgentSession(claimed.task, claimed.topic, runtime, input)
+        agentSession = prepared.ref
 
-      const submitted = await this.taskService.transitionTask(
-        claimed.task,
-        'submitted',
-        'agent_session_created',
-        { agentSessionId: prepared.sheSessionId ?? agentSession.sessionId },
-      )
-      const running = await this.taskService.transitionTask(
-        submitted.task,
-        'running',
-        'agent_prompt_started',
-      )
-      await this.deps.events.append([{
-        eventId: this.deps.ids.next('event'),
-        aggregateType: 'task',
-        aggregateId: running.task.id,
-        type: 'task.user_message',
-        occurredAt: this.deps.clock.now(),
-        payload: {
-          taskId: running.task.id,
-          topicId: running.task.topicId,
-          ...(running.task.agentSessionId === null ? {} : { agentSessionId: running.task.agentSessionId }),
-          ...(running.task.agentId === undefined ? {} : { agentId: running.task.agentId }),
-          text: requestText,
-        },
-      }])
+        const submitted = await this.taskService.transitionTask(
+          claimed.task,
+          'submitted',
+          'agent_session_created',
+          { agentSessionId: prepared.sheSessionId ?? agentSession.sessionId },
+        )
+        const running = await this.taskService.transitionTask(
+          submitted.task,
+          'running',
+          'agent_prompt_started',
+        )
+        await this.deps.events.append([{
+          eventId: this.deps.ids.next('event'),
+          aggregateType: 'task',
+          aggregateId: running.task.id,
+          type: 'task.user_message',
+          occurredAt: this.deps.clock.now(),
+          payload: {
+            taskId: running.task.id,
+            topicId: running.task.topicId,
+            ...(running.task.agentSessionId === null ? {} : { agentSessionId: running.task.agentSessionId }),
+            ...(running.task.agentId === undefined ? {} : { agentId: running.task.agentId }),
+            text: requestText,
+          },
+        }])
 
-      const heartbeatInterval = Math.max(10, Math.floor(claimed.lease.ttlMs / 2))
-      const timer = setInterval(() => {
-        void this.queue.heartbeat(claimed.lease.id, input.ownerId).catch(error => {
-          if (heartbeatFailure === undefined) {
-            heartbeatFailure = toDomainError(error, 'lease_heartbeat_failed')
+        const heartbeatInterval = Math.max(10, Math.floor(claimed.lease.ttlMs / 2))
+        const timer = setInterval(() => {
+          void this.queue.heartbeat(claimed.lease.id, input.ownerId).catch(error => {
+            if (heartbeatFailure === undefined) {
+              heartbeatFailure = toDomainError(error, 'lease_heartbeat_failed')
+            }
+          })
+        }, heartbeatInterval)
+        timer.unref()
+
+        try {
+          const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal)
+          agentEvents = outcome.events
+          if (heartbeatFailure !== undefined) {
+            final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
+          } else if (outcome.failure !== undefined) {
+            final = await this.settleFailure(running.task, outcome.failure, 'agent_execution_failed')
+          } else if (outcome.turnEnd?.reason === 'completed') {
+            const reportArtifactId = await this.persistReport(running.task, outcome.events, input.workspacePath)
+            final = await this.transitionRequired(
+              running.task,
+              'succeeded',
+              'agent_turn_completed',
+              reportArtifactId === undefined ? {} : { reportArtifactId },
+            )
+          } else if (outcome.turnEnd?.reason === 'cancelled') {
+            final = await this.transitionRequired(running.task, 'interrupted', 'agent_turn_cancelled')
+          } else if (outcome.turnEnd?.reason === 'max-tokens') {
+            final = await this.settleFailure(
+              running.task,
+              { code: 'agent_max_tokens', message: 'agent stopped at the token limit', retryable: true },
+              'agent_max_tokens',
+            )
+          } else if (outcome.turnEnd?.reason === 'error') {
+            final = await this.settleFailure(
+              running.task,
+              { code: 'agent_turn_error', message: outcome.turnEnd.detail ?? 'agent turn failed', retryable: true },
+              'agent_turn_error',
+            )
+          } else {
+            final = await this.settleFailure(
+              running.task,
+              { code: 'turn_end_missing', message: 'agent prompt stream ended without turn-end', retryable: true },
+              'turn_end_missing',
+            )
           }
-        })
-      }, heartbeatInterval)
-      timer.unref()
-
-      try {
-        const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal)
-        agentEvents = outcome.events
-        if (heartbeatFailure !== undefined) {
-          final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
-        } else if (outcome.failure !== undefined) {
-          final = await this.settleFailure(running.task, outcome.failure, 'agent_execution_failed')
-        } else if (outcome.turnEnd?.reason === 'completed') {
-          const reportArtifactId = await this.persistReport(running.task, outcome.events, input.workspacePath)
-          final = await this.transitionRequired(
-            running.task,
-            'succeeded',
-            'agent_turn_completed',
-            reportArtifactId === undefined ? {} : { reportArtifactId },
-          )
-        } else if (outcome.turnEnd?.reason === 'cancelled') {
-          final = await this.transitionRequired(running.task, 'interrupted', 'agent_turn_cancelled')
-        } else if (outcome.turnEnd?.reason === 'max-tokens') {
-          final = await this.settleFailure(
-            running.task,
-            { code: 'agent_max_tokens', message: 'agent stopped at the token limit', retryable: true },
-            'agent_max_tokens',
-          )
-        } else if (outcome.turnEnd?.reason === 'error') {
-          final = await this.settleFailure(
-            running.task,
-            { code: 'agent_turn_error', message: outcome.turnEnd.detail ?? 'agent turn failed', retryable: true },
-            'agent_turn_error',
-          )
-        } else {
-          final = await this.settleFailure(
-            running.task,
-            { code: 'turn_end_missing', message: 'agent prompt stream ended without turn-end', retryable: true },
-            'turn_end_missing',
-          )
+        } finally {
+          clearInterval(timer)
         }
-      } finally {
-        clearInterval(timer)
       }
+      if (this.deps.runAgentTurn === undefined) await executeAgentTurn()
+      else await this.deps.runAgentTurn(agentTurnId, executeAgentTurn)
     } catch (error) {
       const current = await this.deps.tasks.get(claimed.task.id)
       if (current !== undefined && !TASK_TERMINAL_STATUSES.has(current.status)) {

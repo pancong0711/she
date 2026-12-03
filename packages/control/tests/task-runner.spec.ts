@@ -130,7 +130,7 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map(run => run()))
 })
 
-function createHarness(behavior: FakeBehavior = 'success') {
+function createHarness(behavior: FakeBehavior = 'success', runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>) {
   const clock = new FixedClock(1_000)
   const ids = new SequentialIdGenerator()
   const events = new InMemoryEventStore()
@@ -151,7 +151,7 @@ function createHarness(behavior: FakeBehavior = 'success') {
     artifacts,
     communications,
     service: new TaskService(deps),
-    runner: new TaskRunner({ ...deps, agent: new FakeAgent(clock, behavior), communications }, { defaultLeaseTtlMs: 100 }),
+    runner: new TaskRunner({ ...deps, agent: new FakeAgent(clock, behavior), communications, ...(runAgentTurn === undefined ? {} : { runAgentTurn }) }, { defaultLeaseTtlMs: 100 }),
   }
 }
 
@@ -322,6 +322,24 @@ describe('TaskRunner', () => {
     })
     const page = await events.readAfter(null)
     expect(page.events.some(item => item.event.type === 'communication.enqueued')).toBe(true)
+  })
+
+
+  it('routes task execution through the shared per-agent turn lock', async () => {
+    const calls: string[] = []
+    const { service, runner } = createHarness('success', async (agentId, fn) => {
+      calls.push(agentId)
+      await fn()
+    })
+    const submitted = await service.submit({
+      conversationKey: 'chat-lock',
+      workspaceKey: 'workspace-1',
+      request: 'lock this turn',
+      agentId: 'worker-agent',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(calls).toEqual(['worker-agent'])
   })
 
   it('returns undefined when the queue is empty', async () => {

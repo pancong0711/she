@@ -133,6 +133,13 @@ export interface ScheduleRunEventPayload {
   readonly error?: string
 }
 
+export interface CommunicationAgentEventPayload {
+  readonly communicationId: string
+  readonly agentId: string
+  readonly sessionId?: string
+  readonly event: AgentEvent
+}
+
 export interface CommunicationEnqueuedPayload {
   readonly communicationId: string
   readonly kind: string
@@ -149,6 +156,7 @@ export type CommunicationEvent =
   | DomainEvent<'communication.delivered', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.acked', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.failed', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.agent_event', CommunicationAgentEventPayload>
 
 export type TaskEvent =
   | DomainEvent<'task.enqueued', TaskEnqueuedPayload>

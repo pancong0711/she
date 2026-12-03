@@ -18,6 +18,8 @@ export interface TaskWorkerOptions {
   /** Number of independent claim loops. TopicQueue still enforces lane/session serialization. */
   readonly concurrency?: number
   readonly cancellations?: TaskCancellationRegistry
+  /** Shared per-agent turn lock with inbox delivery. */
+  readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
 }
 
 export class TaskWorker {
@@ -43,6 +45,7 @@ export class TaskWorker {
         ...(options.agent === undefined ? {} : { agent: options.agent }),
         ...(options.resolveAgent === undefined ? {} : { resolveAgent: options.resolveAgent }),
         ...(options.cancellations === undefined ? {} : { signalForTask: taskId => options.cancellations!.begin(taskId) }),
+        ...(options.runAgentTurn === undefined ? {} : { runAgentTurn: options.runAgentTurn }),
       },
       options.leaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.leaseTtlMs },
     )
