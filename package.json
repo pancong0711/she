@@ -33,7 +33,9 @@
     "e2e:model-proxy": "node scripts/e2e-model-proxy.mjs",
     "e2e:agent-images": "node scripts/e2e-agent-images.mjs",
     "e2e:dsh-model-proxy": "node scripts/e2e-dsh-model-proxy.mjs",
-    "e2e:opencode-interaction": "node scripts/e2e-opencode-interaction.mjs"
+    "e2e:opencode-interaction": "node scripts/e2e-opencode-interaction.mjs",
+    "notices:generate": "node scripts/generate-third-party-notices.mjs",
+    "notices:check": "node scripts/generate-third-party-notices.mjs --check"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",
