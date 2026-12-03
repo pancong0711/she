@@ -215,3 +215,5 @@ export class DshAgentAdapter implements AgentAdapter {
     if (state !== undefined) state.state = 'closed'
   }
 }
+
+export * from './web.js'

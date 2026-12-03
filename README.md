@@ -117,6 +117,7 @@ bash scripts/install-core-bundle.sh "artifacts/core/$(node -e "process.stdout.wr
 ## 文档
 
 - [初始架构评审](docs/architecture-review.md)
+- [第三方依赖与作者归因清单](THIRD_PARTY_NOTICES.md)
 - [与 feishu4dsh 的兼容边界](docs/compatibility-feishu4dsh.md)
 - [feishu4dsh 接入 SHE：设计与版本依赖说明](docs/feishu4dsh-integration.md)
 - [需求基线](docs/REQUIREMENTS.md)
