@@ -887,7 +887,7 @@ async function executeFeishu4dshConnectorInstall(job) {
     appendJobEvent(job, { type: 'system', text: `installing feishu4dsh connector ${release.version} into ${prefix}` })
     const install = await runCommand(job, 'npm', [
       'install', '--global', '--prefix', prefix,
-      '--no-fund', '--no-audit', '--loglevel=warn',
+      '--no-fund', '--no-audit', '--loglevel=error', '--no-progress',
       '--omit=optional', '--ignore-scripts', '--prefer-offline',
       `--cache=${feishu4dshNpmCacheDir}`,
       `--registry=${registry}`,

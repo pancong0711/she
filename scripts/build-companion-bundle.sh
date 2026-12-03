@@ -25,7 +25,6 @@ cp -a apps/pwa/dist "$STAGE/apps/pwa/dist"
 if [[ "${SHE_EMBED_CONNECTOR_ASSETS:-1}" != "0" ]]; then
   CONNECTOR_VERSION="$(node --input-type=module -e "import { LATEST_FEISHU4DSH_CONNECTOR_VERSION } from './apps/companion/feishu4dsh-connector-release.mjs'; process.stdout.write(LATEST_FEISHU4DSH_CONNECTOR_VERSION)")"
   CONNECTOR_ASSET_STAGE="$OUT_DIR/connector-assets"
-  rm -rf "$CONNECTOR_ASSET_STAGE"
   node scripts/stage-connector-assets.mjs "$CONNECTOR_ASSET_STAGE" "$CONNECTOR_VERSION"
   mkdir -p "$STAGE/apps/companion/connector-assets"
   cp -a "$CONNECTOR_ASSET_STAGE/connectors/." "$STAGE/apps/companion/connector-assets/"
