@@ -82,11 +82,12 @@ DEV_PUBLIC="$ROOT/apps/pwa/public/dev"
 mkdir -p "$DEV_PUBLIC"
 cp "$OUT_DIR/core/core-release-manifest.json" "$DEV_PUBLIC/core-release-manifest.json"
 cp "$OUT_DIR/companion/companion-release-manifest.json" "$DEV_PUBLIC/companion-release-manifest.json"
-cp "$CORE_BUNDLE" "$DEV_PUBLIC/"
-cp "$COMPANION_BUNDLE" "$DEV_PUBLIC/"
-cp "$COMPANION_LAUNCHER" "$DEV_PUBLIC/"
-# Rebuild PWA once so the new dev channel files are included in dist for local
-# companion hosting. This does not alter the stable manifest backup.
+# Do not copy bundles into apps/pwa/public/dev: Vite would embed them into the
+# PWA dist and every later companion bundle, causing recursive bundle growth.
+# Pages workflow downloads immutable bundles from the fixed dev Release.
+rm -f "$DEV_PUBLIC"/she-companion-*.tar.gz "$DEV_PUBLIC"/she-core-*.tar.gz "$DEV_PUBLIC"/she-launcher.mjs
+# Rebuild PWA once so the new dev channel manifests are included in dist for
+# local companion hosting. This does not alter the stable manifest backup.
 pnpm --filter @she/pwa build
 
 echo
