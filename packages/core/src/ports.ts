@@ -102,6 +102,8 @@ export interface CommunicationRepository {
   list(query: CommunicationListQuery): Promise<readonly CommunicationMessage[]>
   /** Atomically claim the oldest queued messages for one recipient. */
   claimQueued(recipientAgentId: string, limit: number, at: number, deliveryClass?: CommunicationDeliveryClass): Promise<readonly CommunicationMessage[]>
+  /** Requeue claims that have been owned by a dead/stalled worker. */
+  requeueStaleClaims(olderThan: number, at: number): Promise<readonly CommunicationMessage[]>
   save(message: CommunicationMessage): Promise<void>
 }
 

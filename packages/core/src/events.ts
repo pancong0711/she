@@ -156,6 +156,7 @@ export type CommunicationEvent =
   | DomainEvent<'communication.delivered', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.acked', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.failed', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.requeued', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.agent_event', CommunicationAgentEventPayload>
 
 export type TaskEvent =

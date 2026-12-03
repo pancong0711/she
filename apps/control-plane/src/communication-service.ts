@@ -38,6 +38,14 @@ export class CommunicationService {
     return await this.deps.communications.list(input)
   }
 
+  async requeueStaleClaims(olderThanMs: number): Promise<readonly CommunicationMessage[]> {
+    if (!Number.isFinite(olderThanMs) || olderThanMs < 1) throw sheError('invalid_request', 'olderThanMs must be positive')
+    const now = this.deps.clock.now()
+    const messages = await this.deps.communications.requeueStaleClaims(now - olderThanMs, now)
+    for (const message of messages) await this.appendEvent(message, 'communication.requeued')
+    return messages
+  }
+
   async claim(recipientAgentId: string, limit: number): Promise<readonly CommunicationMessage[]> {
     const claimed = await this.deps.communications.claimQueued(recipientAgentId, limit, this.deps.clock.now(), 'inbox')
     for (const message of claimed) await this.appendEvent(message, 'communication.claimed')
@@ -73,8 +81,9 @@ export class CommunicationService {
     }
     const maxAttempts = this.deps.maxAttempts ?? 3
     const terminal = input.retryable === false || message.attempt >= maxAttempts
+    const { claimedAt: _claimedAt, ...rest } = message
     const next: CommunicationMessage = {
-      ...message,
+      ...rest,
       state: terminal ? 'dead-letter' : 'queued',
       lastError: input.error,
     }
@@ -89,7 +98,7 @@ export class CommunicationService {
     return message
   }
 
-  private async appendEvent(message: CommunicationMessage, type: 'communication.claimed' | 'communication.delivered' | 'communication.acked' | 'communication.failed'): Promise<void> {
+  private async appendEvent(message: CommunicationMessage, type: 'communication.claimed' | 'communication.delivered' | 'communication.acked' | 'communication.failed' | 'communication.requeued'): Promise<void> {
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'communication',

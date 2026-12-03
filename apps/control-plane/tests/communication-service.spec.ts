@@ -49,6 +49,21 @@ describe('CommunicationService', () => {
     ])
   })
 
+
+  it('requeues stale claims after a worker crash', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    const clock = new SystemClock()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    const now = clock.now()
+    await communications.save(message('comm-stale', { state: 'claimed', attempt: 1, claimedAt: now - 10_000 }))
+    const recovered = await service.requeueStaleClaims(5_000)
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]).toMatchObject({ id: 'comm-stale', state: 'queued', lastError: 'claim timeout' })
+    expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.requeued')
+  })
+
   it('fails retryably or moves to dead-letter after max attempts', async () => {
     const communications = new InMemoryCommunicationRepository()
     const events = new InMemoryEventStore()

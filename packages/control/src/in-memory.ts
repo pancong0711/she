@@ -278,9 +278,23 @@ export class InMemoryCommunicationRepository implements CommunicationRepository 
       .slice(0, limit)
     const updated: CommunicationMessage[] = []
     for (const message of candidates) {
-      const next = { ...message, state: 'claimed' as const, attempt: message.attempt + 1 }
+      const next = { ...message, state: 'claimed' as const, attempt: message.attempt + 1, claimedAt: _at }
       this.messages.set(next.id, next)
       updated.push(next)
+    }
+    return updated
+  }
+
+  async requeueStaleClaims(olderThan: number, _at: number): Promise<readonly CommunicationMessage[]> {
+    const stale = [...this.messages.values()].filter(message =>
+      message.state === 'claimed' && message.claimedAt !== undefined && message.claimedAt < olderThan,
+    )
+    const updated: CommunicationMessage[] = []
+    for (const message of stale) {
+      const { claimedAt: _claimedAt, ...rest } = message
+      const normalized: CommunicationMessage = { ...rest, state: 'queued', lastError: 'claim timeout' }
+      this.messages.set(message.id, normalized)
+      updated.push(normalized)
     }
     return updated
   }

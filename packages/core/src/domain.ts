@@ -190,6 +190,7 @@ export interface CommunicationMessage {
   readonly state: CommunicationDeliveryState
   readonly attempt: number
   readonly lastError?: string
+  readonly claimedAt?: number
   readonly deliveredAt?: number
   readonly ackedAt?: number
 }

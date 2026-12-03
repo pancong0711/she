@@ -28,6 +28,7 @@ export interface CommunicationDeliveryWorkerOptions {
   readonly resolveAgent: (agentId: string) => Promise<CommunicationDeliveryResolvedAgent>
   readonly runAgentTurn: (agentId: string, fn: () => Promise<void>) => Promise<void>
   readonly pollIntervalMs: number
+  readonly claimTimeoutMs?: number
 }
 
 function communicationPrompt(message: CommunicationMessage): string {
@@ -91,6 +92,7 @@ export class CommunicationDeliveryWorker {
     while (!this.controller.signal.aborted) {
       let worked = false
       try {
+        await this.options.service.requeueStaleClaims(this.options.claimTimeoutMs ?? 60_000)
         const queued = (await this.options.communications.list({ state: 'queued', limit: 200 }))
           .filter(message => message.deliveryClass === 'inbox')
         const recipients = [...new Set(queued.flatMap(message => message.recipient.agentId === undefined ? [] : [message.recipient.agentId]))]

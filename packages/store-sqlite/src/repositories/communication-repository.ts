@@ -39,6 +39,7 @@ interface CommunicationRow {
   state: string
   attempt: number
   last_error: string | null
+  claimed_at: number | null
   delivered_at: number | null
   acked_at: number | null
 }
@@ -79,6 +80,7 @@ function messageOf(row: CommunicationRow): CommunicationMessage {
     state: row.state as CommunicationMessage['state'],
     attempt: row.attempt,
     ...(row.last_error === null ? {} : { lastError: row.last_error }),
+    ...(row.claimed_at === null ? {} : { claimedAt: row.claimed_at }),
     ...(row.delivered_at === null ? {} : { deliveredAt: row.delivered_at }),
     ...(row.acked_at === null ? {} : { ackedAt: row.acked_at }),
   }
@@ -132,8 +134,28 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
       if (rows.length === 0) return []
       const ids = rows.map(row => row.id)
       const placeholders = ids.map(() => '?').join(', ')
-      this.db.prepare(`UPDATE communication_messages SET state = 'claimed', attempt = attempt + 1 WHERE id IN (${placeholders})`)
-        .run(...ids)
+      this.db.prepare(`UPDATE communication_messages SET state = 'claimed', attempt = attempt + 1, claimed_at = ? WHERE id IN (${placeholders})`)
+        .run(at, ...ids)
+      const updated = this.db.prepare(`SELECT * FROM communication_messages WHERE id IN (${placeholders})`).all(...ids) as unknown as CommunicationRow[]
+      return updated.map(messageOf)
+    })
+  }
+
+  async requeueStaleClaims(olderThan: number, at: number): Promise<readonly CommunicationMessage[]> {
+    return await this.executor.write(async () => {
+      const rows = this.db.prepare(`
+        SELECT * FROM communication_messages
+        WHERE state = 'claimed' AND claimed_at IS NOT NULL AND claimed_at < ?
+        ORDER BY claimed_at ASC
+      `).all(olderThan) as unknown as CommunicationRow[]
+      if (rows.length === 0) return []
+      const ids = rows.map(row => row.id)
+      const placeholders = ids.map(() => '?').join(', ')
+      this.db.prepare(`
+        UPDATE communication_messages
+        SET state = 'queued', claimed_at = NULL, last_error = 'claim timeout'
+        WHERE id IN (${placeholders})
+      `).run(...ids)
       const updated = this.db.prepare(`SELECT * FROM communication_messages WHERE id IN (${placeholders})`).all(...ids) as unknown as CommunicationRow[]
       return updated.map(messageOf)
     })
@@ -148,8 +170,8 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
           recipient_agent_id, recipient_session_id, recipient_role,
           topic_id, task_id, thread_id, parent_message_id,
           idempotency_key, priority, payload_json, attachment_refs_json,
-          created_at, expires_at, state, attempt, last_error, delivered_at, acked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          created_at, expires_at, state, attempt, last_error, claimed_at, delivered_at, acked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           delivery_class = excluded.delivery_class,
           owner_id = excluded.owner_id,
@@ -172,6 +194,7 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
           state = excluded.state,
           attempt = excluded.attempt,
           last_error = excluded.last_error,
+          claimed_at = excluded.claimed_at,
           delivered_at = excluded.delivered_at,
           acked_at = excluded.acked_at
       `).run(
@@ -180,7 +203,7 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
         message.recipient.agentId ?? null, message.recipient.sessionId ?? null, message.recipient.role,
         message.correlation.topicId ?? null, message.correlation.taskId ?? null, message.correlation.threadId ?? null, message.correlation.parentMessageId ?? null,
         message.idempotencyKey, message.priority, JSON.stringify(message.payload), JSON.stringify(message.attachmentRefs ?? []),
-        message.createdAt, message.expiresAt ?? null, message.state, message.attempt, message.lastError ?? null, message.deliveredAt ?? null, message.ackedAt ?? null,
+        message.createdAt, message.expiresAt ?? null, message.state, message.attempt, message.lastError ?? null, message.claimedAt ?? null, message.deliveredAt ?? null, message.ackedAt ?? null,
       )
     })
   }

@@ -415,4 +415,13 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       ALTER TABLE tasks ADD COLUMN created_by_agent_session_id TEXT;
     `,
   },
+  {
+    version: 10,
+    name: 'communication claim recovery timestamp',
+    sql: `
+      ALTER TABLE communication_messages ADD COLUMN claimed_at INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_communication_claimed
+        ON communication_messages(state, claimed_at);
+    `,
+  },
 ]
