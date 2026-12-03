@@ -761,7 +761,7 @@ async function downloadFeishu4dshConnectorRelease(job, release, staging) {
   const archives = []
   for (const asset of release.assets) {
     appendJobEvent(job, { type: 'system', text: `downloading ${asset.packageName} ${release.version}: ${asset.url}` })
-    const bytes = await fetchBytesWithCurlFallback(asset.url, 120_000)
+    const bytes = await fetchBytesWithCurlFallback(asset.url, 600_000)
     verifyFeishu4dshConnectorAsset(bytes, asset)
     const target = join(staging, asset.fileName)
     await writeFile(target, bytes, { mode: 0o600 })
@@ -1203,7 +1203,7 @@ async function fetchBytesWithCurlFallback(url, timeoutMs) {
     const target = join(tempDir, 'download')
     try {
       const curl = await captureCommand(undefined, 'curl', [
-        '-fL', '--retry', '3', '--connect-timeout', '20', '--max-time', String(Math.max(1, Math.ceil(timeoutMs / 1000))), '-o', target, url,
+        '-fL', '--http1.1', '--retry', '5', '--retry-delay', '2', '--retry-all-errors', '--connect-timeout', '20', '--max-time', String(Math.max(1, Math.ceil(timeoutMs / 1000))), '-o', target, url,
       ])
       if (!curl.ok) {
         const detail = curl.stderr || curl.stdout || `curl exited ${String(curl.code)}`
@@ -1250,7 +1250,7 @@ async function downloadCompanionBundle(manifestUrl, manifest) {
     try {
       const bytes = url.protocol === 'file:'
         ? await readFile(url)
-        : await fetchBytesWithCurlFallback(url.href, 120_000)
+        : await fetchBytesWithCurlFallback(url.href, 900_000)
       const actual = createHash('sha256').update(bytes).digest('hex')
       if (actual !== String(manifest.bundle.sha256).toLowerCase()) {
         throw new Error(`companion bundle SHA-256 mismatch: expected ${String(manifest.bundle.sha256)} got ${actual}`)
@@ -1521,7 +1521,7 @@ async function downloadBundle(manifestUrl, manifest, job) {
       const bytes = url.startsWith('file://')
         ? await readFile(new URL(url))
         : /^https?:\/\//.test(url)
-          ? await fetchBytesWithCurlFallback(url, 120_000)
+          ? await fetchBytesWithCurlFallback(url, 900_000)
           : Promise.reject(new Error('bundle URL must be http(s) or file://'))
       const actual = createHash('sha256').update(bytes).digest('hex')
       if (actual !== expected) throw new Error(`bundle SHA-256 mismatch: expected ${expected}, got ${actual}`)
