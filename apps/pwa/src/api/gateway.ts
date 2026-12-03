@@ -103,6 +103,7 @@ export interface ConnectorRegistryView {
 
 
 export interface FeishuConnectorEnvInput {
+  readonly channel: 'feishu'
   readonly appId: string
   readonly appSecret: string
   readonly domain?: 'feishu' | 'lark'
@@ -111,44 +112,68 @@ export interface FeishuConnectorEnvInput {
   readonly allowedChatIds?: string
 }
 
-export interface FeishuConnectorEnvStatus {
+export interface DingTalkConnectorEnvInput {
+  readonly channel: 'dingtalk'
+  readonly clientId: string
+  readonly clientSecret: string
+  readonly robotCode?: string
+  readonly instanceLabel?: string
+  readonly requireMention?: boolean
+  readonly allowedSenderIds?: string
+  readonly allowedConversationIds?: string
+}
+
+export type ConnectorEnvInput = FeishuConnectorEnvInput | DingTalkConnectorEnvInput
+
+export interface ConnectorEnvStatus {
   readonly path: string
   readonly exists: boolean
   readonly mode?: number
   readonly permissionsOk: boolean
+  readonly channel?: 'feishu' | 'dingtalk' | null
   readonly connectorId?: string | null
   readonly healthPort?: number | null
+  readonly credentialsConfigured?: boolean
+  /** Feishu fields. */
   readonly appId?: string
   readonly appIdConfigured?: boolean
   readonly appSecretConfigured?: boolean
   readonly domain?: 'feishu' | 'lark'
-  readonly requireMention?: boolean
   readonly allowedOpenIds?: string
   readonly allowedChatIds?: string
+  /** DingTalk fields. */
+  readonly clientId?: string
+  readonly clientIdConfigured?: boolean
+  readonly clientSecretConfigured?: boolean
+  readonly robotCode?: string
+  readonly robotCodeConfigured?: boolean
+  readonly allowedSenderIds?: string
+  readonly allowedConversationIds?: string
+  readonly requireMention?: boolean
   readonly sheControlSocketConfigured?: boolean
   readonly sheTokenFileConfigured?: boolean
   readonly secretFields?: readonly string[]
 }
 
-export async function loadConnectorDefaults(signal?: AbortSignal): Promise<ConnectorSetupDefaults> {
-  const payload = await getJson<{ ok: boolean; value?: ConnectorSetupDefaults; error?: { message?: string } }>('/api/connectors/defaults', signal)
+export async function loadConnectorDefaults(channel: 'feishu' | 'dingtalk' = 'feishu', signal?: AbortSignal): Promise<ConnectorSetupDefaults> {
+  const payload = await getJson<{ ok: boolean; value?: ConnectorSetupDefaults; error?: { message?: string } }>(`/api/connectors/defaults?channel=${encodeURIComponent(channel)}`, signal)
   if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'connector defaults unavailable')
   return payload.value
 }
 
-export async function loadConnectorEnv(id: string, signal?: AbortSignal): Promise<FeishuConnectorEnvStatus> {
-  const payload = await getJson<{ ok: boolean; value?: FeishuConnectorEnvStatus; error?: { message?: string } }>(`/api/connectors/${encodeURIComponent(id)}/env`, signal)
+export async function loadConnectorEnv(id: string, signal?: AbortSignal): Promise<ConnectorEnvStatus> {
+  const payload = await getJson<{ ok: boolean; value?: ConnectorEnvStatus; error?: { message?: string } }>(`/api/connectors/${encodeURIComponent(id)}/env`, signal)
   if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'connector env unavailable')
   return payload.value
 }
 
-export async function saveConnectorEnv(id: string, input: FeishuConnectorEnvInput): Promise<FeishuConnectorEnvStatus> {
+export async function saveConnectorEnv(id: string, input: ConnectorEnvInput): Promise<ConnectorEnvStatus> {
   const response = await fetch(`${apiBase()}/api/connectors/${encodeURIComponent(id)}/env`, {
     method: 'POST',
     headers: localActionHeaders(),
     body: JSON.stringify(input),
   })
-  const payload = await response.json() as { ok: boolean; value?: FeishuConnectorEnvStatus; error?: { message?: string } }
+  const payload = await response.json() as { ok: boolean; value?: ConnectorEnvStatus; error?: { message?: string } }
   if (!response.ok || !payload.ok || payload.value === undefined) {
     throw new Error(payload.error?.message ?? `connector env save failed: HTTP ${response.status}`)
   }

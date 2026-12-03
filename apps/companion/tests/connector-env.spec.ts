@@ -6,8 +6,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   assertManagedConnectorEnvPath,
   nextConnectorDefaults,
+  readManagedConnectorEnv,
   readManagedFeishuConnectorEnv,
+  serializeConnectorEnv,
   serializeFeishuConnectorEnv,
+  writeManagedConnectorEnv,
   writeManagedFeishuConnectorEnv,
 } from '../connector-env.mjs'
 
@@ -32,6 +35,22 @@ describe('PWA-managed connector env', () => {
       envFile: `${envRoot}/20261203-feishu-owner-2.env`,
       processMode: 'companion-managed',
       restartPolicy: 'on-failure',
+    })
+  })
+
+  it('prefills channel-specific DingTalk ids, ports, capabilities and env paths', () => {
+    const envRoot = '/home/test/.config/feishu4dsh'
+    const defaults = nextConnectorDefaults([
+      { id: 'feishu-owner', statusEndpoint: 'http://127.0.0.1:9090/status', envFile: `${envRoot}/20261203-feishu-owner.env` },
+    ], { envRoot, now: new Date('2026-12-03T12:00:00'), channel: 'dingtalk' })
+    expect(defaults).toMatchObject({
+      connectorId: 'dingtalk-owner',
+      label: '钉钉 Connector',
+      channel: 'dingtalk',
+      statusEndpoint: 'http://127.0.0.1:9190/status',
+      envFile: `${envRoot}/20261203-dingtalk-owner.env`,
+      capabilities: ['text.inbound', 'text.outbound', 'markdown.outbound'],
+      processMode: 'companion-managed',
     })
   })
 
@@ -66,6 +85,48 @@ describe('PWA-managed connector env', () => {
       sheControlSocketConfigured: true,
     })
     expect(JSON.stringify(summary)).not.toContain('super-secret-value')
+  })
+
+  it('writes and reads a DingTalk connector env without exposing the client secret', async () => {
+    const envRoot = await tempRoot()
+    const path = join(envRoot, '20261203-dingtalk-owner.env')
+    const content = serializeConnectorEnv({
+      channel: 'dingtalk',
+      connectorId: 'dingtalk-owner',
+      instanceLabel: '钉钉主 Bot',
+      healthPort: 9190,
+      clientId: 'ding-client-id',
+      clientSecret: 'ding-client-secret',
+      robotCode: 'ding-robot',
+      requireMention: false,
+      allowedSenderIds: 'staff-1,staff-2',
+      allowedConversationIds: 'cid-1',
+      socketPath: '/run/user/1000/she/control.sock',
+      tokenFile: '/home/test/.local/share/she/config/token',
+      cursorFile: join(envRoot, 'dingtalk-owner-events.cursor'),
+    })
+    await writeManagedConnectorEnv(path, content, envRoot)
+    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    const summary = await readManagedConnectorEnv(path, envRoot)
+    expect(summary).toMatchObject({
+      exists: true,
+      permissionsOk: true,
+      channel: 'dingtalk',
+      connectorId: 'dingtalk-owner',
+      healthPort: 9190,
+      clientId: 'ding-client-id',
+      clientIdConfigured: true,
+      clientSecretConfigured: true,
+      robotCodeConfigured: true,
+      requireMention: false,
+      allowedSenderIds: 'staff-1,staff-2',
+      allowedConversationIds: 'cid-1',
+      credentialsConfigured: true,
+      sheControlSocketConfigured: true,
+    })
+    expect(JSON.stringify(summary)).not.toContain('ding-client-secret')
+    expect(content).toContain('DINGTALK_SHE_CURSOR_FILE=')
+    expect(content).toContain('DINGTALK_HEALTH_PORT=9190')
   })
 
   it('rejects env writes outside the managed config directory', async () => {

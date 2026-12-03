@@ -190,7 +190,7 @@ describe('SQLite store', () => {
       aggregateId: 'artifact-1',
       type: 'artifact.created' as const,
       occurredAt: 1_000,
-      payload: { artifactId: 'artifact-1', taskId: 'task-1', kind: 'report' as const, fileName: 'report.md', bytes: 12 },
+      payload: { artifactId: 'artifact-1', taskId: 'task-1', topicId: 'topic-artifact', kind: 'report' as const, fileName: 'report.md', bytes: 12 },
     }
     await store.events.append([base])
     const page = await store.events.readAfter(null, 10)

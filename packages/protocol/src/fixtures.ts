@@ -16,7 +16,7 @@ import type {
   RenderIntent,
 } from './gateway.js'
 import { GATEWAY_PROTOCOL_VERSION } from './common.js'
-import { CHANNEL_CAPABILITIES_V1 } from './gateway.js'
+import { CHANNEL_CAPABILITIES_V1, GATEWAY_TASK_PROGRESS_STAGES_V1 } from './gateway.js'
 
 export const GATEWAY_V1_COMMAND_REQUEST: GatewayCommandRequest = {
   protocolVersion: GATEWAY_PROTOCOL_VERSION,
@@ -109,6 +109,149 @@ export const GATEWAY_V1_SNAPSHOT: GatewaySnapshot = {
   ],
 }
 
+export const GATEWAY_V1_TASK_PROGRESS_EVENT: GatewayTaskEvent = {
+  type: 'task.progress',
+  eventId: 'event-fixture-progress',
+  sequence: 2,
+  cursor: 'evt:2',
+  emittedAt: 1_700_000_000_001,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  stage: 'running',
+  label: 'Executing',
+  detail: 'Agent turn is running.',
+}
+
+export const GATEWAY_V1_TASK_AGENT_DELTA_EVENT: GatewayTaskEvent = {
+  type: 'agent.delta',
+  eventId: 'event-fixture-agent-delta',
+  sequence: 3,
+  cursor: 'evt:3',
+  emittedAt: 1_700_000_000_002,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  text: 'The final answer is streamed through agent.delta(text).',
+  channel: 'text',
+}
+
+export const GATEWAY_V1_TASK_TOOL_CALL_EVENT: GatewayTaskEvent = {
+  type: 'tool.call',
+  eventId: 'event-fixture-tool-call',
+  sequence: 4,
+  cursor: 'evt:4',
+  emittedAt: 1_700_000_000_003,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  toolName: 'shell',
+  status: 'completed',
+  detail: 'exit code 0',
+}
+
+export const GATEWAY_V1_TASK_USER_MESSAGE_EVENT: GatewayTaskEvent = {
+  type: 'user.message',
+  eventId: 'event-fixture-user-message',
+  sequence: 5,
+  cursor: 'evt:5',
+  emittedAt: 1_700_000_000_004,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  text: 'Please summarize the result.',
+}
+
+export const GATEWAY_V1_TASK_INTERACTION_EVENT: GatewayTaskEvent = {
+  type: 'interaction.requested',
+  eventId: 'event-fixture-interaction',
+  sequence: 6,
+  cursor: 'evt:6',
+  emittedAt: 1_700_000_000_005,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  interactionId: 'interaction-fixture-1',
+  title: 'Choose an output format',
+  body: 'The agent needs one detail before continuing.',
+  fields: [
+    { key: 'format', title: 'Format', type: 'select', required: true, options: [
+      { value: 'markdown', label: 'Markdown' },
+      { value: 'plain', label: 'Plain text' },
+    ] },
+  ],
+}
+
+export const GATEWAY_V1_TASK_APPROVAL_EVENT: GatewayTaskEvent = {
+  type: 'approval.requested',
+  eventId: 'event-fixture-approval',
+  sequence: 7,
+  cursor: 'evt:7',
+  emittedAt: 1_700_000_000_006,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  interactionId: 'approval-fixture-1',
+  title: 'Approve file write',
+  body: 'Allow the agent to write the report?',
+}
+
+export const GATEWAY_V1_TASK_ARTIFACT_EVENT: GatewayTaskEvent = {
+  type: 'artifact.created',
+  eventId: 'event-fixture-artifact',
+  sequence: 8,
+  cursor: 'evt:8',
+  emittedAt: 1_700_000_000_007,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  artifact: {
+    id: 'artifact-fixture-1',
+    taskId: 'task-fixture-1',
+    kind: 'report',
+    fileName: 'report-fixture-1.md',
+    mediaType: 'text/markdown',
+    bytes: 128,
+    sha256: 'a'.repeat(64),
+    caption: 'Final task report',
+    final: true,
+  },
+}
+
+export const GATEWAY_V1_TASK_COMPLETED_EVENT: GatewayTaskEvent = {
+  type: 'task.completed',
+  eventId: 'event-fixture-completed',
+  sequence: 9,
+  cursor: 'evt:9',
+  emittedAt: 1_700_000_000_008,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  summary: 'Task completed successfully.',
+}
+
+export const GATEWAY_V1_TASK_FAILED_EVENT: GatewayTaskEvent = {
+  type: 'task.failed',
+  eventId: 'event-fixture-failed',
+  sequence: 10,
+  cursor: 'evt:10',
+  emittedAt: 1_700_000_000_009,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  outcome: 'cancelled',
+  terminal: true,
+  error: {
+    code: 'cancelled',
+    message: 'Task was cancelled by the user.',
+    retryable: false,
+  },
+}
+
+export const GATEWAY_V1_TASK_EVENTS: readonly GatewayTaskEvent[] = [
+  GATEWAY_V1_TASK_EVENT,
+  GATEWAY_V1_TASK_PROGRESS_EVENT,
+  GATEWAY_V1_TASK_AGENT_DELTA_EVENT,
+  GATEWAY_V1_TASK_TOOL_CALL_EVENT,
+  GATEWAY_V1_TASK_USER_MESSAGE_EVENT,
+  GATEWAY_V1_TASK_INTERACTION_EVENT,
+  GATEWAY_V1_TASK_APPROVAL_EVENT,
+  GATEWAY_V1_TASK_ARTIFACT_EVENT,
+  GATEWAY_V1_TASK_COMPLETED_EVENT,
+  GATEWAY_V1_TASK_FAILED_EVENT,
+]
+
 export const GATEWAY_V1_SERVER_EVENT: GatewayServerEvent = {
   type: 'task',
   event: GATEWAY_V1_TASK_EVENT,
@@ -127,6 +270,17 @@ export const GATEWAY_V1_FIXTURES = {
   messageResult: GATEWAY_V1_MESSAGE_RESULT,
   renderIntents: GATEWAY_V1_RENDER_INTENTS,
   taskEvent: GATEWAY_V1_TASK_EVENT,
+  taskProgressStages: GATEWAY_TASK_PROGRESS_STAGES_V1,
+  taskEvents: GATEWAY_V1_TASK_EVENTS,
+  progressEvent: GATEWAY_V1_TASK_PROGRESS_EVENT,
+  agentDeltaEvent: GATEWAY_V1_TASK_AGENT_DELTA_EVENT,
+  toolCallEvent: GATEWAY_V1_TASK_TOOL_CALL_EVENT,
+  userMessageEvent: GATEWAY_V1_TASK_USER_MESSAGE_EVENT,
+  interactionEvent: GATEWAY_V1_TASK_INTERACTION_EVENT,
+  approvalEvent: GATEWAY_V1_TASK_APPROVAL_EVENT,
+  artifactEvent: GATEWAY_V1_TASK_ARTIFACT_EVENT,
+  completedEvent: GATEWAY_V1_TASK_COMPLETED_EVENT,
+  failedEvent: GATEWAY_V1_TASK_FAILED_EVENT,
   serverEvent: GATEWAY_V1_SERVER_EVENT,
   snapshot: GATEWAY_V1_SNAPSHOT,
 } as const

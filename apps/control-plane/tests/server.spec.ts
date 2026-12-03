@@ -421,6 +421,50 @@ describe('control-plane gateway event mapping', () => {
       },
     })
   })
+
+  it('preserves terminal outcome and artifact folding metadata', () => {
+    const cancelled = mapDomainEventToGateway({
+      cursor: 'evt:3', sequence: 3,
+      event: {
+        eventId: 'event-cancelled', aggregateType: 'task', aggregateId: 'task-1', type: 'task.status_changed', occurredAt: 3,
+        payload: { taskId: 'task-1', topicId: 'topic-1', from: 'running', to: 'cancelled', reason: 'user cancelled' },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(cancelled).toMatchObject({
+      type: 'task',
+      event: { type: 'task.failed', outcome: 'cancelled', terminal: true, error: { code: 'cancelled' } },
+    })
+
+    const attention = mapDomainEventToGateway({
+      cursor: 'evt:4', sequence: 4,
+      event: {
+        eventId: 'event-attention', aggregateType: 'task', aggregateId: 'task-1', type: 'task.status_changed', occurredAt: 4,
+        payload: { taskId: 'task-1', topicId: 'topic-1', from: 'running', to: 'needs_attention', reason: 'input required' },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(attention).toMatchObject({
+      type: 'task',
+      event: { type: 'task.failed', outcome: 'needs_attention', terminal: false },
+    })
+
+    const artifact = mapDomainEventToGateway({
+      cursor: 'evt:5', sequence: 5,
+      event: {
+        eventId: 'event-artifact', aggregateType: 'artifact', aggregateId: 'artifact-1', type: 'artifact.created', occurredAt: 5,
+        payload: {
+          artifactId: 'artifact-1', taskId: 'task-1', topicId: 'topic-1', kind: 'report',
+          fileName: 'report.md', bytes: 12, caption: 'Final report', final: true,
+        },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(artifact).toMatchObject({
+      type: 'task',
+      event: {
+        type: 'artifact.created', topicId: 'topic-1',
+        artifact: { id: 'artifact-1', taskId: 'task-1', kind: 'report', caption: 'Final report', final: true },
+      },
+    })
+  })
 })
 
 describe('control-plane gateway.v1 server', () => {

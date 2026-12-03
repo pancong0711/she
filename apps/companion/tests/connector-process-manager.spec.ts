@@ -52,6 +52,9 @@ describe('ConnectorProcessManager', () => {
     expect(resolveConnectorLaunch({
       id: 'feishu-owner', channel: 'feishu', processMode: 'companion-managed', envFile,
     })).toMatchObject({ command: 'feishu4dsh-gateway', args: ['--env-file', envFile] })
+    expect(resolveConnectorLaunch({
+      id: 'dingtalk-owner', channel: 'dingtalk', processMode: 'companion-managed', envFile,
+    })).toMatchObject({ command: 'dingtalk4dsh-gateway', args: ['--env-file', envFile] })
     await expect(manager.start('feishu-owner')).resolves.toMatchObject({ id: 'feishu-owner', running: true, pid: 1234, startedAt: 100 })
     expect(calls[0]).toMatchObject({ command: 'feishu4dsh-gateway', args: ['--env-file', envFile] })
     await expect(manager.stop('feishu-owner')).resolves.toMatchObject({ running: false })

@@ -49,9 +49,13 @@ export interface TopicCreatedPayload {
 export interface ArtifactCreatedPayload {
   readonly artifactId: string
   readonly taskId: string
+  readonly topicId: string
   readonly kind: 'report' | 'output' | 'diff'
   readonly fileName: string
   readonly bytes: number
+  readonly caption?: string
+  /** True when the artifact belongs to the task's final output. */
+  readonly final?: boolean
 }
 
 export interface TopicUpdatedPayload {

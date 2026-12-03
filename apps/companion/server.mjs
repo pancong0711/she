@@ -29,7 +29,7 @@ import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
 import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
-import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedFeishuConnectorEnv, serializeFeishuConnectorEnv, writeManagedFeishuConnectorEnv } from './connector-env.mjs'
+import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
 import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
@@ -744,14 +744,30 @@ function feishu4dshConnectorPrefix(version) {
   return join(paths.home, 'tools', 'feishu4dsh', version)
 }
 
+async function connectorBinaryStatus(job, binary) {
+  const result = await captureCommand(job, binary, ['--version'])
+  return {
+    ok: result.ok,
+    version: result.ok ? (result.stdout.split(/\s+/)[0] || result.stdout) : null,
+    detail: result.ok ? undefined : result.stderr || `${binary} is not available in PATH`,
+  }
+}
+
 async function feishu4dshConnectorStatus(job) {
-  const result = await captureCommand(job, 'feishu4dsh-gateway', ['--version'])
+  const [feishu, dingtalk] = await Promise.all([
+    connectorBinaryStatus(job, 'feishu4dsh-gateway'),
+    connectorBinaryStatus(job, 'dingtalk4dsh-gateway'),
+  ])
+  const installed = feishu.ok && dingtalk.ok
   return {
     schema: 1,
-    installed: result.ok,
+    installed,
     binary: 'feishu4dsh-gateway',
-    version: result.ok ? (result.stdout.split(/\s+/)[0] || result.stdout) : null,
-    detail: result.ok ? undefined : result.stderr || 'feishu4dsh-gateway is not available in PATH',
+    version: feishu.version,
+    ...(feishu.detail === undefined ? {} : { detail: feishu.detail }),
+    dingtalkInstalled: dingtalk.ok,
+    dingtalkVersion: dingtalk.version,
+    ...(dingtalk.detail === undefined ? {} : { dingtalkDetail: dingtalk.detail }),
     installRoot: join(paths.home, 'tools', 'feishu4dsh'),
     packageName: 'feishu4dsh',
   }
@@ -798,23 +814,32 @@ async function executeFeishu4dshConnectorInstall(job) {
     if (!rootResult.ok || rootResult.stdout.trim() === '') {
       throw new Error('cannot resolve npm global root for feishu4dsh connector')
     }
-    const entry = join(rootResult.stdout.trim(), 'feishu4dsh', 'lib', 'gateway', 'main.js')
-    await access(entry)
+    const packageRoot = join(rootResult.stdout.trim(), 'feishu4dsh')
+    const entry = join(packageRoot, 'lib', 'gateway', 'main.js')
+    const dingtalkEntry = join(packageRoot, 'lib', 'platforms', 'dingtalk', 'main.js')
+    await Promise.all([access(entry), access(dingtalkEntry)])
     await mkdir(companionBinDir, { recursive: true, mode: 0o700 })
-    const posixWrapper = join(companionBinDir, 'feishu4dsh-gateway')
-    const windowsWrapper = join(companionBinDir, 'feishu4dsh-gateway.cmd')
-    if (process.platform === 'win32') {
-      await writeFile(windowsWrapper, `@echo off\r\n"${process.execPath}" "${entry}" %*\r\n`, { mode: 0o700 })
-    } else {
-      await writeFile(posixWrapper, `#!/bin/sh\nexec "${process.execPath}" "${entry}" "$@"\n`, { mode: 0o700 })
-      await chmod(posixWrapper, 0o700)
+    const writeWrapper = async (binary, target) => {
+      if (process.platform === 'win32') {
+        await writeFile(join(companionBinDir, `${binary}.cmd`), `@echo off\r\n"${process.execPath}" "${target}" %*\r\n`, { mode: 0o700 })
+      } else {
+        const wrapper = join(companionBinDir, binary)
+        await writeFile(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${target}" "$@"\n`, { mode: 0o700 })
+        await chmod(wrapper, 0o700)
+      }
     }
+    await Promise.all([
+      writeWrapper('feishu4dsh-gateway', entry),
+      writeWrapper('dingtalk4dsh-gateway', dingtalkEntry),
+    ])
     const status = await feishu4dshConnectorStatus(job)
-    if (!status.installed) throw new Error(`installed feishu4dsh connector is not runnable: ${status.detail ?? 'unknown error'}`)
-    if (status.version !== release.version) {
-      throw new Error(`installed feishu4dsh connector reported version ${String(status.version)}, expected ${release.version}`)
+    if (!status.installed) {
+      throw new Error(`installed feishu4dsh connector is not runnable: ${status.detail ?? status.dingtalkDetail ?? 'unknown error'}`)
     }
-    appendJobEvent(job, { type: 'system', text: `feishu4dsh connector ${status.version} installed at ${prefix}` })
+    if (status.version !== release.version || status.dingtalkVersion !== release.version) {
+      throw new Error(`installed feishu4dsh connector reported versions feishu=${String(status.version)}, dingtalk=${String(status.dingtalkVersion)}, expected ${release.version}`)
+    }
+    appendJobEvent(job, { type: 'system', text: `feishu4dsh connector ${status.version} installed at ${prefix}; feishu4dsh-gateway and dingtalk4dsh-gateway are runnable` })
     job.exitCode = 0
   } finally {
     await rm(staging, { recursive: true, force: true }).catch(() => undefined)
@@ -828,34 +853,34 @@ async function connectorRegistryRecord(id) {
   return connector
 }
 
-async function connectorSetupDefaults() {
+async function connectorSetupDefaults(channel) {
   const registry = await readConnectorRegistry(connectorsPath)
-  return nextConnectorDefaults(registry.connectors, { envRoot: connectorEnvRoot })
+  return nextConnectorDefaults(registry.connectors, { envRoot: connectorEnvRoot, channel })
 }
 
 async function connectorEnvStatus(id) {
   const connector = await connectorRegistryRecord(id)
-  if (connector.channel !== 'feishu') throw new Error(`connector ${id} is not a Feishu connector`)
   if (connector.envFile === undefined || connector.envFile === '') throw new Error(`connector ${id} does not declare an envFile`)
-  return await readManagedFeishuConnectorEnv(connector.envFile, connectorEnvRoot)
+  return await readManagedConnectorEnv(connector.envFile, connectorEnvRoot)
 }
 
 async function saveConnectorEnv(id, input) {
   const connector = await connectorRegistryRecord(id)
-  if (connector.channel !== 'feishu') throw new Error(`connector ${id} is not a Feishu connector`)
   if (connector.envFile === undefined || connector.envFile === '') throw new Error(`connector ${id} does not declare an envFile`)
   if (connector.statusEndpoint === undefined) throw new Error(`connector ${id} does not declare a statusEndpoint`)
   const healthPort = healthPortOf(connector.statusEndpoint)
-  const content = serializeFeishuConnectorEnv({
+  const content = serializeConnectorEnv({
     ...input,
+    channel: connector.channel,
     connectorId: connector.id,
+    instanceLabel: connector.label,
     healthPort,
     socketPath: controlSocketPath,
     tokenFile: controlTokenFile,
     cursorFile: join(connectorCursorRoot, `${connector.id}-events.cursor`),
   })
-  await writeManagedFeishuConnectorEnv(connector.envFile, content, connectorEnvRoot)
-  return await readManagedFeishuConnectorEnv(connector.envFile, connectorEnvRoot)
+  await writeManagedConnectorEnv(connector.envFile, content, connectorEnvRoot)
+  return await readManagedConnectorEnv(connector.envFile, connectorEnvRoot)
 }
 
 async function packageCatalog() {
@@ -937,8 +962,8 @@ async function packageCatalog() {
       requiredFor: ['Feishu/Lark connector', 'Secretary routing'],
       management: 'companion-process',
       note: feishu4dshConnectorResult.installed
-        ? `Standalone connector 可执行文件 feishu4dsh-gateway 已可用。安装目录：${feishu4dshConnectorResult.installRoot}。`
-        : '通过 PWA 一键安装固定的 feishu4dsh standalone connector；env 文件由 connector 持有，SHE 不读取 secret。',
+        ? `Standalone connector 可执行文件 feishu4dsh-gateway 与 dingtalk4dsh-gateway 已可用。安装目录：${feishu4dshConnectorResult.installRoot}。`
+        : '通过 PWA 一键安装固定的 feishu4dsh standalone connector（飞书 + 钉钉 gateway）；env 文件由 connector 持有，SHE 不读取 secret。',
       install: install(
         'managed',
         '在 PWA 中安装/更新 feishu4dsh Connector',
@@ -2468,7 +2493,7 @@ async function handleCompanionApi(request, response) {
   }
   if (request.method === 'GET' && url.pathname === '/api/connectors/defaults') {
     try {
-      sendJsonWithCors(request, response, 200, { ok: true, value: await connectorSetupDefaults() })
+      sendJsonWithCors(request, response, 200, { ok: true, value: await connectorSetupDefaults(url.searchParams.get('channel') ?? 'feishu') })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
     }

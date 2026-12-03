@@ -253,6 +253,42 @@ export type RenderIntent =
   | FileRenderIntent
   | CardRenderIntent
 
+/**
+ * Machine-readable task progress stages emitted by SHE gateway.v1.
+ *
+ * `task.accepted` is a separate event and is not a progress stage. Connectors
+ * must tolerate unknown future stage strings, but the human-readable labels
+ * and visual mapping are connector-local.
+ */
+export const GATEWAY_TASK_PROGRESS_STAGES_V1 = [
+  'queued',
+  'dispatching',
+  'submitted',
+  'running',
+] as const
+
+export type GatewayTaskProgressStageV1 = (typeof GATEWAY_TASK_PROGRESS_STAGES_V1)[number]
+
+export type GatewayArtifactKind = 'report' | 'output' | 'diff'
+
+/**
+ * Artifact metadata exposed to gateways. Fields beyond the base ArtifactRef are
+ * additive and optional so older adapters remain compatible.
+ */
+export interface GatewayArtifactRef extends ArtifactRef {
+  readonly kind?: GatewayArtifactKind
+  /** Optional user-facing caption; gateways own final platform formatting. */
+  readonly caption?: string
+  /** True when the artifact belongs to the task's final output. */
+  readonly final?: boolean
+}
+
+/**
+ * Explicit outcome for the backward-compatible `task.failed` envelope.
+ * Omitted `outcome` means `failed`.
+ */
+export type GatewayTaskFailureOutcome = 'failed' | 'cancelled' | 'interrupted' | 'needs_attention'
+
 export interface GatewayTaskEventBase {
   readonly eventId: string
   readonly sequence: number
@@ -273,7 +309,8 @@ export interface GatewayTaskAcceptedEvent extends GatewayTaskEventBase {
 
 export interface GatewayTaskProgressEvent extends GatewayTaskEventBase {
   readonly type: 'task.progress'
-  readonly stage: string
+  /** Known v1 stages are exported as GATEWAY_TASK_PROGRESS_STAGES_V1. */
+  readonly stage: GatewayTaskProgressStageV1 | (string & {})
   readonly label?: string
   readonly detail?: string
 }
@@ -313,7 +350,7 @@ export interface GatewayApprovalRequestedEvent extends GatewayTaskEventBase {
 
 export interface GatewayArtifactCreatedEvent extends GatewayTaskEventBase {
   readonly type: 'artifact.created'
-  readonly artifact: ArtifactRef
+  readonly artifact: GatewayArtifactRef
 }
 
 export interface GatewayTaskCompletedEvent extends GatewayTaskEventBase {
@@ -323,6 +360,16 @@ export interface GatewayTaskCompletedEvent extends GatewayTaskEventBase {
 
 export interface GatewayTaskFailedEvent extends GatewayTaskEventBase {
   readonly type: 'task.failed'
+  /**
+   * Explicit lifecycle outcome. Omitted means `failed`.
+   * `needs_attention` is not terminal: the task may resume after clarification.
+   */
+  readonly outcome?: GatewayTaskFailureOutcome
+  /**
+   * Whether this outcome ends the current task lifecycle. Omitted means
+   * `outcome !== 'needs_attention'`.
+   */
+  readonly terminal?: boolean
   readonly error: SheError
 }
 

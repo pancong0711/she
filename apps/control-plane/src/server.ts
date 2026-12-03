@@ -225,7 +225,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       taskId: string
       topicId: string
       from: string
-      to: string
+      to: 'queued' | 'dispatching' | 'submitted' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'needs_attention' | 'cancelled'
       reason?: string
       agentSessionId?: string
       error?: { code: string; message: string; retryable?: boolean }
@@ -244,6 +244,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       }
     }
     if (payload.to === 'failed' || payload.to === 'needs_attention' || payload.to === 'interrupted' || payload.to === 'cancelled') {
+      const outcome = payload.to
       const error = payload.error === undefined
         ? sheError(payload.to === 'cancelled' ? 'cancelled' : 'internal', payload.reason ?? `task ${payload.to}`, {
             retryable: payload.to === 'failed' || payload.to === 'needs_attention',
@@ -260,6 +261,8 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           type: 'task.failed',
           taskId: payload.taskId,
           topicId: payload.topicId,
+          outcome,
+          terminal: outcome !== 'needs_attention',
           error,
         },
       }
@@ -381,9 +384,12 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
     const payload = event.payload as {
       artifactId: string
       taskId: string
+      topicId?: string
       kind: 'report' | 'output' | 'diff'
       fileName: string
       bytes: number
+      caption?: string
+      final?: boolean
     }
     return {
       type: 'task',
@@ -391,12 +397,15 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         ...base,
         type: 'artifact.created',
         taskId: payload.taskId,
-        topicId: '',
+        topicId: payload.topicId ?? '',
         artifact: {
           id: payload.artifactId,
           fileName: payload.fileName,
           bytes: payload.bytes,
           taskId: payload.taskId,
+          kind: payload.kind,
+          final: payload.final ?? payload.kind === 'report',
+          ...(payload.caption === undefined ? {} : { caption: payload.caption }),
         },
       },
     }

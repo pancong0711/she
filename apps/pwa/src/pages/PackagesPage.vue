@@ -140,8 +140,8 @@ async function refresh(): Promise<void> {
 async function installFeishu4dshConnectorFromPage(): Promise<void> {
   if (feishu4dshInstalling.value || props.jobRunning) return
   const confirmed = window.confirm(
-    '这将安装/更新固定版本的 feishu4dsh standalone connector，写入当前用户目录和 PATH 包装器。'
-    + '安装不会读取或写入 Feishu secret。继续吗？',
+    '这将安装/更新固定版本的 feishu4dsh standalone connector（飞书 + 钉钉 gateway），写入当前用户目录和 PATH 包装器。'
+    + '安装不会读取或写入平台 secret。继续吗？',
   )
   if (!confirmed) return
   feishu4dshInstalling.value = true
@@ -160,7 +160,7 @@ async function installFeishu4dshConnectorFromPage(): Promise<void> {
     }
     await refresh()
     if (finalStatus === 'succeeded') {
-      feishu4dshMessage.value = 'feishu4dsh Connector 安装任务已完成，Packages 状态已刷新。接下来可在 Gateway 页面注册/启动 connector 并配置其 0600 env 文件。'
+      feishu4dshMessage.value = 'feishu4dsh Connector 安装任务已完成，Packages 状态已刷新。接下来可在 Gateway 页面注册/启动飞书或钉钉 connector 并配置其 0600 env 文件。'
     } else {
       feishu4dshError.value = `feishu4dsh Connector 安装任务${finalStatus === null ? '未返回最终状态' : `失败（${finalStatus}）`}，请查看下方日志。`
     }

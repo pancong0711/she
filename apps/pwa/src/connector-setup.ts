@@ -1,8 +1,27 @@
 /** Pure helpers for prefilled and conflict-free connector drafts. */
 
+export type ConnectorChannel = 'feishu' | 'dingtalk'
+
 export const DEFAULT_CONNECTOR_ID = 'feishu-owner'
 export const DEFAULT_CONNECTOR_PORT = 9090
 export const DEFAULT_CONNECTOR_CAPABILITIES = 'text.inbound, text.outbound, card.outbound'
+
+export const CONNECTOR_CHANNEL_DEFAULTS = Object.freeze({
+  feishu: Object.freeze({
+    connectorId: 'feishu-owner',
+    port: 9090,
+    capabilities: 'text.inbound, text.outbound, card.outbound',
+  }),
+  dingtalk: Object.freeze({
+    connectorId: 'dingtalk-owner',
+    port: 9190,
+    capabilities: 'text.inbound, text.outbound, markdown.outbound',
+  }),
+} as const)
+
+export function connectorChannelDefaults(channel: ConnectorChannel | string) {
+  return channel === 'dingtalk' ? CONNECTOR_CHANNEL_DEFAULTS.dingtalk : CONNECTOR_CHANNEL_DEFAULTS.feishu
+}
 
 export interface ConnectorDraftIdentity {
   id: string
@@ -32,13 +51,13 @@ export function localDatePrefix(date = new Date()): string {
   return `${year}${month}${day}`
 }
 
-export function safeConnectorId(value: string): string {
+export function safeConnectorId(value: string, fallback = DEFAULT_CONNECTOR_ID): string {
   const normalized = String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
-  return normalized === '' ? DEFAULT_CONNECTOR_ID : normalized.slice(0, 120)
+  return normalized === '' ? fallback : normalized.slice(0, 120)
 }
 
-export function uniqueConnectorId(base: string, used: ReadonlySet<string>): string {
-  const normalized = safeConnectorId(base)
+export function uniqueConnectorId(base: string, used: ReadonlySet<string>, fallback = DEFAULT_CONNECTOR_ID): string {
+  const normalized = safeConnectorId(base, fallback)
   if (!used.has(normalized)) return normalized
   let suffix = 2
   while (used.has(`${normalized}-${String(suffix)}`)) suffix += 1
@@ -49,9 +68,9 @@ export function connectorEnvFileName(connectorId: string, date = new Date()): st
   return `${localDatePrefix(date)}-${safeConnectorId(connectorId)}.env`
 }
 
-export function connectorEnvFile(envRoot: string, connectorId: string, date = new Date(), used: ReadonlySet<string> = new Set()): string {
+export function connectorEnvFile(envRoot: string, connectorId: string, date = new Date(), used: ReadonlySet<string> = new Set(), fallback = DEFAULT_CONNECTOR_ID): string {
   const root = String(envRoot ?? '').trim().replace(/\/+$/, '')
-  const base = `${root}/${connectorEnvFileName(connectorId, date)}`
+  const base = `${root}/${connectorEnvFileName(connectorId === '' ? fallback : connectorId, date)}`
   if (!used.has(base)) return base
   let suffix = 2
   while (used.has(`${base.slice(0, -4)}-${String(suffix)}.env`)) suffix += 1
@@ -111,12 +130,14 @@ export function normalizeConnectorDrafts<T extends ConnectorDraftIdentity>(
   const usedIds = new Set<string>()
   const usedEndpoints = new Set<number>()
   const usedEnvFiles = new Set<string>()
-  const basePort = options.basePort ?? DEFAULT_CONNECTOR_PORT
   const date = options.date ?? new Date()
   return rows.map((row, index) => {
-    const id = uniqueConnectorId(row.id === '' ? (index === 0 ? DEFAULT_CONNECTOR_ID : `${DEFAULT_CONNECTOR_ID}-${String(index + 1)}`) : row.id, usedIds)
+    const channelDefaults = connectorChannelDefaults('channel' in row && typeof row.channel === 'string' ? row.channel : 'feishu')
+    const rowBasePort = options.basePort ?? channelDefaults.port
+    const fallbackId = channelDefaults.connectorId
+    const id = uniqueConnectorId(row.id === '' ? (index === 0 ? fallbackId : `${fallbackId}-${String(index + 1)}`) : row.id, usedIds, fallbackId)
     usedIds.add(id)
-    const statusEndpoint = uniqueEndpoint(row.statusEndpoint, usedEndpoints, basePort)
+    const statusEndpoint = uniqueEndpoint(row.statusEndpoint, usedEndpoints, rowBasePort)
     const resolvedPort = endpointPort(statusEndpoint)
     if (resolvedPort !== undefined) usedEndpoints.add(resolvedPort)
     const requestedEnvFile = String(row.envFile ?? '').trim()

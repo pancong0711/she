@@ -526,9 +526,11 @@ export class TaskRunner {
           payload: {
             artifactId: artifact.id,
             taskId: artifact.taskId,
+            topicId: task.topicId,
             kind: artifact.kind,
             fileName: artifact.fileName,
             bytes: artifact.bytes,
+            final: artifact.kind === 'report',
           },
         }])
       })

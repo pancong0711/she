@@ -21,15 +21,16 @@ import {
   type ConnectorInstanceView,
   type ConnectorStatusView,
   type ConnectorRegistryView,
+  type ConnectorEnvStatus,
   type Feishu4dshConnectorStatus,
-  type FeishuConnectorEnvStatus,
   type GatewayHealth,
   type JobEvent,
   type SecretaryRouteView,
 } from '../api'
 import {
-  DEFAULT_CONNECTOR_CAPABILITIES,
+  connectorChannelDefaults,
   normalizeConnectorDrafts,
+  type ConnectorChannel,
   type ConnectorSetupDefaults,
 } from '../connector-setup'
 
@@ -46,7 +47,7 @@ interface EditableRoute {
 
 interface EditableConnector {
   id: string
-  channel: string
+  channel: ConnectorChannel
   label: string
   agentId: string
   statusEndpoint: string
@@ -56,12 +57,20 @@ interface EditableConnector {
   restartDelayMs: string
   capabilities: string
   enabled: boolean
+  /** Feishu credential fields. */
   appId: string
   appSecret: string
   domain: 'feishu' | 'lark'
-  requireMention: boolean
   allowedOpenIds: string
   allowedChatIds: string
+  /** DingTalk credential fields. */
+  clientId: string
+  clientSecret: string
+  robotCode: string
+  allowedSenderIds: string
+  allowedConversationIds: string
+  /** Fields shared by both channels. */
+  requireMention: boolean
   envConfigured: boolean
   envSecretConfigured: boolean
   envError: string
@@ -196,10 +205,14 @@ function removeRoute(index: number): void {
   routes.value = routes.value.filter((_route, current) => current !== index)
 }
 
-const connectorEnvStatuses = ref<Record<string, FeishuConnectorEnvStatus>>({})
+const connectorEnvStatuses = ref<Record<string, ConnectorEnvStatus>>({})
 
 function connectorStatusFor(id: string): ConnectorStatusView | undefined {
   return connectorStatuses.value.find(item => item.id === id)
+}
+
+function connectorChannelName(channel: string | undefined): string {
+  return channel === 'dingtalk' ? 'DingTalk' : 'Feishu'
 }
 
 function connectorIssue(status: ConnectorStatusView | undefined): string {
@@ -210,7 +223,7 @@ function connectorIssue(status: ConnectorStatusView | undefined): string {
     ?? status.startupFailure?.message
   if (error !== undefined && error !== '') return error
   if (!status.reachable) return '与 connector /status 端点不可达'
-  if (!status.platformConnected) return `Feishu transport 未连接${status.platformReconnecting ? '（正在重连）' : ''}`
+  if (!status.platformConnected) return `${connectorChannelName(status.channel)} transport 未连接${status.platformReconnecting ? '（正在重连）' : ''}`
   if (!status.sheConnected) return `SHE runtime 状态：${status.sheState ?? 'unknown'}`
   if (!status.ready) return 'connector 报告未就绪'
   return ''
@@ -218,9 +231,10 @@ function connectorIssue(status: ConnectorStatusView | undefined): string {
 
 function editableFromView(connector: ConnectorInstanceView): EditableConnector {
   const env = connectorEnvStatuses.value[connector.id]
+  const channel: ConnectorChannel = connector.channel === 'dingtalk' ? 'dingtalk' : 'feishu'
   return {
     id: connector.id,
-    channel: connector.channel,
+    channel,
     label: connector.label,
     agentId: connector.agentId ?? '',
     statusEndpoint: connector.statusEndpoint ?? '',
@@ -233,25 +247,58 @@ function editableFromView(connector: ConnectorInstanceView): EditableConnector {
     appId: env?.appIdConfigured === true ? (env.appId ?? '') : '',
     appSecret: '',
     domain: env?.domain ?? 'feishu',
-    requireMention: env?.requireMention ?? true,
     allowedOpenIds: env?.allowedOpenIds ?? '',
     allowedChatIds: env?.allowedChatIds ?? '',
-    envConfigured: env?.appIdConfigured === true && env?.appSecretConfigured === true,
-    envSecretConfigured: env?.appSecretConfigured === true,
+    clientId: env?.clientIdConfigured === true ? (env.clientId ?? '') : '',
+    clientSecret: '',
+    robotCode: env?.robotCode ?? '',
+    allowedSenderIds: env?.allowedSenderIds ?? '',
+    allowedConversationIds: env?.allowedConversationIds ?? '',
+    requireMention: env?.requireMention ?? true,
+    envConfigured: env?.credentialsConfigured === true,
+    envSecretConfigured: channel === 'dingtalk' ? env?.clientSecretConfigured === true : env?.appSecretConfigured === true,
     envError: '',
   }
 }
 
-async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<Record<string, FeishuConnectorEnvStatus>> {
+function withEnvStatus(row: EditableConnector, env: ConnectorEnvStatus | undefined): EditableConnector {
+  if (env === undefined) {
+    return { ...row, envConfigured: false, envSecretConfigured: false }
+  }
+  if (row.channel === 'dingtalk') {
+    return {
+      ...row,
+      clientId: env.clientIdConfigured === true ? (env.clientId ?? '') : row.clientId,
+      robotCode: env.robotCode ?? row.robotCode,
+      allowedSenderIds: env.allowedSenderIds ?? row.allowedSenderIds,
+      allowedConversationIds: env.allowedConversationIds ?? row.allowedConversationIds,
+      requireMention: env.requireMention ?? row.requireMention,
+      envConfigured: env.credentialsConfigured === true,
+      envSecretConfigured: env.clientSecretConfigured === true,
+    }
+  }
+  return {
+    ...row,
+    appId: env.appIdConfigured === true ? (env.appId ?? '') : row.appId,
+    domain: env.domain ?? 'feishu',
+    allowedOpenIds: env.allowedOpenIds ?? row.allowedOpenIds,
+    allowedChatIds: env.allowedChatIds ?? row.allowedChatIds,
+    requireMention: env.requireMention ?? row.requireMention,
+    envConfigured: env.credentialsConfigured === true,
+    envSecretConfigured: env.appSecretConfigured === true,
+  }
+}
+
+async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<Record<string, ConnectorEnvStatus>> {
   const entries = await Promise.all(rows.map(async row => {
-    if (row.channel !== 'feishu' || row.id.trim() === '') return undefined
+    if (row.id.trim() === '') return undefined
     try {
       return [row.id, await loadConnectorEnv(row.id)] as const
     } catch {
       return undefined
     }
   }))
-  return Object.fromEntries(entries.filter((entry): entry is readonly [string, FeishuConnectorEnvStatus] => entry !== undefined))
+  return Object.fromEntries(entries.filter((entry): entry is readonly [string, ConnectorEnvStatus] => entry !== undefined))
 }
 
 async function refresh(): Promise<void> {
@@ -290,16 +337,7 @@ async function refresh(): Promise<void> {
   connectorDefaults.value = defaultsResult.status === 'fulfilled' ? defaultsResult.value : null
   connectorEnvStatuses.value = await hydrateEnvStatuses(connectors.value.map(editableFromView))
   const envStatuses = connectorEnvStatuses.value
-  editableConnectors.value = connectors.value.map(connector => {
-    const base = editableFromView(connector)
-    const env = envStatuses[connector.id]
-    return {
-      ...base,
-      appId: env?.appIdConfigured === true ? (env.appId ?? '') : base.appId,
-      envConfigured: env?.appIdConfigured === true && env?.appSecretConfigured === true,
-      envSecretConfigured: env?.appSecretConfigured === true,
-    }
-  })
+  editableConnectors.value = connectors.value.map(connector => withEnvStatus(editableFromView(connector), envStatuses[connector.id]))
   loading.value = false
   routesLoading.value = false
 }
@@ -312,14 +350,7 @@ async function refreshLiveStatuses(): Promise<void> {
   ])
   if (statusesResult !== undefined) connectorStatuses.value = statusesResult.connectors
   connectorEnvStatuses.value = envStatuses
-  editableConnectors.value = editableConnectors.value.map(row => {
-    const env = envStatuses[row.id]
-    return {
-      ...row,
-      envConfigured: env?.appIdConfigured === true && env?.appSecretConfigured === true,
-      envSecretConfigured: env?.appSecretConfigured === true,
-    }
-  })
+  editableConnectors.value = editableConnectors.value.map(row => withEnvStatus(row, envStatuses[row.id]))
 }
 
 async function saveRoutes(): Promise<void> {
@@ -374,44 +405,56 @@ function feishu4dshInstallLog(): string {
   }).filter(Boolean).join('\n')
 }
 
-function defaultDraft(): EditableConnector {
-  const defaults = connectorDefaults.value
+function defaultDraft(channel: ConnectorChannel, defaults: ConnectorSetupDefaults): EditableConnector {
+  const channelDefaults = connectorChannelDefaults(channel)
   return {
-    id: defaults?.connectorId ?? 'feishu-owner',
-    channel: 'feishu',
-    label: defaults?.label ?? '飞书 Connector',
+    id: defaults.connectorId,
+    channel,
+    label: defaults.label,
     agentId: '',
-    statusEndpoint: defaults?.statusEndpoint ?? 'http://127.0.0.1:9090/status',
-    processMode: defaults?.processMode ?? 'companion-managed',
-    envFile: defaults?.envFile ?? '',
-    restartPolicy: defaults?.restartPolicy ?? 'on-failure',
-    restartDelayMs: defaults?.restartDelayMs === undefined ? '2000' : String(defaults.restartDelayMs),
-    capabilities: (defaults?.capabilities ?? DEFAULT_CONNECTOR_CAPABILITIES.split(',').map(item => item.trim())).join(', '),
-    enabled: true,
+    statusEndpoint: defaults.statusEndpoint,
+    processMode: defaults.processMode,
+    envFile: defaults.envFile,
+    restartPolicy: defaults.restartPolicy,
+    restartDelayMs: String(defaults.restartDelayMs),
+    capabilities: defaults.capabilities.join(', '),
+    enabled: defaults.enabled,
     appId: '',
     appSecret: '',
     domain: 'feishu',
-    requireMention: true,
     allowedOpenIds: '',
     allowedChatIds: '',
+    clientId: '',
+    clientSecret: '',
+    robotCode: '',
+    allowedSenderIds: '',
+    allowedConversationIds: '',
+    requireMention: true,
     envConfigured: false,
     envSecretConfigured: false,
     envError: '',
   }
 }
 
-async function addConnector(): Promise<void> {
+async function addConnector(channel: ConnectorChannel = 'feishu'): Promise<void> {
   connectorsError.value = ''
-  if (connectorDefaults.value === null) {
-    try { connectorDefaults.value = await loadConnectorDefaults() } catch (cause) {
+  let defaults = connectorDefaults.value
+  if (defaults === null || defaults.channel !== channel) {
+    try {
+      defaults = await loadConnectorDefaults(channel)
+      connectorDefaults.value = defaults
+    } catch (cause) {
       connectorsError.value = cause instanceof Error ? cause.message : String(cause)
       return
     }
   }
-  const envRoot = connectorDefaults.value.envRoot
-  const rows = normalizeConnectorDrafts([...editableConnectors.value, defaultDraft()], { envRoot })
+  const envRoot = defaults.envRoot
+  const next = defaultDraft(channel, defaults)
+  const rows = normalizeConnectorDrafts([...editableConnectors.value, next], { envRoot })
   editableConnectors.value = rows
-  connectorsMessage.value = '已添加飞书 Connector，并自动分配 connectorId、状态端口和 env 文件。填写 App ID/Secret 后保存并启动。'
+  connectorsMessage.value = channel === 'dingtalk'
+    ? '已添加钉钉 Connector，并自动分配 dingtalk-owner、9190 起的空闲状态端口和 env 文件。填写 Client ID/Secret 后保存并启动。'
+    : '已添加飞书 Connector，并自动分配 feishu-owner、9090 起的空闲状态端口和 env 文件。填写 App ID/Secret 后保存并启动。'
 }
 
 async function deleteConnector(index: number): Promise<void> {
@@ -494,10 +537,7 @@ async function saveConnectorRegistry(): Promise<void> {
     await persistRegistry(rows)
     connectorsMessage.value = 'Connector Registry 已保存。'
     connectorEnvStatuses.value = await hydrateEnvStatuses(rows)
-    editableConnectors.value = rows.map(row => {
-      const env = connectorEnvStatuses.value[row.id]
-      return { ...row, envConfigured: env?.appIdConfigured === true && env?.appSecretConfigured === true, envSecretConfigured: env?.appSecretConfigured === true }
-    })
+    editableConnectors.value = rows.map(row => withEnvStatus(row, connectorEnvStatuses.value[row.id]))
   } catch (cause) {
     connectorsError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -508,8 +548,42 @@ async function saveConnectorRegistry(): Promise<void> {
 async function writeEnvIfNeeded(index: number): Promise<void> {
   const row = editableConnectors.value[index]
   if (row === undefined) throw new Error('connector row no longer exists')
-  if (row.channel !== 'feishu') throw new Error('only Feishu connectors have PWA-managed credentials')
   const existing = connectorEnvStatuses.value[row.id]
+  if (row.channel === 'dingtalk') {
+    const nonSecretChanged = existing !== undefined && (
+      (existing.path ?? '') !== row.envFile.trim()
+      || (existing.clientId ?? '') !== row.clientId.trim()
+      || (existing.robotCode ?? '') !== row.robotCode.trim()
+      || (existing.requireMention ?? true) !== row.requireMention
+      || (existing.allowedSenderIds ?? '') !== row.allowedSenderIds.trim()
+      || (existing.allowedConversationIds ?? '') !== row.allowedConversationIds.trim()
+    )
+    if (row.clientSecret.trim() === '') {
+      if (row.envSecretConfigured && !nonSecretChanged) return
+      if (existing?.clientSecretConfigured === true && nonSecretChanged) {
+        throw new Error('修改 DingTalk Client ID 或其他凭据配置时，需要重新输入 Client Secret')
+      }
+      if (row.clientId.trim() === '') throw new Error('首次配置需要填写 DingTalk Client ID 和 Client Secret')
+      throw new Error('首次配置需要填写 DingTalk Client Secret')
+    }
+    if (row.clientId.trim() === '') throw new Error('填写 DingTalk Client Secret 时也必须填写 Client ID')
+    const env = await saveConnectorEnv(row.id, {
+      channel: 'dingtalk',
+      clientId: row.clientId.trim(),
+      clientSecret: row.clientSecret,
+      robotCode: row.robotCode.trim(),
+      instanceLabel: row.label.trim() || row.id,
+      requireMention: row.requireMention,
+      allowedSenderIds: row.allowedSenderIds,
+      allowedConversationIds: row.allowedConversationIds,
+    })
+    row.clientSecret = ''
+    row.envConfigured = env.credentialsConfigured === true
+    row.envSecretConfigured = env.clientSecretConfigured === true
+    row.envError = ''
+    connectorEnvStatuses.value = { ...connectorEnvStatuses.value, [row.id]: env }
+    return
+  }
   const nonSecretChanged = existing !== undefined && (
     (existing.path ?? '') !== row.envFile.trim()
     || (existing.appId ?? '') !== row.appId.trim()
@@ -528,6 +602,7 @@ async function writeEnvIfNeeded(index: number): Promise<void> {
   }
   if (row.appId.trim() === '') throw new Error('填写 Feishu App Secret 时也必须填写 App ID')
   const env = await saveConnectorEnv(row.id, {
+    channel: 'feishu',
     appId: row.appId.trim(),
     appSecret: row.appSecret,
     domain: row.domain,
@@ -536,7 +611,7 @@ async function writeEnvIfNeeded(index: number): Promise<void> {
     allowedChatIds: row.allowedChatIds,
   })
   row.appSecret = ''
-  row.envConfigured = env.appIdConfigured === true && env.appSecretConfigured === true
+  row.envConfigured = env.credentialsConfigured === true
   row.envSecretConfigured = env.appSecretConfigured === true
   row.envError = ''
   connectorEnvStatuses.value = { ...connectorEnvStatuses.value, [row.id]: env }
@@ -555,12 +630,12 @@ async function saveAndStart(index: number): Promise<void> {
     await persistRegistry(rows)
     await writeEnvIfNeeded(index)
     const writtenEnv = await loadConnectorEnv(row.id)
-    if (!writtenEnv.exists || writtenEnv.appSecretConfigured !== true) {
-      throw new Error(`Connector ${row.id} 的 env 文件尚未配置，已取消启动。请填写 App ID/Secret 后重试。`)
+    if (!writtenEnv.exists || writtenEnv.credentialsConfigured !== true) {
+      throw new Error(`Connector ${row.id} 的 env 文件尚未配置，已取消启动。请填写平台凭据后重试。`)
     }
     connectorEnvStatuses.value = { ...connectorEnvStatuses.value, [row.id]: writtenEnv }
     await startConnector(row.id)
-    connectorsMessage.value = `Connector ${row.id} 已保存并启动；正在等待飞书与 SHE 状态。`
+    connectorsMessage.value = `Connector ${row.id} 已保存并启动；正在等待 ${connectorChannelName(row.channel)} 与 SHE 状态。`
     await new Promise(resolvePromise => setTimeout(resolvePromise, 1_200))
     await refresh()
   } catch (cause) {
@@ -602,8 +677,8 @@ async function restartConnectorProcess(id: string): Promise<void> {
       throw new Error(`Connector ${id} 尚未绑定 Secretary Agent，无法重启。`)
     }
     const env = await loadConnectorEnv(id)
-    if (!env.exists || env.appSecretConfigured !== true) {
-      throw new Error(`Connector ${id} 的 env 文件尚未配置。请填写 App ID/Secret 并点击“保存并启动”。`)
+    if (!env.exists || env.credentialsConfigured !== true) {
+      throw new Error(`Connector ${id} 的 env 文件尚未配置。请填写平台凭据并点击“保存并启动”。`)
     }
     connectorEnvStatuses.value = { ...connectorEnvStatuses.value, [id]: env }
     await restartConnector(id)
@@ -649,10 +724,10 @@ onBeforeUnmount(() => {
       <div class="section-head">
         <div>
           <p class="eyebrow">GATEWAY / CONNECTIONS</p>
-          <h2>飞书连接与 Secretary Agent</h2>
+          <h2>飞书 / 钉钉连接与 Secretary Agent</h2>
           <p class="muted">
-            每个飞书 Connector 必须绑定一个专用的 Secretary Agent。推荐关系：一个 Bot ↔ 一个用户 ↔ 一个 Agent。
-            配置完成后，飞书消息由该 Agent 执行，SHE 不把飞书用户身份传给 Agent。
+            每个 Connector（飞书 App 或钉钉机器人）必须绑定一个专用的 Secretary Agent。推荐关系：一个 Bot ↔ 一个用户 ↔ 一个 Agent。
+            配置完成后，平台消息由该 Agent 执行，SHE 不把平台用户身份传给 Agent。
           </p>
         </div>
         <button class="secondary" :disabled="loading" @click="refresh">{{ loading ? '刷新中…' : '刷新状态' }}</button>
@@ -673,11 +748,12 @@ onBeforeUnmount(() => {
         <div class="section-head">
           <div>
             <h2>Connector 实例</h2>
-            <p class="muted">一个飞书 App 对应一个 Connector 进程，并必须绑定一个专用 Secretary Agent。一个 Agent 不能同时绑定多个 Bot。</p>
+            <p class="muted">一个飞书 App 或钉钉机器人对应一个 Connector 进程，并必须绑定一个专用 Secretary Agent。一个 Agent 不能同时绑定多个 Bot。</p>
           </div>
           <div class="job-actions">
             <span class="pill pill-muted">{{ connectors.length }} registered</span>
-            <button class="secondary" :disabled="connectorsSaving || loading" @click="addConnector">添加飞书 Connector</button>
+            <button class="secondary" :disabled="connectorsSaving || loading" @click="addConnector('feishu')">添加飞书 Connector</button>
+            <button class="secondary" :disabled="connectorsSaving || loading" @click="addConnector('dingtalk')">添加钉钉 Connector</button>
             <button class="primary" :disabled="connectorsSaving || loading" @click="saveConnectorRegistry">
               {{ connectorsSaving ? '保存中…' : '保存 Registry' }}
             </button>
@@ -688,22 +764,24 @@ onBeforeUnmount(() => {
 
         <div class="connector-installer">
           <div class="health-grid compact-health">
-            <div><span>feishu4dsh-gateway</span><b>{{ feishu4dshConnector?.installed ? `installed ${feishu4dshConnector.version ?? ''}` : 'not installed' }}</b></div>
+            <div><span>feishu4dsh-gateway</span><b>{{ feishu4dshConnector?.installed && feishu4dshConnector?.version ? `installed ${feishu4dshConnector.version}` : 'not installed' }}</b></div>
+            <div><span>dingtalk4dsh-gateway</span><b>{{ feishu4dshConnector?.dingtalkInstalled && feishu4dshConnector?.dingtalkVersion ? `installed ${feishu4dshConnector.dingtalkVersion}` : 'not installed' }}</b></div>
             <div><span>安装目录</span><b class="path-text">{{ feishu4dshConnector?.installRoot ?? '-' }}</b></div>
-            <div v-if="feishu4dshConnector?.detail"><span>detail</span><b class="error-text">{{ feishu4dshConnector.detail }}</b></div>
+            <div v-if="feishu4dshConnector?.detail"><span>Feishu detail</span><b class="error-text">{{ feishu4dshConnector.detail }}</b></div>
+            <div v-if="feishu4dshConnector?.dingtalkDetail"><span>DingTalk detail</span><b class="error-text">{{ feishu4dshConnector.dingtalkDetail }}</b></div>
           </div>
           <div class="job-actions">
             <button class="primary" :disabled="feishu4dshInstalling" @click="installFeishu4dshConnectorFromPage">
               {{ feishu4dshInstalling ? '安装中…' : feishu4dshConnector?.installed ? '更新 feishu4dsh Connector' : '安装 feishu4dsh Connector' }}
             </button>
-            <span class="muted small-note">固定 GitHub Release 资产，下载后校验 SHA-256；不读取 App Secret。</span>
+            <span class="muted small-note">固定 GitHub Release 资产，下载后校验 SHA-256；不读取平台 secret。</span>
           </div>
           <p v-if="feishu4dshInstallError" class="error-text">{{ feishu4dshInstallError }}</p>
           <pre v-if="feishu4dshInstallLog()" class="job-log">{{ feishu4dshInstallLog() }}</pre>
         </div>
 
         <div v-if="editableConnectors.length === 0" class="empty-routes">
-          还没有 Connector。点击“添加飞书 Connector”，页面会自动填入可用的 connectorId、9090 起的空闲状态端口和带日期前缀的 env 文件路径。
+          还没有 Connector。点击“添加飞书 Connector”或“添加钉钉 Connector”，页面会自动填入可用的 connectorId、状态端口和带日期前缀的 env 文件路径。
         </div>
 
         <article v-for="(connector, index) in editableConnectors" :key="`${connector.id}-${index}`" class="connector-instance">
@@ -723,7 +801,7 @@ onBeforeUnmount(() => {
                 process {{ connectorStatusFor(connector.id)?.process?.running ? 'running' : 'stopped' }}
               </span>
               <span :class="['pill', connectorStatusFor(connector.id)?.platformConnected ? 'succeeded' : (connectorStatusFor(connector.id)?.lastEventAt ? 'warn' : 'pill-muted')]">
-                feishu {{ connectorStatusFor(connector.id)?.platformConnected ? 'connected' : connectorStatusFor(connector.id)?.platformReconnecting ? 'reconnecting' : connectorStatusFor(connector.id)?.lastEventAt ? 'events received' : 'not connected' }}
+                {{ connector.channel }} {{ connectorStatusFor(connector.id)?.platformConnected ? 'connected' : connectorStatusFor(connector.id)?.platformReconnecting ? 'reconnecting' : connectorStatusFor(connector.id)?.lastEventAt ? 'events received' : 'not connected' }}
               </span>
               <span :class="['pill', connectorStatusFor(connector.id)?.sheConnected ? 'succeeded' : (connectorStatusFor(connector.id)?.sheState === 'ready' ? 'warn' : 'pill-muted')]">
                 SHE {{ connectorStatusFor(connector.id)?.sheConnected ? 'connected' : connectorStatusFor(connector.id)?.sheState ? `state: ${connectorStatusFor(connector.id)?.sheState}` : 'not connected' }}
@@ -737,7 +815,7 @@ onBeforeUnmount(() => {
           <div class="connector-form-grid">
             <label>
               显示名称
-              <input v-model="connector.label" placeholder="飞书 Connector" />
+              <input v-model="connector.label" :placeholder="connector.channel === 'dingtalk' ? '钉钉 Connector' : '飞书 Connector'" />
             </label>
             <label>
               Secretary Agent
@@ -757,14 +835,30 @@ onBeforeUnmount(() => {
                 Agent 在 Connector 创建时固定；暂不支持普通编辑切换 Agent。
               </small>
             </label>
-            <label>
-              Feishu App ID
-              <input v-model="connector.appId" autocomplete="off" spellcheck="false" placeholder="cli_xxx" />
-            </label>
-            <label>
-              Feishu App Secret
-              <input v-model="connector.appSecret" type="password" autocomplete="new-password" spellcheck="false" :placeholder="connector.envSecretConfigured ? '已配置；留空不修改' : '输入 App Secret'" />
-            </label>
+            <template v-if="connector.channel === 'feishu'">
+              <label>
+                Feishu App ID
+                <input v-model="connector.appId" autocomplete="off" spellcheck="false" placeholder="cli_xxx" />
+              </label>
+              <label>
+                Feishu App Secret
+                <input v-model="connector.appSecret" type="password" autocomplete="new-password" spellcheck="false" :placeholder="connector.envSecretConfigured ? '已配置；留空不修改' : '输入 App Secret'" />
+              </label>
+            </template>
+            <template v-else>
+              <label>
+                DingTalk Client ID
+                <input v-model="connector.clientId" autocomplete="off" spellcheck="false" placeholder="钉钉应用 Client ID" />
+              </label>
+              <label>
+                DingTalk Client Secret
+                <input v-model="connector.clientSecret" type="password" autocomplete="new-password" spellcheck="false" :placeholder="connector.envSecretConfigured ? '已配置；留空不修改' : '输入 Client Secret'" />
+              </label>
+              <label>
+                Robot Code（可选）
+                <input v-model="connector.robotCode" autocomplete="off" spellcheck="false" placeholder="钉钉机器人 Robot Code" />
+              </label>
+            </template>
           </div>
 
           <details class="connector-advanced">
@@ -772,7 +866,7 @@ onBeforeUnmount(() => {
             <div class="connector-form-grid advanced-grid">
               <label>
                 Connector ID
-                <input v-model="connector.id" :readonly="connectorPersisted(connector.id)" placeholder="feishu-owner" />
+                <input v-model="connector.id" :readonly="connectorPersisted(connector.id)" :placeholder="connector.channel === 'dingtalk' ? 'dingtalk-owner' : 'feishu-owner'" />
               </label>
               <label>
                 Channel
@@ -808,7 +902,7 @@ onBeforeUnmount(() => {
                 Capabilities
                 <input v-model="connector.capabilities" placeholder="text.inbound, text.outbound, card.outbound" />
               </label>
-              <label>
+              <label v-if="connector.channel === 'feishu'">
                 开放平台
                 <select v-model="connector.domain">
                   <option value="feishu">飞书 Feishu</option>
@@ -819,16 +913,28 @@ onBeforeUnmount(() => {
                 <input v-model="connector.requireMention" type="checkbox" />
                 群聊必须 @ 机器人
               </label>
-              <label>
-                Allowed open IDs
-                <input v-model="connector.allowedOpenIds" placeholder="ou_xxx,ou_yyy（留空不限制）" />
-              </label>
-              <label>
-                Allowed chat IDs
-                <input v-model="connector.allowedChatIds" placeholder="oc_xxx（留空不限制）" />
-              </label>
+              <template v-if="connector.channel === 'feishu'">
+                <label>
+                  Allowed open IDs
+                  <input v-model="connector.allowedOpenIds" placeholder="ou_xxx,ou_yyy（留空不限制）" />
+                </label>
+                <label>
+                  Allowed chat IDs
+                  <input v-model="connector.allowedChatIds" placeholder="oc_xxx（留空不限制）" />
+                </label>
+              </template>
+              <template v-else>
+                <label>
+                  Allowed sender IDs
+                  <input v-model="connector.allowedSenderIds" placeholder="staff-1,staff-2（留空不限制）" />
+                </label>
+                <label>
+                  Allowed conversation IDs
+                  <input v-model="connector.allowedConversationIds" placeholder="cid-xxx（留空不限制）" />
+                </label>
+              </template>
             </div>
-            <p class="muted small-note">修改 env 文件或凭据后，请重新点击“保存并启动”。App Secret 只写入本地 0600 env 文件，不进入 Connector Registry。</p>
+            <p class="muted small-note">修改 env 文件或凭据后，请重新点击“保存并启动”。平台 Secret 只写入本地 0600 env 文件，不进入 Connector Registry。</p>
           </details>
 
           <div class="health-grid compact-health">
@@ -840,8 +946,8 @@ onBeforeUnmount(() => {
             <div><span>SHE state</span><b>{{ connectorStatusFor(connector.id)?.sheState ?? '-' }}</b></div>
             <div><span>SHE protocol</span><b>{{ connectorStatusFor(connector.id)?.sheProtocolVersion ?? '-' }}</b></div>
             <div><span>SHE server</span><b>{{ connectorStatusFor(connector.id)?.sheServerVersion ?? '-' }}</b></div>
-            <div><span>Feishu transport</span><b>{{ connectorStatusFor(connector.id)?.transportConnected === true ? 'connected' : 'not connected' }}</b></div>
-            <div v-if="connectorStatusFor(connector.id)?.platformError"><span>Feishu error</span><b class="error-text">{{ connectorStatusFor(connector.id)?.platformError?.message }}</b></div>
+            <div><span>{{ connectorChannelName(connector.channel) }} transport</span><b>{{ connectorStatusFor(connector.id)?.transportConnected === true ? 'connected' : 'not connected' }}</b></div>
+            <div v-if="connectorStatusFor(connector.id)?.platformError"><span>{{ connectorChannelName(connector.channel) }} error</span><b class="error-text">{{ connectorStatusFor(connector.id)?.platformError?.message }}</b></div>
             <div v-if="connectorStatusFor(connector.id)?.sheError"><span>SHE error</span><b class="error-text">{{ connectorStatusFor(connector.id)?.sheError?.message }}</b></div>
             <div v-if="connectorStatusFor(connector.id)?.startupFailure"><span>startup failure</span><b class="error-text">{{ connectorStatusFor(connector.id)?.startupFailure?.message }}</b></div>
             <div v-if="connectorIssue(connectorStatusFor(connector.id))"><span>诊断</span><b class="warn-text">{{ connectorIssue(connectorStatusFor(connector.id)) }}</b></div>
@@ -936,7 +1042,7 @@ onBeforeUnmount(() => {
             Channel
             <select v-model="route.channel">
               <option value="feishu">Feishu</option>
-              <option value="dingtalk" disabled>DingTalk（待接通）</option>
+              <option value="dingtalk">DingTalk</option>
               <option value="wechat-work" disabled>WeChat Work（待接通）</option>
             </select>
           </label>
@@ -975,10 +1081,10 @@ onBeforeUnmount(() => {
     <article class="card">
       <h2>Secret boundary</h2>
       <ul class="gateway-boundary-list">
-        <li>PWA 只在 loopback 将 Feishu 凭据提交给本地 companion；companion 写入 0600 env 文件。</li>
-        <li>Connector Registry 只保存 connectorId、statusEndpoint、envFile 路径和路由信息，不保存 App Secret。</li>
-        <li>feishu4dsh connector 进程读取自己的 env 文件；agent 不接收 Feishu App Secret。</li>
-        <li>一个飞书 App 使用一个 connector 进程和一个唯一 connectorId。</li>
+        <li>PWA 只在 loopback 将飞书或钉钉凭据提交给本地 companion；companion 写入 0600 env 文件。</li>
+        <li>Connector Registry 只保存 connectorId、statusEndpoint、envFile 路径和路由信息，不保存平台 Secret。</li>
+        <li>feishu4dsh / dingtalk4dsh connector 进程读取自己的 env 文件；agent 不接收平台 Secret。</li>
+        <li>一个飞书 App 或钉钉机器人使用一个 connector 进程和一个唯一 connectorId。</li>
       </ul>
     </article>
   </section>

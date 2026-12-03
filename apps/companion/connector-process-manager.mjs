@@ -55,7 +55,7 @@ export class ConnectorProcessManager {
     try {
       info = await stat(path)
     } catch (error) {
-      throw new Error(`connector envFile is not readable: ${path}${error?.code === 'ENOENT' ? ' (ENOENT)' : ''}；请先在 PWA Gateway 页面填写 Feishu 凭据并点击“保存并启动”`)
+      throw new Error(`connector envFile is not readable: ${path}${error?.code === 'ENOENT' ? ' (ENOENT)' : ''}；请先在 PWA Gateway 页面填写该 Connector 的凭据并点击“保存并启动”`)
     }
     if (!info.isFile()) throw new Error(`connector envFile is not a regular file: ${path}`)
     if ((info.mode & 0o777) !== 0o600 && (info.mode & 0o777) !== 0o400) {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AGENT_PROTOCOL_VERSION,
   CHANNEL_CAPABILITIES_V1,
+  GATEWAY_TASK_PROGRESS_STAGES_V1,
   GATEWAY_V1_FIXTURES,
   GATEWAY_PROTOCOL_VERSION,
   type CardRenderIntent,
@@ -76,6 +77,33 @@ describe('protocol common primitives', () => {
     expect(GATEWAY_V1_FIXTURES.messageResult.taskId).toBe('task-fixture-1')
     expect(GATEWAY_V1_FIXTURES.serverEvent.type).toBe('task')
     expect(GATEWAY_V1_FIXTURES.snapshot.cursor).toBe('evt:1')
+  })
+
+  it('locks task event fixtures and additive folding fields', () => {
+    expect(GATEWAY_TASK_PROGRESS_STAGES_V1).toEqual(['queued', 'dispatching', 'submitted', 'running'])
+    expect(GATEWAY_V1_FIXTURES.taskProgressStages).toEqual(GATEWAY_TASK_PROGRESS_STAGES_V1)
+    expect(GATEWAY_V1_FIXTURES.taskEvents.map(event => event.type)).toEqual([
+      'task.accepted',
+      'task.progress',
+      'agent.delta',
+      'tool.call',
+      'user.message',
+      'interaction.requested',
+      'approval.requested',
+      'artifact.created',
+      'task.completed',
+      'task.failed',
+    ])
+    expect(GATEWAY_V1_FIXTURES.artifactEvent).toMatchObject({
+      type: 'artifact.created',
+      topicId: 'topic-fixture-1',
+      artifact: { kind: 'report', final: true, caption: 'Final task report' },
+    })
+    expect(GATEWAY_V1_FIXTURES.failedEvent).toMatchObject({
+      type: 'task.failed',
+      outcome: 'cancelled',
+      terminal: true,
+    })
   })
 
   it('builds stable result and error values', () => {

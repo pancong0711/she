@@ -227,7 +227,16 @@ describe('TaskRunner', () => {
     expect(report).toContain('# SHE task report')
     expect(report).toContain('working')
     const page = await events.readAfter(null)
-    expect(page.events.some(item => item.event.type === 'artifact.created')).toBe(true)
+    const artifactEvent = page.events.find(item => item.event.type === 'artifact.created')
+    expect(artifactEvent?.event).toMatchObject({
+      type: 'artifact.created',
+      payload: {
+        taskId: submitted.task.id,
+        topicId: submitted.topic.id,
+        kind: 'report',
+        final: true,
+      },
+    })
   })
 
   it('marks the task failed and releases its lease when the adapter throws', async () => {
