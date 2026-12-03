@@ -186,7 +186,7 @@ export const SANDBOX_AGENT_RECIPES = [
       mode: 'http',
       containerPort: 4096,
       healthPath: '/api/v1/system/status',
-      command: ['sh', '-lc', 'if [ ! -d "$HOME/.dsh/profiles/web" ] && [ -d /opt/she/agents/dsh-web/current/dsh-home/profiles/web ]; then mkdir -p "$HOME/.dsh"; cp -a /opt/she/agents/dsh-web/current/dsh-home/. "$HOME/.dsh/"; fi; HOST_IP="$(hostname -i | cut -d\" \" -f1)"; test -n "$HOST_IP"; exec dsh web --host "$HOST_IP" --port 4096 --no-open'],
+      command: ['sh', '-lc', 'export HOME=/home/agent; export PATH="/home/agent/.local/bin:$PATH"; if [ ! -d "$HOME/.dsh/profiles/web" ] && [ -d /opt/she/agents/dsh-web/current/dsh-home/profiles/web ]; then mkdir -p "$HOME/.dsh"; cp -a /opt/she/agents/dsh-web/current/dsh-home/. "$HOME/.dsh/"; fi; HOST_IP="$(hostname -i | cut -d\" \" -f1)"; test -n "$HOST_IP"; exec /home/agent/.local/bin/dsh web --host "$HOST_IP" --port 4096 --no-open'],
     },
     imageBuildNetwork: ['npm registry'],
     timeoutMs: 900_000,
