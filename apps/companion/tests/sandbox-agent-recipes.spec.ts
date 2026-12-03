@@ -50,6 +50,7 @@ describe('sandbox agent recipes', () => {
     expect(dshWeb?.install.command[2]).toContain('dsh plugin --profile web add dsh-web-service@0.8.1')
     expect(dshWeb?.bootstrap.command[2]).toContain('exec \'sh\' \'-lc\'')
     expect(dshWeb?.bootstrap.command[2]).toContain('exec dsh web --host \"$HOST_IP\" --port 4096 --no-open')
+    expect(dshWeb?.bootstrap.command[2]).toContain('cd /workspace;')
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'qwen')).toMatchObject({
       capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: true },
       runtime: { kind: 'qwen-code', mode: 'command' },

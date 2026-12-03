@@ -315,7 +315,7 @@ dsh web --host 127.0.0.1 --port 3099 --no-open
 - 新增 `dsh + Web Service（Secretary/Worker 推荐）` recipe：
   - sandbox 创建时安装 `@deepseek-ai/dsh@0.2.2-rc.5`；
   - 同装 `pnpm@11.22.0` 与 `dsh-web-service@0.8.1`；
-  - 自动初始化 dsh web profile，并启动 `dsh web --host 0.0.0.0 --port 4096 --no-open`；
+  - 自动初始化 dsh web profile，并按 `cwd=/workspace` 启动 `dsh web --host 0.0.0.0 --port 4096 --no-open`；
   - runtime mode 为 `http`，健康检查 `/api/v1/system/status`。
 - 预构建镜像路径会把 dsh web profile seed 到 `/opt/she/agents/dsh-web/current/dsh-home`，启动时复制到持久 `/home/agent/.dsh`。
 - broker 的 dsh model-proxy 配置现在同时写 `profiles/headless/cordis.patch.yml` 和 `profiles/web/cordis.patch.yml`。
@@ -326,6 +326,17 @@ dsh web --host 127.0.0.1 --port 3099 --no-open
   - model discovery。
 - 已补单测：dsh-web adapter SSE、dsh HTTP driver、recipe/install、web profile patch。
 
+
+### 7.0 dsh web 默认工作区修正
+
+`dsh-web-service` 的 `defaultCwd` 文档语义是“留空取 `process.cwd()`”。容器自身
+没有设置 WorkingDir，直接启动时 `process.cwd()` 是 `/`，不是 `/home/agent`。
+SHE 的 dsh-web adapter 创建会话时会显式传 `cwd=/workspace`，但直接调用
+dsh-web-service `/sessions` 的测试/第三方客户端可能得到 `/`。
+
+因此 dsh-web recipe 的 runtime command 现在会先 `cd /workspace` 再 `exec dsh web`。
+`/home/agent` 是持久 HOME（`~/.dsh`、`~/.agents`、配置等），不是默认项目工作区；
+`/workspace` 才是 sandbox 工作区。
 
 ### 7.1 完整 E2E 结果（2026-12-03）
 
