@@ -11,6 +11,11 @@ export function modelProxyContainerName(sandboxName: string): string {
   return `she-${sandboxName}-model-proxy`
 }
 
+/** Credential proxy modes share the same sidecar, capability and UDS plumbing. */
+export function isCredentialProxyMode(mode: string): boolean {
+  return mode === 'model-proxy' || mode === 'egress-proxy'
+}
+
 export function modelProxyTokenPath(root: string): string {
   return join(root, 'model-proxy', 'token')
 }
@@ -81,8 +86,8 @@ export function modelProxyEndpoint(sandboxName: string, port = 8080, upstreamBas
 export function assertModelProxySpec(spec: SandboxSpec): void {
   const modelProxy = spec.modelProxy
   if (modelProxy === undefined) return
-  if (spec.networkMode !== 'model-proxy') {
-    throw new BrokerError('invalid_request', 'modelProxy provisioning requires networkMode=model-proxy')
+  if (!isCredentialProxyMode(spec.networkMode)) {
+    throw new BrokerError('invalid_request', 'modelProxy provisioning requires networkMode=model-proxy or egress-proxy')
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(modelProxy.provider.trim())) {
     throw new BrokerError('invalid_request', 'modelProxy.provider has invalid characters')
@@ -106,6 +111,16 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
     throw new BrokerError('invalid_request', 'modelProxy.upstreamBaseUrl must not contain query or fragment')
   }
   if (upstream.toString().length > 2_048) throw new BrokerError('invalid_request', 'modelProxy.upstreamBaseUrl is too long')
+  if (modelProxy.allowedPathPrefixes !== undefined) {
+    if (!Array.isArray(modelProxy.allowedPathPrefixes) || modelProxy.allowedPathPrefixes.length === 0 || modelProxy.allowedPathPrefixes.length > 32) {
+      throw new BrokerError('invalid_request', 'modelProxy.allowedPathPrefixes must contain 1-32 entries')
+    }
+    for (const prefix of modelProxy.allowedPathPrefixes) {
+      if (typeof prefix !== 'string' || !prefix.startsWith('/') || prefix.startsWith('//') || prefix.length > 500 || /[?#\u0000-\u001f]/.test(prefix)) {
+        throw new BrokerError('invalid_request', 'modelProxy.allowedPathPrefixes entries are invalid')
+      }
+    }
+  }
   if (modelProxy.allowedModels !== undefined && modelProxy.allowedModels.length === 0) {
     throw new BrokerError('invalid_request', 'modelProxy.allowedModels must not be empty when provided')
   }

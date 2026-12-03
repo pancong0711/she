@@ -42,7 +42,7 @@ export interface SandboxWelcome extends ProtocolWelcome {
 
 export type SandboxRole = 'standalone' | 'main' | 'worker' | 'observer' | 'utility'
 export type SandboxAgentRole = 'secretary' | 'worker' | 'custom'
-export type SandboxNetworkMode = 'none' | 'egress' | 'model-proxy'
+export type SandboxNetworkMode = 'none' | 'egress' | 'egress-proxy' | 'model-proxy'
 export type SandboxStatus = 'pending' | 'running' | 'stopped' | 'failed' | 'destroyed' | 'unknown'
 
 export interface SandboxResources {
@@ -77,6 +77,8 @@ export interface SandboxModelProxySpec {
   readonly provider: string
   readonly credentialId: string
   readonly upstreamBaseUrl: string
+  /** Absolute path prefixes the sandbox may call through the credential proxy. */
+  readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
   /** Non-secret headers injected into upstream provider requests. */
   readonly upstreamHeaders?: Readonly<Record<string, string>>
