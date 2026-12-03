@@ -117,6 +117,29 @@ export async function loadFeishu4dshConnectorStatus(signal?: AbortSignal): Promi
   return payload.value
 }
 
+export interface Feishu4dshConnectorLatestCheck {
+  readonly status: 'up_to_date' | 'newer_verified' | 'newer_unverified' | 'unavailable'
+  readonly checkedAt: number
+  readonly upstreamVersion?: string
+  readonly upstreamTag?: string
+  readonly upstreamUrl?: string | null
+  readonly publishedAt?: string | null
+  readonly assetName?: string | null
+  readonly assetBytes?: number | null
+  readonly checksumAvailable?: boolean
+  readonly verifiedVersion: string
+  readonly installable: boolean
+  readonly updateAvailable: boolean
+  readonly error?: string
+}
+
+export async function checkFeishu4dshConnectorLatest(refresh = false, signal?: AbortSignal): Promise<Feishu4dshConnectorLatestCheck> {
+  const suffix = refresh ? '?refresh=1' : ''
+  const payload = await getJson<{ ok: boolean; value?: Feishu4dshConnectorLatestCheck; error?: { message?: string } }>(`/api/feishu4dsh/connector/latest${suffix}`, signal)
+  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'feishu4dsh latest release check unavailable')
+  return payload.value
+}
+
 export async function installFeishu4dshConnector(version?: string): Promise<JobSummary> {
   return await startJob('feishu4dsh-connector-install', version === undefined || version.trim() === '' ? {} : { version: version.trim() })
 }
