@@ -7,6 +7,8 @@ import type { GatewayMessageEvent } from '@she/protocol'
 
 export interface SecretaryRoute {
   readonly id: string
+  /** Stable connector instance identity. Takes precedence over channel-only routes. */
+  readonly connectorId?: string
   readonly channel?: string
   readonly externalUserId?: string
   readonly conversationKey?: string
@@ -57,6 +59,7 @@ function normalizeRoute(value: unknown, index: number): SecretaryRoute {
   const record = asRecord(value, `routes[${String(index)}]`)
   const id = optionalText(record.id, `routes[${String(index)}].id`, 120)
     ?? `route-${String(index + 1)}`
+  const connectorId = optionalText(record.connectorId, `routes[${String(index)}].connectorId`, 160)
   const channel = optionalText(record.channel, `routes[${String(index)}].channel`, 80)
   const externalUserId = optionalText(record.externalUserId, `routes[${String(index)}].externalUserId`, 300)
   const conversationKey = optionalText(record.conversationKey, `routes[${String(index)}].conversationKey`, 500)
@@ -65,6 +68,7 @@ function normalizeRoute(value: unknown, index: number): SecretaryRoute {
   }
   return {
     id,
+    ...(connectorId === undefined ? {} : { connectorId }),
     ...(channel === undefined ? {} : { channel }),
     ...(externalUserId === undefined ? {} : { externalUserId }),
     ...(conversationKey === undefined ? {} : { conversationKey }),
@@ -86,6 +90,7 @@ export function parseSecretaryRoutesConfig(value: unknown): SecretaryRoutesConfi
   const activeAgents = new Set<string>()
   for (const route of routes) {
     const keys = [
+      route.connectorId === undefined ? undefined : `connector:${route.connectorId}`,
       route.channel === undefined ? undefined : `channel:${route.channel}`,
       route.externalUserId === undefined ? undefined : `user:${route.externalUserId}`,
       route.conversationKey === undefined ? undefined : `conversation:${route.conversationKey}`,
@@ -149,15 +154,23 @@ export class SecretaryRouter {
   }
 
   resolve(message: GatewayMessageEvent): SecretaryRouteResolution {
+    const connectorId = message.connectorId?.trim()
     const channel = channelOf(message)
     const externalUserId = message.actor.id.trim()
     const conversationKey = message.conversation.id.trim()
     const candidates = this.config.routes.filter(route => route.enabled !== false)
-    const specificity = (route: SecretaryRoute): number => route.channel === undefined ? 0 : 1
+    const specificity = (route: SecretaryRoute): number =>
+      (route.connectorId === undefined ? 0 : 100)
+      + (route.channel === undefined ? 0 : 10)
+      + (route.externalUserId === undefined ? 0 : 1)
+      + (route.conversationKey === undefined ? 0 : 1)
+    const connectorMatches = (route: SecretaryRoute): boolean =>
+      connectorId === undefined ? route.connectorId === undefined : route.connectorId === undefined || route.connectorId === connectorId
     const exact = candidates
       .filter(route =>
         route.externalUserId !== undefined
         && route.externalUserId === externalUserId
+        && connectorMatches(route)
         && (route.channel === undefined || route.channel === channel),
       )
       .sort((left, right) => specificity(right) - specificity(left))[0]
@@ -165,6 +178,7 @@ export class SecretaryRouter {
       .filter(route =>
         route.conversationKey !== undefined
         && route.conversationKey === conversationKey
+        && connectorMatches(route)
         && (route.channel === undefined || route.channel === channel),
       )
       .sort((left, right) => specificity(right) - specificity(left))[0]

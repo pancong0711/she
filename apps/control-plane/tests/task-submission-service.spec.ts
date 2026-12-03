@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
+  InMemoryCommunicationRepository,
   InMemoryConversationBindingRepository,
   InMemoryEventStore,
   InMemoryTaskRepository,
@@ -15,6 +16,22 @@ import {
 } from '@she/control'
 import type { AgentInstanceView } from '@she/protocol'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
+
+const workerAgent: AgentInstanceView = {
+  id: 'sandbox:sbx-worker:opencode',
+  displayName: 'sbx-worker · OpenCode',
+  kind: 'opencode',
+  adapterId: 'opencode',
+  runtime: 'sandbox',
+  endpoint: 'http://127.0.0.1:49124',
+  sandboxName: 'sbx-worker',
+  workspaceKey: 'workspace',
+  health: 'healthy',
+  enabled: true,
+  version: '2.4.2',
+  capabilities: ['agent.prompt'],
+  lastCheckedAt: 1_000,
+}
 
 const sandboxAgent: AgentInstanceView = {
   id: 'sandbox:sbx-research:opencode',
@@ -43,6 +60,7 @@ function harness() {
   const bindings = new InMemoryConversationBindingRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const preferences = new InMemoryTopicAgentSessionPreferenceRepository()
+  const communications = new InMemoryCommunicationRepository()
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
   const service = new TaskSubmissionService({
@@ -52,10 +70,13 @@ function harness() {
     sessions,
     preferences,
     topicManagement,
-    getAgent: async agentId => agentId === sandboxAgent.id ? sandboxAgent : undefined,
+    getAgent: async agentId => agentId === sandboxAgent.id ? sandboxAgent : agentId === workerAgent.id ? workerAgent : undefined,
     now: () => clock.now(),
+    communications,
+    ids,
+    events,
   })
-  return { service, topics, tasks, sessions, bindings, preferences, topicManagement }
+  return { service, topics, tasks, sessions, bindings, preferences, topicManagement, communications, events }
 }
 
 describe('TaskSubmissionService', () => {
@@ -92,6 +113,61 @@ describe('TaskSubmissionService', () => {
       state: 'starting',
     })
     expect((await tasks.get(result.task.taskId))?.agentSessionId).toBe(result.agentSessionId)
+  })
+
+
+  it('records a durable task.assignment communication for the selected agent', async () => {
+    const { service, communications, events } = harness()
+    const result = await service.submit({
+      request: 'assignment message',
+      conversationKey: 'pwa:local',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    })
+    const messages = await communications.list({ recipientAgentId: sandboxAgent.id, limit: 10 })
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      kind: 'task.assignment',
+      deliveryClass: 'task',
+      state: 'queued',
+      sender: { role: 'user' },
+      recipient: { role: 'secretary', agentId: sandboxAgent.id },
+      correlation: { topicId: result.topicId, taskId: result.task.taskId },
+      payload: { type: 'text', text: 'assignment message' },
+    })
+    expect((await events.readAfter(null)).events.some(item => item.event.type === 'communication.enqueued')).toBe(true)
+  })
+
+
+  it('creates a worker task from a secretary parent and records task.assignment semantics', async () => {
+    const { service, communications, tasks } = harness()
+    const parent = await service.submit({
+      request: 'design and delegate',
+      conversationKey: 'pwa:parent',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    })
+    const child = await service.submit({
+      request: 'execute worker task',
+      topicId: parent.topicId,
+      agentId: workerAgent.id,
+      sessionMode: 'new',
+      parentTaskId: parent.task.taskId,
+    })
+    const childTask = await tasks.get(child.task.taskId)
+    expect(childTask).toMatchObject({
+      parentTaskId: parent.task.taskId,
+      createdByAgentId: sandboxAgent.id,
+      agentId: workerAgent.id,
+    })
+    const assignment = (await communications.list({ recipientAgentId: workerAgent.id, limit: 10 }))
+      .find(message => message.correlation.taskId === child.task.taskId)
+    expect(assignment).toMatchObject({
+      kind: 'task.assignment',
+      deliveryClass: 'task',
+      sender: { role: 'secretary', agentId: sandboxAgent.id },
+      recipient: { role: 'worker', agentId: workerAgent.id },
+    })
   })
 
   it('reuses the selected durable session for follow-up Chat tasks', async () => {

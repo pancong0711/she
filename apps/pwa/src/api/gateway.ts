@@ -62,6 +62,7 @@ export async function* subscribeGatewayEvents(signal?: AbortSignal): AsyncIterab
 /** Conversation/user -> secretary agent routing configuration. */
 export interface SecretaryRouteView {
   readonly id: string
+  readonly connectorId?: string
   readonly channel?: string
   readonly externalUserId?: string
   readonly conversationKey?: string
@@ -75,6 +76,27 @@ export interface SecretaryRoutesConfig {
   readonly defaultAgentId?: string
   readonly defaultWorkspaceKey?: string
   readonly routes: readonly SecretaryRouteView[]
+}
+
+export interface ConnectorInstanceView {
+  readonly id: string
+  readonly channel: string
+  readonly label: string
+  readonly statusEndpoint?: string
+  readonly processMode?: 'companion-managed' | 'external'
+  readonly capabilities: readonly string[]
+  readonly enabled: boolean
+  readonly version?: string
+  readonly updatedAt: number
+}
+
+export interface ConnectorRegistryView {
+  readonly schema: 1
+  readonly connectors: readonly ConnectorInstanceView[]
+}
+
+export async function loadConnectors(signal?: AbortSignal): Promise<ConnectorRegistryView> {
+  return await getResult<ConnectorRegistryView>('/v1/connectors', signal)
 }
 
 export async function loadSecretaryRoutes(signal?: AbortSignal): Promise<SecretaryRoutesConfig> {

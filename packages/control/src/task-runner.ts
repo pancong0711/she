@@ -15,8 +15,11 @@ import {
   type AgentSession,
   type AgentSessionRepository,
   type Artifact,
+  type CommunicationMessage,
+  type CommunicationRepository,
   type DomainError,
   type Task,
+  type TaskReportKind,
   type TaskStatus,
   type TaskTransitionPatch,
   type Topic,
@@ -44,6 +47,8 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly sessions?: AgentSessionRepository
   /** Optional per-task abort signal, used by control-plane cancellation. */
   readonly signalForTask?: (taskId: string) => AbortSignal | undefined
+  /** Durable Communication Log; task reports are appended here when present. */
+  readonly communications?: CommunicationRepository
 }
 
 export interface RunNextInput {
@@ -115,6 +120,7 @@ export class TaskRunner {
     let agentEvents: readonly AgentEventEnvelope[] = []
     let final: { readonly task: Task; readonly topic: Topic } | undefined
     let heartbeatFailure: DomainError | undefined
+    let executionAgentId: string | undefined
 
     try {
       const requestText = await this.deps.requests.get(claimed.task.id)
@@ -124,17 +130,19 @@ export class TaskRunner {
           { code: 'request_missing', message: 'raw task request is no longer available', retryable: false },
           'request_missing',
         )
+        const reportedTask = await this.recordTaskReport(final.task, agentEvents, executionAgentId)
         return {
-          task: final.task,
+          task: reportedTask,
           topic: final.topic,
           agentSession,
           agentEvents,
-          finalStatus: final.task.status,
+          finalStatus: reportedTask.status,
         }
       }
 
       const taskSignal = this.deps.signalForTask?.(claimed.task.id)
       const runtime = await this.resolveTaskAgent(claimed.task, claimed.topic, input)
+      executionAgentId = runtime.agentId ?? claimed.task.agentId ?? runtime.agent.descriptor.adapterId
       const prepared = await this.prepareAgentSession(claimed.task, claimed.topic, runtime, input)
       agentSession = prepared.ref
 
@@ -234,13 +242,105 @@ export class TaskRunner {
 
     if (final === undefined) throw new Error(`task ${claimed.task.id} did not reach a terminal state`)
     await this.finalizeAgentSession(final.task).catch(() => undefined)
+    const reportedTask = await this.recordTaskReport(final.task, agentEvents, executionAgentId)
     return {
-      task: final.task,
+      task: reportedTask,
       topic: final.topic,
       agentSession,
       agentEvents,
-      finalStatus: final.task.status,
+      finalStatus: reportedTask.status,
     }
+  }
+
+  private reportKindForTask(task: Task): TaskReportKind {
+    switch (task.status) {
+      case 'succeeded': return 'completed'
+      case 'failed': return 'failed'
+      case 'interrupted':
+      case 'cancelled': return 'cancelled'
+      case 'needs_attention': return 'blocked'
+      default: return 'progress'
+    }
+  }
+
+  private reportSummary(task: Task, events: readonly AgentEventEnvelope[]): string {
+    const text = events
+      .filter((envelope): envelope is AgentEventEnvelope & { event: { kind: 'text-delta'; text: string } } => envelope.event.kind === 'text-delta')
+      .map(envelope => envelope.event.text)
+      .join('')
+      .trim()
+    const candidate = text || task.error?.message || task.requestExcerpt
+    return Array.from(candidate).slice(0, 4_000).join('')
+  }
+
+  private async recordTaskReport(
+    task: Task,
+    events: readonly AgentEventEnvelope[],
+    senderAgentId: string | undefined,
+  ): Promise<Task> {
+    const communications = this.deps.communications
+    const recipientAgentId = task.createdByAgentId
+    if (communications === undefined || recipientAgentId === undefined || recipientAgentId === '') return task
+    const idempotencyKey = `task-report:${task.id}`
+    const existing = await communications.findByIdempotencyKey(idempotencyKey)
+    if (existing !== undefined) {
+      if (task.lastReportMessageId === existing.id) return task
+      const updated = { ...task, lastReportMessageId: existing.id }
+      await this.deps.tasks.save(updated)
+      return updated
+    }
+    const now = this.deps.clock.now()
+    const messageId = this.deps.ids.next('communication')
+    const message: CommunicationMessage = {
+      id: messageId,
+      schema: 1,
+      kind: 'task.report',
+      deliveryClass: 'inbox',
+      sender: {
+        role: 'worker',
+        ...(senderAgentId === undefined ? {} : { agentId: senderAgentId }),
+        ...(task.agentSessionId === null ? {} : { sessionId: task.agentSessionId }),
+      },
+      recipient: { agentId: recipientAgentId, role: 'secretary' },
+      correlation: {
+        topicId: task.topicId,
+        taskId: task.id,
+        threadId: `task:${task.id}`,
+      },
+      idempotencyKey,
+      priority: task.status === 'failed' || task.status === 'needs_attention' ? 'high' : 'normal',
+      payload: {
+        type: 'task-report',
+        reportKind: this.reportKindForTask(task),
+        summary: this.reportSummary(task, events),
+        ...(task.reportArtifactId === null ? {} : { artifactIds: [task.reportArtifactId] }),
+      },
+      createdAt: now,
+      state: 'queued',
+      attempt: 0,
+    }
+    const updated = { ...task, lastReportMessageId: message.id }
+    await this.atomic(async () => {
+      await communications.save(message)
+      await this.deps.events.append([{
+        eventId: this.deps.ids.next('event'),
+        aggregateType: 'communication',
+        aggregateId: message.id,
+        type: 'communication.enqueued',
+        occurredAt: now,
+        payload: {
+          communicationId: message.id,
+          kind: message.kind,
+          deliveryClass: message.deliveryClass,
+          ...(senderAgentId === undefined ? {} : { senderAgentId }),
+          recipientAgentId,
+          taskId: task.id,
+          topicId: task.topicId,
+        },
+      }])
+      await this.deps.tasks.save(updated)
+    })
+    return updated
   }
 
   private async resolveTaskAgent(task: Task, topic: Topic, input: RunNextInput): Promise<ResolvedTaskAgent> {

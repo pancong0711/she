@@ -16,6 +16,7 @@ import { makeCapabilitySet } from '@she/protocol'
 import {
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
+  InMemoryCommunicationRepository,
   InMemoryEventStore,
   InMemoryLeaseRepository,
   InMemoryTaskRepository,
@@ -138,7 +139,8 @@ function createHarness(behavior: FakeBehavior = 'success') {
   const artifacts = new InMemoryArtifactRepository()
   const requests = new InMemoryTaskRequestStore()
   const leases = new InMemoryLeaseRepository()
-  const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases }
+  const communications = new InMemoryCommunicationRepository()
+  const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, communications }
   return {
     clock,
     topics,
@@ -147,8 +149,9 @@ function createHarness(behavior: FakeBehavior = 'success') {
     leases,
     events,
     artifacts,
+    communications,
     service: new TaskService(deps),
-    runner: new TaskRunner({ ...deps, agent: new FakeAgent(clock, behavior) }, { defaultLeaseTtlMs: 100 }),
+    runner: new TaskRunner({ ...deps, agent: new FakeAgent(clock, behavior), communications }, { defaultLeaseTtlMs: 100 }),
   }
 }
 
@@ -291,6 +294,34 @@ describe('TaskRunner', () => {
     expect(agent.createdSessions).toEqual([sessionId])
     expect(await sessions.listByTopic(first.topic.id)).toHaveLength(1)
     expect((await tasks.get(second.task.id))?.agentSessionId).toBe(sessionId)
+  })
+
+
+  it('writes a durable task.report to the requesting secretary when a worker finishes', async () => {
+    const { service, runner, communications, events } = createHarness('success')
+    const submitted = await service.submit({
+      conversationKey: 'chat-report',
+      workspaceKey: 'workspace-1',
+      request: 'please report back',
+      agentId: 'worker-1',
+      createdByAgentId: 'secretary-1',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(result?.task.lastReportMessageId).toBeTruthy()
+    const reports = await communications.list({ recipientAgentId: 'secretary-1', taskId: submitted.task.id, limit: 10 })
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({
+      kind: 'task.report',
+      deliveryClass: 'inbox',
+      state: 'queued',
+      sender: { role: 'worker', agentId: 'worker-1' },
+      recipient: { role: 'secretary', agentId: 'secretary-1' },
+      correlation: { taskId: submitted.task.id, topicId: submitted.topic.id },
+      payload: { type: 'task-report', reportKind: 'completed' },
+    })
+    const page = await events.readAfter(null)
+    expect(page.events.some(item => item.event.type === 'communication.enqueued')).toBe(true)
   })
 
   it('returns undefined when the queue is empty', async () => {

@@ -55,7 +55,7 @@ describe('SQLite store', () => {
       request: 'persist me',
       idempotencyKey: 'idem-persist',
     })
-    expect(first.schemaVersion()).toBe(7)
+    expect(first.schemaVersion()).toBe(8)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -67,7 +67,49 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(7)
+    expect(second.schemaVersion()).toBe(8)
+    second.close()
+  })
+
+
+  it('persists and prioritizes durable communication messages', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    const base = {
+      schema: 1 as const,
+      deliveryClass: 'inbox' as const,
+      sender: { role: 'worker' as const, agentId: 'worker-1' },
+      recipient: { role: 'secretary' as const, agentId: 'secretary-1' },
+      correlation: { topicId: 'topic-1', taskId: 'task-1', threadId: 'task:task-1' },
+      payload: { type: 'text' as const, text: 'report' },
+      state: 'queued' as const,
+      attempt: 0,
+    }
+    await first.communications.save({
+      ...base,
+      id: 'comm-normal',
+      kind: 'task.report',
+      idempotencyKey: 'report-normal',
+      priority: 'normal',
+      createdAt: 1_000,
+    })
+    await first.communications.save({
+      ...base,
+      id: 'comm-urgent',
+      kind: 'task.report',
+      idempotencyKey: 'report-urgent',
+      priority: 'urgent',
+      createdAt: 1_001,
+    })
+    expect((await first.communications.findByIdempotencyKey('report-normal'))?.id).toBe('comm-normal')
+    const claimed = await first.communications.claimQueued('secretary-1', 1, 1_100)
+    expect(claimed.map(message => message.id)).toEqual(['comm-urgent'])
+    expect(claimed[0]).toMatchObject({ state: 'claimed', attempt: 1 })
+    first.close()
+
+    const second = SqliteStore.open(path)
+    expect((await second.communications.list({ recipientAgentId: 'secretary-1', limit: 10 })).map(message => message.id).sort())
+      .toEqual(['comm-normal', 'comm-urgent'])
     second.close()
   })
 
@@ -76,7 +118,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(7)
+    expect(store.schemaVersion()).toBe(8)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -626,7 +668,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(7)
+    expect(reopened.schemaVersion()).toBe(8)
     reopened.close()
   })
 
@@ -646,7 +688,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(7)
+    expect(store.schemaVersion()).toBe(8)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

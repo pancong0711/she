@@ -8,6 +8,7 @@ import { parseSecretaryRoutesConfig, SecretaryRouter, writeSecretaryRoutesConfig
 function message(input: {
   actorId?: string
   conversationId?: string
+  connectorId?: string
   extensions?: Record<string, unknown>
 } = {}): GatewayMessageEvent {
   return {
@@ -16,6 +17,7 @@ function message(input: {
     actor: { id: input.actorId ?? 'ou_user_a', kind: 'user' },
     conversation: { id: input.conversationId ?? 'oc_chat_a', kind: 'dm' },
     text: 'hello',
+    ...(input.connectorId === undefined ? {} : { connectorId: input.connectorId }),
     ...(input.extensions === undefined ? {} : { extensions: input.extensions }),
   }
 }
@@ -92,6 +94,26 @@ describe('secretary routing', () => {
       ...message({ actorId: 'ou_other' }),
       text: '/agent agent-a please handle this',
     })).toEqual({})
+  })
+
+  it('prefers connector-scoped routes and disambiguates identical external ids', () => {
+    const router = new SecretaryRouter(parseSecretaryRoutesConfig({
+      schema: 1,
+      routes: [
+        { id: 'channel-fallback', channel: 'feishu', externalUserId: 'ou_same', agentId: 'agent-fallback' },
+        { id: 'connector-a', connectorId: 'feishu-owner', channel: 'feishu', externalUserId: 'ou_same', agentId: 'agent-owner' },
+        { id: 'connector-b', connectorId: 'feishu-tenant', channel: 'feishu', externalUserId: 'ou_same', agentId: 'agent-tenant' },
+      ],
+    }))
+    expect(router.resolve(message({ connectorId: 'feishu-owner', actorId: 'ou_same', extensions: { feishu: {} } }))).toEqual({
+      agentId: 'agent-owner', routeId: 'connector-a',
+    })
+    expect(router.resolve(message({ connectorId: 'feishu-tenant', actorId: 'ou_same', extensions: { feishu: {} } }))).toEqual({
+      agentId: 'agent-tenant', routeId: 'connector-b',
+    })
+    expect(router.resolve(message({ actorId: 'ou_same', extensions: { feishu: {} } }))).toEqual({
+      agentId: 'agent-fallback', routeId: 'channel-fallback',
+    })
   })
 })
 

@@ -1,6 +1,6 @@
 /** Submit tasks to explicit agent/sandbox targets and bind them to durable sessions. */
 
-import type { AgentSessionRepository, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
+import type { AgentSessionRepository, CommunicationMessage, CommunicationRepository, EventStore, IdGenerator, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
 import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
 import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse } from '@she/protocol'
 import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
@@ -15,6 +15,9 @@ export interface TaskSubmissionDeps {
   readonly topicManagement: TopicManagementService
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly now: () => number
+  readonly communications?: CommunicationRepository
+  readonly ids?: IdGenerator
+  readonly events?: EventStore
   readonly unitOfWork?: UnitOfWork
 }
 
@@ -73,6 +76,20 @@ export class TaskSubmissionService {
     if (!agent.capabilities.includes('agent.prompt')) {
       throw new TopicManagementError('conflict', `agent ${agent.id} does not declare the agent.prompt capability`)
     }
+
+    const requestedParentTaskId = input.parentTaskId?.trim() || undefined
+    let createdByAgentId: string | undefined
+    if (requestedParentTaskId !== undefined) {
+      const parentTask = await this.deps.tasks.get(requestedParentTaskId)
+      if (parentTask === undefined) throw new TopicManagementError('not_found', `parent task not found: ${requestedParentTaskId}`)
+      createdByAgentId = parentTask.agentId
+      if (createdByAgentId === undefined || createdByAgentId === '') {
+        throw new TopicManagementError('conflict', `parent task ${requestedParentTaskId} has no associated agent`)
+      }
+    }
+    const originMessageId = this.deps.communications !== undefined && this.deps.ids !== undefined
+      ? this.deps.ids.next('communication')
+      : undefined
 
     if (topic === undefined) {
       if (conversationKey === undefined) throw new TopicManagementError('invalid_request', 'conversationKey is required for a new topic')
@@ -148,7 +165,57 @@ export class TaskSubmissionService {
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       ...(input.scheduleId === undefined ? {} : { scheduleId: input.scheduleId }),
+      ...(requestedParentTaskId === undefined ? {} : { parentTaskId: requestedParentTaskId }),
+      ...(originMessageId === undefined ? {} : { originMessageId }),
+      ...(createdByAgentId === undefined ? {} : { createdByAgentId }),
     })
+
+    if (this.deps.communications !== undefined && this.deps.ids !== undefined && originMessageId !== undefined) {
+      const communications = this.deps.communications
+      const ids = this.deps.ids
+      const now = this.deps.now()
+      const assignment: CommunicationMessage = {
+        id: originMessageId,
+        schema: 1,
+        kind: 'task.assignment',
+        deliveryClass: 'task',
+        sender: requestedParentTaskId === undefined
+          ? { role: 'user' }
+          : { role: 'secretary', ...(createdByAgentId === undefined ? {} : { agentId: createdByAgentId }) },
+        recipient: {
+          agentId: agent.id,
+          role: requestedParentTaskId === undefined ? 'secretary' : 'worker',
+        },
+        correlation: {
+          topicId: submitted.task.topicId,
+          taskId: submitted.task.id,
+          threadId: `task:${submitted.task.id}`,
+        },
+        idempotencyKey: `task-assignment:${submitted.task.id}`,
+        priority: 'normal',
+        payload: { type: 'text', text: request },
+        createdAt: now,
+        state: 'queued',
+        attempt: 0,
+      }
+      await communications.save(assignment)
+      await this.deps.events?.append([{
+        eventId: ids.next('event'),
+        aggregateType: 'communication',
+        aggregateId: assignment.id,
+        type: 'communication.enqueued',
+        occurredAt: now,
+        payload: {
+          communicationId: assignment.id,
+          kind: assignment.kind,
+          deliveryClass: assignment.deliveryClass,
+          recipientAgentId: agent.id,
+          ...(createdByAgentId === undefined ? {} : { senderAgentId: createdByAgentId }),
+          taskId: submitted.task.id,
+          topicId: submitted.task.topicId,
+        },
+      }])
+    }
 
     return {
       task: topicTaskView(submitted.task),

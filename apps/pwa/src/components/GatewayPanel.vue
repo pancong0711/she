@@ -3,12 +3,14 @@ import { computed, onMounted, ref } from 'vue'
 import {
   controlFeishuGateway,
   loadAgentRegistry,
+  loadConnectors,
   loadFeishuGatewayStatus,
   loadGatewayStatus,
   loadSecretaryRoutes,
   saveGatewayConfig,
   saveSecretaryRoutes,
   type AgentInstanceView,
+  type ConnectorInstanceView,
   type FeishuGatewayStatus,
   type GatewayStatus,
   type SecretaryRouteView,
@@ -16,6 +18,7 @@ import {
 
 interface EditableRoute {
   id: string
+  connectorId: string
   channel: string
   externalUserId: string
   conversationKey: string
@@ -27,6 +30,7 @@ interface EditableRoute {
 const status = ref<GatewayStatus | null>(null)
 const legacy = ref<FeishuGatewayStatus | null>(null)
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
+const connectors = ref<readonly ConnectorInstanceView[]>([])
 const enabled = ref(false)
 const adapterHealthUrl = ref('')
 const loading = ref(false)
@@ -79,6 +83,7 @@ function agentUsedByAnotherRoute(agentId: string, index: number): boolean {
 function routeFromView(route: SecretaryRouteView): EditableRoute {
   return {
     id: route.id,
+    connectorId: route.connectorId ?? '',
     channel: route.channel ?? '',
     externalUserId: route.externalUserId ?? '',
     conversationKey: route.conversationKey ?? '',
@@ -96,6 +101,7 @@ function compactRoute(route: EditableRoute): SecretaryRouteView {
   }
   return {
     ...base,
+    ...(route.connectorId.trim() === '' ? {} : { connectorId: route.connectorId.trim() }),
     ...(route.channel.trim() === '' ? {} : { channel: route.channel.trim() }),
     ...(route.externalUserId.trim() === '' ? {} : { externalUserId: route.externalUserId.trim() }),
     ...(route.conversationKey.trim() === '' ? {} : { conversationKey: route.conversationKey.trim() }),
@@ -106,6 +112,7 @@ function compactRoute(route: EditableRoute): SecretaryRouteView {
 function addRoute(): void {
   routes.value = [...routes.value, {
     id: `route-${crypto.randomUUID()}`,
+    connectorId: '',
     channel: 'feishu',
     externalUserId: '',
     conversationKey: '',
@@ -125,11 +132,12 @@ async function refresh(): Promise<void> {
   error.value = ''
   legacyError.value = ''
   routesError.value = ''
-  const [gatewayResult, legacyResult, routesResult, agentsResult] = await Promise.allSettled([
+  const [gatewayResult, legacyResult, routesResult, agentsResult, connectorsResult] = await Promise.allSettled([
     loadGatewayStatus(),
     loadFeishuGatewayStatus(),
     loadSecretaryRoutes(),
     loadAgentRegistry(),
+    loadConnectors(),
   ])
   if (gatewayResult.status === 'fulfilled') {
     status.value = gatewayResult.value
@@ -152,6 +160,7 @@ async function refresh(): Promise<void> {
     routesError.value = routesResult.reason instanceof Error ? routesResult.reason.message : String(routesResult.reason)
   }
   agentRegistry.value = agentsResult.status === 'fulfilled' ? agentsResult.value : []
+  connectors.value = connectorsResult.status === 'fulfilled' ? connectorsResult.value.connectors : []
   loading.value = false
   routesLoading.value = false
 }
@@ -279,6 +288,27 @@ onMounted(refresh)
       <article class="card">
         <div class="section-head">
           <div>
+            <h2>Connector 实例</h2>
+            <p class="muted">SHE 只保存 connector 身份/能力/loopback status；平台协议与 secret 由 connector 自己持有。</p>
+          </div>
+          <span class="pill pill-muted">{{ connectors.length }} registered</span>
+        </div>
+        <div v-if="connectors.length === 0" class="muted small-note">
+          还没有注册 connector。可通过 <code>/v1/connectors</code> 注册；未注册时仍兼容旧的单 connector 状态探测。
+        </div>
+        <div v-for="connector in connectors" :key="connector.id" class="health-grid">
+          <div><span>id</span><b>{{ connector.id }}</b></div>
+          <div><span>channel</span><b>{{ connector.channel }}</b></div>
+          <div><span>label</span><b>{{ connector.label }}</b></div>
+          <div><span>ready registration</span><b>{{ connector.enabled ? 'enabled' : 'disabled' }}</b></div>
+          <div><span>capabilities</span><b>{{ connector.capabilities.length }}</b></div>
+          <div><span>version</span><b>{{ connector.version ?? '-' }}</b></div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="section-head">
+          <div>
             <h2>Control plane gateway.v1</h2>
             <p class="muted">connector 通过 Unix socket 向 control plane 提交消息和命令。</p>
           </div>
@@ -344,6 +374,10 @@ onMounted(refresh)
           <button class="danger small-button" type="button" @click="removeRoute(index)">删除</button>
         </div>
         <div class="route-grid">
+          <label>
+            Connector ID
+            <input v-model="route.connectorId" placeholder="feishu-owner（可选，多 App 时必填）" />
+          </label>
           <label>
             Channel
             <select v-model="route.channel">

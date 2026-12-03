@@ -1,0 +1,94 @@
+/** File-backed connector instance registry. Platform secrets never enter this file. */
+
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { ConnectorInstanceView, ConnectorRegistryView } from '@she/protocol'
+
+export const CONNECTOR_REGISTRY_SCHEMA = 1
+
+type UnknownRecord = Record<string, unknown>
+
+function asRecord(value: unknown, label: string): UnknownRecord {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`${label} must be an object`)
+  return value as UnknownRecord
+}
+
+function text(value: unknown, label: string, max = 500): string {
+  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${label} must be a non-empty string`)
+  const result = value.trim()
+  if (result.length > max) throw new Error(`${label} is too long`)
+  if (/[\u0000-\u001f\u007f]/.test(result)) throw new Error(`${label} must not contain control characters`)
+  return result
+}
+
+function optionalText(value: unknown, label: string, max = 500): string | undefined {
+  if (value === undefined || value === null) return undefined
+  return text(value, label, max)
+}
+
+function normalizeEndpoint(value: unknown): string | undefined {
+  const raw = optionalText(value, 'connectors[].statusEndpoint', 1_000)
+  if (raw === undefined) return undefined
+  let url: URL
+  try { url = new URL(raw) } catch { throw new Error('connectors[].statusEndpoint must be a valid URL') }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('connectors[].statusEndpoint must be http(s)')
+  if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname.toLowerCase())) {
+    throw new Error('connectors[].statusEndpoint must use a loopback host')
+  }
+  if (url.username !== '' || url.password !== '') throw new Error('connectors[].statusEndpoint must not contain credentials')
+  return url.toString()
+}
+
+export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
+  const record = asRecord(value, 'connector registry')
+  if (record.schema !== 1) throw new Error('connector registry schema must be 1')
+  if (!Array.isArray(record.connectors)) throw new Error('connector registry connectors must be an array')
+  const seen = new Set<string>()
+  const connectors = record.connectors.map((item, index) => {
+    const row = asRecord(item, `connectors[${String(index)}]`)
+    const id = text(row.id, `connectors[${String(index)}].id`, 160)
+    if (seen.has(id)) throw new Error(`duplicate connector id: ${id}`)
+    seen.add(id)
+    if (!Array.isArray(row.capabilities) || row.capabilities.some(capability => typeof capability !== 'string')) {
+      throw new Error(`connectors[${String(index)}].capabilities must be a string array`)
+    }
+    const processMode: ConnectorInstanceView['processMode'] = row.processMode === undefined
+      ? undefined
+      : row.processMode === 'companion-managed' || row.processMode === 'external'
+        ? row.processMode
+        : (() => { throw new Error(`connectors[${String(index)}].processMode is invalid`) })()
+    const statusEndpoint = normalizeEndpoint(row.statusEndpoint)
+    const version = optionalText(row.version, `connectors[${String(index)}].version`, 120)
+    return {
+      id,
+      channel: text(row.channel, `connectors[${String(index)}].channel`, 80),
+      label: text(row.label, `connectors[${String(index)}].label`, 200),
+      ...(statusEndpoint === undefined ? {} : { statusEndpoint }),
+      ...(processMode === undefined ? {} : { processMode }),
+      capabilities: [...new Set(row.capabilities.map(capability => String(capability).trim()).filter(capability => capability !== ''))],
+      enabled: row.enabled === undefined ? true : row.enabled === true,
+      ...(version === undefined ? {} : { version }),
+      updatedAt: typeof row.updatedAt === 'number' && Number.isSafeInteger(row.updatedAt) ? row.updatedAt : Date.now(),
+    }
+  })
+  return { schema: 1, connectors }
+}
+
+export async function loadConnectorRegistry(path: string): Promise<ConnectorRegistryView> {
+  try {
+    return parseConnectorRegistry(JSON.parse(await readFile(path, 'utf8')))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { schema: 1, connectors: [] }
+    throw new Error(`connector registry could not be loaded: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+export async function writeConnectorRegistry(path: string, value: unknown): Promise<ConnectorRegistryView> {
+  const registry = parseConnectorRegistry(value)
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const temporary = `${path}.${randomUUID()}.tmp`
+  await writeFile(temporary, `${JSON.stringify(registry, null, 2)}\n`, { mode: 0o600 })
+  await rename(temporary, path)
+  return registry
+}

@@ -283,6 +283,7 @@ export class TopicManagementService {
     const topic = await this.requireTopic(topicId)
     const conversationKey = requiredText(input.conversationKey, 'conversationKey')
     const channel = optionalText(input.channel) ?? 'unknown'
+    const connectorId = optionalText(input.connectorId)
     const existing = await this.deps.bindings.findActiveByConversation(conversationKey)
     if (existing !== undefined) {
       throw new TopicManagementError('conflict', `conversation is already bound to topic ${existing.topicId}`)
@@ -296,6 +297,7 @@ export class TopicManagementService {
       topicId: topic.id,
       conversationKey,
       channel,
+      ...(connectorId === undefined ? {} : { connectorId }),
       ...(externalChatId === undefined ? {} : { externalChatId }),
       ...(externalThreadId === undefined ? {} : { externalThreadId }),
       ...(displayName === undefined ? {} : { displayName }),

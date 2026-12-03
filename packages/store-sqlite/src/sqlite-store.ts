@@ -8,6 +8,7 @@ import type {
   AgentRegistrationRepository,
   AgentSession,
   AgentSessionRepository,
+  CommunicationRepository,
   Artifact,
   ArtifactRepository,
   ConversationBinding,
@@ -46,6 +47,7 @@ import {
   SqliteAgentRegistrationRepository,
   SqliteAgentSessionRepository,
   SqliteArtifactRepository,
+  SqliteCommunicationRepository,
   SqliteConversationBindingRepository,
   SqliteEventStore,
   SqliteLeaseRepository,
@@ -103,6 +105,7 @@ export class SqliteStore implements UnitOfWork {
   readonly agentRegistrations: AgentRegistrationRepository
   readonly agentSessions: AgentSessionRepository
   readonly topicSessionPreferences: TopicAgentSessionPreferenceRepository
+  readonly communications: CommunicationRepository
   readonly tasks: TaskRepository
   readonly artifacts: ArtifactRepository
   readonly leases: LeaseRepository
@@ -121,6 +124,7 @@ export class SqliteStore implements UnitOfWork {
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
     this.agentSessions = new SqliteAgentSessionRepository(this.executor)
     this.topicSessionPreferences = new SqliteTopicAgentSessionPreferenceRepository(this.executor)
+    this.communications = new SqliteCommunicationRepository(this.executor)
     this.tasks = new SqliteTaskRepository(this.executor)
     this.artifacts = new SqliteArtifactRepository(this.executor)
     this.leases = new SqliteLeaseRepository(this.executor)

@@ -621,23 +621,6 @@ async function monitorAgentBootstrap(sandboxName: string, recipe: SandboxAgentRe
     } catch {
       // Keep waiting; the bootstrap may still be installing.
     }
-    try {
-      const current = (await loadSandboxes()).sandboxes.find(item => item.name === sandboxName)
-      if (current !== undefined && current.status !== 'running') {
-        sandboxBootstrapStates.value = {
-          ...sandboxBootstrapStates.value,
-          [sandboxName]: {
-            state: 'failed',
-            message: `Sandbox 在 Agent 安装/启动期间停止（${current.status}）。请查看 Sandbox 日志；dsh-web 启动失败会导致容器退出，Agent 已安装但服务不可用。`,
-            startedAt: sandboxBootstrapStates.value[sandboxName]?.startedAt ?? Date.now(),
-          },
-        }
-        sandboxError.value = `Sandbox ${sandboxName} 在 Agent 启动期间停止（${current.status}）。请查看日志中的 dsh web 启动错误。`
-        return
-      }
-    } catch {
-      // Status probe is best effort; continue polling.
-    }
   }
   sandboxBootstrapStates.value = {
     ...sandboxBootstrapStates.value,

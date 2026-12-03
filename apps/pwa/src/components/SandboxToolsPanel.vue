@@ -212,7 +212,7 @@ function formatTime(value: number): string {
 <template>
   <div class="sandbox-tools">
     <div class="sandbox-tool-actions">
-      <button v-if="!agentInstalled" class="secondary" :disabled="!brokerOnline || sandbox.status !== 'running'" @click="open('install')">{{ mode === 'install' ? '关闭安装' : '安装 Agent' }}</button>
+      <button v-if="!agentInstalled" class="secondary" :disabled="!brokerOnline" @click="open('install')">{{ mode === 'install' ? '关闭安装' : '安装 Agent' }}</button>
       <span v-else class="pill succeeded">Agent 已安装</span>
       <button class="secondary" :disabled="!brokerOnline" @click="open('exec')">{{ mode === 'exec' ? '关闭命令' : '执行命令' }}</button>
       <button class="secondary" :disabled="!brokerOnline" @click="copyDockerCommand">{{ copiedDockerCommand ? '已复制' : '复制 docker exec 命令' }}</button>
