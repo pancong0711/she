@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "name": "she-companion",
+  "version": "0.7.84-dev.1",
+  "channel": "dev",
+  "buildId": 20261203142033,
+  "commit": "3e75ba6765cc7b049adbe377887d260d7792c1d1",
+  "generatedAt": "2026-12-03T06:20:33.984Z",
+  "node": "^22.19.0 || >=24.0.0",
+  "protocols": {
+    "companionApi": "v1"
+  },
+  "entrypoint": {
+    "posix": "apps/companion/server.mjs",
+    "windows": "apps/companion/server.mjs"
+  },
+  "bundle": {
+    "file": "she-companion-0.7.84-dev.1.tar.gz",
+    "url": "https://github.com/pancong0711/she/releases/download/dev/she-companion-0.7.84-dev.1.tar.gz",
+    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/dev/she-companion-0.7.84-dev.1.tar.gz",
+    "bytes": 4752206,
+    "sha256": "688590c221c9489761146204387fd3f9f3e37500541cc2f33a0b5e3a2498a924"
+  },
+  "launcher": {
+    "file": "she-launcher.mjs",
+    "url": "https://github.com/pancong0711/she/releases/download/dev/she-launcher.mjs",
+    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/dev/she-launcher.mjs",
+    "bytes": 34777,
+    "sha256": "75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978"
+  },
+  "installers": {
+    "posix": "install-companion.sh",
+    "windows": "install-companion.ps1"
+  }
+}
