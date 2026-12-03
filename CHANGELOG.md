@@ -7,6 +7,7 @@ All notable changes to SHE are documented here.
 ### Added
 
 - Upgraded the pinned feishu4dsh connector to `0.26.0`, including SHE task progress folding for Feishu/DingTalk, persisted TaskFold state, DingTalk compact progress output, and `@she/protocol` 0.1.2; added `FEISHU4DSH_TASK_STATE_DIR` / `DINGTALK4DSH_TASK_STATE_DIR` to companion-managed env files.
+- Companion release bundles now embed the latest verified feishu4dsh connector tarballs; installs prefer bundled assets, then the Pages mirror, then GitHub Release. This removes the large connector download from the user-facing install path.
 - Added a read-only feishu4dsh upstream latest-release check in the Gateway installer. The PWA now distinguishes `up_to_date`, `newer_verified`, and `newer_unverified`; unverified upstream versions are surfaced but never auto-installed.
 - Removed the legacy SecretaryRoute editor from the Gateway page; Connector-bound Secretary Agent routing is now the only maintained configuration path in PWA, while the old backend route remains read-only compatibility for existing installations.
 - Added explicit feishu4dsh connector release policy: `latest` means latest SHE-verified pinned release (`0.26.0`), with immutable tarball/SHA-256 entries and no runtime tracking of mutable upstream tags.

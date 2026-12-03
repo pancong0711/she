@@ -68,7 +68,8 @@ PWA 不直接在运行时解析上游 mutable tag，而是安装 SHE 已验证�
 - 发现上游新版本但不在 SHE allowlist 时，明确提示“尚未验证”，不会自动安装；
 - 只有已验证且已固定 SHA-256 的新版本才会进入安装 job；
 - 同版本两个 gateway binary 都已可运行时，直接跳过下载和 `npm install`；
-- connector 资产优先从 SHE Pages 镜像下载，GitHub Release 作为 fallback：
+- companion bundle 内置当前最新已验证 connector 的三个 tarball，首次安装优先使用本地 bundle 资产；
+- 未内置的历史版本优先从 SHE Pages 镜像下载，GitHub Release 作为 fallback：
   - `https://pancong0711.github.io/she/connectors/<version>/<file>`
 - Pages workflow 会把 allowlist 中的 connector 资产按版本目录 staging；
 - connector tarball 缓存在 `$SHE_HOME/tools/feishu4dsh/.cache/<version>/`；

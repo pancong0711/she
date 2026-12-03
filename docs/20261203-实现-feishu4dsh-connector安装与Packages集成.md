@@ -125,8 +125,10 @@ Packages 页面会显示：
 - release 资产缓存在 `$SHE_HOME/tools/feishu4dsh/.cache/<version>/`；
 - npm 缓存持久化在 `$SHE_HOME/tools/feishu4dsh/.npm-cache/`；
 - 多个资产并行下载，下载完成后逐个校验 SHA-256；
-- 下载优先使用 SHE Pages 镜像 `https://pancong0711.github.io/she/connectors/<version>/<file>`，GitHub Release 为 fallback；
-- Pages workflow 通过 `scripts/stage-connector-assets.mjs` staging allowlist 中的 connector 资产。
+- companion bundle 内置当前离线安装所需的最新已验证 connector 资产，首次安装不再依赖 GitHub/Pages 下载；
+- 未内置的历史版本优先使用 SHE Pages 镜像 `https://pancong0711.github.io/she/connectors/<version>/<file>`，GitHub Release 为 fallback；
+- Pages workflow 通过 `scripts/stage-connector-assets.mjs` staging allowlist 中的 connector 资产；
+- `build-companion-bundle.sh` 默认把 latest connector 资产复制到 `apps/companion/connector-assets/<version>/`。
 
 ## 5. 安全边界
 
