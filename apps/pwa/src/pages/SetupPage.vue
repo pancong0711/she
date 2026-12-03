@@ -63,7 +63,7 @@ const coreError = ref('')
 const coreActionRunning = ref('')
 const coreActionMessage = ref('')
 const updateChannel = ref<UpdateChannel>(localStorage.getItem('she.updateChannel') === 'dev' ? 'dev' : 'stable')
-const companionManifestUrl = computed(() => updateChannel.value === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL)
+const companionManifestUrl = ref(updateChannel.value === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL)
 const coreManifestUrl = ref(updateChannel.value === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL)
 const coreUpdateCheck = ref<CoreUpdateCheck | null>(null)
 const coreUpdateError = ref('')
@@ -226,6 +226,7 @@ async function installCompanionUpdateFromPage(): Promise<void> {
 
 function changeUpdateChannel(): void {
   localStorage.setItem('she.updateChannel', updateChannel.value)
+  companionManifestUrl.value = updateChannel.value === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL
   coreManifestUrl.value = updateChannel.value === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL
   companionUpdateCheck.value = null
   coreUpdateCheck.value = null
@@ -463,6 +464,10 @@ onMounted(refreshAll)
             <p v-if="updateChannel === 'dev'" class="warn-text small-note">
               dev 通道用于测试分支和预发布构建，可能包含未完成功能。普通用户请保持 stable。
             </p>
+            <label for="update-companion-manifest">App Shell manifest URL（当前通道默认值，可手动覆盖）</label>
+            <div class="connect-row">
+              <input id="update-companion-manifest" v-model="companionManifestUrl" placeholder="https://…/companion-release-manifest.json" />
+            </div>
             <div class="health-grid">
               <div><span>更新通道</span><b>{{ updatesStatus?.channel ?? updateChannel }}</b></div>
               <div><span>PWA build</span><b>{{ PWA_BUILD_VERSION }}</b></div>
