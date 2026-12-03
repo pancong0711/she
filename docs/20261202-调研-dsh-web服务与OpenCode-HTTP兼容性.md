@@ -399,8 +399,8 @@ dsh --profile headless "<prompt>"
 
 ## 9. 补充调研（2026-12-03）：修正关键词后的发现
 
-> 本节是对前述“以 OpenCode 为关键词搜索插件”的方法修正。  
-> 结论不变的部分：没有发现 OpenCode HTTP 线协议兼容插件。  
+> 本节是对前述“以 OpenCode 为关键词搜索插件”的方法修正。
+> 结论不变的部分：没有发现 OpenCode HTTP 线协议兼容插件。
 > 结论新增的部分：dsh 生态已经存在多个把 dsh 暴露为 REST/SSE/WebSocket/MCP 的插件，可以直接作为“dsh 标准 HTTP 服务”或长连接实现的参考，甚至候选复用对象。
 
 ### 9.1 搜索关键词应该怎么选

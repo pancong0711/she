@@ -1,10 +1,10 @@
 # 需求：feishu4dsh standalone gateway 状态契约与 companion 托管适配
 
-> 日期：2026-12-02 ｜ 状态：待 feishu4dsh 侧检查并执行  
-> 读者：feishu4dsh 维护者  
-> 来源：SHE 侧 Gateway/Connections 收敛评审  
-> 关联：`docs/20261202-交接-SHE连接方法需求与Gateway收敛.md`（feishu4dsh 仓库）、`docs/GATEWAY.md`  
-> 说明：本文件位于 SHE 仓库，供 feishu4dsh 侧复核后迁移/落地；SHE 不直接修改 feishu4dsh 仓库。  
+> 日期：2026-12-02 ｜ 状态：待 feishu4dsh 侧检查并执行
+> 读者：feishu4dsh 维护者
+> 来源：SHE 侧 Gateway/Connections 收敛评审
+> 关联：`docs/20261202-交接-SHE连接方法需求与Gateway收敛.md`（feishu4dsh 仓库）、`docs/GATEWAY.md`
+> 说明：本文件位于 SHE 仓库，供 feishu4dsh 侧复核后迁移/落地；SHE 不直接修改 feishu4dsh 仓库。
 > 范围：只列 feishu4dsh 侧需要配合的代码与契约修复；SHE 侧页面、Companion API 和进程管理不在本单内实现。
 
 ## 1. 结论：问题跨两侧，但 feishu4dsh 侧确需修复
