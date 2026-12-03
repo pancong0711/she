@@ -261,6 +261,10 @@ describe('agent model proxy config writers', () => {
     })
     expect(text).not.toContain('sk-')
     expect(text).not.toContain('she-cap-')
+    const webPath = join(root, '.dsh', 'profiles', 'web', 'cordis.patch.yml')
+    const webText = await readFile(webPath, 'utf8')
+    expect(webText).toContain('provider: she-proxy')
+    expect(webText).toContain('http://she-sbx-model-proxy:8080/v1')
   })
 
   it('merges dsh providers without replacing user providers, comments or an existing default model', async () => {
@@ -319,6 +323,10 @@ describe('agent model proxy config writers', () => {
     expect(secondText.match(/id: llm-pi-ai/g)).toHaveLength(1)
     expect(secondText.match(/id: agent-default-model/g)).toHaveLength(1)
     expect(secondText).toContain('http://proxy/v3')
+    const webPath = join(root, '.dsh', 'profiles', 'web', 'cordis.patch.yml')
+    const webText = await readFile(webPath, 'utf8')
+    expect(webText).toContain('http://proxy/v3')
+    expect(webText.match(/id: llm-pi-ai/g)).toHaveLength(1)
   })
 
   it('updates an existing she-proxy dsh default model and preserves malformed YAML', async () => {

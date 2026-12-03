@@ -156,7 +156,7 @@ defineProps<{
         <li>broker 是唯一调用 Docker runtime 的组件，agent 不直接接触 Docker socket。</li>
         <li>每个 sandbox 有独立 scratch/inbox/outbox/home/cache/logs；scratch 不是用户项目 workspace。</li>
         <li>sandbox 默认是空容器：镜像决定使用什么 shell、Node/npm、git/curl 和 agent runtime。</li>
-        <li>可在创建时选择 Agent recipe（OpenCode、dsh、Hermes、Pi、Kimi Code、Qwen Code、ZCode ACP bridge），或创建后在卡片中安装；安装写入可写的 /home/agent/.local。当前 OpenCode（HTTP）、Qwen Code（command/headless）和 dsh（command/headless one-shot）是可路由 Agent；其他 recipe 需要对应 AgentRuntimeDriver。</li>
+        <li>可在创建时选择 Agent recipe（OpenCode、dsh、dsh + Web Service、Hermes、Pi、Kimi Code、Qwen Code、ZCode ACP bridge），或创建后在卡片中安装；安装写入可写的 /home/agent/.local。当前 OpenCode（HTTP）、Qwen Code（command/headless）、dsh（command/headless one-shot）和 dsh + Web Service（HTTP/SSE，secretary/worker 推荐）是可路由 Agent；其他 recipe 需要对应 AgentRuntimeDriver。</li>
         <li>长期项目要绑定 Workspaces 页面授权的目录；worker 可以只用 inbox/outbox，不必拥有项目 workspace。</li>
         <li>每个 sandbox 卡片有“执行命令”入口，由 broker 通过 docker exec 执行一次性命令，不是完整 PTY。</li>
         <li>CPUs 是 CPU 核数配额（1.5 = 1.5 核算力）；PIDs 是容器内最大进程/线程数。</li>

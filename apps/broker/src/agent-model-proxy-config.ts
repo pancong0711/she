@@ -647,33 +647,40 @@ function mergeDshPatch(source: string, endpoint: string, models: readonly string
 }
 
 async function configureDsh(input: AgentModelProxyConfigInput, models: readonly string[]): Promise<SandboxModelProxyAgentConfigView> {
-  const path = join(input.homeRoot, '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
-  let current: { readonly exists: boolean; readonly text?: string }
+  // dsh one-shot uses the headless profile; dsh-web-service uses the web
+  // profile. Write the same managed provider patch to both so a sandbox can
+  // move between command and HTTP runtimes without exposing provider secrets.
+  const profiles = ['headless', 'web'] as const
+  const paths = profiles.map(profile => join(input.homeRoot, '.dsh', 'profiles', profile, 'cordis.patch.yml'))
+  const current: { readonly exists: boolean; readonly text?: string }[] = []
   try {
-    current = await readConfigText(path)
+    for (const path of paths) current.push(await readConfigText(path))
   } catch (error) {
     return {
-      status: 'preserved', agentKind: 'dsh', path,
+      status: 'preserved', agentKind: 'dsh', path: paths[0]!,
       detail: `${error instanceof Error ? error.message : String(error)}; existing patch was not modified`,
     }
   }
   try {
-    const merged = mergeDshPatch(current.text ?? '', input.endpoint, models)
-    const header = current.exists
-      ? ''
-      : '# Managed by SHE. Only provider she-proxy is owned by SHE; other providers are preserved.\n'
-    await writeConfigText(path, `${header}${merged.text}`)
+    const merged = current.map((item, index) => mergeDshPatch(item.text ?? '', input.endpoint, models))
+    for (const [index, item] of merged.entries()) {
+      const header = current[index]!.exists
+        ? ''
+        : '# Managed by SHE. Only provider she-proxy is owned by SHE; other providers are preserved.\n'
+      await writeConfigText(paths[index]!, `${header}${item.text}`)
+    }
+    const preservedDefault = merged.find(item => item.preservedDefaultModel !== undefined)?.preservedDefaultModel
     return {
-      status: current.exists ? 'merged' : 'configured',
+      status: current.some(item => item.exists) ? 'merged' : 'configured',
       agentKind: 'dsh',
-      path,
-      detail: merged.preservedDefaultModel === undefined
-        ? 'managed llm-pi-ai provider she-proxy and default model are configured'
-        : `managed llm-pi-ai provider she-proxy was merged; existing default model ${merged.preservedDefaultModel} preserved`,
+      path: paths[0]!,
+      detail: preservedDefault === undefined
+        ? `managed llm-pi-ai provider she-proxy and default model are configured for profiles: ${profiles.join(', ')}`
+        : `managed llm-pi-ai provider she-proxy was merged for profiles: ${profiles.join(', ')}; existing default model ${preservedDefault} preserved`,
     }
   } catch (error) {
     return {
-      status: 'preserved', agentKind: 'dsh', path,
+      status: 'preserved', agentKind: 'dsh', path: paths[0]!,
       detail: `${error instanceof Error ? error.message : String(error)}; existing patch was not modified`,
     }
   }

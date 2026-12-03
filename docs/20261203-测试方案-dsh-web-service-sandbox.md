@@ -2,7 +2,7 @@
 
 > 日期：2026-12-03
 > 工作树：`.worktrees/dsh-long-session`
-> 状态：测试方案 + 初步 sandbox smoke 已完成
+> 状态：测试方案 + 初步 sandbox smoke 已完成；dsh + dsh-web-service 创建时同装与 HTTP driver 已开始落地
 > 关联：[dsh web / OpenCode HTTP 兼容性调研](20261202-调研-dsh-web服务与OpenCode-HTTP兼容性.md)
 
 ## 1. 结论
@@ -310,7 +310,51 @@ dsh web --host 127.0.0.1 --port 3099 --no-open
 - 尚未验证 cancel、questions、并发、重启恢复、UDS tunnel；
 - 尚未把 web profile 的 model-proxy patch 纳入 broker 自动配置。
 
-## 7. 下一步实施建议
+## 7. 当前实施进展（2026-12-03）
+
+- 新增 `dsh + Web Service（Secretary/Worker 推荐）` recipe：
+  - sandbox 创建时安装 `@deepseek-ai/dsh@0.2.2-rc.5`；
+  - 同装 `pnpm@11.22.0` 与 `dsh-web-service@0.8.1`；
+  - 自动初始化 dsh web profile，并启动 `dsh web --host 0.0.0.0 --port 4096 --no-open`；
+  - runtime mode 为 `http`，健康检查 `/api/v1/system/status`。
+- 预构建镜像路径会把 dsh web profile seed 到 `/opt/she/agents/dsh-web/current/dsh-home`，启动时复制到持久 `/home/agent/.dsh`。
+- broker 的 dsh model-proxy 配置现在同时写 `profiles/headless/cordis.patch.yml` 和 `profiles/web/cordis.patch.yml`。
+- control-plane 新增 dsh-web-service HTTP/SSE adapter：
+  - session create/resume；
+  - prompt SSE 映射到 text/reasoning/tool/usage/turn-end；
+  - cancel/status/health；
+  - model discovery。
+- 已补单测：dsh-web adapter SSE、dsh HTTP driver、recipe/install、web profile patch。
+
+
+### 7.1 完整 E2E 结果（2026-12-03）
+
+已用 `she-agent-dsh-web:e2e-latest` 预构建镜像跑通完整链路：
+
+```text
+HostModelProxy (host credential: sk-e2e-*)
+  → model-proxy sidecar + Unix socket tunnel
+  → sandbox 内 dsh-web-service /api/v1
+  → DshWebAgentAdapter
+  → fake OpenAI-compatible upstream
+```
+
+验证结果：
+
+- sandbox 创建时 dsh + pnpm + dsh-web-service 均安装并启动；
+- broker 同时写入 `profiles/headless/cordis.patch.yml` 与 `profiles/web/cordis.patch.yml`；
+- `/api/v1/system/status` 通过 UDS tunnel 返回 200；
+- dsh web 的 provider 列表出现 `she-proxy`；
+- 通过 DshWebAgentAdapter 创建 session、发送 prompt；
+- SSE 映射得到 `text-delta: "OK"`、`usage`、`turn-end: completed`；
+- 上游收到宿主注入的 `Authorization: Bearer sk-e2e-*`；
+- sandbox 环境变量中没有原始 provider key 或 capability token；
+- Web profile patch 中没有 secret；
+- sandbox 销毁后测试数据清理。
+
+这说明 `dsh + Web Service` 已具备作为 secretary/worker HTTP runtime 的最小闭环能力。
+
+## 8. 下一步实施建议
 
 1. 先做一个 **假 upstream + HostModelProxy** 的闭环：不依赖真实 key，验证 dsh-web-service 能通过 she-proxy 完成一次 prompt。
 2. 再把 sandbox 内 `profiles/web/cordis.patch.yml` 的 managed provider 配置补上；当前 broker 的 dsh auto-config 只写 `profiles/headless/cordis.patch.yml`。
@@ -318,7 +362,7 @@ dsh web --host 127.0.0.1 --port 3099 --no-open
 4. 最后再接真实 OpenCode Go key，并只把它放在宿主 credential store，不进入 sandbox。
 5. 如果这些测试通过，再评估是否把 `dsh-web-service` 作为 SHE dsh runtime 的 HTTP 面，还是仅作为验证工具。
 
-## 8. 风险
+## 9. 风险
 
 - `dsh-web-service` 是社区插件，不是 DeepSeek 官方 API；
 - npm 最新 `0.8.1`，GitHub 仓库 package.json 已到 `0.9.0`，存在版本漂移；
