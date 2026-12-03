@@ -181,7 +181,8 @@ describe('SQLite store', () => {
     await store.tasks.save({
       id: 'task-1', topicId: 'topic-artifact', seq: 1, status: 'succeeded', priority: 'interactive',
       risk: 'workspace-write', requestHash: 'hash', requestExcerpt: 'artifact', idempotencyKey: null,
-      attachments: [], agentSessionId: null, sandboxName: null, reportArtifactId: null, error: null,
+      attachments: [], originMessageId: null, lastReportMessageId: null,
+      agentSessionId: null, sandboxName: null, reportArtifactId: null, error: null,
       createdAt: now, updatedAt: now, startedAt: now, finishedAt: now,
     })
     const base = {
@@ -476,7 +477,8 @@ describe('SQLite store', () => {
       await store.tasks.save({
         id: 'task-tx', topicId: 'topic-tx', seq: 1, status: 'queued', priority: 'interactive',
         risk: 'workspace-write', requestHash: 'hash', requestExcerpt: 'tx', idempotencyKey: null,
-        attachments: [], agentSessionId: null, sandboxName: null, reportArtifactId: null, error: null,
+        attachments: [], originMessageId: null, lastReportMessageId: null,
+        agentSessionId: null, sandboxName: null, reportArtifactId: null, error: null,
         createdAt: now, updatedAt: now, startedAt: null, finishedAt: null,
       })
       await store.events.append([{
