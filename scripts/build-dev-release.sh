@@ -17,7 +17,9 @@ OUT_DIR="${1:-${OUT_DIR:-$ROOT/artifacts/dev}}"
 CHANNEL="${SHE_DEV_CHANNEL:-dev}"
 BUILD_ID="${SHE_BUILD_ID:-$(date +%Y%m%d%H%M%S)}"
 COMMIT="${SHE_COMMIT:-$(git -C "$ROOT" rev-parse HEAD)}"
-CHANNEL_BASE="${SHE_DEV_CHANNEL_BASE:-https://pancong0711.github.io/she/dev}"
+RELEASE_TAG="${SHE_DEV_RELEASE_TAG:-dev}"
+RELEASE_BASE="${SHE_DEV_RELEASE_BASE:-https://github.com/pancong0711/she/releases/download/${RELEASE_TAG}}"
+CHANNEL_BASE="${SHE_DEV_CHANNEL_BASE:-${RELEASE_BASE}}"
 
 if [[ "$CHANNEL" != "dev" && "$CHANNEL" != "preview" ]]; then
   echo "SHE_DEV_CHANNEL must be dev or preview" >&2
@@ -42,7 +44,8 @@ node "$ROOT/scripts/release-manifest.mjs" \
   --channel "$CHANNEL" \
   --build-id "$BUILD_ID" \
   --commit "$COMMIT" \
-  --release-tag "v$CORE_VERSION-dev.1" \
+  --release-tag "$RELEASE_TAG" \
+  --release-base "$RELEASE_BASE" \
   --channel-base "$CHANNEL_BASE"
 
 # build-companion-bundle.sh intentionally writes the stable Pages pointer. Keep
@@ -69,7 +72,8 @@ node "$ROOT/scripts/companion-release-manifest.mjs" \
   --channel "$CHANNEL" \
   --build-id "$BUILD_ID" \
   --commit "$COMMIT" \
-  --release-tag "v$COMPANION_VERSION-companion.1" \
+  --release-tag "$RELEASE_TAG" \
+  --release-base "$RELEASE_BASE" \
   --channel-base "$CHANNEL_BASE"
 
 # Stage the dev channel for Pages/local distribution. Bundles are intentionally
