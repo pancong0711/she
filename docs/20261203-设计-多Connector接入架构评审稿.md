@@ -26,7 +26,7 @@
 
 截至 2026-12-03：
 
-- 本机 `/home/bot2603/feishu4dsh` 当前 main 为 `v0.21.1`；
+- 本机 feishu4dsh checkout 当前 main 为 `v0.21.1`；
 - 仓库公开分支只有 `main`；
 - 代码搜索未发现 `dingtalk`、`dingding`、`wecom`、`wechat`、`微信` 的 connector 实现；
 - 当前仓库主要是 Feishu/Lark connector 与 secretary 能力。
@@ -314,7 +314,76 @@ companion 不读取 connector env 文件内容，只保存路径和进程状态�
 - 把平台原始事件直接塞进 Topic/Task 模型；
 - 通过公网直接暴露 connector 的 management API。
 
-## 7. 分阶段路线
+## 7. feishu4dsh 侧开发需求清单（供 dsh 插件复用）
+
+> 这一节是给 feishu4dsh 项目的需求输入，不是要求 SHE 去实现平台协议。
+> 目标：**平台连接能力一次开发，同时能被“连 dsh”和“连 SHE”复用。**
+
+### 7.1 建议的内部结构
+
+feishu4dsh 可以把自己的代码分成三层：
+
+```text
+Platform Adapters
+  Feishu / DingTalk / WeCom / WeChat / ...
+  - 平台登录、事件解析、消息发送、卡片、文件、审批
+        ↓
+Connector Core
+  - 标准化事件、去重、重连、状态、能力协商、限流、幂等
+        ↓
+Backend Adapters
+  - DSH backend：作为 dsh 插件/宿主能力调用
+  - SHE backend：通过 Connector Gateway v1 连 SHE
+```
+
+关键原则：
+
+- 平台适配层只做一次；
+- Connector Core 不依赖 dsh 或 SHE 的具体实现；
+- 后端适配层只负责把标准事件/投递/交互映射到对应宿主；
+- 不允许出现两套飞书卡片/文件/审批实现，一套给 dsh、一套给 SHE。
+
+### 7.2 需求项
+
+| ID | 需求 | 验收 |
+|---|---|---|
+| F4D-01 | 抽出平台无关的 `PlatformAdapter` / `ConnectorRuntime` 接口 | Feishu 现有能力不回归；核心不 import dsh/SHE |
+| F4D-02 | 定义统一入站事件 envelope，包含 `connectorId/channel/eventId/actor/conversation/message/capabilities` | 同一个 mock 平台事件可同时投递给 DSH backend 和 SHE backend |
+| F4D-03 | 出站消息/卡片/文件/审批能力通过统一 connector 能力集暴露 | SHE 可按 capability 降级，不按 channel 硬编码 |
+| F4D-04 | 实现 `/health`、`/ready`、`/status` 契约 | `ok:false` 时 `/status` 仍返回 200 且含原因；companion 能正确显示 ready/not-ready |
+| F4D-05 | 实现 SHE backend：Connector Gateway v1 客户端 | 支持 `connectorId`、入站消息、RenderIntent、交互/审批、断线重连、幂等 |
+| F4D-06 | 保留 DSH backend：同一平台层继续作为 dsh 插件使用 | 两套 backend 共享平台层；只替换 backend adapter |
+| F4D-07 | 把 Feishu 现有能力抽象为第一个 PlatformAdapter | 飞书文本、卡片、文件、审批、会话行为保持回归测试通过 |
+| F4D-08 | 增加钉钉 PlatformAdapter 的技术验证 | 确认钉钉 Stream/事件、机器人发送、卡片、文件与审批能力；先在独立分支/仓库确认实现 |
+| F4D-09 | 预留企业微信/微信 PlatformAdapter 边界 | 不把个人微信协议写入 Connector Core；单独评估账号风险和合规性 |
+| F4D-10 | 审批/交互统一为 connector interaction | SHE 只收到结构化 interaction/decision；平台卡片由 connector 渲染 |
+| F4D-11 | Secret 边界：平台 App Secret 只存在 connector 进程/0600 env | dsh/SHE/agent 都无法通过 API 读取 secret；日志脱敏 |
+| F4D-12 | 测试矩阵：mock platform + backend contract tests | 同一个标准事件在 DSH/SHE backend 下产生等价行为；断线、重连、重复事件、限流可测 |
+| F4D-13 | 版本与能力声明 | connector 上报 protocol/version/capabilities；SHE 对未知能力 fail-closed |
+| F4D-14 | 迁移/兼容现有 feishu4dsh 用户 | 现有飞书安装方式、env 文件和用户服务不破坏 |
+
+### 7.3 不建议 feishu4dsh 承担的事情
+
+- 不做 SHE 的 agent 选择、Topic/Task 状态机、secretary/worker 路由；
+- 不做 SHE 的 mailbox/agent-to-agent 任务调度；
+- 不保存 SHE 的 broker/control-plane token；
+- 不在 connector 暴露公网管理 API；
+- 不把平台原始消息结构直接泄漏给 agent prompt；
+- 不为多平台强行统一平台 UI 细节，只统一 SHE 需要的语义能力。
+
+### 7.4 交付节奏
+
+建议 feishu4dsh 侧按以下顺序交付：
+
+1. 先抽象 Feishu PlatformAdapter + Connector Core；
+2. 保留现有 DSH backend 并加 contract test；
+3. 增加 SHE backend adapter，SHE 只消费标准 connector 事件；
+4. 再用同一套 core 接钉钉，验证“平台实现复用”是否成立；
+5. 钉钉验证通过后，再评估 WeCom/微信。
+
+这样 SHE 可以先做 Connector Registry/路由/身份模型，而不需要等待所有平台适配完成。
+
+## 8. SHE 侧分阶段路线
 
 ### Phase 0：稳定 Feishu
 
@@ -349,7 +418,7 @@ companion 不读取 connector env 文件内容，只保存路径和进程状态�
 - 跨 connector 的 owner/tenant 隔离；
 - 审计与健康历史。
 
-## 8. 评审问题
+## 9. 评审问题
 
 请在实施前确认：
 
@@ -361,7 +430,7 @@ companion 不读取 connector env 文件内容，只保存路径和进程状态�
 6. PWA Gateway 页面是否直接改名为 Connectors？
 7. Connector 是否允许一个进程服务多个 bot？建议不允许。
 
-## 9. 非目标
+## 10. 非目标
 
 - 不在 SHE core 内实现平台 SDK；
 - 不做通用机器人协议抽象层之外的第二套平台状态机；
@@ -371,7 +440,7 @@ companion 不读取 connector env 文件内容，只保存路径和进程状态�
 
 ---
 
-## 10. 审核结论栏
+## 11. 审核结论栏
 
 - [ ] 职责边界通过
 - [ ] connectorId / channel 数据模型通过
