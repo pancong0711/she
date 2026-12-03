@@ -54,5 +54,19 @@ describe('connector registry', () => {
       schema: 1,
       connectors: [{ id: 'bad', channel: 'feishu', label: 'A', capabilities: [], processMode: 'daemon' }],
     })).toThrow(/processMode/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'one', channel: 'feishu', label: 'A', capabilities: [], statusEndpoint: 'http://127.0.0.1:9090/status' },
+        { id: 'two', channel: 'feishu', label: 'B', capabilities: [], statusEndpoint: 'http://127.0.0.1:9090/status' },
+      ],
+    })).toThrow(/duplicate connector statusEndpoint/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'one', channel: 'feishu', label: 'A', capabilities: [], envFile: '/tmp/one.env' },
+        { id: 'two', channel: 'feishu', label: 'B', capabilities: [], envFile: '/tmp/one.env' },
+      ],
+    })).toThrow(/duplicate connector envFile/)
   })
 })

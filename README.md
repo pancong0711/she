@@ -68,7 +68,6 @@ apps/
   broker/         # sandbox broker daemon
   companion/      # stable local app shell / PWA host
   pwa/            # Vue PWA
-  feishu-gateway/ # 内置 legacy Feishu gateway
 ```
 
 ## 开发命令

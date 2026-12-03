@@ -1,0 +1,22 @@
+import { describe, expect, it } from 'vitest'
+import { connectorEnvFile, nextConnectorEndpoint, normalizeConnectorDrafts } from '../src/connector-setup.js'
+
+describe('connector setup defaults', () => {
+  it('allocates the next free port and a date-prefixed env file', () => {
+    const rows = [
+      { id: 'feishu-owner', statusEndpoint: 'http://127.0.0.1:9090/status', envFile: '/home/test/.config/feishu4dsh/20261203-feishu-owner.env' },
+      { id: 'feishu-owner', statusEndpoint: 'http://127.0.0.1:9090/status', envFile: '' },
+    ]
+    const normalized = normalizeConnectorDrafts(rows, {
+      envRoot: '/home/test/.config/feishu4dsh',
+      date: new Date('2026-12-03T12:00:00'),
+    })
+    expect(normalized[1]).toMatchObject({
+      id: 'feishu-owner-2',
+      statusEndpoint: 'http://127.0.0.1:9091/status',
+      envFile: '/home/test/.config/feishu4dsh/20261203-feishu-owner-2.env',
+    })
+    expect(nextConnectorEndpoint([{ statusEndpoint: 'http://127.0.0.1:9090/status' }])).toBe('http://127.0.0.1:9091/status')
+    expect(connectorEnvFile('/tmp/env', 'feishu-owner', new Date('2026-12-03T12:00:00'))).toBe('/tmp/env/20261203-feishu-owner.env')
+  })
+})

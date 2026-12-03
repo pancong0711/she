@@ -17,7 +17,6 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 
 | SHE workspace | Package | 声明版本 | 解析版本 | License | 作者/维护者 | 源码仓库 |
 | --- | --- | --- | --- | --- | --- | --- |
-| @she/feishu-gateway | @larksuiteoapi/node-sdk | 1.73.0 | 1.73.0 | MIT | mazhe.nerd | https://github.com/larksuite/node-sdk |
 | she | @types/node | ^22.20.0 | 22.20.5 | MIT | DefinitelyTyped/DefinitelyTyped（仓库 owner；包元数据未声明作者） | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @she/pwa | @vitejs/plugin-vue | ^6.0.11 | 6.0.11 | MIT | Evan You | https://github.com/vitejs/vite-plugin-vue |
 | she | esbuild | ^0.28.2 | 0.28.2 | MIT | evanw/esbuild（仓库 owner；包元数据未声明作者） | https://github.com/evanw/esbuild |
@@ -56,17 +55,7 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 | @babel/types | 7.29.15 | MIT | The Babel Team | https://github.com/babel/babel |
 | @esbuild/linux-x64 | 0.28.2 | MIT | evanw/esbuild（仓库 owner；包元数据未声明作者） | https://github.com/evanw/esbuild |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | Justin Ridgewell | https://github.com/jridgewell/sourcemaps |
-| @larksuiteoapi/node-sdk | 1.73.0 | MIT | mazhe.nerd | https://github.com/larksuite/node-sdk |
 | @oxc-project/types | 0.156.0 | MIT | Boshen and oxc contributors | https://github.com/oxc-project/oxc |
-| @protobufjs/aspromise | 1.1.2 | BSD-3-Clause | Daniel Wirtz | https://github.com/dcodeIO/protobuf.js |
-| @protobufjs/base64 | 1.1.2 | BSD-3-Clause | Daniel Wirtz | https://github.com/dcodeIO/protobuf.js |
-| @protobufjs/codegen | 2.0.5 | BSD-3-Clause | Daniel Wirtz | https://github.com/dcodeIO/protobuf.js |
-| @protobufjs/eventemitter | 1.1.1 | BSD-3-Clause | Daniel Wirtz | https://github.com/dcodeIO/protobuf.js |
-| @protobufjs/fetch | 1.1.1 | BSD-3-Clause | Daniel Wirtz | https://github.com/dcodeIO/protobuf.js |
-| @protobufjs/float | 1.0.2 | BSD-3-Clause | Daniel Wirtz | https://github.com/dcodeIO/protobuf.js |
-| @protobufjs/path | 1.1.2 | BSD-3-Clause | Daniel Wirtz | https://github.com/dcodeIO/protobuf.js |
-| @protobufjs/pool | 1.1.0 | BSD-3-Clause | Daniel Wirtz | https://github.com/dcodeIO/protobuf.js |
-| @protobufjs/utf8 | 1.1.2 | BSD-3-Clause | Daniel Wirtz | https://github.com/protobufjs/protobuf.js |
 | @rolldown/binding-linux-x64-gnu | 1.2.19 | MIT | rolldown/rolldown（仓库 owner；包元数据未声明作者） | https://github.com/rolldown/rolldown |
 | @rolldown/pluginutils | 1.1.1 | MIT | rolldown/plugins（仓库 owner；包元数据未声明作者） | https://github.com/rolldown/plugins |
 | @standard-schema/spec | 1.1.0 | MIT | Colin McDonnell | https://github.com/standard-schema/standard-schema |
@@ -96,70 +85,31 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 | @vue/runtime-dom | 3.5.46 | MIT | Evan You | https://github.com/vuejs/core |
 | @vue/server-renderer | 3.5.46 | MIT | Evan You | https://github.com/vuejs/core |
 | @vue/shared | 3.5.46 | MIT | Evan You | https://github.com/vuejs/core |
-| agent-base | 6.0.0 | MIT | Nathan Rajlich | https://github.com/TooTallNate/node-agent-base |
 | alien-signals | 3.2.1 | MIT | stackblitz/alien-signals（仓库 owner；包元数据未声明作者） | https://github.com/stackblitz/alien-signals |
 | assertion-error | 2.0.1 | MIT | Jake Luer | https://github.com/git@github.com:chaijs/assertion-error |
-| asynckit | 0.4.0 | MIT | Alex Indigo | https://github.com/alexindigo/asynckit |
-| axios | 1.21.1 | MIT | Matt Zabriskie | https://github.com/axios/axios |
-| call-bind-apply-helpers | 1.0.2 | MIT | Jordan Harband | https://github.com/ljharb/call-bind-apply-helpers |
-| call-bound | 1.0.4 | MIT | Jordan Harband | https://github.com/ljharb/call-bound |
 | chai | 6.3.0 | MIT | Jake Luer | https://github.com/chaijs/chai |
-| combined-stream | 1.0.8 | MIT | Felix Geisendörfer | https://github.com/felixge/node-combined-stream |
 | convert-source-map | 2.0.0 | MIT | Thorsten Lorenz | https://github.com/thlorenz/convert-source-map |
 | csstype | 3.2.4 | MIT | Fredrik Nicol | https://github.com/frenic/csstype |
-| debug | 4.4.3 | MIT | Josh Junon | https://github.com/debug-js/debug |
-| delayed-stream | 1.0.0 | MIT | Felix Geisendörfer | https://github.com/felixge/node-delayed-stream |
 | detect-libc | 2.1.2 | Apache-2.0 | Lovell Fuller | https://github.com/lovell/detect-libc |
-| dunder-proto | 1.0.1 | MIT | Jordan Harband | https://github.com/es-shims/dunder-proto |
 | entities | 7.0.1 | BSD-2-Clause | Felix Boehm | https://github.com/fb55/entities |
-| es-define-property | 1.0.1 | MIT | Jordan Harband | https://github.com/ljharb/es-define-property |
-| es-errors | 1.3.0 | MIT | Jordan Harband | https://github.com/ljharb/es-errors |
 | es-module-lexer | 2.3.2 | MIT | Guy Bedford | https://github.com/guybedford/es-module-lexer |
-| es-object-atoms | 1.1.2 | MIT | Jordan Harband | https://github.com/ljharb/es-object-atoms |
-| es-set-tostringtag | 2.1.0 | MIT | Jordan Harband | https://github.com/es-shims/es-set-tostringtag |
 | esbuild | 0.28.2 | MIT | evanw/esbuild（仓库 owner；包元数据未声明作者） | https://github.com/evanw/esbuild |
 | estree-walker | 2.0.2 | MIT | Rich Harris | https://github.com/Rich-Harris/estree-walker |
 | estree-walker | 3.0.3 | MIT | Rich Harris | https://github.com/Rich-Harris/estree-walker |
 | expect-type | 1.4.0 | Apache-2.0 | mmkal/expect-type（仓库 owner；包元数据未声明作者） | https://github.com/mmkal/expect-type |
 | fdir | 6.5.0 | MIT | thecodrr | https://github.com/thecodrr/fdir |
-| follow-redirects | 1.16.3 | MIT | Ruben Verborgh | ssh://git@github.com/follow-redirects/follow-redirects |
-| form-data | 4.0.6 | MIT | Felix Geisendörfer | https://github.com/form-data/form-data |
-| function-bind | 1.1.2 | MIT | Raynos | https://github.com/Raynos/function-bind |
-| get-intrinsic | 1.3.0 | MIT | Jordan Harband | https://github.com/ljharb/get-intrinsic |
-| get-proto | 1.0.1 | MIT | Jordan Harband | https://github.com/ljharb/get-proto |
-| gopd | 1.2.0 | MIT | Jordan Harband | https://github.com/ljharb/gopd |
-| has-symbols | 1.1.0 | MIT | Jordan Harband | https://github.com/inspect-js/has-symbols |
-| has-tostringtag | 1.0.2 | MIT | Jordan Harband | https://github.com/inspect-js/has-tostringtag |
-| hasown | 2.0.4 | MIT | Jordan Harband | https://github.com/inspect-js/hasOwn |
-| https-proxy-agent | 5.0.1 | MIT | Nathan Rajlich | https://github.com/TooTallNate/node-https-proxy-agent |
 | lightningcss-linux-x64-gnu | 1.33.0 | MPL-2.0 | parcel-bundler/lightningcss（仓库 owner；包元数据未声明作者） | https://github.com/parcel-bundler/lightningcss |
 | lightningcss | 1.33.0 | MPL-2.0 | parcel-bundler/lightningcss（仓库 owner；包元数据未声明作者） | https://github.com/parcel-bundler/lightningcss |
-| lodash.identity | 3.0.0 | MIT | John-David Dalton | https://github.com/lodash/lodash |
-| lodash.merge | 4.6.2 | MIT | John-David Dalton | https://github.com/lodash/lodash |
-| lodash.pickby | 4.6.0 | MIT | John-David Dalton | https://github.com/lodash/lodash |
-| long | 5.3.2 | Apache-2.0 | Daniel Wirtz | https://github.com/dcodeIO/long.js |
 | magic-string | 0.30.21 | MIT | Rich Harris | https://github.com/Rich-Harris/magic-string |
-| math-intrinsics | 1.1.0 | MIT | Jordan Harband | https://github.com/es-shims/math-intrinsics |
-| mime-db | 1.52.0 | MIT | jshttp/mime-db（仓库 owner；包元数据未声明作者） | https://github.com/jshttp/mime-db |
-| mime-types | 2.1.35 | MIT | jshttp/mime-types（仓库 owner；包元数据未声明作者） | https://github.com/jshttp/mime-types |
-| ms | 2.1.3 | MIT | vercel/ms（仓库 owner；包元数据未声明作者） | https://github.com/vercel/ms |
 | muggle-string | 0.4.1 | MIT | johnsoncodehk/muggle-string（仓库 owner；包元数据未声明作者） | https://github.com/johnsoncodehk/muggle-string |
 | nanoid | 3.3.20 | MIT | Andrey Sitnik | https://github.com/ai/nanoid |
-| object-inspect | 1.14.0 | MIT | James Halliday | ssh://github.com/inspect-js/object-inspect |
 | obug | 2.2.1 | MIT | Kevin Deng | https://github.com/sxzz/obug |
 | path-browserify | 1.0.1 | MIT | James Halliday | https://github.com/browserify/path-browserify |
 | pathe | 2.0.3 | MIT | unjs/pathe（仓库 owner；包元数据未声明作者） | https://github.com/unjs/pathe |
 | picocolors | 1.1.1 | ISC | Alexey Raspopov | https://github.com/alexeyraspopov/picocolors |
 | picomatch | 4.0.7 | MIT | Jon Schlinkert | https://github.com/micromatch/picomatch |
 | postcss | 8.5.33 | MIT | Andrey Sitnik | https://github.com/postcss/postcss |
-| protobufjs | 7.6.6 | BSD-3-Clause | Daniel Wirtz | https://github.com/protobufjs/protobuf.js |
-| proxy-from-env | 2.1.0 | MIT | Rob Wu | https://github.com/Rob--W/proxy-from-env |
-| qs | 6.17.1 | BSD-3-Clause | ljharb/qs（仓库 owner；包元数据未声明作者） | https://github.com/ljharb/qs |
 | rolldown | 1.2.19 | MIT | rolldown/rolldown（仓库 owner；包元数据未声明作者） | https://github.com/rolldown/rolldown |
-| side-channel-list | 1.0.1 | MIT | Jordan Harband | https://github.com/ljharb/side-channel-list |
-| side-channel-map | 1.0.1 | MIT | Jordan Harband | https://github.com/ljharb/side-channel-map |
-| side-channel-weakmap | 1.0.2 | MIT | Jordan Harband | https://github.com/ljharb/side-channel-weakmap |
-| side-channel | 1.1.1 | MIT | Jordan Harband | https://github.com/ljharb/side-channel |
 | siginfo | 2.0.0 | ISC | Emil Bay | https://github.com/emilbayes/siginfo |
 | source-map-js | 1.2.4 | BSD-3-Clause | Valentin 7rulnik Semirulnik | https://github.com/7rulnik/source-map-js |
 | stackback | 0.0.2 | MIT | Roman Shtylman | https://github.com/shtylman/node-stackback |
@@ -180,7 +130,6 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 | vue-tsc | 3.3.14 | MIT | vuejs/language-tools（仓库 owner；包元数据未声明作者） | https://github.com/vuejs/language-tools |
 | vue | 3.5.46 | MIT | Evan You | https://github.com/vuejs/core |
 | why-is-node-running | 2.3.0 | MIT | Mathias Buus (@mafintosh) | https://github.com/mafintosh/why-is-node-running |
-| ws | 8.23.0 | MIT | Einar Otto Stangvik | https://github.com/websockets/ws |
 | yaml | 2.8.1 | ISC | Eemeli Aro | https://github.com/eemeli/yaml |
 
 ## 4. 特别说明

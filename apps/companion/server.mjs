@@ -23,13 +23,13 @@ import { installCompanionBundle } from './companion-installer.mjs'
 import { corsHeadersForOrigin } from './cors.mjs'
 import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
 import { autostartOptionsFromEnv, autostartStatus, disableAutostart, enableAutostart } from './autostart.mjs'
-import { probeGatewayAdapter, readGatewayConfig, writeGatewayConfig } from './gateway.mjs'
-import { connectorStatuses } from './connectors.mjs'
+import { connectorStatuses, readConnectorRegistry } from './connectors.mjs'
 import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
 import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
+import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedFeishuConnectorEnv, serializeFeishuConnectorEnv, writeManagedFeishuConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
 import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
@@ -37,7 +37,6 @@ import { installedVersionsFor, readAgentVersionRegistry, recordAgentInstall, res
 import { defaultSheHomePointerPath, resolveShePaths } from './paths.mjs'
 import { migrateSheHome, planSheHomeMigration } from './home-migration.mjs'
 import { relocateSheHome } from './home-relocation.mjs'
-import { FeishuGatewayManager } from './feishu-gateway-manager.mjs'
 import { defaultCredentialRoot, listCredentials, removeCredential, setCredential } from './credentials.mjs'
 import { buildOperationalHealth } from './operational-health.mjs'
 
@@ -76,9 +75,10 @@ const migrationRecordRoot = process.env.SHE_MIGRATION_RECORD_ROOT?.trim() || pat
 const migrationWorkspaceRoot = process.env.SHE_MIGRATION_WORKSPACE_ROOT?.trim() || paths.workspaceRoot
 const workspaceRegistryPath = process.env.SHE_WORKSPACE_REGISTRY?.trim() || join(paths.configRoot, 'workspaces.json')
 const credentialStoreRoot = defaultCredentialRoot(paths.configRoot)
-const gatewayConfigPath = process.env.SHE_GATEWAY_CONFIG_FILE?.trim() || join(paths.configRoot, 'gateway.json')
 const connectorsPath = process.env.SHE_CONNECTORS_FILE?.trim() || join(paths.configRoot, 'connectors.json')
 const connectorProcesses = new ConnectorProcessManager({ registryPath: connectorsPath, env: childEnv })
+const connectorEnvRoot = defaultConnectorEnvRoot(process.env)
+const connectorCursorRoot = join(paths.stateRoot, 'feishu4dsh')
 const sandboxPreferencesPath = process.env.SHE_SANDBOX_PREFERENCES_FILE?.trim() || join(paths.configRoot, 'sandbox.json')
 const agentVersionRegistryPath = process.env.SHE_AGENT_VERSION_REGISTRY?.trim() || join(paths.configRoot, 'agent-versions.json')
 const companionSupervised = process.env.SHE_COMPANION_SUPERVISED === '1'
@@ -100,15 +100,6 @@ const controlSocketPath = process.env.SHE_CONTROL_SOCKET?.trim() || join(paths.r
 const controlTokenFile = process.env.SHE_TOKEN_FILE?.trim() || join(paths.configRoot, 'token')
 const brokerSocketPath = process.env.SHE_BROKER_SOCKET?.trim() || join(paths.runtimeRoot, 'broker.sock')
 const brokerTokenFile = process.env.SHE_BROKER_TOKEN_FILE?.trim() || join(paths.configRoot, 'broker-token')
-const feishuGatewayEnvFile = process.env.SHE_FEISHU_ENV_FILE?.trim() || join(paths.configRoot, 'feishu.env')
-const feishuGatewayEntry = process.env.SHE_FEISHU_GATEWAY_ENTRY?.trim() || join(here, '../feishu-gateway/dist/main.cjs')
-const feishuGateway = new FeishuGatewayManager({
-  envFile: feishuGatewayEnvFile,
-  entry: feishuGatewayEntry,
-  env: childEnv,
-  controlSocket: controlSocketPath,
-  tokenFile: controlTokenFile,
-})
 const allowedOrigins = new Set(
   (process.env.SHE_ALLOWED_ORIGINS
     ?? 'https://pancong0711.github.io,http://127.0.0.1:8787,http://localhost:8787,http://127.0.0.1:5173,http://localhost:5173')
@@ -830,6 +821,43 @@ async function executeFeishu4dshConnectorInstall(job) {
   }
 }
 
+async function connectorRegistryRecord(id) {
+  const registry = await readConnectorRegistry(connectorsPath)
+  const connector = registry.connectors.find(item => item.id === id)
+  if (connector === undefined) throw new Error(`connector not found: ${id}`)
+  return connector
+}
+
+async function connectorSetupDefaults() {
+  const registry = await readConnectorRegistry(connectorsPath)
+  return nextConnectorDefaults(registry.connectors, { envRoot: connectorEnvRoot })
+}
+
+async function connectorEnvStatus(id) {
+  const connector = await connectorRegistryRecord(id)
+  if (connector.channel !== 'feishu') throw new Error(`connector ${id} is not a Feishu connector`)
+  if (connector.envFile === undefined || connector.envFile === '') throw new Error(`connector ${id} does not declare an envFile`)
+  return await readManagedFeishuConnectorEnv(connector.envFile, connectorEnvRoot)
+}
+
+async function saveConnectorEnv(id, input) {
+  const connector = await connectorRegistryRecord(id)
+  if (connector.channel !== 'feishu') throw new Error(`connector ${id} is not a Feishu connector`)
+  if (connector.envFile === undefined || connector.envFile === '') throw new Error(`connector ${id} does not declare an envFile`)
+  if (connector.statusEndpoint === undefined) throw new Error(`connector ${id} does not declare a statusEndpoint`)
+  const healthPort = healthPortOf(connector.statusEndpoint)
+  const content = serializeFeishuConnectorEnv({
+    ...input,
+    connectorId: connector.id,
+    healthPort,
+    socketPath: controlSocketPath,
+    tokenFile: controlTokenFile,
+    cursorFile: join(connectorCursorRoot, `${connector.id}-events.cursor`),
+  })
+  await writeManagedFeishuConnectorEnv(connector.envFile, content, connectorEnvRoot)
+  return await readManagedFeishuConnectorEnv(connector.envFile, connectorEnvRoot)
+}
+
 async function packageCatalog() {
   const osRelease = await readOsRelease()
   const current = await readCurrentCoreVersion()
@@ -1287,26 +1315,6 @@ async function sandboxPreferencesStatus() {
     catalog: SANDBOX_IMAGE_PRESETS,
     imageSources: SANDBOX_IMAGE_SOURCES,
     localImages: imagesResult.ok ? imagesResult.stdout.split('\n').filter(Boolean).sort() : [],
-  }
-}
-
-async function gatewayStatus() {
-  const config = await readGatewayConfig(gatewayConfigPath)
-  const control = await probeSocket(controlSocketPath, controlTokenFile)
-  const adapter = config.enabled
-    ? await probeGatewayAdapter(config.adapterHealthUrl)
-    : { configured: config.adapterHealthUrl !== '', reachable: false, detail: 'gateway adapter disabled' }
-  return {
-    schema: 1,
-    checkedAt: Date.now(),
-    config,
-    controlPlane: control,
-    adapter,
-    secretBoundary: {
-      owner: 'feishu4dsh',
-      sheReadsSecrets: false,
-      note: '飞书 app secret、verification token、encrypt key 和 tenant token 必须留在 feishu4dsh；SHE 只接收 gateway.v1 事件/命令。',
-    },
   }
 }
 
@@ -2256,7 +2264,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'connectors-status', 'feishu-gateway', 'feishu4dsh', 'feishu4dsh-connector-install', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'feishu4dsh', 'feishu4dsh-connector-install', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },
@@ -2424,41 +2432,6 @@ async function handleCompanionApi(request, response) {
     }
     return
   }
-  if (request.method === 'GET' && url.pathname === '/api/feishu/gateway/status') {
-    try {
-      sendJsonWithCors(request, response, 200, { ok: true, value: await feishuGateway.status() })
-    } catch (error) {
-      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
-    }
-    return
-  }
-  if (request.method === 'POST' && url.pathname === '/api/feishu/gateway/config') {
-    if (request.headers['x-she-local-action'] !== '1') {
-      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
-      return
-    }
-    try {
-      const body = await readBodyJson(request)
-      sendJsonWithCors(request, response, 200, { ok: true, value: await feishuGateway.save(body) })
-    } catch (error) {
-      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: error.message, retryable: false } })
-    }
-    return
-  }
-  if (request.method === 'POST' && /^\/api\/feishu\/gateway\/(start|stop)$/.test(url.pathname)) {
-    if (request.headers['x-she-local-action'] !== '1') {
-      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
-      return
-    }
-    try {
-      const action = url.pathname.split('/').pop()
-      const value = action === 'start' ? await feishuGateway.start() : await feishuGateway.stop()
-      sendJsonWithCors(request, response, 200, { ok: true, value })
-    } catch (error) {
-      sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: true } })
-    }
-    return
-  }
   if (request.method === 'GET' && url.pathname === '/api/feishu4dsh') {
     try {
       sendJsonWithCors(request, response, 200, { ok: true, value: await inspectFeishu4dsh() })
@@ -2493,6 +2466,39 @@ async function handleCompanionApi(request, response) {
     }
     return
   }
+  if (request.method === 'GET' && url.pathname === '/api/connectors/defaults') {
+    try {
+      sendJsonWithCors(request, response, 200, { ok: true, value: await connectorSetupDefaults() })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  const connectorEnvMatch = /^\/api\/connectors\/([^/]+)\/env$/.exec(url.pathname)
+  if (connectorEnvMatch !== null) {
+    const id = decodeURIComponent(connectorEnvMatch[1])
+    if (request.method === 'GET') {
+      try {
+        sendJsonWithCors(request, response, 200, { ok: true, value: await connectorEnvStatus(id) })
+      } catch (error) {
+        sendJsonWithCors(request, response, 404, { ok: false, error: { code: 'not_found', message: error.message, retryable: false } })
+      }
+      return
+    }
+    if (request.method === 'POST') {
+      if (request.headers['x-she-local-action'] !== '1') {
+        sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
+        return
+      }
+      try {
+        const value = await saveConnectorEnv(id, await readBodyJson(request))
+        sendJsonWithCors(request, response, 200, { ok: true, value })
+      } catch (error) {
+        sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: error.message, retryable: false } })
+      }
+      return
+    }
+  }
   const connectorProcessMatch = /^\/api\/connectors\/([^/]+)\/process$/.exec(url.pathname)
   if (request.method === 'GET' && connectorProcessMatch !== null) {
     try {
@@ -2518,32 +2524,6 @@ async function handleCompanionApi(request, response) {
       sendJsonWithCors(request, response, 200, { ok: true, value })
     } catch (error) {
       sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: true } })
-    }
-    return
-  }
-  if (request.method === 'GET' && url.pathname === '/api/gateway') {
-    try {
-      sendJsonWithCors(request, response, 200, { ok: true, value: await gatewayStatus() })
-    } catch (error) {
-      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
-    }
-    return
-  }
-  if (request.method === 'POST' && url.pathname === '/api/gateway') {
-    if (request.headers['x-she-local-action'] !== '1') {
-      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
-      return
-    }
-    try {
-      const body = await readBodyJson(request)
-      const current = await readGatewayConfig(gatewayConfigPath)
-      await writeGatewayConfig(gatewayConfigPath, {
-        enabled: body.enabled === true,
-        adapterHealthUrl: body.adapterHealthUrl ?? current.adapterHealthUrl,
-      })
-      sendJsonWithCors(request, response, 200, { ok: true, value: await gatewayStatus() })
-    } catch (error) {
-      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: error.message, retryable: false } })
     }
     return
   }
