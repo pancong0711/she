@@ -61,6 +61,39 @@ Connector Registry.id
 新增 Connector 时 PWA 会自动解决 id、端口和 env 文件冲突；保存时 control plane
 也会再次校验重复的 id、statusEndpoint 和 envFile。
 
+## 2.1 PWA 状态刷新与飞书聊天命令
+
+Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消息后手工点刷新。
+状态卡片同时展示：
+
+- `process.state` / PID；
+- Feishu transport connected；
+- SHE runtime state；
+- Feishu / SHE 最近错误；
+- startup failure；
+- last event 时间。
+
+飞书聊天中的 `/help`、`/list` 等斜杠命令由 SHE 处理；connector 只负责转发。
+`/status` 不是 SHE 的聊天命令，在飞书里发 `/status` 返回 unknown command 是正常现象。
+Connector 的 `/status` 是本地 HTTP endpoint，由 PWA/companion 读取，例如：
+
+```text
+http://127.0.0.1:9090/status
+```
+
+因此：
+
+- `/help`、`/list` 有正常输出，说明飞书 → connector → SHE 的命令链路已经工作；
+- PWA 短时间显示 `not ready` 时先等待自动刷新，或查看 SHE state / last error；
+- 如果始终显示 `not ready`，以 `/status` 的 `ok`、`platform.connected`、
+  `she.connected`、`she.state` 和 `startupFailure` 为准，而不是用聊天命令判断。
+
+## 2.2 删除 Connector
+
+“删除并停止”会先停止 companion-managed 进程，再立即保存 Registry 删除结果。
+只有 Registry 中真正不存在该 connector 后，下一次添加才会重新从 `feishu-owner`、
+`9090` 和对应 env 文件名开始尝试。仅删除页面行但不保存不会释放 id/端口。
+
 ## 3. 状态语义
 
 `GET /status` 是唯一 readiness 来源：

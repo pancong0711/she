@@ -170,10 +170,19 @@ export interface ConnectorStatusView {
   readonly connectorId?: string
   readonly version?: string
   readonly platformConnected?: boolean
+  readonly platformReconnecting?: boolean
+  readonly platformError?: { readonly code?: string; readonly message?: string; readonly remediation?: string }
+  readonly transportConnected?: boolean
+  readonly sheReachable?: boolean
   readonly sheConnected?: boolean
+  readonly sheState?: string
+  readonly sheProtocolVersion?: string
+  readonly sheServerVersion?: string
+  readonly sheError?: { readonly code?: string; readonly message?: string; readonly remediation?: string }
   readonly reconnecting?: boolean
   readonly processState?: string
   readonly lastEventAt?: number
+  readonly startupFailure?: { readonly code?: string; readonly message?: string }
   readonly capabilities: readonly string[]
   readonly process?: ConnectorProcessView
 }

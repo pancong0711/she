@@ -20,8 +20,9 @@ describe('connector status aggregation', () => {
         ok: true,
         connectorInfo: { id: 'feishu-owner', channel: 'feishu', version: '0.24.0' },
         process: { state: 'running' },
-        platform: { connected: true, lastEventAt: 123 },
-        she: { connected: true, capabilities: ['text.inbound'] },
+        platform: { connected: true, lastEventAt: 123, reconnecting: false, lastError: { code: 'transport_warning', message: 'last transport warning' } },
+        transport: { connected: true },
+        she: { reachable: true, connected: true, state: 'ready', protocolVersion: 'v1', serverVersion: '0.3.63-dev.1', capabilities: ['text.inbound'], lastError: { code: 'she_warning', message: 'last SHE warning' } },
         reconnecting: false,
         capabilities: ['text.inbound', 'text.outbound'],
         secret: 'must-not-be-returned',
@@ -45,7 +46,9 @@ describe('connector status aggregation', () => {
     const result = await connectorStatuses(path)
     expect(result.connectors[0]).toMatchObject({
       id: 'feishu-owner', reachable: true, ready: true, connectorId: 'feishu-owner', version: '0.24.0',
-      platformConnected: true, sheConnected: true, reconnecting: false, processState: 'running',
+      platformConnected: true, platformReconnecting: false, transportConnected: true, sheReachable: true, sheConnected: true, sheState: 'ready', sheProtocolVersion: 'v1', sheServerVersion: '0.3.63-dev.1', reconnecting: false, processState: 'running',
+      platformError: { code: 'transport_warning', message: 'last transport warning' },
+      sheError: { code: 'she_warning', message: 'last SHE warning' },
     })
     expect(JSON.stringify(result)).not.toContain('must-not-be-returned')
   })

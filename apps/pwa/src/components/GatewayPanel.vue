@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   loadAgentRegistry,
   loadConnectorDefaults,
@@ -83,6 +83,7 @@ const connectorActionBusy = ref('')
 const connectorsError = ref('')
 const connectorsMessage = ref('')
 const loading = ref(false)
+let liveRefreshTimer: ReturnType<typeof setInterval> | undefined
 
 const routesLoading = ref(false)
 const routesSaving = ref(false)
@@ -165,6 +166,20 @@ const connectorEnvStatuses = ref<Record<string, FeishuConnectorEnvStatus>>({})
 
 function connectorStatusFor(id: string): ConnectorStatusView | undefined {
   return connectorStatuses.value.find(item => item.id === id)
+}
+
+function connectorIssue(status: ConnectorStatusView | undefined): string {
+  if (status === undefined) return ''
+  const error = status.error
+    ?? status.platformError?.message
+    ?? status.sheError?.message
+    ?? status.startupFailure?.message
+  if (error !== undefined && error !== '') return error
+  if (!status.reachable) return '与 connector /status 端点不可达'
+  if (!status.platformConnected) return `Feishu transport 未连接${status.platformReconnecting ? '（正在重连）' : ''}`
+  if (!status.sheConnected) return `SHE runtime 状态：${status.sheState ?? 'unknown'}`
+  if (!status.ready) return 'connector 报告未就绪'
+  return ''
 }
 
 function editableFromView(connector: ConnectorInstanceView): EditableConnector {
@@ -252,6 +267,24 @@ async function refresh(): Promise<void> {
   })
   loading.value = false
   routesLoading.value = false
+}
+
+async function refreshLiveStatuses(): Promise<void> {
+  if (loading.value || document.hidden) return
+  const [statusesResult, envStatuses] = await Promise.all([
+    loadConnectorStatuses().catch(() => undefined),
+    hydrateEnvStatuses(editableConnectors.value),
+  ])
+  if (statusesResult !== undefined) connectorStatuses.value = statusesResult.connectors
+  connectorEnvStatuses.value = envStatuses
+  editableConnectors.value = editableConnectors.value.map(row => {
+    const env = envStatuses[row.id]
+    return {
+      ...row,
+      envConfigured: env?.appIdConfigured === true && env?.appSecretConfigured === true,
+      envSecretConfigured: env?.appSecretConfigured === true,
+    }
+  })
 }
 
 async function saveRoutes(): Promise<void> {
@@ -345,8 +378,29 @@ async function addConnector(): Promise<void> {
   connectorsMessage.value = '已添加飞书 Connector，并自动分配 connectorId、状态端口和 env 文件。填写 App ID/Secret 后保存并启动。'
 }
 
-function removeConnector(index: number): void {
-  editableConnectors.value = editableConnectors.value.filter((_connector, current) => current !== index)
+async function deleteConnector(index: number): Promise<void> {
+  if (connectorActionBusy.value !== '') return
+  const row = editableConnectors.value[index]
+  if (row === undefined) return
+  const persisted = connectors.value.some(connector => connector.id === row.id)
+  if (!persisted) {
+    editableConnectors.value = editableConnectors.value.filter((_connector, current) => current !== index)
+    return
+  }
+  connectorActionBusy.value = `delete-${row.id}`
+  connectorsError.value = ''
+  connectorsMessage.value = ''
+  try {
+    await stopConnector(row.id).catch(() => undefined)
+    const rows = normalizedDrafts().filter((_connector, current) => current !== index)
+    await persistRegistry(rows)
+    await refresh()
+    connectorsMessage.value = `Connector ${row.id} 已删除并停止。再次添加时会重新从 feishu-owner 开始分配空闲 id。`
+  } catch (cause) {
+    connectorsError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    connectorActionBusy.value = ''
+  }
 }
 
 function normalizedDrafts(): EditableConnector[] {
@@ -522,7 +576,14 @@ async function stopConnectorProcess(id: string): Promise<void> {
   }
 }
 
-onMounted(refresh)
+onMounted(() => {
+  void refresh()
+  liveRefreshTimer = setInterval(() => { void refreshLiveStatuses() }, 4_000)
+})
+
+onBeforeUnmount(() => {
+  if (liveRefreshTimer !== undefined) clearInterval(liveRefreshTimer)
+})
 </script>
 
 <template>
@@ -545,6 +606,7 @@ onMounted(refresh)
         <span class="pill pill-muted">{{ connectors.length }} connectors</span>
         <span class="pill pill-muted">{{ controlCapabilities.length }} gateway capabilities</span>
         <span class="pill pill-muted">{{ routes.length }} secretary routes</span>
+        <span class="pill pill-muted">状态每 4 秒自动刷新；飞书发消息后无需手动刷新</span>
       </div>
     </div>
 
@@ -599,11 +661,11 @@ onMounted(refresh)
               <span :class="['pill', connectorStatusFor(connector.id)?.process?.running ? 'succeeded' : 'pill-muted']">
                 process {{ connectorStatusFor(connector.id)?.process?.running ? 'running' : 'stopped' }}
               </span>
-              <span :class="['pill', connectorStatusFor(connector.id)?.platformConnected ? 'succeeded' : 'pill-muted']">
-                feishu {{ connectorStatusFor(connector.id)?.platformConnected ? 'connected' : 'not connected' }}
+              <span :class="['pill', connectorStatusFor(connector.id)?.platformConnected ? 'succeeded' : (connectorStatusFor(connector.id)?.lastEventAt ? 'warn' : 'pill-muted')]">
+                feishu {{ connectorStatusFor(connector.id)?.platformConnected ? 'connected' : connectorStatusFor(connector.id)?.platformReconnecting ? 'reconnecting' : connectorStatusFor(connector.id)?.lastEventAt ? 'events received' : 'not connected' }}
               </span>
-              <span :class="['pill', connectorStatusFor(connector.id)?.sheConnected ? 'succeeded' : 'pill-muted']">
-                SHE {{ connectorStatusFor(connector.id)?.sheConnected ? 'connected' : 'not connected' }}
+              <span :class="['pill', connectorStatusFor(connector.id)?.sheConnected ? 'succeeded' : (connectorStatusFor(connector.id)?.sheState === 'ready' ? 'warn' : 'pill-muted')]">
+                SHE {{ connectorStatusFor(connector.id)?.sheConnected ? 'connected' : connectorStatusFor(connector.id)?.sheState ? `state: ${connectorStatusFor(connector.id)?.sheState}` : 'not connected' }}
               </span>
               <span :class="['pill', connectorStatusFor(connector.id)?.ready ? 'succeeded' : 'warn']">
                 {{ connectorStatusFor(connector.id)?.ready ? 'ready' : 'not ready' }}
@@ -695,7 +757,14 @@ onMounted(refresh)
             <div><span>env file</span><b class="path-text">{{ connector.envFile || '-' }}</b></div>
             <div><span>pid</span><b>{{ connectorStatusFor(connector.id)?.process?.pid ?? '-' }}</b></div>
             <div><span>last event</span><b>{{ connectorStatusFor(connector.id)?.lastEventAt ? new Date(connectorStatusFor(connector.id)!.lastEventAt!).toLocaleString() : '-' }}</b></div>
-            <div v-if="connectorStatusFor(connector.id)?.error"><span>error</span><b class="error-text">{{ connectorStatusFor(connector.id)?.error }}</b></div>
+            <div><span>SHE state</span><b>{{ connectorStatusFor(connector.id)?.sheState ?? '-' }}</b></div>
+            <div><span>SHE protocol</span><b>{{ connectorStatusFor(connector.id)?.sheProtocolVersion ?? '-' }}</b></div>
+            <div><span>SHE server</span><b>{{ connectorStatusFor(connector.id)?.sheServerVersion ?? '-' }}</b></div>
+            <div><span>Feishu transport</span><b>{{ connectorStatusFor(connector.id)?.transportConnected === true ? 'connected' : 'not connected' }}</b></div>
+            <div v-if="connectorStatusFor(connector.id)?.platformError"><span>Feishu error</span><b class="error-text">{{ connectorStatusFor(connector.id)?.platformError?.message }}</b></div>
+            <div v-if="connectorStatusFor(connector.id)?.sheError"><span>SHE error</span><b class="error-text">{{ connectorStatusFor(connector.id)?.sheError?.message }}</b></div>
+            <div v-if="connectorStatusFor(connector.id)?.startupFailure"><span>startup failure</span><b class="error-text">{{ connectorStatusFor(connector.id)?.startupFailure?.message }}</b></div>
+            <div v-if="connectorIssue(connectorStatusFor(connector.id))"><span>诊断</span><b class="warn-text">{{ connectorIssue(connectorStatusFor(connector.id)) }}</b></div>
           </div>
 
           <div class="job-actions connector-actions">
@@ -704,7 +773,7 @@ onMounted(refresh)
             </button>
             <button class="secondary" :disabled="connectorActionBusy !== '' || connector.processMode !== 'companion-managed'" @click="restartConnectorProcess(connector.id)">重启</button>
             <button class="secondary" :disabled="connectorActionBusy !== '' || connector.processMode !== 'companion-managed'" @click="stopConnectorProcess(connector.id)">停止</button>
-            <button class="danger" :disabled="connectorActionBusy !== ''" @click="removeConnector(index)">删除</button>
+            <button class="danger" :disabled="connectorActionBusy !== ''" @click="deleteConnector(index)">{{ connectorActionBusy === `delete-${connector.id}` ? '删除中…' : '删除并停止' }}</button>
             <details class="inline-details">
               <summary>查看进程日志</summary>
               <pre class="job-log">{{ (connectorStatusFor(connector.id)?.process?.logs ?? []).map(line => `[${line.stream}] ${line.text}`).join('\n') || '暂无日志' }}</pre>
