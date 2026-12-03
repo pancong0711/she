@@ -1,10 +1,6 @@
 {
   "name": "@she/control-plane",
-<<<<<<< HEAD
   "version": "0.3.56-dev.1",
-=======
-  "version": "0.3.55",
->>>>>>> origin/integration/feishu-secretary-dsh
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
