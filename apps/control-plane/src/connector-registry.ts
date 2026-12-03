@@ -60,12 +60,15 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
         : (() => { throw new Error(`connectors[${String(index)}].processMode is invalid`) })()
     const statusEndpoint = normalizeEndpoint(row.statusEndpoint)
     const version = optionalText(row.version, `connectors[${String(index)}].version`, 120)
+    const envFile = optionalText(row.envFile, `connectors[${String(index)}].envFile`, 2_000)
+    if (envFile !== undefined && !envFile.startsWith('/')) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
     return {
       id,
       channel: text(row.channel, `connectors[${String(index)}].channel`, 80),
       label: text(row.label, `connectors[${String(index)}].label`, 200),
       ...(statusEndpoint === undefined ? {} : { statusEndpoint }),
       ...(processMode === undefined ? {} : { processMode }),
+      ...(envFile === undefined ? {} : { envFile }),
       capabilities: [...new Set(row.capabilities.map(capability => String(capability).trim()).filter(capability => capability !== ''))],
       enabled: row.enabled === undefined ? true : row.enabled === true,
       ...(version === undefined ? {} : { version }),

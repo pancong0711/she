@@ -84,6 +84,7 @@ export interface ConnectorInstanceView {
   readonly label: string
   readonly statusEndpoint?: string
   readonly processMode?: 'companion-managed' | 'external'
+  readonly envFile?: string
   readonly capabilities: readonly string[]
   readonly enabled: boolean
   readonly version?: string
@@ -117,6 +118,18 @@ export interface ConnectorStatusView {
   readonly processState?: string
   readonly lastEventAt?: number
   readonly capabilities: readonly string[]
+  readonly process?: ConnectorProcessView
+}
+
+export interface ConnectorProcessView {
+  readonly id: string
+  readonly running: boolean
+  readonly pid: number | null
+  readonly startedAt: number | null
+  readonly lastExitCode: number | null
+  readonly lastSignal: string | null
+  readonly lastError: string | null
+  readonly logs: readonly { readonly at: number; readonly stream: string; readonly text: string }[]
 }
 
 export interface ConnectorStatusesView {
@@ -127,6 +140,26 @@ export interface ConnectorStatusesView {
 
 export async function saveConnectors(input: ConnectorRegistryView): Promise<ConnectorRegistryView> {
   return await mutateResult<ConnectorRegistryView>('PUT', '/v1/connectors', input)
+}
+
+export async function startConnector(id: string): Promise<ConnectorProcessView> {
+  const response = await fetch(`${apiBase()}/api/connectors/${encodeURIComponent(id)}/start`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'x-she-local-action': '1' },
+  })
+  const payload = await response.json() as { ok: boolean; value?: ConnectorProcessView; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? `connector start failed: HTTP ${response.status}`)
+  return payload.value
+}
+
+export async function stopConnector(id: string): Promise<ConnectorProcessView> {
+  const response = await fetch(`${apiBase()}/api/connectors/${encodeURIComponent(id)}/stop`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'x-she-local-action': '1' },
+  })
+  const payload = await response.json() as { ok: boolean; value?: ConnectorProcessView; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? `connector stop failed: HTTP ${response.status}`)
+  return payload.value
 }
 
 export async function loadConnectorStatuses(signal?: AbortSignal): Promise<ConnectorStatusesView> {

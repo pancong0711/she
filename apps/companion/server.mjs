@@ -25,6 +25,7 @@ import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
 import { autostartOptionsFromEnv, autostartStatus, disableAutostart, enableAutostart } from './autostart.mjs'
 import { probeGatewayAdapter, readGatewayConfig, writeGatewayConfig } from './gateway.mjs'
 import { connectorStatuses } from './connectors.mjs'
+import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
@@ -76,6 +77,7 @@ const workspaceRegistryPath = process.env.SHE_WORKSPACE_REGISTRY?.trim() || join
 const credentialStoreRoot = defaultCredentialRoot(paths.configRoot)
 const gatewayConfigPath = process.env.SHE_GATEWAY_CONFIG_FILE?.trim() || join(paths.configRoot, 'gateway.json')
 const connectorsPath = process.env.SHE_CONNECTORS_FILE?.trim() || join(paths.configRoot, 'connectors.json')
+const connectorProcesses = new ConnectorProcessManager({ registryPath: connectorsPath, env: childEnv })
 const sandboxPreferencesPath = process.env.SHE_SANDBOX_PREFERENCES_FILE?.trim() || join(paths.configRoot, 'sandbox.json')
 const agentVersionRegistryPath = process.env.SHE_AGENT_VERSION_REGISTRY?.trim() || join(paths.configRoot, 'agent-versions.json')
 const companionSupervised = process.env.SHE_COMPANION_SUPERVISED === '1'
@@ -2361,9 +2363,43 @@ async function handleCompanionApi(request, response) {
   }
   if (request.method === 'GET' && url.pathname === '/api/connectors/status') {
     try {
-      sendJsonWithCors(request, response, 200, { ok: true, value: await connectorStatuses(connectorsPath) })
+      const statuses = await connectorStatuses(connectorsPath)
+      sendJsonWithCors(request, response, 200, {
+        ok: true,
+        value: {
+          ...statuses,
+          connectors: statuses.connectors.map(connector => ({
+            ...connector,
+            process: connectorProcesses.status(connector.id),
+          })),
+        },
+      })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  const connectorProcessMatch = /^\/api\/connectors\/([^/]+)\/process$/.exec(url.pathname)
+  if (request.method === 'GET' && connectorProcessMatch !== null) {
+    try {
+      sendJsonWithCors(request, response, 200, { ok: true, value: connectorProcesses.status(decodeURIComponent(connectorProcessMatch[1])) })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  const connectorActionMatch = /^\/api\/connectors\/([^/]+)\/(start|stop)$/.exec(url.pathname)
+  if (request.method === 'POST' && connectorActionMatch !== null) {
+    if (request.headers['x-she-local-action'] !== '1') {
+      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
+      return
+    }
+    try {
+      const id = decodeURIComponent(connectorActionMatch[1])
+      const value = connectorActionMatch[2] === 'start' ? await connectorProcesses.start(id) : await connectorProcesses.stop(id)
+      sendJsonWithCors(request, response, 200, { ok: true, value })
+    } catch (error) {
+      sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: true } })
     }
     return
   }

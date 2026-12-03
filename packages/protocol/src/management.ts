@@ -199,6 +199,8 @@ export interface ConnectorInstanceView {
   /** Optional loopback connector status URL; secrets never belong here. */
   readonly statusEndpoint?: string
   readonly processMode?: 'companion-managed' | 'external'
+  /** Connector-owned 0600 env file path; companion passes only the path, never reads values. */
+  readonly envFile?: string
   readonly capabilities: readonly string[]
   readonly enabled: boolean
   readonly version?: string

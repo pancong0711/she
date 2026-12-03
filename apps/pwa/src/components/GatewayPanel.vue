@@ -6,6 +6,8 @@ import {
   loadConnectorStatuses,
   loadConnectors,
   saveConnectors,
+  startConnector,
+  stopConnector,
   loadFeishuGatewayStatus,
   loadGatewayStatus,
   loadSecretaryRoutes,
@@ -42,6 +44,7 @@ interface EditableConnector {
   label: string
   statusEndpoint: string
   processMode: '' | 'companion-managed' | 'external'
+  envFile: string
   capabilities: string
   enabled: boolean
 }
@@ -186,6 +189,7 @@ async function refresh(): Promise<void> {
     label: connector.label,
     statusEndpoint: connector.statusEndpoint ?? '',
     processMode: connector.processMode ?? '',
+    envFile: connector.envFile ?? '',
     capabilities: connector.capabilities.join(', '),
     enabled: connector.enabled,
   }))
@@ -242,6 +246,7 @@ function addConnector(): void {
     label: '',
     statusEndpoint: '',
     processMode: 'external',
+    envFile: '',
     capabilities: 'text.inbound, text.outbound',
     enabled: true,
   }]
@@ -265,6 +270,7 @@ async function saveConnectorRegistry(): Promise<void> {
         label: connector.label.trim() || connector.id.trim(),
         ...(connector.statusEndpoint.trim() === '' ? {} : { statusEndpoint: connector.statusEndpoint.trim() }),
         ...(connector.processMode === '' ? {} : { processMode: connector.processMode }),
+        ...(connector.envFile.trim() === '' ? {} : { envFile: connector.envFile.trim() }),
         capabilities: connector.capabilities.split(',').map(item => item.trim()).filter(Boolean),
         enabled: connector.enabled,
         updatedAt: Date.now(),
@@ -278,6 +284,30 @@ async function saveConnectorRegistry(): Promise<void> {
     connectorsError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     connectorsSaving.value = false
+  }
+}
+
+async function startConnectorProcess(id: string): Promise<void> {
+  connectorsError.value = ''
+  connectorsMessage.value = ''
+  try {
+    await startConnector(id)
+    connectorsMessage.value = `Connector ${id} 已启动。`
+    await refresh()
+  } catch (cause) {
+    connectorsError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function stopConnectorProcess(id: string): Promise<void> {
+  connectorsError.value = ''
+  connectorsMessage.value = ''
+  try {
+    await stopConnector(id)
+    connectorsMessage.value = `Connector ${id} 已停止。`
+    await refresh()
+  } catch (cause) {
+    connectorsError.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
 
@@ -408,7 +438,15 @@ onMounted(refresh)
                   <option value="companion-managed">companion-managed</option>
                 </select>
               </label>
+              <label>Env file<input v-model="connector.envFile" placeholder="/home/user/.config/feishu4dsh/feishu4dsh.env" /></label>
               <label>Capabilities<input v-model="connector.capabilities" placeholder="text.inbound, text.outbound" /></label>
+            </div>
+            <div v-if="connector.processMode === 'companion-managed'" class="job-actions">
+              <button class="secondary" type="button" @click="startConnectorProcess(connector.id)">启动进程</button>
+              <button class="secondary" type="button" @click="stopConnectorProcess(connector.id)">停止进程</button>
+              <span class="muted small-note">
+                {{ connectorStatuses.find(item => item.id === connector.id)?.process?.running ? `running pid=${connectorStatuses.find(item => item.id === connector.id)?.process?.pid}` : 'stopped' }}
+              </span>
             </div>
           </div>
         </details>

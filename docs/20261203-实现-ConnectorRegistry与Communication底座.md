@@ -387,7 +387,39 @@ GET /api/connectors/status
 
 这与 feishu4dsh v0.24.0 的 `/status` 契约对齐。
 
-## 8. PWA
+## 8. Connector 进程生命周期（companion-managed）
+
+新增：
+
+```text
+apps/companion/connector-process-manager.mjs
+GET  /api/connectors/:id/process
+POST /api/connectors/:id/start
+POST /api/connectors/:id/stop
+```
+
+安全约束：
+
+- 只有 `processMode = companion-managed` 才允许启动；
+- 启动器按 channel 固定：
+  - feishu → `feishu4dsh-gateway`
+  - dingtalk → `dingtalk4dsh-gateway`
+- 不接受任意 shell 命令；
+- 必须提供绝对路径 `envFile`；
+- envFile 必须是普通文件且 mode 为 0600/0400；
+- companion 只把 envFile 路径作为 `--env-file` 参数传给 connector，不读取 secret 值；
+- stdout/stderr 做基础脱敏后保留最近 200 行；
+- 写操作要求 `X-SHE-Local-Action: 1`。
+
+PWA Connector Registry 编辑器支持：
+
+- 新增/编辑/删除 connector；
+- 配置 channel / label / statusEndpoint / processMode / envFile / capabilities；
+- 保存 registry；
+- 对 companion-managed connector 执行启动/停止；
+- 显示 running pid / stopped 状态。
+
+## 9. PWA
 
 Gateway 页面：
 
@@ -402,13 +434,13 @@ Gateway 页面：
 - communication timeline 页面；
 - input-required 队列视图。
 
-## 9. 验证
+## 10. 验证
 
 已运行：
 
 ```text
 tsc -b                    ✓
-Vitest                    77 files / 370 tests ✓
+Vitest                    78 files / 372 tests ✓
 vue-tsc --noEmit          ✓
 ```
 
@@ -426,7 +458,7 @@ vue-tsc --noEmit          ✓
 - input-required / blocked 中间 report；
 - task clarification 与同 Task 重新入队。
 
-## 10. 下一步
+## 11. 下一步
 
 1. Connector status 聚合：
    - companion 读取 `/v1/connectors` 并探测 `/status`；

@@ -21,6 +21,10 @@ export function parseConnectorRegistry(value) {
       const statusEndpoint = item.statusEndpoint === undefined || item.statusEndpoint === null
         ? ''
         : validateGatewayHealthUrl(item.statusEndpoint)
+      const envFile = item.envFile === undefined || item.envFile === null
+        ? ''
+        : String(item.envFile).trim()
+      if (envFile !== '' && !envFile.startsWith('/')) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
       if (!Array.isArray(item.capabilities) || item.capabilities.some(capability => typeof capability !== 'string')) {
         throw new Error(`connectors[${String(index)}].capabilities must be a string array`)
       }
@@ -30,6 +34,7 @@ export function parseConnectorRegistry(value) {
         label: typeof item.label === 'string' && item.label.trim() !== '' ? item.label.trim() : id,
         ...(statusEndpoint === '' ? {} : { statusEndpoint }),
         ...(item.processMode === 'companion-managed' || item.processMode === 'external' ? { processMode: item.processMode } : {}),
+        ...(envFile === '' ? {} : { envFile }),
         capabilities: [...new Set(item.capabilities.map(capability => capability.trim()).filter(Boolean))],
         enabled: item.enabled !== false,
         ...(typeof item.version === 'string' && item.version.trim() !== '' ? { version: item.version.trim() } : {}),
