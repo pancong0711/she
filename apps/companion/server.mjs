@@ -24,6 +24,7 @@ import { corsHeadersForOrigin } from './cors.mjs'
 import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
 import { autostartOptionsFromEnv, autostartStatus, disableAutostart, enableAutostart } from './autostart.mjs'
 import { probeGatewayAdapter, readGatewayConfig, writeGatewayConfig } from './gateway.mjs'
+import { connectorStatuses } from './connectors.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
@@ -74,6 +75,7 @@ const migrationWorkspaceRoot = process.env.SHE_MIGRATION_WORKSPACE_ROOT?.trim() 
 const workspaceRegistryPath = process.env.SHE_WORKSPACE_REGISTRY?.trim() || join(paths.configRoot, 'workspaces.json')
 const credentialStoreRoot = defaultCredentialRoot(paths.configRoot)
 const gatewayConfigPath = process.env.SHE_GATEWAY_CONFIG_FILE?.trim() || join(paths.configRoot, 'gateway.json')
+const connectorsPath = process.env.SHE_CONNECTORS_FILE?.trim() || join(paths.configRoot, 'connectors.json')
 const sandboxPreferencesPath = process.env.SHE_SANDBOX_PREFERENCES_FILE?.trim() || join(paths.configRoot, 'sandbox.json')
 const agentVersionRegistryPath = process.env.SHE_AGENT_VERSION_REGISTRY?.trim() || join(paths.configRoot, 'agent-versions.json')
 const companionSupervised = process.env.SHE_COMPANION_SUPERVISED === '1'
@@ -2144,7 +2146,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'connectors-status', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },
@@ -2350,6 +2352,14 @@ async function handleCompanionApi(request, response) {
   if (request.method === 'GET' && url.pathname === '/api/feishu4dsh') {
     try {
       sendJsonWithCors(request, response, 200, { ok: true, value: await inspectFeishu4dsh() })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  if (request.method === 'GET' && url.pathname === '/api/connectors/status') {
+    try {
+      sendJsonWithCors(request, response, 200, { ok: true, value: await connectorStatuses(connectorsPath) })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
     }

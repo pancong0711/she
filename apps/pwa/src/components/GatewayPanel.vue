@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import {
   controlFeishuGateway,
   loadAgentRegistry,
+  loadConnectorStatuses,
   loadConnectors,
   loadFeishuGatewayStatus,
   loadGatewayStatus,
@@ -11,6 +12,7 @@ import {
   saveSecretaryRoutes,
   type AgentInstanceView,
   type ConnectorInstanceView,
+  type ConnectorStatusView,
   type FeishuGatewayStatus,
   type GatewayStatus,
   type SecretaryRouteView,
@@ -31,6 +33,7 @@ const status = ref<GatewayStatus | null>(null)
 const legacy = ref<FeishuGatewayStatus | null>(null)
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const connectors = ref<readonly ConnectorInstanceView[]>([])
+const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
 const enabled = ref(false)
 const adapterHealthUrl = ref('')
 const loading = ref(false)
@@ -132,12 +135,13 @@ async function refresh(): Promise<void> {
   error.value = ''
   legacyError.value = ''
   routesError.value = ''
-  const [gatewayResult, legacyResult, routesResult, agentsResult, connectorsResult] = await Promise.allSettled([
+  const [gatewayResult, legacyResult, routesResult, agentsResult, connectorsResult, connectorStatusesResult] = await Promise.allSettled([
     loadGatewayStatus(),
     loadFeishuGatewayStatus(),
     loadSecretaryRoutes(),
     loadAgentRegistry(),
     loadConnectors(),
+    loadConnectorStatuses(),
   ])
   if (gatewayResult.status === 'fulfilled') {
     status.value = gatewayResult.value
@@ -161,6 +165,7 @@ async function refresh(): Promise<void> {
   }
   agentRegistry.value = agentsResult.status === 'fulfilled' ? agentsResult.value : []
   connectors.value = connectorsResult.status === 'fulfilled' ? connectorsResult.value.connectors : []
+  connectorStatuses.value = connectorStatusesResult.status === 'fulfilled' ? connectorStatusesResult.value.connectors : []
   loading.value = false
   routesLoading.value = false
 }
@@ -303,6 +308,9 @@ onMounted(refresh)
           <div><span>ready registration</span><b>{{ connector.enabled ? 'enabled' : 'disabled' }}</b></div>
           <div><span>capabilities</span><b>{{ connector.capabilities.length }}</b></div>
           <div><span>version</span><b>{{ connector.version ?? '-' }}</b></div>
+          <div><span>ready</span><b>{{ connectorStatuses.find(item => item.id === connector.id)?.ready ? 'yes' : 'no' }}</b></div>
+          <div><span>platform</span><b>{{ connectorStatuses.find(item => item.id === connector.id)?.platformConnected ? 'connected' : '-' }}</b></div>
+          <div><span>SHE</span><b>{{ connectorStatuses.find(item => item.id === connector.id)?.sheConnected ? 'connected' : '-' }}</b></div>
         </div>
       </article>
 

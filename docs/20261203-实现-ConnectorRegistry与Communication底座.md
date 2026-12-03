@@ -361,7 +361,31 @@ POST /v1/communications/:id/fail
 
 所有动作写 `communication.*` 审计事件。
 
-## 7. PWA
+## 7. Connector 状态聚合
+
+companion 新增：
+
+```text
+apps/companion/connectors.mjs
+GET /api/connectors/status
+```
+
+行为：
+
+- 读取 `$SHE_CONFIG_HOME/connectors.json`；
+- 对每个 connector 的 loopback `statusEndpoint` 做 3 秒超时探测；
+- 只返回脱敏摘要：
+  - reachable / ready / httpStatus；
+  - connectorId / version；
+  - platformConnected / sheConnected / reconnecting；
+  - processState / startupFailure；
+  - capabilities。
+- 不返回 connector 原始 body 中的 secret 字段；
+- PWA Gateway 页面显示每个 connector 的 ready / platform / SHE 状态。
+
+这与 feishu4dsh v0.24.0 的 `/status` 契约对齐。
+
+## 8. PWA
 
 Gateway 页面：
 
@@ -376,13 +400,13 @@ Gateway 页面：
 - communication timeline 页面；
 - input-required 队列视图。
 
-## 8. 验证
+## 9. 验证
 
 已运行：
 
 ```text
 tsc -b                    ✓
-Vitest                    76 files / 368 tests ✓
+Vitest                    77 files / 370 tests ✓
 vue-tsc --noEmit          ✓
 ```
 
@@ -400,7 +424,7 @@ vue-tsc --noEmit          ✓
 - input-required / blocked 中间 report；
 - task clarification 与同 Task 重新入队。
 
-## 9. 下一步
+## 10. 下一步
 
 1. Connector status 聚合：
    - companion 读取 `/v1/connectors` 并探测 `/status`；

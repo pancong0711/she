@@ -99,6 +99,44 @@ export async function loadConnectors(signal?: AbortSignal): Promise<ConnectorReg
   return await getResult<ConnectorRegistryView>('/v1/connectors', signal)
 }
 
+export interface ConnectorStatusView {
+  readonly id: string
+  readonly channel: string
+  readonly label: string
+  readonly enabled: boolean
+  readonly configured: boolean
+  readonly reachable: boolean
+  readonly ready: boolean
+  readonly httpStatus?: number
+  readonly error?: string
+  readonly connectorId?: string
+  readonly version?: string
+  readonly platformConnected?: boolean
+  readonly sheConnected?: boolean
+  readonly reconnecting?: boolean
+  readonly processState?: string
+  readonly lastEventAt?: number
+  readonly capabilities: readonly string[]
+}
+
+export interface ConnectorStatusesView {
+  readonly schema: 1
+  readonly checkedAt: number
+  readonly connectors: readonly ConnectorStatusView[]
+}
+
+export async function loadConnectorStatuses(signal?: AbortSignal): Promise<ConnectorStatusesView> {
+  const response = await fetch(`${apiBase()}/api/connectors/status`, {
+    headers: { accept: 'application/json' },
+    ...(signal === undefined ? {} : { signal }),
+  })
+  const payload = await response.json() as { ok: boolean; value?: ConnectorStatusesView; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) {
+    throw new Error(payload.error?.message ?? `connector status failed: HTTP ${response.status}`)
+  }
+  return payload.value
+}
+
 export async function loadSecretaryRoutes(signal?: AbortSignal): Promise<SecretaryRoutesConfig> {
   return await getResult<SecretaryRoutesConfig>('/v1/secretary-routes', signal)
 }

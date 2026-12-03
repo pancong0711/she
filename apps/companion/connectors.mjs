@@ -1,0 +1,112 @@
+/** Read-only connector registry and loopback status aggregation for SHE companion. */
+
+import { readFile } from 'node:fs/promises'
+import { validateGatewayHealthUrl } from './gateway.mjs'
+
+export function parseConnectorRegistry(value) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('connector registry must be an object')
+  if (value.schema !== 1) throw new Error('connector registry schema must be 1')
+  if (!Array.isArray(value.connectors)) throw new Error('connector registry connectors must be an array')
+  const ids = new Set()
+  return {
+    schema: 1,
+    connectors: value.connectors.map((item, index) => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new Error(`connectors[${String(index)}] must be an object`)
+      const id = typeof item.id === 'string' ? item.id.trim() : ''
+      if (id === '') throw new Error(`connectors[${String(index)}].id is required`)
+      if (ids.has(id)) throw new Error(`duplicate connector id: ${id}`)
+      ids.add(id)
+      const channel = typeof item.channel === 'string' ? item.channel.trim() : ''
+      if (channel === '') throw new Error(`connectors[${String(index)}].channel is required`)
+      const statusEndpoint = item.statusEndpoint === undefined || item.statusEndpoint === null
+        ? ''
+        : validateGatewayHealthUrl(item.statusEndpoint)
+      if (!Array.isArray(item.capabilities) || item.capabilities.some(capability => typeof capability !== 'string')) {
+        throw new Error(`connectors[${String(index)}].capabilities must be a string array`)
+      }
+      return {
+        id,
+        channel,
+        label: typeof item.label === 'string' && item.label.trim() !== '' ? item.label.trim() : id,
+        ...(statusEndpoint === '' ? {} : { statusEndpoint }),
+        ...(item.processMode === 'companion-managed' || item.processMode === 'external' ? { processMode: item.processMode } : {}),
+        capabilities: [...new Set(item.capabilities.map(capability => capability.trim()).filter(Boolean))],
+        enabled: item.enabled !== false,
+        ...(typeof item.version === 'string' && item.version.trim() !== '' ? { version: item.version.trim() } : {}),
+        updatedAt: typeof item.updatedAt === 'number' && Number.isSafeInteger(item.updatedAt) ? item.updatedAt : 0,
+      }
+    }),
+  }
+}
+
+export async function readConnectorRegistry(path) {
+  try {
+    return parseConnectorRegistry(JSON.parse(await readFile(path, 'utf8')))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { schema: 1, connectors: [] }
+    throw new Error(`connector registry could not be loaded: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+function connectorStatusSummary(connector, probe) {
+  const body = typeof probe.body === 'object' && probe.body !== null ? probe.body : {}
+  const connectorInfo = typeof body.connectorInfo === 'object' && body.connectorInfo !== null ? body.connectorInfo : {}
+  const platform = typeof body.platform === 'object' && body.platform !== null ? body.platform : {}
+  const she = typeof body.she === 'object' && body.she !== null ? body.she : {}
+  const process = typeof body.process === 'object' && body.process !== null ? body.process : {}
+  return {
+    id: connector.id,
+    channel: connector.channel,
+    label: connector.label,
+    enabled: connector.enabled,
+    configured: connector.statusEndpoint !== undefined,
+    reachable: probe.reachable,
+    ready: probe.reachable && body.ok === true,
+    ...(probe.httpStatus === undefined ? {} : { httpStatus: probe.httpStatus }),
+    ...(probe.error === undefined ? {} : { error: probe.error }),
+    ...(typeof connectorInfo.id === 'string' ? { connectorId: connectorInfo.id } : {}),
+    ...(typeof connectorInfo.version === 'string' ? { version: connectorInfo.version } : {}),
+    ...(typeof platform.connected === 'boolean' ? { platformConnected: platform.connected } : {}),
+    ...(typeof platform.lastEventAt === 'number' ? { lastEventAt: platform.lastEventAt } : {}),
+    ...(typeof she.connected === 'boolean' ? { sheConnected: she.connected } : {}),
+    ...(typeof body.reconnecting === 'boolean' ? { reconnecting: body.reconnecting } : {}),
+    ...(typeof process.state === 'string' ? { processState: process.state } : {}),
+    ...(typeof body.startupFailure === 'object' && body.startupFailure !== null ? {
+      startupFailure: {
+        ...(typeof body.startupFailure.code === 'string' ? { code: body.startupFailure.code } : {}),
+        ...(typeof body.startupFailure.message === 'string' ? { message: body.startupFailure.message } : {}),
+      },
+    } : {}),
+    capabilities: Array.isArray(body.capabilities) ? body.capabilities.filter(item => typeof item === 'string') : connector.capabilities,
+  }
+}
+
+async function probeStatusEndpoint(endpoint) {
+  try {
+    const response = await fetch(endpoint, {
+      signal: AbortSignal.timeout(3_000),
+      redirect: 'error',
+      headers: { accept: 'application/json' },
+    })
+    const text = await response.text()
+    let body
+    try { body = text === '' ? undefined : JSON.parse(text) } catch { body = undefined }
+    return { reachable: true, httpStatus: response.status, ...(body === undefined ? {} : { body }) }
+  } catch (error) {
+    return { reachable: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+export async function connectorStatuses(path) {
+  const registry = await readConnectorRegistry(path)
+  return {
+    schema: 1,
+    checkedAt: Date.now(),
+    connectors: await Promise.all(registry.connectors.map(async connector => {
+      const probe = connector.statusEndpoint === undefined
+        ? { reachable: false, error: 'status endpoint is not configured' }
+        : await probeStatusEndpoint(connector.statusEndpoint)
+      return connectorStatusSummary(connector, probe)
+    })),
+  }
+}

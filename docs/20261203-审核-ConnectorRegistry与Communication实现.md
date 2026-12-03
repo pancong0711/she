@@ -176,7 +176,7 @@ packages/protocol/src/agent.ts
 
 ```text
 tsc -b                    ✓
-Vitest                    76 files / 368 tests ✓
+Vitest                    77 files / 370 tests ✓
 vue-tsc --noEmit          ✓
 notices:check             ✓
 ```
