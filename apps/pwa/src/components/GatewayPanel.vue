@@ -5,6 +5,7 @@ import {
   loadAgentRegistry,
   loadConnectorStatuses,
   loadConnectors,
+  saveConnectors,
   loadFeishuGatewayStatus,
   loadGatewayStatus,
   loadSecretaryRoutes,
@@ -13,6 +14,7 @@ import {
   type AgentInstanceView,
   type ConnectorInstanceView,
   type ConnectorStatusView,
+  type ConnectorRegistryView,
   type FeishuGatewayStatus,
   type GatewayStatus,
   type SecretaryRouteView,
@@ -34,6 +36,19 @@ const legacy = ref<FeishuGatewayStatus | null>(null)
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const connectors = ref<readonly ConnectorInstanceView[]>([])
 const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
+interface EditableConnector {
+  id: string
+  channel: string
+  label: string
+  statusEndpoint: string
+  processMode: '' | 'companion-managed' | 'external'
+  capabilities: string
+  enabled: boolean
+}
+const editableConnectors = ref<EditableConnector[]>([])
+const connectorsSaving = ref(false)
+const connectorsError = ref('')
+const connectorsMessage = ref('')
 const enabled = ref(false)
 const adapterHealthUrl = ref('')
 const loading = ref(false)
@@ -165,6 +180,15 @@ async function refresh(): Promise<void> {
   }
   agentRegistry.value = agentsResult.status === 'fulfilled' ? agentsResult.value : []
   connectors.value = connectorsResult.status === 'fulfilled' ? connectorsResult.value.connectors : []
+  editableConnectors.value = connectors.value.map(connector => ({
+    id: connector.id,
+    channel: connector.channel,
+    label: connector.label,
+    statusEndpoint: connector.statusEndpoint ?? '',
+    processMode: connector.processMode ?? '',
+    capabilities: connector.capabilities.join(', '),
+    enabled: connector.enabled,
+  }))
   connectorStatuses.value = connectorStatusesResult.status === 'fulfilled' ? connectorStatusesResult.value.connectors : []
   loading.value = false
   routesLoading.value = false
@@ -208,6 +232,52 @@ async function saveRoutes(): Promise<void> {
     routesError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     routesSaving.value = false
+  }
+}
+
+function addConnector(): void {
+  editableConnectors.value = [...editableConnectors.value, {
+    id: '',
+    channel: 'feishu',
+    label: '',
+    statusEndpoint: '',
+    processMode: 'external',
+    capabilities: 'text.inbound, text.outbound',
+    enabled: true,
+  }]
+}
+
+function removeConnector(index: number): void {
+  editableConnectors.value = editableConnectors.value.filter((_connector, current) => current !== index)
+}
+
+async function saveConnectorRegistry(): Promise<void> {
+  if (connectorsSaving.value) return
+  connectorsSaving.value = true
+  connectorsError.value = ''
+  connectorsMessage.value = ''
+  try {
+    const registry: ConnectorRegistryView = {
+      schema: 1,
+      connectors: editableConnectors.value.map(connector => ({
+        id: connector.id.trim(),
+        channel: connector.channel.trim(),
+        label: connector.label.trim() || connector.id.trim(),
+        ...(connector.statusEndpoint.trim() === '' ? {} : { statusEndpoint: connector.statusEndpoint.trim() }),
+        ...(connector.processMode === '' ? {} : { processMode: connector.processMode }),
+        capabilities: connector.capabilities.split(',').map(item => item.trim()).filter(Boolean),
+        enabled: connector.enabled,
+        updatedAt: Date.now(),
+      })),
+    }
+    const saved = await saveConnectors(registry)
+    connectors.value = saved.connectors
+    connectorsMessage.value = 'Connector registry 已保存。'
+    await refresh()
+  } catch (cause) {
+    connectorsError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    connectorsSaving.value = false
   }
 }
 
@@ -296,8 +366,14 @@ onMounted(refresh)
             <h2>Connector 实例</h2>
             <p class="muted">SHE 只保存 connector 身份/能力/loopback status；平台协议与 secret 由 connector 自己持有。</p>
           </div>
-          <span class="pill pill-muted">{{ connectors.length }} registered</span>
+          <div class="job-actions">
+            <span class="pill pill-muted">{{ connectors.length }} registered</span>
+            <button class="secondary" :disabled="connectorsSaving" @click="addConnector">添加 Connector</button>
+            <button class="primary" :disabled="connectorsSaving" @click="saveConnectorRegistry">{{ connectorsSaving ? '保存中…' : '保存 Registry' }}</button>
+          </div>
         </div>
+        <p v-if="connectorsError" class="error-text">{{ connectorsError }}</p>
+        <p v-if="connectorsMessage" class="success-text">{{ connectorsMessage }}</p>
         <div v-if="connectors.length === 0" class="muted small-note">
           还没有注册 connector。可通过 <code>/v1/connectors</code> 注册；未注册时仍兼容旧的单 connector 状态探测。
         </div>
@@ -312,6 +388,30 @@ onMounted(refresh)
           <div><span>platform</span><b>{{ connectorStatuses.find(item => item.id === connector.id)?.platformConnected ? 'connected' : '-' }}</b></div>
           <div><span>SHE</span><b>{{ connectorStatuses.find(item => item.id === connector.id)?.sheConnected ? 'connected' : '-' }}</b></div>
         </div>
+        <details v-if="editableConnectors.length > 0" class="muted small-note">
+          <summary>管理 Connector Registry</summary>
+          <div v-for="(connector, index) in editableConnectors" :key="`${connector.id}-${index}`" class="route-row">
+            <div class="route-row-head">
+              <label class="check-row"><input v-model="connector.enabled" type="checkbox" /> 启用</label>
+              <code>{{ connector.id || 'new connector' }}</code>
+              <button class="danger small-button" type="button" @click="removeConnector(index)">删除</button>
+            </div>
+            <div class="route-grid">
+              <label>Connector ID<input v-model="connector.id" placeholder="feishu-owner" /></label>
+              <label>Channel<input v-model="connector.channel" placeholder="feishu / dingtalk" /></label>
+              <label>Label<input v-model="connector.label" placeholder="Owner Feishu Bot" /></label>
+              <label>Status endpoint<input v-model="connector.statusEndpoint" placeholder="http://127.0.0.1:9090/status" /></label>
+              <label>Process mode
+                <select v-model="connector.processMode">
+                  <option value="">未声明</option>
+                  <option value="external">external</option>
+                  <option value="companion-managed">companion-managed</option>
+                </select>
+              </label>
+              <label>Capabilities<input v-model="connector.capabilities" placeholder="text.inbound, text.outbound" /></label>
+            </div>
+          </div>
+        </details>
       </article>
 
       <article class="card">

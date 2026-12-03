@@ -381,7 +381,9 @@ GET /api/connectors/status
   - processState / startupFailure；
   - capabilities。
 - 不返回 connector 原始 body 中的 secret 字段；
-- PWA Gateway 页面显示每个 connector 的 ready / platform / SHE 状态。
+- PWA Gateway 页面显示每个 connector 的 ready / platform / SHE 状态；
+- PWA 支持新增/编辑/删除 connector registry 条目并 PUT 保存；
+- Operational Health 增加 `connectors` 检查项和 total/enabled/ready/unreachable 组件计数。
 
 这与 feishu4dsh v0.24.0 的 `/status` 契约对齐。
 

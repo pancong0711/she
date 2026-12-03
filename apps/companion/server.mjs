@@ -676,16 +676,17 @@ async function operationalHealthStatus() {
   const credentialCount = Array.isArray(credentialsResult) ? credentialsResult.length : null
   if (!Array.isArray(credentialsResult)) errors.push(`credentials: ${credentialsResult instanceof Error ? credentialsResult.message : String(credentialsResult)}`)
 
-  const [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult] = await Promise.allSettled([
+  const [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult, connectorsResult] = await Promise.allSettled([
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/health') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/snapshot') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/agents') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/status') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/capabilities') : Promise.reject(new Error('control plane unreachable')),
     brokerProbe.reachable === true ? requestBrokerJson('GET', '/v1/sandboxes') : Promise.reject(new Error('broker unreachable')),
+    connectorStatuses(connectorsPath),
   ])
-  const values = [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult]
-  const labels = ['control health', 'control snapshot', 'agents', 'model proxy status', 'model proxy capabilities', 'sandboxes']
+  const values = [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult, connectorsResult]
+  const labels = ['control health', 'control snapshot', 'agents', 'model proxy status', 'model proxy capabilities', 'sandboxes', 'connectors']
   for (let index = 0; index < values.length; index += 1) {
     const result = values[index]
     if (result.status === 'rejected') errors.push(`${labels[index]}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`)
@@ -710,6 +711,7 @@ async function operationalHealthStatus() {
     sandboxes: sandboxesResult.status === 'fulfilled' && Array.isArray(sandboxesResult.value) ? sandboxesResult.value : [],
     agents: agentsResult.status === 'fulfilled' && Array.isArray(agentsResult.value) ? agentsResult.value : [],
     tasks: snapshotResult.status === 'fulfilled' && Array.isArray(snapshotResult.value?.tasks) ? snapshotResult.value.tasks : [],
+    connectors: connectorsResult.status === 'fulfilled' && Array.isArray(connectorsResult.value?.connectors) ? connectorsResult.value.connectors : [],
     errors,
   })
 }

@@ -218,6 +218,7 @@ notices:check             ✓
 - [x] clarification 保留同 Task
 - [x] secret 不进入 mailbox
 - [x] 审计事件
+- [x] connector `/status` 聚合与 PWA registry 编辑
 - [ ] agent-facing clarify tool
 - [ ] PWA mailbox timeline
 - [ ] multi-process agent turn lease

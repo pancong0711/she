@@ -8,6 +8,7 @@ const ROUTES = Object.freeze({
   sandboxes: '#/sandboxes',
   agents: '#/agents',
   tasks: '#/tasks',
+  gateway: '#/gateway',
 })
 
 function aggregateStatus(checks) {
@@ -37,6 +38,7 @@ export function buildOperationalHealth(input) {
   const sandboxes = Array.isArray(input?.sandboxes) ? input.sandboxes : []
   const agents = Array.isArray(input?.agents) ? input.agents : []
   const tasks = Array.isArray(input?.tasks) ? input.tasks : []
+  const connectors = Array.isArray(input?.connectors) ? input.connectors : []
   const health = input?.controlHealth ?? null
   const errors = Array.isArray(input?.errors) ? input.errors.filter(value => typeof value === 'string' && value !== '') : []
 
@@ -141,6 +143,21 @@ export function buildOperationalHealth(input) {
     target: 'agents',
   }))
 
+  const enabledConnectors = connectors.filter(connector => connector?.enabled !== false)
+  const readyConnectors = enabledConnectors.filter(connector => connector?.ready === true)
+  const unreachableConnectors = enabledConnectors.filter(connector => connector?.reachable === false)
+  checks.push(check({
+    id: 'connectors',
+    label: 'Connectors',
+    status: enabledConnectors.length === 0 ? 'warn' : unreachableConnectors.length > 0 || readyConnectors.length !== enabledConnectors.length ? 'warn' : 'ok',
+    detail: enabledConnectors.length === 0
+      ? '还没有启用的 connector'
+      : `${String(readyConnectors.length)}/${String(enabledConnectors.length)} ready`
+        + (unreachableConnectors.length === 0 ? '' : ` · ${String(unreachableConnectors.length)} unreachable`),
+    remediation: '打开 Gateway 检查 connector registry、loopback status endpoint、平台连接与 SHE gateway 能力。',
+    target: 'gateway',
+  }))
+
   const failedTasks = tasks.filter(task => task?.status === 'failed' || task?.status === 'needs_attention')
   const runningTasks = tasks.filter(task => ['dispatching', 'submitted', 'running'].includes(task?.status))
   checks.push(check({
@@ -218,6 +235,12 @@ export function buildOperationalHealth(input) {
         total: tasks.length,
         running: runningTasks.length,
         attention: failedTasks.length,
+      },
+      connectors: {
+        total: connectors.length,
+        enabled: enabledConnectors.length,
+        ready: readyConnectors.length,
+        unreachable: unreachableConnectors.length,
       },
     },
     ...(reportedErrors.length === 0 ? {} : { errors: reportedErrors }),

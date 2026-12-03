@@ -125,6 +125,10 @@ export interface ConnectorStatusesView {
   readonly connectors: readonly ConnectorStatusView[]
 }
 
+export async function saveConnectors(input: ConnectorRegistryView): Promise<ConnectorRegistryView> {
+  return await mutateResult<ConnectorRegistryView>('PUT', '/v1/connectors', input)
+}
+
 export async function loadConnectorStatuses(signal?: AbortSignal): Promise<ConnectorStatusesView> {
   const response = await fetch(`${apiBase()}/api/connectors/status`, {
     headers: { accept: 'application/json' },
