@@ -1,6 +1,10 @@
 {
   "name": "@she/companion",
+<<<<<<< HEAD
   "version": "0.7.76-dev.1",
+=======
+  "version": "0.7.75",
+>>>>>>> origin/integration/feishu-secretary-dsh
   "license": "MIT",
   "private": true,
   "type": "module",
