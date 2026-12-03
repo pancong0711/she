@@ -40,8 +40,14 @@ export interface SandboxWelcome extends ProtocolWelcome {
   readonly capabilities: CapabilitySet
 }
 
+/**
+ * @deprecated Legacy metadata only. It does not participate in sandbox
+ * routing, lifecycle, or capability checks. New clients should not ask users
+ * to choose it; the PWA sends `utility` until protocol v2 removes the field.
+ */
 export type SandboxRole = 'standalone' | 'main' | 'worker' | 'observer' | 'utility'
-export type SandboxNetworkMode = 'none' | 'egress' | 'model-proxy'
+export type SandboxAgentRole = 'secretary' | 'worker' | 'custom'
+export type SandboxNetworkMode = 'none' | 'egress' | 'egress-proxy' | 'model-proxy'
 export type SandboxStatus = 'pending' | 'running' | 'stopped' | 'failed' | 'destroyed' | 'unknown'
 
 export interface SandboxResources {
@@ -76,6 +82,8 @@ export interface SandboxModelProxySpec {
   readonly provider: string
   readonly credentialId: string
   readonly upstreamBaseUrl: string
+  /** Absolute path prefixes the sandbox may call through the credential proxy. */
+  readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
   /** Non-secret headers injected into upstream provider requests. */
   readonly upstreamHeaders?: Readonly<Record<string, string>>
@@ -158,7 +166,10 @@ export interface SandboxAgentRuntimeView {
 
 export interface SandboxSpec {
   readonly name: string
+  /** @deprecated Legacy protocol v1 compatibility field; defaults to `utility` in SHE-managed clients. */
   readonly role: SandboxRole
+  /** SHE-level agent role; sandbox role remains deprecated execution metadata. */
+  readonly agentRole?: SandboxAgentRole
   readonly agentId: string
   readonly image: string
   readonly networkMode: SandboxNetworkMode
@@ -229,7 +240,10 @@ export type SandboxImagePullEvent =
 
 export interface SandboxView {
   readonly name: string
+  /** @deprecated Legacy metadata retained for registry compatibility; not shown in the PWA. */
   readonly role: SandboxRole
+  /** SHE-level agent role; sandbox role remains deprecated execution metadata. */
+  readonly agentRole?: SandboxAgentRole
   readonly agentId: string
   readonly status: SandboxStatus
   /** Declared network boundary of the sandbox. */

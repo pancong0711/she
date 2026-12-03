@@ -3,7 +3,11 @@
 import type {
   AgentSessionRepository,
   ArtifactRepository,
+  Clock,
+  CommunicationMessage,
+  CommunicationRepository,
   EventStore,
+  IdGenerator,
   LeaseRepository,
   TaskRepository,
   TaskRequestStore,
@@ -15,6 +19,7 @@ import { TASK_TERMINAL_STATUSES } from '@she/core'
 import type {
   ArtifactListItem,
   CancelTaskRequest,
+  ClarifyTaskRequest,
   GatewayTaskSnapshot,
   RetryTaskRequest,
   SubmitTaskResponse,
@@ -33,6 +38,9 @@ export interface TaskLifecycleDeps {
   readonly leases: LeaseRepository
   readonly requests: TaskRequestStore
   readonly events: EventStore
+  readonly communications: CommunicationRepository
+  readonly ids: IdGenerator
+  readonly clock: Clock
   readonly cancelRunningTask?: (taskId: string, reason: string) => void
   readonly unitOfWork?: UnitOfWork
 }
@@ -114,6 +122,76 @@ export class TaskLifecycleService {
     const detail = await this.get(taskId)
     if (detail === undefined) throw new TopicManagementError('not_found', `task disappeared after cancel: ${taskId}`)
     return detail
+    })
+  }
+
+  async clarify(taskId: string, input: ClarifyTaskRequest): Promise<TaskDetailView> {
+    return await this.atomic(async () => {
+      const task = await this.deps.tasks.get(taskId)
+      if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
+      if (task.status !== 'needs_attention') {
+        throw new TopicManagementError('conflict', `only needs_attention tasks can be clarified; current status is ${task.status}`)
+      }
+      if (task.agentId === undefined || task.agentId.trim() === '') {
+        throw new TopicManagementError('conflict', `task ${taskId} has no worker agent`)
+      }
+      const text = input.text.trim()
+      if (text === '') throw new TopicManagementError('invalid_request', 'clarification text must not be empty')
+      const original = await this.deps.requests.get(task.id)
+      if (original === undefined || original.trim() === '') {
+        throw new TopicManagementError('conflict', 'original task request is no longer retained; cannot clarify')
+      }
+      const now = this.deps.clock.now()
+      const communicationId = this.deps.ids.next('communication')
+      const message: CommunicationMessage = {
+        id: communicationId,
+        schema: 1,
+        kind: 'task.clarification',
+        deliveryClass: 'task',
+        sender: {
+          role: 'secretary',
+          ...(task.createdByAgentId === undefined ? {} : { agentId: task.createdByAgentId }),
+        },
+        recipient: {
+          role: 'worker',
+          agentId: task.agentId,
+          ...(task.agentSessionId === null ? {} : { sessionId: task.agentSessionId }),
+        },
+        correlation: {
+          topicId: task.topicId,
+          taskId: task.id,
+          threadId: `task:${task.id}`,
+          ...(task.lastReportMessageId === null ? {} : { parentMessageId: task.lastReportMessageId }),
+        },
+        idempotencyKey: input.requestId?.trim() || `task-clarification:${task.id}:${now.toString(36)}`,
+        priority: 'high',
+        payload: { type: 'text', text },
+        createdAt: now,
+        state: 'queued',
+        attempt: 0,
+      }
+      await this.deps.communications.save(message)
+      await this.deps.events.append([{
+        eventId: this.deps.ids.next('event'),
+        aggregateType: 'communication',
+        aggregateId: message.id,
+        type: 'communication.enqueued',
+        occurredAt: now,
+        payload: {
+          communicationId: message.id,
+          kind: message.kind,
+          deliveryClass: message.deliveryClass,
+          ...(task.createdByAgentId === undefined ? {} : { senderAgentId: task.createdByAgentId }),
+          recipientAgentId: task.agentId,
+          taskId: task.id,
+          topicId: task.topicId,
+        },
+      }])
+      await this.deps.requests.put(task.id, `${original.trimEnd()}\n\n[SHE task clarification]\n${text}`)
+      await this.deps.commands.transitionTask(task, 'queued', 'secretary_clarification', { finishedAt: null })
+      const detail = await this.get(taskId)
+      if (detail === undefined) throw new TopicManagementError('not_found', `task disappeared after clarification: ${taskId}`)
+      return detail
     })
   }
 

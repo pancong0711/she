@@ -358,4 +358,70 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     `,
   },
 
+  {
+    version: 8,
+    name: 'connector identity and durable communications',
+    sql: `
+      ALTER TABLE conversation_bindings ADD COLUMN connector_id TEXT;
+
+      ALTER TABLE tasks ADD COLUMN origin_message_id TEXT;
+      ALTER TABLE tasks ADD COLUMN created_by_agent_id TEXT;
+      ALTER TABLE tasks ADD COLUMN last_report_message_id TEXT;
+
+      CREATE TABLE IF NOT EXISTS communication_messages (
+        id TEXT PRIMARY KEY,
+        schema INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        delivery_class TEXT NOT NULL,
+        owner_id TEXT,
+        tenant_id TEXT,
+        sender_agent_id TEXT,
+        sender_session_id TEXT,
+        sender_role TEXT NOT NULL,
+        sender_principal_id TEXT,
+        recipient_agent_id TEXT,
+        recipient_session_id TEXT,
+        recipient_role TEXT NOT NULL,
+        topic_id TEXT,
+        task_id TEXT,
+        thread_id TEXT,
+        parent_message_id TEXT,
+        idempotency_key TEXT NOT NULL,
+        priority TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        attachment_refs_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER,
+        state TEXT NOT NULL,
+        attempt INTEGER NOT NULL,
+        last_error TEXT,
+        delivered_at INTEGER,
+        acked_at INTEGER
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_communication_idempotency
+        ON communication_messages(idempotency_key);
+      CREATE INDEX IF NOT EXISTS idx_communication_recipient_state
+        ON communication_messages(recipient_agent_id, state, priority, created_at);
+      CREATE INDEX IF NOT EXISTS idx_communication_task
+        ON communication_messages(task_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_communication_topic
+        ON communication_messages(topic_id, created_at);
+    `,
+  },
+  {
+    version: 9,
+    name: 'task requester session for communication delivery',
+    sql: `
+      ALTER TABLE tasks ADD COLUMN created_by_agent_session_id TEXT;
+    `,
+  },
+  {
+    version: 10,
+    name: 'communication claim recovery timestamp',
+    sql: `
+      ALTER TABLE communication_messages ADD COLUMN claimed_at INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_communication_claimed
+        ON communication_messages(state, claimed_at);
+    `,
+  },
 ]

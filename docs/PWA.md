@@ -209,9 +209,9 @@ SHE_TOKEN_FILE
   - 勾选服务，配置 new/reuse workspace、`/legacy` 只读和凭据目录只读挂载；
   - dry-run 计划、根目录阻断、实时迁移 job 与历史记录；
 - Sandboxes：
-  - 新建 sandbox 表单（名称/角色/镜像/网络/命令/资源）；
+  - 新建 sandbox 表单（名称/镜像/网络/命令/资源；旧 role 元数据不再展示）；
   - 通过 `/broker/v1/*` 代理访问 sandbox broker；
-  - list/status/role/agent/image；
+  - list/status/agent/image（role 仅为兼容元数据）；
   - 按需加载 CPU/memory/PIDs stats；
   - broker 离线时显示启动提示；
 - Packages：
@@ -248,7 +248,10 @@ SHE_TOKEN_FILE
 - 构建 PWA / 构建 TypeScript 包 / 运行测试等源码开发工具收进“开发者工具”折叠区。
 - Gateway：
   - control-plane gateway.v1 状态；
-  - feishu4dsh loopback health URL 配置与连接状态；
+  - feishu4dsh Connector 安装、自动分配 connectorId/端口/env 文件；
+  - PWA 内填写 Feishu App ID/Secret、保存并启动 Connector；
+  - Connector 进程、飞书连接、SHE 连接和 readiness 聚合；
+  - Secretary 默认 Agent 与 connector-scoped 路由；
   - secret boundary 说明。
 
 ## 4.1 PWA build 与 companion 版本
@@ -331,9 +334,10 @@ PWA host：
 
 ### T6.7 Gateway
 
-- Feishu 配置；
-- 连接状态；
-- capability 展示；
+- 添加飞书 Connector 并自动解决 id/端口/env 文件冲突；
+- PWA 内配置 App ID/Secret，不依赖 terminal；
+- 启动/重启/停止与日志；
+- Connector、Feishu、SHE、Secretary 路由状态；
 - 不向 agent 暴露 secret。
 
 ## 6.1 导航行为

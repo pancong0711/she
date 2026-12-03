@@ -101,6 +101,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 |---|---|---|---|---|
 | OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | Chat/Task routable + model discovery + session resume |
 | dsh | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（headless one-shot；无原生 session resume） |
+| **dsh + Web Service（Secretary/Worker 推荐）** | `@deepseek-ai/dsh` + `dsh-web-service@0.8.1` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（HTTP + SSE；cancel/resume/model discovery；创建时同装 pnpm 与 web profile） |
 | Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
 | Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
 | Kimi Code | `@moonshot-ai/kimi-code` | `2.8.1` | `kimi` | install-only |
@@ -108,7 +109,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 | ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
 
 > `install-only` 表示只完成 npm 安装与二进制验证，**不等于**进入 SHE Agent Registry。
-> 目前 OpenCode 使用 HTTP runtime；Qwen Code 使用 command runtime（headless stream-json + session resume）；dsh 使用 command runtime（headless one-shot）。其他 agent 的 Chat/Task adapter 仍需单独实现。
+> 目前 OpenCode 使用 HTTP runtime；Qwen Code 使用 command runtime（headless stream-json + session resume）；dsh 保留 command runtime（headless one-shot），并新增 `dsh + Web Service` HTTP runtime 作为 secretary/worker 推荐 recipe。其他 agent 的 Chat/Task adapter 仍需单独实现。
 
 安装命令只在容器内执行，并写入可写 bind mount：
 
@@ -248,7 +249,7 @@ apps/control-plane/src/agent-runtime/qwen-code-driver.ts
   Qwen Code command runtime + broker exec diagnostics
 
 apps/control-plane/src/agent-runtime/dsh-driver.ts
-  dsh headless one-shot command runtime
+  dsh headless command runtime + dsh-web-service HTTP/SSE runtime
 ```
 
 新增 agent 时应新增 driver 与 recipe，而不是继续在 manager 中增加大段 `if (kind === ...)`。
@@ -256,7 +257,7 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 ## 8. 验收
 
 - [x] Node full / Ubuntu / slim / Alpine 的 shell/工具差异有文档；
-- [x] 七种 agent/bridge 的固定版本 recipe 与 sandbox exec；
+- [x] 八种 agent/bridge recipe 与 sandbox exec；
 - [x] recipe capability 标签：chat-routable / install-only / bridge-only；
 - [x] 安装到 `/home/agent/.local`，不写只读 rootfs；
 - [x] PWA 创建时选择 recipe、卡片内安装/验证/执行命令；
@@ -264,7 +265,9 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 - [x] Qwen Code command-mode AgentRuntimeDriver（headless stream-json / --session-id / --resume）；
 - [ ] Qwen Code model discovery 和 auth 配置向导；
 - [x] dsh command-mode AgentRuntimeDriver（headless one-shot）；
-- [ ] dsh SDK/ACP long-lived session transport；
+- [x] dsh-web-service HTTP/SSE runtime（Sandbox 创建时同装 dsh + pnpm + dsh-web-service；secretary/worker 推荐）；
+- [x] sandbox 内 dsh web + UDS tunnel + model-proxy 的假 upstream E2E 闭环；
+- [ ] dsh SDK/ACP 持久 stdio transport 与更多交互能力；
 - [ ] Hermes ACP process transport；
 - [ ] Kimi Code / ZCode AgentRuntimeDriver；
 - [ ] 新增 recipe 不需要修改 broker 核心逻辑；

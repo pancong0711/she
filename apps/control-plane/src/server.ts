@@ -74,6 +74,9 @@ import { handleArtifactRoutes } from './routes/artifacts.js'
 import { handleEventInspectorRoutes } from './routes/events.js'
 import { handleGatewayRoutes } from './routes/gateway.js'
 import { handleScheduleRoutes } from './routes/schedules.js'
+import { handleSecretaryRouteRoutes, type SecretaryRouteHandlers } from './routes/secretary-routes.js'
+import { handleConnectorRoutes, type ConnectorRouteHandlers } from './routes/connectors.js'
+import { handleCommunicationRoutes, type CommunicationRouteHandlers } from './routes/communications.js'
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
 
@@ -111,6 +114,7 @@ export interface AgentTaskManagementHandlers {
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
   retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
+  clarifyTask(taskId: string, input: import('@she/protocol').ClarifyTaskRequest): Promise<TaskDetailView>
   submitTask(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
   listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
   getSessionTranscript?(sessionId: string, limit?: number): Promise<SessionTranscriptView | undefined>
@@ -143,6 +147,9 @@ export interface ControlPlaneServerOptions {
   readonly handlers: ControlPlaneHandlers
   readonly topics?: TopicQueryHandlers
   readonly agentTasks?: AgentTaskManagementHandlers
+  readonly secretaryRoutes?: SecretaryRouteHandlers
+  readonly connectors?: ConnectorRouteHandlers
+  readonly communications?: CommunicationRouteHandlers
   readonly schedules?: ScheduleManagementHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
@@ -218,7 +225,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       taskId: string
       topicId: string
       from: string
-      to: string
+      to: 'queued' | 'dispatching' | 'submitted' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'needs_attention' | 'cancelled'
       reason?: string
       agentSessionId?: string
       error?: { code: string; message: string; retryable?: boolean }
@@ -237,6 +244,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       }
     }
     if (payload.to === 'failed' || payload.to === 'needs_attention' || payload.to === 'interrupted' || payload.to === 'cancelled') {
+      const outcome = payload.to
       const error = payload.error === undefined
         ? sheError(payload.to === 'cancelled' ? 'cancelled' : 'internal', payload.reason ?? `task ${payload.to}`, {
             retryable: payload.to === 'failed' || payload.to === 'needs_attention',
@@ -253,6 +261,8 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           type: 'task.failed',
           taskId: payload.taskId,
           topicId: payload.topicId,
+          outcome,
+          terminal: outcome !== 'needs_attention',
           error,
         },
       }
@@ -374,9 +384,12 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
     const payload = event.payload as {
       artifactId: string
       taskId: string
+      topicId?: string
       kind: 'report' | 'output' | 'diff'
       fileName: string
       bytes: number
+      caption?: string
+      final?: boolean
     }
     return {
       type: 'task',
@@ -384,12 +397,15 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         ...base,
         type: 'artifact.created',
         taskId: payload.taskId,
-        topicId: '',
+        topicId: payload.topicId ?? '',
         artifact: {
           id: payload.artifactId,
           fileName: payload.fileName,
           bytes: payload.bytes,
           taskId: payload.taskId,
+          kind: payload.kind,
+          final: payload.final ?? payload.kind === 'report',
+          ...(payload.caption === undefined ? {} : { caption: payload.caption }),
         },
       },
     }
@@ -412,6 +428,9 @@ export class ControlPlaneServer {
   private readonly handlers: ControlPlaneHandlers
   private readonly topics: TopicQueryHandlers | undefined
   private readonly agentTasks: AgentTaskManagementHandlers | undefined
+  private readonly secretaryRoutes: SecretaryRouteHandlers | undefined
+  private readonly connectors: ConnectorRouteHandlers | undefined
+  private readonly communications: CommunicationRouteHandlers | undefined
   private readonly schedules: ScheduleManagementHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
@@ -448,6 +467,9 @@ export class ControlPlaneServer {
     this.handlers = options.handlers
     this.topics = options.topics
     this.agentTasks = options.agentTasks
+    this.secretaryRoutes = options.secretaryRoutes
+    this.connectors = options.connectors
+    this.communications = options.communications
     this.schedules = options.schedules
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
@@ -533,6 +555,9 @@ export class ControlPlaneServer {
         readJson: () => this.readJson(request),
       }
       if (await handleTopicRoutes(routeContext, this.topics)) return
+      if (await handleSecretaryRouteRoutes(routeContext, this.secretaryRoutes)) return
+      if (await handleConnectorRoutes(routeContext, this.connectors)) return
+      if (await handleCommunicationRoutes(routeContext, this.communications)) return
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return

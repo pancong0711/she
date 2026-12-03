@@ -56,7 +56,7 @@ artifacts/packages/
 feishu4dsh 侧可以使用：
 
 ```sh
-pnpm add /tmp/she-packages/she-protocol-0.1.1.tgz
+pnpm add /tmp/she-packages/she-protocol-0.1.2.tgz
 pnpm add /tmp/she-packages/she-client-0.1.2.tgz
 # 可选
 pnpm add /tmp/she-packages/she-gateway-sdk-0.1.1.tgz
@@ -117,10 +117,12 @@ wire protocol  gateway.v1
 
 ```ts
 GATEWAY_V1_FIXTURES
+GATEWAY_TASK_PROGRESS_STAGES_V1
 GATEWAY_V1_COMMAND_REQUEST
 GATEWAY_V1_COMMAND_RESULT
 GATEWAY_V1_RENDER_INTENTS
 GATEWAY_V1_TASK_EVENT
+GATEWAY_V1_TASK_EVENTS
 GATEWAY_V1_SERVER_EVENT
 ```
 

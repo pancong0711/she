@@ -85,6 +85,83 @@ describe('SheCommandService', () => {
     expect((await tasks.get(taskId))?.status).toBe('cancelled')
   })
 
+  it('routes gateway messages through the explicit secretary resolver and preferred submitter', async () => {
+    const clock = new SystemClock()
+    const events = new InMemoryEventStore()
+    const tasks = new InMemoryTaskRepository()
+    const commands = new TaskService({
+      clock,
+      ids: new SequentialIdGenerator(),
+      topics: new InMemoryTopicRepository(),
+      tasks,
+      artifacts: new InMemoryArtifactRepository(),
+      requests: new InMemoryTaskRequestStore(),
+      events,
+    })
+    const seen: Array<{ agentId?: string; workspaceKey?: string; text: string }> = []
+    const service = new SheCommandService({
+      commands,
+      tasks,
+      events,
+      clock,
+      resolveMessageRoute: () => ({
+        agentId: 'sandbox:secretary-a:opencode',
+        workspaceKey: 'tenant-a',
+        routeId: 'route-a',
+      }),
+      submitMessage: async (message, route) => {
+        seen.push({
+          ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+          ...(route.workspaceKey === undefined ? {} : { workspaceKey: route.workspaceKey }),
+          text: message.text,
+        })
+        return { taskId: 'task-routed', topicId: 'topic-routed' }
+      },
+    })
+    const result = await service.message(createMessage('hello secretary'))
+    expect(result).toEqual({
+      accepted: true,
+      requestId: 'req-message',
+      taskId: 'task-routed',
+      topicId: 'topic-routed',
+    })
+    expect(seen).toEqual([{
+      agentId: 'sandbox:secretary-a:opencode',
+      workspaceKey: 'tenant-a',
+      text: 'hello secretary',
+    }])
+  })
+
+  it('applies the connector-bound agent to /submit write commands', async () => {
+    const clock = new SystemClock()
+    const events = new InMemoryEventStore()
+    const tasks = new InMemoryTaskRepository()
+    const commands = new TaskService({
+      clock,
+      ids: new SequentialIdGenerator(),
+      topics: new InMemoryTopicRepository(),
+      tasks,
+      artifacts: new InMemoryArtifactRepository(),
+      requests: new InMemoryTaskRequestStore(),
+      events,
+    })
+    const service = new SheCommandService({
+      commands,
+      tasks,
+      events,
+      clock,
+      resolveCommandRoute: () => ({
+        agentId: 'sandbox:sbx-secretary:dsh',
+        routeId: 'connector:feishu-owner',
+      }),
+    })
+    const submitted = await service.command(createCommand('/submit connector-bound task', 'req-connector-submit'))
+    expect(submitted.accepted).toBe(true)
+    expect(await tasks.get(submitted.taskId!)).toMatchObject({
+      agentId: 'sandbox:sbx-secretary:dsh',
+    })
+  })
+
   it('accepts ordinary messages, deduplicates idempotency keys and routes conversations to topics', async () => {
     const { service, tasks } = createService()
     const first = await service.message({ ...createMessage('implement feature'), idempotencyKey: 'feishu:message:m1' })
@@ -129,6 +206,7 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.modelProxySocketPath).toBe('/srv/she/run/model-proxy.sock')
     expect(defaults.modelProxyCapabilitiesPath).toBe('/srv/she/state/model-proxy/capabilities.json')
     expect(defaults.modelProxyPriceTablePath).toBe('/srv/she/state/model-proxy/prices.json')
+    expect(defaults.secretaryRoutesPath).toBe('/srv/she/config/secretary-routes.json')
 
     const longHome = resolveControlPlaneConfig({ SHE_HOME: `/srv/${'x'.repeat(180)}` })
     expect(Buffer.byteLength(longHome.socketPath, 'utf8')).toBeLessThanOrEqual(100)

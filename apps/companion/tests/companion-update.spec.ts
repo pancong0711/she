@@ -28,7 +28,10 @@ describe('companion update helpers', () => {
       bundle: { file: 'she-companion-0.3.0.tar.gz', sha256: 'a'.repeat(64) },
     }
     expect(validateCompanionManifest(manifest)).toBe(manifest)
+    expect(validateCompanionManifest({ ...manifest, channel: 'dev', buildId: 123, commit: 'a'.repeat(40) })).toMatchObject({ channel: 'dev', buildId: 123 })
     expect(() => validateCompanionManifest({ ...manifest, schema: 2 })).toThrow(/invalid/)
+    expect(() => validateCompanionManifest({ ...manifest, channel: 'nightly' })).toThrow(/channel/)
+    expect(() => validateCompanionManifest({ ...manifest, buildId: -1 })).toThrow(/buildId/)
   })
 
   it('uses absolute release asset URLs instead of the Pages channel directory', () => {
@@ -60,6 +63,10 @@ describe('companion update helpers', () => {
       .toContain('github.com/pancong0711/she')
     expect(validateCompanionManifestUrl('https://pancong0711.github.io/she/companion-release-manifest.json'))
       .toBe('https://pancong0711.github.io/she/companion-release-manifest.json')
+    expect(validateCompanionManifestUrl('https://pancong0711.github.io/she/dev/companion-release-manifest.json'))
+      .toBe('https://pancong0711.github.io/she/dev/companion-release-manifest.json')
+    expect(validateCompanionManifestUrl('http://127.0.0.1:9099/companion/companion-release-manifest.json'))
+      .toBe('http://127.0.0.1:9099/companion/companion-release-manifest.json')
     expect(() => validateCompanionManifestUrl('https://example.com/manifest.json')).toThrow(/github.com/)
     expect(() => validateCompanionManifestUrl('https://github.com/other/repo/releases/download/x/y')).toThrow(/SHE/)
   })

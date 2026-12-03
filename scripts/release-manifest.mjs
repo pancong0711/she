@@ -27,6 +27,11 @@ async function sha256(path) {
 
 const args = parseArgs(process.argv.slice(2))
 const repoRoot = resolve(args.root ?? process.cwd())
+const channel = String(args.channel ?? 'stable').trim()
+if (!['stable', 'dev', 'preview'].includes(channel)) throw new Error('release channel must be stable, dev or preview')
+const buildIdRaw = args['build-id']
+const buildId = buildIdRaw === undefined ? undefined : Number(buildIdRaw)
+if (buildId !== undefined && (!Number.isSafeInteger(buildId) || buildId < 0)) throw new Error('--build-id must be a non-negative safe integer')
 const packageJson = JSON.parse(await readFile(resolve(repoRoot, 'apps/control-plane/package.json'), 'utf8'))
 const commit = args.commit ?? (await execFileAsync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'])).stdout.trim()
 const releaseTag = String(args['release-tag'] ?? `v${packageJson.version}-core.1`)
@@ -44,6 +49,8 @@ const manifest = {
   schema: 1,
   name: 'she',
   version: packageJson.version,
+  channel,
+  ...(buildId === undefined ? {} : { buildId }),
   commit,
   generatedAt: new Date().toISOString(),
   protocols: {

@@ -1,0 +1,182 @@
+/** Companion-managed connector process lifecycle. Never reads connector secret files. */
+
+import { spawn } from 'node:child_process'
+import { stat } from 'node:fs/promises'
+import { readConnectorRegistry } from './connectors.mjs'
+
+export function resolveConnectorLaunch(connector) {
+  if (connector.processMode !== 'companion-managed') {
+    throw new Error(`connector ${connector.id} is not companion-managed`)
+  }
+  const command = connector.channel === 'feishu'
+    ? 'feishu4dsh-gateway'
+    : connector.channel === 'dingtalk'
+      ? 'dingtalk4dsh-gateway'
+      : undefined
+  if (command === undefined) throw new Error(`no companion-managed connector launcher for channel: ${connector.channel}`)
+  if (connector.envFile === undefined || connector.envFile === '') {
+    throw new Error(`connector ${connector.id} requires envFile for companion-managed mode`)
+  }
+  if (!connector.envFile.startsWith('/')) throw new Error(`connector ${connector.id} envFile must be an absolute path`)
+  return { command, args: ['--env-file', connector.envFile], envFile: connector.envFile }
+}
+
+function connectorRestartPolicy(record) {
+  return record?.restartPolicy === 'on-failure' ? 'on-failure' : 'never'
+}
+
+function redactLogLine(line) {
+  return String(line)
+    .replace(/((?:secret|token|password|authorization|api[_-]?key)\s*[=:]\s*)\S+/gi, '$1[redacted]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+/gi, 'Bearer [redacted]')
+}
+
+export class ConnectorProcessManager {
+  constructor(options) {
+    this.registryPath = options.registryPath
+    this.env = options.env ?? process.env
+    this.spawnImpl = options.spawnImpl ?? spawn
+    this.now = options.now ?? Date.now
+    this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000
+    this.setTimeoutImpl = options.setTimeoutImpl ?? setTimeout
+    this.clearTimeoutImpl = options.clearTimeoutImpl ?? clearTimeout
+    this.records = new Map()
+  }
+
+  async connector(id) {
+    const registry = await readConnectorRegistry(this.registryPath)
+    const connector = registry.connectors.find(item => item.id === id)
+    if (connector === undefined) throw new Error(`connector not found: ${id}`)
+    return connector
+  }
+
+  async assertEnvFile(path) {
+    let info
+    try {
+      info = await stat(path)
+    } catch (error) {
+      throw new Error(`connector envFile is not readable: ${path}${error?.code === 'ENOENT' ? ' (ENOENT)' : ''}；请先在 PWA Gateway 页面填写该 Connector 的凭据并点击“保存并启动”`)
+    }
+    if (!info.isFile()) throw new Error(`connector envFile is not a regular file: ${path}`)
+    if ((info.mode & 0o777) !== 0o600 && (info.mode & 0o777) !== 0o400) {
+      throw new Error(`connector envFile must have mode 0600 or 0400: ${path}`)
+    }
+  }
+
+  status(id) {
+    const record = this.records.get(id)
+    if (record === undefined) {
+      return { id, running: false, pid: null, startedAt: null, lastExitCode: null, lastSignal: null, lastError: null, restartPolicy: 'never', restartScheduled: false, logs: [] }
+    }
+    return {
+      id,
+      running: record.child !== null,
+      pid: record.child?.pid ?? null,
+      startedAt: record.startedAt,
+      lastExitCode: record.lastExitCode,
+      lastSignal: record.lastSignal,
+      lastError: record.lastError,
+      restartPolicy: record.restartPolicy ?? connectorRestartPolicy(record),
+      restartScheduled: record.restartTimer !== undefined,
+      logs: record.logs.slice(-80),
+    }
+  }
+
+  async start(id) {
+    const connector = await this.connector(id)
+    const launch = resolveConnectorLaunch(connector)
+    await this.assertEnvFile(launch.envFile)
+    const current = this.records.get(id)
+    if (current?.child !== null && current !== undefined) return this.status(id)
+    const record = current ?? { child: null, startedAt: null, lastExitCode: null, lastSignal: null, lastError: null, logs: [] }
+    record.stopping = false
+    record.restartPolicy = connector.restartPolicy ?? 'never'
+    record.restartDelayMs = connector.restartDelayMs ?? 2_000
+    if (record.restartTimer !== undefined) {
+      this.clearTimeoutImpl(record.restartTimer)
+      record.restartTimer = undefined
+    }
+    this.records.set(id, record)
+    const child = this.spawnImpl(launch.command, launch.args, {
+      env: this.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      shell: false,
+    })
+    record.child = child
+    record.startedAt = this.now()
+    record.lastExitCode = null
+    record.lastSignal = null
+    record.lastError = null
+    const append = stream => chunk => {
+      for (const line of String(chunk).replace(/\r/g, '').split('\n')) {
+        if (line === '') continue
+        record.logs.push({ at: this.now(), stream, text: redactLogLine(line).slice(0, 2_000) })
+        while (record.logs.length > 200) record.logs.shift()
+      }
+    }
+    child.stdout?.on('data', append('stdout'))
+    child.stderr?.on('data', append('stderr'))
+    child.once?.('error', error => {
+      record.child = null
+      record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
+      record.logs.push({ at: this.now(), stream: 'system', text: record.lastError })
+    })
+    child.once?.('exit', (code, signal) => {
+      record.child = null
+      record.lastExitCode = typeof code === 'number' ? code : null
+      record.lastSignal = typeof signal === 'string' ? signal : null
+      if (record.lastExitCode !== null && record.lastExitCode !== 0) record.lastError = `connector exited with code ${String(record.lastExitCode)}`
+      else if (record.lastSignal !== null) record.lastError = `connector stopped by ${record.lastSignal}`
+      record.logs.push({ at: this.now(), stream: 'system', text: `exited code=${String(code)} signal=${String(signal)}` })
+      if (record.stopping !== true && record.restartPolicy === 'on-failure' && (code !== 0 || signal !== null)) {
+        record.restartTimer = this.setTimeoutImpl(() => {
+          record.restartTimer = undefined
+          void this.start(id).catch(error => {
+            record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
+          })
+        }, record.restartDelayMs ?? 2_000)
+        record.restartTimer?.unref?.()
+      }
+    })
+    return this.status(id)
+  }
+
+  async stop(id) {
+    const record = this.records.get(id)
+    if (record === undefined) return this.status(id)
+    record.stopping = true
+    if (record.restartTimer !== undefined) {
+      this.clearTimeoutImpl(record.restartTimer)
+      record.restartTimer = undefined
+    }
+    if (record.child === null) return this.status(id)
+    const child = record.child
+    await new Promise(resolvePromise => {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        resolvePromise()
+      }
+      child.once?.('exit', finish)
+      try { child.kill('SIGTERM') } catch { finish() }
+      const timer = setTimeout(() => {
+        try { child.kill('SIGKILL') } catch { /* already exited */ }
+        finish()
+      }, this.stopTimeoutMs)
+      timer.unref?.()
+    })
+    record.child = null
+    return this.status(id)
+  }
+
+  async restart(id) {
+    await this.stop(id)
+    return await this.start(id)
+  }
+
+  async stopAll() {
+    await Promise.all([...this.records.keys()].map(id => this.stop(id).catch(() => undefined)))
+  }
+}

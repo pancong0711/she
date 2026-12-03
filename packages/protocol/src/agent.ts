@@ -81,7 +81,7 @@ export interface AgentPromptRequest {
   readonly extensions?: ExtensionBag
 }
 
-export type AgentEventKind = 'text-delta' | 'reasoning-delta' | 'tool-call' | 'interaction-request' | 'usage' | 'turn-end' | 'error'
+export type AgentEventKind = 'text-delta' | 'reasoning-delta' | 'tool-call' | 'interaction-request' | 'usage' | 'task-report' | 'turn-end' | 'error'
 
 export interface AgentTextDeltaEvent {
   readonly kind: 'text-delta'
@@ -127,6 +127,15 @@ export interface AgentInteractionRequestEvent {
 
 export type AgentInteractionAnswer = Readonly<Record<string, string | readonly string[]>>
 
+/** Adapter-originated intermediate task report for the owning secretary. */
+export interface AgentTaskReportEvent {
+  readonly kind: 'task-report'
+  readonly reportKind: 'progress' | 'input-required' | 'blocked'
+  readonly summary: string
+  /** Stable id supplied by the adapter when one report is retried. */
+  readonly reportId?: string
+}
+
 export interface AgentUsageEvent {
   readonly kind: 'usage'
   readonly inputTokens?: number
@@ -151,6 +160,7 @@ export type AgentEvent =
   | AgentToolCallEvent
   | AgentInteractionRequestEvent
   | AgentUsageEvent
+  | AgentTaskReportEvent
   | AgentTurnEndEvent
   | AgentErrorEvent
 

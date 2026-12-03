@@ -5,7 +5,7 @@ import { SANDBOX_AGENT_RECIPES, sandboxAgentRecipeCatalog } from '../sandbox-age
 
 describe('sandbox agent recipes', () => {
   it('provides pinned recipes for the supported agents', () => {
-    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'zcode'])
+    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'dsh-web', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'zcode'])
     for (const item of SANDBOX_AGENT_RECIPES) {
       expect(item.packageName).not.toContain('latest')
       expect(item.version).toMatch(/^\d+\.\d+\.\d+/)
@@ -20,7 +20,8 @@ describe('sandbox agent recipes', () => {
       if (item.runtime === undefined) {
         expect(item.bootstrap.command[2]).toContain('exec sleep infinity')
       } else {
-        expect(item.bootstrap.command[2]).toContain(`exec ${item.runtime.command.join(' ')}`)
+        expect(item.bootstrap.command[2]).toContain('exec ')
+        expect(item.bootstrap.command[2]).toContain(item.runtime.command[0])
       }
     }
     const opencode = SANDBOX_AGENT_RECIPES.find(item => item.id === 'opencode')
@@ -36,6 +37,20 @@ describe('sandbox agent recipes', () => {
       runtime: { kind: 'dsh', mode: 'command' },
       modelProxySupport: { mode: 'managed-config' },
     })
+    expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-web')).toMatchObject({
+      capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
+      runtime: { kind: 'dsh', mode: 'http', containerPort: 4096, healthPath: '/api/v1/system/status' },
+      modelProxySupport: { mode: 'managed-config' },
+      auxiliaryPackages: [{ packageName: 'pnpm', version: '11.22.0' }],
+      dshPlugins: [{ packageName: 'dsh-web-service', version: '0.8.1', profile: 'web' }],
+    })
+    const dshWeb = SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-web')
+    expect(dshWeb?.recommendedResources).toEqual({ cpus: 2, memoryMb: 4096, pids: 1024 })
+    expect(dshWeb?.install.command[2]).toContain('--allow-scripts=@deepseek-ai/dsh,@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs')
+    expect(dshWeb?.install.command[2]).toContain('dsh plugin --profile web add dsh-web-service@0.8.1')
+    expect(dshWeb?.bootstrap.command[2]).toContain('exec \'sh\' \'-lc\'')
+    expect(dshWeb?.bootstrap.command[2]).toContain('exec dsh web --host \"$HOST_IP\" --port 4096 --no-open')
+    expect(dshWeb?.bootstrap.command[2]).toContain('cd /workspace;')
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'qwen')).toMatchObject({
       capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: true },
       runtime: { kind: 'qwen-code', mode: 'command' },
@@ -45,7 +60,7 @@ describe('sandbox agent recipes', () => {
 
   it('only exposes immutable catalog data', () => {
     const catalog = sandboxAgentRecipeCatalog()
-    expect(catalog).toHaveLength(7)
+    expect(catalog).toHaveLength(8)
     expect(catalog.find(item => item.id === 'opencode')?.knownVersions).toContain('2.4.2')
     expect(JSON.stringify(catalog)).not.toContain('password')
   })

@@ -133,6 +133,7 @@ export interface UpdateTopicRequest {
 
 export interface CreateConversationBindingRequest {
   readonly conversationKey: string
+  readonly connectorId?: string
   readonly channel?: string
   readonly externalChatId?: string
   readonly externalThreadId?: string
@@ -164,6 +165,8 @@ export interface AgentInstanceView {
   readonly health: AgentRuntimeHealthView
   /** Effective routing state. False can mean user-disabled or unhealthy. */
   readonly enabled: boolean
+  /** SHE-level role; absent for legacy host/sandbox registrations. */
+  readonly agentRole?: 'secretary' | 'worker' | 'custom'
   /** True only when the user explicitly disabled this Agent registration. */
   readonly disabledByUser?: boolean
   readonly version?: string
@@ -175,6 +178,49 @@ export interface AgentInstanceView {
 }
 
 /** Submit a task to an explicit agent/session target. */
+export interface CommunicationMessageView {
+  readonly id: string
+  readonly kind: string
+  readonly deliveryClass: string
+  readonly state: string
+  readonly priority: string
+  readonly createdAt: number
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly senderAgentId?: string
+  readonly recipientAgentId?: string
+  readonly summary?: string
+}
+
+export interface ConnectorInstanceView {
+  readonly id: string
+  readonly channel: string
+  readonly label: string
+  /**
+   * Dedicated SHE Agent bound to this connector. New connectors must set it;
+   * legacy registries may omit it until migrated.
+   */
+  readonly agentId?: string
+  /** Optional loopback connector status URL; secrets never belong here. */
+  readonly statusEndpoint?: string
+  readonly processMode?: 'companion-managed' | 'external'
+  /** Connector-owned 0600 env file path; companion passes only the path, never reads values. */
+  readonly envFile?: string
+  /** Companion-managed restart behavior. Defaults to never. */
+  readonly restartPolicy?: 'never' | 'on-failure'
+  /** Delay before an on-failure restart, bounded by companion. */
+  readonly restartDelayMs?: number
+  readonly capabilities: readonly string[]
+  readonly enabled: boolean
+  readonly version?: string
+  readonly updatedAt: number
+}
+
+export interface ConnectorRegistryView {
+  readonly schema: 1
+  readonly connectors: readonly ConnectorInstanceView[]
+}
+
 export interface SubmitTaskRequest {
   readonly request: string
   readonly topicId?: string
@@ -188,6 +234,8 @@ export interface SubmitTaskRequest {
   readonly idempotencyKey?: string
   /** Set by the scheduler so the generated task remains traceable to its schedule. */
   readonly scheduleId?: string
+  /** Internal task-tree link used when a secretary submits a worker task. */
+  readonly parentTaskId?: string
 }
 
 export interface UpdateAgentRegistrationRequest {
@@ -242,6 +290,12 @@ export interface TaskDetailView {
 
 export interface CancelTaskRequest {
   readonly reason?: string
+}
+
+export interface ClarifyTaskRequest {
+  readonly text: string
+  /** Optional idempotency key for a clarification retry. */
+  readonly requestId?: string
 }
 
 export interface RetryTaskRequest {

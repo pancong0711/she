@@ -156,12 +156,12 @@ defineProps<{
         <li>broker 是唯一调用 Docker runtime 的组件，agent 不直接接触 Docker socket。</li>
         <li>每个 sandbox 有独立 scratch/inbox/outbox/home/cache/logs；scratch 不是用户项目 workspace。</li>
         <li>sandbox 默认是空容器：镜像决定使用什么 shell、Node/npm、git/curl 和 agent runtime。</li>
-        <li>可在创建时选择 Agent recipe（OpenCode、dsh、Hermes、Pi、Kimi Code、Qwen Code、ZCode ACP bridge），或创建后在卡片中安装；安装写入可写的 /home/agent/.local。当前 OpenCode（HTTP）、Qwen Code（command/headless）和 dsh（command/headless one-shot）是可路由 Agent；其他 recipe 需要对应 AgentRuntimeDriver。</li>
+        <li>可在创建时选择 Agent recipe（OpenCode、dsh、dsh + Web Service、Hermes、Pi、Kimi Code、Qwen Code、ZCode ACP bridge），或创建后在卡片中安装；安装写入可写的 /home/agent/.local。当前 OpenCode（HTTP）、Qwen Code（command/headless）、dsh（command/headless one-shot）和 dsh + Web Service（HTTP/SSE，secretary/worker 推荐）是可路由 Agent；其他 recipe 需要对应 AgentRuntimeDriver。</li>
         <li>长期项目要绑定 Workspaces 页面授权的目录；worker 可以只用 inbox/outbox，不必拥有项目 workspace。</li>
         <li>每个 sandbox 卡片有“执行命令”入口，由 broker 通过 docker exec 执行一次性命令，不是完整 PTY。</li>
         <li>CPUs 是 CPU 核数配额（1.5 = 1.5 核算力）；PIDs 是容器内最大进程/线程数。</li>
         <li>egress 使用 Docker bridge 仅出站访问，不发布入站端口；none 完全离线。</li>
-        <li>agentId/role 目前只是元数据，不自动加入 worker 或多 agent 路由。</li>
+        <li>agentId 目前只是元数据，不自动加入 worker 或多 agent 路由；旧 sandbox 执行角色字段已弃用，不再在创建表单中展示。</li>
         <li>用户已配置好的 rootless Docker 可以被使用，但 SHE 不负责初始化 rootless。</li>
       </ul>
     </article>
@@ -179,7 +179,7 @@ defineProps<{
           <tr><td>Agent Migration</td><td>发现本机 AI agent，dry-run 规划并迁移到 sandbox；只读凭据目录挂载，原进程不动。</td></tr>
           <tr><td>Sandboxes</td><td>创建 sandbox、Agent recipe 预装、卡片内安装/验证/执行命令、broker 列表、状态与资源。</td></tr>
           <tr><td>Packages</td><td>Companion/Core/Node/pnpm/git/bash/curl/tar/SHA-256/Docker/OpenCode 依赖清单；显示用途、缺失影响、可复制安装方法和官方文档链接。</td></tr>
-          <tr><td>Gateway</td><td>首选 feishu4dsh standalone gateway 通过 gateway.v1 直连 SHE；内置 Feishu WebSocket gateway 已标记 legacy，仅用于旧部署兼容。</td></tr>
+          <tr><td>Gateway</td><td>飞书 Connector 的唯一入口：PWA 可安装 feishu4dsh、自动分配 connectorId/端口/env 文件、填写凭据、启停进程、查看状态并配置 Secretary 路由。</td></tr>
           <tr><td>Settings</td><td>companion URL、服务状态、worker/OpenCode/workspace 配置（密码仅保存路径）。</td></tr>
           <tr><td>Help</td><td>本页：概念、边界、操作说明和故障排查。</td></tr>
         </tbody>

@@ -68,7 +68,6 @@ apps/
   broker/         # sandbox broker daemon
   companion/      # stable local app shell / PWA host
   pwa/            # Vue PWA
-  feishu-gateway/ # 内置 legacy Feishu gateway
 ```
 
 ## 开发命令
@@ -79,7 +78,7 @@ pnpm typecheck
 pnpm test
 ```
 
-当前进度：Companion `0.7.75` / Core `0.3.55`；M0–M3 基线、M4 SHE 侧契约、M6 PWA 控制台与 M7 分层更新已完成主要闭环。PWA 已覆盖 Topic/Task/Chat/Agent/Schedule/Sandbox/Workspace/Model Access/Packages/Install & Doctor；Broker 支持 rootless Docker lifecycle、host mount 授权、model-proxy internal network、Agent HTTP UDS tunnel、容器 recreate、egress→model-proxy conversion 与 Agent image identity pin。OpenCode/Qwen/dsh 已有 sandbox runtime driver 和真实 Docker smoke；OS keychain、浏览器 E2E、Windows/macOS Docker Desktop 验收仍待推进。
+当前进度：Companion `0.7.91` / Core `0.3.66`；M0–M3 基线、M4 SHE 侧契约、M6 PWA 控制台与 M7 分层更新已完成主要闭环。PWA 已覆盖 Topic/Task/Chat/Agent/Schedule/Sandbox/Workspace/Model Access/Packages/Install & Doctor；Broker 支持 rootless Docker lifecycle、host mount 授权、model-proxy internal network、Agent HTTP UDS tunnel、容器 recreate、egress→model-proxy conversion 与 Agent image identity pin。OpenCode/Qwen/dsh 已有 sandbox runtime driver 和真实 Docker smoke；OS keychain、浏览器 E2E、Windows/macOS Docker Desktop 验收仍待推进。
 
 ## PWA 本地控制台
 
@@ -117,6 +116,7 @@ bash scripts/install-core-bundle.sh "artifacts/core/$(node -e "process.stdout.wr
 ## 文档
 
 - [初始架构评审](docs/architecture-review.md)
+- [第三方依赖与作者归因清单](THIRD_PARTY_NOTICES.md)
 - [与 feishu4dsh 的兼容边界](docs/compatibility-feishu4dsh.md)
 - [feishu4dsh 接入 SHE：设计与版本依赖说明](docs/feishu4dsh-integration.md)
 - [需求基线](docs/REQUIREMENTS.md)
@@ -305,6 +305,8 @@ bash scripts/install-core-bundle.sh "artifacts/core/$(node -e "process.stdout.wr
 - [SHE companion 0.7.60 发布说明](docs/RELEASE-0.7.60-COMPANION.md)
 - [SHE companion 0.7.61 发布说明](docs/RELEASE-0.7.61-COMPANION.md)
 - [SHE companion 0.7.62 发布说明](docs/RELEASE-0.7.62-COMPANION.md)
+- [SHE companion 0.7.91 发布说明](docs/RELEASE-0.7.91-COMPANION.md)
+- [SHE core 0.3.66 发布说明](docs/RELEASE-0.3.66-CORE.md)
 - [SHE companion 0.7.75 发布说明](docs/RELEASE-0.7.75-COMPANION.md)
 - [SHE core 0.3.55 发布说明](docs/RELEASE-0.3.55-CORE.md)
 - [SHE core 0.3.54 发布说明](docs/RELEASE-0.3.54-CORE.md)

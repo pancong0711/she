@@ -7,6 +7,9 @@ import type {
   AgentSessionRepository,
   Artifact,
   ArtifactRepository,
+  CommunicationListQuery,
+  CommunicationMessage,
+  CommunicationRepository,
   ConversationBinding,
   ConversationBindingRepository,
   EventPage,
@@ -242,6 +245,62 @@ export class InMemoryTaskRepository implements TaskRepository {
 
   async save(task: Task): Promise<void> {
     this.tasks.set(task.id, task)
+  }
+}
+
+export class InMemoryCommunicationRepository implements CommunicationRepository {
+  private readonly messages = new Map<string, CommunicationMessage>()
+
+  async get(id: string): Promise<CommunicationMessage | undefined> {
+    return this.messages.get(id)
+  }
+
+  async findByIdempotencyKey(key: string): Promise<CommunicationMessage | undefined> {
+    return [...this.messages.values()].find(message => message.idempotencyKey === key)
+  }
+
+  async list(query: CommunicationListQuery): Promise<readonly CommunicationMessage[]> {
+    return [...this.messages.values()]
+      .filter(message => query.recipientAgentId === undefined || message.recipient.agentId === query.recipientAgentId)
+      .filter(message => query.taskId === undefined || message.correlation.taskId === query.taskId)
+      .filter(message => query.topicId === undefined || message.correlation.topicId === query.topicId)
+      .filter(message => query.state === undefined || message.state === query.state)
+      .sort((left, right) => right.createdAt - left.createdAt)
+      .slice(0, query.limit)
+  }
+
+  async claimQueued(recipientAgentId: string, limit: number, _at: number, deliveryClass?: CommunicationMessage['deliveryClass']): Promise<readonly CommunicationMessage[]> {
+    const priority = { urgent: 0, high: 1, normal: 2 } as const
+    const candidates = [...this.messages.values()]
+      .filter(message => message.recipient.agentId === recipientAgentId && message.state === 'queued')
+      .filter(message => deliveryClass === undefined || message.deliveryClass === deliveryClass)
+      .sort((left, right) => priority[left.priority] - priority[right.priority] || left.createdAt - right.createdAt)
+      .slice(0, limit)
+    const updated: CommunicationMessage[] = []
+    for (const message of candidates) {
+      const next = { ...message, state: 'claimed' as const, attempt: message.attempt + 1, claimedAt: _at }
+      this.messages.set(next.id, next)
+      updated.push(next)
+    }
+    return updated
+  }
+
+  async requeueStaleClaims(olderThan: number, _at: number): Promise<readonly CommunicationMessage[]> {
+    const stale = [...this.messages.values()].filter(message =>
+      message.state === 'claimed' && message.claimedAt !== undefined && message.claimedAt < olderThan,
+    )
+    const updated: CommunicationMessage[] = []
+    for (const message of stale) {
+      const { claimedAt: _claimedAt, ...rest } = message
+      const normalized: CommunicationMessage = { ...rest, state: 'queued', lastError: 'claim timeout' }
+      this.messages.set(message.id, normalized)
+      updated.push(normalized)
+    }
+    return updated
+  }
+
+  async save(message: CommunicationMessage): Promise<void> {
+    this.messages.set(message.id, message)
   }
 }
 

@@ -37,7 +37,7 @@ import { BrokerAuditLog, BrokerRegistryStore, type BrokerRegistry, type BrokerSa
 import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
-import { assertModelProxySocket, assertModelProxySpec, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
+import { assertModelProxySocket, assertModelProxySpec, isCredentialProxyMode, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
 import { configureAgentForModelProxy } from './agent-model-proxy-config.js'
 
 export interface BrokerModelProxyOptions {
@@ -573,7 +573,7 @@ export class SandboxBrokerService implements SandboxProvider {
       }
     }
 
-    if (record.spec.networkMode === 'model-proxy') {
+    if (isCredentialProxyMode(record.spec.networkMode)) {
       const network = await this.options.docker.networkExists(record.networkName)
       checks.push({
         id: 'network',
@@ -654,7 +654,7 @@ export class SandboxBrokerService implements SandboxProvider {
     const before = await this.diagnostics(name)
     let record = this.requireRecord(name)
     const actions: string[] = []
-    if (record.spec.networkMode === 'model-proxy') {
+    if (isCredentialProxyMode(record.spec.networkMode)) {
       const network = await this.options.docker.networkExists(record.networkName)
       if (!network) throw new BrokerError('unavailable', `internal network is missing; recreate sandbox ${name}`)
       const previousCapabilityId = record.modelProxyCapabilityId
@@ -806,6 +806,7 @@ export class SandboxBrokerService implements SandboxProvider {
     spec: SandboxSpec,
     paths: import('./paths.js').SandboxPaths,
   ): Promise<{ readonly agentUpstream?: string; readonly agentSocketFile?: string }> {
+    if (spec.networkMode !== 'model-proxy') return {}
     const runtime = spec.agentRuntime
     if (runtime === undefined || (runtime.mode ?? 'http') !== 'http') return {}
     const port = runtime.containerPort
@@ -828,7 +829,7 @@ export class SandboxBrokerService implements SandboxProvider {
     networkMode: SandboxSpec['networkMode'] = spec.networkMode,
     containerName = `she-${name}`,
   ): DockerContainerSpec {
-    const usesModelProxy = networkMode === 'model-proxy'
+    const usesModelProxy = isCredentialProxyMode(networkMode)
     return {
       containerName,
       sandboxName: name,
@@ -883,7 +884,7 @@ export class SandboxBrokerService implements SandboxProvider {
       }
     }
     assertModelProxySpec(spec)
-    const usesModelProxy = spec.networkMode === 'model-proxy'
+    const usesModelProxy = isCredentialProxyMode(spec.networkMode)
     if (usesModelProxy) {
       if (this.options.modelProxy === undefined) {
         throw new BrokerError('unavailable', 'model-proxy network mode requires broker model proxy configuration')
@@ -949,13 +950,13 @@ export class SandboxBrokerService implements SandboxProvider {
       }
       await this.options.docker.removeContainer(proxyContainerName).catch(() => undefined)
       await this.options.docker.removeContainer(containerName).catch(() => undefined)
-      if (usesModelProxy) await this.options.docker.removeNetwork(networkName).catch(() => undefined)
+      if (isCredentialProxyMode(spec.networkMode)) await this.options.docker.removeNetwork(networkName).catch(() => undefined)
       await rm(paths.root, { recursive: true, force: true }).catch(() => undefined)
       this.registry = previousRegistry
       await this.store.save(previousRegistry).catch(() => undefined)
     }
     try {
-      if (usesModelProxy) await this.options.docker.createNetwork(networkName, { internal: true })
+      if (isCredentialProxyMode(spec.networkMode)) await this.options.docker.createNetwork(networkName, { internal: spec.networkMode === 'model-proxy' })
       await this.options.docker.createContainer(this.mainContainerSpec(name, spec, paths, hostMounts, command))
       if (usesModelProxy) {
         if (spec.modelProxy !== undefined) {
@@ -1287,7 +1288,7 @@ export class SandboxBrokerService implements SandboxProvider {
     if (state.state === 'running') throw new BrokerError('conflict', `stop sandbox before recreating its container: ${name}`)
     if (state.state === 'unknown') throw new BrokerError('unavailable', `cannot inspect sandbox container before recreate: ${name}`)
 
-    const usesModelProxy = nextSpec.networkMode === 'model-proxy'
+    const usesModelProxy = isCredentialProxyMode(nextSpec.networkMode)
     const sidecarName = modelProxyContainerName(name)
     let sidecarWasRunning = false
     if (usesModelProxy) {
@@ -1530,7 +1531,7 @@ export class SandboxBrokerService implements SandboxProvider {
 
   async start(name: string): Promise<SandboxView> {
     let record = this.requireRecord(name)
-    if (record.spec.networkMode === 'model-proxy') {
+    if (isCredentialProxyMode(record.spec.networkMode)) {
       record = await this.ensureModelProxyCapability(record, 'sandbox-start')
       await this.ensureModelProxyTokenFile(record)
       try {
@@ -1551,7 +1552,7 @@ export class SandboxBrokerService implements SandboxProvider {
     try {
       await this.options.docker.stop(record.containerName)
     } finally {
-      if (record.spec.networkMode === 'model-proxy') {
+      if (isCredentialProxyMode(record.spec.networkMode)) {
         await this.options.docker.stop(modelProxyContainerName(record.name)).catch(() => undefined)
       }
     }
@@ -1560,7 +1561,7 @@ export class SandboxBrokerService implements SandboxProvider {
 
   async restart(name: string): Promise<SandboxView> {
     let record = this.requireRecord(name)
-    if (record.spec.networkMode === 'model-proxy') {
+    if (isCredentialProxyMode(record.spec.networkMode)) {
       record = await this.ensureModelProxyCapability(record, 'sandbox-restart')
       await this.ensureModelProxyTokenFile(record)
       await this.options.docker.restart(modelProxyContainerName(record.name))
@@ -1573,7 +1574,7 @@ export class SandboxBrokerService implements SandboxProvider {
   async modelProxyHealth(name: string): Promise<SandboxModelProxyHealthView> {
     let record = this.requireRecord(name)
     const sidecarName = modelProxyContainerName(record.name)
-    if (record.spec.networkMode !== 'model-proxy') {
+    if (!isCredentialProxyMode(record.spec.networkMode)) {
       throw new BrokerError('invalid_request', `sandbox has no model proxy sidecar: ${name}`)
     }
     record = await this.ensureModelProxyCapability(record, 'model-proxy-health')
@@ -1635,7 +1636,7 @@ export class SandboxBrokerService implements SandboxProvider {
   /** Returns bounded, metadata-only model-proxy lifecycle events for one sandbox. */
   async modelProxyAudit(name: string, limit = 50): Promise<readonly SandboxModelProxyAuditEventView[]> {
     const record = this.requireRecord(name)
-    if (record.spec.networkMode !== 'model-proxy') {
+    if (!isCredentialProxyMode(record.spec.networkMode)) {
       throw new BrokerError('invalid_request', `sandbox has no model proxy sidecar: ${name}`)
     }
     const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 50
@@ -1651,7 +1652,7 @@ export class SandboxBrokerService implements SandboxProvider {
     const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 500) : 100
     const sandboxNames = new Set(
       this.registry.sandboxes
-        .filter(record => record.spec.networkMode === 'model-proxy')
+        .filter(record => isCredentialProxyMode(record.spec.networkMode))
         .map(record => record.name),
     )
     if (sandboxNames.size === 0) return []
@@ -1670,7 +1671,7 @@ export class SandboxBrokerService implements SandboxProvider {
    */
   async assignModelProxyCredential(name: string, input: SandboxModelProxyAssignmentRequest): Promise<SandboxView> {
     let record = this.requireRecord(name)
-    if (record.spec.networkMode !== 'model-proxy' || record.spec.modelProxy === undefined) {
+    if (!isCredentialProxyMode(record.spec.networkMode) || record.spec.modelProxy === undefined) {
       throw new BrokerError('invalid_request', `sandbox has no automatic model proxy capability: ${name}`)
     }
     if (this.options.modelProxyProvisioner === undefined) {
@@ -1816,7 +1817,7 @@ export class SandboxBrokerService implements SandboxProvider {
   /** Detach a sandbox from its host credential and revoke the opaque capability. */
   async detachModelProxyCredential(name: string): Promise<SandboxView> {
     const record = this.requireRecord(name)
-    if (record.spec.networkMode !== 'model-proxy' || record.spec.modelProxy === undefined) {
+    if (!isCredentialProxyMode(record.spec.networkMode) || record.spec.modelProxy === undefined) {
       throw new BrokerError('invalid_request', `sandbox has no automatic model proxy capability: ${name}`)
     }
     if (record.modelProxyCapabilityId === undefined) return await this.viewOf(record)
@@ -1845,7 +1846,7 @@ export class SandboxBrokerService implements SandboxProvider {
   /** Rotates and renews the opaque model proxy capability without changing sandbox identity. */
   async rotateModelProxy(name: string): Promise<SandboxView> {
     let record = this.requireRecord(name)
-    if (record.spec.networkMode !== 'model-proxy' || record.spec.modelProxy === undefined) {
+    if (!isCredentialProxyMode(record.spec.networkMode) || record.spec.modelProxy === undefined) {
       throw new BrokerError('invalid_request', `sandbox has no automatic model proxy capability: ${name}`)
     }
     if (record.modelProxyCapabilityId === undefined || this.options.modelProxyProvisioner === undefined) {
@@ -1891,7 +1892,7 @@ export class SandboxBrokerService implements SandboxProvider {
   async destroy(name: string, options: { readonly preserveData: boolean }): Promise<void> {
     const record = this.requireRecord(name)
     await this.options.docker.removeContainer(record.containerName)
-    if (record.spec.networkMode === 'model-proxy') {
+    if (isCredentialProxyMode(record.spec.networkMode)) {
       await this.options.docker.removeContainer(modelProxyContainerName(record.name)).catch(() => undefined)
     }
     await this.options.docker.removeNetwork(record.networkName)
@@ -2083,7 +2084,7 @@ export class SandboxBrokerService implements SandboxProvider {
 
   private async viewOf(record: BrokerSandboxRecord): Promise<SandboxView> {
     const inspect = await this.options.docker.inspect(record.containerName)
-    const proxyInspect = record.spec.networkMode === 'model-proxy'
+    const proxyInspect = isCredentialProxyMode(record.spec.networkMode)
       ? await this.options.docker.inspect(modelProxyContainerName(record.name))
       : undefined
     const proxyRunning = proxyInspect?.state === 'running'
@@ -2096,6 +2097,7 @@ export class SandboxBrokerService implements SandboxProvider {
     return {
       name: record.name,
       role: record.role,
+      ...(record.spec.agentRole === undefined ? {} : { agentRole: record.spec.agentRole }),
       agentId: record.agentId,
       status: mapStatus(inspect),
       networkMode: record.spec.networkMode,
@@ -2138,7 +2140,7 @@ export class SandboxBrokerService implements SandboxProvider {
           },
         }
       })(),
-      ...(record.spec.networkMode !== 'model-proxy' ? {} : {
+      ...(!isCredentialProxyMode(record.spec.networkMode) ? {} : {
         modelProxy: {
           endpoint: modelProxyEndpoint(record.name, this.options.modelProxy?.sidecarPort, record.spec.modelProxy?.upstreamBaseUrl),
           sidecarName: modelProxyContainerName(record.name),

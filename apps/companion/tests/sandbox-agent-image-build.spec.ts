@@ -93,3 +93,16 @@ describe('sandbox Agent image build contract', () => {
     expect(() => validateAgentImageBuildInput({ agentId: 'opencode', version: '2.4.2', baseImage: 'node:24', tag: 'bad tag' })).toThrow('tag')
   })
 })
+  it('installs dsh-web-service into a seeded web profile for dsh-web images', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'dsh-web',
+      version: '0.2.2-rc.5',
+      baseImage: 'node:24-bookworm',
+    })
+    const script = agentImageInstallScript(input.recipe)
+    expect(script).toContain('pnpm@11.22.0')
+    expect(script).toContain('dsh plugin --profile web add dsh-web-service@0.8.1')
+    expect(script).toContain('--allow-scripts=@deepseek-ai/dsh,@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs')
+    expect(script).toContain('DSH_HOME="$PREFIX/dsh-home"')
+    expect(script).toContain('@deepseek-ai/dsh@0.2.2-rc.5')
+  })

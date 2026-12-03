@@ -122,14 +122,14 @@ let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
 
 const sandboxDraft = ref({
   name: `sbx-${crypto.randomUUID().slice(0, 8)}`,
-  role: 'utility',
+  agentRole: 'worker',
   agentId: 'opencode',
   image: 'node:24-bookworm',
   imageSource: 'official',
   networkMode: 'egress',
-  cpus: 1,
-  memoryMb: 1024,
-  pids: 256,
+  cpus: 2,
+  memoryMb: 4096,
+  pids: 1024,
   command: 'sleep infinity',
   workspaceAuthorizationId: '',
   modelProxyCredentialId: '',
@@ -137,6 +137,7 @@ const sandboxDraft = ref({
   modelProxyUpstreamPreset: 'openai',
   modelProxyHeaders: [{ name: '', value: '' }],
   modelProxyModels: '',
+  modelProxyAllowedPaths: '/v1/',
   modelProxyMaxRequests: 1000,
   modelProxyMaxTotalTokens: 0,
   modelProxyMaxEstimatedCostUsd: 0,
@@ -554,6 +555,13 @@ function applySandboxAgentRecipe(): void {
     agentId: recipe.id,
     image: recipe.image,
     networkMode: recipe.networkMode,
+    ...(recipe.recommendedResources === undefined
+      ? {}
+      : {
+          cpus: recipe.recommendedResources.cpus,
+          memoryMb: recipe.recommendedResources.memoryMb,
+          pids: recipe.recommendedResources.pids,
+        }),
     command: 'sleep infinity',
     agentPreinstalled: false,
   }
@@ -827,7 +835,7 @@ async function submitSandbox(): Promise<void> {
         else if (event.type === 'error') sandboxPullStage.value = `镜像拉取失败：${event.error.message}`
       })
     }
-    const effectiveNetworkMode = draft.networkMode as 'none' | 'egress' | 'model-proxy'
+    const effectiveNetworkMode = draft.networkMode as 'none' | 'egress' | 'egress-proxy' | 'model-proxy'
     if (effectiveNetworkMode === 'model-proxy' && recipe !== undefined && !draft.agentPreinstalled) {
       throw new Error('model-proxy 使用 internal network，容器内无法访问 npm registry 安装 Agent。请使用已预装 Agent 的镜像，并勾选“镜像已预装 Agent（跳过安装）”。')
     }
@@ -877,12 +885,16 @@ async function submitSandbox(): Promise<void> {
       : sandboxCommandForCreate(recipe, draft.command)
     if (draft.command.trim() === SANDBOX_RECIPE_PLACEHOLDER) sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
     let modelProxySpec: SandboxSpec['modelProxy']
-    if (effectiveNetworkMode === 'model-proxy') {
+    if (effectiveNetworkMode === 'model-proxy' || effectiveNetworkMode === 'egress-proxy') {
       const credential = selectedSandboxModelProxyCredential.value
       if (credential === undefined) throw new Error('model-proxy 模式必须选择一个宿主 credential。请先在 Model Access 页面保存 API key。')
       const upstream = draft.modelProxyUpstream.trim()
       if (!/^https?:\/\//.test(upstream)) throw new Error('model-proxy upstream 必须是 http(s) URL。')
       const models = draft.modelProxyModels.split(',').map(value => value.trim()).filter(value => value !== '')
+      const allowedPathPrefixes = draft.modelProxyAllowedPaths.split(',').map(value => value.trim()).filter(value => value !== '')
+      if (allowedPathPrefixes.some(prefix => !prefix.startsWith('/') || prefix.startsWith('//') || /[?#\u0000-\u001f]/.test(prefix))) {
+        throw new Error('credential proxy allowed path prefixes 必须是 / 开头的绝对路径')
+      }
       const maxRequests = Number(draft.modelProxyMaxRequests)
       if (!Number.isSafeInteger(maxRequests) || maxRequests < 0) throw new Error('model-proxy max requests 必须是非负整数（0 表示不限制）。')
       const maxTotalTokens = Number(draft.modelProxyMaxTotalTokens)
@@ -913,6 +925,7 @@ async function submitSandbox(): Promise<void> {
         provider: credential.provider,
         credentialId: credential.id,
         upstreamBaseUrl: upstream,
+        ...(allowedPathPrefixes.length === 0 ? {} : { allowedPathPrefixes }),
         ...(models.length === 0 ? {} : { allowedModels: models }),
         ...(Object.keys(upstreamHeaders).length === 0 ? {} : { upstreamHeaders }),
         ...(maxRequests === 0 ? {} : { maxRequests }),
@@ -924,7 +937,9 @@ async function submitSandbox(): Promise<void> {
     sandboxPullStage.value = '创建 sandbox 容器…'
     await createSandbox({
       name: draft.name,
-      role: draft.role as 'standalone' | 'main' | 'worker' | 'observer' | 'utility',
+      // Kept only for sandbox protocol v1 compatibility; role is deprecated metadata and is not user-configurable.
+      role: 'utility',
+      agentRole: draft.agentRole as 'secretary' | 'worker' | 'custom',
       agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
       image: resolvedImage,
       networkMode: effectiveNetworkMode,
@@ -1204,13 +1219,11 @@ onBeforeUnmount(() => {
                 </datalist>
               </label>
               <label>名称<input v-model="sandboxDraft.name" placeholder="sbx-main" /></label>
-              <label>角色
-                <select v-model="sandboxDraft.role">
-                  <option value="utility">utility</option>
-                  <option value="main">main</option>
+              <label>Agent 角色（SHE）
+                <select v-model="sandboxDraft.agentRole">
+                  <option value="secretary">secretary</option>
                   <option value="worker">worker</option>
-                  <option value="observer">observer</option>
-                  <option value="standalone">standalone</option>
+                  <option value="custom">custom</option>
                 </select>
               </label>
               <label>Agent ID<input v-model="sandboxDraft.agentId" placeholder="opencode" /></label>
@@ -1238,12 +1251,14 @@ onBeforeUnmount(() => {
               <label>自定义镜像<input v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined && !sandboxDraft.agentPreinstalled" placeholder="node:24-bookworm 或 your-agent:1.0.0" /></label>
               <label>网络
                 <select v-model="sandboxDraft.networkMode">
-                  <option value="egress">egress（Docker bridge，仅出站）</option>
+                  <option value="egress">egress（Docker bridge，仅出站，不注入宿主凭据）</option>
+                  <option value="egress-proxy">egress-proxy（普通出站 + 宿主凭据代理，API 调用不暴露 key）</option>
                   <option value="model-proxy">model-proxy（internal network + credential sidecar，无直接出站）</option>
                   <option value="none">none（完全离线）</option>
                 </select>
               </label>
-              <template v-if="sandboxDraft.networkMode === 'model-proxy'">
+              <template v-if="sandboxDraft.networkMode === 'model-proxy' || sandboxDraft.networkMode === 'egress-proxy'">
+                <p v-if="sandboxDraft.networkMode === 'egress-proxy'" class="muted small-note wide-label">egress-proxy 仍允许普通出站（例如 npm/pip），但 API 请求通过 sidecar 注入宿主 credential；sandbox 只拿到 capability token。当前注入方式为 Authorization: Bearer。</p>
                 <label class="wide-label">Model proxy credential
                   <select v-model="sandboxDraft.modelProxyCredentialId" @change="applyModelProxyCredentialPreset">
                     <option v-if="sandboxHostCredentials.length === 0" value="">没有宿主 credential，请先到 Model Access 保存</option>
@@ -1277,12 +1292,13 @@ onBeforeUnmount(() => {
                     这里只填写非 secret metadata，不要填写 provider API key。
                   </p>
                 </div>
-                <label>Allowed models（逗号分隔，可选）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
+                <label>允许的 API 路径前缀（逗号分隔）<input v-model="sandboxDraft.modelProxyAllowedPaths" placeholder="/v1/,/api/" /></label>
+                <label>Allowed models（逗号分隔，可选；通用 API 可留空）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
                 <label>Max requests（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="0" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
                 <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为 OpenCode/Qwen 写入非 secret provider 配置</label>
-                <label v-if="selectedSandboxAgentRecipe" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
+                <label v-if="selectedSandboxAgentRecipe && sandboxDraft.networkMode === 'model-proxy'" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
                 <div v-if="selectedSandboxAgentRecipe" class="wide-label">
                   <div class="job-actions">
                     <button type="button" class="secondary" :disabled="agentImageBuilding" @click="buildPreinstalledAgentImage()">
@@ -1425,7 +1441,7 @@ onBeforeUnmount(() => {
               <div class="sandbox-head">
                 <div>
                   <strong>{{ sandbox.name }}</strong>
-                  <small>{{ sandbox.agentId }} · {{ sandbox.role }} · {{ sandbox.networkMode }}</small>
+                  <small>{{ sandbox.agentId }} · {{ sandbox.agentRole ?? 'unassigned' }} · {{ sandbox.networkMode }}</small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>
               </div>

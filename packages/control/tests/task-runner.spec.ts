@@ -16,6 +16,7 @@ import { makeCapabilitySet } from '@she/protocol'
 import {
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
+  InMemoryCommunicationRepository,
   InMemoryEventStore,
   InMemoryLeaseRepository,
   InMemoryTaskRepository,
@@ -36,7 +37,7 @@ class FixedClock {
   }
 }
 
-type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end'
+type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'input-required'
 
 class FakeAgent implements AgentAdapter {
   readonly descriptor: AgentAdapterDescriptor = {
@@ -91,6 +92,21 @@ class FakeAgent implements AgentAdapter {
       emittedAt: this.clock.now(),
       event: { kind: 'text-delta', text: 'working' },
     }
+    if (this.behavior === 'input-required') {
+      yield {
+        eventId: 'event-2',
+        sessionId: 'session-topic-000001',
+        sequence: 2,
+        emittedAt: this.clock.now(),
+        event: {
+          kind: 'task-report',
+          reportKind: 'input-required',
+          summary: 'need the API key location from the secretary',
+          reportId: 'report-1',
+        },
+      }
+      return
+    }
     if (this.behavior === 'error-event') {
       yield {
         eventId: 'event-2',
@@ -129,7 +145,7 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map(run => run()))
 })
 
-function createHarness(behavior: FakeBehavior = 'success') {
+function createHarness(behavior: FakeBehavior = 'success', runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>) {
   const clock = new FixedClock(1_000)
   const ids = new SequentialIdGenerator()
   const events = new InMemoryEventStore()
@@ -138,7 +154,8 @@ function createHarness(behavior: FakeBehavior = 'success') {
   const artifacts = new InMemoryArtifactRepository()
   const requests = new InMemoryTaskRequestStore()
   const leases = new InMemoryLeaseRepository()
-  const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases }
+  const communications = new InMemoryCommunicationRepository()
+  const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, communications }
   return {
     clock,
     topics,
@@ -147,8 +164,9 @@ function createHarness(behavior: FakeBehavior = 'success') {
     leases,
     events,
     artifacts,
+    communications,
     service: new TaskService(deps),
-    runner: new TaskRunner({ ...deps, agent: new FakeAgent(clock, behavior) }, { defaultLeaseTtlMs: 100 }),
+    runner: new TaskRunner({ ...deps, agent: new FakeAgent(clock, behavior), communications, ...(runAgentTurn === undefined ? {} : { runAgentTurn }) }, { defaultLeaseTtlMs: 100 }),
   }
 }
 
@@ -209,7 +227,16 @@ describe('TaskRunner', () => {
     expect(report).toContain('# SHE task report')
     expect(report).toContain('working')
     const page = await events.readAfter(null)
-    expect(page.events.some(item => item.event.type === 'artifact.created')).toBe(true)
+    const artifactEvent = page.events.find(item => item.event.type === 'artifact.created')
+    expect(artifactEvent?.event).toMatchObject({
+      type: 'artifact.created',
+      payload: {
+        taskId: submitted.task.id,
+        topicId: submitted.topic.id,
+        kind: 'report',
+        final: true,
+      },
+    })
   })
 
   it('marks the task failed and releases its lease when the adapter throws', async () => {
@@ -291,6 +318,75 @@ describe('TaskRunner', () => {
     expect(agent.createdSessions).toEqual([sessionId])
     expect(await sessions.listByTopic(first.topic.id)).toHaveLength(1)
     expect((await tasks.get(second.task.id))?.agentSessionId).toBe(sessionId)
+  })
+
+
+  it('writes a durable task.report to the requesting secretary when a worker finishes', async () => {
+    const { service, runner, communications, events } = createHarness('success')
+    const submitted = await service.submit({
+      conversationKey: 'chat-report',
+      workspaceKey: 'workspace-1',
+      request: 'please report back',
+      agentId: 'worker-1',
+      createdByAgentId: 'secretary-1',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(result?.task.lastReportMessageId).toBeTruthy()
+    const reports = await communications.list({ recipientAgentId: 'secretary-1', taskId: submitted.task.id, limit: 10 })
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({
+      kind: 'task.report',
+      deliveryClass: 'inbox',
+      state: 'queued',
+      sender: { role: 'worker', agentId: 'worker-1' },
+      recipient: { role: 'secretary', agentId: 'secretary-1' },
+      correlation: { taskId: submitted.task.id, topicId: submitted.topic.id },
+      payload: { type: 'task-report', reportKind: 'completed' },
+    })
+    const page = await events.readAfter(null)
+    expect(page.events.some(item => item.event.type === 'communication.enqueued')).toBe(true)
+  })
+
+
+  it('routes task execution through the shared per-agent turn lock', async () => {
+    const calls: string[] = []
+    const { service, runner } = createHarness('success', async (agentId, fn) => {
+      calls.push(agentId)
+      await fn()
+    })
+    const submitted = await service.submit({
+      conversationKey: 'chat-lock',
+      workspaceKey: 'workspace-1',
+      request: 'lock this turn',
+      agentId: 'worker-agent',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(calls).toEqual(['worker-agent'])
+  })
+
+
+  it('stops a task at needs_attention and preserves the request for clarification', async () => {
+    const { service, runner, tasks, requests, communications } = createHarness('input-required')
+    const submitted = await service.submit({
+      conversationKey: 'chat-help',
+      workspaceKey: 'workspace-1',
+      request: 'needs help',
+      agentId: 'worker-1',
+      createdByAgentId: 'secretary-1',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('needs_attention')
+    expect(result?.task.lastReportMessageId).toBeTruthy()
+    expect(await requests.get(submitted.task.id)).toContain('needs help')
+    const reports = await communications.list({ recipientAgentId: 'secretary-1', taskId: submitted.task.id, limit: 10 })
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({
+      kind: 'task.report',
+      payload: { type: 'task-report', reportKind: 'input-required', summary: 'need the API key location from the secretary' },
+    })
+    expect((await tasks.get(submitted.task.id))?.status).toBe('needs_attention')
   })
 
   it('returns undefined when the queue is empty', async () => {

@@ -6,7 +6,14 @@ function shellJoin(lines) {
   return ['sh', '-lc', ['set -eu', ...lines].join('\n')]
 }
 
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`
+}
+
 function installScript(recipe) {
+  const auxiliaryPackages = recipe.auxiliaryPackages ?? []
+  const dshPlugins = recipe.dshPlugins ?? []
+  const allowScripts = recipe.allowScripts ?? [recipe.packageName]
   return [
     'export HOME=/home/agent',
     'export PATH="/home/agent/.local/bin:$PATH"',
@@ -18,11 +25,17 @@ function installScript(recipe) {
     'mkdir -p "$PREFIX"',
     'ALLOW_SCRIPTS_ARG=""',
     'if npm install --help 2>/dev/null | grep -q -- "--allow-scripts"; then',
-    `  ALLOW_SCRIPTS_ARG="--allow-scripts=${recipe.packageName}"`,
+    `  ALLOW_SCRIPTS_ARG="--allow-scripts=${allowScripts.join(',')}"`,
     'fi',
     `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
+    ...auxiliaryPackages.map(item => `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn ${item.packageName}@${item.version}`),
     `ln -sfn "$PREFIX/bin/${recipe.binary}" /home/agent/.local/bin/${recipe.binary}`,
     `ln -sfn "$PREFIX" /home/agent/.agents/${recipe.id}/current`,
+    'export PATH="$PREFIX/bin:$PATH"',
+    ...dshPlugins.flatMap(plugin => [
+      `mkdir -p /home/agent/.dsh`,
+      `dsh plugin --profile ${plugin.profile ?? 'web'} add ${plugin.packageName}@${plugin.version}`,
+    ]),
     `command -v ${recipe.binary}`,
   ]
 }
@@ -39,7 +52,7 @@ function recipe(input) {
     ...(input.runtime === undefined
       ? ['exec sleep infinity']
       : [
-          `exec ${input.runtime.command.join(' ')}`,
+          `exec ${input.runtime.command.map(shellQuote).join(' ')}`,
         ]),
   ]
   const bootstrap = shellJoin(bootstrapLines)
@@ -58,6 +71,7 @@ function recipe(input) {
     binary: input.binary,
     image: input.image ?? NODE_FULL_IMAGE,
     networkMode: input.networkMode ?? 'egress',
+    ...(input.recommendedResources === undefined ? {} : { recommendedResources: input.recommendedResources }),
     requirements: input.requirements ?? ['Node.js in base image', 'network egress to npm registry'],
     notes: input.notes ?? [],
     runtimeStatus: input.runtimeStatus ?? (input.runtime === undefined ? 'install-only' : 'chat-routable'),
@@ -86,6 +100,9 @@ function recipe(input) {
     imageBuildNetwork: input.imageBuildNetwork ?? ['npm registry'],
     ...(input.imageBuildWarning === undefined ? {} : { imageBuildWarning: input.imageBuildWarning }),
     exampleCommand: input.exampleCommand,
+    ...(input.auxiliaryPackages === undefined ? {} : { auxiliaryPackages: input.auxiliaryPackages }),
+    ...(input.dshPlugins === undefined ? {} : { dshPlugins: input.dshPlugins }),
+    ...(input.allowScripts === undefined ? {} : { allowScripts: input.allowScripts }),
   }
 }
 
@@ -123,6 +140,8 @@ export const SANDBOX_AGENT_RECIPES = [
     version: '0.2.2-rc.5',
     binary: 'dsh',
     requirements: ['Node.js >= 24.9', '可用 npm registry', 'headless profile 首次使用自动初始化'],
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
+    allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
     notes: [
       'dsh 是 profile/plugin CLI；headless profile 首次使用会自动初始化。',
       'SHE model-proxy 模式会以 YAML merge 方式只追加 llm-pi-ai.providers.she-proxy 和缺失的 agent-default-model，保留用户其他 provider。',
@@ -137,6 +156,40 @@ export const SANDBOX_AGENT_RECIPES = [
       mode: 'command',
       command: ['sleep', 'infinity'],
     },
+    exampleCommand: 'dsh --version',
+  }),
+  recipe({
+    id: 'dsh-web',
+    label: 'dsh + Web Service（Secretary/Worker 推荐）',
+    description: 'DeepSeek Harness CLI 与 dsh-web-service 同装：sandbox 创建时安装 dsh、pnpm 和 dsh-web-service，并启动 dsh web + /api/v1 REST/SSE 服务。',
+    packageName: '@deepseek-ai/dsh',
+    version: '0.2.2-rc.5',
+    binary: 'dsh',
+    requirements: ['Node.js >= 24.9', '可用 npm registry（egress 创建时）', 'model-proxy 模式需使用预装 dsh-web-service 的镜像'],
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
+    allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
+    notes: [
+      '推荐用于 secretary/worker：dsh 的 session/prompt/event/cancel 通过 dsh-web-service 暴露为 REST + SSE。',
+      '安装时会同时安装 pnpm@11.22.0，并执行 dsh plugin --profile web add dsh-web-service@0.8.1。',
+      'dsh-web-service 是社区插件；固定版本便于审计和回滚。',
+      'SHE model-proxy 模式会同时写 headless 和 web profile 的 cordis.patch.yml；真实 API key 不进入 sandbox。',
+      '主服务固定监听 4096，健康检查为 /api/v1/system/status；broker 在 model-proxy 模式通过 UDS tunnel 暴露。',
+    ],
+    knownVersions: ['0.2.2-rc.5'],
+    capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
+    modelProxySupport: { mode: 'managed-config', detail: 'Merges dsh headless and web cordis.patch.yml with provider she-proxy; dsh-web-service keeps the model key outside the sandbox.' },
+    smokeArgs: ['--version'],
+    auxiliaryPackages: [{ packageName: 'pnpm', version: '11.22.0' }],
+    dshPlugins: [{ packageName: 'dsh-web-service', version: '0.8.1', profile: 'web' }],
+    runtime: {
+      kind: 'dsh',
+      mode: 'http',
+      containerPort: 4096,
+      healthPath: '/api/v1/system/status',
+      command: ['sh', '-lc', 'export HOME=/home/agent; export PATH="/usr/local/bin:/home/agent/.local/bin:$PATH"; if [ ! -d "$HOME/.dsh/profiles/web" ] && [ -d /opt/she/agents/dsh-web/current/dsh-home/profiles/web ]; then mkdir -p "$HOME/.dsh"; cp -a /opt/she/agents/dsh-web/current/dsh-home/. "$HOME/.dsh/"; fi; cd /workspace; HOST_IP="$(hostname -i | cut -d\" \" -f1)"; test -n "$HOST_IP"; exec dsh web --host "$HOST_IP" --port 4096 --no-open'],
+    },
+    imageBuildNetwork: ['npm registry'],
+    timeoutMs: 900_000,
     exampleCommand: 'dsh --version',
   }),
   recipe({

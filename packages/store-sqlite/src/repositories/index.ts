@@ -1,6 +1,7 @@
 export * from './agent-registration-repository.js'
 export * from './agent-session-repository.js'
 export * from './artifact-repository.js'
+export * from './communication-repository.js'
 export * from './conversation-binding-repository.js'
 export * from './event-store.js'
 export * from './lease-repository.js'

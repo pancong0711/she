@@ -61,6 +61,12 @@ export interface SubmitTaskInput {
   readonly parentTaskId?: string
   readonly laneKey?: string
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
+  /** Communication message that created this task. */
+  readonly originMessageId?: string
+  /** Agent that requested the task; worker reports route back to it. */
+  readonly createdByAgentId?: string
+  /** SHE AgentSession for the requesting agent. */
+  readonly createdByAgentSessionId?: string
 }
 
 export interface SubmitTaskResult {
@@ -173,6 +179,9 @@ export class TaskService {
     const resolvedSandboxName = input.sandboxName?.trim()
     const resolvedScheduleId = input.scheduleId?.trim()
     const resolvedParentTaskId = input.parentTaskId?.trim()
+    const resolvedOriginMessageId = input.originMessageId?.trim()
+    const resolvedCreatedByAgentId = input.createdByAgentId?.trim()
+    const resolvedCreatedByAgentSessionId = input.createdByAgentSessionId?.trim()
     const taskId = this.deps.ids.next('task')
     const resolvedLaneKey = input.laneKey?.trim() || resolveTaskLane(topic, {
       taskId,
@@ -191,6 +200,10 @@ export class TaskService {
       requestExcerpt: excerptTwenty(request),
       idempotencyKey: idempotencyKey ?? null,
       attachments: input.attachments ?? [],
+      originMessageId: resolvedOriginMessageId === undefined || resolvedOriginMessageId === '' ? null : resolvedOriginMessageId,
+      lastReportMessageId: null,
+      ...(resolvedCreatedByAgentId === undefined || resolvedCreatedByAgentId === '' ? {} : { createdByAgentId: resolvedCreatedByAgentId }),
+      ...(resolvedCreatedByAgentSessionId === undefined || resolvedCreatedByAgentSessionId === '' ? {} : { createdByAgentSessionId: resolvedCreatedByAgentSessionId }),
       agentSessionId: resolvedAgentSessionId === undefined || resolvedAgentSessionId === '' ? null : resolvedAgentSessionId,
       sandboxName: resolvedSandboxName === undefined || resolvedSandboxName === '' ? null : resolvedSandboxName,
       ...(resolvedAgentId === undefined || resolvedAgentId === '' ? {} : { agentId: resolvedAgentId }),

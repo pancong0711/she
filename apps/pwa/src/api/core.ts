@@ -23,6 +23,8 @@ import type {
   ReplySessionInteractionRequest,
   SessionTranscriptView,
   SubmitTaskRequest,
+  ClarifyTaskRequest,
+  CommunicationMessageView,
   SubmitTaskResponse,
   TaskDetailView,
   TopicDetailView,
@@ -32,6 +34,7 @@ import type {
   UpdateTopicRequest,
 } from '@she/protocol'
 import { apiBase, getJson, getResult, mutateResult } from './http.js'
+export type { CommunicationMessageView } from '@she/protocol'
 
 export interface SnapshotResult {
   readonly health: GatewayHealth
@@ -228,4 +231,26 @@ export async function cancelTaskRequest(taskId: string, input: CancelTaskRequest
 
 export async function retryTaskRequest(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse> {
   return await mutateResult<SubmitTaskResponse>('POST', `/v1/tasks/${encodeURIComponent(taskId)}/retry`, input)
+}
+
+export async function clarifyTaskRequest(taskId: string, input: ClarifyTaskRequest): Promise<TaskDetailView> {
+  return await mutateResult<TaskDetailView>('POST', `/v1/tasks/${encodeURIComponent(taskId)}/clarify`, input)
+}
+
+export interface CommunicationListQuery {
+  readonly recipientAgentId?: string
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly state?: string
+  readonly limit?: number
+}
+
+export async function loadCommunications(query: CommunicationListQuery = {}, signal?: AbortSignal): Promise<readonly CommunicationMessageView[]> {
+  const params = new URLSearchParams()
+  if (query.recipientAgentId !== undefined) params.set('recipientAgentId', query.recipientAgentId)
+  if (query.taskId !== undefined) params.set('taskId', query.taskId)
+  if (query.topicId !== undefined) params.set('topicId', query.topicId)
+  if (query.state !== undefined) params.set('state', query.state)
+  if (query.limit !== undefined) params.set('limit', String(query.limit))
+  return await getResult<readonly CommunicationMessageView[]>(`/v1/communications${params.size === 0 ? '' : `?${params.toString()}`}`, signal)
 }

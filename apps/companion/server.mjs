@@ -18,15 +18,18 @@ import { fileURLToPath } from 'node:url'
 import { discoverAndPlan, scanLocalAgents } from './local-agents.mjs'
 import { dockerGuidance, summarizePreflight } from './preflight.mjs'
 import { authorizeWorkspace, listWorkspaceAuthorizations, removeWorkspaceAuthorization } from './workspaces.mjs'
-import { compareVersions, companionAssetUrls, validateCompanionManifest, validateCompanionManifestUrl } from './companion-update.mjs'
+import { compareVersions, companionAssetUrls, releaseMetadataOf, validateCompanionManifest, validateCompanionManifestUrl, validateReleaseMetadata } from './companion-update.mjs'
 import { installCompanionBundle } from './companion-installer.mjs'
 import { corsHeadersForOrigin } from './cors.mjs'
 import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
 import { autostartOptionsFromEnv, autostartStatus, disableAutostart, enableAutostart } from './autostart.mjs'
-import { probeGatewayAdapter, readGatewayConfig, writeGatewayConfig } from './gateway.mjs'
+import { connectorStatuses, readConnectorRegistry } from './connectors.mjs'
+import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
+import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
+import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
 import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
@@ -34,7 +37,6 @@ import { installedVersionsFor, readAgentVersionRegistry, recordAgentInstall, res
 import { defaultSheHomePointerPath, resolveShePaths } from './paths.mjs'
 import { migrateSheHome, planSheHomeMigration } from './home-migration.mjs'
 import { relocateSheHome } from './home-relocation.mjs'
-import { FeishuGatewayManager } from './feishu-gateway-manager.mjs'
 import { defaultCredentialRoot, listCredentials, removeCredential, setCredential } from './credentials.mjs'
 import { buildOperationalHealth } from './operational-health.mjs'
 
@@ -73,28 +75,31 @@ const migrationRecordRoot = process.env.SHE_MIGRATION_RECORD_ROOT?.trim() || pat
 const migrationWorkspaceRoot = process.env.SHE_MIGRATION_WORKSPACE_ROOT?.trim() || paths.workspaceRoot
 const workspaceRegistryPath = process.env.SHE_WORKSPACE_REGISTRY?.trim() || join(paths.configRoot, 'workspaces.json')
 const credentialStoreRoot = defaultCredentialRoot(paths.configRoot)
-const gatewayConfigPath = process.env.SHE_GATEWAY_CONFIG_FILE?.trim() || join(paths.configRoot, 'gateway.json')
+const connectorsPath = process.env.SHE_CONNECTORS_FILE?.trim() || join(paths.configRoot, 'connectors.json')
+const connectorProcesses = new ConnectorProcessManager({ registryPath: connectorsPath, env: childEnv })
+const connectorEnvRoot = defaultConnectorEnvRoot(process.env)
+const connectorCursorRoot = join(paths.stateRoot, 'feishu4dsh')
 const sandboxPreferencesPath = process.env.SHE_SANDBOX_PREFERENCES_FILE?.trim() || join(paths.configRoot, 'sandbox.json')
 const agentVersionRegistryPath = process.env.SHE_AGENT_VERSION_REGISTRY?.trim() || join(paths.configRoot, 'agent-versions.json')
 const companionSupervised = process.env.SHE_COMPANION_SUPERVISED === '1'
 const launcherVersion = process.env.SHE_LAUNCHER_VERSION?.trim() || undefined
 const launcherPath = join(companionInstallRoot, 'launcher.mjs')
 const COMPANION_RESTART_EXIT_CODE = 75
-const defaultCoreManifestUrl = process.env.SHE_CORE_MANIFEST_URL?.trim() || 'https://pancong0711.github.io/she/core-release-manifest.json'
-const defaultCompanionManifestUrl = process.env.SHE_COMPANION_MANIFEST_URL?.trim() || 'https://pancong0711.github.io/she/companion-release-manifest.json'
+const STABLE_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
+const STABLE_COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
+const DEV_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/dev/core-release-manifest.json'
+const DEV_COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/dev/companion-release-manifest.json'
+const updateChannel = process.env.SHE_UPDATE_CHANNEL?.trim() === 'dev' ? 'dev' : 'stable'
+const defaultCoreManifestUrl = process.env.SHE_CORE_MANIFEST_URL?.trim()
+  || (updateChannel === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL)
+const defaultCompanionManifestUrl = process.env.SHE_COMPANION_MANIFEST_URL?.trim()
+  || (updateChannel === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL)
+const companionBuildId = Number.isSafeInteger(Number(process.env.SHE_BUILD_ID)) ? Number(process.env.SHE_BUILD_ID) : undefined
+const companionCommit = process.env.SHE_COMMIT?.trim() || undefined
 const controlSocketPath = process.env.SHE_CONTROL_SOCKET?.trim() || join(paths.runtimeRoot, 'control.sock')
 const controlTokenFile = process.env.SHE_TOKEN_FILE?.trim() || join(paths.configRoot, 'token')
 const brokerSocketPath = process.env.SHE_BROKER_SOCKET?.trim() || join(paths.runtimeRoot, 'broker.sock')
 const brokerTokenFile = process.env.SHE_BROKER_TOKEN_FILE?.trim() || join(paths.configRoot, 'broker-token')
-const feishuGatewayEnvFile = process.env.SHE_FEISHU_ENV_FILE?.trim() || join(paths.configRoot, 'feishu.env')
-const feishuGatewayEntry = process.env.SHE_FEISHU_GATEWAY_ENTRY?.trim() || join(here, '../feishu-gateway/dist/main.cjs')
-const feishuGateway = new FeishuGatewayManager({
-  envFile: feishuGatewayEnvFile,
-  entry: feishuGatewayEntry,
-  env: childEnv,
-  controlSocket: controlSocketPath,
-  tokenFile: controlTokenFile,
-})
 const allowedOrigins = new Set(
   (process.env.SHE_ALLOWED_ORIGINS
     ?? 'https://pancong0711.github.io,http://127.0.0.1:8787,http://localhost:8787,http://127.0.0.1:5173,http://localhost:5173')
@@ -146,6 +151,7 @@ const JOB_KINDS = new Map([
   ['core-update', 'Core 更新'],
   ['agent-migrate', 'AI agent 容器化迁移'],
   ['feishu4dsh-install', '安装/更新 feishu4dsh dsh 插件'],
+  ['feishu4dsh-connector-install', '安装/更新 feishu4dsh standalone connector'],
   ['agent-image-build', '构建预装 Agent 的 sandbox 镜像'],
 ])
 const jobs = new Map()
@@ -665,16 +671,17 @@ async function operationalHealthStatus() {
   const credentialCount = Array.isArray(credentialsResult) ? credentialsResult.length : null
   if (!Array.isArray(credentialsResult)) errors.push(`credentials: ${credentialsResult instanceof Error ? credentialsResult.message : String(credentialsResult)}`)
 
-  const [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult] = await Promise.allSettled([
+  const [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult, connectorsResult] = await Promise.allSettled([
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/health') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/snapshot') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/agents') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/status') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/capabilities') : Promise.reject(new Error('control plane unreachable')),
     brokerProbe.reachable === true ? requestBrokerJson('GET', '/v1/sandboxes') : Promise.reject(new Error('broker unreachable')),
+    connectorStatuses(connectorsPath),
   ])
-  const values = [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult]
-  const labels = ['control health', 'control snapshot', 'agents', 'model proxy status', 'model proxy capabilities', 'sandboxes']
+  const values = [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult, connectorsResult]
+  const labels = ['control health', 'control snapshot', 'agents', 'model proxy status', 'model proxy capabilities', 'sandboxes', 'connectors']
   for (let index = 0; index < values.length; index += 1) {
     const result = values[index]
     if (result.status === 'rejected') errors.push(`${labels[index]}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`)
@@ -699,6 +706,7 @@ async function operationalHealthStatus() {
     sandboxes: sandboxesResult.status === 'fulfilled' && Array.isArray(sandboxesResult.value) ? sandboxesResult.value : [],
     agents: agentsResult.status === 'fulfilled' && Array.isArray(agentsResult.value) ? agentsResult.value : [],
     tasks: snapshotResult.status === 'fulfilled' && Array.isArray(snapshotResult.value?.tasks) ? snapshotResult.value.tasks : [],
+    connectors: connectorsResult.status === 'fulfilled' && Array.isArray(connectorsResult.value?.connectors) ? connectorsResult.value.connectors : [],
     errors,
   })
 }
@@ -732,6 +740,149 @@ async function coreStatus() {
   }
 }
 
+function feishu4dshConnectorPrefix(version) {
+  return join(paths.home, 'tools', 'feishu4dsh', version)
+}
+
+async function connectorBinaryStatus(job, binary) {
+  const result = await captureCommand(job, binary, ['--version'])
+  return {
+    ok: result.ok,
+    version: result.ok ? (result.stdout.split(/\s+/)[0] || result.stdout) : null,
+    detail: result.ok ? undefined : result.stderr || `${binary} is not available in PATH`,
+  }
+}
+
+async function feishu4dshConnectorStatus(job) {
+  const [feishu, dingtalk] = await Promise.all([
+    connectorBinaryStatus(job, 'feishu4dsh-gateway'),
+    connectorBinaryStatus(job, 'dingtalk4dsh-gateway'),
+  ])
+  const installed = feishu.ok && dingtalk.ok
+  return {
+    schema: 1,
+    installed,
+    binary: 'feishu4dsh-gateway',
+    version: feishu.version,
+    ...(feishu.detail === undefined ? {} : { detail: feishu.detail }),
+    dingtalkInstalled: dingtalk.ok,
+    dingtalkVersion: dingtalk.version,
+    ...(dingtalk.detail === undefined ? {} : { dingtalkDetail: dingtalk.detail }),
+    installRoot: join(paths.home, 'tools', 'feishu4dsh'),
+    packageName: 'feishu4dsh',
+  }
+}
+
+async function downloadFeishu4dshConnectorRelease(job, release, staging) {
+  const archives = []
+  for (const asset of release.assets) {
+    appendJobEvent(job, { type: 'system', text: `downloading ${asset.packageName} ${release.version}: ${asset.url}` })
+    const bytes = await fetchBytesWithCurlFallback(asset.url, 600_000)
+    verifyFeishu4dshConnectorAsset(bytes, asset)
+    const target = join(staging, asset.fileName)
+    await writeFile(target, bytes, { mode: 0o600 })
+    appendJobEvent(job, { type: 'system', text: `verified ${asset.fileName}: sha256 ${asset.sha256}` })
+    archives.push(target)
+  }
+  return archives
+}
+
+async function executeFeishu4dshConnectorInstall(job) {
+  const requestedVersion = String(job.input?.version ?? process.env.SHE_FEISHU4DSH_CONNECTOR_VERSION ?? DEFAULT_FEISHU4DSH_CONNECTOR_VERSION).trim()
+  const release = resolveFeishu4dshConnectorRelease(requestedVersion)
+  const prefix = feishu4dshConnectorPrefix(release.version)
+  const registry = process.env.SHE_NPM_REGISTRY?.trim() || 'https://registry.npmmirror.com/'
+  await mkdir(prefix, { recursive: true, mode: 0o700 })
+  const staging = await mkdtemp(join(tmpdir(), 'she-feishu4dsh-connector-'))
+  try {
+    const archives = await downloadFeishu4dshConnectorRelease(job, release, staging)
+    appendJobEvent(job, { type: 'system', text: `installing feishu4dsh connector ${release.version} into ${prefix}` })
+    const install = await runCommand(job, 'npm', [
+      'install', '--global', '--prefix', prefix,
+      '--no-fund', '--no-audit', '--loglevel=warn',
+      '--omit=optional', '--ignore-scripts',
+      `--cache=${join(staging, 'npm-cache')}`,
+      `--registry=${registry}`,
+      ...archives,
+      ...release.npmDependencies.map(dependency => `${dependency.name}@${dependency.version}`),
+    ])
+    if (!install.ok) {
+      job.exitCode = install.code
+      throw new Error(`feishu4dsh connector npm install failed with exit code ${String(install.code)}`)
+    }
+    const rootResult = await captureCommand(job, 'npm', ['root', '--global', '--prefix', prefix])
+    if (!rootResult.ok || rootResult.stdout.trim() === '') {
+      throw new Error('cannot resolve npm global root for feishu4dsh connector')
+    }
+    const packageRoot = join(rootResult.stdout.trim(), 'feishu4dsh')
+    const entry = join(packageRoot, 'lib', 'gateway', 'main.js')
+    const dingtalkEntry = join(packageRoot, 'lib', 'platforms', 'dingtalk', 'main.js')
+    await Promise.all([access(entry), access(dingtalkEntry)])
+    await mkdir(companionBinDir, { recursive: true, mode: 0o700 })
+    const writeWrapper = async (binary, target) => {
+      if (process.platform === 'win32') {
+        await writeFile(join(companionBinDir, `${binary}.cmd`), `@echo off\r\n"${process.execPath}" "${target}" %*\r\n`, { mode: 0o700 })
+      } else {
+        const wrapper = join(companionBinDir, binary)
+        await writeFile(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${target}" "$@"\n`, { mode: 0o700 })
+        await chmod(wrapper, 0o700)
+      }
+    }
+    await Promise.all([
+      writeWrapper('feishu4dsh-gateway', entry),
+      writeWrapper('dingtalk4dsh-gateway', dingtalkEntry),
+    ])
+    const status = await feishu4dshConnectorStatus(job)
+    if (!status.installed) {
+      throw new Error(`installed feishu4dsh connector is not runnable: ${status.detail ?? status.dingtalkDetail ?? 'unknown error'}`)
+    }
+    if (status.version !== release.version || status.dingtalkVersion !== release.version) {
+      throw new Error(`installed feishu4dsh connector reported versions feishu=${String(status.version)}, dingtalk=${String(status.dingtalkVersion)}, expected ${release.version}`)
+    }
+    appendJobEvent(job, { type: 'system', text: `feishu4dsh connector ${status.version} installed at ${prefix}; feishu4dsh-gateway and dingtalk4dsh-gateway are runnable` })
+    job.exitCode = 0
+  } finally {
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+async function connectorRegistryRecord(id) {
+  const registry = await readConnectorRegistry(connectorsPath)
+  const connector = registry.connectors.find(item => item.id === id)
+  if (connector === undefined) throw new Error(`connector not found: ${id}`)
+  return connector
+}
+
+async function connectorSetupDefaults(channel) {
+  const registry = await readConnectorRegistry(connectorsPath)
+  return nextConnectorDefaults(registry.connectors, { envRoot: connectorEnvRoot, channel })
+}
+
+async function connectorEnvStatus(id) {
+  const connector = await connectorRegistryRecord(id)
+  if (connector.envFile === undefined || connector.envFile === '') throw new Error(`connector ${id} does not declare an envFile`)
+  return await readManagedConnectorEnv(connector.envFile, connectorEnvRoot)
+}
+
+async function saveConnectorEnv(id, input) {
+  const connector = await connectorRegistryRecord(id)
+  if (connector.envFile === undefined || connector.envFile === '') throw new Error(`connector ${id} does not declare an envFile`)
+  if (connector.statusEndpoint === undefined) throw new Error(`connector ${id} does not declare a statusEndpoint`)
+  const healthPort = healthPortOf(connector.statusEndpoint)
+  const content = serializeConnectorEnv({
+    ...input,
+    channel: connector.channel,
+    connectorId: connector.id,
+    instanceLabel: connector.label,
+    healthPort,
+    socketPath: controlSocketPath,
+    tokenFile: controlTokenFile,
+    cursorFile: join(connectorCursorRoot, `${connector.id}-events.cursor`),
+  })
+  await writeManagedConnectorEnv(connector.envFile, content, connectorEnvRoot)
+  return await readManagedConnectorEnv(connector.envFile, connectorEnvRoot)
+}
+
 async function packageCatalog() {
   const osRelease = await readOsRelease()
   const current = await readCurrentCoreVersion()
@@ -742,7 +893,7 @@ async function packageCatalog() {
   const pnpmCommand = isWindows ? 'pnpm.cmd' : 'pnpm'
   const shellCommand = isWindows ? 'powershell' : 'bash'
   const shellArgs = isWindows ? ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'] : ['--version']
-  const [pnpmResult, gitResult, dockerVersion, dockerSecurity, shellResult, curlResult, tarResult, sha256sumResult, shasumResult, opencodeResult, npmResult, corepackResult] = await Promise.all([
+  const [pnpmResult, gitResult, dockerVersion, dockerSecurity, shellResult, curlResult, tarResult, sha256sumResult, shasumResult, opencodeResult, npmResult, corepackResult, feishu4dshConnectorResult] = await Promise.all([
     captureCommand(undefined, pnpmCommand, ['--version']),
     captureCommand(undefined, 'git', ['--version']),
     captureCommand(undefined, 'docker', ['version', '--format', '{{.Server.Version}}']),
@@ -755,6 +906,7 @@ async function packageCatalog() {
     captureCommand(undefined, 'opencode', ['--version']),
     captureCommand(undefined, 'npm', ['--version']),
     captureCommand(undefined, 'corepack', ['--version']),
+    feishu4dshConnectorStatus(undefined),
   ])
   const dockerRootless = dockerVersion.ok && dockerSecurity.ok && dockerSecurity.stdout.includes('rootless')
   const nodeReady = nodeVersionSupported(process.versions.node)
@@ -798,6 +950,26 @@ async function packageCatalog() {
         ['# 从 PWA 下载 start.sh / start.command / start.bat 后运行一次', '# 或按 Release 页面说明使用 install-companion.sh'],
         'launcher 会校验 manifest 与 SHA-256，并安装到当前用户目录。',
         'https://github.com/pancong0711/she/releases',
+      ),
+    },
+    {
+      id: 'feishu4dsh-connector',
+      name: 'feishu4dsh Standalone Connector',
+      kind: 'component',
+      installedVersion: feishu4dshConnectorResult.installed ? feishu4dshConnectorResult.version : null,
+      state: feishu4dshConnectorResult.installed ? 'installed' : 'not-installed',
+      requirement: 'recommended',
+      requiredFor: ['Feishu/Lark connector', 'Secretary routing'],
+      management: 'companion-process',
+      note: feishu4dshConnectorResult.installed
+        ? `Standalone connector 可执行文件 feishu4dsh-gateway 与 dingtalk4dsh-gateway 已可用。安装目录：${feishu4dshConnectorResult.installRoot}。`
+        : '通过 PWA 一键安装固定的 feishu4dsh standalone connector（飞书 + 钉钉 gateway）；env 文件由 connector 持有，SHE 不读取 secret。',
+      install: install(
+        'managed',
+        '在 PWA 中安装/更新 feishu4dsh Connector',
+        ['# 点击本页“安装/更新 feishu4dsh Connector”，或到 Gateway 页面执行同一安装任务'],
+        '安装固定版本 npm 包并写入用户级 bin 包装器；安装后自动刷新 Packages 状态。不会读取或写入 Feishu secret env 文件。',
+        'https://github.com/pancong0711/feishu4dsh',
       ),
     },
     {
@@ -1056,7 +1228,7 @@ async function fetchBytesWithCurlFallback(url, timeoutMs) {
     const target = join(tempDir, 'download')
     try {
       const curl = await captureCommand(undefined, 'curl', [
-        '-fL', '--retry', '3', '--connect-timeout', '20', '--max-time', String(Math.max(1, Math.ceil(timeoutMs / 1000))), '-o', target, url,
+        '-fL', '--http1.1', '--retry', '5', '--retry-delay', '2', '--retry-all-errors', '--connect-timeout', '20', '--max-time', String(Math.max(1, Math.ceil(timeoutMs / 1000))), '-o', target, url,
       ])
       if (!curl.ok) {
         const detail = curl.stderr || curl.stdout || `curl exited ${String(curl.code)}`
@@ -1078,11 +1250,16 @@ async function checkCompanionUpdate(manifestUrl) {
   const manifest = validateCompanionManifest(await readManifest(validatedUrl))
   const comparison = compareVersions(manifest.version, companionVersion)
   if (comparison === undefined) throw new Error('cannot compare companion versions')
+  const manifestBuildId = Number.isSafeInteger(manifest.buildId) ? manifest.buildId : undefined
+  const needsUpdate = manifestBuildId !== undefined && companionBuildId !== undefined
+    ? manifestBuildId > companionBuildId
+    : comparison > 0
   return {
     current: companionVersion,
     available: manifest.version,
-    needsUpdate: comparison > 0,
+    needsUpdate,
     manifest,
+    ...releaseMetadataOf(manifest),
   }
 }
 
@@ -1098,7 +1275,7 @@ async function downloadCompanionBundle(manifestUrl, manifest) {
     try {
       const bytes = url.protocol === 'file:'
         ? await readFile(url)
-        : await fetchBytesWithCurlFallback(url.href, 120_000)
+        : await fetchBytesWithCurlFallback(url.href, 900_000)
       const actual = createHash('sha256').update(bytes).digest('hex')
       if (actual !== String(manifest.bundle.sha256).toLowerCase()) {
         throw new Error(`companion bundle SHA-256 mismatch: expected ${String(manifest.bundle.sha256)} got ${actual}`)
@@ -1163,26 +1340,6 @@ async function sandboxPreferencesStatus() {
     catalog: SANDBOX_IMAGE_PRESETS,
     imageSources: SANDBOX_IMAGE_SOURCES,
     localImages: imagesResult.ok ? imagesResult.stdout.split('\n').filter(Boolean).sort() : [],
-  }
-}
-
-async function gatewayStatus() {
-  const config = await readGatewayConfig(gatewayConfigPath)
-  const control = await probeSocket(controlSocketPath, controlTokenFile)
-  const adapter = config.enabled
-    ? await probeGatewayAdapter(config.adapterHealthUrl)
-    : { configured: config.adapterHealthUrl !== '', reachable: false, detail: 'gateway adapter disabled' }
-  return {
-    schema: 1,
-    checkedAt: Date.now(),
-    config,
-    controlPlane: control,
-    adapter,
-    secretBoundary: {
-      owner: 'feishu4dsh',
-      sheReadsSecrets: false,
-      note: '飞书 app secret、verification token、encrypt key 和 tenant token 必须留在 feishu4dsh；SHE 只接收 gateway.v1 事件/命令。',
-    },
   }
 }
 
@@ -1389,7 +1546,7 @@ async function downloadBundle(manifestUrl, manifest, job) {
       const bytes = url.startsWith('file://')
         ? await readFile(new URL(url))
         : /^https?:\/\//.test(url)
-          ? await fetchBytesWithCurlFallback(url, 120_000)
+          ? await fetchBytesWithCurlFallback(url, 900_000)
           : Promise.reject(new Error('bundle URL must be http(s) or file://'))
       const actual = createHash('sha256').update(bytes).digest('hex')
       if (actual !== expected) throw new Error(`bundle SHA-256 mismatch: expected ${expected}, got ${actual}`)
@@ -1418,6 +1575,7 @@ async function executeCoreUpdate(job) {
   if (manifestUrl === '') throw new Error('manifestUrl is required')
   const manifest = await readManifest(manifestUrl)
   if (manifest?.schema !== 1 || typeof manifest?.version !== 'string') throw new Error('unsupported release manifest')
+  validateReleaseMetadata(manifest, 'core release manifest')
   const current = await readCurrentCoreVersion()
   lastUpdate = { at: Date.now(), manifestUrl, from: current?.version ?? null, to: manifest.version, status: 'downloading' }
   appendJobEvent(job, { type: 'system', text: `core update ${current?.version ?? 'none'} -> ${manifest.version}` })
@@ -1463,30 +1621,48 @@ async function executeCoreUpdate(job) {
 
 async function checkCoreUpdate(manifestUrl) {
   const manifest = await readManifest(manifestUrl)
+  if (manifest?.schema !== 1 || typeof manifest?.version !== 'string') throw new Error('unsupported release manifest')
+  validateReleaseMetadata(manifest, 'core release manifest')
   const current = await readCurrentCoreVersion()
+  const comparison = current?.version === undefined || current?.version === null
+    ? undefined
+    : compareVersions(manifest.version, current.version)
   return {
     current: current?.version ?? null,
-    available: typeof manifest?.version === 'string' ? manifest.version : null,
-    needsUpdate: typeof manifest?.version === 'string' && manifest.version !== current?.version,
+    available: manifest.version,
+    needsUpdate: current?.version === null || current?.version === undefined
+      ? true
+      : comparison === undefined
+        ? manifest.version !== current.version
+        : comparison > 0,
     manifest,
+    ...releaseMetadataOf(manifest),
   }
 }
 
-async function updatesStatus() {
+async function updatesStatus(channel = updateChannel) {
+  const selectedChannel = channel === 'dev' ? 'dev' : 'stable'
+  const companionManifestUrl = process.env.SHE_COMPANION_MANIFEST_URL?.trim()
+    || (selectedChannel === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL)
+  const coreManifestUrl = process.env.SHE_CORE_MANIFEST_URL?.trim()
+    || (selectedChannel === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL)
   const [appResult, coreResult] = await Promise.allSettled([
-    checkCompanionUpdate(defaultCompanionManifestUrl),
-    checkCoreUpdate(defaultCoreManifestUrl),
+    checkCompanionUpdate(companionManifestUrl),
+    checkCoreUpdate(coreManifestUrl),
   ])
-  const summarize = (result, manifestUrl) => result.status === 'fulfilled'
+  const summarize = (result, manifestUrl, isCompanion) => result.status === 'fulfilled'
     ? {
         manifestUrl,
         current: result.value.current,
         available: result.value.available,
         needsUpdate: result.value.needsUpdate,
+        ...(result.value.channel === undefined ? {} : { channel: result.value.channel }),
+        ...(result.value.buildId === undefined ? {} : { buildId: result.value.buildId }),
+        ...(result.value.commit === undefined ? {} : { commit: result.value.commit }),
       }
     : {
         manifestUrl,
-        current: manifestUrl === defaultCompanionManifestUrl ? companionVersion : null,
+        current: isCompanion ? companionVersion : null,
         available: null,
         needsUpdate: false,
         error: result.reason instanceof Error ? result.reason.message : String(result.reason),
@@ -1495,8 +1671,9 @@ async function updatesStatus() {
     schema: 1,
     checkedAt: Date.now(),
     sheHome: paths.home,
-    app: summarize(appResult, defaultCompanionManifestUrl),
-    core: summarize(coreResult, defaultCoreManifestUrl),
+    channel: selectedChannel,
+    app: summarize(appResult, companionManifestUrl, true),
+    core: summarize(coreResult, coreManifestUrl, false),
   }
 }
 
@@ -1613,6 +1790,8 @@ async function executeJob(job) {
       job.exitCode = 0
     } else if (job.kind === 'agent-image-build') {
       await executeAgentImageBuild(job)
+    } else if (job.kind === 'feishu4dsh-connector-install') {
+      await executeFeishu4dshConnectorInstall(job)
     } else if (job.kind === 'feishu4dsh-install') {
       const profile = validateFeishu4dshProfile(job.input?.profile)
       const packageSpec = validateFeishu4dshPackageSpec(job.input?.packageSpec)
@@ -2015,6 +2194,9 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         companion: companionVersion,
+        channel: updateChannel,
+        ...(companionBuildId === undefined ? {} : { buildId: companionBuildId }),
+        ...(companionCommit === undefined ? {} : { commit: companionCommit }),
         node: process.version,
         repoRoot,
         distDir,
@@ -2087,7 +2269,8 @@ async function handleCompanionApi(request, response) {
   }
   if (request.method === 'GET' && url.pathname === '/api/updates/status') {
     try {
-      sendJsonWithCors(request, response, 200, { ok: true, value: await updatesStatus() })
+      const channel = url.searchParams.get('channel')?.trim() === 'dev' ? 'dev' : 'stable'
+      sendJsonWithCors(request, response, 200, { ok: true, value: await updatesStatus(channel) })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
     }
@@ -2106,7 +2289,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'feishu4dsh', 'feishu4dsh-connector-install', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },
@@ -2274,41 +2457,6 @@ async function handleCompanionApi(request, response) {
     }
     return
   }
-  if (request.method === 'GET' && url.pathname === '/api/feishu/gateway/status') {
-    try {
-      sendJsonWithCors(request, response, 200, { ok: true, value: await feishuGateway.status() })
-    } catch (error) {
-      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
-    }
-    return
-  }
-  if (request.method === 'POST' && url.pathname === '/api/feishu/gateway/config') {
-    if (request.headers['x-she-local-action'] !== '1') {
-      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
-      return
-    }
-    try {
-      const body = await readBodyJson(request)
-      sendJsonWithCors(request, response, 200, { ok: true, value: await feishuGateway.save(body) })
-    } catch (error) {
-      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: error.message, retryable: false } })
-    }
-    return
-  }
-  if (request.method === 'POST' && /^\/api\/feishu\/gateway\/(start|stop)$/.test(url.pathname)) {
-    if (request.headers['x-she-local-action'] !== '1') {
-      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
-      return
-    }
-    try {
-      const action = url.pathname.split('/').pop()
-      const value = action === 'start' ? await feishuGateway.start() : await feishuGateway.stop()
-      sendJsonWithCors(request, response, 200, { ok: true, value })
-    } catch (error) {
-      sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: true } })
-    }
-    return
-  }
   if (request.method === 'GET' && url.pathname === '/api/feishu4dsh') {
     try {
       sendJsonWithCors(request, response, 200, { ok: true, value: await inspectFeishu4dsh() })
@@ -2317,29 +2465,90 @@ async function handleCompanionApi(request, response) {
     }
     return
   }
-  if (request.method === 'GET' && url.pathname === '/api/gateway') {
+  if (request.method === 'GET' && url.pathname === '/api/feishu4dsh/connector') {
     try {
-      sendJsonWithCors(request, response, 200, { ok: true, value: await gatewayStatus() })
+      sendJsonWithCors(request, response, 200, { ok: true, value: await feishu4dshConnectorStatus(undefined) })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
     }
     return
   }
-  if (request.method === 'POST' && url.pathname === '/api/gateway') {
+  if (request.method === 'GET' && url.pathname === '/api/connectors/status') {
+    try {
+      const statuses = await connectorStatuses(connectorsPath)
+      sendJsonWithCors(request, response, 200, {
+        ok: true,
+        value: {
+          ...statuses,
+          connectors: statuses.connectors.map(connector => ({
+            ...connector,
+            process: connectorProcesses.status(connector.id),
+          })),
+        },
+      })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  if (request.method === 'GET' && url.pathname === '/api/connectors/defaults') {
+    try {
+      sendJsonWithCors(request, response, 200, { ok: true, value: await connectorSetupDefaults(url.searchParams.get('channel') ?? 'feishu') })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  const connectorEnvMatch = /^\/api\/connectors\/([^/]+)\/env$/.exec(url.pathname)
+  if (connectorEnvMatch !== null) {
+    const id = decodeURIComponent(connectorEnvMatch[1])
+    if (request.method === 'GET') {
+      try {
+        sendJsonWithCors(request, response, 200, { ok: true, value: await connectorEnvStatus(id) })
+      } catch (error) {
+        sendJsonWithCors(request, response, 404, { ok: false, error: { code: 'not_found', message: error.message, retryable: false } })
+      }
+      return
+    }
+    if (request.method === 'POST') {
+      if (request.headers['x-she-local-action'] !== '1') {
+        sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
+        return
+      }
+      try {
+        const value = await saveConnectorEnv(id, await readBodyJson(request))
+        sendJsonWithCors(request, response, 200, { ok: true, value })
+      } catch (error) {
+        sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: error.message, retryable: false } })
+      }
+      return
+    }
+  }
+  const connectorProcessMatch = /^\/api\/connectors\/([^/]+)\/process$/.exec(url.pathname)
+  if (request.method === 'GET' && connectorProcessMatch !== null) {
+    try {
+      sendJsonWithCors(request, response, 200, { ok: true, value: connectorProcesses.status(decodeURIComponent(connectorProcessMatch[1])) })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  const connectorActionMatch = /^\/api\/connectors\/([^/]+)\/(start|stop|restart)$/.exec(url.pathname)
+  if (request.method === 'POST' && connectorActionMatch !== null) {
     if (request.headers['x-she-local-action'] !== '1') {
       sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
       return
     }
     try {
-      const body = await readBodyJson(request)
-      const current = await readGatewayConfig(gatewayConfigPath)
-      await writeGatewayConfig(gatewayConfigPath, {
-        enabled: body.enabled === true,
-        adapterHealthUrl: body.adapterHealthUrl ?? current.adapterHealthUrl,
-      })
-      sendJsonWithCors(request, response, 200, { ok: true, value: await gatewayStatus() })
+      const id = decodeURIComponent(connectorActionMatch[1])
+      const value = connectorActionMatch[2] === 'start'
+        ? await connectorProcesses.start(id)
+        : connectorActionMatch[2] === 'restart'
+          ? await connectorProcesses.restart(id)
+          : await connectorProcesses.stop(id)
+      sendJsonWithCors(request, response, 200, { ok: true, value })
     } catch (error) {
-      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: error.message, retryable: false } })
+      sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: true } })
     }
     return
   }

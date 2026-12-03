@@ -1,4 +1,7 @@
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
+import { DshWebAgentAdapter } from '@she/agent-dsh'
 import type { SandboxBrokerClient } from '@she/client'
 import type { AgentInstanceView, SandboxExecRequest, SandboxExecResult, SandboxView } from '@she/protocol'
 import { DshSandboxDriver } from '../src/agent-runtime/dsh-driver.js'
@@ -77,5 +80,78 @@ describe('dsh sandbox driver diagnostics', () => {
       },
     })
     expect(requests.some(request => request.command.some(value => value.includes('--version')))).toBe(true)
+  })
+})
+
+describe('dsh sandbox driver HTTP mode', () => {
+  it('health-checks dsh-web-service and discovers its model catalog', async () => {
+    const server = createServer((request, response) => {
+      if (request.url === '/api/v1/system/status') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ ok: true, data: { name: 'dsh-web-service', status: 'running', version: '0.8.1' } }))
+        return
+      }
+      if (request.url === '/api/v1/models') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ ok: true, data: { models: [{ id: 'deepseek-test', provider: 'she-proxy' }] } }))
+        return
+      }
+      response.writeHead(404, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ ok: false, error: { message: 'not found' } }))
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('no test address')
+    try {
+      const broker = {
+        exec: async () => execResult(),
+      } as unknown as SandboxBrokerClient
+      const sandbox = {
+        name: 'sbx-dsh-web-test',
+        role: 'worker',
+        agentId: 'dsh-web',
+        status: 'running',
+        networkMode: 'egress',
+        agentRuntime: {
+          kind: 'dsh',
+          mode: 'http',
+          state: 'running',
+          endpoint: `http://127.0.0.1:${String(address.port)}`,
+          containerPort: 4096,
+          healthPath: '/api/v1/system/status',
+        },
+      } as SandboxView
+      const agent = {
+        id: 'sandbox:sbx-dsh-web-test:dsh',
+        displayName: 'dsh',
+        kind: 'dsh',
+        adapterId: 'dsh',
+        runtime: 'sandbox',
+        sandboxName: 'sbx-dsh-web-test',
+        health: 'healthy',
+        enabled: true,
+        capabilities: [],
+      } as AgentInstanceView
+      const driver = new DshSandboxDriver()
+      const health = await driver.health({ sandbox, broker })
+      expect(health).toMatchObject({ ok: true, version: '0.8.1' })
+      const adapter = await driver.createAdapter({ sandbox, broker })
+      expect(adapter).toBeInstanceOf(DshWebAgentAdapter)
+      const diagnostics = await driver.diagnostics({ sandbox, broker, agent })
+      expect(diagnostics).toMatchObject({
+        modelDiscovery: true,
+        supportsModelOverride: true,
+        models: [{ providerId: 'she-proxy', modelId: 'deepseek-test' }],
+        info: { adapter: 'dsh', runtime: 'http', sessionResume: true },
+      })
+      expect(diagnostics.checks).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'models', status: 'ok' }),
+        expect.objectContaining({ id: 'runtime', status: 'ok' }),
+      ]))
+    } finally {
+      server.close()
+      await once(server, 'close').catch(() => undefined)
+    }
   })
 })

@@ -329,6 +329,7 @@ export class AgentRuntimeManager {
       kind: runtime.kind,
       adapterId: runtime.kind,
       runtime: 'sandbox',
+      ...(sandbox.agentRole === undefined ? {} : { agentRole: sandbox.agentRole }),
       ...(runtime.endpoint === undefined ? {} : { endpoint: runtime.endpoint }),
       sandboxName: sandbox.name,
       workspaceKey: 'workspace',
@@ -336,7 +337,7 @@ export class AgentRuntimeManager {
       enabled: health.ok,
       ...(health.version === undefined ? {} : { version: health.version }),
       ...(health.detail === undefined ? {} : { detail: health.detail }),
-      capabilities: [...driver.capabilities],
+      capabilities: [...(driver.capabilitiesForRuntime?.(sandbox) ?? driver.capabilities)],
       ...(health.checkedAt === undefined ? {} : { lastCheckedAt: health.checkedAt }),
     }
     this.sandboxHealthCache.set(id, { checkedAt: Date.now(), view })

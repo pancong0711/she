@@ -1,0 +1,81 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { loadConnectorRegistry, parseConnectorRegistry, writeConnectorRegistry } from '../src/connector-registry.js'
+
+describe('connector registry', () => {
+  it('validates and persists connector identity without secrets', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-connectors-'))
+    const path = join(dir, 'connectors.json')
+    try {
+      const written = await writeConnectorRegistry(path, {
+        schema: 1,
+        connectors: [{
+          id: 'feishu-owner',
+          channel: 'feishu',
+          label: 'Owner Feishu',
+          agentId: 'sandbox:sbx-secretary:dsh',
+          statusEndpoint: 'http://127.0.0.1:9090/status',
+          processMode: 'external',
+          capabilities: ['text.inbound', 'text.outbound', 'text.inbound'],
+          enabled: true,
+          version: '0.21.1',
+          updatedAt: 100,
+        }],
+      })
+      expect(written.connectors[0]).toMatchObject({
+        id: 'feishu-owner',
+        channel: 'feishu',
+        agentId: 'sandbox:sbx-secretary:dsh',
+        capabilities: ['text.inbound', 'text.outbound'],
+      })
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+      expect(await readFile(path, 'utf8')).not.toMatch(/appSecret|accessToken|tokenValue|clientSecret/i)
+      await expect(loadConnectorRegistry(path)).resolves.toMatchObject({
+        connectors: [expect.objectContaining({ id: 'feishu-owner' })],
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects duplicate ids, non-loopback status endpoints and arbitrary process modes', () => {
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'same', channel: 'feishu', label: 'A', capabilities: [] },
+        { id: 'same', channel: 'dingtalk', label: 'B', capabilities: [] },
+      ],
+    })).toThrow(/duplicate/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{ id: 'remote', channel: 'feishu', label: 'A', capabilities: [], statusEndpoint: 'http://10.0.0.2/status' }],
+    })).toThrow(/loopback/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{ id: 'bad', channel: 'feishu', label: 'A', capabilities: [], processMode: 'daemon' }],
+    })).toThrow(/processMode/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'one', channel: 'feishu', label: 'A', capabilities: [], statusEndpoint: 'http://127.0.0.1:9090/status' },
+        { id: 'two', channel: 'feishu', label: 'B', capabilities: [], statusEndpoint: 'http://127.0.0.1:9090/status' },
+      ],
+    })).toThrow(/duplicate connector statusEndpoint/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'one', channel: 'feishu', label: 'A', capabilities: [], envFile: '/tmp/one.env' },
+        { id: 'two', channel: 'feishu', label: 'B', capabilities: [], envFile: '/tmp/one.env' },
+      ],
+    })).toThrow(/duplicate connector envFile/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'one', channel: 'feishu', label: 'A', agentId: 'sandbox:same:dsh', capabilities: [] },
+        { id: 'two', channel: 'feishu', label: 'B', agentId: 'sandbox:same:dsh', capabilities: [] },
+      ],
+    })).toThrow(/duplicate connector agentId binding/)
+  })
+})

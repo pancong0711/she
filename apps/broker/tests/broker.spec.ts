@@ -402,6 +402,44 @@ describe('sandbox broker service', () => {
     expect(docker.calls).toContain('remove:she-sbx-0001')
   })
 
+  it('runs an egress-proxy sandbox on an external network with host credential injection', async () => {
+    const { dir, docker, service } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+
+    const created = await service.create(sandboxSpec('sbx-egress-proxy', {
+      networkMode: 'egress-proxy',
+      modelProxy: {
+        provider: 'github',
+        credentialId: 'github-main',
+        upstreamBaseUrl: 'https://api.github.com',
+        allowedPathPrefixes: ['/api/'],
+        autoConfigureAgent: false,
+      },
+    }))
+    expect(created).toMatchObject({
+      name: 'sbx-egress-proxy',
+      networkMode: 'egress-proxy',
+      modelProxy: { state: 'running' },
+    })
+    expect(docker.calls).toContain('network-create:she-sbx-egress-proxy:egress')
+    expect(docker.calls).toContain('proxy:she-sbx-egress-proxy-model-proxy:she-sbx-egress-proxy')
+    expect(docker.containers.get('she-sbx-egress-proxy')).toMatchObject({
+      networkMode: 'egress-proxy',
+      networkName: 'she-sbx-egress-proxy',
+    })
+    expect(docker.containers.get('she-sbx-egress-proxy')?.environment?.SHE_MODEL_PROXY_BASE_URL)
+      .toContain('she-sbx-egress-proxy-model-proxy:8080')
+    await service.destroy('sbx-egress-proxy', { preserveData: true })
+    expect(docker.calls).toContain('remove:she-sbx-egress-proxy-model-proxy')
+  })
+
   it('runs a model-proxy sandbox on an internal network with a fail-closed sidecar', async () => {
     const { dir, docker, service } = await harness()
     const socketPath = join(dir, 'run', 'model-proxy.sock')
