@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_FEISHU4DSH_CONNECTOR_VERSION,
   FEISHU4DSH_CONNECTOR_RELEASES,
+  LATEST_FEISHU4DSH_CONNECTOR_VERSION,
   resolveFeishu4dshConnectorRelease,
   verifyFeishu4dshConnectorAsset,
 } from '../feishu4dsh-connector-release.mjs'
@@ -45,5 +46,10 @@ describe('feishu4dsh standalone connector releases', () => {
     }
     expect(verifyFeishu4dshConnectorAsset(bytes, asset)).toBe(asset.sha256)
     expect(() => verifyFeishu4dshConnectorAsset(Buffer.from('tampered'), asset)).toThrow(/SHA-256 mismatch/)
+  })
+
+  it('treats latest as the latest SHE-verified connector release', () => {
+    expect(LATEST_FEISHU4DSH_CONNECTOR_VERSION).toBe('0.24.2')
+    expect(resolveFeishu4dshConnectorRelease('latest')).toBe(FEISHU4DSH_CONNECTOR_RELEASES[LATEST_FEISHU4DSH_CONNECTOR_VERSION])
   })
 })

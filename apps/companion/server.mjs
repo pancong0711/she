@@ -8,7 +8,7 @@
  */
 
 import { createReadStream, existsSync } from 'node:fs'
-import { access, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest } from 'node:http'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -28,7 +28,7 @@ import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
-import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
+import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
 import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
@@ -744,6 +744,12 @@ function feishu4dshConnectorPrefix(version) {
   return join(paths.home, 'tools', 'feishu4dsh', version)
 }
 
+function feishu4dshConnectorCacheDir(version) {
+  return join(paths.home, 'tools', 'feishu4dsh', '.cache', version)
+}
+
+const feishu4dshNpmCacheDir = join(paths.home, 'tools', 'feishu4dsh', '.npm-cache')
+
 async function connectorBinaryStatus(job, binary) {
   const result = await captureCommand(job, binary, ['--version'])
   return {
@@ -764,6 +770,7 @@ async function feishu4dshConnectorStatus(job) {
     installed,
     binary: 'feishu4dsh-gateway',
     version: feishu.version,
+    targetVersion: LATEST_FEISHU4DSH_CONNECTOR_VERSION,
     ...(feishu.detail === undefined ? {} : { detail: feishu.detail }),
     dingtalkInstalled: dingtalk.ok,
     dingtalkVersion: dingtalk.version,
@@ -773,18 +780,30 @@ async function feishu4dshConnectorStatus(job) {
   }
 }
 
-async function downloadFeishu4dshConnectorRelease(job, release, staging) {
-  const archives = []
-  for (const asset of release.assets) {
+async function downloadFeishu4dshConnectorRelease(job, release) {
+  const cacheDir = feishu4dshConnectorCacheDir(release.version)
+  await mkdir(cacheDir, { recursive: true, mode: 0o700 })
+  await chmod(cacheDir, 0o700).catch(() => undefined)
+  return await Promise.all(release.assets.map(async asset => {
+    const target = join(cacheDir, asset.fileName)
+    try {
+      const cached = await readFile(target)
+      verifyFeishu4dshConnectorAsset(cached, asset)
+      appendJobEvent(job, { type: 'system', text: `using cached ${asset.fileName}: sha256 ${asset.sha256}` })
+      return target
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        appendJobEvent(job, { type: 'system', text: `cached ${asset.fileName} is invalid; downloading a fresh copy` })
+        await rm(target, { force: true }).catch(() => undefined)
+      }
+    }
     appendJobEvent(job, { type: 'system', text: `downloading ${asset.packageName} ${release.version}: ${asset.url}` })
     const bytes = await fetchBytesWithCurlFallback(asset.url, 600_000)
     verifyFeishu4dshConnectorAsset(bytes, asset)
-    const target = join(staging, asset.fileName)
     await writeFile(target, bytes, { mode: 0o600 })
     appendJobEvent(job, { type: 'system', text: `verified ${asset.fileName}: sha256 ${asset.sha256}` })
-    archives.push(target)
-  }
-  return archives
+    return target
+  }))
 }
 
 async function executeFeishu4dshConnectorInstall(job) {
@@ -792,16 +811,29 @@ async function executeFeishu4dshConnectorInstall(job) {
   const release = resolveFeishu4dshConnectorRelease(requestedVersion)
   const prefix = feishu4dshConnectorPrefix(release.version)
   const registry = process.env.SHE_NPM_REGISTRY?.trim() || 'https://registry.npmmirror.com/'
+  const before = await feishu4dshConnectorStatus(job)
+  if (job.input?.force !== true
+    && before.version === release.version
+    && before.dingtalkVersion === release.version
+    && before.installed) {
+    appendJobEvent(job, {
+      type: 'system',
+      text: `feishu4dsh connector ${release.version} is already installed and runnable; skipping download and npm install.`,
+    })
+    job.exitCode = 0
+    return
+  }
   await mkdir(prefix, { recursive: true, mode: 0o700 })
-  const staging = await mkdtemp(join(tmpdir(), 'she-feishu4dsh-connector-'))
+  await mkdir(feishu4dshNpmCacheDir, { recursive: true, mode: 0o700 })
+  await chmod(feishu4dshNpmCacheDir, 0o700).catch(() => undefined)
   try {
-    const archives = await downloadFeishu4dshConnectorRelease(job, release, staging)
+    const archives = await downloadFeishu4dshConnectorRelease(job, release)
     appendJobEvent(job, { type: 'system', text: `installing feishu4dsh connector ${release.version} into ${prefix}` })
     const install = await runCommand(job, 'npm', [
       'install', '--global', '--prefix', prefix,
       '--no-fund', '--no-audit', '--loglevel=warn',
-      '--omit=optional', '--ignore-scripts',
-      `--cache=${join(staging, 'npm-cache')}`,
+      '--omit=optional', '--ignore-scripts', '--prefer-offline',
+      `--cache=${feishu4dshNpmCacheDir}`,
       `--registry=${registry}`,
       ...archives,
       ...release.npmDependencies.map(dependency => `${dependency.name}@${dependency.version}`),
@@ -841,8 +873,9 @@ async function executeFeishu4dshConnectorInstall(job) {
     }
     appendJobEvent(job, { type: 'system', text: `feishu4dsh connector ${status.version} installed at ${prefix}; feishu4dsh-gateway and dingtalk4dsh-gateway are runnable` })
     job.exitCode = 0
-  } finally {
-    await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+  } catch (error) {
+    appendJobEvent(job, { type: 'system', text: `feishu4dsh connector install failed: ${error instanceof Error ? error.message : String(error)}` })
+    throw error
   }
 }
 
