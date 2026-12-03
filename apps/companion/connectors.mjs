@@ -85,12 +85,28 @@ export async function readConnectorRegistry(path) {
   }
 }
 
+function statusErrorView(value) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const code = typeof value.code === 'string' ? value.code : undefined
+  const message = typeof value.message === 'string' ? value.message : undefined
+  const remediation = typeof value.remediation === 'string' ? value.remediation : undefined
+  if (code === undefined && message === undefined) return undefined
+  return {
+    ...(code === undefined ? {} : { code }),
+    ...(message === undefined ? {} : { message }),
+    ...(remediation === undefined ? {} : { remediation }),
+  }
+}
+
 function connectorStatusSummary(connector, probe) {
   const body = typeof probe.body === 'object' && probe.body !== null ? probe.body : {}
   const connectorInfo = typeof body.connectorInfo === 'object' && body.connectorInfo !== null ? body.connectorInfo : {}
   const platform = typeof body.platform === 'object' && body.platform !== null ? body.platform : {}
+  const transport = typeof body.transport === 'object' && body.transport !== null ? body.transport : {}
   const she = typeof body.she === 'object' && body.she !== null ? body.she : {}
   const process = typeof body.process === 'object' && body.process !== null ? body.process : {}
+  const platformError = statusErrorView(platform.lastError)
+  const sheError = statusErrorView(she.lastError)
   return {
     id: connector.id,
     channel: connector.channel,
@@ -105,7 +121,15 @@ function connectorStatusSummary(connector, probe) {
     ...(typeof connectorInfo.version === 'string' ? { version: connectorInfo.version } : {}),
     ...(typeof platform.connected === 'boolean' ? { platformConnected: platform.connected } : {}),
     ...(typeof platform.lastEventAt === 'number' ? { lastEventAt: platform.lastEventAt } : {}),
+    ...(typeof platform.reconnecting === 'boolean' ? { platformReconnecting: platform.reconnecting } : {}),
+    ...(platformError === undefined ? {} : { platformError }),
+    ...(typeof transport.connected === 'boolean' ? { transportConnected: transport.connected } : {}),
+    ...(typeof she.reachable === 'boolean' ? { sheReachable: she.reachable } : {}),
     ...(typeof she.connected === 'boolean' ? { sheConnected: she.connected } : {}),
+    ...(typeof she.state === 'string' ? { sheState: she.state } : {}),
+    ...(typeof she.protocolVersion === 'string' ? { sheProtocolVersion: she.protocolVersion } : {}),
+    ...(typeof she.serverVersion === 'string' ? { sheServerVersion: she.serverVersion } : {}),
+    ...(sheError === undefined ? {} : { sheError }),
     ...(typeof body.reconnecting === 'boolean' ? { reconnecting: body.reconnecting } : {}),
     ...(typeof process.state === 'string' ? { processState: process.state } : {}),
     ...(typeof body.startupFailure === 'object' && body.startupFailure !== null ? {
