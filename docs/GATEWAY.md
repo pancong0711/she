@@ -1,256 +1,146 @@
-# Gateway：SHE 内置飞书通道与可选外部 adapter
+# Gateway：飞书 Connector 与 Secretary 路由
 
-> 状态：companion 0.6.0 内置飞书 gateway 首版
-> 代码：
-> - `apps/feishu-gateway/src/main.mjs`
-> - `apps/companion/feishu-gateway-manager.mjs`
-> - `apps/companion/gateway.mjs`
-> - `apps/companion/server.mjs`
-> - `apps/pwa/src/components/GatewayPanel.vue`
+> 状态：PWA 单一入口；legacy 内置 Feishu gateway 已移除
+> 入口：PWA → Gateway
+> 关联：`docs/20261203-实现-ConnectorRegistry与Communication底座.md`、[feishu4dsh](https://github.com/pancong0711/feishu4dsh)
 
-## 0. 首选连接方式：SHE 内置 Feishu gateway
-
-SHE 是独立 agent control plane，不是 dsh 插件。用户不需要预先安装 dsh 或 feishu4dsh。
-
-首选链路：
+## 0. 唯一正式链路
 
 ```text
-飞书
-  ↕ 官方 Lark SDK WebSocket
-SHE built-in Feishu gateway（companion 管理的本地子进程）
-  ↕ @she/client / gateway.v1
+飞书 App / Bot
+  ↕ Feishu WebSocket
+feishu4dsh-gateway 独立进程（一个 App 一个进程）
+  ↕ gateway.v1 over SHE control Unix socket
 SHE control plane
-  → core worker / agent runtime
+  ↕ SecretaryRoute（connectorId + user/conversation）
+secretary agent
 ```
 
-PWA Gateway 页面提供：
+SHE 不再提供内置 Feishu gateway，也不再在 PWA 中配置单独的 adapter status URL。
+飞书连接、状态聚合、进程生命周期和 Secretary 路由统一由 Connector Registry 管理。
 
-- Feishu App ID / App Secret 配置；
-- Domain（Feishu / Lark）；
-- 群聊 require mention；
-- sender/chat allowlist；
-- 保存并连接、停止、刷新；
-- 进程状态和最近日志。
+## 1. PWA 操作闭环
 
-凭据保存位置：
+所有首次配置都可以在 PWA 完成，不需要 terminal：
+
+1. Gateway → Connector 实例；
+2. 如果没有可执行文件，点击“安装 feishu4dsh Connector”；
+3. 点击“添加飞书 Connector”；
+4. 页面自动生成：
+   - 唯一 `connectorId`，默认 `feishu-owner`，冲突时 `feishu-owner-2`；
+   - 从 `9090` 起的空闲 loopback status 端口；
+   - 带日期前缀和 connectorId 后缀的 env 文件路径，
+     例如 `~/.config/feishu4dsh/20261203-feishu-owner.env`；
+   - `companion-managed`、`on-failure`、2 秒重启延迟；
+   - 默认 capability 和 `/status` endpoint；
+5. 只填写 Feishu App ID 和 App Secret；
+6. 点击“保存并启动”；
+7. 查看同一卡片的 env / process / Feishu / SHE / ready 状态；
+8. 在 Secretary 路由中设置默认 Agent，或保存 connector/user/conversation 精确路由；
+9. 在飞书私聊机器人发消息验证。
+
+## 2. Connector 与 Registry 的关系
+
+- Connector 进程：`feishu4dsh-gateway --env-file <path>`；
+- Connector Registry：SHE 对这个进程的身份与生命周期记录；
+- 必须满足：
 
 ```text
-$XDG_CONFIG_HOME/she/feishu.env
-回退 ~/.config/she/feishu.env
-权限：0600
+Connector Registry.id
+  == FEISHU4DSH_CONNECTOR_ID
+  == /status 的 connectorInfo.id
 ```
 
-Secret boundary：
+一个飞书 App 只能有一个活跃连接进程。多 App 使用多个 Connector，每个 Connector 必须有：
 
-- App Secret 只由 built-in Feishu gateway 进程读取；
-- core、worker、agent、sandbox 不读取该文件；
-- PWA 保存后不返回 App Secret 值；
-- 日志不输出 App Secret；
-- 飞书 WebSocket 凭据不会进入 task prompt。
+- 唯一 connectorId；
+- 唯一 loopback status endpoint 端口；
+- 唯一 env 文件；
+- 独立 Feishu App ID/Secret。
 
-当前内置 gateway 支持：
+新增 Connector 时 PWA 会自动解决 id、端口和 env 文件冲突；保存时 control plane
+也会再次校验重复的 id、statusEndpoint 和 envFile。
 
-- `/she help`、`/she list`、`/she status`、`/she submit`、`/she cancel`；
-- command result 文本回传；
-- task accepted/completed/failed；
-- agent text delta 聚合后随完成消息返回。
+## 3. 状态语义
 
-后续增强：
-
-- 交互卡片/审批/表单；
-- artifact 文件下载与飞书文件审批；
-- 卡片化实时进度；
-- systemd user service 常驻/linger；
-- 多频道/多机器人。
-
-## 1. 外部 feishu4dsh adapter（高级可选项）
-
-下面内容仅适用于用户自己另外部署了 feishu4dsh 的情况。SHE 不默认依赖 dsh 或 feishu4dsh。
-
-
-## 1. 定位
-
-SHE 是 agent control plane，不是飞书 SDK 宿主。
-
-```text
-飞书
-  ↕
-feishu4dsh（频道 adapter，持有飞书 secret）
-  ↕ gateway.v1
-SHE control plane
-```
-
-Gateway 页面负责：
-
-- 显示 control-plane gateway.v1 是否可达；
-- 显示 capability 数量；
-- 配置 feishu4dsh adapter 的 loopback health URL；
-- 显示 adapter 连接状态；
-- 明确 secret boundary。
-
-不负责：
-
-- 读取飞书 app secret / verification token / encrypt key / tenant token；
-- 启动 feishu4dsh；
-- 把飞书 secret 传给 agent；
-- 代替 feishu4dsh 做签名校验、解密或 token refresh。
-
-## 2. 配置
-
-默认文件：
-
-```text
-$XDG_CONFIG_HOME/she/gateway.json
-回退 ~/.config/she/gateway.json
-```
-
-权限 `0600`，只保存：
+`GET /status` 是唯一 readiness 来源：
 
 ```json
 {
-  "schema": 1,
-  "channel": "feishu4dsh",
-  "enabled": true,
-  "adapterHealthUrl": "http://127.0.0.1:9090/health",
-  "secretBoundary": "external-only"
+  "ok": true,
+  "connectorInfo": { "id": "feishu-owner", "version": "0.24.2" },
+  "process": { "state": "running" },
+  "platform": { "connected": true, "lastEventAt": 1790000000000 },
+  "she": { "connected": true },
+  "reconnecting": false,
+  "capabilities": ["text.inbound", "text.outbound", "card.outbound"]
 }
 ```
 
-约束：
+- HTTP 200 + `ok=false` 表示状态端点可达但 connector 未就绪；
+- `platform.connected=false`：飞书凭据、事件订阅或网络问题；
+- `she.connected=false`：control socket、token 或 gateway.v1 协议问题；
+- PWA 还会读取 companion 的进程状态和脱敏后的最近日志。
 
-- health URL 只允许 `127.0.0.1`、`localhost`、`::1`；
-- 不允许 URL 内嵌用户名/密码；
-- 不保存 token/secret 字段；
-- 开启 adapter 配置时必须提供 health URL。
+## 4. 凭据边界
 
-## 3. feishu4dsh 安装/前置条件
+PWA 通过 loopback 将 App ID/Secret 提交给本地 companion。companion：
 
-Gateway 页面同时显示只读的 feishu4dsh 安装状态：
+- 校验字段；
+- 把 connector 需要的配置写入 mode `0600` 的 env 文件；
+- 不把 secret 写入 Connector Registry、浏览器持久存储、审计日志或 agent prompt；
+- 读取 env 摘要时只返回“是否已配置”和非 secret 字段；
+- 启动 connector 时只传 `--env-file <path>`，由 connector 自己读取。
 
-```text
-GET /api/feishu4dsh
-```
+env 文件必须直接位于 `~/.config/feishu4dsh/`（或 `$XDG_CONFIG_HOME/feishu4dsh/`）下。
 
-检查内容：
+## 5. Companion API
 
-- `dsh` 是否存在及版本；
-- `$DSH_HOME/profiles/<profile>/package.json` 是否声明 `feishu4dsh`；
-- feishu4dsh 的 0600 env 文件是否存在，以及是否包含
-  `FEISHU_APP_ID` / `FEISHU_APP_SECRET` 变量名；
-- user service unit 是否存在、是否 enabled/active。
-
-它只检查变量名和文件权限，**绝不返回 secret 值**。
-
-PWA 可以提供受控安装按钮：
+Connector Registry 仍由 control plane 管理：
 
 ```text
-POST /api/jobs {"kind":"feishu4dsh-install","profile":"feishu4dsh","packageSpec":"..."}
+GET /v1/connectors
+PUT /v1/connectors
+GET /v1/secretary-routes
+PUT /v1/secretary-routes
 ```
 
-job 实际只执行：
+Companion 提供 PWA 需要的本地能力：
 
 ```text
-dsh plugin --profile <profile> add <packageSpec>
+GET  /api/connectors/defaults
+GET  /api/connectors/:id/env
+POST /api/connectors/:id/env
+GET  /api/connectors/status
+GET  /api/connectors/:id/process
+POST /api/connectors/:id/start
+POST /api/connectors/:id/stop
+POST /api/connectors/:id/restart
 ```
 
-不会：
+`POST /api/connectors/:id/env` 和进程写操作要求 `X-SHE-Local-Action: 1`。
 
-- 使用 sudo；
-- 写飞书 secret；
-- 自动安装/启动 systemd 服务；
-- 把凭据传给 agent。
+## 6. 已移除的 legacy 内容
 
-安装源可以是 npm 包名、git URL 或用户可控本地路径。因为 feishu4dsh
-尚未提供 SHE 可依赖的稳定公共发布矩阵，默认 UI 使用其 GitHub 仓库 URL，
-用户也可以替换为已审核的固定 tarball/版本。
+以下旧入口已从运行时和 PWA 中删除：
 
-安装 feishu4dsh 不等于 SHE 已接通飞书：
+- `apps/feishu-gateway` 内置 gateway；
+- `apps/companion/feishu-gateway-manager.mjs`；
+- `GET/POST /api/feishu/gateway/*`；
+- `GET/POST /api/gateway` 与 `gateway.json` adapter 状态 URL；
+- PWA 的“外部 feishu4dsh connector 状态 URL”卡片；
+- PWA 的 legacy Feishu gateway 迁移卡片。
 
-```text
-安装 dsh 插件
-  → 飞书 app 凭据/ACL 配置
-  → feishu4dsh 用户服务运行
-  → feishu4dsh 实现 gateway.v1 adapter（T4.6）
-  → SHE 真机闭环验收
-```
+旧部署如需继续使用内置 gateway，必须回退到旧 companion 版本；当前主线只支持
+feishu4dsh standalone connector。
 
-前三步只证明“飞书 ↔ feishu4dsh ↔ dsh”通道可能可用；SHE 侧仍不能宣称完成。
+## 7. 真机验收
 
-## 4. 内置 Feishu gateway Companion API
-
-```text
-GET  /api/feishu/gateway/status
-POST /api/feishu/gateway/config
-POST /api/feishu/gateway/start
-POST /api/feishu/gateway/stop
-```
-
-写操作要求 `X-SHE-Local-Action: 1`。
-
-`status` 返回：
-
-- env 文件路径、权限、是否配置 App ID/Secret（不返回值）；
-- domain、requireMention、allowlist；
-- gateway 进程 running/pid/startedAt/lastError；
-- 最近日志。
-
-`config` 可省略 App Secret（空字符串表示保留旧值）。
-
-## 5. 外部 adapter Companion API
-
-```text
-GET  /api/gateway
-POST /api/gateway
-GET  /api/feishu4dsh
-```
-
-POST body：
-
-```json
-{
-  "enabled": true,
-  "adapterHealthUrl": "http://127.0.0.1:9090/health"
-}
-```
-
-写操作要求 `X-SHE-Local-Action: 1`。
-
-status 返回：
-
-- config；
-- control-plane `probeSocket` 结果与 gateway.v1 capabilities；
-- adapter health probe（3 秒超时、禁止 redirect、只允许 loopback）；
-- secret boundary 说明。
-
-## 6. PWA Gateway 页面
-
-显示：
-
-- dsh 安装状态、profile、插件、env 文件变量名、user service；
-- “在 dsh profile 中安装/更新 feishu4dsh”按钮及实时 job 日志；
-- control-plane reachable/offline；
-- gateway protocol/capability；
-- feishu4dsh adapter enabled/connected/unreachable；
-- adapter health URL 与 HTTP 状态；
-- secret boundary 提示。
-
-## 7. 当前限制
-
-- feishu4dsh 尚未实现统一 `/health` endpoint 时，会显示 unreachable；
-- 首版不保存 adapter token，因此带鉴权的 health endpoint 暂不支持；
-- 安装 job 只安装 dsh 插件，不创建 systemd unit、不写 env secret；
-- 不自动启动/停止 feishu4dsh；
-- 真机飞书验收仍属于 T4.6；
-- Gateway 页面不会让 agent 接触飞书 secret。
-
-## 8. 验收
-
-- [x] loopback health URL 校验；
-- [x] secret 字段不落盘；
-- [x] control-plane gateway.v1 状态；
-- [x] adapter health probe；
-- [x] PWA 页面；
-- [x] 只读 feishu4dsh profile/env 变量名/user service 检查；
-- [x] PWA 受控安装 dsh 插件 job（无 sudo、无 secret）；
-- [ ] feishu4dsh 真机联调（T4.6）；
-- [ ] adapter token/auth health 支持。
+- [ ] PWA 安装 connector 成功；
+- [ ] 新增 Connector 自动得到唯一 id、端口和 env 文件；
+- [ ] PWA 填写 App ID/Secret 后 env 文件为 0600；
+- [ ] 保存并启动后 `/status.ok=true`；
+- [ ] PWA 显示 Feishu connected、SHE connected、ready；
+- [ ] Secretary 默认 Agent 或精确路由可用；
+- [ ] 飞书私聊收到 secretary 回复；
+- [ ] 第二个 App 自动使用不同 connectorId/端口/env，消息不串线。

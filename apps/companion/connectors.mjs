@@ -1,13 +1,27 @@
 /** Read-only connector registry and loopback status aggregation for SHE companion. */
 
 import { readFile } from 'node:fs/promises'
-import { validateGatewayHealthUrl } from './gateway.mjs'
+
+export function validateConnectorStatusEndpoint(value) {
+  const text = String(value ?? '').trim()
+  if (text === '') throw new Error('connector statusEndpoint must not be empty')
+  let url
+  try { url = new URL(text) } catch { throw new Error('connector statusEndpoint must be a valid URL') }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('connector statusEndpoint must be http(s)')
+  if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname.toLowerCase())) {
+    throw new Error('connector statusEndpoint must use a loopback host')
+  }
+  if (url.username !== '' || url.password !== '') throw new Error('connector statusEndpoint must not contain credentials')
+  return url.toString()
+}
 
 export function parseConnectorRegistry(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('connector registry must be an object')
   if (value.schema !== 1) throw new Error('connector registry schema must be 1')
   if (!Array.isArray(value.connectors)) throw new Error('connector registry connectors must be an array')
   const ids = new Set()
+  const statusEndpoints = new Set()
+  const envFiles = new Set()
   return {
     schema: 1,
     connectors: value.connectors.map((item, index) => {
@@ -20,11 +34,19 @@ export function parseConnectorRegistry(value) {
       if (channel === '') throw new Error(`connectors[${String(index)}].channel is required`)
       const statusEndpoint = item.statusEndpoint === undefined || item.statusEndpoint === null
         ? ''
-        : validateGatewayHealthUrl(item.statusEndpoint)
+        : validateConnectorStatusEndpoint(item.statusEndpoint)
+      if (statusEndpoint !== '') {
+        if (statusEndpoints.has(statusEndpoint)) throw new Error(`duplicate connector statusEndpoint: ${statusEndpoint}`)
+        statusEndpoints.add(statusEndpoint)
+      }
       const envFile = item.envFile === undefined || item.envFile === null
         ? ''
         : String(item.envFile).trim()
       if (envFile !== '' && !envFile.startsWith('/')) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
+      if (envFile !== '') {
+        if (envFiles.has(envFile)) throw new Error(`duplicate connector envFile: ${envFile}`)
+        envFiles.add(envFile)
+      }
       const restartPolicy = item.restartPolicy === undefined ? '' : item.restartPolicy
       if (restartPolicy !== '' && restartPolicy !== 'never' && restartPolicy !== 'on-failure') {
         throw new Error(`connectors[${String(index)}].restartPolicy is invalid`)

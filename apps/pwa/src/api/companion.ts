@@ -95,76 +95,6 @@ export async function saveSandboxPreferences(input: SandboxPreferences): Promise
   return payload.value
 }
 
-export interface FeishuGatewayStatus {
-  readonly schema: 1
-  readonly checkedAt: number
-  readonly envFile: {
-    readonly path: string
-    readonly exists: boolean
-    readonly mode?: number
-    readonly permissionsOk?: boolean
-    readonly appId: string
-    readonly appIdConfigured: boolean
-    readonly appSecretConfigured: boolean
-    readonly domain: 'feishu' | 'lark'
-    readonly requireMention: boolean
-    readonly allowedOpenIds: string
-    readonly allowedChatIds: string
-  }
-  readonly runtime: {
-    readonly entry: string
-    readonly entryExists: boolean
-    readonly running: boolean
-    readonly pid: number | null
-    readonly startedAt: number | null
-    readonly lastError: string | null
-    readonly logs: readonly { readonly at: number; readonly stream: string; readonly text: string }[]
-  }
-  readonly legacy?: boolean
-  readonly preferred?: string
-  readonly note: string
-}
-
-export async function loadFeishuGatewayStatus(signal?: AbortSignal): Promise<FeishuGatewayStatus> {
-  const payload = await getJson<{ ok: boolean; value?: FeishuGatewayStatus; error?: { message?: string } }>('/api/feishu/gateway/status', signal)
-  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'Feishu gateway status unavailable')
-  return payload.value
-}
-
-export interface FeishuGatewayConfigInput {
-  readonly appId: string
-  readonly appSecret: string
-  readonly domain: 'feishu' | 'lark'
-  readonly requireMention: boolean
-  readonly allowedOpenIds: string
-  readonly allowedChatIds: string
-}
-
-export async function saveFeishuGatewayConfig(input: FeishuGatewayConfigInput): Promise<FeishuGatewayStatus> {
-  const response = await fetch(`${apiBase()}/api/feishu/gateway/config`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-    body: JSON.stringify(input),
-  })
-  const payload = await response.json() as { ok: boolean; value?: FeishuGatewayStatus; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `Feishu gateway config failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
-export async function controlFeishuGateway(action: 'start' | 'stop'): Promise<FeishuGatewayStatus> {
-  const response = await fetch(`${apiBase()}/api/feishu/gateway/${action}`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-  })
-  const payload = await response.json() as { ok: boolean; value?: FeishuGatewayStatus; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `Feishu gateway ${action} failed: HTTP ${response.status}`)
-  }
-  return payload.value
-}
-
 export const FEISHU4DSH_SOURCE_URL = 'git+https://github.com/pancong0711/feishu4dsh.git'
 
 export interface Feishu4dshConnectorStatus {
@@ -233,59 +163,6 @@ export interface Feishu4dshStatus {
 export async function loadFeishu4dshStatus(signal?: AbortSignal): Promise<Feishu4dshStatus> {
   const payload = await getJson<{ ok: boolean; value?: Feishu4dshStatus; error?: { message?: string } }>('/api/feishu4dsh', signal)
   if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'feishu4dsh status unavailable')
-  return payload.value
-}
-
-export interface GatewayConfig {
-  readonly schema: 1
-  readonly channel: 'feishu4dsh'
-  readonly enabled: boolean
-  readonly adapterHealthUrl: string
-  readonly secretBoundary: 'external-only'
-}
-
-export interface GatewayStatus {
-  readonly schema: 1
-  readonly checkedAt: number
-  readonly config: GatewayConfig
-  readonly controlPlane: {
-    readonly reachable: boolean
-    readonly httpStatus?: number
-    readonly response?: unknown
-    readonly error?: string
-  }
-  readonly adapter: {
-    readonly configured: boolean
-    readonly reachable: boolean
-    /** Structured connector readiness; /status HTTP 200 alone is not enough. */
-    readonly ready?: boolean
-    readonly httpStatus?: number
-    readonly detail?: string
-    readonly response?: unknown
-  }
-  readonly secretBoundary: {
-    readonly owner: string
-    readonly sheReadsSecrets: boolean
-    readonly note: string
-  }
-}
-
-export async function loadGatewayStatus(signal?: AbortSignal): Promise<GatewayStatus> {
-  const payload = await getJson<{ ok: boolean; value?: GatewayStatus; error?: { message?: string } }>('/api/gateway', signal)
-  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'gateway status unavailable')
-  return payload.value
-}
-
-export async function saveGatewayConfig(input: { enabled: boolean; adapterHealthUrl: string }): Promise<GatewayStatus> {
-  const response = await fetch(`${apiBase()}/api/gateway`, {
-    method: 'POST',
-    headers: localActionHeaders(),
-    body: JSON.stringify(input),
-  })
-  const payload = await response.json() as { ok: boolean; value?: GatewayStatus; error?: { message?: string } }
-  if (!response.ok || !payload.ok || payload.value === undefined) {
-    throw new Error(payload.error?.message ?? `gateway config save failed: HTTP ${response.status}`)
-  }
   return payload.value
 }
 

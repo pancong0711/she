@@ -2,7 +2,8 @@
 
 import type { GatewayCommandInvocation, GatewayCommandRequest, GatewayCommandResult, GatewayServerEvent } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION } from '@she/protocol'
-import { apiBase, getResult, mutateResult } from './http.js'
+import { apiBase, getJson, getResult, localActionHeaders, mutateResult } from './http.js'
+import type { ConnectorSetupDefaults } from '../connector-setup.js'
 
 export const PWA_CONVERSATION_ID = 'pwa:local'
 
@@ -96,6 +97,60 @@ export interface ConnectorInstanceView {
 export interface ConnectorRegistryView {
   readonly schema: 1
   readonly connectors: readonly ConnectorInstanceView[]
+}
+
+
+export interface FeishuConnectorEnvInput {
+  readonly appId: string
+  readonly appSecret: string
+  readonly domain?: 'feishu' | 'lark'
+  readonly requireMention?: boolean
+  readonly allowedOpenIds?: string
+  readonly allowedChatIds?: string
+}
+
+export interface FeishuConnectorEnvStatus {
+  readonly path: string
+  readonly exists: boolean
+  readonly mode?: number
+  readonly permissionsOk: boolean
+  readonly connectorId?: string | null
+  readonly healthPort?: number | null
+  readonly appId?: string
+  readonly appIdConfigured?: boolean
+  readonly appSecretConfigured?: boolean
+  readonly domain?: 'feishu' | 'lark'
+  readonly requireMention?: boolean
+  readonly allowedOpenIds?: string
+  readonly allowedChatIds?: string
+  readonly sheControlSocketConfigured?: boolean
+  readonly sheTokenFileConfigured?: boolean
+  readonly secretFields?: readonly string[]
+}
+
+export async function loadConnectorDefaults(signal?: AbortSignal): Promise<ConnectorSetupDefaults> {
+  const payload = await getJson<{ ok: boolean; value?: ConnectorSetupDefaults; error?: { message?: string } }>('/api/connectors/defaults', signal)
+  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'connector defaults unavailable')
+  return payload.value
+}
+
+export async function loadConnectorEnv(id: string, signal?: AbortSignal): Promise<FeishuConnectorEnvStatus> {
+  const payload = await getJson<{ ok: boolean; value?: FeishuConnectorEnvStatus; error?: { message?: string } }>(`/api/connectors/${encodeURIComponent(id)}/env`, signal)
+  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'connector env unavailable')
+  return payload.value
+}
+
+export async function saveConnectorEnv(id: string, input: FeishuConnectorEnvInput): Promise<FeishuConnectorEnvStatus> {
+  const response = await fetch(`${apiBase()}/api/connectors/${encodeURIComponent(id)}/env`, {
+    method: 'POST',
+    headers: localActionHeaders(),
+    body: JSON.stringify(input),
+  })
+  const payload = await response.json() as { ok: boolean; value?: FeishuConnectorEnvStatus; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) {
+    throw new Error(payload.error?.message ?? `connector env save failed: HTTP ${response.status}`)
+  }
+  return payload.value
 }
 
 export async function loadConnectors(signal?: AbortSignal): Promise<ConnectorRegistryView> {

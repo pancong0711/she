@@ -10,15 +10,13 @@ ARCHIVE="$OUT_DIR/she-companion-$VERSION.tar.gz"
 
 cd "$ROOT"
 pnpm pwa:build
-pnpm --filter @she/feishu-gateway build
 rm -rf "$STAGE" "$ARCHIVE"
-mkdir -p "$STAGE/apps/companion" "$STAGE/apps/pwa" "$STAGE/apps/feishu-gateway" "$STAGE/scripts" "$STAGE/bin"
+mkdir -p "$STAGE/apps/companion" "$STAGE/apps/pwa" "$STAGE/scripts" "$STAGE/bin"
 
 # Copy every companion runtime module. The previous explicit allowlist silently
 # omitted apps/companion/credentials.mjs, producing 0.7.47 bundles that crashed
 # on startup and were rolled back by the stable supervisor.
 cp apps/companion/*.mjs apps/companion/package.json "$STAGE/apps/companion/"
-cp apps/feishu-gateway/dist/main.cjs "$STAGE/apps/feishu-gateway/main.cjs"
 cp -a apps/pwa/dist "$STAGE/apps/pwa/dist"
 cp scripts/bootstrap-user.sh scripts/bootstrap-user.ps1 scripts/install-core-bundle.sh "$STAGE/scripts/"
 cp scripts/install-companion.sh scripts/install-companion.ps1 "$STAGE/scripts/"

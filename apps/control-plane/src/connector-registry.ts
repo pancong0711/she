@@ -45,6 +45,8 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
   if (record.schema !== 1) throw new Error('connector registry schema must be 1')
   if (!Array.isArray(record.connectors)) throw new Error('connector registry connectors must be an array')
   const seen = new Set<string>()
+  const seenStatusEndpoints = new Set<string>()
+  const seenEnvFiles = new Set<string>()
   const connectors = record.connectors.map((item, index) => {
     const row = asRecord(item, `connectors[${String(index)}]`)
     const id = text(row.id, `connectors[${String(index)}].id`, 160)
@@ -59,9 +61,17 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
         ? row.processMode
         : (() => { throw new Error(`connectors[${String(index)}].processMode is invalid`) })()
     const statusEndpoint = normalizeEndpoint(row.statusEndpoint)
+    if (statusEndpoint !== undefined) {
+      if (seenStatusEndpoints.has(statusEndpoint)) throw new Error(`duplicate connector statusEndpoint: ${statusEndpoint}`)
+      seenStatusEndpoints.add(statusEndpoint)
+    }
     const version = optionalText(row.version, `connectors[${String(index)}].version`, 120)
     const envFile = optionalText(row.envFile, `connectors[${String(index)}].envFile`, 2_000)
     if (envFile !== undefined && !envFile.startsWith('/')) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
+    if (envFile !== undefined) {
+      if (seenEnvFiles.has(envFile)) throw new Error(`duplicate connector envFile: ${envFile}`)
+      seenEnvFiles.add(envFile)
+    }
     const restartPolicy: ConnectorInstanceView['restartPolicy'] = row.restartPolicy === undefined
       ? undefined
       : row.restartPolicy === 'never' || row.restartPolicy === 'on-failure'

@@ -56,4 +56,20 @@ describe('connector status aggregation', () => {
       connectors: [{ id: 'remote', channel: 'feishu', statusEndpoint: 'http://10.0.0.2/status', capabilities: [] }],
     })).toThrow(/loopback/)
   })
+  it('rejects duplicate status endpoints and env files', () => {
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'one', channel: 'feishu', statusEndpoint: 'http://127.0.0.1:9090/status', envFile: '/tmp/one.env', capabilities: [] },
+        { id: 'two', channel: 'feishu', statusEndpoint: 'http://127.0.0.1:9090/status', envFile: '/tmp/two.env', capabilities: [] },
+      ],
+    })).toThrow(/duplicate connector statusEndpoint/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'one', channel: 'feishu', envFile: '/tmp/same.env', capabilities: [] },
+        { id: 'two', channel: 'feishu', envFile: '/tmp/same.env', capabilities: [] },
+      ],
+    })).toThrow(/duplicate connector envFile/)
+  })
 })
