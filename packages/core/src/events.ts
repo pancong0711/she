@@ -145,8 +145,10 @@ export interface CommunicationEnqueuedPayload {
 
 export type CommunicationEvent =
   | DomainEvent<'communication.enqueued', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.claimed', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.delivered', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.acked', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.failed', CommunicationEnqueuedPayload>
 
 export type TaskEvent =
   | DomainEvent<'task.enqueued', TaskEnqueuedPayload>

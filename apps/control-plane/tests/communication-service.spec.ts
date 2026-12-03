@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest'
+import {
+  InMemoryCommunicationRepository,
+  InMemoryEventStore,
+  SequentialIdGenerator,
+  SystemClock,
+} from '@she/control'
+import type { CommunicationMessage } from '@she/core'
+import { CommunicationService } from '../src/communication-service.js'
+
+function message(id: string, overrides: Partial<CommunicationMessage> = {}): CommunicationMessage {
+  return {
+    id,
+    schema: 1,
+    kind: 'task.report',
+    deliveryClass: 'inbox',
+    sender: { role: 'worker', agentId: 'worker-1' },
+    recipient: { role: 'secretary', agentId: 'secretary-1' },
+    correlation: { topicId: 'topic-1', taskId: 'task-1', threadId: 'task:task-1' },
+    idempotencyKey: `idem-${id}`,
+    priority: 'normal',
+    payload: { type: 'text', text: 'report' },
+    createdAt: 1_000,
+    state: 'queued',
+    attempt: 0,
+    ...overrides,
+  }
+}
+
+describe('CommunicationService', () => {
+  it('claims, delivers and acks a communication with audited lifecycle events', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    const clock = new SystemClock()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await communications.save(message('comm-1'))
+
+    const claimed = await service.claim('secretary-1', 10)
+    expect(claimed).toHaveLength(1)
+    expect(claimed[0]).toMatchObject({ id: 'comm-1', state: 'claimed', attempt: 1 })
+    expect((await service.deliver('comm-1')).state).toBe('delivered')
+    expect((await service.ack('comm-1')).state).toBe('acked')
+    const page = await events.readAfter(null)
+    expect(page.events.map(item => item.event.type)).toEqual([
+      'communication.claimed',
+      'communication.delivered',
+      'communication.acked',
+    ])
+  })
+
+  it('fails retryably or moves to dead-letter after max attempts', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    const clock = new SystemClock()
+    const service = new CommunicationService({ communications, events, ids, clock, maxAttempts: 1 })
+    await communications.save(message('comm-retry', { attempt: 0 }))
+    await communications.save(message('comm-terminal', { attempt: 1 }))
+
+    await expect(service.fail('comm-retry', { error: 'temporary', retryable: true }))
+      .resolves.toMatchObject({ state: 'failed', lastError: 'temporary' })
+    await expect(service.fail('comm-terminal', { error: 'permanent', retryable: true }))
+      .resolves.toMatchObject({ state: 'dead-letter', lastError: 'permanent' })
+    await expect(service.fail('comm-terminal', { error: 'again' }))
+      .rejects.toMatchObject({ code: 'conflict' })
+  })
+})

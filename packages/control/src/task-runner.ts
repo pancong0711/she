@@ -301,7 +301,11 @@ export class TaskRunner {
         ...(senderAgentId === undefined ? {} : { agentId: senderAgentId }),
         ...(task.agentSessionId === null ? {} : { sessionId: task.agentSessionId }),
       },
-      recipient: { agentId: recipientAgentId, role: 'secretary' },
+      recipient: {
+        agentId: recipientAgentId,
+        role: 'secretary',
+        ...(task.createdByAgentSessionId === undefined ? {} : { sessionId: task.createdByAgentSessionId }),
+      },
       correlation: {
         topicId: task.topicId,
         taskId: task.id,

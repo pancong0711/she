@@ -18,6 +18,7 @@ interface TaskRow {
   attachments_json: string
   origin_message_id: string | null
   created_by_agent_id: string | null
+  created_by_agent_session_id: string | null
   last_report_message_id: string | null
   agent_session_id: string | null
   sandbox_name: string | null
@@ -49,6 +50,7 @@ function taskOf(row: TaskRow): Task {
     originMessageId: row.origin_message_id,
     lastReportMessageId: row.last_report_message_id,
     ...(row.created_by_agent_id === null ? {} : { createdByAgentId: row.created_by_agent_id }),
+    ...(row.created_by_agent_session_id === null ? {} : { createdByAgentSessionId: row.created_by_agent_session_id }),
     agentSessionId: row.agent_session_id,
     sandboxName: row.sandbox_name,
     reportArtifactId: row.report_artifact_id,
@@ -142,10 +144,10 @@ export class SqliteTaskRepository implements TaskRepository {
     this.db.prepare(`
       INSERT INTO tasks (
         id, topic_id, seq, status, priority, risk, request_hash, request_excerpt,
-        idempotency_key, attachments_json, origin_message_id, created_by_agent_id, last_report_message_id,
+        idempotency_key, attachments_json, origin_message_id, created_by_agent_id, created_by_agent_session_id, last_report_message_id,
         agent_session_id, sandbox_name, report_artifact_id, error_json, created_at, updated_at, started_at, finished_at,
         agent_id, schedule_id, parent_task_id, lane_key, session_mode
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         status = excluded.status,
         priority = excluded.priority,
@@ -153,6 +155,7 @@ export class SqliteTaskRepository implements TaskRepository {
         attachments_json = excluded.attachments_json,
         origin_message_id = excluded.origin_message_id,
         created_by_agent_id = excluded.created_by_agent_id,
+        created_by_agent_session_id = excluded.created_by_agent_session_id,
         last_report_message_id = excluded.last_report_message_id,
         agent_session_id = excluded.agent_session_id,
         sandbox_name = excluded.sandbox_name,
@@ -179,6 +182,7 @@ export class SqliteTaskRepository implements TaskRepository {
       JSON.stringify(task.attachments),
       task.originMessageId,
       task.createdByAgentId ?? null,
+      task.createdByAgentSessionId ?? null,
       task.lastReportMessageId,
       task.agentSessionId,
       task.sandboxName,

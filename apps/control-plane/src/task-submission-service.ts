@@ -79,10 +79,12 @@ export class TaskSubmissionService {
 
     const requestedParentTaskId = input.parentTaskId?.trim() || undefined
     let createdByAgentId: string | undefined
+    let createdByAgentSessionId: string | undefined
     if (requestedParentTaskId !== undefined) {
       const parentTask = await this.deps.tasks.get(requestedParentTaskId)
       if (parentTask === undefined) throw new TopicManagementError('not_found', `parent task not found: ${requestedParentTaskId}`)
       createdByAgentId = parentTask.agentId
+      createdByAgentSessionId = parentTask.agentSessionId ?? undefined
       if (createdByAgentId === undefined || createdByAgentId === '') {
         throw new TopicManagementError('conflict', `parent task ${requestedParentTaskId} has no associated agent`)
       }
@@ -168,6 +170,7 @@ export class TaskSubmissionService {
       ...(requestedParentTaskId === undefined ? {} : { parentTaskId: requestedParentTaskId }),
       ...(originMessageId === undefined ? {} : { originMessageId }),
       ...(createdByAgentId === undefined ? {} : { createdByAgentId }),
+      ...(createdByAgentSessionId === undefined ? {} : { createdByAgentSessionId }),
     })
 
     if (this.deps.communications !== undefined && this.deps.ids !== undefined && originMessageId !== undefined) {

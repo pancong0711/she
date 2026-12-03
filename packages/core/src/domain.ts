@@ -210,6 +210,8 @@ export interface Task {
   readonly originMessageId: CommunicationId | null
   /** Agent that requested/owns the task; worker reports route back to it. */
   readonly createdByAgentId?: string
+  /** SHE AgentSession owned by createdByAgentId at task creation time. */
+  readonly createdByAgentSessionId?: string
   /** Latest communication message carrying an execution report for this task. */
   readonly lastReportMessageId: CommunicationId | null
   readonly agentSessionId: string | null

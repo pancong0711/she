@@ -21,6 +21,7 @@ import { TaskWorker } from './worker.js'
 import { SessionTranscriptService } from './session-transcript-service.js'
 import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-routing.js'
 import { loadConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
+import { CommunicationService } from './communication-service.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
 
@@ -420,6 +421,12 @@ async function main(): Promise<void> {
 
   const secretaryRouter = await loadSecretaryRouter(config.secretaryRoutesPath)
   let connectorRegistry = await loadConnectorRegistry(config.connectorsPath)
+  const communicationService = new CommunicationService({
+    communications: store.communications,
+    events: store.events,
+    ids,
+    clock,
+  })
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -603,7 +610,7 @@ async function main(): Promise<void> {
     },
     communications: {
       list: async query => {
-        const rows = await store.communications.list({
+        const rows = await communicationService.list({
           limit: query.limit,
           ...(query.recipientAgentId === undefined ? {} : { recipientAgentId: query.recipientAgentId }),
           ...(query.taskId === undefined ? {} : { taskId: query.taskId }),
@@ -628,6 +635,10 @@ async function main(): Promise<void> {
               : { summary: JSON.stringify(message.payload.json).slice(0, 500) }),
         }))
       },
+      claim: async input => await communicationService.claim(input.recipientAgentId, input.limit),
+      deliver: async id => await communicationService.deliver(id),
+      ack: async id => await communicationService.ack(id),
+      fail: async (id, input) => await communicationService.fail(id, input),
     },
     agentTasks,
     schedules: scheduleHandlers,

@@ -1,0 +1,110 @@
+/** Lifecycle service for durable communication delivery. */
+
+import type {
+  Clock,
+  CommunicationId,
+  CommunicationMessage,
+  CommunicationRepository,
+  EventStore,
+  IdGenerator,
+} from '@she/core'
+import { sheError } from '@she/protocol'
+
+export interface CommunicationListInput {
+  readonly recipientAgentId?: string
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly state?: CommunicationMessage['state']
+  readonly limit: number
+}
+
+export interface CommunicationFailInput {
+  readonly error: string
+  readonly retryable?: boolean
+}
+
+export class CommunicationService {
+  constructor(
+    private readonly deps: {
+      readonly communications: CommunicationRepository
+      readonly events: EventStore
+      readonly ids: IdGenerator
+      readonly clock: Clock
+      readonly maxAttempts?: number
+    },
+  ) {}
+
+  async list(input: CommunicationListInput): Promise<readonly CommunicationMessage[]> {
+    return await this.deps.communications.list(input)
+  }
+
+  async claim(recipientAgentId: string, limit: number): Promise<readonly CommunicationMessage[]> {
+    const claimed = await this.deps.communications.claimQueued(recipientAgentId, limit, this.deps.clock.now())
+    for (const message of claimed) await this.appendEvent(message, 'communication.claimed')
+    return claimed
+  }
+
+  async deliver(id: CommunicationId): Promise<CommunicationMessage> {
+    const message = await this.requireMessage(id)
+    if (message.state !== 'claimed' && message.state !== 'queued') {
+      throw sheError('conflict', `communication ${id} is ${message.state}, not claimable/deliverable`)
+    }
+    const next: CommunicationMessage = { ...message, state: 'delivered', deliveredAt: this.deps.clock.now() }
+    await this.deps.communications.save(next)
+    await this.appendEvent(next, 'communication.delivered')
+    return next
+  }
+
+  async ack(id: CommunicationId): Promise<CommunicationMessage> {
+    const message = await this.requireMessage(id)
+    if (message.state !== 'delivered') {
+      throw sheError('conflict', `communication ${id} is ${message.state}, not delivered`)
+    }
+    const next: CommunicationMessage = { ...message, state: 'acked', ackedAt: this.deps.clock.now() }
+    await this.deps.communications.save(next)
+    await this.appendEvent(next, 'communication.acked')
+    return next
+  }
+
+  async fail(id: CommunicationId, input: CommunicationFailInput): Promise<CommunicationMessage> {
+    const message = await this.requireMessage(id)
+    if (message.state === 'acked' || message.state === 'dead-letter' || message.state === 'expired') {
+      throw sheError('conflict', `communication ${id} is already terminal: ${message.state}`)
+    }
+    const maxAttempts = this.deps.maxAttempts ?? 3
+    const terminal = input.retryable === false || message.attempt >= maxAttempts
+    const next: CommunicationMessage = {
+      ...message,
+      state: terminal ? 'dead-letter' : 'failed',
+      lastError: input.error,
+    }
+    await this.deps.communications.save(next)
+    await this.appendEvent(next, 'communication.failed')
+    return next
+  }
+
+  private async requireMessage(id: CommunicationId): Promise<CommunicationMessage> {
+    const message = await this.deps.communications.get(id)
+    if (message === undefined) throw sheError('not_found', `communication not found: ${id}`)
+    return message
+  }
+
+  private async appendEvent(message: CommunicationMessage, type: 'communication.claimed' | 'communication.delivered' | 'communication.acked' | 'communication.failed'): Promise<void> {
+    await this.deps.events.append([{
+      eventId: this.deps.ids.next('event'),
+      aggregateType: 'communication',
+      aggregateId: message.id,
+      type,
+      occurredAt: this.deps.clock.now(),
+      payload: {
+        communicationId: message.id,
+        kind: message.kind,
+        deliveryClass: message.deliveryClass,
+        ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
+        ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
+        ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
+        ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
+      },
+    }])
+  }
+}

@@ -408,4 +408,11 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON communication_messages(topic_id, created_at);
     `,
   },
+  {
+    version: 9,
+    name: 'task requester session for communication delivery',
+    sql: `
+      ALTER TABLE tasks ADD COLUMN created_by_agent_session_id TEXT;
+    `,
+  },
 ]

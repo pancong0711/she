@@ -154,6 +154,7 @@ system.notice
 - Task 只保存：
   - `originMessageId`
   - `createdByAgentId`
+  - `createdByAgentSessionId`
   - `lastReportMessageId`
 - 不复制第二条消息时间线；
 - 不创建第二套 Task。
@@ -166,6 +167,7 @@ Migration `v8` 新增：
 - `conversation_bindings.connector_id`；
 - `tasks.origin_message_id`；
 - `tasks.created_by_agent_id`；
+- `tasks.created_by_agent_session_id`；
 - `tasks.last_report_message_id`。
 
 索引：
@@ -205,10 +207,12 @@ save(message)
 `parentTaskId` 已加入 `SubmitTaskRequest`。当提交 worker task 时：
 
 ```text
-parentTask.agentId → childTask.createdByAgentId
+parentTask.agentId        → childTask.createdByAgentId
+parentTask.agentSessionId → childTask.createdByAgentSessionId
 ```
 
-worker 完成后报告会回到父任务对应 agent。
+worker 完成后报告会回到父任务对应 agent + AgentSession；报告消息的
+`recipient.sessionId` 可用于后续 inbox 注入。
 
 ### 3.2 task.report
 
@@ -235,21 +239,30 @@ task-report:<taskId>
 
 ## 4. Communication API
 
-只读：
+读取：
 
 ```text
 GET /v1/communications?recipientAgentId=&taskId=&topicId=&state=&limit=
 ```
 
-返回脱敏后的摘要视图，不返回完整附件内容或 secret。
-
-未来可增加：
+投递生命周期：
 
 ```text
+POST /v1/communications/claim
 POST /v1/communications/:id/deliver
 POST /v1/communications/:id/ack
 POST /v1/communications/:id/fail
 ```
+
+语义：
+
+- claim：queued → claimed，并记录 attempt；
+- deliver：queued/claimed → delivered；
+- ack：delivered → acked；
+- fail：retryable 且未超过 maxAttempts → failed；
+- 永久失败或超过重试上限 → dead-letter。
+
+所有动作写 `communication.*` 审计事件。
 
 ## 5. PWA
 
@@ -284,7 +297,8 @@ vue-tsc --noEmit          ✓
 - worker task parentTaskId / createdByAgentId；
 - task.report 自动生成与 communication event；
 - SQLite communication 持久化与 urgent 优先 claim；
-- schema migration v8。
+- schema migration v8/v9。
+- communication claim/deliver/ack/fail 生命周期。
 
 ## 7. 下一步
 
