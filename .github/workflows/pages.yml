@@ -74,6 +74,35 @@ jobs:
             -o "apps/pwa/dist/$CORE_BUNDLE_FILE" "$(cat /tmp/she-core-bundle-url)"
           echo "$(cat /tmp/she-core-bundle-sha)  apps/pwa/dist/$CORE_BUNDLE_FILE" | sha256sum -c -
 
+      # Dev channel manifests point their primary URL at Pages. Stage the
+      # immutable release assets into /dev so test clients do not depend on a
+      # slow or unstable direct GitHub Release download.
+      - name: Stage dev channel assets
+        run: |
+          mkdir -p apps/pwa/dist/dev
+          cp apps/pwa/public/dev/companion-release-manifest.json apps/pwa/dist/dev/
+          cp apps/pwa/public/dev/core-release-manifest.json apps/pwa/dist/dev/
+          node - <<'NODE' > /tmp/she-dev-assets.txt
+          const fs = require('node:fs')
+          const path = require('node:path')
+          const manifests = [
+            ['apps/pwa/public/dev/companion-release-manifest.json', 'apps/pwa/dist/dev', ['bundle', 'launcher']],
+            ['apps/pwa/public/dev/core-release-manifest.json', 'apps/pwa/dist/dev', ['bundle']],
+          ]
+          for (const [manifestFile, destination, keys] of manifests) {
+            const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
+            for (const key of keys) {
+              const asset = manifest[key]
+              if (asset === undefined) continue
+              console.log([asset.fallbackUrl, path.join(destination, asset.file), asset.sha256].join('\t'))
+            }
+          }
+          NODE
+          while IFS=$'\t' read -r url target sha; do
+            curl -fL --http1.1 --retry 5 --retry-all-errors --connect-timeout 20 --max-time 300 -o "$target" "$url"
+            echo "$sha  $target" | sha256sum -c -
+          done < /tmp/she-dev-assets.txt
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
