@@ -1,11 +1,12 @@
 /** Task lifecycle and submission HTTP routes. */
 
-import type { CancelTaskRequest, GatewayTaskSnapshot, RetryTaskRequest, SubmitTaskRequest, SubmitTaskResponse, TaskDetailView } from '@she/protocol'
+import type { CancelTaskRequest, ClarifyTaskRequest, GatewayTaskSnapshot, RetryTaskRequest, SubmitTaskRequest, SubmitTaskResponse, TaskDetailView } from '@she/protocol'
 import { sheError } from '@she/protocol'
 import { domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import {
   isCancelTaskRequest,
+  isClarifyTaskRequest,
   isRetryTaskRequest,
   isSubmitTaskRequest,
   parseBoundedInt,
@@ -17,6 +18,7 @@ export interface TaskRouteHandlers {
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
   retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
+  clarifyTask(taskId: string, input: ClarifyTaskRequest): Promise<TaskDetailView>
   submitTask(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
 }
 
@@ -58,7 +60,7 @@ export async function handleTaskRoutes(context: RouteContext, handlers: TaskRout
     return true
   }
 
-  const actionMatch = /^\/v1\/tasks\/([^/]+)\/(cancel|retry)$/.exec(url.pathname)
+  const actionMatch = /^\/v1\/tasks\/([^/]+)\/(cancel|retry|clarify)$/.exec(url.pathname)
   if (request.method === 'POST' && actionMatch !== null) {
     if (handlers === undefined) {
       notConfigured()
@@ -73,12 +75,18 @@ export async function handleTaskRoutes(context: RouteContext, handlers: TaskRout
           return true
         }
         jsonWrite(response, 200, resultOk(await handlers.cancelTask(taskId, body)))
-      } else {
+      } else if (actionMatch[2] === 'retry') {
         if (!isRetryTaskRequest(body)) {
           jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid retry task request')))
           return true
         }
         jsonWrite(response, 200, resultOk(await handlers.retryTask(taskId, body)))
+      } else {
+        if (!isClarifyTaskRequest(body)) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid clarify task request')))
+          return true
+        }
+        jsonWrite(response, 200, resultOk(await handlers.clarifyTask(taskId, body)))
       }
     } catch (error) {
       const mapped = domainErrorToHttp(error)

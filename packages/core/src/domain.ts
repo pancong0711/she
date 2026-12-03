@@ -8,6 +8,7 @@ export type AttemptId = string
 export type ArtifactId = string
 export type ScheduleId = string
 export type ScheduleRunId = string
+export type CommunicationId = string
 
 export type TopicStatus = 'active' | 'paused' | 'archived'
 export type TopicConcurrencyPolicy = 'serial' | 'per-agent' | 'per-session' | 'parallel'
@@ -65,6 +66,8 @@ export interface ConversationBinding {
   readonly topicId: TopicId
   readonly conversationKey: string
   readonly channel: string
+  /** Stable connector instance ID; absent for legacy channel-only bindings. */
+  readonly connectorId?: string
   readonly externalChatId?: string
   readonly externalThreadId?: string
   readonly displayName?: string
@@ -128,6 +131,70 @@ export interface AgentSession {
   readonly metadata?: Readonly<Record<string, string>>
 }
 
+export type CommunicationKind =
+  | 'task.assignment'
+  | 'task.clarification'
+  | 'task.report'
+  | 'coordination.request'
+  | 'coordination.response'
+  | 'coordination.notice'
+  | 'system.notice'
+
+export type CommunicationDeliveryClass = 'task' | 'inbox' | 'system'
+export type CommunicationDeliveryState = 'queued' | 'claimed' | 'delivered' | 'acked' | 'failed' | 'expired' | 'dead-letter'
+export type CommunicationPriority = 'normal' | 'high' | 'urgent'
+export type CommunicationActorRole = 'user' | 'secretary' | 'worker' | 'system'
+export type TaskReportKind = 'accepted' | 'progress' | 'input-required' | 'blocked' | 'completed' | 'failed' | 'cancelled'
+
+export type CommunicationPayload =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'structured'; readonly json: Readonly<Record<string, unknown>> }
+  | { readonly type: 'task-report'; readonly reportKind: TaskReportKind; readonly summary: string; readonly artifactIds?: readonly string[] }
+
+export interface CommunicationMessage {
+  readonly id: CommunicationId
+  readonly schema: 1
+  readonly kind: CommunicationKind
+  readonly deliveryClass: CommunicationDeliveryClass
+
+  readonly ownerId?: string
+  readonly tenantId?: string
+
+  readonly sender: {
+    readonly agentId?: string
+    readonly sessionId?: string
+    readonly role: CommunicationActorRole
+    readonly principalId?: string
+  }
+  readonly recipient: {
+    readonly agentId?: string
+    readonly sessionId?: string
+    readonly role: CommunicationActorRole
+  }
+
+  readonly correlation: {
+    readonly topicId?: TopicId
+    readonly taskId?: TaskId
+    readonly threadId?: string
+    readonly parentMessageId?: string
+  }
+
+  readonly idempotencyKey: string
+  readonly priority: CommunicationPriority
+  readonly payload: CommunicationPayload
+  readonly attachmentRefs?: readonly AttachmentRef[]
+
+  readonly createdAt: number
+  readonly expiresAt?: number
+
+  readonly state: CommunicationDeliveryState
+  readonly attempt: number
+  readonly lastError?: string
+  readonly claimedAt?: number
+  readonly deliveredAt?: number
+  readonly ackedAt?: number
+}
+
 export interface Task {
   readonly id: TaskId
   readonly topicId: TopicId
@@ -140,6 +207,14 @@ export interface Task {
   readonly requestExcerpt: string
   readonly idempotencyKey: string | null
   readonly attachments: readonly AttachmentRef[]
+  /** Communication message that created this task, when recorded. */
+  readonly originMessageId: CommunicationId | null
+  /** Agent that requested/owns the task; worker reports route back to it. */
+  readonly createdByAgentId?: string
+  /** SHE AgentSession owned by createdByAgentId at task creation time. */
+  readonly createdByAgentSessionId?: string
+  /** Latest communication message carrying an execution report for this task. */
+  readonly lastReportMessageId: CommunicationId | null
   readonly agentSessionId: string | null
   readonly sandboxName: string | null
   /** Explicit execution target; optional for legacy tasks. */

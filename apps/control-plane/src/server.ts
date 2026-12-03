@@ -75,6 +75,8 @@ import { handleEventInspectorRoutes } from './routes/events.js'
 import { handleGatewayRoutes } from './routes/gateway.js'
 import { handleScheduleRoutes } from './routes/schedules.js'
 import { handleSecretaryRouteRoutes, type SecretaryRouteHandlers } from './routes/secretary-routes.js'
+import { handleConnectorRoutes, type ConnectorRouteHandlers } from './routes/connectors.js'
+import { handleCommunicationRoutes, type CommunicationRouteHandlers } from './routes/communications.js'
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
 
@@ -112,6 +114,7 @@ export interface AgentTaskManagementHandlers {
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
   retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
+  clarifyTask(taskId: string, input: import('@she/protocol').ClarifyTaskRequest): Promise<TaskDetailView>
   submitTask(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
   listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
   getSessionTranscript?(sessionId: string, limit?: number): Promise<SessionTranscriptView | undefined>
@@ -145,6 +148,8 @@ export interface ControlPlaneServerOptions {
   readonly topics?: TopicQueryHandlers
   readonly agentTasks?: AgentTaskManagementHandlers
   readonly secretaryRoutes?: SecretaryRouteHandlers
+  readonly connectors?: ConnectorRouteHandlers
+  readonly communications?: CommunicationRouteHandlers
   readonly schedules?: ScheduleManagementHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
@@ -415,6 +420,8 @@ export class ControlPlaneServer {
   private readonly topics: TopicQueryHandlers | undefined
   private readonly agentTasks: AgentTaskManagementHandlers | undefined
   private readonly secretaryRoutes: SecretaryRouteHandlers | undefined
+  private readonly connectors: ConnectorRouteHandlers | undefined
+  private readonly communications: CommunicationRouteHandlers | undefined
   private readonly schedules: ScheduleManagementHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
@@ -452,6 +459,8 @@ export class ControlPlaneServer {
     this.topics = options.topics
     this.agentTasks = options.agentTasks
     this.secretaryRoutes = options.secretaryRoutes
+    this.connectors = options.connectors
+    this.communications = options.communications
     this.schedules = options.schedules
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
@@ -538,6 +547,8 @@ export class ControlPlaneServer {
       }
       if (await handleTopicRoutes(routeContext, this.topics)) return
       if (await handleSecretaryRouteRoutes(routeContext, this.secretaryRoutes)) return
+      if (await handleConnectorRoutes(routeContext, this.connectors)) return
+      if (await handleCommunicationRoutes(routeContext, this.communications)) return
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
+  InMemoryCommunicationRepository,
   InMemoryConversationBindingRepository,
   InMemoryEventStore,
   InMemoryLeaseRepository,
@@ -34,19 +35,24 @@ function harness() {
   const bindings = new InMemoryConversationBindingRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const leases = new InMemoryLeaseRepository()
+  const communications = new InMemoryCommunicationRepository()
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
   const taskSubmission = new TaskSubmissionService({
     commands, topics, tasks, sessions, topicManagement,
     getAgent: async id => id === agent.id ? agent : undefined,
     now: () => clock.now(),
+    communications,
+    ids,
+    events,
   })
   const cancelledRunning: string[] = []
   const lifecycle = new TaskLifecycleService({
     commands, taskSubmission, topics, tasks, sessions, artifacts, leases, requests, events,
+    communications, ids, clock,
     cancelRunningTask: taskId => { cancelledRunning.push(taskId) },
   })
-  return { taskSubmission, lifecycle, tasks, artifacts, sessions, leases, events, requests, cancelledRunning }
+  return { taskSubmission, lifecycle, tasks, artifacts, sessions, leases, events, requests, communications, commands, cancelledRunning }
 }
 
 describe('TaskLifecycleService', () => {
@@ -73,6 +79,33 @@ describe('TaskLifecycleService', () => {
     })
     expect(detail?.events.map(event => event.type)).toContain('task.enqueued')
     expect(await lifecycle.get('missing')).toBeUndefined()
+  })
+
+
+  it('applies a clarification to a needs_attention task, preserves the request and requeues it', async () => {
+    const { taskSubmission, lifecycle, commands, tasks, requests, communications } = harness()
+    const parent = await taskSubmission.submit({
+      request: 'parent task', conversationKey: 'pwa:clarify', agentId: agent.id, sessionMode: 'new',
+    })
+    const child = await taskSubmission.submit({
+      request: 'worker needs help', topicId: parent.topicId, agentId: agent.id, sessionMode: 'new',
+      parentTaskId: parent.task.taskId,
+    })
+    await commands.transitionTask(child.task.taskId, 'dispatching', 'test')
+    await commands.transitionTask(child.task.taskId, 'needs_attention', 'input-required')
+    const detail = await lifecycle.clarify(child.task.taskId, { text: 'use the staging credential', requestId: 'clarify-1' })
+    expect(detail.task.status).toBe('queued')
+    expect(detail.events.map(event => event.type)).toContain('task.status_changed')
+    expect(await requests.get(child.task.taskId)).toContain('[SHE task clarification]')
+    expect(await requests.get(child.task.taskId)).toContain('use the staging credential')
+    const message = (await communications.list({ taskId: child.task.taskId, limit: 20 }))
+      .find(item => item.kind === 'task.clarification')
+    expect(message).toMatchObject({
+      deliveryClass: 'task',
+      recipient: { role: 'worker', agentId: agent.id },
+      payload: { type: 'text', text: 'use the staging credential' },
+    })
+    expect((await tasks.get(child.task.taskId))?.status).toBe('queued')
   })
 
   it('cancels queued tasks and retries as a new targeted task', async () => {

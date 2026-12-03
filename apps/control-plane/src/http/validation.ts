@@ -66,7 +66,8 @@ export function isUpdateTopicRequest(value: unknown): value is UpdateTopicReques
 
 export function isCreateBindingRequest(value: unknown): value is CreateConversationBindingRequest {
   if (!isRecord(value) || typeof value.conversationKey !== 'string') return false
-  return (value.channel === undefined || typeof value.channel === 'string')
+  return (value.connectorId === undefined || typeof value.connectorId === 'string')
+    && (value.channel === undefined || typeof value.channel === 'string')
     && (value.externalChatId === undefined || typeof value.externalChatId === 'string')
     && (value.externalThreadId === undefined || typeof value.externalThreadId === 'string')
     && (value.displayName === undefined || typeof value.displayName === 'string')
@@ -84,6 +85,7 @@ export function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest 
     && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
     && (value.idempotencyKey === undefined || typeof value.idempotencyKey === 'string')
     && (value.scheduleId === undefined || typeof value.scheduleId === 'string')
+    && (value.parentTaskId === undefined || typeof value.parentTaskId === 'string')
 }
 
 function isAgentModelRef(value: unknown): boolean {
@@ -103,6 +105,13 @@ export function isUpdateAgentRequest(value: unknown): value is UpdateAgentRegist
 
 export function isCancelTaskRequest(value: unknown): value is CancelTaskRequest {
   return isRecord(value) && (value.reason === undefined || typeof value.reason === 'string')
+}
+
+export function isClarifyTaskRequest(value: unknown): value is import('@she/protocol').ClarifyTaskRequest {
+  return isRecord(value)
+    && typeof value.text === 'string'
+    && value.text.trim() !== ''
+    && (value.requestId === undefined || typeof value.requestId === 'string')
 }
 
 export function isRetryTaskRequest(value: unknown): value is RetryTaskRequest {

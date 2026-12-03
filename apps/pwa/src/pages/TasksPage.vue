@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { GatewayTaskSnapshot, TaskDetailView } from '../api'
+import type { CommunicationMessageView, GatewayTaskSnapshot, TaskDetailView } from '../api'
 import {
   artifactDownloadUrl,
   cancelTaskRequest,
+  clarifyTaskRequest,
+  loadCommunications,
   loadGatewayHealth,
   loadTaskDetail,
   loadTasks,
@@ -28,6 +30,9 @@ const online = ref(false)
 const error = ref('')
 const detailError = ref('')
 const busy = ref('')
+const communications = ref<readonly CommunicationMessageView[]>([])
+const clarificationText = ref('')
+const clarificationBusy = ref(false)
 let timer: ReturnType<typeof setInterval> | undefined
 
 const activeLanes = computed(() => {
@@ -79,10 +84,17 @@ async function openTask(taskId: string): Promise<void> {
   busy.value = `detail:${taskId}`
   detailError.value = ''
   try {
-    selected.value = await loadTaskDetail(taskId)
+    const [detail, messages] = await Promise.all([
+      loadTaskDetail(taskId),
+      loadCommunications({ taskId, limit: 100 }),
+    ])
+    selected.value = detail
+    communications.value = messages
+    clarificationText.value = ''
     emit('openTask', taskId)
   } catch (cause) {
     selected.value = null
+    communications.value = []
     detailError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     busy.value = ''
@@ -118,6 +130,23 @@ async function retryTask(task: GatewayTaskSnapshot): Promise<void> {
     detailError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     busy.value = ''
+  }
+}
+
+async function clarifyTask(taskId: string): Promise<void> {
+  const text = clarificationText.value.trim()
+  if (text === '' || clarificationBusy.value) return
+  clarificationBusy.value = true
+  detailError.value = ''
+  try {
+    selected.value = await clarifyTaskRequest(taskId, { text })
+    clarificationText.value = ''
+    communications.value = await loadCommunications({ taskId, limit: 100 })
+    await refresh(true)
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    clarificationBusy.value = false
   }
 }
 
@@ -228,6 +257,15 @@ watch(() => props.initialTaskId, taskId => {
               <button v-if="canCancel(selected.task.status)" class="secondary" @click="cancelTask(selected.task.taskId)">取消任务</button>
               <button v-if="canRetry(selected.task.status)" class="secondary" @click="retryTask(selected.task)">重试为新任务</button>
             </div>
+            <div v-if="selected.task.status === 'needs_attention'" class="gateway-form">
+              <label>
+                Secretary clarification
+                <textarea v-model="clarificationText" rows="3" placeholder="向 worker 补充继续执行所需的信息…" />
+              </label>
+              <button class="primary" :disabled="clarificationBusy || clarificationText.trim() === ''" @click="clarifyTask(selected.task.taskId)">
+                {{ clarificationBusy ? '提交中…' : '提交 clarification 并重新排队' }}
+              </button>
+            </div>
           </article>
           <article class="card">
             <h3>Artifacts</h3>
@@ -236,6 +274,22 @@ watch(() => props.initialTaskId, taskId => {
               <li v-for="artifact in selected.artifacts" :key="artifact.id">
                 <a :href="artifactDownloadUrl(artifact.id)" target="_blank" rel="noreferrer">{{ artifact.fileName }}</a>
                 <small>{{ formatBytes(artifact.bytes) }}</small>
+              </li>
+            </ul>
+          </article>
+          <article class="card wide">
+            <h3>Communication Log</h3>
+            <p v-if="communications.length === 0" class="muted">没有关联 communication。</p>
+            <ul v-else class="task-list">
+              <li v-for="message in communications" :key="message.id">
+                <span class="pill">{{ message.kind }}</span>
+                <div>
+                  <small>
+                    {{ message.state }} · {{ message.priority }} · {{ relativeTime(message.createdAt) }}
+                    · {{ message.senderAgentId ?? 'user' }} → {{ message.recipientAgentId ?? '?' }}
+                  </small>
+                  <p>{{ message.summary ?? '' }}</p>
+                </div>
               </li>
             </ul>
           </article>

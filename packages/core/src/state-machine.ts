@@ -20,7 +20,7 @@ export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]
   succeeded: [],
   failed: [],
   interrupted: [],
-  needs_attention: [],
+  needs_attention: ['queued', 'cancelled'],
   cancelled: [],
 }
 

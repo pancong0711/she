@@ -54,6 +54,11 @@ export type InteractionValue = string | number | boolean | readonly string[]
 export interface GatewayMessageEvent extends RequestMeta {
   readonly kind: 'message'
   readonly text: string
+  /**
+   * Stable SHE connector instance ID. It disambiguates platform-scoped actor
+   * and conversation IDs across multiple apps/bots of the same channel.
+   */
+  readonly connectorId?: string
   readonly workspaceKey?: string
   readonly attachments?: readonly AttachmentRef[]
 }
@@ -62,6 +67,8 @@ export interface GatewayCommandInvocation extends RequestMeta {
   readonly kind: 'command'
   /** Full command text, e.g. `/she sandbox list`. */
   readonly rawCommand: string
+  /** Stable SHE connector instance ID, see GatewayMessageEvent.connectorId. */
+  readonly connectorId?: string
   readonly workspaceKey?: string
   readonly attachments?: readonly AttachmentRef[]
 }

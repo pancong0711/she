@@ -22,6 +22,7 @@ function healthy(overrides: Record<string, unknown> = {}) {
     }],
     agents: [{ id: 'a1', enabled: true, health: 'healthy' }],
     tasks: [{ taskId: 'task-1', status: 'running' }],
+    connectors: [{ id: 'feishu-owner', enabled: true, reachable: true, ready: true }],
     ...overrides,
   }
 }
@@ -45,6 +46,7 @@ describe('unified operational health', () => {
         sandboxes: { total: 1, running: 1, failed: 0, proxyDegraded: 0 },
         agents: { enabled: 1, unhealthy: 0 },
         tasks: { total: 1, running: 1, attention: 0 },
+        connectors: { total: 1, enabled: 1, ready: 1, unreachable: 0 },
       },
     })
     for (const item of report.checks) {
@@ -63,6 +65,7 @@ describe('unified operational health', () => {
       sandboxes: [{ name: 'sbx-main', status: 'failed', modelProxy: { state: 'unreachable' } }],
       agents: [],
       tasks: [{ taskId: 'task-1', status: 'needs_attention' }],
+      connectors: [{ id: 'feishu-owner', enabled: true, reachable: false, ready: false }],
       errors: ['operator API degraded', 'operator API degraded'],
     }))
     expect(report.status).toBe('fail')
@@ -71,6 +74,7 @@ describe('unified operational health', () => {
     expect(report.checks.find(item => item.id === 'model-proxy')).toMatchObject({ status: 'fail', target: 'model-access' })
     expect(report.checks.find(item => item.id === 'sandboxes')).toMatchObject({ status: 'warn' })
     expect(report.checks.find(item => item.id === 'credentials')?.status).toBe('warn')
+    expect(report.checks.find(item => item.id === 'connectors')).toMatchObject({ status: 'warn', target: 'gateway' })
     expect(report.errors).toEqual(['operator API degraded'])
   })
 

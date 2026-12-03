@@ -9,6 +9,7 @@ interface ConversationBindingRow {
   topic_id: string
   conversation_key: string
   channel: string
+  connector_id: string | null
   external_chat_id: string | null
   external_thread_id: string | null
   display_name: string | null
@@ -23,6 +24,7 @@ function bindingOf(row: ConversationBindingRow): ConversationBinding {
     topicId: row.topic_id,
     conversationKey: row.conversation_key,
     channel: row.channel,
+    ...(row.connector_id === null ? {} : { connectorId: row.connector_id }),
     ...(row.external_chat_id === null ? {} : { externalChatId: row.external_chat_id }),
     ...(row.external_thread_id === null ? {} : { externalThreadId: row.external_thread_id }),
     ...(row.display_name === null ? {} : { displayName: row.display_name }),
@@ -68,13 +70,14 @@ export class SqliteConversationBindingRepository implements ConversationBindingR
     return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO conversation_bindings (
-        id, topic_id, conversation_key, channel, external_chat_id,
+        id, topic_id, conversation_key, channel, connector_id, external_chat_id,
         external_thread_id, display_name, active, created_at, last_seen_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         topic_id = excluded.topic_id,
         conversation_key = excluded.conversation_key,
         channel = excluded.channel,
+        connector_id = excluded.connector_id,
         external_chat_id = excluded.external_chat_id,
         external_thread_id = excluded.external_thread_id,
         display_name = excluded.display_name,
@@ -85,6 +88,7 @@ export class SqliteConversationBindingRepository implements ConversationBindingR
       binding.topicId,
       binding.conversationKey,
       binding.channel,
+      binding.connectorId ?? null,
       binding.externalChatId ?? null,
       binding.externalThreadId ?? null,
       binding.displayName ?? null,

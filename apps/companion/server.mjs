@@ -24,6 +24,8 @@ import { corsHeadersForOrigin } from './cors.mjs'
 import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
 import { autostartOptionsFromEnv, autostartStatus, disableAutostart, enableAutostart } from './autostart.mjs'
 import { probeGatewayAdapter, readGatewayConfig, writeGatewayConfig } from './gateway.mjs'
+import { connectorStatuses } from './connectors.mjs'
+import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
@@ -74,6 +76,8 @@ const migrationWorkspaceRoot = process.env.SHE_MIGRATION_WORKSPACE_ROOT?.trim() 
 const workspaceRegistryPath = process.env.SHE_WORKSPACE_REGISTRY?.trim() || join(paths.configRoot, 'workspaces.json')
 const credentialStoreRoot = defaultCredentialRoot(paths.configRoot)
 const gatewayConfigPath = process.env.SHE_GATEWAY_CONFIG_FILE?.trim() || join(paths.configRoot, 'gateway.json')
+const connectorsPath = process.env.SHE_CONNECTORS_FILE?.trim() || join(paths.configRoot, 'connectors.json')
+const connectorProcesses = new ConnectorProcessManager({ registryPath: connectorsPath, env: childEnv })
 const sandboxPreferencesPath = process.env.SHE_SANDBOX_PREFERENCES_FILE?.trim() || join(paths.configRoot, 'sandbox.json')
 const agentVersionRegistryPath = process.env.SHE_AGENT_VERSION_REGISTRY?.trim() || join(paths.configRoot, 'agent-versions.json')
 const companionSupervised = process.env.SHE_COMPANION_SUPERVISED === '1'
@@ -674,16 +678,17 @@ async function operationalHealthStatus() {
   const credentialCount = Array.isArray(credentialsResult) ? credentialsResult.length : null
   if (!Array.isArray(credentialsResult)) errors.push(`credentials: ${credentialsResult instanceof Error ? credentialsResult.message : String(credentialsResult)}`)
 
-  const [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult] = await Promise.allSettled([
+  const [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult, connectorsResult] = await Promise.allSettled([
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/health') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/snapshot') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/agents') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/status') : Promise.reject(new Error('control plane unreachable')),
     controlProbe.reachable === true ? requestControlJson('GET', '/v1/admin/model-proxy/capabilities') : Promise.reject(new Error('control plane unreachable')),
     brokerProbe.reachable === true ? requestBrokerJson('GET', '/v1/sandboxes') : Promise.reject(new Error('broker unreachable')),
+    connectorStatuses(connectorsPath),
   ])
-  const values = [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult]
-  const labels = ['control health', 'control snapshot', 'agents', 'model proxy status', 'model proxy capabilities', 'sandboxes']
+  const values = [healthResult, snapshotResult, agentsResult, proxyStatusResult, capabilitiesResult, sandboxesResult, connectorsResult]
+  const labels = ['control health', 'control snapshot', 'agents', 'model proxy status', 'model proxy capabilities', 'sandboxes', 'connectors']
   for (let index = 0; index < values.length; index += 1) {
     const result = values[index]
     if (result.status === 'rejected') errors.push(`${labels[index]}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`)
@@ -708,6 +713,7 @@ async function operationalHealthStatus() {
     sandboxes: sandboxesResult.status === 'fulfilled' && Array.isArray(sandboxesResult.value) ? sandboxesResult.value : [],
     agents: agentsResult.status === 'fulfilled' && Array.isArray(agentsResult.value) ? agentsResult.value : [],
     tasks: snapshotResult.status === 'fulfilled' && Array.isArray(snapshotResult.value?.tasks) ? snapshotResult.value.tasks : [],
+    connectors: connectorsResult.status === 'fulfilled' && Array.isArray(connectorsResult.value?.connectors) ? connectorsResult.value.connectors : [],
     errors,
   })
 }
@@ -2144,7 +2150,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'connectors-status', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },
@@ -2352,6 +2358,52 @@ async function handleCompanionApi(request, response) {
       sendJsonWithCors(request, response, 200, { ok: true, value: await inspectFeishu4dsh() })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  if (request.method === 'GET' && url.pathname === '/api/connectors/status') {
+    try {
+      const statuses = await connectorStatuses(connectorsPath)
+      sendJsonWithCors(request, response, 200, {
+        ok: true,
+        value: {
+          ...statuses,
+          connectors: statuses.connectors.map(connector => ({
+            ...connector,
+            process: connectorProcesses.status(connector.id),
+          })),
+        },
+      })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  const connectorProcessMatch = /^\/api\/connectors\/([^/]+)\/process$/.exec(url.pathname)
+  if (request.method === 'GET' && connectorProcessMatch !== null) {
+    try {
+      sendJsonWithCors(request, response, 200, { ok: true, value: connectorProcesses.status(decodeURIComponent(connectorProcessMatch[1])) })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  const connectorActionMatch = /^\/api\/connectors\/([^/]+)\/(start|stop|restart)$/.exec(url.pathname)
+  if (request.method === 'POST' && connectorActionMatch !== null) {
+    if (request.headers['x-she-local-action'] !== '1') {
+      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
+      return
+    }
+    try {
+      const id = decodeURIComponent(connectorActionMatch[1])
+      const value = connectorActionMatch[2] === 'start'
+        ? await connectorProcesses.start(id)
+        : connectorActionMatch[2] === 'restart'
+          ? await connectorProcesses.restart(id)
+          : await connectorProcesses.stop(id)
+      sendJsonWithCors(request, response, 200, { ok: true, value })
+    } catch (error) {
+      sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: true } })
     }
     return
   }

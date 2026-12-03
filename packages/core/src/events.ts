@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -133,6 +133,32 @@ export interface ScheduleRunEventPayload {
   readonly error?: string
 }
 
+export interface CommunicationAgentEventPayload {
+  readonly communicationId: string
+  readonly agentId: string
+  readonly sessionId?: string
+  readonly event: AgentEvent
+}
+
+export interface CommunicationEnqueuedPayload {
+  readonly communicationId: string
+  readonly kind: string
+  readonly deliveryClass: string
+  readonly recipientAgentId?: string
+  readonly senderAgentId?: string
+  readonly taskId?: string
+  readonly topicId?: string
+}
+
+export type CommunicationEvent =
+  | DomainEvent<'communication.enqueued', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.claimed', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.delivered', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.acked', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.failed', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.requeued', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.agent_event', CommunicationAgentEventPayload>
+
 export type TaskEvent =
   | DomainEvent<'task.enqueued', TaskEnqueuedPayload>
   | DomainEvent<'task.status_changed', TaskStatusChangedPayload>
@@ -152,7 +178,7 @@ export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]

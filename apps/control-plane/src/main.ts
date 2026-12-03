@@ -20,6 +20,10 @@ import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
 import { SessionTranscriptService } from './session-transcript-service.js'
 import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-routing.js'
+import { loadConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
+import { CommunicationService } from './communication-service.js'
+import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
+import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
 
@@ -36,6 +40,7 @@ export interface ControlPlaneConfig {
   readonly brokerTokenFile: string
   readonly workspacePath: string
   readonly secretaryRoutesPath: string
+  readonly connectorsPath: string
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
@@ -125,6 +130,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     workspacePath: env.SHE_WORKSPACE_PATH?.trim()
       || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
     secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),
+    connectorsPath: env.SHE_CONNECTORS_FILE?.trim() || join(configHome, 'connectors.json'),
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
@@ -233,7 +239,15 @@ async function main(): Promise<void> {
     events: store.events,
     unitOfWork: store,
   })
+  const communicationService = new CommunicationService({
+    communications: store.communications,
+    events: store.events,
+    ids,
+    clock,
+  })
+  const agentTurnCoordinator = new AgentTurnCoordinator()
   let worker: TaskWorker | undefined
+  let communicationWorker: CommunicationDeliveryWorker | undefined
   let agent: OpenCodeAgentAdapter | undefined
   let workerDisabledError: string | undefined
   const workspacePath = join(expandHome(config.workspacePath))
@@ -327,6 +341,7 @@ async function main(): Promise<void> {
           events: store.events,
           leases: store.leases,
           sessions: store.agentSessions,
+          communications: store.communications,
           unitOfWork: store,
         },
         resolveAgent: async task => await agentRuntime.resolve(task.agentId),
@@ -335,9 +350,29 @@ async function main(): Promise<void> {
         leaseTtlMs: config.workerLeaseTtlMs,
         concurrency: config.workerConcurrency,
         cancellations: taskCancellations,
+        runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn),
         ...(config.model === undefined ? {} : { model: config.model }),
       })
       worker.start()
+      communicationWorker = new CommunicationDeliveryWorker({
+        communications: store.communications,
+        sessions: store.agentSessions,
+        service: communicationService,
+        events: store.events,
+        ids,
+        clock,
+        resolveAgent: async agentId => {
+          const resolved = await agentRuntime.resolve(agentId)
+          return {
+            agent: resolved.agent,
+            ...(resolved.workspacePath === undefined ? {} : { workspacePath: resolved.workspacePath }),
+            ...(resolved.sandboxName === undefined ? {} : { sandboxName: resolved.sandboxName }),
+          }
+        },
+        runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn),
+        pollIntervalMs: config.workerPollIntervalMs,
+      })
+      communicationWorker.start()
       process.stdout.write(`she-control-plane worker enabled -> ${config.opencodeUrl}\n`)
     } catch (error) {
       workerDisabledError = error instanceof Error ? error.message : String(error)
@@ -408,10 +443,14 @@ async function main(): Promise<void> {
     topicManagement,
     getAgent: agentId => agentRuntime.get(agentId),
     now: () => clock.now(),
+    communications: store.communications,
+    ids,
+    events: store.events,
     unitOfWork: store,
   })
 
   const secretaryRouter = await loadSecretaryRouter(config.secretaryRoutesPath)
+  let connectorRegistry = await loadConnectorRegistry(config.connectorsPath)
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -459,6 +498,9 @@ async function main(): Promise<void> {
     leases: store.leases,
     requests: store.requests,
     events: store.events,
+    communications: store.communications,
+    ids,
+    clock,
     cancelRunningTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
     unitOfWork: store,
   })
@@ -509,6 +551,7 @@ async function main(): Promise<void> {
     getTask: (taskId: string) => taskLifecycle.get(taskId),
     cancelTask: (taskId: string, input: CancelTaskRequest) => taskLifecycle.cancel(taskId, input),
     retryTask: (taskId: string, input: RetryTaskRequest) => taskLifecycle.retry(taskId, input),
+    clarifyTask: (taskId: string, input: import('@she/protocol').ClarifyTaskRequest) => taskLifecycle.clarify(taskId, input),
     submitTask: (input: SubmitTaskRequest): Promise<SubmitTaskResponse> => taskSubmission.submit(input),
     listSessions: async (query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }) => {
       const topicId = query.topicId ?? (query.conversationKey === undefined
@@ -586,6 +629,45 @@ async function main(): Promise<void> {
         return secretaryRouter.snapshot()
       },
     },
+    connectors: {
+      getRegistry: () => connectorRegistry,
+      updateRegistry: async input => {
+        connectorRegistry = await writeConnectorRegistry(config.connectorsPath, input)
+        return connectorRegistry
+      },
+    },
+    communications: {
+      list: async query => {
+        const rows = await communicationService.list({
+          limit: query.limit,
+          ...(query.recipientAgentId === undefined ? {} : { recipientAgentId: query.recipientAgentId }),
+          ...(query.taskId === undefined ? {} : { taskId: query.taskId }),
+          ...(query.topicId === undefined ? {} : { topicId: query.topicId }),
+          ...(query.state === undefined ? {} : { state: query.state as import('@she/core').CommunicationDeliveryState }),
+        })
+        return rows.map(message => ({
+          id: message.id,
+          kind: message.kind,
+          deliveryClass: message.deliveryClass,
+          state: message.state,
+          priority: message.priority,
+          createdAt: message.createdAt,
+          ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
+          ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
+          ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
+          ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
+          ...(message.payload.type === 'text'
+            ? { summary: message.payload.text.slice(0, 500) }
+            : message.payload.type === 'task-report'
+              ? { summary: message.payload.summary.slice(0, 500) }
+              : { summary: JSON.stringify(message.payload.json).slice(0, 500) }),
+        }))
+      },
+      claim: async input => await communicationService.claim(input.recipientAgentId, input.limit),
+      deliver: async id => await communicationService.deliver(id),
+      ack: async id => await communicationService.ack(id),
+      fail: async (id, input) => await communicationService.fail(id, input),
+    },
     agentTasks,
     schedules: scheduleHandlers,
     eventStore: store.events,
@@ -647,6 +729,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     process.stdout.write(`she-control-plane shutting down (${signal})\n`)
     await scheduler?.stop()
+    await communicationWorker?.stop()
     await worker?.stop()
     await modelProxy?.close()
     await server.close()

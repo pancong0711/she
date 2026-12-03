@@ -8,6 +8,7 @@ import type {
   AgentEventEnvelope,
   AgentModelRef,
   AgentSessionRef,
+  AgentTaskReportEvent,
   AgentTurnEndEvent,
 } from '@she/protocol'
 import {
@@ -15,8 +16,11 @@ import {
   type AgentSession,
   type AgentSessionRepository,
   type Artifact,
+  type CommunicationMessage,
+  type CommunicationRepository,
   type DomainError,
   type Task,
+  type TaskReportKind,
   type TaskStatus,
   type TaskTransitionPatch,
   type Topic,
@@ -44,6 +48,10 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly sessions?: AgentSessionRepository
   /** Optional per-task abort signal, used by control-plane cancellation. */
   readonly signalForTask?: (taskId: string) => AbortSignal | undefined
+  /** Durable Communication Log; task reports are appended here when present. */
+  readonly communications?: CommunicationRepository
+  /** Optional per-agent serialization shared with inbox delivery. */
+  readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
 }
 
 export interface RunNextInput {
@@ -115,6 +123,7 @@ export class TaskRunner {
     let agentEvents: readonly AgentEventEnvelope[] = []
     let final: { readonly task: Task; readonly topic: Topic } | undefined
     let heartbeatFailure: DomainError | undefined
+    let executionAgentId: string | undefined
 
     try {
       const requestText = await this.deps.requests.get(claimed.task.id)
@@ -124,95 +133,110 @@ export class TaskRunner {
           { code: 'request_missing', message: 'raw task request is no longer available', retryable: false },
           'request_missing',
         )
+        const reportedTask = await this.recordTaskReport(final.task, agentEvents, executionAgentId)
         return {
-          task: final.task,
+          task: reportedTask,
           topic: final.topic,
           agentSession,
           agentEvents,
-          finalStatus: final.task.status,
+          finalStatus: reportedTask.status,
         }
       }
 
       const taskSignal = this.deps.signalForTask?.(claimed.task.id)
       const runtime = await this.resolveTaskAgent(claimed.task, claimed.topic, input)
-      const prepared = await this.prepareAgentSession(claimed.task, claimed.topic, runtime, input)
-      agentSession = prepared.ref
+      const agentTurnId = runtime.agentId ?? claimed.task.agentId ?? runtime.agent.descriptor.adapterId
+      executionAgentId = agentTurnId
+      const executeAgentTurn = async (): Promise<void> => {
+        const prepared = await this.prepareAgentSession(claimed.task, claimed.topic, runtime, input)
+        agentSession = prepared.ref
 
-      const submitted = await this.taskService.transitionTask(
-        claimed.task,
-        'submitted',
-        'agent_session_created',
-        { agentSessionId: prepared.sheSessionId ?? agentSession.sessionId },
-      )
-      const running = await this.taskService.transitionTask(
-        submitted.task,
-        'running',
-        'agent_prompt_started',
-      )
-      await this.deps.events.append([{
-        eventId: this.deps.ids.next('event'),
-        aggregateType: 'task',
-        aggregateId: running.task.id,
-        type: 'task.user_message',
-        occurredAt: this.deps.clock.now(),
-        payload: {
-          taskId: running.task.id,
-          topicId: running.task.topicId,
-          ...(running.task.agentSessionId === null ? {} : { agentSessionId: running.task.agentSessionId }),
-          ...(running.task.agentId === undefined ? {} : { agentId: running.task.agentId }),
-          text: requestText,
-        },
-      }])
+        const submitted = await this.taskService.transitionTask(
+          claimed.task,
+          'submitted',
+          'agent_session_created',
+          { agentSessionId: prepared.sheSessionId ?? agentSession.sessionId },
+        )
+        const running = await this.taskService.transitionTask(
+          submitted.task,
+          'running',
+          'agent_prompt_started',
+        )
+        await this.deps.events.append([{
+          eventId: this.deps.ids.next('event'),
+          aggregateType: 'task',
+          aggregateId: running.task.id,
+          type: 'task.user_message',
+          occurredAt: this.deps.clock.now(),
+          payload: {
+            taskId: running.task.id,
+            topicId: running.task.topicId,
+            ...(running.task.agentSessionId === null ? {} : { agentSessionId: running.task.agentSessionId }),
+            ...(running.task.agentId === undefined ? {} : { agentId: running.task.agentId }),
+            text: requestText,
+          },
+        }])
 
-      const heartbeatInterval = Math.max(10, Math.floor(claimed.lease.ttlMs / 2))
-      const timer = setInterval(() => {
-        void this.queue.heartbeat(claimed.lease.id, input.ownerId).catch(error => {
-          if (heartbeatFailure === undefined) {
-            heartbeatFailure = toDomainError(error, 'lease_heartbeat_failed')
+        const heartbeatInterval = Math.max(10, Math.floor(claimed.lease.ttlMs / 2))
+        const timer = setInterval(() => {
+          void this.queue.heartbeat(claimed.lease.id, input.ownerId).catch(error => {
+            if (heartbeatFailure === undefined) {
+              heartbeatFailure = toDomainError(error, 'lease_heartbeat_failed')
+            }
+          })
+        }, heartbeatInterval)
+        timer.unref()
+
+        try {
+          const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal)
+          agentEvents = outcome.events
+          if (outcome.report !== undefined && outcome.report.reportKind !== 'progress') {
+            const reported = await this.recordTaskReport(running.task, outcome.events, executionAgentId, {
+              idempotencyKey: `task-report:${running.task.id}:${outcome.report.reportKind}:${outcome.report.reportId ?? this.deps.ids.next('event')}`,
+              reportKind: outcome.report.reportKind,
+              summary: outcome.report.summary,
+              priority: 'high',
+            })
+            final = await this.transitionRequired(reported, 'needs_attention', `agent_${outcome.report.reportKind}`)
+          } else if (heartbeatFailure !== undefined) {
+            final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
+          } else if (outcome.failure !== undefined) {
+            final = await this.settleFailure(running.task, outcome.failure, 'agent_execution_failed')
+          } else if (outcome.turnEnd?.reason === 'completed') {
+            const reportArtifactId = await this.persistReport(running.task, outcome.events, input.workspacePath)
+            final = await this.transitionRequired(
+              running.task,
+              'succeeded',
+              'agent_turn_completed',
+              reportArtifactId === undefined ? {} : { reportArtifactId },
+            )
+          } else if (outcome.turnEnd?.reason === 'cancelled') {
+            final = await this.transitionRequired(running.task, 'interrupted', 'agent_turn_cancelled')
+          } else if (outcome.turnEnd?.reason === 'max-tokens') {
+            final = await this.settleFailure(
+              running.task,
+              { code: 'agent_max_tokens', message: 'agent stopped at the token limit', retryable: true },
+              'agent_max_tokens',
+            )
+          } else if (outcome.turnEnd?.reason === 'error') {
+            final = await this.settleFailure(
+              running.task,
+              { code: 'agent_turn_error', message: outcome.turnEnd.detail ?? 'agent turn failed', retryable: true },
+              'agent_turn_error',
+            )
+          } else {
+            final = await this.settleFailure(
+              running.task,
+              { code: 'turn_end_missing', message: 'agent prompt stream ended without turn-end', retryable: true },
+              'turn_end_missing',
+            )
           }
-        })
-      }, heartbeatInterval)
-      timer.unref()
-
-      try {
-        const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal)
-        agentEvents = outcome.events
-        if (heartbeatFailure !== undefined) {
-          final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
-        } else if (outcome.failure !== undefined) {
-          final = await this.settleFailure(running.task, outcome.failure, 'agent_execution_failed')
-        } else if (outcome.turnEnd?.reason === 'completed') {
-          const reportArtifactId = await this.persistReport(running.task, outcome.events, input.workspacePath)
-          final = await this.transitionRequired(
-            running.task,
-            'succeeded',
-            'agent_turn_completed',
-            reportArtifactId === undefined ? {} : { reportArtifactId },
-          )
-        } else if (outcome.turnEnd?.reason === 'cancelled') {
-          final = await this.transitionRequired(running.task, 'interrupted', 'agent_turn_cancelled')
-        } else if (outcome.turnEnd?.reason === 'max-tokens') {
-          final = await this.settleFailure(
-            running.task,
-            { code: 'agent_max_tokens', message: 'agent stopped at the token limit', retryable: true },
-            'agent_max_tokens',
-          )
-        } else if (outcome.turnEnd?.reason === 'error') {
-          final = await this.settleFailure(
-            running.task,
-            { code: 'agent_turn_error', message: outcome.turnEnd.detail ?? 'agent turn failed', retryable: true },
-            'agent_turn_error',
-          )
-        } else {
-          final = await this.settleFailure(
-            running.task,
-            { code: 'turn_end_missing', message: 'agent prompt stream ended without turn-end', retryable: true },
-            'turn_end_missing',
-          )
+        } finally {
+          clearInterval(timer)
         }
-      } finally {
-        clearInterval(timer)
       }
+      if (this.deps.runAgentTurn === undefined) await executeAgentTurn()
+      else await this.deps.runAgentTurn(agentTurnId, executeAgentTurn)
     } catch (error) {
       const current = await this.deps.tasks.get(claimed.task.id)
       if (current !== undefined && !TASK_TERMINAL_STATUSES.has(current.status)) {
@@ -227,20 +251,123 @@ export class TaskRunner {
       } catch {
         // Recovery will reclaim an orphaned lease if the owner was lost.
       }
-      if (final !== undefined && TASK_TERMINAL_STATUSES.has(final.task.status)) {
+      if (final !== undefined && TASK_TERMINAL_STATUSES.has(final.task.status) && final.task.status !== 'needs_attention') {
         await this.deps.requests.delete(final.task.id).catch(() => undefined)
       }
     }
 
     if (final === undefined) throw new Error(`task ${claimed.task.id} did not reach a terminal state`)
     await this.finalizeAgentSession(final.task).catch(() => undefined)
+    const reportedTask = await this.recordTaskReport(final.task, agentEvents, executionAgentId)
     return {
-      task: final.task,
+      task: reportedTask,
       topic: final.topic,
       agentSession,
       agentEvents,
-      finalStatus: final.task.status,
+      finalStatus: reportedTask.status,
     }
+  }
+
+  private reportKindForTask(task: Task): TaskReportKind {
+    switch (task.status) {
+      case 'succeeded': return 'completed'
+      case 'failed': return 'failed'
+      case 'interrupted':
+      case 'cancelled': return 'cancelled'
+      case 'needs_attention': return 'blocked'
+      default: return 'progress'
+    }
+  }
+
+  private reportSummary(task: Task, events: readonly AgentEventEnvelope[]): string {
+    const text = events
+      .filter((envelope): envelope is AgentEventEnvelope & { event: { kind: 'text-delta'; text: string } } => envelope.event.kind === 'text-delta')
+      .map(envelope => envelope.event.text)
+      .join('')
+      .trim()
+    const candidate = text || task.error?.message || task.requestExcerpt
+    return Array.from(candidate).slice(0, 4_000).join('')
+  }
+
+  private async recordTaskReport(
+    task: Task,
+    events: readonly AgentEventEnvelope[],
+    senderAgentId: string | undefined,
+    override?: {
+      readonly idempotencyKey: string
+      readonly reportKind: TaskReportKind
+      readonly summary: string
+      readonly priority?: CommunicationMessage['priority']
+    },
+  ): Promise<Task> {
+    const communications = this.deps.communications
+    const recipientAgentId = task.createdByAgentId
+    if (communications === undefined || recipientAgentId === undefined || recipientAgentId === '') return task
+    if (override === undefined && task.status === 'needs_attention' && task.lastReportMessageId !== null) return task
+    const idempotencyKey = override?.idempotencyKey ?? `task-report:${task.id}:final:${task.status}`
+    const existing = await communications.findByIdempotencyKey(idempotencyKey)
+    if (existing !== undefined) {
+      if (task.lastReportMessageId === existing.id) return task
+      const updated = { ...task, lastReportMessageId: existing.id }
+      await this.deps.tasks.save(updated)
+      return updated
+    }
+    const now = this.deps.clock.now()
+    const messageId = this.deps.ids.next('communication')
+    const message: CommunicationMessage = {
+      id: messageId,
+      schema: 1,
+      kind: 'task.report',
+      deliveryClass: 'inbox',
+      sender: {
+        role: 'worker',
+        ...(senderAgentId === undefined ? {} : { agentId: senderAgentId }),
+        ...(task.agentSessionId === null ? {} : { sessionId: task.agentSessionId }),
+      },
+      recipient: {
+        agentId: recipientAgentId,
+        role: 'secretary',
+        ...(task.createdByAgentSessionId === undefined ? {} : { sessionId: task.createdByAgentSessionId }),
+      },
+      correlation: {
+        topicId: task.topicId,
+        taskId: task.id,
+        threadId: `task:${task.id}`,
+      },
+      idempotencyKey,
+      priority: override?.priority ?? (task.status === 'failed' || task.status === 'needs_attention' ? 'high' : 'normal'),
+      payload: {
+        type: 'task-report',
+        reportKind: override?.reportKind ?? this.reportKindForTask(task),
+        summary: override?.summary ?? this.reportSummary(task, events),
+        ...(task.reportArtifactId === null ? {} : { artifactIds: [task.reportArtifactId] }),
+      },
+      createdAt: now,
+      state: 'queued',
+      attempt: 0,
+    }
+    const updated = { ...task, lastReportMessageId: message.id }
+    await this.atomic(async () => {
+      await communications.save(message)
+      await this.deps.events.append([{
+        eventId: this.deps.ids.next('event'),
+        aggregateType: 'communication',
+        aggregateId: message.id,
+        type: 'communication.enqueued',
+        occurredAt: now,
+        payload: {
+          communicationId: message.id,
+          kind: message.kind,
+          deliveryClass: message.deliveryClass,
+          ...(senderAgentId === undefined ? {} : { senderAgentId }),
+          recipientAgentId,
+          taskId: task.id,
+          topicId: task.topicId,
+        },
+      }])
+      await this.deps.tasks.save(updated)
+    })
+    return updated
   }
 
   private async resolveTaskAgent(task: Task, topic: Topic, input: RunNextInput): Promise<ResolvedTaskAgent> {
@@ -352,7 +479,7 @@ export class TaskRunner {
     const now = this.deps.clock.now()
     await sessions.save({
       ...session,
-      state: task.status === 'succeeded' ? 'idle' : 'failed',
+      state: task.status === 'succeeded' || task.status === 'needs_attention' ? 'idle' : 'failed',
       lastTaskId: task.id,
       lastActivityAt: now,
       updatedAt: now,
@@ -422,10 +549,12 @@ export class TaskRunner {
     readonly events: readonly AgentEventEnvelope[]
     readonly failure: DomainError | undefined
     readonly turnEnd: AgentTurnEndEvent | undefined
+    readonly report: AgentTaskReportEvent | undefined
   }> {
     const events: AgentEventEnvelope[] = []
     let failure: DomainError | undefined
     let turnEnd: AgentTurnEndEvent | undefined
+    let report: AgentTaskReportEvent | undefined
     try {
       for await (const envelope of agent.prompt({
         promptId: task.id,
@@ -441,6 +570,7 @@ export class TaskRunner {
           || envelope.event.kind === 'tool-call'
           || envelope.event.kind === 'interaction-request'
           || envelope.event.kind === 'usage'
+          || envelope.event.kind === 'task-report'
         ) {
           await this.deps.events.append([{
             eventId: this.deps.ids.next('event'),
@@ -460,6 +590,10 @@ export class TaskRunner {
           failure = sheErrorToDomainError(envelope.event.error)
           break
         }
+        if (envelope.event.kind === 'task-report') {
+          report = envelope.event
+          if (envelope.event.reportKind !== 'progress') break
+        }
         if (envelope.event.kind === 'turn-end') {
           turnEnd = envelope.event
           break
@@ -468,7 +602,7 @@ export class TaskRunner {
     } catch (error) {
       failure = toDomainError(error)
     }
-    return { events, failure, turnEnd }
+    return { events, failure, turnEnd, report }
   }
 
   private async settleFailure(
