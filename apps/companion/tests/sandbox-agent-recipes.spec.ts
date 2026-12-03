@@ -45,6 +45,7 @@ describe('sandbox agent recipes', () => {
       dshPlugins: [{ packageName: 'dsh-web-service', version: '0.8.1', profile: 'web' }],
     })
     const dshWeb = SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-web')
+    expect(dshWeb?.recommendedResources).toEqual({ cpus: 2, memoryMb: 4096, pids: 512 })
     expect(dshWeb?.install.command[2]).toContain('dsh plugin --profile web add dsh-web-service@0.8.1')
     expect(dshWeb?.bootstrap.command[2]).toContain('exec \'sh\' \'-lc\'')
     expect(dshWeb?.bootstrap.command[2]).toContain('exec dsh web --host \"$HOST_IP\" --port 4096 --no-open')

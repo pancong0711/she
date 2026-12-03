@@ -70,6 +70,7 @@ function recipe(input) {
     binary: input.binary,
     image: input.image ?? NODE_FULL_IMAGE,
     networkMode: input.networkMode ?? 'egress',
+    ...(input.recommendedResources === undefined ? {} : { recommendedResources: input.recommendedResources }),
     requirements: input.requirements ?? ['Node.js in base image', 'network egress to npm registry'],
     notes: input.notes ?? [],
     runtimeStatus: input.runtimeStatus ?? (input.runtime === undefined ? 'install-only' : 'chat-routable'),
@@ -137,6 +138,7 @@ export const SANDBOX_AGENT_RECIPES = [
     version: '0.2.2-rc.5',
     binary: 'dsh',
     requirements: ['Node.js >= 24.9', '可用 npm registry', 'headless profile 首次使用自动初始化'],
+    recommendedResources: { cpus: 2, memoryMb: 2048, pids: 512 },
     notes: [
       'dsh 是 profile/plugin CLI；headless profile 首次使用会自动初始化。',
       'SHE model-proxy 模式会以 YAML merge 方式只追加 llm-pi-ai.providers.she-proxy 和缺失的 agent-default-model，保留用户其他 provider。',
@@ -161,6 +163,7 @@ export const SANDBOX_AGENT_RECIPES = [
     version: '0.2.2-rc.5',
     binary: 'dsh',
     requirements: ['Node.js >= 24.9', '可用 npm registry（egress 创建时）', 'model-proxy 模式需使用预装 dsh-web-service 的镜像'],
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 512 },
     notes: [
       '推荐用于 secretary/worker：dsh 的 session/prompt/event/cancel 通过 dsh-web-service 暴露为 REST + SSE。',
       '安装时会同时安装 pnpm@11.22.0，并执行 dsh plugin --profile web add dsh-web-service@0.8.1。',

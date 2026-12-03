@@ -216,6 +216,7 @@ export interface SandboxAgentRecipe {
   readonly binary: string
   readonly image: string
   readonly networkMode: 'none' | 'egress' | 'model-proxy'
+  readonly recommendedResources?: { readonly cpus: number; readonly memoryMb: number; readonly pids: number }
   readonly requirements: readonly string[]
   readonly notes: readonly string[]
   readonly runtimeStatus: 'chat-routable' | 'install-only' | 'bridge-only'

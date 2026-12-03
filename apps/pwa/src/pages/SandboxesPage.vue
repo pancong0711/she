@@ -555,6 +555,13 @@ function applySandboxAgentRecipe(): void {
     agentId: recipe.id,
     image: recipe.image,
     networkMode: recipe.networkMode,
+    ...(recipe.recommendedResources === undefined
+      ? {}
+      : {
+          cpus: recipe.recommendedResources.cpus,
+          memoryMb: recipe.recommendedResources.memoryMb,
+          pids: recipe.recommendedResources.pids,
+        }),
     command: 'sleep infinity',
     agentPreinstalled: false,
   }
