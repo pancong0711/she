@@ -33,15 +33,14 @@ SHE 不再提供内置 Feishu gateway，也不再在 PWA 中配置单独的 adap
      例如 `~/.config/feishu4dsh/20261203-feishu-owner.env`；
    - `companion-managed`、`on-failure`、2 秒重启延迟；
    - 默认 capability 和 `/status` endpoint；
-5. 只填写 Feishu App ID 和 App Secret；
+5. 填写 Feishu App ID 和 App Secret，并确认 Secretary Agent 已选择；
 6. 点击“保存并启动”；
-7. 查看同一卡片的 env / process / Feishu / SHE / ready 状态；
-8. 确认 Connector 卡片显示 `agent bound`；
-9. 在飞书私聊机器人发消息验证。
+7. 查看同一卡片的 env / process / Feishu / SHE / ready / agent bound 状态；
+8. 在飞书私聊机器人发消息验证。
 
 > 正式模型是 **一个 Bot / Connector ↔ 一个专用 Secretary Agent**。一个 Agent 不能绑定多个 Connector。
 > `agentId` 是 Connector 的必填字段；未绑定时不允许保存/启动，运行期也会 fail-closed，不会 fallback 到全局默认 Agent 或宿主 OpenCode。
-> `externalUserId/conversationKey` 的 SecretaryRoute 仅作为旧配置兼容，不再是 Bot→Agent 的主路径。
+> Agent 绑定在 Connector 创建时固定，普通编辑不允许切换；`externalUserId/conversationKey` 的 SecretaryRoute 仅作为旧配置兼容。
 
 ## 2. Connector 与 Registry 的关系
 
@@ -191,6 +190,7 @@ Connector 没有绑定 Agent、绑定的 Agent 不可用或 Agent 被其他 Conn
 - [ ] 新增 Connector 自动得到唯一 id、端口和 env 文件；
 - [ ] Connector 必须选择 Secretary Agent，未选择时不能保存/启动；
 - [ ] 一个 Agent 不能绑定第二个 Connector；
+- [ ] Agent 绑定创建后不可通过普通编辑切换；
 - [ ] PWA 填写 App ID/Secret 后 env 文件为 0600；
 - [ ] 保存并启动后 `/status.ok=true`；
 - [ ] PWA 显示 Feishu connected、SHE connected、ready、agent bound；
