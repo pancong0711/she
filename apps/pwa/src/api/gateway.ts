@@ -60,25 +60,6 @@ export async function* subscribeGatewayEvents(signal?: AbortSignal): AsyncIterab
 }
 
 
-/** Conversation/user -> secretary agent routing configuration. */
-export interface SecretaryRouteView {
-  readonly id: string
-  readonly connectorId?: string
-  readonly channel?: string
-  readonly externalUserId?: string
-  readonly conversationKey?: string
-  readonly workspaceKey?: string
-  readonly agentId: string
-  readonly enabled?: boolean
-}
-
-export interface SecretaryRoutesConfig {
-  readonly schema: 1
-  readonly defaultAgentId?: string
-  readonly defaultWorkspaceKey?: string
-  readonly routes: readonly SecretaryRouteView[]
-}
-
 export interface ConnectorInstanceView {
   readonly id: string
   readonly channel: string
@@ -277,12 +258,4 @@ export async function loadConnectorStatuses(signal?: AbortSignal): Promise<Conne
     throw new Error(payload.error?.message ?? `connector status failed: HTTP ${response.status}`)
   }
   return payload.value
-}
-
-export async function loadSecretaryRoutes(signal?: AbortSignal): Promise<SecretaryRoutesConfig> {
-  return await getResult<SecretaryRoutesConfig>('/v1/secretary-routes', signal)
-}
-
-export async function saveSecretaryRoutes(input: SecretaryRoutesConfig): Promise<SecretaryRoutesConfig> {
-  return await mutateResult<SecretaryRoutesConfig>('PUT', '/v1/secretary-routes', input)
 }

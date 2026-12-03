@@ -6,6 +6,9 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Removed the legacy SecretaryRoute editor from the Gateway page; Connector-bound Secretary Agent routing is now the only maintained configuration path in PWA, while the old backend route remains read-only compatibility for existing installations.
+- Added explicit feishu4dsh connector release policy: `latest` means latest SHE-verified pinned release (`0.24.2`), with immutable tarball/SHA-256 entries and no runtime tracking of mutable upstream tags.
+- Sped up feishu4dsh connector installs with same-version fast path, persistent tarball and npm caches, parallel asset downloads, and `npm --prefer-offline`.
 - Added first-phase DingTalk connector support to the existing connector/Secretary-Agent integration: PWA can create Feishu or DingTalk connectors, companion writes/channels DingTalk 0600 env files and validates both `feishu4dsh-gateway` and `dingtalk4dsh-gateway`, DingTalk uses the dedicated connector→Secretary-Agent route, and the Gateway page exposes DingTalk transport/status; text/Markdown only pending real-device validation.
 - Added the gateway.v1 task-progress folding contract for feishu4dsh: frozen progress stage names, explicit `task.failed.outcome`/`terminal` semantics, artifact `kind/caption/final` metadata with real `topicId`, and all-task-event golden fixtures; `@she/protocol` is now `0.1.2`.
 - Added per-session and per-topic Chat history clearing via transcript clear boundaries (`historyClearedAt`), preserving immutable Task/Event/Artifact audit history; Chat now opens at the latest message, follows live updates while near the bottom, and offers a jump-to-latest control when the user scrolls up to read history.

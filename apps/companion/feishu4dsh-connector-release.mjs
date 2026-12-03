@@ -42,14 +42,21 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   }),
 })
 
-export const DEFAULT_FEISHU4DSH_CONNECTOR_VERSION = '0.24.2'
+export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.24.2'
+export const DEFAULT_FEISHU4DSH_CONNECTOR_VERSION = LATEST_FEISHU4DSH_CONNECTOR_VERSION
 
 export function resolveFeishu4dshConnectorRelease(version = DEFAULT_FEISHU4DSH_CONNECTOR_VERSION) {
   const requested = String(version ?? '').trim()
   if (!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.test(requested)) {
     throw new Error('feishu4dsh connector version is invalid')
   }
-  const release = FEISHU4DSH_CONNECTOR_RELEASES[requested]
+  // `latest` means latest SHE-verified connector release, never a mutable
+  // upstream tag. New upstream releases are adopted by adding a pinned entry
+  // with a reviewed SHA-256 and advancing this alias in a SHE release.
+  const resolved = requested === 'latest' || requested === 'stable'
+    ? LATEST_FEISHU4DSH_CONNECTOR_VERSION
+    : requested
+  const release = FEISHU4DSH_CONNECTOR_RELEASES[resolved]
   if (release === undefined) {
     throw new Error(`feishu4dsh connector version ${requested} is not a pinned SHE-supported release`)
   }

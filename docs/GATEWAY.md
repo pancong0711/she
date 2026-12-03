@@ -1,4 +1,4 @@
-# Gateway：飞书 / 钉钉 Connector 与 Secretary 路由
+# Gateway：飞书 / 钉钉 Connector 与 Secretary Agent
 
 > 状态：PWA 单一入口；legacy 内置 Feishu gateway 已移除
 > 入口：PWA → Gateway
@@ -19,7 +19,7 @@ feishu4dsh-gateway                     dingtalk4dsh-gateway
 ```
 
 SHE 不再提供内置平台 gateway，也不再在 PWA 中配置单独的 adapter status URL。
-飞书/钉钉连接、状态聚合、进程生命周期和 Secretary 路由统一由 Connector Registry 管理。
+飞书/钉钉连接、状态聚合、进程生命周期和 Bot→Secretary Agent 绑定统一由 Connector Registry 管理。
 平台 SDK、WebSocket/Stream 连接、消息格式和平台凭据全部留在 feishu4dsh connector 内。
 
 ## 1. PWA 操作闭环
@@ -50,7 +50,23 @@ SHE 不再提供内置平台 gateway，也不再在 PWA 中配置单独的 adapt
 
 > 正式模型是 **一个 Bot / Connector ↔ 一个专用 Secretary Agent**。一个 Agent 不能绑定多个 Connector。
 > `agentId` 是 Connector 的必填字段；未绑定时不允许保存/启动，运行期也会 fail-closed，不会 fallback 到全局默认 Agent 或宿主 OpenCode。
-> Agent 绑定在 Connector 创建时固定，普通编辑不允许切换；`externalUserId/conversationKey` 的 SecretaryRoute 仅作为旧配置兼容。
+> Agent 绑定在 Connector 创建时固定，普通编辑不允许切换。PWA 不再提供 SecretaryRoute 编辑器；旧 `externalUserId/conversationKey` 路由仅保留后端兼容，不再维护。
+
+## 1.1 Connector 版本与安装策略
+
+PWA 不直接在运行时解析上游 mutable tag，而是安装 SHE 已验证的固定版本：
+
+- 当前 `latest`（SHE 已验证版本）：`0.24.2`；
+- tarball、`@she/client`、`@she/protocol` 均有固定 SHA-256；
+- `latest` 只指向 `FEISHU4DSH_CONNECTOR_RELEASES` 中经过验证的条目，不是上游动态 tag；
+- 新版本接入时，先验证协议兼容、真实安装和健康检查，再更新 allowlist 与 `LATEST_FEISHU4DSH_CONNECTOR_VERSION`。
+
+安装器优化：
+
+- 同版本两个 gateway binary 都已可运行时，直接跳过下载和 `npm install`；
+- connector tarball 缓存在 `$SHE_HOME/tools/feishu4dsh/.cache/<version>/`；
+- npm 缓存持久化在 `$SHE_HOME/tools/feishu4dsh/.npm-cache/`；
+- 多个 release 资产并行下载并逐个校验 SHA-256。
 
 ## 2. Connector 与 Registry 的关系
 
@@ -155,9 +171,9 @@ Connector Registry 仍由 control plane 管理：
 ```text
 GET /v1/connectors
 PUT /v1/connectors
-GET /v1/secretary-routes
-PUT /v1/secretary-routes
 ```
+
+`/v1/secretary-routes` 仅作为旧安装的兼容后端保留，PWA 不再提供编辑入口，也不再作为新配置路径维护。
 
 Companion 提供 PWA 需要的本地能力：
 
@@ -210,6 +226,8 @@ Connector 没有绑定 Agent、绑定的 Agent 不可用或 Agent 被其他 Conn
 - [ ] PWA 填写飞书 App ID/Secret 或钉钉 Client ID/Secret 后 env 文件为 0600；
 - [ ] 保存并启动后 `/status.ok=true`；
 - [ ] PWA 显示平台 connected、SHE connected、ready、agent bound；
+- [ ] PWA 不再显示 Secretary 路由编辑区；
+- [ ] 重复点击安装同一 connector 版本时，日志显示已安装并跳过下载/npm install；
 - [ ] 飞书私聊或钉钉 Stream 文本消息收到该专用 Secretary Agent 的回复；
 - [ ] 删除/禁用绑定 Agent 后，Bot 消息返回明确配置错误且不 fallback；
 - [ ] 第二个 App 自动使用不同 connectorId/端口/env 和不同 Agent，消息不串线；

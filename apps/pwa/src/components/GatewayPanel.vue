@@ -8,12 +8,10 @@ import {
   loadConnectors,
   loadFeishu4dshConnectorStatus,
   loadGatewayHealth,
-  loadSecretaryRoutes,
   installFeishu4dshConnector,
   restartConnector,
   saveConnectorEnv,
   saveConnectors,
-  saveSecretaryRoutes,
   startConnector,
   stopConnector,
   streamJobEvents,
@@ -25,25 +23,12 @@ import {
   type Feishu4dshConnectorStatus,
   type GatewayHealth,
   type JobEvent,
-  type SecretaryRouteView,
 } from '../api'
 import {
-  connectorChannelDefaults,
   normalizeConnectorDrafts,
   type ConnectorChannel,
   type ConnectorSetupDefaults,
 } from '../connector-setup'
-
-interface EditableRoute {
-  id: string
-  connectorId: string
-  channel: string
-  externalUserId: string
-  conversationKey: string
-  workspaceKey: string
-  agentId: string
-  enabled: boolean
-}
 
 interface EditableConnector {
   id: string
@@ -95,32 +80,14 @@ const connectorsMessage = ref('')
 const loading = ref(false)
 let liveRefreshTimer: ReturnType<typeof setInterval> | undefined
 
-const routesLoading = ref(false)
-const routesSaving = ref(false)
-const routesError = ref('')
-const routesMessage = ref('')
-const defaultAgentId = ref('')
-const defaultWorkspaceKey = ref('')
-const routes = ref<EditableRoute[]>([])
-
 const controlCapabilities = computed(() => controlPlaneHealth.value?.capabilities.values ?? [])
 
 const healthyAgents = computed(() => agentRegistry.value.filter(agent => agent.enabled))
-const secretaryAgentOptions = computed(() => {
+const connectorAgentOptions = computed(() => {
   const secretaryAgents = healthyAgents.value.filter(agent =>
     agent.agentRole === undefined || agent.agentRole === 'secretary',
   )
   const byId = new Map(secretaryAgents.map(agent => [agent.id, agent]))
-  for (const route of routes.value) {
-    if (route.agentId.trim() === '' || byId.has(route.agentId)) continue
-    const known = agentRegistry.value.find(agent => agent.id === route.agentId)
-    if (known !== undefined) byId.set(known.id, known)
-  }
-  return [...byId.values()]
-})
-
-const connectorAgentOptions = computed(() => {
-  const byId = new Map(secretaryAgentOptions.value.map(agent => [agent.id, agent]))
   for (const connector of editableConnectors.value) {
     const agentId = connector.agentId.trim()
     if (agentId === '' || byId.has(agentId)) continue
@@ -150,59 +117,6 @@ function connectorAgentLabel(agentId: string): string {
   if (agentId.trim() === '') return '未绑定'
   const agent = agentRegistry.value.find(item => item.id === agentId)
   return agent === undefined ? agentId : `${agent.displayName} · ${agent.id}`
-}
-
-function agentUsedByAnotherRoute(agentId: string, index: number): boolean {
-  if (agentId === '') return false
-  return routes.value.some((route, current) =>
-    current !== index && route.enabled && route.agentId.trim() === agentId,
-  )
-}
-
-function routeFromView(route: SecretaryRouteView): EditableRoute {
-  return {
-    id: route.id,
-    connectorId: route.connectorId ?? '',
-    channel: route.channel ?? '',
-    externalUserId: route.externalUserId ?? '',
-    conversationKey: route.conversationKey ?? '',
-    workspaceKey: route.workspaceKey ?? '',
-    agentId: route.agentId,
-    enabled: route.enabled !== false,
-  }
-}
-
-function compactRoute(route: EditableRoute): SecretaryRouteView {
-  const base = {
-    id: route.id.trim() || `route-${crypto.randomUUID()}`,
-    agentId: route.agentId.trim(),
-    enabled: route.enabled,
-  }
-  return {
-    ...base,
-    ...(route.connectorId.trim() === '' ? {} : { connectorId: route.connectorId.trim() }),
-    ...(route.channel.trim() === '' ? {} : { channel: route.channel.trim() }),
-    ...(route.externalUserId.trim() === '' ? {} : { externalUserId: route.externalUserId.trim() }),
-    ...(route.conversationKey.trim() === '' ? {} : { conversationKey: route.conversationKey.trim() }),
-    ...(route.workspaceKey.trim() === '' ? {} : { workspaceKey: route.workspaceKey.trim() }),
-  }
-}
-
-function addRoute(): void {
-  routes.value = [...routes.value, {
-    id: `route-${crypto.randomUUID()}`,
-    connectorId: editableConnectors.value[0]?.id ?? '',
-    channel: 'feishu',
-    externalUserId: '',
-    conversationKey: '',
-    workspaceKey: '',
-    agentId: '',
-    enabled: true,
-  }]
-}
-
-function removeRoute(index: number): void {
-  routes.value = routes.value.filter((_route, current) => current !== index)
 }
 
 const connectorEnvStatuses = ref<Record<string, ConnectorEnvStatus>>({})
@@ -303,11 +217,8 @@ async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<R
 
 async function refresh(): Promise<void> {
   loading.value = true
-  routesLoading.value = true
-  routesError.value = ''
-  const [gatewayResult, routesResult, agentsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
+  const [gatewayResult, agentsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
     loadGatewayHealth(),
-    loadSecretaryRoutes(),
     loadAgentRegistry(),
     loadConnectors(),
     loadConnectorStatuses(),
@@ -323,13 +234,6 @@ async function refresh(): Promise<void> {
     controlPlaneReachable.value = false
     controlPlaneError.value = gatewayResult.reason instanceof Error ? gatewayResult.reason.message : String(gatewayResult.reason)
   }
-  if (routesResult.status === 'fulfilled') {
-    defaultAgentId.value = routesResult.value.defaultAgentId ?? ''
-    defaultWorkspaceKey.value = routesResult.value.defaultWorkspaceKey ?? ''
-    routes.value = routesResult.value.routes.map(routeFromView)
-  } else {
-    routesError.value = routesResult.reason instanceof Error ? routesResult.reason.message : String(routesResult.reason)
-  }
   agentRegistry.value = agentsResult.status === 'fulfilled' ? agentsResult.value : []
   connectors.value = connectorsResult.status === 'fulfilled' ? connectorsResult.value.connectors : []
   connectorStatuses.value = connectorStatusesResult.status === 'fulfilled' ? connectorStatusesResult.value.connectors : []
@@ -339,7 +243,6 @@ async function refresh(): Promise<void> {
   const envStatuses = connectorEnvStatuses.value
   editableConnectors.value = connectors.value.map(connector => withEnvStatus(editableFromView(connector), envStatuses[connector.id]))
   loading.value = false
-  routesLoading.value = false
 }
 
 async function refreshLiveStatuses(): Promise<void> {
@@ -351,29 +254,6 @@ async function refreshLiveStatuses(): Promise<void> {
   if (statusesResult !== undefined) connectorStatuses.value = statusesResult.connectors
   connectorEnvStatuses.value = envStatuses
   editableConnectors.value = editableConnectors.value.map(row => withEnvStatus(row, envStatuses[row.id]))
-}
-
-async function saveRoutes(): Promise<void> {
-  if (routesSaving.value) return
-  routesSaving.value = true
-  routesError.value = ''
-  routesMessage.value = ''
-  try {
-    const next = await saveSecretaryRoutes({
-      schema: 1,
-      ...(defaultAgentId.value.trim() === '' ? {} : { defaultAgentId: defaultAgentId.value.trim() }),
-      ...(defaultWorkspaceKey.value.trim() === '' ? {} : { defaultWorkspaceKey: defaultWorkspaceKey.value.trim() }),
-      routes: routes.value.map(compactRoute),
-    })
-    defaultAgentId.value = next.defaultAgentId ?? ''
-    defaultWorkspaceKey.value = next.defaultWorkspaceKey ?? ''
-    routes.value = next.routes.map(routeFromView)
-    routesMessage.value = 'Secretary 路由已保存，新消息会立即使用新路由。'
-  } catch (cause) {
-    routesError.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    routesSaving.value = false
-  }
 }
 
 async function installFeishu4dshConnectorFromPage(): Promise<void> {
@@ -406,7 +286,6 @@ function feishu4dshInstallLog(): string {
 }
 
 function defaultDraft(channel: ConnectorChannel, defaults: ConnectorSetupDefaults): EditableConnector {
-  const channelDefaults = connectorChannelDefaults(channel)
   return {
     id: defaults.connectorId,
     channel,
@@ -738,8 +617,7 @@ onBeforeUnmount(() => {
         </span>
         <span class="pill pill-muted">{{ connectors.length }} connectors</span>
         <span class="pill pill-muted">{{ controlCapabilities.length }} gateway capabilities</span>
-        <span class="pill pill-muted">{{ routes.length }} legacy routes</span>
-        <span class="pill pill-muted">状态每 4 秒自动刷新；飞书发消息后无需手动刷新</span>
+        <span class="pill pill-muted">状态每 4 秒自动刷新；平台发消息后无需手动刷新</span>
       </div>
     </div>
 
@@ -766,15 +644,16 @@ onBeforeUnmount(() => {
           <div class="health-grid compact-health">
             <div><span>feishu4dsh-gateway</span><b>{{ feishu4dshConnector?.installed && feishu4dshConnector?.version ? `installed ${feishu4dshConnector.version}` : 'not installed' }}</b></div>
             <div><span>dingtalk4dsh-gateway</span><b>{{ feishu4dshConnector?.dingtalkInstalled && feishu4dshConnector?.dingtalkVersion ? `installed ${feishu4dshConnector.dingtalkVersion}` : 'not installed' }}</b></div>
+            <div><span>目标版本</span><b>{{ feishu4dshConnector?.targetVersion ?? '-' }}</b></div>
             <div><span>安装目录</span><b class="path-text">{{ feishu4dshConnector?.installRoot ?? '-' }}</b></div>
             <div v-if="feishu4dshConnector?.detail"><span>Feishu detail</span><b class="error-text">{{ feishu4dshConnector.detail }}</b></div>
             <div v-if="feishu4dshConnector?.dingtalkDetail"><span>DingTalk detail</span><b class="error-text">{{ feishu4dshConnector.dingtalkDetail }}</b></div>
           </div>
           <div class="job-actions">
             <button class="primary" :disabled="feishu4dshInstalling" @click="installFeishu4dshConnectorFromPage">
-              {{ feishu4dshInstalling ? '安装中…' : feishu4dshConnector?.installed ? '更新 feishu4dsh Connector' : '安装 feishu4dsh Connector' }}
+              {{ feishu4dshInstalling ? '安装中…' : feishu4dshConnector?.installed ? `检查并更新到 ${feishu4dshConnector?.targetVersion ?? '目标版本'}` : `安装 ${feishu4dshConnector?.targetVersion ?? 'feishu4dsh Connector'}` }}
             </button>
-            <span class="muted small-note">固定 GitHub Release 资产，下载后校验 SHA-256；不读取平台 secret。</span>
+            <span class="muted small-note">使用 SHE 已验证并固定 SHA-256 的 Release 资产；同版本已安装时跳过下载和 npm install。</span>
           </div>
           <p v-if="feishu4dshInstallError" class="error-text">{{ feishu4dshInstallError }}</p>
           <pre v-if="feishu4dshInstallLog()" class="job-log">{{ feishu4dshInstallLog() }}</pre>
@@ -990,94 +869,6 @@ onBeforeUnmount(() => {
       </article>
     </div>
 
-    <article class="card wide route-card">
-      <div class="section-head">
-        <div>
-          <h2>Secretary 路由（旧版兼容）</h2>
-          <p class="muted">新配置请在上方 Connector 绑定 Secretary Agent。Connector 已绑定 Agent 时，这里的用户/会话路由不会覆盖 Bot→Agent 绑定；本区仅用于迁移旧配置。</p>
-        </div>
-        <div class="job-actions route-actions">
-          <button class="secondary" :disabled="routesLoading" @click="refresh">刷新</button>
-          <button class="secondary" :disabled="routesSaving" @click="addRoute">添加路由</button>
-          <button class="primary" :disabled="routesSaving || routesLoading" @click="saveRoutes">
-            {{ routesSaving ? '保存中…' : '保存路由' }}
-          </button>
-        </div>
-      </div>
-      <p v-if="routesError" class="error-text">{{ routesError }}</p>
-      <p v-if="routesMessage" class="success-text">{{ routesMessage }}</p>
-
-      <datalist id="gateway-agent-options">
-        <option v-for="agent in healthyAgents" :key="agent.id" :value="agent.id">
-          {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }}
-        </option>
-      </datalist>
-
-      <div class="route-defaults">
-        <label>
-          默认 Agent
-          <input v-model="defaultAgentId" list="gateway-agent-options" placeholder="host:opencode-default" />
-        </label>
-        <label>
-          默认 Workspace
-          <input v-model="defaultWorkspaceKey" placeholder="default" />
-        </label>
-      </div>
-
-      <div v-if="routes.length === 0" class="empty-routes">
-        还没有显式路由。未匹配时会使用默认 Agent。
-      </div>
-      <div v-for="(route, index) in routes" :key="route.id" class="route-row">
-        <div class="route-row-head">
-          <label class="check-row"><input v-model="route.enabled" type="checkbox" /> 启用</label>
-          <code>{{ route.id }}</code>
-          <button class="danger small-button" type="button" @click="removeRoute(index)">删除</button>
-        </div>
-        <div class="route-grid">
-          <label>
-            Connector ID
-            <input v-model="route.connectorId" placeholder="feishu-owner（多 App 时必填）" />
-          </label>
-          <label>
-            Channel
-            <select v-model="route.channel">
-              <option value="feishu">Feishu</option>
-              <option value="dingtalk">DingTalk</option>
-              <option value="wechat-work" disabled>WeChat Work（待接通）</option>
-            </select>
-          </label>
-          <label>
-            External user ID
-            <input v-model="route.externalUserId" placeholder="ou_xxx" />
-          </label>
-          <label>
-            Conversation key
-            <input v-model="route.conversationKey" placeholder="oc_xxx 或 chat:thread" />
-          </label>
-          <label>
-            Secretary Agent
-            <select v-model="route.agentId">
-              <option value="" disabled>选择已注册 Agent</option>
-              <option
-                v-for="agent in secretaryAgentOptions"
-                :key="agent.id"
-                :value="agent.id"
-                :disabled="agentUsedByAnotherRoute(agent.id, index)"
-              >
-                {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }}
-                {{ agentUsedByAnotherRoute(agent.id, index) ? '（已被其他 App 使用）' : '' }}
-              </option>
-            </select>
-          </label>
-          <label>
-            Workspace key
-            <input v-model="route.workspaceKey" placeholder="default" />
-          </label>
-        </div>
-        <p class="muted small-note">external user ID 和 conversation key 至少填写一个；同时填写时优先按用户匹配。</p>
-      </div>
-    </article>
-
     <article class="card">
       <h2>Secret boundary</h2>
       <ul class="gateway-boundary-list">
@@ -1100,15 +891,6 @@ onBeforeUnmount(() => {
 .gateway-form label { display: grid; gap: 6px; }
 .gateway-boundary-list { color: #94a3b8; line-height: 1.8; }
 .small-note { font-size: 0.88rem; }
-.route-card { border-color: #1d4ed8; }
-.route-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.route-defaults { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
-.route-defaults label, .route-grid label { display: grid; gap: 6px; min-width: 0; }
-.route-row { margin-top: 12px; padding: 12px; border: 1px solid #334155; border-radius: 10px; background: #0f172a66; min-width: 0; }
-.route-row-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.route-row-head code { flex: 1; overflow: auto; }
-.route-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
-.small-button { padding: 4px 10px; font-size: 0.85rem; }
 .empty-routes { padding: 16px; border: 1px dashed #475569; border-radius: 10px; color: #94a3b8; }
 
 .connector-card { grid-column: span 2; min-width: 0; }
@@ -1120,7 +902,7 @@ onBeforeUnmount(() => {
 .connector-id { overflow-wrap: anywhere; }
 .connector-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin-top: 14px; min-width: 0; }
 .connector-form-grid label { display: grid; gap: 6px; min-width: 0; }
-.connector-form-grid input, .connector-form-grid select, .route-grid input, .route-grid select, .route-defaults input { width: 100%; min-width: 0; box-sizing: border-box; }
+.connector-form-grid input, .connector-form-grid select { width: 100%; min-width: 0; box-sizing: border-box; }
 .check-field { display: flex !important; align-items: center; gap: 8px !important; align-self: end; min-height: 40px; }
 .check-field input { width: auto !important; }
 .connector-advanced { margin-top: 14px; border: 1px solid #334155; border-radius: 10px; padding: 10px 12px; }

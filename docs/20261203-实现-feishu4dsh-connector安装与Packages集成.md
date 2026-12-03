@@ -115,6 +115,17 @@ Packages 页面会显示：
 - 安装说明；
 - PWA 一键安装提示。
 
+
+## 安装版本与性能策略
+
+- 默认安装版本是 `LATEST_FEISHU4DSH_CONNECTOR_VERSION`，当前为 `0.24.2`；
+- `latest` 是 SHE 已验证版本别名，不允许运行时解析上游 mutable tag；
+- 新版接入必须先固定 tarball URL 与 SHA-256，并完成协议/安装/健康检查；
+- 同版本 gateway 已可运行时跳过下载与 npm install；
+- release 资产缓存在 `$SHE_HOME/tools/feishu4dsh/.cache/<version>/`；
+- npm 缓存持久化在 `$SHE_HOME/tools/feishu4dsh/.npm-cache/`；
+- 多个资产并行下载，下载完成后逐个校验 SHA-256。
+
 ## 5. 安全边界
 
 - 安装 job 不读取 env 文件；

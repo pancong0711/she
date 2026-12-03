@@ -102,6 +102,7 @@ export interface Feishu4dshConnectorStatus {
   readonly installed: boolean
   readonly binary: 'feishu4dsh-gateway'
   readonly version: string | null
+  readonly targetVersion: string
   readonly detail?: string
   readonly dingtalkInstalled?: boolean
   readonly dingtalkVersion?: string | null
