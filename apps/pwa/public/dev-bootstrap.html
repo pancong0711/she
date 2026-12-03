@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SHE Dev Bootstrap</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0b1220; --card:#111c30; --line:#26364f; --text:#e5edf8; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; background:radial-gradient(circle at top,#0c4a6e55,transparent 45%),var(--bg); color:var(--text); font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
+    main { width:min(760px,100%); padding:28px; border:1px solid var(--line); border-radius:18px; background:linear-gradient(180deg,#122038,#0f172acc); box-shadow:0 24px 80px #0008; }
+    h1 { margin:0 0 8px; font-size:1.6rem; }
+    p { color:var(--muted); }
+    code { color:#bae6fd; }
+    label { display:grid; gap:6px; margin-top:18px; color:var(--muted); }
+    input { width:100%; padding:11px 12px; border-radius:10px; border:1px solid var(--line); background:#08101d; color:var(--text); font:inherit; }
+    button { margin-top:14px; padding:11px 18px; border:0; border-radius:10px; background:var(--accent); color:#06202d; font-weight:700; cursor:pointer; }
+    button.secondary { background:#1e293b; color:var(--text); border:1px solid var(--line); }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    pre { white-space:pre-wrap; word-break:break-word; padding:14px; border-radius:12px; border:1px solid var(--line); background:#07101d; color:#cbd5e1; max-height:320px; overflow:auto; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    .pill { display:inline-block; padding:4px 10px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }
+    .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+    .note { padding:12px 14px; border:1px solid #1d4ed855; border-radius:12px; background:#1d4ed81f; color:#bfdbfe; }
+  </style>
+</head>
+<body>
+<main>
+  <p class="pill">SHE DEV / ONE-TIME BOOTSTRAP</p>
+  <h1>安装 Dev App Shell</h1>
+  <p>
+    这个页面用于把当前 stable 安装切换到 dev 通道。它只更新 companion/App Shell，
+    之后所有 dev 更新都可以在新版 PWA 的 Update Center 中完成。
+  </p>
+  <p class="note">
+    要求：本机 companion 正在运行，并且由 launcher/supervisor 管理。页面会调用 loopback
+    companion API，不读取或上传任何 Feishu/LLM secret。
+  </p>
+
+  <label>Companion URL
+    <input id="companion-url" value="http://127.0.0.1:8787" />
+  </label>
+  <label>Dev App Shell manifest
+    <input id="manifest-url" value="https://github.com/pancong0711/she/releases/download/dev/companion-release-manifest.json" readonly />
+  </label>
+
+  <div class="row">
+    <button id="check">检查 Dev 版本</button>
+    <button id="install" class="secondary" disabled>安装并重启</button>
+    <button id="reload" class="secondary">刷新状态</button>
+  </div>
+
+  <pre id="output">等待操作…</pre>
+</main>
+<script>
+const companionInput = document.getElementById('companion-url')
+const manifestInput = document.getElementById('manifest-url')
+const output = document.getElementById('output')
+const checkButton = document.getElementById('check')
+const installButton = document.getElementById('install')
+const reloadButton = document.getElementById('reload')
+let checked = null
+
+function baseUrl() {
+  return companionInput.value.trim().replace(/\/+$/, '')
+}
+function setOutput(value) {
+  output.textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+}
+async function request(path, options = {}) {
+  let response
+  try {
+    response = await fetch(`${baseUrl()}${path}`, {
+      cache: 'no-store',
+      ...options,
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'x-she-local-action': '1',
+        ...(options.headers ?? {}),
+      },
+    })
+  } catch (error) {
+    throw new Error(`无法连接 companion：${error instanceof Error ? error.message : String(error)}`)
+  }
+  let payload
+  try { payload = await response.json() } catch { payload = { ok: false, error: { message: await response.text() } } }
+  if (!response.ok || payload.ok !== true) {
+    throw new Error(payload?.error?.message ?? `HTTP ${response.status}`)
+  }
+  return payload.value
+}
+async function check() {
+  checkButton.disabled = true
+  installButton.disabled = true
+  setOutput('检查中…')
+  try {
+    checked = await request('/api/companion/update/check', {
+      method: 'POST',
+      body: JSON.stringify({ manifestUrl: manifestInput.value.trim() }),
+    })
+    const manifest = checked.manifest ?? {}
+    setOutput({
+      current: checked.current,
+      available: checked.available,
+      needsUpdate: checked.needsUpdate,
+      channel: manifest.channel ?? null,
+      buildId: manifest.buildId ?? null,
+      commit: manifest.commit ?? null,
+      manifestUrl: manifestInput.value.trim(),
+    })
+    installButton.disabled = checked.needsUpdate !== true
+    if (checked.needsUpdate !== true) setOutput(`已是最新版本：${checked.current}`)
+  } catch (error) {
+    setOutput(`检查失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    checkButton.disabled = false
+  }
+}
+async function install() {
+  if (checked?.needsUpdate !== true) return
+  installButton.disabled = true
+  setOutput('正在下载并安装 Dev App Shell，companion 会重启…')
+  try {
+    const result = await request('/api/companion/update/apply', {
+      method: 'POST',
+      body: JSON.stringify({ manifestUrl: manifestInput.value.trim() }),
+    })
+    setOutput({ started: result, message: '更新已提交。等待 companion 重启后，打开 http://127.0.0.1:8787 使用新 PWA。' })
+    const deadline = Date.now() + 60_000
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      try {
+        const health = await request('/api/health', { method: 'GET', headers: { 'x-she-local-action': '' } })
+        setOutput({ updated: true, health, next: '打开 http://127.0.0.1:8787，进入 Install & Doctor → 版本与更新，选择 dev 并更新 Core。' })
+        return
+      } catch {}
+    }
+    setOutput('更新已提交，但 60 秒内没有重新检测到 companion。请稍后刷新本页或打开 PWA 检查。')
+  } catch (error) {
+    setOutput(`安装失败：${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    installButton.disabled = false
+  }
+}
+checkButton.addEventListener('click', check)
+installButton.addEventListener('click', install)
+reloadButton.addEventListener('click', () => window.location.reload())
+check()
+</script>
+</body>
+</html>
