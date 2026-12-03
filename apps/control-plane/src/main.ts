@@ -19,6 +19,7 @@ import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
 import { SessionTranscriptService } from './session-transcript-service.js'
+import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-routing.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
 
@@ -34,6 +35,7 @@ export interface ControlPlaneConfig {
   readonly brokerSocketPath: string
   readonly brokerTokenFile: string
   readonly workspacePath: string
+  readonly secretaryRoutesPath: string
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
@@ -122,6 +124,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     brokerTokenFile: env.SHE_BROKER_TOKEN_FILE?.trim() || join(configHome, 'broker-token'),
     workspacePath: env.SHE_WORKSPACE_PATH?.trim()
       || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
+    secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
@@ -229,12 +232,6 @@ async function main(): Promise<void> {
     requests: store.requests,
     events: store.events,
     unitOfWork: store,
-  })
-  const service = new SheCommandService({
-    commands,
-    tasks: store.tasks,
-    events: store.events,
-    clock,
   })
   let worker: TaskWorker | undefined
   let agent: OpenCodeAgentAdapter | undefined
@@ -413,6 +410,27 @@ async function main(): Promise<void> {
     now: () => clock.now(),
     unitOfWork: store,
   })
+
+  const secretaryRouter = await loadSecretaryRouter(config.secretaryRoutesPath)
+  const service = new SheCommandService({
+    commands,
+    tasks: store.tasks,
+    events: store.events,
+    clock,
+    resolveMessageRoute: message => secretaryRouter.resolve(message),
+    submitMessage: async (message, route) => {
+      const submitted = await taskSubmission.submit({
+        conversationKey: message.conversation.id,
+        workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
+        request: message.text,
+        ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+        sessionMode: 'reuse',
+        ...(message.attachments === undefined || message.attachments.length === 0 ? {} : { attachments: message.attachments }),
+        ...(message.idempotencyKey === undefined ? {} : { idempotencyKey: message.idempotencyKey }),
+      })
+      return { taskId: submitted.task.taskId, topicId: submitted.topicId }
+    },
+  })
   const scheduleService = new ScheduleService({
     clock,
     ids,
@@ -560,6 +578,14 @@ async function main(): Promise<void> {
     serverVersion: config.serverVersion,
     handlers: service,
     topics: topicHandlers,
+    secretaryRoutes: {
+      getRoutes: () => secretaryRouter.snapshot(),
+      updateRoutes: async input => {
+        const next = await writeSecretaryRoutesConfig(config.secretaryRoutesPath, input)
+        secretaryRouter.replace(next)
+        return secretaryRouter.snapshot()
+      },
+    },
     agentTasks,
     schedules: scheduleHandlers,
     eventStore: store.events,
