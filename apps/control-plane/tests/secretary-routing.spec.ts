@@ -67,7 +67,20 @@ describe('secretary routing', () => {
         { channel: 'feishu', externalUserId: 'same', agentId: 'b' },
       ],
     })).toThrow(/duplicate/)
-    expect(() => parseSecretaryRoutesConfig({ schema: 2, routes: [] })).toThrow(/schema/)
+    expect(() => parseSecretaryRoutesConfig({
+      schema: 1,
+      routes: [
+        { channel: 'feishu', externalUserId: 'ou_a', agentId: 'same-agent' },
+        { channel: 'feishu', externalUserId: 'ou_b', agentId: 'same-agent' },
+      ],
+    })).toThrow(/active app connection/)
+    expect(() => parseSecretaryRoutesConfig({
+      schema: 1,
+      routes: [
+        { channel: 'feishu', externalUserId: 'ou_a', agentId: 'same-agent' },
+        { channel: 'feishu', externalUserId: 'ou_b', agentId: 'same-agent', enabled: false },
+      ],
+    })).not.toThrow()
   })
 
   it('does not route by prompt text', () => {

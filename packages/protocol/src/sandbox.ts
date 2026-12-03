@@ -41,6 +41,7 @@ export interface SandboxWelcome extends ProtocolWelcome {
 }
 
 export type SandboxRole = 'standalone' | 'main' | 'worker' | 'observer' | 'utility'
+export type SandboxAgentRole = 'secretary' | 'worker' | 'custom'
 export type SandboxNetworkMode = 'none' | 'egress' | 'model-proxy'
 export type SandboxStatus = 'pending' | 'running' | 'stopped' | 'failed' | 'destroyed' | 'unknown'
 
@@ -159,6 +160,8 @@ export interface SandboxAgentRuntimeView {
 export interface SandboxSpec {
   readonly name: string
   readonly role: SandboxRole
+  /** SHE-level agent role; sandbox role remains execution metadata. */
+  readonly agentRole?: SandboxAgentRole
   readonly agentId: string
   readonly image: string
   readonly networkMode: SandboxNetworkMode
@@ -230,6 +233,8 @@ export type SandboxImagePullEvent =
 export interface SandboxView {
   readonly name: string
   readonly role: SandboxRole
+  /** SHE-level agent role; sandbox role remains execution metadata. */
+  readonly agentRole?: SandboxAgentRole
   readonly agentId: string
   readonly status: SandboxStatus
   /** Declared network boundary of the sandbox. */

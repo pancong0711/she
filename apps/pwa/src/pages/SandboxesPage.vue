@@ -123,6 +123,7 @@ let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
 const sandboxDraft = ref({
   name: `sbx-${crypto.randomUUID().slice(0, 8)}`,
   role: 'utility',
+  agentRole: 'worker',
   agentId: 'opencode',
   image: 'node:24-bookworm',
   imageSource: 'official',
@@ -925,6 +926,7 @@ async function submitSandbox(): Promise<void> {
     await createSandbox({
       name: draft.name,
       role: draft.role as 'standalone' | 'main' | 'worker' | 'observer' | 'utility',
+      agentRole: draft.agentRole as 'secretary' | 'worker' | 'custom',
       agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
       image: resolvedImage,
       networkMode: effectiveNetworkMode,
@@ -1204,13 +1206,20 @@ onBeforeUnmount(() => {
                 </datalist>
               </label>
               <label>名称<input v-model="sandboxDraft.name" placeholder="sbx-main" /></label>
-              <label>角色
+              <label>Sandbox 执行角色（旧元数据）
                 <select v-model="sandboxDraft.role">
                   <option value="utility">utility</option>
                   <option value="main">main</option>
                   <option value="worker">worker</option>
                   <option value="observer">observer</option>
                   <option value="standalone">standalone</option>
+                </select>
+              </label>
+              <label>Agent 角色（SHE）
+                <select v-model="sandboxDraft.agentRole">
+                  <option value="secretary">secretary</option>
+                  <option value="worker">worker</option>
+                  <option value="custom">custom</option>
                 </select>
               </label>
               <label>Agent ID<input v-model="sandboxDraft.agentId" placeholder="opencode" /></label>
@@ -1425,7 +1434,7 @@ onBeforeUnmount(() => {
               <div class="sandbox-head">
                 <div>
                   <strong>{{ sandbox.name }}</strong>
-                  <small>{{ sandbox.agentId }} · {{ sandbox.role }} · {{ sandbox.networkMode }}</small>
+                  <small>{{ sandbox.agentId }} · {{ sandbox.agentRole ?? 'unassigned' }} · {{ sandbox.role }} · {{ sandbox.networkMode }}</small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>
               </div>

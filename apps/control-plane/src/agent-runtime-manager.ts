@@ -329,6 +329,7 @@ export class AgentRuntimeManager {
       kind: runtime.kind,
       adapterId: runtime.kind,
       runtime: 'sandbox',
+      ...(sandbox.agentRole === undefined ? {} : { agentRole: sandbox.agentRole }),
       ...(runtime.endpoint === undefined ? {} : { endpoint: runtime.endpoint }),
       sandboxName: sandbox.name,
       workspaceKey: 'workspace',

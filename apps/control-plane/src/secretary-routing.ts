@@ -83,6 +83,7 @@ export function parseSecretaryRoutesConfig(value: unknown): SecretaryRoutesConfi
   if (!Array.isArray(record.routes)) throw new Error('secretary routes routes must be an array')
   const routes = record.routes.map((route, index) => normalizeRoute(route, index))
   const seen = new Set<string>()
+  const activeAgents = new Set<string>()
   for (const route of routes) {
     const keys = [
       route.channel === undefined ? undefined : `channel:${route.channel}`,
@@ -92,6 +93,12 @@ export function parseSecretaryRoutesConfig(value: unknown): SecretaryRoutesConfi
     const selector = keys.join('|')
     if (seen.has(selector)) throw new Error(`duplicate secretary route selector: ${selector}`)
     seen.add(selector)
+    if (route.enabled !== false) {
+      if (activeAgents.has(route.agentId)) {
+        throw new Error(`agent already has an active app connection: ${route.agentId}`)
+      }
+      activeAgents.add(route.agentId)
+    }
   }
   const defaultAgentId = optionalText(record.defaultAgentId, 'defaultAgentId', 300)
   const defaultWorkspaceKey = optionalText(record.defaultWorkspaceKey, 'defaultWorkspaceKey', 300)

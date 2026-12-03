@@ -35,6 +35,17 @@ const sandboxRecipe = computed(() => recipes.value.find(item =>
   || item.id === props.sandbox.agentId,
 ))
 const canRun = computed(() => props.brokerOnline && props.sandbox.status === 'running' && !running.value)
+const installWarning = computed(() => {
+  const recipe = selectedRecipe.value
+  if (recipe === undefined) return ''
+  if (recipe.id === 'dsh-web' && props.sandbox.networkMode === 'model-proxy') {
+    return 'dsh + Web Service 在 model-proxy sandbox 中需要预装 dsh-web-service 的自定义镜像；运行时 npm install 没有 registry 网络，建议先用 egress sandbox 安装并转换，或构建预装镜像。'
+  }
+  if (recipe.id === 'dsh-web' || recipe.id === 'dsh') {
+    return 'dsh 安装依赖较多。建议 sandbox 至少 4GB 内存、512 PIDs；exit 137 通常表示进程被 SIGKILL（常见原因是 OOM 或资源不足）。'
+  }
+  return ''
+})
 
 watch(selectedRecipe, recipe => {
   if (recipe === undefined) return
@@ -140,6 +151,12 @@ async function installSelected(): Promise<void> {
       timeoutMs: recipe.install.timeoutMs,
     })
     result.value = installed
+    if (installed.exitCode !== 0) {
+      const hint = installed.exitCode === 137
+        ? 'exit 137 通常表示进程被 SIGKILL：请检查 sandbox 内存/PIDs，dsh-web 建议至少 4GB / 512 PIDs，或改用预装镜像。'
+        : installed.stderr.trim() || '命令没有输出；请查看 sandbox 日志并确认镜像、Node/npm 与网络模式。'
+      error.value = `Agent 安装失败（exit ${String(installed.exitCode)}）：${hint}`
+    }
     if (installed.exitCode === 0) {
       agentInstalled.value = true
       mode.value = 'closed'
@@ -216,6 +233,7 @@ function formatTime(value: number): string {
         </div>
       </div>
       <p v-if="recipesError" class="error-text">{{ recipesError }}</p>
+      <p v-if="installWarning" class="warn-text">{{ installWarning }}</p>
       <div class="sandbox-tool-form">
         <label>
           Agent（一级）

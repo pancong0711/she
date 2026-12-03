@@ -164,6 +164,8 @@ export interface AgentInstanceView {
   readonly health: AgentRuntimeHealthView
   /** Effective routing state. False can mean user-disabled or unhealthy. */
   readonly enabled: boolean
+  /** SHE-level role; absent for legacy host/sandbox registrations. */
+  readonly agentRole?: 'secretary' | 'worker' | 'custom'
   /** True only when the user explicitly disabled this Agent registration. */
   readonly disabledByUser?: boolean
   readonly version?: string

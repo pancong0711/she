@@ -56,6 +56,25 @@ const hasLegacy = computed(() => legacy.value !== null && (
 ))
 
 const healthyAgents = computed(() => agentRegistry.value.filter(agent => agent.enabled))
+const secretaryAgentOptions = computed(() => {
+  const secretaryAgents = healthyAgents.value.filter(agent =>
+    agent.agentRole === undefined || agent.agentRole === 'secretary',
+  )
+  const byId = new Map(secretaryAgents.map(agent => [agent.id, agent]))
+  for (const route of routes.value) {
+    if (route.agentId.trim() === '' || byId.has(route.agentId)) continue
+    const known = agentRegistry.value.find(agent => agent.id === route.agentId)
+    if (known !== undefined) byId.set(known.id, known)
+  }
+  return [...byId.values()]
+})
+
+function agentUsedByAnotherRoute(agentId: string, index: number): boolean {
+  if (agentId === '') return false
+  return routes.value.some((route, current) =>
+    current !== index && route.enabled && route.agentId.trim() === agentId,
+  )
+}
 
 function routeFromView(route: SecretaryRouteView): EditableRoute {
   return {
@@ -300,7 +319,7 @@ onMounted(refresh)
 
       <datalist id="gateway-agent-options">
         <option v-for="agent in healthyAgents" :key="agent.id" :value="agent.id">
-          {{ agent.displayName }} · {{ agent.runtime }} · {{ agent.health }}
+          {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }}
         </option>
       </datalist>
 
@@ -328,9 +347,9 @@ onMounted(refresh)
           <label>
             Channel
             <select v-model="route.channel">
-              <option value="feishu">Feishu</option>
-              <option value="dingtalk">DingTalk</option>
-              <option value="wechat-work">WeChat Work</option>
+              <option value="feishu">Feishu（当前已接入）</option>
+              <option value="dingtalk" disabled>DingTalk（connector 未接入，不可用）</option>
+              <option value="wechat-work" disabled>WeChat Work（未实现，不可用）</option>
             </select>
           </label>
           <label>
@@ -343,7 +362,18 @@ onMounted(refresh)
           </label>
           <label>
             Secretary Agent
-            <input v-model="route.agentId" list="gateway-agent-options" placeholder="sandbox:secretary-a:opencode" />
+            <select v-model="route.agentId">
+              <option value="" disabled>选择已注册 Agent</option>
+              <option
+                v-for="agent in secretaryAgentOptions"
+                :key="agent.id"
+                :value="agent.id"
+                :disabled="agentUsedByAnotherRoute(agent.id, index)"
+              >
+                {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }}
+                {{ agentUsedByAnotherRoute(agent.id, index) ? '（已被其他 App 使用）' : '' }}
+              </option>
+            </select>
           </label>
           <label>
             Workspace key

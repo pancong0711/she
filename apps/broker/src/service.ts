@@ -2096,6 +2096,7 @@ export class SandboxBrokerService implements SandboxProvider {
     return {
       name: record.name,
       role: record.role,
+      ...(record.spec.agentRole === undefined ? {} : { agentRole: record.spec.agentRole }),
       agentId: record.agentId,
       status: mapStatus(inspect),
       networkMode: record.spec.networkMode,
