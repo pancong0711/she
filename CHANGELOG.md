@@ -6,6 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added a read-only feishu4dsh upstream latest-release check in the Gateway installer. The PWA now distinguishes `up_to_date`, `newer_verified`, and `newer_unverified`; unverified upstream versions are surfaced but never auto-installed.
 - Removed the legacy SecretaryRoute editor from the Gateway page; Connector-bound Secretary Agent routing is now the only maintained configuration path in PWA, while the old backend route remains read-only compatibility for existing installations.
 - Added explicit feishu4dsh connector release policy: `latest` means latest SHE-verified pinned release (`0.24.2`), with immutable tarball/SHA-256 entries and no runtime tracking of mutable upstream tags.
 - Sped up feishu4dsh connector installs with same-version fast path, persistent tarball and npm caches, parallel asset downloads, and `npm --prefer-offline`.

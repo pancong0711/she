@@ -8,6 +8,7 @@ import {
   loadConnectors,
   loadFeishu4dshConnectorStatus,
   loadGatewayHealth,
+  checkFeishu4dshConnectorLatest,
   installFeishu4dshConnector,
   restartConnector,
   saveConnectorEnv,
@@ -20,6 +21,7 @@ import {
   type ConnectorStatusView,
   type ConnectorRegistryView,
   type ConnectorEnvStatus,
+  type Feishu4dshConnectorLatestCheck,
   type Feishu4dshConnectorStatus,
   type GatewayHealth,
   type JobEvent,
@@ -70,7 +72,10 @@ const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
 const feishu4dshConnector = ref<Feishu4dshConnectorStatus | null>(null)
 const connectorDefaults = ref<ConnectorSetupDefaults | null>(null)
 const feishu4dshInstalling = ref(false)
+const feishu4dshLatestChecking = ref(false)
+const feishu4dshLatest = ref<Feishu4dshConnectorLatestCheck | null>(null)
 const feishu4dshInstallError = ref('')
+const feishu4dshInstallNotice = ref('')
 const feishu4dshInstallEvents = ref<JobEvent[]>([])
 const editableConnectors = ref<EditableConnector[]>([])
 const connectorsSaving = ref(false)
@@ -256,17 +261,56 @@ async function refreshLiveStatuses(): Promise<void> {
   editableConnectors.value = editableConnectors.value.map(row => withEnvStatus(row, envStatuses[row.id]))
 }
 
+function feishu4dshLatestLabel(check: Feishu4dshConnectorLatestCheck | null): string {
+  if (check === null) return '未检查'
+  if (check.status === 'up_to_date') return '已是最新已验证版本'
+  if (check.status === 'newer_verified') return '发现已通过验证的新版本'
+  if (check.status === 'newer_unverified') return '上游有新版本，但 SHE 尚未验证'
+  return check.error ?? '上游检查不可用'
+}
+
+async function checkFeishu4dshLatestFromPage(refresh = false): Promise<Feishu4dshConnectorLatestCheck | null> {
+  if (feishu4dshLatestChecking.value) return feishu4dshLatest.value
+  feishu4dshLatestChecking.value = true
+  try {
+    const latest = await checkFeishu4dshConnectorLatest(refresh)
+    feishu4dshLatest.value = latest
+    if (latest.status === 'unavailable' && latest.error !== undefined) feishu4dshInstallError.value = latest.error
+    return latest
+  } catch (cause) {
+    feishu4dshInstallError.value = cause instanceof Error ? cause.message : String(cause)
+    return null
+  } finally {
+    feishu4dshLatestChecking.value = false
+  }
+}
+
 async function installFeishu4dshConnectorFromPage(): Promise<void> {
-  if (feishu4dshInstalling.value) return
+  if (feishu4dshInstalling.value || feishu4dshLatestChecking.value) return
   feishu4dshInstalling.value = true
   feishu4dshInstallError.value = ''
+  feishu4dshInstallNotice.value = ''
   feishu4dshInstallEvents.value = []
   try {
-    const job = await installFeishu4dshConnector()
+    const latest = await checkFeishu4dshLatestFromPage(false)
+    if (latest?.status === 'newer_unverified') {
+      feishu4dshInstallNotice.value = `检测到上游最新 ${latest.upstreamVersion}，但 SHE 当前验证版本是 ${latest.verifiedVersion}；不会自动安装未验证版本。`
+      return
+    }
+    if (latest?.status === 'up_to_date' && feishu4dshConnector.value?.installed) {
+      feishu4dshInstallNotice.value = `当前已是上游最新已验证版本 ${latest.upstreamVersion}。`
+      return
+    }
+    const targetVersion = latest?.status === 'newer_verified' ? latest.upstreamVersion : undefined
+    const job = await installFeishu4dshConnector(targetVersion)
     for await (const event of streamJobEvents(job.id)) {
       feishu4dshInstallEvents.value = [...feishu4dshInstallEvents.value, event]
       if (event.type === 'done') break
     }
+    if (latest?.status === 'newer_verified') {
+      feishu4dshInstallNotice.value = `已安装通过验证的 feishu4dsh ${targetVersion}。`
+    }
+    await checkFeishu4dshLatestFromPage(true)
     await refresh()
   } catch (cause) {
     feishu4dshInstallError.value = cause instanceof Error ? cause.message : String(cause)
@@ -644,17 +688,23 @@ onBeforeUnmount(() => {
           <div class="health-grid compact-health">
             <div><span>feishu4dsh-gateway</span><b>{{ feishu4dshConnector?.installed && feishu4dshConnector?.version ? `installed ${feishu4dshConnector.version}` : 'not installed' }}</b></div>
             <div><span>dingtalk4dsh-gateway</span><b>{{ feishu4dshConnector?.dingtalkInstalled && feishu4dshConnector?.dingtalkVersion ? `installed ${feishu4dshConnector.dingtalkVersion}` : 'not installed' }}</b></div>
-            <div><span>目标版本</span><b>{{ feishu4dshConnector?.targetVersion ?? '-' }}</b></div>
+            <div><span>SHE 已验证版本</span><b>{{ feishu4dshConnector?.targetVersion ?? '-' }}</b></div>
+            <div><span>上游最新</span><b>{{ feishu4dshLatest?.upstreamVersion ?? '未检查' }}</b></div>
+            <div><span>上游状态</span><b :class="feishu4dshLatest?.status === 'newer_unverified' ? 'warn-text' : ''">{{ feishu4dshLatestLabel(feishu4dshLatest) }}</b></div>
             <div><span>安装目录</span><b class="path-text">{{ feishu4dshConnector?.installRoot ?? '-' }}</b></div>
             <div v-if="feishu4dshConnector?.detail"><span>Feishu detail</span><b class="error-text">{{ feishu4dshConnector.detail }}</b></div>
             <div v-if="feishu4dshConnector?.dingtalkDetail"><span>DingTalk detail</span><b class="error-text">{{ feishu4dshConnector.dingtalkDetail }}</b></div>
           </div>
           <div class="job-actions">
-            <button class="primary" :disabled="feishu4dshInstalling" @click="installFeishu4dshConnectorFromPage">
-              {{ feishu4dshInstalling ? '安装中…' : feishu4dshConnector?.installed ? `检查并更新到 ${feishu4dshConnector?.targetVersion ?? '目标版本'}` : `安装 ${feishu4dshConnector?.targetVersion ?? 'feishu4dsh Connector'}` }}
+            <button class="primary" :disabled="feishu4dshInstalling || feishu4dshLatestChecking" @click="installFeishu4dshConnectorFromPage">
+              {{ feishu4dshInstalling ? '检查并安装中…' : feishu4dshConnector?.installed ? '检查上游并更新' : '检查上游并安装' }}
             </button>
-            <span class="muted small-note">使用 SHE 已验证并固定 SHA-256 的 Release 资产；同版本已安装时跳过下载和 npm install。</span>
+            <button class="secondary" :disabled="feishu4dshInstalling || feishu4dshLatestChecking" @click="checkFeishu4dshLatestFromPage(true)">
+              {{ feishu4dshLatestChecking ? '检查中…' : '检查上游最新版' }}
+            </button>
+            <span class="muted small-note">只自动安装 SHE 已验证并固定 SHA-256 的版本；发现未验证新版本时会明确提示，不会静默安装。</span>
           </div>
+          <p v-if="feishu4dshInstallNotice" class="success-text">{{ feishu4dshInstallNotice }}</p>
           <p v-if="feishu4dshInstallError" class="error-text">{{ feishu4dshInstallError }}</p>
           <pre v-if="feishu4dshInstallLog()" class="job-log">{{ feishu4dshInstallLog() }}</pre>
         </div>

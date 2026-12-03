@@ -28,7 +28,7 @@ import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
-import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
+import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, evaluateFeishu4dshLatestRelease, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
 import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
@@ -749,6 +749,8 @@ function feishu4dshConnectorCacheDir(version) {
 }
 
 const feishu4dshNpmCacheDir = join(paths.home, 'tools', 'feishu4dsh', '.npm-cache')
+const FEISHU4DSH_LATEST_RELEASE_API = 'https://api.github.com/repos/pancong0711/feishu4dsh/releases/latest'
+let feishu4dshLatestReleaseCache = { at: 0, value: null }
 
 async function connectorBinaryStatus(job, binary) {
   const result = await captureCommand(job, binary, ['--version'])
@@ -777,6 +779,36 @@ async function feishu4dshConnectorStatus(job) {
     ...(dingtalk.detail === undefined ? {} : { dingtalkDetail: dingtalk.detail }),
     installRoot: join(paths.home, 'tools', 'feishu4dsh'),
     packageName: 'feishu4dsh',
+  }
+}
+
+async function feishu4dshLatestReleaseStatus(refresh = false) {
+  if (!refresh && feishu4dshLatestReleaseCache.value !== null && Date.now() - feishu4dshLatestReleaseCache.at < 60_000) {
+    return feishu4dshLatestReleaseCache.value
+  }
+  try {
+    const response = await fetch(FEISHU4DSH_LATEST_RELEASE_API, {
+      headers: {
+        accept: 'application/vnd.github+json',
+        'user-agent': `she-companion/${companionVersion}`,
+      },
+      signal: AbortSignal.timeout(8_000),
+    })
+    if (!response.ok) throw new Error(`GitHub release check returned HTTP ${String(response.status)}`)
+    const value = evaluateFeishu4dshLatestRelease(await response.json())
+    feishu4dshLatestReleaseCache = { at: Date.now(), value }
+    return value
+  } catch (error) {
+    const value = {
+      status: 'unavailable',
+      checkedAt: Date.now(),
+      verifiedVersion: LATEST_FEISHU4DSH_CONNECTOR_VERSION,
+      installable: false,
+      updateAvailable: false,
+      error: `无法检查 feishu4dsh 上游最新版：${error instanceof Error ? error.message : String(error)}`,
+    }
+    feishu4dshLatestReleaseCache = { at: 0, value: null }
+    return value
   }
 }
 
@@ -2322,7 +2354,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'feishu4dsh', 'feishu4dsh-connector-install', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'feishu4dsh', 'feishu4dsh-connector-install', 'feishu4dsh-connector-latest', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },
@@ -2503,6 +2535,15 @@ async function handleCompanionApi(request, response) {
       sendJsonWithCors(request, response, 200, { ok: true, value: await feishu4dshConnectorStatus(undefined) })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  if (request.method === 'GET' && url.pathname === '/api/feishu4dsh/connector/latest') {
+    try {
+      const refresh = url.searchParams.get('refresh') === '1'
+      sendJsonWithCors(request, response, 200, { ok: true, value: await feishu4dshLatestReleaseStatus(refresh) })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: true } })
     }
     return
   }

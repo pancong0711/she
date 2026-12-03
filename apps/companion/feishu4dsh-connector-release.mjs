@@ -45,6 +45,62 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
 export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.24.2'
 export const DEFAULT_FEISHU4DSH_CONNECTOR_VERSION = LATEST_FEISHU4DSH_CONNECTOR_VERSION
 
+function compareConnectorVersions(left, right) {
+  const parse = value => {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(String(value ?? '').trim())
+    return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])]
+  }
+  const a = parse(left)
+  const b = parse(right)
+  if (a === undefined || b === undefined) return undefined
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1
+  }
+  return 0
+}
+
+export function connectorVersionFromReleaseTag(tag) {
+  const match = /^connector-v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/.exec(String(tag ?? '').trim())
+  return match === null ? undefined : match[1]
+}
+
+/**
+ * Evaluate GitHub's latest connector release against SHE's reviewed allowlist.
+ * Detection is read-only: an upstream version is never auto-installed unless it
+ * has a pinned entry with a reviewed URL and SHA-256.
+ */
+export function evaluateFeishu4dshLatestRelease(release) {
+  if (typeof release !== 'object' || release === null || Array.isArray(release)) {
+    return { status: 'unavailable', checkedAt: Date.now(), error: 'upstream release metadata is invalid' }
+  }
+  const version = connectorVersionFromReleaseTag(release.tag_name)
+  if (version === undefined) {
+    return { status: 'unavailable', checkedAt: Date.now(), error: 'upstream latest release is not a connector release' }
+  }
+  const assets = Array.isArray(release.assets) ? release.assets : []
+  const bundleAsset = assets.find(asset => asset?.name === `feishu4dsh-${version}.tgz`)
+  const checksumAsset = assets.find(asset => asset?.name === `SHA256SUMS-feishu4dsh-${version}.txt`)
+  const pinnedRelease = FEISHU4DSH_CONNECTOR_RELEASES[version]
+  const comparison = compareConnectorVersions(version, LATEST_FEISHU4DSH_CONNECTOR_VERSION)
+  const status = comparison === 1
+    ? (pinnedRelease === undefined ? 'newer_unverified' : 'newer_verified')
+    : 'up_to_date'
+  return {
+    status,
+    checkedAt: Date.now(),
+    upstreamVersion: version,
+    upstreamTag: release.tag_name,
+    upstreamUrl: typeof release.html_url === 'string' ? release.html_url : null,
+    publishedAt: typeof release.published_at === 'string' ? release.published_at : null,
+    assetName: typeof bundleAsset?.name === 'string' ? bundleAsset.name : null,
+    assetBytes: Number.isSafeInteger(bundleAsset?.size) ? bundleAsset.size : null,
+    checksumAvailable: checksumAsset !== undefined,
+    verifiedVersion: LATEST_FEISHU4DSH_CONNECTOR_VERSION,
+    installable: pinnedRelease !== undefined,
+    updateAvailable: comparison === 1,
+  }
+}
+
 export function resolveFeishu4dshConnectorRelease(version = DEFAULT_FEISHU4DSH_CONNECTOR_VERSION) {
   const requested = String(version ?? '').trim()
   if (!/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.test(requested)) {

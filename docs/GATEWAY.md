@@ -63,6 +63,10 @@ PWA 不直接在运行时解析上游 mutable tag，而是安装 SHE 已验证�
 
 安装器优化：
 
+- “检查上游并更新”会先读取 feishu4dsh GitHub latest release；
+- 当前版本等于上游最新时直接提示“已是最新已验证版本”；
+- 发现上游新版本但不在 SHE allowlist 时，明确提示“尚未验证”，不会自动安装；
+- 只有已验证且已固定 SHA-256 的新版本才会进入安装 job；
 - 同版本两个 gateway binary 都已可运行时，直接跳过下载和 `npm install`；
 - connector tarball 缓存在 `$SHE_HOME/tools/feishu4dsh/.cache/<version>/`；
 - npm 缓存持久化在 `$SHE_HOME/tools/feishu4dsh/.npm-cache/`；
@@ -179,6 +183,8 @@ Companion 提供 PWA 需要的本地能力：
 
 ```text
 GET  /api/connectors/defaults?channel=feishu|dingtalk
+GET  /api/feishu4dsh/connector
+GET  /api/feishu4dsh/connector/latest
 GET  /api/connectors/:id/env
 POST /api/connectors/:id/env
 GET  /api/connectors/status
@@ -228,6 +234,7 @@ Connector 没有绑定 Agent、绑定的 Agent 不可用或 Agent 被其他 Conn
 - [ ] PWA 显示平台 connected、SHE connected、ready、agent bound；
 - [ ] PWA 不再显示 Secretary 路由编辑区；
 - [ ] 重复点击安装同一 connector 版本时，日志显示已安装并跳过下载/npm install；
+- [ ] Gateway 能显示 feishu4dsh 上游最新版本，并区分已验证 / 未验证版本；
 - [ ] 飞书私聊或钉钉 Stream 文本消息收到该专用 Secretary Agent 的回复；
 - [ ] 删除/禁用绑定 Agent 后，Bot 消息返回明确配置错误且不 fallback；
 - [ ] 第二个 App 自动使用不同 connectorId/端口/env 和不同 Agent，消息不串线；
