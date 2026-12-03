@@ -221,6 +221,7 @@ notices:check             ✓
 - [x] connector `/status` 聚合与 PWA registry 编辑
 - [x] companion-managed connector 启停/重启、envFile 权限校验与日志脱敏
 - [x] on-failure 自动重启，主动停止不重启
+- [x] PWA Task clarification 与 Communication Log 时间线
 - [ ] agent-facing clarify tool
 - [ ] PWA mailbox timeline
 - [ ] multi-process agent turn lease

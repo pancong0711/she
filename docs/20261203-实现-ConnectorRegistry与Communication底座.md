@@ -383,6 +383,8 @@ GET /api/connectors/status
 - 不返回 connector 原始 body 中的 secret 字段；
 - PWA Gateway 页面显示每个 connector 的 ready / platform / SHE 状态；
 - PWA 支持新增/编辑/删除 connector registry 条目并 PUT 保存；
+- PWA Tasks 页面在 `needs_attention` 时提供 clarification 输入并调用 `/v1/tasks/:id/clarify`；
+- Task 详情展示关联 Communication Log；
 - Operational Health 增加 `connectors` 检查项和 total/enabled/ready/unreachable 组件计数。
 
 这与 feishu4dsh v0.24.0 的 `/status` 契约对齐。
