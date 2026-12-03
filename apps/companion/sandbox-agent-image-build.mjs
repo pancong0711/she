@@ -51,6 +51,7 @@ export function agentImageInstallScript(recipe) {
   const prefix = `/opt/she/agents/${recipe.id}/${recipe.version}`
   const auxiliaryPackages = recipe.auxiliaryPackages ?? []
   const dshPlugins = recipe.dshPlugins ?? []
+  const allowScripts = recipe.allowScripts ?? [recipe.packageName]
   return [
     'set -eu',
     'export HOME=/root',
@@ -62,7 +63,7 @@ export function agentImageInstallScript(recipe) {
     'mkdir -p "$PREFIX" /usr/local/bin /cache/npm',
     'ALLOW_SCRIPTS_ARG=""',
     'if npm install --help 2>/dev/null | grep -q -- "--allow-scripts"; then',
-    `  ALLOW_SCRIPTS_ARG="--allow-scripts=${recipe.packageName}"`,
+    `  ALLOW_SCRIPTS_ARG="--allow-scripts=${allowScripts.join(',')}"`,
     'fi',
     `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
     ...auxiliaryPackages.map(item => `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn ${item.packageName}@${item.version}`),

@@ -102,6 +102,7 @@ describe('sandbox Agent image build contract', () => {
     const script = agentImageInstallScript(input.recipe)
     expect(script).toContain('pnpm@11.22.0')
     expect(script).toContain('dsh plugin --profile web add dsh-web-service@0.8.1')
+    expect(script).toContain('--allow-scripts=@deepseek-ai/dsh,@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs')
     expect(script).toContain('DSH_HOME="$PREFIX/dsh-home"')
     expect(script).toContain('@deepseek-ai/dsh@0.2.2-rc.5')
   })
