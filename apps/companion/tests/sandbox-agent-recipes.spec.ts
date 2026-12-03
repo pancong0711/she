@@ -45,7 +45,7 @@ describe('sandbox agent recipes', () => {
       dshPlugins: [{ packageName: 'dsh-web-service', version: '0.8.1', profile: 'web' }],
     })
     const dshWeb = SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-web')
-    expect(dshWeb?.recommendedResources).toEqual({ cpus: 2, memoryMb: 4096, pids: 512 })
+    expect(dshWeb?.recommendedResources).toEqual({ cpus: 2, memoryMb: 4096, pids: 1024 })
     expect(dshWeb?.install.command[2]).toContain('--allow-scripts=@deepseek-ai/dsh,@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs')
     expect(dshWeb?.install.command[2]).toContain('dsh plugin --profile web add dsh-web-service@0.8.1')
     expect(dshWeb?.bootstrap.command[2]).toContain('exec \'sh\' \'-lc\'')

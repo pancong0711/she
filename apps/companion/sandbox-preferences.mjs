@@ -68,7 +68,7 @@ export function defaultSandboxPreferences() {
     defaultImage: 'node:24-bookworm',
     imageSource: 'official',
     networkMode: 'egress',
-    resources: { cpus: 1, memoryMb: 1024, pids: 256 },
+    resources: { cpus: 2, memoryMb: 4096, pids: 1024 },
   }
 }
 

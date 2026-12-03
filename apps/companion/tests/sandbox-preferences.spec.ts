@@ -6,12 +6,13 @@ import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, defaultSandboxPreferences
 describe('sandbox image preferences', () => {
   it('provides a visible image catalog and validates defaults', () => {
     expect(SANDBOX_IMAGE_PRESETS.some(item => item.image === 'node:22-bookworm-slim')).toBe(true)
+    expect(defaultSandboxPreferences().resources).toEqual({ cpus: 2, memoryMb: 4096, pids: 1024 })
     const config = validateSandboxPreferences({
       defaultImage: 'ubuntu:24.04',
       networkMode: 'none',
-      resources: { cpus: 2, memoryMb: 2048, pids: 512 },
+      resources: { cpus: 2, memoryMb: 4096, pids: 1024 },
     }, defaultSandboxPreferences())
-    expect(config).toMatchObject({ defaultImage: 'ubuntu:24.04', imageSource: 'official', networkMode: 'none', resources: { cpus: 2, memoryMb: 2048 } })
+    expect(config).toMatchObject({ defaultImage: 'ubuntu:24.04', imageSource: 'official', networkMode: 'none', resources: { cpus: 2, memoryMb: 4096, pids: 1024 } })
     expect(() => validateSandboxPreferences({ defaultImage: 'bad image with spaces' })).toThrow(/invalid/)
   })
 

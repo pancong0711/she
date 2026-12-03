@@ -140,7 +140,7 @@ export const SANDBOX_AGENT_RECIPES = [
     version: '0.2.2-rc.5',
     binary: 'dsh',
     requirements: ['Node.js >= 24.9', '可用 npm registry', 'headless profile 首次使用自动初始化'],
-    recommendedResources: { cpus: 2, memoryMb: 2048, pids: 512 },
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
     allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
     notes: [
       'dsh 是 profile/plugin CLI；headless profile 首次使用会自动初始化。',
@@ -166,7 +166,7 @@ export const SANDBOX_AGENT_RECIPES = [
     version: '0.2.2-rc.5',
     binary: 'dsh',
     requirements: ['Node.js >= 24.9', '可用 npm registry（egress 创建时）', 'model-proxy 模式需使用预装 dsh-web-service 的镜像'],
-    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 512 },
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
     allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
     notes: [
       '推荐用于 secretary/worker：dsh 的 session/prompt/event/cancel 通过 dsh-web-service 暴露为 REST + SSE。',
