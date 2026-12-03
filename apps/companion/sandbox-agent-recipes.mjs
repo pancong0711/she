@@ -13,6 +13,7 @@ function shellQuote(value) {
 function installScript(recipe) {
   const auxiliaryPackages = recipe.auxiliaryPackages ?? []
   const dshPlugins = recipe.dshPlugins ?? []
+  const allowScripts = recipe.allowScripts ?? [recipe.packageName]
   return [
     'export HOME=/home/agent',
     'export PATH="/home/agent/.local/bin:$PATH"',
@@ -24,7 +25,7 @@ function installScript(recipe) {
     'mkdir -p "$PREFIX"',
     'ALLOW_SCRIPTS_ARG=""',
     'if npm install --help 2>/dev/null | grep -q -- "--allow-scripts"; then',
-    `  ALLOW_SCRIPTS_ARG="--allow-scripts=${recipe.packageName}"`,
+    `  ALLOW_SCRIPTS_ARG="--allow-scripts=${allowScripts.join(',')}"`,
     'fi',
     `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
     ...auxiliaryPackages.map(item => `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn ${item.packageName}@${item.version}`),
@@ -101,6 +102,7 @@ function recipe(input) {
     exampleCommand: input.exampleCommand,
     ...(input.auxiliaryPackages === undefined ? {} : { auxiliaryPackages: input.auxiliaryPackages }),
     ...(input.dshPlugins === undefined ? {} : { dshPlugins: input.dshPlugins }),
+    ...(input.allowScripts === undefined ? {} : { allowScripts: input.allowScripts }),
   }
 }
 
