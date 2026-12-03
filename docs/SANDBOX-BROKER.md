@@ -113,7 +113,7 @@ interface DockerRuntime {
 - home/cache 固定叶子挂载
 - `--tmpfs /tmp`
 - CPU/memory/pids 限额
-- label `she.sandbox` / `she.role`
+- label `she.sandbox` / legacy `she.role`（仅为兼容已有容器元数据，不参与路由）
 
 `SandboxNetworkMode` 为：
 

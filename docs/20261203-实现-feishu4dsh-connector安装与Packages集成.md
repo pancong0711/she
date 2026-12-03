@@ -1,6 +1,6 @@
 # 实现：feishu4dsh Connector 安装按钮与 Packages 集成
 
-> 日期：2026-12-03 ｜ 状态：已实现，待真机安装验证
+> 日期：2026-12-03 ｜ 状态：已实现；Packages 一键安装入口与安装后状态刷新已接入
 
 ## 1. 目标
 
@@ -161,6 +161,7 @@ apps/pwa/src/components/GatewayPanel.vue
 - [ ] 点击安装后 job 成功，三个 release 资产 SHA-256 校验通过；
 - [ ] `feishu4dsh-gateway --version` 返回 0.24.2，且 @she/client、@she/protocol、dingtalk-stream 可解析；
 - [ ] Connector Registry 可以启动 connector；
-- [ ] Packages 页面显示 feishu4dsh connector installed version；
+- [x] Packages 页面显示 feishu4dsh connector installed version；
+- [x] Packages 页面提供一键安装/更新按钮，安装结束后自动刷新状态；
 - [ ] 日志中无 secret；
 - [ ] 安装/更新不修改 env 文件。

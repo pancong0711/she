@@ -161,7 +161,7 @@ defineProps<{
         <li>每个 sandbox 卡片有“执行命令”入口，由 broker 通过 docker exec 执行一次性命令，不是完整 PTY。</li>
         <li>CPUs 是 CPU 核数配额（1.5 = 1.5 核算力）；PIDs 是容器内最大进程/线程数。</li>
         <li>egress 使用 Docker bridge 仅出站访问，不发布入站端口；none 完全离线。</li>
-        <li>agentId/role 目前只是元数据，不自动加入 worker 或多 agent 路由。</li>
+        <li>agentId 目前只是元数据，不自动加入 worker 或多 agent 路由；旧 sandbox 执行角色字段已弃用，不再在创建表单中展示。</li>
         <li>用户已配置好的 rootless Docker 可以被使用，但 SHE 不负责初始化 rootless。</li>
       </ul>
     </article>

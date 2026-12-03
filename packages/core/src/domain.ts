@@ -275,6 +275,7 @@ export type SandboxInstanceState = 'pending' | 'running' | 'stopped' | 'failed' 
 
 export interface SandboxInstance {
   readonly name: string
+  /** @deprecated Legacy metadata; do not use for routing or lifecycle decisions. */
   readonly role: 'standalone' | 'main' | 'worker' | 'observer' | 'utility'
   readonly agentId: string
   readonly state: SandboxInstanceState

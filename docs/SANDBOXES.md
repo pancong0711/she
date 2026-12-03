@@ -116,7 +116,7 @@ CMD ["sleep", "infinity"]
 
 完整设计见 [Agent Runtime Recipes](AGENT-RUNTIME-RECIPES.md)。
 
-当前限制：`agentId`/`role` 只是元数据，创建 sandbox 不会自动把它接入 worker 或多 agent 路由。
+当前限制：`agentId` 只是元数据，创建 sandbox 不会自动把它接入 worker 或多 agent 路由。旧 `role` 字段仅保留用于 protocol v1 / registry 兼容，PWA 创建表单不再展示，也不参与任何路由决策。
 
 ## 6. 在 sandbox 内执行命令
 

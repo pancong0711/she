@@ -913,9 +913,9 @@ async function packageCatalog() {
         : '通过 PWA 一键安装固定的 feishu4dsh standalone connector；env 文件由 connector 持有，SHE 不读取 secret。',
       install: install(
         'managed',
-        '在 PWA 中安装 feishu4dsh Connector',
-        ['# 打开 Gateway 页面，点击“安装/更新 feishu4dsh Connector”'],
-        '安装固定版本 npm 包并写入用户级 bin 包装器；不会读取或写入 Feishu secret env 文件。',
+        '在 PWA 中安装/更新 feishu4dsh Connector',
+        ['# 点击本页“安装/更新 feishu4dsh Connector”，或到 Gateway 页面执行同一安装任务'],
+        '安装固定版本 npm 包并写入用户级 bin 包装器；安装后自动刷新 Packages 状态。不会读取或写入 Feishu secret env 文件。',
         'https://github.com/pancong0711/feishu4dsh',
       ),
     },
