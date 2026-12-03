@@ -15,9 +15,30 @@ export function compareVersions(left, right) {
   return 0
 }
 
+export function releaseMetadataOf(manifest) {
+  return {
+    ...(typeof manifest?.channel === 'string' ? { channel: manifest.channel } : {}),
+    ...(Number.isSafeInteger(manifest?.buildId) ? { buildId: manifest.buildId } : {}),
+    ...(typeof manifest?.commit === 'string' ? { commit: manifest.commit } : {}),
+  }
+}
+
+export function validateReleaseMetadata(value, label = 'release manifest') {
+  if (value?.channel !== undefined && !['stable', 'dev', 'preview'].includes(value.channel)) {
+    throw new Error(`${label} channel is invalid`)
+  }
+  if (value?.buildId !== undefined && (!Number.isSafeInteger(value.buildId) || value.buildId < 0)) {
+    throw new Error(`${label} buildId is invalid`)
+  }
+  if (value?.commit !== undefined && !/^[a-f0-9]{7,64}$/i.test(String(value.commit))) {
+    throw new Error(`${label} commit is invalid`)
+  }
+}
+
 export function validateCompanionManifest(manifest) {
   if (manifest?.schema !== 1 || manifest?.name !== 'she-companion') throw new Error('invalid companion manifest')
   if (parseVersion(manifest.version) === undefined) throw new Error('companion manifest version is invalid')
+  validateReleaseMetadata(manifest)
   if (typeof manifest.bundle?.file !== 'string' || manifest.bundle.file.trim() === '') throw new Error('companion manifest bundle.file is missing')
   if (manifest.bundle.url !== undefined && (typeof manifest.bundle.url !== 'string' || manifest.bundle.url.trim() === '')) {
     throw new Error('companion manifest bundle.url is invalid')
@@ -80,18 +101,24 @@ export function resolveCompanionLauncherUrl(manifestUrl, manifest) {
   return resolveCompanionAssetUrl(manifestUrl, manifest?.launcher, 'launcher')
 }
 
-const SHE_COMPANION_CHANNEL_MANIFEST = 'https://pancong0711.github.io/she/companion-release-manifest.json'
+const SHE_PAGES_ORIGIN = 'https://pancong0711.github.io'
+const SHE_COMPANION_CHANNEL_MANIFEST = `${SHE_PAGES_ORIGIN}/she/companion-release-manifest.json`
+const SHE_COMPANION_CHANNEL_MANIFEST_PATHS = new Set([
+  '/she/companion-release-manifest.json',
+  '/she/dev/companion-release-manifest.json',
+  '/she/preview/companion-release-manifest.json',
+])
 
 export function validateCompanionManifestUrl(value) {
   const text = String(value ?? '').trim()
   if (text.startsWith('file://')) return text
-  // The stable companion channel lives on GitHub Pages so core/packages
-  // releases cannot steal the repository-level GitHub "latest" pointer.
-  if (text === SHE_COMPANION_CHANNEL_MANIFEST) return text
   let url
   try { url = new URL(text) } catch { throw new Error('companion manifest URL is invalid') }
+  // The stable/dev companion channels live on GitHub Pages so core/packages
+  // releases cannot steal the repository-level GitHub "latest" pointer.
+  if (url.origin === SHE_PAGES_ORIGIN && SHE_COMPANION_CHANNEL_MANIFEST_PATHS.has(url.pathname)) return text
   if (url.protocol !== 'https:' || url.hostname !== 'github.com') {
-    throw new Error('companion manifest URL must be the SHE Pages channel or an https://github.com release URL')
+    throw new Error('companion manifest URL must be a SHE Pages channel or an https://github.com release URL')
   }
   if (!url.pathname.startsWith('/pancong0711/she/releases/download/')) {
     throw new Error('companion manifest URL must point to the SHE GitHub release downloads')

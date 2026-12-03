@@ -9,6 +9,7 @@ dist/
 lib/
 apps/pwa/public/she-launcher.mjs
 apps/pwa/public/she-companion-*.tar.gz
+apps/pwa/public/dev/
 *.tsbuildinfo
 *.tgz
 

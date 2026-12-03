@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverAndPlan, scanLocalAgents } from './local-agents.mjs'
 import { dockerGuidance, summarizePreflight } from './preflight.mjs'
 import { authorizeWorkspace, listWorkspaceAuthorizations, removeWorkspaceAuthorization } from './workspaces.mjs'
-import { compareVersions, companionAssetUrls, validateCompanionManifest, validateCompanionManifestUrl } from './companion-update.mjs'
+import { compareVersions, companionAssetUrls, releaseMetadataOf, validateCompanionManifest, validateCompanionManifestUrl, validateReleaseMetadata } from './companion-update.mjs'
 import { installCompanionBundle } from './companion-installer.mjs'
 import { corsHeadersForOrigin } from './cors.mjs'
 import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
@@ -80,8 +80,17 @@ const companionSupervised = process.env.SHE_COMPANION_SUPERVISED === '1'
 const launcherVersion = process.env.SHE_LAUNCHER_VERSION?.trim() || undefined
 const launcherPath = join(companionInstallRoot, 'launcher.mjs')
 const COMPANION_RESTART_EXIT_CODE = 75
-const defaultCoreManifestUrl = process.env.SHE_CORE_MANIFEST_URL?.trim() || 'https://pancong0711.github.io/she/core-release-manifest.json'
-const defaultCompanionManifestUrl = process.env.SHE_COMPANION_MANIFEST_URL?.trim() || 'https://pancong0711.github.io/she/companion-release-manifest.json'
+const STABLE_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-release-manifest.json'
+const STABLE_COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
+const DEV_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/dev/core-release-manifest.json'
+const DEV_COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/dev/companion-release-manifest.json'
+const updateChannel = process.env.SHE_UPDATE_CHANNEL?.trim() === 'dev' ? 'dev' : 'stable'
+const defaultCoreManifestUrl = process.env.SHE_CORE_MANIFEST_URL?.trim()
+  || (updateChannel === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL)
+const defaultCompanionManifestUrl = process.env.SHE_COMPANION_MANIFEST_URL?.trim()
+  || (updateChannel === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL)
+const companionBuildId = Number.isSafeInteger(Number(process.env.SHE_BUILD_ID)) ? Number(process.env.SHE_BUILD_ID) : undefined
+const companionCommit = process.env.SHE_COMMIT?.trim() || undefined
 const controlSocketPath = process.env.SHE_CONTROL_SOCKET?.trim() || join(paths.runtimeRoot, 'control.sock')
 const controlTokenFile = process.env.SHE_TOKEN_FILE?.trim() || join(paths.configRoot, 'token')
 const brokerSocketPath = process.env.SHE_BROKER_SOCKET?.trim() || join(paths.runtimeRoot, 'broker.sock')
@@ -1078,11 +1087,16 @@ async function checkCompanionUpdate(manifestUrl) {
   const manifest = validateCompanionManifest(await readManifest(validatedUrl))
   const comparison = compareVersions(manifest.version, companionVersion)
   if (comparison === undefined) throw new Error('cannot compare companion versions')
+  const manifestBuildId = Number.isSafeInteger(manifest.buildId) ? manifest.buildId : undefined
+  const needsUpdate = manifestBuildId !== undefined && companionBuildId !== undefined
+    ? manifestBuildId > companionBuildId
+    : comparison > 0
   return {
     current: companionVersion,
     available: manifest.version,
-    needsUpdate: comparison > 0,
+    needsUpdate,
     manifest,
+    ...releaseMetadataOf(manifest),
   }
 }
 
@@ -1418,6 +1432,7 @@ async function executeCoreUpdate(job) {
   if (manifestUrl === '') throw new Error('manifestUrl is required')
   const manifest = await readManifest(manifestUrl)
   if (manifest?.schema !== 1 || typeof manifest?.version !== 'string') throw new Error('unsupported release manifest')
+  validateReleaseMetadata(manifest, 'core release manifest')
   const current = await readCurrentCoreVersion()
   lastUpdate = { at: Date.now(), manifestUrl, from: current?.version ?? null, to: manifest.version, status: 'downloading' }
   appendJobEvent(job, { type: 'system', text: `core update ${current?.version ?? 'none'} -> ${manifest.version}` })
@@ -1463,30 +1478,48 @@ async function executeCoreUpdate(job) {
 
 async function checkCoreUpdate(manifestUrl) {
   const manifest = await readManifest(manifestUrl)
+  if (manifest?.schema !== 1 || typeof manifest?.version !== 'string') throw new Error('unsupported release manifest')
+  validateReleaseMetadata(manifest, 'core release manifest')
   const current = await readCurrentCoreVersion()
+  const comparison = current?.version === undefined || current?.version === null
+    ? undefined
+    : compareVersions(manifest.version, current.version)
   return {
     current: current?.version ?? null,
-    available: typeof manifest?.version === 'string' ? manifest.version : null,
-    needsUpdate: typeof manifest?.version === 'string' && manifest.version !== current?.version,
+    available: manifest.version,
+    needsUpdate: current?.version === null || current?.version === undefined
+      ? true
+      : comparison === undefined
+        ? manifest.version !== current.version
+        : comparison > 0,
     manifest,
+    ...releaseMetadataOf(manifest),
   }
 }
 
-async function updatesStatus() {
+async function updatesStatus(channel = updateChannel) {
+  const selectedChannel = channel === 'dev' ? 'dev' : 'stable'
+  const companionManifestUrl = process.env.SHE_COMPANION_MANIFEST_URL?.trim()
+    || (selectedChannel === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL)
+  const coreManifestUrl = process.env.SHE_CORE_MANIFEST_URL?.trim()
+    || (selectedChannel === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL)
   const [appResult, coreResult] = await Promise.allSettled([
-    checkCompanionUpdate(defaultCompanionManifestUrl),
-    checkCoreUpdate(defaultCoreManifestUrl),
+    checkCompanionUpdate(companionManifestUrl),
+    checkCoreUpdate(coreManifestUrl),
   ])
-  const summarize = (result, manifestUrl) => result.status === 'fulfilled'
+  const summarize = (result, manifestUrl, isCompanion) => result.status === 'fulfilled'
     ? {
         manifestUrl,
         current: result.value.current,
         available: result.value.available,
         needsUpdate: result.value.needsUpdate,
+        ...(result.value.channel === undefined ? {} : { channel: result.value.channel }),
+        ...(result.value.buildId === undefined ? {} : { buildId: result.value.buildId }),
+        ...(result.value.commit === undefined ? {} : { commit: result.value.commit }),
       }
     : {
         manifestUrl,
-        current: manifestUrl === defaultCompanionManifestUrl ? companionVersion : null,
+        current: isCompanion ? companionVersion : null,
         available: null,
         needsUpdate: false,
         error: result.reason instanceof Error ? result.reason.message : String(result.reason),
@@ -1495,8 +1528,9 @@ async function updatesStatus() {
     schema: 1,
     checkedAt: Date.now(),
     sheHome: paths.home,
-    app: summarize(appResult, defaultCompanionManifestUrl),
-    core: summarize(coreResult, defaultCoreManifestUrl),
+    channel: selectedChannel,
+    app: summarize(appResult, companionManifestUrl, true),
+    core: summarize(coreResult, coreManifestUrl, false),
   }
 }
 
@@ -2015,6 +2049,9 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         companion: companionVersion,
+        channel: updateChannel,
+        ...(companionBuildId === undefined ? {} : { buildId: companionBuildId }),
+        ...(companionCommit === undefined ? {} : { commit: companionCommit }),
         node: process.version,
         repoRoot,
         distDir,
@@ -2087,7 +2124,8 @@ async function handleCompanionApi(request, response) {
   }
   if (request.method === 'GET' && url.pathname === '/api/updates/status') {
     try {
-      sendJsonWithCors(request, response, 200, { ok: true, value: await updatesStatus() })
+      const channel = url.searchParams.get('channel')?.trim() === 'dev' ? 'dev' : 'stable'
+      sendJsonWithCors(request, response, 200, { ok: true, value: await updatesStatus(channel) })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
     }

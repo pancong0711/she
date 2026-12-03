@@ -7,6 +7,9 @@ export interface CompanionUpdateCheck {
   readonly available: string
   readonly needsUpdate: boolean
   readonly manifest: unknown
+  readonly channel?: string
+  readonly buildId?: number
+  readonly commit?: string
 }
 
 export async function restartCompanion(): Promise<void> {
@@ -76,6 +79,9 @@ export interface CoreUpdateCheck {
   readonly available: string | null
   readonly needsUpdate: boolean
   readonly manifest: unknown
+  readonly channel?: string
+  readonly buildId?: number
+  readonly commit?: string
 }
 
 export interface UpdateStatusItem {
@@ -83,6 +89,9 @@ export interface UpdateStatusItem {
   readonly current: string | null
   readonly available: string | null
   readonly needsUpdate: boolean
+  readonly channel?: string
+  readonly buildId?: number
+  readonly commit?: string
   readonly error?: string
 }
 
@@ -154,12 +163,14 @@ export interface UpdatesStatus {
   readonly schema: 1
   readonly checkedAt: number
   readonly sheHome: string
+  readonly channel?: 'stable' | 'dev'
   readonly app: UpdateStatusItem
   readonly core: UpdateStatusItem
 }
 
-export async function loadUpdatesStatus(signal?: AbortSignal): Promise<UpdatesStatus> {
-  const payload = await getJson<{ ok: boolean; value?: UpdatesStatus; error?: { message?: string } }>('/api/updates/status', signal)
+export async function loadUpdatesStatus(channel: 'stable' | 'dev' = 'stable', signal?: AbortSignal): Promise<UpdatesStatus> {
+  const query = channel === 'dev' ? '?channel=dev' : ''
+  const payload = await getJson<{ ok: boolean; value?: UpdatesStatus; error?: { message?: string } }>(`/api/updates/status${query}`, signal)
   if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'update status unavailable')
   return payload.value
 }

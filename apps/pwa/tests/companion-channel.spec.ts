@@ -10,6 +10,9 @@ describe('companion release channel manifest', () => {
     const companion = await readJson(new URL('../../companion/package.json', import.meta.url))
     const manifest = await readJson(new URL('../public/companion-release-manifest.json', import.meta.url))
     const version = String(companion.version)
+    // Pre-release/dev builds are published to the dev channel and must not
+    // overwrite the stable Pages pointer checked into the repository.
+    if (version.includes('-')) return
     const tag = `v${version}-companion.1`
     const bundle = manifest.bundle as { file?: string; url?: string; fallbackUrl?: string; sha256?: string }
     const launcher = manifest.launcher as { file?: string; url?: string; fallbackUrl?: string; sha256?: string }

@@ -1,6 +1,6 @@
 {
   "name": "@she/companion",
-  "version": "0.7.75",
+  "version": "0.7.76-dev.1",
   "license": "MIT",
   "private": true,
   "type": "module",

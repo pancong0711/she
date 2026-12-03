@@ -17,6 +17,10 @@ import {
   COMPANION_INSTALLER_URL,
   COMPANION_MANIFEST_URL,
   COMPANION_MIN_VERSION,
+  DEV_COMPANION_MANIFEST_URL,
+  DEV_CORE_MANIFEST_URL,
+  STABLE_COMPANION_MANIFEST_URL,
+  STABLE_CORE_MANIFEST_URL,
   COMPANION_RELEASE_URL,
   COMPANION_RELEASE_VERSION,
   DEFAULT_CORE_MANIFEST_URL,
@@ -37,6 +41,7 @@ import {
   setCompanionUrl,
   startJob,
   streamJobEvents,
+  type UpdateChannel,
 } from '../api'
 import { dockerInstallSources, selectedDockerInstallSource, selectedPlatformDockerSteps } from '../package-helpers'
 
@@ -57,7 +62,9 @@ const coreStatus = ref<CoreStatus | null>(null)
 const coreError = ref('')
 const coreActionRunning = ref('')
 const coreActionMessage = ref('')
-const coreManifestUrl = ref(DEFAULT_CORE_MANIFEST_URL)
+const updateChannel = ref<UpdateChannel>(localStorage.getItem('she.updateChannel') === 'dev' ? 'dev' : 'stable')
+const companionManifestUrl = computed(() => updateChannel.value === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL)
+const coreManifestUrl = ref(updateChannel.value === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL)
 const coreUpdateCheck = ref<CoreUpdateCheck | null>(null)
 const coreUpdateError = ref('')
 const updatesStatus = ref<UpdatesStatus | null>(null)
@@ -184,7 +191,7 @@ async function checkCompanionUpdateFromPage(): Promise<void> {
   companionMessage.value = ''
   companionUpdateCheck.value = null
   try {
-    companionUpdateCheck.value = await checkCompanionUpdate(COMPANION_MANIFEST_URL)
+    companionUpdateCheck.value = await checkCompanionUpdate(companionManifestUrl.value)
     if (!companionUpdateCheck.value.needsUpdate) companionMessage.value = `Companion 已是 ${companionUpdateCheck.value.current}。`
   } catch (cause) {
     companionUpdateError.value = cause instanceof Error ? cause.message : String(cause)
@@ -201,7 +208,7 @@ async function installCompanionUpdateFromPage(): Promise<void> {
   companionUpdateError.value = ''
   companionMessage.value = `正在安装 companion ${target}…`
   try {
-    const result = await applyCompanionUpdate(COMPANION_MANIFEST_URL)
+    const result = await applyCompanionUpdate(companionManifestUrl.value)
     companion.value = null
     const next = await waitForCompanion(45_000)
     companion.value = next
@@ -217,12 +224,23 @@ async function installCompanionUpdateFromPage(): Promise<void> {
   }
 }
 
+function changeUpdateChannel(): void {
+  localStorage.setItem('she.updateChannel', updateChannel.value)
+  coreManifestUrl.value = updateChannel.value === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL
+  companionUpdateCheck.value = null
+  coreUpdateCheck.value = null
+  updatesStatus.value = null
+  companionMessage.value = updateChannel.value === 'dev'
+    ? '已切换到 dev 更新通道。仅测试机使用；稳定用户不要切换。'
+    : '已切换到 stable 更新通道。'
+}
+
 async function checkAllUpdatesFromPage(): Promise<void> {
   if (updatesStatusLoading.value) return
   updatesStatusLoading.value = true
   companionUpdateError.value = ''
   try {
-    updatesStatus.value = await loadUpdatesStatus()
+    updatesStatus.value = await loadUpdatesStatus(updateChannel.value)
   } catch (cause) {
     companionUpdateError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -434,7 +452,19 @@ onMounted(refreshAll)
               </div>
               <span class="pill">SHA-256 verified</span>
             </div>
+            <div class="connect-row update-channel-row">
+              <label for="update-channel">更新通道</label>
+              <select id="update-channel" v-model="updateChannel" @change="changeUpdateChannel">
+                <option value="stable">stable</option>
+                <option value="dev">dev / preview</option>
+              </select>
+              <span :class="['pill', updateChannel === 'dev' ? 'warn' : '']">{{ updateChannel }}</span>
+            </div>
+            <p v-if="updateChannel === 'dev'" class="warn-text small-note">
+              dev 通道用于测试分支和预发布构建，可能包含未完成功能。普通用户请保持 stable。
+            </p>
             <div class="health-grid">
+              <div><span>更新通道</span><b>{{ updatesStatus?.channel ?? updateChannel }}</b></div>
               <div><span>PWA build</span><b>{{ PWA_BUILD_VERSION }}</b></div>
               <div><span>App Shell</span><b>{{ companion?.version ?? 'offline' }}</b></div>
               <div><span>App available</span><b>{{ updatesStatus?.app.available ?? companionUpdateCheck?.available ?? '-' }}</b></div>
@@ -445,6 +475,11 @@ onMounted(refreshAll)
             <p v-if="updatesStatus" class="muted small-note">
               App：{{ updatesStatus.app.current ?? '-' }} → {{ updatesStatus.app.available ?? '-' }}
               · Core：{{ updatesStatus.core.current ?? 'not installed' }} → {{ updatesStatus.core.available ?? '-' }}
+            </p>
+            <p v-if="updatesStatus?.app.commit || updatesStatus?.core.commit" class="muted small-note">
+              App commit：{{ updatesStatus.app.commit?.slice(0, 12) ?? '-' }}
+              · Core commit：{{ updatesStatus.core.commit?.slice(0, 12) ?? '-' }}
+              · buildId：{{ updatesStatus.app.buildId ?? '-' }} / {{ updatesStatus.core.buildId ?? '-' }}
             </p>
             <p v-if="updatesStatus?.app.error" class="warn-text small-note">App check: {{ updatesStatus.app.error }}</p>
             <p v-if="updatesStatus?.core.error" class="warn-text small-note">Core check: {{ updatesStatus.core.error }}</p>
@@ -472,7 +507,7 @@ onMounted(refreshAll)
             <p v-if="companionMessage" class="success-text">{{ companionMessage }}</p>
             <p v-if="companionUpdateError" class="error-text">{{ companionUpdateError }}</p>
             <p v-if="coreUpdateError" class="error-text">{{ coreUpdateError }}</p>
-            <label for="update-core-manifest">Core Release manifest URL</label>
+            <label for="update-core-manifest">Core Release manifest URL（当前通道默认值，可手动覆盖）</label>
             <div class="connect-row">
               <input id="update-core-manifest" v-model="coreManifestUrl" placeholder="https://…/release-manifest.json" />
             </div>
