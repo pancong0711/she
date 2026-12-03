@@ -236,6 +236,8 @@ export interface GatewayStatus {
   readonly adapter: {
     readonly configured: boolean
     readonly reachable: boolean
+    /** Structured connector readiness; /status HTTP 200 alone is not enough. */
+    readonly ready?: boolean
     readonly httpStatus?: number
     readonly detail?: string
     readonly response?: unknown

@@ -2,7 +2,7 @@
 
 import type { GatewayCommandInvocation, GatewayCommandRequest, GatewayCommandResult, GatewayServerEvent } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION } from '@she/protocol'
-import { apiBase } from './http.js'
+import { apiBase, getResult, mutateResult } from './http.js'
 
 export const PWA_CONVERSATION_ID = 'pwa:local'
 
@@ -56,4 +56,31 @@ export async function* subscribeGatewayEvents(signal?: AbortSignal): AsyncIterab
   } finally {
     reader.releaseLock()
   }
+}
+
+
+/** Conversation/user -> secretary agent routing configuration. */
+export interface SecretaryRouteView {
+  readonly id: string
+  readonly channel?: string
+  readonly externalUserId?: string
+  readonly conversationKey?: string
+  readonly workspaceKey?: string
+  readonly agentId: string
+  readonly enabled?: boolean
+}
+
+export interface SecretaryRoutesConfig {
+  readonly schema: 1
+  readonly defaultAgentId?: string
+  readonly defaultWorkspaceKey?: string
+  readonly routes: readonly SecretaryRouteView[]
+}
+
+export async function loadSecretaryRoutes(signal?: AbortSignal): Promise<SecretaryRoutesConfig> {
+  return await getResult<SecretaryRoutesConfig>('/v1/secretary-routes', signal)
+}
+
+export async function saveSecretaryRoutes(input: SecretaryRoutesConfig): Promise<SecretaryRoutesConfig> {
+  return await mutateResult<SecretaryRoutesConfig>('PUT', '/v1/secretary-routes', input)
 }
