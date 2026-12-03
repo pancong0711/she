@@ -56,7 +56,7 @@ SHE 不再提供内置平台 gateway，也不再在 PWA 中配置单独的 adapt
 
 PWA 不直接在运行时解析上游 mutable tag，而是安装 SHE 已验证的固定版本：
 
-- 当前 `latest`（SHE 已验证版本）：`0.24.2`；
+- 当前 `latest`（SHE 已验证版本）：`0.26.0`；
 - tarball、`@she/client`、`@she/protocol` 均有固定 SHA-256；
 - `latest` 只指向 `FEISHU4DSH_CONNECTOR_RELEASES` 中经过验证的条目，不是上游动态 tag；
 - 新版本接入时，先验证协议兼容、真实安装和健康检查，再更新 allowlist 与 `LATEST_FEISHU4DSH_CONNECTOR_VERSION`。
@@ -68,6 +68,9 @@ PWA 不直接在运行时解析上游 mutable tag，而是安装 SHE 已验证�
 - 发现上游新版本但不在 SHE allowlist 时，明确提示“尚未验证”，不会自动安装；
 - 只有已验证且已固定 SHA-256 的新版本才会进入安装 job；
 - 同版本两个 gateway binary 都已可运行时，直接跳过下载和 `npm install`；
+- connector 资产优先从 SHE Pages 镜像下载，GitHub Release 作为 fallback：
+  - `https://pancong0711.github.io/she/connectors/<version>/<file>`
+- Pages workflow 会把 allowlist 中的 connector 资产按版本目录 staging；
 - connector tarball 缓存在 `$SHE_HOME/tools/feishu4dsh/.cache/<version>/`；
 - npm 缓存持久化在 `$SHE_HOME/tools/feishu4dsh/.npm-cache/`；
 - 多个 release 资产并行下载并逐个校验 SHA-256。
@@ -142,7 +145,7 @@ http://127.0.0.1:9090/status
 ```json
 {
   "ok": true,
-  "connectorInfo": { "id": "feishu-owner", "version": "0.24.2" },
+  "connectorInfo": { "id": "feishu-owner", "version": "0.26.0" },
   "process": { "state": "running" },
   "platform": { "connected": true, "lastEventAt": 1790000000000 },
   "she": { "connected": true },

@@ -812,6 +812,24 @@ async function feishu4dshLatestReleaseStatus(refresh = false) {
   }
 }
 
+async function fetchFeishu4dshConnectorAsset(job, asset) {
+  const urls = [...new Set([asset.url, asset.fallbackUrl].filter(url => typeof url === 'string' && url !== ''))]
+  let lastError
+  for (const url of urls) {
+    try {
+      appendJobEvent(job, { type: 'system', text: `downloading ${asset.fileName}: ${url}` })
+      return await fetchBytesWithCurlFallback(url, 120_000)
+    } catch (error) {
+      lastError = error
+      appendJobEvent(job, {
+        type: 'system',
+        text: `download failed for ${asset.fileName}: ${error instanceof Error ? error.message : String(error)}`,
+      })
+    }
+  }
+  throw new Error(`could not download ${asset.packageName} archive: ${lastError instanceof Error ? lastError.message : String(lastError)}`)
+}
+
 async function downloadFeishu4dshConnectorRelease(job, release) {
   const cacheDir = feishu4dshConnectorCacheDir(release.version)
   await mkdir(cacheDir, { recursive: true, mode: 0o700 })
@@ -829,8 +847,7 @@ async function downloadFeishu4dshConnectorRelease(job, release) {
         await rm(target, { force: true }).catch(() => undefined)
       }
     }
-    appendJobEvent(job, { type: 'system', text: `downloading ${asset.packageName} ${release.version}: ${asset.url}` })
-    const bytes = await fetchBytesWithCurlFallback(asset.url, 600_000)
+    const bytes = await fetchFeishu4dshConnectorAsset(job, asset)
     verifyFeishu4dshConnectorAsset(bytes, asset)
     await writeFile(target, bytes, { mode: 0o600 })
     appendJobEvent(job, { type: 'system', text: `verified ${asset.fileName}: sha256 ${asset.sha256}` })
@@ -943,6 +960,7 @@ async function saveConnectorEnv(id, input) {
     socketPath: controlSocketPath,
     tokenFile: controlTokenFile,
     cursorFile: join(connectorCursorRoot, `${connector.id}-events.cursor`),
+    taskStateDir: join(connectorCursorRoot, `${connector.id}-tasks`),
   })
   await writeManagedConnectorEnv(connector.envFile, content, connectorEnvRoot)
   return await readManagedConnectorEnv(connector.envFile, connectorEnvRoot)

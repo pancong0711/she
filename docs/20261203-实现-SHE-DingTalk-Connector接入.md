@@ -3,7 +3,7 @@
 > 日期：2026-12-03
 > 状态：PWA/companion 首期接入完成，待真实钉钉应用联调
 > 开发基线：`integration/feishu-secretary-dsh`，包含 `feat: bind each connector to a dedicated secretary agent`（c8ced98）
-> 平台实现：feishu4dsh `0.24.2` 的 `src/platforms/dingtalk/**`
+> 平台实现：feishu4dsh `0.26.0` 的 `src/platforms/dingtalk/**`
 
 ## 1. 为什么在这个 worktree 开发
 
@@ -101,7 +101,7 @@ DINGTALK_SHE_CURSOR_FILE=<cursor file>
 ```text
 tsc -b                                      ✓
 vue-tsc --noEmit                            ✓
-vitest run                                  ✓ 80 files / 386 tests
+vitest run                                  ✓ 80 files / 391 tests
 ```
 
 ## 5. 当前边界

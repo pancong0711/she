@@ -2,37 +2,96 @@ import { createHash } from 'node:crypto'
 
 const FEISHU4DSH_RELEASE_BASE = 'https://github.com/pancong0711/feishu4dsh/releases/download'
 const SHE_RELEASE_BASE = 'https://github.com/pancong0711/she/releases/download'
+export const SHE_PAGES_BASE = 'https://pancong0711.github.io/she'
+
+export function connectorAssetPagesPath(version, fileName) {
+  return `connectors/${version}/${fileName}`
+}
+
+export function connectorAssetPagesUrl(version, fileName) {
+  return `${SHE_PAGES_BASE}/${connectorAssetPagesPath(version, fileName)}`
+}
+
+function pinnedAsset(input) {
+  return Object.freeze({
+    id: input.id,
+    packageName: input.packageName,
+    fileName: input.fileName,
+    url: connectorAssetPagesUrl(input.version, input.fileName),
+    fallbackUrl: input.fallbackUrl,
+    sha256: input.sha256,
+  })
+}
 
 /**
  * Standalone connector release assets are pinned here rather than resolved from
  * a mutable npm tag. feishu4dsh is distributed from GitHub Releases, not npm,
  * and its SHE client packages must be installed from the same pinned release
  * set so the connector never silently picks a different protocol package.
+ *
+ * `url` is the preferred Pages mirror; `fallbackUrl` is the immutable source
+ * release asset. Both are verified against the same SHA-256 before use.
  */
 export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
+  '0.26.0': Object.freeze({
+    version: '0.26.0',
+    tag: 'connector-v0.26.0',
+    assets: Object.freeze([
+      pinnedAsset({
+        version: '0.26.0',
+        id: 'connector',
+        packageName: 'feishu4dsh',
+        fileName: 'feishu4dsh-0.26.0.tgz',
+        fallbackUrl: `${FEISHU4DSH_RELEASE_BASE}/connector-v0.26.0/feishu4dsh-0.26.0.tgz`,
+        sha256: '8b6145500c2613b585454216bc35e6c310aa5fcdada2b5a2119552cfb838e72c',
+      }),
+      pinnedAsset({
+        version: '0.26.0',
+        id: 'she-client',
+        packageName: '@she/client',
+        fileName: 'she-client-0.1.2.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.2-packages.1/she-client-0.1.2.tgz`,
+        sha256: 'dd90a8a21c7f9b42345fa0d62b8d50a961d4b219c4ef4f5fd2fff5e6fa621ff1',
+      }),
+      pinnedAsset({
+        version: '0.26.0',
+        id: 'she-protocol',
+        packageName: '@she/protocol',
+        fileName: 'she-protocol-0.1.2.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.2-packages.1/she-protocol-0.1.2.tgz`,
+        sha256: 'b698b6d2c887d372533c10d2752f1b2aed684ef281d8b7ed1a89c45e9251babe',
+      }),
+    ]),
+    npmDependencies: Object.freeze([
+      Object.freeze({ name: 'dingtalk-stream', version: '2.1.6-beta.1' }),
+    ]),
+  }),
   '0.24.2': Object.freeze({
     version: '0.24.2',
     tag: 'connector-v0.24.2',
     assets: Object.freeze([
-      Object.freeze({
+      pinnedAsset({
+        version: '0.24.2',
         id: 'connector',
         packageName: 'feishu4dsh',
         fileName: 'feishu4dsh-0.24.2.tgz',
-        url: `${FEISHU4DSH_RELEASE_BASE}/connector-v0.24.2/feishu4dsh-0.24.2.tgz`,
+        fallbackUrl: `${FEISHU4DSH_RELEASE_BASE}/connector-v0.24.2/feishu4dsh-0.24.2.tgz`,
         sha256: '8551d32068ed4c92627e98f2993c2a9c58ffa3a3e4e070a5f41ea6d1900bd372',
       }),
-      Object.freeze({
+      pinnedAsset({
+        version: '0.24.2',
         id: 'she-client',
         packageName: '@she/client',
         fileName: 'she-client-0.1.2.tgz',
-        url: `${SHE_RELEASE_BASE}/v0.1.1-packages.1/she-client-0.1.2.tgz`,
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.1-packages.1/she-client-0.1.2.tgz`,
         sha256: 'ee672ac15474241e659f4192555bd06d88734dca4168ec6012252d77c38b57b0',
       }),
-      Object.freeze({
+      pinnedAsset({
+        version: '0.24.2',
         id: 'she-protocol',
         packageName: '@she/protocol',
         fileName: 'she-protocol-0.1.1.tgz',
-        url: `${SHE_RELEASE_BASE}/v0.1.1-packages.1/she-protocol-0.1.1.tgz`,
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.1-packages.1/she-protocol-0.1.1.tgz`,
         sha256: 'e91d023bc47a1745561f5403f900061fce8eececf56e6705539c9aece3b0b0f9',
       }),
     ]),
@@ -42,7 +101,7 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   }),
 })
 
-export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.24.2'
+export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.26.0'
 export const DEFAULT_FEISHU4DSH_CONNECTOR_VERSION = LATEST_FEISHU4DSH_CONNECTOR_VERSION
 
 function compareConnectorVersions(left, right) {
