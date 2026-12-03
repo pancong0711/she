@@ -117,6 +117,10 @@ export function validateCompanionManifestUrl(value) {
   // The stable/dev companion channels live on GitHub Pages so core/packages
   // releases cannot steal the repository-level GitHub "latest" pointer.
   if (url.origin === SHE_PAGES_ORIGIN && SHE_COMPANION_CHANNEL_MANIFEST_PATHS.has(url.pathname)) return text
+  // Local preview releases are used by test machines only. Keep this narrow:
+  // loopback HTTP(S) manifest URLs are allowed for dev-channel validation.
+  if ((url.protocol === 'http:' || url.protocol === 'https:')
+    && ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname)) return text
   if (url.protocol !== 'https:' || url.hostname !== 'github.com') {
     throw new Error('companion manifest URL must be a SHE Pages channel or an https://github.com release URL')
   }

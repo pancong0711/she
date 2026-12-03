@@ -65,6 +65,8 @@ describe('companion update helpers', () => {
       .toBe('https://pancong0711.github.io/she/companion-release-manifest.json')
     expect(validateCompanionManifestUrl('https://pancong0711.github.io/she/dev/companion-release-manifest.json'))
       .toBe('https://pancong0711.github.io/she/dev/companion-release-manifest.json')
+    expect(validateCompanionManifestUrl('http://127.0.0.1:9099/companion/companion-release-manifest.json'))
+      .toBe('http://127.0.0.1:9099/companion/companion-release-manifest.json')
     expect(() => validateCompanionManifestUrl('https://example.com/manifest.json')).toThrow(/github.com/)
     expect(() => validateCompanionManifestUrl('https://github.com/other/repo/releases/download/x/y')).toThrow(/SHE/)
   })
