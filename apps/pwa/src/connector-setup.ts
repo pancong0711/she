@@ -120,7 +120,15 @@ export function normalizeConnectorDrafts<T extends ConnectorDraftIdentity>(
     const resolvedPort = endpointPort(statusEndpoint)
     if (resolvedPort !== undefined) usedEndpoints.add(resolvedPort)
     const requestedEnvFile = String(row.envFile ?? '').trim()
-    let envFile = requestedEnvFile !== '' && !usedEnvFiles.has(requestedEnvFile)
+    const envRoot = String(options.envRoot ?? '').trim().replace(/[\\/]+$/, '')
+    const insideManagedRoot = envRoot !== '' && (
+      requestedEnvFile.startsWith(`${envRoot}/`) || requestedEnvFile.startsWith(`${envRoot}\\`)
+    )
+    const validRequestedEnvFile = requestedEnvFile !== ''
+      && requestedEnvFile.endsWith('.env')
+      && insideManagedRoot
+      && !usedEnvFiles.has(requestedEnvFile)
+    let envFile = validRequestedEnvFile
       ? requestedEnvFile
       : connectorEnvFile(options.envRoot, id, date, usedEnvFiles)
     if (usedEnvFiles.has(envFile)) envFile = connectorEnvFile(options.envRoot, id, date, usedEnvFiles)

@@ -18,5 +18,7 @@ describe('connector setup defaults', () => {
     })
     expect(nextConnectorEndpoint([{ statusEndpoint: 'http://127.0.0.1:9090/status' }])).toBe('http://127.0.0.1:9091/status')
     expect(connectorEnvFile('/tmp/env', 'feishu-owner', new Date('2026-12-03T12:00:00'))).toBe('/tmp/env/20261203-feishu-owner.env')
+    const repaired = normalizeConnectorDrafts([{ id: 'feishu-owner', statusEndpoint: 'http://127.0.0.1:9090/status', envFile: '/home/user/.config/user-feiishu-connector' }], { envRoot: '/home/test/.config/feishu4dsh', date: new Date('2026-12-03T12:00:00') })
+    expect(repaired[0]?.envFile).toBe('/home/test/.config/feishu4dsh/20261203-feishu-owner.env')
   })
 })

@@ -409,7 +409,8 @@ async function writeEnvIfNeeded(index: number): Promise<void> {
   if (row.channel !== 'feishu') throw new Error('only Feishu connectors have PWA-managed credentials')
   const existing = connectorEnvStatuses.value[row.id]
   const nonSecretChanged = existing !== undefined && (
-    (existing.appId ?? '') !== row.appId.trim()
+    (existing.path ?? '') !== row.envFile.trim()
+    || (existing.appId ?? '') !== row.appId.trim()
     || (existing.domain ?? 'feishu') !== row.domain
     || (existing.requireMention ?? true) !== row.requireMention
     || (existing.allowedOpenIds ?? '') !== row.allowedOpenIds.trim()
@@ -450,6 +451,11 @@ async function saveAndStart(index: number): Promise<void> {
     if (row === undefined) throw new Error('connector row no longer exists')
     await persistRegistry(rows)
     await writeEnvIfNeeded(index)
+    const writtenEnv = await loadConnectorEnv(row.id)
+    if (!writtenEnv.exists || writtenEnv.appSecretConfigured !== true) {
+      throw new Error(`Connector ${row.id} 的 env 文件尚未配置，已取消启动。请填写 App ID/Secret 后重试。`)
+    }
+    connectorEnvStatuses.value = { ...connectorEnvStatuses.value, [row.id]: writtenEnv }
     await startConnector(row.id)
     connectorsMessage.value = `Connector ${row.id} 已保存并启动；正在等待飞书与 SHE 状态。`
     await new Promise(resolvePromise => setTimeout(resolvePromise, 1_200))
@@ -484,6 +490,11 @@ async function restartConnectorProcess(id: string): Promise<void> {
   connectorsError.value = ''
   connectorsMessage.value = ''
   try {
+    const env = await loadConnectorEnv(id)
+    if (!env.exists || env.appSecretConfigured !== true) {
+      throw new Error(`Connector ${id} 的 env 文件尚未配置。请填写 App ID/Secret 并点击“保存并启动”。`)
+    }
+    connectorEnvStatuses.value = { ...connectorEnvStatuses.value, [id]: env }
     await restartConnector(id)
     connectorsMessage.value = `Connector ${id} 已重启。`
     await new Promise(resolvePromise => setTimeout(resolvePromise, 800))
