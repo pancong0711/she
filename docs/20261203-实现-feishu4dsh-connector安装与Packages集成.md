@@ -19,8 +19,8 @@ SHE 仍不读取、不保存 Feishu App Secret。
 当前固定版本：
 
 ```text
-feishu4dsh 0.24.2
-connector release: connector-v0.24.2
+feishu4dsh 0.26.0
+connector release: connector-v0.26.0
 ```
 
 PWA 启动 companion job：
@@ -32,21 +32,21 @@ feishu4dsh-connector-install
 feishu4dsh 不在 npm registry 发布，connector 以 GitHub Release 资产分发。Companion 先下载并校验固定资产：
 
 ```text
-feishu4dsh-0.24.2.tgz
-sha256 8551d32068ed4c92627e98f2993c2a9c58ffa3a3e4e070a5f41ea6d1900bd372
+feishu4dsh-0.26.0.tgz
+sha256 8b6145500c2613b585454216bc35e6c310aa5fcdada2b5a2119552cfb838e72c
 
-she-client-0.1.2.tgz
-sha256 ee672ac15474241e659f4192555bd06d88734dca4168ec6012252d77c38b57b0
+she-client-0.1.2.tgz（v0.1.2-packages.1）
+sha256 dd90a8a21c7f9b42345fa0d62b8d50a961d4b219c4ef4f5fd2fff5e6fa621ff1
 
-she-protocol-0.1.1.tgz
-sha256 e91d023bc47a1745561f5403f900061fce8eececf56e6705539c9aece3b0b0f9
+she-protocol-0.1.2.tgz（v0.1.2-packages.1）
+sha256 b698b6d2c887d372533c10d2752f1b2aed684ef281d8b7ed1a89c45e9251babe
 ```
 
 然后执行：
 
 ```text
 npm install --global \
-  --prefix <SHE_HOME>/tools/feishu4dsh/0.24.2 \
+  --prefix <SHE_HOME>/tools/feishu4dsh/0.26.0 \
   --no-fund --no-audit --loglevel=warn \
   --omit=optional --ignore-scripts \
   --registry=<SHE_NPM_REGISTRY 或 npmmirror> \
@@ -83,7 +83,7 @@ feishu4dsh-gateway
 Gateway → Connector 实例增加：
 
 ```text
-feishu4dsh-gateway: installed 0.24.2 / not installed
+feishu4dsh-gateway: installed 0.26.0 / not installed
 install root
 安装/更新 feishu4dsh Connector
 安装日志
@@ -118,13 +118,15 @@ Packages 页面会显示：
 
 ## 安装版本与性能策略
 
-- 默认安装版本是 `LATEST_FEISHU4DSH_CONNECTOR_VERSION`，当前为 `0.24.2`；
+- 默认安装版本是 `LATEST_FEISHU4DSH_CONNECTOR_VERSION`，当前为 `0.26.0`；
 - `latest` 是 SHE 已验证版本别名，不允许运行时解析上游 mutable tag；
 - 新版接入必须先固定 tarball URL 与 SHA-256，并完成协议/安装/健康检查；
 - 同版本 gateway 已可运行时跳过下载与 npm install；
 - release 资产缓存在 `$SHE_HOME/tools/feishu4dsh/.cache/<version>/`；
 - npm 缓存持久化在 `$SHE_HOME/tools/feishu4dsh/.npm-cache/`；
-- 多个资产并行下载，下载完成后逐个校验 SHA-256。
+- 多个资产并行下载，下载完成后逐个校验 SHA-256；
+- 下载优先使用 SHE Pages 镜像 `https://pancong0711.github.io/she/connectors/<version>/<file>`，GitHub Release 为 fallback；
+- Pages workflow 通过 `scripts/stage-connector-assets.mjs` staging allowlist 中的 connector 资产。
 
 ## 5. 安全边界
 
@@ -170,7 +172,7 @@ apps/pwa/src/components/GatewayPanel.vue
 
 - [ ] PWA 显示 feishu4dsh connector not installed；
 - [ ] 点击安装后 job 成功，三个 release 资产 SHA-256 校验通过；
-- [ ] `feishu4dsh-gateway --version` 返回 0.24.2，且 @she/client、@she/protocol、dingtalk-stream 可解析；
+- [ ] `feishu4dsh-gateway --version` 返回 0.26.0，且 @she/client、@she/protocol、dingtalk-stream 可解析；
 - [ ] Connector Registry 可以启动 connector；
 - [x] Packages 页面显示 feishu4dsh connector installed version；
 - [x] Packages 页面提供一键安装/更新按钮，安装结束后自动刷新状态；

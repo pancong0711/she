@@ -236,6 +236,7 @@ export function serializeFeishuConnectorEnv(input) {
   if (input.socketPath !== undefined && String(input.socketPath).trim() !== '') lines.push(`SHE_CONTROL_SOCKET=${envValue(input.socketPath, 'SHE_CONTROL_SOCKET', 2_000)}`)
   if (input.tokenFile !== undefined && String(input.tokenFile).trim() !== '') lines.push(`SHE_TOKEN_FILE=${envValue(input.tokenFile, 'SHE_TOKEN_FILE', 2_000)}`)
   if (input.cursorFile !== undefined && String(input.cursorFile).trim() !== '') lines.push(`SHE_CURSOR_FILE=${envValue(input.cursorFile, 'SHE_CURSOR_FILE', 2_000)}`)
+  if (input.taskStateDir !== undefined && String(input.taskStateDir).trim() !== '') lines.push(`FEISHU4DSH_TASK_STATE_DIR=${envValue(input.taskStateDir, 'FEISHU4DSH_TASK_STATE_DIR', 2_000)}`)
   return `${lines.join('\n')}\n`
 }
 
@@ -261,6 +262,7 @@ export function serializeDingTalkConnectorEnv(input) {
   if (input.socketPath !== undefined && String(input.socketPath).trim() !== '') lines.push(`SHE_CONTROL_SOCKET=${envValue(input.socketPath, 'SHE_CONTROL_SOCKET', 2_000)}`)
   if (input.tokenFile !== undefined && String(input.tokenFile).trim() !== '') lines.push(`SHE_TOKEN_FILE=${envValue(input.tokenFile, 'SHE_TOKEN_FILE', 2_000)}`)
   if (input.cursorFile !== undefined && String(input.cursorFile).trim() !== '') lines.push(`DINGTALK_SHE_CURSOR_FILE=${envValue(input.cursorFile, 'DINGTALK_SHE_CURSOR_FILE', 2_000)}`)
+  if (input.taskStateDir !== undefined && String(input.taskStateDir).trim() !== '') lines.push(`DINGTALK4DSH_TASK_STATE_DIR=${envValue(input.taskStateDir, 'DINGTALK4DSH_TASK_STATE_DIR', 2_000)}`)
   return `${lines.join('\n')}\n`
 }
 

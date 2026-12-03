@@ -69,6 +69,7 @@ describe('PWA-managed connector env', () => {
       socketPath: '/run/user/1000/she/control.sock',
       tokenFile: '/home/test/.local/share/she/config/token',
       cursorFile: join(envRoot, 'feishu-owner-events.cursor'),
+      taskStateDir: join(envRoot, 'feishu-owner-tasks'),
     })
     await writeManagedFeishuConnectorEnv(path, content, envRoot)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
@@ -84,6 +85,7 @@ describe('PWA-managed connector env', () => {
       allowedOpenIds: 'ou_test',
       sheControlSocketConfigured: true,
     })
+    expect(content).toContain('FEISHU4DSH_TASK_STATE_DIR=')
     expect(JSON.stringify(summary)).not.toContain('super-secret-value')
   })
 
@@ -104,6 +106,7 @@ describe('PWA-managed connector env', () => {
       socketPath: '/run/user/1000/she/control.sock',
       tokenFile: '/home/test/.local/share/she/config/token',
       cursorFile: join(envRoot, 'dingtalk-owner-events.cursor'),
+      taskStateDir: join(envRoot, 'dingtalk-owner-tasks'),
     })
     await writeManagedConnectorEnv(path, content, envRoot)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
@@ -126,6 +129,7 @@ describe('PWA-managed connector env', () => {
     })
     expect(JSON.stringify(summary)).not.toContain('ding-client-secret')
     expect(content).toContain('DINGTALK_SHE_CURSOR_FILE=')
+    expect(content).toContain('DINGTALK4DSH_TASK_STATE_DIR=')
     expect(content).toContain('DINGTALK_HEALTH_PORT=9190')
   })
 

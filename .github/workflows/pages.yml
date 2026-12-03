@@ -103,6 +103,9 @@ jobs:
             echo "$sha  $target" | sha256sum -c -
           done < /tmp/she-dev-assets.txt
 
+      - name: Stage connector mirror assets
+        run: node scripts/stage-connector-assets.mjs apps/pwa/dist
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
