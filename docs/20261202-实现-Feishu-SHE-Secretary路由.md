@@ -216,14 +216,14 @@ export SHE_SECRETARY_ROUTES_FILE="$SHE_CONFIG_HOME/secretary-routes.json"
 本工作树：
 
 ```text
-/home/bot2603/Projects/2611she/.worktrees/feishu-secretary
+$REPO/.worktrees/feishu-secretary
 branch: feat/feishu-secretary-route
 ```
 
 dsh 长连接探索工作树：
 
 ```text
-/home/bot2603/Projects/2611she/.worktrees/dsh-long-session
+$REPO/.worktrees/dsh-long-session
 branch: feat/dsh-long-session
 ```
 
