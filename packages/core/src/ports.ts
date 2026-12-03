@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicAgentSessionPreference, TopicId } from './domain.js'
+import type { AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicAgentSessionPreference, TopicId } from './domain.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -101,7 +101,7 @@ export interface CommunicationRepository {
   findByIdempotencyKey(key: string): Promise<CommunicationMessage | undefined>
   list(query: CommunicationListQuery): Promise<readonly CommunicationMessage[]>
   /** Atomically claim the oldest queued messages for one recipient. */
-  claimQueued(recipientAgentId: string, limit: number, at: number): Promise<readonly CommunicationMessage[]>
+  claimQueued(recipientAgentId: string, limit: number, at: number, deliveryClass?: CommunicationDeliveryClass): Promise<readonly CommunicationMessage[]>
   save(message: CommunicationMessage): Promise<void>
 }
 

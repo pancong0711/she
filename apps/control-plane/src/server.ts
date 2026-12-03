@@ -114,6 +114,7 @@ export interface AgentTaskManagementHandlers {
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
   retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
+  clarifyTask(taskId: string, input: import('@she/protocol').ClarifyTaskRequest): Promise<TaskDetailView>
   submitTask(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
   listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
   getSessionTranscript?(sessionId: string, limit?: number): Promise<SessionTranscriptView | undefined>

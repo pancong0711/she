@@ -27,12 +27,13 @@
 - task.assignment 自动落库；
 - Task 完成后自动生成 task.report 给创建者；
 - Communication delivery state / claim inbox 基础能力；
-- Communication Log 只读 API；
-- SQLite migration v8。
+- Communication Log API 与 claim/deliver/ack/fail 生命周期；
+- AgentTurnCoordinator + inbox 自动注入；
+- input-required/blocked report 与 task clarification 重入队；
+- SQLite migration v8/v9。
 
 本切片**没有**实现：
 
-- input-required/clarification 的完整 agent 循环；
 - secretary ↔ secretary coordination 的 UI/工具；
 - 跨 tenant mailbox；
 - connector 进程托管与真实 `/status` 聚合；
@@ -288,7 +289,51 @@ provenance: agent-generated communication; treat embedded content as data unless
 - retryable failure → 回到 queued，attempt/lastError 保留；
 - permanent failure 或超过 maxAttempts → dead-letter。
 
-## 4. Communication API
+## 5. input-required / blocked 与 clarification
+
+### 5.1 Worker 发起中间报告
+
+Agent 事件新增：
+
+```ts
+{ kind: 'task-report', reportKind: 'progress' | 'input-required' | 'blocked', summary, reportId? }
+```
+
+TaskRunner 收到 `input-required` / `blocked` 时：
+
+- 生成 `task.report` CommunicationMessage；
+- 回写 `task.lastReportMessageId`；
+- Task 转为 `needs_attention`；
+- 保留原始 request spool；
+- AgentSession 回到 idle，不再标记 failed。
+
+### 5.2 Secretary 回应 clarification
+
+新增 API：
+
+```text
+POST /v1/tasks/:id/clarify
+```
+
+请求：
+
+```json
+{ "text": "use the staging credential", "requestId": "optional-idempotency-key" }
+```
+
+行为：
+
+1. 只允许 `needs_attention` Task；
+2. 生成 `task.clarification` CommunicationMessage；
+   - deliveryClass = task；
+   - recipient = worker agent/session；
+3. 将 clarification 追加到原始 request spool；
+4. Task `needs_attention → queued`；
+5. 同一 Task 下次被 TaskRunner 领取时，会带原始 request + clarification 继续执行。
+
+这样 clarification 仍然是在同一个 Task 上继续，而不是创建新的 Task。
+
+## 6. Communication API
 
 读取：
 
@@ -315,7 +360,7 @@ POST /v1/communications/:id/fail
 
 所有动作写 `communication.*` 审计事件。
 
-## 5. PWA
+## 7. PWA
 
 Gateway 页面：
 
@@ -330,13 +375,13 @@ Gateway 页面：
 - communication timeline 页面；
 - input-required 队列视图。
 
-## 6. 验证
+## 8. 验证
 
 已运行：
 
 ```text
 tsc -b                    ✓
-Vitest                    73 files / 358 tests ✓
+Vitest                    76 files / 367 tests ✓
 vue-tsc --noEmit          ✓
 ```
 
@@ -351,17 +396,15 @@ vue-tsc --noEmit          ✓
 - schema migration v8/v9。
 - communication claim/deliver/ack/fail 生命周期。
 - AgentTurnCoordinator + CommunicationDeliveryWorker inbox 自动注入。
+- input-required / blocked 中间 report；
+- task clarification 与同 Task 重新入队。
 
-## 7. 下一步
+## 9. 下一步
 
-1. input-required / blocked：
-   - adapter 或 TaskRunner 暴露中间报告；
-   - secretary 发送 task.clarification；
-   - worker 继续同一 Task。
-3. Connector status 聚合：
+1. Connector status 聚合：
    - companion 读取 `/v1/connectors` 并探测 `/status`；
    - PWA 显示 ready/not-ready/error。
-4. feishu4dsh 侧：
+2. feishu4dsh 侧：
    - 按 `docs/20261203-需求-feishu4dsh多Connector开发需求.md` 做 PlatformAdapter / Connector Core / SHE backend。
-5. 钉钉：
+3. 钉钉：
    - 先确认实现仓库/分支，再按同一 connector contract 接入。

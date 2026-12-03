@@ -120,14 +120,15 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
     })
   }
 
-  async claimQueued(recipientAgentId: string, limit: number, at: number): Promise<readonly CommunicationMessage[]> {
+  async claimQueued(recipientAgentId: string, limit: number, at: number, deliveryClass?: CommunicationMessage['deliveryClass']): Promise<readonly CommunicationMessage[]> {
     return await this.executor.write(async () => {
       const rows = this.db.prepare(`
         SELECT * FROM communication_messages
         WHERE recipient_agent_id = ? AND state = 'queued'
+          AND (? IS NULL OR delivery_class = ?)
         ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END, created_at ASC, id ASC
         LIMIT ?
-      `).all(recipientAgentId, limit) as unknown as CommunicationRow[]
+      `).all(recipientAgentId, deliveryClass ?? null, deliveryClass ?? null, limit) as unknown as CommunicationRow[]
       if (rows.length === 0) return []
       const ids = rows.map(row => row.id)
       const placeholders = ids.map(() => '?').join(', ')

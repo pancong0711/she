@@ -8,6 +8,7 @@ import type {
   AgentEventEnvelope,
   AgentModelRef,
   AgentSessionRef,
+  AgentTaskReportEvent,
   AgentTurnEndEvent,
 } from '@she/protocol'
 import {
@@ -189,7 +190,15 @@ export class TaskRunner {
         try {
           const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal)
           agentEvents = outcome.events
-          if (heartbeatFailure !== undefined) {
+          if (outcome.report !== undefined && outcome.report.reportKind !== 'progress') {
+            const reported = await this.recordTaskReport(running.task, outcome.events, executionAgentId, {
+              idempotencyKey: `task-report:${running.task.id}:${outcome.report.reportKind}:${outcome.report.reportId ?? this.deps.ids.next('event')}`,
+              reportKind: outcome.report.reportKind,
+              summary: outcome.report.summary,
+              priority: 'high',
+            })
+            final = await this.transitionRequired(reported, 'needs_attention', `agent_${outcome.report.reportKind}`)
+          } else if (heartbeatFailure !== undefined) {
             final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
           } else if (outcome.failure !== undefined) {
             final = await this.settleFailure(running.task, outcome.failure, 'agent_execution_failed')
@@ -242,7 +251,7 @@ export class TaskRunner {
       } catch {
         // Recovery will reclaim an orphaned lease if the owner was lost.
       }
-      if (final !== undefined && TASK_TERMINAL_STATUSES.has(final.task.status)) {
+      if (final !== undefined && TASK_TERMINAL_STATUSES.has(final.task.status) && final.task.status !== 'needs_attention') {
         await this.deps.requests.delete(final.task.id).catch(() => undefined)
       }
     }
@@ -284,11 +293,18 @@ export class TaskRunner {
     task: Task,
     events: readonly AgentEventEnvelope[],
     senderAgentId: string | undefined,
+    override?: {
+      readonly idempotencyKey: string
+      readonly reportKind: TaskReportKind
+      readonly summary: string
+      readonly priority?: CommunicationMessage['priority']
+    },
   ): Promise<Task> {
     const communications = this.deps.communications
     const recipientAgentId = task.createdByAgentId
     if (communications === undefined || recipientAgentId === undefined || recipientAgentId === '') return task
-    const idempotencyKey = `task-report:${task.id}`
+    if (override === undefined && task.status === 'needs_attention' && task.lastReportMessageId !== null) return task
+    const idempotencyKey = override?.idempotencyKey ?? `task-report:${task.id}:final:${task.status}`
     const existing = await communications.findByIdempotencyKey(idempotencyKey)
     if (existing !== undefined) {
       if (task.lastReportMessageId === existing.id) return task
@@ -319,11 +335,11 @@ export class TaskRunner {
         threadId: `task:${task.id}`,
       },
       idempotencyKey,
-      priority: task.status === 'failed' || task.status === 'needs_attention' ? 'high' : 'normal',
+      priority: override?.priority ?? (task.status === 'failed' || task.status === 'needs_attention' ? 'high' : 'normal'),
       payload: {
         type: 'task-report',
-        reportKind: this.reportKindForTask(task),
-        summary: this.reportSummary(task, events),
+        reportKind: override?.reportKind ?? this.reportKindForTask(task),
+        summary: override?.summary ?? this.reportSummary(task, events),
         ...(task.reportArtifactId === null ? {} : { artifactIds: [task.reportArtifactId] }),
       },
       createdAt: now,
@@ -463,7 +479,7 @@ export class TaskRunner {
     const now = this.deps.clock.now()
     await sessions.save({
       ...session,
-      state: task.status === 'succeeded' ? 'idle' : 'failed',
+      state: task.status === 'succeeded' || task.status === 'needs_attention' ? 'idle' : 'failed',
       lastTaskId: task.id,
       lastActivityAt: now,
       updatedAt: now,
@@ -533,10 +549,12 @@ export class TaskRunner {
     readonly events: readonly AgentEventEnvelope[]
     readonly failure: DomainError | undefined
     readonly turnEnd: AgentTurnEndEvent | undefined
+    readonly report: AgentTaskReportEvent | undefined
   }> {
     const events: AgentEventEnvelope[] = []
     let failure: DomainError | undefined
     let turnEnd: AgentTurnEndEvent | undefined
+    let report: AgentTaskReportEvent | undefined
     try {
       for await (const envelope of agent.prompt({
         promptId: task.id,
@@ -552,6 +570,7 @@ export class TaskRunner {
           || envelope.event.kind === 'tool-call'
           || envelope.event.kind === 'interaction-request'
           || envelope.event.kind === 'usage'
+          || envelope.event.kind === 'task-report'
         ) {
           await this.deps.events.append([{
             eventId: this.deps.ids.next('event'),
@@ -571,6 +590,10 @@ export class TaskRunner {
           failure = sheErrorToDomainError(envelope.event.error)
           break
         }
+        if (envelope.event.kind === 'task-report') {
+          report = envelope.event
+          if (envelope.event.reportKind !== 'progress') break
+        }
         if (envelope.event.kind === 'turn-end') {
           turnEnd = envelope.event
           break
@@ -579,7 +602,7 @@ export class TaskRunner {
     } catch (error) {
       failure = toDomainError(error)
     }
-    return { events, failure, turnEnd }
+    return { events, failure, turnEnd, report }
   }
 
   private async settleFailure(

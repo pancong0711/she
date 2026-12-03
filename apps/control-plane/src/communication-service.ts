@@ -39,7 +39,7 @@ export class CommunicationService {
   }
 
   async claim(recipientAgentId: string, limit: number): Promise<readonly CommunicationMessage[]> {
-    const claimed = await this.deps.communications.claimQueued(recipientAgentId, limit, this.deps.clock.now())
+    const claimed = await this.deps.communications.claimQueued(recipientAgentId, limit, this.deps.clock.now(), 'inbox')
     for (const message of claimed) await this.appendEvent(message, 'communication.claimed')
     return claimed
   }

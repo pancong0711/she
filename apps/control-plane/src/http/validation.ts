@@ -107,6 +107,13 @@ export function isCancelTaskRequest(value: unknown): value is CancelTaskRequest 
   return isRecord(value) && (value.reason === undefined || typeof value.reason === 'string')
 }
 
+export function isClarifyTaskRequest(value: unknown): value is import('@she/protocol').ClarifyTaskRequest {
+  return isRecord(value)
+    && typeof value.text === 'string'
+    && value.text.trim() !== ''
+    && (value.requestId === undefined || typeof value.requestId === 'string')
+}
+
 export function isRetryTaskRequest(value: unknown): value is RetryTaskRequest {
   if (!isRecord(value)) return false
   return (value.request === undefined || typeof value.request === 'string')

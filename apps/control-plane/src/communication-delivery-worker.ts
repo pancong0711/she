@@ -91,7 +91,8 @@ export class CommunicationDeliveryWorker {
     while (!this.controller.signal.aborted) {
       let worked = false
       try {
-        const queued = await this.options.communications.list({ state: 'queued', limit: 200 })
+        const queued = (await this.options.communications.list({ state: 'queued', limit: 200 }))
+          .filter(message => message.deliveryClass === 'inbox')
         const recipients = [...new Set(queued.flatMap(message => message.recipient.agentId === undefined ? [] : [message.recipient.agentId]))]
         for (const recipientAgentId of recipients) {
           if (this.controller.signal.aborted) break

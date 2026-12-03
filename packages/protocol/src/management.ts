@@ -281,6 +281,12 @@ export interface CancelTaskRequest {
   readonly reason?: string
 }
 
+export interface ClarifyTaskRequest {
+  readonly text: string
+  /** Optional idempotency key for a clarification retry. */
+  readonly requestId?: string
+}
+
 export interface RetryTaskRequest {
   /** Required when the original raw prompt is no longer retained. */
   readonly request?: string

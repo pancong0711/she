@@ -269,10 +269,11 @@ export class InMemoryCommunicationRepository implements CommunicationRepository 
       .slice(0, query.limit)
   }
 
-  async claimQueued(recipientAgentId: string, limit: number, _at: number): Promise<readonly CommunicationMessage[]> {
+  async claimQueued(recipientAgentId: string, limit: number, _at: number, deliveryClass?: CommunicationMessage['deliveryClass']): Promise<readonly CommunicationMessage[]> {
     const priority = { urgent: 0, high: 1, normal: 2 } as const
     const candidates = [...this.messages.values()]
       .filter(message => message.recipient.agentId === recipientAgentId && message.state === 'queued')
+      .filter(message => deliveryClass === undefined || message.deliveryClass === deliveryClass)
       .sort((left, right) => priority[left.priority] - priority[right.priority] || left.createdAt - right.createdAt)
       .slice(0, limit)
     const updated: CommunicationMessage[] = []

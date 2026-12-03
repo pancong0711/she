@@ -37,7 +37,7 @@ class FixedClock {
   }
 }
 
-type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end'
+type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'input-required'
 
 class FakeAgent implements AgentAdapter {
   readonly descriptor: AgentAdapterDescriptor = {
@@ -91,6 +91,21 @@ class FakeAgent implements AgentAdapter {
       sequence: 1,
       emittedAt: this.clock.now(),
       event: { kind: 'text-delta', text: 'working' },
+    }
+    if (this.behavior === 'input-required') {
+      yield {
+        eventId: 'event-2',
+        sessionId: 'session-topic-000001',
+        sequence: 2,
+        emittedAt: this.clock.now(),
+        event: {
+          kind: 'task-report',
+          reportKind: 'input-required',
+          summary: 'need the API key location from the secretary',
+          reportId: 'report-1',
+        },
+      }
+      return
     }
     if (this.behavior === 'error-event') {
       yield {
@@ -340,6 +355,29 @@ describe('TaskRunner', () => {
     const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('succeeded')
     expect(calls).toEqual(['worker-agent'])
+  })
+
+
+  it('stops a task at needs_attention and preserves the request for clarification', async () => {
+    const { service, runner, tasks, requests, communications } = createHarness('input-required')
+    const submitted = await service.submit({
+      conversationKey: 'chat-help',
+      workspaceKey: 'workspace-1',
+      request: 'needs help',
+      agentId: 'worker-1',
+      createdByAgentId: 'secretary-1',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('needs_attention')
+    expect(result?.task.lastReportMessageId).toBeTruthy()
+    expect(await requests.get(submitted.task.id)).toContain('needs help')
+    const reports = await communications.list({ recipientAgentId: 'secretary-1', taskId: submitted.task.id, limit: 10 })
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({
+      kind: 'task.report',
+      payload: { type: 'task-report', reportKind: 'input-required', summary: 'need the API key location from the secretary' },
+    })
+    expect((await tasks.get(submitted.task.id))?.status).toBe('needs_attention')
   })
 
   it('returns undefined when the queue is empty', async () => {

@@ -498,6 +498,9 @@ async function main(): Promise<void> {
     leases: store.leases,
     requests: store.requests,
     events: store.events,
+    communications: store.communications,
+    ids,
+    clock,
     cancelRunningTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
     unitOfWork: store,
   })
@@ -548,6 +551,7 @@ async function main(): Promise<void> {
     getTask: (taskId: string) => taskLifecycle.get(taskId),
     cancelTask: (taskId: string, input: CancelTaskRequest) => taskLifecycle.cancel(taskId, input),
     retryTask: (taskId: string, input: RetryTaskRequest) => taskLifecycle.retry(taskId, input),
+    clarifyTask: (taskId: string, input: import('@she/protocol').ClarifyTaskRequest) => taskLifecycle.clarify(taskId, input),
     submitTask: (input: SubmitTaskRequest): Promise<SubmitTaskResponse> => taskSubmission.submit(input),
     listSessions: async (query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }) => {
       const topicId = query.topicId ?? (query.conversationKey === undefined
