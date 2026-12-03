@@ -85,6 +85,8 @@ export interface ConnectorInstanceView {
   readonly statusEndpoint?: string
   readonly processMode?: 'companion-managed' | 'external'
   readonly envFile?: string
+  readonly restartPolicy?: 'never' | 'on-failure'
+  readonly restartDelayMs?: number
   readonly capabilities: readonly string[]
   readonly enabled: boolean
   readonly version?: string
@@ -129,6 +131,8 @@ export interface ConnectorProcessView {
   readonly lastExitCode: number | null
   readonly lastSignal: string | null
   readonly lastError: string | null
+  readonly restartPolicy?: 'never' | 'on-failure'
+  readonly restartScheduled?: boolean
   readonly logs: readonly { readonly at: number; readonly stream: string; readonly text: string }[]
 }
 
@@ -149,6 +153,16 @@ export async function startConnector(id: string): Promise<ConnectorProcessView> 
   })
   const payload = await response.json() as { ok: boolean; value?: ConnectorProcessView; error?: { message?: string } }
   if (!response.ok || !payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? `connector start failed: HTTP ${response.status}`)
+  return payload.value
+}
+
+export async function restartConnector(id: string): Promise<ConnectorProcessView> {
+  const response = await fetch(`${apiBase()}/api/connectors/${encodeURIComponent(id)}/restart`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'x-she-local-action': '1' },
+  })
+  const payload = await response.json() as { ok: boolean; value?: ConnectorProcessView; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? `connector restart failed: HTTP ${response.status}`)
   return payload.value
 }
 

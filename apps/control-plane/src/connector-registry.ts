@@ -62,6 +62,15 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
     const version = optionalText(row.version, `connectors[${String(index)}].version`, 120)
     const envFile = optionalText(row.envFile, `connectors[${String(index)}].envFile`, 2_000)
     if (envFile !== undefined && !envFile.startsWith('/')) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
+    const restartPolicy: ConnectorInstanceView['restartPolicy'] = row.restartPolicy === undefined
+      ? undefined
+      : row.restartPolicy === 'never' || row.restartPolicy === 'on-failure'
+        ? row.restartPolicy
+        : (() => { throw new Error(`connectors[${String(index)}].restartPolicy is invalid`) })()
+    const restartDelayMs = row.restartDelayMs === undefined ? undefined : Number(row.restartDelayMs)
+    if (restartDelayMs !== undefined && (!Number.isInteger(restartDelayMs) || restartDelayMs < 1_000 || restartDelayMs > 60_000)) {
+      throw new Error(`connectors[${String(index)}].restartDelayMs must be between 1000 and 60000`)
+    }
     return {
       id,
       channel: text(row.channel, `connectors[${String(index)}].channel`, 80),
@@ -69,6 +78,8 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       ...(statusEndpoint === undefined ? {} : { statusEndpoint }),
       ...(processMode === undefined ? {} : { processMode }),
       ...(envFile === undefined ? {} : { envFile }),
+      ...(restartPolicy === undefined ? {} : { restartPolicy }),
+      ...(restartDelayMs === undefined ? {} : { restartDelayMs }),
       capabilities: [...new Set(row.capabilities.map(capability => String(capability).trim()).filter(capability => capability !== ''))],
       enabled: row.enabled === undefined ? true : row.enabled === true,
       ...(version === undefined ? {} : { version }),

@@ -33,7 +33,7 @@ async function registry() {
     schema: 1,
     connectors: [{
       id: 'feishu-owner', channel: 'feishu', label: 'Owner', processMode: 'companion-managed',
-      envFile, capabilities: ['text.inbound'], enabled: true,
+      envFile, restartPolicy: 'on-failure', restartDelayMs: 1_000, capabilities: ['text.inbound'], enabled: true,
     }],
   }))
   return { dir, path, envFile }
@@ -56,6 +56,36 @@ describe('ConnectorProcessManager', () => {
     expect(calls[0]).toMatchObject({ command: 'feishu4dsh-gateway', args: ['--env-file', envFile] })
     await expect(manager.stop('feishu-owner')).resolves.toMatchObject({ running: false })
     expect(child.killed).toBe(true)
+  })
+
+
+  it('restarts an on-failure connector without restarting after intentional stop', async () => {
+    const { path, envFile } = await registry()
+    const children = [new FakeChild(), new FakeChild()]
+    const calls = []
+    const manager = new ConnectorProcessManager({
+      registryPath: path,
+      spawnImpl: (command, args) => {
+        calls.push({ command, args })
+        const child = children[calls.length - 1]
+        if (child === undefined) throw new Error('unexpected spawn')
+        return child
+      },
+      setTimeoutImpl: fn => { fn(); return { unref() {} } },
+      clearTimeoutImpl: () => undefined,
+      now: () => 100,
+    })
+    await manager.start('feishu-owner')
+    children[0].emit('exit', 1, null)
+    for (let index = 0; index < 100 && calls.length < 2; index += 1) {
+      await new Promise(resolvePromise => setTimeout(resolvePromise, 5))
+    }
+    expect(calls).toHaveLength(2)
+    expect(manager.status('feishu-owner')).toMatchObject({ running: true, restartPolicy: 'on-failure' })
+    await manager.stop('feishu-owner')
+    children[1].emit('exit', 1, null)
+    await new Promise(resolvePromise => setImmediate(resolvePromise))
+    expect(calls).toHaveLength(2)
   })
 
   it('rejects external connectors and insecure env files', async () => {

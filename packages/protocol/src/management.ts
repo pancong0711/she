@@ -201,6 +201,10 @@ export interface ConnectorInstanceView {
   readonly processMode?: 'companion-managed' | 'external'
   /** Connector-owned 0600 env file path; companion passes only the path, never reads values. */
   readonly envFile?: string
+  /** Companion-managed restart behavior. Defaults to never. */
+  readonly restartPolicy?: 'never' | 'on-failure'
+  /** Delay before an on-failure restart, bounded by companion. */
+  readonly restartDelayMs?: number
   readonly capabilities: readonly string[]
   readonly enabled: boolean
   readonly version?: string

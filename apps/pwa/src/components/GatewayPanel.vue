@@ -5,6 +5,7 @@ import {
   loadAgentRegistry,
   loadConnectorStatuses,
   loadConnectors,
+  restartConnector,
   saveConnectors,
   startConnector,
   stopConnector,
@@ -45,6 +46,8 @@ interface EditableConnector {
   statusEndpoint: string
   processMode: '' | 'companion-managed' | 'external'
   envFile: string
+  restartPolicy: '' | 'never' | 'on-failure'
+  restartDelayMs: string
   capabilities: string
   enabled: boolean
 }
@@ -190,6 +193,8 @@ async function refresh(): Promise<void> {
     statusEndpoint: connector.statusEndpoint ?? '',
     processMode: connector.processMode ?? '',
     envFile: connector.envFile ?? '',
+    restartPolicy: connector.restartPolicy ?? '',
+    restartDelayMs: connector.restartDelayMs === undefined ? '' : String(connector.restartDelayMs),
     capabilities: connector.capabilities.join(', '),
     enabled: connector.enabled,
   }))
@@ -247,6 +252,8 @@ function addConnector(): void {
     statusEndpoint: '',
     processMode: 'external',
     envFile: '',
+    restartPolicy: 'never',
+    restartDelayMs: '2000',
     capabilities: 'text.inbound, text.outbound',
     enabled: true,
   }]
@@ -271,6 +278,8 @@ async function saveConnectorRegistry(): Promise<void> {
         ...(connector.statusEndpoint.trim() === '' ? {} : { statusEndpoint: connector.statusEndpoint.trim() }),
         ...(connector.processMode === '' ? {} : { processMode: connector.processMode }),
         ...(connector.envFile.trim() === '' ? {} : { envFile: connector.envFile.trim() }),
+        ...(connector.restartPolicy === '' ? {} : { restartPolicy: connector.restartPolicy }),
+        ...(connector.restartDelayMs.trim() === '' ? {} : { restartDelayMs: Number(connector.restartDelayMs) }),
         capabilities: connector.capabilities.split(',').map(item => item.trim()).filter(Boolean),
         enabled: connector.enabled,
         updatedAt: Date.now(),
@@ -293,6 +302,18 @@ async function startConnectorProcess(id: string): Promise<void> {
   try {
     await startConnector(id)
     connectorsMessage.value = `Connector ${id} 已启动。`
+    await refresh()
+  } catch (cause) {
+    connectorsError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function restartConnectorProcess(id: string): Promise<void> {
+  connectorsError.value = ''
+  connectorsMessage.value = ''
+  try {
+    await restartConnector(id)
+    connectorsMessage.value = `Connector ${id} 已重启。`
     await refresh()
   } catch (cause) {
     connectorsError.value = cause instanceof Error ? cause.message : String(cause)
@@ -439,10 +460,19 @@ onMounted(refresh)
                 </select>
               </label>
               <label>Env file<input v-model="connector.envFile" placeholder="/home/user/.config/feishu4dsh/feishu4dsh.env" /></label>
+              <label>Restart policy
+                <select v-model="connector.restartPolicy">
+                  <option value="">未声明</option>
+                  <option value="never">never</option>
+                  <option value="on-failure">on-failure</option>
+                </select>
+              </label>
+              <label>Restart delay ms<input v-model="connector.restartDelayMs" placeholder="2000" /></label>
               <label>Capabilities<input v-model="connector.capabilities" placeholder="text.inbound, text.outbound" /></label>
             </div>
             <div v-if="connector.processMode === 'companion-managed'" class="job-actions">
               <button class="secondary" type="button" @click="startConnectorProcess(connector.id)">启动进程</button>
+              <button class="secondary" type="button" @click="restartConnectorProcess(connector.id)">重启进程</button>
               <button class="secondary" type="button" @click="stopConnectorProcess(connector.id)">停止进程</button>
               <span class="muted small-note">
                 {{ connectorStatuses.find(item => item.id === connector.id)?.process?.running ? `running pid=${connectorStatuses.find(item => item.id === connector.id)?.process?.pid}` : 'stopped' }}

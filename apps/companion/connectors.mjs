@@ -25,6 +25,14 @@ export function parseConnectorRegistry(value) {
         ? ''
         : String(item.envFile).trim()
       if (envFile !== '' && !envFile.startsWith('/')) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
+      const restartPolicy = item.restartPolicy === undefined ? '' : item.restartPolicy
+      if (restartPolicy !== '' && restartPolicy !== 'never' && restartPolicy !== 'on-failure') {
+        throw new Error(`connectors[${String(index)}].restartPolicy is invalid`)
+      }
+      const restartDelayMs = item.restartDelayMs === undefined ? undefined : Number(item.restartDelayMs)
+      if (restartDelayMs !== undefined && (!Number.isInteger(restartDelayMs) || restartDelayMs < 1000 || restartDelayMs > 60000)) {
+        throw new Error(`connectors[${String(index)}].restartDelayMs must be between 1000 and 60000`)
+      }
       if (!Array.isArray(item.capabilities) || item.capabilities.some(capability => typeof capability !== 'string')) {
         throw new Error(`connectors[${String(index)}].capabilities must be a string array`)
       }
@@ -35,6 +43,8 @@ export function parseConnectorRegistry(value) {
         ...(statusEndpoint === '' ? {} : { statusEndpoint }),
         ...(item.processMode === 'companion-managed' || item.processMode === 'external' ? { processMode: item.processMode } : {}),
         ...(envFile === '' ? {} : { envFile }),
+        ...(restartPolicy === '' ? {} : { restartPolicy }),
+        ...(restartDelayMs === undefined ? {} : { restartDelayMs }),
         capabilities: [...new Set(item.capabilities.map(capability => capability.trim()).filter(Boolean))],
         enabled: item.enabled !== false,
         ...(typeof item.version === 'string' && item.version.trim() !== '' ? { version: item.version.trim() } : {}),

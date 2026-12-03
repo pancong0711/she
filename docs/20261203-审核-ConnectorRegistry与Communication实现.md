@@ -176,7 +176,7 @@ packages/protocol/src/agent.ts
 
 ```text
 tsc -b                    ✓
-Vitest                    78 files / 372 tests ✓
+Vitest                    78 files / 373 tests ✓
 vue-tsc --noEmit          ✓
 notices:check             ✓
 ```
@@ -219,7 +219,8 @@ notices:check             ✓
 - [x] secret 不进入 mailbox
 - [x] 审计事件
 - [x] connector `/status` 聚合与 PWA registry 编辑
-- [x] companion-managed connector 启停、envFile 权限校验与日志脱敏
+- [x] companion-managed connector 启停/重启、envFile 权限校验与日志脱敏
+- [x] on-failure 自动重启，主动停止不重启
 - [ ] agent-facing clarify tool
 - [ ] PWA mailbox timeline
 - [ ] multi-process agent turn lease

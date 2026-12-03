@@ -417,7 +417,10 @@ PWA Connector Registry 编辑器支持：
 - 配置 channel / label / statusEndpoint / processMode / envFile / capabilities；
 - 保存 registry；
 - 对 companion-managed connector 执行启动/停止；
-- 显示 running pid / stopped 状态。
+- 显示 running pid / stopped 状态；
+- 支持 `restartPolicy = never | on-failure` 与 `restartDelayMs`；
+- on-failure 自动重启，主动 stop 不会触发重启；
+- PWA 提供启动/重启/停止操作。
 
 ## 9. PWA
 
@@ -440,7 +443,7 @@ Gateway 页面：
 
 ```text
 tsc -b                    ✓
-Vitest                    78 files / 372 tests ✓
+Vitest                    78 files / 373 tests ✓
 vue-tsc --noEmit          ✓
 ```
 

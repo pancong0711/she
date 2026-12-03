@@ -2388,7 +2388,7 @@ async function handleCompanionApi(request, response) {
     }
     return
   }
-  const connectorActionMatch = /^\/api\/connectors\/([^/]+)\/(start|stop)$/.exec(url.pathname)
+  const connectorActionMatch = /^\/api\/connectors\/([^/]+)\/(start|stop|restart)$/.exec(url.pathname)
   if (request.method === 'POST' && connectorActionMatch !== null) {
     if (request.headers['x-she-local-action'] !== '1') {
       sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
@@ -2396,7 +2396,11 @@ async function handleCompanionApi(request, response) {
     }
     try {
       const id = decodeURIComponent(connectorActionMatch[1])
-      const value = connectorActionMatch[2] === 'start' ? await connectorProcesses.start(id) : await connectorProcesses.stop(id)
+      const value = connectorActionMatch[2] === 'start'
+        ? await connectorProcesses.start(id)
+        : connectorActionMatch[2] === 'restart'
+          ? await connectorProcesses.restart(id)
+          : await connectorProcesses.stop(id)
       sendJsonWithCors(request, response, 200, { ok: true, value })
     } catch (error) {
       sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: true } })

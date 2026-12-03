@@ -21,6 +21,10 @@ export function resolveConnectorLaunch(connector) {
   return { command, args: ['--env-file', connector.envFile], envFile: connector.envFile }
 }
 
+function connectorRestartPolicy(record) {
+  return record?.restartPolicy === 'on-failure' ? 'on-failure' : 'never'
+}
+
 function redactLogLine(line) {
   return String(line)
     .replace(/((?:secret|token|password|authorization|api[_-]?key)\s*[=:]\s*)\S+/gi, '$1[redacted]')
@@ -34,6 +38,8 @@ export class ConnectorProcessManager {
     this.spawnImpl = options.spawnImpl ?? spawn
     this.now = options.now ?? Date.now
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000
+    this.setTimeoutImpl = options.setTimeoutImpl ?? setTimeout
+    this.clearTimeoutImpl = options.clearTimeoutImpl ?? clearTimeout
     this.records = new Map()
   }
 
@@ -60,7 +66,7 @@ export class ConnectorProcessManager {
   status(id) {
     const record = this.records.get(id)
     if (record === undefined) {
-      return { id, running: false, pid: null, startedAt: null, lastExitCode: null, lastSignal: null, lastError: null, logs: [] }
+      return { id, running: false, pid: null, startedAt: null, lastExitCode: null, lastSignal: null, lastError: null, restartPolicy: 'never', restartScheduled: false, logs: [] }
     }
     return {
       id,
@@ -70,6 +76,8 @@ export class ConnectorProcessManager {
       lastExitCode: record.lastExitCode,
       lastSignal: record.lastSignal,
       lastError: record.lastError,
+      restartPolicy: record.restartPolicy ?? connectorRestartPolicy(record),
+      restartScheduled: record.restartTimer !== undefined,
       logs: record.logs.slice(-80),
     }
   }
@@ -81,6 +89,13 @@ export class ConnectorProcessManager {
     const current = this.records.get(id)
     if (current?.child !== null && current !== undefined) return this.status(id)
     const record = current ?? { child: null, startedAt: null, lastExitCode: null, lastSignal: null, lastError: null, logs: [] }
+    record.stopping = false
+    record.restartPolicy = connector.restartPolicy ?? 'never'
+    record.restartDelayMs = connector.restartDelayMs ?? 2_000
+    if (record.restartTimer !== undefined) {
+      this.clearTimeoutImpl(record.restartTimer)
+      record.restartTimer = undefined
+    }
     this.records.set(id, record)
     const child = this.spawnImpl(launch.command, launch.args, {
       env: this.env,
@@ -114,13 +129,28 @@ export class ConnectorProcessManager {
       if (record.lastExitCode !== null && record.lastExitCode !== 0) record.lastError = `connector exited with code ${String(record.lastExitCode)}`
       else if (record.lastSignal !== null) record.lastError = `connector stopped by ${record.lastSignal}`
       record.logs.push({ at: this.now(), stream: 'system', text: `exited code=${String(code)} signal=${String(signal)}` })
+      if (record.stopping !== true && record.restartPolicy === 'on-failure' && (code !== 0 || signal !== null)) {
+        record.restartTimer = this.setTimeoutImpl(() => {
+          record.restartTimer = undefined
+          void this.start(id).catch(error => {
+            record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
+          })
+        }, record.restartDelayMs ?? 2_000)
+        record.restartTimer?.unref?.()
+      }
     })
     return this.status(id)
   }
 
   async stop(id) {
     const record = this.records.get(id)
-    if (record?.child === null || record === undefined) return this.status(id)
+    if (record === undefined) return this.status(id)
+    record.stopping = true
+    if (record.restartTimer !== undefined) {
+      this.clearTimeoutImpl(record.restartTimer)
+      record.restartTimer = undefined
+    }
+    if (record.child === null) return this.status(id)
     const child = record.child
     await new Promise(resolvePromise => {
       let settled = false
@@ -139,6 +169,11 @@ export class ConnectorProcessManager {
     })
     record.child = null
     return this.status(id)
+  }
+
+  async restart(id) {
+    await this.stop(id)
+    return await this.start(id)
   }
 
   async stopAll() {
