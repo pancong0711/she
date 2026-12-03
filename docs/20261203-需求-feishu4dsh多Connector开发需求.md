@@ -35,19 +35,49 @@ Backend Adapters
 
 ## 1. 当前 feishu4dsh 现状确认
 
-截至 2026-12-03：
+截至 2026-12-03 复核：
 
-- 当前 feishu4dsh main 为 `v0.21.1`；
-- 公开分支只有 `main`；
-- 代码中未发现 DingTalk / WeCom / WeChat connector；
-- 现有能力主要是 Feishu/Lark connector + secretary。
+- feishu4dsh remote main 已到 `v0.24.0`；
+- commit：`5c59bce3e8575e12fa209326d6dc2c32935dae6c`；
+- 公开分支仍为 `main`；
+- 已新增多 Connector 与 DingTalk 平台层；
+- DingTalk 已具备 DSH backend 和 SHE backend 首期实现。
 
-因此钉钉连接如果已经开始开发，需要提供：
+已确认新增：
 
-- 所在仓库；
-- 分支；
-- 本地路径；
-- 或 PR/commit。
+```text
+src/connector/**
+src/channel/**
+src/gateway/**
+src/integrations/she/**
+src/platforms/dingtalk/**
+src/platforms/connector-status.ts
+src/platforms/status-server.ts
+```
+
+当前状态：
+
+| 需求 | 状态 |
+|---|---|
+| PlatformAdapter / Connector Core | 基本完成 |
+| 统一 connector envelope | 完成 |
+| capability 协商 | 完成首版 |
+| `/health` `/ready` `/status` | 完成 |
+| Feishu SHE backend | 完成 |
+| DingTalk SHE backend | 首期完成 |
+| DingTalk DSH backend | 首期完成 |
+| Feishu 回归 | 有测试记录 |
+| DingTalk 文本/Markdown | 完成 |
+| DingTalk 卡片/文件/审批 | 未完成 |
+| WeCom / 微信 | 未开始 |
+| 跨仓库 contract fixtures | 未接 |
+
+因此后续需求重点已经从“是否有钉钉”转为：
+
+- DingTalk 能力补齐；
+- WeCom / 微信；
+- SHE/DSH 双 backend contract parity；
+- 跨仓库测试和真实联调。
 
 ## 2. 需求项
 
@@ -312,6 +342,69 @@ docs/contracts/connector-v1/*.json
 ```
 
 feishu4dsh 侧在测试中消费相同 fixtures，避免协议漂移。
+
+## 5.1 SHE 联调新增需求（v0.24.0 后）
+
+### F4D-15 Connector status endpoint 固定约定
+
+feishu4dsh 需要在文档中明确：
+
+```text
+FEISHU4DSH_HEALTH_PORT -> /health /ready /status
+DINGTALK_HEALTH_PORT   -> /health /ready /status
+```
+
+SHE companion 只允许 loopback `statusEndpoint`，并会读取 `/status` 的：
+`ok / connectorInfo / process / platform / she / reconnecting / startupFailure / capabilities`。
+
+### F4D-16 connectorId 一致性
+
+- `connectorId` 必须在 connector 配置、status body、gateway.v1 event 中完全一致；
+- 一个进程只允许一个活跃 connectorId；
+- 多 App 时 connectorId 必填且唯一；
+- SHE Connector Registry 的 `id` 必须与 connector 上报值一致。
+
+### F4D-17 进程契约
+
+- foreground headless；
+- 支持 `--env-file`；
+- 不自 daemonize；
+- 不自行启动浏览器；
+- 退出码稳定；
+- 启动失败时 `/status` 仍可访问并返回 `startupFailure`；
+- stdout/stderr 可脱敏。
+
+### F4D-18 能力降级声明
+
+DingTalk 首期只声明：
+
+```text
+text.inbound
+text.outbound
+markdown.outbound
+```
+
+对卡片、文件、审批、图片、主动推送必须明确 unsupported，不得静默丢弃。
+
+### F4D-19 跨仓库 contract fixtures
+
+建议 feishu4dsh 消费 SHE 提供的 connector-v1 fixtures：
+
+- inbound message；
+- command；
+- interaction；
+- status；
+- capability set；
+- startupFailure；
+- she reconnect。
+
+### F4D-20 真实联调验收
+
+- Feishu App → connector → SHE → secretary；
+- DingTalk Stream → connector → SHE → secretary；
+- companion 启动 connector 并探测 `/status`；
+- SHE SecretaryRoute 使用 connectorId；
+- 两个 connector 同时存在时事件不串线。
 
 ## 6. 待确认
 
