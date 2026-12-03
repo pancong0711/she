@@ -1,6 +1,7 @@
 {
   "name": "@she/feishu-gateway",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "Direct Feishu/Lark channel adapter for the SHE control plane",

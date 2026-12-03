@@ -46,6 +46,8 @@ export interface SandboxAgentRuntimeDriver {
   readonly kind: string
   readonly displayName: string
   readonly capabilities: readonly string[]
+  /** Optional runtime-mode-specific capability projection (for mixed HTTP/command drivers). */
+  capabilitiesForRuntime?(sandbox: SandboxView): readonly string[]
   credentialRef(sandboxName: string): string
   health(context: SandboxDriverContext): Promise<SandboxDriverHealth>
   createAdapter(context: SandboxDriverContext): Promise<AgentAdapter>
