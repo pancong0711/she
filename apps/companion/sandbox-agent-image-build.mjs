@@ -49,6 +49,8 @@ export function agentImageInstallScript(recipe) {
     throw new Error('agent recipe install metadata is invalid')
   }
   const prefix = `/opt/she/agents/${recipe.id}/${recipe.version}`
+  const auxiliaryPackages = recipe.auxiliaryPackages ?? []
+  const dshPlugins = recipe.dshPlugins ?? []
   return [
     'set -eu',
     'export HOME=/root',
@@ -63,8 +65,17 @@ export function agentImageInstallScript(recipe) {
     `  ALLOW_SCRIPTS_ARG="--allow-scripts=${recipe.packageName}"`,
     'fi',
     `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
+    ...auxiliaryPackages.map(item => `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn ${item.packageName}@${item.version}`),
     `ln -sfn "$PREFIX/bin/${recipe.binary}" "/usr/local/bin/${recipe.binary}"`,
     `ln -sfn "$PREFIX" "/opt/she/agents/${recipe.id}/current"`,
+    'export PATH="$PREFIX/bin:$PATH"',
+    ...(dshPlugins.length === 0 ? [] : [
+      `export DSH_HOME="$PREFIX/dsh-home"`,
+      'export HOME="$PREFIX/home"',
+      'mkdir -p "$DSH_HOME" "$HOME"',
+      ...dshPlugins.map(plugin => `dsh plugin --profile ${plugin.profile ?? 'web'} add ${plugin.packageName}@${plugin.version}`),
+      'export HOME=/root',
+    ]),
     `test -x "/usr/local/bin/${recipe.binary}"`,
     `command -v ${recipe.binary}`,
     '',
