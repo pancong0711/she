@@ -11,14 +11,19 @@ import {
   stopConnector,
   loadFeishuGatewayStatus,
   loadGatewayStatus,
+  loadFeishu4dshConnectorStatus,
   loadSecretaryRoutes,
+  installFeishu4dshConnector,
+  streamJobEvents,
   saveGatewayConfig,
   saveSecretaryRoutes,
   type AgentInstanceView,
   type ConnectorInstanceView,
   type ConnectorStatusView,
   type ConnectorRegistryView,
+  type Feishu4dshConnectorStatus,
   type FeishuGatewayStatus,
+  type JobEvent,
   type GatewayStatus,
   type SecretaryRouteView,
 } from '../api'
@@ -39,6 +44,10 @@ const legacy = ref<FeishuGatewayStatus | null>(null)
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const connectors = ref<readonly ConnectorInstanceView[]>([])
 const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
+const feishu4dshConnector = ref<Feishu4dshConnectorStatus | null>(null)
+const feishu4dshInstalling = ref(false)
+const feishu4dshInstallError = ref('')
+const feishu4dshInstallEvents = ref<JobEvent[]>([])
 interface EditableConnector {
   id: string
   channel: string
@@ -156,13 +165,14 @@ async function refresh(): Promise<void> {
   error.value = ''
   legacyError.value = ''
   routesError.value = ''
-  const [gatewayResult, legacyResult, routesResult, agentsResult, connectorsResult, connectorStatusesResult] = await Promise.allSettled([
+  const [gatewayResult, legacyResult, routesResult, agentsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult] = await Promise.allSettled([
     loadGatewayStatus(),
     loadFeishuGatewayStatus(),
     loadSecretaryRoutes(),
     loadAgentRegistry(),
     loadConnectors(),
     loadConnectorStatuses(),
+    loadFeishu4dshConnectorStatus(),
   ])
   if (gatewayResult.status === 'fulfilled') {
     status.value = gatewayResult.value
@@ -199,6 +209,7 @@ async function refresh(): Promise<void> {
     enabled: connector.enabled,
   }))
   connectorStatuses.value = connectorStatusesResult.status === 'fulfilled' ? connectorStatusesResult.value.connectors : []
+  feishu4dshConnector.value = feishu4dshConnectorResult.status === 'fulfilled' ? feishu4dshConnectorResult.value : null
   loading.value = false
   routesLoading.value = false
 }
@@ -242,6 +253,35 @@ async function saveRoutes(): Promise<void> {
   } finally {
     routesSaving.value = false
   }
+}
+
+async function installFeishu4dshConnectorFromPage(): Promise<void> {
+  if (feishu4dshInstalling.value) return
+  feishu4dshInstalling.value = true
+  feishu4dshInstallError.value = ''
+  feishu4dshInstallEvents.value = []
+  try {
+    const job = await installFeishu4dshConnector()
+    for await (const event of streamJobEvents(job.id)) {
+      feishu4dshInstallEvents.value = [...feishu4dshInstallEvents.value, event]
+      if (event.type === 'done') break
+    }
+    await refresh()
+  } catch (cause) {
+    feishu4dshInstallError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    feishu4dshInstalling.value = false
+  }
+}
+
+function feishu4dshInstallLog(): string {
+  return feishu4dshInstallEvents.value.map(event => {
+    if (event.type === 'log') return `[${event.stream}] ${event.text}`
+    if (event.type === 'system') return event.text
+    if (event.type === 'done') return `done: ${event.status} exit=${event.exitCode}`
+    if (event.type === 'status') return `status: ${event.status}`
+    return ''
+  }).filter(Boolean).join('\n')
 }
 
 function addConnector(): void {
@@ -425,6 +465,21 @@ onMounted(refresh)
         </div>
         <p v-if="connectorsError" class="error-text">{{ connectorsError }}</p>
         <p v-if="connectorsMessage" class="success-text">{{ connectorsMessage }}</p>
+        <div class="connector-installer">
+          <div class="health-grid">
+            <div><span>feishu4dsh-gateway</span><b>{{ feishu4dshConnector?.installed ? `installed ${feishu4dshConnector.version ?? ''}` : 'not installed' }}</b></div>
+            <div><span>install root</span><b><code>{{ feishu4dshConnector?.installRoot ?? '-' }}</code></b></div>
+            <div v-if="feishu4dshConnector?.detail"><span>detail</span><b class="error-text">{{ feishu4dshConnector.detail }}</b></div>
+          </div>
+          <div class="job-actions">
+            <button class="primary" :disabled="feishu4dshInstalling" @click="installFeishu4dshConnectorFromPage">
+              {{ feishu4dshInstalling ? '安装中…' : feishu4dshConnector?.installed ? '更新 feishu4dsh Connector' : '安装 feishu4dsh Connector' }}
+            </button>
+            <span class="muted small-note">固定版本 npm 包，安装到用户目录并写入 PATH 包装器；不读取或写入 Feishu secret env。</span>
+          </div>
+          <p v-if="feishu4dshInstallError" class="error-text">{{ feishu4dshInstallError }}</p>
+          <pre v-if="feishu4dshInstallLog()" class="job-log">{{ feishu4dshInstallLog() }}</pre>
+        </div>
         <div v-if="connectors.length === 0" class="muted small-note">
           还没有注册 connector。可通过 <code>/v1/connectors</code> 注册；未注册时仍兼容旧的单 connector 状态探测。
         </div>

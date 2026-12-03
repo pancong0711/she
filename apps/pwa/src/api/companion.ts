@@ -1,6 +1,7 @@
 /** Local companion API domain: host health, preferences and platform state. */
 
 import { apiBase, getJson, localActionHeaders } from './http.js'
+import { startJob, type JobSummary } from './jobs.js'
 
 export interface CompanionHealth {
   readonly status: 'ok'
@@ -165,6 +166,26 @@ export async function controlFeishuGateway(action: 'start' | 'stop'): Promise<Fe
 }
 
 export const FEISHU4DSH_SOURCE_URL = 'git+https://github.com/pancong0711/feishu4dsh.git'
+
+export interface Feishu4dshConnectorStatus {
+  readonly schema: 1
+  readonly installed: boolean
+  readonly binary: 'feishu4dsh-gateway'
+  readonly version: string | null
+  readonly detail?: string
+  readonly installRoot: string
+  readonly packageName: 'feishu4dsh'
+}
+
+export async function loadFeishu4dshConnectorStatus(signal?: AbortSignal): Promise<Feishu4dshConnectorStatus> {
+  const payload = await getJson<{ ok: boolean; value?: Feishu4dshConnectorStatus; error?: { message?: string } }>('/api/feishu4dsh/connector', signal)
+  if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'feishu4dsh connector status unavailable')
+  return payload.value
+}
+
+export async function installFeishu4dshConnector(version?: string): Promise<JobSummary> {
+  return await startJob('feishu4dsh-connector-install', version === undefined || version.trim() === '' ? {} : { version: version.trim() })
+}
 
 export interface Feishu4dshStatus {
   readonly schema: 1

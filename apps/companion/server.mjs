@@ -29,6 +29,7 @@ import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
+import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
 import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
@@ -159,6 +160,7 @@ const JOB_KINDS = new Map([
   ['core-update', 'Core 更新'],
   ['agent-migrate', 'AI agent 容器化迁移'],
   ['feishu4dsh-install', '安装/更新 feishu4dsh dsh 插件'],
+  ['feishu4dsh-connector-install', '安装/更新 feishu4dsh standalone connector'],
   ['agent-image-build', '构建预装 Agent 的 sandbox 镜像'],
 ])
 const jobs = new Map()
@@ -747,6 +749,87 @@ async function coreStatus() {
   }
 }
 
+function feishu4dshConnectorPrefix(version) {
+  return join(paths.home, 'tools', 'feishu4dsh', version)
+}
+
+async function feishu4dshConnectorStatus(job) {
+  const result = await captureCommand(job, 'feishu4dsh-gateway', ['--version'])
+  return {
+    schema: 1,
+    installed: result.ok,
+    binary: 'feishu4dsh-gateway',
+    version: result.ok ? (result.stdout.split(/\s+/)[0] || result.stdout) : null,
+    detail: result.ok ? undefined : result.stderr || 'feishu4dsh-gateway is not available in PATH',
+    installRoot: join(paths.home, 'tools', 'feishu4dsh'),
+    packageName: 'feishu4dsh',
+  }
+}
+
+async function downloadFeishu4dshConnectorRelease(job, release, staging) {
+  const archives = []
+  for (const asset of release.assets) {
+    appendJobEvent(job, { type: 'system', text: `downloading ${asset.packageName} ${release.version}: ${asset.url}` })
+    const bytes = await fetchBytesWithCurlFallback(asset.url, 120_000)
+    verifyFeishu4dshConnectorAsset(bytes, asset)
+    const target = join(staging, asset.fileName)
+    await writeFile(target, bytes, { mode: 0o600 })
+    appendJobEvent(job, { type: 'system', text: `verified ${asset.fileName}: sha256 ${asset.sha256}` })
+    archives.push(target)
+  }
+  return archives
+}
+
+async function executeFeishu4dshConnectorInstall(job) {
+  const requestedVersion = String(job.input?.version ?? process.env.SHE_FEISHU4DSH_CONNECTOR_VERSION ?? DEFAULT_FEISHU4DSH_CONNECTOR_VERSION).trim()
+  const release = resolveFeishu4dshConnectorRelease(requestedVersion)
+  const prefix = feishu4dshConnectorPrefix(release.version)
+  const registry = process.env.SHE_NPM_REGISTRY?.trim() || 'https://registry.npmmirror.com/'
+  await mkdir(prefix, { recursive: true, mode: 0o700 })
+  const staging = await mkdtemp(join(tmpdir(), 'she-feishu4dsh-connector-'))
+  try {
+    const archives = await downloadFeishu4dshConnectorRelease(job, release, staging)
+    appendJobEvent(job, { type: 'system', text: `installing feishu4dsh connector ${release.version} into ${prefix}` })
+    const install = await runCommand(job, 'npm', [
+      'install', '--global', '--prefix', prefix,
+      '--no-fund', '--no-audit', '--loglevel=warn',
+      '--omit=optional', '--ignore-scripts',
+      `--cache=${join(staging, 'npm-cache')}`,
+      `--registry=${registry}`,
+      ...archives,
+      ...release.npmDependencies.map(dependency => `${dependency.name}@${dependency.version}`),
+    ])
+    if (!install.ok) {
+      job.exitCode = install.code
+      throw new Error(`feishu4dsh connector npm install failed with exit code ${String(install.code)}`)
+    }
+    const rootResult = await captureCommand(job, 'npm', ['root', '--global', '--prefix', prefix])
+    if (!rootResult.ok || rootResult.stdout.trim() === '') {
+      throw new Error('cannot resolve npm global root for feishu4dsh connector')
+    }
+    const entry = join(rootResult.stdout.trim(), 'feishu4dsh', 'lib', 'gateway', 'main.js')
+    await access(entry)
+    await mkdir(companionBinDir, { recursive: true, mode: 0o700 })
+    const posixWrapper = join(companionBinDir, 'feishu4dsh-gateway')
+    const windowsWrapper = join(companionBinDir, 'feishu4dsh-gateway.cmd')
+    if (process.platform === 'win32') {
+      await writeFile(windowsWrapper, `@echo off\r\n"${process.execPath}" "${entry}" %*\r\n`, { mode: 0o700 })
+    } else {
+      await writeFile(posixWrapper, `#!/bin/sh\nexec "${process.execPath}" "${entry}" "$@"\n`, { mode: 0o700 })
+      await chmod(posixWrapper, 0o700)
+    }
+    const status = await feishu4dshConnectorStatus(job)
+    if (!status.installed) throw new Error(`installed feishu4dsh connector is not runnable: ${status.detail ?? 'unknown error'}`)
+    if (status.version !== release.version) {
+      throw new Error(`installed feishu4dsh connector reported version ${String(status.version)}, expected ${release.version}`)
+    }
+    appendJobEvent(job, { type: 'system', text: `feishu4dsh connector ${status.version} installed at ${prefix}` })
+    job.exitCode = 0
+  } finally {
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 async function packageCatalog() {
   const osRelease = await readOsRelease()
   const current = await readCurrentCoreVersion()
@@ -757,7 +840,7 @@ async function packageCatalog() {
   const pnpmCommand = isWindows ? 'pnpm.cmd' : 'pnpm'
   const shellCommand = isWindows ? 'powershell' : 'bash'
   const shellArgs = isWindows ? ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'] : ['--version']
-  const [pnpmResult, gitResult, dockerVersion, dockerSecurity, shellResult, curlResult, tarResult, sha256sumResult, shasumResult, opencodeResult, npmResult, corepackResult] = await Promise.all([
+  const [pnpmResult, gitResult, dockerVersion, dockerSecurity, shellResult, curlResult, tarResult, sha256sumResult, shasumResult, opencodeResult, npmResult, corepackResult, feishu4dshConnectorResult] = await Promise.all([
     captureCommand(undefined, pnpmCommand, ['--version']),
     captureCommand(undefined, 'git', ['--version']),
     captureCommand(undefined, 'docker', ['version', '--format', '{{.Server.Version}}']),
@@ -770,6 +853,7 @@ async function packageCatalog() {
     captureCommand(undefined, 'opencode', ['--version']),
     captureCommand(undefined, 'npm', ['--version']),
     captureCommand(undefined, 'corepack', ['--version']),
+    feishu4dshConnectorStatus(undefined),
   ])
   const dockerRootless = dockerVersion.ok && dockerSecurity.ok && dockerSecurity.stdout.includes('rootless')
   const nodeReady = nodeVersionSupported(process.versions.node)
@@ -813,6 +897,26 @@ async function packageCatalog() {
         ['# 从 PWA 下载 start.sh / start.command / start.bat 后运行一次', '# 或按 Release 页面说明使用 install-companion.sh'],
         'launcher 会校验 manifest 与 SHA-256，并安装到当前用户目录。',
         'https://github.com/pancong0711/she/releases',
+      ),
+    },
+    {
+      id: 'feishu4dsh-connector',
+      name: 'feishu4dsh Standalone Connector',
+      kind: 'component',
+      installedVersion: feishu4dshConnectorResult.installed ? feishu4dshConnectorResult.version : null,
+      state: feishu4dshConnectorResult.installed ? 'installed' : 'not-installed',
+      requirement: 'recommended',
+      requiredFor: ['Feishu/Lark connector', 'Secretary routing'],
+      management: 'companion-process',
+      note: feishu4dshConnectorResult.installed
+        ? `Standalone connector 可执行文件 feishu4dsh-gateway 已可用。安装目录：${feishu4dshConnectorResult.installRoot}。`
+        : '通过 PWA 一键安装固定的 feishu4dsh standalone connector；env 文件由 connector 持有，SHE 不读取 secret。',
+      install: install(
+        'managed',
+        '在 PWA 中安装 feishu4dsh Connector',
+        ['# 打开 Gateway 页面，点击“安装/更新 feishu4dsh Connector”'],
+        '安装固定版本 npm 包并写入用户级 bin 包装器；不会读取或写入 Feishu secret env 文件。',
+        'https://github.com/pancong0711/feishu4dsh',
       ),
     },
     {
@@ -1653,6 +1757,8 @@ async function executeJob(job) {
       job.exitCode = 0
     } else if (job.kind === 'agent-image-build') {
       await executeAgentImageBuild(job)
+    } else if (job.kind === 'feishu4dsh-connector-install') {
+      await executeFeishu4dshConnectorInstall(job)
     } else if (job.kind === 'feishu4dsh-install') {
       const profile = validateFeishu4dshProfile(job.input?.profile)
       const packageSpec = validateFeishu4dshPackageSpec(job.input?.packageSpec)
@@ -2150,7 +2256,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'connectors-status', 'feishu-gateway', 'feishu4dsh', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'gateway', 'connectors-status', 'feishu-gateway', 'feishu4dsh', 'feishu4dsh-connector-install', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },
@@ -2356,6 +2462,14 @@ async function handleCompanionApi(request, response) {
   if (request.method === 'GET' && url.pathname === '/api/feishu4dsh') {
     try {
       sendJsonWithCors(request, response, 200, { ok: true, value: await inspectFeishu4dsh() })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  if (request.method === 'GET' && url.pathname === '/api/feishu4dsh/connector') {
+    try {
+      sendJsonWithCors(request, response, 200, { ok: true, value: await feishu4dshConnectorStatus(undefined) })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
     }
