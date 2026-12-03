@@ -18,6 +18,18 @@ mkdir -p "$STAGE/apps/companion" "$STAGE/apps/pwa" "$STAGE/scripts" "$STAGE/bin"
 # on startup and were rolled back by the stable supervisor.
 cp apps/companion/*.mjs apps/companion/package.json "$STAGE/apps/companion/"
 cp -a apps/pwa/dist "$STAGE/apps/pwa/dist"
+
+# Bundle the latest verified standalone connector assets so first install does
+# not depend on GitHub Release or Pages download throughput. Older pinned
+# versions remain available through the Pages mirror / GitHub fallback.
+if [[ "${SHE_EMBED_CONNECTOR_ASSETS:-1}" != "0" ]]; then
+  CONNECTOR_VERSION="$(node --input-type=module -e "import { LATEST_FEISHU4DSH_CONNECTOR_VERSION } from './apps/companion/feishu4dsh-connector-release.mjs'; process.stdout.write(LATEST_FEISHU4DSH_CONNECTOR_VERSION)")"
+  CONNECTOR_ASSET_STAGE="$OUT_DIR/connector-assets"
+  rm -rf "$CONNECTOR_ASSET_STAGE"
+  node scripts/stage-connector-assets.mjs "$CONNECTOR_ASSET_STAGE" "$CONNECTOR_VERSION"
+  mkdir -p "$STAGE/apps/companion/connector-assets"
+  cp -a "$CONNECTOR_ASSET_STAGE/connectors/." "$STAGE/apps/companion/connector-assets/"
+fi
 cp scripts/bootstrap-user.sh scripts/bootstrap-user.ps1 scripts/install-core-bundle.sh "$STAGE/scripts/"
 cp scripts/install-companion.sh scripts/install-companion.ps1 "$STAGE/scripts/"
 cp LICENSE README.md "$STAGE/"

@@ -834,21 +834,28 @@ async function downloadFeishu4dshConnectorRelease(job, release) {
   const cacheDir = feishu4dshConnectorCacheDir(release.version)
   await mkdir(cacheDir, { recursive: true, mode: 0o700 })
   await chmod(cacheDir, 0o700).catch(() => undefined)
+  const embeddedDir = join(here, 'connector-assets', release.version)
   return await Promise.all(release.assets.map(async asset => {
-    const target = join(cacheDir, asset.fileName)
-    try {
-      const cached = await readFile(target)
-      verifyFeishu4dshConnectorAsset(cached, asset)
-      appendJobEvent(job, { type: 'system', text: `using cached ${asset.fileName}: sha256 ${asset.sha256}` })
-      return target
-    } catch (error) {
-      if (error?.code !== 'ENOENT') {
-        appendJobEvent(job, { type: 'system', text: `cached ${asset.fileName} is invalid; downloading a fresh copy` })
-        await rm(target, { force: true }).catch(() => undefined)
+    const localCandidates = [
+      { path: join(embeddedDir, asset.fileName), label: 'bundled' },
+      { path: join(cacheDir, asset.fileName), label: 'cached' },
+    ]
+    for (const candidate of localCandidates) {
+      try {
+        const bytes = await readFile(candidate.path)
+        verifyFeishu4dshConnectorAsset(bytes, asset)
+        appendJobEvent(job, { type: 'system', text: `using ${candidate.label} ${asset.fileName}: sha256 ${asset.sha256}` })
+        return candidate.path
+      } catch (error) {
+        if (error?.code !== 'ENOENT') {
+          appendJobEvent(job, { type: 'system', text: `${candidate.label} ${asset.fileName} is invalid; ignoring it` })
+          if (candidate.label === 'cached') await rm(candidate.path, { force: true }).catch(() => undefined)
+        }
       }
     }
     const bytes = await fetchFeishu4dshConnectorAsset(job, asset)
     verifyFeishu4dshConnectorAsset(bytes, asset)
+    const target = join(cacheDir, asset.fileName)
     await writeFile(target, bytes, { mode: 0o600 })
     appendJobEvent(job, { type: 'system', text: `verified ${asset.fileName}: sha256 ${asset.sha256}` })
     return target
