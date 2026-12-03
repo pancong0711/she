@@ -19,7 +19,7 @@ BUILD_ID="${SHE_BUILD_ID:-$(date +%Y%m%d%H%M%S)}"
 COMMIT="${SHE_COMMIT:-$(git -C "$ROOT" rev-parse HEAD)}"
 RELEASE_TAG="${SHE_DEV_RELEASE_TAG:-dev}"
 RELEASE_BASE="${SHE_DEV_RELEASE_BASE:-https://github.com/pancong0711/she/releases/download/${RELEASE_TAG}}"
-CHANNEL_BASE="${SHE_DEV_CHANNEL_BASE:-${RELEASE_BASE}}"
+CHANNEL_BASE="${SHE_DEV_CHANNEL_BASE:-https://pancong0711.github.io/she/dev}"
 
 if [[ "$CHANNEL" != "dev" && "$CHANNEL" != "preview" ]]; then
   echo "SHE_DEV_CHANNEL must be dev or preview" >&2
