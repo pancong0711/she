@@ -36,6 +36,8 @@ export interface SheCommandServiceDeps {
   readonly clock: Clock
   /** Resolve a secretary target from the connector message. */
   readonly resolveMessageRoute?: (message: GatewayMessageEvent) => Promise<GatewayMessageRoute> | GatewayMessageRoute
+  /** Resolve the same connector binding for write commands such as `/submit`. */
+  readonly resolveCommandRoute?: (command: GatewayCommandInvocation) => Promise<GatewayMessageRoute> | GatewayMessageRoute
   /**
    * Preferred message submitter. It can reuse the task submission service so a
    * conversation keeps the same secretary AgentSession across turns.
@@ -293,10 +295,14 @@ export class SheCommandService implements ControlPlaneHandlers {
   ): Promise<GatewayCommandResult> {
     if (requestText.trim() === '') return this.invalid(command.requestId, renderId, '/submit <request>')
     try {
+      const route = this.deps.resolveCommandRoute === undefined
+        ? {}
+        : await this.deps.resolveCommandRoute(command)
       const result = await this.deps.commands.submit({
         conversationKey: command.conversation.id,
-        workspaceKey: command.workspaceKey ?? 'default',
+        workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
         request: requestText,
+        ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
         ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
       })
       return {

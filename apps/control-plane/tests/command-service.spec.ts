@@ -132,6 +132,36 @@ describe('SheCommandService', () => {
     }])
   })
 
+  it('applies the connector-bound agent to /submit write commands', async () => {
+    const clock = new SystemClock()
+    const events = new InMemoryEventStore()
+    const tasks = new InMemoryTaskRepository()
+    const commands = new TaskService({
+      clock,
+      ids: new SequentialIdGenerator(),
+      topics: new InMemoryTopicRepository(),
+      tasks,
+      artifacts: new InMemoryArtifactRepository(),
+      requests: new InMemoryTaskRequestStore(),
+      events,
+    })
+    const service = new SheCommandService({
+      commands,
+      tasks,
+      events,
+      clock,
+      resolveCommandRoute: () => ({
+        agentId: 'sandbox:sbx-secretary:dsh',
+        routeId: 'connector:feishu-owner',
+      }),
+    })
+    const submitted = await service.command(createCommand('/submit connector-bound task', 'req-connector-submit'))
+    expect(submitted.accepted).toBe(true)
+    expect(await tasks.get(submitted.taskId!)).toMatchObject({
+      agentId: 'sandbox:sbx-secretary:dsh',
+    })
+  })
+
   it('accepts ordinary messages, deduplicates idempotency keys and routes conversations to topics', async () => {
     const { service, tasks } = createService()
     const first = await service.message({ ...createMessage('implement feature'), idempotencyKey: 'feishu:message:m1' })

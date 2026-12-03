@@ -83,6 +83,8 @@ export interface ConnectorInstanceView {
   readonly id: string
   readonly channel: string
   readonly label: string
+  /** Dedicated SHE Agent bound to this connector. */
+  readonly agentId?: string
   readonly statusEndpoint?: string
   readonly processMode?: 'companion-managed' | 'external'
   readonly envFile?: string

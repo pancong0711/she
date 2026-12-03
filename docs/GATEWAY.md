@@ -25,7 +25,7 @@ SHE 不再提供内置 Feishu gateway，也不再在 PWA 中配置单独的 adap
 
 1. Gateway → Connector 实例；
 2. 如果没有可执行文件，点击“安装 feishu4dsh Connector”；
-3. 点击“添加飞书 Connector”；
+3. 点击“添加飞书 Connector”，并选择一个**专用的 Secretary Agent**；
 4. 页面自动生成：
    - 唯一 `connectorId`，默认 `feishu-owner`，冲突时 `feishu-owner-2`；
    - 从 `9090` 起的空闲 loopback status 端口；
@@ -36,8 +36,12 @@ SHE 不再提供内置 Feishu gateway，也不再在 PWA 中配置单独的 adap
 5. 只填写 Feishu App ID 和 App Secret；
 6. 点击“保存并启动”；
 7. 查看同一卡片的 env / process / Feishu / SHE / ready 状态；
-8. 在 Secretary 路由中设置默认 Agent，或保存 connector/user/conversation 精确路由；
+8. 确认 Connector 卡片显示 `agent bound`；
 9. 在飞书私聊机器人发消息验证。
+
+> 正式模型是 **一个 Bot / Connector ↔ 一个专用 Secretary Agent**。一个 Agent 不能绑定多个 Connector。
+> `agentId` 是 Connector 的必填字段；未绑定时不允许保存/启动，运行期也会 fail-closed，不会 fallback 到全局默认 Agent 或宿主 OpenCode。
+> `externalUserId/conversationKey` 的 SecretaryRoute 仅作为旧配置兼容，不再是 Bot→Agent 的主路径。
 
 ## 2. Connector 与 Registry 的关系
 
@@ -49,6 +53,9 @@ SHE 不再提供内置 Feishu gateway，也不再在 PWA 中配置单独的 adap
 Connector Registry.id
   == FEISHU4DSH_CONNECTOR_ID
   == /status 的 connectorInfo.id
+
+Connector Registry.agentId
+  == 一个已注册、enabled 且未被其他 Connector 绑定的 Secretary Agent
 ```
 
 一个飞书 App 只能有一个活跃连接进程。多 App 使用多个 Connector，每个 Connector 必须有：
@@ -167,13 +174,27 @@ POST /api/connectors/:id/restart
 旧部署如需继续使用内置 gateway，必须回退到旧 companion 版本；当前主线只支持
 feishu4dsh standalone connector。
 
-## 7. 真机验收
+## 7. 绑定失败语义
+
+Connector 没有绑定 Agent、绑定的 Agent 不可用或 Agent 被其他 Connector 占用时：
+
+- PWA 不允许保存/启动；
+- 运行期消息返回明确错误；
+- 不 fallback 到其他 Agent；
+- 飞书侧应显示可操作的提示，例如：
+  - `connector feishu-owner is not bound to a Secretary Agent. 请在 SHE Gateway 中为这个飞书机器人绑定一个 sandbox Agent 后再发送消息。`
+  - `... bound to an unavailable Agent ... 请检查 sandbox/Agent 健康状态后再试。`
+
+## 8. 真机验收
 
 - [ ] PWA 安装 connector 成功；
 - [ ] 新增 Connector 自动得到唯一 id、端口和 env 文件；
+- [ ] Connector 必须选择 Secretary Agent，未选择时不能保存/启动；
+- [ ] 一个 Agent 不能绑定第二个 Connector；
 - [ ] PWA 填写 App ID/Secret 后 env 文件为 0600；
 - [ ] 保存并启动后 `/status.ok=true`；
-- [ ] PWA 显示 Feishu connected、SHE connected、ready；
-- [ ] Secretary 默认 Agent 或精确路由可用；
-- [ ] 飞书私聊收到 secretary 回复；
-- [ ] 第二个 App 自动使用不同 connectorId/端口/env，消息不串线。
+- [ ] PWA 显示 Feishu connected、SHE connected、ready、agent bound；
+- [ ] 飞书私聊收到该专用 Secretary Agent 的回复；
+- [ ] 删除/禁用绑定 Agent 后，Bot 消息返回明确配置错误且不 fallback；
+- [ ] 第二个 App 自动使用不同 connectorId/端口/env 和不同 Agent，消息不串线；
+- [ ] Agent prompt 和 sandbox 中不包含飞书用户身份或 App Secret。

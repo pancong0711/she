@@ -5,7 +5,7 @@ import { constants as fsConstants, existsSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementService, TaskService } from '@she/control'
+import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementError, TopicManagementService, TaskService } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
 import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, ModelProxyStatusView, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
@@ -20,7 +20,8 @@ import { TaskCancellationRegistry } from './task-cancellation.js'
 import { TaskWorker } from './worker.js'
 import { SessionTranscriptService } from './session-transcript-service.js'
 import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-routing.js'
-import { loadConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
+import { loadConnectorRegistry, parseConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
+import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute } from './connector-routing.js'
 import { CommunicationService } from './communication-service.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
@@ -451,12 +452,45 @@ async function main(): Promise<void> {
 
   const secretaryRouter = await loadSecretaryRouter(config.secretaryRoutesPath)
   let connectorRegistry = await loadConnectorRegistry(config.connectorsPath)
+  const resolveBoundConnectorRoute = async (event: { readonly connectorId?: string }) => {
+    const connectorId = event.connectorId?.trim()
+    if (connectorId === undefined || connectorId === '') return undefined
+    return await resolveConnectorAgentRoute(connectorRegistry, connectorId, agentId => agentRuntime.get(agentId))
+  }
+  const validateConnectorRegistryBindings = async (registry: import('@she/protocol').ConnectorRegistryView) => {
+    for (const connector of registry.connectors) {
+      const agentId = connector.agentId?.trim() ?? ''
+      if (agentId === '') {
+        throw new TopicManagementError(
+          'conflict',
+          `connector ${connector.id} must be bound to a Secretary Agent before it can be saved or started。请在 Connector 表单中选择一个 sandbox Agent。`,
+        )
+      }
+      const agent = await agentRuntime.get(agentId)
+      if (agent === undefined) {
+        throw new TopicManagementError('not_found', `connector ${connector.id} references an unknown Agent: ${agentId}。请选择当前已注册的 Agent。`)
+      }
+      if (!agent.enabled) {
+        throw new TopicManagementError('conflict', `connector ${connector.id} references an unavailable Agent: ${agentId}。请检查 sandbox/Agent 健康状态。`)
+      }
+      if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
+        throw new TopicManagementError('conflict', `connector ${connector.id} must bind a Secretary Agent, not ${agent.agentRole}: ${agentId}`)
+      }
+    }
+  }
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
     events: store.events,
     clock,
-    resolveMessageRoute: message => secretaryRouter.resolve(message),
+    resolveMessageRoute: async message => {
+      const bound = await resolveBoundConnectorRoute(message)
+      return bound ?? secretaryRouter.resolve(message)
+    },
+    resolveCommandRoute: async command => {
+      const bound = await resolveBoundConnectorRoute(command)
+      return bound ?? {}
+    },
     submitMessage: async (message, route) => {
       const submitted = await taskSubmission.submit({
         conversationKey: message.conversation.id,
@@ -632,7 +666,10 @@ async function main(): Promise<void> {
     connectors: {
       getRegistry: () => connectorRegistry,
       updateRegistry: async input => {
-        connectorRegistry = await writeConnectorRegistry(config.connectorsPath, input)
+        const next = parseConnectorRegistry(input)
+        assertConnectorAgentBindingsImmutable(connectorRegistry, next)
+        await validateConnectorRegistryBindings(next)
+        connectorRegistry = await writeConnectorRegistry(config.connectorsPath, next)
         return connectorRegistry
       },
     },

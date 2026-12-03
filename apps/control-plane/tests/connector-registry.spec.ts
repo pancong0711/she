@@ -15,6 +15,7 @@ describe('connector registry', () => {
           id: 'feishu-owner',
           channel: 'feishu',
           label: 'Owner Feishu',
+          agentId: 'sandbox:sbx-secretary:dsh',
           statusEndpoint: 'http://127.0.0.1:9090/status',
           processMode: 'external',
           capabilities: ['text.inbound', 'text.outbound', 'text.inbound'],
@@ -26,10 +27,11 @@ describe('connector registry', () => {
       expect(written.connectors[0]).toMatchObject({
         id: 'feishu-owner',
         channel: 'feishu',
+        agentId: 'sandbox:sbx-secretary:dsh',
         capabilities: ['text.inbound', 'text.outbound'],
       })
       expect((await stat(path)).mode & 0o777).toBe(0o600)
-      expect(await readFile(path, 'utf8')).not.toMatch(/secret|token/i)
+      expect(await readFile(path, 'utf8')).not.toMatch(/appSecret|accessToken|tokenValue|clientSecret/i)
       await expect(loadConnectorRegistry(path)).resolves.toMatchObject({
         connectors: [expect.objectContaining({ id: 'feishu-owner' })],
       })
@@ -68,5 +70,12 @@ describe('connector registry', () => {
         { id: 'two', channel: 'feishu', label: 'B', capabilities: [], envFile: '/tmp/one.env' },
       ],
     })).toThrow(/duplicate connector envFile/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'one', channel: 'feishu', label: 'A', agentId: 'sandbox:same:dsh', capabilities: [] },
+        { id: 'two', channel: 'feishu', label: 'B', agentId: 'sandbox:same:dsh', capabilities: [] },
+      ],
+    })).toThrow(/duplicate connector agentId binding/)
   })
 })

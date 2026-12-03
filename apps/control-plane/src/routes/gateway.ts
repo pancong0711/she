@@ -9,7 +9,7 @@ import type {
   GatewayWelcome,
 } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION, sheError } from '@she/protocol'
-import { ControlPlaneHttpError, asSheError } from '../http/errors.js'
+import { ControlPlaneHttpError, asSheError, domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
 
@@ -88,8 +88,8 @@ export async function handleGatewayRoutes(
     try {
       jsonWrite(response, 200, resultOk(await handlers.command(body.command)))
     } catch (error) {
-      const typed = error instanceof ControlPlaneHttpError ? error : undefined
-      jsonWrite(response, typed?.status ?? 500, resultErr(asSheError(error)))
+      const mapped = domainErrorToHttp(error)
+      jsonWrite(response, mapped.status, resultErr(mapped.error))
     }
     return true
   }
@@ -103,8 +103,8 @@ export async function handleGatewayRoutes(
     try {
       jsonWrite(response, 200, resultOk(await handlers.interaction(body.interaction)))
     } catch (error) {
-      const typed = error instanceof ControlPlaneHttpError ? error : undefined
-      jsonWrite(response, typed?.status ?? 500, resultErr(asSheError(error)))
+      const mapped = domainErrorToHttp(error)
+      jsonWrite(response, mapped.status, resultErr(mapped.error))
     }
     return true
   }

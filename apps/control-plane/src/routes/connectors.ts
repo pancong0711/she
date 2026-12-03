@@ -1,6 +1,7 @@
 /** Read/write API for the SHE connector registry. */
 
 import { sheError } from '@she/protocol'
+import { domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { ConnectorRegistryView } from '@she/protocol'
 import type { RouteContext } from './types.js'
@@ -28,7 +29,8 @@ export async function handleConnectorRoutes(
     try {
       jsonWrite(response, 200, resultOk(await handlers.updateRegistry(await readJson())))
     } catch (error) {
-      jsonWrite(response, 400, resultErr(sheError('invalid_request', error instanceof Error ? error.message : String(error))))
+      const mapped = domainErrorToHttp(error)
+      jsonWrite(response, mapped.status, resultErr(mapped.error))
     }
     return true
   }

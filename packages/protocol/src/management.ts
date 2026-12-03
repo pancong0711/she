@@ -196,6 +196,11 @@ export interface ConnectorInstanceView {
   readonly id: string
   readonly channel: string
   readonly label: string
+  /**
+   * Dedicated SHE Agent bound to this connector. New connectors must set it;
+   * legacy registries may omit it until migrated.
+   */
+  readonly agentId?: string
   /** Optional loopback connector status URL; secrets never belong here. */
   readonly statusEndpoint?: string
   readonly processMode?: 'companion-managed' | 'external'
