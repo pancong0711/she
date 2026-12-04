@@ -162,6 +162,12 @@ async function harness() {
     async closeSession(sessionId: string) {
       return { ...topicDetail.sessions[0]!, id: sessionId, state: 'closed' as const }
     },
+    async selectSessionModel(sessionId: string, model: import('@she/protocol').AgentModelRef) {
+      return {
+        ...topicDetail.sessions[0]!, id: sessionId,
+        metadata: { modelProvider: model.providerId, modelId: model.modelId },
+      }
+    },
     async clearTopicHistory(topicId: string) {
       return {
         topicId,
@@ -530,6 +536,11 @@ describe('control-plane gateway.v1 server', () => {
 
   it('clears session and topic Chat history markers through the client', async () => {
     const { client } = await harness()
+    await expect(client.selectAgentSessionModel('session-1', {
+      routeId: 'openai-main', providerId: 'she-proxy-openai-main', modelId: 'gpt-5.1', effort: 'high',
+    })).resolves.toMatchObject({
+      id: 'session-1', metadata: { modelProvider: 'she-proxy-openai-main', modelId: 'gpt-5.1' },
+    })
     await expect(client.clearSessionHistory('session-1')).resolves.toMatchObject({
       id: 'session-1', historyClearedAt: 1_700_000_000_000,
     })

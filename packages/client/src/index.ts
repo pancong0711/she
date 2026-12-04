@@ -28,6 +28,7 @@ import type {
   RebindModelProxyCapabilityRequest,
   RotateModelProxyCapabilityResult,
   AgentInstanceView,
+  AgentModelRef,
   AgentRuntimeStatus,
   ArtifactListItem,
   Result,
@@ -291,6 +292,11 @@ export class SheClient {
   async sessionTranscript(sessionId: string, limit = 200, signal?: AbortSignal): Promise<SessionTranscriptView> {
     const response = await this.requestJson<unknown>('GET', `/v1/sessions/${encodeURIComponent(sessionId)}/messages?limit=${String(limit)}`, undefined, signal)
     return unwrapResult<SessionTranscriptView>(response, 'session transcript failed')
+  }
+
+  async selectAgentSessionModel(sessionId: string, model: AgentModelRef, signal?: AbortSignal): Promise<AgentSessionView> {
+    const response = await this.requestJson<unknown>('PATCH', `/v1/sessions/${encodeURIComponent(sessionId)}/model`, { model }, signal)
+    return unwrapResult<AgentSessionView>(response, 'session model selection failed')
   }
 
   async clearSessionHistory(sessionId: string, signal?: AbortSignal): Promise<AgentSessionView> {
