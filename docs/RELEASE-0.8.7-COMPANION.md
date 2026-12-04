@@ -21,8 +21,8 @@
 
 ```text
 file:   she-companion-0.8.7.tar.gz
-bytes:  BUILD_BYTES
-sha256: BUILD_SHA256
+bytes:  909054
+sha256: e917baddd15d97cd82e0379ed968aa30c2af1866f2b3d9ee8b6af71d67d0b600
 
 file:   she-launcher.mjs
 bytes:  34777

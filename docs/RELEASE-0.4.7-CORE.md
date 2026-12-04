@@ -18,6 +18,6 @@
 
 ```text
 file:   she-core-0.4.7.tar.gz
-bytes:  BUILD_BYTES
-sha256: BUILD_SHA256
+bytes:  196700
+sha256: e249af3b75d6c821a695b6fd5311afeab761d0e72de14e3361d3c09991342b5e
 ```
