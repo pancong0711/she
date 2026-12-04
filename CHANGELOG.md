@@ -63,6 +63,7 @@ All notable changes to SHE are documented here.
 
 ### Fixed
 
+- Fixed multi-route model lifecycle gaps: route model names/efforts now propagate into DSH `reasoningEfforts` and agent diagnostics; sandbox destroy revokes every route capability; multi-route rotate/fix updates all tokens and routes files atomically.
 - Fixed DingTalk agent-message timeouts: connector-bound ingress now resolves only the bound Secretary Agent instead of listing and health-checking every sandbox, and `@she/client` 0.1.3 keeps long-lived NDJSON event streams alive rather than aborting them on the 30-second request timeout. This removes the `SHE error: aborted` reconnect loop and prevents normal agent messages from failing when agent discovery is slow.
 - Fixed the Gateway connector updater incorrectly reporting “已是最新已验证版本” when the installed gateways were still on an older version; install state now compares both installed gateway versions against the verified target before skipping an update.
 - Fixed Core `0.3.53`/`0.3.54` update failure: bundled CJS `yaml` produced `Dynamic require of "process" is not supported` in the ESM broker bundle. Core ESM bundles now install a `createRequire` banner, and `build:core` runs a real control-plane + broker Unix-socket health smoke before producing release manifests.
