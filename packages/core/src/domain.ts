@@ -101,7 +101,7 @@ export interface AgentRegistration {
 }
 
 export type AgentGroupId = string
-export type AgentGroupKind = 'secretary' | 'worker'
+export type AgentGroupKind = 'secretary' | 'worker' | 'team'
 export type AgentGroupVisibility = 'private' | 'tenant' | 'public'
 export type AgentGroupScope =
   | { readonly kind: 'owner' }
@@ -259,6 +259,8 @@ export interface CommunicationMessage {
     readonly agentId?: string
     readonly sessionId?: string
     readonly role: CommunicationActorRole
+    /** TeamGroup source/target audit reference; delivery still uses agentId/sessionId. */
+    readonly groupId?: string
   }
 
   readonly correlation: {

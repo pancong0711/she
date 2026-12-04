@@ -20,6 +20,8 @@ import type {
   ScheduleDetailView,
   ScheduleRunView,
   ScheduleView,
+  SendCoordinationRequest,
+  SendCoordinationResult,
   ReplySessionInteractionRequest,
   SessionTranscriptView,
   SubmitTaskRequest,
@@ -257,4 +259,8 @@ export async function loadCommunications(query: CommunicationListQuery = {}, sig
   if (query.state !== undefined) params.set('state', query.state)
   if (query.limit !== undefined) params.set('limit', String(query.limit))
   return await getResult<readonly CommunicationMessageView[]>(`/v1/communications${params.size === 0 ? '' : `?${params.toString()}`}`, signal)
+}
+
+export async function sendCoordination(input: SendCoordinationRequest): Promise<SendCoordinationResult> {
+  return await mutateResult<SendCoordinationResult>('POST', '/v1/coordinations', input)
 }

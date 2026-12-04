@@ -189,6 +189,7 @@ export interface CommunicationMessageView {
   readonly topicId?: string
   readonly senderAgentId?: string
   readonly recipientAgentId?: string
+  readonly recipientGroupId?: string
   readonly summary?: string
 }
 
@@ -221,7 +222,7 @@ export interface ConnectorRegistryView {
   readonly connectors: readonly ConnectorInstanceView[]
 }
 
-export type AgentGroupKindView = 'secretary' | 'worker'
+export type AgentGroupKindView = 'secretary' | 'worker' | 'team'
 export type AgentGroupVisibilityView = 'private' | 'tenant' | 'public'
 
 export type AgentGroupScopeView =
@@ -393,6 +394,35 @@ export interface SandboxDataScrubResult {
   readonly scopes: readonly WorkerDataScopeView[]
   readonly restarted: boolean
   readonly cleanedAt: number
+}
+
+export type CoordinationKindView = 'coordination.request' | 'coordination.response' | 'coordination.notice'
+
+export type CoordinationTargetView =
+  | { readonly kind: 'agent'; readonly agentId: string; readonly sessionId?: string }
+  | { readonly kind: 'group'; readonly groupId: string }
+
+export interface SendCoordinationRequest {
+  readonly requestId: string
+  readonly senderAgentId: string
+  readonly senderSessionId?: string
+  readonly groupId: string
+  readonly target: CoordinationTargetView
+  readonly kind: CoordinationKindView
+  readonly text: string
+  readonly priority?: 'normal' | 'high' | 'urgent'
+  readonly topicId?: string
+  readonly taskId?: string
+}
+
+export interface CoordinationSkippedRecipientView {
+  readonly agentId: string
+  readonly reason: string
+}
+
+export interface SendCoordinationResult {
+  readonly messages: readonly CommunicationMessageView[]
+  readonly skipped: readonly CoordinationSkippedRecipientView[]
 }
 
 export interface SubmitTaskRequest {

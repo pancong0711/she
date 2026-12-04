@@ -87,8 +87,11 @@ function resolveVisibility(input: Pick<CreateAgentGroupRequest, 'kind' | 'scope'
   if (input.scope.kind === 'shared' && visibility !== 'public') {
     throw new TopicManagementError('invalid_request', 'shared worker pools must be public visibility')
   }
-  if (input.kind === 'secretary' && input.scope.kind === 'shared') {
-    throw new TopicManagementError('invalid_request', 'secretary groups cannot use shared scope')
+  if (input.kind !== 'worker' && input.scope.kind === 'shared') {
+    throw new TopicManagementError('invalid_request', 'only worker groups can use shared scope')
+  }
+  if (input.kind === 'team' && visibility === 'public') {
+    throw new TopicManagementError('invalid_request', 'team groups cannot be public')
   }
   return visibility
 }
@@ -123,8 +126,8 @@ function normalizeDataPolicy(
   scope: AgentGroup['scope'],
   current?: AgentGroup['dataPolicy'],
 ): AgentGroup['dataPolicy'] {
-  if (kind === 'secretary') {
-    if (value !== undefined && value !== null) throw new TopicManagementError('invalid_request', 'secretary groups cannot have a worker data policy')
+  if (kind !== 'worker') {
+    if (value !== undefined && value !== null) throw new TopicManagementError('invalid_request', 'only worker groups can have a worker data policy')
     return undefined
   }
   const fallback = current ?? (scope.kind === 'shared' ? DEFAULT_SHARED_DATA_POLICY : undefined)
@@ -220,7 +223,7 @@ export class AgentGroupService {
   }
 
   async createGroup(input: CreateAgentGroupRequest, createdBy: string): Promise<AgentGroupView> {
-    if (input.kind !== 'secretary' && input.kind !== 'worker') {
+    if (input.kind !== 'secretary' && input.kind !== 'worker' && input.kind !== 'team') {
       throw new TopicManagementError('invalid_request', 'invalid agent group kind')
     }
     const name = requiredText(input.name, 'name')
@@ -315,7 +318,11 @@ export class AgentGroupService {
     const agent = await this.deps.getAgent(agentId)
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)
     if (!agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${agentId}`)
-    if (agent.agentRole !== group.kind) {
+    if (group.kind === 'team') {
+      if (agent.agentRole !== 'secretary' && agent.agentRole !== 'worker') {
+        throw new TopicManagementError('conflict', `agent ${agentId} role ${agent.agentRole ?? 'unknown'} cannot join team group`)
+      }
+    } else if (agent.agentRole !== group.kind) {
       throw new TopicManagementError('conflict', `agent ${agentId} role ${agent.agentRole ?? 'unknown'} cannot join ${group.kind} group`)
     }
     if (group.kind === 'worker') {

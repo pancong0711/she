@@ -547,4 +547,13 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON worker_data_leases(agent_id, created_at);
     `,
   },
+  {
+    version: 15,
+    name: 'communication recipient team group reference',
+    sql: `
+      ALTER TABLE communication_messages ADD COLUMN recipient_group_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_communication_recipient_group
+        ON communication_messages(recipient_group_id, created_at);
+    `,
+  },
 ]

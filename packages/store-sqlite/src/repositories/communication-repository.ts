@@ -26,6 +26,7 @@ interface CommunicationRow {
   recipient_agent_id: string | null
   recipient_session_id: string | null
   recipient_role: string
+  recipient_group_id: string | null
   topic_id: string | null
   task_id: string | null
   thread_id: string | null
@@ -64,6 +65,7 @@ function messageOf(row: CommunicationRow): CommunicationMessage {
       ...(row.recipient_agent_id === null ? {} : { agentId: row.recipient_agent_id }),
       ...(row.recipient_session_id === null ? {} : { sessionId: row.recipient_session_id }),
       role: row.recipient_role as CommunicationMessage['recipient']['role'],
+      ...(row.recipient_group_id === null ? {} : { groupId: row.recipient_group_id }),
     },
     correlation: {
       ...(row.topic_id === null ? {} : { topicId: row.topic_id }),
@@ -167,11 +169,11 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
         INSERT INTO communication_messages (
           id, schema, kind, delivery_class, owner_id, tenant_id,
           sender_agent_id, sender_session_id, sender_role, sender_principal_id,
-          recipient_agent_id, recipient_session_id, recipient_role,
+          recipient_agent_id, recipient_session_id, recipient_role, recipient_group_id,
           topic_id, task_id, thread_id, parent_message_id,
           idempotency_key, priority, payload_json, attachment_refs_json,
           created_at, expires_at, state, attempt, last_error, claimed_at, delivered_at, acked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           delivery_class = excluded.delivery_class,
           owner_id = excluded.owner_id,
@@ -183,6 +185,7 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
           recipient_agent_id = excluded.recipient_agent_id,
           recipient_session_id = excluded.recipient_session_id,
           recipient_role = excluded.recipient_role,
+          recipient_group_id = excluded.recipient_group_id,
           topic_id = excluded.topic_id,
           task_id = excluded.task_id,
           thread_id = excluded.thread_id,
@@ -200,7 +203,7 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
       `).run(
         message.id, message.schema, message.kind, message.deliveryClass, message.ownerId ?? null, message.tenantId ?? null,
         message.sender.agentId ?? null, message.sender.sessionId ?? null, message.sender.role, message.sender.principalId ?? null,
-        message.recipient.agentId ?? null, message.recipient.sessionId ?? null, message.recipient.role,
+        message.recipient.agentId ?? null, message.recipient.sessionId ?? null, message.recipient.role, message.recipient.groupId ?? null,
         message.correlation.topicId ?? null, message.correlation.taskId ?? null, message.correlation.threadId ?? null, message.correlation.parentMessageId ?? null,
         message.idempotencyKey, message.priority, JSON.stringify(message.payload), JSON.stringify(message.attachmentRefs ?? []),
         message.createdAt, message.expiresAt ?? null, message.state, message.attempt, message.lastError ?? null, message.claimedAt ?? null, message.deliveredAt ?? null, message.ackedAt ?? null,

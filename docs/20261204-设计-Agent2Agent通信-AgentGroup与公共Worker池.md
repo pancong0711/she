@@ -70,7 +70,7 @@ Connector（1 个 Bot）
 ### 2.1 Group 类型
 
 ```ts
-type AgentGroupKind = 'secretary' | 'worker'
+type AgentGroupKind = 'secretary' | 'worker' | 'team'
 
 type AgentGroupScope =
   | { kind: 'owner' }
@@ -84,8 +84,9 @@ type AgentGroupVisibility = 'private' | 'tenant' | 'public'
 
 - `secretary` 类型 Group 的 scope 只能是 `owner` 或 `tenant`；
 - `worker` 类型 Group 的 scope 可以是 `owner`、`tenant` 或 `shared`；
+- `team` 类型 Group 用于同组 Secretary/Worker 协作通信，scope 只能是 `owner` 或 `tenant`；
 - `shared` 只允许 `public` visibility；
-- 第一版不做 mixed group；
+- TeamGroup 不参与 Worker 调度，详见 `docs/20261204-设计-同组Secretary与Worker通信.md`；
 - Group 一旦包含已使用的历史 Task，不允许删除，只能停用/归档。
 
 ### 2.2 建议的数据结构
@@ -694,3 +695,18 @@ Vitest              ✓ 83 files / 417 tests
 - Topic/Principal 持久化的默认 public pool 选择策略；
 - PWA 的 Public Worker Pool / Grant 管理页面；
 - SecretaryGroup notice/coordination 实际投递。
+
+
+### 2026-12-04：TeamGroup 与同组 Secretary/Worker 通信
+
+- AgentGroup kind 增加 `team`，允许 Secretary 和 Worker 混合成员；
+- TeamGroup 不参与 WorkerGroup 调度；
+- 新增 `POST /v1/coordinations` 与 `CoordinationService`；
+- 支持同组 direct/agent 与 group fanout；
+- 允许 Secretary→Secretary、Secretary→Worker、Worker→Secretary；
+- 禁止 Worker→Worker；
+- 复用 CommunicationMessage / CommunicationDeliveryWorker；
+- recipient 增加 `groupId` 审计字段；
+- 每个 fanout 成员独立 CommunicationMessage、独立投递状态；
+- 无 active session 的成员返回 skipped，不阻塞其他成员；
+- `coordination.*` 不创建 Task，不替代 task.assignment/report。

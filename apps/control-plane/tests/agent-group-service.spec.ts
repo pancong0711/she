@@ -127,6 +127,35 @@ describe('AgentGroupService', () => {
     }, 'owner')).resolves.toMatchObject({ enabled: true })
   })
 
+  it('supports mixed-role TeamGroups without affecting worker scheduling groups', async () => {
+    const { service } = setup()
+    const team = await service.createGroup({
+      name: 'Project Alpha',
+      kind: 'team',
+      scope: { kind: 'owner' },
+      capabilities: ['coordination.notice'],
+    }, 'owner')
+    await expect(service.addMember(team.id, { agentId: 'secretary-a' }, 'owner')).resolves.toMatchObject({
+      groupId: team.id, agentId: 'secretary-a',
+    })
+    await expect(service.addMember(team.id, { agentId: 'worker-a' }, 'owner')).resolves.toMatchObject({
+      groupId: team.id, agentId: 'worker-a',
+    })
+    await expect(service.addMember(team.id, { agentId: 'worker-b' }, 'owner')).resolves.toMatchObject({
+      groupId: team.id, agentId: 'worker-b',
+    })
+    await expect(service.addMember(team.id, { agentId: 'worker-disabled' }, 'owner'))
+      .rejects.toMatchObject({ code: 'conflict' })
+
+    const workerGroup = await service.createGroup({
+      name: 'Schedulable Workers', kind: 'worker', scope: { kind: 'owner' }, capabilities: ['agent.prompt'],
+    }, 'owner')
+    await expect(service.addMember(workerGroup.id, { agentId: 'worker-a' }, 'owner')).resolves.toBeDefined()
+    await expect(service.createGroup({
+      name: 'Shared Team', kind: 'team', scope: { kind: 'shared' },
+    }, 'owner')).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
   it('enforces ephemeral data policy for shared worker pools and accepts ttl for private workers', async () => {
     const { service } = setup()
     const shared = await service.createGroup({

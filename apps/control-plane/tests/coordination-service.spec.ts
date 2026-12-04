@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest'
+import {
+  InMemoryAgentGroupRepository,
+  InMemoryAgentSessionRepository,
+  InMemoryCommunicationRepository,
+  InMemoryEventStore,
+  SequentialIdGenerator,
+} from '@she/control'
+import type { AgentInstanceView } from '@she/protocol'
+import { CoordinationService } from '../src/coordination-service.js'
+
+const secretary: AgentInstanceView = {
+  id: 'secretary-a', displayName: 'Secretary A', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
+  sandboxName: 'sbx-secretary-a', health: 'healthy', enabled: true, agentRole: 'secretary', capabilities: ['agent.prompt'],
+}
+const workerA: AgentInstanceView = {
+  id: 'worker-a', displayName: 'Worker A', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
+  sandboxName: 'sbx-worker-a', health: 'healthy', enabled: true, agentRole: 'worker', capabilities: ['agent.prompt'],
+}
+const workerB: AgentInstanceView = {
+  id: 'worker-b', displayName: 'Worker B', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
+  sandboxName: 'sbx-worker-b', health: 'healthy', enabled: true, agentRole: 'worker', capabilities: ['agent.prompt'],
+}
+const outsider: AgentInstanceView = {
+  id: 'outsider', displayName: 'Outsider', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
+  sandboxName: 'sbx-outsider', health: 'healthy', enabled: true, agentRole: 'worker', capabilities: ['agent.prompt'],
+}
+
+async function setup() {
+  const groups = new InMemoryAgentGroupRepository()
+  const sessions = new InMemoryAgentSessionRepository()
+  const communications = new InMemoryCommunicationRepository()
+  const events = new InMemoryEventStore()
+  const ids = new SequentialIdGenerator()
+  let now = 1_000
+  const agents = new Map([secretary, workerA, workerB, outsider].map(agent => [agent.id, agent]))
+  await groups.save({
+    id: 'team-alpha', schema: 1, name: 'Team Alpha', kind: 'team', scope: { kind: 'owner' },
+    visibility: 'private', capabilities: [], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+  })
+  for (const [index, agentId] of ['secretary-a', 'worker-a', 'worker-b'].entries()) {
+    await groups.saveMember({ groupId: 'team-alpha', agentId, enabled: true, addedBy: 'owner', addedAt: 1_001 + index })
+  }
+  for (const agentId of ['secretary-a', 'worker-a']) {
+    await sessions.save({
+      id: `session-${agentId}`, topicId: 'topic-1', agentId, adapterId: 'dsh', workspaceKey: 'workspace',
+      externalSessionId: `external-${agentId}`, state: 'idle', createdAt: 1_000, updatedAt: 1_000,
+    })
+  }
+  const service = new CoordinationService({
+    clock: { now: () => now },
+    ids,
+    groups,
+    sessions,
+    communications,
+    events,
+    getAgent: async agentId => agents.get(agentId),
+  })
+  return { service, groups, sessions, communications, events, advance: (ms: number) => { now += ms }, now: () => now }
+}
+
+describe('CoordinationService', () => {
+  it('allows Worker -> Secretary and enqueues a durable inbox message', async () => {
+    const { service, communications, events } = await setup()
+    const result = await service.send({
+      requestId: 'req-worker-question',
+      senderAgentId: workerA.id,
+      senderSessionId: 'session-worker-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: secretary.id },
+      kind: 'coordination.request',
+      text: '请补充数据库迁移约束',
+      topicId: 'topic-1',
+    })
+    expect(result.skipped).toEqual([])
+    expect(result.messages).toMatchObject([{
+      kind: 'coordination.request',
+      recipientAgentId: secretary.id,
+      recipientGroupId: 'team-alpha',
+      state: 'queued',
+    }])
+    const rows = await communications.list({ recipientAgentId: secretary.id, limit: 10 })
+    expect(rows).toMatchObject([{
+      kind: 'coordination.request',
+      deliveryClass: 'inbox',
+      sender: { agentId: workerA.id, role: 'worker' },
+      recipient: { agentId: secretary.id, sessionId: 'session-secretary-a', role: 'secretary', groupId: 'team-alpha' },
+      correlation: { topicId: 'topic-1', threadId: 'group:team-alpha' },
+    }])
+    expect((await events.readAfter(null)).events.some(item => item.event.type === 'communication.enqueued')).toBe(true)
+  })
+
+  it('fans a Secretary notice out to each eligible team member with independent messages', async () => {
+    const { service, communications } = await setup()
+    const result = await service.send({
+      requestId: 'req-team-notice',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'group', groupId: 'team-alpha' },
+      kind: 'coordination.notice',
+      text: '明天 10:00 前提交结果',
+    })
+    expect(result.messages).toHaveLength(1)
+    expect(result.messages[0]).toMatchObject({ recipientAgentId: workerA.id })
+    expect(result.skipped).toMatchObject([{ agentId: workerB.id, reason: 'no active session' }])
+    const toWorkerA = await communications.list({ recipientAgentId: workerA.id, limit: 10 })
+    expect(toWorkerA).toHaveLength(1)
+    expect(toWorkerA[0]).toMatchObject({ kind: 'coordination.notice', sender: { role: 'secretary' } })
+  })
+
+  it('rejects worker-to-worker coordination and cross-group targets', async () => {
+    const { service } = await setup()
+    await expect(service.send({
+      requestId: 'req-worker-worker',
+      senderAgentId: workerA.id,
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerB.id },
+      kind: 'coordination.notice',
+      text: 'should fail',
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    await expect(service.send({
+      requestId: 'req-outsider',
+      senderAgentId: secretary.id,
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: outsider.id },
+      kind: 'coordination.request',
+      text: 'cross group',
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('deduplicates repeated request ids per recipient', async () => {
+    const { service, communications } = await setup()
+    const input = {
+      requestId: 'req-idempotent',
+      senderAgentId: secretary.id,
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id } as const,
+      kind: 'coordination.request' as const,
+      text: 'please report progress',
+    }
+    const first = await service.send(input)
+    const second = await service.send(input)
+    expect(second.messages[0]?.id).toBe(first.messages[0]?.id)
+    expect(await communications.list({ recipientAgentId: workerA.id, limit: 10 })).toHaveLength(1)
+  })
+})

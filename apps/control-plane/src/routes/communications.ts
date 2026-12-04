@@ -34,6 +34,7 @@ function communicationView(message: CommunicationMessage): CommunicationMessageV
     ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
     ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
     ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
+    ...(message.recipient.groupId === undefined ? {} : { recipientGroupId: message.recipient.groupId }),
     ...(message.payload.type === 'text'
       ? { summary: message.payload.text.slice(0, 500) }
       : message.payload.type === 'task-report'

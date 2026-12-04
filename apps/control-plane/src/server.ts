@@ -79,6 +79,7 @@ import { handleScheduleRoutes } from './routes/schedules.js'
 import { handleSecretaryRouteRoutes, type SecretaryRouteHandlers } from './routes/secretary-routes.js'
 import { handleConnectorRoutes, type ConnectorRouteHandlers } from './routes/connectors.js'
 import { handleCommunicationRoutes, type CommunicationRouteHandlers } from './routes/communications.js'
+import { handleCoordinationRoutes, type CoordinationRouteHandlers } from './routes/coordinations.js'
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
 
@@ -155,6 +156,7 @@ export interface ControlPlaneServerOptions {
   readonly secretaryRoutes?: SecretaryRouteHandlers
   readonly connectors?: ConnectorRouteHandlers
   readonly communications?: CommunicationRouteHandlers
+  readonly coordinations?: CoordinationRouteHandlers
   readonly schedules?: ScheduleManagementHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
@@ -438,6 +440,7 @@ export class ControlPlaneServer {
   private readonly secretaryRoutes: SecretaryRouteHandlers | undefined
   private readonly connectors: ConnectorRouteHandlers | undefined
   private readonly communications: CommunicationRouteHandlers | undefined
+  private readonly coordinations: CoordinationRouteHandlers | undefined
   private readonly schedules: ScheduleManagementHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
@@ -479,6 +482,7 @@ export class ControlPlaneServer {
     this.secretaryRoutes = options.secretaryRoutes
     this.connectors = options.connectors
     this.communications = options.communications
+    this.coordinations = options.coordinations
     this.schedules = options.schedules
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
@@ -569,6 +573,7 @@ export class ControlPlaneServer {
       if (await handleSecretaryRouteRoutes(routeContext, this.secretaryRoutes)) return
       if (await handleConnectorRoutes(routeContext, this.connectors)) return
       if (await handleCommunicationRoutes(routeContext, this.communications)) return
+      if (await handleCoordinationRoutes(routeContext, this.coordinations)) return
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return

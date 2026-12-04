@@ -17,6 +17,7 @@ import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-man
 import { AgentGroupService } from './agent-group-service.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
+import { CoordinationService } from './coordination-service.js'
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
@@ -325,6 +326,15 @@ async function main(): Promise<void> {
     workspacePath,
     ...(config.model === undefined ? {} : { model: config.model }),
   }, brokerClient, store.agentRegistrations, () => clock.now())
+  const coordinationService = new CoordinationService({
+    clock,
+    ids,
+    groups: store.agentGroups,
+    sessions: store.agentSessions,
+    communications: store.communications,
+    events: store.events,
+    getAgent: agentId => agentRuntime.get(agentId),
+  })
   const workerDataLifecycle = new WorkerDataLifecycleService({
     clock,
     ids,
@@ -830,6 +840,7 @@ async function main(): Promise<void> {
           ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
           ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
           ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
+          ...(message.recipient.groupId === undefined ? {} : { recipientGroupId: message.recipient.groupId }),
           ...(message.payload.type === 'text'
             ? { summary: message.payload.text.slice(0, 500) }
             : message.payload.type === 'task-report'
@@ -843,6 +854,9 @@ async function main(): Promise<void> {
       fail: async (id, input) => await communicationService.fail(id, input),
     },
     agentTasks,
+    coordinations: {
+      send: input => coordinationService.send(input),
+    },
     agentGroups: agentGroupHandlers,
     workerData: {
       listLeases: () => workerDataLifecycle.list(),

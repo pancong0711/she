@@ -57,7 +57,7 @@ describe('SQLite store', () => {
       targetGroupId: 'wg-persist',
       workerGrantId: 'grant-persist',
     })
-    expect(first.schemaVersion()).toBe(14)
+    expect(first.schemaVersion()).toBe(15)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -71,7 +71,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(14)
+    expect(second.schemaVersion()).toBe(15)
     second.close()
   })
 
@@ -104,6 +104,7 @@ describe('SQLite store', () => {
       idempotencyKey: 'report-urgent',
       priority: 'urgent',
       createdAt: 1_001,
+      recipient: { role: 'secretary', agentId: 'secretary-1', groupId: 'team-1' },
     })
     expect((await first.communications.findByIdempotencyKey('report-normal'))?.id).toBe('comm-normal')
     const claimed = await first.communications.claimQueued('secretary-1', 1, 1_100)
@@ -114,6 +115,7 @@ describe('SQLite store', () => {
     const second = SqliteStore.open(path)
     expect((await second.communications.list({ recipientAgentId: 'secretary-1', limit: 10 })).map(message => message.id).sort())
       .toEqual(['comm-normal', 'comm-urgent'])
+    expect((await second.communications.get('comm-urgent'))?.recipient.groupId).toBe('team-1')
     second.close()
   })
 
@@ -122,7 +124,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(14)
+    expect(store.schemaVersion()).toBe(15)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -720,7 +722,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(14)
+    expect(reopened.schemaVersion()).toBe(15)
     reopened.close()
   })
 
@@ -740,7 +742,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(14)
+    expect(store.schemaVersion()).toBe(15)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

@@ -84,7 +84,7 @@ function createGroupRequest(value: unknown): CreateAgentGroupRequest | undefined
   const input = record(value)
   if (input === undefined) return undefined
   const name = text(input.name)
-  const kind = input.kind === 'secretary' || input.kind === 'worker' ? input.kind : undefined
+  const kind = input.kind === 'secretary' || input.kind === 'worker' || input.kind === 'team' ? input.kind : undefined
   const scope = groupScope(input.scope)
   const visibility = input.visibility === 'private' || input.visibility === 'tenant' || input.visibility === 'public'
     ? input.visibility
