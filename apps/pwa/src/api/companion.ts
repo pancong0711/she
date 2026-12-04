@@ -103,6 +103,8 @@ export interface Feishu4dshConnectorStatus {
   readonly binary: 'feishu4dsh-gateway'
   readonly version: string | null
   readonly targetVersion: string
+  readonly sheClientVersion?: string | null
+  readonly sheClientTargetVersion?: string
   readonly detail?: string
   readonly dingtalkInstalled?: boolean
   readonly dingtalkVersion?: string | null

@@ -85,6 +85,8 @@ export interface DockerImageInspectResult {
 
 export interface DockerInspectResult {
   readonly state: 'running' | 'stopped' | 'missing' | 'unknown'
+  /** Image reference used when the container was created (Docker `Config.Image`). */
+  readonly image?: string
   readonly startedAt?: number
   readonly exitCode?: number
   readonly error?: string
@@ -565,10 +567,15 @@ export class DockerCliRuntime implements DockerRuntime {
     try {
       const raw = (await this.run(['inspect', '--format', '{{json .}}', containerName])).trim()
       const detail = JSON.parse(raw) as {
+        Config?: { Image?: unknown }
         State?: DockerState
         NetworkSettings?: { Ports?: Record<string, readonly { HostPort?: string }[] | null> }
       }
       const state = detail.State ?? {}
+      const image = typeof detail.Config?.Image === 'string' && detail.Config.Image.trim() !== ''
+        ? detail.Config.Image.trim()
+        : undefined
+      const imageInfo = image === undefined ? {} : { image }
       const exitCode = typeof state.ExitCode === 'number' && Number.isInteger(state.ExitCode) ? state.ExitCode : undefined
       const stateError = typeof state.Error === 'string' && state.Error !== '' ? state.Error : undefined
       const oomKilled = state.OOMKilled === true
@@ -580,10 +587,11 @@ export class DockerCliRuntime implements DockerRuntime {
       const portInfo = Object.keys(publishedPorts).length === 0 ? {} : { publishedPorts }
       if (state.Running === true || state.Status === 'running') {
         const startedAt = parseTimestamp(state.StartedAt)
-        return { state: 'running', ...(startedAt === undefined ? {} : { startedAt }), ...portInfo }
+        return { state: 'running', ...imageInfo, ...(startedAt === undefined ? {} : { startedAt }), ...portInfo }
       }
       return {
         state: 'stopped',
+        ...imageInfo,
         ...(state.Status === undefined ? {} : { detail: state.Status }),
         ...(exitCode === undefined ? {} : { exitCode }),
         ...(stateError === undefined ? {} : { error: stateError }),

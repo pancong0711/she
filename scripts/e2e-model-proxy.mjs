@@ -23,7 +23,7 @@ import { DockerCliRuntime, SandboxBrokerService } from '../apps/broker/dist/inde
 const execFileAsync = promisify(execFile)
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 const sandboxImage = process.env.SHE_E2E_SANDBOX_IMAGE?.trim() || 'she-sandbox-node:24.04'
-const sidecarImage = process.env.SHE_E2E_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.2.0'
+const sidecarImage = process.env.SHE_E2E_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.3.0'
 const keep = process.env.SHE_E2E_KEEP === '1'
 const sandboxName = `sbx-e2e-${randomUUID().slice(0, 8)}`
 const longSocketPathCase = process.env.SHE_E2E_LONG_SOCKET_PATH === '1'

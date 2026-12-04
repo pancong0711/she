@@ -713,6 +713,7 @@ onBeforeUnmount(() => {
             <div><span>feishu4dsh-gateway</span><b>{{ feishu4dshConnector?.installed && feishu4dshConnector?.version ? `installed ${feishu4dshConnector.version}` : 'not installed' }}</b></div>
             <div><span>dingtalk4dsh-gateway</span><b>{{ feishu4dshConnector?.dingtalkInstalled && feishu4dshConnector?.dingtalkVersion ? `installed ${feishu4dshConnector.dingtalkVersion}` : 'not installed' }}</b></div>
             <div><span>SHE 已验证版本</span><b>{{ feishu4dshConnector?.targetVersion ?? '-' }}</b></div>
+            <div><span>@she/client</span><b :class="feishu4dshConnector?.sheClientVersion !== feishu4dshConnector?.sheClientTargetVersion ? 'warn-text' : ''">{{ feishu4dshConnector?.sheClientVersion ?? 'unknown' }} / target {{ feishu4dshConnector?.sheClientTargetVersion ?? '-' }}</b></div>
             <div><span>上游最新</span><b>{{ feishu4dshLatest?.upstreamVersion ?? '未检查' }}</b></div>
             <div><span>安装状态</span><b :class="feishu4dshNeedsUpdate() ? 'warn-text' : ''">{{ feishu4dshInstallStatus() }}</b></div>
             <div><span>安装目录</span><b class="path-text">{{ feishu4dshConnector?.installRoot ?? '-' }}</b></div>

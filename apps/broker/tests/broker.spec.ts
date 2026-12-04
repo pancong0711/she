@@ -193,6 +193,7 @@ class FakeDocker implements DockerRuntime {
     const publishedPorts = Object.fromEntries((spec?.publishedPorts ?? []).map(port => [`${String(port)}/tcp`, 49_152]))
     return {
       state: this.running.get(containerName) === true ? 'running' : 'stopped',
+      ...(sidecar?.image === undefined && spec?.image === undefined ? {} : { image: sidecar?.image ?? spec?.image }),
       startedAt: 1_700_000_000_000,
       ...(Object.keys(publishedPorts).length === 0 ? {} : { publishedPorts }),
     }
@@ -345,7 +346,7 @@ describe('sandbox broker configuration', () => {
     expect(config.auditPath).toBe('/srv/she/state/broker/audit.jsonl')
     expect(config.tokenFile).toBe('/srv/she/config/broker-token')
     expect(config.modelProxySocketPath).toBe('/run/she/model-proxy.sock')
-    expect(config.modelProxySidecarImage).toBe('she-model-proxy-sidecar:0.2.0')
+    expect(config.modelProxySidecarImage).toBe('she-model-proxy-sidecar:0.3.0')
     expect(config.modelProxySidecarBaseImage).toBe('she-sandbox-node:24.04')
     expect(config.modelProxyAgentSocketRoot).toBe('/run/she/agent-sockets')
     expect(config.controlSocketPath).toBe('/run/she/control.sock')
@@ -628,11 +629,13 @@ describe('sandbox broker service', () => {
     expect(await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')).toContain('sandbox.model_proxy_credential_assigned')
     await expect(service.modelProxyAudit('sbx-auto-proxy')).resolves.toMatchObject([
       { type: 'sandbox.created', capabilityId: 'cap-fake-1' },
+      { type: 'sandbox.model_proxy_sidecar_recreated' },
       { type: 'sandbox.model_proxy_rotated', capabilityId: 'cap-fake-1' },
       { type: 'sandbox.model_proxy_credential_assigned', provider: 'openrouter', credentialId: 'openrouter-team' },
     ])
     await expect(service.modelProxyAuditAll(20)).resolves.toMatchObject([
       { sandboxName: 'sbx-auto-proxy', type: 'sandbox.created', capabilityId: 'cap-fake-1' },
+      { sandboxName: 'sbx-auto-proxy', type: 'sandbox.model_proxy_sidecar_recreated' },
       { sandboxName: 'sbx-auto-proxy', type: 'sandbox.model_proxy_rotated' },
       { sandboxName: 'sbx-auto-proxy', type: 'sandbox.model_proxy_credential_assigned', credentialId: 'openrouter-team' },
     ])
@@ -647,6 +650,7 @@ describe('sandbox broker service', () => {
     expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-rotated-secret\n')
     await expect(service.modelProxyAudit('sbx-auto-proxy')).resolves.toMatchObject([
       { type: 'sandbox.created' },
+      { type: 'sandbox.model_proxy_sidecar_recreated' },
       { type: 'sandbox.model_proxy_rotated' },
       { type: 'sandbox.model_proxy_credential_assigned' },
       { type: 'sandbox.model_proxy_token_repaired' },
@@ -668,6 +672,7 @@ describe('sandbox broker service', () => {
     expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-reissued-2\n')
     await expect(service.modelProxyAudit('sbx-auto-proxy')).resolves.toMatchObject([
       { type: 'sandbox.created' },
+      { type: 'sandbox.model_proxy_sidecar_recreated' },
       { type: 'sandbox.model_proxy_rotated' },
       { type: 'sandbox.model_proxy_credential_assigned' },
       { type: 'sandbox.model_proxy_token_repaired' },
@@ -678,6 +683,47 @@ describe('sandbox broker service', () => {
     await service.destroy('sbx-auto-proxy', { preserveData: true })
     expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1', 'cap-fake-2'])
     await expect(readFile(tokenFile!, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('detects and recreates a sidecar left on an older image after Core upgrade', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+
+    await service.create(sandboxSpec('sbx-stale-sidecar', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    const sidecarName = 'she-sbx-stale-sidecar-model-proxy'
+    const current = docker.sidecars.get(sidecarName)
+    expect(current).toBeDefined()
+    docker.sidecars.set(sidecarName, { ...current!, image: 'she-model-proxy-sidecar:0.2.0' })
+
+    const diagnostics = await service.diagnostics('sbx-stale-sidecar')
+    expect(diagnostics.checks.find(check => check.id === 'sidecar')).toMatchObject({
+      status: 'fail',
+      detail: expect.stringContaining('does not match she-model-proxy-sidecar:test'),
+      repairable: true,
+    })
+    const repaired = await service.repair('sbx-stale-sidecar')
+    expect(repaired.actions).toContain('recreated sidecar with current image')
+    expect(docker.sidecars.get(sidecarName)?.image).toBe('she-model-proxy-sidecar:test')
+    expect(modelProxyProvisioner.issued).toHaveLength(1)
+    await expect(service.modelProxyAudit('sbx-stale-sidecar')).resolves.toMatchObject([
+      { type: 'sandbox.created' },
+      { type: 'sandbox.model_proxy_sidecar_recreated' },
+    ])
   })
 
   it('reissues and atomically replaces an expired model-proxy capability during health checks', async () => {

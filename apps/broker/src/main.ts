@@ -92,7 +92,7 @@ export function resolveBrokerConfig(env: NodeJS.ProcessEnv = process.env): Broke
     mainActorId: env.SHE_MAIN_ACTOR_ID?.trim() || `main:${host}:${user}`,
     brokerVersion: env.SHE_VERSION?.trim() || '0.1.0',
     modelProxySocketPath: env.SHE_MODEL_PROXY_SOCKET?.trim() || join(runtimeDir, 'model-proxy.sock'),
-    modelProxySidecarImage: env.SHE_MODEL_PROXY_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.2.0',
+    modelProxySidecarImage: env.SHE_MODEL_PROXY_SIDECAR_IMAGE?.trim() || 'she-model-proxy-sidecar:0.3.0',
     modelProxySidecarBaseImage: env.SHE_MODEL_PROXY_SIDECAR_BASE_IMAGE?.trim() || 'she-sandbox-node:24.04',
     modelProxySidecarPort: (() => {
       const port = Number(env.SHE_MODEL_PROXY_SIDECAR_PORT ?? 8080)

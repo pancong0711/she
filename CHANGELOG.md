@@ -63,6 +63,8 @@ All notable changes to SHE are documented here.
 
 ### Fixed
 
+- Fixed model-proxy sidecar upgrades: broker diagnostics detect a sidecar container left on the old image and start/restart/health/repair recreate it with the current image and capability mounts, so running sandboxes no longer keep the pre-0.3.0 bridge after a Core upgrade.
+- Fixed connector installation status to resolve `@she/client` from both POSIX (`lib/node_modules`) and Windows (`node_modules`) npm global layouts, keeping the 0.1.3 event-stream client check accurate across platforms.
 - Fixed multi-route model lifecycle gaps: route model names/efforts now propagate into DSH `reasoningEfforts` and agent diagnostics; sandbox destroy revokes every route capability; multi-route rotate/fix updates all tokens and routes files atomically.
 - Fixed DingTalk agent-message timeouts: connector-bound ingress now resolves only the bound Secretary Agent instead of listing and health-checking every sandbox, and `@she/client` 0.1.3 keeps long-lived NDJSON event streams alive rather than aborting them on the 30-second request timeout. This removes the `SHE error: aborted` reconnect loop and prevents normal agent messages from failing when agent discovery is slow.
 - Fixed the Gateway connector updater incorrectly reporting “已是最新已验证版本” when the installed gateways were still on an older version; install state now compares both installed gateway versions against the verified target before skipping an update.

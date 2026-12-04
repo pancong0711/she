@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 
 const FEISHU4DSH_RELEASE_BASE = 'https://github.com/pancong0711/feishu4dsh/releases/download'
 const SHE_RELEASE_BASE = 'https://github.com/pancong0711/she/releases/download'
@@ -10,6 +11,23 @@ export function connectorAssetPagesPath(version, fileName) {
 
 export function connectorAssetPagesUrl(version, fileName) {
   return `${SHE_PAGES_BASE}/${connectorAssetPagesPath(version, fileName)}`
+}
+
+/**
+ * Candidate package.json paths for an npm global install prefix.
+ *
+ * POSIX uses `<prefix>/lib/node_modules`; Windows uses
+ * `<prefix>/node_modules`. Keep both so connector status checks the real
+ * resolved @she/client version instead of falling back to "unknown" on
+ * Windows and reinstalling on every status probe.
+ */
+export function npmGlobalPackageJsonCandidates(prefix, packageName) {
+  const packagePath = String(packageName ?? '').trim().split('/').filter(part => part !== '')
+  if (prefix.trim() === '' || packagePath.length === 0) return []
+  return [
+    join(prefix, 'lib', 'node_modules', ...packagePath, 'package.json'),
+    join(prefix, 'node_modules', ...packagePath, 'package.json'),
+  ]
 }
 
 function pinnedAsset(input) {
@@ -101,6 +119,7 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   }),
 })
 
+export const SHE_CONNECTOR_CLIENT_VERSION = '0.1.3'
 export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.26.0'
 export const DEFAULT_FEISHU4DSH_CONNECTOR_VERSION = LATEST_FEISHU4DSH_CONNECTOR_VERSION
 
