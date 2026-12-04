@@ -10,6 +10,7 @@ import type {
   SandboxModelProxyAuditEventView,
   SandboxView,
 } from '../api'
+import { MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider, upstreamPresetForUrl } from '../model-proxy-presets'
 import {
   assignSandboxModelProxyCredential,
   deleteHostCredential,
@@ -49,10 +50,11 @@ const modelRouteRefreshing = ref('')
 const manualModelId = ref('')
 const modelRouteDraft = ref<{
   baseUrl: string
-  headersText: string
+  upstreamPreset: string
+  headers: Array<{ name: string; value: string }>
   models: HostCredentialModelEntry[]
   allowedModels: string[]
-}>({ baseUrl: '', headersText: '', models: [], allowedModels: [] })
+}>({ baseUrl: '', upstreamPreset: 'custom', headers: [], models: [], allowedModels: [] })
 
 const proxySandboxes = computed(() => sandboxes.value.filter(sandbox => sandbox.modelProxy !== undefined))
 const capabilityBySandbox = computed(() => new Map(capabilities.value.map(capability => [capability.sandboxName, capability])))
@@ -91,20 +93,37 @@ function auditLabel(type: string): string {
   }
 }
 
-function parseHeaderLines(text: string): Record<string, string> {
-  const headers: Record<string, string> = {}
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (trimmed === '') continue
-    const separator = trimmed.indexOf(':')
-    if (separator <= 0) throw new Error(`请求头格式应为 Name: Value：${trimmed}`)
-    headers[trimmed.slice(0, separator).trim().toLowerCase()] = trimmed.slice(separator + 1).trim()
-  }
-  return headers
+function headerRows(headers: Readonly<Record<string, string>> | undefined): Array<{ name: string; value: string }> {
+  return Object.entries(headers ?? {}).map(([name, value]) => ({ name, value }))
 }
 
-function headerLines(headers: Readonly<Record<string, string>> | undefined): string {
-  return Object.entries(headers ?? {}).map(([name, value]) => `${name}: ${value}`).join('\n')
+function ensureOpenCodeGoSessionHeader(): void {
+  const headers = [...modelRouteDraft.value.headers]
+  if (headers.some(header => header.name.trim().toLowerCase() === 'x-opencode-session' && header.value.trim() !== '')) return
+  const empty = headers.find(header => header.name.trim() === '' && header.value.trim() === '')
+  const next = { name: 'x-opencode-session', value: crypto.randomUUID() }
+  if (empty === undefined) headers.push(next)
+  else Object.assign(empty, next)
+  modelRouteDraft.value.headers = headers
+}
+
+function applyModelRouteUpstreamPreset(): void {
+  const preset = upstreamPresetById(modelRouteDraft.value.upstreamPreset)
+  if (preset === undefined || preset.url === '') return
+  modelRouteDraft.value.baseUrl = preset.url
+  if (preset.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
+}
+
+function markModelRouteBaseUrlCustom(): void {
+  modelRouteDraft.value.upstreamPreset = 'custom'
+}
+
+function addModelRouteHeader(): void {
+  modelRouteDraft.value.headers = [...modelRouteDraft.value.headers, { name: '', value: '' }]
+}
+
+function removeModelRouteHeader(index: number): void {
+  modelRouteDraft.value.headers = modelRouteDraft.value.headers.filter((_header, current) => current !== index)
 }
 
 function openModelRouteEditor(credential: HostCredentialMetadata): void {
@@ -113,19 +132,29 @@ function openModelRouteEditor(credential: HostCredentialMetadata): void {
     return
   }
   editingModelRouteId.value = credential.id
+  const preset = upstreamPresetForUrl(credential.modelRoute?.baseUrl ?? '') ?? upstreamPresetForProvider(credential.provider)
   modelRouteDraft.value = {
-    baseUrl: credential.modelRoute?.baseUrl ?? '',
-    headersText: headerLines(credential.modelRoute?.upstreamHeaders),
+    baseUrl: credential.modelRoute?.baseUrl ?? preset?.url ?? '',
+    upstreamPreset: preset?.id ?? 'custom',
+    headers: headerRows(credential.modelRoute?.upstreamHeaders),
     models: [...(credential.modelRoute?.models ?? [])],
     allowedModels: [...(credential.modelRoute?.allowedModels ?? [])],
   }
+  if (modelRouteDraft.value.baseUrl === '' && preset?.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
   manualModelId.value = ''
   error.value = ''
   message.value = ''
 }
 
 function modelRouteInput(): HostCredentialModelRoute {
-  const headers = parseHeaderLines(modelRouteDraft.value.headersText)
+  const headers: Record<string, string> = {}
+  for (const header of modelRouteDraft.value.headers) {
+    const name = header.name.trim().toLowerCase()
+    const value = header.value.trim()
+    if (name === '' && value === '') continue
+    if (name === '' || value === '') throw new Error('请求头必须同时填写名称和值。')
+    headers[name] = value
+  }
   const models = [...new Map(modelRouteDraft.value.models.map(model => [model.id, model])).values()]
   const allowed = [...new Set(modelRouteDraft.value.allowedModels.filter(id => models.some(model => model.id === id)))]
   return {
@@ -152,6 +181,13 @@ async function saveModelRoute(credential: HostCredentialMetadata): Promise<void>
 }
 
 async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<void> {
+  if (modelRouteDraft.value.baseUrl.trim() === '') {
+    const preset = upstreamPresetForProvider(credential.provider)
+    if (preset !== undefined && preset.url !== '') {
+      modelRouteDraft.value.baseUrl = preset.url
+      modelRouteDraft.value.upstreamPreset = preset.id
+    }
+  }
   if (modelRouteRefreshing.value !== '' || modelRouteSaving.value !== '') return
   modelRouteRefreshing.value = credential.id
   error.value = ''
@@ -163,7 +199,8 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
     if (next.credential?.modelRoute !== undefined) {
       modelRouteDraft.value = {
         baseUrl: next.credential.modelRoute.baseUrl ?? '',
-        headersText: headerLines(next.credential.modelRoute.upstreamHeaders),
+        upstreamPreset: upstreamPresetForUrl(next.credential.modelRoute.baseUrl ?? '')?.id ?? 'custom',
+        headers: headerRows(next.credential.modelRoute.upstreamHeaders),
         models: [...(next.credential.modelRoute.models ?? [])],
         allowedModels: [...(next.credential.modelRoute.allowedModels ?? [])],
       }
@@ -479,12 +516,28 @@ onMounted(() => {
               {{ editingModelRouteId === credential.id ? '收起模型设置' : '模型与 Provider 设置' }}
             </button>
             <div v-if="editingModelRouteId === credential.id" class="model-route-panel">
-              <label>Provider Base URL
-                <input v-model="modelRouteDraft.baseUrl" placeholder="https://opencode.ai/inference/go/openai/v1" />
+              <label>Base URL 预设
+                <select v-model="modelRouteDraft.upstreamPreset" @change="applyModelRouteUpstreamPreset">
+                  <option v-for="option in MODEL_PROXY_UPSTREAM_OPTIONS" :key="option.id" :value="option.id">
+                    {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
+                  </option>
+                </select>
               </label>
-              <label>上游请求头（每行 Name: Value；不要填写 Authorization）
-                <textarea v-model="modelRouteDraft.headersText" rows="3" placeholder="x-opencode-session: ..."></textarea>
+              <label>Provider Base URL（可修改）
+                <input v-model="modelRouteDraft.baseUrl" @input="markModelRouteBaseUrlCustom" placeholder="https://opencode.ai/inference/go/openai/v1" />
               </label>
+              <div>
+                <strong>上游请求头（非 secret）</strong>
+                <div v-for="(header, index) in modelRouteDraft.headers" :key="index" class="job-actions" style="margin-top: 0.35rem;">
+                  <input v-model="header.name" list="model-route-header-names" placeholder="x-opencode-session" style="flex: 1 1 180px;" />
+                  <input v-model="header.value" placeholder="请求头值" style="flex: 1 1 240px;" />
+                  <button class="secondary" type="button" @click="removeModelRouteHeader(index)">移除</button>
+                </div>
+                <datalist id="model-route-header-names">
+                  <option v-for="name in MODEL_PROXY_HEADER_NAMES" :key="name" :value="name" />
+                </datalist>
+                <button class="secondary" type="button" style="margin-top: 0.35rem;" @click="addModelRouteHeader">添加请求头</button>
+              </div>
               <div class="job-actions">
                 <input v-model="manualModelId" placeholder="手动填写模型 ID" />
                 <button class="secondary" type="button" @click="addManualModel">加入列表</button>

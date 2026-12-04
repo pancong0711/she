@@ -55,6 +55,7 @@ import {
   sandboxCommandForCreate,
 } from '../sandbox'
 import { formatBytes, relativeTime } from '../format'
+import { MODEL_PROXY_CREDENTIAL_PRESETS, MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider } from '../model-proxy-presets'
 import SandboxToolsPanel from '../components/SandboxToolsPanel.vue'
 
 const emit = defineEmits<{
@@ -171,30 +172,6 @@ const selectedSandboxConvertCredentials = computed(() =>
   sandboxConvertDraft.value.credentialIds
     .map(id => sandboxHostCredentials.value.find(item => item.id === id))
     .filter((item): item is NonNullable<typeof item> => item !== undefined))
-
-const MODEL_PROXY_UPSTREAM_OPTIONS = [
-  { id: 'opencode-go', label: 'OpenCode Go（需要 x-opencode-session）', url: 'https://opencode.ai/inference/go/openai/v1' },
-  { id: 'opencode', label: 'OpenCode Zen', url: 'https://opencode.ai/zen/v1' },
-  { id: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
-  { id: 'aliyun', label: '阿里云 DashScope（OpenAI compatible）', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
-  { id: 'zhipu', label: '智谱 GLM', url: 'https://open.bigmodel.cn/api/paas/v4' },
-  { id: 'kimi', label: 'Kimi / Moonshot', url: 'https://api.moonshot.cn/v1' },
-  { id: 'openai', label: 'OpenAI', url: 'https://api.openai.com/v1' },
-  { id: 'custom', label: '自定义（手动输入）', url: '' },
-] as const
-
-const MODEL_PROXY_CREDENTIAL_PRESETS: Readonly<Record<string, string>> = {
-  'opencode-go': 'opencode-go',
-  opencode: 'opencode',
-  deepseek: 'deepseek',
-  aliyun: 'aliyun',
-  dashscope: 'aliyun',
-  zhipu: 'zhipu',
-  bigmodel: 'zhipu',
-  kimi: 'kimi',
-  moonshot: 'kimi',
-  openai: 'openai',
-}
 
 function ensureOpenCodeGoSessionHeader(): void {
   const headers = [...sandboxDraft.value.modelProxyHeaders]
@@ -1335,33 +1312,10 @@ onBeforeUnmount(() => {
                     </span>
                   </label>
                 </div>
-                <label>供应商 Base URL 预设
-                  <select v-model="sandboxDraft.modelProxyUpstreamPreset" @change="applyModelProxyUpstreamPreset">
-                    <option v-for="option in MODEL_PROXY_UPSTREAM_OPTIONS" :key="option.id" :value="option.id">
-                      {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
-                    </option>
-                  </select>
-                </label>
-                <label>模型供应商 Base URL（可手动修改）
-                  <input v-model="sandboxDraft.modelProxyUpstream" @input="markModelProxyUpstreamCustom" placeholder="https://api.openai.com/v1" />
-                </label>
-                <div class="wide-label">
-                  <strong>上游请求头（非 secret）</strong>
-                  <div v-for="(header, index) in sandboxDraft.modelProxyHeaders" :key="index" class="job-actions" style="margin-top: 0.35rem;">
-                    <input v-model="header.name" placeholder="x-opencode-session" style="flex: 1 1 180px;" />
-                    <input v-model="header.value" placeholder="请求头值" style="flex: 1 1 240px;" />
-                    <button type="button" class="secondary" @click="removeModelProxyHeader(index)">移除</button>
-                  </div>
-                  <div class="job-actions" style="margin-top: 0.35rem;">
-                    <button type="button" class="secondary" @click="addModelProxyHeader">添加请求头</button>
-                  </div>
-                  <p class="muted small-note">
-                    OpenCode Go 预设会自动生成稳定的 <code>x-opencode-session</code>；其他 provider 通常不需要请求头。
-                    这里只填写非 secret metadata，不要填写 provider API key。
-                  </p>
-                </div>
-                <label>允许的 API 路径前缀（逗号分隔）<input v-model="sandboxDraft.modelProxyAllowedPaths" placeholder="/v1/,/api/" /></label>
-                <label>Legacy Allowed models（仅在 Provider Route 未配置模型目录时使用）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
+                <p class="muted small-note wide-label">
+                  Base URL、非 secret 请求头和模型目录都从选中的 Provider Route 继承，不需要在 Sandbox 创建时重复填写。
+                  如需修改请到 Model Access 编辑对应 API Key / Provider Route。
+                </p>
                 <label>Max requests（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="0" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
@@ -1709,32 +1663,28 @@ onBeforeUnmount(() => {
                   保留 home/cache/inbox/outbox/workspace，删除旧 egress 容器，创建 internal network 与 capability sidecar。
                   转换要求 sandbox 已停止；成功后仍保持 stopped，确认无误再 Start。
                 </p>
-                <label>宿主 credential
-                  <select v-model="sandboxConvertDraft.credentialId" @change="applyConvertModelProxyCredentialPreset">
-                    <option v-if="sandboxHostCredentials.length === 0" value="">没有宿主 credential，请先到 Model Access 保存</option>
-                    <option v-for="credential in sandboxHostCredentials" :key="credential.id" :value="credential.id">
-                      {{ credential.id }} — {{ credential.provider }}{{ credential.label === undefined ? '' : ` (${credential.label})` }}
-                    </option>
-                  </select>
-                </label>
-                <label>供应商 Base URL 预设
-                  <select v-model="sandboxConvertDraft.upstreamPreset" @change="applyConvertModelProxyUpstreamPreset">
-                    <option v-for="option in MODEL_PROXY_UPSTREAM_OPTIONS" :key="option.id" :value="option.id">
-                      {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
-                    </option>
-                  </select>
-                </label>
-                <label>模型供应商 Base URL<input v-model="sandboxConvertDraft.upstream" placeholder="https://api.openai.com/v1" /></label>
-                <div>
-                  <strong>上游请求头（非 secret）</strong>
-                  <div v-for="(header, index) in sandboxConvertDraft.headers" :key="index" class="job-actions" style="margin-top: 0.35rem;">
-                    <input v-model="header.name" placeholder="x-opencode-session" style="flex: 1 1 180px;" />
-                    <input v-model="header.value" placeholder="请求头值" style="flex: 1 1 240px;" />
-                    <button type="button" class="secondary" @click="removeConvertModelProxyHeader(index)">移除</button>
-                  </div>
-                  <button type="button" class="secondary" @click="addConvertModelProxyHeader">添加请求头</button>
+                <div class="wide-label">
+                  <strong>Model Access Provider Routes</strong>
+                  <p v-if="sandboxHostCredentials.length === 0" class="muted small-note">没有宿主 credential，请先到 Model Access 保存 API Key 并配置 Base URL / 模型目录。</p>
+                  <label v-for="credential in sandboxHostCredentials" :key="credential.id" class="check-row">
+                    <input
+                      type="checkbox"
+                      :checked="sandboxConvertDraft.credentialIds.includes(credential.id)"
+                      @change="toggleConvertModelProxyCredential(credential.id, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span>
+                      <b>{{ credential.id }}</b> — {{ credential.provider }}{{ credential.label === undefined ? '' : ` (${credential.label})` }}
+                      <small class="muted small-note">
+                        {{ credential.modelRoute?.models?.length ?? 0 }} catalog models ·
+                        {{ credential.modelRoute?.allowedModels?.length ?? 0 }} allowed
+                        <template v-if="!credential.modelRoute?.baseUrl"> · 缺少 Base URL</template>
+                      </small>
+                    </span>
+                  </label>
                 </div>
-                <label>Allowed models（逗号分隔，可选）<input v-model="sandboxConvertDraft.models" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
+                <p class="muted small-note wide-label">
+                  Base URL、请求头和模型目录从 Provider Route 继承；这里只配置转换后的 quota / auto-config。
+                </p>
                 <label>Max requests（0 = 不限制）<input v-model.number="sandboxConvertDraft.maxRequests" type="number" min="0" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxConvertDraft.maxTotalTokens" type="number" min="0" /></label>
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxConvertDraft.maxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
