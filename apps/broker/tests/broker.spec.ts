@@ -1377,6 +1377,8 @@ describe('sandbox broker service', () => {
     expect(openCodeConfig).toContain('she-proxy-deepseek-main')
     expect(openCodeConfig).toContain('/__she/routes/openai-main/v1')
     expect(openCodeConfig).toContain('/__she/routes/deepseek-main/v1')
+    await service.destroy('sbx-multi-route', { preserveData: true })
+    expect(modelProxyProvisioner.revoked).toEqual(['cap-fake-1', 'cap-fake-2'])
   })
 
 })

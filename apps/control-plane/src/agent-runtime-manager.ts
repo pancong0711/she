@@ -490,12 +490,28 @@ export class AgentRuntimeManager {
         detail: 'The agent uses its sandbox-native default model unless a non-secret SHE model override is configured.',
       })
     }
-    this.appendConfiguredModelCheck(checks, agent, result.models, result.modelDiscovery, result.supportsModelOverride)
+    const routes = sandbox.modelProxy?.routes ?? []
+    const models: AgentModelOptionView[] = result.models.map(model => {
+      const routeId = model.routeId
+        ?? (model.providerId === 'she-proxy'
+          ? (routes.length === 1 ? routes[0]!.id : 'default')
+          : model.providerId.startsWith('she-proxy-')
+            ? model.providerId.slice('she-proxy-'.length)
+            : undefined)
+      const route = routeId === undefined ? undefined : routes.find(item => item.id === routeId)
+      const metadata = route?.models?.find(item => item.id === model.modelId)
+      return {
+        ...model,
+        ...(routeId === undefined ? {} : { routeId }),
+        ...(metadata?.efforts === undefined || metadata.efforts.length === 0 ? {} : { efforts: metadata.efforts }),
+      }
+    })
+    this.appendConfiguredModelCheck(checks, agent, models, result.modelDiscovery, result.supportsModelOverride)
     return {
       agent,
       credentialAvailable: result.credentialAvailable,
       ...(result.info === undefined ? {} : { info: result.info }),
-      models: result.models,
+      models,
       checks,
       checkedAt: this.now(),
     }
