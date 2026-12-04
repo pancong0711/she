@@ -1,6 +1,6 @@
 {
   "name": "@she/control-plane",
-  "version": "0.3.66",
+  "version": "0.3.67",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

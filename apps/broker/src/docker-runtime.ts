@@ -49,6 +49,8 @@ export interface DockerProxySidecarSpec {
   readonly socketDestination?: string
   /** Optional 0600 file containing an opaque capability token for the sidecar to inject. */
   readonly capabilityTokenFile?: string
+  /** Optional 0600 JSON file mapping route ids to opaque capability tokens. */
+  readonly capabilityRoutesFile?: string
   /** Optional internal-network upstream (`she-<sandbox>:<port>`) for the Agent HTTP tunnel. */
   readonly agentUpstream?: string
   /** Optional host Unix socket file created by the sidecar for the Agent HTTP tunnel. */
@@ -208,12 +210,17 @@ export function buildModelProxySidecarArgs(spec: DockerProxySidecarSpec): string
     '--env', 'HOME=/tmp',
     '--env', `SHE_MODEL_PROXY_SOCKET=${socketDestination}`,
     '--env', `SHE_MODEL_PROXY_LISTEN_PORT=${String(listenPort)}`,
-    ...(spec.capabilityTokenFile === undefined
-      ? []
-      : [
-          '--env', `SHE_MODEL_PROXY_CAPABILITY_FILE=/run/she/model-proxy/${basename(spec.capabilityTokenFile)}`,
-          '--mount', bindMountArg(dirname(spec.capabilityTokenFile), '/run/she/model-proxy', true),
-        ]),
+    ...(spec.capabilityRoutesFile !== undefined
+      ? [
+          '--env', 'SHE_MODEL_PROXY_ROUTES_FILE=/run/she/model-proxy/routes.json',
+          '--mount', bindMountArg(dirname(spec.capabilityRoutesFile), '/run/she/model-proxy', true),
+        ]
+      : spec.capabilityTokenFile === undefined
+        ? []
+        : [
+            '--env', `SHE_MODEL_PROXY_CAPABILITY_FILE=/run/she/model-proxy/${basename(spec.capabilityTokenFile)}`,
+            '--mount', bindMountArg(dirname(spec.capabilityTokenFile), '/run/she/model-proxy', true),
+          ]),
     ...(spec.agentUpstream === undefined
       ? []
       : ['--env', `SHE_AGENT_UPSTREAM=${spec.agentUpstream}`]),

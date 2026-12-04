@@ -35,8 +35,8 @@ feishu4dsh 不在 npm registry 发布，connector 以 GitHub Release 资产分�
 feishu4dsh-0.26.0.tgz
 sha256 8b6145500c2613b585454216bc35e6c310aa5fcdada2b5a2119552cfb838e72c
 
-she-client-0.1.2.tgz（v0.1.2-packages.1）
-sha256 dd90a8a21c7f9b42345fa0d62b8d50a961d4b219c4ef4f5fd2fff5e6fa621ff1
+she-client-0.1.3.tgz（v0.1.3-packages.1）
+sha256 6cf01e920763bf07f31aa2b67aece00d594365ab41430c65b4887d2cc075134e
 
 she-protocol-0.1.2.tgz（v0.1.2-packages.1）
 sha256 b698b6d2c887d372533c10d2752f1b2aed684ef281d8b7ed1a89c45e9251babe

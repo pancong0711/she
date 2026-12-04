@@ -7,11 +7,29 @@ import { join, resolve } from 'node:path'
 
 export type CredentialBackend = 'file'
 
+export interface CredentialModelCatalogEntry {
+  readonly id: string
+  readonly name?: string
+  /** Reasoning/effort levels advertised for this model. */
+  readonly efforts?: readonly string[]
+}
+
+/** Non-secret provider route metadata stored next to the host-only secret. */
+export interface CredentialModelRouteMetadata {
+  readonly baseUrl?: string
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
+  /** Full discovered or manually maintained model catalog. */
+  readonly models?: readonly CredentialModelCatalogEntry[]
+  /** User-selected subset. Omitted means all catalog entries are allowed. */
+  readonly allowedModels?: readonly string[]
+}
+
 export interface CredentialMetadata {
   readonly id: string
   readonly provider: string
   readonly label?: string
   readonly backend: CredentialBackend
+  readonly modelRoute?: CredentialModelRouteMetadata
   readonly createdAt: number
   readonly updatedAt: number
 }
@@ -25,6 +43,13 @@ export interface SetCredentialInput {
   readonly provider: string
   readonly label?: string
   readonly secret: string
+  readonly modelRoute?: CredentialModelRouteMetadata
+}
+
+export interface UpdateCredentialMetadataInput {
+  readonly provider?: string
+  readonly label?: string | null
+  readonly modelRoute?: CredentialModelRouteMetadata | null
 }
 
 interface CredentialFile {
@@ -34,6 +59,7 @@ interface CredentialFile {
   readonly label?: string
   readonly backend: CredentialBackend
   readonly secret: string
+  readonly modelRoute?: CredentialModelRouteMetadata
   readonly createdAt: number
   readonly updatedAt: number
 }
@@ -54,12 +80,83 @@ function required(value: string, field: string, max = 256): string {
   return text
 }
 
+function boundedText(value: unknown, label: string, max: number): string {
+  if (typeof value !== 'string') throw new Error(`${label} must be a string`)
+  const text = value.trim()
+  if (text === '') throw new Error(`${label} must not be empty`)
+  if (text.length > max) throw new Error(`${label} is too long`)
+  if (/[\u0000-\u001f\u007f]/.test(text)) throw new Error(`${label} must not contain control characters`)
+  return text
+}
+
+function normalizeModelRoute(value: CredentialModelRouteMetadata | null | undefined): CredentialModelRouteMetadata | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('modelRoute must be an object')
+  const baseUrlRaw = value.baseUrl
+  let baseUrl: string | undefined
+  if (baseUrlRaw !== undefined && String(baseUrlRaw).trim() !== '') {
+    const text = boundedText(baseUrlRaw, 'modelRoute.baseUrl', 2_048)
+    let url: URL
+    try { url = new URL(text) } catch { throw new Error('modelRoute.baseUrl must be an absolute URL') }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('modelRoute.baseUrl must be http(s)')
+    if (url.username !== '' || url.password !== '') throw new Error('modelRoute.baseUrl must not contain credentials')
+    if (url.search !== '' || url.hash !== '') throw new Error('modelRoute.baseUrl must not contain query or fragment')
+    baseUrl = url.toString().replace(/\/+$/, '')
+  }
+  const headers: Record<string, string> = {}
+  if (value.upstreamHeaders !== undefined) {
+    if (typeof value.upstreamHeaders !== 'object' || value.upstreamHeaders === null || Array.isArray(value.upstreamHeaders)) {
+      throw new Error('modelRoute.upstreamHeaders must be an object')
+    }
+    const entries = Object.entries(value.upstreamHeaders)
+    if (entries.length > 16) throw new Error('modelRoute.upstreamHeaders has too many entries')
+    for (const [rawName, rawValue] of entries) {
+      const name = boundedText(rawName, 'modelRoute header name', 128).toLowerCase()
+      if (!/^[!#$%&'*+.^_`|~0-9a-z-]+$/.test(name)) throw new Error(`modelRoute header name is invalid: ${rawName}`)
+      if (['authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'set-cookie', 'te', 'trailer', 'upgrade'].includes(name) || name.startsWith('proxy-')) {
+        throw new Error(`modelRoute must not override header: ${name}`)
+      }
+      const headerValue = boundedText(rawValue, `modelRoute header ${name}`, 1_024)
+      headers[name] = headerValue
+    }
+  }
+  const normalizeIds = (input: unknown, label: string): string[] => {
+    if (input === undefined) return []
+    if (!Array.isArray(input)) throw new Error(`${label} must be an array`)
+    if (input.length > 500) throw new Error(`${label} has too many entries`)
+    return [...new Set(input.map(item => boundedText(item, `${label} entry`, 200)))]
+  }
+  let models: CredentialModelCatalogEntry[] | undefined
+  if (value.models !== undefined) {
+    if (!Array.isArray(value.models)) throw new Error('modelRoute.models must be an array')
+    if (value.models.length > 500) throw new Error('modelRoute.models has too many entries')
+    const seen = new Set<string>()
+    models = value.models.map(item => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new Error('modelRoute.models entries must be objects')
+      const id = boundedText(item.id, 'modelRoute model id', 200)
+      if (seen.has(id)) throw new Error(`duplicate modelRoute model id: ${id}`)
+      seen.add(id)
+      const name = item.name === undefined ? undefined : boundedText(item.name, 'modelRoute model name', 300)
+      const efforts = item.efforts === undefined ? undefined : [...new Set(normalizeIds(item.efforts, 'modelRoute model efforts'))]
+      return { id, ...(name === undefined ? {} : { name }), ...(efforts === undefined || efforts.length === 0 ? {} : { efforts }) }
+    })
+  }
+  const allowedModelsList = value.allowedModels === undefined ? undefined : normalizeIds(value.allowedModels, 'modelRoute.allowedModels')
+  return {
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(Object.keys(headers).length === 0 ? {} : { upstreamHeaders: headers }),
+    ...(models === undefined ? {} : { models }),
+    ...(allowedModelsList === undefined || allowedModelsList.length === 0 ? {} : { allowedModels: allowedModelsList }),
+  }
+}
+
 function metadataOf(file: CredentialFile): CredentialMetadata {
   return {
     id: file.id,
     provider: file.provider,
     ...(file.label === undefined ? {} : { label: file.label }),
     backend: file.backend,
+    ...(file.modelRoute === undefined ? {} : { modelRoute: file.modelRoute }),
     createdAt: file.createdAt,
     updatedAt: file.updatedAt,
   }
@@ -114,6 +211,7 @@ export class FileCredentialStore {
     await this.ensureRoot()
     const target = this.pathOf(id)
     const temp = join(this.root, `.${id}.${randomUUID()}.tmp`)
+    const modelRoute = input.modelRoute === undefined ? previous?.modelRoute : normalizeModelRoute(input.modelRoute)
     const file: CredentialFile = {
       schema: 1,
       id,
@@ -121,7 +219,44 @@ export class FileCredentialStore {
       ...(label === undefined || label === '' ? {} : { label }),
       backend: 'file',
       secret,
+      ...(modelRoute === undefined ? {} : { modelRoute }),
       createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+    }
+    try {
+      await writeFile(temp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
+      await chmod(temp, 0o600)
+      await rename(temp, target)
+      await chmod(target, 0o600)
+    } finally {
+      await rm(temp, { force: true }).catch(() => undefined)
+    }
+    return metadataOf(file)
+  }
+
+  async updateMetadata(id: string, input: UpdateCredentialMetadataInput): Promise<CredentialMetadata | undefined> {
+    const current = await this.get(credentialId(id))
+    if (current === undefined) return undefined
+    const provider = input.provider === undefined ? current.provider : required(input.provider, 'provider', 128)
+    const label = input.label === undefined ? current.label : input.label === null ? undefined : input.label.trim()
+    const modelRoute = input.modelRoute === undefined
+      ? current.modelRoute
+      : input.modelRoute === null
+        ? undefined
+        : normalizeModelRoute(input.modelRoute)
+    const now = Date.now()
+    await this.ensureRoot()
+    const target = this.pathOf(id)
+    const temp = join(this.root, `.${id}.${randomUUID()}.tmp`)
+    const file: CredentialFile = {
+      schema: 1,
+      id,
+      provider,
+      ...(label === undefined || label === '' ? {} : { label }),
+      backend: 'file',
+      secret: current.secret,
+      ...(modelRoute === undefined ? {} : { modelRoute }),
+      createdAt: current.createdAt,
       updatedAt: now,
     }
     try {
@@ -195,6 +330,7 @@ export class FileCredentialStore {
     ) {
       throw new Error('invalid credential file')
     }
-    return parsed as CredentialFile
+    const modelRoute = normalizeModelRoute(parsed.modelRoute)
+    return { ...parsed as CredentialFile, ...(modelRoute === undefined ? {} : { modelRoute }) }
   }
 }

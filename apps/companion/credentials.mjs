@@ -26,12 +26,81 @@ function required(value, field, max = 256) {
   return text
 }
 
+function boundedText(value, label, max) {
+  if (typeof value !== 'string') throw new Error(`${label} must be a string`)
+  const text = value.trim()
+  if (text === '') throw new Error(`${label} must not be empty`)
+  if (text.length > max) throw new Error(`${label} is too long`)
+  if (/[\u0000-\u001f\u007f]/.test(text)) throw new Error(`${label} must not contain control characters`)
+  return text
+}
+
+export function normalizeCredentialModelRoute(value) {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('modelRoute must be an object')
+  let baseUrl
+  if (value.baseUrl !== undefined && String(value.baseUrl).trim() !== '') {
+    const text = boundedText(value.baseUrl, 'modelRoute.baseUrl', 2_048)
+    let url
+    try { url = new URL(text) } catch { throw new Error('modelRoute.baseUrl must be an absolute URL') }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('modelRoute.baseUrl must be http(s)')
+    if (url.username !== '' || url.password !== '') throw new Error('modelRoute.baseUrl must not contain credentials')
+    if (url.search !== '' || url.hash !== '') throw new Error('modelRoute.baseUrl must not contain query or fragment')
+    baseUrl = url.toString().replace(/\/+$/, '')
+  }
+  const headers = {}
+  if (value.upstreamHeaders !== undefined) {
+    if (typeof value.upstreamHeaders !== 'object' || value.upstreamHeaders === null || Array.isArray(value.upstreamHeaders)) {
+      throw new Error('modelRoute.upstreamHeaders must be an object')
+    }
+    const entries = Object.entries(value.upstreamHeaders)
+    if (entries.length > 16) throw new Error('modelRoute.upstreamHeaders has too many entries')
+    for (const [rawName, rawValue] of entries) {
+      const name = boundedText(rawName, 'modelRoute header name', 128).toLowerCase()
+      if (!/^[!#$%&'*+.^_`|~0-9a-z-]+$/.test(name)) throw new Error(`modelRoute header name is invalid: ${rawName}`)
+      if (['authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'set-cookie', 'te', 'trailer', 'upgrade'].includes(name) || name.startsWith('proxy-')) {
+        throw new Error(`modelRoute must not override header: ${name}`)
+      }
+      headers[name] = boundedText(rawValue, `modelRoute header ${name}`, 1_024)
+    }
+  }
+  const normalizeIds = (input, label) => {
+    if (input === undefined) return []
+    if (!Array.isArray(input)) throw new Error(`${label} must be an array`)
+    if (input.length > 500) throw new Error(`${label} has too many entries`)
+    return [...new Set(input.map(item => boundedText(item, `${label} entry`, 200)))]
+  }
+  let models
+  if (value.models !== undefined) {
+    if (!Array.isArray(value.models)) throw new Error('modelRoute.models must be an array')
+    if (value.models.length > 500) throw new Error('modelRoute.models has too many entries')
+    const seen = new Set()
+    models = value.models.map(item => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new Error('modelRoute.models entries must be objects')
+      const id = boundedText(item.id, 'modelRoute model id', 200)
+      if (seen.has(id)) throw new Error(`duplicate modelRoute model id: ${id}`)
+      seen.add(id)
+      const name = item.name === undefined ? undefined : boundedText(item.name, 'modelRoute model name', 300)
+      const efforts = item.efforts === undefined ? undefined : [...new Set(normalizeIds(item.efforts, 'modelRoute model efforts'))]
+      return { id, ...(name === undefined ? {} : { name }), ...(efforts === undefined || efforts.length === 0 ? {} : { efforts }) }
+    })
+  }
+  const allowedModels = value.allowedModels === undefined ? undefined : normalizeIds(value.allowedModels, 'modelRoute.allowedModels')
+  return {
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(Object.keys(headers).length === 0 ? {} : { upstreamHeaders: headers }),
+    ...(models === undefined ? {} : { models }),
+    ...(allowedModels === undefined || allowedModels.length === 0 ? {} : { allowedModels }),
+  }
+}
+
 function metadataOf(file) {
   return {
     id: file.id,
     provider: file.provider,
     ...(file.label === undefined ? {} : { label: file.label }),
     backend: 'file',
+    ...(file.modelRoute === undefined ? {} : { modelRoute: file.modelRoute }),
     createdAt: file.createdAt,
     updatedAt: file.updatedAt,
   }
@@ -96,6 +165,7 @@ export async function setCredential(root, input) {
   if (secret.trim() === '') throw new Error('credential secret must not be empty')
   if (Buffer.byteLength(secret) > MAX_SECRET_BYTES) throw new Error(`credential secret exceeds ${MAX_SECRET_BYTES} bytes`)
   const label = String(input?.label ?? '').trim()
+  const modelRoute = input?.modelRoute === undefined ? undefined : normalizeCredentialModelRoute(input.modelRoute)
   const now = Date.now()
   let previous
   try {
@@ -113,6 +183,7 @@ export async function setCredential(root, input) {
     ...(label === '' ? {} : { label }),
     backend: 'file',
     secret,
+    ...(modelRoute === undefined ? {} : { modelRoute }),
     createdAt: previous?.createdAt ?? now,
     updatedAt: now,
   }
@@ -125,6 +196,101 @@ export async function setCredential(root, input) {
     await rm(temp, { force: true }).catch(() => undefined)
   }
   return metadataOf(file)
+}
+
+export async function updateCredentialMetadata(root, id, input) {
+  const credential = await readCredentialFile(root, id)
+  const provider = input?.provider === undefined ? credential.provider : required(input.provider, 'provider', 128)
+  const label = input?.label === undefined
+    ? credential.label
+    : input.label === null
+      ? undefined
+      : String(input.label).trim()
+  const modelRoute = input?.modelRoute === undefined
+    ? credential.modelRoute
+    : input.modelRoute === null
+      ? undefined
+      : normalizeCredentialModelRoute(input.modelRoute)
+  const now = Date.now()
+  const target = pathOf(root, id)
+  const temp = join(root, `.${credentialId(id)}.${randomUUID()}.tmp`)
+  const file = {
+    schema: 1,
+    id: credential.id,
+    provider,
+    ...(label === undefined || label === '' ? {} : { label }),
+    backend: 'file',
+    secret: credential.secret,
+    ...(modelRoute === undefined ? {} : { modelRoute }),
+    createdAt: credential.createdAt,
+    updatedAt: now,
+  }
+  try {
+    await writeFile(temp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
+    await chmod(temp, 0o600)
+    await rename(temp, target)
+    await chmod(target, 0o600)
+  } finally {
+    await rm(temp, { force: true }).catch(() => undefined)
+  }
+  return metadataOf(file)
+}
+
+function modelEntriesFromPayload(payload) {
+  const rows = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.data)
+      ? payload.data
+      : Array.isArray(payload?.models)
+        ? payload.models
+        : []
+  const result = []
+  const seen = new Set()
+  for (const row of rows) {
+    const id = typeof row === 'string' ? row : row?.id
+    if (typeof id !== 'string' || id.trim() === '') continue
+    const normalized = id.trim()
+    if (seen.has(normalized)) continue
+    seen.add(normalized)
+    const name = typeof row?.name === 'string' && row.name.trim() !== '' ? row.name.trim() : undefined
+    result.push({ id: normalized, ...(name === undefined ? {} : { name }) })
+  }
+  return result
+}
+
+export async function refreshCredentialModels(root, id, fetchImpl = fetch) {
+  const credential = await readCredentialFile(root, id)
+  const route = credential.modelRoute
+  if (route?.baseUrl === undefined || route.baseUrl === '') throw new Error('modelRoute.baseUrl is required before refreshing models')
+  const headers = new Headers(route.upstreamHeaders ?? {})
+  headers.set('accept', 'application/json')
+  headers.set('authorization', `Bearer ${credential.secret}`)
+  const response = await fetchImpl(`${route.baseUrl.replace(/\/+$/, '')}/models`, {
+    method: 'GET',
+    headers,
+    signal: AbortSignal.timeout(30_000),
+  })
+  const text = await response.text()
+  if (!response.ok) throw new Error(`provider model discovery HTTP ${response.status}: ${text.slice(0, 300)}`)
+  let payload
+  try { payload = JSON.parse(text) } catch { throw new Error('provider model discovery returned non-JSON') }
+  const discovered = modelEntriesFromPayload(payload)
+  if (discovered.length === 0) throw new Error('provider model discovery returned no models')
+  const previousById = new Map((route.models ?? []).map(model => [model.id, model]))
+  const models = discovered.map(model => {
+    const previous = previousById.get(model.id)
+    return {
+      ...model,
+      ...(previous?.efforts === undefined ? {} : { efforts: previous.efforts }),
+    }
+  })
+  return await updateCredentialMetadata(root, id, {
+    modelRoute: {
+      ...route,
+      models,
+      ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels.filter(model => models.some(item => item.id === model)) }),
+    },
+  })
 }
 
 export async function removeCredential(root, id) {

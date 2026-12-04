@@ -13,6 +13,8 @@ import type {
   GatewayTaskSnapshot,
   RenderIntent,
   SheError,
+  AgentModelOptionView,
+  AgentModelRef,
 } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION, sheError } from '@she/protocol'
 import { TaskService, TaskServiceError } from '@she/control'
@@ -27,6 +29,18 @@ export interface GatewayMessageRoute {
 export interface GatewayMessageSubmission {
   readonly taskId: string
   readonly topicId: string
+}
+
+export interface GatewayModelCatalog {
+  readonly current?: AgentModelRef
+  readonly models: readonly AgentModelOptionView[]
+  readonly supportsLiveSwitch: boolean
+}
+
+export interface GatewayModelSelectionResult {
+  readonly live: boolean
+  readonly model: AgentModelRef
+  readonly sessionId?: string
 }
 
 export interface SheCommandServiceDeps {
@@ -46,6 +60,8 @@ export interface SheCommandServiceDeps {
     message: GatewayMessageEvent,
     route: GatewayMessageRoute,
   ) => Promise<GatewayMessageSubmission>
+  readonly resolveModelCatalog?: (command: GatewayCommandInvocation) => Promise<GatewayModelCatalog | undefined>
+  readonly selectModel?: (command: GatewayCommandInvocation, model: AgentModelRef) => Promise<GatewayModelSelectionResult | undefined>
 }
 
 function textRender(renderId: string, text: string, format: 'plain' | 'markdown' = 'markdown'): RenderIntent {
@@ -129,6 +145,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args.startsWith('status ')) return this.status(command.requestId, renderId, args.slice('status '.length).trim())
     if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length))
     if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim())
+    if (args === 'model' || args.startsWith('model ')) return this.model(command, renderId, args.slice('model'.length).trim())
     return {
       accepted: false,
       requestId: command.requestId,
@@ -214,6 +231,8 @@ export class SheCommandService implements ControlPlaneHandlers {
             { id: 'status', primary: '/status <task-id>', secondary: 'show task status' },
             { id: 'cancel', primary: '/cancel <task-id>', secondary: 'cancel a queued/running task' },
             { id: 'stop', primary: '/stop', secondary: 'cancel the latest active task in this conversation' },
+            { id: 'model', primary: '/model', secondary: 'list or switch this agent model' },
+            { id: 'model-effort', primary: '/model effort <level>', secondary: 'set reasoning effort for the current model' },
           ],
         },
       ],
@@ -337,6 +356,76 @@ export class SheCommandService implements ControlPlaneHandlers {
       if (error instanceof TaskServiceError) return this.error(requestId, renderId, error.code, error.message)
       throw error
     }
+  }
+
+  private async model(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
+    if (this.deps.resolveModelCatalog === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '模型选择尚未配置。')] } }
+    }
+    const catalog = await this.deps.resolveModelCatalog(command)
+    if (catalog === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '当前连接没有可用的 Secretary Agent 模型目录。')] } }
+    }
+    if (body === '') {
+      const current = catalog.current === undefined ? '未设置' : `${catalog.current.providerId}/${catalog.current.modelId}${catalog.current.effort === undefined ? '' : ` · effort ${catalog.current.effort}`}`
+      const card: CardRenderIntent = {
+        kind: 'card',
+        renderId,
+        sequence: 1,
+        title: 'SHE model',
+        blocks: [
+          { type: 'fields', fields: [
+            { label: 'Current', value: current },
+            { label: 'Live switch', value: catalog.supportsLiveSwitch ? 'supported' : 'next session' },
+          ] },
+          ...(catalog.models.length === 0
+            ? [{ type: 'text' as const, text: '没有可用模型。请先在 Model Access 配置 Provider Route 模型目录。', format: 'plain' as const }]
+            : [{ type: 'list' as const, items: catalog.models.slice(0, 80).map(model => ({
+                id: `${model.providerId}/${model.modelId}`,
+                primary: `${model.providerId}/${model.modelId}${model.name === undefined ? '' : ` · ${model.name}`}`,
+                ...((model.efforts ?? model.variants).length === 0
+                  ? {}
+                  : { secondary: `effort: ${(model.efforts ?? model.variants).join(' / ')}` }),
+              })) }]),
+        ],
+      }
+      return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
+    }
+    if (body === 'effort' || body.startsWith('effort ')) {
+      if (catalog.current === undefined) {
+        return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '当前 session 还没有模型选择，请先使用 `/model <provider>/<model>`。')] } }
+      }
+      const effort = body.slice('effort'.length).trim()
+      if (effort === '') {
+        return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `当前模型 ${catalog.current.providerId}/${catalog.current.modelId} 的 effort：${catalog.current.effort ?? 'default'}`)] } }
+      }
+      const next: AgentModelRef = {
+        ...catalog.current,
+        ...(effort === 'default' ? {} : { effort }),
+      }
+      if (effort === 'default') delete (next as { effort?: string }).effort
+      const selected = await this.deps.selectModel?.(command, next)
+      if (selected === undefined) return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '模型切换失败。')] } }
+      return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `${selected.live ? '当前 session 已切换' : '已保存为下一 session 默认值'}：${next.providerId}/${next.modelId} · effort ${next.effort ?? 'default'}。`)] } }
+    }
+    const separator = body.indexOf('/')
+    if (separator <= 0 || separator === body.length - 1) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model` 或 `/model <provider>/<model>` 或 `/model effort <level>`。')] } }
+    }
+    const providerId = body.slice(0, separator).trim()
+    const modelId = body.slice(separator + 1).trim()
+    const option = catalog.models.find(model => model.providerId === providerId && model.modelId === modelId)
+    if (option === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `模型不可用或未在 SHE Provider Route 中启用：${providerId}/${modelId}`)] } }
+    }
+    const model: AgentModelRef = {
+      ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
+      providerId: option.providerId,
+      modelId: option.modelId,
+    }
+    const selected = await this.deps.selectModel?.(command, model)
+    if (selected === undefined) return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '模型切换失败。')] } }
+    return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `${selected.live ? '模型已切换' : '已保存为下一 session 默认模型'}：${model.providerId}/${model.modelId}。`)] } }
   }
 
   private invalid(requestId: string, renderId: string, usage: string): GatewayCommandResult {

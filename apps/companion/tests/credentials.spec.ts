@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 // @ts-expect-error dependency-free companion ESM helper
-import { defaultCredentialRoot, listCredentials, removeCredential, setCredential } from '../credentials.mjs'
+import { defaultCredentialRoot, listCredentials, refreshCredentialModels, removeCredential, setCredential, updateCredentialMetadata } from '../credentials.mjs'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -29,4 +29,47 @@ describe('companion credential store', () => {
     expect(defaultCredentialRoot('/tmp/config', { SHE_CREDENTIAL_ROOT: '/tmp/custom' })).toBe('/tmp/custom')
     await expect(setCredential('/tmp/unused', { id: '../bad', provider: 'x', secret: 'x' })).rejects.toThrow('credential id')
   })
+
+  it('updates provider-route metadata and refreshes the upstream model catalog without exposing the secret', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-companion-creds-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const storeRoot = join(root, 'credentials')
+    await setCredential(storeRoot, {
+      id: 'opencode-go-main',
+      provider: 'opencode-go',
+      secret: 'sk-hidden',
+      modelRoute: {
+        baseUrl: 'https://opencode.example/v1',
+        upstreamHeaders: { 'x-opencode-session': 'session-1' },
+        models: [{ id: 'old-model' }],
+        allowedModels: ['old-model'],
+      },
+    })
+    const updated = await updateCredentialMetadata(storeRoot, 'opencode-go-main', {
+      modelRoute: {
+        baseUrl: 'https://opencode.example/v1',
+        upstreamHeaders: { 'x-opencode-session': 'session-1' },
+        models: [{ id: 'gpt-5.1', efforts: ['low', 'high'] }],
+        allowedModels: ['gpt-5.1'],
+      },
+    })
+    expect(updated?.modelRoute?.allowedModels).toEqual(['gpt-5.1'])
+    const seen: Array<{ url?: string; authorization?: string; session?: string }> = []
+    const refreshed = await refreshCredentialModels(storeRoot, 'opencode-go-main', async (url, init) => {
+      seen.push({
+        url: String(url),
+        authorization: String((init?.headers as Headers).get('authorization')),
+        session: String((init?.headers as Headers).get('x-opencode-session')),
+      })
+      return new Response(JSON.stringify({ data: [{ id: 'gpt-5.1', name: 'GPT 5.1' }, { id: 'deepseek-chat' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    expect(seen).toEqual([{ url: 'https://opencode.example/v1/models', authorization: 'Bearer sk-hidden', session: 'session-1' }])
+    expect(refreshed?.modelRoute?.models?.map(model => model.id)).toEqual(['gpt-5.1', 'deepseek-chat'])
+    expect(refreshed?.modelRoute?.models?.find(model => model.id === 'gpt-5.1')?.efforts).toEqual(['low', 'high'])
+    expect(JSON.stringify(refreshed)).not.toContain('sk-hidden')
+  })
+
 })

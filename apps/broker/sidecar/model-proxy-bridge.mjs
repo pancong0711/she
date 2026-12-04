@@ -13,6 +13,7 @@ import { dirname } from 'node:path'
 
 const socketPath = process.env.SHE_MODEL_PROXY_SOCKET?.trim() || ''
 const capabilityFile = process.env.SHE_MODEL_PROXY_CAPABILITY_FILE?.trim() || ''
+const routesFile = process.env.SHE_MODEL_PROXY_ROUTES_FILE?.trim() || ''
 const port = Number(process.env.SHE_MODEL_PROXY_LISTEN_PORT ?? 8080)
 const agentUpstream = process.env.SHE_AGENT_UPSTREAM?.trim() || ''
 const agentSocketPath = process.env.SHE_AGENT_SOCKET?.trim() || ''
@@ -39,6 +40,32 @@ function readCapabilityToken() {
   const token = readFileSync(capabilityFile, 'utf8').trim()
   if (token === '') throw new Error('SHE_MODEL_PROXY_CAPABILITY_FILE is empty')
   return token
+}
+
+function readRouteTokens() {
+  if (routesFile === '') return {}
+  const parsed = JSON.parse(readFileSync(routesFile, 'utf8'))
+  if (parsed?.schema !== 1 || typeof parsed.routes !== 'object' || parsed.routes === null || Array.isArray(parsed.routes)) {
+    throw new Error('SHE_MODEL_PROXY_ROUTES_FILE is invalid')
+  }
+  const routes = {}
+  for (const [id, token] of Object.entries(parsed.routes)) {
+    if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id) || typeof token !== 'string' || token === '') {
+      throw new Error('SHE_MODEL_PROXY_ROUTES_FILE contains an invalid route')
+    }
+    routes[id] = token
+  }
+  return routes
+}
+
+function routeTarget(url) {
+  const parsed = new URL(url || '/', 'http://sidecar.invalid')
+  const match = /^\/__she\/routes\/([a-z0-9][a-z0-9._-]{0,63})(\/.*)?$/.exec(parsed.pathname)
+  if (match === null) return undefined
+  return {
+    id: match[1],
+    path: `${match[2] || '/'}${parsed.search}`,
+  }
 }
 
 const HOP_BY_HOP = new Set([
@@ -110,15 +137,22 @@ function probeHostProxy() {
 
 async function health(response) {
   let capability = true
+  let routeCount = 0
   try {
-    readCapabilityToken()
+    if (routesFile !== '') {
+      const routes = readRouteTokens()
+      routeCount = Object.keys(routes).length
+      capability = routeCount > 0
+    } else {
+      readCapabilityToken()
+    }
   } catch {
     capability = false
   }
   const hostProxy = await probeHostProxy()
   const ok = capability && hostProxy
   response.writeHead(ok ? 200 : 503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-  response.end(JSON.stringify({ ok, capability, hostProxy }))
+  response.end(JSON.stringify({ ok, capability, hostProxy, ...(routesFile === '' ? {} : { routeCount }) }))
 }
 
 const server = createServer((request, response) => {
@@ -127,8 +161,24 @@ const server = createServer((request, response) => {
     return
   }
   let capabilityToken
+  let upstreamPath = request.url ?? '/'
   try {
-    capabilityToken = readCapabilityToken()
+    if (routesFile !== '') {
+      const target = routeTarget(request.url)
+      if (target === undefined) {
+        reply(response, 404, 'model proxy route is not configured')
+        return
+      }
+      const routes = readRouteTokens()
+      capabilityToken = routes[target.id] ?? ''
+      if (capabilityToken === '') {
+        reply(response, 404, `model proxy route is not configured: ${target.id}`)
+        return
+      }
+      upstreamPath = target.path
+    } else {
+      capabilityToken = readCapabilityToken()
+    }
   } catch {
     reply(response, 502, 'host model proxy capability is unavailable')
     return
@@ -137,7 +187,7 @@ const server = createServer((request, response) => {
   if (capabilityToken !== '') headers.authorization = `Bearer ${capabilityToken}`
   const upstream = httpRequest({
     socketPath,
-    path: request.url ?? '/',
+    path: upstreamPath,
     method: request.method ?? 'GET',
     headers,
   }, upstreamResponse => {

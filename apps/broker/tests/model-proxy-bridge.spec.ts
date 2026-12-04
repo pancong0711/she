@@ -152,4 +152,54 @@ describe('model proxy sidecar bridge', () => {
     expect(JSON.parse(payload.body)).toEqual({ ok: true, version: 'e2e' })
     expect(seen).toEqual([{ url: '/api/info', authorization: 'Basic dGVzdDpzZWNyZXQ=' }])
   })
+
+  it('routes multiple capability tokens by path prefix and strips the route prefix upstream', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-bridge-routes-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const socketPath = join(root, 'model-proxy.sock')
+    const routesFile = join(root, 'routes.json')
+    await writeFile(routesFile, JSON.stringify({ schema: 1, routes: { 'openai-main': 'cap-openai', 'deepseek-main': 'cap-deepseek' } }), { mode: 0o600 })
+    const seen: { readonly url?: string; readonly authorization?: string }[] = []
+    const upstream = createHttpServer(async (request: IncomingMessage, response: ServerResponse) => {
+      seen.push({ url: request.url, authorization: String(request.headers.authorization ?? '') })
+      for await (const _chunk of request) { /* drain */ }
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ ok: true }))
+    })
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      upstream.once('error', rejectPromise)
+      upstream.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => upstream.close(() => resolvePromise())))
+    const port = await freePort()
+    const child = spawn(process.execPath, [join(process.cwd(), 'apps/broker/sidecar/model-proxy-bridge.mjs')], {
+      env: {
+        ...process.env,
+        SHE_MODEL_PROXY_SOCKET: socketPath,
+        SHE_MODEL_PROXY_ROUTES_FILE: routesFile,
+        SHE_MODEL_PROXY_LISTEN_PORT: String(port),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    cleanup.push(async () => {
+      if (child.exitCode === null) child.kill('SIGTERM')
+      await new Promise<void>(resolvePromise => child.once('exit', () => resolvePromise()))
+    })
+    await waitForLine(child, line => line.includes('listening on'))
+    for (const route of ['openai-main', 'deepseek-main']) {
+      const response = await fetch(`http://127.0.0.1:${String(port)}/__she/routes/${route}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer sandbox-placeholder', 'content-type': 'application/json' },
+        body: '{}',
+      })
+      expect(response.status).toBe(200)
+    }
+    expect(seen).toEqual([
+      { url: '/v1/chat/completions', authorization: 'Bearer cap-openai' },
+      { url: '/v1/chat/completions', authorization: 'Bearer cap-deepseek' },
+    ])
+    const health = await fetch(`http://127.0.0.1:${String(port)}/__she/health`)
+    await expect(health.json()).resolves.toEqual({ ok: true, capability: true, hostProxy: true, routeCount: 2 })
+  })
+
 })

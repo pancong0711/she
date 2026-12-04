@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import type { SandboxSpec } from '@she/protocol'
+import type { SandboxModelProxyRouteSpec, SandboxSpec } from '@she/protocol'
 import { BrokerError } from './errors.js'
 
 export function modelProxyContainerName(sandboxName: string): string {
@@ -18,6 +18,73 @@ export function isCredentialProxyMode(mode: string): boolean {
 
 export function modelProxyTokenPath(root: string): string {
   return join(root, 'model-proxy', 'token')
+}
+
+export function modelProxyRoutesPath(root: string): string {
+  return join(root, 'model-proxy', 'routes.json')
+}
+
+export interface ResolvedSandboxModelProxyRoute {
+  readonly id: string
+  readonly provider: string
+  readonly credentialId: string
+  readonly upstreamBaseUrl: string
+  readonly allowedPathPrefixes?: readonly string[]
+  readonly allowedModels?: readonly string[]
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
+  readonly ttlMs?: number
+  readonly maxRequests?: number
+  readonly maxRequestBytes?: number
+  readonly maxTotalTokens?: number
+  readonly maxEstimatedCostUsd?: number
+}
+
+export function modelProxyRoutesOf(spec: SandboxSpec['modelProxy']): readonly ResolvedSandboxModelProxyRoute[] {
+  if (spec === undefined) return []
+  const routes = spec.routes === undefined || spec.routes.length === 0
+    ? [{
+        id: 'default',
+        provider: spec.provider,
+        credentialId: spec.credentialId,
+        upstreamBaseUrl: spec.upstreamBaseUrl,
+        ...(spec.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: spec.allowedPathPrefixes }),
+        ...(spec.allowedModels === undefined ? {} : { allowedModels: spec.allowedModels }),
+        ...(spec.upstreamHeaders === undefined ? {} : { upstreamHeaders: spec.upstreamHeaders }),
+        ...(spec.ttlMs === undefined ? {} : { ttlMs: spec.ttlMs }),
+        ...(spec.maxRequests === undefined ? {} : { maxRequests: spec.maxRequests }),
+        ...(spec.maxRequestBytes === undefined ? {} : { maxRequestBytes: spec.maxRequestBytes }),
+        ...(spec.maxTotalTokens === undefined ? {} : { maxTotalTokens: spec.maxTotalTokens }),
+        ...(spec.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: spec.maxEstimatedCostUsd }),
+      } satisfies SandboxModelProxyRouteSpec]
+    : spec.routes
+  return routes.map(route => ({
+    id: route.id,
+    provider: route.provider,
+    credentialId: route.credentialId,
+    upstreamBaseUrl: route.upstreamBaseUrl,
+    ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
+    ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+    ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
+    ...(route.ttlMs === undefined ? {} : { ttlMs: route.ttlMs }),
+    ...(route.maxRequests === undefined ? {} : { maxRequests: route.maxRequests }),
+    ...(route.maxRequestBytes === undefined ? {} : { maxRequestBytes: route.maxRequestBytes }),
+    ...(route.maxTotalTokens === undefined ? {} : { maxTotalTokens: route.maxTotalTokens }),
+    ...(route.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: route.maxEstimatedCostUsd }),
+  }))
+}
+
+export function modelProxyRouteEndpoint(sandboxName: string, routeId: string, port = 8080, upstreamBaseUrl?: string): string {
+  return `http://${modelProxyContainerName(sandboxName)}:${String(port)}/__she/routes/${routeId}${modelProxyAgentPath(upstreamBaseUrl)}`
+}
+
+export async function writeModelProxyRoutes(root: string, routes: readonly { readonly id: string; readonly token: string }[]): Promise<void> {
+  const path = modelProxyRoutesPath(root)
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const temporary = `${path}.${String(process.pid)}.${Date.now()}.tmp`
+  await writeFile(temporary, `${JSON.stringify({ schema: 1, routes: Object.fromEntries(routes.map(route => [route.id, route.token])) }, null, 2)}\n`, { mode: 0o600 })
+  await chmod(temporary, 0o600)
+  await rename(temporary, path)
+  await chmod(path, 0o600)
 }
 
 /**
@@ -86,6 +153,32 @@ export function modelProxyEndpoint(sandboxName: string, port = 8080, upstreamBas
 export function assertModelProxySpec(spec: SandboxSpec): void {
   const modelProxy = spec.modelProxy
   if (modelProxy === undefined) return
+  if (modelProxy.routes !== undefined) {
+    if (modelProxy.routes.length === 0 || modelProxy.routes.length > 16) {
+      throw new BrokerError('invalid_request', 'modelProxy.routes must contain 1-16 entries')
+    }
+    const routeIds = new Set<string>()
+    const credentialIds = new Set<string>()
+    for (const [index, route] of modelProxy.routes.entries()) {
+      const label = `modelProxy.routes[${String(index)}]`
+      if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(route.id)) throw new BrokerError('invalid_request', `${label}.id is invalid`)
+      if (routeIds.has(route.id)) throw new BrokerError('invalid_request', `duplicate modelProxy route id: ${route.id}`)
+      routeIds.add(route.id)
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(route.provider.trim())) throw new BrokerError('invalid_request', `${label}.provider has invalid characters`)
+      if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(route.credentialId.trim())) throw new BrokerError('invalid_request', `${label}.credentialId has invalid characters`)
+      if (credentialIds.has(route.credentialId)) throw new BrokerError('invalid_request', `duplicate modelProxy credential route: ${route.credentialId}`)
+      credentialIds.add(route.credentialId)
+      let upstream: URL
+      try { upstream = new URL(route.upstreamBaseUrl) } catch { throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must be an absolute URL`) }
+      if (upstream.protocol !== 'https:' && upstream.protocol !== 'http:') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must be http(s)`)
+      if (upstream.username !== '' || upstream.password !== '') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must not contain userinfo`)
+      if (upstream.search !== '' || upstream.hash !== '') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must not contain query or fragment`)
+      if (route.allowedModels !== undefined && route.allowedModels.length === 0) throw new BrokerError('invalid_request', `${label}.allowedModels must not be empty when provided`)
+    }
+    if (modelProxy.defaultRouteId !== undefined && !routeIds.has(modelProxy.defaultRouteId)) {
+      throw new BrokerError('invalid_request', `modelProxy.defaultRouteId is not one of the configured routes: ${modelProxy.defaultRouteId}`)
+    }
+  }
   if (!isCredentialProxyMode(spec.networkMode)) {
     throw new BrokerError('invalid_request', 'modelProxy provisioning requires networkMode=model-proxy or egress-proxy')
   }
@@ -177,6 +270,14 @@ export interface ModelProxyBinding {
   readonly credentialId?: string
   readonly capabilityId?: string
   readonly allowedModels?: readonly string[]
+  readonly routes?: readonly {
+    readonly id: string
+    readonly provider: string
+    readonly credentialId: string
+    readonly endpoint: string
+    readonly allowedModels?: readonly string[]
+    readonly capabilityId?: string
+  }[]
 }
 
 export function modelProxyEnvironment(input: ModelProxyBinding): Readonly<Record<string, string>> {
@@ -206,6 +307,7 @@ export async function writeModelProxyBinding(homeRoot: string, input: ModelProxy
     ...(input.credentialId === undefined ? {} : { credentialId: input.credentialId }),
     ...(input.capabilityId === undefined ? {} : { capabilityId: input.capabilityId }),
     ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
+    ...(input.routes === undefined ? {} : { routes: input.routes }),
   }, null, 2)}\n`, { mode: 0o600 })
 }
 

@@ -36,6 +36,8 @@ export interface AgentWelcome extends ProtocolWelcome {
 }
 
 export interface AgentModelRef {
+  /** Credential/provider route selected in SHE. Optional for legacy adapters. */
+  readonly routeId?: string
   readonly providerId: string
   readonly modelId: string
   readonly variant?: string

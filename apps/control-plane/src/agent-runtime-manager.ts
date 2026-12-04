@@ -203,6 +203,8 @@ export class AgentRuntimeManager {
         const providerId = input.model.providerId.trim()
         const modelId = input.model.modelId.trim()
         if (providerId === '' || modelId === '') throw new Error('agent model providerId and modelId must not be empty')
+        if (input.model.routeId?.trim()) metadata.modelRouteId = input.model.routeId.trim()
+        else delete metadata.modelRouteId
         metadata.modelProvider = providerId
         metadata.modelId = modelId
         if (input.model.variant?.trim()) metadata.modelVariant = input.model.variant.trim()
@@ -395,7 +397,7 @@ export class AgentRuntimeManager {
     // broker's expiry check and atomically refreshes the sidecar token. This
     // prevents a long-running sandbox from failing its first Chat/Task after
     // the capability TTL elapsed.
-    if (sandbox.networkMode === 'model-proxy') {
+    if (sandbox.networkMode === 'model-proxy' || sandbox.networkMode === 'egress-proxy') {
       await this.broker.modelProxyHealth(sandboxName).catch(() => undefined)
     }
     const model = await this.configuredModel(agentId)
@@ -426,6 +428,13 @@ export class AgentRuntimeManager {
       id: 'enabled', status: 'warn', label: 'agent is not routable because health is unhealthy',
       detail: agent.detail ?? 'Fix the Agent endpoint/credential checks, then refresh health.',
     }
+  }
+
+  async selectSessionModel(agentId: string, sessionId: string, model: import('@she/protocol').AgentModelRef): Promise<boolean> {
+    const resolved = await this.resolveSandbox(agentId)
+    if (resolved.agent.selectModel === undefined) return false
+    await resolved.agent.selectModel(sessionId, model)
+    return true
   }
 
   async diagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined> {

@@ -37,7 +37,7 @@ import { installedVersionsFor, readAgentVersionRegistry, recordAgentInstall, res
 import { defaultSheHomePointerPath, resolveShePaths } from './paths.mjs'
 import { migrateSheHome, planSheHomeMigration } from './home-migration.mjs'
 import { relocateSheHome } from './home-relocation.mjs'
-import { defaultCredentialRoot, listCredentials, removeCredential, setCredential } from './credentials.mjs'
+import { defaultCredentialRoot, listCredentials, refreshCredentialModels, removeCredential, setCredential, updateCredentialMetadata } from './credentials.mjs'
 import { buildOperationalHealth } from './operational-health.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -2803,14 +2803,53 @@ async function handleCompanionApi(request, response) {
     }
     return
   }
-  const credentialDeleteMatch = /^\/api\/credentials\/([^/]+)$/.exec(url.pathname)
-  if (request.method === 'DELETE' && credentialDeleteMatch !== null) {
+  const credentialModelRefreshMatch = /^\/api\/credentials\/([^/]+)\/models\/refresh$/.exec(url.pathname)
+  if (request.method === 'POST' && credentialModelRefreshMatch !== null) {
     if (request.headers['x-she-local-action'] !== '1') {
       sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
       return
     }
     try {
-      const id = decodeURIComponent(credentialDeleteMatch[1])
+      const id = decodeURIComponent(credentialModelRefreshMatch[1])
+      const credential = await refreshCredentialModels(credentialStoreRoot, id)
+      sendJsonWithCors(request, response, 200, {
+        ok: true,
+        value: { path: credentialStoreRoot, credential, credentials: await listCredentials(credentialStoreRoot) },
+      })
+    } catch (error) {
+      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: error.message, retryable: true } })
+    }
+    return
+  }
+  const credentialMatch = /^\/api\/credentials\/([^/]+)$/.exec(url.pathname)
+  if (request.method === 'PATCH' && credentialMatch !== null) {
+    if (request.headers['x-she-local-action'] !== '1') {
+      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
+      return
+    }
+    try {
+      const id = decodeURIComponent(credentialMatch[1])
+      const credential = await updateCredentialMetadata(credentialStoreRoot, id, await readBodyJson(request))
+      if (credential === undefined) {
+        sendJsonWithCors(request, response, 404, { ok: false, error: { code: 'not_found', message: `credential not found: ${id}`, retryable: false } })
+        return
+      }
+      sendJsonWithCors(request, response, 200, {
+        ok: true,
+        value: { path: credentialStoreRoot, credential, credentials: await listCredentials(credentialStoreRoot) },
+      })
+    } catch (error) {
+      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: error.message, retryable: false } })
+    }
+    return
+  }
+  if (request.method === 'DELETE' && credentialMatch !== null) {
+    if (request.headers['x-she-local-action'] !== '1') {
+      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
+      return
+    }
+    try {
+      const id = decodeURIComponent(credentialMatch[1])
       const removed = await removeCredential(credentialStoreRoot, id)
       sendJsonWithCors(request, response, 200, {
         ok: true,

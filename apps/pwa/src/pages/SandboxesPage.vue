@@ -133,6 +133,7 @@ const sandboxDraft = ref({
   command: 'sleep infinity',
   workspaceAuthorizationId: '',
   modelProxyCredentialId: '',
+  modelProxyCredentialIds: [] as string[],
   modelProxyUpstream: 'https://api.openai.com/v1',
   modelProxyUpstreamPreset: 'openai',
   modelProxyHeaders: [{ name: '', value: '' }],
@@ -159,6 +160,10 @@ const sandboxAgentVersionChecking = ref(false)
 const selectedSandboxAgentRecipe = computed(() => sandboxAgentRecipes.value.find(item => item.id === sandboxAgentRecipeId.value))
 const selectedSandboxModelProxyCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId))
+const selectedSandboxModelProxyCredentials = computed(() =>
+  sandboxDraft.value.modelProxyCredentialIds
+    .map(id => sandboxHostCredentials.value.find(item => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => item !== undefined))
 const selectedSandboxConvertCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxConvertDraft.value.credentialId))
 
@@ -306,16 +311,22 @@ function buildConvertModelProxySpec(): NonNullable<SandboxSpec['modelProxy']> {
   const form = sandboxConvertDraft.value
   const credential = selectedSandboxConvertCredential.value
   if (credential === undefined) throw new Error('转换必须选择一个宿主 credential。请先在 Model Access 页面保存 API key。')
-  const upstream = form.upstream.trim()
+  const routeMetadata = credential.modelRoute
+  const upstream = (routeMetadata?.baseUrl ?? form.upstream).trim()
   if (!/^https?:\/\//.test(upstream)) throw new Error('model-proxy upstream 必须是 http(s) URL。')
-  const models = form.models.split(',').map(value => value.trim()).filter(value => value !== '')
+  const routeModels = routeMetadata?.allowedModels?.length
+    ? [...routeMetadata.allowedModels]
+    : (routeMetadata?.models ?? []).map(model => model.id)
+  const models = routeModels.length > 0
+    ? routeModels
+    : form.models.split(',').map(value => value.trim()).filter(value => value !== '')
   const maxRequests = Number(form.maxRequests)
   if (!Number.isSafeInteger(maxRequests) || maxRequests < 0) throw new Error('model-proxy max requests 必须是非负整数（0 表示不限制）。')
   const maxTotalTokens = Number(form.maxTotalTokens)
   if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
   const maxEstimatedCostUsd = Number(form.maxEstimatedCostUsd)
   if (!Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd < 0) throw new Error('model-proxy max estimated cost USD 必须是非负数。')
-  const upstreamHeaders: Record<string, string> = {}
+  const upstreamHeaders: Record<string, string> = { ...(routeMetadata?.upstreamHeaders ?? {}) }
   for (const header of form.headers) {
     const name = header.name.trim().toLowerCase()
     const value = header.value.trim()
@@ -339,6 +350,16 @@ function buildConvertModelProxySpec(): NonNullable<SandboxSpec['modelProxy']> {
     provider: credential.provider,
     credentialId: credential.id,
     upstreamBaseUrl: upstream,
+    routes: [{
+      id: credential.id,
+      provider: credential.provider,
+      credentialId: credential.id,
+      upstreamBaseUrl: upstream,
+      ...(models.length === 0 ? {} : { allowedModels: models }),
+      ...(Object.keys(upstreamHeaders).length === 0 ? {} : { upstreamHeaders }),
+    }],
+    defaultRouteId: credential.id,
+    ...(models[0] === undefined ? {} : { defaultModelId: models[0] }),
     ...(models.length === 0 ? {} : { allowedModels: models }),
     ...(Object.keys(upstreamHeaders).length === 0 ? {} : { upstreamHeaders }),
     ...(maxRequests === 0 ? {} : { maxRequests }),
@@ -534,6 +555,9 @@ async function loadCreateContext(): Promise<void> {
     if (sandboxDraft.value.modelProxyCredentialId === '' && credentials.value.credentials.length > 0) {
       sandboxDraft.value.modelProxyCredentialId = credentials.value.credentials[0]!.id
     }
+    if (sandboxDraft.value.modelProxyCredentialIds.length === 0 && credentials.value.credentials.length > 0) {
+      sandboxDraft.value.modelProxyCredentialIds = [credentials.value.credentials[0]!.id]
+    }
   } else {
     sandboxHostCredentials.value = []
     sandboxModelProxyCredentialError.value = credentials.reason instanceof Error ? credentials.reason.message : String(credentials.reason)
@@ -565,6 +589,52 @@ function applySandboxAgentRecipe(): void {
     command: 'sleep infinity',
     agentPreinstalled: false,
   }
+}
+
+function toggleSandboxModelProxyCredential(id: string, checked: boolean): void {
+  const current = sandboxDraft.value.modelProxyCredentialIds
+  sandboxDraft.value.modelProxyCredentialIds = checked
+    ? [...new Set([...current, id])]
+    : current.filter(item => item !== id)
+  if (sandboxDraft.value.modelProxyCredentialIds.length > 0) {
+    sandboxDraft.value.modelProxyCredentialId = sandboxDraft.value.modelProxyCredentialIds[0]!
+  }
+}
+
+function sandboxModelProxyRoutes() {
+  const credentials = [...selectedSandboxModelProxyCredentials.value]
+  if (credentials.length === 0 && sandboxDraft.value.modelProxyCredentialId !== '') {
+    const legacy = sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId)
+    if (legacy !== undefined) credentials.push(legacy)
+  }
+  if (credentials.length === 0) throw new Error('model-proxy 模式必须选择至少一个 Model Access Provider Route。')
+  const maxRequests = Number(sandboxDraft.value.modelProxyMaxRequests)
+  const maxTotalTokens = Number(sandboxDraft.value.modelProxyMaxTotalTokens)
+  const maxEstimatedCostUsd = Number(sandboxDraft.value.modelProxyMaxEstimatedCostUsd)
+  return credentials.map(credential => {
+    const route = credential.modelRoute
+    if (route?.baseUrl === undefined || route.baseUrl === '') {
+      throw new Error(`Provider Route “${credential.id}” 还没有 Base URL。请先到 Model Access 配置并刷新模型。`)
+    }
+    const catalog = route.models ?? []
+    const allowedModels = route.allowedModels === undefined || route.allowedModels.length === 0
+      ? catalog.map(model => model.id)
+      : [...route.allowedModels]
+    if (allowedModels.length === 0) {
+      throw new Error(`Provider Route “${credential.id}” 没有可用模型。请刷新模型列表或在 Model Access 手工添加。`)
+    }
+    return {
+      id: credential.id,
+      provider: credential.provider,
+      credentialId: credential.id,
+      upstreamBaseUrl: route.baseUrl,
+      allowedModels,
+      ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
+      ...(maxRequests === 0 ? {} : { maxRequests }),
+      ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
+      ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
+    }
+  })
 }
 
 async function checkSandboxAgentVersion(): Promise<void> {
@@ -886,48 +956,21 @@ async function submitSandbox(): Promise<void> {
     if (draft.command.trim() === SANDBOX_RECIPE_PLACEHOLDER) sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
     let modelProxySpec: SandboxSpec['modelProxy']
     if (effectiveNetworkMode === 'model-proxy' || effectiveNetworkMode === 'egress-proxy') {
-      const credential = selectedSandboxModelProxyCredential.value
-      if (credential === undefined) throw new Error('model-proxy 模式必须选择一个宿主 credential。请先在 Model Access 页面保存 API key。')
-      const upstream = draft.modelProxyUpstream.trim()
-      if (!/^https?:\/\//.test(upstream)) throw new Error('model-proxy upstream 必须是 http(s) URL。')
-      const models = draft.modelProxyModels.split(',').map(value => value.trim()).filter(value => value !== '')
-      const allowedPathPrefixes = draft.modelProxyAllowedPaths.split(',').map(value => value.trim()).filter(value => value !== '')
-      if (allowedPathPrefixes.some(prefix => !prefix.startsWith('/') || prefix.startsWith('//') || /[?#\u0000-\u001f]/.test(prefix))) {
-        throw new Error('credential proxy allowed path prefixes 必须是 / 开头的绝对路径')
-      }
+      const routes = sandboxModelProxyRoutes()
       const maxRequests = Number(draft.modelProxyMaxRequests)
       if (!Number.isSafeInteger(maxRequests) || maxRequests < 0) throw new Error('model-proxy max requests 必须是非负整数（0 表示不限制）。')
       const maxTotalTokens = Number(draft.modelProxyMaxTotalTokens)
       if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
       const maxEstimatedCostUsd = Number(draft.modelProxyMaxEstimatedCostUsd)
       if (!Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd < 0) throw new Error('model-proxy max estimated cost USD 必须是非负数。')
-      const upstreamHeaders: Record<string, string> = {}
-      for (const header of draft.modelProxyHeaders) {
-        const name = header.name.trim().toLowerCase()
-        const value = header.value.trim()
-        if (name === '' && value === '') continue
-        if (name === '' || value === '') throw new Error('model-proxy 请求头必须同时填写名称和值。')
-        if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/.test(name)) throw new Error(`model-proxy 请求头名称不合法：${header.name}`)
-        if (['authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'set-cookie', 'te', 'trailer', 'upgrade'].includes(name) || name.startsWith('proxy-')) {
-          throw new Error(`model-proxy 不允许覆盖请求头：${name}`)
-        }
-        if (value.length > 1_024 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`model-proxy 请求头值不合法：${name}`)
-        if (upstreamHeaders[name] !== undefined) throw new Error(`model-proxy 请求头重复：${name}`)
-        upstreamHeaders[name] = value
-      }
-      if (draft.modelProxyUpstreamPreset === 'opencode-go' && upstreamHeaders['x-opencode-session'] === undefined) {
-        throw new Error('OpenCode Go 预设需要 x-opencode-session 请求头。请填写 session id 或重新选择预设自动生成。')
-      }
-      if (draft.modelProxyAutoConfigureAgent && models.length === 0) {
-        throw new Error('自动配置 Agent provider 需要至少一个 allowed model。')
-      }
+      const first = routes[0]!
       modelProxySpec = {
-        provider: credential.provider,
-        credentialId: credential.id,
-        upstreamBaseUrl: upstream,
-        ...(allowedPathPrefixes.length === 0 ? {} : { allowedPathPrefixes }),
-        ...(models.length === 0 ? {} : { allowedModels: models }),
-        ...(Object.keys(upstreamHeaders).length === 0 ? {} : { upstreamHeaders }),
+        provider: first.provider,
+        credentialId: first.credentialId,
+        upstreamBaseUrl: first.upstreamBaseUrl,
+        routes,
+        defaultRouteId: first.id,
+        ...(first.allowedModels?.[0] === undefined ? {} : { defaultModelId: first.allowedModels[0] }),
         ...(maxRequests === 0 ? {} : { maxRequests }),
         ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
         ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
@@ -1226,7 +1269,13 @@ onBeforeUnmount(() => {
                   <option value="custom">custom</option>
                 </select>
               </label>
-              <label>Agent ID<input v-model="sandboxDraft.agentId" placeholder="opencode" /></label>
+              <label>
+                Agent ID
+                <input v-model="sandboxDraft.agentId" :disabled="selectedSandboxAgentRecipe !== undefined" :placeholder="selectedSandboxAgentRecipe ? selectedSandboxAgentRecipe.id : 'opencode'" />
+                <small v-if="selectedSandboxAgentRecipe" class="muted small-note">
+                  由 Agent recipe 固定为 <code>{{ selectedSandboxAgentRecipe.id }}</code>。真实可路由 ID 创建后为 <code>sandbox:&lt;name&gt;:&lt;runtime&gt;</code>。
+                </small>
+              </label>
               <label class="wide-label">项目 Workspace（可选）
                 <select v-model="sandboxDraft.workspaceAuthorizationId">
                   <option value="">不绑定长期项目：/workspace 使用 sandbox 临时 scratch</option>
@@ -1259,14 +1308,25 @@ onBeforeUnmount(() => {
               </label>
               <template v-if="sandboxDraft.networkMode === 'model-proxy' || sandboxDraft.networkMode === 'egress-proxy'">
                 <p v-if="sandboxDraft.networkMode === 'egress-proxy'" class="muted small-note wide-label">egress-proxy 仍允许普通出站（例如 npm/pip），但 API 请求通过 sidecar 注入宿主 credential；sandbox 只拿到 capability token。当前注入方式为 Authorization: Bearer。</p>
-                <label class="wide-label">Model proxy credential
-                  <select v-model="sandboxDraft.modelProxyCredentialId" @change="applyModelProxyCredentialPreset">
-                    <option v-if="sandboxHostCredentials.length === 0" value="">没有宿主 credential，请先到 Model Access 保存</option>
-                    <option v-for="credential in sandboxHostCredentials" :key="credential.id" :value="credential.id">
-                      {{ credential.id }} — {{ credential.provider }}{{ credential.label === undefined ? '' : ` (${credential.label})` }}
-                    </option>
-                  </select>
-                </label>
+                <div class="wide-label">
+                  <strong>Model Access Provider Routes</strong>
+                  <p v-if="sandboxHostCredentials.length === 0" class="muted small-note">没有宿主 credential，请先到 Model Access 保存 API Key 并配置 Base URL / 模型目录。</p>
+                  <label v-for="credential in sandboxHostCredentials" :key="credential.id" class="check-row">
+                    <input
+                      type="checkbox"
+                      :checked="sandboxDraft.modelProxyCredentialIds.includes(credential.id)"
+                      @change="toggleSandboxModelProxyCredential(credential.id, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span>
+                      <b>{{ credential.id }}</b> — {{ credential.provider }}{{ credential.label === undefined ? '' : ` (${credential.label})` }}
+                      <small class="muted small-note">
+                        {{ credential.modelRoute?.models?.length ?? 0 }} catalog models ·
+                        {{ credential.modelRoute?.allowedModels?.length ?? 0 }} allowed
+                        <template v-if="!credential.modelRoute?.baseUrl"> · 缺少 Base URL</template>
+                      </small>
+                    </span>
+                  </label>
+                </div>
                 <label>供应商 Base URL 预设
                   <select v-model="sandboxDraft.modelProxyUpstreamPreset" @change="applyModelProxyUpstreamPreset">
                     <option v-for="option in MODEL_PROXY_UPSTREAM_OPTIONS" :key="option.id" :value="option.id">
@@ -1293,7 +1353,7 @@ onBeforeUnmount(() => {
                   </p>
                 </div>
                 <label>允许的 API 路径前缀（逗号分隔）<input v-model="sandboxDraft.modelProxyAllowedPaths" placeholder="/v1/,/api/" /></label>
-                <label>Allowed models（逗号分隔，可选；通用 API 可留空）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
+                <label>Legacy Allowed models（仅在 Provider Route 未配置模型目录时使用）<input v-model="sandboxDraft.modelProxyModels" placeholder="gpt-5.1,gpt-5.1-mini" /></label>
                 <label>Max requests（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="0" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
@@ -1442,6 +1502,7 @@ onBeforeUnmount(() => {
                 <div>
                   <strong>{{ sandbox.name }}</strong>
                   <small>{{ sandbox.agentId }} · {{ sandbox.agentRole ?? 'unassigned' }} · {{ sandbox.networkMode }}</small>
+                  <small v-if="sandbox.agentRuntime" class="muted"><code>sandbox:{{ sandbox.name }}:{{ sandbox.agentRuntime.kind }}</code></small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>
               </div>
@@ -1461,8 +1522,15 @@ onBeforeUnmount(() => {
                   capability expiry <b>{{ new Date(sandbox.modelProxy.expiresAt).toLocaleString() }}</b>
                 </span>
                 <span v-if="sandbox.modelProxy?.provider">provider <b>{{ sandbox.modelProxy.provider }}</b></span>
+                <span v-if="sandbox.modelProxy?.routes">routes <b>{{ sandbox.modelProxy.routes.length }}</b></span>
                 <span v-if="sandbox.modelProxy?.agentConfig">agent config <b>{{ sandbox.modelProxy.agentConfig.status }}</b></span>
               </div>
+              <p v-if="sandbox.modelProxy?.routes" class="muted small-note">
+                Provider Routes:
+                <span v-for="route in sandbox.modelProxy.routes" :key="route.id" class="pill pill-muted" style="margin-right: 0.35rem;">
+                  {{ route.id }} · {{ route.provider }} · {{ route.allowedModels?.length ?? 0 }} models
+                </span>
+              </p>
               <p v-if="sandbox.modelProxy?.agentConfig" class="muted small-note">
                 Agent provider config: <b>{{ sandbox.modelProxy.agentConfig.agentKind }}</b>
                 · {{ sandbox.modelProxy.agentConfig.status }}

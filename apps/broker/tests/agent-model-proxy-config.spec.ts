@@ -395,4 +395,47 @@ describe('agent model proxy config writers', () => {
     })
     expect(JSON.stringify(parsed)).not.toContain('sk-')
   })
+
+  it('writes multiple dsh providers and a provider-specific default for multi-route sandboxes', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'dsh',
+      endpoint: 'http://unused/v1',
+      routes: [
+        { id: 'openai-main', provider: 'openai', endpoint: 'http://she-proxy:8080/__she/routes/openai-main/v1', allowedModels: ['gpt-5.1', 'gpt-5.1-mini'] },
+        { id: 'deepseek-main', provider: 'deepseek', endpoint: 'http://she-proxy:8080/__she/routes/deepseek-main/v1', allowedModels: ['deepseek-chat'] },
+      ],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'dsh' })
+    const parsed = parseYaml(await readFile(join(root, '.dsh', 'profiles', 'web', 'cordis.patch.yml'), 'utf8')) as any[]
+    const llm = parsed.find(entry => entry.id === 'llm-pi-ai')
+    expect(Object.keys(llm.config.providers)).toEqual(expect.arrayContaining(['she-proxy-openai-main', 'she-proxy-deepseek-main']))
+    expect(llm.config.providers['she-proxy-openai-main'].models).toEqual([
+      { id: 'gpt-5.1', name: 'gpt-5.1' },
+      { id: 'gpt-5.1-mini', name: 'gpt-5.1-mini' },
+    ])
+    expect(parsed.find(entry => entry.id === 'agent-default-model')).toMatchObject({
+      config: { provider: 'she-proxy-openai-main', model: 'gpt-5.1' },
+    })
+  })
+
+  it('writes multiple OpenCode providers for multi-route sandboxes', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'opencode',
+      endpoint: 'http://unused/v1',
+      routes: [
+        { id: 'openai-main', provider: 'openai', endpoint: 'http://she-proxy:8080/__she/routes/openai-main/v1', allowedModels: ['gpt-5.1'] },
+        { id: 'deepseek-main', provider: 'deepseek', endpoint: 'http://she-proxy:8080/__she/routes/deepseek-main/v1', allowedModels: ['deepseek-chat'] },
+      ],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'opencode' })
+    const parsed = JSON.parse(stripJsoncForTest(await readFile(join(root, '.config', 'opencode', 'opencode.jsonc'), 'utf8'))) as any
+    expect(parsed.model).toBe('she-proxy-openai-main/gpt-5.1')
+    expect(parsed.providers['she-proxy-openai-main'].settings.baseURL).toBe('http://she-proxy:8080/__she/routes/openai-main/v1')
+    expect(parsed.providers['she-proxy-deepseek-main'].models).toHaveProperty('deepseek-chat')
+  })
+
 })

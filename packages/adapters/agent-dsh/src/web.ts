@@ -226,7 +226,11 @@ export class DshWebClient {
     for (const item of data.models ?? []) {
       if (typeof item.id !== 'string' || item.id === '') continue
       const provider = typeof item.provider === 'string' && item.provider !== '' ? item.provider : item.id
+      const routeId = provider.startsWith('she-proxy-')
+        ? provider.slice('she-proxy-'.length)
+        : undefined
       models.push({
+        ...(routeId === undefined ? {} : { routeId }),
         providerId: provider,
         modelId: item.id,
         variants: [],
@@ -257,6 +261,17 @@ export class DshWebClient {
       throw new DshWebError('unavailable', 'dsh-web-service did not return a session id')
     }
     return { id: data.sessionId, ...(input.title === undefined ? {} : { title: input.title }) }
+  }
+
+  async updateSessionModel(sessionId: string, model: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string }): Promise<void> {
+    await this.json(`/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        provider: model.provider,
+        model: model.model,
+        ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
+      }),
+    })
   }
 
   async getSession(sessionId: string): Promise<DshWebSession> {
@@ -572,6 +587,14 @@ export class DshWebAgentAdapter implements AgentAdapter {
 
   async cancel(sessionId: string, _reason?: string): Promise<void> {
     await this.client.cancel(sessionId)
+  }
+
+  async selectModel(sessionId: string, model: import('@she/protocol').AgentModelRef): Promise<void> {
+    await this.client.updateSessionModel(sessionId, {
+      provider: model.providerId,
+      model: model.modelId,
+      ...((model.effort ?? model.variant) === undefined ? {} : { reasoningEffort: model.effort ?? model.variant }),
+    })
   }
 
   async status(sessionId: string): Promise<AgentSessionStatus> {

@@ -309,10 +309,14 @@ export interface RetryTaskRequest {
 
 
 export interface AgentModelOptionView {
+  /** Credential/provider route selected in SHE. Optional for legacy adapters. */
+  readonly routeId?: string
   readonly providerId: string
   readonly modelId: string
   readonly name?: string
   readonly variants: readonly string[]
+  /** Supported reasoning/effort levels for this model. */
+  readonly efforts?: readonly string[]
 }
 
 export interface AgentDiagnosticCheckView {
@@ -424,11 +428,25 @@ export interface UpdateScheduleRequest {
 }
 
 
+export interface ModelCatalogEntryView {
+  readonly id: string
+  readonly name?: string
+  readonly efforts?: readonly string[]
+}
+
+export interface ModelRouteMetadataView {
+  readonly baseUrl?: string
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
+  readonly models?: readonly ModelCatalogEntryView[]
+  readonly allowedModels?: readonly string[]
+}
+
 export interface ModelCredentialMetadataView {
   readonly id: string
   readonly provider: string
   readonly label?: string
   readonly backend: 'file'
+  readonly modelRoute?: ModelRouteMetadataView
   readonly createdAt: number
   readonly updatedAt: number
 }

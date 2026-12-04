@@ -557,10 +557,13 @@ describe('sandbox broker service', () => {
       ttlMs: 2_592_000_000,
     }])
     const sidecar = docker.sidecars.get('she-sbx-auto-proxy-model-proxy')
-    expect(sidecar?.capabilityTokenFile).toBe(join(dir, 'sandboxes', 'sbx-auto-proxy', 'model-proxy', 'token'))
-    const tokenFile = sidecar?.capabilityTokenFile
-    expect(tokenFile).toBeDefined()
-    expect(await readFile(tokenFile!, 'utf8')).toBe('she-cap-opaque-secret\n')
+    expect(sidecar?.capabilityRoutesFile).toBe(join(dir, 'sandboxes', 'sbx-auto-proxy', 'model-proxy', 'routes.json'))
+    const tokenFile = join(dir, 'sandboxes', 'sbx-auto-proxy', 'model-proxy', 'token')
+    expect(await readFile(tokenFile, 'utf8')).toBe('she-cap-opaque-secret\n')
+    expect(JSON.parse(await readFile(sidecar!.capabilityRoutesFile!, 'utf8'))).toEqual({
+      schema: 1,
+      routes: { default: 'she-cap-opaque-secret' },
+    })
     expect(docker.containers.get('she-sbx-auto-proxy')?.environment).toMatchObject({
       SHE_MODEL_PROXY_BASE_URL: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
       SHE_MODEL_PROXY_API_KEY: 'she-sidecar-managed',
@@ -574,7 +577,7 @@ describe('sandbox broker service', () => {
     const bindingPath = join(dir, 'sandboxes', 'sbx-auto-proxy', 'home', '.config', 'she', 'model-proxy.json')
     const bindingText = await readFile(bindingPath, 'utf8')
     expect(JSON.parse(bindingText)).toMatchObject({
-      endpoint: 'http://she-sbx-auto-proxy-model-proxy:8080/v1',
+      endpoint: 'http://she-sbx-auto-proxy-model-proxy:8080/__she/routes/default/v1',
       apiKey: 'she-sidecar-managed',
       capabilityId: 'cap-fake-1',
       provider: 'openai',
@@ -583,7 +586,7 @@ describe('sandbox broker service', () => {
     expect(bindingText).not.toContain('she-cap-opaque-secret')
     const openCodeConfigPath = join(dir, 'sandboxes', 'sbx-auto-proxy', 'home', '.config', 'opencode', 'opencode.jsonc')
     const openCodeConfig = await readFile(openCodeConfigPath, 'utf8')
-    expect(openCodeConfig).toContain('http://she-sbx-auto-proxy-model-proxy:8080/v1')
+    expect(openCodeConfig).toContain('http://she-sbx-auto-proxy-model-proxy:8080/__she/routes/default/v1')
     expect(openCodeConfig).toContain('SHE_MODEL_PROXY_API_KEY')
     expect(openCodeConfig).not.toContain('she-cap-opaque-secret')
     const registryText = await readFile(join(dir, 'broker', 'registry.json'), 'utf8')
@@ -776,7 +779,7 @@ describe('sandbox broker service', () => {
     expect(container?.publishedPorts).toEqual([4096])
     expect(docker.sidecars.get('she-sbx-convert-model-proxy')).toMatchObject({
       networkName: 'she-sbx-convert',
-      capabilityTokenFile: join(dir, 'sandboxes', 'sbx-convert', 'model-proxy', 'token'),
+      capabilityRoutesFile: join(dir, 'sandboxes', 'sbx-convert', 'model-proxy', 'routes.json'),
     })
     expect(await readFile(homeFile, 'utf8')).toBe('preserved\n')
     expect(await readFile(join(dir, 'sandboxes', 'sbx-convert', 'model-proxy', 'token'), 'utf8')).toBe('she-cap-opaque-secret\n')
@@ -899,7 +902,7 @@ describe('sandbox broker service', () => {
     expect(modelProxyProvisioner.revoked).toEqual([])
     expect(docker.sidecars.get('she-sbx-recreate-proxy-model-proxy')).toMatchObject({
       networkName: 'she-sbx-recreate-proxy',
-      capabilityTokenFile: tokenPath,
+      capabilityRoutesFile: join(dir, 'sandboxes', 'sbx-recreate-proxy', 'model-proxy', 'routes.json'),
     })
   })
 
@@ -1321,6 +1324,59 @@ describe('sandbox broker service', () => {
     expect(created.agentRuntime).toMatchObject({ kind: 'qwen-code', mode: 'command', state: 'running' })
     expect(created.agentRuntime?.endpoint).toBeUndefined()
     expect(docker.calls.some(call => call.startsWith('exec:'))).toBe(false)
+  })
+
+
+  it('provisions multiple credential routes through one sidecar and writes multi-provider config', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+    const created = await service.create(sandboxSpec('sbx-multi-route', {
+      networkMode: 'model-proxy',
+      agentId: 'opencode',
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096 },
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        routes: [
+          {
+            id: 'openai-main',
+            provider: 'openai',
+            credentialId: 'openai-main',
+            upstreamBaseUrl: 'https://api.openai.com',
+            allowedModels: ['gpt-5.1'],
+          },
+          {
+            id: 'deepseek-main',
+            provider: 'deepseek',
+            credentialId: 'deepseek-main',
+            upstreamBaseUrl: 'https://api.deepseek.com',
+            allowedModels: ['deepseek-chat'],
+          },
+        ],
+      },
+    }))
+    expect(created.modelProxy?.routes).toHaveLength(2)
+    expect(created.modelProxy?.routes?.map(route => route.id)).toEqual(['openai-main', 'deepseek-main'])
+    expect(modelProxyProvisioner.issued.map(item => item.provider)).toEqual(['openai', 'deepseek'])
+    const sidecar = docker.sidecars.get('she-sbx-multi-route-model-proxy')
+    expect(sidecar?.capabilityRoutesFile).toBe(join(dir, 'sandboxes', 'sbx-multi-route', 'model-proxy', 'routes.json'))
+    expect(JSON.parse(await readFile(sidecar!.capabilityRoutesFile!, 'utf8'))).toEqual({
+      schema: 1,
+      routes: { 'openai-main': 'she-cap-opaque-secret', 'deepseek-main': 'she-cap-reissued-2' },
+    })
+    const openCodeConfig = await readFile(join(dir, 'sandboxes', 'sbx-multi-route', 'home', '.config', 'opencode', 'opencode.jsonc'), 'utf8')
+    expect(openCodeConfig).toContain('she-proxy-openai-main')
+    expect(openCodeConfig).toContain('she-proxy-deepseek-main')
+    expect(openCodeConfig).toContain('/__she/routes/openai-main/v1')
+    expect(openCodeConfig).toContain('/__she/routes/deepseek-main/v1')
   })
 
 })
