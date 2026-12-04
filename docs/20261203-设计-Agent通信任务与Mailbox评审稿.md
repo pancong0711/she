@@ -461,3 +461,16 @@ Secretary A
 - [ ] “worker report 必须 taskId 且 input-required 仍属任务执行”通过
 - [ ] “secretary 之间只做 coordination”通过
 - [ ] 可以进入 Slice 1 实现
+
+## 13. 后续设计
+
+Secretary/Worker Group 与公共 Worker 池的补充设计见：
+
+- `docs/20261204-设计-Agent2Agent通信-AgentGroup与公共Worker池.md`
+
+该文档补充了：
+
+- SecretaryGroup / WorkerGroup 的一等模型；
+- WorkerGroup 作为 Task 的单一 Worker 选择目标；
+- 公共 Worker 池的 Grant、容量、隔离和用户显式 opt-in；
+- Group 不创建第二套 Agent/Task/Message 的边界。
