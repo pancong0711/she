@@ -4,6 +4,10 @@ export interface ConnectorBinaryVersionState {
   readonly installed?: boolean
   readonly feishuVersion?: string | null
   readonly dingtalkVersion?: string | null
+  /** Actual resolved @she/client version used by the connector process. */
+  readonly sheClientVersion?: string | null
+  /** SHE-verified @she/client version required by the connector. */
+  readonly sheClientTargetVersion?: string | null
 }
 
 function parseVersion(value: string): number[] {
@@ -32,6 +36,9 @@ export function connectorInstallNeedsUpdate(
   const dingtalk = state.dingtalkVersion ?? undefined
   if (feishu === undefined || dingtalk === undefined) return true
   if (feishu !== dingtalk) return true
+  const client = state.sheClientVersion ?? undefined
+  const clientTarget = state.sheClientTargetVersion ?? undefined
+  if (clientTarget !== undefined && clientTarget !== '' && client !== clientTarget) return true
   return connectorVersionIsOlder(feishu, targetVersion)
 }
 
@@ -44,6 +51,11 @@ export function connectorInstallStatusLabel(input: {
   const target = input.targetVersion ?? input.upstreamVersion ?? undefined
   if (connectorInstallNeedsUpdate(input.state, target)) {
     if (input.state.installed !== true) return target === undefined ? '未安装' : `未安装；将安装 ${target}`
+    if (input.state.sheClientTargetVersion !== undefined
+      && input.state.sheClientTargetVersion !== ''
+      && input.state.sheClientVersion !== input.state.sheClientTargetVersion) {
+      return `@she/client ${input.state.sheClientVersion ?? 'unknown'} / 目标 ${input.state.sheClientTargetVersion}，需要重新安装`
+    }
     return target === undefined ? '需要更新' : `有新版本可更新到 ${target}`
   }
   if (input.upstreamStatus === 'newer_unverified' && input.upstreamVersion !== null && input.upstreamVersion !== undefined) {

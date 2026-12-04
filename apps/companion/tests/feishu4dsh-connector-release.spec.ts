@@ -9,6 +9,7 @@ import {
   connectorVersionFromReleaseTag,
   evaluateFeishu4dshLatestRelease,
   npmGlobalPackageJsonCandidates,
+  npmResolvedPackageJsonCandidates,
   resolveFeishu4dshConnectorRelease,
   verifyFeishu4dshConnectorAsset,
 } from '../feishu4dsh-connector-release.mjs'
@@ -50,6 +51,16 @@ describe('feishu4dsh standalone connector releases', () => {
     }
     expect(verifyFeishu4dshConnectorAsset(bytes, asset)).toBe(asset.sha256)
     expect(() => verifyFeishu4dshConnectorAsset(Buffer.from('tampered'), asset)).toThrow(/SHA-256 mismatch/)
+  })
+
+  it('checks a connector-local @she/client before the hoisted copy', () => {
+    expect(npmResolvedPackageJsonCandidates('/home/me/.she/tools/feishu4dsh/0.26.0', 'feishu4dsh', '@she/client')).toEqual([
+      '/home/me/.she/tools/feishu4dsh/0.26.0/lib/node_modules/feishu4dsh/node_modules/@she/client/package.json',
+      '/home/me/.she/tools/feishu4dsh/0.26.0/lib/node_modules/@she/client/package.json',
+      '/home/me/.she/tools/feishu4dsh/0.26.0/node_modules/feishu4dsh/node_modules/@she/client/package.json',
+      '/home/me/.she/tools/feishu4dsh/0.26.0/node_modules/@she/client/package.json',
+    ])
+    expect(npmResolvedPackageJsonCandidates('', 'feishu4dsh', '@she/client')).toEqual([])
   })
 
   it('finds @she/client package metadata in POSIX and Windows npm global layouts', () => {

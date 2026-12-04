@@ -11,6 +11,7 @@ import type {
   SandboxView,
 } from '../api'
 import { MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider, upstreamPresetForUrl } from '../model-proxy-presets'
+import { hasMultipleProviderRoutes, providerRouteAssignment } from '../model-route-assignment'
 import {
   assignSandboxModelProxyCredential,
   deleteHostCredential,
@@ -51,7 +52,7 @@ const manualModelId = ref('')
 const modelRouteDraft = ref<{
   baseUrl: string
   upstreamPreset: string
-  headers: Array<{ name: string; value: string }>
+  headers: Array<{ name: string; value: string; managed?: boolean }>
   models: HostCredentialModelEntry[]
   allowedModels: string[]
 }>({ baseUrl: '', upstreamPreset: 'custom', headers: [], models: [], allowedModels: [] })
@@ -94,18 +95,39 @@ function auditLabel(type: string): string {
   }
 }
 
-function headerRows(headers: Readonly<Record<string, string>> | undefined): Array<{ name: string; value: string }> {
-  return Object.entries(headers ?? {}).map(([name, value]) => ({ name, value }))
+function headerRows(headers: Readonly<Record<string, string>> | undefined): Array<{ name: string; value: string; managed?: boolean }> {
+  return Object.entries(headers ?? {}).map(([name, value]) => ({
+    name,
+    value,
+    ...(name.trim().toLowerCase() === 'x-opencode-session' ? { managed: true } : {}),
+  }))
+}
+
+function isOpenCodeGoBaseUrl(url: string): boolean {
+  return upstreamPresetForUrl(url.trim())?.id === 'opencode-go'
 }
 
 function ensureOpenCodeGoSessionHeader(): void {
   const headers = [...modelRouteDraft.value.headers]
-  if (headers.some(header => header.name.trim().toLowerCase() === 'x-opencode-session' && header.value.trim() !== '')) return
+  const existing = headers.find(header => header.name.trim().toLowerCase() === 'x-opencode-session')
+  if (existing !== undefined) {
+    if (existing.value.trim() === '' || existing.value.trim().toLowerCase() === 'x-opencode-session') {
+      existing.value = crypto.randomUUID()
+    }
+    existing.managed = true
+    modelRouteDraft.value.headers = headers
+    return
+  }
   const empty = headers.find(header => header.name.trim() === '' && header.value.trim() === '')
-  const next = { name: 'x-opencode-session', value: crypto.randomUUID() }
+  const next = { name: 'x-opencode-session', value: crypto.randomUUID(), managed: true }
   if (empty === undefined) headers.push(next)
   else Object.assign(empty, next)
   modelRouteDraft.value.headers = headers
+}
+
+function regenerateOpenCodeGoSessionHeader(header: { name: string; value: string; managed?: boolean }): void {
+  header.value = crypto.randomUUID()
+  header.managed = true
 }
 
 function applyModelRouteUpstreamPreset(): void {
@@ -141,7 +163,7 @@ function openModelRouteEditor(credential: HostCredentialMetadata): void {
     models: [...(credential.modelRoute?.models ?? [])],
     allowedModels: [...(credential.modelRoute?.allowedModels ?? [])],
   }
-  if (modelRouteDraft.value.baseUrl === '' && preset?.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
+  if (preset?.id === 'opencode-go' || isOpenCodeGoBaseUrl(modelRouteDraft.value.baseUrl)) ensureOpenCodeGoSessionHeader()
   manualModelId.value = ''
   error.value = ''
   message.value = ''
@@ -156,6 +178,13 @@ function modelRouteInput(): HostCredentialModelRoute {
     if (name === '' || value === '') throw new Error('请求头必须同时填写名称和值。')
     headers[name] = value
   }
+  const baseUrl = modelRouteDraft.value.baseUrl.trim()
+  if (isOpenCodeGoBaseUrl(baseUrl)) {
+    const current = headers['x-opencode-session']
+    if (current === undefined || current.trim() === '' || current.trim().toLowerCase() === 'x-opencode-session') {
+      headers['x-opencode-session'] = crypto.randomUUID()
+    }
+  }
   const models = [...new Map(modelRouteDraft.value.models.map(model => [model.id, model])).values()]
   const allowed = [...new Set(modelRouteDraft.value.allowedModels.filter(id => models.some(model => model.id === id)))]
   return {
@@ -166,6 +195,29 @@ function modelRouteInput(): HostCredentialModelRoute {
   }
 }
 
+async function syncAssignedProviderRoutes(credential: HostCredentialMetadata): Promise<{ readonly synced: number; readonly errors: readonly string[] }> {
+  const sandboxByName = new Map(sandboxes.value.map(sandbox => [sandbox.name, sandbox]))
+  const assigned = capabilities.value.filter(capability => {
+    const sandbox = sandboxByName.get(capability.sandboxName)
+    // Multi-route assignments have one capability per route and must be
+    // edited through the sandbox conversion/configuration flow, not by
+    // rebinding every listed capability to this single credential.
+    return capability.credentialId === credential.id && !hasMultipleProviderRoutes(sandbox?.modelProxy?.routes)
+  })
+  const errors: string[] = []
+  let synced = 0
+  for (const capability of assigned) {
+    try {
+      await assignSandboxModelProxyCredential(capability.sandboxName, providerRouteAssignment(credential))
+      synced += 1
+    } catch (cause) {
+      errors.push(`${capability.sandboxName}: ${cause instanceof Error ? cause.message : String(cause)}`)
+    }
+  }
+  if (synced > 0) await refresh()
+  return { synced, errors }
+}
+
 async function saveModelRoute(credential: HostCredentialMetadata): Promise<void> {
   if (modelRouteSaving.value !== '') return
   modelRouteSaving.value = credential.id
@@ -173,7 +225,15 @@ async function saveModelRoute(credential: HostCredentialMetadata): Promise<void>
   message.value = ''
   try {
     credentials.value = await updateHostCredential(credential.id, { modelRoute: modelRouteInput() })
-    message.value = `Provider Route “${credential.id}” 的模型目录已保存。`
+    const saved = credentials.value.credentials.find(item => item.id === credential.id)
+    const sync = saved === undefined
+      ? { synced: 0, errors: [] as readonly string[] }
+      : await syncAssignedProviderRoutes(saved)
+    message.value = `Provider Route “${credential.id}” 的模型目录已保存`
+      + (sync.synced > 0 ? `，已同步 ${String(sync.synced)} 个已分配 sandbox 的 capability。` : '。')
+    if (sync.errors.length > 0) {
+      error.value = `Provider Route 已保存，但以下 sandbox 同步失败：${sync.errors.join('；')}`
+    }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -206,7 +266,14 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
         allowedModels: [...(next.credential.modelRoute.allowedModels ?? [])],
       }
     }
-    message.value = `已从上游刷新 ${String(next.credential?.modelRoute?.models?.length ?? 0)} 个模型。`
+    const sync = next.credential === undefined
+      ? { synced: 0, errors: [] as readonly string[] }
+      : await syncAssignedProviderRoutes(next.credential)
+    message.value = `已从上游刷新 ${String(next.credential?.modelRoute?.models?.length ?? 0)} 个模型`
+      + (sync.synced > 0 ? `，已同步 ${String(sync.synced)} 个已分配 sandbox。` : '。')
+    if (sync.errors.length > 0) {
+      error.value = `模型已刷新，但以下 sandbox 同步失败：${sync.errors.join('；')}`
+    }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -408,24 +475,11 @@ async function changeAssignment(credential: HostCredentialMetadata, sandbox: San
     await refresh()
     return
   }
-  if (capability?.credentialId === credential.id) return
   assigning.value = `${credential.id}:${sandbox.name}`
   error.value = ''
   message.value = ''
   try {
-    await assignSandboxModelProxyCredential(sandbox.name, capability === undefined
-      ? { provider: credential.provider, credentialId: credential.id }
-      : {
-          provider: credential.provider,
-          credentialId: credential.id,
-          upstreamBaseUrl: capability.upstreamBaseUrl,
-          ...(capability.allowedModels === undefined ? {} : { allowedModels: capability.allowedModels }),
-          ...(capability.upstreamHeaders === undefined ? {} : { upstreamHeaders: capability.upstreamHeaders }),
-          ...(capability.maxRequests === undefined ? {} : { maxRequests: capability.maxRequests }),
-          ...(capability.maxRequestBytes === undefined ? {} : { maxRequestBytes: capability.maxRequestBytes }),
-          ...(capability.maxTotalTokens === undefined ? {} : { maxTotalTokens: capability.maxTotalTokens }),
-          ...(capability.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: capability.maxEstimatedCostUsd }),
-        })
+    await assignSandboxModelProxyCredential(sandbox.name, providerRouteAssignment(credential))
     message.value = `API key “${credential.id}” 已分配给 ${sandbox.name}（${sandbox.agentId}）。opaque capability 与 sidecar token 保持不变。`
     await refresh()
     await refreshAudit()
@@ -530,14 +584,20 @@ onMounted(() => {
               <div>
                 <strong>上游请求头（非 secret）</strong>
                 <div v-for="(header, index) in modelRouteDraft.headers" :key="index" class="job-actions" style="margin-top: 0.35rem;">
-                  <input v-model="header.name" list="model-route-header-names" placeholder="x-opencode-session" style="flex: 1 1 180px;" />
-                  <input v-model="header.value" placeholder="请求头值" style="flex: 1 1 240px;" />
-                  <button class="secondary" type="button" @click="removeModelRouteHeader(index)">移除</button>
+                  <input v-model="header.name" list="model-route-header-names" :disabled="header.managed === true" placeholder="请求头名称，例如 x-opencode-session" style="flex: 1 1 180px;" />
+                  <input v-model="header.value" :disabled="header.managed === true" placeholder="自动生成" style="flex: 1 1 240px;" />
+                  <span v-if="header.managed" class="muted small-note">自动生成</span>
+                  <button v-if="header.managed" class="secondary" type="button" @click="regenerateOpenCodeGoSessionHeader(header)">重新生成</button>
+                  <button v-else class="secondary" type="button" @click="removeModelRouteHeader(index)">移除</button>
                 </div>
                 <datalist id="model-route-header-names">
                   <option v-for="name in MODEL_PROXY_HEADER_NAMES" :key="name" :value="name" />
                 </datalist>
                 <button class="secondary" type="button" style="margin-top: 0.35rem;" @click="addModelRouteHeader">添加请求头</button>
+                <p class="muted small-note">
+                  OpenCode Go 的 <code>x-opencode-session</code> 由 SHE 自动生成并维护，不需要手工填写；
+                  只有其他 provider 的自定义请求头才需要编辑。若旧配置把 header 名称误填进 value，保存时会自动修复。
+                </p>
               </div>
               <div class="job-actions">
                 <input v-model="manualModelId" placeholder="手动填写模型 ID" />
@@ -580,7 +640,7 @@ onMounted(() => {
             </p>
             <label v-for="sandbox in proxySandboxes" :key="sandbox.name" class="assignment-row">
               <input
-                v-if="sandbox.modelProxy?.routes === undefined"
+                v-if="!hasMultipleProviderRoutes(sandbox.modelProxy?.routes)"
                 type="checkbox"
                 :checked="isAssigned(credential, sandbox)"
                 :disabled="assigning !== '' || (capabilityFor(sandbox) === undefined && sandbox.modelProxy?.detached !== true)"
@@ -588,8 +648,8 @@ onMounted(() => {
               />
               <span>
                 <b>{{ sandboxAssignmentLabel(sandbox) }}</b>
-                <small v-if="sandbox.modelProxy?.routes !== undefined">
-                  已配置 {{ sandbox.modelProxy.routes.length }} 个 Provider Routes；请在 Sandbox 创建/转换流程中管理绑定。
+                <small v-if="hasMultipleProviderRoutes(sandbox.modelProxy?.routes)">
+                  已配置 {{ sandbox.modelProxy?.routes?.length ?? 0 }} 个 Provider Routes；请在 Sandbox 创建/转换流程中管理绑定。
                 </small>
                 <small v-else>{{ capabilityUsage(capabilityFor(sandbox)) }}<template v-if="sandbox.modelProxy?.detached"> · detached；勾选一条 key 可重新签发 capability</template></small>
               </span>

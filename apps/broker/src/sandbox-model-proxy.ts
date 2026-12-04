@@ -11,6 +11,27 @@ export function modelProxyContainerName(sandboxName: string): string {
   return `she-${sandboxName}-model-proxy`
 }
 
+/**
+ * Docker label recording the host model-proxy socket identity mounted into the
+ * sidecar. A bind mount pins the socket inode: when the control plane restarts,
+ * the old sidecar keeps a dead mount even though the host path exists again.
+ * The broker compares this label with the current socket inode and recreates
+ * stale sidecars before sandbox model calls fail with 502s.
+ */
+export const MODEL_PROXY_SOCKET_ID_LABEL = 'she.model-proxy-socket-id'
+
+export async function modelProxySocketIdentity(path: string): Promise<string | undefined> {
+  try {
+    const info = await lstat(path)
+    if (info.isSymbolicLink() || !info.isSocket()) return undefined
+    // `ino` can be reused immediately after unlink. Include ctime so a socket
+    // recreated by the control plane is still detected as a new mount target.
+    return `${String(info.dev)}:${String(info.ino)}:${String(info.ctimeMs)}`
+  } catch {
+    return undefined
+  }
+}
+
 /** Credential proxy modes share the same sidecar, capability and UDS plumbing. */
 export function isCredentialProxyMode(mode: string): boolean {
   return mode === 'model-proxy' || mode === 'egress-proxy'
@@ -156,6 +177,31 @@ export function modelProxyEndpoint(sandboxName: string, port = 8080, upstreamBas
   return `http://${modelProxyContainerName(sandboxName)}:${String(port)}${modelProxyAgentPath(upstreamBaseUrl)}`
 }
 
+function assertUpstreamHeaders(
+  headers: Readonly<Record<string, string>> | undefined,
+  label: string,
+): void {
+  if (headers !== undefined) {
+    const entries = Object.entries(headers)
+    if (entries.length === 0 || entries.length > 16) {
+      throw new BrokerError('invalid_request', `${label}.upstreamHeaders must contain 1-16 headers`)
+    }
+    for (const [name, value] of entries) {
+      if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/i.test(name.trim())) {
+        throw new BrokerError('invalid_request', `${label}.upstreamHeaders has an invalid name: ${name}`)
+      }
+      const normalized = name.trim().toLowerCase()
+      if (['authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'set-cookie', 'te', 'trailer', 'upgrade'].includes(normalized)
+        || normalized.startsWith('proxy-')) {
+        throw new BrokerError('invalid_request', `${label}.upstreamHeaders must not override ${normalized}`)
+      }
+      if (typeof value !== 'string' || value.length === 0 || value.length > 1_024 || /[\u0000-\u001f\u007f]/.test(value)) {
+        throw new BrokerError('invalid_request', `${label}.upstreamHeaders value is invalid: ${name}`)
+      }
+    }
+  }
+}
+
 export function assertModelProxySpec(spec: SandboxSpec): void {
   const modelProxy = spec.modelProxy
   if (modelProxy === undefined) return
@@ -179,6 +225,7 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
       if (upstream.protocol !== 'https:' && upstream.protocol !== 'http:') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must be http(s)`)
       if (upstream.username !== '' || upstream.password !== '') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must not contain userinfo`)
       if (upstream.search !== '' || upstream.hash !== '') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must not contain query or fragment`)
+      assertUpstreamHeaders(route.upstreamHeaders, label)
       if (route.allowedModels !== undefined && route.allowedModels.length === 0) throw new BrokerError('invalid_request', `${label}.allowedModels must not be empty when provided`)
     }
     if (modelProxy.defaultRouteId !== undefined && !routeIds.has(modelProxy.defaultRouteId)) {
@@ -236,25 +283,7 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
       throw new BrokerError('invalid_request', 'modelProxy.allowedModels entries are invalid')
     }
   }
-  if (modelProxy.upstreamHeaders !== undefined) {
-    const entries = Object.entries(modelProxy.upstreamHeaders)
-    if (entries.length === 0 || entries.length > 16) {
-      throw new BrokerError('invalid_request', 'modelProxy.upstreamHeaders must contain 1-16 headers')
-    }
-    for (const [name, value] of entries) {
-      if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/i.test(name.trim())) {
-        throw new BrokerError('invalid_request', `modelProxy.upstreamHeaders has an invalid name: ${name}`)
-      }
-      const normalized = name.trim().toLowerCase()
-      if (['authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'set-cookie', 'te', 'trailer', 'upgrade'].includes(normalized)
-        || normalized.startsWith('proxy-')) {
-        throw new BrokerError('invalid_request', `modelProxy.upstreamHeaders must not override ${normalized}`)
-      }
-      if (typeof value !== 'string' || value.length === 0 || value.length > 1_024 || /[\u0000-\u001f\u007f]/.test(value)) {
-        throw new BrokerError('invalid_request', `modelProxy.upstreamHeaders value is invalid: ${name}`)
-      }
-    }
-  }
+  assertUpstreamHeaders(modelProxy.upstreamHeaders, 'modelProxy')
 }
 
 export async function assertModelProxySocket(path: string): Promise<void> {

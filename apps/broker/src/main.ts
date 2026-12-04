@@ -165,8 +165,30 @@ async function main(): Promise<void> {
   process.stdout.write(`she-broker listening on ${config.socketPath}\n`)
   process.stdout.write(`sandbox data root: ${config.dataRoot}\n`)
 
+  let reconcilingModelProxies = false
+  const modelProxyReconcileTimer = setInterval(() => {
+    if (reconcilingModelProxies) return
+    reconcilingModelProxies = true
+    void service.reconcileModelProxySidecars('broker-supervisor')
+      .then(results => {
+        for (const result of results) {
+          if (result.action !== undefined) {
+            process.stdout.write(`she-broker model-proxy reconcile ${result.name}: ${result.action}\n`)
+          } else if (result.error !== undefined) {
+            process.stderr.write(`she-broker model-proxy reconcile ${result.name} failed: ${result.error}\n`)
+          }
+        }
+      })
+      .catch(error => {
+        process.stderr.write(`she-broker model-proxy supervisor failed: ${error instanceof Error ? error.message : String(error)}\n`)
+      })
+      .finally(() => { reconcilingModelProxies = false })
+  }, 5_000)
+  modelProxyReconcileTimer.unref()
+
   const shutdown = async (signal: string) => {
     process.stdout.write(`she-broker shutting down (${signal})\n`)
+    clearInterval(modelProxyReconcileTimer)
     await server.close()
     process.exit(0)
   }

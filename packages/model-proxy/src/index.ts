@@ -898,6 +898,33 @@ async function readBody(request: IncomingMessage, maxBytes = 8 * 1024 * 1024): P
   return Buffer.concat(chunks)
 }
 
+function isOpenCodeGoCapability(capability: ModelProxyCapability): boolean {
+  if (capability.provider.trim().toLowerCase() === 'opencode-go') return true
+  try {
+    const upstream = new URL(capability.upstreamBaseUrl)
+    return upstream.hostname === 'opencode.ai'
+      && (upstream.pathname === '/inference/go' || upstream.pathname.startsWith('/inference/go/'))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Existing capabilities created before the OpenCode Go session-header repair
+ * still need to work after a Core upgrade. Add a stable capability-scoped
+ * session id at forward time when route metadata has not been rebound yet.
+ */
+function effectiveUpstreamHeaders(capability: ModelProxyCapability): Readonly<Record<string, string>> | undefined {
+  const headers = { ...(capability.upstreamHeaders ?? {}) }
+  const session = headers['x-opencode-session']
+  if (isOpenCodeGoCapability(capability)
+    && (session === undefined || session.trim().toLowerCase() === 'x-opencode-session')) {
+    const hex = createHash('sha256').update(`${capability.id}\u0000${capability.upstreamBaseUrl}`).digest('hex')
+    headers['x-opencode-session'] = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+  }
+  return Object.keys(headers).length === 0 ? undefined : headers
+}
+
 function forwardedHeaders(
   request: IncomingMessage,
   credentialSecret: string,
@@ -1138,7 +1165,7 @@ export class HostModelProxy {
     try {
       upstream = await fetch(upstreamUrl, {
         method: request.method ?? 'GET',
-        headers: forwardedHeaders(request, credential.secret, capability.upstreamHeaders),
+        headers: forwardedHeaders(request, credential.secret, effectiveUpstreamHeaders(capability)),
         ...(request.method === 'GET' || request.method === 'HEAD' ? {} : { body }),
         redirect: 'error',
         signal: AbortSignal.timeout(120_000),

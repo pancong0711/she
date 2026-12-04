@@ -140,16 +140,21 @@ function connectorChannelName(channel: string | undefined): string {
 
 function connectorIssue(status: ConnectorStatusView | undefined): string {
   if (status === undefined) return ''
+  if (!status.reachable) return '与 connector /status 端点不可达'
+  // A recovered connector may retain a historical lastError; readiness is the
+  // authoritative current state and must win over stale diagnostic text.
+  if (status.ready) return ''
+  if (status.platformReconnecting || status.reconnecting) {
+    return `${connectorChannelName(status.channel)} transport 正在重连；重连完成前 status 会保持 not ready`
+  }
   const error = status.error
     ?? status.platformError?.message
     ?? status.sheError?.message
     ?? status.startupFailure?.message
   if (error !== undefined && error !== '') return error
-  if (!status.reachable) return '与 connector /status 端点不可达'
-  if (!status.platformConnected) return `${connectorChannelName(status.channel)} transport 未连接${status.platformReconnecting ? '（正在重连）' : ''}`
+  if (!status.platformConnected) return `${connectorChannelName(status.channel)} transport 未连接`
   if (!status.sheConnected) return `SHE runtime 状态：${status.sheState ?? 'unknown'}`
-  if (!status.ready) return 'connector 报告未就绪'
-  return ''
+  return 'Connector 尚未完全就绪：需要 transport 已连接、未处于重连、SHE runtime ready，且必需能力齐全'
 }
 
 function editableFromView(connector: ConnectorInstanceView): EditableConnector {
@@ -270,6 +275,8 @@ function feishu4dshBinaryState() {
     installed: feishu4dshConnector.value?.installed === true,
     feishuVersion: feishu4dshConnector.value?.version ?? null,
     dingtalkVersion: feishu4dshConnector.value?.dingtalkVersion ?? null,
+    sheClientVersion: feishu4dshConnector.value?.sheClientVersion ?? null,
+    sheClientTargetVersion: feishu4dshConnector.value?.sheClientTargetVersion ?? null,
   }
 }
 
