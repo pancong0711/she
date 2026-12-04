@@ -164,6 +164,10 @@ export async function closeAgentSession(sessionId: string): Promise<AgentSession
   return await mutateResult<AgentSessionView>('POST', `/v1/sessions/${encodeURIComponent(sessionId)}/close`, {})
 }
 
+export async function selectAgentSessionModel(sessionId: string, model: import('@she/protocol').AgentModelRef): Promise<AgentSessionView> {
+  return await mutateResult<AgentSessionView>('PATCH', `/v1/sessions/${encodeURIComponent(sessionId)}/model`, { model })
+}
+
 export async function loadAgentRuntime(signal?: AbortSignal): Promise<AgentRuntimeStatus> {
   return await getResult<AgentRuntimeStatus>('/v1/agents', signal)
 }

@@ -238,6 +238,10 @@ export interface SubmitTaskRequest {
   readonly parentTaskId?: string
 }
 
+export interface SelectAgentSessionModelRequest {
+  readonly model: import('./agent.js').AgentModelRef
+}
+
 export interface UpdateAgentRegistrationRequest {
   readonly enabled?: boolean
   /** `null` clears the user display-name override. */

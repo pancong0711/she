@@ -2,6 +2,7 @@
 
 import type {
   AgentSessionView,
+  AgentModelRef,
   ConversationBindingView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
@@ -35,6 +36,7 @@ export interface TopicRouteHandlers {
   createSession(topicId: string, input: CreateAgentSessionRequest): Promise<AgentSessionView>
   resumeSession(sessionId: string): Promise<AgentSessionView>
   closeSession(sessionId: string): Promise<AgentSessionView>
+  selectSessionModel?(sessionId: string, model: AgentModelRef): Promise<AgentSessionView>
   clearTopicHistory?(topicId: string): Promise<ClearTopicHistoryResultView | undefined>
 }
 
@@ -182,6 +184,26 @@ export async function handleTopicRoutes(context: RouteContext, handlers: TopicRo
     }
     try {
       jsonWrite(response, 200, resultOk(await handlers.unbind(decodeURIComponent(bindingMatch[1] ?? ''))))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const sessionModelMatch = /^\/v1\/sessions\/([^/]+)\/model$/.exec(url.pathname)
+  if (request.method === 'PATCH' && sessionModelMatch !== null) {
+    if (handlers?.selectSessionModel === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'session model selection is not configured')))
+      return true
+    }
+    const body = await readJson() as { readonly model?: AgentModelRef }
+    const model = body?.model
+    if (model === undefined || typeof model.providerId !== 'string' || typeof model.modelId !== 'string') {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'model.providerId and model.modelId are required')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.selectSessionModel(decodeURIComponent(sessionModelMatch[1] ?? ''), model)))
     } catch (error) {
       writeError(error)
     }

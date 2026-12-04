@@ -630,6 +630,29 @@ async function main(): Promise<void> {
       topicSessionView(await topicManagement.createSession(topicId, input)),
     resumeSession: async (sessionId: string) => topicSessionView(await topicManagement.resumeSession(sessionId)),
     closeSession: async (sessionId: string) => topicSessionView(await topicManagement.closeSession(sessionId)),
+    selectSessionModel: async (sessionId: string, model: import('@she/protocol').AgentModelRef) => {
+      const session = await store.agentSessions.get(sessionId)
+      if (session === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)
+      const agent = await agentRuntime.get(session.agentId)
+      if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${session.agentId}`)
+      if (session.externalSessionId !== undefined && session.externalSessionId !== '') {
+        await agentRuntime.selectSessionModel(session.agentId, session.externalSessionId, model)
+      }
+      const updated = {
+        ...session,
+        updatedAt: clock.now(),
+        metadata: {
+          ...(session.metadata ?? {}),
+          ...(model.routeId === undefined ? {} : { modelRouteId: model.routeId }),
+          modelProvider: model.providerId,
+          modelId: model.modelId,
+          ...(model.effort === undefined ? {} : { modelEffort: model.effort }),
+          ...(model.variant === undefined ? {} : { modelVariant: model.variant }),
+        },
+      }
+      await store.agentSessions.save(updated)
+      return topicSessionView(updated)
+    },
     clearTopicHistory: async (topicId: string) => {
       const cleared = await topicManagement.clearTopicHistory(topicId)
       return {
