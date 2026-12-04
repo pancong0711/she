@@ -128,6 +128,14 @@ describe('CoordinationService', () => {
       kind: 'coordination.request',
       text: 'cross group',
     })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(service.send({
+      requestId: 'req-group-mismatch',
+      senderAgentId: secretary.id,
+      groupId: 'team-alpha',
+      target: { kind: 'group', groupId: 'team-beta' },
+      kind: 'coordination.notice',
+      text: 'mismatch',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
   it('deduplicates repeated request ids per recipient', async () => {

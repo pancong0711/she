@@ -105,6 +105,9 @@ export class CoordinationService {
       }
     }
 
+    if (input.target.kind === 'group' && input.target.groupId.trim() !== group.id) {
+      throw new TopicManagementError('invalid_request', 'target groupId must match the top-level groupId')
+    }
     const targets = await this.resolveTargets(input, members, sender, senderRole)
     if (targets.length === 0) throw new TopicManagementError('conflict', 'no eligible recipient for coordination')
     const messages: CommunicationMessage[] = []
