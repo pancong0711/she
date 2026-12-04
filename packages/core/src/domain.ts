@@ -278,6 +278,8 @@ export interface Task {
   readonly agentId?: string
   /** Requested WorkerGroup, retained for routing audit. */
   readonly targetGroupId?: AgentGroupId
+  /** Explicit WorkerGrant used for public pool execution. */
+  readonly workerGrantId?: string
   readonly scheduleId?: string
   readonly parentTaskId?: TaskId
   readonly laneKey?: string

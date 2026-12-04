@@ -509,4 +509,13 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON tasks(target_group_id, created_at);
     `,
   },
+  {
+    version: 13,
+    name: 'task public worker grant routing audit',
+    sql: `
+      ALTER TABLE tasks ADD COLUMN worker_grant_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_tasks_worker_grant
+        ON tasks(worker_grant_id, created_at);
+    `,
+  },
 ]

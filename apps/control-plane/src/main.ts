@@ -440,6 +440,7 @@ async function main(): Promise<void> {
   const workerGroupRouter = new WorkerGroupRouter({
     groups: store.agentGroups,
     tasks: store.tasks,
+    workerGrants: store.workerGrants,
     getAgent: agentId => agentRuntime.get(agentId),
     now: () => clock.now(),
   })

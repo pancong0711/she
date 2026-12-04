@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   InMemoryAgentGroupRepository,
   InMemoryTaskRepository,
+  InMemoryWorkerGrantRepository,
 } from '@she/control'
 import type { Task } from '@she/core'
 import type { AgentInstanceView } from '@she/protocol'
@@ -49,6 +50,7 @@ function task(id: string, agentId: string, status: Task['status'], createdAt: nu
 
 async function setup() {
   const groups = new InMemoryAgentGroupRepository()
+  const workerGrants = new InMemoryWorkerGrantRepository()
   const tasks = new InMemoryTaskRepository()
   const agents = new Map<string, AgentInstanceView>([
     ['worker-a', agent('worker-a')],
@@ -70,10 +72,11 @@ async function setup() {
   const router = new WorkerGroupRouter({
     groups,
     tasks,
+    workerGrants,
     getAgent: async agentId => agents.get(agentId),
     now: () => 2_000,
   })
-  return { groups, tasks, router }
+  return { groups, workerGrants, tasks, router }
 }
 
 describe('WorkerGroupRouter', () => {
@@ -115,11 +118,34 @@ describe('WorkerGroupRouter', () => {
       visibility: 'public', capabilities: ['agent.prompt'], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
     })
     await expect(router.route({ groupId: 'wg-public' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(router.route({ groupId: 'wg-public', publicWorkerOptIn: true })).rejects.toMatchObject({ code: 'conflict' })
     await groups.save({
       id: 'wg-disabled', schema: 1, name: 'Disabled', kind: 'worker', scope: { kind: 'owner' },
       visibility: 'private', capabilities: [], enabled: false, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
     })
     await expect(router.route({ groupId: 'wg-disabled' })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('routes an explicitly opted-in public pool only with a matching active grant', async () => {
+    const { groups, workerGrants, router } = await setup()
+    await groups.save({
+      id: 'wg-public', schema: 1, name: 'Public', kind: 'worker', scope: { kind: 'shared' },
+      visibility: 'public', capabilities: ['agent.prompt'], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await groups.saveMember({ groupId: 'wg-public', agentId: 'worker-c', enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_001 })
+    await workerGrants.save({
+      id: 'grant-public', schema: 1, groupId: 'wg-public', principalId: 'user-a', tenantId: 'tenant-a',
+      allowedCapabilities: ['agent.prompt'], maxConcurrentTasks: 2, maxQueuedTasks: 10, priority: 'normal',
+      enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    const result = await router.route({
+      groupId: 'wg-public',
+      publicWorkerOptIn: true,
+      grantId: 'grant-public',
+      requiredCapabilities: ['agent.prompt'],
+    })
+    expect(result.agent.id).toBe('worker-c')
+    expect(result.routing.workerGrantId).toBe('grant-public')
   })
 
   it('requires requested capabilities to be available on both group and worker', async () => {

@@ -116,9 +116,18 @@ export interface TaskInteractionRepliedPayload {
 export interface TaskWorkerSelectedPayload {
   readonly taskId: string
   readonly topicId: string
-  readonly requestedTarget: { readonly kind: 'agent'; readonly agentId: string } | { readonly kind: 'worker_group'; readonly groupId: string; readonly selection: 'one' }
+  readonly requestedTarget:
+    | { readonly kind: 'agent'; readonly agentId: string }
+    | {
+        readonly kind: 'worker_group'
+        readonly groupId: string
+        readonly selection: 'one'
+        readonly grantId?: string
+        readonly publicWorkerOptIn?: boolean
+      }
   readonly selectedAgentId: string
   readonly selectedGroupId?: string
+  readonly workerGrantId?: string
   readonly selectionReason: string
   readonly requiredCapabilities?: readonly string[]
   readonly selectedAt: number

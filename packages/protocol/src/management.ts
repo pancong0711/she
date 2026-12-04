@@ -326,12 +326,21 @@ export interface UpdateWorkerGrantRequest {
 
 export type TaskWorkerTargetView =
   | { readonly kind: 'agent'; readonly agentId: string }
-  | { readonly kind: 'worker_group'; readonly groupId: string; readonly selection: 'one' }
+  | {
+      readonly kind: 'worker_group'
+      readonly groupId: string
+      readonly selection: 'one'
+      /** Explicit grant reference required for shared public worker pools. */
+      readonly grantId?: string
+      /** User must explicitly opt in before a public pool can execute. */
+      readonly publicWorkerOptIn?: boolean
+    }
 
 export interface TaskRoutingView {
   readonly requestedTarget: TaskWorkerTargetView
   readonly selectedAgentId: string
   readonly selectedGroupId?: string
+  readonly workerGrantId?: string
   readonly selectionReason: string
   readonly selectedAt: number
 }

@@ -1,12 +1,13 @@
 /** Deterministic WorkerGroup selection for task submission. */
 
-import type { AgentGroupRepository, TaskRepository } from '@she/core'
+import type { AgentGroupRepository, TaskRepository, WorkerGrantRepository } from '@she/core'
 import { TopicManagementError } from '@she/control'
 import type { AgentInstanceView, TaskRoutingView, TaskWorkerTargetView } from '@she/protocol'
 
 export interface WorkerGroupRouterDeps {
   readonly groups: AgentGroupRepository
   readonly tasks: TaskRepository
+  readonly workerGrants: WorkerGrantRepository
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly now: () => number
 }
@@ -14,6 +15,8 @@ export interface WorkerGroupRouterDeps {
 export interface WorkerGroupRouteInput {
   readonly groupId: string
   readonly requiredCapabilities?: readonly string[]
+  readonly grantId?: string
+  readonly publicWorkerOptIn?: boolean
 }
 
 export class WorkerGroupRouter {
@@ -26,17 +29,34 @@ export class WorkerGroupRouter {
     if (group === undefined) throw new TopicManagementError('not_found', `worker group not found: ${groupId}`)
     if (group.kind !== 'worker') throw new TopicManagementError('conflict', `agent group is not a worker group: ${groupId}`)
     if (!group.enabled) throw new TopicManagementError('conflict', `worker group is disabled: ${groupId}`)
-    if (group.scope.kind === 'shared') {
-      // Public pool execution needs an explicit WorkerGrant + user opt-in.
-      // That is implemented in a later slice; fail closed rather than bypass it.
-      throw new TopicManagementError('conflict', `public worker pool ${groupId} requires explicit grant and opt-in; public routing is not enabled yet`)
-    }
     const required = [...new Set(input.requiredCapabilities ?? [])]
     for (const capability of required) {
       if (capability.trim() === '') throw new TopicManagementError('invalid_request', 'requiredCapabilities must not contain empty values')
     }
     if (group.capabilities.length > 0 && required.some(capability => !group.capabilities.includes(capability))) {
       throw new TopicManagementError('conflict', `worker group ${groupId} does not declare required capabilities: ${required.join(', ')}`)
+    }
+    let workerGrantId: string | undefined
+    if (group.scope.kind === 'shared') {
+      if (input.publicWorkerOptIn !== true) {
+        throw new TopicManagementError('conflict', `public worker pool ${groupId} requires explicit user opt-in`)
+      }
+      const grantId = input.grantId?.trim() ?? ''
+      if (grantId === '') throw new TopicManagementError('conflict', `public worker pool ${groupId} requires an explicit worker grant`)
+      const grant = await this.deps.workerGrants.get(grantId)
+      if (grant === undefined || !grant.enabled || grant.groupId !== groupId) {
+        throw new TopicManagementError('conflict', `worker grant ${grantId} is missing, disabled or belongs to another pool`)
+      }
+      const now = this.deps.now()
+      if (grant.expiresAt !== undefined && grant.expiresAt <= now) {
+        throw new TopicManagementError('conflict', `worker grant ${grantId} has expired`)
+      }
+      if (required.some(capability => !grant.allowedCapabilities.includes(capability))) {
+        throw new TopicManagementError('conflict', `worker grant ${grantId} does not allow required capabilities: ${required.join(', ')}`)
+      }
+      workerGrantId = grant.id
+    } else if (input.grantId !== undefined || input.publicWorkerOptIn === true) {
+      throw new TopicManagementError('invalid_request', 'grantId/publicWorkerOptIn are only valid for shared public worker pools')
     }
 
     const members = (await this.deps.groups.listMembers(groupId)).filter(member => member.enabled)
@@ -77,6 +97,7 @@ export class WorkerGroupRouter {
         requestedTarget,
         selectedAgentId: selected.agent.id,
         selectedGroupId: groupId,
+        ...(workerGrantId === undefined ? {} : { workerGrantId }),
         selectionReason: `least-queue:${String(selected.activeTasks)}/${String(selected.weight)}`,
         selectedAt: this.deps.now(),
       },

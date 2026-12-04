@@ -56,6 +56,7 @@ export class TaskSubmissionService {
                 : { kind: 'worker_group', groupId: existing.targetGroupId, selection: 'one' },
               selectedAgentId: existing.agentId,
               ...(existing.targetGroupId === undefined ? {} : { selectedGroupId: existing.targetGroupId }),
+              ...(existing.workerGrantId === undefined ? {} : { workerGrantId: existing.workerGrantId }),
               selectionReason: 'deduplicated',
               selectedAt: existing.createdAt,
             } satisfies TaskRoutingView,
@@ -92,6 +93,8 @@ export class TaskSubmissionService {
       const routed = await this.deps.workerGroupRouter.route({
         groupId: input.target.groupId,
         ...(input.requiredCapabilities === undefined ? {} : { requiredCapabilities: input.requiredCapabilities }),
+        ...(input.target.grantId === undefined ? {} : { grantId: input.target.grantId }),
+        ...(input.target.publicWorkerOptIn === undefined ? {} : { publicWorkerOptIn: input.target.publicWorkerOptIn }),
       })
       requestedAgentId = routed.agent.id
       targetGroupId = routed.routing.selectedGroupId
@@ -204,6 +207,7 @@ export class TaskSubmissionService {
       request,
       agentId: agent.id,
       ...(targetGroupId === undefined ? {} : { targetGroupId }),
+      ...(routing?.workerGrantId === undefined ? {} : { workerGrantId: routing.workerGrantId }),
       agentSessionId: session.id,
       sessionMode,
       ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
@@ -279,6 +283,7 @@ export class TaskSubmissionService {
           requestedTarget: routing.requestedTarget,
           selectedAgentId: routing.selectedAgentId,
           ...(routing.selectedGroupId === undefined ? {} : { selectedGroupId: routing.selectedGroupId }),
+          ...(routing.workerGrantId === undefined ? {} : { workerGrantId: routing.workerGrantId }),
           selectionReason: routing.selectionReason,
           ...(input.requiredCapabilities === undefined ? {} : { requiredCapabilities: input.requiredCapabilities }),
           selectedAt: routing.selectedAt,

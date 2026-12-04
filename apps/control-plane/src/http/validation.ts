@@ -78,6 +78,8 @@ function isTaskWorkerTarget(value: unknown): boolean {
   if (value.kind === 'agent') return typeof value.agentId === 'string' && value.agentId.trim() !== ''
   if (value.kind === 'worker_group') {
     return typeof value.groupId === 'string' && value.groupId.trim() !== '' && value.selection === 'one'
+      && (value.grantId === undefined || typeof value.grantId === 'string')
+      && (value.publicWorkerOptIn === undefined || typeof value.publicWorkerOptIn === 'boolean')
   }
   return false
 }

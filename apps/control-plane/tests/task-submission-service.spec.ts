@@ -10,6 +10,7 @@ import {
   InMemoryTaskRequestStore,
   InMemoryTopicAgentSessionPreferenceRepository,
   InMemoryTopicRepository,
+  InMemoryWorkerGrantRepository,
   SequentialIdGenerator,
   SystemClock,
   TaskService,
@@ -98,8 +99,9 @@ function harness() {
   const preferences = new InMemoryTopicAgentSessionPreferenceRepository()
   const communications = new InMemoryCommunicationRepository()
   const groups = new InMemoryAgentGroupRepository()
+  const workerGrants = new InMemoryWorkerGrantRepository()
   const getAgent = async (agentId: string) => [sandboxAgent, workerAgent, groupWorkerA, groupWorkerB].find(agent => agent.id === agentId)
-  const workerGroupRouter = new WorkerGroupRouter({ groups, tasks, getAgent, now: () => clock.now() })
+  const workerGroupRouter = new WorkerGroupRouter({ groups, tasks, workerGrants, getAgent, now: () => clock.now() })
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
   const service = new TaskSubmissionService({
@@ -116,7 +118,7 @@ function harness() {
     ids,
     events,
   })
-  return { service, topics, tasks, sessions, bindings, preferences, topicManagement, communications, events, groups }
+  return { service, topics, tasks, sessions, bindings, preferences, topicManagement, communications, events, groups, workerGrants }
 }
 
 describe('TaskSubmissionService', () => {
@@ -323,7 +325,7 @@ describe('TaskSubmissionService', () => {
     })
   })
 
-  it('fails closed when a WorkerGroup has no eligible worker or is public before grant enforcement', async () => {
+  it('fails closed when a WorkerGroup has no eligible worker or public opt-in/grant is missing', async () => {
     const { service, groups } = harness()
     await groups.save({
       id: 'wg-empty', schema: 1, name: 'Empty', kind: 'worker', scope: { kind: 'owner' },
@@ -340,6 +342,34 @@ describe('TaskSubmissionService', () => {
     await expect(service.submit({
       request: 'public worker', conversationKey: 'pwa:public-group', target: { kind: 'worker_group', groupId: 'wg-public', selection: 'one' },
     })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('routes a public worker pool only when the user opts in with a valid grant', async () => {
+    const { service, groups, workerGrants, tasks, events } = harness()
+    await groups.save({
+      id: 'wg-public', schema: 1, name: 'Public', kind: 'worker', scope: { kind: 'shared' },
+      visibility: 'public', capabilities: ['agent.prompt'], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await groups.saveMember({ groupId: 'wg-public', agentId: groupWorkerA.id, enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_001 })
+    await workerGrants.save({
+      id: 'grant-public', schema: 1, groupId: 'wg-public', principalId: 'user-a', tenantId: 'tenant-a',
+      allowedCapabilities: ['agent.prompt'], maxConcurrentTasks: 2, maxQueuedTasks: 10, priority: 'normal',
+      enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    const result = await service.submit({
+      request: 'use public worker',
+      conversationKey: 'pwa:public-opt-in',
+      target: {
+        kind: 'worker_group', groupId: 'wg-public', selection: 'one',
+        grantId: 'grant-public', publicWorkerOptIn: true,
+      },
+      requiredCapabilities: ['agent.prompt'],
+      sessionMode: 'new',
+    })
+    expect(result.routing).toMatchObject({ selectedAgentId: groupWorkerA.id, workerGrantId: 'grant-public' })
+    expect(await tasks.get(result.task.taskId)).toMatchObject({ workerGrantId: 'grant-public', targetGroupId: 'wg-public' })
+    const selected = (await events.readAfter(null)).events.find(item => item.event.type === 'task.worker_selected')
+    expect(selected?.event.payload).toMatchObject({ workerGrantId: 'grant-public', selectedAgentId: groupWorkerA.id })
   })
 
   it('rejects new tasks when the explicit topic is paused or archived', async () => {

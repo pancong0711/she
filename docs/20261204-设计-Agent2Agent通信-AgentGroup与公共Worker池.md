@@ -653,3 +653,36 @@ Vitest              ✓ 83 files / 415 tests
 - PWA Agent Groups / Public Pool 管理页；
 - Task 提交 UI 的 target 选择；
 - 选择策略后续可扩展为更复杂的公平调度。
+
+### 2026-12-04：Slice D 公共 Worker 显式启用（首期）
+
+已完成：
+
+- `worker_group` target 增加：
+  - `grantId?: string`
+  - `publicWorkerOptIn?: boolean`
+- shared public WorkerGroup 路由规则：
+  - 必须显式 `publicWorkerOptIn: true`；
+  - 必须提供对应 Group 的有效 `grantId`；
+  - Grant 必须 enabled、未过期且属于目标 Group；
+  - 请求的 required capabilities 必须被 Grant 允许；
+  - 缺任一项 fail-closed，不回退到私有 Worker。
+- `TaskRoutingView.workerGrantId` 和 `task.worker_selected` 审计字段；
+- Task 持久化 `workerGrantId`（SQLite migration v13）；
+- public pool 仍不进行隐式选择，用户必须显式提供 grant/opt-in；
+- 私有 WorkerGroup 继续可直接使用。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 83 files / 417 tests
+```
+
+仍未完成：
+
+- Grant 级 maxConcurrentTasks / maxQueuedTasks 的运行时配额计数与拒绝；
+- Topic/Principal 持久化的默认 public pool 选择策略；
+- PWA 的 Public Worker Pool / Grant 管理页面；
+- SecretaryGroup notice/coordination 实际投递。
