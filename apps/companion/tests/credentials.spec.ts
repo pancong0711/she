@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -28,6 +28,43 @@ describe('companion credential store', () => {
     expect(defaultCredentialRoot('/tmp/config', {})).toBe('/tmp/config/credentials')
     expect(defaultCredentialRoot('/tmp/config', { SHE_CREDENTIAL_ROOT: '/tmp/custom' })).toBe('/tmp/custom')
     await expect(setCredential('/tmp/unused', { id: '../bad', provider: 'x', secret: 'x' })).rejects.toThrow('credential id')
+  })
+
+  it('repairs OpenCode Go route headers even when legacy rows have name/value reversed', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-companion-creds-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const storeRoot = join(root, 'credentials')
+    const created = await setCredential(storeRoot, {
+      id: 'opencode-go-legacy',
+      provider: 'opencode-go',
+      secret: 'sk-hidden',
+      modelRoute: {
+        baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        upstreamHeaders: { 'wrong-name': 'x-opencode-session' },
+      },
+    })
+    const session = created.modelRoute?.upstreamHeaders?.['x-opencode-session']
+    expect(session).toMatch(/^[0-9a-f-]{36}$/)
+    const listed = await listCredentials(storeRoot)
+    expect(listed[0]?.modelRoute?.upstreamHeaders?.['x-opencode-session']).toBe(session)
+  })
+
+  it('repairs legacy OpenCode Go route metadata on read', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-companion-creds-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const storeRoot = join(root, 'credentials')
+    await setCredential(storeRoot, {
+      id: 'opencode-go-read-repair',
+      provider: 'opencode-go',
+      secret: 'sk-hidden',
+      modelRoute: { baseUrl: 'https://opencode.ai/inference/go/openai/v1' },
+    })
+    const filePath = join(storeRoot, 'opencode-go-read-repair.json')
+    const file = JSON.parse(await readFile(filePath, 'utf8'))
+    delete file.modelRoute.upstreamHeaders
+    await writeFile(filePath, JSON.stringify(file))
+    const listed = await listCredentials(storeRoot)
+    expect(listed[0]?.modelRoute?.upstreamHeaders?.['x-opencode-session']).toMatch(/^[0-9a-f-]{36}$/)
   })
 
   it('updates provider-route metadata and refreshes the upstream model catalog without exposing the secret', async () => {

@@ -1,6 +1,6 @@
 /** Host-side credential store used by companion APIs and the local PWA. Never returns secret values. */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
@@ -35,7 +35,21 @@ function boundedText(value, label, max) {
   return text
 }
 
-export function normalizeCredentialModelRoute(value) {
+function isOpenCodeGoBaseUrl(baseUrl) {
+  try {
+    const url = new URL(baseUrl)
+    return url.hostname === 'opencode.ai' && (url.pathname === '/inference/go' || url.pathname.startsWith('/inference/go/'))
+  } catch {
+    return false
+  }
+}
+
+function openCodeGoSessionId(credentialId, baseUrl) {
+  const hex = createHash('sha256').update(`${credentialId}\u0000${baseUrl}`).digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+export function normalizeCredentialModelRoute(value, credentialId = 'unknown') {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'object' || Array.isArray(value)) throw new Error('modelRoute must be an object')
   let baseUrl
@@ -63,6 +77,9 @@ export function normalizeCredentialModelRoute(value) {
       }
       headers[name] = boundedText(rawValue, `modelRoute header ${name}`, 1_024)
     }
+  }
+  if (baseUrl !== undefined && isOpenCodeGoBaseUrl(baseUrl) && headers['x-opencode-session'] === undefined) {
+    headers['x-opencode-session'] = openCodeGoSessionId(credentialId, baseUrl)
   }
   const normalizeIds = (input, label) => {
     if (input === undefined) return []
@@ -135,7 +152,9 @@ async function readCredentialFile(root, id) {
   ) {
     throw new Error('invalid credential file')
   }
-  return parsed
+  const { modelRoute: rawModelRoute, ...rest } = parsed
+  const modelRoute = normalizeCredentialModelRoute(rawModelRoute, id)
+  return { ...rest, ...(modelRoute === undefined ? {} : { modelRoute }) }
 }
 
 export async function listCredentials(root) {
@@ -165,7 +184,7 @@ export async function setCredential(root, input) {
   if (secret.trim() === '') throw new Error('credential secret must not be empty')
   if (Buffer.byteLength(secret) > MAX_SECRET_BYTES) throw new Error(`credential secret exceeds ${MAX_SECRET_BYTES} bytes`)
   const label = String(input?.label ?? '').trim()
-  const modelRoute = input?.modelRoute === undefined ? undefined : normalizeCredentialModelRoute(input.modelRoute)
+  const modelRoute = input?.modelRoute === undefined ? undefined : normalizeCredentialModelRoute(input.modelRoute, id)
   const now = Date.now()
   let previous
   try {
@@ -210,7 +229,7 @@ export async function updateCredentialMetadata(root, id, input) {
     ? credential.modelRoute
     : input.modelRoute === null
       ? undefined
-      : normalizeCredentialModelRoute(input.modelRoute)
+      : normalizeCredentialModelRoute(input.modelRoute, credential.id)
   const now = Date.now()
   const target = pathOf(root, id)
   const temp = join(root, `.${credentialId(id)}.${randomUUID()}.tmp`)

@@ -556,14 +556,18 @@ onMounted(() => {
               <div>
                 <strong>上游请求头（非 secret）</strong>
                 <div v-for="(header, index) in modelRouteDraft.headers" :key="index" class="job-actions" style="margin-top: 0.35rem;">
-                  <input v-model="header.name" list="model-route-header-names" placeholder="x-opencode-session" style="flex: 1 1 180px;" />
-                  <input v-model="header.value" placeholder="请求头值" style="flex: 1 1 240px;" />
+                  <input v-model="header.name" list="model-route-header-names" placeholder="请求头名称，例如 x-opencode-session" style="flex: 1 1 180px;" />
+                  <input v-model="header.value" placeholder="请求头值，例如 UUID（不要填 header 名）" style="flex: 1 1 240px;" />
                   <button class="secondary" type="button" @click="removeModelRouteHeader(index)">移除</button>
                 </div>
                 <datalist id="model-route-header-names">
                   <option v-for="name in MODEL_PROXY_HEADER_NAMES" :key="name" :value="name" />
                 </datalist>
                 <button class="secondary" type="button" style="margin-top: 0.35rem;" @click="addModelRouteHeader">添加请求头</button>
+                <p class="muted small-note">
+                  OpenCode Go 必须使用名称 <code>x-opencode-session</code>，值填一个 session ID / UUID；不要把 header 名称填到 value 栏。
+                  新版会自动修复缺失值，但错误行建议删除。
+                </p>
               </div>
               <div class="job-actions">
                 <input v-model="manualModelId" placeholder="手动填写模型 ID" />

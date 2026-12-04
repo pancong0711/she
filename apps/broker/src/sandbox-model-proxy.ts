@@ -177,16 +177,9 @@ export function modelProxyEndpoint(sandboxName: string, port = 8080, upstreamBas
   return `http://${modelProxyContainerName(sandboxName)}:${String(port)}${modelProxyAgentPath(upstreamBaseUrl)}`
 }
 
-function isOpenCodeGoUpstream(upstream: URL): boolean {
-  return upstream.hostname === 'opencode.ai'
-    && (upstream.pathname === '/inference/go' || upstream.pathname.startsWith('/inference/go/'))
-}
-
 function assertUpstreamHeaders(
   headers: Readonly<Record<string, string>> | undefined,
   label: string,
-  upstream: URL,
-  requireOpenCodeSession = true,
 ): void {
   if (headers !== undefined) {
     const entries = Object.entries(headers)
@@ -206,12 +199,6 @@ function assertUpstreamHeaders(
         throw new BrokerError('invalid_request', `${label}.upstreamHeaders value is invalid: ${name}`)
       }
     }
-  }
-  if (requireOpenCodeSession && isOpenCodeGoUpstream(upstream) && headers?.['x-opencode-session'] === undefined) {
-    throw new BrokerError(
-      'invalid_request',
-      `${label}.upstreamHeaders must include x-opencode-session for OpenCode Go`,
-    )
   }
 }
 
@@ -238,7 +225,7 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
       if (upstream.protocol !== 'https:' && upstream.protocol !== 'http:') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must be http(s)`)
       if (upstream.username !== '' || upstream.password !== '') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must not contain userinfo`)
       if (upstream.search !== '' || upstream.hash !== '') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must not contain query or fragment`)
-      assertUpstreamHeaders(route.upstreamHeaders, label, upstream)
+      assertUpstreamHeaders(route.upstreamHeaders, label)
       if (route.allowedModels !== undefined && route.allowedModels.length === 0) throw new BrokerError('invalid_request', `${label}.allowedModels must not be empty when provided`)
     }
     if (modelProxy.defaultRouteId !== undefined && !routeIds.has(modelProxy.defaultRouteId)) {
@@ -296,7 +283,7 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
       throw new BrokerError('invalid_request', 'modelProxy.allowedModels entries are invalid')
     }
   }
-  assertUpstreamHeaders(modelProxy.upstreamHeaders, 'modelProxy', upstream, modelProxy.routes === undefined)
+  assertUpstreamHeaders(modelProxy.upstreamHeaders, 'modelProxy')
 }
 
 export async function assertModelProxySocket(path: string): Promise<void> {

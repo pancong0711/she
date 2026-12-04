@@ -48,7 +48,7 @@ describe('Agent Unix socket path safety', () => {
 })
 
 describe('model-proxy upstream header validation', () => {
-  it('rejects OpenCode Go routes without x-opencode-session', () => {
+  it('allows legacy OpenCode Go routes because the host proxy backfills x-opencode-session', () => {
     expect(() => assertModelProxySpec({
       name: 'sbx-test',
       role: 'worker',
@@ -62,7 +62,7 @@ describe('model-proxy upstream header validation', () => {
         upstreamBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
         allowedModels: ['gpt-5.1'],
       },
-    })).toThrow('must include x-opencode-session')
+    })).not.toThrow()
   })
 
   it('accepts OpenCode Go routes with the session header', () => {
