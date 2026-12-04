@@ -2,6 +2,7 @@
 
 import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { readConnectorRegistry } from './connectors.mjs'
 
 export function resolveConnectorLaunch(connector) {
@@ -25,6 +26,58 @@ function connectorRestartPolicy(record) {
   return record?.restartPolicy === 'on-failure' ? 'on-failure' : 'never'
 }
 
+function statusEndpointPort(endpoint) {
+  if (typeof endpoint !== 'string' || endpoint.trim() === '') return undefined
+  try {
+    const url = new URL(endpoint)
+    if (url.port !== '') return Number(url.port)
+    return url.protocol === 'https:' ? 443 : 80
+  } catch {
+    return undefined
+  }
+}
+
+async function probeConnectorStatus(endpoint) {
+  try {
+    const response = await fetch(endpoint, {
+      signal: AbortSignal.timeout(1_500),
+      redirect: 'error',
+      headers: { accept: 'application/json' },
+    })
+    if (!response.ok) return undefined
+    const text = await response.text()
+    if (text === '') return undefined
+    const parsed = JSON.parse(text)
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function isLoopbackPortAvailable(port) {
+  return new Promise(resolve => {
+    const server = createServer()
+    let settled = false
+    const finish = available => {
+      if (settled) return
+      settled = true
+      resolve(available)
+    }
+    server.once('error', () => finish(false))
+    server.listen({ host: '127.0.0.1', port }, () => {
+      server.close(() => finish(true))
+    })
+    server.unref?.()
+  })
+}
+
+function defaultSleep(ms) {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}
+
 function redactLogLine(line) {
   return String(line)
     .replace(/((?:secret|token|password|authorization|api[_-]?key)\s*[=:]\s*)\S+/gi, '$1[redacted]')
@@ -40,7 +93,68 @@ export class ConnectorProcessManager {
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000
     this.setTimeoutImpl = options.setTimeoutImpl ?? setTimeout
     this.clearTimeoutImpl = options.clearTimeoutImpl ?? clearTimeout
+    this.sleepImpl = options.sleepImpl ?? defaultSleep
+    this.probeStatus = options.probeStatus ?? probeConnectorStatus
+    this.portAvailable = options.portAvailable ?? isLoopbackPortAvailable
+    this.killImpl = options.killImpl ?? ((pid, signal) => process.kill(pid, signal))
     this.records = new Map()
+  }
+
+  /**
+   * A companion restart loses in-memory child records while the old connector
+   * can keep listening on its loopback status port. Reclaim a stale instance
+   * of the same connector; for any other owner, fail closed instead of
+   * entering an on-failure restart loop.
+   */
+  async ensureStatusEndpointAvailable(connector, record) {
+    const endpoint = connector.statusEndpoint
+    if (endpoint === undefined || endpoint === '') return
+    const port = statusEndpointPort(endpoint)
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+      throw new Error(`connector ${connector.id} has an invalid statusEndpoint port: ${String(endpoint)}`)
+    }
+    const status = await this.probeStatus(endpoint)
+    const connectorInfo = typeof status?.connectorInfo === 'object' && status.connectorInfo !== null ? status.connectorInfo : undefined
+    const statusConnectorId = typeof connectorInfo?.id === 'string'
+      ? connectorInfo.id
+      : typeof status?.connectorId === 'string'
+        ? status.connectorId
+        : undefined
+    const rawPid = typeof status?.process === 'object' && status.process !== null ? status.process.pid : undefined
+    const pid = typeof rawPid === 'number' && Number.isSafeInteger(rawPid) ? rawPid : undefined
+    if (statusConnectorId === connector.id && pid !== undefined && pid > 1 && pid !== process.pid) {
+      record.lastError = `reclaiming stale connector process ${String(pid)} listening on ${endpoint}`
+      record.logs.push({ at: this.now(), stream: 'system', text: record.lastError })
+      try {
+        this.killImpl(pid, 'SIGTERM')
+      } catch (error) {
+        if (error?.code !== 'ESRCH') {
+          throw new Error(`connector ${connector.id} status port ${String(port)} is held by stale process ${String(pid)} and could not be stopped: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      if (await this.waitForStatusPort(port)) {
+        record.lastError = null
+        return
+      }
+      try { this.killImpl(pid, 'SIGKILL') } catch { /* best effort */ }
+      if (await this.waitForStatusPort(port, 2_000)) {
+        record.lastError = null
+        return
+      }
+      throw new Error(`connector ${connector.id} status port ${String(port)} is still in use after stopping stale process ${String(pid)}`)
+    }
+    if (await this.portAvailable(port)) return
+    const owner = statusConnectorId === undefined ? 'another process' : `connector "${statusConnectorId}"`
+    throw new Error(`connector ${connector.id} status port ${String(port)} is already in use by ${owner}; stop the old connector process or assign a different statusEndpoint`)
+  }
+
+  async waitForStatusPort(port, timeoutMs = this.stopTimeoutMs) {
+    const deadline = this.now() + Math.max(100, timeoutMs)
+    for (;;) {
+      if (await this.portAvailable(port)) return true
+      if (this.now() >= deadline) return false
+      await this.sleepImpl(100)
+    }
   }
 
   async connector(id) {
@@ -97,6 +211,13 @@ export class ConnectorProcessManager {
       record.restartTimer = undefined
     }
     this.records.set(id, record)
+    try {
+      await this.ensureStatusEndpointAvailable(connector, record)
+    } catch (error) {
+      record.child = null
+      record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
+      throw error
+    }
     const child = this.spawnImpl(launch.command, launch.args, {
       env: this.env,
       stdio: ['ignore', 'pipe', 'pipe'],
