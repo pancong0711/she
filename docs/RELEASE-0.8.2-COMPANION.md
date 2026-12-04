@@ -40,6 +40,7 @@ Sandbox 创建和 egress→model-proxy 转换不再要求填写：
 - connector 安装 fast path 现在同时检查 `@she/client` 版本；
 - 即使 feishu4dsh gateway 版本未变，只要 `@she/client` 不是 `0.1.3`，安装器也会重新安装；
 - Gateway 页面显示 connector 的 `@she/client` 实际版本和目标版本；
+- connector 状态同时兼容 POSIX `lib/node_modules` 与 Windows `node_modules` 的 npm 全局目录布局；
 - 解决“gateway 已更新但事件流仍 30 秒 aborted”的问题。
 
 ### `invalid or expired proxy capability`

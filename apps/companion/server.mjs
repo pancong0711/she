@@ -28,7 +28,7 @@ import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
-import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, evaluateFeishu4dshLatestRelease, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
+import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, evaluateFeishu4dshLatestRelease, npmGlobalPackageJsonCandidates, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
 import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
@@ -763,13 +763,16 @@ async function connectorBinaryStatus(job, binary) {
 
 async function readInstalledSheClientVersion(connectorVersion) {
   if (connectorVersion === null || connectorVersion === '') return null
-  try {
-    const packageFile = join(feishu4dshConnectorPrefix(connectorVersion), 'lib', 'node_modules', '@she', 'client', 'package.json')
-    const parsed = JSON.parse(await readFile(packageFile, 'utf8'))
-    return typeof parsed?.version === 'string' ? parsed.version : null
-  } catch {
-    return null
+  const candidates = npmGlobalPackageJsonCandidates(feishu4dshConnectorPrefix(connectorVersion), '@she/client')
+  for (const packageFile of candidates) {
+    try {
+      const parsed = JSON.parse(await readFile(packageFile, 'utf8'))
+      if (typeof parsed?.version === 'string' && /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(parsed.version)) return parsed.version
+    } catch {
+      // Try the next npm global layout.
+    }
   }
+  return null
 }
 
 async function feishu4dshConnectorStatus(job) {

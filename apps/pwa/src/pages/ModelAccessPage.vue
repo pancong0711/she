@@ -89,6 +89,7 @@ function auditLabel(type: string): string {
     case 'sandbox.model_proxy_rotate_failed': return '轮换失败'
     case 'sandbox.model_proxy_credential_assigned': return '切换宿主 credential'
     case 'sandbox.model_proxy_token_repaired': return '修复 sidecar token'
+    case 'sandbox.model_proxy_sidecar_recreated': return '重建 model-proxy sidecar'
     default: return type
   }
 }

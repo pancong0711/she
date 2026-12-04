@@ -1049,6 +1049,7 @@ function modelProxyAuditLabel(type: string): string {
     case 'sandbox.model_proxy_rotate_failed': return '轮换失败'
     case 'sandbox.model_proxy_credential_assigned': return '切换宿主 credential'
     case 'sandbox.model_proxy_token_repaired': return '修复 sidecar token'
+    case 'sandbox.model_proxy_sidecar_recreated': return '重建 model-proxy sidecar'
     case 'sandbox.container_recreated': return '用当前镜像重建容器'
     case 'sandbox.container_recreate_failed': return '容器重建失败'
     default: return type

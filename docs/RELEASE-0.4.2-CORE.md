@@ -9,6 +9,7 @@
 - 默认镜像 tag 从 `she-model-proxy-sidecar:0.2.0` 升级到 `0.3.0`；
 - 新镜像支持多 route routes-file capability 注入；
 - 避免升级 core 后继续复用旧 sidecar 镜像，导致请求没有正确 Authorization，host proxy 返回 `invalid or expired proxy capability`；
+- broker 诊断、start/restart、health 和 repair 会检测 sidecar 的 `Config.Image` 漂移，并自动用当前镜像重建 sidecar；
 - egress-proxy 与 model-proxy 均参与 JIT capability renewal；
 - multi-route rotate/token repair 原子更新全部 token 和 routes file。
 

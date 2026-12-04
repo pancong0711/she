@@ -83,6 +83,7 @@ const MODEL_PROXY_AUDIT_TYPES = new Set([
   'sandbox.model_proxy_rotate_failed',
   'sandbox.model_proxy_credential_assigned',
   'sandbox.model_proxy_token_repaired',
+  'sandbox.model_proxy_sidecar_recreated',
   'sandbox.model_proxy_capability_reissued',
   'sandbox.model_proxy_capability_inspect_failed',
   'sandbox.model_proxy_capability_revoke_failed',
@@ -583,11 +584,21 @@ export class SandboxBrokerService implements SandboxProvider {
         repairable: false,
       })
       const sidecar = await this.options.docker.inspect(modelProxyContainerName(record.name))
+      const expectedSidecarImage = this.options.modelProxy?.sidecarImage.trim()
+      const sidecarImageDrift = sidecar.state !== 'missing'
+        && sidecar.image !== undefined
+        && expectedSidecarImage !== undefined
+        && expectedSidecarImage !== ''
+        && sidecar.image !== expectedSidecarImage
       checks.push({
         id: 'sidecar',
         label: 'Model proxy sidecar',
-        status: sidecar.state === 'running' ? 'ok' : sidecar.state === 'missing' ? 'fail' : 'warn',
-        detail: sidecar.state === 'running' ? 'sidecar is running' : `sidecar state is ${sidecar.state}`,
+        status: sidecar.state !== 'running' || sidecarImageDrift
+          ? sidecar.state === 'missing' || sidecarImageDrift ? 'fail' : 'warn'
+          : 'ok',
+        detail: sidecarImageDrift
+          ? `sidecar image ${sidecar.image ?? 'unknown'} does not match ${expectedSidecarImage}; repair recreates it`
+          : sidecar.state === 'running' ? 'sidecar is running' : `sidecar state is ${sidecar.state}`,
         repairable: network && record.modelProxyCapabilityId !== undefined && sidecar.state !== 'unknown',
       })
       if (record.spec.modelProxy === undefined) {
@@ -669,34 +680,8 @@ export class SandboxBrokerService implements SandboxProvider {
         await this.ensureModelProxyTokenFile(record)
         actions.push('rotated capability and restored sidecar token')
       }
-      const sidecarName = modelProxyContainerName(record.name)
-      const sidecar = await this.options.docker.inspect(sidecarName)
-      const agentTunnel = await this.modelProxyAgentTunnelOptions(record.name, record.spec, record.paths)
-      const tunnelSocketMissing = agentTunnel.agentSocketFile !== undefined && !(await pathIsSocket(agentTunnel.agentSocketFile))
-      const canUseCapabilityToken = record.spec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined
-      if (tunnelSocketMissing || (sidecar.state === 'missing' && canUseCapabilityToken)) {
-        await this.options.docker.removeContainer(sidecarName).catch(() => undefined)
-        await this.ensureModelProxySidecarImage(record.image)
-        await this.options.docker.createProxySidecar({
-          containerName: sidecarName,
-          sandboxName: record.name,
-          image: this.options.modelProxy!.sidecarImage,
-          networkName: record.networkName,
-          socketPath: this.options.modelProxy!.socketPath,
-          ...(record.modelProxyRoutes !== undefined && record.modelProxyRoutes.length > 0
-            ? { capabilityRoutesFile: modelProxyRoutesPath(record.paths.root) }
-            : canUseCapabilityToken
-              ? { capabilityTokenFile: modelProxyTokenPath(record.paths.root) }
-              : {}),
-          ...agentTunnel,
-          ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
-          labels: { 'she.sandbox': record.name, 'she.role': 'model-proxy' },
-        })
-        actions.push(tunnelSocketMissing ? 'recreated sidecar with Agent HTTP tunnel' : 'recreated missing sidecar')
-      } else if (sidecar.state === 'stopped') {
-        await this.options.docker.start(sidecarName)
-        actions.push('started stopped sidecar')
-      }
+      const sidecarAction = await this.reconcileModelProxySidecar(record, 'sandbox-repair')
+      if (sidecarAction !== undefined) actions.push(sidecarAction)
     }
     const main = await this.options.docker.inspect(record.containerName)
     if (main.state === 'missing' || main.state === 'unknown') {
@@ -806,6 +791,67 @@ export class SandboxBrokerService implements SandboxProvider {
     } finally {
       await rm(contextDir, { recursive: true, force: true }).catch(() => undefined)
     }
+  }
+
+  /**
+   * Reconcile the per-sandbox sidecar container with the configured runtime.
+   *
+   * Upgrading Core must not keep a running sidecar built from the previous
+   * image. The old sidecar can silently omit the Authorization header for
+   * multi-route capabilities, which surfaces to the agent as
+   * `invalid or expired proxy capability`. Recreate the sidecar when its
+   * image, capability mount, or Agent tunnel socket is stale.
+   */
+  private async reconcileModelProxySidecar(record: BrokerSandboxRecord, reason: string): Promise<string | undefined> {
+    if (!isCredentialProxyMode(record.spec.networkMode)) return undefined
+    const proxy = this.options.modelProxy
+    if (proxy === undefined) throw new BrokerError('unavailable', 'model proxy sidecar configuration is unavailable')
+    const sidecarName = modelProxyContainerName(record.name)
+    const sidecar = await this.options.docker.inspect(sidecarName)
+    const expectedImage = proxy.sidecarImage.trim()
+    const imageDrift = sidecar.state !== 'missing'
+      && sidecar.image !== undefined
+      && expectedImage !== ''
+      && sidecar.image !== expectedImage
+    const agentTunnel = await this.modelProxyAgentTunnelOptions(record.name, record.spec, record.paths)
+    const tunnelSocketMissing = agentTunnel.agentSocketFile !== undefined && !(await pathIsSocket(agentTunnel.agentSocketFile))
+    if (sidecar.state === 'missing' || imageDrift || tunnelSocketMissing) {
+      await this.options.docker.removeContainer(sidecarName).catch(() => undefined)
+      await this.ensureModelProxySidecarImage(record.image)
+      const canUseCapabilityToken = record.spec.modelProxy !== undefined && record.modelProxyCapabilityId !== undefined
+      await this.options.docker.createProxySidecar({
+        containerName: sidecarName,
+        sandboxName: record.name,
+        image: proxy.sidecarImage,
+        networkName: record.networkName,
+        socketPath: proxy.socketPath,
+        ...(record.modelProxyRoutes !== undefined && record.modelProxyRoutes.length > 0
+          ? { capabilityRoutesFile: modelProxyRoutesPath(record.paths.root) }
+          : canUseCapabilityToken
+            ? { capabilityTokenFile: modelProxyTokenPath(record.paths.root) }
+            : {}),
+        ...agentTunnel,
+        ...(proxy.sidecarPort === undefined ? {} : { listenPort: proxy.sidecarPort }),
+        labels: { 'she.sandbox': record.name, 'she.role': 'model-proxy' },
+      })
+      const action = imageDrift
+        ? 'recreated sidecar with current image'
+        : tunnelSocketMissing
+          ? 'recreated sidecar with Agent HTTP tunnel'
+          : 'recreated missing sidecar'
+      await this.audit.append('sandbox.model_proxy_sidecar_recreated', {
+        name: record.name,
+        reason,
+        ...(sidecar.image === undefined ? {} : { previousImage: sidecar.image }),
+        image: proxy.sidecarImage,
+      }, this.now()).catch(() => undefined)
+      return action
+    }
+    if (sidecar.state === 'stopped') {
+      await this.options.docker.start(sidecarName)
+      return 'started stopped sidecar'
+    }
+    return undefined
   }
 
   private async modelProxyAgentTunnelOptions(
@@ -1821,7 +1867,7 @@ export class SandboxBrokerService implements SandboxProvider {
       record = await this.ensureModelProxyCapability(record, 'sandbox-start')
       await this.ensureModelProxyTokenFile(record)
       try {
-        await this.options.docker.start(modelProxyContainerName(record.name))
+        await this.reconcileModelProxySidecar(record, 'sandbox-start')
         await this.options.docker.start(record.containerName)
       } catch (error) {
         await this.options.docker.stop(modelProxyContainerName(record.name)).catch(() => undefined)
@@ -1850,6 +1896,7 @@ export class SandboxBrokerService implements SandboxProvider {
     if (isCredentialProxyMode(record.spec.networkMode)) {
       record = await this.ensureModelProxyCapability(record, 'sandbox-restart')
       await this.ensureModelProxyTokenFile(record)
+      await this.reconcileModelProxySidecar(record, 'sandbox-restart')
       await this.options.docker.restart(modelProxyContainerName(record.name))
     }
     await this.options.docker.restart(record.containerName)
@@ -1864,6 +1911,7 @@ export class SandboxBrokerService implements SandboxProvider {
       throw new BrokerError('invalid_request', `sandbox has no model proxy sidecar: ${name}`)
     }
     record = await this.ensureModelProxyCapability(record, 'model-proxy-health')
+    await this.reconcileModelProxySidecar(record, 'model-proxy-health')
     const inspect = await this.options.docker.inspect(sidecarName)
     if (inspect.state !== 'running') {
       return {
