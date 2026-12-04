@@ -261,7 +261,9 @@ function modelEntriesFromPayload(payload) {
 export async function refreshCredentialModels(root, id, fetchImpl = fetch) {
   const credential = await readCredentialFile(root, id)
   const route = credential.modelRoute
-  if (route?.baseUrl === undefined || route.baseUrl === '') throw new Error('modelRoute.baseUrl is required before refreshing models')
+  if (route?.baseUrl === undefined || route.baseUrl === '') {
+    throw new Error('Provider Route 缺少 Base URL：请先选择 Base URL 预设或填写地址，点击“保存模型设置”后再刷新模型。')
+  }
   const headers = new Headers(route.upstreamHeaders ?? {})
   headers.set('accept', 'application/json')
   headers.set('authorization', `Bearer ${credential.secret}`)
