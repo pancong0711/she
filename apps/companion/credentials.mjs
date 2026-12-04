@@ -78,7 +78,10 @@ export function normalizeCredentialModelRoute(value, credentialId = 'unknown') {
       headers[name] = boundedText(rawValue, `modelRoute header ${name}`, 1_024)
     }
   }
-  if (baseUrl !== undefined && isOpenCodeGoBaseUrl(baseUrl) && headers['x-opencode-session'] === undefined) {
+  const openCodeSession = headers['x-opencode-session']
+  if (baseUrl !== undefined
+    && isOpenCodeGoBaseUrl(baseUrl)
+    && (openCodeSession === undefined || openCodeSession.trim().toLowerCase() === 'x-opencode-session')) {
     headers['x-opencode-session'] = openCodeGoSessionId(credentialId, baseUrl)
   }
   const normalizeIds = (input, label) => {

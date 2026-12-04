@@ -155,6 +155,7 @@ describe('HostModelProxy', () => {
       sandboxName: 'sbx-opencode-go', provider: 'opencode-go', credentialId: 'opencode-go-main',
       upstreamBaseUrl: `${upstream.url}/inference/go`,
       allowedModels: ['deepseek-v4.1-flash'],
+      upstreamHeaders: { 'x-opencode-session': 'x-opencode-session' },
     })
     const legacyResponse = await fetch(`${proxy.url}/inference/go/chat/completions`, {
       method: 'POST',
@@ -163,6 +164,7 @@ describe('HostModelProxy', () => {
     })
     expect(legacyResponse.status).toBe(200)
     expect(upstream.seenHeaders[1]?.['x-opencode-session']).toMatch(/^[0-9a-f-]{36}$/)
+    expect(upstream.seenHeaders[1]?.['x-opencode-session']).not.toBe('x-opencode-session')
     expect(() => manager.issue({
       sandboxName: 'sbx-bad-header', provider: 'opencode-go', credentialId: 'opencode-go-main',
       upstreamBaseUrl: upstream.url,

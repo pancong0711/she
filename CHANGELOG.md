@@ -73,6 +73,8 @@ All notable changes to SHE are documented here.
 - Fixed the companion credential API's duplicate Provider Route normalizer: legacy OpenCode Go credentials now get a stable `x-opencode-session` on read and save, so sandbox creation no longer receives stale route headers.
 - Removed the broker's hard rejection of legacy OpenCode Go routes without the header; the host proxy now backfills it, allowing existing sandboxes and credentials to recover without re-adding API keys.
 - Clarified the Model Access request-header editor so users set name=`x-opencode-session` and value=session ID/UUID instead of accidentally reversing the two fields.
+- OpenCode Go session headers are now rendered as SHE-managed read-only values in Model Access, with an explicit regenerate action instead of asking users to fill the non-secret session ID by hand.
+- Automatically regenerates an OpenCode Go `x-opencode-session` value that was accidentally set to the literal header name, both when storing route metadata and when forwarding legacy capabilities.
 - Improved Connector readiness diagnostics to distinguish transport reconnect state and to stop showing a stale historical SHE error once the connector is ready again.
 - Fixed connector install status treating a matching gateway version as up to date while the connector still resolved an older `@she/client`; status now checks the connector-local dependency first and the PWA shows a reinstall requirement.
 - Fixed connector installation status to resolve `@she/client` from both POSIX (`lib/node_modules`) and Windows (`node_modules`) npm global layouts, keeping the 0.1.3 event-stream client check accurate across platforms.

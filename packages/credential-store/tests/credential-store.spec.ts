@@ -47,9 +47,13 @@ describe('FileCredentialStore', () => {
       id: 'opencode-go-legacy',
       provider: 'opencode-go',
       secret: 'sk-provider-secret',
-      modelRoute: { baseUrl: 'https://opencode.ai/inference/go/openai/v1' },
+      modelRoute: {
+        baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        upstreamHeaders: { 'x-opencode-session': 'x-opencode-session' },
+      },
     })
     expect(created.modelRoute?.upstreamHeaders?.['x-opencode-session']).toMatch(/^[0-9a-f-]{36}$/)
+    expect(created.modelRoute?.upstreamHeaders?.['x-opencode-session']).not.toBe('x-opencode-session')
     expect((await store.get('opencode-go-legacy'))?.modelRoute?.upstreamHeaders?.['x-opencode-session'])
       .toBe(created.modelRoute?.upstreamHeaders?.['x-opencode-session'])
     const updated = await store.updateMetadata('opencode-go-legacy', {

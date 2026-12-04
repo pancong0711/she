@@ -140,7 +140,10 @@ function normalizeModelRoute(value: CredentialModelRouteMetadata | null | undefi
   // Older OpenCode Go routes may have been saved before the PWA generated the
   // required session header. Repair that route metadata on its next read/save
   // instead of forwarding an upstream request that returns 400.
-  if (baseUrl !== undefined && isOpenCodeGoBaseUrl(baseUrl) && headers['x-opencode-session'] === undefined) {
+  const openCodeSession = headers['x-opencode-session']
+  if (baseUrl !== undefined
+    && isOpenCodeGoBaseUrl(baseUrl)
+    && (openCodeSession === undefined || openCodeSession.trim().toLowerCase() === 'x-opencode-session')) {
     headers['x-opencode-session'] = openCodeGoSessionId(credentialId, baseUrl)
   }
   const normalizeIds = (input: unknown, label: string): string[] => {

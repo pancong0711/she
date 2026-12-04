@@ -40,11 +40,12 @@ describe('companion credential store', () => {
       secret: 'sk-hidden',
       modelRoute: {
         baseUrl: 'https://opencode.ai/inference/go/openai/v1',
-        upstreamHeaders: { 'wrong-name': 'x-opencode-session' },
+        upstreamHeaders: { 'x-opencode-session': 'x-opencode-session' },
       },
     })
     const session = created.modelRoute?.upstreamHeaders?.['x-opencode-session']
     expect(session).toMatch(/^[0-9a-f-]{36}$/)
+    expect(session).not.toBe('x-opencode-session')
     const listed = await listCredentials(storeRoot)
     expect(listed[0]?.modelRoute?.upstreamHeaders?.['x-opencode-session']).toBe(session)
   })

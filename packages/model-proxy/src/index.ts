@@ -916,7 +916,9 @@ function isOpenCodeGoCapability(capability: ModelProxyCapability): boolean {
  */
 function effectiveUpstreamHeaders(capability: ModelProxyCapability): Readonly<Record<string, string>> | undefined {
   const headers = { ...(capability.upstreamHeaders ?? {}) }
-  if (isOpenCodeGoCapability(capability) && headers['x-opencode-session'] === undefined) {
+  const session = headers['x-opencode-session']
+  if (isOpenCodeGoCapability(capability)
+    && (session === undefined || session.trim().toLowerCase() === 'x-opencode-session')) {
     const hex = createHash('sha256').update(`${capability.id}\u0000${capability.upstreamBaseUrl}`).digest('hex')
     headers['x-opencode-session'] = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
   }
