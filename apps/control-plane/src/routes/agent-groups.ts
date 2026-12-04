@@ -9,6 +9,7 @@ import type {
   CreateWorkerGrantRequest,
   UpdateAgentGroupRequest,
   UpdateWorkerGrantRequest,
+  WorkerDataPolicyView,
   WorkerGrantView,
 } from '@she/protocol'
 import { domainErrorToHttp } from '../http/errors.js'
@@ -51,6 +52,24 @@ function groupScope(value: unknown): CreateAgentGroupRequest['scope'] | undefine
   return undefined
 }
 
+function dataPolicy(value: unknown): WorkerDataPolicyView | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  if (input.mode !== 'ephemeral' && input.mode !== 'ttl' && input.mode !== 'persistent') return undefined
+  if (typeof input.retentionMs !== 'number') return undefined
+  if (!Array.isArray(input.scrubScopes)
+    || input.scrubScopes.some(item => item !== 'scratch' && item !== 'cache' && item !== 'outbox' && item !== 'inbox' && item !== 'home')) return undefined
+  if (typeof input.restartAfterScrub !== 'boolean') return undefined
+  if (typeof input.allowFollowUpWithinTtl !== 'boolean') return undefined
+  return {
+    mode: input.mode,
+    retentionMs: input.retentionMs,
+    scrubScopes: input.scrubScopes as WorkerDataPolicyView['scrubScopes'],
+    restartAfterScrub: input.restartAfterScrub,
+    allowFollowUpWithinTtl: input.allowFollowUpWithinTtl,
+  }
+}
+
 function schedulingPolicy(value: unknown): NonNullable<CreateAgentGroupRequest['schedulingPolicy']> | undefined {
   const input = record(value)
   if (input === undefined || input.strategy !== 'least-queue') return undefined
@@ -74,6 +93,7 @@ function createGroupRequest(value: unknown): CreateAgentGroupRequest | undefined
   if (input.description !== undefined && typeof input.description !== 'string') return undefined
   if (input.capabilities !== undefined && stringArray(input.capabilities) === undefined) return undefined
   if (input.schedulingPolicy !== undefined && schedulingPolicy(input.schedulingPolicy) === undefined && input.schedulingPolicy !== null) return undefined
+  if (input.dataPolicy !== undefined && dataPolicy(input.dataPolicy) === undefined) return undefined
   return {
     name,
     kind,
@@ -84,6 +104,7 @@ function createGroupRequest(value: unknown): CreateAgentGroupRequest | undefined
     ...(input.schedulingPolicy === undefined || input.schedulingPolicy === null
       ? {}
       : { schedulingPolicy: schedulingPolicy(input.schedulingPolicy) as NonNullable<CreateAgentGroupRequest['schedulingPolicy']> }),
+    ...(input.dataPolicy === undefined ? {} : { dataPolicy: dataPolicy(input.dataPolicy) as WorkerDataPolicyView }),
   }
 }
 
@@ -96,6 +117,7 @@ function updateGroupRequest(value: unknown): UpdateAgentGroupRequest | undefined
   if (input.capabilities !== undefined && stringArray(input.capabilities) === undefined) return undefined
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') return undefined
   if (input.schedulingPolicy !== undefined && input.schedulingPolicy !== null && schedulingPolicy(input.schedulingPolicy) === undefined) return undefined
+  if (input.dataPolicy !== undefined && input.dataPolicy !== null && dataPolicy(input.dataPolicy) === undefined) return undefined
   return {
     ...(input.name === undefined ? {} : { name: text(input.name) as string }),
     ...(input.description === undefined ? {} : { description: input.description === null ? null : String(input.description) }),
@@ -107,6 +129,11 @@ function updateGroupRequest(value: unknown): UpdateAgentGroupRequest | undefined
       : input.schedulingPolicy === null
         ? { schedulingPolicy: null }
         : { schedulingPolicy: schedulingPolicy(input.schedulingPolicy) as NonNullable<UpdateAgentGroupRequest['schedulingPolicy']> }),
+    ...(input.dataPolicy === undefined
+      ? {}
+      : input.dataPolicy === null
+        ? { dataPolicy: null }
+        : { dataPolicy: dataPolicy(input.dataPolicy) as WorkerDataPolicyView }),
   }
 }
 

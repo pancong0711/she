@@ -57,7 +57,7 @@ describe('SQLite store', () => {
       targetGroupId: 'wg-persist',
       workerGrantId: 'grant-persist',
     })
-    expect(first.schemaVersion()).toBe(13)
+    expect(first.schemaVersion()).toBe(14)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -71,7 +71,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(13)
+    expect(second.schemaVersion()).toBe(14)
     second.close()
   })
 
@@ -122,7 +122,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(13)
+    expect(store.schemaVersion()).toBe(14)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -664,6 +664,7 @@ describe('SQLite store', () => {
       id: 'group-workers', schema: 1, name: 'Public Workers', kind: 'worker',
       scope: { kind: 'shared' }, visibility: 'public', capabilities: ['agent.prompt'],
       enabled: true, schedulingPolicy: { strategy: 'least-queue', maxConcurrentTasks: 2 },
+      dataPolicy: { mode: 'ephemeral', retentionMs: 60_000, scrubScopes: ['scratch', 'cache'], restartAfterScrub: true, allowFollowUpWithinTtl: true },
       createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
     })
     await first.agentGroups.saveMember({
@@ -675,12 +676,18 @@ describe('SQLite store', () => {
       allowedCapabilities: ['agent.prompt'], maxConcurrentTasks: 2, maxQueuedTasks: 10,
       priority: 'normal', enabled: true, createdBy: 'owner', createdAt: 1_002, updatedAt: 1_002,
     })
+    await first.workerDataLeases.save({
+      id: 'lease-a', schema: 1, taskId: 'task-a', groupId: 'group-workers', agentId: 'worker-a', sandboxName: 'sbx-worker-a',
+      state: 'sealed', policy: { mode: 'ephemeral', retentionMs: 60_000, scrubScopes: ['scratch'], restartAfterScrub: true, allowFollowUpWithinTtl: true },
+      createdAt: 1_003, sealedAt: 1_003, expiresAt: 61_003, attempts: 0,
+    })
     first.close()
 
     const second = SqliteStore.open(path)
     expect(await second.agentGroups.get('group-workers')).toMatchObject({
       name: 'Public Workers', scope: { kind: 'shared' }, visibility: 'public',
       schedulingPolicy: { strategy: 'least-queue', maxConcurrentTasks: 2 },
+      dataPolicy: { mode: 'ephemeral', retentionMs: 60_000, scrubScopes: ['scratch', 'cache'], restartAfterScrub: true, allowFollowUpWithinTtl: true },
     })
     expect(await second.agentGroups.listMembers('group-workers')).toMatchObject([
       { agentId: 'worker-a', weight: 2, enabled: true },
@@ -689,6 +696,10 @@ describe('SQLite store', () => {
     expect(await second.workerGrants.listByGroup('group-workers')).toMatchObject([
       { id: 'grant-a', principalId: 'user-a', tenantId: 'tenant-a', enabled: true },
     ])
+    expect(await second.workerDataLeases.getByTaskId('task-a')).toMatchObject({
+      id: 'lease-a', agentId: 'worker-a', sandboxName: 'sbx-worker-a', state: 'sealed',
+    })
+    expect(await second.workerDataLeases.listDue(61_003, 10)).toMatchObject([{ id: 'lease-a' }])
     second.close()
   })
 
@@ -709,7 +720,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(13)
+    expect(reopened.schemaVersion()).toBe(14)
     reopened.close()
   })
 
@@ -729,7 +740,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(13)
+    expect(store.schemaVersion()).toBe(14)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

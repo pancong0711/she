@@ -91,7 +91,7 @@ export class BrokerServer {
     this.capabilities = options.capabilities ?? makeCapabilitySet([
       'sandbox.create', 'sandbox.start', 'sandbox.stop', 'sandbox.restart',
       'sandbox.destroy', 'sandbox.inspect', 'sandbox.stats', 'sandbox.message',
-      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.command', 'sandbox.exec', 'image.pull',
+      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.command', 'sandbox.exec', 'sandbox.scrub', 'image.pull',
     ])
     this.maxBodyBytes = options.maxBodyBytes ?? 20 * 1024 * 1024
   }
@@ -243,6 +243,11 @@ export class BrokerServer {
         if (parts.length === 4 && parts[3] === 'exec' && request.method === 'POST') {
           const body = await readJson(request, this.maxBodyBytes)
           jsonWrite(response, 200, resultOk(await this.service.exec(name, body as unknown as import('@she/protocol').SandboxExecRequest)))
+          return
+        }
+        if (parts.length === 5 && parts[3] === 'data' && parts[4] === 'scrub' && request.method === 'POST') {
+          const body = await readJson(request, this.maxBodyBytes)
+          jsonWrite(response, 200, resultOk(await this.service.scrubData(name, body as unknown as import('@she/protocol').SandboxDataScrubRequest)))
           return
         }
         if (parts.length === 5 && parts[3] === 'model-proxy' && parts[4] === 'rotate' && request.method === 'POST') {

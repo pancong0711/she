@@ -113,6 +113,37 @@ export interface WorkerGroupSchedulingPolicy {
   readonly maxConcurrentTasks?: number
 }
 
+export type WorkerDataMode = 'ephemeral' | 'ttl' | 'persistent'
+export type WorkerDataScope = 'scratch' | 'cache' | 'outbox' | 'inbox' | 'home'
+
+export interface WorkerDataPolicy {
+  readonly mode: WorkerDataMode
+  readonly retentionMs: number
+  readonly scrubScopes: readonly WorkerDataScope[]
+  readonly restartAfterScrub: boolean
+  readonly allowFollowUpWithinTtl: boolean
+}
+
+export type WorkerDataLeaseState = 'sealed' | 'cleanup_pending' | 'cleaned' | 'failed'
+
+export interface WorkerDataLease {
+  readonly id: string
+  readonly schema: 1
+  readonly taskId: TaskId
+  readonly groupId?: AgentGroupId
+  readonly workerGrantId?: string
+  readonly agentId: string
+  readonly sandboxName?: string
+  readonly state: WorkerDataLeaseState
+  readonly policy: WorkerDataPolicy
+  readonly createdAt: number
+  readonly sealedAt: number
+  readonly expiresAt: number
+  readonly cleanedAt?: number
+  readonly attempts: number
+  readonly lastError?: string
+}
+
 /** Logical Agent grouping. It is routing/visibility metadata, not an executor. */
 export interface AgentGroup {
   readonly id: AgentGroupId
@@ -125,6 +156,7 @@ export interface AgentGroup {
   readonly capabilities: readonly string[]
   readonly enabled: boolean
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicy
+  readonly dataPolicy?: WorkerDataPolicy
   readonly createdBy: string
   readonly createdAt: number
   readonly updatedAt: number

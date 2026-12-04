@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { createServer as createNetServer } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -10,6 +10,7 @@ import {
   BrokerServer,
   SandboxBrokerService,
   modelProxyEndpoint,
+  sandboxPaths,
   resolveBrokerConfig,
   type DockerContainerSpec,
   type DockerInspectResult,
@@ -1266,6 +1267,34 @@ describe('sandbox broker service', () => {
     await expect(service.exec('sbx-exec', { command: ['true'], cwd: '/etc' })).rejects.toMatchObject({ code: 'invalid_request' })
     await service.stop('sbx-exec')
     await expect(service.exec('sbx-exec', { command: ['true'] })).rejects.toMatchObject({ code: 'unavailable' })
+  })
+
+  it('scrubs only fixed worker data scopes and restarts a running sandbox', async () => {
+    const { dir, docker, service } = await harness()
+    await service.create(sandboxSpec('sbx-scrub'))
+    const paths = sandboxPaths(join(dir, 'sandboxes'), 'sbx-scrub')
+    await mkdir(paths.scratch, { recursive: true })
+    await mkdir(paths.cache, { recursive: true })
+    await mkdir(paths.outbox, { recursive: true })
+    await writeFile(join(paths.scratch, 'task.txt'), 'private task data')
+    await writeFile(join(paths.cache, 'cache.txt'), 'private cache')
+    await writeFile(join(paths.outbox, 'result.txt'), 'private result')
+
+    const result = await service.scrubData('sbx-scrub', {
+      scopes: ['scratch', 'cache', 'outbox'],
+      restart: true,
+    })
+    expect(result).toMatchObject({ sandboxName: 'sbx-scrub', restarted: true, scopes: ['scratch', 'cache', 'outbox'] })
+    expect(await readdir(paths.scratch)).toEqual([])
+    expect(await readdir(paths.cache)).toEqual([])
+    expect(await readdir(paths.outbox)).toEqual([])
+    expect(docker.calls).toContain('stop:she-sbx-scrub')
+    expect(docker.calls).toContain('start:she-sbx-scrub')
+    const audit = await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')
+    expect(audit).toContain('sandbox.data_scrubbed')
+
+    await expect(service.scrubData('sbx-scrub', { scopes: ['home'] })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.scrubData('sbx-scrub', { scopes: ['/etc' as never] })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
   it('rejects root and writable credential host mounts', async () => {

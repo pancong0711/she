@@ -148,7 +148,11 @@ export class TaskSubmissionService {
       })
     }
 
-    const sessionMode = input.sessionMode ?? (input.agentSessionId === undefined ? 'new' : 'reuse')
+    const requestedSessionMode = input.sessionMode ?? (input.agentSessionId === undefined ? 'new' : 'reuse')
+    if (routing?.workerGrantId !== undefined && input.agentSessionId !== undefined) {
+      throw new TopicManagementError('conflict', 'public worker pool tasks must use a fresh session and cannot resume an existing agent session')
+    }
+    const sessionMode = routing?.workerGrantId === undefined ? requestedSessionMode : 'new'
     let session = input.agentSessionId?.trim()
       ? await this.deps.sessions.get(input.agentSessionId.trim())
       : undefined

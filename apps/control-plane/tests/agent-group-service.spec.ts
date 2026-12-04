@@ -127,6 +127,54 @@ describe('AgentGroupService', () => {
     }, 'owner')).resolves.toMatchObject({ enabled: true })
   })
 
+  it('enforces ephemeral data policy for shared worker pools and accepts ttl for private workers', async () => {
+    const { service } = setup()
+    const shared = await service.createGroup({
+      name: 'Shared Workers',
+      kind: 'worker',
+      scope: { kind: 'shared' },
+      visibility: 'public',
+      capabilities: ['agent.prompt'],
+    }, 'owner')
+    expect(shared.dataPolicy).toMatchObject({
+      mode: 'ephemeral',
+      retentionMs: 300_000,
+      restartAfterScrub: true,
+      scrubScopes: ['scratch', 'cache', 'outbox', 'inbox'],
+    })
+    await expect(service.createGroup({
+      name: 'Persistent Shared Workers',
+      kind: 'worker',
+      scope: { kind: 'shared' },
+      visibility: 'public',
+      dataPolicy: {
+        mode: 'persistent', retentionMs: 0, scrubScopes: ['scratch'],
+        restartAfterScrub: true, allowFollowUpWithinTtl: false,
+      },
+    }, 'owner')).rejects.toMatchObject({ code: 'invalid_request' })
+
+    const privateWorkers = await service.createGroup({
+      name: 'Private TTL Workers',
+      kind: 'worker',
+      scope: { kind: 'owner' },
+      dataPolicy: {
+        mode: 'ttl', retentionMs: 60_000, scrubScopes: ['scratch', 'cache'],
+        restartAfterScrub: false, allowFollowUpWithinTtl: true,
+      },
+    }, 'owner')
+    expect(privateWorkers.dataPolicy).toMatchObject({ mode: 'ttl', retentionMs: 60_000 })
+
+    await expect(service.createGroup({
+      name: 'Bad Secretary Policy',
+      kind: 'secretary',
+      scope: { kind: 'owner' },
+      dataPolicy: {
+        mode: 'ttl', retentionMs: 60_000, scrubScopes: ['scratch'],
+        restartAfterScrub: false, allowFollowUpWithinTtl: true,
+      },
+    }, 'owner')).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
   it('rejects invalid group scopes and duplicate names', async () => {
     const { service } = setup()
     await service.createGroup({ name: 'Owner Secretaries', kind: 'secretary', scope: { kind: 'owner' } }, 'owner')

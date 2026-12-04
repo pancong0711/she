@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -193,6 +193,17 @@ export interface WorkerGrantChangedPayload {
   readonly enabled: boolean
 }
 
+export interface WorkerDataLeaseEventPayload {
+  readonly leaseId: string
+  readonly taskId: string
+  readonly agentId: string
+  readonly sandboxName?: string
+  readonly expiresAt?: number
+  readonly attempts?: number
+  readonly terminal?: boolean
+  readonly error?: string
+}
+
 export type CommunicationEvent =
   | DomainEvent<'communication.enqueued', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.claimed', CommunicationEnqueuedPayload>
@@ -225,11 +236,15 @@ export type AgentGroupEvent =
 export type WorkerGrantEvent =
   | DomainEvent<'worker_grant.changed', WorkerGrantChangedPayload>
   | DomainEvent<'worker_grant.revoked', WorkerGrantChangedPayload>
+export type WorkerDataEvent =
+  | DomainEvent<'worker_data.sealed', WorkerDataLeaseEventPayload>
+  | DomainEvent<'worker_data.cleaned', WorkerDataLeaseEventPayload>
+  | DomainEvent<'worker_data.cleanup_failed', WorkerDataLeaseEventPayload>
 export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]

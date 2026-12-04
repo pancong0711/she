@@ -52,6 +52,8 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly communications?: CommunicationRepository
   /** Optional per-agent serialization shared with inbox delivery. */
   readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
+  /** Called after a terminal task report is durable; failures must not change task state. */
+  readonly onTaskTerminal?: (task: Task) => Promise<void>
 }
 
 export interface RunNextInput {
@@ -134,6 +136,7 @@ export class TaskRunner {
           'request_missing',
         )
         const reportedTask = await this.recordTaskReport(final.task, agentEvents, executionAgentId)
+        await this.deps.onTaskTerminal?.(reportedTask).catch(() => undefined)
         return {
           task: reportedTask,
           topic: final.topic,
@@ -259,6 +262,7 @@ export class TaskRunner {
     if (final === undefined) throw new Error(`task ${claimed.task.id} did not reach a terminal state`)
     await this.finalizeAgentSession(final.task).catch(() => undefined)
     const reportedTask = await this.recordTaskReport(final.task, agentEvents, executionAgentId)
+    await this.deps.onTaskTerminal?.(reportedTask).catch(() => undefined)
     return {
       task: reportedTask,
       topic: final.topic,

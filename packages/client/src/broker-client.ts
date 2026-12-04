@@ -6,6 +6,8 @@ import type {
   SandboxAgentImageCheckRequest,
   SandboxAgentImageCheckResult,
   SandboxBrokerHealth,
+  SandboxDataScrubRequest,
+  SandboxDataScrubResult,
   SandboxDiagnosticsView,
   SandboxExecRequest,
   SandboxExecResult,
@@ -255,6 +257,13 @@ export class SandboxBrokerClient {
     return unwrapResult(
       await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/exec`, request),
       'exec',
+    )
+  }
+
+  async scrubData(name: string, request: SandboxDataScrubRequest): Promise<SandboxDataScrubResult> {
+    return unwrapResult(
+      await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/data/scrub`, request),
+      'scrubData',
     )
   }
 

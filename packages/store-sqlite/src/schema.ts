@@ -518,4 +518,33 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON tasks(worker_grant_id, created_at);
     `,
   },
+  {
+    version: 14,
+    name: 'worker data policies and lifecycle leases',
+    sql: `
+      ALTER TABLE agent_groups ADD COLUMN data_policy_json TEXT;
+
+      CREATE TABLE IF NOT EXISTS worker_data_leases (
+        id TEXT PRIMARY KEY,
+        schema INTEGER NOT NULL,
+        task_id TEXT NOT NULL UNIQUE,
+        group_id TEXT,
+        worker_grant_id TEXT,
+        agent_id TEXT NOT NULL,
+        sandbox_name TEXT,
+        state TEXT NOT NULL,
+        policy_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        sealed_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        cleaned_at INTEGER,
+        attempts INTEGER NOT NULL,
+        last_error TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_worker_data_leases_due
+        ON worker_data_leases(state, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_worker_data_leases_agent
+        ON worker_data_leases(agent_id, created_at);
+    `,
+  },
 ]

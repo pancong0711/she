@@ -20,6 +20,8 @@ export interface TaskWorkerOptions {
   readonly cancellations?: TaskCancellationRegistry
   /** Shared per-agent turn lock with inbox delivery. */
   readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
+  /** Durable terminal-task hook used by worker data lifecycle. */
+  readonly onTaskTerminal?: (task: Task) => Promise<void>
 }
 
 export class TaskWorker {
@@ -46,6 +48,7 @@ export class TaskWorker {
         ...(options.resolveAgent === undefined ? {} : { resolveAgent: options.resolveAgent }),
         ...(options.cancellations === undefined ? {} : { signalForTask: taskId => options.cancellations!.begin(taskId) }),
         ...(options.runAgentTurn === undefined ? {} : { runAgentTurn: options.runAgentTurn }),
+        ...(options.onTaskTerminal === undefined ? {} : { onTaskTerminal: options.onTaskTerminal }),
       },
       options.leaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.leaseTtlMs },
     )

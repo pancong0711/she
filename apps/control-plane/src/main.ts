@@ -16,6 +16,7 @@ import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } 
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
 import { AgentGroupService } from './agent-group-service.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
+import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
@@ -324,6 +325,23 @@ async function main(): Promise<void> {
     workspacePath,
     ...(config.model === undefined ? {} : { model: config.model }),
   }, brokerClient, store.agentRegistrations, () => clock.now())
+  const workerDataLifecycle = new WorkerDataLifecycleService({
+    clock,
+    ids,
+    groups: store.agentGroups,
+    leases: store.workerDataLeases,
+    tasks: store.tasks,
+    events: store.events,
+    getAgent: agentId => agentRuntime.get(agentId),
+    scrubData: async (sandboxName, policy) => {
+      await brokerClient.scrubData(sandboxName, {
+        scopes: policy.scrubScopes,
+        restart: policy.restartAfterScrub,
+        ...(policy.scrubScopes.includes('home') ? { confirmHomeClear: true } : {}),
+      })
+    },
+    pollIntervalMs: 15_000,
+  })
   if (config.workerEnabled) {
     try {
       const credential = await readOpenCodeCredential(join(expandHome(config.opencodePasswordFile)))
@@ -354,6 +372,7 @@ async function main(): Promise<void> {
         concurrency: config.workerConcurrency,
         cancellations: taskCancellations,
         runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn),
+        onTaskTerminal: async task => { await workerDataLifecycle.onTaskTerminal(task) },
         ...(config.model === undefined ? {} : { model: config.model }),
       })
       worker.start()
@@ -825,6 +844,11 @@ async function main(): Promise<void> {
     },
     agentTasks,
     agentGroups: agentGroupHandlers,
+    workerData: {
+      listLeases: () => workerDataLifecycle.list(),
+      reapLease: (id: string) => workerDataLifecycle.reapLeaseById(id),
+      status: () => workerDataLifecycle.status(),
+    },
     schedules: scheduleHandlers,
     eventStore: store.events,
     clock,
@@ -874,6 +898,7 @@ async function main(): Promise<void> {
     },
   })
   await server.start()
+  workerDataLifecycle.start()
   if (scheduler !== undefined) {
     await scheduler.start()
     process.stdout.write(`she-control-plane scheduler enabled (poll ${config.schedulerPollIntervalMs}ms)\n`)
@@ -887,6 +912,7 @@ async function main(): Promise<void> {
     await scheduler?.stop()
     await communicationWorker?.stop()
     await worker?.stop()
+    await workerDataLifecycle.stop()
     await modelProxy?.close()
     await server.close()
     store.close()

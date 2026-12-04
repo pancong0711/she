@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicAgentSessionPreference, TopicId, WorkerGrant } from './domain.js'
+import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicAgentSessionPreference, TopicId, WorkerDataLease, WorkerGrant } from './domain.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -57,6 +57,14 @@ export interface WorkerGrantRepository {
   listByGroup(groupId: AgentGroupId): Promise<readonly WorkerGrant[]>
   findByScope(groupId: AgentGroupId, principalId: string, tenantId: string): Promise<WorkerGrant | undefined>
   save(grant: WorkerGrant): Promise<void>
+}
+
+export interface WorkerDataLeaseRepository {
+  get(id: string): Promise<WorkerDataLease | undefined>
+  getByTaskId(taskId: TaskId): Promise<WorkerDataLease | undefined>
+  listAll(): Promise<readonly WorkerDataLease[]>
+  listDue(at: number, limit: number): Promise<readonly WorkerDataLease[]>
+  save(lease: WorkerDataLease): Promise<void>
 }
 
 export interface TopicSessionSummary {

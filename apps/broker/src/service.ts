@@ -14,6 +14,8 @@ import type {
   SandboxAgentImageCheckResult,
   SandboxAgentImageMetadataView,
   SandboxAgentImagePin,
+  SandboxDataScrubRequest,
+  SandboxDataScrubResult,
   SandboxDiagnosticCheckView,
   SandboxDiagnosticsView,
   SandboxMessageReceipt,
@@ -412,6 +414,11 @@ async function resolveHostMounts(
     extraMounts.push({ source: realSource, destination, readOnly: true })
   }
   return { workspacePath, workspaceReadOnly, extraMounts }
+}
+
+async function resetSandboxDirectory(path: string): Promise<void> {
+  await rm(path, { recursive: true, force: true })
+  await mkdir(path, { recursive: true, mode: 0o700 })
 }
 
 /**
@@ -2364,6 +2371,61 @@ export class SandboxBrokerService implements SandboxProvider {
     }
     await this.store.save(this.registry)
     await this.audit.append('sandbox.destroyed', { name, preserveData: options.preserveData }, now)
+  }
+
+  /**
+   * Scrub fixed, sandbox-owned data directories for a completed task.
+   *
+   * This is deliberately not a generic path-delete API. Only the broker's
+   * fixed scratch/cache/inbox/outbox/home directories can be cleared. A
+   * running sandbox is stopped first and optionally restarted to clear tmpfs
+   * and process memory.
+   */
+  async scrubData(name: string, input: SandboxDataScrubRequest): Promise<SandboxDataScrubResult> {
+    const record = this.requireRecord(name)
+    const allowedScopes = new Set(['scratch', 'cache', 'outbox', 'inbox', 'home'])
+    if (!Array.isArray(input.scopes) || input.scopes.length === 0) {
+      throw new BrokerError('invalid_request', 'scopes must contain at least one worker data scope')
+    }
+    const scopes = [...new Set(input.scopes)]
+    if (scopes.some(scope => !allowedScopes.has(scope))) {
+      throw new BrokerError('invalid_request', 'invalid worker data scope')
+    }
+    if (scopes.includes('home') && input.confirmHomeClear !== true) {
+      throw new BrokerError('invalid_request', 'clearing worker home requires confirmHomeClear=true')
+    }
+    const restart = input.restart !== false
+    const inspect = await this.options.docker.inspect(record.containerName)
+    const wasRunning = inspect.state === 'running'
+    if (wasRunning) await this.stop(name)
+    try {
+      for (const scope of scopes) {
+        const path = scope === 'scratch'
+          ? record.paths.scratch
+          : scope === 'cache'
+            ? record.paths.cache
+            : scope === 'outbox'
+              ? record.paths.outbox
+              : scope === 'inbox'
+                ? record.paths.inbox
+                : record.paths.home
+        await resetSandboxDirectory(path)
+      }
+    } finally {
+      if (wasRunning && restart) await this.start(name)
+    }
+    const cleanedAt = this.now()
+    await this.audit.append('sandbox.data_scrubbed', {
+      name,
+      scopes,
+      restarted: wasRunning && restart,
+    }, cleanedAt)
+    return {
+      sandboxName: name,
+      scopes,
+      restarted: wasRunning && restart,
+      cleanedAt,
+    }
   }
 
   async exec(name: string, request: SandboxExecRequest): Promise<SandboxExecResult> {

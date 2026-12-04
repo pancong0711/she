@@ -71,6 +71,7 @@ import { jsonWrite, resultErr, resultOk } from './http/respond.js'
 import { handleAdminRoutes } from './routes/admin.js'
 import { handleAgentRoutes } from './routes/agents.js'
 import { handleAgentGroupRoutes, type AgentGroupRouteHandlers } from './routes/agent-groups.js'
+import { handleWorkerDataRoutes, type WorkerDataRouteHandlers } from './routes/worker-data.js'
 import { handleArtifactRoutes } from './routes/artifacts.js'
 import { handleEventInspectorRoutes } from './routes/events.js'
 import { handleGatewayRoutes } from './routes/gateway.js'
@@ -150,6 +151,7 @@ export interface ControlPlaneServerOptions {
   readonly topics?: TopicQueryHandlers
   readonly agentTasks?: AgentTaskManagementHandlers
   readonly agentGroups?: AgentGroupRouteHandlers
+  readonly workerData?: WorkerDataRouteHandlers
   readonly secretaryRoutes?: SecretaryRouteHandlers
   readonly connectors?: ConnectorRouteHandlers
   readonly communications?: CommunicationRouteHandlers
@@ -432,6 +434,7 @@ export class ControlPlaneServer {
   private readonly topics: TopicQueryHandlers | undefined
   private readonly agentTasks: AgentTaskManagementHandlers | undefined
   private readonly agentGroups: AgentGroupRouteHandlers | undefined
+  private readonly workerData: WorkerDataRouteHandlers | undefined
   private readonly secretaryRoutes: SecretaryRouteHandlers | undefined
   private readonly connectors: ConnectorRouteHandlers | undefined
   private readonly communications: CommunicationRouteHandlers | undefined
@@ -472,6 +475,7 @@ export class ControlPlaneServer {
     this.topics = options.topics
     this.agentTasks = options.agentTasks
     this.agentGroups = options.agentGroups
+    this.workerData = options.workerData
     this.secretaryRoutes = options.secretaryRoutes
     this.connectors = options.connectors
     this.communications = options.communications
@@ -561,6 +565,7 @@ export class ControlPlaneServer {
       }
       if (await handleTopicRoutes(routeContext, this.topics)) return
       if (await handleAgentGroupRoutes(routeContext, this.agentGroups)) return
+      if (await handleWorkerDataRoutes(routeContext, this.workerData)) return
       if (await handleSecretaryRouteRoutes(routeContext, this.secretaryRoutes)) return
       if (await handleConnectorRoutes(routeContext, this.connectors)) return
       if (await handleCommunicationRoutes(routeContext, this.communications)) return

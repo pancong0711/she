@@ -40,6 +40,7 @@ import type {
   TopicRepository,
   TopicStatus,
   UnitOfWork,
+  WorkerDataLeaseRepository,
   WorkerGrantRepository,
 } from '@she/core'
 import { eventCursor, parseEventCursor } from '@she/core'
@@ -61,6 +62,7 @@ import {
   SqliteTaskRequestStore,
   SqliteTopicAgentSessionPreferenceRepository,
   SqliteTopicRepository,
+  SqliteWorkerDataLeaseRepository,
   SqliteWorkerGrantRepository,
 } from './repositories/index.js'
 
@@ -108,6 +110,7 @@ export class SqliteStore implements UnitOfWork {
   readonly conversationBindings: ConversationBindingRepository
   readonly agentGroups: AgentGroupRepository
   readonly workerGrants: WorkerGrantRepository
+  readonly workerDataLeases: WorkerDataLeaseRepository
   readonly agentRegistrations: AgentRegistrationRepository
   readonly agentSessions: AgentSessionRepository
   readonly topicSessionPreferences: TopicAgentSessionPreferenceRepository
@@ -129,6 +132,7 @@ export class SqliteStore implements UnitOfWork {
     this.conversationBindings = new SqliteConversationBindingRepository(this.executor)
     this.agentGroups = new SqliteAgentGroupRepository(this.executor)
     this.workerGrants = new SqliteWorkerGrantRepository(this.executor)
+    this.workerDataLeases = new SqliteWorkerDataLeaseRepository(this.executor)
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
     this.agentSessions = new SqliteAgentSessionRepository(this.executor)
     this.topicSessionPreferences = new SqliteTopicAgentSessionPreferenceRepository(this.executor)

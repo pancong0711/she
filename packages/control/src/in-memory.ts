@@ -32,6 +32,8 @@ import type {
   TaskRequestStore,
   TaskRepository,
   Topic,
+  WorkerDataLease,
+  WorkerDataLeaseRepository,
   WorkerGrant,
   WorkerGrantRepository,
   TopicAgentSessionPreference,
@@ -194,6 +196,33 @@ export class InMemoryWorkerGrantRepository implements WorkerGrantRepository {
 
   async save(grant: WorkerGrant): Promise<void> {
     this.grants.set(grant.id, grant)
+  }
+}
+
+export class InMemoryWorkerDataLeaseRepository implements WorkerDataLeaseRepository {
+  private readonly leases = new Map<string, WorkerDataLease>()
+
+  async get(id: string): Promise<WorkerDataLease | undefined> {
+    return this.leases.get(id)
+  }
+
+  async getByTaskId(taskId: string): Promise<WorkerDataLease | undefined> {
+    return [...this.leases.values()].find(lease => lease.taskId === taskId)
+  }
+
+  async listAll(): Promise<readonly WorkerDataLease[]> {
+    return [...this.leases.values()].sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))
+  }
+
+  async listDue(at: number, limit: number): Promise<readonly WorkerDataLease[]> {
+    return [...this.leases.values()]
+      .filter(lease => (lease.state === 'sealed' || lease.state === 'cleanup_pending') && lease.expiresAt <= at)
+      .sort((left, right) => left.expiresAt - right.expiresAt || left.createdAt - right.createdAt)
+      .slice(0, limit)
+  }
+
+  async save(lease: WorkerDataLease): Promise<void> {
+    this.leases.set(lease.id, lease)
   }
 }
 

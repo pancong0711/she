@@ -574,6 +574,14 @@ Task 提交接口保持向后兼容；新增目标 union：
 - 自由 Agent mesh；
 - Connector 与 Agent 的一对一绑定模型。
 
+## 13.1 共享 Worker 数据清理
+
+共享/公共 Worker 的任务数据生命周期、清理和“阅后即焚”设计见：
+
+- `docs/20261204-设计-共享Worker任务数据生命周期与阅后即焚.md`
+
+公共 Worker 默认使用 `ephemeral` 数据策略；查询结果先持久化，再进入 sealed TTL，最后由 janitor 调用 broker scrub/recycle。
+
 ## 14. 实施记录
 
 ### 2026-12-04：Slice A 基础数据与 API

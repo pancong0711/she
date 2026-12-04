@@ -8,6 +8,7 @@ import type {
   EventStore,
   IdGenerator,
   SheDomainEvent,
+  WorkerDataPolicy,
   WorkerGrant,
   WorkerGrantRepository,
 } from '@she/core'
@@ -108,6 +109,55 @@ function normalizeSchedulingPolicy(input: CreateAgentGroupRequest): AgentGroup['
   }
 }
 
+const DEFAULT_SHARED_DATA_POLICY: WorkerDataPolicy = {
+  mode: 'ephemeral',
+  retentionMs: 5 * 60_000,
+  scrubScopes: ['scratch', 'cache', 'outbox', 'inbox'],
+  restartAfterScrub: true,
+  allowFollowUpWithinTtl: true,
+}
+
+function normalizeDataPolicy(
+  value: AgentGroup['dataPolicy'] | null | undefined,
+  kind: AgentGroup['kind'],
+  scope: AgentGroup['scope'],
+  current?: AgentGroup['dataPolicy'],
+): AgentGroup['dataPolicy'] {
+  if (kind === 'secretary') {
+    if (value !== undefined && value !== null) throw new TopicManagementError('invalid_request', 'secretary groups cannot have a worker data policy')
+    return undefined
+  }
+  const fallback = current ?? (scope.kind === 'shared' ? DEFAULT_SHARED_DATA_POLICY : undefined)
+  const policy = value === null
+    ? (scope.kind === 'shared' ? DEFAULT_SHARED_DATA_POLICY : undefined)
+    : (value ?? fallback)
+  if (policy === undefined) return undefined
+  if (policy.mode !== 'ephemeral' && policy.mode !== 'ttl' && policy.mode !== 'persistent') {
+    throw new TopicManagementError('invalid_request', 'invalid worker data mode')
+  }
+  const shared = scope.kind === 'shared'
+  if (shared && policy.mode === 'persistent') {
+    throw new TopicManagementError('invalid_request', 'shared public worker pools cannot use persistent data mode')
+  }
+  if (!Number.isSafeInteger(policy.retentionMs) || policy.retentionMs < 0 || policy.retentionMs > 30 * 24 * 60 * 60_000) {
+    throw new TopicManagementError('invalid_request', 'worker data retentionMs must be between 0 and 30 days')
+  }
+  const allowedScopes = new Set(['scratch', 'cache', 'outbox', 'inbox', 'home'])
+  if (!Array.isArray(policy.scrubScopes) || policy.scrubScopes.length === 0 || policy.scrubScopes.some(item => !allowedScopes.has(item))) {
+    throw new TopicManagementError('invalid_request', 'worker data scrubScopes are invalid')
+  }
+  if (shared && policy.restartAfterScrub !== true) {
+    throw new TopicManagementError('invalid_request', 'shared public worker pools must restart after scrub')
+  }
+  return {
+    mode: policy.mode,
+    retentionMs: policy.retentionMs,
+    scrubScopes: [...new Set(policy.scrubScopes)],
+    restartAfterScrub: policy.restartAfterScrub,
+    allowFollowUpWithinTtl: policy.allowFollowUpWithinTtl,
+  }
+}
+
 function groupView(group: AgentGroup): AgentGroupView {
   return {
     id: group.id,
@@ -120,6 +170,7 @@ function groupView(group: AgentGroup): AgentGroupView {
     capabilities: group.capabilities,
     enabled: group.enabled,
     ...(group.schedulingPolicy === undefined ? {} : { schedulingPolicy: group.schedulingPolicy }),
+    ...(group.dataPolicy === undefined ? {} : { dataPolicy: group.dataPolicy }),
     createdBy: group.createdBy,
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
@@ -178,17 +229,21 @@ export class AgentGroupService {
     }
     const scope = normalizeScope(input)
     const now = this.deps.clock.now()
+    const description = optionalText(input.description, 'description')
+    const schedulingPolicy = normalizeSchedulingPolicy(input)
+    const dataPolicy = normalizeDataPolicy(input.dataPolicy, input.kind, scope)
     const group: AgentGroup = {
       id: this.deps.ids.next('agent-group'),
       schema: 1,
       name,
-      ...(optionalText(input.description, 'description') === undefined ? {} : { description: optionalText(input.description, 'description') as string }),
+      ...(description === undefined ? {} : { description }),
       kind: input.kind,
       scope,
       visibility: resolveVisibility({ ...input, scope }),
       capabilities: normalizeCapabilities(input.capabilities),
       enabled: true,
-      ...(normalizeSchedulingPolicy(input) === undefined ? {} : { schedulingPolicy: normalizeSchedulingPolicy(input) as NonNullable<AgentGroup['schedulingPolicy']> }),
+      ...(schedulingPolicy === undefined ? {} : { schedulingPolicy }),
+      ...(dataPolicy === undefined ? {} : { dataPolicy }),
       createdBy: requiredText(createdBy, 'createdBy'),
       createdAt: now,
       updatedAt: now,
@@ -227,6 +282,7 @@ export class AgentGroupService {
       : input.description === null
         ? undefined
         : optionalText(input.description, 'description')
+    const dataPolicy = normalizeDataPolicy(input.dataPolicy, current.kind, current.scope, current.dataPolicy)
     const next: AgentGroup = {
       ...current,
       name,
@@ -235,10 +291,12 @@ export class AgentGroupService {
       capabilities: input.capabilities === undefined ? current.capabilities : normalizeCapabilities(input.capabilities),
       enabled: input.enabled ?? current.enabled,
       ...(schedulingPolicy === undefined ? {} : { schedulingPolicy }),
+      ...(dataPolicy === undefined ? {} : { dataPolicy }),
       updatedAt: this.deps.clock.now(),
     }
     if (description === undefined) delete (next as { description?: string }).description
     if (schedulingPolicy === undefined) delete (next as { schedulingPolicy?: AgentGroup['schedulingPolicy'] }).schedulingPolicy
+    if (dataPolicy === undefined) delete (next as { dataPolicy?: AgentGroup['dataPolicy'] }).dataPolicy
     await this.deps.groups.save(next)
     await this.appendGroupEvent(next, changed)
     return groupView(next)

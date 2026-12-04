@@ -242,9 +242,24 @@ export interface AgentGroupView {
   readonly enabled: boolean
   /** Present for worker groups; ignored for secretary groups. */
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView
+  /** Data retention policy for worker groups. */
+  readonly dataPolicy?: WorkerDataPolicyView
   readonly createdBy: string
   readonly createdAt: number
   readonly updatedAt: number
+}
+
+export type WorkerDataModeView = 'ephemeral' | 'ttl' | 'persistent'
+export type WorkerDataScopeView = 'scratch' | 'cache' | 'outbox' | 'inbox' | 'home'
+
+export interface WorkerDataPolicyView {
+  readonly mode: WorkerDataModeView
+  /** Grace period after task sealing before cleanup. */
+  readonly retentionMs: number
+  readonly scrubScopes: readonly WorkerDataScopeView[]
+  /** Restart the Worker container after scrub to clear tmpfs and process memory. */
+  readonly restartAfterScrub: boolean
+  readonly allowFollowUpWithinTtl: boolean
 }
 
 export interface WorkerGroupSchedulingPolicyView {
@@ -271,6 +286,7 @@ export interface CreateAgentGroupRequest {
   readonly visibility?: AgentGroupVisibilityView
   readonly capabilities?: readonly string[]
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView
+  readonly dataPolicy?: WorkerDataPolicyView
 }
 
 export interface UpdateAgentGroupRequest {
@@ -280,6 +296,7 @@ export interface UpdateAgentGroupRequest {
   readonly capabilities?: readonly string[]
   readonly enabled?: boolean
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView | null
+  readonly dataPolicy?: WorkerDataPolicyView | null
 }
 
 export interface AddAgentGroupMemberRequest {
@@ -343,6 +360,39 @@ export interface TaskRoutingView {
   readonly workerGrantId?: string
   readonly selectionReason: string
   readonly selectedAt: number
+}
+
+export interface WorkerDataLeaseView {
+  readonly id: string
+  readonly schema: 1
+  readonly taskId: string
+  readonly groupId?: string
+  readonly workerGrantId?: string
+  readonly agentId: string
+  readonly sandboxName?: string
+  readonly state: 'sealed' | 'cleanup_pending' | 'cleaned' | 'failed'
+  readonly policy: WorkerDataPolicyView
+  readonly createdAt: number
+  readonly sealedAt: number
+  readonly expiresAt: number
+  readonly cleanedAt?: number
+  readonly attempts: number
+  readonly lastError?: string
+}
+
+export interface SandboxDataScrubRequest {
+  readonly scopes: readonly WorkerDataScopeView[]
+  /** Restart a running sandbox after scrub; stopped sandboxes stay stopped. */
+  readonly restart?: boolean
+  /** Required when scrubbing the worker home directory. */
+  readonly confirmHomeClear?: boolean
+}
+
+export interface SandboxDataScrubResult {
+  readonly sandboxName: string
+  readonly scopes: readonly WorkerDataScopeView[]
+  readonly restarted: boolean
+  readonly cleanedAt: number
 }
 
 export interface SubmitTaskRequest {

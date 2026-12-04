@@ -25,6 +25,7 @@ interface AgentGroupRow {
   capabilities_json: string
   enabled: number
   scheduling_policy_json: string | null
+  data_policy_json: string | null
   created_by: string
   created_at: number
   updated_at: number
@@ -76,6 +77,7 @@ function groupOf(row: AgentGroupRow): AgentGroup {
     ...(row.scheduling_policy_json === null
       ? {}
       : { schedulingPolicy: parseJson(row.scheduling_policy_json) as WorkerGroupSchedulingPolicy }),
+    ...(row.data_policy_json === null ? {} : { dataPolicy: parseJson(row.data_policy_json) as NonNullable<AgentGroup['dataPolicy']> }),
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -165,8 +167,8 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
       this.db.prepare(`
         INSERT INTO agent_groups (
           id, schema, name, description, kind, scope_kind, tenant_id, visibility,
-          capabilities_json, enabled, scheduling_policy_json, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          capabilities_json, enabled, scheduling_policy_json, data_policy_json, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           description = excluded.description,
@@ -177,6 +179,7 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
           capabilities_json = excluded.capabilities_json,
           enabled = excluded.enabled,
           scheduling_policy_json = excluded.scheduling_policy_json,
+          data_policy_json = excluded.data_policy_json,
           updated_at = excluded.updated_at
       `).run(
         group.id,
@@ -190,6 +193,7 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
         JSON.stringify(group.capabilities),
         group.enabled ? 1 : 0,
         group.schedulingPolicy === undefined ? null : JSON.stringify(group.schedulingPolicy),
+        group.dataPolicy === undefined ? null : JSON.stringify(group.dataPolicy),
         group.createdBy,
         group.createdAt,
         group.updatedAt,

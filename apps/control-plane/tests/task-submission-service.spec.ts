@@ -364,8 +364,9 @@ describe('TaskSubmissionService', () => {
         grantId: 'grant-public', publicWorkerOptIn: true,
       },
       requiredCapabilities: ['agent.prompt'],
-      sessionMode: 'new',
+      sessionMode: 'reuse',
     })
+    expect(result.sessionMode).toBe('new')
     expect(result.routing).toMatchObject({ selectedAgentId: groupWorkerA.id, workerGrantId: 'grant-public' })
     expect(await tasks.get(result.task.taskId)).toMatchObject({ workerGrantId: 'grant-public', targetGroupId: 'wg-public' })
     const selected = (await events.readAfter(null)).events.find(item => item.event.type === 'task.worker_selected')
