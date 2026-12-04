@@ -100,6 +100,63 @@ export interface AgentRegistration {
   readonly lastSeenAt?: number
 }
 
+export type AgentGroupId = string
+export type AgentGroupKind = 'secretary' | 'worker'
+export type AgentGroupVisibility = 'private' | 'tenant' | 'public'
+export type AgentGroupScope =
+  | { readonly kind: 'owner' }
+  | { readonly kind: 'tenant'; readonly tenantId: string }
+  | { readonly kind: 'shared' }
+
+export interface WorkerGroupSchedulingPolicy {
+  readonly strategy: 'least-queue'
+  readonly maxConcurrentTasks?: number
+}
+
+/** Logical Agent grouping. It is routing/visibility metadata, not an executor. */
+export interface AgentGroup {
+  readonly id: AgentGroupId
+  readonly schema: 1
+  readonly name: string
+  readonly description?: string
+  readonly kind: AgentGroupKind
+  readonly scope: AgentGroupScope
+  readonly visibility: AgentGroupVisibility
+  readonly capabilities: readonly string[]
+  readonly enabled: boolean
+  readonly schedulingPolicy?: WorkerGroupSchedulingPolicy
+  readonly createdBy: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface AgentGroupMember {
+  readonly groupId: AgentGroupId
+  readonly agentId: string
+  readonly enabled: boolean
+  readonly weight?: number
+  readonly addedBy: string
+  readonly addedAt: number
+}
+
+/** Explicit permission for a principal/tenant to use a shared worker pool. */
+export interface WorkerGrant {
+  readonly id: string
+  readonly schema: 1
+  readonly groupId: AgentGroupId
+  readonly principalId: string
+  readonly tenantId: string
+  readonly allowedCapabilities: readonly string[]
+  readonly maxConcurrentTasks: number
+  readonly maxQueuedTasks: number
+  readonly priority: 'normal' | 'high'
+  readonly expiresAt?: number
+  readonly enabled: boolean
+  readonly createdBy: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
 /**
  * Preferred AgentSession for a Topic + Agent pair.
  *

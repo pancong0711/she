@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -154,6 +154,25 @@ export interface CommunicationEnqueuedPayload {
   readonly topicId?: string
 }
 
+export interface AgentGroupChangedPayload {
+  readonly groupId: string
+  readonly kind: string
+  readonly changedFields: readonly string[]
+}
+
+export interface AgentGroupMemberChangedPayload {
+  readonly groupId: string
+  readonly agentId: string
+}
+
+export interface WorkerGrantChangedPayload {
+  readonly grantId: string
+  readonly groupId: string
+  readonly principalId: string
+  readonly tenantId: string
+  readonly enabled: boolean
+}
+
 export type CommunicationEvent =
   | DomainEvent<'communication.enqueued', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.claimed', CommunicationEnqueuedPayload>
@@ -178,11 +197,18 @@ export type TopicEvent =
   | DomainEvent<'agent_session.history_cleared', AgentSessionHistoryClearedPayload>
   | DomainEvent<'topic.history_cleared', TopicHistoryClearedPayload>
 export type ArtifactEvent = DomainEvent<'artifact.created', ArtifactCreatedPayload>
+export type AgentGroupEvent =
+  | DomainEvent<'agent_group.changed', AgentGroupChangedPayload>
+  | DomainEvent<'agent_group.member_added', AgentGroupMemberChangedPayload>
+  | DomainEvent<'agent_group.member_removed', AgentGroupMemberChangedPayload>
+export type WorkerGrantEvent =
+  | DomainEvent<'worker_grant.changed', WorkerGrantChangedPayload>
+  | DomainEvent<'worker_grant.revoked', WorkerGrantChangedPayload>
 export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]

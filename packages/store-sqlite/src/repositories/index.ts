@@ -1,3 +1,4 @@
+export * from './agent-group-repository.js'
 export * from './agent-registration-repository.js'
 export * from './agent-session-repository.js'
 export * from './artifact-repository.js'

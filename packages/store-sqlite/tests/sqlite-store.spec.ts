@@ -55,7 +55,7 @@ describe('SQLite store', () => {
       request: 'persist me',
       idempotencyKey: 'idem-persist',
     })
-    expect(first.schemaVersion()).toBe(10)
+    expect(first.schemaVersion()).toBe(11)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -67,7 +67,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(10)
+    expect(second.schemaVersion()).toBe(11)
     second.close()
   })
 
@@ -118,7 +118,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(10)
+    expect(store.schemaVersion()).toBe(11)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -653,6 +653,41 @@ describe('SQLite store', () => {
     reopened.close()
   })
 
+  it('persists agent groups, memberships and worker grants across reopen', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    await first.agentGroups.save({
+      id: 'group-workers', schema: 1, name: 'Public Workers', kind: 'worker',
+      scope: { kind: 'shared' }, visibility: 'public', capabilities: ['agent.prompt'],
+      enabled: true, schedulingPolicy: { strategy: 'least-queue', maxConcurrentTasks: 2 },
+      createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await first.agentGroups.saveMember({
+      groupId: 'group-workers', agentId: 'worker-a', enabled: true, weight: 2,
+      addedBy: 'owner', addedAt: 1_001,
+    })
+    await first.workerGrants.save({
+      id: 'grant-a', schema: 1, groupId: 'group-workers', principalId: 'user-a', tenantId: 'tenant-a',
+      allowedCapabilities: ['agent.prompt'], maxConcurrentTasks: 2, maxQueuedTasks: 10,
+      priority: 'normal', enabled: true, createdBy: 'owner', createdAt: 1_002, updatedAt: 1_002,
+    })
+    first.close()
+
+    const second = SqliteStore.open(path)
+    expect(await second.agentGroups.get('group-workers')).toMatchObject({
+      name: 'Public Workers', scope: { kind: 'shared' }, visibility: 'public',
+      schedulingPolicy: { strategy: 'least-queue', maxConcurrentTasks: 2 },
+    })
+    expect(await second.agentGroups.listMembers('group-workers')).toMatchObject([
+      { agentId: 'worker-a', weight: 2, enabled: true },
+    ])
+    expect(await second.agentGroups.listGroupsForAgent('worker-a')).toMatchObject([{ id: 'group-workers' }])
+    expect(await second.workerGrants.listByGroup('group-workers')).toMatchObject([
+      { id: 'grant-a', principalId: 'user-a', tenantId: 'tenant-a', enabled: true },
+    ])
+    second.close()
+  })
+
   it('creates a consistent VACUUM INTO backup that can be reopened', async () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
@@ -670,7 +705,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(10)
+    expect(reopened.schemaVersion()).toBe(11)
     reopened.close()
   })
 
@@ -690,7 +725,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(10)
+    expect(store.schemaVersion()).toBe(11)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

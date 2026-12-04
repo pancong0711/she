@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest'
+import { SequentialIdGenerator } from '@she/control'
+import { SqliteStore } from '@she/store-sqlite'
+import { AgentGroupService, type AgentGroupAgentLookupView } from '../src/agent-group-service.js'
+
+function setup() {
+  const store = SqliteStore.open(':memory:')
+  let now = 1_000
+  const ids = new SequentialIdGenerator()
+  const agents = new Map<string, AgentGroupAgentLookupView>([
+    ['secretary-a', { id: 'secretary-a', enabled: true, agentRole: 'secretary' }],
+    ['secretary-b', { id: 'secretary-b', enabled: true, agentRole: 'secretary' }],
+    ['worker-a', { id: 'worker-a', enabled: true, agentRole: 'worker' }],
+    ['worker-b', { id: 'worker-b', enabled: true, agentRole: 'worker' }],
+    ['worker-disabled', { id: 'worker-disabled', enabled: false, agentRole: 'worker' }],
+  ])
+  const service = new AgentGroupService({
+    clock: { now: () => now },
+    ids,
+    groups: store.agentGroups,
+    workerGrants: store.workerGrants,
+    events: store.events,
+    getAgent: agentId => agents.get(agentId),
+  })
+  return { store, service, advance: (ms: number) => { now += ms } }
+}
+
+describe('AgentGroupService', () => {
+  it('creates secretary and worker groups, enforces roles and one scheduling group per worker', async () => {
+    const { service } = setup()
+    const secretaries = await service.createGroup({
+      name: 'Team Secretaries',
+      kind: 'secretary',
+      scope: { kind: 'owner' },
+      capabilities: ['coordination.notice'],
+    }, 'owner')
+    expect(secretaries).toMatchObject({ kind: 'secretary', visibility: 'private', enabled: true })
+    await expect(service.addMember(secretaries.id, { agentId: 'secretary-a' }, 'owner')).resolves.toMatchObject({
+      groupId: secretaries.id,
+      agentId: 'secretary-a',
+    })
+    await expect(service.addMember(secretaries.id, { agentId: 'worker-a' }, 'owner'))
+      .rejects.toMatchObject({ code: 'conflict' })
+
+    const workers = await service.createGroup({
+      name: 'Build Workers',
+      kind: 'worker',
+      scope: { kind: 'owner' },
+      capabilities: ['agent.prompt'],
+      schedulingPolicy: { strategy: 'least-queue', maxConcurrentTasks: 2 },
+    }, 'owner')
+    await expect(service.addMember(workers.id, { agentId: 'worker-a', weight: 2 }, 'owner')).resolves.toMatchObject({
+      groupId: workers.id,
+      agentId: 'worker-a',
+      weight: 2,
+    })
+    const another = await service.createGroup({
+      name: 'Another Worker Group',
+      kind: 'worker',
+      scope: { kind: 'owner' },
+      capabilities: ['agent.prompt'],
+    }, 'owner')
+    await expect(service.addMember(another.id, { agentId: 'worker-a' }, 'owner'))
+      .rejects.toMatchObject({ code: 'conflict' })
+    await expect(service.addMember(workers.id, { agentId: 'worker-disabled' }, 'owner'))
+      .rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('requires shared public worker groups for grants and supports revocation', async () => {
+    const { service } = setup()
+    const privateWorkers = await service.createGroup({
+      name: 'Private Workers',
+      kind: 'worker',
+      scope: { kind: 'owner' },
+      capabilities: ['agent.prompt'],
+    }, 'owner')
+    await expect(service.createWorkerGrant({
+      groupId: privateWorkers.id,
+      principalId: 'user-a',
+      tenantId: 'tenant-a',
+      maxConcurrentTasks: 1,
+      maxQueuedTasks: 10,
+    }, 'owner')).rejects.toMatchObject({ code: 'conflict' })
+
+    const publicPool = await service.createGroup({
+      name: 'Public Builders',
+      kind: 'worker',
+      scope: { kind: 'shared' },
+      visibility: 'public',
+      capabilities: ['agent.prompt'],
+    }, 'owner')
+    const grant = await service.createWorkerGrant({
+      groupId: publicPool.id,
+      principalId: 'user-a',
+      tenantId: 'tenant-a',
+      allowedCapabilities: ['agent.prompt'],
+      maxConcurrentTasks: 2,
+      maxQueuedTasks: 20,
+      priority: 'high',
+    }, 'owner')
+    expect(grant).toMatchObject({
+      groupId: publicPool.id,
+      principalId: 'user-a',
+      enabled: true,
+      priority: 'high',
+      maxConcurrentTasks: 2,
+    })
+    await expect(service.createWorkerGrant({
+      groupId: publicPool.id,
+      principalId: 'user-a',
+      tenantId: 'tenant-a',
+      maxConcurrentTasks: 1,
+      maxQueuedTasks: 1,
+    }, 'owner')).rejects.toMatchObject({ code: 'conflict' })
+    const revoked = await service.revokeWorkerGrant(grant.id)
+    expect(revoked.enabled).toBe(false)
+    await expect(service.updateWorkerGrant(grant.id, { maxConcurrentTasks: 3 })).resolves.toMatchObject({
+      maxConcurrentTasks: 3,
+      enabled: false,
+    })
+    await expect(service.createWorkerGrant({
+      groupId: publicPool.id,
+      principalId: 'user-a',
+      tenantId: 'tenant-a',
+      maxConcurrentTasks: 1,
+      maxQueuedTasks: 1,
+    }, 'owner')).resolves.toMatchObject({ enabled: true })
+  })
+
+  it('rejects invalid group scopes and duplicate names', async () => {
+    const { service } = setup()
+    await service.createGroup({ name: 'Owner Secretaries', kind: 'secretary', scope: { kind: 'owner' } }, 'owner')
+    await expect(service.createGroup({ name: 'Owner Secretaries', kind: 'secretary', scope: { kind: 'owner' } }, 'owner'))
+      .rejects.toMatchObject({ code: 'conflict' })
+    await expect(service.createGroup({ name: 'Shared Secretary', kind: 'secretary', scope: { kind: 'shared' } }, 'owner'))
+      .rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.updateGroup('missing', { name: 'x' })).rejects.toMatchObject({ code: 'not_found' })
+  })
+})

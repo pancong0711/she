@@ -221,6 +221,109 @@ export interface ConnectorRegistryView {
   readonly connectors: readonly ConnectorInstanceView[]
 }
 
+export type AgentGroupKindView = 'secretary' | 'worker'
+export type AgentGroupVisibilityView = 'private' | 'tenant' | 'public'
+
+export type AgentGroupScopeView =
+  | { readonly kind: 'owner' }
+  | { readonly kind: 'tenant'; readonly tenantId: string }
+  | { readonly kind: 'shared' }
+
+/** A logical grouping of Agents. Groups never own sessions or execute work themselves. */
+export interface AgentGroupView {
+  readonly id: string
+  readonly schema: 1
+  readonly name: string
+  readonly description?: string
+  readonly kind: AgentGroupKindView
+  readonly scope: AgentGroupScopeView
+  readonly visibility: AgentGroupVisibilityView
+  readonly capabilities: readonly string[]
+  readonly enabled: boolean
+  /** Present for worker groups; ignored for secretary groups. */
+  readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView
+  readonly createdBy: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface WorkerGroupSchedulingPolicyView {
+  /** Deterministic first version: choose the member with the shortest queue. */
+  readonly strategy: 'least-queue'
+  readonly maxConcurrentTasks?: number
+}
+
+export interface AgentGroupMemberView {
+  readonly groupId: string
+  readonly agentId: string
+  readonly enabled: boolean
+  /** Weight reserved for future weighted scheduling; defaults to 1. */
+  readonly weight?: number
+  readonly addedBy: string
+  readonly addedAt: number
+}
+
+export interface CreateAgentGroupRequest {
+  readonly name: string
+  readonly description?: string
+  readonly kind: AgentGroupKindView
+  readonly scope: AgentGroupScopeView
+  readonly visibility?: AgentGroupVisibilityView
+  readonly capabilities?: readonly string[]
+  readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView
+}
+
+export interface UpdateAgentGroupRequest {
+  readonly name?: string
+  readonly description?: string | null
+  readonly visibility?: AgentGroupVisibilityView
+  readonly capabilities?: readonly string[]
+  readonly enabled?: boolean
+  readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView | null
+}
+
+export interface AddAgentGroupMemberRequest {
+  readonly agentId: string
+  readonly weight?: number
+}
+
+export interface WorkerGrantView {
+  readonly id: string
+  readonly schema: 1
+  readonly groupId: string
+  readonly principalId: string
+  readonly tenantId: string
+  readonly allowedCapabilities: readonly string[]
+  readonly maxConcurrentTasks: number
+  readonly maxQueuedTasks: number
+  readonly priority: 'normal' | 'high'
+  readonly expiresAt?: number
+  readonly enabled: boolean
+  readonly createdBy: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface CreateWorkerGrantRequest {
+  readonly groupId: string
+  readonly principalId: string
+  readonly tenantId: string
+  readonly allowedCapabilities?: readonly string[]
+  readonly maxConcurrentTasks: number
+  readonly maxQueuedTasks: number
+  readonly priority?: 'normal' | 'high'
+  readonly expiresAt?: number
+}
+
+export interface UpdateWorkerGrantRequest {
+  readonly allowedCapabilities?: readonly string[]
+  readonly maxConcurrentTasks?: number
+  readonly maxQueuedTasks?: number
+  readonly priority?: 'normal' | 'high'
+  readonly expiresAt?: number | null
+  readonly enabled?: boolean
+}
+
 export interface SubmitTaskRequest {
   readonly request: string
   readonly topicId?: string

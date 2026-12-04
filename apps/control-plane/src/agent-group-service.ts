@@ -1,0 +1,441 @@
+/** Agent group, membership and public-worker grant management. */
+
+import type {
+  AgentGroup,
+  AgentGroupMember,
+  AgentGroupRepository,
+  Clock,
+  EventStore,
+  IdGenerator,
+  SheDomainEvent,
+  WorkerGrant,
+  WorkerGrantRepository,
+} from '@she/core'
+import { TopicManagementError } from '@she/control'
+import type {
+  AddAgentGroupMemberRequest,
+  AgentGroupMemberView,
+  AgentGroupView,
+  CreateAgentGroupRequest,
+  CreateWorkerGrantRequest,
+  UpdateAgentGroupRequest,
+  UpdateWorkerGrantRequest,
+  WorkerGrantView,
+} from '@she/protocol'
+
+export interface AgentGroupAgentLookupView {
+  readonly id: string
+  readonly enabled: boolean
+  readonly agentRole?: 'secretary' | 'worker' | 'custom'
+}
+
+export type AgentGroupAgentLookup = (agentId: string) => Promise<AgentGroupAgentLookupView | undefined> | AgentGroupAgentLookupView | undefined
+
+export interface AgentGroupServiceDeps {
+  readonly clock: Clock
+  readonly ids: IdGenerator
+  readonly groups: AgentGroupRepository
+  readonly workerGrants: WorkerGrantRepository
+  readonly events: EventStore
+  readonly getAgent: AgentGroupAgentLookup
+}
+
+function requiredText(value: string | undefined, field: string, max = 200): string {
+  const text = value?.trim() ?? ''
+  if (text === '') throw new TopicManagementError('invalid_request', `${field} must not be empty`)
+  if (text.length > max) throw new TopicManagementError('invalid_request', `${field} is too long`)
+  if (/[\u0000-\u001f\u007f]/.test(text)) throw new TopicManagementError('invalid_request', `${field} must not contain control characters`)
+  return text
+}
+
+function optionalText(value: string | undefined, field: string, max = 2_000): string | undefined {
+  if (value === undefined) return undefined
+  const text = value.trim()
+  if (text === '') return undefined
+  if (text.length > max) throw new TopicManagementError('invalid_request', `${field} is too long`)
+  if (/[\u0000-\u001f\u007f]/.test(text)) throw new TopicManagementError('invalid_request', `${field} must not contain control characters`)
+  return text
+}
+
+function normalizeCapabilities(value: readonly string[] | undefined): readonly string[] {
+  if (value === undefined) return []
+  const result = [...new Set(value.map(item => item.trim()).filter(item => item !== ''))]
+  if (result.length > 100) throw new TopicManagementError('invalid_request', 'capabilities contains too many entries')
+  for (const item of result) {
+    if (item.length > 200 || /[\u0000-\u001f\u007f]/.test(item)) {
+      throw new TopicManagementError('invalid_request', 'capability is invalid')
+    }
+  }
+  return result
+}
+
+function normalizeScope(input: CreateAgentGroupRequest): AgentGroup['scope'] {
+  if (input.scope.kind === 'owner') return { kind: 'owner' }
+  if (input.scope.kind === 'tenant') {
+    return { kind: 'tenant', tenantId: requiredText(input.scope.tenantId, 'scope.tenantId') }
+  }
+  if (input.scope.kind === 'shared') return { kind: 'shared' }
+  throw new TopicManagementError('invalid_request', 'invalid agent group scope')
+}
+
+function resolveVisibility(input: Pick<CreateAgentGroupRequest, 'kind' | 'scope' | 'visibility'>, current?: AgentGroup): AgentGroup['visibility'] {
+  const visibility = input.visibility ?? current?.visibility ?? 'private'
+  if (visibility !== 'private' && visibility !== 'tenant' && visibility !== 'public') {
+    throw new TopicManagementError('invalid_request', 'invalid agent group visibility')
+  }
+  if (input.scope.kind === 'shared' && visibility !== 'public') {
+    throw new TopicManagementError('invalid_request', 'shared worker pools must be public visibility')
+  }
+  if (input.kind === 'secretary' && input.scope.kind === 'shared') {
+    throw new TopicManagementError('invalid_request', 'secretary groups cannot use shared scope')
+  }
+  return visibility
+}
+
+function normalizeSchedulingPolicy(input: CreateAgentGroupRequest): AgentGroup['schedulingPolicy'] {
+  if (input.schedulingPolicy === undefined) return undefined
+  if (input.kind !== 'worker') throw new TopicManagementError('invalid_request', 'schedulingPolicy is only valid for worker groups')
+  if (input.schedulingPolicy.strategy !== 'least-queue') {
+    throw new TopicManagementError('invalid_request', 'unsupported worker group scheduling strategy')
+  }
+  const max = input.schedulingPolicy.maxConcurrentTasks
+  if (max !== undefined && (!Number.isInteger(max) || max < 1 || max > 1_000)) {
+    throw new TopicManagementError('invalid_request', 'schedulingPolicy.maxConcurrentTasks must be between 1 and 1000')
+  }
+  return {
+    strategy: 'least-queue',
+    ...(max === undefined ? {} : { maxConcurrentTasks: max }),
+  }
+}
+
+function groupView(group: AgentGroup): AgentGroupView {
+  return {
+    id: group.id,
+    schema: 1,
+    name: group.name,
+    ...(group.description === undefined ? {} : { description: group.description }),
+    kind: group.kind,
+    scope: group.scope,
+    visibility: group.visibility,
+    capabilities: group.capabilities,
+    enabled: group.enabled,
+    ...(group.schedulingPolicy === undefined ? {} : { schedulingPolicy: group.schedulingPolicy }),
+    createdBy: group.createdBy,
+    createdAt: group.createdAt,
+    updatedAt: group.updatedAt,
+  }
+}
+
+function memberView(member: AgentGroupMember): AgentGroupMemberView {
+  return {
+    groupId: member.groupId,
+    agentId: member.agentId,
+    enabled: member.enabled,
+    ...(member.weight === undefined ? {} : { weight: member.weight }),
+    addedBy: member.addedBy,
+    addedAt: member.addedAt,
+  }
+}
+
+function grantView(grant: WorkerGrant): WorkerGrantView {
+  return {
+    id: grant.id,
+    schema: 1,
+    groupId: grant.groupId,
+    principalId: grant.principalId,
+    tenantId: grant.tenantId,
+    allowedCapabilities: grant.allowedCapabilities,
+    maxConcurrentTasks: grant.maxConcurrentTasks,
+    maxQueuedTasks: grant.maxQueuedTasks,
+    priority: grant.priority,
+    ...(grant.expiresAt === undefined ? {} : { expiresAt: grant.expiresAt }),
+    enabled: grant.enabled,
+    createdBy: grant.createdBy,
+    createdAt: grant.createdAt,
+    updatedAt: grant.updatedAt,
+  }
+}
+
+export class AgentGroupService {
+  constructor(private readonly deps: AgentGroupServiceDeps) {}
+
+  async listGroups(): Promise<readonly AgentGroupView[]> {
+    return (await this.deps.groups.listAll()).map(groupView)
+  }
+
+  async getGroup(id: string): Promise<AgentGroupView | undefined> {
+    const group = await this.deps.groups.get(id)
+    return group === undefined ? undefined : groupView(group)
+  }
+
+  async createGroup(input: CreateAgentGroupRequest, createdBy: string): Promise<AgentGroupView> {
+    if (input.kind !== 'secretary' && input.kind !== 'worker') {
+      throw new TopicManagementError('invalid_request', 'invalid agent group kind')
+    }
+    const name = requiredText(input.name, 'name')
+    if (await this.deps.groups.findByName(name) !== undefined) {
+      throw new TopicManagementError('conflict', `agent group name already exists: ${name}`)
+    }
+    const scope = normalizeScope(input)
+    const now = this.deps.clock.now()
+    const group: AgentGroup = {
+      id: this.deps.ids.next('agent-group'),
+      schema: 1,
+      name,
+      ...(optionalText(input.description, 'description') === undefined ? {} : { description: optionalText(input.description, 'description') as string }),
+      kind: input.kind,
+      scope,
+      visibility: resolveVisibility({ ...input, scope }),
+      capabilities: normalizeCapabilities(input.capabilities),
+      enabled: true,
+      ...(normalizeSchedulingPolicy(input) === undefined ? {} : { schedulingPolicy: normalizeSchedulingPolicy(input) as NonNullable<AgentGroup['schedulingPolicy']> }),
+      createdBy: requiredText(createdBy, 'createdBy'),
+      createdAt: now,
+      updatedAt: now,
+    }
+    await this.deps.groups.save(group)
+    await this.appendGroupEvent(group, ['created'])
+    return groupView(group)
+  }
+
+  async updateGroup(id: string, input: UpdateAgentGroupRequest): Promise<AgentGroupView> {
+    const current = await this.deps.groups.get(id)
+    if (current === undefined) throw new TopicManagementError('not_found', `agent group not found: ${id}`)
+    const changed = Object.entries(input).filter(([, value]) => value !== undefined).map(([field]) => field).sort()
+    if (changed.length === 0) throw new TopicManagementError('invalid_request', 'at least one agent group field is required')
+    const name = input.name === undefined ? current.name : requiredText(input.name, 'name')
+    if (name !== current.name) {
+      const duplicate = await this.deps.groups.findByName(name)
+      if (duplicate !== undefined && duplicate.id !== id) throw new TopicManagementError('conflict', `agent group name already exists: ${name}`)
+    }
+    const visibility = input.visibility === undefined
+      ? current.visibility
+      : resolveVisibility({ kind: current.kind, scope: current.scope, visibility: input.visibility }, current)
+    let schedulingPolicy = current.schedulingPolicy
+    if (input.schedulingPolicy === null) schedulingPolicy = undefined
+    else if (input.schedulingPolicy !== undefined) {
+      if (current.kind !== 'worker') throw new TopicManagementError('invalid_request', 'schedulingPolicy is only valid for worker groups')
+      if (input.schedulingPolicy.strategy !== 'least-queue') throw new TopicManagementError('invalid_request', 'unsupported worker group scheduling strategy')
+      const max = input.schedulingPolicy.maxConcurrentTasks
+      if (max !== undefined && (!Number.isInteger(max) || max < 1 || max > 1_000)) {
+        throw new TopicManagementError('invalid_request', 'schedulingPolicy.maxConcurrentTasks must be between 1 and 1000')
+      }
+      schedulingPolicy = { strategy: 'least-queue', ...(max === undefined ? {} : { maxConcurrentTasks: max }) }
+    }
+    const description = input.description === undefined
+      ? current.description
+      : input.description === null
+        ? undefined
+        : optionalText(input.description, 'description')
+    const next: AgentGroup = {
+      ...current,
+      name,
+      ...(description === undefined ? {} : { description }),
+      visibility,
+      capabilities: input.capabilities === undefined ? current.capabilities : normalizeCapabilities(input.capabilities),
+      enabled: input.enabled ?? current.enabled,
+      ...(schedulingPolicy === undefined ? {} : { schedulingPolicy }),
+      updatedAt: this.deps.clock.now(),
+    }
+    if (description === undefined) delete (next as { description?: string }).description
+    if (schedulingPolicy === undefined) delete (next as { schedulingPolicy?: AgentGroup['schedulingPolicy'] }).schedulingPolicy
+    await this.deps.groups.save(next)
+    await this.appendGroupEvent(next, changed)
+    return groupView(next)
+  }
+
+  async listMembers(groupId: string): Promise<readonly AgentGroupMemberView[]> {
+    if (await this.deps.groups.get(groupId) === undefined) throw new TopicManagementError('not_found', `agent group not found: ${groupId}`)
+    return (await this.deps.groups.listMembers(groupId)).map(memberView)
+  }
+
+  async addMember(groupId: string, input: AddAgentGroupMemberRequest, addedBy: string): Promise<AgentGroupMemberView> {
+    const group = await this.deps.groups.get(groupId)
+    if (group === undefined) throw new TopicManagementError('not_found', `agent group not found: ${groupId}`)
+    if (!group.enabled) throw new TopicManagementError('conflict', `agent group is disabled: ${groupId}`)
+    const agentId = requiredText(input.agentId, 'agentId', 300)
+    const agent = await this.deps.getAgent(agentId)
+    if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)
+    if (!agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${agentId}`)
+    if (agent.agentRole !== group.kind) {
+      throw new TopicManagementError('conflict', `agent ${agentId} role ${agent.agentRole ?? 'unknown'} cannot join ${group.kind} group`)
+    }
+    if (group.kind === 'worker') {
+      const existing = (await this.deps.groups.listGroupsForAgent(agentId)).filter(item => item.kind === 'worker' && item.id !== groupId)
+      if (existing.length > 0) {
+        throw new TopicManagementError('conflict', `worker ${agentId} already belongs to scheduling group ${existing[0]?.id ?? ''}`)
+      }
+    }
+    const weight = input.weight
+    if (weight !== undefined && (!Number.isInteger(weight) || weight < 1 || weight > 100)) {
+      throw new TopicManagementError('invalid_request', 'weight must be an integer between 1 and 100')
+    }
+    if (weight !== undefined && group.kind !== 'worker') {
+      throw new TopicManagementError('invalid_request', 'weight is only valid for worker groups')
+    }
+    const now = this.deps.clock.now()
+    const member: AgentGroupMember = {
+      groupId,
+      agentId,
+      enabled: true,
+      ...(weight === undefined ? {} : { weight }),
+      addedBy: requiredText(addedBy, 'addedBy'),
+      addedAt: now,
+    }
+    await this.deps.groups.saveMember(member)
+    await this.deps.events.append([{
+      eventId: this.deps.ids.next('event'),
+      aggregateType: 'agent_group',
+      aggregateId: groupId,
+      type: 'agent_group.member_added',
+      occurredAt: now,
+      payload: { groupId, agentId },
+    } satisfies SheDomainEvent])
+    return memberView(member)
+  }
+
+  async removeMember(groupId: string, agentId: string): Promise<boolean> {
+    if (await this.deps.groups.get(groupId) === undefined) throw new TopicManagementError('not_found', `agent group not found: ${groupId}`)
+    const removed = await this.deps.groups.deleteMember(groupId, agentId)
+    if (removed) {
+      await this.deps.events.append([{
+        eventId: this.deps.ids.next('event'),
+        aggregateType: 'agent_group',
+        aggregateId: groupId,
+        type: 'agent_group.member_removed',
+        occurredAt: this.deps.clock.now(),
+        payload: { groupId, agentId },
+      } satisfies SheDomainEvent])
+    }
+    return removed
+  }
+
+  async listWorkerGrants(groupId?: string): Promise<readonly WorkerGrantView[]> {
+    const grants = groupId === undefined ? await this.deps.workerGrants.listAll() : await this.deps.workerGrants.listByGroup(groupId)
+    return grants.map(grantView)
+  }
+
+  async createWorkerGrant(input: CreateWorkerGrantRequest, createdBy: string): Promise<WorkerGrantView> {
+    const group = await this.deps.groups.get(input.groupId)
+    if (group === undefined) throw new TopicManagementError('not_found', `agent group not found: ${input.groupId}`)
+    if (group.kind !== 'worker' || group.scope.kind !== 'shared' || group.visibility !== 'public') {
+      throw new TopicManagementError('conflict', 'worker grants require a shared public worker group')
+    }
+    if (!group.enabled) throw new TopicManagementError('conflict', 'worker grant target group is disabled')
+    const now = this.deps.clock.now()
+    const maxConcurrentTasks = input.maxConcurrentTasks
+    if (!Number.isInteger(maxConcurrentTasks) || maxConcurrentTasks < 1 || maxConcurrentTasks > 1_000) {
+      throw new TopicManagementError('invalid_request', 'maxConcurrentTasks must be between 1 and 1000')
+    }
+    const maxQueuedTasks = input.maxQueuedTasks
+    if (!Number.isInteger(maxQueuedTasks) || maxQueuedTasks < 0 || maxQueuedTasks > 100_000) {
+      throw new TopicManagementError('invalid_request', 'maxQueuedTasks must be between 0 and 100000')
+    }
+    if (input.expiresAt !== undefined && (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= now)) {
+      throw new TopicManagementError('invalid_request', 'expiresAt must be a future epoch millisecond value')
+    }
+    if (input.priority !== undefined && input.priority !== 'normal' && input.priority !== 'high') {
+      throw new TopicManagementError('invalid_request', 'invalid worker grant priority')
+    }
+    const allowedCapabilities = normalizeCapabilities(input.allowedCapabilities ?? group.capabilities)
+    if (group.capabilities.length > 0 && allowedCapabilities.some(capability => !group.capabilities.includes(capability))) {
+      throw new TopicManagementError('invalid_request', 'worker grant capabilities must be a subset of the worker group capabilities')
+    }
+    if (await this.deps.workerGrants.findByScope(group.id, requiredText(input.principalId, 'principalId'), requiredText(input.tenantId, 'tenantId')) !== undefined) {
+      throw new TopicManagementError('conflict', 'an active worker grant already exists for this group/principal/tenant scope')
+    }
+    const grant: WorkerGrant = {
+      id: this.deps.ids.next('worker-grant'),
+      schema: 1,
+      groupId: group.id,
+      principalId: requiredText(input.principalId, 'principalId'),
+      tenantId: requiredText(input.tenantId, 'tenantId'),
+      allowedCapabilities,
+      maxConcurrentTasks,
+      maxQueuedTasks,
+      priority: input.priority ?? 'normal',
+      ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+      enabled: true,
+      createdBy: requiredText(createdBy, 'createdBy'),
+      createdAt: now,
+      updatedAt: now,
+    }
+    await this.deps.workerGrants.save(grant)
+    await this.appendGrantEvent(grant)
+    return grantView(grant)
+  }
+
+  async updateWorkerGrant(id: string, input: UpdateWorkerGrantRequest): Promise<WorkerGrantView> {
+    const current = await this.deps.workerGrants.get(id)
+    if (current === undefined) throw new TopicManagementError('not_found', `worker grant not found: ${id}`)
+    const changed = Object.entries(input).filter(([, value]) => value !== undefined).map(([field]) => field).sort()
+    if (changed.length === 0) throw new TopicManagementError('invalid_request', 'at least one worker grant field is required')
+    if (input.maxConcurrentTasks !== undefined && (!Number.isInteger(input.maxConcurrentTasks) || input.maxConcurrentTasks < 1 || input.maxConcurrentTasks > 1_000)) {
+      throw new TopicManagementError('invalid_request', 'maxConcurrentTasks must be between 1 and 1000')
+    }
+    if (input.maxQueuedTasks !== undefined && (!Number.isInteger(input.maxQueuedTasks) || input.maxQueuedTasks < 0 || input.maxQueuedTasks > 100_000)) {
+      throw new TopicManagementError('invalid_request', 'maxQueuedTasks must be between 0 and 100000')
+    }
+    if (input.priority !== undefined && input.priority !== 'normal' && input.priority !== 'high') {
+      throw new TopicManagementError('invalid_request', 'invalid worker grant priority')
+    }
+    if (input.expiresAt !== undefined && input.expiresAt !== null && (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= this.deps.clock.now())) {
+      throw new TopicManagementError('invalid_request', 'expiresAt must be a future epoch millisecond value')
+    }
+    const next: WorkerGrant = {
+      ...current,
+      allowedCapabilities: input.allowedCapabilities === undefined ? current.allowedCapabilities : normalizeCapabilities(input.allowedCapabilities),
+      maxConcurrentTasks: input.maxConcurrentTasks ?? current.maxConcurrentTasks,
+      maxQueuedTasks: input.maxQueuedTasks ?? current.maxQueuedTasks,
+      priority: input.priority ?? current.priority,
+      enabled: input.enabled ?? current.enabled,
+      updatedAt: this.deps.clock.now(),
+      ...(input.expiresAt === null
+        ? {}
+        : input.expiresAt === undefined
+          ? (current.expiresAt === undefined ? {} : { expiresAt: current.expiresAt })
+          : { expiresAt: input.expiresAt }),
+    }
+    if (input.expiresAt === null) delete (next as { expiresAt?: number }).expiresAt
+    await this.deps.workerGrants.save(next)
+    await this.appendGrantEvent(next)
+    return grantView(next)
+  }
+
+  async revokeWorkerGrant(id: string): Promise<WorkerGrantView> {
+    const current = await this.deps.workerGrants.get(id)
+    if (current === undefined) throw new TopicManagementError('not_found', `worker grant not found: ${id}`)
+    const next: WorkerGrant = { ...current, enabled: false, updatedAt: this.deps.clock.now() }
+    await this.deps.workerGrants.save(next)
+    await this.appendGrantEvent(next)
+    return grantView(next)
+  }
+
+  private async appendGroupEvent(group: AgentGroup, changedFields: readonly string[]): Promise<void> {
+    await this.deps.events.append([{
+      eventId: this.deps.ids.next('event'),
+      aggregateType: 'agent_group',
+      aggregateId: group.id,
+      type: 'agent_group.changed',
+      occurredAt: this.deps.clock.now(),
+      payload: { groupId: group.id, kind: group.kind, changedFields },
+    } satisfies SheDomainEvent])
+  }
+
+  private async appendGrantEvent(grant: WorkerGrant): Promise<void> {
+    await this.deps.events.append([{
+      eventId: this.deps.ids.next('event'),
+      aggregateType: 'worker_grant',
+      aggregateId: grant.id,
+      type: grant.enabled ? 'worker_grant.changed' : 'worker_grant.revoked',
+      occurredAt: this.deps.clock.now(),
+      payload: {
+        grantId: grant.id,
+        groupId: grant.groupId,
+        principalId: grant.principalId,
+        tenantId: grant.tenantId,
+        enabled: grant.enabled,
+      },
+    } satisfies SheDomainEvent])
+  }
+}

@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicAgentSessionPreference, TopicId } from './domain.js'
+import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicAgentSessionPreference, TopicId, WorkerGrant } from './domain.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -38,6 +38,25 @@ export interface AgentRegistrationRepository {
   listAll(): Promise<readonly AgentRegistration[]>
   save(registration: AgentRegistration): Promise<void>
   delete(id: string): Promise<boolean>
+}
+
+export interface AgentGroupRepository {
+  get(id: AgentGroupId): Promise<AgentGroup | undefined>
+  findByName(name: string): Promise<AgentGroup | undefined>
+  listAll(): Promise<readonly AgentGroup[]>
+  listMembers(groupId: AgentGroupId): Promise<readonly AgentGroupMember[]>
+  listGroupsForAgent(agentId: string): Promise<readonly AgentGroup[]>
+  save(group: AgentGroup): Promise<void>
+  saveMember(member: AgentGroupMember): Promise<void>
+  deleteMember(groupId: AgentGroupId, agentId: string): Promise<boolean>
+}
+
+export interface WorkerGrantRepository {
+  get(id: string): Promise<WorkerGrant | undefined>
+  listAll(): Promise<readonly WorkerGrant[]>
+  listByGroup(groupId: AgentGroupId): Promise<readonly WorkerGrant[]>
+  findByScope(groupId: AgentGroupId, principalId: string, tenantId: string): Promise<WorkerGrant | undefined>
+  save(grant: WorkerGrant): Promise<void>
 }
 
 export interface TopicSessionSummary {

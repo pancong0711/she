@@ -1,0 +1,323 @@
+/** Agent group, membership and public-worker grant HTTP routes. */
+
+import { sheError } from '@she/protocol'
+import type {
+  AddAgentGroupMemberRequest,
+  AgentGroupMemberView,
+  AgentGroupView,
+  CreateAgentGroupRequest,
+  CreateWorkerGrantRequest,
+  UpdateAgentGroupRequest,
+  UpdateWorkerGrantRequest,
+  WorkerGrantView,
+} from '@she/protocol'
+import { domainErrorToHttp } from '../http/errors.js'
+import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
+import type { RouteContext } from './types.js'
+
+export interface AgentGroupRouteHandlers {
+  listGroups(): Promise<readonly AgentGroupView[]> | readonly AgentGroupView[]
+  getGroup(groupId: string): Promise<AgentGroupView | undefined>
+  createGroup(input: CreateAgentGroupRequest): Promise<AgentGroupView>
+  updateGroup(groupId: string, input: UpdateAgentGroupRequest): Promise<AgentGroupView>
+  listMembers(groupId: string): Promise<readonly AgentGroupMemberView[]> | readonly AgentGroupMemberView[]
+  addMember(groupId: string, input: AddAgentGroupMemberRequest): Promise<AgentGroupMemberView>
+  removeMember(groupId: string, agentId: string): Promise<boolean>
+  listWorkerGrants(groupId?: string): Promise<readonly WorkerGrantView[]> | readonly WorkerGrantView[]
+  createWorkerGrant(input: CreateWorkerGrantRequest): Promise<WorkerGrantView>
+  updateWorkerGrant(grantId: string, input: UpdateWorkerGrantRequest): Promise<WorkerGrantView>
+  revokeWorkerGrant(grantId: string): Promise<WorkerGrantView>
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+function stringArray(value: unknown): readonly string[] | undefined {
+  return Array.isArray(value) && value.every(item => typeof item === 'string') ? value as readonly string[] : undefined
+}
+
+function groupScope(value: unknown): CreateAgentGroupRequest['scope'] | undefined {
+  const input = record(value)
+  if (input === undefined || typeof input.kind !== 'string') return undefined
+  if (input.kind === 'owner' || input.kind === 'shared') return { kind: input.kind }
+  if (input.kind === 'tenant' && text(input.tenantId) !== undefined) return { kind: 'tenant', tenantId: text(input.tenantId) as string }
+  return undefined
+}
+
+function schedulingPolicy(value: unknown): NonNullable<CreateAgentGroupRequest['schedulingPolicy']> | undefined {
+  const input = record(value)
+  if (input === undefined || input.strategy !== 'least-queue') return undefined
+  if (input.maxConcurrentTasks !== undefined && typeof input.maxConcurrentTasks !== 'number') return undefined
+  return {
+    strategy: 'least-queue',
+    ...(input.maxConcurrentTasks === undefined ? {} : { maxConcurrentTasks: input.maxConcurrentTasks }),
+  }
+}
+
+function createGroupRequest(value: unknown): CreateAgentGroupRequest | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  const name = text(input.name)
+  const kind = input.kind === 'secretary' || input.kind === 'worker' ? input.kind : undefined
+  const scope = groupScope(input.scope)
+  const visibility = input.visibility === 'private' || input.visibility === 'tenant' || input.visibility === 'public'
+    ? input.visibility
+    : undefined
+  if (name === undefined || kind === undefined || scope === undefined) return undefined
+  if (input.description !== undefined && typeof input.description !== 'string') return undefined
+  if (input.capabilities !== undefined && stringArray(input.capabilities) === undefined) return undefined
+  if (input.schedulingPolicy !== undefined && schedulingPolicy(input.schedulingPolicy) === undefined && input.schedulingPolicy !== null) return undefined
+  return {
+    name,
+    kind,
+    scope,
+    ...(input.description === undefined ? {} : { description: input.description }),
+    ...(visibility === undefined ? {} : { visibility }),
+    ...(input.capabilities === undefined ? {} : { capabilities: stringArray(input.capabilities) as readonly string[] }),
+    ...(input.schedulingPolicy === undefined || input.schedulingPolicy === null
+      ? {}
+      : { schedulingPolicy: schedulingPolicy(input.schedulingPolicy) as NonNullable<CreateAgentGroupRequest['schedulingPolicy']> }),
+  }
+}
+
+function updateGroupRequest(value: unknown): UpdateAgentGroupRequest | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  if (input.name !== undefined && text(input.name) === undefined) return undefined
+  if (input.description !== undefined && input.description !== null && typeof input.description !== 'string') return undefined
+  if (input.visibility !== undefined && input.visibility !== 'private' && input.visibility !== 'tenant' && input.visibility !== 'public') return undefined
+  if (input.capabilities !== undefined && stringArray(input.capabilities) === undefined) return undefined
+  if (input.enabled !== undefined && typeof input.enabled !== 'boolean') return undefined
+  if (input.schedulingPolicy !== undefined && input.schedulingPolicy !== null && schedulingPolicy(input.schedulingPolicy) === undefined) return undefined
+  return {
+    ...(input.name === undefined ? {} : { name: text(input.name) as string }),
+    ...(input.description === undefined ? {} : { description: input.description === null ? null : String(input.description) }),
+    ...(input.visibility === undefined ? {} : { visibility: input.visibility }),
+    ...(input.capabilities === undefined ? {} : { capabilities: stringArray(input.capabilities) as readonly string[] }),
+    ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+    ...(input.schedulingPolicy === undefined
+      ? {}
+      : input.schedulingPolicy === null
+        ? { schedulingPolicy: null }
+        : { schedulingPolicy: schedulingPolicy(input.schedulingPolicy) as NonNullable<UpdateAgentGroupRequest['schedulingPolicy']> }),
+  }
+}
+
+function addMemberRequest(value: unknown): AddAgentGroupMemberRequest | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  const agentId = text(input.agentId)
+  if (agentId === undefined) return undefined
+  if (input.weight !== undefined && typeof input.weight !== 'number') return undefined
+  return { agentId, ...(input.weight === undefined ? {} : { weight: input.weight }) }
+}
+
+function createGrantRequest(value: unknown): CreateWorkerGrantRequest | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  const groupId = text(input.groupId)
+  const principalId = text(input.principalId)
+  const tenantId = text(input.tenantId)
+  if (groupId === undefined || principalId === undefined || tenantId === undefined) return undefined
+  if (typeof input.maxConcurrentTasks !== 'number' || typeof input.maxQueuedTasks !== 'number') return undefined
+  if (input.allowedCapabilities !== undefined && stringArray(input.allowedCapabilities) === undefined) return undefined
+  if (input.priority !== undefined && input.priority !== 'normal' && input.priority !== 'high') return undefined
+  if (input.expiresAt !== undefined && typeof input.expiresAt !== 'number') return undefined
+  return {
+    groupId,
+    principalId,
+    tenantId,
+    maxConcurrentTasks: input.maxConcurrentTasks,
+    maxQueuedTasks: input.maxQueuedTasks,
+    ...(input.allowedCapabilities === undefined ? {} : { allowedCapabilities: stringArray(input.allowedCapabilities) as readonly string[] }),
+    ...(input.priority === undefined ? {} : { priority: input.priority }),
+    ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+  }
+}
+
+function updateGrantRequest(value: unknown): UpdateWorkerGrantRequest | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  if (input.allowedCapabilities !== undefined && stringArray(input.allowedCapabilities) === undefined) return undefined
+  if (input.maxConcurrentTasks !== undefined && typeof input.maxConcurrentTasks !== 'number') return undefined
+  if (input.maxQueuedTasks !== undefined && typeof input.maxQueuedTasks !== 'number') return undefined
+  if (input.priority !== undefined && input.priority !== 'normal' && input.priority !== 'high') return undefined
+  if (input.expiresAt !== undefined && input.expiresAt !== null && typeof input.expiresAt !== 'number') return undefined
+  if (input.enabled !== undefined && typeof input.enabled !== 'boolean') return undefined
+  return {
+    ...(input.allowedCapabilities === undefined ? {} : { allowedCapabilities: stringArray(input.allowedCapabilities) as readonly string[] }),
+    ...(input.maxConcurrentTasks === undefined ? {} : { maxConcurrentTasks: input.maxConcurrentTasks }),
+    ...(input.maxQueuedTasks === undefined ? {} : { maxQueuedTasks: input.maxQueuedTasks }),
+    ...(input.priority === undefined ? {} : { priority: input.priority }),
+    ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt as number | null }),
+    ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+  }
+}
+
+export async function handleAgentGroupRoutes(
+  context: RouteContext,
+  handlers: AgentGroupRouteHandlers | undefined,
+): Promise<boolean> {
+  const { request, response, url, readJson } = context
+  const notConfigured = (): void => {
+    jsonWrite(response, 404, resultErr(sheError('not_found', 'agent group management is not configured')))
+  }
+  const writeError = (error: unknown): void => {
+    const mapped = domainErrorToHttp(error)
+    jsonWrite(response, mapped.status, resultErr(mapped.error))
+  }
+
+  if (url.pathname === '/v1/agent-groups') {
+    if (handlers === undefined) { notConfigured(); return true }
+    if (request.method === 'GET') {
+      jsonWrite(response, 200, resultOk(await handlers.listGroups()))
+      return true
+    }
+    if (request.method === 'POST') {
+      const body = createGroupRequest(await readJson())
+      if (body === undefined) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid create agent group request')))
+        return true
+      }
+      try {
+        jsonWrite(response, 200, resultOk(await handlers.createGroup(body)))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+    jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+    return true
+  }
+
+  const memberMatch = /^\/v1\/agent-groups\/([^/]+)\/members(?:\/([^/]+))?$/.exec(url.pathname)
+  if (memberMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    const groupId = decodeURIComponent(memberMatch[1] ?? '')
+    const agentId = memberMatch[2] === undefined ? undefined : decodeURIComponent(memberMatch[2])
+    if (request.method === 'GET' && agentId === undefined) {
+      try {
+        jsonWrite(response, 200, resultOk(await handlers.listMembers(groupId)))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+    if (request.method === 'POST' && agentId === undefined) {
+      const body = addMemberRequest(await readJson())
+      if (body === undefined) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid add agent group member request')))
+        return true
+      }
+      try {
+        jsonWrite(response, 200, resultOk(await handlers.addMember(groupId, body)))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+    if (request.method === 'DELETE' && agentId !== undefined) {
+      try {
+        const removed = await handlers.removeMember(groupId, agentId)
+        if (!removed) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent group member not found')))
+        else jsonWrite(response, 200, resultOk({ removed: true }))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+  }
+
+  const groupMatch = /^\/v1\/agent-groups\/([^/]+)$/.exec(url.pathname)
+  if (groupMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    const groupId = decodeURIComponent(groupMatch[1] ?? '')
+    if (request.method === 'GET') {
+      try {
+        const group = await handlers.getGroup(groupId)
+        if (group === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent group not found')))
+        else jsonWrite(response, 200, resultOk(group))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+    if (request.method === 'PATCH') {
+      const body = updateGroupRequest(await readJson())
+      if (body === undefined) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid update agent group request')))
+        return true
+      }
+      try {
+        jsonWrite(response, 200, resultOk(await handlers.updateGroup(groupId, body)))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+  }
+
+  if (url.pathname === '/v1/worker-grants') {
+    if (handlers === undefined) { notConfigured(); return true }
+    if (request.method === 'GET') {
+      const groupId = url.searchParams.get('groupId')?.trim() || undefined
+      try {
+        jsonWrite(response, 200, resultOk(await handlers.listWorkerGrants(groupId)))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+    if (request.method === 'POST') {
+      const body = createGrantRequest(await readJson())
+      if (body === undefined) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid create worker grant request')))
+        return true
+      }
+      try {
+        jsonWrite(response, 200, resultOk(await handlers.createWorkerGrant(body)))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+    jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+    return true
+  }
+
+  const grantRevokeMatch = /^\/v1\/worker-grants\/([^/]+)\/revoke$/.exec(url.pathname)
+  if (grantRevokeMatch !== null && request.method === 'POST') {
+    if (handlers === undefined) { notConfigured(); return true }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.revokeWorkerGrant(decodeURIComponent(grantRevokeMatch[1] ?? ''))))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const grantMatch = /^\/v1\/worker-grants\/([^/]+)$/.exec(url.pathname)
+  if (grantMatch !== null && request.method === 'PATCH') {
+    if (handlers === undefined) { notConfigured(); return true }
+    const body = updateGrantRequest(await readJson())
+    if (body === undefined) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid update worker grant request')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.updateWorkerGrant(decodeURIComponent(grantMatch[1] ?? ''), body)))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  return false
+}

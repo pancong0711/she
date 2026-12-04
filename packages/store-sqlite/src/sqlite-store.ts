@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type {
+  AgentGroupRepository,
   AgentRegistration,
   AgentRegistrationRepository,
   AgentSession,
@@ -39,11 +40,13 @@ import type {
   TopicRepository,
   TopicStatus,
   UnitOfWork,
+  WorkerGrantRepository,
 } from '@she/core'
 import { eventCursor, parseEventCursor } from '@she/core'
 import { SQLITE_STORE_MIGRATIONS } from './schema.js'
 import { SqliteDatabaseExecutor, type SqliteDatabaseExecutorOptions } from './executor.js'
 import {
+  SqliteAgentGroupRepository,
   SqliteAgentRegistrationRepository,
   SqliteAgentSessionRepository,
   SqliteArtifactRepository,
@@ -58,6 +61,7 @@ import {
   SqliteTaskRequestStore,
   SqliteTopicAgentSessionPreferenceRepository,
   SqliteTopicRepository,
+  SqliteWorkerGrantRepository,
 } from './repositories/index.js'
 
 type SqlValue = string | number | null
@@ -102,6 +106,8 @@ function applyMigrations(db: DatabaseSync): void {
 export class SqliteStore implements UnitOfWork {
   readonly topics: TopicRepository
   readonly conversationBindings: ConversationBindingRepository
+  readonly agentGroups: AgentGroupRepository
+  readonly workerGrants: WorkerGrantRepository
   readonly agentRegistrations: AgentRegistrationRepository
   readonly agentSessions: AgentSessionRepository
   readonly topicSessionPreferences: TopicAgentSessionPreferenceRepository
@@ -121,6 +127,8 @@ export class SqliteStore implements UnitOfWork {
     this.executor = new SqliteDatabaseExecutor(db, executorOptions)
     this.topics = new SqliteTopicRepository(this.executor)
     this.conversationBindings = new SqliteConversationBindingRepository(this.executor)
+    this.agentGroups = new SqliteAgentGroupRepository(this.executor)
+    this.workerGrants = new SqliteWorkerGrantRepository(this.executor)
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
     this.agentSessions = new SqliteAgentSessionRepository(this.executor)
     this.topicSessionPreferences = new SqliteTopicAgentSessionPreferenceRepository(this.executor)

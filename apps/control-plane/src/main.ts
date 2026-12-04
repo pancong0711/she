@@ -14,6 +14,7 @@ import { ControlPlaneServer } from './server.js'
 import { SheCommandService } from './command-service.js'
 import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } from './topic-query-service.js'
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
+import { AgentGroupService } from './agent-group-service.js'
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
@@ -723,6 +724,28 @@ async function main(): Promise<void> {
       return { replied: true as const }
     },
   }
+  const agentGroupService = new AgentGroupService({
+    clock,
+    ids,
+    groups: store.agentGroups,
+    workerGrants: store.workerGrants,
+    events: store.events,
+    getAgent: agentId => agentRuntime.get(agentId),
+  })
+  const localActorId = 'pwa:local-user'
+  const agentGroupHandlers = {
+    listGroups: () => agentGroupService.listGroups(),
+    getGroup: (groupId: string) => agentGroupService.getGroup(groupId),
+    createGroup: (input: Parameters<AgentGroupService['createGroup']>[0]) => agentGroupService.createGroup(input, localActorId),
+    updateGroup: (groupId: string, input: Parameters<AgentGroupService['updateGroup']>[1]) => agentGroupService.updateGroup(groupId, input),
+    listMembers: (groupId: string) => agentGroupService.listMembers(groupId),
+    addMember: (groupId: string, input: Parameters<AgentGroupService['addMember']>[1]) => agentGroupService.addMember(groupId, input, localActorId),
+    removeMember: (groupId: string, agentId: string) => agentGroupService.removeMember(groupId, agentId),
+    listWorkerGrants: (groupId?: string) => agentGroupService.listWorkerGrants(groupId),
+    createWorkerGrant: (input: Parameters<AgentGroupService['createWorkerGrant']>[0]) => agentGroupService.createWorkerGrant(input, localActorId),
+    updateWorkerGrant: (grantId: string, input: Parameters<AgentGroupService['updateWorkerGrant']>[1]) => agentGroupService.updateWorkerGrant(grantId, input),
+    revokeWorkerGrant: (grantId: string) => agentGroupService.revokeWorkerGrant(grantId),
+  }
   const scheduleHandlers = {
     listSchedules: (query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly ScheduleView[]> =>
       scheduleService.list(query),
@@ -792,6 +815,7 @@ async function main(): Promise<void> {
       fail: async (id, input) => await communicationService.fail(id, input),
     },
     agentTasks,
+    agentGroups: agentGroupHandlers,
     schedules: scheduleHandlers,
     eventStore: store.events,
     clock,

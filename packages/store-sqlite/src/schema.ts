@@ -424,4 +424,80 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON communication_messages(state, claimed_at);
     `,
   },
+  {
+    version: 11,
+    name: 'agent groups and public worker grants',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_groups (
+        id TEXT PRIMARY KEY,
+        schema INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT,
+        kind TEXT NOT NULL,
+        scope_kind TEXT NOT NULL,
+        tenant_id TEXT,
+        visibility TEXT NOT NULL,
+        capabilities_json TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        scheduling_policy_json TEXT,
+        created_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_groups_kind
+        ON agent_groups(kind, enabled, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_agent_groups_scope
+        ON agent_groups(scope_kind, tenant_id, visibility);
+
+      CREATE TABLE IF NOT EXISTS agent_group_members (
+        group_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        weight INTEGER,
+        added_by TEXT NOT NULL,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, agent_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_group_members_agent
+        ON agent_group_members(agent_id, group_id);
+
+      CREATE TABLE IF NOT EXISTS worker_grants (
+        id TEXT PRIMARY KEY,
+        schema INTEGER NOT NULL,
+        group_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        allowed_capabilities_json TEXT NOT NULL,
+        max_concurrent_tasks INTEGER NOT NULL,
+        max_queued_tasks INTEGER NOT NULL,
+        priority TEXT NOT NULL,
+        expires_at INTEGER,
+        enabled INTEGER NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_worker_grants_group
+        ON worker_grants(group_id, enabled, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_worker_grants_principal
+        ON worker_grants(principal_id, tenant_id, enabled);
+
+      CREATE TRIGGER IF NOT EXISTS trg_agent_group_members_group_insert
+      BEFORE INSERT ON agent_group_members
+      WHEN NOT EXISTS (SELECT 1 FROM agent_groups WHERE id = NEW.group_id)
+      BEGIN SELECT RAISE(ABORT, 'agent_group_members.group_id references missing agent group'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_agent_group_members_group_update
+      BEFORE UPDATE ON agent_group_members
+      WHEN NOT EXISTS (SELECT 1 FROM agent_groups WHERE id = NEW.group_id)
+      BEGIN SELECT RAISE(ABORT, 'agent_group_members.group_id references missing agent group'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_worker_grants_group_insert
+      BEFORE INSERT ON worker_grants
+      WHEN NOT EXISTS (SELECT 1 FROM agent_groups WHERE id = NEW.group_id)
+      BEGIN SELECT RAISE(ABORT, 'worker_grants.group_id references missing agent group'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_worker_grants_group_update
+      BEFORE UPDATE ON worker_grants
+      WHEN NOT EXISTS (SELECT 1 FROM agent_groups WHERE id = NEW.group_id)
+      BEGIN SELECT RAISE(ABORT, 'worker_grants.group_id references missing agent group'); END;
+    `,
+  },
 ]
