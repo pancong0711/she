@@ -31,6 +31,10 @@ import {
   type ConnectorChannel,
   type ConnectorSetupDefaults,
 } from '../connector-setup'
+import {
+  connectorInstallNeedsUpdate,
+  connectorInstallStatusLabel,
+} from '../connector-install'
 
 interface EditableConnector {
   id: string
@@ -261,12 +265,28 @@ async function refreshLiveStatuses(): Promise<void> {
   editableConnectors.value = editableConnectors.value.map(row => withEnvStatus(row, envStatuses[row.id]))
 }
 
-function feishu4dshLatestLabel(check: Feishu4dshConnectorLatestCheck | null): string {
-  if (check === null) return '未检查'
-  if (check.status === 'up_to_date') return '已是最新已验证版本'
-  if (check.status === 'newer_verified') return '发现已通过验证的新版本'
-  if (check.status === 'newer_unverified') return '上游有新版本，但 SHE 尚未验证'
-  return check.error ?? '上游检查不可用'
+function feishu4dshBinaryState() {
+  return {
+    installed: feishu4dshConnector.value?.installed === true,
+    feishuVersion: feishu4dshConnector.value?.version ?? null,
+    dingtalkVersion: feishu4dshConnector.value?.dingtalkVersion ?? null,
+  }
+}
+
+function feishu4dshInstallStatus(): string {
+  return connectorInstallStatusLabel({
+    state: feishu4dshBinaryState(),
+    targetVersion: feishu4dshConnector.value?.targetVersion ?? feishu4dshLatest.value?.verifiedVersion ?? null,
+    upstreamVersion: feishu4dshLatest.value?.upstreamVersion ?? null,
+    upstreamStatus: feishu4dshLatest.value?.status ?? null,
+  })
+}
+
+function feishu4dshNeedsUpdate(): boolean {
+  return connectorInstallNeedsUpdate(
+    feishu4dshBinaryState(),
+    feishu4dshConnector.value?.targetVersion ?? feishu4dshLatest.value?.verifiedVersion ?? null,
+  )
 }
 
 async function checkFeishu4dshLatestFromPage(refresh = false): Promise<Feishu4dshConnectorLatestCheck | null> {
@@ -293,25 +313,29 @@ async function installFeishu4dshConnectorFromPage(): Promise<void> {
   feishu4dshInstallEvents.value = []
   try {
     const latest = await checkFeishu4dshLatestFromPage(false)
-    if (latest?.status === 'newer_unverified') {
-      feishu4dshInstallNotice.value = `检测到上游最新 ${latest.upstreamVersion}，但 SHE 当前验证版本是 ${latest.verifiedVersion}；不会自动安装未验证版本。`
+    const targetVersion = latest?.status === 'newer_verified'
+      ? latest.upstreamVersion
+      : (latest?.verifiedVersion ?? feishu4dshConnector.value?.targetVersion)
+    const warning = latest?.status === 'newer_unverified'
+      ? `上游最新 ${latest.upstreamVersion} 尚未通过 SHE 验证；本次只安装已验证版本 ${targetVersion ?? '未知'}。`
+      : ''
+    if (!connectorInstallNeedsUpdate(feishu4dshBinaryState(), targetVersion)) {
+      feishu4dshInstallNotice.value = latest?.status === 'newer_unverified'
+        ? `当前已是 SHE 已验证版本 ${targetVersion}；上游 ${latest.upstreamVersion} 尚未验证。`
+        : `当前已是上游最新已验证版本 ${targetVersion ?? latest?.upstreamVersion ?? ''}。`
       return
     }
-    if (latest?.status === 'up_to_date' && feishu4dshConnector.value?.installed) {
-      feishu4dshInstallNotice.value = `当前已是上游最新已验证版本 ${latest.upstreamVersion}。`
-      return
-    }
-    const targetVersion = latest?.status === 'newer_verified' ? latest.upstreamVersion : undefined
+    if (warning !== '') feishu4dshInstallNotice.value = warning
     const job = await installFeishu4dshConnector(targetVersion)
     for await (const event of streamJobEvents(job.id)) {
       feishu4dshInstallEvents.value = [...feishu4dshInstallEvents.value, event]
       if (event.type === 'done') break
     }
-    if (latest?.status === 'newer_verified') {
-      feishu4dshInstallNotice.value = `已安装通过验证的 feishu4dsh ${targetVersion}。`
-    }
     await checkFeishu4dshLatestFromPage(true)
     await refresh()
+    feishu4dshInstallNotice.value = warning === ''
+      ? `已安装通过验证的 feishu4dsh ${targetVersion ?? ''}。`
+      : `${warning} 已更新到 ${targetVersion ?? ''}。`
   } catch (cause) {
     feishu4dshInstallError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -690,7 +714,7 @@ onBeforeUnmount(() => {
             <div><span>dingtalk4dsh-gateway</span><b>{{ feishu4dshConnector?.dingtalkInstalled && feishu4dshConnector?.dingtalkVersion ? `installed ${feishu4dshConnector.dingtalkVersion}` : 'not installed' }}</b></div>
             <div><span>SHE 已验证版本</span><b>{{ feishu4dshConnector?.targetVersion ?? '-' }}</b></div>
             <div><span>上游最新</span><b>{{ feishu4dshLatest?.upstreamVersion ?? '未检查' }}</b></div>
-            <div><span>上游状态</span><b :class="feishu4dshLatest?.status === 'newer_unverified' ? 'warn-text' : ''">{{ feishu4dshLatestLabel(feishu4dshLatest) }}</b></div>
+            <div><span>安装状态</span><b :class="feishu4dshNeedsUpdate() ? 'warn-text' : ''">{{ feishu4dshInstallStatus() }}</b></div>
             <div><span>安装目录</span><b class="path-text">{{ feishu4dshConnector?.installRoot ?? '-' }}</b></div>
             <div v-if="feishu4dshConnector?.detail"><span>Feishu detail</span><b class="error-text">{{ feishu4dshConnector.detail }}</b></div>
             <div v-if="feishu4dshConnector?.dingtalkDetail"><span>DingTalk detail</span><b class="error-text">{{ feishu4dshConnector.dingtalkDetail }}</b></div>

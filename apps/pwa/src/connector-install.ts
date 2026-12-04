@@ -1,0 +1,53 @@
+/** Pure helpers for connector install/update status in the PWA. */
+
+export interface ConnectorBinaryVersionState {
+  readonly installed?: boolean
+  readonly feishuVersion?: string | null
+  readonly dingtalkVersion?: string | null
+}
+
+function parseVersion(value: string): number[] {
+  return String(value).replace(/^v/, '').split(/[.+-]/).map(part => Number.parseInt(part, 10) || 0)
+}
+
+export function connectorVersionIsOlder(current: string | null | undefined, target: string | null | undefined): boolean {
+  if (target === null || target === undefined || target === '') return false
+  if (current === null || current === undefined || current === '') return true
+  const left = parseVersion(current)
+  const right = parseVersion(target)
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const a = left[index] ?? 0
+    const b = right[index] ?? 0
+    if (a !== b) return a < b
+  }
+  return false
+}
+
+export function connectorInstallNeedsUpdate(
+  state: ConnectorBinaryVersionState,
+  targetVersion: string | null | undefined,
+): boolean {
+  if (state.installed !== true) return true
+  const feishu = state.feishuVersion ?? undefined
+  const dingtalk = state.dingtalkVersion ?? undefined
+  if (feishu === undefined || dingtalk === undefined) return true
+  if (feishu !== dingtalk) return true
+  return connectorVersionIsOlder(feishu, targetVersion)
+}
+
+export function connectorInstallStatusLabel(input: {
+  readonly state: ConnectorBinaryVersionState
+  readonly targetVersion?: string | null
+  readonly upstreamVersion?: string | null
+  readonly upstreamStatus?: 'up_to_date' | 'newer_verified' | 'newer_unverified' | 'unavailable' | null
+}): string {
+  const target = input.targetVersion ?? input.upstreamVersion ?? undefined
+  if (connectorInstallNeedsUpdate(input.state, target)) {
+    if (input.state.installed !== true) return target === undefined ? '未安装' : `未安装；将安装 ${target}`
+    return target === undefined ? '需要更新' : `有新版本可更新到 ${target}`
+  }
+  if (input.upstreamStatus === 'newer_unverified' && input.upstreamVersion !== null && input.upstreamVersion !== undefined) {
+    return `已是最新已验证版本；上游 ${input.upstreamVersion} 尚未验证`
+  }
+  return '已是最新已验证版本'
+}
