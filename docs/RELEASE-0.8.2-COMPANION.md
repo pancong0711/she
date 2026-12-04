@@ -62,8 +62,8 @@ packages: https://github.com/pancong0711/she/releases/tag/v0.1.3-packages.1
 
 ```text
 file:   she-companion-0.8.2.tar.gz
-bytes:  907157
-sha256: 37d8944b11f614d057f4d13b17c72e6ca888d34daa9e21bbf89075815bf846e9
+bytes:  907550
+sha256: c7fe55a05e1baa21c9e418848ea60a12e3a383069f34a8e38cc2c259d596988b
 ```
 
 ```text

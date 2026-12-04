@@ -37,8 +37,8 @@ packages: https://github.com/pancong0711/she/releases/tag/v0.1.3-packages.1
 
 ```text
 file:   she-core-0.4.2.tar.gz
-bytes:  194333
-sha256: 967e7cdee42713b1cef18059b5167e495f78c1412b4a9a12dcd0b971365217bd
+bytes:  194842
+sha256: 024c5d19fe03c4765ed0037c18f0a74a72cd38a94316bd425dbc39f670d02a40
 ```
 
 ## Verification

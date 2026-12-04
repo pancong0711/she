@@ -3,8 +3,8 @@
   "name": "she",
   "version": "0.4.2",
   "channel": "stable",
-  "commit": "fcf10ee1b6700a815d7b0a78ed053349edf2d70f",
-  "generatedAt": "2026-12-04T04:53:26.942Z",
+  "commit": "818cd82684894fbc7e2ee8c449f86451282f7e8e",
+  "generatedAt": "2026-12-04T06:29:02.719Z",
   "protocols": {
     "companionApi": "v1",
     "gateway": "v1",
@@ -20,7 +20,7 @@
     "file": "she-core-0.4.2.tar.gz",
     "url": "https://pancong0711.github.io/she/she-core-0.4.2.tar.gz",
     "fallbackUrl": "https://github.com/pancong0711/she/releases/download/v0.4.2-core.1/she-core-0.4.2.tar.gz",
-    "bytes": 194333,
-    "sha256": "967e7cdee42713b1cef18059b5167e495f78c1412b4a9a12dcd0b971365217bd"
+    "bytes": 194842,
+    "sha256": "024c5d19fe03c4765ed0037c18f0a74a72cd38a94316bd425dbc39f670d02a40"
   }
 }
