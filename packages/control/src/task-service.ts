@@ -55,6 +55,8 @@ export interface SubmitTaskInput {
   readonly idempotencyKey?: string
   /** Explicit execution target. */
   readonly agentId?: string
+  /** Requested WorkerGroup retained for routing audit. */
+  readonly targetGroupId?: string
   readonly agentSessionId?: string
   readonly sandboxName?: string
   readonly scheduleId?: string
@@ -175,6 +177,7 @@ export class TaskService {
     const seq = await this.deps.tasks.nextSeq(topic.id)
     const existingTasks = await this.deps.tasks.listByTopic(topic.id)
     const resolvedAgentId = input.agentId?.trim() || topic.defaultAgentId
+    const resolvedTargetGroupId = input.targetGroupId?.trim()
     const resolvedAgentSessionId = input.agentSessionId?.trim()
     const resolvedSandboxName = input.sandboxName?.trim()
     const resolvedScheduleId = input.scheduleId?.trim()
@@ -207,6 +210,7 @@ export class TaskService {
       agentSessionId: resolvedAgentSessionId === undefined || resolvedAgentSessionId === '' ? null : resolvedAgentSessionId,
       sandboxName: resolvedSandboxName === undefined || resolvedSandboxName === '' ? null : resolvedSandboxName,
       ...(resolvedAgentId === undefined || resolvedAgentId === '' ? {} : { agentId: resolvedAgentId }),
+      ...(resolvedTargetGroupId === undefined || resolvedTargetGroupId === '' ? {} : { targetGroupId: resolvedTargetGroupId }),
       ...(resolvedScheduleId === undefined || resolvedScheduleId === '' ? {} : { scheduleId: resolvedScheduleId }),
       ...(resolvedParentTaskId === undefined || resolvedParentTaskId === '' ? {} : { parentTaskId: resolvedParentTaskId }),
       laneKey: resolvedLaneKey,

@@ -324,6 +324,18 @@ export interface UpdateWorkerGrantRequest {
   readonly enabled?: boolean
 }
 
+export type TaskWorkerTargetView =
+  | { readonly kind: 'agent'; readonly agentId: string }
+  | { readonly kind: 'worker_group'; readonly groupId: string; readonly selection: 'one' }
+
+export interface TaskRoutingView {
+  readonly requestedTarget: TaskWorkerTargetView
+  readonly selectedAgentId: string
+  readonly selectedGroupId?: string
+  readonly selectionReason: string
+  readonly selectedAt: number
+}
+
 export interface SubmitTaskRequest {
   readonly request: string
   readonly topicId?: string
@@ -339,6 +351,10 @@ export interface SubmitTaskRequest {
   readonly scheduleId?: string
   /** Internal task-tree link used when a secretary submits a worker task. */
   readonly parentTaskId?: string
+  /** Explicit Agent or WorkerGroup target. Mutually exclusive with legacy agentId. */
+  readonly target?: TaskWorkerTargetView
+  /** Optional capabilities required from a WorkerGroup member. */
+  readonly requiredCapabilities?: readonly string[]
 }
 
 export interface SelectAgentSessionModelRequest {
@@ -359,6 +375,7 @@ export interface SubmitTaskResponse {
   readonly agentSessionId?: string
   readonly sessionMode: 'new' | 'reuse' | 'resume'
   readonly deduplicated: boolean
+  readonly routing?: TaskRoutingView
 }
 
 

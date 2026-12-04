@@ -95,6 +95,12 @@ export interface TaskListQuery {
   readonly offset: number
 }
 
+export interface AgentTaskLoad {
+  readonly agentId: string
+  readonly activeTasks: number
+  readonly lastAssignedAt: number | null
+}
+
 export interface TaskRepository {
   get(id: TaskId): Promise<Task | undefined>
   findByIdempotencyKey(key: string): Promise<Task | undefined>
@@ -103,6 +109,7 @@ export interface TaskRepository {
   /** Bounded newest-first task query used by API/page read models. */
   listPage(query: TaskListQuery): Promise<readonly Task[]>
   summarizeByTopic(): Promise<readonly TopicTaskSummary[]>
+  summarizeActiveByAgent(): Promise<readonly AgentTaskLoad[]>
   nextSeq(topicId: TopicId): Promise<number>
   save(task: Task): Promise<void>
 }

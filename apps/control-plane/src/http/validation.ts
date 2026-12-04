@@ -73,6 +73,15 @@ export function isCreateBindingRequest(value: unknown): value is CreateConversat
     && (value.displayName === undefined || typeof value.displayName === 'string')
 }
 
+function isTaskWorkerTarget(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.kind !== 'string') return false
+  if (value.kind === 'agent') return typeof value.agentId === 'string' && value.agentId.trim() !== ''
+  if (value.kind === 'worker_group') {
+    return typeof value.groupId === 'string' && value.groupId.trim() !== '' && value.selection === 'one'
+  }
+  return false
+}
+
 export function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest {
   if (!isRecord(value) || typeof value.request !== 'string' || value.request.trim() === '') return false
   return (value.topicId === undefined || typeof value.topicId === 'string')
@@ -86,6 +95,8 @@ export function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest 
     && (value.idempotencyKey === undefined || typeof value.idempotencyKey === 'string')
     && (value.scheduleId === undefined || typeof value.scheduleId === 'string')
     && (value.parentTaskId === undefined || typeof value.parentTaskId === 'string')
+    && (value.target === undefined || isTaskWorkerTarget(value.target))
+    && (value.requiredCapabilities === undefined || optionalStringArray(value.requiredCapabilities) !== undefined)
 }
 
 function isAgentModelRef(value: unknown): boolean {

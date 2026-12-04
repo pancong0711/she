@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  InMemoryAgentGroupRepository,
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
   InMemoryCommunicationRepository,
@@ -16,6 +17,7 @@ import {
 } from '@she/control'
 import type { AgentInstanceView } from '@she/protocol'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
+import { WorkerGroupRouter } from '../src/worker-group-router.js'
 
 const workerAgent: AgentInstanceView = {
   id: 'sandbox:sbx-worker:opencode',
@@ -30,6 +32,39 @@ const workerAgent: AgentInstanceView = {
   enabled: true,
   version: '2.4.2',
   capabilities: ['agent.prompt'],
+  agentRole: 'secretary',
+  lastCheckedAt: 1_000,
+}
+
+const groupWorkerA: AgentInstanceView = {
+  id: 'sandbox:sbx-group-a:dsh',
+  displayName: 'sbx-group-a · dsh',
+  kind: 'dsh',
+  adapterId: 'dsh',
+  runtime: 'sandbox',
+  endpoint: 'http://127.0.0.1:49131',
+  sandboxName: 'sbx-group-a',
+  workspaceKey: 'workspace',
+  health: 'healthy',
+  enabled: true,
+  capabilities: ['agent.prompt', 'workspace.write'],
+  agentRole: 'worker',
+  lastCheckedAt: 1_000,
+}
+
+const groupWorkerB: AgentInstanceView = {
+  id: 'sandbox:sbx-group-b:dsh',
+  displayName: 'sbx-group-b · dsh',
+  kind: 'dsh',
+  adapterId: 'dsh',
+  runtime: 'sandbox',
+  endpoint: 'http://127.0.0.1:49132',
+  sandboxName: 'sbx-group-b',
+  workspaceKey: 'workspace',
+  health: 'healthy',
+  enabled: true,
+  capabilities: ['agent.prompt', 'workspace.write'],
+  agentRole: 'worker',
   lastCheckedAt: 1_000,
 }
 
@@ -46,6 +81,7 @@ const sandboxAgent: AgentInstanceView = {
   enabled: true,
   version: '2.4.2',
   capabilities: ['agent.prompt'],
+  agentRole: 'secretary',
   lastCheckedAt: 1_000,
 }
 
@@ -61,6 +97,9 @@ function harness() {
   const sessions = new InMemoryAgentSessionRepository()
   const preferences = new InMemoryTopicAgentSessionPreferenceRepository()
   const communications = new InMemoryCommunicationRepository()
+  const groups = new InMemoryAgentGroupRepository()
+  const getAgent = async (agentId: string) => [sandboxAgent, workerAgent, groupWorkerA, groupWorkerB].find(agent => agent.id === agentId)
+  const workerGroupRouter = new WorkerGroupRouter({ groups, tasks, getAgent, now: () => clock.now() })
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
   const service = new TaskSubmissionService({
@@ -70,13 +109,14 @@ function harness() {
     sessions,
     preferences,
     topicManagement,
-    getAgent: async agentId => agentId === sandboxAgent.id ? sandboxAgent : agentId === workerAgent.id ? workerAgent : undefined,
+    getAgent,
+    workerGroupRouter,
     now: () => clock.now(),
     communications,
     ids,
     events,
   })
-  return { service, topics, tasks, sessions, bindings, preferences, topicManagement, communications, events }
+  return { service, topics, tasks, sessions, bindings, preferences, topicManagement, communications, events, groups }
 }
 
 describe('TaskSubmissionService', () => {
@@ -236,6 +276,70 @@ describe('TaskSubmissionService', () => {
       sessionMode: 'new', idempotencyKey: 'schedule:s1:1000', scheduleId: 'schedule-1',
     })
     expect((await tasks.get(result.task.taskId))?.scheduleId).toBe('schedule-1')
+  })
+
+  it('routes a WorkerGroup task to one concrete worker and records the routing audit', async () => {
+    const { service, groups, tasks, communications, events } = harness()
+    await groups.save({
+      id: 'wg-build', schema: 1, name: 'Builders', kind: 'worker', scope: { kind: 'owner' },
+      visibility: 'private', capabilities: ['agent.prompt', 'workspace.write'], enabled: true,
+      createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await groups.saveMember({ groupId: 'wg-build', agentId: groupWorkerA.id, enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_001 })
+    await groups.saveMember({ groupId: 'wg-build', agentId: groupWorkerB.id, enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_002 })
+
+    const parent = await service.submit({
+      request: 'delegate build', conversationKey: 'pwa:group-parent', agentId: sandboxAgent.id, sessionMode: 'new',
+    })
+    const result = await service.submit({
+      request: 'build the project',
+      topicId: parent.topicId,
+      parentTaskId: parent.task.taskId,
+      target: { kind: 'worker_group', groupId: 'wg-build', selection: 'one' },
+      requiredCapabilities: ['agent.prompt', 'workspace.write'],
+      sessionMode: 'new',
+    })
+    expect(result.routing).toMatchObject({
+      requestedTarget: { kind: 'worker_group', groupId: 'wg-build', selection: 'one' },
+      selectedAgentId: groupWorkerA.id,
+      selectedGroupId: 'wg-build',
+    })
+    expect(result.task).toMatchObject({ agentId: groupWorkerA.id, targetGroupId: 'wg-build' })
+    const task = await tasks.get(result.task.taskId)
+    expect(task).toMatchObject({
+      agentId: groupWorkerA.id,
+      targetGroupId: 'wg-build',
+      parentTaskId: parent.task.taskId,
+      createdByAgentId: sandboxAgent.id,
+    })
+    const assignment = (await communications.list({ recipientAgentId: groupWorkerA.id, limit: 10 }))
+      .find(message => message.correlation.taskId === result.task.taskId)
+    expect(assignment).toMatchObject({ kind: 'task.assignment', recipient: { role: 'worker', agentId: groupWorkerA.id } })
+    const selected = (await events.readAfter(null)).events.find(item => item.event.type === 'task.worker_selected')
+    expect(selected?.event.payload).toMatchObject({
+      taskId: result.task.taskId,
+      selectedAgentId: groupWorkerA.id,
+      selectedGroupId: 'wg-build',
+    })
+  })
+
+  it('fails closed when a WorkerGroup has no eligible worker or is public before grant enforcement', async () => {
+    const { service, groups } = harness()
+    await groups.save({
+      id: 'wg-empty', schema: 1, name: 'Empty', kind: 'worker', scope: { kind: 'owner' },
+      visibility: 'private', capabilities: [], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await expect(service.submit({
+      request: 'no worker', conversationKey: 'pwa:empty-group', target: { kind: 'worker_group', groupId: 'wg-empty', selection: 'one' },
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    await groups.save({
+      id: 'wg-public', schema: 1, name: 'Public', kind: 'worker', scope: { kind: 'shared' },
+      visibility: 'public', capabilities: ['agent.prompt'], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await expect(service.submit({
+      request: 'public worker', conversationKey: 'pwa:public-group', target: { kind: 'worker_group', groupId: 'wg-public', selection: 'one' },
+    })).rejects.toMatchObject({ code: 'conflict' })
   })
 
   it('rejects new tasks when the explicit topic is paused or archived', async () => {

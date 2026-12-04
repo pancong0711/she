@@ -616,3 +616,40 @@ Task 提交接口保持向后兼容；新增目标 union：
 - PWA Agent Groups / Public Pool 管理页；
 - 用户 opt-in 策略与 Task 提交时的显式选择；
 - Worker 选择审计 `task.worker_selected`。
+
+### 2026-12-04：Slice B 私有 WorkerGroup 任务路由
+
+已完成：
+
+- Task 请求增加显式 target union：
+  - `{ kind: 'agent', agentId }`
+  - `{ kind: 'worker_group', groupId, selection: 'one' }`
+- `requiredCapabilities` 支持；
+- `WorkerGroupRouter`：
+  - 只允许 enabled worker group；
+  - 过滤 disabled/unhealthy、非 worker、缺少 `agent.prompt` 或缺少 required capability 的成员；
+  - 按 active task load、`lastAssignedAt`、`agentId` 确定性选择；
+  - 支持 member weight；
+  - public shared pool 在 Grant/opt-in 运行时实现前 fail-closed；
+- Task 持久化 `targetGroupId`（SQLite migration v12）；
+- `SubmitTaskResponse.routing` 返回请求目标、实际选中 Agent、Group、选择原因与时间；
+- `task.worker_selected` 审计事件；
+- `task.assignment` 的 recipient role 在 WorkerGroup 路由时正确标记为 `worker`；
+- InMemory / SQLite TaskRepository 增加 active-by-agent 负载摘要；
+- PWA/AI API 的 `/v1/tasks` body validation 已接受新 target/requiredCapabilities。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 83 files / 415 tests
+```
+
+剩余：
+
+- SecretaryGroup notice/coordination 实际投递；
+- 公共 Worker Grant 的运行时配额执行与用户显式 opt-in；
+- PWA Agent Groups / Public Pool 管理页；
+- Task 提交 UI 的 target 选择；
+- 选择策略后续可扩展为更复杂的公平调度。

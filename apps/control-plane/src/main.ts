@@ -15,6 +15,7 @@ import { SheCommandService } from './command-service.js'
 import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } from './topic-query-service.js'
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
 import { AgentGroupService } from './agent-group-service.js'
+import { WorkerGroupRouter } from './worker-group-router.js'
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
@@ -436,6 +437,12 @@ async function main(): Promise<void> {
     schedules: store.schedules,
     unitOfWork: store,
   })
+  const workerGroupRouter = new WorkerGroupRouter({
+    groups: store.agentGroups,
+    tasks: store.tasks,
+    getAgent: agentId => agentRuntime.get(agentId),
+    now: () => clock.now(),
+  })
   const taskSubmission = new TaskSubmissionService({
     commands,
     topics: store.topics,
@@ -444,6 +451,7 @@ async function main(): Promise<void> {
     preferences: store.topicSessionPreferences,
     topicManagement,
     getAgent: agentId => agentRuntime.get(agentId),
+    workerGroupRouter,
     now: () => clock.now(),
     communications: store.communications,
     ids,

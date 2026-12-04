@@ -1,6 +1,9 @@
 /** In-memory repository/event-store implementations for pure control-plane tests. */
 
 import type {
+  AgentGroup,
+  AgentGroupMember,
+  AgentGroupRepository,
   AgentRegistration,
   AgentRegistrationRepository,
   AgentSession,
@@ -29,6 +32,8 @@ import type {
   TaskRequestStore,
   TaskRepository,
   Topic,
+  WorkerGrant,
+  WorkerGrantRepository,
   TopicAgentSessionPreference,
   TopicAgentSessionPreferenceRepository,
   TopicRepository,
@@ -123,6 +128,72 @@ export class InMemoryAgentRegistrationRepository implements AgentRegistrationRep
 
   async delete(id: string): Promise<boolean> {
     return this.registrations.delete(id)
+  }
+}
+
+export class InMemoryAgentGroupRepository implements AgentGroupRepository {
+  private readonly groups = new Map<string, AgentGroup>()
+  private readonly members = new Map<string, AgentGroupMember>()
+
+  async get(id: string): Promise<AgentGroup | undefined> {
+    return this.groups.get(id)
+  }
+
+  async findByName(name: string): Promise<AgentGroup | undefined> {
+    return [...this.groups.values()].find(group => group.name === name)
+  }
+
+  async listAll(): Promise<readonly AgentGroup[]> {
+    return [...this.groups.values()].sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+  }
+
+  async listMembers(groupId: string): Promise<readonly AgentGroupMember[]> {
+    return [...this.members.values()]
+      .filter(member => member.groupId === groupId)
+      .sort((left, right) => left.addedAt - right.addedAt || left.agentId.localeCompare(right.agentId))
+  }
+
+  async listGroupsForAgent(agentId: string): Promise<readonly AgentGroup[]> {
+    const ids = new Set([...this.members.values()].filter(member => member.agentId === agentId).map(member => member.groupId))
+    return [...this.groups.values()].filter(group => ids.has(group.id)).sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async save(group: AgentGroup): Promise<void> {
+    this.groups.set(group.id, group)
+  }
+
+  async saveMember(member: AgentGroupMember): Promise<void> {
+    this.members.set(`${member.groupId}\u0000${member.agentId}`, member)
+  }
+
+  async deleteMember(groupId: string, agentId: string): Promise<boolean> {
+    return this.members.delete(`${groupId}\u0000${agentId}`)
+  }
+}
+
+export class InMemoryWorkerGrantRepository implements WorkerGrantRepository {
+  private readonly grants = new Map<string, WorkerGrant>()
+
+  async get(id: string): Promise<WorkerGrant | undefined> {
+    return this.grants.get(id)
+  }
+
+  async listAll(): Promise<readonly WorkerGrant[]> {
+    return [...this.grants.values()].sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))
+  }
+
+  async listByGroup(groupId: string): Promise<readonly WorkerGrant[]> {
+    return [...this.grants.values()].filter(grant => grant.groupId === groupId).sort((left, right) => right.createdAt - left.createdAt)
+  }
+
+  async findByScope(groupId: string, principalId: string, tenantId: string): Promise<WorkerGrant | undefined> {
+    return [...this.grants.values()].find(grant =>
+      grant.groupId === groupId && grant.principalId === principalId && grant.tenantId === tenantId && grant.enabled,
+    )
+  }
+
+  async save(grant: WorkerGrant): Promise<void> {
+    this.grants.set(grant.id, grant)
   }
 }
 
@@ -236,6 +307,19 @@ export class InMemoryTaskRepository implements TaskRepository {
       grouped.set(task.topicId, item)
     }
     return [...grouped.entries()].map(([topicId, item]) => ({ topicId, ...item }))
+  }
+
+  async summarizeActiveByAgent(): Promise<readonly { agentId: string; activeTasks: number; lastAssignedAt: number | null }[]> {
+    const active = new Set<Task['status']>(['queued', 'dispatching', 'submitted', 'running'])
+    const grouped = new Map<string, { activeTasks: number; lastAssignedAt: number | null }>()
+    for (const task of this.tasks.values()) {
+      if (task.agentId === undefined) continue
+      const item = grouped.get(task.agentId) ?? { activeTasks: 0, lastAssignedAt: null }
+      if (active.has(task.status)) item.activeTasks += 1
+      item.lastAssignedAt = item.lastAssignedAt === null ? task.createdAt : Math.max(item.lastAssignedAt, task.createdAt)
+      grouped.set(task.agentId, item)
+    }
+    return [...grouped.entries()].map(([agentId, item]) => ({ agentId, ...item }))
   }
 
   async nextSeq(topicId: string): Promise<number> {

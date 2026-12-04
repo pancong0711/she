@@ -2,8 +2,9 @@
 
 import type { AgentSessionRepository, CommunicationMessage, CommunicationRepository, EventStore, IdGenerator, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
 import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
-import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse } from '@she/protocol'
+import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse, TaskRoutingView } from '@she/protocol'
 import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
+import type { WorkerGroupRouter } from './worker-group-router.js'
 import { topicTaskView } from './topic-query-service.js'
 
 export interface TaskSubmissionDeps {
@@ -14,6 +15,7 @@ export interface TaskSubmissionDeps {
   readonly preferences?: TopicAgentSessionPreferenceRepository
   readonly topicManagement: TopicManagementService
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  readonly workerGroupRouter?: WorkerGroupRouter
   readonly now: () => number
   readonly communications?: CommunicationRepository
   readonly ids?: IdGenerator
@@ -47,6 +49,17 @@ export class TaskSubmissionService {
           ...(existing.agentSessionId === null ? {} : { agentSessionId: existing.agentSessionId }),
           sessionMode: existing.sessionMode ?? input.sessionMode ?? 'new',
           deduplicated: true,
+          ...(existing.agentId === undefined ? {} : {
+            routing: {
+              requestedTarget: existing.targetGroupId === undefined
+                ? { kind: 'agent', agentId: existing.agentId }
+                : { kind: 'worker_group', groupId: existing.targetGroupId, selection: 'one' },
+              selectedAgentId: existing.agentId,
+              ...(existing.targetGroupId === undefined ? {} : { selectedGroupId: existing.targetGroupId }),
+              selectionReason: 'deduplicated',
+              selectedAt: existing.createdAt,
+            } satisfies TaskRoutingView,
+          }),
         }
       }
     }
@@ -66,9 +79,38 @@ export class TaskSubmissionService {
       throw new TopicManagementError('conflict', `topic ${topic.id} is ${topic.status}; only active topics accept new tasks`)
     }
 
-    const requestedAgentId = input.agentId?.trim() || topic?.defaultAgentId || HOST_OPENCODE_AGENT_ID
+    if (input.target !== undefined && input.agentId !== undefined) {
+      throw new TopicManagementError('invalid_request', 'agentId and target are mutually exclusive')
+    }
+    let targetGroupId: string | undefined
+    let routing: TaskRoutingView | undefined
+    let requestedAgentId: string
+    if (input.target?.kind === 'worker_group') {
+      if (this.deps.workerGroupRouter === undefined) {
+        throw new TopicManagementError('conflict', 'worker group routing is not configured')
+      }
+      const routed = await this.deps.workerGroupRouter.route({
+        groupId: input.target.groupId,
+        ...(input.requiredCapabilities === undefined ? {} : { requiredCapabilities: input.requiredCapabilities }),
+      })
+      requestedAgentId = routed.agent.id
+      targetGroupId = routed.routing.selectedGroupId
+      routing = routed.routing
+    } else if (input.target?.kind === 'agent') {
+      requestedAgentId = input.target.agentId.trim()
+      if (requestedAgentId === '') throw new TopicManagementError('invalid_request', 'target.agentId must not be empty')
+      routing = {
+        requestedTarget: input.target,
+        selectedAgentId: requestedAgentId,
+        selectionReason: 'explicit-agent',
+        selectedAt: this.deps.now(),
+      }
+    } else {
+      if (input.target !== undefined) throw new TopicManagementError('invalid_request', 'invalid task worker target')
+      requestedAgentId = input.agentId?.trim() || topic?.defaultAgentId || HOST_OPENCODE_AGENT_ID
+    }
     let agent = await this.deps.getAgent(requestedAgentId)
-    if (agent === undefined && input.agentId === undefined) agent = await this.deps.getAgent(HOST_OPENCODE_AGENT_ID)
+    if (agent === undefined && input.agentId === undefined && input.target === undefined) agent = await this.deps.getAgent(HOST_OPENCODE_AGENT_ID)
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${requestedAgentId}`)
     if (!agent.enabled) {
       throw new TopicManagementError('conflict', `agent is not available: ${agent.displayName}${agent.detail === undefined ? '' : ` (${agent.detail})`}`)
@@ -161,6 +203,7 @@ export class TaskSubmissionService {
       topicId: topic.id,
       request,
       agentId: agent.id,
+      ...(targetGroupId === undefined ? {} : { targetGroupId }),
       agentSessionId: session.id,
       sessionMode,
       ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
@@ -187,7 +230,7 @@ export class TaskSubmissionService {
           : { role: 'secretary', ...(createdByAgentId === undefined ? {} : { agentId: createdByAgentId }) },
         recipient: {
           agentId: agent.id,
-          role: requestedParentTaskId === undefined ? 'secretary' : 'worker',
+          role: requestedParentTaskId === undefined && targetGroupId === undefined ? 'secretary' : 'worker',
         },
         correlation: {
           topicId: submitted.task.topicId,
@@ -220,12 +263,36 @@ export class TaskSubmissionService {
       }])
     }
 
+    if (routing !== undefined && this.deps.events !== undefined && this.deps.ids !== undefined) {
+      if (routing.selectedAgentId !== agent.id) {
+        routing = { ...routing, selectedAgentId: agent.id }
+      }
+      await this.deps.events.append([{
+        eventId: this.deps.ids.next('event'),
+        aggregateType: 'task',
+        aggregateId: submitted.task.id,
+        type: 'task.worker_selected',
+        occurredAt: this.deps.now(),
+        payload: {
+          taskId: submitted.task.id,
+          topicId: submitted.task.topicId,
+          requestedTarget: routing.requestedTarget,
+          selectedAgentId: routing.selectedAgentId,
+          ...(routing.selectedGroupId === undefined ? {} : { selectedGroupId: routing.selectedGroupId }),
+          selectionReason: routing.selectionReason,
+          ...(input.requiredCapabilities === undefined ? {} : { requiredCapabilities: input.requiredCapabilities }),
+          selectedAt: routing.selectedAt,
+        },
+      }])
+    }
+
     return {
       task: topicTaskView(submitted.task),
       topicId: submitted.task.topicId,
       agentSessionId: submitted.task.agentSessionId ?? session.id,
       sessionMode,
       deduplicated: submitted.deduplicated,
+      ...(routing === undefined ? {} : { routing }),
     }
   
     })}

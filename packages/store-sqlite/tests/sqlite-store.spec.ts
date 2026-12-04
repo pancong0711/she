@@ -54,20 +54,22 @@ describe('SQLite store', () => {
       workspaceKey: 'workspace-1',
       request: 'persist me',
       idempotencyKey: 'idem-persist',
+      targetGroupId: 'wg-persist',
     })
-    expect(first.schemaVersion()).toBe(11)
+    expect(first.schemaVersion()).toBe(12)
     first.close()
 
     const second = SqliteStore.open(path)
     const reloaded = await second.tasks.get(submitted.task.id)
     expect(reloaded?.status).toBe('queued')
     expect(reloaded?.requestExcerpt).toBe('persist me')
+    expect(reloaded?.targetGroupId).toBe('wg-persist')
     expect(await second.tasks.findByIdempotencyKey('idem-persist')).toMatchObject({
       id: submitted.task.id,
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(11)
+    expect(second.schemaVersion()).toBe(12)
     second.close()
   })
 
@@ -118,7 +120,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(11)
+    expect(store.schemaVersion()).toBe(12)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -705,7 +707,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(11)
+    expect(reopened.schemaVersion()).toBe(12)
     reopened.close()
   })
 
@@ -725,7 +727,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(11)
+    expect(store.schemaVersion()).toBe(12)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

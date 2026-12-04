@@ -480,6 +480,8 @@ export interface GatewayTaskSnapshot {
   readonly sandboxName?: string
   readonly scheduleId?: string
   readonly parentTaskId?: string
+  /** WorkerGroup selected for this task, when routing used a group. */
+  readonly targetGroupId?: string
   readonly laneKey?: string
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
   readonly error?: SheError

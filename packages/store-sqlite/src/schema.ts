@@ -500,4 +500,13 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       BEGIN SELECT RAISE(ABORT, 'worker_grants.group_id references missing agent group'); END;
     `,
   },
+  {
+    version: 12,
+    name: 'task worker group routing audit',
+    sql: `
+      ALTER TABLE tasks ADD COLUMN target_group_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_tasks_target_group
+        ON tasks(target_group_id, created_at);
+    `,
+  },
 ]

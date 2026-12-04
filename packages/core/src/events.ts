@@ -113,6 +113,17 @@ export interface TaskInteractionRepliedPayload {
   readonly interactionId: string
 }
 
+export interface TaskWorkerSelectedPayload {
+  readonly taskId: string
+  readonly topicId: string
+  readonly requestedTarget: { readonly kind: 'agent'; readonly agentId: string } | { readonly kind: 'worker_group'; readonly groupId: string; readonly selection: 'one' }
+  readonly selectedAgentId: string
+  readonly selectedGroupId?: string
+  readonly selectionReason: string
+  readonly requiredCapabilities?: readonly string[]
+  readonly selectedAt: number
+}
+
 export interface ScheduleCreatedPayload {
   readonly scheduleId: string
   readonly topicId: string
@@ -188,6 +199,7 @@ export type TaskEvent =
   | DomainEvent<'task.agent_event', TaskAgentEventPayload>
   | DomainEvent<'task.user_message', TaskUserMessagePayload>
   | DomainEvent<'task.interaction_replied', TaskInteractionRepliedPayload>
+  | DomainEvent<'task.worker_selected', TaskWorkerSelectedPayload>
 
 export type TopicEvent =
   | DomainEvent<'topic.created', TopicCreatedPayload>

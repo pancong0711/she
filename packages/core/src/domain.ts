@@ -276,6 +276,8 @@ export interface Task {
   readonly sandboxName: string | null
   /** Explicit execution target; optional for legacy tasks. */
   readonly agentId?: string
+  /** Requested WorkerGroup, retained for routing audit. */
+  readonly targetGroupId?: AgentGroupId
   readonly scheduleId?: string
   readonly parentTaskId?: TaskId
   readonly laneKey?: string
