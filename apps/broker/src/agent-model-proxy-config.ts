@@ -5,11 +5,20 @@ import { dirname, join } from 'node:path'
 import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
 import { isMap, isSeq, parseDocument } from 'yaml'
 
+export interface AgentModelProxyRouteInput {
+  readonly id: string
+  readonly provider: string
+  readonly endpoint: string
+  readonly allowedModels: readonly string[]
+}
+
 export interface AgentModelProxyConfigInput {
   readonly homeRoot: string
   readonly agentKind: string
   readonly endpoint: string
   readonly allowedModels?: readonly string[]
+  /** Multiple credential routes. When present, supersedes the single endpoint/list fields. */
+  readonly routes?: readonly AgentModelProxyRouteInput[]
 }
 
 type JsonRecord = Record<string, unknown>
@@ -24,6 +33,36 @@ function record(value: unknown): JsonRecord {
 
 function uniqueModels(models: readonly string[] | undefined): readonly string[] {
   return [...new Set((models ?? []).map(model => model.trim()).filter(model => model !== ''))]
+}
+
+interface ResolvedAgentModelRoute {
+  readonly id: string
+  readonly provider: string
+  readonly endpoint: string
+  readonly models: readonly string[]
+  readonly providerKey: string
+}
+
+function agentModelRoutes(input: AgentModelProxyConfigInput): readonly ResolvedAgentModelRoute[] {
+  const declared = input.routes === undefined || input.routes.length === 0
+    ? [{ id: 'default', provider: 'she-proxy', endpoint: input.endpoint, allowedModels: input.allowedModels ?? [] }]
+    : input.routes
+  const single = declared.length === 1
+  return declared.map(route => {
+    const id = route.id.trim()
+    const providerKey = single ? 'she-proxy' : `she-proxy-${id}`
+    return {
+      id,
+      provider: route.provider,
+      endpoint: route.endpoint,
+      models: uniqueModels(route.allowedModels),
+      providerKey,
+    }
+  }).filter(route => route.models.length > 0)
+}
+
+function dshProviderKey(route: ResolvedAgentModelRoute): string {
+  return route.providerKey
 }
 
 interface JsoncNode {
@@ -269,32 +308,43 @@ interface OpenCodeMergedText {
   readonly existingModel?: string
 }
 
-function mergeOpenCodeJsonc(source: string, endpoint: string, models: readonly string[]): OpenCodeMergedText {
+function mergeOpenCodeJsonc(source: string, routes: readonly ResolvedAgentModelRoute[]): OpenCodeMergedText {
   let text = source
   let root = parseJsoncObject(text)
   let providersProperty = singleProperty(root, 'providers')
-  const provider = openCodeProvider(endpoint, models)
+  const providerEntries = Object.fromEntries(routes.map(route => [
+    route.providerKey,
+    openCodeProvider(route.endpoint, route.models),
+  ]))
   if (providersProperty === undefined) {
-    text = insertObjectProperty(text, root, 'providers', { 'she-proxy': provider })
+    text = insertObjectProperty(text, root, 'providers', providerEntries)
     root = parseJsoncObject(text)
     providersProperty = singleProperty(root, 'providers')
   }
   if (providersProperty === undefined || providersProperty.value.type !== 'object') {
     throw new Error('OpenCode providers property must be an object')
   }
-  const providers = providersProperty.value as JsoncObjectNode
-  const existingProvider = singleProperty(providers, 'she-proxy')
-  text = existingProvider === undefined
-    ? insertObjectProperty(text, providers, 'she-proxy', provider)
-    : replacePropertyValue(text, existingProvider, provider)
+  for (const [providerKey, provider] of Object.entries(providerEntries)) {
+    let providers = providersProperty.value as JsoncObjectNode
+    const existingProvider = singleProperty(providers, providerKey)
+    text = existingProvider === undefined
+      ? insertObjectProperty(text, providers, providerKey, provider)
+      : replacePropertyValue(text, existingProvider, provider)
+    root = parseJsoncObject(text)
+    providersProperty = singleProperty(root, 'providers')
+    if (providersProperty === undefined || providersProperty.value.type !== 'object') {
+      throw new Error('OpenCode providers property must be an object')
+    }
+  }
 
   root = parseJsoncObject(text)
   const modelProperty = singleProperty(root, 'model')
   const existingModel = typeof modelProperty?.value.value === 'string' ? modelProperty.value.value : undefined
-  const managedModel = `she-proxy/${models[0]!}`
+  const first = routes[0]!
+  const managedModel = `${first.providerKey}/${first.models[0]!}`
   if (modelProperty === undefined) {
     text = insertObjectProperty(text, root, 'model', managedModel)
-  } else if (existingModel !== undefined && existingModel.startsWith('she-proxy/')) {
+  } else if (existingModel !== undefined && (existingModel.startsWith('she-proxy/') || existingModel.startsWith('she-proxy-'))) {
     text = replacePropertyValue(text, modelProperty, managedModel)
   }
   return { text, ...(existingModel === undefined ? {} : { existingModel }) }
@@ -349,9 +399,9 @@ async function writeConfigText(path: string, text: string): Promise<void> {
   }
 }
 
-function openCodeProvider(endpoint: string, models: readonly string[]): JsonRecord {
+function openCodeProvider(endpoint: string, models: readonly string[], providerName = 'SHE Model Proxy'): JsonRecord {
   return {
-    name: 'SHE Model Proxy',
+    name: providerName,
     env: ['SHE_MODEL_PROXY_API_KEY'],
     package: '@opencode/ai/providers/openai-compatible',
     settings: { baseURL: endpoint },
@@ -373,7 +423,7 @@ async function configureOpenCode(input: AgentModelProxyConfigInput, models: read
   if (current.exists) {
     let merged: OpenCodeMergedText
     try {
-      merged = mergeOpenCodeJsonc(current.text ?? '', input.endpoint, models)
+      merged = mergeOpenCodeJsonc(current.text ?? '', agentModelRoutes(input))
     } catch (error) {
       return {
         status: 'preserved', agentKind: 'opencode', path,
@@ -388,10 +438,15 @@ async function configureOpenCode(input: AgentModelProxyConfigInput, models: read
         : { detail: `existing default model ${merged.existingModel} preserved; provider she-proxy was added` }),
     }
   }
+  const routes = agentModelRoutes(input)
+  const first = routes[0]!
   await writeConfigText(path, `${JSON.stringify({
     $schema: 'https://opencode.ai/config.json',
-    model: `she-proxy/${models[0]!}`,
-    providers: { 'she-proxy': openCodeProvider(input.endpoint, models) },
+    model: `${first.providerKey}/${first.models[0]!}`,
+    providers: Object.fromEntries(routes.map(route => [
+      route.providerKey,
+      openCodeProvider(route.endpoint, route.models),
+    ])),
   }, null, 2)}\n`)
   return { status: 'configured', agentKind: 'opencode', path }
 }
@@ -567,7 +622,7 @@ function dshProvider(endpoint: string, models: readonly string[]): JsonRecord {
  * Every other plugin, provider, field and YAML comment is preserved. Malformed
  * YAML or unexpected structures are left untouched and reported as preserved.
  */
-function mergeDshPatch(source: string, endpoint: string, models: readonly string[]): DshPatchMerge {
+function mergeDshPatch(source: string, routes: readonly ResolvedAgentModelRoute[]): DshPatchMerge {
   // yaml's parsed-node generics are intentionally broader than the narrow
   // subset we manipulate; keep the AST dynamic and verify the serialized
   // output below.
@@ -585,12 +640,11 @@ function mergeDshPatch(source: string, endpoint: string, models: readonly string
   ))
   const llmIndexes = findEntries('llm-pi-ai')
   if (llmIndexes.length > 1) throw new Error('dsh patch contains duplicate llm-pi-ai entries')
-  const provider = dshProvider(endpoint, models)
   let llmIndex = llmIndexes[0]
   if (llmIndex === undefined) {
     root.add(doc.createNode({
       id: 'llm-pi-ai',
-      config: { providers: { 'she-proxy': provider } },
+      config: { providers: {} },
     }))
     llmIndex = entries.length - 1
   } else {
@@ -605,7 +659,19 @@ function mergeDshPatch(source: string, endpoint: string, models: readonly string
       throw new Error('dsh llm-pi-ai.config.providers must be a YAML mapping')
     }
   }
-  doc.setIn([llmIndex, 'config', 'providers', 'she-proxy'], provider)
+  // Remove stale SHE-managed providers before writing the current route set.
+  const existingProviders = doc.getIn([llmIndex, 'config', 'providers'], true)
+  if (isMap(existingProviders)) {
+    for (const pair of [...existingProviders.items]) {
+      const name = String(pair.key)
+      if ((name === 'she-proxy' || name.startsWith('she-proxy-')) && !routes.some(route => route.providerKey === name)) {
+        existingProviders.delete(pair.key)
+      }
+    }
+  }
+  for (const route of routes) {
+    doc.setIn([llmIndex, 'config', 'providers', dshProviderKey(route)], dshProvider(route.endpoint, route.models))
+  }
 
   const defaultIndexes = findEntries('agent-default-model')
   if (defaultIndexes.length > 1) throw new Error('dsh patch contains duplicate agent-default-model entries')
@@ -613,9 +679,10 @@ function mergeDshPatch(source: string, endpoint: string, models: readonly string
   let addedDefaultModel = false
   let preservedDefaultModel: string | undefined
   if (defaultIndex === undefined) {
+    const first = routes[0]!
     root.add(doc.createNode({
       id: 'agent-default-model',
-      config: { provider: 'she-proxy', model: models[0]! },
+      config: { provider: first.providerKey, model: first.models[0]! },
     }))
     addedDefaultModel = true
   } else {
@@ -627,13 +694,16 @@ function mergeDshPatch(source: string, endpoint: string, models: readonly string
     }
     const providerValue: unknown = isMap(config) ? config.get('provider') : undefined
     const modelValue: unknown = isMap(config) ? config.get('model') : undefined
-    if (typeof providerValue === 'string' && providerValue !== 'she-proxy') {
+    const first = routes[0]!
+    const managed = typeof providerValue === 'string' && (providerValue === 'she-proxy' || providerValue.startsWith('she-proxy-'))
+    if (typeof providerValue === 'string' && !managed) {
       preservedDefaultModel = `${providerValue}/${String(modelValue ?? '?')}`
-    } else if (providerValue === 'she-proxy' && typeof modelValue === 'string' && modelValue !== models[0]) {
-      doc.setIn([defaultIndex, 'config', 'model'], models[0])
+    } else if (managed && (providerValue !== first.providerKey || modelValue !== first.models[0])) {
+      doc.setIn([defaultIndex, 'config', 'provider'], first.providerKey)
+      doc.setIn([defaultIndex, 'config', 'model'], first.models[0])
     } else if (providerValue === undefined || providerValue === null) {
-      doc.setIn([defaultIndex, 'config', 'provider'], 'she-proxy')
-      doc.setIn([defaultIndex, 'config', 'model'], models[0])
+      doc.setIn([defaultIndex, 'config', 'provider'], first.providerKey)
+      doc.setIn([defaultIndex, 'config', 'model'], first.models[0])
     }
   }
   const text = doc.toString()
@@ -662,7 +732,8 @@ async function configureDsh(input: AgentModelProxyConfigInput, models: readonly 
     }
   }
   try {
-    const merged = current.map((item, index) => mergeDshPatch(item.text ?? '', input.endpoint, models))
+    const routes = agentModelRoutes(input)
+    const merged = current.map(item => mergeDshPatch(item.text ?? '', routes))
     for (const [index, item] of merged.entries()) {
       const header = current[index]!.exists
         ? ''
@@ -689,7 +760,8 @@ async function configureDsh(input: AgentModelProxyConfigInput, models: readonly 
 /** Writes a provider config when SHE knows the agent's native config format. */
 export async function configureAgentForModelProxy(input: AgentModelProxyConfigInput): Promise<SandboxModelProxyAgentConfigView> {
   const agentKind = input.agentKind.trim().toLowerCase()
-  const models = uniqueModels(input.allowedModels)
+  const configuredRoutes = agentModelRoutes(input)
+  const models = configuredRoutes[0]?.models ?? []
   const normalized = agentKind === 'qwen-code' || agentKind === 'qwen'
     ? 'qwen'
     : agentKind === 'kimi-code' || agentKind === 'kimicode'

@@ -33,11 +33,11 @@ import type {
   SandboxView,
 } from '@she/protocol'
 import { BrokerError } from './errors.js'
-import { BrokerAuditLog, BrokerRegistryStore, type BrokerRegistry, type BrokerSandboxRecord } from './registry.js'
+import { BrokerAuditLog, BrokerRegistryStore, type BrokerModelProxyRouteRecord, type BrokerRegistry, type BrokerSandboxRecord } from './registry.js'
 import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
-import { assertModelProxySocket, assertModelProxySpec, isCredentialProxyMode, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyTokenPath, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyToken } from './sandbox-model-proxy.js'
+import { assertModelProxySocket, assertModelProxySpec, isCredentialProxyMode, modelProxyAgentSocketPath, modelProxyContainerName, modelProxyEndpoint, modelProxyEnvironment, modelProxyRouteEndpoint, modelProxyRoutesOf, modelProxyRoutesPath, modelProxyTokenPath, removeModelProxyAgentSocket, removeModelProxyToken, writeModelProxyBinding, writeModelProxyRoutes, writeModelProxyToken } from './sandbox-model-proxy.js'
 import { configureAgentForModelProxy } from './agent-model-proxy-config.js'
 
 export interface BrokerModelProxyOptions {
@@ -660,9 +660,12 @@ export class SandboxBrokerService implements SandboxProvider {
       const previousCapabilityId = record.modelProxyCapabilityId
       record = await this.ensureModelProxyCapability(record, 'sandbox-repair')
       if (record.modelProxyCapabilityId !== previousCapabilityId) actions.push('reissued expired model-proxy capability')
+      const credentialFileMissing = record.modelProxyRoutes !== undefined
+        ? !(await pathExists(modelProxyRoutesPath(record.paths.root)))
+        : !(await pathExists(modelProxyTokenPath(record.paths.root)))
       if (record.spec.modelProxy !== undefined
         && record.modelProxyCapabilityId !== undefined
-        && !(await pathExists(modelProxyTokenPath(record.paths.root)))) {
+        && credentialFileMissing) {
         await this.ensureModelProxyTokenFile(record)
         actions.push('rotated capability and restored sidecar token')
       }
@@ -680,7 +683,11 @@ export class SandboxBrokerService implements SandboxProvider {
           image: this.options.modelProxy!.sidecarImage,
           networkName: record.networkName,
           socketPath: this.options.modelProxy!.socketPath,
-          ...(canUseCapabilityToken ? { capabilityTokenFile: modelProxyTokenPath(record.paths.root) } : {}),
+          ...(record.modelProxyRoutes !== undefined && record.modelProxyRoutes.length > 0
+            ? { capabilityRoutesFile: modelProxyRoutesPath(record.paths.root) }
+            : canUseCapabilityToken
+              ? { capabilityTokenFile: modelProxyTokenPath(record.paths.root) }
+              : {}),
           ...agentTunnel,
           ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
           labels: { 'she.sandbox': record.name, 'she.role': 'model-proxy' },
@@ -846,13 +853,21 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(spec.resources === undefined ? {} : { resources: spec.resources }),
       ...(spec.labels === undefined ? {} : { labels: spec.labels }),
       ...(usesModelProxy
-        ? {
-            environment: modelProxyEnvironment({
-              endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
-              ...(spec.modelProxy === undefined ? {} : { provider: spec.modelProxy.provider, credentialId: spec.modelProxy.credentialId }),
-              ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
-            }),
-          }
+        ? (() => {
+            const firstRoute = modelProxyRoutesOf(spec.modelProxy)[0]
+            return {
+              environment: modelProxyEnvironment({
+                endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
+                ...(firstRoute?.provider === undefined && spec.modelProxy?.provider === undefined
+                  ? {}
+                  : { provider: firstRoute?.provider ?? spec.modelProxy!.provider }),
+                ...(firstRoute === undefined
+                  ? spec.modelProxy?.credentialId === undefined ? {} : { credentialId: spec.modelProxy.credentialId }
+                  : { credentialId: firstRoute.credentialId }),
+                ...(firstRoute?.allowedModels === undefined ? {} : { allowedModels: firstRoute.allowedModels }),
+              }),
+            }
+          })()
         : {}),
       ...(hostMounts.extraMounts.length === 0 ? {} : { extraMounts: hostMounts.extraMounts }),
       ...(command === undefined ? {} : { command }),
@@ -941,12 +956,23 @@ export class SandboxBrokerService implements SandboxProvider {
     const networkName = `she-${name}`
     const proxyContainerName = modelProxyContainerName(name)
     const tokenPath = modelProxyTokenPath(paths.root)
+    const proxyRoutes = modelProxyRoutesOf(spec.modelProxy)
+    const proxyRoutesPath = modelProxyRoutesPath(paths.root)
     const previousRegistry = this.registry
     let issuedCapability: ModelProxyCapabilityProvision | undefined
+    const issuedRouteCapabilities: Array<{
+      routeId: string
+      provider: string
+      credentialId: string
+      issued: ModelProxyCapabilityProvision
+    }> = []
     let modelProxyAgentConfig: SandboxModelProxyAgentConfigView | undefined
     const rollback = async (): Promise<void> => {
       if (issuedCapability !== undefined) {
         await this.options.modelProxyProvisioner?.revoke(issuedCapability.capabilityId).catch(() => undefined)
+      }
+      for (const item of issuedRouteCapabilities) {
+        await this.options.modelProxyProvisioner?.revoke(item.issued.capabilityId).catch(() => undefined)
       }
       await this.options.docker.removeContainer(proxyContainerName).catch(() => undefined)
       await this.options.docker.removeContainer(containerName).catch(() => undefined)
@@ -959,9 +985,27 @@ export class SandboxBrokerService implements SandboxProvider {
       if (isCredentialProxyMode(spec.networkMode)) await this.options.docker.createNetwork(networkName, { internal: spec.networkMode === 'model-proxy' })
       await this.options.docker.createContainer(this.mainContainerSpec(name, spec, paths, hostMounts, command))
       if (usesModelProxy) {
-        if (spec.modelProxy !== undefined) {
-          issuedCapability = await this.options.modelProxyProvisioner!.issue({ sandboxName: name, ...spec.modelProxy, ttlMs: spec.modelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS })
-          await writeModelProxyToken(paths.root, issuedCapability.token)
+        for (const route of proxyRoutes) {
+          const issued = await this.options.modelProxyProvisioner!.issue({
+            sandboxName: name,
+            provider: route.provider,
+            credentialId: route.credentialId,
+            upstreamBaseUrl: route.upstreamBaseUrl,
+            ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
+            ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+            ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
+            ...(route.maxRequests === undefined ? {} : { maxRequests: route.maxRequests }),
+            ...(route.maxRequestBytes === undefined ? {} : { maxRequestBytes: route.maxRequestBytes }),
+            ...(route.maxTotalTokens === undefined ? {} : { maxTotalTokens: route.maxTotalTokens }),
+            ...(route.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: route.maxEstimatedCostUsd }),
+            ttlMs: route.ttlMs ?? spec.modelProxy?.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
+          })
+          issuedRouteCapabilities.push({ routeId: route.id, provider: route.provider, credentialId: route.credentialId, issued })
+        }
+        if (issuedRouteCapabilities.length > 0) {
+          await writeModelProxyRoutes(paths.root, issuedRouteCapabilities.map(item => ({ id: item.routeId, token: item.issued.token })))
+          issuedCapability = issuedRouteCapabilities[0]?.issued
+          await writeModelProxyToken(paths.root, issuedCapability!.token)
         }
         await this.ensureModelProxySidecarImage(spec.image)
         const agentTunnel = await this.modelProxyAgentTunnelOptions(name, spec, paths)
@@ -971,23 +1015,44 @@ export class SandboxBrokerService implements SandboxProvider {
           image: this.options.modelProxy!.sidecarImage,
           networkName,
           socketPath: this.options.modelProxy!.socketPath,
-          ...(spec.modelProxy === undefined ? {} : { capabilityTokenFile: tokenPath }),
+          ...(issuedRouteCapabilities.length > 0 ? { capabilityRoutesFile: proxyRoutesPath } : spec.modelProxy === undefined ? {} : { capabilityTokenFile: tokenPath }),
           ...agentTunnel,
           ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
           labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
         })
+        const routeBindings = issuedRouteCapabilities.map(item => {
+          const route = proxyRoutes.find(candidate => candidate.id === item.routeId)!
+          return {
+            id: item.routeId,
+            provider: item.provider,
+            credentialId: item.credentialId,
+            endpoint: modelProxyRouteEndpoint(name, item.routeId, this.options.modelProxy?.sidecarPort, route.upstreamBaseUrl),
+            ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+            capabilityId: item.issued.capabilityId,
+          }
+        })
+        const firstBinding = routeBindings[0]
         await writeModelProxyBinding(paths.home, {
-          endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
-          ...(spec.modelProxy === undefined ? {} : { provider: spec.modelProxy.provider, credentialId: spec.modelProxy.credentialId }),
-          ...(issuedCapability === undefined ? {} : { capabilityId: issuedCapability.capabilityId }),
-          ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
+          endpoint: firstBinding?.endpoint ?? modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
+          ...(firstBinding === undefined ? {} : { provider: firstBinding.provider, credentialId: firstBinding.credentialId }),
+          ...(firstBinding === undefined ? {} : { capabilityId: firstBinding.capabilityId }),
+          ...(firstBinding?.allowedModels === undefined ? {} : { allowedModels: firstBinding.allowedModels }),
+          ...(routeBindings.length === 0 ? {} : { routes: routeBindings }),
         })
         if (spec.modelProxy?.autoConfigureAgent !== false) {
           modelProxyAgentConfig = await configureAgentForModelProxy({
             homeRoot: paths.home,
             agentKind: spec.agentRuntime?.kind ?? spec.agentId,
-            endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
-            ...(spec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: spec.modelProxy.allowedModels }),
+            endpoint: firstBinding?.endpoint ?? modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
+            ...(firstBinding?.allowedModels === undefined ? {} : { allowedModels: firstBinding.allowedModels }),
+            ...(routeBindings.length === 0 ? {} : {
+              routes: routeBindings.map(binding => ({
+                id: binding.id,
+                provider: binding.provider,
+                endpoint: binding.endpoint,
+                allowedModels: binding.allowedModels ?? [],
+              })).filter(route => route.allowedModels.length > 0),
+            }),
           })
         }
       }
@@ -1007,6 +1072,15 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(resolvedAgentImage === undefined || Object.keys(resolvedAgentImage).length === 0 ? {} : { agentImage: resolvedAgentImage }),
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityExpiresAt: issuedCapability.expiresAt }),
+        ...(issuedRouteCapabilities.length === 0 ? {} : {
+          modelProxyRoutes: issuedRouteCapabilities.map(item => ({
+            routeId: item.routeId,
+            provider: item.provider,
+            credentialId: item.credentialId,
+            capabilityId: item.issued.capabilityId,
+            expiresAt: item.issued.expiresAt,
+          })),
+        }),
         ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfig }),
         createdAt: now,
         updatedAt: now,
@@ -1120,14 +1194,44 @@ export class SandboxBrokerService implements SandboxProvider {
     const previousDescriptor = await readFile(record.paths.descriptor, 'utf8').catch(() => undefined)
     const proxyContainerName = modelProxyContainerName(name)
     const tokenPath = modelProxyTokenPath(record.paths.root)
+    const nextRoutes = modelProxyRoutesOf(input.modelProxy)
+    const nextRoutesPath = modelProxyRoutesPath(record.paths.root)
     let issuedCapability: ModelProxyCapabilityProvision | undefined
+    const issuedRouteCapabilities: Array<{
+      routeId: string
+      provider: string
+      credentialId: string
+      issued: ModelProxyCapabilityProvision
+    }> = []
     let networkCreated = false
     let mainCreated = false
     let sidecarCreated = false
     let modelProxyAgentConfig: SandboxModelProxyAgentConfigView | undefined
     try {
-      issuedCapability = await this.options.modelProxyProvisioner.issue({ sandboxName: name, ...input.modelProxy, ttlMs: input.modelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS })
-      await writeModelProxyToken(record.paths.root, issuedCapability.token)
+      for (const route of nextRoutes) {
+        const issued = await this.options.modelProxyProvisioner.issue({
+          sandboxName: name,
+          provider: route.provider,
+          credentialId: route.credentialId,
+          upstreamBaseUrl: route.upstreamBaseUrl,
+          ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
+          ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+          ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
+          ...(route.maxRequests === undefined ? {} : { maxRequests: route.maxRequests }),
+          ...(route.maxRequestBytes === undefined ? {} : { maxRequestBytes: route.maxRequestBytes }),
+          ...(route.maxTotalTokens === undefined ? {} : { maxTotalTokens: route.maxTotalTokens }),
+          ...(route.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: route.maxEstimatedCostUsd }),
+          ttlMs: route.ttlMs ?? input.modelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
+        })
+        issuedRouteCapabilities.push({ routeId: route.id, provider: route.provider, credentialId: route.credentialId, issued })
+      }
+      issuedCapability = issuedRouteCapabilities[0]?.issued
+      if (issuedRouteCapabilities.length > 0) {
+        await writeModelProxyRoutes(record.paths.root, issuedRouteCapabilities.map(item => ({ id: item.routeId, token: item.issued.token })))
+        await writeModelProxyToken(record.paths.root, issuedCapability!.token)
+      } else {
+        await writeModelProxyToken(record.paths.root, issuedCapability!.token)
+      }
       await this.options.docker.removeContainer(record.containerName)
       await this.options.docker.removeContainer(proxyContainerName).catch(() => undefined)
       await this.options.docker.removeNetwork(record.networkName)
@@ -1142,17 +1246,29 @@ export class SandboxBrokerService implements SandboxProvider {
         image: this.options.modelProxy.sidecarImage,
         networkName: record.networkName,
         socketPath: this.options.modelProxy.socketPath,
-        capabilityTokenFile: tokenPath,
+        ...(issuedRouteCapabilities.length > 0 ? { capabilityRoutesFile: nextRoutesPath } : { capabilityTokenFile: tokenPath }),
         ...agentTunnel,
         ...(this.options.modelProxy.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy.sidecarPort }),
         labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
       })
       sidecarCreated = true
+      const routeBindings = issuedRouteCapabilities.map(item => {
+        const route = nextRoutes.find(candidate => candidate.id === item.routeId)!
+        return {
+          id: item.routeId,
+          provider: item.provider,
+          credentialId: item.credentialId,
+          endpoint: modelProxyRouteEndpoint(name, item.routeId, this.options.modelProxy?.sidecarPort, route.upstreamBaseUrl),
+          ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+          capabilityId: item.issued.capabilityId,
+        }
+      })
+      const firstBinding = routeBindings[0]
       await writeModelProxyBinding(record.paths.home, {
-        endpoint: modelProxyEndpoint(name, this.options.modelProxy.sidecarPort, nextSpec.modelProxy?.upstreamBaseUrl),
-        ...(nextSpec.modelProxy === undefined ? {} : { provider: nextSpec.modelProxy.provider, credentialId: nextSpec.modelProxy.credentialId }),
-        ...(issuedCapability === undefined ? {} : { capabilityId: issuedCapability.capabilityId }),
-        ...(nextSpec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: nextSpec.modelProxy.allowedModels }),
+        endpoint: firstBinding?.endpoint ?? modelProxyEndpoint(name, this.options.modelProxy.sidecarPort, nextSpec.modelProxy?.upstreamBaseUrl),
+        ...(firstBinding === undefined ? {} : { provider: firstBinding.provider, credentialId: firstBinding.credentialId, capabilityId: firstBinding.capabilityId }),
+        ...(firstBinding?.allowedModels === undefined ? {} : { allowedModels: firstBinding.allowedModels }),
+        ...(routeBindings.length === 0 ? {} : { routes: routeBindings }),
       })
       if (expectedBinary !== undefined && expectedBinary !== '') {
         const binaryCheck = await this.options.docker.exec(record.containerName, {
@@ -1168,11 +1284,22 @@ export class SandboxBrokerService implements SandboxProvider {
         }
       }
       if (nextSpec.modelProxy?.autoConfigureAgent !== false) {
+        const firstBinding = issuedRouteCapabilities[0]
         modelProxyAgentConfig = await configureAgentForModelProxy({
           homeRoot: record.paths.home,
           agentKind: nextSpec.agentRuntime?.kind ?? nextSpec.agentId,
-          endpoint: modelProxyEndpoint(name, this.options.modelProxy.sidecarPort, nextSpec.modelProxy?.upstreamBaseUrl),
+          endpoint: firstBinding === undefined
+            ? modelProxyEndpoint(name, this.options.modelProxy.sidecarPort, nextSpec.modelProxy?.upstreamBaseUrl)
+            : modelProxyRouteEndpoint(name, firstBinding.routeId, this.options.modelProxy.sidecarPort, nextRoutes.find(route => route.id === firstBinding.routeId)?.upstreamBaseUrl),
           ...(nextSpec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: nextSpec.modelProxy.allowedModels }),
+          ...(issuedRouteCapabilities.length === 0 ? {} : {
+            routes: issuedRouteCapabilities.map(item => ({
+              id: item.routeId,
+              provider: item.provider,
+              endpoint: modelProxyRouteEndpoint(name, item.routeId, this.options.modelProxy?.sidecarPort, nextRoutes.find(route => route.id === item.routeId)?.upstreamBaseUrl),
+              allowedModels: nextRoutes.find(route => route.id === item.routeId)?.allowedModels ?? [],
+            })).filter(route => route.allowedModels.length > 0),
+          }),
         })
       }
       await writeFile(record.paths.descriptor, `${JSON.stringify({ schema: 1, spec: nextSpec, paths: record.paths }, null, 2)}\n`, { mode: 0o600 })
@@ -1184,6 +1311,15 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(resolvedAgentImage === undefined ? {} : { agentImage: resolvedAgentImage }),
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityId: issuedCapability.capabilityId }),
         ...(issuedCapability === undefined ? {} : { modelProxyCapabilityExpiresAt: issuedCapability.expiresAt }),
+        ...(issuedRouteCapabilities.length === 0 ? {} : {
+          modelProxyRoutes: issuedRouteCapabilities.map(item => ({
+            routeId: item.routeId,
+            provider: item.provider,
+            credentialId: item.credentialId,
+            capabilityId: item.issued.capabilityId,
+            expiresAt: item.issued.expiresAt,
+          })),
+        }),
         ...(modelProxyAgentConfig === undefined ? {} : { modelProxyAgentConfig }),
         updatedAt: now,
       }
@@ -1214,6 +1350,9 @@ export class SandboxBrokerService implements SandboxProvider {
       await removeModelProxyToken(record.paths.root).catch(() => undefined)
       if (issuedCapability !== undefined) {
         await this.options.modelProxyProvisioner?.revoke(issuedCapability.capabilityId).catch(() => undefined)
+      }
+      for (const item of issuedRouteCapabilities) {
+        await this.options.modelProxyProvisioner?.revoke(item.issued.capabilityId).catch(() => undefined)
       }
       this.registry = previousRegistry
       await this.store.save(previousRegistry).catch(() => undefined)
@@ -1312,7 +1451,11 @@ export class SandboxBrokerService implements SandboxProvider {
           image: this.options.modelProxy!.sidecarImage,
           networkName: record.networkName,
           socketPath: this.options.modelProxy!.socketPath,
-          ...(canUseCapabilityToken ? { capabilityTokenFile: modelProxyTokenPath(record.paths.root) } : {}),
+          ...(record.modelProxyRoutes !== undefined && record.modelProxyRoutes.length > 0
+            ? { capabilityRoutesFile: modelProxyRoutesPath(record.paths.root) }
+            : canUseCapabilityToken
+              ? { capabilityTokenFile: modelProxyTokenPath(record.paths.root) }
+              : {}),
           ...agentTunnel,
           ...(this.options.modelProxy!.sidecarPort === undefined ? {} : { listenPort: this.options.modelProxy!.sidecarPort }),
           labels: { 'she.sandbox': name, 'she.role': 'model-proxy' },
@@ -1427,9 +1570,108 @@ export class SandboxBrokerService implements SandboxProvider {
    */
   private async ensureModelProxyCapability(record: BrokerSandboxRecord, reason: string): Promise<BrokerSandboxRecord> {
     const spec = record.spec.modelProxy
-    if (spec === undefined || record.modelProxyCapabilityId === undefined) return record
+    if (spec === undefined) return record
     const provisioner = this.options.modelProxyProvisioner
     if (provisioner === undefined) return record
+    const routes = modelProxyRoutesOf(spec)
+    if (record.modelProxyRoutes !== undefined && record.modelProxyRoutes.length > 0 && routes.length > 0) {
+      const now = this.now()
+      const refreshWindowMsFor = (ttlMs: number): number => Math.min(
+        MODEL_PROXY_CAPABILITY_REFRESH_MAX_MS,
+        Math.max(MODEL_PROXY_CAPABILITY_REFRESH_MIN_MS, Math.floor(ttlMs / 10)),
+      )
+      let needsRenewal = !(await pathExists(modelProxyRoutesPath(record.paths.root)))
+      for (const existing of record.modelProxyRoutes) {
+        const route = routes.find(item => item.id === existing.routeId)
+        if (route === undefined) continue
+        let inspection: Awaited<ReturnType<ModelProxyProvisioner['inspect']>>
+        try {
+          inspection = await provisioner.inspect(existing.capabilityId)
+        } catch (error) {
+          await this.audit.append('sandbox.model_proxy_capability_inspect_failed', {
+            name: record.name,
+            capabilityId: existing.capabilityId,
+            error: error instanceof Error ? error.message : String(error),
+          }, now).catch(() => undefined)
+          return record
+        }
+        const ttlMs = route.ttlMs ?? spec.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS
+        if (inspection === undefined || inspection.expiresAt <= now + refreshWindowMsFor(ttlMs)) needsRenewal = true
+      }
+      if (!needsRenewal) return record
+      const issuedRoutes: Array<{ routeId: string; provider: string; credentialId: string; capabilityId: string; expiresAt: number; token: string }> = []
+      try {
+        for (const route of routes) {
+          const issued = await provisioner.issue({
+            sandboxName: record.name,
+            provider: route.provider,
+            credentialId: route.credentialId,
+            upstreamBaseUrl: route.upstreamBaseUrl,
+            ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
+            ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+            ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
+            ...(route.maxRequests === undefined ? {} : { maxRequests: route.maxRequests }),
+            ...(route.maxRequestBytes === undefined ? {} : { maxRequestBytes: route.maxRequestBytes }),
+            ...(route.maxTotalTokens === undefined ? {} : { maxTotalTokens: route.maxTotalTokens }),
+            ...(route.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: route.maxEstimatedCostUsd }),
+            ttlMs: route.ttlMs ?? spec.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
+          })
+          issuedRoutes.push({
+            routeId: route.id,
+            provider: route.provider,
+            credentialId: route.credentialId,
+            capabilityId: issued.capabilityId,
+            expiresAt: issued.expiresAt,
+            token: issued.token,
+          })
+        }
+        await writeModelProxyRoutes(record.paths.root, issuedRoutes.map(item => ({ id: item.routeId, token: item.token })))
+        const first = issuedRoutes[0]
+        if (first !== undefined) await writeModelProxyToken(record.paths.root, first.token)
+      } catch (error) {
+        for (const item of issuedRoutes) await provisioner.revoke(item.capabilityId).catch(() => undefined)
+        throw new BrokerError(
+          'unavailable',
+          `model proxy route capabilities could not be renewed: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+      for (const existing of record.modelProxyRoutes) {
+        await provisioner.revoke(existing.capabilityId).catch(async error => {
+          await this.audit.append('sandbox.model_proxy_capability_revoke_failed', {
+            name: record.name,
+            capabilityId: existing.capabilityId,
+            error: error instanceof Error ? error.message : String(error),
+          }, this.now()).catch(() => undefined)
+        })
+      }
+      const first = issuedRoutes[0]
+      const updated: BrokerSandboxRecord = {
+        ...record,
+        ...(first === undefined ? {} : { modelProxyCapabilityId: first.capabilityId, modelProxyCapabilityExpiresAt: first.expiresAt }),
+        modelProxyRoutes: issuedRoutes.map(item => ({
+          routeId: item.routeId,
+          provider: item.provider,
+          credentialId: item.credentialId,
+          capabilityId: item.capabilityId,
+          expiresAt: item.expiresAt,
+        })),
+        updatedAt: now,
+      }
+      this.registry = {
+        ...this.registry,
+        sandboxes: this.registry.sandboxes.map(item => item.name === record.name ? updated : item),
+        updatedAt: now,
+      }
+      await this.store.save(this.registry)
+      await this.audit.append('sandbox.model_proxy_capability_reissued', {
+        name: record.name,
+        reason,
+        routeCount: issuedRoutes.length,
+        ...(first === undefined ? {} : { capabilityId: first.capabilityId, expiresAt: first.expiresAt }),
+      }, now)
+      return updated
+    }
+    if (record.modelProxyCapabilityId === undefined) return record
 
     let inspection: Awaited<ReturnType<ModelProxyProvisioner['inspect']>>
     try {
@@ -1509,15 +1751,53 @@ export class SandboxBrokerService implements SandboxProvider {
     return updated
   }
 
-  /** Recreate a missing sidecar token file by rotating the existing capability. */
+  /** Recreate a missing sidecar token/routes file by rotating existing capabilities. */
   private async ensureModelProxyTokenFile(record: BrokerSandboxRecord): Promise<void> {
     if (record.spec.modelProxy === undefined) return
-    const tokenPath = modelProxyTokenPath(record.paths.root)
-    if (await pathExists(tokenPath)) return
-    if (record.modelProxyCapabilityId === undefined) return
     if (this.options.modelProxyProvisioner === undefined) {
       throw new BrokerError('unavailable', `model proxy capability is missing for sandbox: ${record.name}`)
     }
+    if (record.modelProxyRoutes !== undefined && record.modelProxyRoutes.length > 0) {
+      const routesPath = modelProxyRoutesPath(record.paths.root)
+      const tokenPath = modelProxyTokenPath(record.paths.root)
+      const routesExist = await pathExists(routesPath)
+      const tokenExists = await pathExists(tokenPath)
+      if (routesExist && tokenExists) return
+      let tokens: Array<{ id: string; token: string }>
+      if (routesExist) {
+        const current = JSON.parse(await readFile(routesPath, 'utf8')) as { readonly schema?: unknown; readonly routes?: Record<string, unknown> }
+        if (current.schema !== 1 || typeof current.routes !== 'object' || current.routes === null) {
+          throw new BrokerError('unavailable', 'model proxy routes file is invalid')
+        }
+        tokens = Object.entries(current.routes).flatMap(([id, token]) => typeof token === 'string' ? [{ id, token }] : [])
+        const first = record.modelProxyRoutes[0]
+        if (first !== undefined) {
+          const rotated = await this.options.modelProxyProvisioner.rotate(first.capabilityId)
+          const index = tokens.findIndex(item => item.id === first.routeId)
+          if (index >= 0) tokens[index] = { id: first.routeId, token: rotated.token }
+          else tokens.unshift({ id: first.routeId, token: rotated.token })
+        }
+      } else {
+        tokens = []
+        for (const route of record.modelProxyRoutes) {
+          const rotated = await this.options.modelProxyProvisioner.rotate(route.capabilityId)
+          if (rotated.capabilityId !== route.capabilityId) {
+            throw new BrokerError('unavailable', 'control-plane returned a different capability id while repairing sidecar routes')
+          }
+          tokens.push({ id: route.routeId, token: rotated.token })
+        }
+      }
+      await writeModelProxyRoutes(record.paths.root, tokens)
+      if (tokens[0] !== undefined) await writeModelProxyToken(record.paths.root, tokens[0].token)
+      await this.audit.append('sandbox.model_proxy_token_repaired', {
+        name: record.name,
+        routeCount: tokens.length,
+      }, this.now()).catch(() => undefined)
+      return
+    }
+    const tokenPath = modelProxyTokenPath(record.paths.root)
+    if (await pathExists(tokenPath)) return
+    if (record.modelProxyCapabilityId === undefined) return
     const rotated = await this.options.modelProxyProvisioner.rotate(record.modelProxyCapabilityId)
     if (rotated.capabilityId !== record.modelProxyCapabilityId) {
       throw new BrokerError('unavailable', 'control-plane returned a different capability id while repairing sidecar token')
@@ -1681,33 +1961,75 @@ export class SandboxBrokerService implements SandboxProvider {
     const previous = record.spec.modelProxy
     if (previous === undefined) throw new BrokerError('invalid_request', `sandbox has no automatic model proxy capability: ${name}`)
     const previousCapabilityId = record.modelProxyCapabilityId
+    const previousRoutes = modelProxyRoutesOf(previous)
+    const firstPreviousRoute = previousRoutes[0]
+    const nextProvider = String(input.provider ?? '').trim()
+    const nextCredentialId = String(input.credentialId ?? '').trim()
+    const nextUpstreamBaseUrl = input.upstreamBaseUrl === undefined ? (firstPreviousRoute?.upstreamBaseUrl ?? previous.upstreamBaseUrl) : String(input.upstreamBaseUrl).trim()
+    const nextRoutes = previousRoutes.map((route, index) => index === 0
+      ? {
+          ...route,
+          provider: nextProvider,
+          credentialId: nextCredentialId,
+          upstreamBaseUrl: nextUpstreamBaseUrl,
+          ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
+          ...(input.upstreamHeaders === undefined ? {} : { upstreamHeaders: input.upstreamHeaders }),
+          ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
+          ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
+          ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
+          ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
+        }
+      : route)
     const nextModelProxy = {
       ...previous,
-      provider: String(input.provider ?? '').trim(),
-      credentialId: String(input.credentialId ?? '').trim(),
-      upstreamBaseUrl: input.upstreamBaseUrl === undefined ? previous.upstreamBaseUrl : String(input.upstreamBaseUrl).trim(),
+      provider: nextProvider,
+      credentialId: nextCredentialId,
+      upstreamBaseUrl: nextUpstreamBaseUrl,
       ...(input.allowedModels === undefined ? {} : { allowedModels: input.allowedModels }),
       ...(input.upstreamHeaders === undefined ? {} : { upstreamHeaders: input.upstreamHeaders }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
       ...(input.maxTotalTokens === undefined ? {} : { maxTotalTokens: input.maxTotalTokens }),
       ...(input.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: input.maxEstimatedCostUsd }),
+      ...(previous.routes === undefined ? {} : { routes: nextRoutes }),
     }
     const nextSpec: SandboxSpec = { ...record.spec, modelProxy: nextModelProxy }
     assertModelProxySpec(nextSpec)
     const previousRegistry = this.registry
     let activeCapabilityId = previousCapabilityId
     let issuedCapability: ModelProxyCapabilityProvision | undefined
+    const issuedRouteCapabilities: Array<{
+      routeId: string
+      provider: string
+      credentialId: string
+      issued: ModelProxyCapabilityProvision
+    }> = []
     let startedSidecar = false
     try {
       if (previousCapabilityId === undefined) {
-        issuedCapability = await this.options.modelProxyProvisioner.issue({
-          sandboxName: name,
-          ...nextModelProxy,
-          ttlMs: nextModelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
-        })
-        activeCapabilityId = issuedCapability.capabilityId
-        await writeModelProxyToken(record.paths.root, issuedCapability.token)
+        for (const route of nextRoutes) {
+          const issued = await this.options.modelProxyProvisioner.issue({
+            sandboxName: name,
+            provider: route.provider,
+            credentialId: route.credentialId,
+            upstreamBaseUrl: route.upstreamBaseUrl,
+            ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
+            ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+            ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
+            ...(route.maxRequests === undefined ? {} : { maxRequests: route.maxRequests }),
+            ...(route.maxRequestBytes === undefined ? {} : { maxRequestBytes: route.maxRequestBytes }),
+            ...(route.maxTotalTokens === undefined ? {} : { maxTotalTokens: route.maxTotalTokens }),
+            ...(route.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: route.maxEstimatedCostUsd }),
+            ttlMs: route.ttlMs ?? nextModelProxy.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS,
+          })
+          issuedRouteCapabilities.push({ routeId: route.id, provider: route.provider, credentialId: route.credentialId, issued })
+        }
+        issuedCapability = issuedRouteCapabilities[0]?.issued
+        activeCapabilityId = issuedCapability?.capabilityId
+        if (issuedRouteCapabilities.length > 0) {
+          await writeModelProxyRoutes(record.paths.root, issuedRouteCapabilities.map(item => ({ id: item.routeId, token: item.issued.token })))
+          await writeModelProxyToken(record.paths.root, issuedCapability!.token)
+        }
         const sandboxInspect = await this.options.docker.inspect(record.containerName)
         if (sandboxInspect.state === 'running') {
           const sidecarInspect = await this.options.docker.inspect(modelProxyContainerName(name))
@@ -1738,6 +2060,23 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(issuedCapability === undefined
           ? (record.modelProxyCapabilityExpiresAt === undefined ? {} : { modelProxyCapabilityExpiresAt: record.modelProxyCapabilityExpiresAt })
           : { modelProxyCapabilityExpiresAt: issuedCapability.expiresAt }),
+        ...(issuedRouteCapabilities.length > 0
+          ? {
+              modelProxyRoutes: issuedRouteCapabilities.map(item => ({
+                routeId: item.routeId,
+                provider: item.provider,
+                credentialId: item.credentialId,
+                capabilityId: item.issued.capabilityId,
+                expiresAt: item.issued.expiresAt,
+              })),
+            }
+          : record.modelProxyRoutes === undefined
+            ? {}
+            : {
+                modelProxyRoutes: record.modelProxyRoutes.map((route, index) => index === 0
+                  ? { ...route, provider: nextProvider, credentialId: nextCredentialId }
+                  : route),
+              }),
         updatedAt: now,
       }
       this.registry = {
@@ -1746,12 +2085,22 @@ export class SandboxBrokerService implements SandboxProvider {
         updatedAt: now,
       }
       await this.store.save(this.registry)
+      const routeBindings = nextRoutes.map((route, index) => ({
+        id: route.id,
+        provider: index === 0 ? nextProvider : route.provider,
+        credentialId: index === 0 ? nextCredentialId : route.credentialId,
+        endpoint: modelProxyRouteEndpoint(name, route.id, this.options.modelProxy?.sidecarPort, index === 0 ? nextUpstreamBaseUrl : route.upstreamBaseUrl),
+        ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+        ...(index === 0 && activeCapabilityId !== undefined ? { capabilityId: activeCapabilityId } : {}),
+      }))
+      const firstBinding = routeBindings[0]
       const binding = {
-        endpoint: modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, nextModelProxy.upstreamBaseUrl),
-        provider: nextModelProxy.provider,
-        credentialId: nextModelProxy.credentialId,
+        endpoint: firstBinding?.endpoint ?? modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, nextModelProxy.upstreamBaseUrl),
+        provider: firstBinding?.provider ?? nextModelProxy.provider,
+        credentialId: firstBinding?.credentialId ?? nextModelProxy.credentialId,
         capabilityId: activeCapabilityId,
-        ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
+        ...(firstBinding?.allowedModels === undefined ? {} : { allowedModels: firstBinding.allowedModels }),
+        ...(routeBindings.length === 0 ? {} : { routes: routeBindings }),
       }
       await writeModelProxyBinding(record.paths.home, binding)
       let agentConfig = record.modelProxyAgentConfig
@@ -1761,6 +2110,16 @@ export class SandboxBrokerService implements SandboxProvider {
           agentKind: record.spec.agentRuntime?.kind ?? record.spec.agentId,
           endpoint: binding.endpoint,
           ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
+          ...(routeBindings.length === 0 ? {} : {
+            routes: routeBindings
+              .filter(route => (route.allowedModels?.length ?? 0) > 0)
+              .map(route => ({
+                id: route.id,
+                provider: route.provider,
+                endpoint: route.endpoint,
+                allowedModels: route.allowedModels ?? [],
+              })),
+          }),
         })
       }
       const finalRecord: BrokerSandboxRecord = {
@@ -1786,6 +2145,9 @@ export class SandboxBrokerService implements SandboxProvider {
       await this.store.save(previousRegistry).catch(() => undefined)
       if (issuedCapability !== undefined) {
         await this.options.modelProxyProvisioner.revoke(issuedCapability.capabilityId).catch(() => undefined)
+        for (const item of issuedRouteCapabilities) {
+          await this.options.modelProxyProvisioner.revoke(item.issued.capabilityId).catch(() => undefined)
+        }
         await removeModelProxyToken(record.paths.root).catch(() => undefined)
         if (startedSidecar) await this.options.docker.stop(modelProxyContainerName(name)).catch(() => undefined)
       } else if (previousCapabilityId !== undefined) {
@@ -1824,11 +2186,14 @@ export class SandboxBrokerService implements SandboxProvider {
     if (this.options.modelProxyProvisioner === undefined) {
       throw new BrokerError('unavailable', `model proxy capability revocation is not configured for sandbox: ${name}`)
     }
-    await this.options.modelProxyProvisioner.revoke(record.modelProxyCapabilityId)
+    const capabilityIds = record.modelProxyRoutes?.map(route => route.capabilityId) ?? [record.modelProxyCapabilityId]
+    for (const capabilityId of [...new Set(capabilityIds)]) {
+      await this.options.modelProxyProvisioner.revoke(capabilityId)
+    }
     await removeModelProxyToken(record.paths.root)
     await this.options.docker.stop(modelProxyContainerName(name)).catch(() => undefined)
     const now = this.now()
-    const { modelProxyCapabilityId: _removedCapabilityId, modelProxyCapabilityExpiresAt: _removedExpiry, ...rest } = record
+    const { modelProxyCapabilityId: _removedCapabilityId, modelProxyCapabilityExpiresAt: _removedExpiry, modelProxyRoutes: _removedRoutes, ...rest } = record
     const updatedRecord: BrokerSandboxRecord = { ...rest, updatedAt: now }
     this.registry = {
       ...this.registry,
@@ -1855,12 +2220,31 @@ export class SandboxBrokerService implements SandboxProvider {
     const previousCapabilityId = record.modelProxyCapabilityId
     record = await this.ensureModelProxyCapability(record, 'manual-rotate')
     if (record.modelProxyCapabilityId !== previousCapabilityId) return await this.viewOf(record)
-    const rotated = await this.options.modelProxyProvisioner.rotate(record.modelProxyCapabilityId)
-    if (rotated.capabilityId !== record.modelProxyCapabilityId) {
-      throw new BrokerError('invalid_request', 'control-plane returned a different capability id during rotation')
-    }
+    let rotatedFirst: ModelProxyCapabilityProvision | undefined
     try {
-      await writeModelProxyToken(record.paths.root, rotated.token)
+      if (record.modelProxyRoutes !== undefined && record.modelProxyRoutes.length > 0) {
+        const tokens: Array<{ id: string; token: string }> = []
+        const nextRoutes: BrokerModelProxyRouteRecord[] = []
+        for (const route of record.modelProxyRoutes) {
+          const rotated = await this.options.modelProxyProvisioner.rotate(route.capabilityId)
+          if (rotated.capabilityId !== route.capabilityId) {
+            throw new BrokerError('invalid_request', 'control-plane returned a different capability id during rotation')
+          }
+          rotatedFirst = rotatedFirst ?? rotated
+          tokens.push({ id: route.routeId, token: rotated.token })
+          nextRoutes.push({ ...route, expiresAt: rotated.expiresAt })
+        }
+        await writeModelProxyRoutes(record.paths.root, tokens)
+        await writeModelProxyToken(record.paths.root, tokens[0]!.token)
+        record = { ...record, modelProxyRoutes: nextRoutes }
+      } else {
+        const rotated = await this.options.modelProxyProvisioner.rotate(record.modelProxyCapabilityId)
+        if (rotated.capabilityId !== record.modelProxyCapabilityId) {
+          throw new BrokerError('invalid_request', 'control-plane returned a different capability id during rotation')
+        }
+        rotatedFirst = rotated
+        await writeModelProxyToken(record.paths.root, rotated.token)
+      }
     } catch (error) {
       await this.audit.append('sandbox.model_proxy_rotate_failed', {
         name,
@@ -1869,10 +2253,11 @@ export class SandboxBrokerService implements SandboxProvider {
       }, this.now()).catch(() => undefined)
       throw new BrokerError('unavailable', 'model proxy capability was rotated but the sidecar token file could not be updated')
     }
+    if (rotatedFirst === undefined) throw new BrokerError('unavailable', 'model proxy capability rotation did not return a capability')
     const now = this.now()
     const updatedRecord: BrokerSandboxRecord = {
       ...record,
-      modelProxyCapabilityExpiresAt: rotated.expiresAt,
+      modelProxyCapabilityExpiresAt: rotatedFirst.expiresAt,
       updatedAt: now,
     }
     this.registry = {
@@ -1884,7 +2269,7 @@ export class SandboxBrokerService implements SandboxProvider {
     await this.audit.append('sandbox.model_proxy_rotated', {
       name,
       capabilityId: record.modelProxyCapabilityId,
-      expiresAt: rotated.expiresAt,
+      expiresAt: rotatedFirst.expiresAt,
     }, now).catch(() => undefined)
     return this.viewOf(updatedRecord)
   }
@@ -2140,19 +2525,38 @@ export class SandboxBrokerService implements SandboxProvider {
           },
         }
       })(),
-      ...(!isCredentialProxyMode(record.spec.networkMode) ? {} : {
-        modelProxy: {
-          endpoint: modelProxyEndpoint(record.name, this.options.modelProxy?.sidecarPort, record.spec.modelProxy?.upstreamBaseUrl),
-          sidecarName: modelProxyContainerName(record.name),
-          state: proxyRunning ? 'running' as const : proxyInspect?.state === 'stopped' ? 'stopped' as const : 'unreachable' as const,
-          ...(record.modelProxyCapabilityId === undefined ? { detached: true } : { capabilityId: record.modelProxyCapabilityId }),
-          ...(record.modelProxyCapabilityExpiresAt === undefined ? {} : { expiresAt: record.modelProxyCapabilityExpiresAt }),
-          ...(record.modelProxyCapabilityId === undefined || record.spec.modelProxy === undefined
-            ? {}
-            : { provider: record.spec.modelProxy.provider, credentialId: record.spec.modelProxy.credentialId }),
-          ...(record.modelProxyAgentConfig === undefined ? {} : { agentConfig: record.modelProxyAgentConfig }),
-        },
-      }),
+      ...(!isCredentialProxyMode(record.spec.networkMode) ? {} : (() => {
+        const routes = modelProxyRoutesOf(record.spec.modelProxy)
+        const routeViews = record.modelProxyRoutes?.map(item => {
+          const route = routes.find(candidate => candidate.id === item.routeId)
+          return {
+            id: item.routeId,
+            provider: item.provider,
+            credentialId: item.credentialId,
+            endpoint: modelProxyRouteEndpoint(record.name, item.routeId, this.options.modelProxy?.sidecarPort, route?.upstreamBaseUrl),
+            ...(item.capabilityId === undefined ? {} : { capabilityId: item.capabilityId }),
+            ...(item.expiresAt === undefined ? {} : { expiresAt: item.expiresAt }),
+            ...(route?.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+          }
+        })
+        const firstRoute = routeViews?.[0]
+        return {
+          modelProxy: {
+            endpoint: firstRoute?.endpoint ?? modelProxyEndpoint(record.name, this.options.modelProxy?.sidecarPort, record.spec.modelProxy?.upstreamBaseUrl),
+            sidecarName: modelProxyContainerName(record.name),
+            state: proxyRunning ? 'running' as const : proxyInspect?.state === 'stopped' ? 'stopped' as const : 'unreachable' as const,
+            ...(record.modelProxyCapabilityId === undefined ? { detached: true } : { capabilityId: record.modelProxyCapabilityId }),
+            ...(record.modelProxyCapabilityExpiresAt === undefined ? {} : { expiresAt: record.modelProxyCapabilityExpiresAt }),
+            ...(firstRoute === undefined
+              ? record.modelProxyCapabilityId === undefined || record.spec.modelProxy === undefined
+                ? {}
+                : { provider: record.spec.modelProxy.provider, credentialId: record.spec.modelProxy.credentialId }
+              : { provider: firstRoute.provider, credentialId: firstRoute.credentialId }),
+            ...(routeViews === undefined || routeViews.length === 0 ? {} : { routes: routeViews }),
+            ...(record.modelProxyAgentConfig === undefined ? {} : { agentConfig: record.modelProxyAgentConfig }),
+          },
+        }
+      })()),
       ...(record.spec.agentRuntime === undefined ? {} : {
         agentRuntime: (() => {
           const mode = record.spec.agentRuntime.mode ?? 'http'

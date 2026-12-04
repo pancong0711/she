@@ -478,6 +478,35 @@ async function main(): Promise<void> {
       }
     }
   }
+  const modelContextForCommand = async (command: import('@she/protocol').GatewayCommandInvocation) => {
+    const bound = await resolveBoundConnectorRoute(command)
+    const agentId = bound?.agentId?.trim()
+    if (agentId === undefined || agentId === '') return undefined
+    const agent = await agentRuntime.get(agentId)
+    if (agent === undefined) return undefined
+    const topic = await store.topics.findActiveByConversation(command.conversation.id)
+    const sessions = topic === undefined ? [] : await store.agentSessions.listByTopic(topic.id)
+    const session = [...sessions]
+      .filter(item => item.agentId === agentId)
+      .sort((left, right) => right.updatedAt - left.updatedAt)[0]
+    const metadata = session?.metadata
+    const providerId = metadata?.modelProvider?.trim() || agent.model?.providerId
+    const modelId = metadata?.modelId?.trim() || agent.model?.modelId
+    const routeId = metadata?.modelRouteId?.trim() || agent.model?.routeId
+    const effort = metadata?.modelEffort?.trim() || agent.model?.effort
+    return {
+      agentId,
+      session,
+      current: providerId === undefined || modelId === undefined
+        ? undefined
+        : {
+            ...(routeId === undefined || routeId === '' ? {} : { routeId }),
+            providerId,
+            modelId,
+            ...(effort === undefined || effort === '' ? {} : { effort }),
+          },
+    }
+  }
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -490,6 +519,40 @@ async function main(): Promise<void> {
     resolveCommandRoute: async command => {
       const bound = await resolveBoundConnectorRoute(command)
       return bound ?? {}
+    },
+    resolveModelCatalog: async command => {
+      const context = await modelContextForCommand(command)
+      if (context === undefined) return undefined
+      const diagnostics = await agentRuntime.diagnostics(context.agentId)
+      return {
+        ...(context.current === undefined ? {} : { current: context.current }),
+        models: diagnostics?.models ?? [],
+        supportsLiveSwitch: diagnostics?.info?.adapter === 'dsh' && diagnostics?.info?.runtime === 'http',
+      }
+    },
+    selectModel: async (command, model) => {
+      const context = await modelContextForCommand(command)
+      if (context === undefined) return undefined
+      await agentRuntime.update(context.agentId, { model })
+      let live = false
+      if (context.session?.externalSessionId !== undefined && context.session.externalSessionId !== '') {
+        live = await agentRuntime.selectSessionModel(context.agentId, context.session.externalSessionId, model).catch(() => false)
+      }
+      if (context.session !== undefined) {
+        await store.agentSessions.save({
+          ...context.session,
+          updatedAt: clock.now(),
+          metadata: {
+            ...(context.session.metadata ?? {}),
+            ...(model.routeId === undefined ? {} : { modelRouteId: model.routeId }),
+            modelProvider: model.providerId,
+            modelId: model.modelId,
+            ...(model.effort === undefined ? {} : { modelEffort: model.effort }),
+            ...(model.variant === undefined ? {} : { modelVariant: model.variant }),
+          },
+        })
+      }
+      return { live, model, ...(context.session?.id === undefined ? {} : { sessionId: context.session.id }) }
     },
     submitMessage: async (message, route) => {
       const submitted = await taskSubmission.submit({

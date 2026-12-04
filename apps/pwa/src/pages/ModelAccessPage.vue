@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import type {
   HostCredentialMetadata,
+  HostCredentialModelEntry,
+  HostCredentialModelRoute,
   HostCredentialStoreResponse,
   ModelProxyCapabilityView,
   ModelProxyStatusView,
@@ -17,7 +19,9 @@ import {
   loadModelProxyCapabilities,
   loadModelProxyStatus,
   loadSandboxes,
+  refreshHostCredentialModels,
   saveHostCredential,
+  updateHostCredential,
 } from '../api'
 
 const emit = defineEmits<{
@@ -39,6 +43,16 @@ const saving = ref('')
 const rotatingId = ref('')
 const rotateSecret = ref('')
 const draft = ref({ id: '', provider: 'openai', label: '', secret: '' })
+const editingModelRouteId = ref('')
+const modelRouteSaving = ref('')
+const modelRouteRefreshing = ref('')
+const manualModelId = ref('')
+const modelRouteDraft = ref<{
+  baseUrl: string
+  headersText: string
+  models: HostCredentialModelEntry[]
+  allowedModels: string[]
+}>({ baseUrl: '', headersText: '', models: [], allowedModels: [] })
 
 const proxySandboxes = computed(() => sandboxes.value.filter(sandbox => sandbox.modelProxy !== undefined))
 const capabilityBySandbox = computed(() => new Map(capabilities.value.map(capability => [capability.sandboxName, capability])))
@@ -75,6 +89,126 @@ function auditLabel(type: string): string {
     case 'sandbox.model_proxy_token_repaired': return '修复 sidecar token'
     default: return type
   }
+}
+
+function parseHeaderLines(text: string): Record<string, string> {
+  const headers: Record<string, string> = {}
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed === '') continue
+    const separator = trimmed.indexOf(':')
+    if (separator <= 0) throw new Error(`请求头格式应为 Name: Value：${trimmed}`)
+    headers[trimmed.slice(0, separator).trim().toLowerCase()] = trimmed.slice(separator + 1).trim()
+  }
+  return headers
+}
+
+function headerLines(headers: Readonly<Record<string, string>> | undefined): string {
+  return Object.entries(headers ?? {}).map(([name, value]) => `${name}: ${value}`).join('\n')
+}
+
+function openModelRouteEditor(credential: HostCredentialMetadata): void {
+  if (editingModelRouteId.value === credential.id) {
+    editingModelRouteId.value = ''
+    return
+  }
+  editingModelRouteId.value = credential.id
+  modelRouteDraft.value = {
+    baseUrl: credential.modelRoute?.baseUrl ?? '',
+    headersText: headerLines(credential.modelRoute?.upstreamHeaders),
+    models: [...(credential.modelRoute?.models ?? [])],
+    allowedModels: [...(credential.modelRoute?.allowedModels ?? [])],
+  }
+  manualModelId.value = ''
+  error.value = ''
+  message.value = ''
+}
+
+function modelRouteInput(): HostCredentialModelRoute {
+  const headers = parseHeaderLines(modelRouteDraft.value.headersText)
+  const models = [...new Map(modelRouteDraft.value.models.map(model => [model.id, model])).values()]
+  const allowed = [...new Set(modelRouteDraft.value.allowedModels.filter(id => models.some(model => model.id === id)))]
+  return {
+    ...(modelRouteDraft.value.baseUrl.trim() === '' ? {} : { baseUrl: modelRouteDraft.value.baseUrl.trim() }),
+    ...(Object.keys(headers).length === 0 ? {} : { upstreamHeaders: headers }),
+    models,
+    ...(allowed.length === 0 ? {} : { allowedModels: allowed }),
+  }
+}
+
+async function saveModelRoute(credential: HostCredentialMetadata): Promise<void> {
+  if (modelRouteSaving.value !== '') return
+  modelRouteSaving.value = credential.id
+  error.value = ''
+  message.value = ''
+  try {
+    credentials.value = await updateHostCredential(credential.id, { modelRoute: modelRouteInput() })
+    message.value = `Provider Route “${credential.id}” 的模型目录已保存。`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    modelRouteSaving.value = ''
+  }
+}
+
+async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<void> {
+  if (modelRouteRefreshing.value !== '' || modelRouteSaving.value !== '') return
+  modelRouteRefreshing.value = credential.id
+  error.value = ''
+  message.value = ''
+  try {
+    await saveModelRoute(credential)
+    const next = await refreshHostCredentialModels(credential.id)
+    credentials.value = next
+    if (next.credential?.modelRoute !== undefined) {
+      modelRouteDraft.value = {
+        baseUrl: next.credential.modelRoute.baseUrl ?? '',
+        headersText: headerLines(next.credential.modelRoute.upstreamHeaders),
+        models: [...(next.credential.modelRoute.models ?? [])],
+        allowedModels: [...(next.credential.modelRoute.allowedModels ?? [])],
+      }
+    }
+    message.value = `已从上游刷新 ${String(next.credential?.modelRoute?.models?.length ?? 0)} 个模型。`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    modelRouteRefreshing.value = ''
+  }
+}
+
+function toggleAllowedModel(id: string): void {
+  modelRouteDraft.value.allowedModels = modelRouteDraft.value.allowedModels.includes(id)
+    ? modelRouteDraft.value.allowedModels.filter(item => item !== id)
+    : [...modelRouteDraft.value.allowedModels, id]
+}
+
+function selectAllModels(): void {
+  modelRouteDraft.value.allowedModels = modelRouteDraft.value.models.map(model => model.id)
+}
+
+function clearAllowedModels(): void {
+  modelRouteDraft.value.allowedModels = []
+}
+
+function addManualModel(): void {
+  const id = manualModelId.value.trim()
+  if (id === '') return
+  if (!modelRouteDraft.value.models.some(model => model.id === id)) {
+    modelRouteDraft.value.models = [...modelRouteDraft.value.models, { id }]
+  }
+  if (!modelRouteDraft.value.allowedModels.includes(id)) {
+    modelRouteDraft.value.allowedModels = [...modelRouteDraft.value.allowedModels, id]
+  }
+  manualModelId.value = ''
+}
+
+function updateModelEfforts(modelId: string, text: string): void {
+  const efforts = [...new Set(text.split(',').map(value => value.trim()).filter(Boolean))]
+  modelRouteDraft.value.models = modelRouteDraft.value.models.map(model => {
+    if (model.id !== modelId) return model
+    const { efforts: _previousEfforts, ...rest } = model
+    return efforts.length === 0 ? rest : { ...rest, efforts }
+  })
 }
 
 async function refreshAudit(): Promise<void> {
@@ -278,8 +412,9 @@ onMounted(() => {
         <div>
           <h2>宿主 API Keys</h2>
           <p class="muted">
-            真实 provider API key 只保存在宿主用户目录（0700/0600）。sandbox 只拿到 per-sandbox opaque capability，
-            sidecar 再把它替换成真实 key。一个 key 可以分配给多个 sandbox；每个 model-proxy sandbox 始终只使用一个 key。
+            真实 provider API key 只保存在宿主用户目录（0700/0600）。每条 API Key 同时是一条 Provider Route：
+            可以保存 Base URL、非 secret 请求头、完整模型目录、允许使用的模型子集和每个模型的 effort。
+            sandbox 只拿到 per-route opaque capability，sidecar 再把它替换成真实 key。
           </p>
         </div>
         <div class="job-actions">
@@ -339,6 +474,51 @@ onMounted(() => {
           </header>
           <p class="muted small-note">secret: <b>stored host-only</b> · updated {{ new Date(credential.updatedAt).toLocaleString() }}</p>
 
+          <div class="model-route-editor">
+            <button class="secondary" :disabled="saving !== ''" @click="openModelRouteEditor(credential)">
+              {{ editingModelRouteId === credential.id ? '收起模型设置' : '模型与 Provider 设置' }}
+            </button>
+            <div v-if="editingModelRouteId === credential.id" class="model-route-panel">
+              <label>Provider Base URL
+                <input v-model="modelRouteDraft.baseUrl" placeholder="https://opencode.ai/inference/go/openai/v1" />
+              </label>
+              <label>上游请求头（每行 Name: Value；不要填写 Authorization）
+                <textarea v-model="modelRouteDraft.headersText" rows="3" placeholder="x-opencode-session: ..."></textarea>
+              </label>
+              <div class="job-actions">
+                <input v-model="manualModelId" placeholder="手动填写模型 ID" />
+                <button class="secondary" type="button" @click="addManualModel">加入列表</button>
+                <button class="secondary" type="button" :disabled="modelRouteRefreshing !== ''" @click="refreshModelCatalog(credential)">
+                  {{ modelRouteRefreshing === credential.id ? '刷新中…' : '从上游刷新模型' }}
+                </button>
+                <button class="secondary" type="button" @click="selectAllModels">全选</button>
+                <button class="secondary" type="button" @click="clearAllowedModels">清空选择</button>
+                <button class="primary" type="button" :disabled="modelRouteSaving !== ''" @click="saveModelRoute(credential)">
+                  {{ modelRouteSaving === credential.id ? '保存中…' : '保存模型设置' }}
+                </button>
+              </div>
+              <p class="muted small-note">
+                共 {{ modelRouteDraft.models.length }} 个模型；勾选 {{ modelRouteDraft.allowedModels.length }} 个。
+                未勾选任何模型时表示不启用 model allowlist（由上游决定）。Effort 用逗号分隔，例如 <code>low,medium,high</code>。
+              </p>
+              <div v-if="modelRouteDraft.models.length === 0" class="muted small-note">
+                还没有模型。先填写 Base URL 和请求头并点击“从上游刷新模型”，或手动填写模型 ID。
+              </div>
+              <div v-else class="model-catalog-list">
+                <label v-for="model in modelRouteDraft.models" :key="model.id" class="model-catalog-row">
+                  <input type="checkbox" :checked="modelRouteDraft.allowedModels.includes(model.id)" @change="toggleAllowedModel(model.id)" />
+                  <code>{{ model.id }}</code>
+                  <span v-if="model.name" class="muted small-note">{{ model.name }}</span>
+                  <input
+                    :value="(model.efforts ?? []).join(',')"
+                    placeholder="efforts: low,medium,high"
+                    @change="updateModelEfforts(model.id, ($event.target as HTMLInputElement).value)"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
           <div class="assignment-list">
             <strong>分配给运行实例</strong>
             <p v-if="proxySandboxes.length === 0" class="muted small-note">
@@ -346,6 +526,7 @@ onMounted(() => {
             </p>
             <label v-for="sandbox in proxySandboxes" :key="sandbox.name" class="assignment-row">
               <input
+                v-if="sandbox.modelProxy?.routes === undefined"
                 type="checkbox"
                 :checked="isAssigned(credential, sandbox)"
                 :disabled="assigning !== '' || (capabilityFor(sandbox) === undefined && sandbox.modelProxy?.detached !== true)"
@@ -353,7 +534,10 @@ onMounted(() => {
               />
               <span>
                 <b>{{ sandboxAssignmentLabel(sandbox) }}</b>
-                <small>{{ capabilityUsage(capabilityFor(sandbox)) }}<template v-if="sandbox.modelProxy?.detached"> · detached；勾选一条 key 可重新签发 capability</template></small>
+                <small v-if="sandbox.modelProxy?.routes !== undefined">
+                  已配置 {{ sandbox.modelProxy.routes.length }} 个 Provider Routes；请在 Sandbox 创建/转换流程中管理绑定。
+                </small>
+                <small v-else>{{ capabilityUsage(capabilityFor(sandbox)) }}<template v-if="sandbox.modelProxy?.detached"> · detached；勾选一条 key 可重新签发 capability</template></small>
               </span>
             </label>
           </div>

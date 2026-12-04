@@ -497,6 +497,7 @@ export class SheClient {
       `/v1/events?${query.toString()}`,
       undefined,
       options.signal,
+      { timeoutMs: false },
     )
     if (response.statusCode !== undefined && response.statusCode >= 400) {
       const chunks: Buffer[] = []
@@ -585,6 +586,7 @@ export class SheClient {
     path: string,
     body: unknown,
     signal?: AbortSignal,
+    options: { readonly timeoutMs?: number | false } = {},
   ): Promise<IncomingMessage> {
     this.assertOpen()
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8')
@@ -597,8 +599,13 @@ export class SheClient {
     }
     if (this.token !== undefined && this.token !== '') headers.authorization = `Bearer ${this.token}`
 
-    const timeout = AbortSignal.timeout(this.timeoutMs)
-    const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+    const timeoutMs = options.timeoutMs === false ? undefined : (options.timeoutMs ?? this.timeoutMs)
+    const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)
+    const requestSignal = signal === undefined
+      ? timeout
+      : timeout === undefined
+        ? signal
+        : AbortSignal.any([signal, timeout])
 
     return await new Promise<IncomingMessage>((resolve, reject) => {
       const req: ClientRequest = httpRequest(
@@ -607,7 +614,7 @@ export class SheClient {
           path,
           method,
           headers,
-          signal: requestSignal,
+          ...(requestSignal === undefined ? {} : { signal: requestSignal }),
         },
         response => {
           if (response.statusCode !== undefined && response.statusCode >= 400) {

@@ -162,6 +162,59 @@ describe('SheCommandService', () => {
     })
   })
 
+  it('lists and switches models through /model', async () => {
+    const clock = new SystemClock()
+    const events = new InMemoryEventStore()
+    const tasks = new InMemoryTaskRepository()
+    const commands = new TaskService({
+      clock,
+      ids: new SequentialIdGenerator(),
+      topics: new InMemoryTopicRepository(),
+      tasks,
+      artifacts: new InMemoryArtifactRepository(),
+      requests: new InMemoryTaskRequestStore(),
+      events,
+    })
+    const selected: Array<{ providerId: string; modelId: string; routeId?: string; effort?: string }> = []
+    const service = new SheCommandService({
+      commands,
+      tasks,
+      events,
+      clock,
+      resolveModelCatalog: async () => ({
+        current: { routeId: 'openai-main', providerId: 'she-proxy-openai-main', modelId: 'gpt-5.1' },
+        models: [{
+          routeId: 'openai-main',
+          providerId: 'she-proxy-openai-main',
+          modelId: 'gpt-5.1',
+          name: 'GPT 5.1',
+          variants: [],
+          efforts: ['low', 'high'],
+        }],
+        supportsLiveSwitch: true,
+      }),
+      selectModel: async (_command, model) => {
+        selected.push({
+          providerId: model.providerId,
+          modelId: model.modelId,
+          ...(model.routeId === undefined ? {} : { routeId: model.routeId }),
+          ...(model.effort === undefined ? {} : { effort: model.effort }),
+        })
+        return { live: true, model, sessionId: 'session-1' }
+      },
+    })
+    const listed = await service.command(createCommand('/model', 'req-model-list'))
+    expect(listed.accepted).toBe(true)
+    expect(listed.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'SHE model' })
+    const switched = await service.command(createCommand('/model she-proxy-openai-main/gpt-5.1', 'req-model-switch'))
+    expect(switched.accepted).toBe(true)
+    expect(selected.at(-1)).toEqual({ routeId: 'openai-main', providerId: 'she-proxy-openai-main', modelId: 'gpt-5.1' })
+    const effort = await service.command(createCommand('/model effort high', 'req-model-effort'))
+    expect(effort.accepted).toBe(true)
+    expect(selected.at(-1)).toEqual({ routeId: 'openai-main', providerId: 'she-proxy-openai-main', modelId: 'gpt-5.1', effort: 'high' })
+  })
+
+
   it('accepts ordinary messages, deduplicates idempotency keys and routes conversations to topics', async () => {
     const { service, tasks } = createService()
     const first = await service.message({ ...createMessage('implement feature'), idempotencyKey: 'feishu:message:m1' })

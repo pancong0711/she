@@ -6,6 +6,12 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added Provider Route model catalogs to Model Access: each host API key can store a base URL, non-secret headers, discovered/manual model catalog, allowed subset, and per-model effort levels; refresh-model and metadata-only update APIs keep the provider secret host-only.
+- Added multi-route model-proxy sandboxes: one sidecar multiplexes up to 16 credential routes by route-prefixed paths, with one capability per route; DSH and OpenCode config writers generate one provider per route with explicit model lists.
+- Added SHE-controlled `/model`, `/model <provider>/<model>`, and `/model effort <level>` command semantics; DSH web sessions use live model switching where supported, while other runtimes persist the next-session default and report that limitation.
+- Added route-aware Agent model diagnostics and PWA model selection, including routeId/effort metadata for cross-provider switching.
+- Fixed egress-proxy sandboxes to participate in the same just-in-time model-proxy capability renewal path as model-proxy sandboxes.
+- Fixed the sandbox Agent ID field being editable while an Agent recipe silently overrode it; recipe-derived IDs are now read-only and the effective routable ID is shown.
 - Upgraded the pinned feishu4dsh connector to `0.26.0`, including SHE task progress folding for Feishu/DingTalk, persisted TaskFold state, DingTalk compact progress output, and `@she/protocol` 0.1.2; added `FEISHU4DSH_TASK_STATE_DIR` / `DINGTALK4DSH_TASK_STATE_DIR` to companion-managed env files.
 - Companion release bundles now embed the latest verified feishu4dsh connector tarballs; installs prefer bundled assets, then the Pages mirror, then GitHub Release. This removes the large connector download from the user-facing install path.
 - Added a read-only feishu4dsh upstream latest-release check in the Gateway installer. The PWA now distinguishes `up_to_date`, `newer_verified`, and `newer_unverified`; unverified upstream versions are surfaced but never auto-installed.
@@ -57,6 +63,7 @@ All notable changes to SHE are documented here.
 
 ### Fixed
 
+- Fixed DingTalk agent-message timeouts: connector-bound ingress now resolves only the bound Secretary Agent instead of listing and health-checking every sandbox, and `@she/client` 0.1.3 keeps long-lived NDJSON event streams alive rather than aborting them on the 30-second request timeout. This removes the `SHE error: aborted` reconnect loop and prevents normal agent messages from failing when agent discovery is slow.
 - Fixed the Gateway connector updater incorrectly reporting “已是最新已验证版本” when the installed gateways were still on an older version; install state now compares both installed gateway versions against the verified target before skipping an update.
 - Fixed Core `0.3.53`/`0.3.54` update failure: bundled CJS `yaml` produced `Dynamic require of "process" is not supported` in the ESM broker bundle. Core ESM bundles now install a `createRequire` banner, and `build:core` runs a real control-plane + broker Unix-socket health smoke before producing release manifests.
 - Fixed long-running Chat/Task failures with `invalid or expired proxy capability`: model-proxy capabilities now default to a 30-day TTL, rotation renews the lifetime, expired/near-expiry grants are automatically reissued at sandbox start/health/repair and Agent resolution, the sidecar token is atomically replaced, old grants are revoked, and `SandboxView.modelProxy.expiresAt` is surfaced in the PWA.

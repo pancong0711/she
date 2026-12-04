@@ -49,9 +49,9 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
         version: '0.26.0',
         id: 'she-client',
         packageName: '@she/client',
-        fileName: 'she-client-0.1.2.tgz',
-        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.2-packages.1/she-client-0.1.2.tgz`,
-        sha256: 'dd90a8a21c7f9b42345fa0d62b8d50a961d4b219c4ef4f5fd2fff5e6fa621ff1',
+        fileName: 'she-client-0.1.3.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.3-packages.1/she-client-0.1.3.tgz`,
+        sha256: '6cf01e920763bf07f31aa2b67aece00d594365ab41430c65b4887d2cc075134e',
       }),
       pinnedAsset({
         version: '0.26.0',

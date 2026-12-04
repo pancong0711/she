@@ -77,8 +77,32 @@ export interface SandboxHostMount {
   readonly readOnly?: boolean
 }
 
-/** Non-secret model proxy provisioning intent. The capability token is never stored in this object. */
+/** One credential-backed provider route exposed to a sandbox through the model proxy. */
+export interface SandboxModelProxyRouteSpec {
+  /** Stable URL-safe route id, unique within the sandbox. */
+  readonly id: string
+  readonly provider: string
+  readonly credentialId: string
+  readonly upstreamBaseUrl: string
+  /** Absolute path prefixes the sandbox may call through this credential route. */
+  readonly allowedPathPrefixes?: readonly string[]
+  readonly allowedModels?: readonly string[]
+  /** Non-secret headers injected into upstream provider requests. */
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
+  readonly ttlMs?: number
+  readonly maxRequests?: number
+  readonly maxRequestBytes?: number
+  readonly maxTotalTokens?: number
+  /** Optional soft estimated-cost budget in USD using the host price table. */
+  readonly maxEstimatedCostUsd?: number
+}
+
+/** Non-secret model proxy provisioning intent. Capability tokens are never stored in this object. */
 export interface SandboxModelProxySpec {
+  /**
+   * Legacy single-route fields. New clients should provide `routes`.
+   * They remain required so old protocol consumers keep compiling.
+   */
   readonly provider: string
   readonly credentialId: string
   readonly upstreamBaseUrl: string
@@ -93,6 +117,12 @@ export interface SandboxModelProxySpec {
   readonly maxTotalTokens?: number
   /** Optional soft estimated-cost budget in USD using the host price table. */
   readonly maxEstimatedCostUsd?: number
+  /** Multiple credential-backed provider routes. When present, supersedes the legacy single-route fields. */
+  readonly routes?: readonly SandboxModelProxyRouteSpec[]
+  /** Preferred route for the initial managed default model. Defaults to the first route. */
+  readonly defaultRouteId?: string
+  /** Preferred model for the initial managed default model. Defaults to the first allowed model. */
+  readonly defaultModelId?: string
   /** Defaults to true. Writes a non-secret provider config for known agent kinds when possible. */
   readonly autoConfigureAgent?: boolean
 }
@@ -278,6 +308,8 @@ export interface SandboxView {
     /** True when the sandbox has a sidecar but no active credential/capability. */
     readonly detached?: boolean
     readonly agentConfig?: SandboxModelProxyAgentConfigView
+    /** All credential-backed routes exposed to the agent. */
+    readonly routes?: readonly SandboxModelProxyRouteView[]
   }
 }
 
@@ -290,6 +322,16 @@ export interface SandboxModelProxyAuditEventView {
   readonly provider?: string
   readonly credentialId?: string
   readonly detail?: string
+}
+
+export interface SandboxModelProxyRouteView {
+  readonly id: string
+  readonly provider: string
+  readonly credentialId: string
+  readonly endpoint: string
+  readonly capabilityId?: string
+  readonly expiresAt?: number
+  readonly allowedModels?: readonly string[]
 }
 
 export interface SandboxModelProxyHealthView {

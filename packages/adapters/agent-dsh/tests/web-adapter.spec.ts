@@ -60,6 +60,7 @@ describe('DshWebAgentAdapter', () => {
     let createBody: Record<string, unknown> | undefined
     let promptBody: Record<string, unknown> | undefined
     let cancelCalled = false
+    let updateBody: Record<string, unknown> | undefined
     const baseUrl = await startServer((request, response, body) => {
       if (request.url === '/api/v1/system/status') {
         json(response, { ok: true, data: { name: 'dsh-web-service', version: '0.8.1', status: 'running' } })
@@ -83,6 +84,11 @@ describe('DshWebAgentAdapter', () => {
           { event: 'turn_end', data: { reason: 'completed' } },
           { event: 'done', data: '[DONE]' },
         ])
+        return
+      }
+      if (request.url === '/api/v1/sessions/session-1' && request.method === 'PUT') {
+        updateBody = JSON.parse(body) as Record<string, unknown>
+        json(response, { ok: true, data: { id: 'session-1', model: { provider: 'she-proxy-openai-main', model: 'gpt-5.1' } } })
         return
       }
       if (request.url === '/api/v1/sessions/session-1/cancel' && request.method === 'POST') {
@@ -122,6 +128,8 @@ describe('DshWebAgentAdapter', () => {
       { kind: 'turn-end', reason: 'completed' },
     ])
 
+    await adapter.selectModel?.('session-1', { routeId: 'openai-main', providerId: 'she-proxy-openai-main', modelId: 'gpt-5.1', effort: 'high' })
+    expect(updateBody).toEqual({ provider: 'she-proxy-openai-main', model: 'gpt-5.1', reasoningEffort: 'high' })
     await adapter.cancel('session-1')
     expect(cancelCalled).toBe(true)
     await expect(adapter.status('session-1')).resolves.toMatchObject({ sessionId: 'session-1', state: 'idle' })

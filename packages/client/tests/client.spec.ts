@@ -92,7 +92,7 @@ describe('@she/client', () => {
       }
       if (request.url === '/v1/hello' && request.method === 'POST') {
         const hello = JSON.parse(body) as { clientVersion: string }
-        expect(hello.clientVersion).toBe('0.1.2')
+        expect(hello.clientVersion).toBe('0.1.3')
         json(response, 200, {
           protocolVersion: GATEWAY_PROTOCOL_VERSION,
           serverVersion: '0.1.0',
@@ -169,6 +169,21 @@ describe('@she/client', () => {
       { type: 'heartbeat', at: 1 },
       { type: 'heartbeat', at: 2 },
     ])
+  })
+
+  it('keeps long-lived NDJSON event streams alive beyond the request timeout', async () => {
+    const socketPath = await startServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      setTimeout(() => {
+        response.end(`${JSON.stringify({ type: 'heartbeat', at: 1 })}\n`)
+      }, 40)
+    })
+
+    const client = new SheClient({ socketPath, timeoutMs: 10 })
+    const events = []
+    for await (const event of client.events()) events.push(event)
+    expect(events).toEqual([{ type: 'heartbeat', at: 1 }])
+    await client.close()
   })
 
   it('converts structured server errors and transport failures', async () => {

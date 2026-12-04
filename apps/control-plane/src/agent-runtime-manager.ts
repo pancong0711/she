@@ -74,6 +74,56 @@ export class AgentRuntimeManager {
     }
   }
 
+  private async mergedView(view: AgentInstanceView, existing?: AgentRegistration): Promise<AgentInstanceView> {
+    if (this.registrations === undefined) return view
+    const registration = existing ?? await this.registrations.get(view.id)
+    const userDisabled = registration?.metadata?.userDisabled === 'true'
+    const displayName = registration?.metadata?.displayNameOverride?.trim()
+    const model = await this.configuredModel(view.id, view.model)
+    const next: AgentInstanceView = {
+      ...view,
+      ...(displayName === undefined || displayName === '' ? {} : { displayName }),
+      enabled: userDisabled ? false : view.enabled,
+      ...(userDisabled ? { disabledByUser: true } : {}),
+      ...(model === undefined ? {} : { model }),
+    }
+    await this.registrations.save(this.registrationOf(next, registration))
+    return next
+  }
+
+  private storedView(existing: AgentRegistration): AgentInstanceView {
+    return {
+      id: existing.id,
+      displayName: existing.displayName,
+      kind: existing.kind,
+      adapterId: existing.adapterId,
+      runtime: existing.runtime,
+      ...(existing.endpoint === undefined ? {} : { endpoint: existing.endpoint }),
+      ...(existing.sandboxName === undefined ? {} : { sandboxName: existing.sandboxName }),
+      ...(existing.workspaceKey === undefined ? {} : { workspaceKey: existing.workspaceKey }),
+      health: 'unhealthy',
+      enabled: false,
+      ...(existing.metadata?.userDisabled === 'true' ? { disabledByUser: true } : {}),
+      ...(existing.version === undefined ? {} : { version: existing.version }),
+      detail: existing.detail ?? 'agent runtime is not currently discovered',
+      capabilities: existing.capabilities,
+      ...(existing.lastCheckedAt === undefined ? {} : { lastCheckedAt: existing.lastCheckedAt }),
+      ...(() => {
+        const providerId = existing.metadata?.modelProvider?.trim()
+        const modelId = existing.metadata?.modelId?.trim()
+        if (providerId === undefined || providerId === '' || modelId === undefined || modelId === '') return {}
+        return {
+          model: {
+            providerId,
+            modelId,
+            ...(existing.metadata?.modelVariant?.trim() ? { variant: existing.metadata.modelVariant.trim() } : {}),
+            ...(existing.metadata?.modelEffort?.trim() ? { effort: existing.metadata.modelEffort.trim() } : {}),
+          },
+        }
+      })(),
+    }
+  }
+
   async list(): Promise<readonly AgentInstanceView[]> {
     const discovery = await this.discover()
     const dynamic = discovery.agents
@@ -83,19 +133,7 @@ export class AgentRuntimeManager {
     const merged: AgentInstanceView[] = []
     for (const view of dynamic) {
       seen.add(view.id)
-      const existing = stored.get(view.id)
-      const userDisabled = existing?.metadata?.userDisabled === 'true'
-      const displayName = existing?.metadata?.displayNameOverride?.trim()
-      const model = await this.configuredModel(view.id, view.model)
-      const next: AgentInstanceView = {
-        ...view,
-        ...(displayName === undefined || displayName === '' ? {} : { displayName }),
-        enabled: userDisabled ? false : view.enabled,
-        ...(userDisabled ? { disabledByUser: true } : {}),
-        ...(model === undefined ? {} : { model }),
-      }
-      merged.push(next)
-      await this.registrations.save(this.registrationOf(next, existing))
+      merged.push(await this.mergedView(view, stored.get(view.id)))
     }
     for (const existing of stored.values()) {
       if (seen.has(existing.id)) continue
@@ -103,42 +141,41 @@ export class AgentRuntimeManager {
         await this.registrations.delete(existing.id)
         continue
       }
-      merged.push({
-        id: existing.id,
-        displayName: existing.displayName,
-        kind: existing.kind,
-        adapterId: existing.adapterId,
-        runtime: existing.runtime,
-        ...(existing.endpoint === undefined ? {} : { endpoint: existing.endpoint }),
-        ...(existing.sandboxName === undefined ? {} : { sandboxName: existing.sandboxName }),
-        ...(existing.workspaceKey === undefined ? {} : { workspaceKey: existing.workspaceKey }),
-        health: 'unhealthy',
-        enabled: false,
-        ...(existing.metadata?.userDisabled === 'true' ? { disabledByUser: true } : {}),
-        ...(existing.version === undefined ? {} : { version: existing.version }),
-        detail: existing.detail ?? 'agent runtime is not currently discovered',
-        capabilities: existing.capabilities,
-        ...(existing.lastCheckedAt === undefined ? {} : { lastCheckedAt: existing.lastCheckedAt }),
-        ...(() => {
-          const providerId = existing.metadata?.modelProvider?.trim()
-          const modelId = existing.metadata?.modelId?.trim()
-          if (providerId === undefined || providerId === '' || modelId === undefined || modelId === '') return {}
-          return {
-            model: {
-              providerId,
-              modelId,
-              ...(existing.metadata?.modelVariant?.trim() ? { variant: existing.metadata.modelVariant.trim() } : {}),
-              ...(existing.metadata?.modelEffort?.trim() ? { effort: existing.metadata.modelEffort.trim() } : {}),
-            },
-          }
-        })(),
-      })
+      merged.push(this.storedView(existing))
     }
     return merged
   }
 
+  /**
+   * Resolve one agent without discovering every sandbox in the tenant.
+   *
+   * Connector message ingress resolves exactly one bound Secretary Agent on the
+   * hot path. Using list() here made every chat message perform a broker list
+   * plus health probes for unrelated sandboxes, which could exceed the gateway
+   * HTTP timeout and surface as an "aborted" message failure.
+   */
   async get(agentId: string): Promise<AgentInstanceView | undefined> {
-    return (await this.list()).find(agent => agent.id === agentId)
+    let view: AgentInstanceView | undefined
+    if (agentId === HOST_OPENCODE_AGENT_ID) {
+      view = await this.hostView()
+    } else if (agentId.startsWith('sandbox:')) {
+      const [, sandboxName, kind] = agentId.split(':')
+      if (sandboxName === undefined || kind === undefined || this.broker === undefined) {
+        const existing = this.registrations === undefined ? undefined : await this.registrations.get(agentId)
+        return existing === undefined ? undefined : this.storedView(existing)
+      }
+      const sandbox = await this.broker.inspect(sandboxName)
+      if (sandbox !== undefined && sandbox.agentRuntime?.kind === kind) {
+        view = await this.sandboxView(sandbox)
+      }
+    } else {
+      return undefined
+    }
+    if (view === undefined) {
+      const existing = this.registrations === undefined ? undefined : await this.registrations.get(agentId)
+      return existing === undefined ? undefined : this.storedView(existing)
+    }
+    return await this.mergedView(view)
   }
 
   async update(agentId: string, input: UpdateAgentRegistrationRequest): Promise<AgentInstanceView | undefined> {
@@ -166,6 +203,8 @@ export class AgentRuntimeManager {
         const providerId = input.model.providerId.trim()
         const modelId = input.model.modelId.trim()
         if (providerId === '' || modelId === '') throw new Error('agent model providerId and modelId must not be empty')
+        if (input.model.routeId?.trim()) metadata.modelRouteId = input.model.routeId.trim()
+        else delete metadata.modelRouteId
         metadata.modelProvider = providerId
         metadata.modelId = modelId
         if (input.model.variant?.trim()) metadata.modelVariant = input.model.variant.trim()
@@ -358,7 +397,7 @@ export class AgentRuntimeManager {
     // broker's expiry check and atomically refreshes the sidecar token. This
     // prevents a long-running sandbox from failing its first Chat/Task after
     // the capability TTL elapsed.
-    if (sandbox.networkMode === 'model-proxy') {
+    if (sandbox.networkMode === 'model-proxy' || sandbox.networkMode === 'egress-proxy') {
       await this.broker.modelProxyHealth(sandboxName).catch(() => undefined)
     }
     const model = await this.configuredModel(agentId)
@@ -389,6 +428,13 @@ export class AgentRuntimeManager {
       id: 'enabled', status: 'warn', label: 'agent is not routable because health is unhealthy',
       detail: agent.detail ?? 'Fix the Agent endpoint/credential checks, then refresh health.',
     }
+  }
+
+  async selectSessionModel(agentId: string, sessionId: string, model: import('@she/protocol').AgentModelRef): Promise<boolean> {
+    const resolved = await this.resolveSandbox(agentId)
+    if (resolved.agent.selectModel === undefined) return false
+    await resolved.agent.selectModel(sessionId, model)
+    return true
   }
 
   async diagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined> {

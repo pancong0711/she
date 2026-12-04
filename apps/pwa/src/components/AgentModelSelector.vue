@@ -18,7 +18,7 @@ const error = ref('')
 const message = ref('')
 
 const selectedModel = computed(() => props.diagnostics.models.find(model => `${model.providerId}/${model.modelId}` === selectionKey.value))
-const variants = computed(() => selectedModel.value?.variants ?? [])
+const variants = computed(() => selectedModel.value?.efforts ?? selectedModel.value?.variants ?? [])
 const thinkingEffortOptions = computed(() => {
   const common = ['low', 'medium', 'high', 'xhigh']
   return [...new Set([...variants.value, ...common])]
@@ -52,6 +52,7 @@ async function apply(): Promise<void> {
     const useVariant = effortValue !== '' && variants.value.includes(effortValue)
     const updated = await updateAgentRegistration(props.diagnostics.agent.id, {
       model: {
+        ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
         providerId: option.providerId,
         modelId: option.modelId,
         ...(effortValue === '' ? {} : useVariant ? { variant: effortValue } : { effort: effortValue }),

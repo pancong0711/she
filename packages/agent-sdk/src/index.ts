@@ -20,6 +20,8 @@ export interface AgentAdapter {
   cancel(sessionId: string, reason?: string): Promise<void>
   status(sessionId: string): Promise<AgentSessionStatus>
   dispose(sessionId: string): Promise<void>
+  /** Optional live model switch for runtimes that support it. */
+  selectModel?(sessionId: string, model: import('@she/protocol').AgentModelRef): Promise<void>
   /** Optional interactive turn support (permission/question/form). */
   replyInteraction?(
     sessionId: string,

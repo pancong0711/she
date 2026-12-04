@@ -9,6 +9,14 @@ import type { SandboxPaths } from './paths.js'
 
 export const BROKER_REGISTRY_SCHEMA = 1 as const
 
+export interface BrokerModelProxyRouteRecord {
+  readonly routeId: string
+  readonly provider: string
+  readonly credentialId: string
+  readonly capabilityId: string
+  readonly expiresAt: number
+}
+
 export interface BrokerSandboxRecord {
   readonly name: string
   readonly role: SandboxSpec['role']
@@ -26,6 +34,8 @@ export interface BrokerSandboxRecord {
   readonly modelProxyCapabilityId?: string
   /** Absolute capability expiry used for proactive renewal. */
   readonly modelProxyCapabilityExpiresAt?: number
+  /** Per-route capabilities for multi-provider sandboxes. */
+  readonly modelProxyRoutes?: readonly BrokerModelProxyRouteRecord[]
   /** Non-secret result of writing provider discovery/config into the sandbox home. */
   readonly modelProxyAgentConfig?: SandboxModelProxyAgentConfigView
   /** Resolved non-secret image identity and SHE recipe labels. */

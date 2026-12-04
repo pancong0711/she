@@ -118,7 +118,8 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 - startup failure；
 - last event 时间。
 
-飞书/钉钉聊天中的 `/help`、`/list` 等斜杠命令由 SHE 处理；connector 只负责转发。
+飞书/钉钉聊天中的 `/help`、`/list`、`/model` 等斜杠命令由 SHE 处理；connector 只负责转发。
+`/model` 支持列出模型、跨 Provider Route 切换 `provider/model`，以及 `/model effort <level>`。
 `/status` 不是 SHE 的聊天命令，在平台里发 `/status` 返回 unknown command 是正常现象。
 Connector 的 `/status` 是本地 HTTP endpoint，由 PWA/companion 读取，例如：
 
@@ -129,6 +130,7 @@ http://127.0.0.1:9090/status
 因此：
 
 - `/help`、`/list` 有正常输出，说明飞书 → connector → SHE 的命令链路已经工作；
+- `/model` 可跨同一 Agent 绑定的多个 Provider Route 切换模型；
 - PWA 短时间显示 `not ready` 时先等待自动刷新，或查看 SHE state / last error；
 - 如果始终显示 `not ready`，以 `/status` 的 `ok`、`platform.connected`、
   `she.connected`、`she.state` 和 `startupFailure` 为准，而不是用聊天命令判断。

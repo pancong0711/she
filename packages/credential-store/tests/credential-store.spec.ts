@@ -38,4 +38,30 @@ describe('FileCredentialStore', () => {
     expect(defaultCredentialRoot({ SHE_HOME: '/tmp/she-home' }, '/home/test')).toBe('/tmp/she-home/config/credentials')
     expect(defaultCredentialRoot({ SHE_CREDENTIAL_ROOT: '/tmp/custom' }, '/home/test')).toBe('/tmp/custom')
   })
+
+  it('stores provider-route model metadata without exposing the secret', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-credentials-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const store = new FileCredentialStore(root)
+    const created = await store.set({
+      id: 'opencode-go-main',
+      provider: 'opencode-go',
+      secret: 'sk-provider-secret',
+      modelRoute: {
+        baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        upstreamHeaders: { 'x-opencode-session': 'session-1' },
+        models: [{ id: 'gpt-5.1', efforts: ['low', 'high'] }],
+        allowedModels: ['gpt-5.1'],
+      },
+    })
+    expect(created.modelRoute?.models).toEqual([{ id: 'gpt-5.1', efforts: ['low', 'high'] }])
+    const updated = await store.updateMetadata('opencode-go-main', {
+      modelRoute: { ...created.modelRoute!, models: [{ id: 'gpt-5.1', name: 'GPT 5.1', efforts: ['high'] }, { id: 'deepseek-chat' }] },
+    })
+    expect(updated?.modelRoute?.models?.map(model => model.id)).toEqual(['gpt-5.1', 'deepseek-chat'])
+    expect(await store.list()).toEqual([updated])
+    expect(JSON.stringify(await store.list())).not.toContain('sk-provider-secret')
+    expect((await store.get('opencode-go-main'))?.secret).toBe('sk-provider-secret')
+  })
+
 })

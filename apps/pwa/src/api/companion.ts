@@ -368,11 +368,25 @@ export interface PackageInstallInfo {
   readonly note: string
 }
 
+export interface HostCredentialModelEntry {
+  readonly id: string
+  readonly name?: string
+  readonly efforts?: readonly string[]
+}
+
+export interface HostCredentialModelRoute {
+  readonly baseUrl?: string
+  readonly upstreamHeaders?: Readonly<Record<string, string>>
+  readonly models?: readonly HostCredentialModelEntry[]
+  readonly allowedModels?: readonly string[]
+}
+
 export interface HostCredentialMetadata {
   readonly id: string
   readonly provider: string
   readonly label?: string
   readonly backend: 'file'
+  readonly modelRoute?: HostCredentialModelRoute
   readonly createdAt: number
   readonly updatedAt: number
 }
@@ -396,6 +410,7 @@ export async function saveHostCredential(input: {
   readonly provider: string
   readonly label?: string
   readonly secret: string
+  readonly modelRoute?: HostCredentialModelRoute
 }): Promise<HostCredentialStoreResponse> {
   const response = await fetch(`${apiBase()}/api/credentials`, {
     method: 'POST',
@@ -406,6 +421,37 @@ export async function saveHostCredential(input: {
   const payload = await response.json() as { ok: boolean; value?: HostCredentialStoreResponse; error?: { message?: string } }
   if (!response.ok || !payload.ok || payload.value === undefined) {
     throw new Error(payload.error?.message ?? `host credential save failed: HTTP ${response.status}`)
+  }
+  return payload.value
+}
+
+export async function updateHostCredential(id: string, input: {
+  readonly provider?: string
+  readonly label?: string | null
+  readonly modelRoute?: HostCredentialModelRoute | null
+}): Promise<HostCredentialStoreResponse> {
+  const response = await fetch(`${apiBase()}/api/credentials/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: localActionHeaders(),
+    body: JSON.stringify(input),
+    cache: 'no-store',
+  })
+  const payload = await response.json() as { ok: boolean; value?: HostCredentialStoreResponse; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) {
+    throw new Error(payload.error?.message ?? `host credential update failed: HTTP ${response.status}`)
+  }
+  return payload.value
+}
+
+export async function refreshHostCredentialModels(id: string): Promise<HostCredentialStoreResponse> {
+  const response = await fetch(`${apiBase()}/api/credentials/${encodeURIComponent(id)}/models/refresh`, {
+    method: 'POST',
+    headers: localActionHeaders(),
+    cache: 'no-store',
+  })
+  const payload = await response.json() as { ok: boolean; value?: HostCredentialStoreResponse; error?: { message?: string } }
+  if (!response.ok || !payload.ok || payload.value === undefined) {
+    throw new Error(payload.error?.message ?? `host credential model refresh failed: HTTP ${response.status}`)
   }
   return payload.value
 }
