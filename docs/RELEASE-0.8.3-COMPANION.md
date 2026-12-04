@@ -32,4 +32,19 @@
 tsc -b                                      ✓
 vue-tsc --noEmit                            ✓
 Vitest                                      ✓ 82 files / 417 tests
+PWA production build                        ✓
+core bundle smoke                           ✓
+companion bundle verify + launcher checksum ✓
+```
+
+## 发布产物
+
+```text
+file:   she-companion-0.8.3.tar.gz
+bytes:  908411
+sha256: 1e6c450a35df51f844873e1b5e18b4f33649e766b63c4bbbe7b429c3349cb517
+
+file:   she-launcher.mjs
+bytes:  34777
+sha256: 75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978
 ```

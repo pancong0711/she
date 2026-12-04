@@ -33,5 +33,6 @@
 
 ```text
 file:   she-core-0.4.3.tar.gz
-sha256: BUILD_RESULT
+bytes:  196597
+sha256: 0efd8c1dfb3b80046521a8eab4b49546b98c7f3e8944f8b2c4549f34eae70b2c
 ```
