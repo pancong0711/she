@@ -57,7 +57,7 @@ feishu4dsh 侧可以使用：
 
 ```sh
 pnpm add /tmp/she-packages/she-protocol-0.1.2.tgz
-pnpm add /tmp/she-packages/she-client-0.1.2.tgz
+pnpm add /tmp/she-packages/she-client-0.1.3.tgz
 # 可选
 pnpm add /tmp/she-packages/she-gateway-sdk-0.1.1.tgz
 ```
