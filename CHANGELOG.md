@@ -6,7 +6,7 @@ All notable changes to SHE are documented here.
 
 ### Fixed
 
-- Fixed DingTalk `sessionWebhook` reply failures being mislabeled as `SHE error: fetch failed`: the connector now posts via Node HTTPS with a curl fallback, expands nested network causes (`code/errno/syscall/hostname/address/port`), and reports reply transport failures separately from SHE runtime failures. Pinned connector upgraded to feishu4dsh 0.26.2 in companion 0.8.8.
+- Pinned feishu4dsh connector upgraded to 0.26.3 with DingTalk durable inbound spool/ACK ordering, per-conversation FIFO, TTL-bounded sessionWebhook targets, send retries/long-text splitting, enterprise-robot file delivery with Markdown→DOCX conversion, and Node HTTPS + curl fallback for text replies with expanded network cause diagnostics. Companion 0.8.9 embeds the new connector.
 
 ### Added
 

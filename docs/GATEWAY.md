@@ -56,7 +56,7 @@ SHE 不再提供内置平台 gateway，也不再在 PWA 中配置单独的 adapt
 
 PWA 不直接在运行时解析上游 mutable tag，而是安装 SHE 已验证的固定版本：
 
-- 当前 `latest`（SHE 已验证版本）：`0.26.2`；
+- 当前 `latest`（SHE 已验证版本）：`0.26.3`；
 - tarball、`@she/client`、`@she/protocol` 均有固定 SHA-256；
 - `latest` 只指向 `FEISHU4DSH_CONNECTOR_RELEASES` 中经过验证的条目，不是上游动态 tag；
 - 新版本接入时，先验证协议兼容、真实安装和健康检查，再更新 allowlist 与 `LATEST_FEISHU4DSH_CONNECTOR_VERSION`。
@@ -148,7 +148,7 @@ http://127.0.0.1:9090/status
 ```json
 {
   "ok": true,
-  "connectorInfo": { "id": "feishu-owner", "version": "0.26.2" },
+  "connectorInfo": { "id": "feishu-owner", "version": "0.26.3" },
   "process": { "state": "running" },
   "platform": { "connected": true, "lastEventAt": 1790000000000 },
   "she": { "connected": true },
