@@ -57,6 +57,7 @@ All notable changes to SHE are documented here.
 
 ### Fixed
 
+- Fixed the Gateway connector updater incorrectly reporting “已是最新已验证版本” when the installed gateways were still on an older version; install state now compares both installed gateway versions against the verified target before skipping an update.
 - Fixed Core `0.3.53`/`0.3.54` update failure: bundled CJS `yaml` produced `Dynamic require of "process" is not supported` in the ESM broker bundle. Core ESM bundles now install a `createRequire` banner, and `build:core` runs a real control-plane + broker Unix-socket health smoke before producing release manifests.
 - Fixed long-running Chat/Task failures with `invalid or expired proxy capability`: model-proxy capabilities now default to a 30-day TTL, rotation renews the lifetime, expired/near-expiry grants are automatically reissued at sandbox start/health/repair and Agent resolution, the sidecar token is atomically replaced, old grants are revoked, and `SandboxView.modelProxy.expiresAt` is surfaced in the PWA.
 - Fixed companion 0.7.47 upgrade failure: the release bundle omitted `apps/companion/credentials.mjs`, so the new process crashed on startup and the stable supervisor rolled back to 0.7.44. The bundle now copies every runtime module and runs a recursive import-resolution verifier before publishing; companion bumped to 0.7.48.
