@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { AgentDiagnosticsView, AgentInstanceView } from '../api'
-import { loadAgentDiagnostics, updateAgentRegistration } from '../api'
+import { loadAgentDiagnostics, selectAgentSessionModel, updateAgentRegistration } from '../api'
 
 const props = defineProps<{
   readonly diagnostics: AgentDiagnosticsView
+  readonly sessionId?: string
 }>()
 
 const emit = defineEmits<{
@@ -50,17 +51,23 @@ async function apply(): Promise<void> {
   try {
     const effortValue = thinkingEffort.value.trim()
     const useVariant = effortValue !== '' && variants.value.includes(effortValue)
-    const updated = await updateAgentRegistration(props.diagnostics.agent.id, {
-      model: {
-        ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
-        providerId: option.providerId,
-        modelId: option.modelId,
-        ...(effortValue === '' ? {} : useVariant ? { variant: effortValue } : { effort: effortValue }),
-      },
-    })
+    const model = {
+      ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
+      providerId: option.providerId,
+      modelId: option.modelId,
+      ...(effortValue === '' ? {} : useVariant ? { variant: effortValue } : { effort: effortValue }),
+    }
+    if (props.sessionId !== undefined && props.sessionId !== '') {
+      await selectAgentSessionModel(props.sessionId, model)
+      const diagnostics = await loadAgentDiagnostics(props.diagnostics.agent.id)
+      emit('updated', props.diagnostics.agent, diagnostics)
+      message.value = '当前 session 模型已切换；DSH web 会立即生效，不支持 live switch 的 runtime 会在下一个 session 生效。'
+      return
+    }
+    const updated = await updateAgentRegistration(props.diagnostics.agent.id, { model })
     const diagnostics = await loadAgentDiagnostics(props.diagnostics.agent.id)
     emit('updated', updated, diagnostics)
-    message.value = '模型配置已保存。新建 AgentSession 会使用该模型；已有 session 可能保留旧模型。'
+    message.value = 'Agent 默认模型已保存。新建 AgentSession 会使用该模型；已有 session 可能保留旧模型。'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {

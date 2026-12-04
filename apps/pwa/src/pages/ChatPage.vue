@@ -783,7 +783,7 @@ onBeforeUnmount(() => eventAbortController?.abort())
         <p>{{ diagnosticsError }}</p>
         <button class="secondary" @click="$emit('openAgents')">打开 Agents 查看完整诊断</button>
       </div>
-      <AgentModelSelector v-if="diagnostics" :diagnostics="diagnostics" @updated="handleModelUpdated" />
+      <AgentModelSelector v-if="diagnostics" :diagnostics="diagnostics" v-bind="selectedSessionId ? { sessionId: selectedSessionId } : {}" @updated="handleModelUpdated" />
 
       <div v-if="health === null" class="alert">
         <strong>需要先启动 control plane</strong>

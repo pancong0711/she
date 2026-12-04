@@ -102,6 +102,7 @@ export interface TopicQueryHandlers {
   createSession(topicId: string, input: CreateAgentSessionRequest): Promise<AgentSessionView>
   resumeSession(sessionId: string): Promise<AgentSessionView>
   closeSession(sessionId: string): Promise<AgentSessionView>
+  selectSessionModel?(sessionId: string, model: import('@she/protocol').AgentModelRef): Promise<AgentSessionView>
   clearTopicHistory?(topicId: string): Promise<ClearTopicHistoryResultView | undefined>
 }
 
