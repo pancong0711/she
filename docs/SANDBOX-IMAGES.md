@@ -94,7 +94,7 @@ pnpm sandbox:fallback-image
 pnpm model-proxy:sidecar-image
 ```
 
-默认从本地 `she-sandbox-node:24.04` 构建 `she-model-proxy-sidecar:0.2.0`。
+默认从本地 `she-sandbox-node:24.04` 构建 `she-model-proxy-sidecar:0.3.0`。
 sidecar 不包含 provider key，不挂载 workspace/home/cache，只读挂载 model proxy socket。
 详见 `docs/ADR-0008-model-proxy-sidecar-network.md`。
 

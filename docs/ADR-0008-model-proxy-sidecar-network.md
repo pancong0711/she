@@ -94,7 +94,7 @@ apps/broker/sidecar/Dockerfile
 pnpm model-proxy:sidecar-image
 # 或
 SHE_MODEL_PROXY_BASE_IMAGE=she-sandbox-node:24.04 \
-SHE_MODEL_PROXY_SIDECAR_IMAGE=she-model-proxy-sidecar:0.2.0 \
+SHE_MODEL_PROXY_SIDECAR_IMAGE=she-model-proxy-sidecar:0.3.0 \
 pnpm model-proxy:sidecar-image
 ```
 
@@ -107,7 +107,7 @@ SHE_MODEL_PROXY_ENABLED=0|1             # control-plane host proxy，默认 1
 SHE_MODEL_PROXY_SOCKET=<path>           # 默认 $SHE_RUNTIME_DIR/model-proxy.sock
 SHE_MODEL_PROXY_CAPABILITIES=<path>     # 默认 $SHE_STATE_HOME/model-proxy/capabilities.json
 SHE_MODEL_PROXY_AUDIT=<path>            # 默认 $SHE_STATE_HOME/model-proxy/audit.jsonl
-SHE_MODEL_PROXY_SIDECAR_IMAGE=<image>   # default she-model-proxy-sidecar:0.2.0
+SHE_MODEL_PROXY_SIDECAR_IMAGE=<image>   # default she-model-proxy-sidecar:0.3.0
 SHE_MODEL_PROXY_SIDECAR_PORT=<port>     # default 8080
 ```
 

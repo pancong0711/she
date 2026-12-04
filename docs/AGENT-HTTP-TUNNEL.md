@@ -105,7 +105,7 @@ For a model-proxy sandbox with:
 }
 ```
 
-The sidecar image is now `she-model-proxy-sidecar:0.2.0`.
+The sidecar image is now `she-model-proxy-sidecar:0.3.0`.
 
 ## 5. Repair and recreate
 

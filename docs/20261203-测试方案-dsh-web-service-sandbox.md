@@ -44,7 +44,7 @@ API key 应保存在宿主侧 credential store，由 model-proxy 注入到上游
 | dsh | `0.2.2-rc.5` |
 | Node | 镜像内置 Node 24 |
 | dsh-web-service | 固定版本 `0.8.1`，使用本地 tarball，避免测试期间 npm 漂移 |
-| sidecar | `she-model-proxy-sidecar:0.2.0` |
+| sidecar | `she-model-proxy-sidecar:0.3.0` |
 | 测试隔离 | 每个用例独立 sandbox / 独立数据目录 |
 
 ### 2.2 端口与访问方式

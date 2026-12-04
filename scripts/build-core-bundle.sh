@@ -43,7 +43,7 @@ cat > "$STAGE/build-model-proxy-sidecar.sh" <<'SCRIPT'
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_IMAGE="${SHE_MODEL_PROXY_BASE_IMAGE:-she-sandbox-node:24.04}"
-OUTPUT_IMAGE="${SHE_MODEL_PROXY_SIDECAR_IMAGE:-she-model-proxy-sidecar:0.2.0}"
+OUTPUT_IMAGE="${SHE_MODEL_PROXY_SIDECAR_IMAGE:-she-model-proxy-sidecar:0.3.0}"
 CONTEXT="$(mktemp -d "${TMPDIR:-/tmp}/she-model-proxy-sidecar.XXXXXX")"
 trap 'rm -rf "$CONTEXT"' EXIT
 mkdir -p "$CONTEXT/apps/broker/sidecar"
