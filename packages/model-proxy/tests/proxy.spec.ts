@@ -148,6 +148,21 @@ describe('HostModelProxy', () => {
     expect(response.status).toBe(200)
     expect(upstream.seenHeaders[0]?.['x-opencode-session']).toBe('session-stable-123')
     expect(upstream.seenAuth).toEqual(['Bearer sk-opencode-go'])
+
+    // Capabilities issued before the route-level session repair must still be
+    // forwarded with a stable OpenCode Go session header.
+    const legacy = manager.issue({
+      sandboxName: 'sbx-opencode-go', provider: 'opencode-go', credentialId: 'opencode-go-main',
+      upstreamBaseUrl: `${upstream.url}/inference/go`,
+      allowedModels: ['deepseek-v4.1-flash'],
+    })
+    const legacyResponse = await fetch(`${proxy.url}/inference/go/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${legacy.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'deepseek-v4.1-flash' }),
+    })
+    expect(legacyResponse.status).toBe(200)
+    expect(upstream.seenHeaders[1]?.['x-opencode-session']).toMatch(/^[0-9a-f-]{36}$/)
     expect(() => manager.issue({
       sandboxName: 'sbx-bad-header', provider: 'opencode-go', credentialId: 'opencode-go-main',
       upstreamBaseUrl: upstream.url,

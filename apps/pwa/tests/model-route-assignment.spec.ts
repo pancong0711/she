@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { providerRouteAssignment } from '../src/model-route-assignment'
+import { hasMultipleProviderRoutes, providerRouteAssignment } from '../src/model-route-assignment'
 import type { HostCredentialMetadata } from '../src/api/companion'
 
 function credential(overrides: Partial<HostCredentialMetadata> = {}): HostCredentialMetadata {
@@ -51,5 +51,14 @@ describe('providerRouteAssignment', () => {
 
   it('rejects a route that has no Base URL', () => {
     expect(() => providerRouteAssignment(credential({ modelRoute: {} }))).toThrow(/Base URL/)
+  })
+})
+
+describe('hasMultipleProviderRoutes', () => {
+  it('treats one route or no routes as a single-route assignment', () => {
+    expect(hasMultipleProviderRoutes(undefined)).toBe(false)
+    expect(hasMultipleProviderRoutes([])).toBe(false)
+    expect(hasMultipleProviderRoutes([{ id: 'one' }])).toBe(false)
+    expect(hasMultipleProviderRoutes([{ id: 'one' }, { id: 'two' }])).toBe(true)
   })
 })

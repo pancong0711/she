@@ -11,7 +11,7 @@ import type {
   SandboxView,
 } from '../api'
 import { MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider, upstreamPresetForUrl } from '../model-proxy-presets'
-import { providerRouteAssignment } from '../model-route-assignment'
+import { hasMultipleProviderRoutes, providerRouteAssignment } from '../model-route-assignment'
 import {
   assignSandboxModelProxyCredential,
   deleteHostCredential,
@@ -174,7 +174,7 @@ async function syncAssignedProviderRoutes(credential: HostCredentialMetadata): P
     // Multi-route assignments have one capability per route and must be
     // edited through the sandbox conversion/configuration flow, not by
     // rebinding every listed capability to this single credential.
-    return capability.credentialId === credential.id && sandbox?.modelProxy?.routes === undefined
+    return capability.credentialId === credential.id && !hasMultipleProviderRoutes(sandbox?.modelProxy?.routes)
   })
   const errors: string[] = []
   let synced = 0
@@ -606,7 +606,7 @@ onMounted(() => {
             </p>
             <label v-for="sandbox in proxySandboxes" :key="sandbox.name" class="assignment-row">
               <input
-                v-if="sandbox.modelProxy?.routes === undefined"
+                v-if="!hasMultipleProviderRoutes(sandbox.modelProxy?.routes)"
                 type="checkbox"
                 :checked="isAssigned(credential, sandbox)"
                 :disabled="assigning !== '' || (capabilityFor(sandbox) === undefined && sandbox.modelProxy?.detached !== true)"
@@ -614,8 +614,8 @@ onMounted(() => {
               />
               <span>
                 <b>{{ sandboxAssignmentLabel(sandbox) }}</b>
-                <small v-if="sandbox.modelProxy?.routes !== undefined">
-                  已配置 {{ sandbox.modelProxy.routes.length }} 个 Provider Routes；请在 Sandbox 创建/转换流程中管理绑定。
+                <small v-if="hasMultipleProviderRoutes(sandbox.modelProxy?.routes)">
+                  已配置 {{ sandbox.modelProxy?.routes?.length ?? 0 }} 个 Provider Routes；请在 Sandbox 创建/转换流程中管理绑定。
                 </small>
                 <small v-else>{{ capabilityUsage(capabilityFor(sandbox)) }}<template v-if="sandbox.modelProxy?.detached"> · detached；勾选一条 key 可重新签发 capability</template></small>
               </span>

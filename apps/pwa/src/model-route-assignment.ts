@@ -38,3 +38,8 @@ export function providerRouteAssignment(credential: HostCredentialMetadata): San
     upstreamHeaders: headers,
   }
 }
+
+/** Route views are present for both single- and multi-route sandboxes. */
+export function hasMultipleProviderRoutes(routes: readonly unknown[] | undefined): boolean {
+  return (routes?.length ?? 0) > 1
+}
