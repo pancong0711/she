@@ -573,3 +573,46 @@ Task 提交接口保持向后兼容；新增目标 union：
 - 第二套 Message；
 - 自由 Agent mesh；
 - Connector 与 Agent 的一对一绑定模型。
+
+## 14. 实施记录
+
+### 2026-12-04：Slice A 基础数据与 API
+
+已完成：
+
+- `AgentGroup` / `AgentGroupMember` / `WorkerGrant` core domain 类型；
+- `AgentGroupRepository` / `WorkerGrantRepository` 端口与 SQLite 实现；
+- SQLite migration v11：
+  - `agent_groups`
+  - `agent_group_members`
+  - `worker_grants`
+- Control-plane API：
+  - `GET/POST /v1/agent-groups`
+  - `GET/PATCH /v1/agent-groups/:id`
+  - `GET/POST /v1/agent-groups/:id/members`
+  - `DELETE /v1/agent-groups/:id/members/:agentId`
+  - `GET/POST /v1/worker-grants`
+  - `PATCH /v1/worker-grants/:id`
+  - `POST /v1/worker-grants/:id/revoke`
+- 校验：
+  - SecretaryGroup 不能使用 shared scope；
+  - shared Pool 必须是 worker + public；
+  - Group 成员角色必须匹配；
+  - 一个 Worker 只能属于一个可调度 WorkerGroup；
+  - WorkerGrant 只能指向 shared public worker group；
+  - 同一 group/principal/tenant 同时只能有一个 enabled grant；
+  - Grant capability 必须是 Group capability 的子集；
+  - Group/成员/Grant 变更写审计事件。
+- 测试：
+  - AgentGroupService：创建、成员角色、单调度组、public grant、撤销、重复 grant、非法 scope；
+  - SQLite：Group/member/grant 跨重启持久化；
+  - 全量 Vitest：82 files / 409 tests 通过。
+
+尚未完成（后续 Slice）：
+
+- TaskTarget union 与 WorkerGroup 调度；
+- SecretaryGroup notice/coordination 实际投递；
+- 公共 Worker Grant 的运行时配额执行；
+- PWA Agent Groups / Public Pool 管理页；
+- 用户 opt-in 策略与 Task 提交时的显式选择；
+- Worker 选择审计 `task.worker_selected`。
