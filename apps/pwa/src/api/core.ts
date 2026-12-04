@@ -245,6 +245,7 @@ export async function clarifyTaskRequest(taskId: string, input: ClarifyTaskReque
 
 export interface CommunicationListQuery {
   readonly recipientAgentId?: string
+  readonly recipientGroupId?: string
   readonly taskId?: string
   readonly topicId?: string
   readonly state?: string
@@ -254,6 +255,7 @@ export interface CommunicationListQuery {
 export async function loadCommunications(query: CommunicationListQuery = {}, signal?: AbortSignal): Promise<readonly CommunicationMessageView[]> {
   const params = new URLSearchParams()
   if (query.recipientAgentId !== undefined) params.set('recipientAgentId', query.recipientAgentId)
+  if (query.recipientGroupId !== undefined) params.set('recipientGroupId', query.recipientGroupId)
   if (query.taskId !== undefined) params.set('taskId', query.taskId)
   if (query.topicId !== undefined) params.set('topicId', query.topicId)
   if (query.state !== undefined) params.set('state', query.state)

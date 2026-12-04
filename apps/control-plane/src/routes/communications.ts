@@ -8,6 +8,7 @@ import type { RouteContext } from './types.js'
 
 export interface CommunicationListQueryView {
   readonly recipientAgentId?: string
+  readonly recipientGroupId?: string
   readonly taskId?: string
   readonly topicId?: string
   readonly state?: string
@@ -68,12 +69,14 @@ export async function handleCommunicationRoutes(
       return true
     }
     const recipientAgentId = url.searchParams.get('recipientAgentId')?.trim() || undefined
+    const recipientGroupId = url.searchParams.get('recipientGroupId')?.trim() || undefined
     const taskId = url.searchParams.get('taskId')?.trim() || undefined
     const topicId = url.searchParams.get('topicId')?.trim() || undefined
     const state = url.searchParams.get('state')?.trim() || undefined
     jsonWrite(response, 200, resultOk(await handlers.list({
       limit,
       ...(recipientAgentId === undefined ? {} : { recipientAgentId }),
+      ...(recipientGroupId === undefined ? {} : { recipientGroupId }),
       ...(taskId === undefined ? {} : { taskId }),
       ...(topicId === undefined ? {} : { topicId }),
       ...(state === undefined ? {} : { state }),

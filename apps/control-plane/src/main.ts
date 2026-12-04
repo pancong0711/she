@@ -825,6 +825,7 @@ async function main(): Promise<void> {
         const rows = await communicationService.list({
           limit: query.limit,
           ...(query.recipientAgentId === undefined ? {} : { recipientAgentId: query.recipientAgentId }),
+          ...(query.recipientGroupId === undefined ? {} : { recipientGroupId: query.recipientGroupId }),
           ...(query.taskId === undefined ? {} : { taskId: query.taskId }),
           ...(query.topicId === undefined ? {} : { topicId: query.topicId }),
           ...(query.state === undefined ? {} : { state: query.state as import('@she/core').CommunicationDeliveryState }),

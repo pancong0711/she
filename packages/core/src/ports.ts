@@ -124,6 +124,7 @@ export interface TaskRepository {
 
 export interface CommunicationListQuery {
   readonly recipientAgentId?: string
+  readonly recipientGroupId?: string
   readonly taskId?: TaskId
   readonly topicId?: TopicId
   readonly state?: CommunicationMessage['state']

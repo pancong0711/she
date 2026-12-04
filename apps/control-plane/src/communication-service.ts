@@ -12,6 +12,7 @@ import { sheError } from '@she/protocol'
 
 export interface CommunicationListInput {
   readonly recipientAgentId?: string
+  readonly recipientGroupId?: string
   readonly taskId?: string
   readonly topicId?: string
   readonly state?: CommunicationMessage['state']

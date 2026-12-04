@@ -375,6 +375,7 @@ export class InMemoryCommunicationRepository implements CommunicationRepository 
   async list(query: CommunicationListQuery): Promise<readonly CommunicationMessage[]> {
     return [...this.messages.values()]
       .filter(message => query.recipientAgentId === undefined || message.recipient.agentId === query.recipientAgentId)
+      .filter(message => query.recipientGroupId === undefined || message.recipient.groupId === query.recipientGroupId)
       .filter(message => query.taskId === undefined || message.correlation.taskId === query.taskId)
       .filter(message => query.topicId === undefined || message.correlation.topicId === query.topicId)
       .filter(message => query.state === undefined || message.state === query.state)
