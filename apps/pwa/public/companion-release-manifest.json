@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "name": "she-companion",
-  "version": "0.7.97",
+  "version": "0.7.98",
   "channel": "stable",
-  "commit": "021b9be6af49abe2fcd762b572c35f26b5f30f74",
-  "generatedAt": "2026-12-04T03:26:10.735Z",
+  "commit": "d362e519ba17c0f1eeea7fbf4aa9b48f2580a1ed",
+  "generatedAt": "2026-12-04T03:35:50.279Z",
   "node": "^22.19.0 || >=24.0.0",
   "protocols": {
     "companionApi": "v1"
@@ -14,16 +14,16 @@
     "windows": "apps/companion/server.mjs"
   },
   "bundle": {
-    "file": "she-companion-0.7.97.tar.gz",
-    "url": "https://pancong0711.github.io/she/she-companion-0.7.97.tar.gz",
-    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/v0.7.97-companion.1/she-companion-0.7.97.tar.gz",
-    "bytes": 906902,
-    "sha256": "8c4f5f62c043accdf49a400e4c2666981328fee80c5072df78cce1ddc3b66e4e"
+    "file": "she-companion-0.7.98.tar.gz",
+    "url": "https://pancong0711.github.io/she/she-companion-0.7.98.tar.gz",
+    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/v0.7.98-companion.1/she-companion-0.7.98.tar.gz",
+    "bytes": 907101,
+    "sha256": "e4d18616c71fbcdf4bd910d182de68465f49881a066272813579c6d9369593e4"
   },
   "launcher": {
     "file": "she-launcher.mjs",
     "url": "https://pancong0711.github.io/she/she-launcher.mjs",
-    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/v0.7.97-companion.1/she-launcher.mjs",
+    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/v0.7.98-companion.1/she-launcher.mjs",
     "bytes": 34777,
     "sha256": "75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978"
   },

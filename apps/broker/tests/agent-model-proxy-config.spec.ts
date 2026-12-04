@@ -403,7 +403,13 @@ describe('agent model proxy config writers', () => {
       agentKind: 'dsh',
       endpoint: 'http://unused/v1',
       routes: [
-        { id: 'openai-main', provider: 'openai', endpoint: 'http://she-proxy:8080/__she/routes/openai-main/v1', allowedModels: ['gpt-5.1', 'gpt-5.1-mini'] },
+        {
+          id: 'openai-main',
+          provider: 'openai',
+          endpoint: 'http://she-proxy:8080/__she/routes/openai-main/v1',
+          allowedModels: ['gpt-5.1', 'gpt-5.1-mini'],
+          models: [{ id: 'gpt-5.1', name: 'GPT 5.1', efforts: ['low', 'high'] }, { id: 'gpt-5.1-mini' }],
+        },
         { id: 'deepseek-main', provider: 'deepseek', endpoint: 'http://she-proxy:8080/__she/routes/deepseek-main/v1', allowedModels: ['deepseek-chat'] },
       ],
     })
@@ -412,7 +418,7 @@ describe('agent model proxy config writers', () => {
     const llm = parsed.find(entry => entry.id === 'llm-pi-ai')
     expect(Object.keys(llm.config.providers)).toEqual(expect.arrayContaining(['she-proxy-openai-main', 'she-proxy-deepseek-main']))
     expect(llm.config.providers['she-proxy-openai-main'].models).toEqual([
-      { id: 'gpt-5.1', name: 'gpt-5.1' },
+      { id: 'gpt-5.1', name: 'GPT 5.1', reasoningEfforts: { low: 'low', high: 'high' } },
       { id: 'gpt-5.1-mini', name: 'gpt-5.1-mini' },
     ])
     expect(parsed.find(entry => entry.id === 'agent-default-model')).toMatchObject({

@@ -31,6 +31,11 @@ export interface ResolvedSandboxModelProxyRoute {
   readonly upstreamBaseUrl: string
   readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
+  readonly models?: readonly {
+    readonly id: string
+    readonly name?: string
+    readonly efforts?: readonly string[]
+  }[]
   readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly ttlMs?: number
   readonly maxRequests?: number
@@ -64,6 +69,7 @@ export function modelProxyRoutesOf(spec: SandboxSpec['modelProxy']): readonly Re
     upstreamBaseUrl: route.upstreamBaseUrl,
     ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
     ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+    ...(route.models === undefined ? {} : { models: route.models }),
     ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
     ...(route.ttlMs === undefined ? {} : { ttlMs: route.ttlMs }),
     ...(route.maxRequests === undefined ? {} : { maxRequests: route.maxRequests }),

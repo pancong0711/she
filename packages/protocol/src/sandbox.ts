@@ -77,6 +77,13 @@ export interface SandboxHostMount {
   readonly readOnly?: boolean
 }
 
+/** Non-secret model metadata attached to one Provider Route. */
+export interface SandboxModelProxyRouteModelSpec {
+  readonly id: string
+  readonly name?: string
+  readonly efforts?: readonly string[]
+}
+
 /** One credential-backed provider route exposed to a sandbox through the model proxy. */
 export interface SandboxModelProxyRouteSpec {
   /** Stable URL-safe route id, unique within the sandbox. */
@@ -87,6 +94,8 @@ export interface SandboxModelProxyRouteSpec {
   /** Absolute path prefixes the sandbox may call through this credential route. */
   readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
+  /** Optional names/efforts for models in `allowedModels`. */
+  readonly models?: readonly SandboxModelProxyRouteModelSpec[]
   /** Non-secret headers injected into upstream provider requests. */
   readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly ttlMs?: number
@@ -332,6 +341,7 @@ export interface SandboxModelProxyRouteView {
   readonly capabilityId?: string
   readonly expiresAt?: number
   readonly allowedModels?: readonly string[]
+  readonly models?: readonly SandboxModelProxyRouteModelSpec[]
 }
 
 export interface SandboxModelProxyHealthView {

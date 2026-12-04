@@ -10,6 +10,11 @@ export interface AgentModelProxyRouteInput {
   readonly provider: string
   readonly endpoint: string
   readonly allowedModels: readonly string[]
+  readonly models?: readonly {
+    readonly id: string
+    readonly name?: string
+    readonly efforts?: readonly string[]
+  }[]
 }
 
 export interface AgentModelProxyConfigInput {
@@ -40,6 +45,11 @@ interface ResolvedAgentModelRoute {
   readonly provider: string
   readonly endpoint: string
   readonly models: readonly string[]
+  readonly modelMetadata?: readonly {
+    readonly id: string
+    readonly name?: string
+    readonly efforts?: readonly string[]
+  }[]
   readonly providerKey: string
 }
 
@@ -56,6 +66,7 @@ function agentModelRoutes(input: AgentModelProxyConfigInput): readonly ResolvedA
       provider: route.provider,
       endpoint: route.endpoint,
       models: uniqueModels(route.allowedModels),
+      ...(route.models === undefined ? {} : { modelMetadata: route.models }),
       providerKey,
     }
   }).filter(route => route.models.length > 0)
@@ -590,7 +601,7 @@ interface DshPatchMerge {
   readonly preservedDefaultModel?: string
 }
 
-function dshProvider(endpoint: string, models: readonly string[]): JsonRecord {
+function dshProvider(endpoint: string, models: readonly string[], metadata?: readonly { readonly id: string; readonly name?: string; readonly efforts?: readonly string[] }[]): JsonRecord {
   return {
     displayName: 'SHE model proxy',
     apiKeyEnv: 'SHE_MODEL_PROXY_API_KEY',
@@ -603,7 +614,16 @@ function dshProvider(endpoint: string, models: readonly string[]): JsonRecord {
       supportsDeveloperRole: false,
       maxTokensField: 'max_tokens',
     },
-    models: models.map(model => ({ id: model, name: model })),
+    models: models.map(model => {
+      const meta = metadata?.find(item => item.id === model)
+      return {
+        id: model,
+        name: meta?.name ?? model,
+        ...(meta?.efforts === undefined || meta.efforts.length === 0
+          ? {}
+          : { reasoningEfforts: Object.fromEntries(meta.efforts.map(effort => [effort, effort])) }),
+      }
+    }),
   }
 }
 
@@ -670,7 +690,7 @@ function mergeDshPatch(source: string, routes: readonly ResolvedAgentModelRoute[
     }
   }
   for (const route of routes) {
-    doc.setIn([llmIndex, 'config', 'providers', dshProviderKey(route)], dshProvider(route.endpoint, route.models))
+    doc.setIn([llmIndex, 'config', 'providers', dshProviderKey(route)], dshProvider(route.endpoint, route.models, route.modelMetadata))
   }
 
   const defaultIndexes = findEntries('agent-default-model')
