@@ -87,6 +87,8 @@ export interface DockerInspectResult {
   readonly state: 'running' | 'stopped' | 'missing' | 'unknown'
   /** Image reference used when the container was created (Docker `Config.Image`). */
   readonly image?: string
+  /** Container labels reported by Docker (`Config.Labels`). */
+  readonly labels?: Readonly<Record<string, string>>
   readonly startedAt?: number
   readonly exitCode?: number
   readonly error?: string
@@ -567,7 +569,7 @@ export class DockerCliRuntime implements DockerRuntime {
     try {
       const raw = (await this.run(['inspect', '--format', '{{json .}}', containerName])).trim()
       const detail = JSON.parse(raw) as {
-        Config?: { Image?: unknown }
+        Config?: { Image?: unknown; Labels?: unknown }
         State?: DockerState
         NetworkSettings?: { Ports?: Record<string, readonly { HostPort?: string }[] | null> }
       }
@@ -575,7 +577,16 @@ export class DockerCliRuntime implements DockerRuntime {
       const image = typeof detail.Config?.Image === 'string' && detail.Config.Image.trim() !== ''
         ? detail.Config.Image.trim()
         : undefined
-      const imageInfo = image === undefined ? {} : { image }
+      const labels: Record<string, string> = {}
+      if (typeof detail.Config?.Labels === 'object' && detail.Config.Labels !== null && !Array.isArray(detail.Config.Labels)) {
+        for (const [key, value] of Object.entries(detail.Config.Labels as Record<string, unknown>)) {
+          if (typeof value === 'string') labels[key] = value
+        }
+      }
+      const imageInfo = {
+        ...(image === undefined ? {} : { image }),
+        ...(Object.keys(labels).length === 0 ? {} : { labels }),
+      }
       const exitCode = typeof state.ExitCode === 'number' && Number.isInteger(state.ExitCode) ? state.ExitCode : undefined
       const stateError = typeof state.Error === 'string' && state.Error !== '' ? state.Error : undefined
       const oomKilled = state.OOMKilled === true

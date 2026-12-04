@@ -154,10 +154,10 @@ export interface SandboxModelProxyAssignmentRequest {
   readonly credentialId: string
   /** Defaults to the existing capability upstream when omitted. */
   readonly upstreamBaseUrl?: string
-  /** Defaults to the existing capability model allowlist when omitted. */
-  readonly allowedModels?: readonly string[]
-  /** Non-secret headers injected into upstream provider requests. */
-  readonly upstreamHeaders?: Readonly<Record<string, string>>
+  /** Defaults to the existing capability model allowlist when omitted; null clears it. */
+  readonly allowedModels?: readonly string[] | null
+  /** Non-secret headers injected into upstream provider requests; null clears old headers. */
+  readonly upstreamHeaders?: Readonly<Record<string, string>> | null
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number

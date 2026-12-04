@@ -9,7 +9,9 @@ import type { SandboxExecRequest, SandboxExecResult, SandboxSpec } from '@she/pr
 import {
   BrokerServer,
   SandboxBrokerService,
+  MODEL_PROXY_SOCKET_ID_LABEL,
   modelProxyEndpoint,
+  modelProxySocketIdentity,
   resolveBrokerConfig,
   type DockerContainerSpec,
   type DockerInspectResult,
@@ -191,9 +193,11 @@ class FakeDocker implements DockerRuntime {
     const sidecar = this.sidecars.get(containerName)
     if (spec === undefined && sidecar === undefined) return { state: 'missing' }
     const publishedPorts = Object.fromEntries((spec?.publishedPorts ?? []).map(port => [`${String(port)}/tcp`, 49_152]))
+    const labels = sidecar?.labels ?? spec?.labels
     return {
       state: this.running.get(containerName) === true ? 'running' : 'stopped',
       ...(sidecar?.image === undefined && spec?.image === undefined ? {} : { image: sidecar?.image ?? spec?.image }),
+      ...(labels === undefined ? {} : { labels }),
       startedAt: 1_700_000_000_000,
       ...(Object.keys(publishedPorts).length === 0 ? {} : { publishedPorts }),
     }
@@ -685,6 +689,49 @@ describe('sandbox broker service', () => {
     await expect(readFile(tokenFile!, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('rebinds the first route to edited provider-route fields and clears stale headers/models', async () => {
+    const { dir, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+
+    await service.create(sandboxSpec('sbx-route-rebind', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+        upstreamHeaders: { 'x-opencode-session': 'stale-session' },
+      },
+    }))
+    await service.assignModelProxyCredential('sbx-route-rebind', {
+      provider: 'deepseek',
+      credentialId: 'deepseek-main',
+      upstreamBaseUrl: 'https://api.deepseek.com/v1',
+      allowedModels: null,
+      upstreamHeaders: null,
+    })
+    expect(modelProxyProvisioner.rebound.at(-1)).toEqual({
+      capabilityId: 'cap-fake-1',
+      input: {
+        provider: 'deepseek',
+        credentialId: 'deepseek-main',
+        upstreamBaseUrl: 'https://api.deepseek.com/v1',
+      },
+    })
+    const record = service.registryView.sandboxes.find(item => item.name === 'sbx-route-rebind')
+    expect(record?.spec.modelProxy?.upstreamHeaders).toBeUndefined()
+    expect(record?.spec.modelProxy?.allowedModels).toBeUndefined()
+    expect(record?.spec.modelProxy?.routes?.[0]?.upstreamHeaders).toBeUndefined()
+    expect(record?.spec.modelProxy?.routes?.[0]?.allowedModels).toBeUndefined()
+  })
+
   it('detects and recreates a sidecar left on an older image after Core upgrade', async () => {
     const { dir, docker, service, modelProxyProvisioner } = await harness()
     const socketPath = join(dir, 'run', 'model-proxy.sock')
@@ -721,6 +768,62 @@ describe('sandbox broker service', () => {
     expect(docker.sidecars.get(sidecarName)?.image).toBe('she-model-proxy-sidecar:test')
     expect(modelProxyProvisioner.issued).toHaveLength(1)
     await expect(service.modelProxyAudit('sbx-stale-sidecar')).resolves.toMatchObject([
+      { type: 'sandbox.created' },
+      { type: 'sandbox.model_proxy_sidecar_recreated' },
+    ])
+  })
+
+  it('recreates a sidecar when a core restart replaces the host model-proxy socket inode', async () => {
+    const { dir, docker, service, modelProxyProvisioner } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const firstServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      firstServer.once('error', rejectPromise)
+      firstServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => firstServer.close(() => resolvePromise())))
+
+    await service.create(sandboxSpec('sbx-restarted-core', {
+      networkMode: 'model-proxy',
+      modelProxy: {
+        provider: 'openai',
+        credentialId: 'openai-main',
+        upstreamBaseUrl: 'https://api.openai.com',
+        allowedModels: ['gpt-test'],
+      },
+    }))
+    const sidecarName = 'she-sbx-restarted-core-model-proxy'
+    const previousSocketId = await modelProxySocketIdentity(socketPath)
+    expect(previousSocketId).toBeDefined()
+    expect(docker.sidecars.get(sidecarName)?.labels?.[MODEL_PROXY_SOCKET_ID_LABEL]).toBe(previousSocketId)
+
+    await new Promise<void>((resolvePromise, rejectPromise) => firstServer.close(error => error === undefined ? resolvePromise() : rejectPromise(error)))
+    await rm(socketPath, { force: true })
+    const secondServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      secondServer.once('error', rejectPromise)
+      secondServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => secondServer.close(() => resolvePromise())))
+
+    const currentSocketId = await modelProxySocketIdentity(socketPath)
+    expect(currentSocketId).toBeDefined()
+    expect(currentSocketId).not.toBe(previousSocketId)
+    const diagnostics = await service.diagnostics('sbx-restarted-core')
+    expect(diagnostics.checks.find(check => check.id === 'sidecar')).toMatchObject({
+      status: 'fail',
+      detail: 'sidecar is bound to a previous host model-proxy socket; repair recreates it',
+    })
+
+    const reconciled = await service.reconcileModelProxySidecars('test-core-restart')
+    expect(reconciled).toEqual([{
+      name: 'sbx-restarted-core',
+      action: 'recreated sidecar for current host model-proxy socket',
+    }])
+    expect(docker.sidecars.get(sidecarName)?.labels?.[MODEL_PROXY_SOCKET_ID_LABEL]).toBe(currentSocketId)
+    expect(modelProxyProvisioner.issued).toHaveLength(1)
+    await expect(service.modelProxyAudit('sbx-restarted-core')).resolves.toMatchObject([
       { type: 'sandbox.created' },
       { type: 'sandbox.model_proxy_sidecar_recreated' },
     ])

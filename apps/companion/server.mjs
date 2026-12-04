@@ -28,7 +28,7 @@ import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
-import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, evaluateFeishu4dshLatestRelease, npmGlobalPackageJsonCandidates, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
+import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, evaluateFeishu4dshLatestRelease, npmResolvedPackageJsonCandidates, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
 import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
@@ -763,7 +763,7 @@ async function connectorBinaryStatus(job, binary) {
 
 async function readInstalledSheClientVersion(connectorVersion) {
   if (connectorVersion === null || connectorVersion === '') return null
-  const candidates = npmGlobalPackageJsonCandidates(feishu4dshConnectorPrefix(connectorVersion), '@she/client')
+  const candidates = npmResolvedPackageJsonCandidates(feishu4dshConnectorPrefix(connectorVersion), 'feishu4dsh', '@she/client')
   for (const packageFile of candidates) {
     try {
       const parsed = JSON.parse(await readFile(packageFile, 'utf8'))
@@ -902,6 +902,14 @@ async function executeFeishu4dshConnectorInstall(job) {
   await chmod(feishu4dshNpmCacheDir, 0o700).catch(() => undefined)
   try {
     const archives = await downloadFeishu4dshConnectorRelease(job, release)
+    // A previous npm layout may have kept an old connector-local @she/client
+    // even after the hoisted copy was upgraded. Node resolves the nested copy
+    // first, preserving the 30-second event-stream timeout. Remove only that
+    // stale nested copy so the explicitly pinned 0.1.3 tarball is used.
+    await Promise.all([
+      rm(join(prefix, 'lib', 'node_modules', 'feishu4dsh', 'node_modules', '@she', 'client'), { recursive: true, force: true }),
+      rm(join(prefix, 'node_modules', 'feishu4dsh', 'node_modules', '@she', 'client'), { recursive: true, force: true }),
+    ]).catch(() => undefined)
     appendJobEvent(job, { type: 'system', text: `installing feishu4dsh connector ${release.version} into ${prefix}` })
     const install = await runCommand(job, 'npm', [
       'install', '--global', '--prefix', prefix,

@@ -30,6 +30,26 @@ export function npmGlobalPackageJsonCandidates(prefix, packageName) {
   ]
 }
 
+/**
+ * Candidate paths in the same precedence order Node uses when resolving a
+ * dependency from the connector package: nested `<connector>/node_modules`
+ * first, then the hoisted npm prefix. A stale nested @she/client must be
+ * visible to the installer fast-path check, otherwise the connector can keep
+ * timing out its event stream even though the top-level copy is 0.1.3.
+ */
+export function npmResolvedPackageJsonCandidates(prefix, requesterName, packageName) {
+  const prefixText = String(prefix ?? '').trim()
+  const requesterPath = String(requesterName ?? '').trim().split('/').filter(part => part !== '')
+  const packagePath = String(packageName ?? '').trim().split('/').filter(part => part !== '')
+  if (prefixText === '' || requesterPath.length === 0 || packagePath.length === 0) return []
+  return [
+    join(prefixText, 'lib', 'node_modules', ...requesterPath, 'node_modules', ...packagePath, 'package.json'),
+    join(prefixText, 'lib', 'node_modules', ...packagePath, 'package.json'),
+    join(prefixText, 'node_modules', ...requesterPath, 'node_modules', ...packagePath, 'package.json'),
+    join(prefixText, 'node_modules', ...packagePath, 'package.json'),
+  ]
+}
+
 function pinnedAsset(input) {
   return Object.freeze({
     id: input.id,

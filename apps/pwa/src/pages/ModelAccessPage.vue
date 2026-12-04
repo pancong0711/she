@@ -11,6 +11,7 @@ import type {
   SandboxView,
 } from '../api'
 import { MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider, upstreamPresetForUrl } from '../model-proxy-presets'
+import { providerRouteAssignment } from '../model-route-assignment'
 import {
   assignSandboxModelProxyCredential,
   deleteHostCredential,
@@ -166,6 +167,29 @@ function modelRouteInput(): HostCredentialModelRoute {
   }
 }
 
+async function syncAssignedProviderRoutes(credential: HostCredentialMetadata): Promise<{ readonly synced: number; readonly errors: readonly string[] }> {
+  const sandboxByName = new Map(sandboxes.value.map(sandbox => [sandbox.name, sandbox]))
+  const assigned = capabilities.value.filter(capability => {
+    const sandbox = sandboxByName.get(capability.sandboxName)
+    // Multi-route assignments have one capability per route and must be
+    // edited through the sandbox conversion/configuration flow, not by
+    // rebinding every listed capability to this single credential.
+    return capability.credentialId === credential.id && sandbox?.modelProxy?.routes === undefined
+  })
+  const errors: string[] = []
+  let synced = 0
+  for (const capability of assigned) {
+    try {
+      await assignSandboxModelProxyCredential(capability.sandboxName, providerRouteAssignment(credential))
+      synced += 1
+    } catch (cause) {
+      errors.push(`${capability.sandboxName}: ${cause instanceof Error ? cause.message : String(cause)}`)
+    }
+  }
+  if (synced > 0) await refresh()
+  return { synced, errors }
+}
+
 async function saveModelRoute(credential: HostCredentialMetadata): Promise<void> {
   if (modelRouteSaving.value !== '') return
   modelRouteSaving.value = credential.id
@@ -173,7 +197,15 @@ async function saveModelRoute(credential: HostCredentialMetadata): Promise<void>
   message.value = ''
   try {
     credentials.value = await updateHostCredential(credential.id, { modelRoute: modelRouteInput() })
-    message.value = `Provider Route “${credential.id}” 的模型目录已保存。`
+    const saved = credentials.value.credentials.find(item => item.id === credential.id)
+    const sync = saved === undefined
+      ? { synced: 0, errors: [] as readonly string[] }
+      : await syncAssignedProviderRoutes(saved)
+    message.value = `Provider Route “${credential.id}” 的模型目录已保存`
+      + (sync.synced > 0 ? `，已同步 ${String(sync.synced)} 个已分配 sandbox 的 capability。` : '。')
+    if (sync.errors.length > 0) {
+      error.value = `Provider Route 已保存，但以下 sandbox 同步失败：${sync.errors.join('；')}`
+    }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -206,7 +238,14 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
         allowedModels: [...(next.credential.modelRoute.allowedModels ?? [])],
       }
     }
-    message.value = `已从上游刷新 ${String(next.credential?.modelRoute?.models?.length ?? 0)} 个模型。`
+    const sync = next.credential === undefined
+      ? { synced: 0, errors: [] as readonly string[] }
+      : await syncAssignedProviderRoutes(next.credential)
+    message.value = `已从上游刷新 ${String(next.credential?.modelRoute?.models?.length ?? 0)} 个模型`
+      + (sync.synced > 0 ? `，已同步 ${String(sync.synced)} 个已分配 sandbox。` : '。')
+    if (sync.errors.length > 0) {
+      error.value = `模型已刷新，但以下 sandbox 同步失败：${sync.errors.join('；')}`
+    }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -408,24 +447,11 @@ async function changeAssignment(credential: HostCredentialMetadata, sandbox: San
     await refresh()
     return
   }
-  if (capability?.credentialId === credential.id) return
   assigning.value = `${credential.id}:${sandbox.name}`
   error.value = ''
   message.value = ''
   try {
-    await assignSandboxModelProxyCredential(sandbox.name, capability === undefined
-      ? { provider: credential.provider, credentialId: credential.id }
-      : {
-          provider: credential.provider,
-          credentialId: credential.id,
-          upstreamBaseUrl: capability.upstreamBaseUrl,
-          ...(capability.allowedModels === undefined ? {} : { allowedModels: capability.allowedModels }),
-          ...(capability.upstreamHeaders === undefined ? {} : { upstreamHeaders: capability.upstreamHeaders }),
-          ...(capability.maxRequests === undefined ? {} : { maxRequests: capability.maxRequests }),
-          ...(capability.maxRequestBytes === undefined ? {} : { maxRequestBytes: capability.maxRequestBytes }),
-          ...(capability.maxTotalTokens === undefined ? {} : { maxTotalTokens: capability.maxTotalTokens }),
-          ...(capability.maxEstimatedCostUsd === undefined ? {} : { maxEstimatedCostUsd: capability.maxEstimatedCostUsd }),
-        })
+    await assignSandboxModelProxyCredential(sandbox.name, providerRouteAssignment(credential))
     message.value = `API key “${credential.id}” 已分配给 ${sandbox.name}（${sandbox.agentId}）。opaque capability 与 sidecar token 保持不变。`
     await refresh()
     await refreshAudit()

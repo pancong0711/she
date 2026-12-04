@@ -270,6 +270,8 @@ function feishu4dshBinaryState() {
     installed: feishu4dshConnector.value?.installed === true,
     feishuVersion: feishu4dshConnector.value?.version ?? null,
     dingtalkVersion: feishu4dshConnector.value?.dingtalkVersion ?? null,
+    sheClientVersion: feishu4dshConnector.value?.sheClientVersion ?? null,
+    sheClientTargetVersion: feishu4dshConnector.value?.sheClientTargetVersion ?? null,
   }
 }
 

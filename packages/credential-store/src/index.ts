@@ -1,7 +1,7 @@
 /** Local host-side credential store. Secret values never cross the public list API. */
 
 import { chmod, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -89,7 +89,24 @@ function boundedText(value: unknown, label: string, max: number): string {
   return text
 }
 
-function normalizeModelRoute(value: CredentialModelRouteMetadata | null | undefined): CredentialModelRouteMetadata | undefined {
+
+/** OpenCode Go rejects requests routed without a session header. */
+function isOpenCodeGoBaseUrl(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl)
+    return url.hostname === 'opencode.ai' && (url.pathname === '/inference/go' || url.pathname.startsWith('/inference/go/'))
+  } catch {
+    return false
+  }
+}
+
+/** Stable route-scoped session id so reloading old metadata does not churn routing. */
+function openCodeGoSessionId(credentialId: string, baseUrl: string): string {
+  const hex = createHash('sha256').update(`${credentialId}\u0000${baseUrl}`).digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+function normalizeModelRoute(value: CredentialModelRouteMetadata | null | undefined, credentialId = 'unknown'): CredentialModelRouteMetadata | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'object' || Array.isArray(value)) throw new Error('modelRoute must be an object')
   const baseUrlRaw = value.baseUrl
@@ -119,6 +136,12 @@ function normalizeModelRoute(value: CredentialModelRouteMetadata | null | undefi
       const headerValue = boundedText(rawValue, `modelRoute header ${name}`, 1_024)
       headers[name] = headerValue
     }
+  }
+  // Older OpenCode Go routes may have been saved before the PWA generated the
+  // required session header. Repair that route metadata on its next read/save
+  // instead of forwarding an upstream request that returns 400.
+  if (baseUrl !== undefined && isOpenCodeGoBaseUrl(baseUrl) && headers['x-opencode-session'] === undefined) {
+    headers['x-opencode-session'] = openCodeGoSessionId(credentialId, baseUrl)
   }
   const normalizeIds = (input: unknown, label: string): string[] => {
     if (input === undefined) return []
@@ -211,7 +234,7 @@ export class FileCredentialStore {
     await this.ensureRoot()
     const target = this.pathOf(id)
     const temp = join(this.root, `.${id}.${randomUUID()}.tmp`)
-    const modelRoute = input.modelRoute === undefined ? previous?.modelRoute : normalizeModelRoute(input.modelRoute)
+    const modelRoute = input.modelRoute === undefined ? previous?.modelRoute : normalizeModelRoute(input.modelRoute, id)
     const file: CredentialFile = {
       schema: 1,
       id,
@@ -243,7 +266,7 @@ export class FileCredentialStore {
       ? current.modelRoute
       : input.modelRoute === null
         ? undefined
-        : normalizeModelRoute(input.modelRoute)
+        : normalizeModelRoute(input.modelRoute, id)
     const now = Date.now()
     await this.ensureRoot()
     const target = this.pathOf(id)
@@ -330,7 +353,7 @@ export class FileCredentialStore {
     ) {
       throw new Error('invalid credential file')
     }
-    const modelRoute = normalizeModelRoute(parsed.modelRoute)
+    const modelRoute = normalizeModelRoute(parsed.modelRoute, id)
     return { ...parsed as CredentialFile, ...(modelRoute === undefined ? {} : { modelRoute }) }
   }
 }

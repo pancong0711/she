@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { modelProxyAgentSocketPath, removeModelProxyAgentSocket, UNIX_SOCKET_PATH_MAX_BYTES } from '@she/broker'
+import { assertModelProxySpec, modelProxyAgentSocketPath, removeModelProxyAgentSocket, UNIX_SOCKET_PATH_MAX_BYTES } from '@she/broker'
 
 const cleanup: string[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
@@ -44,5 +44,42 @@ describe('Agent Unix socket path safety', () => {
     await writeFile(path, 'stale-socket-marker')
     await removeModelProxyAgentSocket(root, shortRoot)
     await expect(readFile(path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
+
+describe('model-proxy upstream header validation', () => {
+  it('rejects OpenCode Go routes without x-opencode-session', () => {
+    expect(() => assertModelProxySpec({
+      name: 'sbx-test',
+      role: 'worker',
+      agentId: 'opencode',
+      image: 'she-opencode:test',
+      networkMode: 'model-proxy',
+      allowedCallers: ['main'],
+      modelProxy: {
+        provider: 'opencode-go',
+        credentialId: 'opencode-go-main',
+        upstreamBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        allowedModels: ['gpt-5.1'],
+      },
+    })).toThrow('must include x-opencode-session')
+  })
+
+  it('accepts OpenCode Go routes with the session header', () => {
+    expect(() => assertModelProxySpec({
+      name: 'sbx-test',
+      role: 'worker',
+      agentId: 'opencode',
+      image: 'she-opencode:test',
+      networkMode: 'model-proxy',
+      allowedCallers: ['main'],
+      modelProxy: {
+        provider: 'opencode-go',
+        credentialId: 'opencode-go-main',
+        upstreamBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        allowedModels: ['gpt-5.1'],
+        upstreamHeaders: { 'x-opencode-session': 'session-1' },
+      },
+    })).not.toThrow()
   })
 })

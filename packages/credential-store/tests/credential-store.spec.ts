@@ -39,6 +39,28 @@ describe('FileCredentialStore', () => {
     expect(defaultCredentialRoot({ SHE_CREDENTIAL_ROOT: '/tmp/custom' }, '/home/test')).toBe('/tmp/custom')
   })
 
+  it('repairs OpenCode Go routes that lack the required session header', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-credentials-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const store = new FileCredentialStore(root)
+    const created = await store.set({
+      id: 'opencode-go-legacy',
+      provider: 'opencode-go',
+      secret: 'sk-provider-secret',
+      modelRoute: { baseUrl: 'https://opencode.ai/inference/go/openai/v1' },
+    })
+    expect(created.modelRoute?.upstreamHeaders?.['x-opencode-session']).toMatch(/^[0-9a-f-]{36}$/)
+    expect((await store.get('opencode-go-legacy'))?.modelRoute?.upstreamHeaders?.['x-opencode-session'])
+      .toBe(created.modelRoute?.upstreamHeaders?.['x-opencode-session'])
+    const updated = await store.updateMetadata('opencode-go-legacy', {
+      modelRoute: {
+        baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        models: [{ id: 'gpt-5.1' }],
+      },
+    })
+    expect(updated?.modelRoute?.upstreamHeaders?.['x-opencode-session']).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
   it('stores provider-route model metadata without exposing the secret', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-credentials-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))
