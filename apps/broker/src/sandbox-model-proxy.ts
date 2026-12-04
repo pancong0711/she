@@ -24,7 +24,9 @@ export async function modelProxySocketIdentity(path: string): Promise<string | u
   try {
     const info = await lstat(path)
     if (info.isSymbolicLink() || !info.isSocket()) return undefined
-    return `${String(info.dev)}:${String(info.ino)}`
+    // `ino` can be reused immediately after unlink. Include ctime so a socket
+    // recreated by the control plane is still detected as a new mount target.
+    return `${String(info.dev)}:${String(info.ino)}:${String(info.ctimeMs)}`
   } catch {
     return undefined
   }
