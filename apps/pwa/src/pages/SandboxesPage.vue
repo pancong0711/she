@@ -84,6 +84,7 @@ const sandboxRecreateError = ref('')
 const sandboxRecreateDraft = ref({ image: '', expectedBinary: '', expectedImageId: '' })
 const sandboxConvertDraft = ref({
   credentialId: '',
+  credentialIds: [] as string[],
   upstreamPreset: 'openai',
   upstream: 'https://api.openai.com/v1',
   headers: [{ name: '', value: '' }],
@@ -166,6 +167,10 @@ const selectedSandboxModelProxyCredentials = computed(() =>
     .filter((item): item is NonNullable<typeof item> => item !== undefined))
 const selectedSandboxConvertCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxConvertDraft.value.credentialId))
+const selectedSandboxConvertCredentials = computed(() =>
+  sandboxConvertDraft.value.credentialIds
+    .map(id => sandboxHostCredentials.value.find(item => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => item !== undefined))
 
 const MODEL_PROXY_UPSTREAM_OPTIONS = [
   { id: 'opencode-go', label: 'OpenCode Go（需要 x-opencode-session）', url: 'https://opencode.ai/inference/go/openai/v1' },
@@ -295,6 +300,7 @@ function openSandboxConvert(sandbox: SandboxView): void {
   sandboxConvertError.value = ''
   sandboxConvertDraft.value = {
     credentialId: sandboxHostCredentials.value[0]?.id ?? '',
+    credentialIds: sandboxHostCredentials.value.length === 0 ? [] : [sandboxHostCredentials.value[0]!.id],
     upstreamPreset: 'openai',
     upstream: 'https://api.openai.com/v1',
     headers: [{ name: '', value: '' }],
@@ -309,60 +315,50 @@ function openSandboxConvert(sandbox: SandboxView): void {
 
 function buildConvertModelProxySpec(): NonNullable<SandboxSpec['modelProxy']> {
   const form = sandboxConvertDraft.value
-  const credential = selectedSandboxConvertCredential.value
-  if (credential === undefined) throw new Error('转换必须选择一个宿主 credential。请先在 Model Access 页面保存 API key。')
-  const routeMetadata = credential.modelRoute
-  const upstream = (routeMetadata?.baseUrl ?? form.upstream).trim()
-  if (!/^https?:\/\//.test(upstream)) throw new Error('model-proxy upstream 必须是 http(s) URL。')
-  const routeModels = routeMetadata?.allowedModels?.length
-    ? [...routeMetadata.allowedModels]
-    : (routeMetadata?.models ?? []).map(model => model.id)
-  const models = routeModels.length > 0
-    ? routeModels
-    : form.models.split(',').map(value => value.trim()).filter(value => value !== '')
+  const credentials = [...selectedSandboxConvertCredentials.value]
+  if (credentials.length === 0 && form.credentialId !== '') {
+    const legacy = sandboxHostCredentials.value.find(item => item.id === form.credentialId)
+    if (legacy !== undefined) credentials.push(legacy)
+  }
+  if (credentials.length === 0) throw new Error('转换必须选择至少一个 Model Access Provider Route。')
   const maxRequests = Number(form.maxRequests)
   if (!Number.isSafeInteger(maxRequests) || maxRequests < 0) throw new Error('model-proxy max requests 必须是非负整数（0 表示不限制）。')
   const maxTotalTokens = Number(form.maxTotalTokens)
   if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
   const maxEstimatedCostUsd = Number(form.maxEstimatedCostUsd)
   if (!Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd < 0) throw new Error('model-proxy max estimated cost USD 必须是非负数。')
-  const upstreamHeaders: Record<string, string> = { ...(routeMetadata?.upstreamHeaders ?? {}) }
-  for (const header of form.headers) {
-    const name = header.name.trim().toLowerCase()
-    const value = header.value.trim()
-    if (name === '' && value === '') continue
-    if (name === '' || value === '') throw new Error('model-proxy 请求头必须同时填写名称和值。')
-    if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/.test(name)) throw new Error(`model-proxy 请求头名称不合法：${header.name}`)
-    if (['authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'cookie', 'set-cookie', 'te', 'trailer', 'upgrade'].includes(name) || name.startsWith('proxy-')) {
-      throw new Error(`model-proxy 不允许覆盖请求头：${name}`)
-    }
-    if (value.length > 1_024 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`model-proxy 请求头值不合法：${name}`)
-    if (upstreamHeaders[name] !== undefined) throw new Error(`model-proxy 请求头重复：${name}`)
-    upstreamHeaders[name] = value
-  }
-  if (form.upstreamPreset === 'opencode-go' && upstreamHeaders['x-opencode-session'] === undefined) {
-    throw new Error('OpenCode Go 预设需要 x-opencode-session 请求头。请填写 session id 或重新选择预设自动生成。')
-  }
-  if (form.autoConfigureAgent && models.length === 0) {
-    throw new Error('自动配置 Agent provider 需要至少一个 allowed model。')
-  }
-  return {
-    provider: credential.provider,
-    credentialId: credential.id,
-    upstreamBaseUrl: upstream,
-    routes: [{
+  const routes = credentials.map(credential => {
+    const routeMetadata = credential.modelRoute
+    const upstream = (routeMetadata?.baseUrl ?? form.upstream).trim()
+    if (!/^https?:\/\//.test(upstream)) throw new Error(`Provider Route “${credential.id}” 的 Base URL 必须是 http(s) URL。`)
+    const routeModels = routeMetadata?.allowedModels?.length
+      ? [...routeMetadata.allowedModels]
+      : (routeMetadata?.models ?? []).map(model => model.id)
+    const models = routeModels.length > 0
+      ? routeModels
+      : form.models.split(',').map(value => value.trim()).filter(value => value !== '')
+    if (models.length === 0) throw new Error(`Provider Route “${credential.id}” 没有可用模型。`)
+    return {
       id: credential.id,
       provider: credential.provider,
       credentialId: credential.id,
       upstreamBaseUrl: upstream,
-      ...(models.length === 0 ? {} : { allowedModels: models }),
+      allowedModels: models,
       ...((routeMetadata?.models?.length ?? 0) === 0 ? {} : { models: routeMetadata!.models!.filter(model => models.includes(model.id)) }),
-      ...(Object.keys(upstreamHeaders).length === 0 ? {} : { upstreamHeaders }),
-    }],
-    defaultRouteId: credential.id,
-    ...(models[0] === undefined ? {} : { defaultModelId: models[0] }),
-    ...(models.length === 0 ? {} : { allowedModels: models }),
-    ...(Object.keys(upstreamHeaders).length === 0 ? {} : { upstreamHeaders }),
+      ...(routeMetadata?.upstreamHeaders === undefined ? {} : { upstreamHeaders: routeMetadata.upstreamHeaders }),
+      ...(maxRequests === 0 ? {} : { maxRequests }),
+      ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
+      ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
+    }
+  })
+  const first = routes[0]!
+  return {
+    provider: first.provider,
+    credentialId: first.credentialId,
+    upstreamBaseUrl: first.upstreamBaseUrl,
+    routes,
+    defaultRouteId: first.id,
+    defaultModelId: first.allowedModels[0]!,
     ...(maxRequests === 0 ? {} : { maxRequests }),
     ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
     ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
@@ -599,6 +595,16 @@ function toggleSandboxModelProxyCredential(id: string, checked: boolean): void {
     : current.filter(item => item !== id)
   if (sandboxDraft.value.modelProxyCredentialIds.length > 0) {
     sandboxDraft.value.modelProxyCredentialId = sandboxDraft.value.modelProxyCredentialIds[0]!
+  }
+}
+
+function toggleConvertModelProxyCredential(id: string, checked: boolean): void {
+  const current = sandboxConvertDraft.value.credentialIds
+  sandboxConvertDraft.value.credentialIds = checked
+    ? [...new Set([...current, id])]
+    : current.filter(item => item !== id)
+  if (sandboxConvertDraft.value.credentialIds.length > 0) {
+    sandboxConvertDraft.value.credentialId = sandboxConvertDraft.value.credentialIds[0]!
   }
 }
 

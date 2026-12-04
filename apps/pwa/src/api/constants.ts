@@ -19,10 +19,10 @@ export const STABLE_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-
 export const DEV_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/dev/core-release-manifest.json'
 export const DEFAULT_CORE_MANIFEST_URL = STABLE_CORE_MANIFEST_URL
 
-export const COMPANION_RELEASE_VERSION = '0.7.99'
+export const COMPANION_RELEASE_VERSION = '0.8.0'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
-export const COMPANION_MIN_VERSION = '0.7.99'
-export const COMPANION_RELEASE_TAG = 'v0.7.99-companion.1'
+export const COMPANION_MIN_VERSION = '0.8.0'
+export const COMPANION_RELEASE_TAG = 'v0.8.0-companion.1'
 export const COMPANION_RELEASE_URL = `https://github.com/pancong0711/she/releases/tag/${COMPANION_RELEASE_TAG}`
 export const STABLE_COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/companion-release-manifest.json'
 export const DEV_COMPANION_MANIFEST_URL = 'https://pancong0711.github.io/she/dev/companion-release-manifest.json'
