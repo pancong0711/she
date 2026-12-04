@@ -9,6 +9,7 @@ import DashboardPage from './pages/DashboardPage.vue'
 import TopicsPage from './pages/TopicsPage.vue'
 import HistoryPage from './pages/HistoryPage.vue'
 import AgentsPage from './pages/AgentsPage.vue'
+import TeamsPage from './pages/TeamsPage.vue'
 import PackagesPage from './pages/PackagesPage.vue'
 import ChatPage from './pages/ChatPage.vue'
 import SandboxesPage from './pages/SandboxesPage.vue'
@@ -47,7 +48,7 @@ import {
   type JobSummary,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'agents' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'agents' | 'teams' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
 
 interface NavGroup {
   readonly label: string
@@ -61,6 +62,9 @@ const navGroups: readonly NavGroup[] = [
     { id: 'topics', label: 'Topics' },
     { id: 'history', label: 'History' },
     { id: 'schedules', label: 'Schedules' },
+  ] },
+  { label: '协作', tabs: [
+    { id: 'teams', label: 'Teams' },
   ] },
   { label: '运行面', tabs: [
     { id: 'agents', label: 'Agents' },
@@ -515,6 +519,10 @@ onBeforeUnmount(() => {
           @close-task="closeTaskDetail"
           @open-setup="navigateTo('setup')"
         />
+      </section>
+
+      <section v-else-if="active === 'teams'">
+        <TeamsPage />
       </section>
 
       <section v-else-if="active === 'agents'">

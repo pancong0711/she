@@ -1,0 +1,423 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import type {
+  AgentGroupMemberView,
+  AgentGroupView,
+  AgentInstanceView,
+  CommunicationMessageView,
+  CoordinationKindView,
+} from '@she/protocol'
+import {
+  addAgentGroupMember,
+  createAgentGroup,
+  loadAgentGroupMembers,
+  loadAgentGroups,
+  loadAgentRegistry,
+  loadCommunications,
+  removeAgentGroupMember,
+  sendCoordination,
+} from '../api'
+
+type TeamRole = 'secretary' | 'worker'
+const teams = ref<readonly AgentGroupView[]>([])
+const agents = ref<readonly AgentInstanceView[]>([])
+const members = ref<readonly AgentGroupMemberView[]>([])
+const messages = ref<readonly CommunicationMessageView[]>([])
+const selectedId = ref('')
+const loading = ref(false)
+const memberBusy = ref('')
+const sendBusy = ref(false)
+const error = ref('')
+const notice = ref('')
+const teamName = ref('')
+const teamDescription = ref('')
+const teamScope = ref<'owner' | 'tenant'>('owner')
+const teamTenantId = ref('')
+const memberAgentId = ref('')
+const senderAgentId = ref('')
+const targetKind = ref<'group' | 'agent'>('group')
+const targetAgentId = ref('')
+const coordinationKind = ref<CoordinationKindView>('coordination.notice')
+const coordinationText = ref('')
+const priority = ref<'normal' | 'high' | 'urgent'>('normal')
+
+const selectedTeam = computed(() => teams.value.find(team => team.id === selectedId.value))
+const memberAgentIds = computed(() => new Set(members.value.map(member => member.agentId)))
+const memberAgents = computed(() => members.value
+  .map(member => agents.value.find(agent => agent.id === member.agentId))
+  .filter((agent): agent is AgentInstanceView => agent !== undefined))
+const availableAgents = computed(() => agents.value.filter(agent =>
+  (agent.agentRole === 'secretary' || agent.agentRole === 'worker')
+  && !memberAgentIds.value.has(agent.id),
+))
+const senderRole = computed<TeamRole | undefined>(() => agentRole(senderAgentId.value))
+const targetAgents = computed(() => memberAgents.value.filter(agent => {
+  if (agent.id === senderAgentId.value) return false
+  if (senderRole.value === 'worker') return agent.agentRole === 'secretary'
+  return agent.agentRole === 'secretary' || agent.agentRole === 'worker'
+}))
+const canSend = computed(() =>
+  selectedId.value !== ''
+  && senderAgentId.value !== ''
+  && coordinationText.value.trim() !== ''
+  && (targetKind.value === 'group' || targetAgentId.value !== ''),
+)
+
+watch(members, rows => {
+  if (!rows.some(row => row.agentId === senderAgentId.value)) senderAgentId.value = rows[0]?.agentId ?? ''
+  if (!rows.some(row => row.agentId === targetAgentId.value)) targetAgentId.value = ''
+})
+
+function agentRole(agentId: string): TeamRole | undefined {
+  const role = agents.value.find(agent => agent.id === agentId)?.agentRole
+  return role === 'secretary' || role === 'worker' ? role : undefined
+}
+
+function agentLabel(agentId: string | undefined): string {
+  if (agentId === undefined || agentId === '') return 'unknown'
+  const agent = agents.value.find(item => item.id === agentId)
+  return agent?.displayName ?? agentId
+}
+
+function roleLabel(agentId: string): string {
+  return agentRole(agentId) === 'secretary' ? 'Secretary' : 'Worker'
+}
+
+function formatTime(value: number): string {
+  return new Date(value).toLocaleString()
+}
+
+function messageSummary(message: CommunicationMessageView): string {
+  return message.summary ?? message.kind
+}
+
+async function refreshTeams(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const [groupRows, agentRows] = await Promise.all([loadAgentGroups(), loadAgentRegistry()])
+    teams.value = groupRows.filter(group => group.kind === 'team')
+    agents.value = agentRows
+    if (selectedId.value === '' || !teams.value.some(team => team.id === selectedId.value)) {
+      selectedId.value = teams.value[0]?.id ?? ''
+    }
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function selectTeam(teamId: string): Promise<void> {
+  selectedId.value = teamId
+  await refreshSelected()
+}
+
+async function refreshSelected(): Promise<void> {
+  if (selectedId.value === '') {
+    members.value = []
+    messages.value = []
+    return
+  }
+  loading.value = true
+  error.value = ''
+  try {
+    const [memberRows, messageRows] = await Promise.all([
+      loadAgentGroupMembers(selectedId.value),
+      loadCommunications({ recipientGroupId: selectedId.value, limit: 100 }),
+    ])
+    members.value = memberRows
+    messages.value = [...messageRows].sort((left, right) => right.createdAt - left.createdAt)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function createTeam(): Promise<void> {
+  if (teamName.value.trim() === '') return
+  error.value = ''
+  notice.value = ''
+  try {
+    const group = await createAgentGroup({
+      name: teamName.value.trim(),
+      ...(teamDescription.value.trim() === '' ? {} : { description: teamDescription.value.trim() }),
+      kind: 'team',
+      scope: teamScope.value === 'tenant'
+        ? { kind: 'tenant', tenantId: teamTenantId.value.trim() }
+        : { kind: 'owner' },
+      visibility: 'private',
+      capabilities: ['coordination.notice', 'coordination.request', 'coordination.response'],
+    })
+    teamName.value = ''
+    teamDescription.value = ''
+    teamTenantId.value = ''
+    await refreshTeams()
+    await selectTeam(group.id)
+    notice.value = `TeamGroup ${group.name} 已创建。`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function addMember(): Promise<void> {
+  if (selectedId.value === '' || memberAgentId.value === '') return
+  memberBusy.value = 'add'
+  error.value = ''
+  notice.value = ''
+  try {
+    await addAgentGroupMember(selectedId.value, { agentId: memberAgentId.value })
+    memberAgentId.value = ''
+    await refreshSelected()
+    notice.value = '成员已加入 TeamGroup。'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    memberBusy.value = ''
+  }
+}
+
+async function removeMember(agentId: string): Promise<void> {
+  if (selectedId.value === '') return
+  memberBusy.value = `remove-${agentId}`
+  error.value = ''
+  notice.value = ''
+  try {
+    await removeAgentGroupMember(selectedId.value, agentId)
+    await refreshSelected()
+    notice.value = '成员已移出 TeamGroup。'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    memberBusy.value = ''
+  }
+}
+
+async function send(): Promise<void> {
+  if (!canSend.value || selectedId.value === '') return
+  sendBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const result = await sendCoordination({
+      requestId: crypto.randomUUID(),
+      senderAgentId: senderAgentId.value,
+      groupId: selectedId.value,
+      target: targetKind.value === 'group'
+        ? { kind: 'group', groupId: selectedId.value }
+        : { kind: 'agent', agentId: targetAgentId.value },
+      kind: coordinationKind.value,
+      text: coordinationText.value.trim(),
+      priority: priority.value,
+    })
+    coordinationText.value = ''
+    const skipped = result.skipped.length === 0
+      ? ''
+      : `；跳过 ${String(result.skipped.length)} 个无 session 成员`
+    notice.value = `已投递 ${String(result.messages.length)} 条协调消息${skipped}。`
+    await refreshSelected()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sendBusy.value = false
+  }
+}
+
+onMounted(async () => {
+  await refreshTeams()
+  await refreshSelected()
+})
+</script>
+
+<template>
+  <section class="teams-page">
+    <div class="team-shell">
+      <aside class="card team-list">
+        <div class="team-list-head">
+          <div>
+            <h2>TeamGroups</h2>
+            <p class="muted small-note">同一 Group 内 Secretary / Worker 协作通信</p>
+          </div>
+          <button class="secondary" :disabled="loading" @click="refreshTeams">刷新</button>
+        </div>
+        <button
+          v-for="team in teams"
+          :key="team.id"
+          :class="['team-list-item', { active: team.id === selectedId }]"
+          @click="selectTeam(team.id)"
+        >
+          <strong>{{ team.name }}</strong>
+          <span>{{ team.scope.kind === 'tenant' ? `tenant: ${team.scope.tenantId}` : 'owner' }} · {{ team.capabilities.length }} capabilities</span>
+        </button>
+        <p v-if="teams.length === 0" class="muted">还没有 TeamGroup。</p>
+
+        <form class="team-create" @submit.prevent="createTeam">
+          <h3>新建 TeamGroup</h3>
+          <input v-model="teamName" placeholder="例如 Project Alpha" />
+          <input v-model="teamDescription" placeholder="描述（可选）" />
+          <select v-model="teamScope">
+            <option value="owner">Owner scope</option>
+            <option value="tenant">Tenant scope</option>
+          </select>
+          <input v-if="teamScope === 'tenant'" v-model="teamTenantId" placeholder="tenantId" />
+          <button class="primary" :disabled="teamName.trim() === ''">创建 TeamGroup</button>
+        </form>
+      </aside>
+
+      <div class="team-body">
+        <p v-if="error" class="error-text">{{ error }}</p>
+        <p v-if="notice" class="success-text">{{ notice }}</p>
+
+        <template v-if="selectedTeam">
+          <article class="card">
+            <div class="team-head">
+              <div>
+                <h2>{{ selectedTeam.name }}</h2>
+                <p class="muted">{{ selectedTeam.description || '无描述' }}</p>
+              </div>
+              <span class="pill succeeded">team</span>
+            </div>
+
+            <h3>成员</h3>
+            <div class="member-grid">
+              <div v-for="member in members" :key="member.agentId" class="member-card">
+                <div>
+                  <strong>{{ agentLabel(member.agentId) }}</strong>
+                  <span class="pill pill-muted">{{ roleLabel(member.agentId) }}</span>
+                </div>
+                <code>{{ member.agentId }}</code>
+                <button class="secondary small" :disabled="memberBusy !== ''" @click="removeMember(member.agentId)">移出</button>
+              </div>
+            </div>
+
+            <div class="inline-form">
+              <select v-model="memberAgentId">
+                <option value="">选择 Agent</option>
+                <option v-for="agent in availableAgents" :key="agent.id" :value="agent.id">
+                  {{ agent.displayName }} · {{ agent.agentRole }}
+                </option>
+              </select>
+              <button class="secondary" :disabled="memberAgentId === '' || memberBusy !== ''" @click="addMember">
+                加入 TeamGroup
+              </button>
+            </div>
+          </article>
+
+          <article class="card">
+            <h3>发送协作消息</h3>
+            <p class="muted small-note">
+              消息会落入接收 Agent 的持久 mailbox；接收方需要活跃 session，否则会被 skipped。
+              同一 TeamGroup 不允许 Worker→Worker。
+            </p>
+            <div class="coordination-form">
+              <label>
+                Sender
+                <select v-model="senderAgentId">
+                  <option v-for="agent in memberAgents" :key="agent.id" :value="agent.id">
+                    {{ agent.displayName }} · {{ roleLabel(agent.id) }}
+                  </option>
+                </select>
+              </label>
+              <label>
+                Target
+                <select v-model="targetKind">
+                  <option value="group">整个 TeamGroup</option>
+                  <option value="agent">指定 Agent</option>
+                </select>
+              </label>
+              <label v-if="targetKind === 'agent'">
+                Recipient
+                <select v-model="targetAgentId">
+                  <option value="">选择成员</option>
+                  <option v-for="agent in targetAgents" :key="agent.id" :value="agent.id">
+                    {{ agent.displayName }} · {{ roleLabel(agent.id) }}
+                  </option>
+                </select>
+              </label>
+              <label>
+                Kind
+                <select v-model="coordinationKind">
+                  <option value="coordination.notice">coordination.notice</option>
+                  <option value="coordination.request">coordination.request</option>
+                  <option value="coordination.response">coordination.response</option>
+                </select>
+              </label>
+              <label>
+                Priority
+                <select v-model="priority">
+                  <option value="normal">normal</option>
+                  <option value="high">high</option>
+                  <option value="urgent">urgent</option>
+                </select>
+              </label>
+              <textarea v-model="coordinationText" rows="4" placeholder="输入协作消息。任务分派和任务报告仍应走 Task/Report 流程。" />
+              <button class="primary" :disabled="!canSend || sendBusy" @click="send">
+                {{ sendBusy ? '发送中…' : '发送 coordination' }}
+              </button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="team-head">
+              <div>
+                <h3>协作消息时间线</h3>
+                <p class="muted small-note">按 recipientGroupId 读取；最多显示最近 100 条。</p>
+              </div>
+              <button class="secondary" :disabled="loading" @click="refreshSelected">刷新消息</button>
+            </div>
+            <div v-if="messages.length === 0" class="muted">暂无 TeamGroup 协作消息。</div>
+            <ol v-else class="message-list">
+              <li v-for="message in messages" :key="message.id">
+                <div class="message-head">
+                  <strong>{{ message.kind }}</strong>
+                  <span class="pill pill-muted">{{ message.state }}</span>
+                  <span class="muted small-note">{{ formatTime(message.createdAt) }}</span>
+                </div>
+                <p>{{ messageSummary(message) }}</p>
+                <small class="muted">
+                  {{ agentLabel(message.senderAgentId) }} → {{ agentLabel(message.recipientAgentId) }}
+                  · {{ message.priority }}
+                </small>
+              </li>
+            </ol>
+          </article>
+        </template>
+        <article v-else class="card">
+          <h2>选择或创建一个 TeamGroup</h2>
+          <p class="muted">TeamGroup 用于同组 Secretary/Worker 协作；Task 调度仍使用 WorkerGroup 或指定 Agent。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.teams-page { display: block; }
+.team-shell { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.team-list { display: flex; flex-direction: column; gap: 10px; }
+.team-list-head, .team-head, .inline-form, .message-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.team-list-item { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 12px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; color: inherit; cursor: pointer; }
+.team-list-item.active { border-color: #38bdf8; background: #0b2535; }
+.team-list-item span { color: #94a3b8; font-size: 12px; }
+.team-create { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid #334155; }
+.team-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.member-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 10px 0; }
+.member-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
+.member-card > div { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.member-card code { overflow-wrap: anywhere; color: #94a3b8; font-size: 12px; }
+.member-card .small { align-self: flex-start; }
+.inline-form { justify-content: flex-start; margin-top: 10px; }
+.coordination-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.coordination-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #cbd5e1; }
+.coordination-form textarea { grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; }
+.coordination-form button { grid-column: 1 / -1; justify-self: start; }
+.message-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.message-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
+.message-list p { margin: 6px 0; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .team-shell { grid-template-columns: 1fr; }
+  .coordination-form { grid-template-columns: 1fr; }
+  .coordination-form textarea, .coordination-form button { grid-column: auto; }
+}
+</style>

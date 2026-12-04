@@ -1,7 +1,11 @@
 /** Core gateway.v1 API domain: topics, tasks, sessions, agents, schedules, artifacts. */
 
 import type {
+  AddAgentGroupMemberRequest,
   AgentDiagnosticsView,
+  AgentGroupMemberView,
+  AgentGroupView,
+  CreateAgentGroupRequest,
   AgentInstanceView,
   AgentRuntimeStatus,
   AgentSessionView,
@@ -31,6 +35,7 @@ import type {
   TaskDetailView,
   TopicDetailView,
   TopicSummaryView,
+  UpdateAgentGroupRequest,
   UpdateAgentRegistrationRequest,
   UpdateScheduleRequest,
   UpdateTopicRequest,
@@ -265,4 +270,28 @@ export async function loadCommunications(query: CommunicationListQuery = {}, sig
 
 export async function sendCoordination(input: SendCoordinationRequest): Promise<SendCoordinationResult> {
   return await mutateResult<SendCoordinationResult>('POST', '/v1/coordinations', input)
+}
+
+export async function loadAgentGroups(signal?: AbortSignal): Promise<readonly AgentGroupView[]> {
+  return await getResult<readonly AgentGroupView[]>('/v1/agent-groups', signal)
+}
+
+export async function createAgentGroup(input: CreateAgentGroupRequest): Promise<AgentGroupView> {
+  return await mutateResult<AgentGroupView>('POST', '/v1/agent-groups', input)
+}
+
+export async function updateAgentGroup(groupId: string, input: UpdateAgentGroupRequest): Promise<AgentGroupView> {
+  return await mutateResult<AgentGroupView>('PATCH', `/v1/agent-groups/${encodeURIComponent(groupId)}`, input)
+}
+
+export async function loadAgentGroupMembers(groupId: string, signal?: AbortSignal): Promise<readonly AgentGroupMemberView[]> {
+  return await getResult<readonly AgentGroupMemberView[]>(`/v1/agent-groups/${encodeURIComponent(groupId)}/members`, signal)
+}
+
+export async function addAgentGroupMember(groupId: string, input: AddAgentGroupMemberRequest): Promise<AgentGroupMemberView> {
+  return await mutateResult<AgentGroupMemberView>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/members`, input)
+}
+
+export async function removeAgentGroupMember(groupId: string, agentId: string): Promise<{ readonly removed: true }> {
+  return await mutateResult<{ readonly removed: true }>('DELETE', `/v1/agent-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(agentId)}`)
 }

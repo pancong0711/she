@@ -354,3 +354,33 @@ Vitest              ✓ 85 files / 427 tests
 - SecretaryGroup/TeamGroup notice UI；
 - 跨 TeamGroup 通信仍保持禁止；
 - 公共 Worker 池暂缓，先稳定私有 TeamGroup 协作。
+
+### 2026-12-04：PWA TeamGroup 管理页
+
+已完成：
+
+- PWA 新增 Teams 导航与 `TeamsPage.vue`；
+- TeamGroup 创建（owner/tenant scope）；
+- TeamGroup 成员管理：
+  - 只展示 Secretary/Worker Agent；
+  - 防重复加入；
+  - 显示角色与 Agent ID；
+  - 移出成员；
+- 同组 coordination 发送表单：
+  - Sender；
+  - 整个 TeamGroup 或指定 Agent；
+  - request/response/notice；
+  - priority；
+  - Worker sender 的 direct target 只显示 Secretary；
+- TeamGroup 消息时间线：
+  - 按 `recipientGroupId` 查询最近 100 条；
+  - 显示 kind、state、sender/recipient、priority、摘要和时间；
+- `CommunicationRepository.list` 增加 `recipientGroupId` 过滤；
+- PWA API 增加 AgentGroup CRUD/成员 API 与 sendCoordination。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+```
