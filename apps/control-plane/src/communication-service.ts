@@ -39,6 +39,34 @@ export class CommunicationService {
     return await this.deps.communications.list(input)
   }
 
+  async get(id: CommunicationId): Promise<CommunicationMessage | undefined> {
+    return await this.deps.communications.get(id)
+  }
+
+  /**
+   * Manual retry for a terminal inbox message after the operator has repaired
+   * the recipient/session. It resets the delivery attempt budget but never
+   * changes the message id, correlation or idempotency key.
+   */
+  async retry(id: CommunicationId): Promise<CommunicationMessage> {
+    const message = await this.requireMessage(id)
+    if (message.state !== 'dead-letter' && message.state !== 'failed') {
+      throw sheError('conflict', `communication ${id} is ${message.state}, not retryable`)
+    }
+    const next: CommunicationMessage = {
+      ...message,
+      state: 'queued',
+      attempt: 0,
+    }
+    delete (next as { lastError?: string }).lastError
+    delete (next as { claimedAt?: number }).claimedAt
+    delete (next as { deliveredAt?: number }).deliveredAt
+    delete (next as { ackedAt?: number }).ackedAt
+    await this.deps.communications.save(next)
+    await this.appendEvent(next, 'communication.requeued')
+    return next
+  }
+
   async requeueStaleClaims(olderThanMs: number): Promise<readonly CommunicationMessage[]> {
     if (!Number.isFinite(olderThanMs) || olderThanMs < 1) throw sheError('invalid_request', 'olderThanMs must be positive')
     const now = this.deps.clock.now()

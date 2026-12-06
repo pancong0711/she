@@ -32,6 +32,7 @@ import type {
   SessionTranscriptView,
   SubmitTaskRequest,
   ClarifyTaskRequest,
+  CommunicationMessageDetailView,
   CommunicationMessageView,
   SubmitTaskResponse,
   TaskDetailView,
@@ -43,7 +44,7 @@ import type {
   UpdateTopicRequest,
 } from '@she/protocol'
 import { apiBase, getJson, getResult, mutateResult } from './http.js'
-export type { CommunicationMessageView } from '@she/protocol'
+export type { CommunicationMessageDetailView, CommunicationMessageView } from '@she/protocol'
 
 export interface SnapshotResult {
   readonly health: GatewayHealth
@@ -268,6 +269,14 @@ export async function loadCommunications(query: CommunicationListQuery = {}, sig
   if (query.state !== undefined) params.set('state', query.state)
   if (query.limit !== undefined) params.set('limit', String(query.limit))
   return await getResult<readonly CommunicationMessageView[]>(`/v1/communications${params.size === 0 ? '' : `?${params.toString()}`}`, signal)
+}
+
+export async function loadCommunication(communicationId: string, signal?: AbortSignal): Promise<CommunicationMessageDetailView> {
+  return await getResult<CommunicationMessageDetailView>(`/v1/communications/${encodeURIComponent(communicationId)}`, signal)
+}
+
+export async function retryCommunication(communicationId: string): Promise<CommunicationMessageView> {
+  return await mutateResult<CommunicationMessageView>('POST', `/v1/communications/${encodeURIComponent(communicationId)}/requeue`, {})
 }
 
 export async function sendCoordination(input: SendCoordinationRequest): Promise<SendCoordinationResult> {

@@ -1,8 +1,9 @@
 /** Communication Log read and delivery lifecycle API. */
 
 import { sheError } from '@she/protocol'
-import type { CommunicationMessageView } from '@she/protocol'
+import type { CommunicationMessageDetailView, CommunicationMessageView } from '@she/protocol'
 import type { CommunicationMessage } from '@she/core'
+import { communicationDetailView, communicationView } from '../communication-view.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
 
@@ -17,31 +18,12 @@ export interface CommunicationListQueryView {
 
 export interface CommunicationRouteHandlers {
   list(query: CommunicationListQueryView): Promise<readonly CommunicationMessageView[]> | readonly CommunicationMessageView[]
+  get(id: string): Promise<CommunicationMessageDetailView | undefined>
   claim(input: { readonly recipientAgentId: string; readonly limit: number }): Promise<readonly CommunicationMessage[]>
   deliver(id: string): Promise<CommunicationMessage>
   ack(id: string): Promise<CommunicationMessage>
   fail(id: string, input: { readonly error: string; readonly retryable?: boolean }): Promise<CommunicationMessage>
-}
-
-function communicationView(message: CommunicationMessage): CommunicationMessageView {
-  return {
-    id: message.id,
-    kind: message.kind,
-    deliveryClass: message.deliveryClass,
-    state: message.state,
-    priority: message.priority,
-    createdAt: message.createdAt,
-    ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
-    ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
-    ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
-    ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
-    ...(message.recipient.groupId === undefined ? {} : { recipientGroupId: message.recipient.groupId }),
-    ...(message.payload.type === 'text'
-      ? { summary: message.payload.text.slice(0, 500) }
-      : message.payload.type === 'task-report'
-        ? { summary: message.payload.summary.slice(0, 500) }
-        : { summary: JSON.stringify(message.payload.json).slice(0, 500) }),
-  }
+  retry(id: string): Promise<CommunicationMessage>
 }
 
 function boundedLimit(raw: string | null, fallback: number): number | undefined {
@@ -84,6 +66,22 @@ export async function handleCommunicationRoutes(
     return true
   }
 
+  const detailMatch = /^\/v1\/communications\/([^/]+)$/.exec(url.pathname)
+  if (detailMatch !== null && request.method === 'GET') {
+    const id = decodeURIComponent(detailMatch[1] ?? '')
+    try {
+      const message = await handlers.get(id)
+      if (message === undefined) {
+        jsonWrite(response, 404, resultErr(sheError('not_found', `communication not found: ${id}`)))
+      } else {
+        jsonWrite(response, 200, resultOk(message))
+      }
+    } catch (error) {
+      jsonWrite(response, 409, resultErr(sheError('conflict', error instanceof Error ? error.message : String(error))))
+    }
+    return true
+  }
+
   if (url.pathname === '/v1/communications/claim' && request.method === 'POST') {
     const body = await readJson() as unknown
     if (typeof body !== 'object' || body === null || Array.isArray(body)
@@ -99,11 +97,13 @@ export async function handleCommunicationRoutes(
     return true
   }
 
-  const actionMatch = /^\/v1\/communications\/([^/]+)\/(deliver|ack|fail)$/.exec(url.pathname)
+  const actionMatch = /^\/v1\/communications\/([^/]+)\/(deliver|ack|fail|requeue)$/.exec(url.pathname)
   if (actionMatch !== null && request.method === 'POST') {
     const id = decodeURIComponent(actionMatch[1] ?? '')
     try {
-      if (actionMatch[2] === 'fail') {
+      if (actionMatch[2] === 'requeue') {
+        jsonWrite(response, 200, resultOk(communicationView(await handlers.retry(id))))
+      } else if (actionMatch[2] === 'fail') {
         const body = await readJson() as unknown
         const error = typeof (body as { error?: unknown })?.error === 'string' ? (body as { error: string }).error.trim() : ''
         if (error === '') {

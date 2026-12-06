@@ -27,6 +27,7 @@ import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-rou
 import { loadConnectorRegistry, parseConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
 import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute } from './connector-routing.js'
 import { CommunicationService } from './communication-service.js'
+import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
@@ -833,29 +834,17 @@ async function main(): Promise<void> {
           ...(query.topicId === undefined ? {} : { topicId: query.topicId }),
           ...(query.state === undefined ? {} : { state: query.state as import('@she/core').CommunicationDeliveryState }),
         })
-        return rows.map(message => ({
-          id: message.id,
-          kind: message.kind,
-          deliveryClass: message.deliveryClass,
-          state: message.state,
-          priority: message.priority,
-          createdAt: message.createdAt,
-          ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
-          ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
-          ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
-          ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
-          ...(message.recipient.groupId === undefined ? {} : { recipientGroupId: message.recipient.groupId }),
-          ...(message.payload.type === 'text'
-            ? { summary: message.payload.text.slice(0, 500) }
-            : message.payload.type === 'task-report'
-              ? { summary: message.payload.summary.slice(0, 500) }
-              : { summary: JSON.stringify(message.payload.json).slice(0, 500) }),
-        }))
+        return rows.map(communicationView)
+      },
+      get: async id => {
+        const message = await communicationService.get(id)
+        return message === undefined ? undefined : communicationDetailView(message)
       },
       claim: async input => await communicationService.claim(input.recipientAgentId, input.limit),
       deliver: async id => await communicationService.deliver(id),
       ack: async id => await communicationService.ack(id),
       fail: async (id, input) => await communicationService.fail(id, input),
+      retry: async id => await communicationService.retry(id),
     },
     agentTasks,
     coordinations: {

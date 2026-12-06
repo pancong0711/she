@@ -64,6 +64,38 @@ describe('CommunicationService', () => {
     expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.requeued')
   })
 
+
+  it('reads full message detail and manually retries a terminal dead-letter', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    const clock = new SystemClock()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await communications.save(message('comm-dead', {
+      state: 'dead-letter',
+      attempt: 3,
+      lastError: 'recipient session missing',
+      claimedAt: 1_100,
+      deliveredAt: 1_200,
+      ackedAt: 1_300,
+    }))
+
+    expect(await service.get('comm-dead')).toMatchObject({
+      id: 'comm-dead',
+      state: 'dead-letter',
+      attempt: 3,
+      lastError: 'recipient session missing',
+    })
+    const retried = await service.retry('comm-dead')
+    expect(retried).toMatchObject({ id: 'comm-dead', state: 'queued', attempt: 0 })
+    expect(retried.lastError).toBeUndefined()
+    expect(retried.claimedAt).toBeUndefined()
+    expect(retried.deliveredAt).toBeUndefined()
+    expect(retried.ackedAt).toBeUndefined()
+    await expect(service.retry('comm-dead')).rejects.toMatchObject({ code: 'conflict' })
+    expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.requeued')
+  })
+
   it('fails retryably or moves to dead-letter after max attempts', async () => {
     const communications = new InMemoryCommunicationRepository()
     const events = new InMemoryEventStore()

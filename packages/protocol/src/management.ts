@@ -178,6 +178,18 @@ export interface AgentInstanceView {
 }
 
 /** Submit a task to an explicit agent/session target. */
+export type CommunicationActorRoleView = 'user' | 'secretary' | 'worker' | 'system'
+
+export type CommunicationPayloadView =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'structured'; readonly json: Readonly<Record<string, unknown>> }
+  | {
+      readonly type: 'task-report'
+      readonly reportKind: string
+      readonly summary: string
+      readonly artifactIds?: readonly string[]
+    }
+
 export interface CommunicationMessageView {
   readonly id: string
   readonly kind: string
@@ -191,6 +203,32 @@ export interface CommunicationMessageView {
   readonly recipientAgentId?: string
   readonly recipientGroupId?: string
   readonly summary?: string
+  readonly attempt: number
+  readonly lastError?: string
+  readonly expiresAt?: number
+  readonly deliveredAt?: number
+  readonly ackedAt?: number
+}
+
+/** Full Communication Log item for inbox / coordination message inspection. */
+export interface CommunicationMessageDetailView extends CommunicationMessageView {
+  readonly schema: 1
+  readonly idempotencyKey: string
+  readonly senderRole: CommunicationActorRoleView
+  readonly recipientRole: CommunicationActorRoleView
+  readonly senderSessionId?: string
+  readonly recipientSessionId?: string
+  readonly senderPrincipalId?: string
+  readonly ownerId?: string
+  readonly tenantId?: string
+  readonly claimedAt?: number
+  readonly correlation: {
+    readonly threadId?: string
+    readonly taskId?: string
+    readonly topicId?: string
+    readonly parentMessageId?: string
+  }
+  readonly payload: CommunicationPayloadView
 }
 
 export interface ConnectorInstanceView {

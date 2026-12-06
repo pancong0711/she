@@ -11,12 +11,12 @@ import type {
 } from '@she/core'
 import type {
   AgentInstanceView,
-  CommunicationMessageView,
   CoordinationSkippedRecipientView,
   SendCoordinationRequest,
   SendCoordinationResult,
 } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
+import { communicationView } from './communication-view.js'
 
 export interface CoordinationServiceDeps {
   readonly clock: Clock
@@ -32,27 +32,6 @@ export interface CoordinationServiceDeps {
 interface ResolvedRecipient {
   readonly agent: AgentInstanceView
   readonly sessionId?: string
-}
-
-function communicationView(message: CommunicationMessage): CommunicationMessageView {
-  return {
-    id: message.id,
-    kind: message.kind,
-    deliveryClass: message.deliveryClass,
-    state: message.state,
-    priority: message.priority,
-    createdAt: message.createdAt,
-    ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
-    ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
-    ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
-    ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
-    ...(message.recipient.groupId === undefined ? {} : { recipientGroupId: message.recipient.groupId }),
-    summary: message.payload.type === 'text'
-      ? message.payload.text.slice(0, 500)
-      : message.payload.type === 'task-report'
-        ? message.payload.summary.slice(0, 500)
-        : JSON.stringify(message.payload.json).slice(0, 500),
-  }
 }
 
 function actorRole(agent: AgentInstanceView): 'secretary' | 'worker' {

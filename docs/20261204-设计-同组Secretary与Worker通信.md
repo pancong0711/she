@@ -432,3 +432,45 @@ Vitest              ✓ 87 files / 447 tests
 - coordination 消息详情、状态筛选与失败重试入口；
 - TeamGroup 与 Topic 的关联；
 - 跨 TeamGroup 通信继续显式禁止。
+
+
+### 2026-12-04：coordination 消息详情、筛选与失败重试
+
+已完成：
+
+- `GET /v1/communications/:id`：
+  - 返回完整 coordination / mailbox 消息详情；
+  - 包含 sender/recipient role、session、TeamGroup、thread、idempotencyKey；
+  - 包含 attempt、lastError、claimedAt/deliveredAt/ackedAt、expiresAt；
+  - 返回完整 payload（text / structured / task-report），列表接口继续只返回 500 字摘要；
+- 列表投影补齐 delivery 诊断字段：
+  - attempt；
+  - lastError；
+  - deliveredAt / ackedAt；
+  - expiresAt；
+- `POST /v1/communications/:id/requeue`：
+  - 仅允许 `dead-letter` / `failed` 终态消息人工重试；
+  - 重试保持 message id、correlation、idempotencyKey 不变；
+  - 重置 attempt=0，清除 lastError/claimedAt/deliveredAt/ackedAt；
+  - 记录 `communication.requeued` 审计事件；
+  - 不直接调用 Agent，仍由 CommunicationDeliveryWorker 正常 claim/deliver；
+- PWA Teams 消息时间线：
+  - 支持按 queued/claimed/delivered/acked/failed/expired/dead-letter 筛选；
+  - 消息列表显示 attempt 与 lastError；
+  - 可展开完整消息详情；
+  - dead-letter / failed 消息提供“重新入队”按钮；
+- 新增 Communication view 投影测试与手动重试服务测试。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 88 files / 449 tests
+```
+
+下一步建议：
+
+- TeamGroup 与 Topic 关联，明确协作消息默认 topic/session 解析边界；
+- 对 archived TeamGroup 的历史消息保留与 UI 只读策略做浏览器级验证；
+- 跨 TeamGroup 通信继续保持显式禁止。
