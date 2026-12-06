@@ -4,6 +4,12 @@ All notable changes to SHE are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed companion-managed connector restart loops on `EADDRINUSE` in companion 0.8.10: before spawning, companion now probes the connector status endpoint, reclaims a stale same-connector process holding the loopback port, and fails closed with a clear conflict when another connector or process owns the port. This prevents repeated 2-second restarts when an orphaned DingTalk gateway still listens on `127.0.0.1:9190`.
+
+- Pinned feishu4dsh connector upgraded to 0.26.3 with DingTalk durable inbound spool/ACK ordering, per-conversation FIFO, TTL-bounded sessionWebhook targets, send retries/long-text splitting, enterprise-robot file delivery with Markdown→DOCX conversion, and Node HTTPS + curl fallback for text replies with expanded network cause diagnostics. Companion 0.8.9 embeds the new connector.
+
 ### Added
 
 - Added AgentGroup and public worker grant foundations: secretary/worker groups, role-checked membership, single scheduling group per worker, shared public worker pools, explicit worker grants, SQLite v11 persistence, control-plane management APIs, and audit events. Task routing and public-pool execution remain follow-up slices.

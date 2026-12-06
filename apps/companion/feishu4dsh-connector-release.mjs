@@ -71,6 +71,72 @@ function pinnedAsset(input) {
  * release asset. Both are verified against the same SHA-256 before use.
  */
 export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
+  '0.26.3': Object.freeze({
+    version: '0.26.3',
+    tag: 'connector-v0.26.3',
+    assets: Object.freeze([
+      pinnedAsset({
+        version: '0.26.3',
+        id: 'connector',
+        packageName: 'feishu4dsh',
+        fileName: 'feishu4dsh-0.26.3.tgz',
+        fallbackUrl: `${FEISHU4DSH_RELEASE_BASE}/connector-v0.26.3/feishu4dsh-0.26.3.tgz`,
+        sha256: '6f007bd0b09d432d0466aff080ba358080ce523d4fbc66849edc05018008c1b8',
+      }),
+      pinnedAsset({
+        version: '0.26.3',
+        id: 'she-client',
+        packageName: '@she/client',
+        fileName: 'she-client-0.1.3.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.3-packages.1/she-client-0.1.3.tgz`,
+        sha256: '6cf01e920763bf07f31aa2b67aece00d594365ab41430c65b4887d2cc075134e',
+      }),
+      pinnedAsset({
+        version: '0.26.3',
+        id: 'she-protocol',
+        packageName: '@she/protocol',
+        fileName: 'she-protocol-0.1.2.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.2-packages.1/she-protocol-0.1.2.tgz`,
+        sha256: 'b698b6d2c887d372533c10d2752f1b2aed684ef281d8b7ed1a89c45e9251babe',
+      }),
+    ]),
+    npmDependencies: Object.freeze([
+      Object.freeze({ name: 'dingtalk-stream', version: '2.1.6-beta.1' }),
+    ]),
+  }),
+  '0.26.2': Object.freeze({
+    version: '0.26.2',
+    tag: 'connector-v0.26.2',
+    assets: Object.freeze([
+      pinnedAsset({
+        version: '0.26.2',
+        id: 'connector',
+        packageName: 'feishu4dsh',
+        fileName: 'feishu4dsh-0.26.2.tgz',
+        fallbackUrl: `${FEISHU4DSH_RELEASE_BASE}/connector-v0.26.2/feishu4dsh-0.26.2.tgz`,
+        sha256: '7b850266692baa031436aae93c6508f3d09fd3af71d9e6c3606545b57a088feb',
+      }),
+      pinnedAsset({
+        version: '0.26.2',
+        id: 'she-client',
+        packageName: '@she/client',
+        fileName: 'she-client-0.1.3.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.3-packages.1/she-client-0.1.3.tgz`,
+        sha256: '6cf01e920763bf07f31aa2b67aece00d594365ab41430c65b4887d2cc075134e',
+      }),
+      pinnedAsset({
+        version: '0.26.2',
+        id: 'she-protocol',
+        packageName: '@she/protocol',
+        fileName: 'she-protocol-0.1.2.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.2-packages.1/she-protocol-0.1.2.tgz`,
+        sha256: 'b698b6d2c887d372533c10d2752f1b2aed684ef281d8b7ed1a89c45e9251babe',
+      }),
+    ]),
+    npmDependencies: Object.freeze([
+      Object.freeze({ name: 'dingtalk-stream', version: '2.1.6-beta.1' }),
+    ]),
+  }),
   '0.26.0': Object.freeze({
     version: '0.26.0',
     tag: 'connector-v0.26.0',
@@ -140,7 +206,7 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
 })
 
 export const SHE_CONNECTOR_CLIENT_VERSION = '0.1.3'
-export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.26.0'
+export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.26.3'
 export const DEFAULT_FEISHU4DSH_CONNECTOR_VERSION = LATEST_FEISHU4DSH_CONNECTOR_VERSION
 
 function compareConnectorVersions(left, right) {

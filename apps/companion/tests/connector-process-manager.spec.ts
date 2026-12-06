@@ -22,7 +22,7 @@ class FakeChild extends EventEmitter {
   }
 }
 
-async function registry() {
+async function registry(statusEndpoint) {
   const dir = await mkdtemp(join(tmpdir(), 'she-connector-process-'))
   cleanup.push(async () => rm(dir, { recursive: true, force: true }))
   const envFile = join(dir, 'connector.env')
@@ -33,6 +33,7 @@ async function registry() {
     schema: 1,
     connectors: [{
       id: 'feishu-owner', channel: 'feishu', label: 'Owner', processMode: 'companion-managed',
+      ...(statusEndpoint === undefined ? {} : { statusEndpoint }),
       envFile, restartPolicy: 'on-failure', restartDelayMs: 1_000, capabilities: ['text.inbound'], enabled: true,
     }],
   }))
@@ -89,6 +90,81 @@ describe('ConnectorProcessManager', () => {
     children[1].emit('exit', 1, null)
     await new Promise(resolvePromise => setImmediate(resolvePromise))
     expect(calls).toHaveLength(2)
+  })
+
+  it('reclaims a stale same-connector process holding the status port', async () => {
+    const endpoint = 'http://127.0.0.1:9190/status'
+    const { path } = await registry(endpoint)
+    const child = new FakeChild()
+    const signals = []
+    let portChecks = 0
+    const manager = new ConnectorProcessManager({
+      registryPath: path,
+      spawnImpl: () => child,
+      probeStatus: async () => ({
+        connectorInfo: { id: 'feishu-owner' },
+        process: { pid: 4321 },
+      }),
+      portAvailable: async () => {
+        portChecks += 1
+        return portChecks > 1
+      },
+      killImpl: (pid, signal) => { signals.push({ pid, signal }) },
+      now: () => Date.now(),
+    })
+    await expect(manager.start('feishu-owner')).resolves.toMatchObject({ running: true, pid: 1234 })
+    expect(signals).toEqual([{ pid: 4321, signal: 'SIGTERM' }])
+    await manager.stop('feishu-owner')
+  })
+
+  it('fails closed without spawning when the status port is owned by another connector', async () => {
+    const endpoint = 'http://127.0.0.1:9190/status'
+    const { path } = await registry(endpoint)
+    let spawns = 0
+    const manager = new ConnectorProcessManager({
+      registryPath: path,
+      spawnImpl: () => { spawns += 1; return new FakeChild() },
+      probeStatus: async () => ({
+        connectorInfo: { id: 'dingtalk-other' },
+        process: { pid: 9876 },
+      }),
+      portAvailable: async () => false,
+    })
+    await expect(manager.start('feishu-owner')).rejects.toThrow(/status port 9190 is already in use by connector "dingtalk-other"/)
+    expect(spawns).toBe(0)
+    expect(manager.status('feishu-owner').lastError).toContain('status port 9190')
+  })
+
+  it('does not enter a tight restart loop when a permanent port conflict remains', async () => {
+    const endpoint = 'http://127.0.0.1:9190/status'
+    const { path } = await registry(endpoint)
+    const children = [new FakeChild()]
+    let spawns = 0
+    let conflict = false
+    const manager = new ConnectorProcessManager({
+      registryPath: path,
+      spawnImpl: () => {
+        spawns += 1
+        const child = children[spawns - 1]
+        if (child === undefined) throw new Error('unexpected spawn')
+        return child
+      },
+      probeStatus: async () => conflict
+        ? { connectorInfo: { id: 'dingtalk-other' }, process: { pid: 9876 } }
+        : undefined,
+      portAvailable: async () => !conflict,
+      setTimeoutImpl: fn => { fn(); return { unref() {} } },
+      clearTimeoutImpl: () => undefined,
+    })
+    await manager.start('feishu-owner')
+    conflict = true
+    children[0].emit('exit', 1, null)
+    for (let index = 0; index < 100 && !(manager.status('feishu-owner').lastError ?? '').includes('status port 9190'); index += 1) {
+      await new Promise(resolvePromise => setTimeout(resolvePromise, 5))
+    }
+    expect(spawns).toBe(1)
+    expect(manager.status('feishu-owner').running).toBe(false)
+    expect(manager.status('feishu-owner').lastError).toContain('status port 9190')
   })
 
   it('rejects external connectors and insecure env files', async () => {
