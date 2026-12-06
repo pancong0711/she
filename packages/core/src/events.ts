@@ -178,11 +178,15 @@ export interface AgentGroupChangedPayload {
   readonly groupId: string
   readonly kind: string
   readonly changedFields: readonly string[]
+  readonly actorId?: string
+  readonly enabled?: boolean
+  readonly reason?: string
 }
 
 export interface AgentGroupMemberChangedPayload {
   readonly groupId: string
   readonly agentId: string
+  readonly actorId?: string
 }
 
 export interface WorkerGrantChangedPayload {

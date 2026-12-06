@@ -26,6 +26,9 @@ interface AgentGroupRow {
   enabled: number
   scheduling_policy_json: string | null
   data_policy_json: string | null
+  archived_at: number | null
+  archived_by: string | null
+  archive_reason: string | null
   created_by: string
   created_at: number
   updated_at: number
@@ -78,6 +81,9 @@ function groupOf(row: AgentGroupRow): AgentGroup {
       ? {}
       : { schedulingPolicy: parseJson(row.scheduling_policy_json) as WorkerGroupSchedulingPolicy }),
     ...(row.data_policy_json === null ? {} : { dataPolicy: parseJson(row.data_policy_json) as NonNullable<AgentGroup['dataPolicy']> }),
+    ...(row.archived_at === null ? {} : { archivedAt: row.archived_at }),
+    ...(row.archived_by === null ? {} : { archivedBy: row.archived_by }),
+    ...(row.archive_reason === null ? {} : { archiveReason: row.archive_reason }),
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -167,8 +173,9 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
       this.db.prepare(`
         INSERT INTO agent_groups (
           id, schema, name, description, kind, scope_kind, tenant_id, visibility,
-          capabilities_json, enabled, scheduling_policy_json, data_policy_json, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          capabilities_json, enabled, scheduling_policy_json, data_policy_json,
+          archived_at, archived_by, archive_reason, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           description = excluded.description,
@@ -180,6 +187,9 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
           enabled = excluded.enabled,
           scheduling_policy_json = excluded.scheduling_policy_json,
           data_policy_json = excluded.data_policy_json,
+          archived_at = excluded.archived_at,
+          archived_by = excluded.archived_by,
+          archive_reason = excluded.archive_reason,
           updated_at = excluded.updated_at
       `).run(
         group.id,
@@ -194,6 +204,9 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
         group.enabled ? 1 : 0,
         group.schedulingPolicy === undefined ? null : JSON.stringify(group.schedulingPolicy),
         group.dataPolicy === undefined ? null : JSON.stringify(group.dataPolicy),
+        group.archivedAt ?? null,
+        group.archivedBy ?? null,
+        group.archiveReason ?? null,
         group.createdBy,
         group.createdAt,
         group.updatedAt,

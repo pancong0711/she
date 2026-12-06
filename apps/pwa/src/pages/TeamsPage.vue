@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type {
+  AgentGroupAuditEventView,
   AgentGroupMemberView,
   AgentGroupView,
   AgentInstanceView,
@@ -9,12 +10,15 @@ import type {
 } from '@she/protocol'
 import {
   addAgentGroupMember,
+  archiveAgentGroup,
   createAgentGroup,
+  loadAgentGroupAudit,
   loadAgentGroupMembers,
   loadAgentGroups,
   loadAgentRegistry,
   loadCommunications,
   removeAgentGroupMember,
+  restoreAgentGroup,
   sendCoordination,
 } from '../api'
 
@@ -23,6 +27,7 @@ const teams = ref<readonly AgentGroupView[]>([])
 const agents = ref<readonly AgentInstanceView[]>([])
 const members = ref<readonly AgentGroupMemberView[]>([])
 const messages = ref<readonly CommunicationMessageView[]>([])
+const audit = ref<readonly AgentGroupAuditEventView[]>([])
 const selectedId = ref('')
 const loading = ref(false)
 const memberBusy = ref('')
@@ -40,8 +45,11 @@ const targetAgentId = ref('')
 const coordinationKind = ref<CoordinationKindView>('coordination.notice')
 const coordinationText = ref('')
 const priority = ref<'normal' | 'high' | 'urgent'>('normal')
+const archiveReason = ref('')
+const lifecycleBusy = ref(false)
 
 const selectedTeam = computed(() => teams.value.find(team => team.id === selectedId.value))
+const teamActive = computed(() => selectedTeam.value?.enabled === true && selectedTeam.value?.archivedAt === undefined)
 const memberAgentIds = computed(() => new Set(members.value.map(member => member.agentId)))
 const memberAgents = computed(() => members.value
   .map(member => agents.value.find(agent => agent.id === member.agentId))
@@ -58,6 +66,7 @@ const targetAgents = computed(() => memberAgents.value.filter(agent => {
 }))
 const canSend = computed(() =>
   selectedId.value !== ''
+  && teamActive.value
   && senderAgentId.value !== ''
   && coordinationText.value.trim() !== ''
   && (targetKind.value === 'group' || targetAgentId.value !== ''),
@@ -91,6 +100,16 @@ function messageSummary(message: CommunicationMessageView): string {
   return message.summary ?? message.kind
 }
 
+function auditLabel(event: AgentGroupAuditEventView): string {
+  if (event.type === 'agent_group.member_added') return `成员加入：${agentLabel(event.agentId)}`
+  if (event.type === 'agent_group.member_removed') return `成员移出：${agentLabel(event.agentId)}`
+  const fields = event.changedFields?.join(', ') ?? ''
+  if (event.changedFields?.includes('archived')) return `TeamGroup 已归档${event.reason ? `：${event.reason}` : ''}`
+  if (event.changedFields?.includes('restored')) return 'TeamGroup 已恢复'
+  if (event.changedFields?.includes('created')) return 'TeamGroup 已创建'
+  return `TeamGroup 配置变更${fields === '' ? '' : `：${fields}`}`
+}
+
 async function refreshTeams(): Promise<void> {
   loading.value = true
   error.value = ''
@@ -117,17 +136,20 @@ async function refreshSelected(): Promise<void> {
   if (selectedId.value === '') {
     members.value = []
     messages.value = []
+    audit.value = []
     return
   }
   loading.value = true
   error.value = ''
   try {
-    const [memberRows, messageRows] = await Promise.all([
+    const [memberRows, messageRows, auditRows] = await Promise.all([
       loadAgentGroupMembers(selectedId.value),
       loadCommunications({ recipientGroupId: selectedId.value, limit: 100 }),
+      loadAgentGroupAudit(selectedId.value, 100),
     ])
     members.value = memberRows
     messages.value = [...messageRows].sort((left, right) => right.createdAt - left.createdAt)
+    audit.value = auditRows
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -194,6 +216,44 @@ async function removeMember(agentId: string): Promise<void> {
   }
 }
 
+async function archiveTeam(): Promise<void> {
+  if (selectedId.value === '' || !teamActive.value) return
+  if (!window.confirm('归档后 TeamGroup 将停用并停止接收 coordination，确认继续？')) return
+  lifecycleBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const group = await archiveAgentGroup(selectedId.value, {
+      ...(archiveReason.value.trim() === '' ? {} : { reason: archiveReason.value.trim() }),
+    })
+    archiveReason.value = ''
+    teams.value = teams.value.map(item => item.id === group.id ? group : item)
+    await refreshSelected()
+    notice.value = 'TeamGroup 已归档并停用。'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    lifecycleBusy.value = false
+  }
+}
+
+async function restoreTeam(): Promise<void> {
+  if (selectedId.value === '') return
+  lifecycleBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const group = await restoreAgentGroup(selectedId.value)
+    teams.value = teams.value.map(item => item.id === group.id ? group : item)
+    await refreshSelected()
+    notice.value = 'TeamGroup 已恢复。'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    lifecycleBusy.value = false
+  }
+}
+
 async function send(): Promise<void> {
   if (!canSend.value || selectedId.value === '') return
   sendBusy.value = true
@@ -248,7 +308,12 @@ onMounted(async () => {
           @click="selectTeam(team.id)"
         >
           <strong>{{ team.name }}</strong>
-          <span>{{ team.scope.kind === 'tenant' ? `tenant: ${team.scope.tenantId}` : 'owner' }} · {{ team.capabilities.length }} capabilities</span>
+          <span>
+            {{ team.scope.kind === 'tenant' ? `tenant: ${team.scope.tenantId}` : 'owner' }}
+            · {{ team.capabilities.length }} capabilities
+            <template v-if="team.archivedAt !== undefined"> · archived</template>
+            <template v-else-if="!team.enabled"> · disabled</template>
+          </span>
         </button>
         <p v-if="teams.length === 0" class="muted">还没有 TeamGroup。</p>
 
@@ -276,7 +341,27 @@ onMounted(async () => {
                 <h2>{{ selectedTeam.name }}</h2>
                 <p class="muted">{{ selectedTeam.description || '无描述' }}</p>
               </div>
-              <span class="pill succeeded">team</span>
+              <span :class="['pill', teamActive ? 'succeeded' : 'pill-muted']">
+                {{ selectedTeam.archivedAt !== undefined ? 'archived' : selectedTeam.enabled ? 'active' : 'disabled' }}
+              </span>
+            </div>
+
+            <div class="team-lifecycle">
+              <template v-if="selectedTeam.archivedAt !== undefined || !selectedTeam.enabled">
+                <span class="muted small-note">
+                  <template v-if="selectedTeam.archivedAt !== undefined">
+                    归档于 {{ formatTime(selectedTeam.archivedAt) }}<template v-if="selectedTeam.archiveReason">：{{ selectedTeam.archiveReason }}</template>
+                  </template>
+                  <template v-else>TeamGroup 当前已停用。</template>
+                </span>
+                <button class="secondary" :disabled="lifecycleBusy" @click="restoreTeam">
+                  {{ selectedTeam.archivedAt !== undefined ? '恢复 TeamGroup' : '启用 TeamGroup' }}
+                </button>
+              </template>
+              <template v-else>
+                <input v-model="archiveReason" placeholder="归档原因（可选）" />
+                <button class="danger" :disabled="lifecycleBusy || !teamActive" @click="archiveTeam">归档并停用</button>
+              </template>
             </div>
 
             <h3>成员</h3>
@@ -382,6 +467,28 @@ onMounted(async () => {
               </li>
             </ol>
           </article>
+
+          <article class="card">
+            <div class="team-head">
+              <div>
+                <h3>Group 审计</h3>
+                <p class="muted small-note">创建、成员变化、归档/恢复与配置变更，最多显示最近 100 条。</p>
+              </div>
+              <button class="secondary" :disabled="loading" @click="refreshSelected">刷新审计</button>
+            </div>
+            <div v-if="audit.length === 0" class="muted">暂无审计事件。</div>
+            <ol v-else class="audit-list">
+              <li v-for="event in audit" :key="event.eventId">
+                <div class="message-head">
+                  <strong>{{ auditLabel(event) }}</strong>
+                  <span class="muted small-note">{{ formatTime(event.occurredAt) }}</span>
+                </div>
+                <small class="muted">
+                  {{ event.type }}<template v-if="event.actorId"> · by {{ event.actorId }}</template>
+                </small>
+              </li>
+            </ol>
+          </article>
         </template>
         <article v-else class="card">
           <h2>选择或创建一个 TeamGroup</h2>
@@ -412,8 +519,10 @@ onMounted(async () => {
 .coordination-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #cbd5e1; }
 .coordination-form textarea { grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; }
 .coordination-form button { grid-column: 1 / -1; justify-self: start; }
-.message-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
-.message-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
+.team-lifecycle { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
+.team-lifecycle input { flex: 1 1 220px; min-width: 0; }
+.message-list, .audit-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.message-list li, .audit-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
 .message-list p { margin: 6px 0; overflow-wrap: anywhere; }
 @media (max-width: 900px) {
   .team-shell { grid-template-columns: 1fr; }

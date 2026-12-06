@@ -3,8 +3,10 @@
 import type {
   AddAgentGroupMemberRequest,
   AgentDiagnosticsView,
+  AgentGroupAuditEventView,
   AgentGroupMemberView,
   AgentGroupView,
+  ArchiveAgentGroupRequest,
   CreateAgentGroupRequest,
   AgentInstanceView,
   AgentRuntimeStatus,
@@ -282,6 +284,18 @@ export async function createAgentGroup(input: CreateAgentGroupRequest): Promise<
 
 export async function updateAgentGroup(groupId: string, input: UpdateAgentGroupRequest): Promise<AgentGroupView> {
   return await mutateResult<AgentGroupView>('PATCH', `/v1/agent-groups/${encodeURIComponent(groupId)}`, input)
+}
+
+export async function archiveAgentGroup(groupId: string, input: ArchiveAgentGroupRequest = {}): Promise<AgentGroupView> {
+  return await mutateResult<AgentGroupView>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/archive`, input)
+}
+
+export async function restoreAgentGroup(groupId: string): Promise<AgentGroupView> {
+  return await mutateResult<AgentGroupView>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/restore`, {})
+}
+
+export async function loadAgentGroupAudit(groupId: string, limit = 100, signal?: AbortSignal): Promise<readonly AgentGroupAuditEventView[]> {
+  return await getResult<readonly AgentGroupAuditEventView[]>(`/v1/agent-groups/${encodeURIComponent(groupId)}/audit?limit=${String(limit)}`, signal)
 }
 
 export async function loadAgentGroupMembers(groupId: string, signal?: AbortSignal): Promise<readonly AgentGroupMemberView[]> {

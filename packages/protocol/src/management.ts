@@ -245,9 +245,29 @@ export interface AgentGroupView {
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView
   /** Data retention policy for worker groups. */
   readonly dataPolicy?: WorkerDataPolicyView
+  /** Set when a group is archived; archived groups are disabled and cannot accept new work. */
+  readonly archivedAt?: number
+  readonly archivedBy?: string
+  readonly archiveReason?: string
   readonly createdBy: string
   readonly createdAt: number
   readonly updatedAt: number
+}
+
+/** Immutable management audit item for one AgentGroup. */
+export interface AgentGroupAuditEventView {
+  readonly eventId: string
+  readonly type: string
+  readonly occurredAt: number
+  readonly actorId?: string
+  readonly changedFields?: readonly string[]
+  readonly agentId?: string
+  readonly enabled?: boolean
+  readonly reason?: string
+}
+
+export interface ArchiveAgentGroupRequest {
+  readonly reason?: string
 }
 
 export type WorkerDataModeView = 'ephemeral' | 'ttl' | 'persistent'

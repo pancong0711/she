@@ -15,8 +15,10 @@ import type {
 import { TopicManagementError } from '@she/control'
 import type {
   AddAgentGroupMemberRequest,
+  AgentGroupAuditEventView,
   AgentGroupMemberView,
   AgentGroupView,
+  ArchiveAgentGroupRequest,
   CreateAgentGroupRequest,
   CreateWorkerGrantRequest,
   UpdateAgentGroupRequest,
@@ -174,6 +176,9 @@ function groupView(group: AgentGroup): AgentGroupView {
     enabled: group.enabled,
     ...(group.schedulingPolicy === undefined ? {} : { schedulingPolicy: group.schedulingPolicy }),
     ...(group.dataPolicy === undefined ? {} : { dataPolicy: group.dataPolicy }),
+    ...(group.archivedAt === undefined ? {} : { archivedAt: group.archivedAt }),
+    ...(group.archivedBy === undefined ? {} : { archivedBy: group.archivedBy }),
+    ...(group.archiveReason === undefined ? {} : { archiveReason: group.archiveReason }),
     createdBy: group.createdBy,
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
@@ -252,11 +257,11 @@ export class AgentGroupService {
       updatedAt: now,
     }
     await this.deps.groups.save(group)
-    await this.appendGroupEvent(group, ['created'])
+    await this.appendGroupEvent(group, ['created'], group.createdBy)
     return groupView(group)
   }
 
-  async updateGroup(id: string, input: UpdateAgentGroupRequest): Promise<AgentGroupView> {
+  async updateGroup(id: string, input: UpdateAgentGroupRequest, updatedBy?: string): Promise<AgentGroupView> {
     const current = await this.deps.groups.get(id)
     if (current === undefined) throw new TopicManagementError('not_found', `agent group not found: ${id}`)
     const changed = Object.entries(input).filter(([, value]) => value !== undefined).map(([field]) => field).sort()
@@ -300,9 +305,87 @@ export class AgentGroupService {
     if (description === undefined) delete (next as { description?: string }).description
     if (schedulingPolicy === undefined) delete (next as { schedulingPolicy?: AgentGroup['schedulingPolicy'] }).schedulingPolicy
     if (dataPolicy === undefined) delete (next as { dataPolicy?: AgentGroup['dataPolicy'] }).dataPolicy
+    // Re-enabling a group through PATCH is also an implicit restore. Archived
+    // metadata must never survive into an enabled group.
+    if (next.enabled) {
+      delete (next as { archivedAt?: number }).archivedAt
+      delete (next as { archivedBy?: string }).archivedBy
+      delete (next as { archiveReason?: string }).archiveReason
+    }
     await this.deps.groups.save(next)
-    await this.appendGroupEvent(next, changed)
+    await this.appendGroupEvent(next, changed, updatedBy)
     return groupView(next)
+  }
+
+  /**
+   * Archive is a reversible soft-delete: it disables the group and records who
+   * archived it and why. Memberships and audit history are retained.
+   */
+  async archiveGroup(id: string, input: ArchiveAgentGroupRequest, archivedBy: string): Promise<AgentGroupView> {
+    const current = await this.deps.groups.get(id)
+    if (current === undefined) throw new TopicManagementError('not_found', `agent group not found: ${id}`)
+    if (current.archivedAt !== undefined) return groupView(current)
+    const now = this.deps.clock.now()
+    const reason = optionalText(input.reason, 'reason', 500)
+    const next: AgentGroup = {
+      ...current,
+      enabled: false,
+      archivedAt: now,
+      archivedBy: requiredText(archivedBy, 'archivedBy'),
+      ...(reason === undefined ? {} : { archiveReason: reason }),
+      updatedAt: now,
+    }
+    await this.deps.groups.save(next)
+    await this.appendGroupEvent(next, ['archived', 'enabled'], archivedBy, reason)
+    return groupView(next)
+  }
+
+  /** Restore clears archive metadata and re-enables the group. */
+  async restoreGroup(id: string, restoredBy: string): Promise<AgentGroupView> {
+    const current = await this.deps.groups.get(id)
+    if (current === undefined) throw new TopicManagementError('not_found', `agent group not found: ${id}`)
+    if (current.archivedAt === undefined && current.enabled) return groupView(current)
+    const next: AgentGroup = {
+      ...current,
+      enabled: true,
+      updatedAt: this.deps.clock.now(),
+    }
+    delete (next as { archivedAt?: number }).archivedAt
+    delete (next as { archivedBy?: string }).archivedBy
+    delete (next as { archiveReason?: string }).archiveReason
+    await this.deps.groups.save(next)
+    await this.appendGroupEvent(next, ['restored', 'enabled'], restoredBy)
+    return groupView(next)
+  }
+
+  async listAudit(id: string, limit = 100): Promise<readonly AgentGroupAuditEventView[]> {
+    if (await this.deps.groups.get(id) === undefined) throw new TopicManagementError('not_found', `agent group not found: ${id}`)
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new TopicManagementError('invalid_request', 'audit limit must be between 1 and 500')
+    }
+    const events = await this.deps.events.listByAggregate('agent_group', id, 500)
+    return events
+      .slice(-limit)
+      .reverse()
+      .map(item => {
+        const event = item.event
+        const payload = typeof event.payload === 'object' && event.payload !== null
+          ? event.payload as unknown as Record<string, unknown>
+          : {}
+        const changedFields = Array.isArray(payload.changedFields)
+          ? payload.changedFields.filter((value): value is string => typeof value === 'string')
+          : undefined
+        return {
+          eventId: event.eventId,
+          type: event.type,
+          occurredAt: event.occurredAt,
+          ...(typeof payload.actorId !== 'string' ? {} : { actorId: payload.actorId }),
+          ...(changedFields === undefined ? {} : { changedFields }),
+          ...(typeof payload.agentId !== 'string' ? {} : { agentId: payload.agentId }),
+          ...(typeof payload.enabled !== 'boolean' ? {} : { enabled: payload.enabled }),
+          ...(typeof payload.reason !== 'string' ? {} : { reason: payload.reason }),
+        }
+      })
   }
 
   async listMembers(groupId: string): Promise<readonly AgentGroupMemberView[]> {
@@ -354,12 +437,12 @@ export class AgentGroupService {
       aggregateId: groupId,
       type: 'agent_group.member_added',
       occurredAt: now,
-      payload: { groupId, agentId },
+      payload: { groupId, agentId, actorId: requiredText(addedBy, 'addedBy') },
     } satisfies SheDomainEvent])
     return memberView(member)
   }
 
-  async removeMember(groupId: string, agentId: string): Promise<boolean> {
+  async removeMember(groupId: string, agentId: string, removedBy?: string): Promise<boolean> {
     if (await this.deps.groups.get(groupId) === undefined) throw new TopicManagementError('not_found', `agent group not found: ${groupId}`)
     const removed = await this.deps.groups.deleteMember(groupId, agentId)
     if (removed) {
@@ -369,7 +452,7 @@ export class AgentGroupService {
         aggregateId: groupId,
         type: 'agent_group.member_removed',
         occurredAt: this.deps.clock.now(),
-        payload: { groupId, agentId },
+        payload: { groupId, agentId, ...(removedBy === undefined ? {} : { actorId: removedBy }) },
       } satisfies SheDomainEvent])
     }
     return removed
@@ -476,14 +559,26 @@ export class AgentGroupService {
     return grantView(next)
   }
 
-  private async appendGroupEvent(group: AgentGroup, changedFields: readonly string[]): Promise<void> {
+  private async appendGroupEvent(
+    group: AgentGroup,
+    changedFields: readonly string[],
+    actorId?: string,
+    reason?: string,
+  ): Promise<void> {
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'agent_group',
       aggregateId: group.id,
       type: 'agent_group.changed',
       occurredAt: this.deps.clock.now(),
-      payload: { groupId: group.id, kind: group.kind, changedFields },
+      payload: {
+        groupId: group.id,
+        kind: group.kind,
+        changedFields,
+        enabled: group.enabled,
+        ...(actorId === undefined ? {} : { actorId: requiredText(actorId, 'actorId') }),
+        ...(reason === undefined ? {} : { reason }),
+      },
     } satisfies SheDomainEvent])
   }
 

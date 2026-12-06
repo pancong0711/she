@@ -556,4 +556,15 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON communication_messages(recipient_group_id, created_at);
     `,
   },
+  {
+    version: 16,
+    name: 'agent group archive lifecycle',
+    sql: `
+      ALTER TABLE agent_groups ADD COLUMN archived_at INTEGER;
+      ALTER TABLE agent_groups ADD COLUMN archived_by TEXT;
+      ALTER TABLE agent_groups ADD COLUMN archive_reason TEXT;
+      CREATE INDEX IF NOT EXISTS idx_agent_groups_archived
+        ON agent_groups(archived_at, enabled);
+    `,
+  },
 ]

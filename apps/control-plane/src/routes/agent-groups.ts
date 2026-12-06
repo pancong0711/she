@@ -3,8 +3,10 @@
 import { sheError } from '@she/protocol'
 import type {
   AddAgentGroupMemberRequest,
+  AgentGroupAuditEventView,
   AgentGroupMemberView,
   AgentGroupView,
+  ArchiveAgentGroupRequest,
   CreateAgentGroupRequest,
   CreateWorkerGrantRequest,
   UpdateAgentGroupRequest,
@@ -21,6 +23,9 @@ export interface AgentGroupRouteHandlers {
   getGroup(groupId: string): Promise<AgentGroupView | undefined>
   createGroup(input: CreateAgentGroupRequest): Promise<AgentGroupView>
   updateGroup(groupId: string, input: UpdateAgentGroupRequest): Promise<AgentGroupView>
+  archiveGroup(groupId: string, input: ArchiveAgentGroupRequest): Promise<AgentGroupView>
+  restoreGroup(groupId: string): Promise<AgentGroupView>
+  listAudit(groupId: string, limit: number): Promise<readonly AgentGroupAuditEventView[]> | readonly AgentGroupAuditEventView[]
   listMembers(groupId: string): Promise<readonly AgentGroupMemberView[]> | readonly AgentGroupMemberView[]
   addMember(groupId: string, input: AddAgentGroupMemberRequest): Promise<AgentGroupMemberView>
   removeMember(groupId: string, agentId: string): Promise<boolean>
@@ -255,6 +260,51 @@ export async function handleAgentGroupRoutes(
         const removed = await handlers.removeMember(groupId, agentId)
         if (!removed) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent group member not found')))
         else jsonWrite(response, 200, resultOk({ removed: true }))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+  }
+
+  const groupActionMatch = /^\/v1\/agent-groups\/([^/]+)\/(audit|archive|restore)$/.exec(url.pathname)
+  if (groupActionMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    const groupId = decodeURIComponent(groupActionMatch[1] ?? '')
+    const action = groupActionMatch[2]
+    if (action === 'audit' && request.method === 'GET') {
+      const rawLimit = url.searchParams.get('limit')
+      const limit = rawLimit === null ? 100 : Number(rawLimit)
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'audit limit must be between 1 and 500')))
+        return true
+      }
+      try {
+        jsonWrite(response, 200, resultOk(await handlers.listAudit(groupId, limit)))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+    if (action === 'archive' && request.method === 'POST') {
+      const raw = await readJson()
+      const input = raw === undefined || raw === null ? {} : record(raw)
+      if (input === undefined || (input.reason !== undefined && typeof input.reason !== 'string')) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid archive agent group request')))
+        return true
+      }
+      try {
+        jsonWrite(response, 200, resultOk(await handlers.archiveGroup(groupId, {
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        })))
+      } catch (error) {
+        writeError(error)
+      }
+      return true
+    }
+    if (action === 'restore' && request.method === 'POST') {
+      try {
+        jsonWrite(response, 200, resultOk(await handlers.restoreGroup(groupId)))
       } catch (error) {
         writeError(error)
       }

@@ -204,6 +204,59 @@ describe('AgentGroupService', () => {
     }, 'owner')).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
+  it('archives, restores and exposes an actor-aware TeamGroup audit trail', async () => {
+    const { service, advance } = setup()
+    const team = await service.createGroup({
+      name: 'Lifecycle Team',
+      kind: 'team',
+      scope: { kind: 'owner' },
+      capabilities: ['coordination.notice'],
+    }, 'owner')
+    await service.addMember(team.id, { agentId: 'secretary-a' }, 'owner')
+    await service.addMember(team.id, { agentId: 'worker-a' }, 'owner')
+    advance(10)
+    const archived = await service.archiveGroup(team.id, { reason: 'project closed' }, 'operator-a')
+    expect(archived).toMatchObject({
+      enabled: false,
+      archivedBy: 'operator-a',
+      archiveReason: 'project closed',
+    })
+    expect(archived.archivedAt).toBe(1_010)
+    await expect(service.archiveGroup(team.id, {}, 'operator-b')).resolves.toMatchObject({
+      archivedBy: 'operator-a',
+      archiveReason: 'project closed',
+    })
+    await expect(service.addMember(team.id, { agentId: 'secretary-b' }, 'owner'))
+      .rejects.toMatchObject({ code: 'conflict' })
+
+    advance(10)
+    const restored = await service.restoreGroup(team.id, 'operator-b')
+    expect(restored).toMatchObject({ enabled: true })
+    expect(restored.archivedAt).toBeUndefined()
+    expect(restored.archivedBy).toBeUndefined()
+    expect(restored.archiveReason).toBeUndefined()
+
+    const audit = await service.listAudit(team.id, 100)
+    expect(audit.map(item => item.type)).toEqual(expect.arrayContaining([
+      'agent_group.changed',
+      'agent_group.member_added',
+    ]))
+    expect(audit[0]).toMatchObject({
+      actorId: 'operator-b',
+      enabled: true,
+      changedFields: expect.arrayContaining(['restored', 'enabled']),
+    })
+    const archiveEvent = audit.find(item => item.reason === 'project closed')
+    expect(archiveEvent).toMatchObject({
+      actorId: 'operator-a',
+      enabled: false,
+      changedFields: expect.arrayContaining(['archived', 'enabled']),
+    })
+    expect(audit.filter(item => item.type === 'agent_group.member_added')).toHaveLength(2)
+    expect(audit.find(item => item.type === 'agent_group.member_added')).toMatchObject({ actorId: 'owner' })
+    await expect(service.listAudit('missing')).rejects.toMatchObject({ code: 'not_found' })
+  })
+
   it('rejects invalid group scopes and duplicate names', async () => {
     const { service } = setup()
     await service.createGroup({ name: 'Owner Secretaries', kind: 'secretary', scope: { kind: 'owner' } }, 'owner')

@@ -384,3 +384,51 @@ Vitest              ✓ 85 files / 427 tests
 tsc -b              ✓
 vue-tsc --noEmit    ✓
 ```
+
+
+### 2026-12-04：TeamGroup 生命周期与审计
+
+已完成：
+
+- AgentGroup 增加归档生命周期字段（SQLite migration v16）：
+  - `archivedAt`；
+  - `archivedBy`；
+  - `archiveReason`；
+- 归档语义：
+  - 归档是软删除，保留成员关系、历史消息与审计；
+  - 归档同时将 Group 置为 `enabled=false`，停止接收 coordination，也不再参与路由；
+  - 重复归档幂等，不覆盖首次归档人和原因；
+- 恢复语义：
+  - 显式恢复会清除归档字段并重新启用 Group；
+  - 通过 `PATCH /v1/agent-groups/:id` 重新启用时也会清理残留归档元数据，避免 enabled + archived 的不一致状态；
+- 新 API：
+  - `POST /v1/agent-groups/:id/archive`；
+  - `POST /v1/agent-groups/:id/restore`；
+  - `GET /v1/agent-groups/:id/audit?limit=100`；
+- 审计增强：
+  - Group 创建的 `changedFields`、操作人和 enabled 状态进入事件；
+  - 成员加入/移出记录操作人；
+  - 归档/恢复记录 reason 与 actor；
+  - 审计 API 返回最近事件，供 PWA 展示；
+- PWA Teams 页面：
+  - 显示 active/disabled/archived 状态；
+  - 归档原因输入、归档并停用、恢复；
+  - Group 审计时间线展示创建、成员变化、配置变更、归档/恢复；
+- 新增 coordination → CommunicationDeliveryWorker 集成测试：
+  - CoordinationService 生成 recipient 消息；
+  - Delivery Worker claim/deliver/ack；
+  - 验证 recipientGroupId 被注入发送给 Agent 的 mailbox prompt。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 87 files / 447 tests
+```
+
+下一步仍建议：
+
+- coordination 消息详情、状态筛选与失败重试入口；
+- TeamGroup 与 Topic 的关联；
+- 跨 TeamGroup 通信继续显式禁止。

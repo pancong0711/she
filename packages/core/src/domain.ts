@@ -157,6 +157,10 @@ export interface AgentGroup {
   readonly enabled: boolean
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicy
   readonly dataPolicy?: WorkerDataPolicy
+  /** Set when a group is archived; archived groups are disabled and cannot accept new work. */
+  readonly archivedAt?: number
+  readonly archivedBy?: string
+  readonly archiveReason?: string
   readonly createdBy: string
   readonly createdAt: number
   readonly updatedAt: number
