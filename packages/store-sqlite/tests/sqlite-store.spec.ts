@@ -57,7 +57,7 @@ describe('SQLite store', () => {
       targetGroupId: 'wg-persist',
       workerGrantId: 'grant-persist',
     })
-    expect(first.schemaVersion()).toBe(16)
+    expect(first.schemaVersion()).toBe(17)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -71,7 +71,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(16)
+    expect(second.schemaVersion()).toBe(17)
     second.close()
   })
 
@@ -125,7 +125,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(16)
+    expect(store.schemaVersion()).toBe(17)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -674,6 +674,11 @@ describe('SQLite store', () => {
       groupId: 'group-workers', agentId: 'worker-a', enabled: true, weight: 2,
       addedBy: 'owner', addedAt: 1_001,
     })
+    await first.agentGroups.save({
+      id: 'team-topic', schema: 1, name: 'Topic Team', kind: 'team',
+      scope: { kind: 'owner' }, visibility: 'private', capabilities: ['coordination.notice'],
+      enabled: true, topicId: 'topic-team', createdBy: 'owner', createdAt: 1_004, updatedAt: 1_004,
+    })
     await first.workerGrants.save({
       id: 'grant-a', schema: 1, groupId: 'group-workers', principalId: 'user-a', tenantId: 'tenant-a',
       allowedCapabilities: ['agent.prompt'], maxConcurrentTasks: 2, maxQueuedTasks: 10,
@@ -691,6 +696,9 @@ describe('SQLite store', () => {
       name: 'Public Workers', scope: { kind: 'shared' }, visibility: 'public',
       schedulingPolicy: { strategy: 'least-queue', maxConcurrentTasks: 2 },
       dataPolicy: { mode: 'ephemeral', retentionMs: 60_000, scrubScopes: ['scratch', 'cache'], restartAfterScrub: true, allowFollowUpWithinTtl: true },
+    })
+    expect(await second.agentGroups.get('team-topic')).toMatchObject({
+      kind: 'team', topicId: 'topic-team',
     })
     expect(await second.agentGroups.listMembers('group-workers')).toMatchObject([
       { agentId: 'worker-a', weight: 2, enabled: true },
@@ -723,7 +731,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(16)
+    expect(reopened.schemaVersion()).toBe(17)
     reopened.close()
   })
 
@@ -743,7 +751,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(16)
+    expect(store.schemaVersion()).toBe(17)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

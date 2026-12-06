@@ -567,4 +567,13 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON agent_groups(archived_at, enabled);
     `,
   },
+  {
+    version: 17,
+    name: 'team group topic association',
+    sql: `
+      ALTER TABLE agent_groups ADD COLUMN topic_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_agent_groups_topic
+        ON agent_groups(topic_id, kind);
+    `,
+  },
 ]

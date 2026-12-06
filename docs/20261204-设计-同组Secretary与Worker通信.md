@@ -474,3 +474,43 @@ Vitest              ✓ 88 files / 449 tests
 - TeamGroup 与 Topic 关联，明确协作消息默认 topic/session 解析边界；
 - 对 archived TeamGroup 的历史消息保留与 UI 只读策略做浏览器级验证；
 - 跨 TeamGroup 通信继续保持显式禁止。
+
+
+### 2026-12-04：TeamGroup 与 Topic 关联
+
+已完成：
+
+- AgentGroup 增加可选 `topicId`（SQLite migration v17）；
+- 仅 TeamGroup 允许关联 Topic；
+- 关联校验：
+  - Topic 必须存在；
+  - archived Topic 不允许新关联；
+  - 非 TeamGroup 传入 topicId 直接拒绝；
+- API：
+  - `POST /v1/agent-groups` 支持 `topicId`；
+  - `PATCH /v1/agent-groups/:id` 支持设置或 `null` 清除 `topicId`；
+- Coordination 语义：
+  - TeamGroup 未关联 Topic 时，仍可使用请求体中的 `topicId`；
+  - TeamGroup 已关联 Topic 时，将其作为默认 `correlation.topicId`；
+  - 已关联时若请求显式传入不同 Topic，返回 invalid_request；
+  - session 解析限定在 effective Topic 内，不再选取该 Agent 在其他 Topic 的最新 session；
+- PWA Teams：
+  - 创建 TeamGroup 时选择 Topic；
+  - 已有 TeamGroup 可关联/切换/清除 Topic；
+  - 显示当前 Topic 标题与 ID；
+  - 发送 coordination 时自动携带 TeamGroup 的 Topic；
+- 测试覆盖持久化、非法关联、Topic 内 session 解析与显式 Topic 冲突。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 88 files / 451 tests
+```
+
+下一步建议：
+
+- 对 TeamGroup Topic 下无可用 session 的情况提供更明确的 PWA 引导；
+- 评估 TeamGroup 归档时是否同时停止 Topic 关联的默认解析；
+- 跨 TeamGroup 通信继续保持显式禁止。

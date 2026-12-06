@@ -7,6 +7,10 @@ function setup() {
   const store = SqliteStore.open(':memory:')
   let now = 1_000
   const ids = new SequentialIdGenerator()
+  const topics = new Map<string, { id: string; status: string }>([
+    ['topic-active', { id: 'topic-active', status: 'active' }],
+    ['topic-archived', { id: 'topic-archived', status: 'archived' }],
+  ])
   const agents = new Map<string, AgentGroupAgentLookupView>([
     ['secretary-a', { id: 'secretary-a', enabled: true, agentRole: 'secretary' }],
     ['secretary-b', { id: 'secretary-b', enabled: true, agentRole: 'secretary' }],
@@ -21,6 +25,7 @@ function setup() {
     workerGrants: store.workerGrants,
     events: store.events,
     getAgent: agentId => agents.get(agentId),
+    getTopic: async topicId => topics.get(topicId),
   })
   return { store, service, advance: (ms: number) => { now += ms } }
 }
@@ -201,6 +206,32 @@ describe('AgentGroupService', () => {
         mode: 'ttl', retentionMs: 60_000, scrubScopes: ['scratch'],
         restartAfterScrub: false, allowFollowUpWithinTtl: true,
       },
+    }, 'owner')).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('associates TeamGroups with active Topics and rejects invalid associations', async () => {
+    const { service } = setup()
+    const team = await service.createGroup({
+      name: 'Topic Team',
+      kind: 'team',
+      scope: { kind: 'owner' },
+      capabilities: ['coordination.notice'],
+      topicId: 'topic-active',
+    }, 'owner')
+    expect(team).toMatchObject({ kind: 'team', topicId: 'topic-active' })
+    const updated = await service.updateGroup(team.id, { topicId: 'topic-active' }, 'operator')
+    expect(updated.topicId).toBe('topic-active')
+    await expect(service.updateGroup(team.id, { topicId: null }, 'operator')).resolves.toMatchObject({})
+    expect((await service.getGroup(team.id))?.topicId).toBeUndefined()
+    await expect(service.updateGroup(team.id, { topicId: 'missing-topic' }, 'operator'))
+      .rejects.toMatchObject({ code: 'not_found' })
+    await expect(service.updateGroup(team.id, { topicId: 'topic-archived' }, 'operator'))
+      .rejects.toMatchObject({ code: 'conflict' })
+    await expect(service.createGroup({
+      name: 'Bad Topic Workers',
+      kind: 'worker',
+      scope: { kind: 'owner' },
+      topicId: 'topic-active',
     }, 'owner')).rejects.toMatchObject({ code: 'invalid_request' })
   })
 

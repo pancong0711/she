@@ -138,6 +138,41 @@ describe('CoordinationService', () => {
     })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
+  it('uses the TeamGroup Topic association for session resolution and rejects mismatched explicit topics', async () => {
+    const { service, groups, sessions, communications } = await setup()
+    const group = await groups.get('team-alpha')
+    expect(group).toBeDefined()
+    await groups.save({ ...group!, topicId: 'topic-1' })
+    await sessions.save({
+      id: 'session-worker-a-other', topicId: 'topic-2', agentId: workerA.id, adapterId: 'dsh', workspaceKey: 'workspace',
+      externalSessionId: 'external-worker-a-other', state: 'idle', createdAt: 2_000, updatedAt: 2_000,
+    })
+
+    const result = await service.send({
+      requestId: 'req-topic-fallback',
+      senderAgentId: secretary.id,
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.notice',
+      text: 'use the linked topic',
+    })
+    expect(result.messages).toHaveLength(1)
+    const rows = await communications.list({ recipientAgentId: workerA.id, limit: 10 })
+    expect(rows[0]).toMatchObject({
+      correlation: { topicId: 'topic-1', threadId: 'group:team-alpha' },
+      recipient: { sessionId: 'session-worker-a' },
+    })
+    await expect(service.send({
+      requestId: 'req-topic-mismatch',
+      senderAgentId: secretary.id,
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.notice',
+      text: 'wrong topic',
+      topicId: 'topic-2',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
   it('deduplicates repeated request ids per recipient', async () => {
     const { service, communications } = await setup()
     const input = {

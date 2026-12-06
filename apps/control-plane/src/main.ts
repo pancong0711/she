@@ -770,6 +770,10 @@ async function main(): Promise<void> {
     workerGrants: store.workerGrants,
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
+    getTopic: async topicId => {
+      const topic = await store.topics.get(topicId)
+      return topic === undefined ? undefined : { id: topic.id, status: topic.status }
+    },
   })
   const localActorId = 'pwa:local-user'
   const agentGroupHandlers = {

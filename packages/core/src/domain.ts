@@ -155,6 +155,8 @@ export interface AgentGroup {
   readonly visibility: AgentGroupVisibility
   readonly capabilities: readonly string[]
   readonly enabled: boolean
+  /** Optional Topic context for TeamGroup coordination and session preference resolution. */
+  readonly topicId?: TopicId
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicy
   readonly dataPolicy?: WorkerDataPolicy
   /** Set when a group is archived; archived groups are disabled and cannot accept new work. */

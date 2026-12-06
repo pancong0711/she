@@ -279,6 +279,8 @@ export interface AgentGroupView {
   readonly visibility: AgentGroupVisibilityView
   readonly capabilities: readonly string[]
   readonly enabled: boolean
+  /** Optional Topic context for TeamGroup coordination. */
+  readonly topicId?: string
   /** Present for worker groups; ignored for secretary groups. */
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView
   /** Data retention policy for worker groups. */
@@ -344,6 +346,8 @@ export interface CreateAgentGroupRequest {
   readonly scope: AgentGroupScopeView
   readonly visibility?: AgentGroupVisibilityView
   readonly capabilities?: readonly string[]
+  /** TeamGroup only: default Topic for coordination and session resolution. */
+  readonly topicId?: string
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView
   readonly dataPolicy?: WorkerDataPolicyView
 }
@@ -353,6 +357,8 @@ export interface UpdateAgentGroupRequest {
   readonly description?: string | null
   readonly visibility?: AgentGroupVisibilityView
   readonly capabilities?: readonly string[]
+  /** TeamGroup only. `null` clears the association. */
+  readonly topicId?: string | null
   readonly enabled?: boolean
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView | null
   readonly dataPolicy?: WorkerDataPolicyView | null

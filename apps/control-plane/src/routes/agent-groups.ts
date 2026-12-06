@@ -97,6 +97,7 @@ function createGroupRequest(value: unknown): CreateAgentGroupRequest | undefined
   if (name === undefined || kind === undefined || scope === undefined) return undefined
   if (input.description !== undefined && typeof input.description !== 'string') return undefined
   if (input.capabilities !== undefined && stringArray(input.capabilities) === undefined) return undefined
+  if (input.topicId !== undefined && text(input.topicId) === undefined) return undefined
   if (input.schedulingPolicy !== undefined && schedulingPolicy(input.schedulingPolicy) === undefined && input.schedulingPolicy !== null) return undefined
   if (input.dataPolicy !== undefined && dataPolicy(input.dataPolicy) === undefined) return undefined
   return {
@@ -106,6 +107,7 @@ function createGroupRequest(value: unknown): CreateAgentGroupRequest | undefined
     ...(input.description === undefined ? {} : { description: input.description }),
     ...(visibility === undefined ? {} : { visibility }),
     ...(input.capabilities === undefined ? {} : { capabilities: stringArray(input.capabilities) as readonly string[] }),
+    ...(input.topicId === undefined ? {} : { topicId: text(input.topicId) as string }),
     ...(input.schedulingPolicy === undefined || input.schedulingPolicy === null
       ? {}
       : { schedulingPolicy: schedulingPolicy(input.schedulingPolicy) as NonNullable<CreateAgentGroupRequest['schedulingPolicy']> }),
@@ -120,6 +122,7 @@ function updateGroupRequest(value: unknown): UpdateAgentGroupRequest | undefined
   if (input.description !== undefined && input.description !== null && typeof input.description !== 'string') return undefined
   if (input.visibility !== undefined && input.visibility !== 'private' && input.visibility !== 'tenant' && input.visibility !== 'public') return undefined
   if (input.capabilities !== undefined && stringArray(input.capabilities) === undefined) return undefined
+  if (input.topicId !== undefined && input.topicId !== null && text(input.topicId) === undefined) return undefined
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') return undefined
   if (input.schedulingPolicy !== undefined && input.schedulingPolicy !== null && schedulingPolicy(input.schedulingPolicy) === undefined) return undefined
   if (input.dataPolicy !== undefined && input.dataPolicy !== null && dataPolicy(input.dataPolicy) === undefined) return undefined
@@ -128,6 +131,7 @@ function updateGroupRequest(value: unknown): UpdateAgentGroupRequest | undefined
     ...(input.description === undefined ? {} : { description: input.description === null ? null : String(input.description) }),
     ...(input.visibility === undefined ? {} : { visibility: input.visibility }),
     ...(input.capabilities === undefined ? {} : { capabilities: stringArray(input.capabilities) as readonly string[] }),
+    ...(input.topicId === undefined ? {} : { topicId: input.topicId === null ? null : text(input.topicId) as string }),
     ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
     ...(input.schedulingPolicy === undefined
       ? {}

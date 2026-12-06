@@ -71,6 +71,11 @@ export class CoordinationService {
     if (group === undefined) throw new TopicManagementError('not_found', `agent group not found: ${groupId}`)
     if (group.kind !== 'team') throw new TopicManagementError('conflict', `coordination requires a team group: ${groupId}`)
     if (!group.enabled) throw new TopicManagementError('conflict', `team group is disabled: ${groupId}`)
+    const requestedTopicId = input.topicId?.trim() || undefined
+    if (group.topicId !== undefined && requestedTopicId !== undefined && requestedTopicId !== group.topicId) {
+      throw new TopicManagementError('invalid_request', 'coordination topicId must match the TeamGroup topic association')
+    }
+    const effectiveTopicId = group.topicId ?? requestedTopicId
     const members = (await this.deps.groups.listMembers(groupId)).filter(member => member.enabled)
     const senderMember = members.find(member => member.agentId === senderAgentId)
     if (senderMember === undefined) throw new TopicManagementError('conflict', `sender is not a member of team group ${groupId}`)
@@ -87,7 +92,7 @@ export class CoordinationService {
     if (input.target.kind === 'group' && input.target.groupId.trim() !== group.id) {
       throw new TopicManagementError('invalid_request', 'target groupId must match the top-level groupId')
     }
-    const targets = await this.resolveTargets(input, members, sender, senderRole)
+    const targets = await this.resolveTargets(input, members, sender, senderRole, effectiveTopicId)
     if (targets.length === 0) throw new TopicManagementError('conflict', 'no eligible recipient for coordination')
     const messages: CommunicationMessage[] = []
     const skipped: CoordinationSkippedRecipientView[] = []
@@ -122,7 +127,7 @@ export class CoordinationService {
         },
         correlation: {
           threadId: `group:${groupId}`,
-          ...(input.topicId === undefined || input.topicId.trim() === '' ? {} : { topicId: input.topicId.trim() }),
+          ...(effectiveTopicId === undefined ? {} : { topicId: effectiveTopicId }),
           ...(input.taskId === undefined || input.taskId.trim() === '' ? {} : { taskId: input.taskId.trim() }),
         },
         idempotencyKey,
@@ -160,6 +165,7 @@ export class CoordinationService {
     members: readonly { readonly agentId: string }[],
     sender: AgentInstanceView,
     senderRole: 'secretary' | 'worker',
+    topicId: string | undefined,
   ): Promise<readonly ResolvedRecipient[]> {
     const recipients: ResolvedRecipient[] = []
     if (input.target.kind === 'agent') {
@@ -174,7 +180,7 @@ export class CoordinationService {
       if (!directionAllowed(senderRole, targetRole)) {
         throw new TopicManagementError('conflict', 'worker-to-worker coordination is not allowed')
       }
-      const sessionId = await this.resolveSession(target.id, input)
+      const sessionId = await this.resolveSession(target.id, input, topicId)
       recipients.push({ agent: target, ...(sessionId === undefined ? {} : { sessionId }) })
       return recipients
     }
@@ -184,13 +190,13 @@ export class CoordinationService {
       if (target === undefined || !target.enabled) continue
       const targetRole = target.agentRole === 'secretary' || target.agentRole === 'worker' ? target.agentRole : undefined
       if (targetRole === undefined || !directionAllowed(senderRole, targetRole)) continue
-      const sessionId = await this.resolveSession(target.id, input)
+      const sessionId = await this.resolveSession(target.id, input, topicId)
       recipients.push({ agent: target, ...(sessionId === undefined ? {} : { sessionId }) })
     }
     return recipients
   }
 
-  private async resolveSession(agentId: string, input: SendCoordinationRequest): Promise<string | undefined> {
+  private async resolveSession(agentId: string, input: SendCoordinationRequest, topicId: string | undefined): Promise<string | undefined> {
     if (input.target.kind === 'agent' && input.target.sessionId !== undefined && input.target.sessionId.trim() !== '') {
       const session = await this.deps.sessions.get(input.target.sessionId.trim())
       if (session === undefined || session.agentId !== agentId) {
@@ -198,9 +204,9 @@ export class CoordinationService {
       }
       return session.id
     }
-    const sessions = input.topicId === undefined || input.topicId.trim() === ''
+    const sessions = topicId === undefined
       ? await this.deps.sessions.listByAgent(agentId)
-      : (await this.deps.sessions.listByTopic(input.topicId.trim())).filter(session => session.agentId === agentId)
+      : (await this.deps.sessions.listByTopic(topicId)).filter(session => session.agentId === agentId)
     return sessions
       .filter(session => session.state !== 'closed')
       .sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id

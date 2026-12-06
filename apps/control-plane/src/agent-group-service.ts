@@ -41,6 +41,8 @@ export interface AgentGroupServiceDeps {
   readonly workerGrants: WorkerGrantRepository
   readonly events: EventStore
   readonly getAgent: AgentGroupAgentLookup
+  /** Topic lookup used to validate TeamGroup → Topic associations. */
+  readonly getTopic: (topicId: string) => Promise<{ readonly id: string; readonly status: string } | undefined>
 }
 
 function requiredText(value: string | undefined, field: string, max = 200): string {
@@ -174,6 +176,7 @@ function groupView(group: AgentGroup): AgentGroupView {
     visibility: group.visibility,
     capabilities: group.capabilities,
     enabled: group.enabled,
+    ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
     ...(group.schedulingPolicy === undefined ? {} : { schedulingPolicy: group.schedulingPolicy }),
     ...(group.dataPolicy === undefined ? {} : { dataPolicy: group.dataPolicy }),
     ...(group.archivedAt === undefined ? {} : { archivedAt: group.archivedAt }),
@@ -238,6 +241,7 @@ export class AgentGroupService {
     const scope = normalizeScope(input)
     const now = this.deps.clock.now()
     const description = optionalText(input.description, 'description')
+    const topicId = await this.resolveTopicAssociation(input.kind, input.topicId, undefined)
     const schedulingPolicy = normalizeSchedulingPolicy(input)
     const dataPolicy = normalizeDataPolicy(input.dataPolicy, input.kind, scope)
     const group: AgentGroup = {
@@ -250,6 +254,7 @@ export class AgentGroupService {
       visibility: resolveVisibility({ ...input, scope }),
       capabilities: normalizeCapabilities(input.capabilities),
       enabled: true,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(schedulingPolicy === undefined ? {} : { schedulingPolicy }),
       ...(dataPolicy === undefined ? {} : { dataPolicy }),
       createdBy: requiredText(createdBy, 'createdBy'),
@@ -290,6 +295,9 @@ export class AgentGroupService {
       : input.description === null
         ? undefined
         : optionalText(input.description, 'description')
+    const topicId = input.topicId === undefined
+      ? current.topicId
+      : await this.resolveTopicAssociation(current.kind, input.topicId, current.topicId)
     const dataPolicy = normalizeDataPolicy(input.dataPolicy, current.kind, current.scope, current.dataPolicy)
     const next: AgentGroup = {
       ...current,
@@ -298,11 +306,13 @@ export class AgentGroupService {
       visibility,
       capabilities: input.capabilities === undefined ? current.capabilities : normalizeCapabilities(input.capabilities),
       enabled: input.enabled ?? current.enabled,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(schedulingPolicy === undefined ? {} : { schedulingPolicy }),
       ...(dataPolicy === undefined ? {} : { dataPolicy }),
       updatedAt: this.deps.clock.now(),
     }
     if (description === undefined) delete (next as { description?: string }).description
+    if (topicId === undefined) delete (next as { topicId?: string }).topicId
     if (schedulingPolicy === undefined) delete (next as { schedulingPolicy?: AgentGroup['schedulingPolicy'] }).schedulingPolicy
     if (dataPolicy === undefined) delete (next as { dataPolicy?: AgentGroup['dataPolicy'] }).dataPolicy
     // Re-enabling a group through PATCH is also an implicit restore. Archived
@@ -557,6 +567,23 @@ export class AgentGroupService {
     await this.deps.workerGrants.save(next)
     await this.appendGrantEvent(next)
     return grantView(next)
+  }
+
+  private async resolveTopicAssociation(
+    kind: AgentGroup['kind'],
+    value: string | null | undefined,
+    current: string | undefined,
+  ): Promise<string | undefined> {
+    if (value === undefined) return current
+    if (kind !== 'team') {
+      throw new TopicManagementError('invalid_request', 'topicId is only valid for team groups')
+    }
+    if (value === null) return undefined
+    const topicId = requiredText(value, 'topicId', 300)
+    const topic = await this.deps.getTopic(topicId)
+    if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${topicId}`)
+    if (topic.status === 'archived') throw new TopicManagementError('conflict', `topic is archived: ${topicId}`)
+    return topicId
   }
 
   private async appendGroupEvent(

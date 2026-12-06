@@ -8,6 +8,7 @@ import type {
   CommunicationMessageDetailView,
   CommunicationMessageView,
   CoordinationKindView,
+  TopicSummaryView,
 } from '@she/protocol'
 import {
   addAgentGroupMember,
@@ -19,15 +20,18 @@ import {
   loadAgentRegistry,
   loadCommunication,
   loadCommunications,
+  loadTopics,
   removeAgentGroupMember,
   restoreAgentGroup,
   retryCommunication,
   sendCoordination,
+  updateAgentGroup,
 } from '../api'
 
 type TeamRole = 'secretary' | 'worker'
 const teams = ref<readonly AgentGroupView[]>([])
 const agents = ref<readonly AgentInstanceView[]>([])
+const topics = ref<readonly TopicSummaryView[]>([])
 const members = ref<readonly AgentGroupMemberView[]>([])
 const messages = ref<readonly CommunicationMessageView[]>([])
 const audit = ref<readonly AgentGroupAuditEventView[]>([])
@@ -54,9 +58,16 @@ const coordinationText = ref('')
 const priority = ref<'normal' | 'high' | 'urgent'>('normal')
 const archiveReason = ref('')
 const lifecycleBusy = ref(false)
+const teamTopicId = ref('')
+const editTopicId = ref('')
+const topicBusy = ref(false)
 
 const selectedTeam = computed(() => teams.value.find(team => team.id === selectedId.value))
 const teamActive = computed(() => selectedTeam.value?.enabled === true && selectedTeam.value?.archivedAt === undefined)
+const activeTopics = computed(() => topics.value.filter(topic => topic.status !== 'archived'))
+watch(selectedTeam, team => {
+  editTopicId.value = team?.topicId ?? ''
+}, { immediate: true })
 const memberAgentIds = computed(() => new Set(members.value.map(member => member.agentId)))
 const memberAgents = computed(() => members.value
   .map(member => agents.value.find(agent => agent.id === member.agentId))
@@ -97,6 +108,12 @@ function agentLabel(agentId: string | undefined): string {
 
 function roleLabel(agentId: string): string {
   return agentRole(agentId) === 'secretary' ? 'Secretary' : 'Worker'
+}
+
+function topicLabel(topicId: string | undefined): string {
+  if (topicId === undefined || topicId === '') return '未关联 Topic'
+  const topic = topics.value.find(item => item.id === topicId)
+  return topic === undefined ? topicId : `${topic.title} · ${topic.id}`
 }
 
 function formatTime(value: number): string {
@@ -159,9 +176,10 @@ async function refreshTeams(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [groupRows, agentRows] = await Promise.all([loadAgentGroups(), loadAgentRegistry()])
+    const [groupRows, agentRows, topicRows] = await Promise.all([loadAgentGroups(), loadAgentRegistry(), loadTopics()])
     teams.value = groupRows.filter(group => group.kind === 'team')
     agents.value = agentRows
+    topics.value = topicRows
     if (selectedId.value === '' || !teams.value.some(team => team.id === selectedId.value)) {
       selectedId.value = teams.value[0]?.id ?? ''
     }
@@ -221,10 +239,12 @@ async function createTeam(): Promise<void> {
         : { kind: 'owner' },
       visibility: 'private',
       capabilities: ['coordination.notice', 'coordination.request', 'coordination.response'],
+      ...(teamTopicId.value === '' ? {} : { topicId: teamTopicId.value }),
     })
     teamName.value = ''
     teamDescription.value = ''
     teamTenantId.value = ''
+    teamTopicId.value = ''
     await refreshTeams()
     await selectTeam(group.id)
     notice.value = `TeamGroup ${group.name} 已创建。`
@@ -304,6 +324,25 @@ async function restoreTeam(): Promise<void> {
   }
 }
 
+async function updateTeamTopic(): Promise<void> {
+  if (selectedId.value === '' || !teamActive.value) return
+  topicBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const group = await updateAgentGroup(selectedId.value, {
+      topicId: editTopicId.value === '' ? null : editTopicId.value,
+    })
+    teams.value = teams.value.map(item => item.id === group.id ? group : item)
+    notice.value = group.topicId === undefined ? '已清除 TeamGroup Topic 关联。' : 'TeamGroup Topic 关联已更新。'
+    await refreshSelected()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    topicBusy.value = false
+  }
+}
+
 async function send(): Promise<void> {
   if (!canSend.value || selectedId.value === '') return
   sendBusy.value = true
@@ -320,6 +359,7 @@ async function send(): Promise<void> {
       kind: coordinationKind.value,
       text: coordinationText.value.trim(),
       priority: priority.value,
+      ...(selectedTeam.value?.topicId === undefined ? {} : { topicId: selectedTeam.value.topicId }),
     })
     coordinationText.value = ''
     const skipped = result.skipped.length === 0
@@ -376,6 +416,12 @@ onMounted(async () => {
             <option value="tenant">Tenant scope</option>
           </select>
           <input v-if="teamScope === 'tenant'" v-model="teamTenantId" placeholder="tenantId" />
+          <select v-model="teamTopicId">
+            <option value="">不关联 Topic</option>
+            <option v-for="topic in activeTopics" :key="topic.id" :value="topic.id">
+              {{ topic.title }} · {{ topic.id }}
+            </option>
+          </select>
           <button class="primary" :disabled="teamName.trim() === ''">创建 TeamGroup</button>
         </form>
       </aside>
@@ -412,6 +458,21 @@ onMounted(async () => {
                 <input v-model="archiveReason" placeholder="归档原因（可选）" />
                 <button class="danger" :disabled="lifecycleBusy || !teamActive" @click="archiveTeam">归档并停用</button>
               </template>
+            </div>
+
+            <div class="topic-link">
+              <label>
+                关联 Topic
+                <select v-model="editTopicId" :disabled="!teamActive || topicBusy" @change="updateTeamTopic">
+                  <option value="">不关联 Topic</option>
+                  <option v-for="topic in activeTopics" :key="topic.id" :value="topic.id">
+                    {{ topic.title }} · {{ topic.id }}
+                  </option>
+                </select>
+              </label>
+              <span class="muted small-note">
+                当前：{{ topicLabel(selectedTeam.topicId) }}。关联后 coordination 默认使用该 Topic 的 Agent session。
+              </span>
             </div>
 
             <h3>成员</h3>
@@ -610,6 +671,9 @@ onMounted(async () => {
 .coordination-form button { grid-column: 1 / -1; justify-self: start; }
 .team-lifecycle { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
 .team-lifecycle input { flex: 1 1 220px; min-width: 0; }
+.topic-link { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
+.topic-link label { display: flex; gap: 8px; align-items: center; }
+.topic-link select { min-width: 240px; }
 .message-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .message-list, .audit-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
 .message-list li, .audit-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
