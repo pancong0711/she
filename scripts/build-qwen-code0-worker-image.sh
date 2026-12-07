@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${SHE_QWEN_CODE0_WORKER_IMAGE:-she-qwen-code0-worker:0.1.0}"
 QWEN_VERSION="${QWEN_CODE_VERSION:-0.29.5}"
+BASE_IMAGE="${SHE_QWEN_CODE0_BASE_IMAGE:-node:24-bookworm}"
+NPM_REGISTRY="${SHE_QWEN_NPM_REGISTRY:-https://registry.npmmirror.com}"
 CONTEXT="$(mktemp -d -t she-qwen-code0-worker.XXXXXX)"
 trap 'rm -rf "$CONTEXT"' EXIT
 
@@ -40,12 +42,12 @@ SCRIPT
 chmod 0755 "$CONTEXT/sidecar/she-qwen-code0-start"
 
 cat > "$CONTEXT/Dockerfile" <<DOCKERFILE
-FROM node:24-bookworm
+FROM ${BASE_IMAGE}
 
 RUN apt-get update \\
  && apt-get install -y --no-install-recommends git curl ca-certificates procps \\
  && rm -rf /var/lib/apt/lists/* \\
- && npm install -g --no-fund --no-audit @qwen-code/qwen-code@${QWEN_VERSION} \\
+ && npm install -g --registry ${NPM_REGISTRY} --no-fund --no-audit @qwen-code/qwen-code@${QWEN_VERSION} \\
  && npm cache clean --force
 
 COPY sidecar/qwen-code0-sidecar.mjs /opt/she/qwen-code0/qwen-code0-sidecar.mjs
