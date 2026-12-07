@@ -4,6 +4,7 @@
 > Date: 2026-12-10
 > Companion: `0.7.93-dev.1`
 > Core: `0.3.68-dev.1`
+> 状态：已发布到 GitHub Release `dev`；资产下载 SHA-256 已复验
 
 ## 主要内容
 

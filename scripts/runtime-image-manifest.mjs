@@ -57,9 +57,16 @@ async function inspect(image) {
 
 const images = []
 for (const runtime of runtimes) {
+  const base = {
+    id: runtime.id,
+    image: runtime.image,
+    builder: runtime.builder,
+    port: runtime.port,
+    expectedEnv: runtime.expectedEnv,
+  }
   const image = await inspect(runtime.image)
   if (image === undefined) {
-    images.push({ ...runtime, status: 'missing' })
+    images.push({ ...base, status: 'missing' })
     continue
   }
   const env = Array.isArray(image.Config?.Env) ? image.Config.Env : []
@@ -69,11 +76,8 @@ for (const runtime of runtimes) {
     return value === undefined ? [] : [[key, value.slice(prefix.length)]]
   }))
   images.push({
-    id: runtime.id,
+    ...base,
     status: 'present',
-    image: runtime.image,
-    builder: runtime.builder,
-    port: runtime.port,
     imageId: image.Id,
     repoTags: image.RepoTags ?? [],
     repoDigests: image.RepoDigests ?? [],
@@ -92,6 +96,11 @@ const manifest = {
   generatedAt: new Date().toISOString(),
   commit: (await execFileAsync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' })).stdout.trim(),
   images,
+  summary: {
+    total: images.length,
+    present: images.filter(item => item.status === 'present').length,
+    missing: missing.length,
+  },
   complete: missing.length === 0,
 }
 await mkdir(dirname(out), { recursive: true })

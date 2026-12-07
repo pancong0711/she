@@ -155,4 +155,13 @@ Phase 7 文档：
 ```text
 docs/AGENT-RUNTIME-IMAGE-MANIFEST.md
 docs/20261211-迁移-统一AgentRuntimeSidecar.md
+docs/DEV-RELEASE-0.7.93.md
+```
+
+已发布：
+
+```text
+Companion 0.7.93-dev.1
+Core 0.3.68-dev.1
+GitHub Release tag: dev
 ```

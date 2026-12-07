@@ -261,7 +261,8 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 - [x] recipe capability 标签：chat-routable / install-only / bridge-only；
 - [x] 安装到 `/home/agent/.local`，不写只读 rootfs；
 - [x] PWA 创建时选择 recipe、卡片内安装/验证/执行命令；
-- [ ] image digest 锁定与预构建镜像发布；
+- [x] runtime sidecar image manifest / content-addressed image ID 可追溯；
+- [ ] registry digest 发布与签名；
 - [x] Qwen Code command-mode AgentRuntimeDriver（headless stream-json / --session-id / --resume）；
 - [ ] Qwen Code model discovery 和 auth 配置向导；
 - [x] dsh legacy command-mode AgentRuntimeDriver（headless one-shot）；
@@ -275,7 +276,8 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 - [x] OpenCode runtime sidecar image/recipe/driver 生产切换（legacy direct adapter 兼容保留）；
 - [x] Chat 可选择 host/sandbox agent 与 AgentSession；
 - [ ] 真实 sandbox OpenCode provider 凭据配置向导；
-- [ ] 多 agent lane 与并发调度；
+- [x] 多 runtime Docker sidecar E2E（health/capabilities/session）；
+- [x] 多 agent lane 与并发调度；
 - [ ] sandbox 仍使用 broker 的固定路径和受限挂载；
 - [ ] 创建失败不留下半成品容器或目录；
 - [ ] 不自动猜测未知 agent 的安装包/版本/启动命令。
