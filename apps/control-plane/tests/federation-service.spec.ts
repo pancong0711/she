@@ -158,14 +158,15 @@ describe('FederationService', () => {
 
     const targetSession = await sessions.get(`session-${secretaryB.id}`)
     await sessions.save({ ...targetSession!, state: 'closed', updatedAt: 2_000 })
-    await expect(service.send({
+    const deferred = await service.send({
       requestId: 'fed-no-session',
       senderAgentId: secretaryA.id,
       sourceGroupId: 'team-a',
       targetGroupId: 'team-b',
       kind: 'coordination.notice',
       text: 'no session',
-    })).rejects.toMatchObject({ code: 'conflict' })
+    })
+    expect(deferred.message).toMatchObject({ state: 'deferred', recipientAgentId: secretaryB.id })
 
     advance(10)
     await service.updateLink(link.id, { enabled: false }, 'owner')

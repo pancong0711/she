@@ -696,6 +696,7 @@ onMounted(async () => {
               <div class="message-actions">
                 <select v-model="messageStateFilter" @change="refreshSelected">
                   <option value="">全部状态</option>
+                  <option value="deferred">deferred</option>
                   <option value="queued">queued</option>
                   <option value="claimed">claimed</option>
                   <option value="delivered">delivered</option>

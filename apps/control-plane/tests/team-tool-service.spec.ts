@@ -190,14 +190,15 @@ describe('TeamToolService', () => {
       kind: 'coordination.request',
       text: 'Please prepare status updates.',
     }) as { messages: readonly { id: string; recipientAgentId: string }[]; skipped: readonly unknown[] }
-    expect(result.messages.map(message => message.recipientAgentId).sort()).toEqual([workerA.id, workerB.id])
-    expect(result.skipped).toEqual([{ agentId: workerOffline.id, reason: 'no active session' }])
+    expect(result.messages.map(message => message.recipientAgentId).sort()).toEqual([workerA.id, workerB.id, workerOffline.id])
+    expect(result.skipped).toEqual([])
     const stored = await communications.list({ recipientGroupId: 'team-alpha', limit: 10 })
-    expect(stored).toHaveLength(2)
+    expect(stored).toHaveLength(3)
+    expect(stored.find(message => message.recipient.agentId === workerOffline.id)).toMatchObject({ state: 'deferred' })
     expect(stored.every(message => message.correlation.threadId === 'coordination:tool-send-all')).toBe(true)
   })
 
-  it('returns skipped instead of failing when a direct recipient has no active session', async () => {
+  it('defers delivery instead of failing when a direct recipient has no active session', async () => {
     const { service } = await setup()
     const result = await service.execute('team_send_message', actor(secretary.id, 'tool-send-offline'), {
       teamId: 'team-alpha',
@@ -205,8 +206,8 @@ describe('TeamToolService', () => {
       kind: 'coordination.notice',
       text: 'Please report when online.',
     }) as { messages: readonly unknown[]; skipped: readonly { agentId: string; reason: string }[] }
-    expect(result.messages).toEqual([])
-    expect(result.skipped).toEqual([{ agentId: workerOffline.id, reason: 'no active session' }])
+    expect(result.skipped).toEqual([])
+    expect(result.messages).toMatchObject([{ recipientAgentId: workerOffline.id, state: 'deferred' }])
   })
 
   it('enforces worker recipient boundaries and replies to the original sender thread', async () => {

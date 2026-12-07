@@ -236,6 +236,8 @@ export interface WorkerDataLeaseEventPayload {
 
 export type CommunicationEvent =
   | DomainEvent<'communication.enqueued', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.deferred', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.activated', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.claimed', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.delivered', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.acked', CommunicationEnqueuedPayload>

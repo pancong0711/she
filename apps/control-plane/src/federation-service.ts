@@ -192,7 +192,6 @@ export class FederationService {
     const targetSession = (await this.deps.sessions.listByTopic(targetTopicId))
       .filter(session => session.agentId === targetSecretary.id && session.state !== 'closed')
       .sort((left, right) => right.updatedAt - left.updatedAt)[0]
-    if (targetSession === undefined) throw new TopicManagementError('conflict', 'target secretary has no active session')
 
     const replyToMessageId = input.replyToMessageId?.trim() || undefined
     let parent: CommunicationMessage | undefined
@@ -224,7 +223,7 @@ export class FederationService {
       },
       recipient: {
         agentId: targetSecretary.id,
-        sessionId: targetSession.id,
+        ...(targetSession === undefined ? {} : { sessionId: targetSession.id }),
         role: 'secretary',
         groupId: target.id,
       },
@@ -241,7 +240,7 @@ export class FederationService {
         return body
       })() },
       createdAt: now,
-      state: 'queued',
+      state: targetSession === undefined ? 'deferred' : 'queued',
       attempt: 0,
     }
     await this.deps.communications.save(message)
@@ -249,7 +248,7 @@ export class FederationService {
       eventId: this.deps.ids.next('event'),
       aggregateType: 'communication',
       aggregateId: message.id,
-      type: 'communication.enqueued',
+      type: targetSession === undefined ? 'communication.deferred' : 'communication.enqueued',
       occurredAt: now,
       payload: {
         communicationId: message.id,

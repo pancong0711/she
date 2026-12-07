@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  InMemoryAgentSessionRepository,
   InMemoryCommunicationRepository,
   InMemoryEventStore,
   SequentialIdGenerator,
@@ -94,6 +95,29 @@ describe('CommunicationService', () => {
     expect(retried.ackedAt).toBeUndefined()
     await expect(service.retry('comm-dead')).rejects.toMatchObject({ code: 'conflict' })
     expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.requeued')
+  })
+
+  it('activates a deferred message when its recipient session becomes available', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    const clock = new SystemClock()
+    const service = new CommunicationService({ communications, sessions, events, ids, clock })
+    await sessions.save({
+      id: 'session-secretary-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    await communications.save(message('comm-deferred', {
+      state: 'deferred',
+      recipient: { role: 'secretary', agentId: 'secretary-1' },
+    }))
+    const activated = await service.activateDeferred('comm-deferred', 'session-secretary-1')
+    expect(activated).toMatchObject({
+      state: 'queued',
+      recipient: { agentId: 'secretary-1', sessionId: 'session-secretary-1' },
+    })
+    expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.activated')
   })
 
   it('fails retryably or moves to dead-letter after max attempts', async () => {

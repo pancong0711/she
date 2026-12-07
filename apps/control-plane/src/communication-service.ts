@@ -1,6 +1,7 @@
 /** Lifecycle service for durable communication delivery. */
 
 import type {
+  AgentSessionRepository,
   Clock,
   CommunicationId,
   CommunicationMessage,
@@ -31,6 +32,7 @@ export class CommunicationService {
       readonly events: EventStore
       readonly ids: IdGenerator
       readonly clock: Clock
+      readonly sessions?: AgentSessionRepository
       readonly maxAttempts?: number
     },
   ) {}
@@ -64,6 +66,27 @@ export class CommunicationService {
     delete (next as { ackedAt?: number }).ackedAt
     await this.deps.communications.save(next)
     await this.appendEvent(next, 'communication.requeued')
+    return next
+  }
+
+  /** Bind a deferred recipient to a now-available SHE session. */
+  async activateDeferred(id: CommunicationId, sessionId: string): Promise<CommunicationMessage> {
+    const message = await this.requireMessage(id)
+    if (message.state !== 'deferred') throw sheError('conflict', `communication ${id} is ${message.state}, not deferred`)
+    const session = this.deps.sessions === undefined ? undefined : await this.deps.sessions.get(sessionId)
+    if (this.deps.sessions !== undefined && session === undefined) {
+      throw sheError('not_found', `agent session not found: ${sessionId}`)
+    }
+    if (session !== undefined && (message.recipient.agentId === undefined || session.agentId !== message.recipient.agentId)) {
+      throw sheError('conflict', 'deferred communication recipient session belongs to another agent')
+    }
+    const next: CommunicationMessage = {
+      ...message,
+      recipient: { ...message.recipient, sessionId },
+      state: 'queued',
+    }
+    await this.deps.communications.save(next)
+    await this.appendEvent(next, 'communication.activated')
     return next
   }
 
@@ -127,7 +150,7 @@ export class CommunicationService {
     return message
   }
 
-  private async appendEvent(message: CommunicationMessage, type: 'communication.claimed' | 'communication.delivered' | 'communication.acked' | 'communication.failed' | 'communication.requeued'): Promise<void> {
+  private async appendEvent(message: CommunicationMessage, type: 'communication.claimed' | 'communication.delivered' | 'communication.acked' | 'communication.failed' | 'communication.requeued' | 'communication.activated'): Promise<void> {
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'communication',

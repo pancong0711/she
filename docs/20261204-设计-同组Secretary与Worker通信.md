@@ -554,7 +554,7 @@ Vitest              ✓ 88 files / 451 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 93 files / 473 tests
+Vitest              ✓ 94 files / 476 tests
 ```
 
 补充完成：
@@ -590,7 +590,7 @@ Vitest              ✓ 93 files / 473 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 93 files / 473 tests
+Vitest              ✓ 94 files / 476 tests
 ```
 
 
@@ -618,7 +618,7 @@ Vitest              ✓ 93 files / 473 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 93 files / 473 tests
+Vitest              ✓ 94 files / 476 tests
 ```
 
 
@@ -630,3 +630,14 @@ Vitest              ✓ 93 files / 473 tests
 - 审核补充 federation topic/priority/byte 校验；
 - Qoder tool actor 绑定 SHE agentSessionId；
 - 全量门禁：93 files / 473 tests。
+
+
+### 2026-12-06：Phase 4 异步可靠投递
+
+- CommunicationDeliveryState 增加 deferred；
+- TeamToolService / FederationService 在 recipient 无 session 时创建 deferred 消息；
+- CommunicationService 支持 activateDeferred()；
+- 新增 DeferredCommunicationWorker 自动绑定后续出现的 session；
+- communication.deferred / communication.activated 审计；
+- PWA 支持 deferred 状态筛选；
+- 全量门禁：94 files / 476 tests。

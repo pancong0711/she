@@ -249,7 +249,7 @@ export type CommunicationKind =
   | 'system.notice'
 
 export type CommunicationDeliveryClass = 'task' | 'inbox' | 'system'
-export type CommunicationDeliveryState = 'queued' | 'claimed' | 'delivered' | 'acked' | 'failed' | 'expired' | 'dead-letter'
+export type CommunicationDeliveryState = 'deferred' | 'queued' | 'claimed' | 'delivered' | 'acked' | 'failed' | 'expired' | 'dead-letter'
 export type CommunicationPriority = 'normal' | 'high' | 'urgent'
 export type CommunicationActorRole = 'user' | 'secretary' | 'worker' | 'system'
 export type TaskReportKind = 'accepted' | 'progress' | 'input-required' | 'blocked' | 'completed' | 'failed' | 'cancelled'

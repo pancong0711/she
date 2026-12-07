@@ -50,7 +50,7 @@ export class CoordinationService {
 
   async send(
     input: SendCoordinationRequest,
-    options: { readonly allowAllSkipped?: boolean } = {},
+    options: { readonly allowAllSkipped?: boolean; readonly deferNoSession?: boolean } = {},
   ): Promise<SendCoordinationResult> {
     const requestId = input.requestId?.trim() ?? ''
     if (requestId === '') throw new TopicManagementError('invalid_request', 'requestId is required')
@@ -125,7 +125,8 @@ export class CoordinationService {
     const messages: CommunicationMessage[] = []
     const skipped: CoordinationSkippedRecipientView[] = []
     for (const target of targets) {
-      if (target.sessionId === undefined) {
+      const deferred = target.sessionId === undefined
+      if (deferred && options.deferNoSession !== true) {
         skipped.push({ agentId: target.agent.id, reason: 'no active session' })
         continue
       }
@@ -149,7 +150,7 @@ export class CoordinationService {
         },
         recipient: {
           agentId: target.agent.id,
-          sessionId: target.sessionId,
+          ...(target.sessionId === undefined ? {} : { sessionId: target.sessionId }),
           role: recipientRole,
           groupId,
         },
@@ -163,7 +164,7 @@ export class CoordinationService {
         priority,
         payload: { type: 'text', text },
         createdAt: now,
-        state: 'queued',
+        state: deferred ? 'deferred' : 'queued',
         attempt: 0,
       }
       await this.deps.communications.save(message)
@@ -171,7 +172,7 @@ export class CoordinationService {
         eventId: this.deps.ids.next('event'),
         aggregateType: 'communication',
         aggregateId: message.id,
-        type: 'communication.enqueued',
+        type: deferred ? 'communication.deferred' : 'communication.enqueued',
         occurredAt: now,
         payload: {
           communicationId: message.id,

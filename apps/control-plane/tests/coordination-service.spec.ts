@@ -244,6 +244,22 @@ describe('CoordinationService', () => {
     })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
+  it('creates a deferred message when a recipient has no session and deferral is enabled', async () => {
+    const { service, communications } = await setup()
+    const result = await service.send({
+      requestId: 'req-deferred',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerB.id },
+      kind: 'coordination.notice',
+      text: 'Deliver when the worker session appears.',
+    }, { allowAllSkipped: true, deferNoSession: true })
+    expect(result.skipped).toEqual([])
+    expect(result.messages[0]).toMatchObject({ state: 'deferred', recipientAgentId: workerB.id })
+    expect((await communications.get(result.messages[0]!.id))?.recipient.sessionId).toBeUndefined()
+  })
+
   it('deduplicates repeated request ids per recipient', async () => {
     const { service, communications } = await setup()
     const input = {

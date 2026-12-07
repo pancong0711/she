@@ -32,6 +32,7 @@ import { CommunicationService } from './communication-service.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
+import { DeferredCommunicationWorker } from './deferred-communication-worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
 
@@ -249,9 +250,17 @@ async function main(): Promise<void> {
   })
   const communicationService = new CommunicationService({
     communications: store.communications,
+    sessions: store.agentSessions,
     events: store.events,
     ids,
     clock,
+  })
+  const deferredCommunicationWorker = new DeferredCommunicationWorker({
+    communications: store.communications,
+    sessions: store.agentSessions,
+    service: communicationService,
+    clock,
+    pollIntervalMs: config.workerPollIntervalMs,
   })
   const agentTurnCoordinator = new AgentTurnCoordinator()
   let worker: TaskWorker | undefined
@@ -947,6 +956,7 @@ async function main(): Promise<void> {
     },
   })
   await server.start()
+  deferredCommunicationWorker.start()
   workerDataLifecycle.start()
   if (scheduler !== undefined) {
     await scheduler.start()
@@ -960,6 +970,7 @@ async function main(): Promise<void> {
     process.stdout.write(`she-control-plane shutting down (${signal})\n`)
     await scheduler?.stop()
     await communicationWorker?.stop()
+    await deferredCommunicationWorker.stop()
     await worker?.stop()
     await workerDataLifecycle.stop()
     await modelProxy?.close()

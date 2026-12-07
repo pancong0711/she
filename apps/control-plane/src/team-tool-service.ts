@@ -365,7 +365,7 @@ export class TeamToolService {
         text: input.text,
         ...(membership.group.topicId === undefined ? {} : { topicId: membership.group.topicId }),
         ...(input.replyToMessageId === undefined ? {} : { replyToMessageId: input.replyToMessageId }),
-      }, { allowAllSkipped: true })
+      }, { allowAllSkipped: true, deferNoSession: true })
       messages.push(...result.messages)
       skipped.push(...result.skipped)
     }

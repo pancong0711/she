@@ -351,7 +351,7 @@ team:read_own_messages
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 93 files / 473 tests
+Vitest              ✓ 94 files / 476 tests
 ```
 
 ### MVP-0.1 补充完成记录
@@ -417,7 +417,7 @@ Vitest              ✓ 93 files / 473 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 93 files / 473 tests
+Vitest              ✓ 94 files / 476 tests
 ```
 
 ### MVP-2 实施记录：Secretary↔Secretary 受限联邦
@@ -462,7 +462,7 @@ Vitest              ✓ 93 files / 473 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 93 files / 473 tests
+Vitest              ✓ 94 files / 476 tests
 ```
 
 ### 收尾硬化记录
@@ -492,12 +492,46 @@ Vitest              ✓ 93 files / 473 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 93 files / 473 tests
+Vitest              ✓ 94 files / 476 tests
+```
+
+### Phase 4 实施记录：异步可靠投递
+
+已完成：
+
+- CommunicationDeliveryState 增加 `deferred`；
+- 新增 `DeferredCommunicationWorker`：
+  - 周期扫描 deferred inbox 消息；
+  - 查找 recipient 在对应 Topic 中可用的非 closed session；
+  - 要求 session 已有 externalSessionId；
+  - 绑定 session 后转为 queued，由 CommunicationDeliveryWorker 正常投递；
+  - 支持 `runOnce()` 确定性测试和后台 loop；
+- CommunicationService 增加 `activateDeferred()`：
+  - 校验 deferred 状态；
+  - 校验 recipient session 所属 Agent；
+  - 记录 `communication.activated` 审计；
+- TeamToolService：
+  - 发送消息时 no-session recipient 不再 skipped；
+  - 自动生成 deferred message；
+- FederationService：
+  - 目标 Secretary 无 active session 时生成 deferred message；
+- 事件：
+  - `communication.deferred`；
+  - `communication.activated`；
+- PWA 状态筛选增加 `deferred`；
+- control-plane 启动 DeferredCommunicationWorker，shutdown 时停止。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 94 files / 476 tests
 ```
 
 ## 9. 明确未实现
 
-- 无 session 的延迟补投；
+- deferred 消息 TTL / 过期清理；
 - 真实 qodercn 账号的 Docker E2E；
 - 跨 Team Task 自动转发/审批；
 - 公共 Worker Pool 和 tenant mailbox。
