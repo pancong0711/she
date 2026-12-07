@@ -53,7 +53,7 @@ OpenCodeHttpBackend
   -> she-agent-runtime.v1
 ```
 
-该 sidecar 已通过协议测试，可供后续 sandbox 镜像打包使用。
+该 sidecar 已通过协议测试；Phase 5 已新增 `she-opencode-worker:0.1.0`、`she-opencode-start` 和 production recipe，当前新 sandbox 默认走统一 sidecar。
 
 ### 2.3 OpenCode Client MCP
 
@@ -154,7 +154,7 @@ packages/adapters/agent-opencode/tests/runtime-sidecar.spec.ts
 - OpenCode session delete 仍沿用“逻辑 dispose + interrupt”；OpenCode 自身 session
   持久化不删除。
 - client-MCP 的连接为 workspace/directory 级，不做跨 workspace 复用。
-- 当前生产路径仍是 direct adapter；sidecar 镜像打包与 recipe 切换尚未做。
+- Phase 5 已完成 sidecar 镜像打包与 recipe 切换；driver 仍保留 legacy direct adapter 以兼容旧 sandbox。
 - Team message 仍是 pull 模式，不主动唤醒空闲 session。
 
 ## 6. 下一阶段

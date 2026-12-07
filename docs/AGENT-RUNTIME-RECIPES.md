@@ -99,7 +99,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 
 | Agent | npm 包 | 固定版本 | binary | SHE 能力 |
 |---|---|---|---|---|
-| OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | Chat/Task routable + model discovery + session resume |
+| OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | Chat/Task routable；runtime sidecar（long session + Team MCP）；`pnpm opencode:worker-image` |
 | dsh | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable；ACP sidecar（long session + Team MCP）；`pnpm dsh:worker-image` |
 | Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
 | Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
@@ -109,7 +109,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 | ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
 
 > `install-only` 表示只完成 npm 安装与二进制验证，**不等于**进入 SHE Agent Registry。
-> OpenCode 当前生产路径使用 HTTP runtime + client-MCP；Qwen Code 0 使用 `qwen serve` daemon backend/sidecar；dsh 使用官方 ACP profile + `she-agent-runtime` sidecar。Qwen Code 1.0 preview 使用独立 runtime identity 和本地 PoC，不替换 0.29.x 生产线。
+> OpenCode、Qwen Code 0、dsh 与 Qoder 的新 sandbox 均使用 `she-agent-runtime` sidecar；OpenCode driver 保留 legacy direct adapter 兼容旧 sandbox。Qwen Code 1.0 preview 使用独立 runtime identity 和本地 PoC，不替换 0.29.x 生产线。
 
 安装命令只在容器内执行，并写入可写 bind mount：
 
@@ -211,7 +211,7 @@ Chat 选择 agent instance
 
 规则：
 
-- OpenCode recipe 安装后自动执行 `opencode serve --service --hostname 0.0.0.0 --port 4096`；
+- OpenCode 预构建镜像执行 `she-opencode-start`：内部启动 `opencode serve --service`（loopback 4096），再运行 `she-agent-runtime` sidecar（4101）；
 - broker 只发布 `127.0.0.1:<随机端口>`，不发布公网端口；
 - 推荐一个 sandbox 只运行一个主要 agent；
 - host OpenCode 与 sandbox OpenCode 使用不同实例 id；
@@ -243,7 +243,7 @@ apps/control-plane/src/agent-runtime/driver.ts
   SandboxAgentRuntimeDriver contract
 
 apps/control-plane/src/agent-runtime/opencode-driver.ts
-  OpenCode HTTP runtime + service credential + /api/model diagnostics
+  OpenCode HTTP runtime or she-agent-runtime sidecar + model diagnostics
 
 apps/control-plane/src/agent-runtime/qwen-code-driver.ts
   Qwen Code command runtime + broker exec diagnostics
@@ -272,6 +272,7 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 - [ ] 镜像必须可追溯到固定 digest；
 - [ ] secret 不进入 Dockerfile、build args、镜像层或日志；
 - [x] OpenCode sandbox agent 自动启动并通过 loopback endpoint 注册；
+- [x] OpenCode runtime sidecar image/recipe/driver 生产切换（legacy direct adapter 兼容保留）；
 - [x] Chat 可选择 host/sandbox agent 与 AgentSession；
 - [ ] 真实 sandbox OpenCode provider 凭据配置向导；
 - [ ] 多 agent lane 与并发调度；

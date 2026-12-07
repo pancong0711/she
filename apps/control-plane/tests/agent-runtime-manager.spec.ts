@@ -202,6 +202,71 @@ describe('AgentRuntimeManager', () => {
     })
   })
 
+  it('discovers and resolves an OpenCode runtime-sidecar sandbox', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-opencode-sidecar-runtime-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      if (request.url === '/v1/health') {
+        response.end(JSON.stringify({ ok: true, value: { ok: true, adapterId: 'opencode', protocolVersion: 'she-agent-runtime.v1', version: '2.4.2', checkedAt: 1 } }))
+      } else if (request.url === '/v1/capabilities') {
+        response.end(JSON.stringify({ ok: true, value: { protocolVersion: 'she-agent-runtime.v1', adapterId: 'opencode', displayName: 'OpenCode', capabilities: ['session.create', 'prompt.stream', 'tools.host-mediated'] } }))
+      } else if (request.url === '/v1/models') {
+        response.end(JSON.stringify({ ok: true, value: [{ providerId: 'qwen', modelId: 'qwen3-coder', variants: [] }] }))
+      } else {
+        response.end(JSON.stringify({ ok: true, value: null }))
+      }
+    })
+    await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+    cleanup.push(() => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('test server has no port')
+    const endpoint = `http://127.0.0.1:${String(address.port)}`
+    const sandbox: SandboxView = {
+      name: 'sbx-opencode-sidecar',
+      role: 'worker',
+      agentId: 'opencode',
+      status: 'running',
+      image: 'she-opencode-worker:0.1.0',
+      createdAt: 1,
+      health: 'ok',
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4101, healthPath: '/v1/health', endpoint, state: 'running' },
+    }
+    const broker = {
+      list: async () => [sandbox],
+      inspect: async () => sandbox,
+      exec: async () => ({
+        exitCode: 0, stdout: JSON.stringify({ password: 'sandbox-secret', version: '2.4.2' }),
+        stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2,
+      }),
+    } as unknown as SandboxBrokerClient
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1',
+      username: 'opencode',
+      credentialFile,
+      workspacePath: dir,
+    }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
+
+    const agent = (await manager.list()).find(item => item.id === 'sandbox:sbx-opencode-sidecar:opencode')
+    expect(agent).toMatchObject({
+      kind: 'opencode', runtime: 'sandbox', sandboxName: 'sbx-opencode-sidecar',
+      health: 'healthy', version: '2.4.2', enabled: true,
+    })
+    const resolved = await manager.resolve('sandbox:sbx-opencode-sidecar:opencode')
+    expect(resolved.agent.descriptor.adapterId).toBe('she-runtime')
+    const diagnostics = await manager.diagnostics('sandbox:sbx-opencode-sidecar:opencode')
+    expect(diagnostics).toMatchObject({
+      credentialAvailable: true,
+      models: [{ providerId: 'qwen', modelId: 'qwen3-coder' }],
+      info: { adapter: 'opencode', runtime: 'she-runtime-sidecar', protocolVersion: 'she-agent-runtime.v1', version: '2.4.2' },
+    })
+    expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
+      ['credential', 'ok'], ['enabled', 'ok'], ['runtime', 'ok'], ['models', 'ok'], ['team-tools', 'ok'], ['configured_model', 'warn'],
+    ])
+  })
+
   it('deletes stale sandbox agent registrations after sandbox removal', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-agent-runtime-stale-'))
     cleanup.push(() => rm(dir, { recursive: true, force: true }))

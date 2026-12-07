@@ -7,7 +7,7 @@ OpenCode runtime adapter and optional sandbox-side sidecar.
 ```text
 @she/agent-opencode
   OpenCodeAgentAdapter
-    - current production adapter
+    - legacy direct adapter for existing sandboxes
     - OpenCode HttpApi
     - host-mediated Team MCP over /api/experimental/client-mcp
     - TCP or Unix-socket HTTP/WebSocket transport
@@ -18,7 +18,7 @@ OpenCode runtime adapter and optional sandbox-side sidecar.
 
   OpenCodeRuntimeSidecar
     - OpenCodeHttpBackend + @she/agent-runtime RuntimeSidecarServer
-    - she-agent-runtime.v1 contract for future sandbox images
+    - she-agent-runtime.v1 contract for the production sandbox image
 ```
 
 ## Team MCP tools
@@ -68,6 +68,13 @@ OPENCODE_SERVER_PASSWORD=<runtime secret>
 # or OPENCODE_SERVICE_FILE=/home/agent/.local/state/opencode/service.json
 ```
 
-The sidecar is ready for sandbox image integration. The current PWA/sandbox
-bootstrap still uses the direct adapter path; image packaging can switch to the
-sidecar later without changing control-plane team/task semantics.
+Production sandbox image:
+
+```text
+pnpm opencode:worker-image
+# she-opencode-worker:0.1.0
+# she-opencode-start -> opencode serve + she-opencode-sidecar :4101
+```
+
+New recipe sandboxes use the sidecar. Control-plane keeps the legacy direct
+adapter only for sandboxes created before the Phase 5 image/recipe cutover.

@@ -35,7 +35,8 @@
     "e2e:opencode-interaction": "node scripts/e2e-opencode-interaction.mjs",
     "qoder:worker-image": "bash scripts/build-qoder-worker-image.sh",
     "qwen0:worker-image": "bash scripts/build-qwen-code0-worker-image.sh",
-    "dsh:worker-image": "bash scripts/build-dsh-worker-image.sh"
+    "dsh:worker-image": "bash scripts/build-dsh-worker-image.sh",
+    "opencode:worker-image": "bash scripts/build-opencode-worker-image.sh"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

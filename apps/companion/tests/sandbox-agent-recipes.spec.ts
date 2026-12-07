@@ -24,8 +24,8 @@ describe('sandbox agent recipes', () => {
       }
     }
     const opencode = SANDBOX_AGENT_RECIPES.find(item => item.id === 'opencode')
-    expect(opencode?.runtime).toMatchObject({ kind: 'opencode', containerPort: 4096, healthPath: '/api/info' })
-    expect(opencode?.runtime?.command).toContain('serve')
+    expect(opencode?.runtime).toMatchObject({ kind: 'opencode', containerPort: 4101, healthPath: '/v1/health' })
+    expect(opencode?.runtime?.command).toContain('she-opencode-start')
     expect(opencode?.capabilities.chatRoutable).toBe(true)
     expect(opencode?.capabilities.modelDiscovery).toBe(true)
     for (const id of ['hermes', 'pi', 'kimi']) {

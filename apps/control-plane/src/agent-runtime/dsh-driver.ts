@@ -151,6 +151,15 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
       label: health.ok ? 'dsh ACP sidecar is reachable' : 'dsh ACP sidecar is unavailable',
       ...(health.detail === undefined ? {} : { detail: health.detail }),
     })
+    let hostToolsAvailable = false
+    if (health.ok) {
+      try {
+        const capabilities = await this.client(context.sandbox).capabilities()
+        hostToolsAvailable = capabilities.capabilities.includes('tools.host-mediated')
+      } catch {
+        hostToolsAvailable = false
+      }
+    }
     let models: readonly AgentModelOptionView[] = []
     if (health.ok) {
       try {
@@ -166,8 +175,10 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
     }
     checks.push({
       id: 'team-tools',
-      status: 'ok',
-      label: 'host-mediated Team MCP tools are configured by the dsh sidecar',
+      status: hostToolsAvailable ? 'ok' : 'warn',
+      label: hostToolsAvailable
+        ? 'host-mediated Team MCP tools are configured by the dsh sidecar'
+        : 'dsh sidecar did not advertise host-mediated Team MCP tools',
     })
     return {
       credentialAvailable,

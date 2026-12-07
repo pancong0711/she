@@ -223,7 +223,12 @@ curl -fsS http://127.0.0.1:<mapped>/v1/health
 }
 ```
 
-## 5. 当前限制
+## 5. 下一阶段
+
+Phase 5 已完成 OpenCode runtime sidecar 的生产 image/recipe/driver 切换，详见
+`docs/20261209-实施-统一AgentRuntimeWebService-Phase5.md`。
+
+## 6. 当前限制
 
 - ACP 子进程是 sidecar 内单实例；sidecar 重启后旧 ACP session 需要显式 `session/resume`，且调用方必须提供可匹配 cwd；
 - Team message 仍是 mailbox/pull 模式，不会主动唤醒空闲 agent；

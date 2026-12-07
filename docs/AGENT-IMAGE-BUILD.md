@@ -118,7 +118,7 @@ builder falls back to normal npm behavior instead of failing the build.
 
 | Recipe | Install source | Smoke | Model-proxy status |
 |---|---|---|---|
-| OpenCode | `@opencode/cli@2.4.2` | `opencode --version` | managed OpenCode provider config |
+| OpenCode | `@opencode/cli@2.4.2` | `opencode --version` | `she-opencode-worker` runtime sidecar image; managed OpenCode provider config |
 | dsh | `@deepseek-ai/dsh@0.2.2-rc.5` | `dsh --version` | `she-dsh-worker` ACP sidecar image; managed `she-proxy` merge in ACP + headless profiles; health/session smoke |
 | Hermes | `hermes-agent@0.23.4` | `hermes --version` | not managed; build needs GitHub/uv/upstream network |
 | Pi | `@mariozechner/pi-coding-agent@0.73.1` | `pi --version` | managed `~/.pi/agent/models.json` |

@@ -334,7 +334,7 @@ export class DshAcpBackend implements RuntimeBackend {
         'prompt.cancel',
         'interaction.permission',
         'models.list',
-        'tools.host-mediated',
+        ...(this.options.enableTeamTools === false || this.mcpServerUrl === undefined ? [] : ['tools.host-mediated'] as const),
       ],
     }
   }
