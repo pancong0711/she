@@ -523,6 +523,9 @@ export class TeamToolService {
     if (group === undefined) throw new TopicManagementError('not_found', `team group not found: ${teamId}`)
     if (group.kind !== 'team') throw new TopicManagementError('conflict', `group is not a team group: ${teamId}`)
     if (!group.enabled) throw new TopicManagementError('conflict', `team group is disabled: ${teamId}`)
+    if (actor.topicId !== undefined && group.topicId !== undefined && actor.topicId !== group.topicId) {
+      throw new TopicManagementError('conflict', 'tool invocation belongs to another Topic than the TeamGroup')
+    }
     const members = (await this.deps.groups.listMembers(teamId)).filter(member => member.enabled)
     if (!members.some(member => member.agentId === actor.agentId)) {
       throw new TopicManagementError('conflict', `agent is not a member of team group ${teamId}`)
