@@ -16,6 +16,8 @@ function setup() {
     ['secretary-b', { id: 'secretary-b', enabled: true, agentRole: 'secretary' }],
     ['worker-a', { id: 'worker-a', enabled: true, agentRole: 'worker' }],
     ['worker-b', { id: 'worker-b', enabled: true, agentRole: 'worker' }],
+    ['worker-c', { id: 'worker-c', enabled: true, agentRole: 'worker' }],
+    ['worker-d', { id: 'worker-d', enabled: true, agentRole: 'worker' }],
     ['worker-disabled', { id: 'worker-disabled', enabled: false, agentRole: 'worker' }],
   ])
   const service = new AgentGroupService({
@@ -156,6 +158,19 @@ describe('AgentGroupService', () => {
       name: 'Schedulable Workers', kind: 'worker', scope: { kind: 'owner' }, capabilities: ['agent.prompt'],
     }, 'owner')
     await expect(service.addMember(workerGroup.id, { agentId: 'worker-a' }, 'owner')).resolves.toBeDefined()
+    await expect(service.addMember(team.id, { agentId: 'secretary-b' }, 'owner'))
+      .rejects.toMatchObject({ code: 'conflict' })
+
+    const capped = await service.createGroup({
+      name: 'Capped Team', kind: 'team', scope: { kind: 'owner' },
+    }, 'owner')
+    await service.addMember(capped.id, { agentId: 'secretary-a' }, 'owner')
+    await service.addMember(capped.id, { agentId: 'worker-a' }, 'owner')
+    await service.addMember(capped.id, { agentId: 'worker-b' }, 'owner')
+    await service.addMember(capped.id, { agentId: 'worker-c' }, 'owner')
+    await expect(service.addMember(capped.id, { agentId: 'worker-d' }, 'owner'))
+      .rejects.toMatchObject({ code: 'conflict' })
+
     await expect(service.createGroup({
       name: 'Shared Team', kind: 'team', scope: { kind: 'shared' },
     }, 'owner')).rejects.toMatchObject({ code: 'invalid_request' })

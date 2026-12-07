@@ -116,6 +116,8 @@ function normalizeSchedulingPolicy(input: CreateAgentGroupRequest): AgentGroup['
   }
 }
 
+const MAX_TEAM_WORKERS = 3
+
 const DEFAULT_SHARED_DATA_POLICY: WorkerDataPolicy = {
   mode: 'ephemeral',
   retentionMs: 5 * 60_000,
@@ -432,6 +434,19 @@ export class AgentGroupService {
       const existing = (await this.deps.groups.listGroupsForAgent(agentId)).filter(item => item.kind === 'worker' && item.id !== groupId)
       if (existing.length > 0) {
         throw new TopicManagementError('conflict', `worker ${agentId} already belongs to scheduling group ${existing[0]?.id ?? ''}`)
+      }
+    }
+    if (group.kind === 'team') {
+      const existingMembers = (await this.deps.groups.listMembers(groupId)).filter(member => member.agentId !== agentId)
+      const roles = await Promise.all(existingMembers.map(async member => {
+        const existingAgent = await this.deps.getAgent(member.agentId)
+        return existingAgent?.agentRole
+      }))
+      if (agent.agentRole === 'secretary' && roles.includes('secretary')) {
+        throw new TopicManagementError('conflict', 'team group already has a secretary')
+      }
+      if (agent.agentRole === 'worker' && roles.filter(role => role === 'worker').length >= MAX_TEAM_WORKERS) {
+        throw new TopicManagementError('conflict', `team group cannot have more than ${String(MAX_TEAM_WORKERS)} workers`)
       }
     }
     const weight = input.weight

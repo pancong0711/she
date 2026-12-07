@@ -88,6 +88,8 @@ export class FederationService {
     const source = await this.requireTeam(input.sourceGroupId, 'sourceGroupId')
     const target = await this.requireTeam(input.targetGroupId, 'targetGroupId')
     if (source.id === target.id) throw new TopicManagementError('invalid_request', 'federation source and target teams must differ')
+    if (await this.secretaryOf(source.id) === undefined) throw new TopicManagementError('conflict', `source team has no enabled secretary: ${source.id}`)
+    if (await this.secretaryOf(target.id) === undefined) throw new TopicManagementError('conflict', `target team has no enabled secretary: ${target.id}`)
     if (await this.deps.links.find(source.id, target.id) !== undefined) {
       throw new TopicManagementError('conflict', 'team federation link already exists')
     }

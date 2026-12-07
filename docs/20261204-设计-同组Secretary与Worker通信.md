@@ -554,7 +554,7 @@ Vitest              ✓ 88 files / 451 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 92 files / 472 tests
+Vitest              ✓ 93 files / 473 tests
 ```
 
 补充完成：
@@ -590,7 +590,7 @@ Vitest              ✓ 92 files / 472 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 92 files / 472 tests
+Vitest              ✓ 93 files / 473 tests
 ```
 
 
@@ -618,5 +618,15 @@ Vitest              ✓ 92 files / 472 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 92 files / 472 tests
+Vitest              ✓ 93 files / 473 tests
 ```
+
+
+### 2026-12-06：MVP 收尾硬化
+
+- TeamGroup 增加 1 Secretary / 3 Worker 上限；
+- Federation link 创建要求两侧都有唯一 enabled Secretary；
+- PWA thread 聚合抽为可测试纯函数；
+- 审核补充 federation topic/priority/byte 校验；
+- Qoder tool actor 绑定 SHE agentSessionId；
+- 全量门禁：93 files / 473 tests。

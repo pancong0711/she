@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { groupMessageThreads } from '../team-thread'
 import type {
   AgentGroupAuditEventView,
   AgentGroupMemberView,
@@ -104,35 +105,7 @@ const canSend = computed(() =>
   && (targetKind.value === 'group' || targetAgentId.value !== ''),
 )
 
-interface MessageThreadView {
-  readonly id: string
-  readonly messages: readonly CommunicationMessageView[]
-  readonly participants: readonly string[]
-  readonly states: readonly string[]
-  readonly lastAt: number
-}
-
-const messageThreads = computed<readonly MessageThreadView[]>(() => {
-  const groups = new Map<string, CommunicationMessageView[]>()
-  for (const message of messages.value) {
-    const key = message.threadId ?? `message:${message.id}`
-    const rows = groups.get(key) ?? []
-    rows.push(message)
-    groups.set(key, rows)
-  }
-  return [...groups.entries()].map(([id, rows]) => {
-    const ordered = [...rows].sort((left, right) => left.createdAt - right.createdAt)
-    const participants = [...new Set(ordered.flatMap(message => [message.senderAgentId, message.recipientAgentId])
-      .filter((agentId): agentId is string => agentId !== undefined))]
-    return {
-      id,
-      messages: ordered,
-      participants,
-      states: [...new Set(ordered.map(message => message.state))],
-      lastAt: ordered.at(-1)?.createdAt ?? 0,
-    }
-  }).sort((left, right) => right.lastAt - left.lastAt)
-})
+const messageThreads = computed(() => groupMessageThreads(messages.value))
 
 watch(members, rows => {
   if (!rows.some(row => row.agentId === senderAgentId.value)) senderAgentId.value = rows[0]?.agentId ?? ''

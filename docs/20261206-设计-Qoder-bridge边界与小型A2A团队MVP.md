@@ -351,7 +351,7 @@ team:read_own_messages
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 92 files / 472 tests
+Vitest              ✓ 93 files / 473 tests
 ```
 
 ### MVP-0.1 补充完成记录
@@ -417,7 +417,7 @@ Vitest              ✓ 92 files / 472 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 92 files / 472 tests
+Vitest              ✓ 93 files / 473 tests
 ```
 
 ### MVP-2 实施记录：Secretary↔Secretary 受限联邦
@@ -462,7 +462,37 @@ Vitest              ✓ 92 files / 472 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 92 files / 472 tests
+Vitest              ✓ 93 files / 473 tests
+```
+
+### 收尾硬化记录
+
+已完成：
+
+- TeamGroup MVP 不变量：
+  - 每个 TeamGroup 最多 1 个 Secretary；
+  - 每个 TeamGroup 最多 3 个 Worker；
+  - addMember 阶段直接拒绝越界成员；
+- Federation link 创建前置校验：
+  - source/target 必须各有且只有一个 enabled Secretary；
+- PWA thread 分组逻辑抽为纯函数 `groupMessageThreads()`：
+  - 按 threadId 聚合；
+  - 消息按时间排序；
+  - participants/states/lastAt 可测试；
+  - 增加 PWA 纯函数测试；
+- 代码审核修复：
+  - federation topicId 必须匹配目标 Team Topic；
+  - federation priority/字节长度校验；
+  - TeamToolService federation 依赖可选并 fail-closed；
+  - Task parent topic 一致性检查；
+  - Qoder tool actor 使用 SHE agentSessionId。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 93 files / 473 tests
 ```
 
 ## 9. 明确未实现
