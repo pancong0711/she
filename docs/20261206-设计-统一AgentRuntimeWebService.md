@@ -422,7 +422,7 @@ Phase 1 已将 Qoder 生产入口切换到统一协议，详见 `docs/20261206-�
 
 Phase 2 已实现 OpenCode backend/sidecar 和 host-mediated Team MCP；当前生产 adapter 也已启用 client-MCP 工具路径，详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase2.md`。
 
-Phase 3 已完成 Qwen Code 0（0.29.x）daemon backend/sidecar；1.0 Preview 调研已整合为独立 `qwen-code-1` PoC 线，详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase3.md` 和 `docs/20261207-调研-Qwen-Code-1.0-Preview.md`。
+Phase 3 已完成 Qwen Code 0（0.29.x）daemon backend/sidecar，并通过本地 HTTP MCP server + `POST /workspace/mcp/servers` 接入 Team MCP tools；同时新增 `qwen-code-0` driver、`qwen0` sandbox recipe 和 `pnpm qwen0:worker-image` 镜像构建入口。1.0 Preview 调研已整合为独立 `qwen-code-1` PoC 线，详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase3.md` 和 `docs/20261207-调研-Qwen-Code-1.0-Preview.md`。
 
 ## 9.2 Qwen Code 版本命名
 

@@ -18,6 +18,7 @@ import {
   DshSandboxDriver,
   OpenCodeSandboxDriver,
   QoderSandboxDriver,
+  QwenCode0SidecarSandboxDriver,
   QwenCodeSandboxDriver,
   type SandboxAgentRuntimeDriver,
 } from './agent-runtime/index.js'
@@ -92,6 +93,7 @@ export class AgentRuntimeManager {
     const drivers: readonly SandboxAgentRuntimeDriver[] = [
       new OpenCodeSandboxDriver(),
       new QwenCodeSandboxDriver(),
+      new QwenCode0SidecarSandboxDriver(),
       new DshSandboxDriver(),
       new QoderSandboxDriver(),
     ]

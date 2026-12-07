@@ -104,7 +104,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 | Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
 | Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
 | Kimi Code | `@moonshot-ai/kimi-code` | `2.8.1` | `kimi` | install-only |
-| Qwen Code 0 | `@qwen-code/qwen-code` | `0.29.x` | `qwen` | Chat/Task routable；新增 daemon backend/sidecar（`qwen serve` HTTP+SSE） |
+| Qwen Code 0 | `@qwen-code/qwen-code` | `0.29.5` | `qwen` | Chat/Task routable；daemon sidecar（`qwen serve` HTTP+SSE）+ Team MCP tools；`pnpm qwen0:worker-image` |
 | Qwen Code 1 | native preview binary | `1.0.0-preview.2` | `qwen` | PoC only；独立 runtime identity `qwen-code-1` |
 | ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
 

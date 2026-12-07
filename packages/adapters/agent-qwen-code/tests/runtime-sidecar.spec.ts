@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { RuntimeHttpClient, runRuntimeConformance } from '@she/agent-runtime'
+import { RuntimeHttpAdapter, RuntimeHttpClient, runRuntimeConformance } from '@she/agent-runtime'
 import type { AgentEvent } from '@she/protocol'
 import { QwenCode0DaemonBackend, QwenCode0RuntimeSidecar } from '../src/index.js'
 
@@ -36,16 +36,19 @@ interface QwenDaemonHarness {
     permissionBody?: unknown
     cancelCalls: number
     promptBody?: unknown
+    mcpConfig?: unknown
+    mcpServerUrl?: string
+    toolResult?: string
   }
 }
 
-async function startQwenDaemon(permissionMode = false): Promise<QwenDaemonHarness> {
+async function startQwenDaemon(permissionMode = false, mcpMode = false): Promise<QwenDaemonHarness> {
   const dir = await mkdtemp(join(tmpdir(), 'she-qwen0-'))
   cleanup.push(async () => rm(dir, { recursive: true, force: true }))
   const state = { cancelCalls: 0 } as QwenDaemonHarness['state']
   let writeAfterPermission: (() => void) | undefined
   const server = createServer((request, response) => {
-    void readBody(request).then(body => {
+    void readBody(request).then(async body => {
       const url = request.url ?? '/'
       if (request.method === 'GET' && url === '/health') return json(response, { status: 'ok' })
       if (request.method === 'GET' && url === '/workspace/providers') {
@@ -54,11 +57,26 @@ async function startQwenDaemon(permissionMode = false): Promise<QwenDaemonHarnes
       if (request.method === 'POST' && url === '/session') {
         return json(response, { sessionId: 'qwen-session-1', workspaceCwd: dir, attached: false })
       }
+      if (request.method === 'POST' && url === '/workspace/mcp/servers') {
+        const parsed = JSON.parse(body) as { config?: { httpUrl?: unknown } }
+        state.mcpConfig = parsed
+        state.mcpServerUrl = typeof parsed.config?.httpUrl === 'string' ? parsed.config.httpUrl : undefined
+        return json(response, { name: 'she_team', transport: 'http', replaced: false, shadowedSettings: false, toolCount: 8 })
+      }
       if (request.method === 'GET' && url === '/session/qwen-session-1/status') {
         return json(response, { sessionId: 'qwen-session-1', hasActivePrompt: false })
       }
       if (request.method === 'POST' && url === '/session/qwen-session-1/prompt') {
         state.promptBody = JSON.parse(body)
+        if (mcpMode && state.mcpServerUrl !== undefined) {
+          const mcp = await fetch(state.mcpServerUrl, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'team_context', arguments: {} } }),
+          })
+          const result = await mcp.json() as { result?: { content?: readonly { text?: string }[] } }
+          state.toolResult = result.result?.content?.[0]?.text
+        }
         return json(response, { promptId: 'prompt-1', lastEventId: 0 }, 202)
       }
       if (request.method === 'GET' && url.startsWith('/session/qwen-session-1/events')) {
@@ -66,6 +84,9 @@ async function startQwenDaemon(permissionMode = false): Promise<QwenDaemonHarnes
         sse(response, { id: 1, v: 1, type: 'session_update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'qwen0 says hi' } } })
         if (!permissionMode) {
           sse(response, { id: 2, v: 1, type: 'session_update', data: { sessionUpdate: 'tool_call', title: 'Read', status: 'started' } })
+          if (state.toolResult !== undefined) {
+            sse(response, { id: 2.5, v: 1, type: 'session_update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: state.toolResult } } })
+          }
           sse(response, { id: 3, v: 1, type: 'turn_complete', data: { sessionId: 'qwen-session-1', promptId: 'prompt-1', stopReason: 'end_turn' } })
           response.end()
           return
@@ -117,11 +138,11 @@ async function startQwenDaemon(permissionMode = false): Promise<QwenDaemonHarnes
   return { baseUrl: `http://127.0.0.1:${address.port}`, dir, state }
 }
 
-async function startSidecar(daemon: QwenDaemonHarness): Promise<{ sidecar: QwenCode0RuntimeSidecar; client: RuntimeHttpClient }> {
+async function startSidecar(daemon: QwenDaemonHarness): Promise<{ sidecar: QwenCode0RuntimeSidecar; client: RuntimeHttpClient; endpoint: string }> {
   const sidecar = new QwenCode0RuntimeSidecar({ baseUrl: daemon.baseUrl, adapterVersion: '0.0.0-test' })
   cleanup.push(async () => sidecar.close())
   const started = await sidecar.start('127.0.0.1', 0)
-  return { sidecar, client: new RuntimeHttpClient({ baseUrl: started.endpoint }) }
+  return { sidecar, endpoint: started.endpoint, client: new RuntimeHttpClient({ baseUrl: started.endpoint }) }
 }
 
 afterEach(async () => {
@@ -165,6 +186,33 @@ describe('Qwen Code 0 runtime sidecar', () => {
     }
     expect(events.some(event => event.kind === 'interaction-request')).toBe(true)
     expect(daemon.state.permissionBody).toEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+    expect(events.at(-1)).toEqual({ kind: 'turn-end', reason: 'completed' })
+  })
+
+  it('registers a local MCP server and routes team tool calls to the SHE host', async () => {
+    const daemon = await startQwenDaemon(false, true)
+    const { endpoint } = await startSidecar(daemon)
+    let handlerCalled = false
+    const adapter = new RuntimeHttpAdapter({
+      baseUrl: endpoint,
+      agentId: 'sandbox:a:qwen-code-0',
+      hostTools: {
+        enabled: true,
+        handleToolRequest: async request => {
+          handlerCalled = true
+          expect(request.toolName).toBe('team_context')
+          return { teamId: 'team-qwen0' }
+        },
+      },
+    })
+    const session = await adapter.createSession({ adapterId: 'qwen-code-0', sessionKey: 'topic-mcp', workspace: { key: 'workspace', path: daemon.dir } })
+    const events: AgentEvent[] = []
+    for await (const envelope of adapter.prompt({ promptId: 'prompt-mcp', sessionId: session.sessionId, text: 'use team tool', metadata: { taskId: 'task-qwen' } })) {
+      events.push(envelope.event)
+    }
+    expect(daemon.state.mcpConfig).toMatchObject({ name: 'she_team', config: { httpUrl: expect.stringContaining('/mcp') } })
+    expect(handlerCalled).toBe(true)
+    expect(daemon.state.toolResult).toContain('team-qwen0')
     expect(events.at(-1)).toEqual({ kind: 'turn-end', reason: 'completed' })
   })
 

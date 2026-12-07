@@ -1,7 +1,7 @@
 # 实施：统一 Agent Runtime WebService — Phase 3（Qwen Code 0）
 
 > 日期：2026-12-07
-> 状态：Qwen Code 0 backend / sidecar 已实现；Team MCP tools 待后续接入
+> 状态：Qwen Code 0 backend / sidecar / Team MCP tools 已实现
 > 关联：`docs/20261207-调研-Qwen-Code-1.0-Preview.md`、`docs/20261206-设计-统一AgentRuntimeWebService.md`
 
 ## 1. 版本决策
@@ -110,22 +110,90 @@ packages/adapters/agent-qwen-code/tests/runtime-sidecar.spec.ts
 - cancel；
 - shared conformance runner。
 
-## 4. 当前限制
+## 4. Phase 3.1：Team MCP 集成
 
-- 现有 `QwenCodeAgentAdapter`（headless command runtime）保留为生产 fallback；
-- sidecar 的 sandbox 镜像/recipe 尚未切换；
-- Qwen Code 0 的 Team MCP tools 尚未接入；
+新增：
+
+```text
+packages/adapters/agent-qwen-code/src/mcp-server.ts
+```
+
+实现本地 HTTP MCP server，暴露：
+
+```text
+team_context
+team_list_members
+team_send_message
+team_list_messages
+team_delegate_task
+team_get_task
+team_read_result
+team_cancel_child_task
+```
+
+Qwen Code 0 daemon 通过：
+
+```text
+POST /workspace/mcp/servers
+{ name: "she_team", config: { httpUrl: <local MCP URL> } }
+```
+
+注册该 MCP server。工具调用流程：
+
+```text
+Qwen daemon MCP client
+  -> local she_team MCP HTTP server
+  -> active Qwen prompt context.requestTool
+  -> RuntimeSidecarServer tool-request
+  -> SHE RuntimeHttpAdapter hostTools
+  -> TeamToolService
+```
+
+新增测试覆盖 MCP 注册、`tools/call`、host tool request/reply 和 turn completion。
+
+## 5. Sandbox / image 集成
+
+新增 driver：
+
+```text
+apps/control-plane/src/agent-runtime/qwen-code0-driver.ts
+kind = qwen-code-0
+```
+
+新增 recipe：
+
+```text
+qwen0
+image: she-qwen-code0-worker:0.1.0
+runtime.kind: qwen-code-0
+containerPort: 4102
+healthPath: /v1/health
+command: she-qwen-code0-start
+```
+
+新增镜像构建脚本：
+
+```sh
+pnpm qwen0:worker-image
+```
+
+镜像内包含：
+
+- Qwen Code `0.29.5`；
+- `she-qwen-code0-sidecar` bundle；
+- `she-qwen-code0-start` wrapper：
+  - 启动 `qwen serve`；
+  - 等待 `/health`；
+  - 启动 sidecar。
+
+## 6. 当前限制
+
+- 现有 `QwenCodeAgentAdapter`（headless command runtime）保留为兼容 fallback；
 - `qwen serve` 在 0.29.x 中是 experimental，需要固定版本并做真机验收；
+- Qwen sidecar recipe 依赖本地构建的 `she-qwen-code0-worker:0.1.0` 镜像；
 - 1.0 Preview 不进入当前生产线。
 
-## 5. 下一阶段
-
-### Phase 3.1：Qwen Code 0 Team MCP / sandbox 集成
-
-- Qwen sidecar 与 `qwen serve` 的 sandbox 启动脚本；
-- `POST /workspace/mcp/servers` 或 client-MCP/ACP 方案验证；
-- Team MCP tools 接入；
-- sandbox image/recipe 与 PWA/runtime 切换。
+## 7. 下一阶段
 
 ### Phase 4：dsh
 

@@ -430,3 +430,69 @@ describe('AgentRuntimeManager custom sandbox-native classification', () => {
     expect(diagnostics?.checks.find(check => check.id === 'trust')).toMatchObject({ status: 'warn' })
   })
 })
+
+
+describe('AgentRuntimeManager Qwen Code 0 sidecar', () => {
+  it('discovers and resolves a qwen-code-0 she-agent-runtime sandbox', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-qwen0-runtime-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      if (request.url === '/v1/health') {
+        response.end(JSON.stringify({ ok: true, value: { ok: true, adapterId: 'qwen-code-0', protocolVersion: 'she-agent-runtime.v1', version: '0.29.5', checkedAt: 1 } }))
+      } else if (request.url === '/v1/capabilities') {
+        response.end(JSON.stringify({ ok: true, value: { protocolVersion: 'she-agent-runtime.v1', adapterId: 'qwen-code-0', displayName: 'Qwen Code 0', capabilities: ['session.create', 'prompt.stream', 'tools.host-mediated'] } }))
+      } else if (request.url === '/v1/models') {
+        response.end(JSON.stringify({ ok: true, value: [{ providerId: 'qwen', modelId: 'qwen3-coder', variants: [] }] }))
+      } else {
+        response.end(JSON.stringify({ ok: true, value: null }))
+      }
+    })
+    await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+    cleanup.push(() => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('test server has no port')
+    const endpoint = `http://127.0.0.1:${String(address.port)}`
+    const sandbox: SandboxView = {
+      name: 'sbx-qwen0',
+      role: 'worker',
+      agentId: 'qwen0',
+      status: 'running',
+      image: 'she-qwen-code0-worker:0.1.0',
+      createdAt: 1,
+      health: 'ok',
+      agentRuntime: { kind: 'qwen-code-0', mode: 'http', containerPort: 4102, healthPath: '/v1/health', endpoint, state: 'running' },
+    }
+    const broker = {
+      list: async () => [sandbox],
+      inspect: async () => sandbox,
+      exec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }),
+    } as unknown as SandboxBrokerClient
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1',
+      username: 'opencode',
+      credentialFile,
+      workspacePath: dir,
+    }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
+
+    const qwen = (await manager.list()).find(agent => agent.id === 'sandbox:sbx-qwen0:qwen-code-0')
+    expect(qwen).toMatchObject({
+      kind: 'qwen-code-0',
+      runtime: 'sandbox',
+      sandboxName: 'sbx-qwen0',
+      health: 'healthy',
+      version: '0.29.5',
+      enabled: true,
+    })
+    const resolved = await manager.resolve('sandbox:sbx-qwen0:qwen-code-0')
+    expect(resolved.agent.descriptor.adapterId).toBe('she-runtime')
+    const diagnostics = await manager.diagnostics('sandbox:sbx-qwen0:qwen-code-0')
+    expect(diagnostics).toMatchObject({
+      credentialAvailable: true,
+      models: [{ providerId: 'qwen', modelId: 'qwen3-coder' }],
+      info: { adapter: 'qwen-code-0', runtime: 'she-runtime-sidecar', protocolVersion: 'she-agent-runtime.v1' },
+    })
+  })
+})

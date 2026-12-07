@@ -57,9 +57,45 @@ The Qwen daemon itself is started separately:
 qwen serve --no-web --hostname 127.0.0.1 --port 4170
 ```
 
+## Team MCP tools
+
+The sidecar starts a local HTTP MCP endpoint and registers it with `qwen serve`:
+
+```text
+POST /workspace/mcp/servers
+{"name":"she_team","config":{"httpUrl":"http://127.0.0.1:<port>/mcp"}}
+```
+
+Tools:
+
+```text
+team_context
+team_list_members
+team_send_message
+team_list_messages
+team_delegate_task
+team_get_task
+team_read_result
+team_cancel_child_task
+```
+
+The MCP handler routes each call back into the active Qwen prompt context,
+which emits a `tool-request` on the SHE runtime sidecar stream and waits for the
+host through `TeamToolService`.
+
+## Sandbox image
+
+```sh
+pnpm qwen0:worker-image
+```
+
+The image contains Qwen Code 0.29.x, the sidecar bundle and a launcher that starts
+`qwen serve`, waits for health, then starts `she-qwen-code0-sidecar` on port 4102.
+The `qwen0` sandbox recipe uses runtime kind `qwen-code-0` and `/v1/health`.
+
 ## Notes
 
 - `qwen serve` is experimental in Qwen Code 0.29.x.
-- Team MCP tools are not yet exposed on this path; the backend currently
-  focuses on long-session/prompt/event/cancel/permission parity.
+- Team MCP registration is best-effort; if the daemon lacks
+  `mcp_server_runtime_mutation`, the session still runs without team tools.
 - The existing command adapter remains available for existing sandbox recipes.
