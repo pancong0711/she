@@ -1,7 +1,7 @@
 # Flat Team MCP 工具与运行时支持矩阵
 
 > 日期：2026-12-06
-> 状态：Qoder CN MCP team tools MVP 已实现；OpenCode/dsh 尚未接入 team tools
+> 状态：Qoder CN、OpenCode、Qwen Code 0、dsh 的 Team MCP tools 已接入
 > 关联：`docs/20261206-设计-Flat-Team与Qoder远程连接边界.md`
 
 ## 1. 边界
@@ -38,19 +38,21 @@ sandbox 不接收 control-plane/broker token。工具调用的授权上下文由
 
 | Runtime | 作为 team member | 接收 task | 可调用 team MCP tools | 当前状态 |
 |---|---|---|---|---|
-| Qoder CN | 是 | 是 | 是 | team tools MVP 已接入 |
-| OpenCode | 是 | 是 | 否 | task worker 可用，MCP tool bridge 未实现 |
-| dsh | 是 | 是 | 否 | task worker 可用，MCP tool bridge 未实现 |
-| host OpenCode | 是 | 是 | 否 | 同上 |
+| Qoder CN | 是 | 是 | 是 | 完整 |
+| OpenCode | 是 | 是 | 是 | client-MCP host-mediated bridge |
+| Qwen Code 0 | 是 | 是 | 是 | daemon + local MCP bridge |
+| dsh | 是 | 是 | 是 | ACP sidecar + session MCP bridge |
+| Qwen Code 1 Preview | PoC | PoC | 否 | 独立 identity，未接 Team MCP |
+| host OpenCode | 是 | 是 | 否 | 当前仅 host adapter 路径 |
 
-这意味着当前可用的最小协作拓扑是：
+这意味着当前可用的协作拓扑是：
 
 ```text
-Qoder CN lead（可 delegate/read result/send message）
-  -> OpenCode / dsh / Qoder worker
+任意具备 canDelegate 的团队成员（Qoder / OpenCode / Qwen Code 0 / dsh）
+  -> 同团队 executable worker
 ```
 
-worker 完成任务后，task status、artifacts、events 由 SHE 持久化；Qoder lead 可用 `team_read_result` 读取。OpenCode/dsh worker 当前不能主动调用 `team_send_message`，也不能自行 delegate。
+worker 完成任务后，task status、artifacts、events 由 SHE 持久化；lead 可用 `team_read_result` 读取。各完整 runtime 均可调用 `team_send_message`，并在 capability 允许时自行 delegate。
 
 ## 4. 当前限制
 
@@ -58,4 +60,4 @@ worker 完成任务后，task status、artifacts、events 由 SHE 持久化；Qo
 - `team_delegate_task` 最大深度为 1，单父任务最多 3 个 child task。
 - 模型白名单和 `maxCreditsPerTask` 已持久化，但尚未接入真实扣费/模型切换审批。
 - 没有自动将 child result 注入 lead 的下一次 prompt；需要 lead 主动轮询或由上层 workflow 后续实现。
-- OpenCode/dsh 的 MCP 注入需要各自 runtime 的 tool/MCP 配置路径，不能复用 Qoder 的 in-process SDK 方案。
+- OpenCode/dsh/Qwen Code 0 的 MCP 注入需要各自 runtime 的 tool/MCP 配置路径，不能复用 Qoder 的 in-process SDK 方案。

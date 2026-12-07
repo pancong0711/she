@@ -646,36 +646,61 @@ function mergeDshPatch(source: string, endpoint: string, models: readonly string
   }
 }
 
+interface DshProfileMerge {
+  readonly profile: 'acp' | 'headless'
+  readonly path: string
+  readonly exists: boolean
+  readonly text: string
+  readonly merged: DshPatchMerge
+}
+
+function dshProfilePath(homeRoot: string, profile: 'acp' | 'headless'): string {
+  return join(homeRoot, '.dsh', 'profiles', profile, 'cordis.patch.yml')
+}
+
+async function mergeDshProfile(
+  homeRoot: string,
+  profile: 'acp' | 'headless',
+  endpoint: string,
+  models: readonly string[],
+): Promise<DshProfileMerge> {
+  const path = dshProfilePath(homeRoot, profile)
+  const current = await readConfigText(path)
+  const merged = mergeDshPatch(current.text ?? '', endpoint, models)
+  const header = current.exists
+    ? ''
+    : '# Managed by SHE. Only provider she-proxy is owned by SHE; other providers are preserved.\n'
+  return { profile, path, exists: current.exists, text: `${header}${merged.text}`, merged }
+}
+
 async function configureDsh(input: AgentModelProxyConfigInput, models: readonly string[]): Promise<SandboxModelProxyAgentConfigView> {
-  const path = join(input.homeRoot, '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
-  let current: { readonly exists: boolean; readonly text?: string }
+  // ACP is the long-session production profile; headless remains supported for
+  // explicit one-shot fallbacks and older sandboxes. Validate both merges before
+  // writing either file so a malformed user patch is never half-migrated.
+  const profiles: readonly ('acp' | 'headless')[] = ['acp', 'headless']
+  const mergedProfiles: DshProfileMerge[] = []
   try {
-    current = await readConfigText(path)
+    for (const profile of profiles) {
+      mergedProfiles.push(await mergeDshProfile(input.homeRoot, profile, input.endpoint, models))
+    }
   } catch (error) {
     return {
-      status: 'preserved', agentKind: 'dsh', path,
+      status: 'preserved', agentKind: 'dsh', path: dshProfilePath(input.homeRoot, 'acp'),
       detail: `${error instanceof Error ? error.message : String(error)}; existing patch was not modified`,
     }
   }
-  try {
-    const merged = mergeDshPatch(current.text ?? '', input.endpoint, models)
-    const header = current.exists
-      ? ''
-      : '# Managed by SHE. Only provider she-proxy is owned by SHE; other providers are preserved.\n'
-    await writeConfigText(path, `${header}${merged.text}`)
-    return {
-      status: current.exists ? 'merged' : 'configured',
-      agentKind: 'dsh',
-      path,
-      detail: merged.preservedDefaultModel === undefined
-        ? 'managed llm-pi-ai provider she-proxy and default model are configured'
-        : `managed llm-pi-ai provider she-proxy was merged; existing default model ${merged.preservedDefaultModel} preserved`,
-    }
-  } catch (error) {
-    return {
-      status: 'preserved', agentKind: 'dsh', path,
-      detail: `${error instanceof Error ? error.message : String(error)}; existing patch was not modified`,
-    }
+  for (const profile of mergedProfiles) await writeConfigText(profile.path, profile.text)
+  const primary = mergedProfiles[0]!
+  const preservedDefaultModel = mergedProfiles
+    .map(profile => profile.merged.preservedDefaultModel)
+    .find(value => value !== undefined)
+  return {
+    status: mergedProfiles.some(profile => profile.exists) ? 'merged' : 'configured',
+    agentKind: 'dsh',
+    path: primary.path,
+    detail: preservedDefaultModel === undefined
+      ? 'managed llm-pi-ai provider she-proxy and default model are configured for ACP and headless profiles'
+      : `managed llm-pi-ai provider she-proxy was merged for ACP and headless profiles; existing default model ${preservedDefaultModel} preserved`,
   }
 }
 

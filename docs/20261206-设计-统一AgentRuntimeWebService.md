@@ -254,17 +254,16 @@ text / reasoning / tool-call / usage / interaction-request / turn-end / error
 
 ### 6.3 dsh
 
-当前 SHE 只接 `dsh --profile headless`，应升级。
+当前 SHE 生产 driver 已使用官方 `dsh --profile acp` 长连接；legacy headless adapter 仅保留兼容。
 
-推荐路线：
+实现路线：
 
 ```text
-短期验证：
-  dsh-web-service
-    -> DshWebServiceBackend
-长期生产：
-  she-dsh-sidecar
-    -> dsh-web-service 或者 dsh ACP
+Phase 4 已实现：
+  dsh --profile acp (stdio JSON-RPC)
+    -> DshAcpBackend
+    -> she-agent-runtime sidecar
+    -> host-mediated Team MCP
 ```
 
 仍需：

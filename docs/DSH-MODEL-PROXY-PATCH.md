@@ -1,7 +1,9 @@
-# dsh headless model-proxy profile patch
+# dsh model-proxy profile patch (ACP + headless)
 
-> Status: implemented; real-Docker dsh `0.2.2-rc.5` headless smoke covered by
-> `pnpm e2e:dsh-model-proxy`.
+> Status: implemented; the ACP sidecar path writes both ACP and headless profile
+> layers. Legacy headless smoke remains covered by `pnpm e2e:dsh-model-proxy`; the
+> ACP worker image is covered by `pnpm dsh:worker-image` and `/v1/health` + session
+> smoke.
 > Related: `docs/SANDBOX-AGENT-CONFIG.md`, `docs/AGENT-RUNTIME-RECIPES.md`,
 > `docs/ADR-0008-model-proxy-sidecar-network.md`.
 
@@ -14,9 +16,10 @@ environment variable:
 $DSH_HOME/profiles/<profile>/cordis.patch.yml
 ```
 
-For the one-shot command runtime the profile is `headless`. A model-proxy
-sandbox must route dsh's `llm-pi-ai` provider through the per-sandbox sidecar
-endpoint and a non-secret placeholder credential reference.
+The production long-session runtime uses the `acp` profile; the legacy one-shot
+command runtime uses `headless`. A model-proxy sandbox writes both layers, and
+must route dsh's `llm-pi-ai` provider through the per-sandbox sidecar endpoint
+and a non-secret placeholder credential reference.
 
 The dsh overlay format is an ordered YAML list. A later entry with the same
 plugin `id` replaces the earlier entry's complete config, so SHE cannot safely
@@ -30,10 +33,11 @@ When a model-proxy sandbox is created with `agentKind: dsh`,
 reads or creates:
 
 ```text
+/home/agent/.dsh/profiles/acp/cordis.patch.yml
 /home/agent/.dsh/profiles/headless/cordis.patch.yml
 ```
 
-It modifies only SHE-owned state:
+It modifies only SHE-owned state in each profile:
 
 ```yaml
 - id: llm-pi-ai

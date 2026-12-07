@@ -35,13 +35,13 @@ capabilities: {
 - `install-only`：只完成安装与二进制验证，不进入 Registry；
 - `bridge-only`：安装的是协议桥接器，仍依赖外部 agent runtime。
 
-当前 OpenCode（HTTP）、Qwen Code（command/headless stream-json）和 dsh（command/headless one-shot）是 `chat-routable`。
+当前 OpenCode（HTTP + sidecar）、Qwen Code 0（daemon sidecar）、dsh（ACP sidecar）和 Qoder（sidecar）是 `chat-routable`。
 
 Qwen Code driver 使用 broker exec + headless `--output-format stream-json`，
 以 `--session-id` 创建 session，以 `--resume` 继续 session；模型发现暂未实现。
 
-dsh driver 使用 `dsh --profile headless "<job>"`，当前是 one-shot session；
-不提供原生 resume，model discovery 也未实现。
+dsh driver 使用 `she-agent-runtime` sidecar，内部维持一个长生命周期 `dsh --profile acp` 子进程；
+支持 session create/resume/close、流式事件、cancel、permission reply、ACP config option model discovery，以及 host-mediated Team MCP tools。legacy `dsh --profile headless` adapter 仅保留兼容。
 
 ## 3. AgentRuntimeDriver
 
@@ -78,7 +78,7 @@ AgentRuntimeManager 负责：
 
 - OpenCode：`/api/model`，model provider/model/variant/effort；
 - Qwen Code：已实现 headless `stream-json` command driver；模型发现仍待实现；
-- dsh：已实现 headless one-shot command driver；SDK/ACP 长连接仍待接入；
+- dsh：已实现 ACP 长连接 sidecar driver、model discovery 与 Team MCP bridge；legacy headless command adapter 保留兼容；
 - Hermes：已有 ACP server，但当前 broker exec 不是长连接双向 JSON-RPC 通道，暂保持 install-only；
 - Kimi Code：需要确认/实现其 headless 或 ACP/server 入口；
 - ZCode：`zcode-acp-server` 是 ACP bridge，必须另有官方 ZCode runtime。

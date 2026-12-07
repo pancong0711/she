@@ -1,0 +1,40 @@
+#!/usr/bin/env node
+/** Standalone SHE dsh ACP runtime sidecar entrypoint. */
+
+import { DshRuntimeSidecar } from './runtime-sidecar.js'
+
+function numberEnv(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim()
+  if (raw === undefined || raw === '') return fallback
+  const value = Number(raw)
+  return Number.isSafeInteger(value) && value >= 0 ? value : fallback
+}
+
+async function main(): Promise<void> {
+  const sidecar = new DshRuntimeSidecar({
+    binaryPath: process.env.SHE_DSH_BINARY_PATH?.trim() || 'dsh',
+    defaultWorkspacePath: process.env.SHE_DSH_WORKSPACE?.trim() || '/workspace',
+    ...(process.env.SHE_DSH_VERSION?.trim() ? { runtimeVersion: process.env.SHE_DSH_VERSION.trim() } : {}),
+    ...(process.env.SHE_DSH_SIDECAR_TOKEN?.trim() ? { sidecarBearerToken: process.env.SHE_DSH_SIDECAR_TOKEN.trim() } : {}),
+    promptTimeoutMs: numberEnv('SHE_DSH_PROMPT_TIMEOUT_MS', 30 * 60_000),
+    toolRequestTimeoutMs: numberEnv('SHE_DSH_TOOL_REQUEST_TIMEOUT_MS', 60_000),
+    enableTeamTools: process.env.SHE_DSH_TEAM_TOOLS !== '0',
+  })
+  const host = process.env.SHE_DSH_SIDECAR_HOST?.trim() || '0.0.0.0'
+  const port = numberEnv('SHE_DSH_SIDECAR_PORT', 4103)
+  const started = await sidecar.start(host, port)
+  process.stdout.write(`she-dsh-sidecar listening on ${started.endpoint}\n`)
+  let closing = false
+  const shutdown = (): void => {
+    if (closing) return
+    closing = true
+    void sidecar.close().finally(() => process.exit(0))
+  }
+  process.once('SIGINT', shutdown)
+  process.once('SIGTERM', shutdown)
+}
+
+void main().catch(error => {
+  process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
+  process.exit(1)
+})

@@ -34,7 +34,8 @@
     "e2e:dsh-model-proxy": "node scripts/e2e-dsh-model-proxy.mjs",
     "e2e:opencode-interaction": "node scripts/e2e-opencode-interaction.mjs",
     "qoder:worker-image": "bash scripts/build-qoder-worker-image.sh",
-    "qwen0:worker-image": "bash scripts/build-qwen-code0-worker-image.sh"
+    "qwen0:worker-image": "bash scripts/build-qwen-code0-worker-image.sh",
+    "dsh:worker-image": "bash scripts/build-dsh-worker-image.sh"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

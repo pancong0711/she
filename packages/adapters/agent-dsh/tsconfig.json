@@ -13,6 +13,9 @@
     },
     {
       "path": "../../agent-sdk"
+    },
+    {
+      "path": "../../agent-runtime"
     }
   ]
 }

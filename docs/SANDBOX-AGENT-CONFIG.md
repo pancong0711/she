@@ -253,29 +253,28 @@ Max requests 指模型 HTTP 请求次数（不是 bash/tool 次数），长任�
 - 在 sandbox 内切换可用模型或配置 provider；
 - 不需要重新创建 Topic/Task。
 
-## 6.2 dsh headless command runtime
+## 6.2 dsh ACP sidecar runtime
 
-dsh 使用 `@deepseek-ai/dsh@0.2.2-rc.5`，recipe 安装到：
-
-```text
-/home/agent/.local/bin/dsh
-```
-
-SHE 通过 broker exec 调用：
+dsh 使用 `@deepseek-ai/dsh@0.2.2-rc.5`。生产 recipe 使用 `she-dsh-worker:0.1.0`：
 
 ```text
-dsh --profile headless "<job>"
+she-dsh-start
+  -> she-agent-runtime.v1 sidecar :4103
+  -> long-lived dsh --profile acp child
 ```
 
-行为与限制：
+行为：
 
-- 这是 one-shot persisted session，命令输出最终答案后退出；
-- 当前没有原生 session resume；
-- SHE AgentSession 只作为逻辑分组，后续 task 不会恢复 dsh 原生上下文；
-- model-proxy 模式下 broker 自动写入 headless profile 的 managed `she-proxy` provider；用户其他 provider 保留；
-- egress 模式仍需自行完成 dsh provider/auth/profile 配置；
-- 模型发现与 SHE model override 尚未实现；
-- 取消仍受 broker exec 非流式限制。
+- session create/resume/close 由 ACP 提供；
+- prompt 更新经 `session/update` 映射为 text/reasoning/tool/usage 事件；
+- cancel 使用 ACP `session/cancel`；
+- permission request 映射为 SHE interaction，reply 为 one-shot ACP option；
+- ACP config options 用于 model discovery 和 `session/set_config_option` model override；
+- sidecar 启动本地 Team MCP server，并通过 `session/new.mcpServers` 注入 dsh；
+- model-proxy 模式下 broker 自动写入 ACP 与 headless 两个 profile 的 managed `she-proxy` provider；用户其他 provider 与注释保留；
+- egress 模式仍需自行完成 dsh provider/auth/profile 配置。
+
+legacy `dsh --profile headless "<job>"` adapter 仍保留在 `@she/agent-dsh`，但 control-plane 生产 driver 已切换到 ACP sidecar。
 
 Hermes Agent 已提供 ACP stdio server，但当前 broker exec 无法维持双向 JSON-RPC 长连接，因此 Hermes 暂保持 install-only。后续需要 broker process/session transport。
 

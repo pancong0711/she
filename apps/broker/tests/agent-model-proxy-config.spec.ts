@@ -242,8 +242,10 @@ describe('agent model proxy config writers', () => {
     })
     expect(result).toMatchObject({ status: 'configured', agentKind: 'dsh' })
     const path = join(root, '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
+    const acpPath = join(root, '.dsh', 'profiles', 'acp', 'cordis.patch.yml')
     const text = await readFile(path, 'utf8')
     expect(text).toContain('Managed by SHE')
+    expect(await readFile(acpPath, 'utf8')).toContain('Managed by SHE')
     const parsed = parseYaml(text) as any[]
     expect(parsed.find(entry => entry.id === 'llm-pi-ai').config.providers['she-proxy']).toEqual({
       displayName: 'SHE model proxy',

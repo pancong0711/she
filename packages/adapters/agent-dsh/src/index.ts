@@ -215,3 +215,7 @@ export class DshAgentAdapter implements AgentAdapter {
     if (state !== undefined) state.state = 'closed'
   }
 }
+
+export * from './backend.js'
+export * from './runtime-sidecar.js'
+export * from './mcp-server.js'

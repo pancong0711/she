@@ -204,8 +204,11 @@ protocolVersion: she-agent-runtime.v1
 
 ## 7. 下一阶段
 
-### Phase 4：dsh
+### Phase 4：dsh（已完成）
 
-- dsh-web-service 或 dsh ACP backend；
-- 统一 tool channel；
-- long-session 真机验收。
+- 选择官方 ACP v1 over stdio；
+- 增加 `DshAcpBackend` / `DshRuntimeSidecar` / `she-dsh-start`；
+- 统一 host-mediated Team MCP tool channel；
+- 新增 sandbox recipe、镜像和 long-session 单元/真机 smoke。
+
+详见 `docs/20261208-实施-统一AgentRuntimeWebService-Phase4.md`。

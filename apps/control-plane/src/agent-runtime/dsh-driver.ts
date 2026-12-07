@@ -1,8 +1,9 @@
-/** dsh command-runtime driver (headless one-shot profile). */
+/** dsh ACP sidecar sandbox driver (she-agent-runtime.v1). */
 
-import { DshAgentAdapter } from '@she/agent-dsh'
+import { RuntimeHttpAdapter, RuntimeHttpClient } from '@she/agent-runtime'
+import { SHE_AGENT_RUNTIME_PROTOCOL_VERSION } from '@she/agent-runtime/protocol'
 import type { AgentAdapter } from '@she/agent-sdk'
-import type { AgentDiagnosticCheckView, AgentRuntimeClassification, SandboxExecResult } from '@she/protocol'
+import type { AgentDiagnosticCheckView, AgentModelOptionView, AgentRuntimeClassification, SandboxView } from '@she/protocol'
 import type {
   SandboxAgentRuntimeDriver,
   SandboxDriverAgentContext,
@@ -10,29 +11,45 @@ import type {
   SandboxDriverDiagnostics,
   SandboxDriverHealth,
 } from './driver.js'
+import { createStreamingUnixSocketFetch } from './qoder-driver.js'
 
 export const DSH_CAPABILITIES = [
   'agent.session.create',
+  'agent.session.resume',
   'agent.session.dispose',
   'agent.prompt',
+  'agent.cancel',
   'agent.event.stream',
   'agent.status',
   'agent.health',
+  'agent.interaction.reply',
 ] as const
 
 export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
   readonly kind = 'dsh'
-  readonly displayName = 'dsh'
+  readonly displayName = 'dsh (ACP)'
   readonly capabilities = DSH_CAPABILITIES
 
   credentialRef(sandboxName: string): string {
     return `sandbox-home:${sandboxName}:/home/agent/.dsh`
   }
 
-  private adapter(context: SandboxDriverContext): DshAgentAdapter {
-    const broker = context.broker
-    return new DshAgentAdapter({
-      exec: async (request): Promise<SandboxExecResult> => await broker.exec(context.sandbox.name, request),
+  private transport(sandbox: SandboxView): { readonly baseUrl: string; readonly fetchImpl?: typeof fetch } {
+    const socketPath = sandbox.agentRuntime?.socketPath
+    if (socketPath !== undefined && socketPath !== '') {
+      return { baseUrl: 'http://she-dsh-sidecar', fetchImpl: createStreamingUnixSocketFetch(socketPath) }
+    }
+    const endpoint = sandbox.agentRuntime?.endpoint
+    if (endpoint === undefined || endpoint === '') throw new Error(`dsh sidecar endpoint is not available: ${sandbox.name}`)
+    return { baseUrl: endpoint.replace(/\/+$/, '') }
+  }
+
+  private client(sandbox: SandboxView): RuntimeHttpClient {
+    const transport = this.transport(sandbox)
+    return new RuntimeHttpClient({
+      baseUrl: transport.baseUrl,
+      ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
+      timeoutMs: 5_000,
     })
   }
 
@@ -43,7 +60,7 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
         authMode: 'host-model-proxy',
         credentialBoundary: 'host-only',
         requiresUserLogin: false,
-        detail: 'Model calls are routed through the SHE host-side model proxy capability.',
+        detail: 'dsh ACP model calls are routed through the SHE host-side model proxy capability.',
       }
     }
     return {
@@ -51,22 +68,41 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
       authMode: 'sandbox-native-account',
       credentialBoundary: 'long-lived-secret-in-sandbox',
       requiresUserLogin: true,
-      detail: 'dsh uses its own sandbox-local account/provider authentication; SHE cannot audit every model call.',
+      detail: 'dsh uses sandbox-native account/provider authentication; SHE cannot audit every model call.',
     }
   }
 
   async health(context: SandboxDriverContext): Promise<SandboxDriverHealth> {
-    const health = await this.adapter(context).health()
-    return {
-      ok: health.ok,
-      ...(health.version === undefined ? {} : { version: health.version }),
-      ...(health.detail === undefined ? {} : { detail: health.detail }),
-      checkedAt: health.checkedAt,
+    if (context.sandbox.status !== 'running') return { ok: false, detail: `sandbox is ${context.sandbox.status}`, checkedAt: Date.now() }
+    try {
+      const health = await this.client(context.sandbox).health()
+      if (!health.ok) return { ok: false, detail: health.detail ?? 'dsh sidecar health check failed', checkedAt: Date.now() }
+      if (health.protocolVersion !== SHE_AGENT_RUNTIME_PROTOCOL_VERSION) {
+        return {
+          ok: false,
+          detail: `dsh sidecar protocol ${health.protocolVersion} is incompatible with ${SHE_AGENT_RUNTIME_PROTOCOL_VERSION}`,
+          checkedAt: Date.now(),
+        }
+      }
+      return {
+        ok: true,
+        ...(health.version === undefined ? {} : { version: health.version }),
+        ...(health.detail === undefined ? {} : { detail: health.detail }),
+        checkedAt: Date.now(),
+      }
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : String(error), checkedAt: Date.now() }
     }
   }
 
   async createAdapter(context: SandboxDriverContext): Promise<AgentAdapter> {
-    return this.adapter(context)
+    const transport = this.transport(context.sandbox)
+    return new RuntimeHttpAdapter({
+      baseUrl: transport.baseUrl,
+      ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
+      ...(context.agentId === undefined ? {} : { agentId: context.agentId }),
+      ...(context.hostTools === undefined ? {} : { hostTools: context.hostTools }),
+    })
   }
 
   async diagnostics(context: SandboxDriverAgentContext): Promise<SandboxDriverDiagnostics> {
@@ -74,7 +110,7 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
     let credentialAvailable = false
     try {
       const profileCheck = await context.broker.exec(context.sandbox.name, {
-        command: ['sh', '-lc', 'test -d /home/agent/.dsh/profiles/headless || test -d /home/agent/.dsh'],
+        command: ['sh', '-lc', 'test -d /home/agent/.dsh/profiles/acp || test -d /home/agent/.dsh'],
         cwd: '/workspace',
         timeoutMs: 5_000,
       })
@@ -82,8 +118,8 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
       checks.push({
         id: 'credential',
         status: credentialAvailable ? 'ok' : 'warn',
-        label: credentialAvailable ? 'dsh home/profile is present' : 'dsh home/profile has not been initialized',
-        ...(credentialAvailable ? {} : { detail: 'Run a dsh profile once inside the sandbox to complete provider/auth setup; SHE does not read secrets.' }),
+        label: credentialAvailable ? 'dsh ACP home/profile is present' : 'dsh home/profile has not been initialized',
+        ...(credentialAvailable ? {} : { detail: 'The sidecar initializes the ACP profile on first health check; run it once inside the sandbox and configure provider auth.' }),
       })
     } catch (error) {
       checks.push({
@@ -98,7 +134,7 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
         id: 'profile-patch',
         status: managed ? 'ok' : 'warn',
         label: managed ? 'SHE model-proxy dsh profile patch is configured' : `dsh profile patch is ${agentConfig.status}`,
-        detail: `${agentConfig.path ?? '/home/agent/.dsh/profiles/headless/cordis.patch.yml'}: ${agentConfig.detail ?? 'managed she-proxy provider'}`,
+        detail: `${agentConfig.path ?? '/home/agent/.dsh/profiles/acp/cordis.patch.yml'}: ${agentConfig.detail ?? 'managed she-proxy provider'}`,
       })
     } else if (context.sandbox.networkMode === 'model-proxy') {
       checks.push({
@@ -112,25 +148,42 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
     checks.push({
       id: 'runtime',
       status: health.ok ? 'ok' : 'fail',
-      label: health.ok ? 'dsh CLI is available' : 'dsh CLI is unavailable',
+      label: health.ok ? 'dsh ACP sidecar is reachable' : 'dsh ACP sidecar is unavailable',
       ...(health.detail === undefined ? {} : { detail: health.detail }),
+    })
+    let models: readonly AgentModelOptionView[] = []
+    if (health.ok) {
+      try {
+        models = await this.client(context.sandbox).listModels()
+        checks.push({
+          id: 'models',
+          status: models.length > 0 ? 'ok' : 'warn',
+          label: models.length > 0 ? `${String(models.length)} dsh models are available` : 'dsh model discovery returned no models',
+        })
+      } catch (error) {
+        checks.push({ id: 'models', status: 'warn', label: 'dsh model discovery is unavailable', detail: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    checks.push({
+      id: 'team-tools',
+      status: 'ok',
+      label: 'host-mediated Team MCP tools are configured by the dsh sidecar',
     })
     return {
       credentialAvailable,
       checks,
-      models: [],
-      modelDiscovery: false,
-      supportsModelOverride: false,
+      models,
+      modelDiscovery: models.length > 0,
+      supportsModelOverride: true,
       info: {
         adapter: 'dsh',
-        runtime: 'command',
-        sessionResume: false,
-        modelProxyMode: 'managed-profile-patch',
+        runtime: 'she-runtime-sidecar',
+        protocolVersion: SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
+        ...(health.version === undefined ? {} : { version: health.version }),
         ...(agentConfig === undefined ? {} : {
           profilePatchStatus: agentConfig.status,
           ...(agentConfig.path === undefined ? {} : { profilePatchPath: agentConfig.path }),
         }),
-        ...(health.version === undefined ? {} : { version: health.version }),
       },
     }
   }

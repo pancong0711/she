@@ -312,29 +312,43 @@ describe('AgentRuntimeManager', () => {
     ])
   })
 
-  it('registers a dsh headless command runtime', async () => {
+  it('discovers and resolves a dsh ACP she-agent-runtime sandbox', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-dsh-runtime-'))
     cleanup.push(() => rm(dir, { recursive: true, force: true }))
     const credentialFile = join(dir, 'service.json')
     await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      if (request.url === '/v1/health') {
+        response.end(JSON.stringify({ ok: true, value: { ok: true, adapterId: 'dsh', protocolVersion: 'she-agent-runtime.v1', version: '0.2.2-rc.5', checkedAt: 1 } }))
+      } else if (request.url === '/v1/capabilities') {
+        response.end(JSON.stringify({ ok: true, value: { protocolVersion: 'she-agent-runtime.v1', adapterId: 'dsh', displayName: 'dsh (ACP)', capabilities: ['session.create', 'prompt.stream', 'tools.host-mediated'] } }))
+      } else if (request.url === '/v1/models') {
+        response.end(JSON.stringify({ ok: true, value: [{ providerId: 'deepseek-official', modelId: 'deepseek-v4-flash', variants: [] }] }))
+      } else {
+        response.end(JSON.stringify({ ok: true, value: null }))
+      }
+    })
+    await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+    cleanup.push(() => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('test server has no port')
+    const endpoint = `http://127.0.0.1:${String(address.port)}`
     const sandbox: SandboxView = {
       name: 'sbx-dsh',
       role: 'worker',
       agentId: 'dsh',
       status: 'running',
-      image: 'node:24-bookworm',
+      image: 'she-dsh-worker:0.1.0',
       createdAt: 1,
       health: 'ok',
-      agentRuntime: { kind: 'dsh', mode: 'command', state: 'running' },
+      agentRuntime: { kind: 'dsh', mode: 'http', containerPort: 4103, healthPath: '/v1/health', endpoint, state: 'running' },
     }
     const broker = {
       list: async () => [sandbox],
       inspect: async () => sandbox,
       exec: async (_name: string, request: { command: readonly string[] }) => {
         const command = request.command.join(' ')
-        if (command.includes('--version')) {
-          return { exitCode: 0, stdout: '0.2.2-rc.5\n', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
-        }
         if (command.includes('/home/agent/.dsh')) {
           return { exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
         }
@@ -354,18 +368,17 @@ describe('AgentRuntimeManager', () => {
       health: 'healthy', version: '0.2.2-rc.5', enabled: true,
     })
     const resolved = await manager.resolve('sandbox:sbx-dsh:dsh')
-    expect(resolved.agent.descriptor.adapterId).toBe('dsh')
+    expect(resolved.agent.descriptor.adapterId).toBe('she-runtime')
     const diagnostics = await manager.diagnostics('sandbox:sbx-dsh:dsh')
     expect(diagnostics).toMatchObject({
       credentialAvailable: true,
-      models: [],
-      info: { adapter: 'dsh', runtime: 'command', sessionResume: false, version: '0.2.2-rc.5' },
+      models: [{ providerId: 'deepseek-official', modelId: 'deepseek-v4-flash' }],
+      info: { adapter: 'dsh', runtime: 'she-runtime-sidecar', protocolVersion: 'she-agent-runtime.v1', version: '0.2.2-rc.5' },
     })
     expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
-      ['credential', 'ok'], ['enabled', 'ok'], ['runtime', 'ok'], ['models', 'warn'], ['configured_model', 'warn'],
+      ['credential', 'ok'], ['enabled', 'ok'], ['runtime', 'ok'], ['models', 'ok'], ['team-tools', 'ok'], ['configured_model', 'warn'],
     ])
   })
-
 })
 
 describe('AgentRuntimeManager custom sandbox-native classification', () => {

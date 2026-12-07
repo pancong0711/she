@@ -100,7 +100,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 | Agent | npm 包 | 固定版本 | binary | SHE 能力 |
 |---|---|---|---|---|
 | OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | Chat/Task routable + model discovery + session resume |
-| dsh | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（headless one-shot；无原生 session resume） |
+| dsh | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable；ACP sidecar（long session + Team MCP）；`pnpm dsh:worker-image` |
 | Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
 | Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
 | Kimi Code | `@moonshot-ai/kimi-code` | `2.8.1` | `kimi` | install-only |
@@ -109,7 +109,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 | ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
 
 > `install-only` 表示只完成 npm 安装与二进制验证，**不等于**进入 SHE Agent Registry。
-> OpenCode 当前生产路径使用 HTTP runtime + client-MCP；Qwen Code 0 保留 command runtime fallback，并新增 `qwen serve` daemon backend/sidecar；dsh 继续使用 command runtime，后续升级到 dsh-web-service/ACP。Qwen Code 1.0 preview 使用独立 runtime identity 和本地 PoC，不替换 0.29.x 生产线。
+> OpenCode 当前生产路径使用 HTTP runtime + client-MCP；Qwen Code 0 使用 `qwen serve` daemon backend/sidecar；dsh 使用官方 ACP profile + `she-agent-runtime` sidecar。Qwen Code 1.0 preview 使用独立 runtime identity 和本地 PoC，不替换 0.29.x 生产线。
 
 安装命令只在容器内执行，并写入可写 bind mount：
 
@@ -249,7 +249,7 @@ apps/control-plane/src/agent-runtime/qwen-code-driver.ts
   Qwen Code command runtime + broker exec diagnostics
 
 apps/control-plane/src/agent-runtime/dsh-driver.ts
-  dsh headless one-shot command runtime
+  dsh ACP sidecar HTTP/NDJSON runtime
 ```
 
 新增 agent 时应新增 driver 与 recipe，而不是继续在 manager 中增加大段 `if (kind === ...)`。
@@ -264,8 +264,8 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 - [ ] image digest 锁定与预构建镜像发布；
 - [x] Qwen Code command-mode AgentRuntimeDriver（headless stream-json / --session-id / --resume）；
 - [ ] Qwen Code model discovery 和 auth 配置向导；
-- [x] dsh command-mode AgentRuntimeDriver（headless one-shot）；
-- [ ] dsh SDK/ACP long-lived session transport；
+- [x] dsh legacy command-mode AgentRuntimeDriver（headless one-shot）；
+- [x] dsh ACP long-lived session transport + sidecar + Team MCP；
 - [ ] Hermes ACP process transport；
 - [ ] Kimi Code / ZCode AgentRuntimeDriver；
 - [ ] 新增 recipe 不需要修改 broker 核心逻辑；
