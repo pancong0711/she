@@ -1,7 +1,7 @@
 /** OpenCode sandbox runtime driver (HTTP service + service credential). */
 
 import { request as httpRequest } from 'node:http'
-import { OpenCodeAgentAdapter, OpenCodeClient } from '@she/agent-opencode'
+import { OpenCodeAgentAdapter, OpenCodeClient, createUnixSocketWebSocketConstructor } from '@she/agent-opencode'
 import type { AgentAdapter } from '@she/agent-sdk'
 import type {
   AgentRuntimeClassification,
@@ -87,6 +87,7 @@ export const OPENCODE_SANDBOX_CAPABILITIES = [
   'agent.event.stream',
   'agent.status',
   'agent.health',
+  'agent.interaction.reply',
 ] as const
 
 export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
@@ -99,10 +100,10 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
     return `sandbox-exec:${sandboxName}:${SANDBOX_CREDENTIAL_PATH}`
   }
 
-  private transport(sandbox: SandboxView): { readonly baseUrl: string; readonly fetchImpl?: typeof fetch } {
+  private transport(sandbox: SandboxView): { readonly baseUrl: string; readonly fetchImpl?: typeof fetch; readonly socketPath?: string } {
     const socketPath = sandbox.agentRuntime?.socketPath
     if (socketPath !== undefined && socketPath !== '') {
-      return { baseUrl: 'http://she-agent-socket', fetchImpl: createUnixSocketFetch(socketPath) }
+      return { baseUrl: 'http://she-agent-socket', fetchImpl: createUnixSocketFetch(socketPath), socketPath }
     }
     const endpoint = sandbox.agentRuntime?.endpoint
     if (endpoint === undefined) throw new Error(`sandbox agent endpoint is not available: ${sandbox.name}`)
@@ -200,6 +201,9 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
         credential: credential.password,
         ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
       }),
+      ...(context.agentId === undefined ? {} : { agentId: context.agentId }),
+      ...(context.hostTools === undefined ? {} : { hostTools: context.hostTools }),
+      ...(transport.socketPath === undefined ? {} : { WebSocketImpl: createUnixSocketWebSocketConstructor(transport.socketPath) }),
     })
   }
 

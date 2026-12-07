@@ -29,7 +29,8 @@
     "@she/agent-dsh": "workspace:*",
     "@she/credential-store": "workspace:*",
     "@she/model-proxy": "workspace:*",
-    "@she/agent-qoder": "workspace:*"
+    "@she/agent-qoder": "workspace:*",
+    "@she/agent-runtime": "workspace:*"
   },
   "bin": {
     "she-control-plane": "./dist/main.js"

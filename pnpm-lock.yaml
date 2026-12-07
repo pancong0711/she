@@ -127,12 +127,18 @@ importers:
 
   packages/adapters/agent-opencode:
     dependencies:
+      '@she/agent-runtime':
+        specifier: workspace:*
+        version: link:../../agent-runtime
       '@she/agent-sdk':
         specifier: workspace:*
         version: link:../../agent-sdk
       '@she/protocol':
         specifier: workspace:*
         version: link:../../protocol
+      ws:
+        specifier: ^8.23.0
+        version: 8.23.0
     devDependencies:
       '@she/control':
         specifier: workspace:*

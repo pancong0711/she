@@ -1,7 +1,7 @@
 # 设计：统一 Agent Runtime WebService（Flat Team / A2A 基础）
 
 > 日期：2026-12-06
-> 状态：Phase 0 协议/框架已实现；Phase 1（Qoder 收敛）已完成；Phase 2（OpenCode）待执行
+> 状态：Phase 0 协议/框架、Phase 1 Qoder、Phase 2 OpenCode 已实现；Phase 3（Qwen）待执行
 > 目标：让 dsh、OpenCode、Qoder CN、Qwen Code 共用同一套长会话、事件流、工具调用和 Flat Team 通信框架
 > 关联：`docs/20261202-调研-dsh-web服务与OpenCode-HTTP兼容性.md`、`docs/20261206-实现-Flat-Team-MCP工具与运行时支持矩阵.md`
 
@@ -419,6 +419,8 @@ Phase 0 已新增 `@she/agent-runtime`：
 详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase0.md`。
 
 Phase 1 已将 Qoder 生产入口切换到统一协议，详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase1.md`。
+
+Phase 2 已实现 OpenCode backend/sidecar 和 host-mediated Team MCP；当前生产 adapter 也已启用 client-MCP 工具路径，详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase2.md`。
 
 ## 9.2 Qwen Code 版本命名
 

@@ -47,6 +47,8 @@ export interface RuntimeBackend {
   cancel(sessionId: string, reason?: string): Promise<void>
   replyInteraction?(sessionId: string, interactionId: string, answer: AgentInteractionAnswer): Promise<void>
   subscribeEvents?(sessionId: string, after?: string): AsyncIterable<RuntimeEventSubscriptionLine>
+  /** Optional runtime-specific resource cleanup. */
+  close?(): Promise<void>
 }
 
 export interface RuntimeSidecarServerOptions {
@@ -199,6 +201,7 @@ export class RuntimeSidecarServer {
     }
     for (const prompt of this.activePrompts.values()) prompt.controller.abort()
     this.activePrompts.clear()
+    await this.backend.close?.().catch(() => undefined)
     server.closeAllConnections()
     await new Promise<void>((resolve, reject) => {
       server.close(error => error === undefined ? resolve() : reject(error))

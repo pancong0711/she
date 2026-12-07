@@ -17,7 +17,9 @@
     "build": "tsc -b"
   },
   "dependencies": {
+    "@she/agent-runtime": "workspace:*",
     "@she/protocol": "workspace:*",
+    "ws": "^8.23.0",
     "@she/agent-sdk": "workspace:*"
   },
   "devDependencies": {
