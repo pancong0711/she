@@ -56,8 +56,8 @@ worker 完成任务后，task status、artifacts、events 由 SHE 持久化；le
 
 ## 4. 当前限制
 
-- 消息默认持久化为 mailbox；如果接收方是 active team topic 的可执行成员且当前没有运行/排队任务，控制面会创建幂等 wake task，要求接收方先调用 `team_list_messages`。接收方 busy 时仍保持 mailbox-only。
+- 消息默认持久化为 mailbox；接收方是 active team topic 的可执行成员时，控制面会创建幂等 wake task，要求接收方先调用 `team_list_messages`。接收方 busy 时 wake task 会排队；同一 recipient 已有 queued/dispatching wake 时合并，running wake turn 后的新消息会再排下一次 wake。
 - `team_delegate_task` 最大深度为 1，单父任务最多 3 个 child task。
 - `modelPolicy` 的 default/allowed model 已接入 task resolve；`maxCreditsPerTask` 作为 streamed usage 的 soft token-credit guard 执行。provider USD 真扣费仍由 model-proxy capability 负责。
-- child task 进入终态后，TaskWorker 会为 active lead 创建幂等 result wake task；lead 在该 turn 中仍通过 `team_read_result` 读取详细结果。
+- child task 进入终态后，TaskWorker 会为 active lead 创建幂等 result wake task；启动时还有 reconciliation 补建丢失的 wake。lead 在该 turn 中仍通过 `team_read_result` 读取详细结果。
 - OpenCode/dsh/Qwen Code 0 的 MCP 注入需要各自 runtime 的 tool/MCP 配置路径，不能复用 Qoder 的 in-process SDK 方案。

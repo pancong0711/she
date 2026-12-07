@@ -215,6 +215,7 @@ export class TeamToolService implements AgentHostToolHandler {
         canReadTeamResults: member.capabilities.canReadTeamResults,
         canCancelOwnChildren: member.capabilities.canCancelOwnChildren,
         allowedDelegateTargets: member.allowedDelegateTargets,
+        ...(member.modelPolicy === undefined ? {} : { modelPolicy: member.modelPolicy }),
         topics: topics
           .filter(topic => topic.teamId === team.id)
           .map(topic => ({
@@ -269,6 +270,7 @@ export class TeamToolService implements AgentHostToolHandler {
         canReadTeamResults: member.capabilities.canReadTeamResults,
         canCancelOwnChildren: member.capabilities.canCancelOwnChildren,
         allowedDelegateTargets: member.allowedDelegateTargets,
+        ...(member.modelPolicy === undefined ? {} : { modelPolicy: member.modelPolicy }),
         isSelf: member.agentId === context.agentId,
         isActiveLead: topic?.teamId === teamId && topic.defaultAgentId === member.agentId,
       })

@@ -4,7 +4,9 @@ import type { Task, TaskRepository, TeamRepository, TopicRepository } from '@she
 import { TASK_TERMINAL_STATUSES } from '@she/core'
 import type { TaskSubmissionService } from './task-submission-service.js'
 
-const ACTIVE_TASK_STATUSES = new Set(['queued', 'dispatching', 'submitted', 'running'])
+// Coalesce only before a wake turn starts; a running wake may already have
+// listed the mailbox, so a later message needs its own next wake.
+const WAKE_COALESCE_STATUSES = new Set(['queued', 'dispatching'])
 
 export type TeamWakeSkipReason =
   | 'topic_inactive'
@@ -12,7 +14,6 @@ export type TeamWakeSkipReason =
   | 'team_mismatch'
   | 'recipient_not_member'
   | 'recipient_cannot_execute'
-  | 'recipient_busy'
   | 'no_active_lead'
   | 'lead_is_child_agent'
   | 'submit_failed'
@@ -54,7 +55,8 @@ interface SubmitWakeInput {
   readonly idempotencyKey: string
   readonly title: string
   readonly request: string
-  readonly allowWhileBusy: boolean
+  /** Coalesce with an active wake task of the same family for the recipient. */
+  readonly coalescePrefix: string
 }
 
 function errorMessage(error: unknown): string {
@@ -95,7 +97,7 @@ export class TeamCoordinationService {
         'This wake task was created because a teammate sent you a durable message.',
         'Call team_list_messages with direction="inbox" before continuing, then act on any pending messages.',
       ].join('\n'),
-      allowWhileBusy: false,
+      coalescePrefix: 'team-message-wake:',
     })
   }
 
@@ -135,8 +137,31 @@ export class TeamCoordinationService {
         'This wake task was created automatically when a delegated child task reached a terminal state.',
         'Call team_read_result with childTaskId to read its artifacts and timeline, then decide the next step.',
       ].join('\n'),
-      allowWhileBusy: true,
+      coalescePrefix: 'team-child-result:',
     })
+  }
+
+  /**
+   * Recover child-result wake tasks after a worker/process restart. Only
+   * terminal child tasks without an existing per-child wake are considered.
+   */
+  async reconcileChildResults(limit = 200): Promise<{ readonly scanned: number; readonly queued: number; readonly skipped: number }> {
+    const terminalChildren = (await this.deps.tasks.listAll())
+      .filter(task => task.parentTaskId !== undefined && TASK_TERMINAL_STATUSES.has(task.status))
+      .slice(-Math.max(1, limit))
+    let queued = 0
+    let skipped = 0
+    for (const task of terminalChildren) {
+      const existing = await this.deps.tasks.findByIdempotencyKey(`team-child-result:${task.id}`)
+      if (existing !== undefined) {
+        skipped += 1
+        continue
+      }
+      const outcome = await this.injectChildResult(task)
+      if (outcome.state === 'queued' || outcome.state === 'already_queued') queued += 1
+      else skipped += 1
+    }
+    return { scanned: terminalChildren.length, queued, skipped }
   }
 
   private async submitWake(input: SubmitWakeInput): Promise<TeamWakeOutcome> {
@@ -144,10 +169,12 @@ export class TeamCoordinationService {
     if (existing !== undefined) {
       return { state: 'already_queued', taskId: existing.id, agentId: input.agentId }
     }
-    if (!input.allowWhileBusy) {
-      const busy = (await this.deps.tasks.listByTopic(input.topicId))
-        .some(task => task.agentId === input.agentId && ACTIVE_TASK_STATUSES.has(task.status))
-      if (busy) return { state: 'skipped', reason: 'recipient_busy' }
+    const activeWake = (await this.deps.tasks.listByTopic(input.topicId))
+      .find(task => task.agentId === input.agentId
+        && WAKE_COALESCE_STATUSES.has(task.status)
+        && task.idempotencyKey?.startsWith(input.coalescePrefix) === true)
+    if (activeWake !== undefined) {
+      return { state: 'already_queued', taskId: activeWake.id, agentId: input.agentId }
     }
     try {
       const submitted = await this.deps.taskSubmission.submit({

@@ -36,8 +36,10 @@ team_send_message
 策略：
 
 - 仅对 active topic + 同 team、可执行成员唤醒；
-- recipient 在当前 topic 已有 queued/dispatching/submitted/running task 时返回 `recipient_busy`，只保留 mailbox；
-- 同一条 message 使用 idempotency key，不重复创建 wake task；
+- recipient 正忙时仍会排一个 wake task，确保当前任务结束后能读取 mailbox；
+- 同一 message 使用 idempotency key，不重复创建 wake task；
+- 同一 recipient 已有 queued/dispatching mailbox wake 时合并，避免每个 message 都制造一个任务；
+- 已在 running 的 wake turn 不合并后续 message，保证下一 turn 能看到新消息；
 - tool 返回值增加：
   - `delivery: mailbox | mailbox+wake`
   - `wake.state: queued | already_queued | skipped`
@@ -67,6 +69,8 @@ worker.runNext -> terminal result
 - 唤醒 `topic.defaultAgentId`，而不是固定 secretary/worker；
 - idempotency key：`team-child-result:<childTaskId>`；
 - 允许 lead 正忙时排队，保证下一个可用 turn 能读取结果；
+- 同一 lead 已有 queued/dispatching child-result wake 时合并；
+- startup reconciliation 会扫描已终态 child task，补建丢失的 result wake；
 - wake task prompt 引导 lead 调用 `team_read_result`。
 
 ## 4. Model policy / token-credit guard
@@ -83,7 +87,8 @@ TaskWorker resolveAgent 现在应用 Team member policy：
 - 否则保留 agent 注册模型；
 - 没有模型时使用 allow-list 第一项；
 - 显式模型不在 allow-list 时 fail closed；
-- `maxCreditsPerTask` 传入 `ResolvedTaskAgent.maxCreditsPerTask`。
+- `maxCreditsPerTask` 传入 `ResolvedTaskAgent.maxCreditsPerTask`；
+- `team_context` / `team_list_members` 返回 member modelPolicy，方便协作方判断可用模型与预算。
 
 TaskRunner：
 
@@ -115,9 +120,12 @@ packages/control/tests/task-runner.spec.ts
 
 - idle recipient mailbox wake；
 - duplicate wake 幂等；
-- busy recipient mailbox-only；
+- busy recipient mailbox wake 排队；
+- queued wake coalescing；
 - child terminal -> lead wake；
 - child wake 幂等；
+- startup child-result reconciliation；
+- team tool modelPolicy 可见；
 - default model / allow-list / fail-closed；
 - usage 超预算 -> cancel + failed task；
 - TaskWorker post-settlement callback。

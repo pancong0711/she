@@ -231,7 +231,7 @@ Phase 5 已完成 OpenCode runtime sidecar 的生产 image/recipe/driver 切换�
 ## 6. 当前限制
 
 - ACP 子进程是 sidecar 内单实例；sidecar 重启后旧 ACP session 需要显式 `session/resume`，且调用方必须提供可匹配 cwd；
-- Team message 已支持 idle recipient wake task；busy recipient 仍保持 mailbox-only；
+- Team message 已支持 recipient wake task；busy recipient 的 wake 会排队并在 queued/dispatching 阶段合并；
 - child task result 会自动为 active lead 排 result wake task；lead 仍需调用 `team_read_result` 获取详细内容；
 - team model allow-list/default 已执行；`maxCreditsPerTask` 为 streamed usage 的 soft token-credit guard，不等同 provider USD 真扣费；
 - 未实现 ACP image prompt / terminal / fs client capabilities（SHE 当前只发送 text prompt）；

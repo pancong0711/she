@@ -106,7 +106,33 @@ describe('TeamCoordinationService', () => {
     await expect(h.coordination.wakeForMessage({
       teamId: 'team-1', topicId: 'topic-1', messageId: 'message-2',
       senderAgentId: h.lead.id, recipientAgentId: h.worker.id, text: 'Second message.',
-    })).resolves.toMatchObject({ state: 'skipped', reason: 'recipient_busy' })
+    })).resolves.toMatchObject({ state: 'already_queued', taskId: first.taskId })
+    expect((await h.tasks.listByTopic('topic-1')).filter(task =>
+      task.idempotencyKey?.startsWith('team-message-wake:') === true,
+    )).toHaveLength(1)
+
+    await h.commands.transitionTask(first.taskId, 'dispatching')
+    await h.commands.transitionTask(first.taskId, 'submitted')
+    const nextTurn = await h.coordination.wakeForMessage({
+      teamId: 'team-1', topicId: 'topic-1', messageId: 'message-3',
+      senderAgentId: h.lead.id, recipientAgentId: h.worker.id, text: 'New message during a running wake turn.',
+    })
+    expect(nextTurn).toMatchObject({ state: 'queued', agentId: h.worker.id })
+    expect(nextTurn.state === 'queued' ? nextTurn.taskId : undefined).not.toBe(first.taskId)
+  })
+
+  it('queues a mailbox wake even when the recipient has another active task', async () => {
+    const h = await harness()
+    await h.taskSubmission.submit({
+      topicId: 'topic-1', agentId: h.worker.id, request: 'already busy', sessionMode: 'new',
+    })
+    const outcome = await h.coordination.wakeForMessage({
+      teamId: 'team-1', topicId: 'topic-1', messageId: 'message-busy',
+      senderAgentId: h.lead.id, recipientAgentId: h.worker.id, text: 'Read after this task.',
+    })
+    expect(outcome).toMatchObject({ state: 'queued', agentId: h.worker.id })
+    if (outcome.state !== 'queued') throw new Error('mailbox wake was not queued')
+    expect((await h.tasks.get(outcome.taskId))?.agentId).toBe(h.worker.id)
   })
 
   it('queues a lead wake task when a delegated child task reaches a terminal state', async () => {
@@ -131,5 +157,23 @@ describe('TeamCoordinationService', () => {
     expect(request).toContain('team_read_result')
     await expect(h.coordination.injectChildResult({ ...rawChild, status: 'succeeded', updatedAt: 2, finishedAt: 2 }))
       .resolves.toMatchObject({ state: 'already_queued', taskId: outcome.taskId })
+    await expect(h.coordination.reconcileChildResults()).resolves.toEqual({ scanned: 1, queued: 0, skipped: 1 })
+  })
+
+  it('recovers missing child-result wakes during reconciliation', async () => {
+    const h = await harness()
+    const parent = await h.taskSubmission.submit({
+      topicId: 'topic-1', agentId: h.lead.id, request: 'parent', sessionMode: 'new',
+    })
+    const child = await h.taskSubmission.submit({
+      topicId: 'topic-1', agentId: h.worker.id, request: 'child', sessionMode: 'new',
+    }, { parentTaskId: parent.task.taskId })
+    const rawChild = (await h.tasks.get(child.task.taskId))!
+    await h.tasks.save({ ...rawChild, status: 'succeeded', updatedAt: 2, finishedAt: 2 })
+    await expect(h.coordination.reconcileChildResults()).resolves.toEqual({ scanned: 1, queued: 1, skipped: 0 })
+    await expect(h.coordination.reconcileChildResults()).resolves.toEqual({ scanned: 1, queued: 0, skipped: 1 })
+    expect((await h.tasks.listByTopic('topic-1')).filter(task =>
+      task.idempotencyKey === `team-child-result:${rawChild.id}`,
+    )).toHaveLength(1)
   })
 })

@@ -105,7 +105,13 @@ async function seedTeam() {
   await h.teams.saveMember({
     teamId: 'team-1', agentId: h.worker.id,
     capabilities: { canExecute: true, canDelegate: false, canReadTeamResults: true, canCancelOwnChildren: false },
-    allowedDelegateTargets: [], createdAt: 1, updatedAt: 1,
+    allowedDelegateTargets: [],
+    modelPolicy: {
+      defaultModel: { providerId: 'qwen', modelId: 'coder' },
+      allowedModels: [{ providerId: 'qwen', modelId: 'coder' }],
+      maxCreditsPerTask: 10_000,
+    },
+    createdAt: 1, updatedAt: 1,
   })
   const topic = await h.topics.save({
     id: 'topic-1', conversationKey: 'local:topic-1', displayNo: null, title: 'Project',
@@ -134,7 +140,11 @@ describe('TeamToolService', () => {
     })
     const members = await h.toolService.handleToolRequest({ requestId: 'r2', toolName: 'team_list_members', input: {} }, context) as { members: readonly Record<string, unknown>[] }
     expect(members.members).toHaveLength(2)
-    expect(members.members.find(item => item.agentId === h.worker.id)).toMatchObject({ canExecute: true, isActiveLead: false })
+    expect(members.members.find(item => item.agentId === h.worker.id)).toMatchObject({
+      canExecute: true,
+      isActiveLead: false,
+      modelPolicy: { defaultModel: { providerId: 'qwen', modelId: 'coder' }, maxCreditsPerTask: 10_000 },
+    })
   })
 
   it('delegates child tasks, reads results and enforces depth/fanout boundaries', async () => {
