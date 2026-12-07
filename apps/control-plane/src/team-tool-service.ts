@@ -35,6 +35,12 @@ import type {
 import { communicationDetailView, communicationView } from './communication-view.js'
 import type { CoordinationService } from './coordination-service.js'
 
+export interface TeamToolLimits {
+  readonly maxMessagesPerMinute?: number
+  readonly maxTextBytes?: number
+  readonly maxWorkers?: number
+}
+
 export interface TeamToolServiceDeps {
   readonly clock: Clock
   readonly ids: IdGenerator
@@ -44,6 +50,7 @@ export interface TeamToolServiceDeps {
   readonly coordinations: CoordinationService
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  readonly limits?: TeamToolLimits
 }
 
 interface TeamMembership {
@@ -98,10 +105,22 @@ function messageSummary(message: CommunicationMessage): string {
 }
 
 export class TeamToolService {
-  constructor(private readonly deps: TeamToolServiceDeps) {}
+  private readonly sendWindows = new Map<string, number[]>()
+  private readonly maxMessagesPerMinute: number
+  private readonly maxTextBytes: number
+  private readonly maxWorkers: number
+
+  constructor(private readonly deps: TeamToolServiceDeps) {
+    this.maxMessagesPerMinute = deps.limits?.maxMessagesPerMinute ?? 20
+    this.maxTextBytes = deps.limits?.maxTextBytes ?? 16 * 1024
+    this.maxWorkers = deps.limits?.maxWorkers ?? 3
+  }
 
   async execute(name: TeamToolName, actor: TeamToolActorContext, input: unknown): Promise<unknown> {
     let teamId: string | undefined
+    if (typeof input === 'object' && input !== null && 'teamId' in input && typeof input.teamId === 'string') {
+      teamId = input.teamId
+    }
     try {
       const result = await this.dispatch(name, actor, input)
       if (typeof result === 'object' && result !== null && 'teamId' in result && typeof result.teamId === 'string') {
@@ -146,11 +165,13 @@ export class TeamToolService {
     if (kind !== 'coordination.request' && kind !== 'coordination.response' && kind !== 'coordination.notice') {
       throw new TopicManagementError('invalid_request', 'kind must be coordination.request, coordination.response or coordination.notice')
     }
+    const body = text(raw.text, 'text')
+    this.assertTextSize(body)
     return {
       teamId: text(raw.teamId, 'teamId'),
       recipient: recipientOf(raw.recipient),
       kind,
-      text: text(raw.text, 'text'),
+      text: body,
       ...(optionalText(raw.replyToMessageId, 'replyToMessageId') === undefined
         ? {}
         : { replyToMessageId: optionalText(raw.replyToMessageId, 'replyToMessageId') as string }),
@@ -163,9 +184,11 @@ export class TeamToolService {
     if (kind !== undefined && kind !== 'coordination.request' && kind !== 'coordination.response' && kind !== 'coordination.notice') {
       throw new TopicManagementError('invalid_request', 'invalid coordination kind')
     }
+    const body = text(raw.text, 'text')
+    this.assertTextSize(body)
     return {
       messageId: text(raw.messageId, 'messageId'),
-      text: text(raw.text, 'text'),
+      text: body,
       ...(kind === undefined ? {} : { kind }),
     }
   }
@@ -240,6 +263,7 @@ export class TeamToolService {
   async sendMessage(actor: TeamToolActorContext, input: TeamToolSendMessageInput): Promise<TeamToolSendMessageResult> {
     const membership = await this.membership(actor, input.teamId)
     const targets = await this.resolveRecipients(membership, actor.agentId, input.recipient)
+    this.assertRateLimit(actor.agentId)
     const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
     const senderSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
     const messages: CommunicationMessageView[] = []
@@ -379,7 +403,27 @@ export class TeamToolService {
       workers.push(target)
     }
     if (workers.length === 0) throw new TopicManagementError('conflict', 'team has no enabled workers')
+    if (workers.length > this.maxWorkers) {
+      throw new TopicManagementError('conflict', `team has more than ${String(this.maxWorkers)} enabled workers`)
+    }
     return workers
+  }
+
+  private assertTextSize(body: string): void {
+    if (Buffer.byteLength(body, 'utf8') > this.maxTextBytes) {
+      throw new TopicManagementError('invalid_request', `text exceeds ${String(this.maxTextBytes)} bytes`)
+    }
+  }
+
+  private assertRateLimit(agentId: string): void {
+    const now = this.deps.clock.now()
+    const windowStart = now - 60_000
+    const recent = (this.sendWindows.get(agentId) ?? []).filter(timestamp => timestamp > windowStart)
+    if (recent.length >= this.maxMessagesPerMinute) {
+      throw new TopicManagementError('conflict', `agent ${agentId} exceeded ${String(this.maxMessagesPerMinute)} messages per minute`)
+    }
+    recent.push(now)
+    this.sendWindows.set(agentId, recent)
   }
 
   private async appendToolEvent(
@@ -396,8 +440,8 @@ export class TeamToolService {
       : typeof result === 'object' && result !== null && 'id' in result && typeof result.id === 'string' ? [result.id] : []
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
-      aggregateType: 'team_tool',
-      aggregateId: actor.requestId,
+      aggregateType: teamId === undefined ? 'team_tool' : 'agent_group',
+      aggregateId: teamId ?? actor.requestId,
       type: ok ? 'team_tool.invoked' : 'team_tool.failed',
       occurredAt: this.deps.clock.now(),
       payload: {

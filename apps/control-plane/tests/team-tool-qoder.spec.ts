@@ -128,7 +128,7 @@ describe('Qoder Team MCP integration', () => {
       correlation: { topicId: 'topic-alpha' },
     })
     expect(agentEvents.some(event => event.kind === 'text-delta' && event.text.includes('communication-'))).toBe(true)
-    const audit = (await events.readAfter(null)).events.filter(item => item.event.aggregateType === 'team_tool')
+    const audit = (await events.readAfter(null)).events.filter(item => item.event.aggregateType === 'agent_group')
     expect(audit).toHaveLength(1)
     expect(audit[0]?.event).toMatchObject({
       type: 'team_tool.invoked',

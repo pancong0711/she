@@ -305,15 +305,34 @@ team:read_own_messages
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 91 files / 466 tests
+Vitest              ✓ 91 files / 467 tests
 ```
+
+### MVP-0.1 补充完成记录
+
+已完成：
+
+- TeamToolService 增加运行时限流：
+  - 默认每 Agent 每分钟最多 20 次发送；
+  - 默认单条 text 最多 16 KiB；
+  - 默认每次最多 fanout 到 3 个 Worker；
+  - 超限返回 `conflict` / `invalid_request`；
+- Team MCP tool 审计接入 Group 审计：
+  - teamId 已知时写入 `agent_group` aggregate；
+  - `AgentGroupAuditEventView` 增加 toolName/ok/messageIds/error；
+  - PWA Group 审计展示 MCP tool 调用、消息数量和错误；
+- PWA Teams 时间线按 `threadId` 聚合：
+  - 每个 thread 显示参与者、消息数量、状态集合；
+  - reply 显示 parentMessageId；
+  - 消息详情展示 parent/thread；
+- 测试补充限流、文本大小、fanout 上限和审计展示数据。
+
+真实 qodercn 账号 + Docker bridge E2E 仍受运行环境凭据限制，当前使用 fake SDK bridge 做完整链路验证。
 
 ## 9. 明确未实现
 
 - `team.delegate_task` / child Task / delegation depth；
 - 无 session 的延迟补投；
-- MCP tool 调用级限流；
-- PWA 的 thread 聚合和 tool audit 展示；
 - 真实 qodercn 账号的 Docker E2E；
 - 跨 Team Secretary 受限通道；
 - 公共 Worker Pool 和 tenant mailbox。
@@ -322,10 +341,8 @@ Vitest              ✓ 91 files / 466 tests
 
 ### MVP-0.1
 
-- PWA Teams 时间线按 thread 聚合；
-- 展示 tool 来源和 request/response 关系；
-- 增加真实 Qoder bridge E2E；
-- 对 TeamToolService 增加每分钟限流。
+- 已完成：PWA thread 聚合、tool audit 展示、TeamTool 限流；
+- 待补：真实 Qoder bridge Docker E2E。
 
 ### MVP-1
 

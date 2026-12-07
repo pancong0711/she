@@ -90,6 +90,36 @@ const canSend = computed(() =>
   && (targetKind.value === 'group' || targetAgentId.value !== ''),
 )
 
+interface MessageThreadView {
+  readonly id: string
+  readonly messages: readonly CommunicationMessageView[]
+  readonly participants: readonly string[]
+  readonly states: readonly string[]
+  readonly lastAt: number
+}
+
+const messageThreads = computed<readonly MessageThreadView[]>(() => {
+  const groups = new Map<string, CommunicationMessageView[]>()
+  for (const message of messages.value) {
+    const key = message.threadId ?? `message:${message.id}`
+    const rows = groups.get(key) ?? []
+    rows.push(message)
+    groups.set(key, rows)
+  }
+  return [...groups.entries()].map(([id, rows]) => {
+    const ordered = [...rows].sort((left, right) => left.createdAt - right.createdAt)
+    const participants = [...new Set(ordered.flatMap(message => [message.senderAgentId, message.recipientAgentId])
+      .filter((agentId): agentId is string => agentId !== undefined))]
+    return {
+      id,
+      messages: ordered,
+      participants,
+      states: [...new Set(ordered.map(message => message.state))],
+      lastAt: ordered.at(-1)?.createdAt ?? 0,
+    }
+  }).sort((left, right) => right.lastAt - left.lastAt)
+})
+
 watch(members, rows => {
   if (!rows.some(row => row.agentId === senderAgentId.value)) senderAgentId.value = rows[0]?.agentId ?? ''
   if (!rows.some(row => row.agentId === targetAgentId.value)) targetAgentId.value = ''
@@ -163,6 +193,8 @@ async function retryMessage(messageId: string): Promise<void> {
 }
 
 function auditLabel(event: AgentGroupAuditEventView): string {
+  if (event.type === 'team_tool.invoked') return `MCP tool 调用：${event.toolName ?? 'unknown'}`
+  if (event.type === 'team_tool.failed') return `MCP tool 失败：${event.toolName ?? 'unknown'}`
   if (event.type === 'agent_group.member_added') return `成员加入：${agentLabel(event.agentId)}`
   if (event.type === 'agent_group.member_removed') return `成员移出：${agentLabel(event.agentId)}`
   const fields = event.changedFields?.join(', ') ?? ''
@@ -574,48 +606,67 @@ onMounted(async () => {
                 <button class="secondary" :disabled="loading" @click="refreshSelected">刷新消息</button>
               </div>
             </div>
-            <div v-if="messages.length === 0" class="muted">当前筛选下暂无 TeamGroup 协作消息。</div>
-            <ol v-else class="message-list">
-              <li v-for="message in messages" :key="message.id">
+            <div v-if="messageThreads.length === 0" class="muted">当前筛选下暂无 TeamGroup 协作消息。</div>
+            <div v-else class="thread-list">
+              <section v-for="thread in messageThreads" :key="thread.id" class="thread-card">
                 <div class="message-head">
-                  <strong>{{ message.kind }}</strong>
-                  <span :class="['pill', message.state === 'dead-letter' ? 'failed' : 'pill-muted']">{{ message.state }}</span>
-                  <span class="muted small-note">{{ formatTime(message.createdAt) }}</span>
+                  <div>
+                    <strong>Thread</strong>
+                    <code class="thread-id">{{ thread.id }}</code>
+                  </div>
+                  <div class="message-actions">
+                    <span class="pill pill-muted">{{ thread.messages.length }} messages</span>
+                    <span v-for="state in thread.states" :key="state" class="pill pill-muted">{{ state }}</span>
+                  </div>
                 </div>
-                <p>{{ messageSummary(message) }}</p>
                 <small class="muted">
-                  {{ agentLabel(message.senderAgentId) }} → {{ agentLabel(message.recipientAgentId) }}
-                  · {{ message.priority }} · attempt {{ message.attempt }}
+                  {{ thread.participants.map(agentLabel).join(' ↔ ') }} · last {{ formatTime(thread.lastAt) }}
                 </small>
-                <p v-if="message.lastError" class="error-text small-note">{{ message.lastError }}</p>
-                <div class="message-actions">
-                  <button class="secondary small" :disabled="detailBusy !== ''" @click="toggleMessageDetail(message.id)">
-                    {{ detailMessage?.id === message.id ? '收起详情' : detailBusy === message.id ? '加载中…' : '详情' }}
-                  </button>
-                  <button
-                    v-if="message.state === 'dead-letter' || message.state === 'failed'"
-                    class="danger small"
-                    :disabled="retryBusy !== ''"
-                    @click="retryMessage(message.id)"
-                  >
-                    {{ retryBusy === message.id ? '重试中…' : '重新入队' }}
-                  </button>
-                </div>
-                <div v-if="detailMessage?.id === message.id" class="message-detail">
-                  <div><strong>idempotencyKey</strong><code>{{ detailMessage.idempotencyKey }}</code></div>
-                  <div><strong>sender</strong><span>{{ detailMessage.senderAgentId }} / {{ detailMessage.senderRole }}<template v-if="detailMessage.senderSessionId"> / {{ detailMessage.senderSessionId }}</template></span></div>
-                  <div><strong>recipient</strong><span>{{ detailMessage.recipientAgentId }} / {{ detailMessage.recipientRole }}<template v-if="detailMessage.recipientSessionId"> / {{ detailMessage.recipientSessionId }}</template></span></div>
-                  <div><strong>thread</strong><span>{{ detailMessage.correlation.threadId || '—' }}</span></div>
-                  <div><strong>attempt</strong><span>{{ detailMessage.attempt }}</span></div>
-                  <div v-if="detailMessage.lastError"><strong>lastError</strong><span class="error-text">{{ detailMessage.lastError }}</span></div>
-                  <div><strong>created</strong><span>{{ formatTime(detailMessage.createdAt) }}</span></div>
-                  <div v-if="detailMessage.claimedAt"><strong>claimed</strong><span>{{ formatTime(detailMessage.claimedAt) }}</span></div>
-                  <div v-if="detailMessage.deliveredAt"><strong>delivered</strong><span>{{ formatTime(detailMessage.deliveredAt) }}</span></div>
-                  <div v-if="detailMessage.ackedAt"><strong>acked</strong><span>{{ formatTime(detailMessage.ackedAt) }}</span></div>
-                  <pre>{{ messagePayloadText(detailMessage) }}</pre>
-                </div>
-              </li>
-            </ol>
+                <ol class="message-list">
+                  <li v-for="message in thread.messages" :key="message.id">
+                    <div class="message-head">
+                      <strong>{{ message.kind }}</strong>
+                      <span :class="['pill', message.state === 'dead-letter' ? 'failed' : 'pill-muted']">{{ message.state }}</span>
+                      <span class="muted small-note">{{ formatTime(message.createdAt) }}</span>
+                    </div>
+                    <p>{{ messageSummary(message) }}</p>
+                    <small class="muted">
+                      {{ agentLabel(message.senderAgentId) }} → {{ agentLabel(message.recipientAgentId) }}
+                      · {{ message.priority }} · attempt {{ message.attempt }}
+                      <template v-if="message.parentMessageId"> · reply to {{ message.parentMessageId }}</template>
+                    </small>
+                    <p v-if="message.lastError" class="error-text small-note">{{ message.lastError }}</p>
+                    <div class="message-actions">
+                      <button class="secondary small" :disabled="detailBusy !== ''" @click="toggleMessageDetail(message.id)">
+                        {{ detailMessage?.id === message.id ? '收起详情' : detailBusy === message.id ? '加载中…' : '详情' }}
+                      </button>
+                      <button
+                        v-if="message.state === 'dead-letter' || message.state === 'failed'"
+                        class="danger small"
+                        :disabled="retryBusy !== ''"
+                        @click="retryMessage(message.id)"
+                      >
+                        {{ retryBusy === message.id ? '重试中…' : '重新入队' }}
+                      </button>
+                    </div>
+                    <div v-if="detailMessage?.id === message.id" class="message-detail">
+                      <div><strong>idempotencyKey</strong><code>{{ detailMessage.idempotencyKey }}</code></div>
+                      <div><strong>sender</strong><span>{{ detailMessage.senderAgentId }} / {{ detailMessage.senderRole }}<template v-if="detailMessage.senderSessionId"> / {{ detailMessage.senderSessionId }}</template></span></div>
+                      <div><strong>recipient</strong><span>{{ detailMessage.recipientAgentId }} / {{ detailMessage.recipientRole }}<template v-if="detailMessage.recipientSessionId"> / {{ detailMessage.recipientSessionId }}</template></span></div>
+                      <div><strong>thread</strong><span>{{ detailMessage.correlation.threadId || '—' }}</span></div>
+                      <div><strong>parent</strong><span>{{ detailMessage.correlation.parentMessageId || '—' }}</span></div>
+                      <div><strong>attempt</strong><span>{{ detailMessage.attempt }}</span></div>
+                      <div v-if="detailMessage.lastError"><strong>lastError</strong><span class="error-text">{{ detailMessage.lastError }}</span></div>
+                      <div><strong>created</strong><span>{{ formatTime(detailMessage.createdAt) }}</span></div>
+                      <div v-if="detailMessage.claimedAt"><strong>claimed</strong><span>{{ formatTime(detailMessage.claimedAt) }}</span></div>
+                      <div v-if="detailMessage.deliveredAt"><strong>delivered</strong><span>{{ formatTime(detailMessage.deliveredAt) }}</span></div>
+                      <div v-if="detailMessage.ackedAt"><strong>acked</strong><span>{{ formatTime(detailMessage.ackedAt) }}</span></div>
+                      <pre>{{ messagePayloadText(detailMessage) }}</pre>
+                    </div>
+                  </li>
+                </ol>
+              </section>
+            </div>
           </article>
 
           <article class="card">
@@ -635,7 +686,10 @@ onMounted(async () => {
                 </div>
                 <small class="muted">
                   {{ event.type }}<template v-if="event.actorId"> · by {{ event.actorId }}</template>
+                  <template v-if="event.toolName"> · tool {{ event.toolName }}</template>
+                  <template v-if="event.messageIds?.length"> · {{ event.messageIds.length }} message(s)</template>
                 </small>
+                <p v-if="event.error" class="error-text small-note">{{ event.error }}</p>
               </li>
             </ol>
           </article>
@@ -675,6 +729,9 @@ onMounted(async () => {
 .topic-link label { display: flex; gap: 8px; align-items: center; }
 .topic-link select { min-width: 240px; }
 .message-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.thread-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.thread-card { padding: 12px; border: 1px solid #334155; border-radius: 12px; background: #0b1220; }
+.thread-id { margin-left: 8px; color: #94a3b8; font-size: 12px; overflow-wrap: anywhere; }
 .message-list, .audit-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
 .message-list li, .audit-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
 .message-list p { margin: 6px 0; overflow-wrap: anywhere; }

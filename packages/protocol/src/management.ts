@@ -306,6 +306,12 @@ export interface AgentGroupAuditEventView {
   readonly agentId?: string
   readonly enabled?: boolean
   readonly reason?: string
+  /** Present for Team MCP tool audit events. */
+  readonly toolName?: string
+  readonly ok?: boolean
+  readonly messageIds?: readonly string[]
+  readonly errorCode?: string
+  readonly error?: string
 }
 
 export interface ArchiveAgentGroupRequest {

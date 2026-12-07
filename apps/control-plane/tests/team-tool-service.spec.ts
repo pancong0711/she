@@ -31,7 +31,7 @@ function actor(agentId: string, requestId: string): TeamToolActorContext {
   return { requestId, agentId, sessionId: `session-${agentId}`, promptId: `prompt-${requestId}` }
 }
 
-async function setup() {
+async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly maxTextBytes?: number; readonly maxWorkers?: number }) {
   const groups = new InMemoryAgentGroupRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const communications = new InMemoryCommunicationRepository()
@@ -70,6 +70,7 @@ async function setup() {
     coordinations,
     events,
     getAgent: async agentId => agents.get(agentId),
+    ...(limits === undefined ? {} : { limits }),
   })
   return { service, groups, communications, events, advance: (ms: number) => { now += ms } }
 }
@@ -179,12 +180,54 @@ describe('TeamToolService', () => {
     expect(detail).toMatchObject({ id: messageId, teamId: 'team-alpha' })
   })
 
+  it('enforces text, fanout and per-minute message limits', async () => {
+    const { service, advance } = await setup({ maxMessagesPerMinute: 2, maxTextBytes: 16, maxWorkers: 2 })
+    await expect(service.execute('team_send_message', actor(secretary.id, 'tool-too-large'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.notice',
+      text: 'this message is definitely too large',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.execute('team_send_message', actor(secretary.id, 'tool-too-many-workers'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'workers' },
+      kind: 'coordination.notice',
+      text: 'fanout',
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    await service.execute('team_send_message', actor(secretary.id, 'tool-rate-1'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.notice',
+      text: 'one',
+    })
+    await service.execute('team_send_message', actor(secretary.id, 'tool-rate-2'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerB.id },
+      kind: 'coordination.notice',
+      text: 'two',
+    })
+    await expect(service.execute('team_send_message', actor(secretary.id, 'tool-rate-3'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.notice',
+      text: 'three',
+    })).rejects.toMatchObject({ code: 'conflict' })
+    advance(60_001)
+    await expect(service.execute('team_send_message', actor(secretary.id, 'tool-rate-4'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.notice',
+      text: 'four',
+    })).resolves.toBeDefined()
+  })
+
   it('audits successful and failed tool calls without message bodies', async () => {
     const { service, events } = await setup()
     await service.execute('team_context', actor(secretary.id, 'tool-audit-ok'), {})
     await expect(service.execute('team_get_message', actor(workerA.id, 'tool-audit-fail'), { messageId: 'missing' }))
       .rejects.toMatchObject({ code: 'not_found' })
-    const rows = (await events.readAfter(null)).events.filter(item => item.event.aggregateType === 'team_tool')
+    const rows = (await events.readAfter(null)).events.filter(item => item.event.aggregateType === 'agent_group' || item.event.aggregateType === 'team_tool')
     expect(rows.map(item => item.event.type)).toEqual(expect.arrayContaining(['team_tool.invoked', 'team_tool.failed']))
     expect(JSON.stringify(rows.map(item => item.event.payload))).not.toContain('Only for Worker B.')
   })

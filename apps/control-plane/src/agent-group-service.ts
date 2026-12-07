@@ -394,6 +394,13 @@ export class AgentGroupService {
           ...(typeof payload.agentId !== 'string' ? {} : { agentId: payload.agentId }),
           ...(typeof payload.enabled !== 'boolean' ? {} : { enabled: payload.enabled }),
           ...(typeof payload.reason !== 'string' ? {} : { reason: payload.reason }),
+          ...(typeof payload.toolName !== 'string' ? {} : { toolName: payload.toolName }),
+          ...(typeof payload.ok !== 'boolean' ? {} : { ok: payload.ok }),
+          ...(Array.isArray(payload.messageIds)
+            ? { messageIds: payload.messageIds.filter((value): value is string => typeof value === 'string') }
+            : {}),
+          ...(typeof payload.errorCode !== 'string' ? {} : { errorCode: payload.errorCode }),
+          ...(typeof payload.error !== 'string' ? {} : { error: payload.error }),
         }
       })
   }

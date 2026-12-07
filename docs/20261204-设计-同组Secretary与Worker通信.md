@@ -554,12 +554,13 @@ Vitest              ✓ 88 files / 451 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 91 files / 466 tests
+Vitest              ✓ 91 files / 467 tests
 ```
 
-下一步：
+补充完成：
 
-- PWA 按 thread 聚合消息；
-- TeamTool 限流；
-- 真实 qodercn bridge E2E；
+- PWA 按 thread 聚合消息并显示 parent/thread；
+- TeamToolService 增加每 Agent 每分钟 20 次、16 KiB 文本、最多 3 Worker fanout 限制；
+- Team MCP tool 审计进入 Group 审计时间线；
+- 真实 qodercn bridge Docker E2E 仍待有账号环境时补跑；
 - Task delegation MCP tools 留到 MVP-1。
