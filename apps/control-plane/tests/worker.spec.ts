@@ -77,6 +77,7 @@ describe('TaskWorker concurrency', () => {
     const b1 = await commands.submit({ topicId: topic.id, request: 'b1', agentId: 'agent-fake', agentSessionId: sessionB.id, sessionMode: 'reuse' })
 
     const agent = new GatedAgent()
+    const settled: string[] = []
     const worker = new TaskWorker({
       deps: { ...deps, sessions },
       resolveAgent: async () => ({ agent: agent as never, agentId: 'agent-fake', workspaceKey: 'workspace', workspacePath: '/workspace' }),
@@ -84,6 +85,7 @@ describe('TaskWorker concurrency', () => {
       pollIntervalMs: 10,
       concurrency: 3,
     })
+    worker.setTaskSettledHandler(result => { settled.push(result.task.id) })
     worker.start()
     try {
       await waitFor(() => agent.started.length >= 2)
@@ -105,6 +107,8 @@ describe('TaskWorker concurrency', () => {
       expect((await tasks.get(a1.task.id))?.status).toBe('succeeded')
       expect((await tasks.get(a2.task.id))?.status).toBe('succeeded')
       expect((await tasks.get(b1.task.id))?.status).toBe('succeeded')
+      await waitFor(() => settled.length === 3)
+      expect(settled.sort()).toEqual([a1.task.id, a2.task.id, b1.task.id].sort())
     } finally {
       await worker.stop()
     }

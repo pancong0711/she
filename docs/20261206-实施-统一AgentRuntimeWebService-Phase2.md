@@ -155,7 +155,7 @@ packages/adapters/agent-opencode/tests/runtime-sidecar.spec.ts
   持久化不删除。
 - client-MCP 的连接为 workspace/directory 级，不做跨 workspace 复用。
 - Phase 5 已完成 sidecar 镜像打包与 recipe 切换；driver 仍保留 legacy direct adapter 以兼容旧 sandbox。
-- Team message 仍是 pull 模式，不主动唤醒空闲 session。
+- Team message 在 Phase 6.1 后支持 idle recipient wake task；busy recipient 仍保持 mailbox-only。
 
 ## 6. 下一阶段
 

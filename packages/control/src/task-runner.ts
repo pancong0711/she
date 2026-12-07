@@ -33,6 +33,8 @@ export interface ResolvedTaskAgent {
   readonly sandboxName?: string
   readonly model?: AgentModelRef
   readonly ignoreDefaultModel?: boolean
+  /** Soft per-task token-credit ceiling, enforced from streamed usage events. */
+  readonly maxCreditsPerTask?: number
 }
 
 export interface TaskRunnerDeps extends TopicQueueDeps {
@@ -175,7 +177,7 @@ export class TaskRunner {
       timer.unref()
 
       try {
-        const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal)
+        const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal, runtime.maxCreditsPerTask)
         agentEvents = outcome.events
         if (heartbeatFailure !== undefined) {
           final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
@@ -418,6 +420,7 @@ export class TaskRunner {
     requestText: string,
     promptMetadata: Readonly<Record<string, string>> | undefined,
     signal: AbortSignal | undefined,
+    maxCreditsPerTask: number | undefined,
   ): Promise<{
     readonly events: readonly AgentEventEnvelope[]
     readonly failure: DomainError | undefined
@@ -426,6 +429,7 @@ export class TaskRunner {
     const events: AgentEventEnvelope[] = []
     let failure: DomainError | undefined
     let turnEnd: AgentTurnEndEvent | undefined
+    let usedTokens = 0
     try {
       for await (const envelope of agent.prompt({
         promptId: task.id,
@@ -460,6 +464,22 @@ export class TaskRunner {
               event: envelope.event,
             },
           }])
+        }
+        if (envelope.event.kind === 'usage') {
+          const total = envelope.event.totalTokens
+            ?? (envelope.event.inputTokens ?? 0) + (envelope.event.outputTokens ?? 0)
+          // Usage events are allowed to be cumulative snapshots; keep the maximum
+          // observed value so a soft budget guard does not double-count snapshots.
+          if (Number.isFinite(total) && total > usedTokens) usedTokens = total
+          if (maxCreditsPerTask !== undefined && usedTokens > maxCreditsPerTask) {
+            failure = {
+              code: 'budget_exceeded',
+              message: `task token budget exceeded: ${String(usedTokens)} > ${String(maxCreditsPerTask)}`,
+              retryable: false,
+            }
+            await agent.cancel(session.sessionId, 'task token budget exceeded').catch(() => undefined)
+            break
+          }
         }
         if (envelope.event.kind === 'error') {
           failure = sheErrorToDomainError(envelope.event.error)

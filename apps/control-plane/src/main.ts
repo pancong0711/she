@@ -14,6 +14,8 @@ import { ControlPlaneServer } from './server.js'
 import { SheCommandService } from './command-service.js'
 import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } from './topic-query-service.js'
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
+import { TeamCoordinationService } from './team-coordination-service.js'
+import { resolveTeamModelPolicy } from './team-model-policy.js'
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
@@ -352,7 +354,21 @@ async function main(): Promise<void> {
           sessions: store.agentSessions,
           unitOfWork: store,
         },
-        resolveAgent: async task => await agentRuntime.resolve(task.agentId),
+        resolveAgent: async (task, topic) => {
+          const resolved = await agentRuntime.resolve(task.agentId)
+          if (task.agentId === undefined || topic.teamId === undefined) return resolved
+          const member = await store.teams.getMember(topic.teamId, task.agentId)
+          const selected = resolveTeamModelPolicy({
+            agentId: task.agentId,
+            ...(resolved.model === undefined ? {} : { resolvedModel: resolved.model }),
+            ...(member?.modelPolicy === undefined ? {} : { policy: member.modelPolicy }),
+          })
+          return {
+            ...resolved,
+            ...(selected.model === undefined ? {} : { model: selected.model }),
+            ...(selected.maxCreditsPerTask === undefined ? {} : { maxCreditsPerTask: selected.maxCreditsPerTask }),
+          }
+        },
         workspacePath,
         pollIntervalMs: config.workerPollIntervalMs,
         leaseTtlMs: config.workerLeaseTtlMs,
@@ -435,6 +451,12 @@ async function main(): Promise<void> {
     now: () => clock.now(),
     unitOfWork: store,
   })
+  const teamCoordination = new TeamCoordinationService({
+    topics: store.topics,
+    teams: store.teams,
+    tasks: store.tasks,
+    taskSubmission,
+  })
   const scheduleService = new ScheduleService({
     clock,
     ids,
@@ -476,9 +498,13 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     taskSubmission,
     taskLifecycle,
+    wakeAgent: input => teamCoordination.wakeForMessage(input),
     unitOfWork: store,
   })
   agentRuntime.setHostToolHandler(teamTools)
+  worker?.setTaskSettledHandler(async result => {
+    await teamCoordination.injectChildResult(result.task)
+  })
   if (worker !== undefined) {
     worker.start()
     process.stdout.write(`she-control-plane worker enabled -> ${config.opencodeUrl}\n`)

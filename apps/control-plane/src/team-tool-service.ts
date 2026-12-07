@@ -35,6 +35,31 @@ export class TeamToolError extends Error {
   }
 }
 
+export interface TeamMessageWakeInput {
+  readonly teamId: string
+  readonly topicId: string
+  readonly messageId: string
+  readonly senderAgentId: string
+  readonly recipientAgentId: string
+  readonly text: string
+}
+
+export type TeamMessageWakeReason =
+  | 'topic_inactive'
+  | 'topic_not_team_bound'
+  | 'team_mismatch'
+  | 'recipient_not_member'
+  | 'recipient_cannot_execute'
+  | 'recipient_busy'
+  | 'no_active_lead'
+  | 'lead_is_child_agent'
+  | 'submit_failed'
+
+export type TeamMessageWakeOutcome =
+  | { readonly state: 'queued'; readonly taskId: string; readonly agentId: string }
+  | { readonly state: 'already_queued'; readonly taskId: string; readonly agentId: string }
+  | { readonly state: 'skipped'; readonly reason: TeamMessageWakeReason; readonly detail?: string }
+
 export interface TeamToolServiceDeps {
   readonly clock: Clock
   readonly ids: IdGenerator
@@ -45,6 +70,7 @@ export interface TeamToolServiceDeps {
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly taskSubmission: TaskSubmissionService
   readonly taskLifecycle: TaskLifecycleService
+  readonly wakeAgent?: (input: TeamMessageWakeInput) => Promise<TeamMessageWakeOutcome>
   readonly unitOfWork?: UnitOfWork
 }
 
@@ -251,7 +277,7 @@ export class TeamToolService implements AgentHostToolHandler {
   }
 
   private async sendMessage(input: Readonly<Record<string, unknown>>, context: AgentHostToolInvocationContext): Promise<unknown> {
-    return await this.atomic(async () => {
+    const sent = await this.atomic(async () => {
       const teamId = await this.resolveTeamId(input, context)
       await this.requireTeam(teamId)
       await this.requireMember(teamId, context.agentId)
@@ -293,12 +319,35 @@ export class TeamToolService implements AgentHostToolHandler {
         text,
         createdAt,
       }
+      return { message, teamId, ...(topic?.id === undefined ? {} : { topicId: topic.id }) }
+    })
+    if (this.deps.wakeAgent === undefined || sent.topicId === undefined) {
       return {
-        message,
+        message: sent.message,
         delivery: 'mailbox',
         note: 'The recipient can read this message with team_list_messages during its next agent turn.',
       }
-    })
+    }
+    const wake = await this.deps.wakeAgent({
+      teamId: sent.teamId,
+      topicId: sent.topicId,
+      messageId: sent.message.messageId,
+      senderAgentId: context.agentId,
+      recipientAgentId: sent.message.recipientAgentId,
+      text: sent.message.text,
+    }).catch((error: unknown): TeamMessageWakeOutcome => ({
+      state: 'skipped',
+      reason: 'submit_failed',
+      detail: error instanceof Error ? error.message : String(error),
+    }))
+    return {
+      message: sent.message,
+      delivery: wake.state === 'queued' || wake.state === 'already_queued' ? 'mailbox+wake' : 'mailbox',
+      wake,
+      note: wake.state === 'queued' || wake.state === 'already_queued'
+        ? 'The recipient has a queued wake task; it will read the mailbox through team_list_messages.'
+        : 'The recipient can read this message with team_list_messages during its next agent turn.',
+    }
   }
 
   private async listMessages(input: Readonly<Record<string, unknown>>, context: AgentHostToolInvocationContext): Promise<unknown> {

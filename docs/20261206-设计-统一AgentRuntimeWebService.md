@@ -342,7 +342,7 @@ agent runtime native MCP tool
 
 ## 8. 异步消息和结果回传
 
-当前 Team message 是 pull 模式。统一协议应增加可选事件订阅：
+Phase 6.1 已增加 mailbox wake task；busy recipient 仍保持 pull 模式。统一协议的可选事件订阅仍可作为后续优化：
 
 ```text
 GET /v1/sessions/:id/events
@@ -401,8 +401,8 @@ host 可把以下事件注入 resident session：
 ### Phase 5：团队能力增强
 
 - 异步消息唤醒；
-- child result 自动注入 lead；
-- budget/model policy 执行；
+- child result 自动注入 lead（Phase 6.1 已完成）；
+- budget/model policy 执行（Phase 6.1 已完成 soft guard）；
 - 跨 team federation。
 
 ## 9.1 Phase 0 已落地

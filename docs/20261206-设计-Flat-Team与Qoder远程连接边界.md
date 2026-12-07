@@ -424,7 +424,7 @@ openapi.qoder.com.cn  -> token exchange 必要路径
 - topic 级 active agent 复用现有 `defaultAgentId` 作为 task 路由目标，不新增全局 secretary/worker 身份；
 - team-bound topic 的 task 提交会校验目标 agent 是否为同团队成员且 `canExecute=true`，阻止通过显式 `agentId` 绕过团队边界；
 - `allowedDelegateTargets` 做同团队、非自身、可执行目标校验；移除成员或关闭执行能力时自动清理其他成员的悬空 target；
-- 模型白名单与 `maxCreditsPerTask` 已持久化并做基本一致性校验；真正扣费/模型切换前审批仍待接入；
+- 模型白名单/default model 已在 Phase 6.1 接入 task resolve；`maxCreditsPerTask` 已作为 streamed usage 的 soft token-credit guard 执行。provider USD 真实扣费与模型切换前人工审批仍待接入；
 - PWA Agents 页提供团队创建、成员与 delegate 能力管理，Topics 页提供团队绑定和 active lead 切换。
 
 仍未完成（下一阶段）：

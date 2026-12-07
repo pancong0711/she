@@ -17,6 +17,7 @@ import {
 import type { AgentInstanceView } from '@she/protocol'
 import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
+import { TeamCoordinationService } from '../src/team-coordination-service.js'
 import { TeamToolService } from '../src/team-tool-service.js'
 
 function agent(id: string, displayName: string): AgentInstanceView {
@@ -76,6 +77,7 @@ async function harness() {
     requests,
     events,
   })
+  const teamCoordination = new TeamCoordinationService({ topics, teams, tasks, taskSubmission })
   const toolService = new TeamToolService({
     clock,
     ids,
@@ -86,6 +88,7 @@ async function harness() {
     getAgent: async agentId => agents.get(agentId),
     taskSubmission,
     taskLifecycle,
+    wakeAgent: input => teamCoordination.wakeForMessage(input),
   })
   return { toolService, teams, topics, tasks, taskSubmission, lead, worker }
 }
@@ -170,8 +173,15 @@ describe('TeamToolService', () => {
     const sent = await h.toolService.handleToolRequest({
       requestId: 'r1', toolName: 'team_send_message',
       input: { recipientAgentId: h.worker.id, text: 'Please review the API.' },
-    }, leadContext) as { message: { messageId: string } }
+    }, leadContext) as {
+      message: { messageId: string }
+      delivery: string
+      wake: { state: string; taskId: string }
+    }
     expect(sent.message.messageId).toContain('team-message')
+    expect(sent.delivery).toBe('mailbox+wake')
+    expect(sent.wake).toMatchObject({ state: 'queued' })
+    expect((await h.tasks.get(sent.wake.taskId))?.agentId).toBe(h.worker.id)
     const inbox = await h.toolService.handleToolRequest({
       requestId: 'r2', toolName: 'team_list_messages', input: { direction: 'inbox' },
     }, workerContext) as { messages: readonly { text: string; senderAgentId: string }[] }

@@ -1,7 +1,7 @@
 /** Concurrent host/sandbox agent task worker. */
 
 import type { GatewayWorkerHealth } from '@she/protocol'
-import { TaskRunner, type ResolvedTaskAgent, type TopicQueueDeps } from '@she/control'
+import { TaskRunner, type ResolvedTaskAgent, type RunNextResult, type TopicQueueDeps } from '@she/control'
 import type { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import type { AgentSessionRepository, Task, Topic } from '@she/core'
 import type { AgentModelRef } from '@she/protocol'
@@ -18,6 +18,8 @@ export interface TaskWorkerOptions {
   /** Number of independent claim loops. TopicQueue still enforces lane/session serialization. */
   readonly concurrency?: number
   readonly cancellations?: TaskCancellationRegistry
+  /** Optional post-settlement hook; failures are reported but do not change task status. */
+  readonly onTaskSettled?: (result: RunNextResult) => Promise<void> | void
 }
 
 export class TaskWorker {
@@ -29,6 +31,7 @@ export class TaskWorker {
   private state: GatewayWorkerHealth['state'] = 'idle'
   private lastTaskId: string | undefined
   private lastError: string | undefined
+  private taskSettledHandler: ((result: RunNextResult) => Promise<void> | void) | undefined
   private updatedAt = Date.now()
 
   constructor(private readonly options: TaskWorkerOptions) {
@@ -37,6 +40,7 @@ export class TaskWorker {
       throw new Error('worker concurrency must be an integer between 1 and 32')
     }
     this.concurrency = concurrency
+    this.taskSettledHandler = options.onTaskSettled
     this.runner = new TaskRunner(
       {
         ...options.deps,
@@ -46,6 +50,10 @@ export class TaskWorker {
       },
       options.leaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.leaseTtlMs },
     )
+  }
+
+  setTaskSettledHandler(handler: ((result: RunNextResult) => Promise<void> | void) | undefined): void {
+    this.taskSettledHandler = handler
   }
 
   start(): void {
@@ -105,6 +113,15 @@ export class TaskWorker {
             this.lastTaskId = result.task.id
             this.lastError = result.task.error?.message
             this.updatedAt = Date.now()
+            if (this.taskSettledHandler !== undefined) {
+              try {
+                await this.taskSettledHandler(result)
+              } catch (error) {
+                this.state = 'error'
+                this.lastError = error instanceof Error ? error.message : String(error)
+                this.updatedAt = Date.now()
+              }
+            }
             break
           }
         }

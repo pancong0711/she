@@ -36,7 +36,7 @@ class FixedClock {
   }
 }
 
-type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end'
+type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'usage-over-budget'
 
 class FakeAgent implements AgentAdapter {
   readonly descriptor: AgentAdapterDescriptor = {
@@ -49,6 +49,7 @@ class FakeAgent implements AgentAdapter {
   readonly createdSessions: string[] = []
   readonly resumedSessions: string[] = []
   readonly prompts: string[] = []
+  readonly cancelledSessions: string[] = []
 
   constructor(
     private readonly clock: FixedClock,
@@ -105,6 +106,23 @@ class FakeAgent implements AgentAdapter {
       return
     }
     if (this.behavior === 'no-turn-end') return
+    if (this.behavior === 'usage-over-budget') {
+      yield {
+        eventId: 'event-usage',
+        sessionId: 'session-topic-000001',
+        sequence: 2,
+        emittedAt: this.clock.now(),
+        event: { kind: 'usage', totalTokens: 50 },
+      }
+      yield {
+        eventId: 'event-3',
+        sessionId: 'session-topic-000001',
+        sequence: 3,
+        emittedAt: this.clock.now(),
+        event: { kind: 'turn-end', reason: 'completed' },
+      }
+      return
+    }
     yield {
       eventId: 'event-2',
       sessionId: 'session-topic-000001',
@@ -114,7 +132,7 @@ class FakeAgent implements AgentAdapter {
     }
   }
 
-  async cancel(_sessionId: string): Promise<void> {}
+  async cancel(sessionId: string): Promise<void> { this.cancelledSessions.push(sessionId) }
 
   async status(sessionId: string): Promise<AgentSessionStatus> {
     return { sessionId, state: 'idle' }
@@ -139,6 +157,7 @@ function createHarness(behavior: FakeBehavior = 'success') {
   const requests = new InMemoryTaskRequestStore()
   const leases = new InMemoryLeaseRepository()
   const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases }
+  const agent = new FakeAgent(clock, behavior)
   return {
     clock,
     topics,
@@ -147,8 +166,10 @@ function createHarness(behavior: FakeBehavior = 'success') {
     leases,
     events,
     artifacts,
+    deps,
+    agent,
     service: new TaskService(deps),
-    runner: new TaskRunner({ ...deps, agent: new FakeAgent(clock, behavior) }, { defaultLeaseTtlMs: 100 }),
+    runner: new TaskRunner({ ...deps, agent }, { defaultLeaseTtlMs: 100 }),
   }
 }
 
@@ -291,6 +312,34 @@ describe('TaskRunner', () => {
     expect(agent.createdSessions).toEqual([sessionId])
     expect(await sessions.listByTopic(first.topic.id)).toHaveLength(1)
     expect((await tasks.get(second.task.id))?.agentSessionId).toBe(sessionId)
+  })
+
+  it('fails a task when streamed usage exceeds the team token-credit budget', async () => {
+    const h = createHarness('usage-over-budget')
+    const runner = new TaskRunner({
+      ...h.deps,
+      resolveAgent: async () => ({
+        agent: h.agent,
+        agentId: 'fake',
+        workspaceKey: 'workspace-1',
+        workspacePath: '/workspace',
+        maxCreditsPerTask: 10,
+      }),
+    }, { defaultLeaseTtlMs: 100 })
+    const submitted = await h.service.submit({
+      conversationKey: 'chat-budget',
+      workspaceKey: 'workspace-1',
+      request: 'spend too much',
+      agentId: 'fake',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('failed')
+    expect(result?.task.error).toMatchObject({ code: 'budget_exceeded', retryable: false })
+    expect(h.agent.cancelledSessions).toHaveLength(1)
+    expect(h.agent.cancelledSessions[0]).toContain('session-')
+    const page = await h.events.readAfter(null)
+    expect(page.events.some(item => item.event.type === 'task.agent_event'
+      && (item.event.payload as { event?: { kind?: string } }).event?.kind === 'usage')).toBe(true)
   })
 
   it('returns undefined when the queue is empty', async () => {

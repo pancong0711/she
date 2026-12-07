@@ -131,10 +131,17 @@ DELETE /v1/sessions/:id -> ok
 
 ### Phase 6：异步协作与预算可靠性
 
+Phase 6.1 已完成：
+
 - Team message 唤醒空闲 agent；
 - child task result 自动注入 active lead；
-- model policy / budget 真实 enforcement；
+- team model policy 与 `maxCreditsPerTask` soft token-credit guard。
+
+Phase 6.2 仍待完成：
+
 - 跨 team federation 的授权与路由边界。
+
+详见 `docs/20261210-实施-统一AgentRuntimeWebService-Phase6.md`。
 
 ### Phase 7：发布、迁移与 legacy 清理
 
