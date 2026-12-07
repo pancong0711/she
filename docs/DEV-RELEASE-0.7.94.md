@@ -4,7 +4,7 @@
 > Date: 2026-12-12
 > Companion: `0.7.94-dev.1`
 > Core: `0.3.69-dev.1`
-> 状态：已构建，待推送 GitHub Release `dev` 并复核下载资产 SHA-256
+> 状态：已发布到 GitHub Release `dev`；资产下载 SHA-256 已复核
 
 ## 主要内容
 
@@ -75,6 +75,8 @@ Dev manifests：
 https://github.com/pancong0711/she/releases/download/dev/core-release-manifest.json
 https://github.com/pancong0711/she/releases/download/dev/companion-release-manifest.json
 ```
+
+Release tag `dev` 已指向发布代码提交 `6bbb3b870dc4c3453d34a6ce28f886bc318d34e7`。
 
 ## Known limits
 
