@@ -2,8 +2,8 @@
   "schema": 1,
   "name": "she-companion",
   "version": "0.7.92-dev.1",
-  "commit": "133155f388fb534665afb69f71684b669ae5b339",
-  "generatedAt": "2026-12-07T07:59:41.489Z",
+  "commit": "332b8fee1d90a2f02b5c523d4e299bc54439bf80",
+  "generatedAt": "2026-12-07T08:02:36.660Z",
   "node": "^22.19.0 || >=24.0.0",
   "protocols": {
     "companionApi": "v1"
