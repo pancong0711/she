@@ -310,6 +310,7 @@ export interface AgentGroupAuditEventView {
   readonly toolName?: string
   readonly ok?: boolean
   readonly messageIds?: readonly string[]
+  readonly taskIds?: readonly string[]
   readonly errorCode?: string
   readonly error?: string
 }

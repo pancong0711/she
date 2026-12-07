@@ -554,7 +554,7 @@ Vitest              ✓ 88 files / 451 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 91 files / 467 tests
+Vitest              ✓ 91 files / 469 tests
 ```
 
 补充完成：
@@ -564,3 +564,31 @@ Vitest              ✓ 91 files / 467 tests
 - Team MCP tool 审计进入 Group 审计时间线；
 - 真实 qodercn bridge Docker E2E 仍待有账号环境时补跑；
 - Task delegation MCP tools 留到 MVP-1。
+
+
+### 2026-12-06：Team Task Delegation MVP-1
+
+已完成：
+
+- Task 增加 `teamGroupId` / `delegationDepth`，SQLite migration v18；
+- Team MCP tools 增加：
+  - `team_delegate_task`；
+  - `team_get_task`；
+  - `team_read_result`；
+  - `team_cancel_child_task`；
+- Secretary 可向同 Team Worker 委派 child Task；
+- child Task 记录 parentTaskId、teamGroupId、delegationDepth=1；
+- createdByAgentId/createdByAgentSessionId 由 host 绑定，公共输入不可伪造；
+- Worker result 继续由 TaskRunner 以 task.report 回到 Secretary；
+- Worker 只能读取自己的 child Task；Secretary 可读本 Team 任务；
+- 只有委派 Secretary 可取消 child Task；
+- Team tool 审计增加 taskIds；
+- PWA Teams 页面显示 TeamGroup child Task 列表与 depth/parent 关系。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 91 files / 469 tests
+```

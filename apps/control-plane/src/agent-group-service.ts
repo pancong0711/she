@@ -399,6 +399,9 @@ export class AgentGroupService {
           ...(Array.isArray(payload.messageIds)
             ? { messageIds: payload.messageIds.filter((value): value is string => typeof value === 'string') }
             : {}),
+          ...(Array.isArray(payload.taskIds)
+            ? { taskIds: payload.taskIds.filter((value): value is string => typeof value === 'string') }
+            : {}),
           ...(typeof payload.errorCode !== 'string' ? {} : { errorCode: payload.errorCode }),
           ...(typeof payload.error !== 'string' ? {} : { error: payload.error }),
         }

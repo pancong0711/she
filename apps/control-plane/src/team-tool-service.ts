@@ -10,6 +10,8 @@ import type {
   CommunicationRepository,
   EventStore,
   IdGenerator,
+  Task,
+  TaskRepository,
 } from '@she/core'
 import { TopicManagementError } from '@she/control'
 import type {
@@ -17,7 +19,10 @@ import type {
   CommunicationMessageDetailView,
   CommunicationMessageView,
   TeamToolActorContext,
+  TeamToolCancelChildTaskInput,
   TeamToolContextView,
+  TeamToolDelegateTaskInput,
+  TeamToolDelegateTaskResult,
   TeamToolListMembersInput,
   TeamToolListMembersResult,
   TeamToolListMessagesInput,
@@ -31,9 +36,14 @@ import type {
   TeamToolRole,
   TeamToolSendMessageInput,
   TeamToolSendMessageResult,
+  TeamToolTaskInput,
+  TeamToolTaskResultView,
 } from '@she/protocol'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import type { CoordinationService } from './coordination-service.js'
+import type { TaskLifecycleService } from './task-lifecycle-service.js'
+import type { TaskSubmissionService } from './task-submission-service.js'
+import { topicTaskView } from './topic-query-service.js'
 
 export interface TeamToolLimits {
   readonly maxMessagesPerMinute?: number
@@ -48,6 +58,9 @@ export interface TeamToolServiceDeps {
   readonly sessions: AgentSessionRepository
   readonly communications: CommunicationRepository
   readonly coordinations: CoordinationService
+  readonly tasks?: TaskRepository
+  readonly taskSubmission?: TaskSubmissionService
+  readonly taskLifecycle?: TaskLifecycleService
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly limits?: TeamToolLimits
@@ -132,6 +145,12 @@ export class TeamToolService {
         if (first !== undefined && typeof first === 'object' && first !== null && 'recipientGroupId' in first && typeof first.recipientGroupId === 'string') {
           teamId = first.recipientGroupId
         }
+      } else if (typeof result === 'object' && result !== null && 'task' in result
+        && typeof result.task === 'object' && result.task !== null && 'teamGroupId' in result.task
+        && typeof result.task.teamGroupId === 'string') {
+        teamId = result.task.teamGroupId
+      } else if (typeof result === 'object' && result !== null && 'teamGroupId' in result && typeof result.teamGroupId === 'string') {
+        teamId = result.teamGroupId
       }
       await this.appendToolEvent(actor, name, teamId, true, result)
       return result
@@ -151,6 +170,10 @@ export class TeamToolService {
     if (name === 'team_reply_message') return await this.replyMessage(actor, this.parseReplyMessage(input))
     if (name === 'team_list_messages') return await this.listMessages(actor, this.parseListMessages(input))
     if (name === 'team_get_message') return await this.getMessage(actor, text(record(input, 'input').messageId, 'messageId'))
+    if (name === 'team_delegate_task') return await this.delegateTask(actor, this.parseDelegateTask(input))
+    if (name === 'team_get_task') return await this.getTask(actor, this.parseTaskInput(input))
+    if (name === 'team_read_result') return await this.readResult(actor, this.parseTaskInput(input))
+    if (name === 'team_cancel_child_task') return await this.cancelChildTask(actor, this.parseCancelTask(input))
     throw new TopicManagementError('invalid_request', `unknown team tool: ${name}`)
   }
 
@@ -212,6 +235,28 @@ export class TeamToolService {
     }
   }
 
+  private parseDelegateTask(input: unknown): TeamToolDelegateTaskInput {
+    const raw = record(input, 'input')
+    return {
+      teamId: text(raw.teamId, 'teamId'),
+      workerAgentId: text(raw.workerAgentId, 'workerAgentId'),
+      request: text(raw.request, 'request'),
+      ...(optionalText(raw.title, 'title') === undefined ? {} : { title: optionalText(raw.title, 'title') as string }),
+    }
+  }
+
+  private parseTaskInput(input: unknown): TeamToolTaskInput {
+    return { taskId: text(record(input, 'input').taskId, 'taskId') }
+  }
+
+  private parseCancelTask(input: unknown): TeamToolCancelChildTaskInput {
+    const raw = record(input, 'input')
+    return {
+      taskId: text(raw.taskId, 'taskId'),
+      ...(optionalText(raw.reason, 'reason') === undefined ? {} : { reason: optionalText(raw.reason, 'reason') as string }),
+    }
+  }
+
   async context(actor: TeamToolActorContext): Promise<TeamToolContextView> {
     const agent = await this.requireActor(actor)
     const role = actorRole(agent)
@@ -230,8 +275,8 @@ export class TeamToolService {
         ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
         memberCount: membership.members.length,
         allowedActions: membership.actorRole === 'secretary'
-          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message']
-          : ['send_to_secretary', 'reply_message', 'list_messages', 'get_message'],
+          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task']
+          : ['send_to_secretary', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
       })
     }
     return {
@@ -347,6 +392,124 @@ export class TeamToolService {
     return { ...communicationDetailView(message), teamId }
   }
 
+  async delegateTask(actor: TeamToolActorContext, input: TeamToolDelegateTaskInput): Promise<TeamToolDelegateTaskResult> {
+    const taskServices = this.requireTaskServices()
+    const membership = await this.membership(actor, input.teamId)
+    if (membership.actorRole !== 'secretary') {
+      throw new TopicManagementError('conflict', 'only a secretary can delegate team tasks')
+    }
+    if (membership.group.topicId === undefined) {
+      throw new TopicManagementError('conflict', 'team group must be associated with a Topic before delegating tasks')
+    }
+    const member = membership.members.find(item => item.agentId === input.workerAgentId)
+    if (member === undefined) throw new TopicManagementError('conflict', 'worker is not a member of the same team group')
+    const worker = await this.deps.getAgent(input.workerAgentId)
+    if (worker === undefined || !worker.enabled) throw new TopicManagementError('conflict', `worker agent is unavailable: ${input.workerAgentId}`)
+    if (worker.agentRole !== 'worker') throw new TopicManagementError('conflict', 'delegation target must be a worker')
+    if (!directionAllowed(membership.actorRole, actorRole(worker))) {
+      throw new TopicManagementError('conflict', 'worker-to-worker delegation is not allowed')
+    }
+
+    let parentTask: Task | undefined
+    let delegationDepth = 1
+    if (actor.taskId !== undefined && actor.taskId !== '') {
+      parentTask = await taskServices.tasks.get(actor.taskId)
+      if (parentTask === undefined) throw new TopicManagementError('not_found', `parent task not found: ${actor.taskId}`)
+      if (parentTask.agentId !== actor.agentId) {
+        throw new TopicManagementError('conflict', 'only the agent executing the parent task can delegate it')
+      }
+      if (parentTask.topicId !== membership.group.topicId) {
+        throw new TopicManagementError('conflict', 'parent task belongs to another Topic')
+      }
+      if (parentTask.teamGroupId !== undefined && parentTask.teamGroupId !== membership.group.id) {
+        throw new TopicManagementError('conflict', 'parent task belongs to another TeamGroup')
+      }
+      delegationDepth = (parentTask.delegationDepth ?? 0) + 1
+      if (delegationDepth > 1) {
+        throw new TopicManagementError('conflict', 'delegation depth exceeds the MVP limit of 1')
+      }
+    }
+    const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
+    const createdByAgentSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
+    const submitted = await taskServices.taskSubmission.submit({
+      topicId: membership.group.topicId,
+      request: input.request,
+      ...(input.title === undefined ? {} : { title: input.title }),
+      target: { kind: 'agent', agentId: worker.id },
+      sessionMode: 'new',
+      ...(parentTask === undefined ? {} : { parentTaskId: parentTask.id }),
+    }, {
+      createdByAgentId: actor.agentId,
+      ...(createdByAgentSessionId === undefined ? {} : { createdByAgentSessionId }),
+      teamGroupId: membership.group.id,
+      delegationDepth,
+    })
+    return { task: submitted.task, delegationDepth }
+  }
+
+  async getTask(actor: TeamToolActorContext, input: TeamToolTaskInput): Promise<ReturnType<typeof topicTaskView>> {
+    this.requireTaskServices()
+    const task = await this.requireTaskForActor(actor, input.taskId)
+    return topicTaskView(task)
+  }
+
+  async readResult(actor: TeamToolActorContext, input: TeamToolTaskInput): Promise<TeamToolTaskResultView> {
+    const taskServices = this.requireTaskServices()
+    await this.requireTaskForActor(actor, input.taskId)
+    const detail = await taskServices.taskLifecycle.get(input.taskId)
+    if (detail === undefined) throw new TopicManagementError('not_found', `task not found: ${input.taskId}`)
+    const reports = (await this.deps.communications.list({ taskId: input.taskId, limit: 100 }))
+      .filter(message => message.kind === 'task.report')
+      .map(communicationView)
+    return { task: detail.task, artifacts: detail.artifacts, reports }
+  }
+
+  async cancelChildTask(actor: TeamToolActorContext, input: TeamToolCancelChildTaskInput): Promise<TeamToolTaskResultView['task']> {
+    const taskServices = this.requireTaskServices()
+    const task = await this.requireTaskForActor(actor, input.taskId)
+    const membership = await this.membership(actor, task.teamGroupId!)
+    if (membership.actorRole !== 'secretary') {
+      throw new TopicManagementError('conflict', 'only a secretary can cancel a delegated child task')
+    }
+    if (task.createdByAgentId !== actor.agentId) {
+      throw new TopicManagementError('conflict', 'only the delegating secretary can cancel this child task')
+    }
+    if (task.parentTaskId === undefined) {
+      throw new TopicManagementError('conflict', 'only delegated child tasks can be cancelled by this tool')
+    }
+    const detail = await taskServices.taskLifecycle.cancel(task.id, {
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+    })
+    return detail.task
+  }
+
+  private requireTaskServices(): {
+    readonly tasks: TaskRepository
+    readonly taskSubmission: TaskSubmissionService
+    readonly taskLifecycle: TaskLifecycleService
+  } {
+    if (this.deps.tasks === undefined || this.deps.taskSubmission === undefined || this.deps.taskLifecycle === undefined) {
+      throw new TopicManagementError('conflict', 'team task tools are not configured')
+    }
+    return {
+      tasks: this.deps.tasks,
+      taskSubmission: this.deps.taskSubmission,
+      taskLifecycle: this.deps.taskLifecycle,
+    }
+  }
+
+  private async requireTaskForActor(actor: TeamToolActorContext, taskId: string): Promise<Task> {
+    const taskServices = this.requireTaskServices()
+    const task = await taskServices.tasks.get(taskId)
+    if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
+    if (task.teamGroupId === undefined) throw new TopicManagementError('conflict', 'task is not owned by a TeamGroup')
+    const membership = await this.membership(actor, task.teamGroupId)
+    if (membership.actorRole === 'worker' && task.agentId !== actor.agentId) {
+      throw new TopicManagementError('conflict', 'worker can only read its own delegated tasks')
+    }
+    return task
+  }
+
   private async requireActor(actor: TeamToolActorContext): Promise<AgentInstanceView> {
     const agent = await this.deps.getAgent(actor.agentId)
     if (agent === undefined || !agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${actor.agentId}`)
@@ -438,6 +601,12 @@ export class TeamToolService {
     const messageIds = typeof result === 'object' && result !== null && 'messages' in result && Array.isArray(result.messages)
       ? result.messages.flatMap(item => typeof item === 'object' && item !== null && 'id' in item && typeof item.id === 'string' ? [item.id] : [])
       : typeof result === 'object' && result !== null && 'id' in result && typeof result.id === 'string' ? [result.id] : []
+    const taskIds = typeof result === 'object' && result !== null && 'task' in result
+      && typeof result.task === 'object' && result.task !== null && 'taskId' in result.task && typeof result.task.taskId === 'string'
+      ? [result.task.taskId]
+      : typeof result === 'object' && result !== null && 'taskId' in result && typeof result.taskId === 'string'
+        ? [result.taskId]
+        : []
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: teamId === undefined ? 'team_tool' : 'agent_group',
@@ -451,6 +620,7 @@ export class TeamToolService {
         ...(teamId === undefined ? {} : { teamId }),
         ok,
         ...(messageIds.length === 0 ? {} : { messageIds }),
+        ...(taskIds.length === 0 ? {} : { taskIds }),
         ...(errorCode === undefined ? {} : { errorCode }),
         ...(error === undefined ? {} : { error }),
       },

@@ -1,6 +1,11 @@
 /** Contracts for SHE Team MCP tools exposed to agent runtimes. */
 
-import type { CommunicationMessageDetailView, CommunicationMessageView } from './management.js'
+import type {
+  CommunicationMessageDetailView,
+  CommunicationMessageView,
+  TaskDetailView,
+} from './management.js'
+import type { GatewayTaskSnapshot } from './gateway.js'
 
 export type TeamToolName =
   | 'team_context'
@@ -9,6 +14,10 @@ export type TeamToolName =
   | 'team_reply_message'
   | 'team_list_messages'
   | 'team_get_message'
+  | 'team_delegate_task'
+  | 'team_get_task'
+  | 'team_read_result'
+  | 'team_cancel_child_task'
 
 export type TeamToolRole = 'secretary' | 'worker'
 
@@ -18,6 +27,10 @@ export interface TeamToolActorContext {
   readonly agentId: string
   readonly sessionId: string
   readonly promptId?: string
+  /** Current SHE Task id when the tool is invoked from a task turn. */
+  readonly taskId?: string
+  /** Current SHE Topic id when known. */
+  readonly topicId?: string
 }
 
 export interface TeamToolTeamContextView {
@@ -116,4 +129,31 @@ export interface TeamToolListMessagesResult {
 
 export interface TeamToolMessageDetailView extends CommunicationMessageDetailView {
   readonly teamId: string
+}
+
+
+export interface TeamToolDelegateTaskInput {
+  readonly teamId: string
+  readonly workerAgentId: string
+  readonly request: string
+  readonly title?: string
+}
+
+export interface TeamToolDelegateTaskResult {
+  readonly task: GatewayTaskSnapshot
+  readonly delegationDepth: number
+}
+
+export interface TeamToolTaskInput {
+  readonly taskId: string
+}
+
+export interface TeamToolTaskResultView {
+  readonly task: TaskDetailView['task']
+  readonly artifacts: TaskDetailView['artifacts']
+  readonly reports: readonly CommunicationMessageView[]
+}
+
+export interface TeamToolCancelChildTaskInput extends TeamToolTaskInput {
+  readonly reason?: string
 }

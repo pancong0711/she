@@ -318,6 +318,10 @@ export interface Task {
   readonly agentId?: string
   /** Requested WorkerGroup, retained for routing audit. */
   readonly targetGroupId?: AgentGroupId
+  /** TeamGroup that owns a delegated task, retained for authorization and audit. */
+  readonly teamGroupId?: AgentGroupId
+  /** Delegation depth from the root task. MVP limits this to 1. */
+  readonly delegationDepth?: number
   /** Explicit WorkerGrant used for public pool execution. */
   readonly workerGrantId?: string
   readonly scheduleId?: string

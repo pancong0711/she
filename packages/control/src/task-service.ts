@@ -57,6 +57,10 @@ export interface SubmitTaskInput {
   readonly agentId?: string
   /** Requested WorkerGroup retained for routing audit. */
   readonly targetGroupId?: string
+  /** TeamGroup that owns a delegated task. */
+  readonly teamGroupId?: string
+  /** Delegation depth from the root task. */
+  readonly delegationDepth?: number
   /** Explicit public-pool WorkerGrant used for routing. */
   readonly workerGrantId?: string
   readonly agentSessionId?: string
@@ -186,6 +190,7 @@ export class TaskService {
     const resolvedScheduleId = input.scheduleId?.trim()
     const resolvedParentTaskId = input.parentTaskId?.trim()
     const resolvedOriginMessageId = input.originMessageId?.trim()
+    const resolvedTeamGroupId = input.teamGroupId?.trim()
     const resolvedCreatedByAgentId = input.createdByAgentId?.trim()
     const resolvedCreatedByAgentSessionId = input.createdByAgentSessionId?.trim()
     const taskId = this.deps.ids.next('task')
@@ -217,6 +222,8 @@ export class TaskService {
       ...(resolvedWorkerGrantId === undefined || resolvedWorkerGrantId === '' ? {} : { workerGrantId: resolvedWorkerGrantId }),
       ...(resolvedScheduleId === undefined || resolvedScheduleId === '' ? {} : { scheduleId: resolvedScheduleId }),
       ...(resolvedParentTaskId === undefined || resolvedParentTaskId === '' ? {} : { parentTaskId: resolvedParentTaskId }),
+      ...(resolvedTeamGroupId === undefined || resolvedTeamGroupId === '' ? {} : { teamGroupId: resolvedTeamGroupId }),
+      ...(input.delegationDepth === undefined ? {} : { delegationDepth: input.delegationDepth }),
       laneKey: resolvedLaneKey,
       ...(input.sessionMode === undefined ? {} : { sessionMode: input.sessionMode }),
       reportArtifactId: null,

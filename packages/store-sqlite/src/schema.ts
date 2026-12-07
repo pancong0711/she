@@ -576,4 +576,14 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON agent_groups(topic_id, kind);
     `,
   },
+  {
+    version: 18,
+    name: 'team task delegation audit',
+    sql: `
+      ALTER TABLE tasks ADD COLUMN team_group_id TEXT;
+      ALTER TABLE tasks ADD COLUMN delegation_depth INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_tasks_team_group
+        ON tasks(team_group_id, created_at);
+    `,
+  },
 ]

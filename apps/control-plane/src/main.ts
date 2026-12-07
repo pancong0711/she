@@ -337,21 +337,6 @@ async function main(): Promise<void> {
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
   })
-  const teamToolService = new TeamToolService({
-    clock,
-    ids,
-    groups: store.agentGroups,
-    sessions: store.agentSessions,
-    communications: store.communications,
-    coordinations: coordinationService,
-    events: store.events,
-    getAgent: agentId => agentRuntime.get(agentId),
-  })
-  agentRuntime.setTeamToolHandler(async request => await teamToolService.execute(
-    request.toolName,
-    request.actor,
-    request.input,
-  ))
   const workerDataLifecycle = new WorkerDataLifecycleService({
     clock,
     ids,
@@ -657,6 +642,24 @@ async function main(): Promise<void> {
     cancelRunningTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
     unitOfWork: store,
   })
+  const teamToolService = new TeamToolService({
+    clock,
+    ids,
+    groups: store.agentGroups,
+    sessions: store.agentSessions,
+    communications: store.communications,
+    coordinations: coordinationService,
+    tasks: store.tasks,
+    taskSubmission,
+    taskLifecycle,
+    events: store.events,
+    getAgent: agentId => agentRuntime.get(agentId),
+  })
+  agentRuntime.setTeamToolHandler(async request => await teamToolService.execute(
+    request.toolName,
+    request.actor,
+    request.input,
+  ))
   const requireTopicView = async (topicId: string) => {
     const view = await topicQuery.getTopic(topicId)
     if (view === undefined) throw new Error(`topic disappeared after mutation: ${topicId}`)

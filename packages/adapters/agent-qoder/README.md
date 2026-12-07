@@ -70,6 +70,10 @@ mcp__she_team__team_send_message
 mcp__she_team__team_reply_message
 mcp__she_team__team_list_messages
 mcp__she_team__team_get_message
+mcp__she_team__team_delegate_task
+mcp__she_team__team_get_task
+mcp__she_team__team_read_result
+mcp__she_team__team_cancel_child_task
 ```
 
 The bridge does not execute these tools. It emits a `tool-request` event on the

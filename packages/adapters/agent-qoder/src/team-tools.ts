@@ -9,6 +9,10 @@ export const QODER_TEAM_TOOL_NAMES = [
   'team_reply_message',
   'team_list_messages',
   'team_get_message',
+  'team_delegate_task',
+  'team_get_task',
+  'team_read_result',
+  'team_cancel_child_task',
 ] as const
 
 export type QoderTeamToolName = typeof QODER_TEAM_TOOL_NAMES[number]
@@ -95,6 +99,22 @@ export async function createQoderTeamToolServer(
     tool('team_get_message', 'Read one TeamGroup message visible to this agent.', {
       messageId: z.string(),
     }, async input => await invoke('team_get_message', input)),
+    tool('team_delegate_task', 'Delegate a child task to a Worker in the current TeamGroup.', {
+      teamId: z.string(),
+      workerAgentId: z.string(),
+      request: z.string(),
+      title: z.string().optional(),
+    }, async input => await invoke('team_delegate_task', input)),
+    tool('team_get_task', 'Read a TeamGroup delegated task visible to this agent.', {
+      taskId: z.string(),
+    }, async input => await invoke('team_get_task', input)),
+    tool('team_read_result', 'Read the status, reports and artifacts of a TeamGroup delegated task.', {
+      taskId: z.string(),
+    }, async input => await invoke('team_read_result', input)),
+    tool('team_cancel_child_task', 'Cancel a child task delegated by the current secretary.', {
+      taskId: z.string(),
+      reason: z.string().optional(),
+    }, async input => await invoke('team_cancel_child_task', input)),
   ]
   const server = createServer({
     name: 'she_team',

@@ -482,6 +482,10 @@ export interface GatewayTaskSnapshot {
   readonly parentTaskId?: string
   /** WorkerGroup selected for this task, when routing used a group. */
   readonly targetGroupId?: string
+  /** TeamGroup that owns a delegated child task. */
+  readonly teamGroupId?: string
+  /** Delegation depth from the root task. */
+  readonly delegationDepth?: number
   readonly laneKey?: string
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
   readonly error?: SheError

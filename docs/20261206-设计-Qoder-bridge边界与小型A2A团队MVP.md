@@ -110,6 +110,10 @@ mcp__she_team__team_send_message
 mcp__she_team__team_reply_message
 mcp__she_team__team_list_messages
 mcp__she_team__team_get_message
+mcp__she_team__team_delegate_task
+mcp__she_team__team_get_task
+mcp__she_team__team_read_result
+mcp__she_team__team_cancel_child_task
 ```
 
 ### 4.1 team_context
@@ -176,6 +180,47 @@ recipient 仅支持：
 ```
 
 只允许读取当前 Agent 参与且属于 TeamGroup 的消息。
+
+### 4.7 team_delegate_task
+
+```json
+{
+  "teamId": "team-alpha",
+  "workerAgentId": "worker-a1",
+  "request": "执行数据库迁移并提交报告",
+  "title": "Migration"
+}
+```
+
+规则：
+
+- 仅 Secretary 可以调用；
+- 目标必须是同一 Team 的 enabled Worker；
+- TeamGroup 必须关联 active Topic；
+- child Task 记录 `teamGroupId`、`parentTaskId`、`delegationDepth`；
+- delegation depth MVP 限制为 1；
+- child Task 的 `createdByAgentId` 固定为当前 Secretary；
+- child Task 结果通过现有 TaskRunner → `task.report` 回到 Secretary mailbox；
+- PWA 显示 TeamGroup 下的 child Task。
+
+### 4.8 team_get_task / team_read_result
+
+```json
+{ "taskId": "task-1" }
+```
+
+- Secretary 可以读取本 Team 的 child Task；
+- Worker 只能读取分配给自己的 child Task；
+- `team_read_result` 返回 task 状态、artifacts 和 `task.report` 列表；
+- 不属于本 Team 的 Task 拒绝。
+
+### 4.9 team_cancel_child_task
+
+```json
+{ "taskId": "task-1", "reason": "需求取消" }
+```
+
+仅允许委派该 child Task 的 Secretary 取消，Worker 不能取消。
 
 ## 5. 线程与回复
 
@@ -305,7 +350,7 @@ team:read_own_messages
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 91 files / 467 tests
+Vitest              ✓ 91 files / 469 tests
 ```
 
 ### MVP-0.1 补充完成记录
@@ -329,9 +374,53 @@ Vitest              ✓ 91 files / 467 tests
 
 真实 qodercn 账号 + Docker bridge E2E 仍受运行环境凭据限制，当前使用 fake SDK bridge 做完整链路验证。
 
+### MVP-1 实施记录：Task Delegation
+
+已完成：
+
+- Task 数据模型增加：
+  - `teamGroupId`；
+  - `delegationDepth`；
+  - SQLite migration v18；
+- TaskSubmissionService 增加内部 host-authenticated 提交选项：
+  - `createdByAgentId` / `createdByAgentSessionId`；
+  - `teamGroupId` / `delegationDepth`；
+  - 公共 HTTP 输入不能伪造这些字段；
+- 新增 4 个 Team MCP tools：
+  - `team_delegate_task`；
+  - `team_get_task`；
+  - `team_read_result`；
+  - `team_cancel_child_task`；
+- 委派规则：
+  - Secretary only；
+  - 同 Team enabled Worker only；
+  - Team 必须关联 active Topic；
+  - parent Task 必须由当前 Secretary 执行；
+  - depth 超过 1 拒绝；
+- Task 结果回流：
+  - child Task 设置 `createdByAgentId` / `createdByAgentSessionId`；
+  - 复用现有 TaskRunner `task.report` 路由回 Secretary；
+- 读取/取消授权：
+  - Secretary 可读本 Team child Task；
+  - Worker 只能读自己的 child Task；
+  - 只有委派 Secretary 可以取消；
+- PWA Teams 页面增加 TeamGroup child Task 列表：
+  - status；
+  - worker；
+  - delegation depth；
+  - parentTaskId；
+- Team tool 审计增加 `taskIds`，可追踪 tool → task 关系。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 91 files / 469 tests
+```
+
 ## 9. 明确未实现
 
-- `team.delegate_task` / child Task / delegation depth；
 - 无 session 的延迟补投；
 - 真实 qodercn 账号的 Docker E2E；
 - 跨 Team Secretary 受限通道；
@@ -346,11 +435,8 @@ Vitest              ✓ 91 files / 467 tests
 
 ### MVP-1
 
-- `team_delegate_task`；
-- child Task + parentTaskId + depth；
-- worker result 自动回到 Secretary；
-- Secretary 汇总给用户；
-- delegation audit chain。
+- 已完成：`team_delegate_task`、child Task、depth、读取/取消和 PWA task 关系；
+- 待补：真实 Worker runtime 的 Secretary 汇总闭环 E2E。
 
 ### MVP-2
 

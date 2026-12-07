@@ -56,8 +56,10 @@ describe('SQLite store', () => {
       idempotencyKey: 'idem-persist',
       targetGroupId: 'wg-persist',
       workerGrantId: 'grant-persist',
+      teamGroupId: 'team-persist',
+      delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(17)
+    expect(first.schemaVersion()).toBe(18)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -66,12 +68,14 @@ describe('SQLite store', () => {
     expect(reloaded?.requestExcerpt).toBe('persist me')
     expect(reloaded?.targetGroupId).toBe('wg-persist')
     expect(reloaded?.workerGrantId).toBe('grant-persist')
+    expect(reloaded?.teamGroupId).toBe('team-persist')
+    expect(reloaded?.delegationDepth).toBe(1)
     expect(await second.tasks.findByIdempotencyKey('idem-persist')).toMatchObject({
       id: submitted.task.id,
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(17)
+    expect(second.schemaVersion()).toBe(18)
     second.close()
   })
 
@@ -125,7 +129,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(17)
+    expect(store.schemaVersion()).toBe(18)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -731,7 +735,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(17)
+    expect(reopened.schemaVersion()).toBe(18)
     reopened.close()
   })
 
@@ -751,7 +755,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(17)
+    expect(store.schemaVersion()).toBe(18)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

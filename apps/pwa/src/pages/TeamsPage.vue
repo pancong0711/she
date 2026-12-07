@@ -8,6 +8,7 @@ import type {
   CommunicationMessageDetailView,
   CommunicationMessageView,
   CoordinationKindView,
+  GatewayTaskSnapshot,
   TopicSummaryView,
 } from '@she/protocol'
 import {
@@ -20,6 +21,7 @@ import {
   loadAgentRegistry,
   loadCommunication,
   loadCommunications,
+  loadTasks,
   loadTopics,
   removeAgentGroupMember,
   restoreAgentGroup,
@@ -35,6 +37,7 @@ const topics = ref<readonly TopicSummaryView[]>([])
 const members = ref<readonly AgentGroupMemberView[]>([])
 const messages = ref<readonly CommunicationMessageView[]>([])
 const audit = ref<readonly AgentGroupAuditEventView[]>([])
+const teamTasks = ref<readonly GatewayTaskSnapshot[]>([])
 const messageStateFilter = ref('')
 const detailMessage = ref<CommunicationMessageDetailView | undefined>()
 const detailBusy = ref('')
@@ -232,13 +235,15 @@ async function refreshSelected(): Promise<void> {
     members.value = []
     messages.value = []
     audit.value = []
+    teamTasks.value = []
     return
   }
   loading.value = true
   error.value = ''
   detailMessage.value = undefined
   try {
-    const [memberRows, messageRows, auditRows] = await Promise.all([
+    const team = teams.value.find(item => item.id === selectedId.value)
+    const [memberRows, messageRows, auditRows, taskRows] = await Promise.all([
       loadAgentGroupMembers(selectedId.value),
       loadCommunications({
         recipientGroupId: selectedId.value,
@@ -246,10 +251,14 @@ async function refreshSelected(): Promise<void> {
         ...(messageStateFilter.value === '' ? {} : { state: messageStateFilter.value }),
       }),
       loadAgentGroupAudit(selectedId.value, 100),
+      team?.topicId === undefined ? Promise.resolve([]) : loadTasks({ topicId: team.topicId, limit: 200 }),
     ])
     members.value = memberRows
     messages.value = [...messageRows].sort((left, right) => right.createdAt - left.createdAt)
     audit.value = auditRows
+    teamTasks.value = taskRows
+      .filter(task => task.teamGroupId === selectedId.value)
+      .sort((left, right) => right.createdAt - left.createdAt)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -533,6 +542,31 @@ onMounted(async () => {
           </article>
 
           <article class="card">
+            <div class="team-head">
+              <div>
+                <h3>委派任务</h3>
+                <p class="muted small-note">显示当前 TeamGroup 关联 Topic 下的 child Task；delegation depth 第一版限制为 1。</p>
+              </div>
+              <button class="secondary" :disabled="loading" @click="refreshSelected">刷新任务</button>
+            </div>
+            <div v-if="teamTasks.length === 0" class="muted">暂无 TeamGroup 委派任务。</div>
+            <ol v-else class="task-list">
+              <li v-for="task in teamTasks" :key="task.taskId">
+                <div class="message-head">
+                  <strong>{{ task.excerpt }}</strong>
+                  <span :class="['pill', task.status === 'failed' || task.status === 'cancelled' ? 'failed' : 'pill-muted']">{{ task.status }}</span>
+                  <span class="muted small-note">{{ formatTime(task.createdAt) }}</span>
+                </div>
+                <small class="muted">
+                  task {{ task.taskId }} · worker {{ agentLabel(task.agentId) }}
+                  · depth {{ task.delegationDepth ?? 0 }}
+                  <template v-if="task.parentTaskId"> · parent {{ task.parentTaskId }}</template>
+                </small>
+              </li>
+            </ol>
+          </article>
+
+          <article class="card">
             <h3>发送协作消息</h3>
             <p class="muted small-note">
               消息会落入接收 Agent 的持久 mailbox；接收方需要活跃 session，否则会被 skipped。
@@ -688,6 +722,7 @@ onMounted(async () => {
                   {{ event.type }}<template v-if="event.actorId"> · by {{ event.actorId }}</template>
                   <template v-if="event.toolName"> · tool {{ event.toolName }}</template>
                   <template v-if="event.messageIds?.length"> · {{ event.messageIds.length }} message(s)</template>
+                  <template v-if="event.taskIds?.length"> · {{ event.taskIds.length }} task(s)</template>
                 </small>
                 <p v-if="event.error" class="error-text small-note">{{ event.error }}</p>
               </li>
@@ -732,7 +767,8 @@ onMounted(async () => {
 .thread-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .thread-card { padding: 12px; border: 1px solid #334155; border-radius: 12px; background: #0b1220; }
 .thread-id { margin-left: 8px; color: #94a3b8; font-size: 12px; overflow-wrap: anywhere; }
-.message-list, .audit-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.message-list, .audit-list, .task-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.task-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
 .message-list li, .audit-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
 .message-list p { margin: 6px 0; overflow-wrap: anywhere; }
 .message-detail { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 10px; border-top: 1px solid #334155; background: #020617; border-radius: 8px; }

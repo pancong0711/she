@@ -28,6 +28,14 @@ function commentExcerpt(value: string): string {
   return Array.from(text).slice(0, 32).join('') || 'PWA Chat'
 }
 
+export interface InternalTaskSubmissionOptions {
+  /** Host-authenticated requester; never sourced from public HTTP input. */
+  readonly createdByAgentId?: string
+  readonly createdByAgentSessionId?: string
+  readonly teamGroupId?: string
+  readonly delegationDepth?: number
+}
+
 export class TaskSubmissionService {
   constructor(private readonly deps: TaskSubmissionDeps) {}
 
@@ -35,7 +43,10 @@ export class TaskSubmissionService {
     return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
   }
 
-  async submit(input: SubmitTaskRequest): Promise<SubmitTaskResponse> {
+  async submit(
+    input: SubmitTaskRequest,
+    internal: InternalTaskSubmissionOptions = {},
+  ): Promise<SubmitTaskResponse> {
     return await this.atomic(async () => {
     const request = input.request.trim()
     if (request === '') throw new TopicManagementError('invalid_request', 'request must not be empty')
@@ -123,13 +134,16 @@ export class TaskSubmissionService {
     }
 
     const requestedParentTaskId = input.parentTaskId?.trim() || undefined
-    let createdByAgentId: string | undefined
-    let createdByAgentSessionId: string | undefined
+    let createdByAgentId = internal.createdByAgentId?.trim() || undefined
+    let createdByAgentSessionId = internal.createdByAgentSessionId?.trim() || undefined
     if (requestedParentTaskId !== undefined) {
       const parentTask = await this.deps.tasks.get(requestedParentTaskId)
       if (parentTask === undefined) throw new TopicManagementError('not_found', `parent task not found: ${requestedParentTaskId}`)
-      createdByAgentId = parentTask.agentId
-      createdByAgentSessionId = parentTask.agentSessionId ?? undefined
+      if (topic !== undefined && parentTask.topicId !== topic.id) {
+        throw new TopicManagementError('conflict', 'parent task belongs to another topic')
+      }
+      if (createdByAgentId === undefined) createdByAgentId = parentTask.agentId
+      if (createdByAgentSessionId === undefined) createdByAgentSessionId = parentTask.agentSessionId ?? undefined
       if (createdByAgentId === undefined || createdByAgentId === '') {
         throw new TopicManagementError('conflict', `parent task ${requestedParentTaskId} has no associated agent`)
       }
@@ -219,6 +233,8 @@ export class TaskSubmissionService {
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       ...(input.scheduleId === undefined ? {} : { scheduleId: input.scheduleId }),
       ...(requestedParentTaskId === undefined ? {} : { parentTaskId: requestedParentTaskId }),
+      ...(internal.teamGroupId === undefined ? {} : { teamGroupId: internal.teamGroupId }),
+      ...(internal.delegationDepth === undefined ? {} : { delegationDepth: internal.delegationDepth }),
       ...(originMessageId === undefined ? {} : { originMessageId }),
       ...(createdByAgentId === undefined ? {} : { createdByAgentId }),
       ...(createdByAgentSessionId === undefined ? {} : { createdByAgentSessionId }),
@@ -233,12 +249,12 @@ export class TaskSubmissionService {
         schema: 1,
         kind: 'task.assignment',
         deliveryClass: 'task',
-        sender: requestedParentTaskId === undefined
+        sender: createdByAgentId === undefined
           ? { role: 'user' }
-          : { role: 'secretary', ...(createdByAgentId === undefined ? {} : { agentId: createdByAgentId }) },
+          : { role: 'secretary', agentId: createdByAgentId },
         recipient: {
           agentId: agent.id,
-          role: requestedParentTaskId === undefined && targetGroupId === undefined ? 'secretary' : 'worker',
+          role: createdByAgentId === undefined && targetGroupId === undefined ? 'secretary' : 'worker',
         },
         correlation: {
           topicId: submitted.task.topicId,

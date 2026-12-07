@@ -32,6 +32,8 @@ interface TaskRow {
   schedule_id: string | null
   parent_task_id: string | null
   target_group_id: string | null
+  team_group_id: string | null
+  delegation_depth: number | null
   worker_grant_id: string | null
   lane_key: string | null
   session_mode: string | null
@@ -65,6 +67,8 @@ function taskOf(row: TaskRow): Task {
     ...(row.schedule_id === null ? {} : { scheduleId: row.schedule_id }),
     ...(row.parent_task_id === null ? {} : { parentTaskId: row.parent_task_id }),
     ...(row.target_group_id === null ? {} : { targetGroupId: row.target_group_id }),
+    ...(row.team_group_id === null ? {} : { teamGroupId: row.team_group_id }),
+    ...(row.delegation_depth === null ? {} : { delegationDepth: row.delegation_depth }),
     ...(row.worker_grant_id === null ? {} : { workerGrantId: row.worker_grant_id }),
     ...(row.lane_key === null ? {} : { laneKey: row.lane_key }),
     ...(row.session_mode === null ? {} : { sessionMode: row.session_mode as NonNullable<Task['sessionMode']> }),
@@ -168,8 +172,8 @@ export class SqliteTaskRepository implements TaskRepository {
         id, topic_id, seq, status, priority, risk, request_hash, request_excerpt,
         idempotency_key, attachments_json, origin_message_id, created_by_agent_id, created_by_agent_session_id, last_report_message_id,
         agent_session_id, sandbox_name, report_artifact_id, error_json, created_at, updated_at, started_at, finished_at,
-        agent_id, schedule_id, parent_task_id, target_group_id, worker_grant_id, lane_key, session_mode
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        agent_id, schedule_id, parent_task_id, target_group_id, team_group_id, delegation_depth, worker_grant_id, lane_key, session_mode
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         status = excluded.status,
         priority = excluded.priority,
@@ -190,6 +194,8 @@ export class SqliteTaskRepository implements TaskRepository {
         schedule_id = excluded.schedule_id,
         parent_task_id = excluded.parent_task_id,
         target_group_id = excluded.target_group_id,
+        team_group_id = excluded.team_group_id,
+        delegation_depth = excluded.delegation_depth,
         worker_grant_id = excluded.worker_grant_id,
         lane_key = excluded.lane_key,
         session_mode = excluded.session_mode
@@ -220,6 +226,8 @@ export class SqliteTaskRepository implements TaskRepository {
       task.scheduleId ?? null,
       task.parentTaskId ?? null,
       task.targetGroupId ?? null,
+      task.teamGroupId ?? null,
+      task.delegationDepth ?? null,
       task.workerGrantId ?? null,
       task.laneKey ?? null,
       task.sessionMode ?? null,

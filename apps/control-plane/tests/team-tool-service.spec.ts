@@ -2,12 +2,22 @@ import { describe, expect, it } from 'vitest'
 import {
   InMemoryAgentGroupRepository,
   InMemoryAgentSessionRepository,
+  InMemoryArtifactRepository,
   InMemoryCommunicationRepository,
+  InMemoryConversationBindingRepository,
   InMemoryEventStore,
+  InMemoryLeaseRepository,
+  InMemoryTaskRepository,
+  InMemoryTaskRequestStore,
+  InMemoryTopicRepository,
   SequentialIdGenerator,
+  TaskService,
+  TopicManagementService,
 } from '@she/control'
 import type { AgentInstanceView, TeamToolActorContext } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
+import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
+import { TaskSubmissionService } from '../src/task-submission-service.js'
 import { TeamToolService } from '../src/team-tool-service.js'
 
 const secretary: AgentInstanceView = {
@@ -27,8 +37,18 @@ const workerOffline: AgentInstanceView = {
   sandboxName: 'sbx-worker-offline', health: 'healthy', enabled: true, agentRole: 'worker', capabilities: ['agent.prompt'],
 }
 
-function actor(agentId: string, requestId: string): TeamToolActorContext {
-  return { requestId, agentId, sessionId: `session-${agentId}`, promptId: `prompt-${requestId}` }
+function actor(
+  agentId: string,
+  requestId: string,
+  extra: { readonly taskId?: string; readonly topicId?: string } = {},
+): TeamToolActorContext {
+  return {
+    requestId,
+    agentId,
+    sessionId: `session-${agentId}`,
+    promptId: `prompt-${requestId}`,
+    ...extra,
+  }
 }
 
 async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly maxTextBytes?: number; readonly maxWorkers?: number }) {
@@ -37,7 +57,18 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
   const communications = new InMemoryCommunicationRepository()
   const events = new InMemoryEventStore()
   const ids = new SequentialIdGenerator()
+  const topics = new InMemoryTopicRepository()
+  const tasks = new InMemoryTaskRepository()
+  const artifacts = new InMemoryArtifactRepository()
+  const requests = new InMemoryTaskRequestStore()
+  const leases = new InMemoryLeaseRepository()
+  const bindings = new InMemoryConversationBindingRepository()
   let now = 1_000
+  await topics.save({
+    id: 'topic-alpha', conversationKey: 'pwa:team-alpha', displayNo: '1', title: 'Team Alpha',
+    workspaceKey: 'workspace', status: 'active', activeTaskId: null,
+    createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+  })
   const agents = new Map([secretary, workerA, workerB, workerOffline].map(agent => [agent.id, agent]))
   await groups.save({
     id: 'team-alpha', schema: 1, name: 'Team Alpha', kind: 'team', scope: { kind: 'owner' },
@@ -61,6 +92,36 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     events,
     getAgent: async agentId => agents.get(agentId),
   })
+  const commands = new TaskService({ clock: { now: () => now }, ids, topics, tasks, artifacts, requests, events })
+  const topicManagement = new TopicManagementService({
+    clock: { now: () => now }, ids, topics, tasks, bindings, sessions, events,
+  })
+  const taskSubmission = new TaskSubmissionService({
+    commands,
+    topics,
+    tasks,
+    sessions,
+    topicManagement,
+    getAgent: async agentId => agents.get(agentId),
+    now: () => now,
+    communications,
+    ids,
+    events,
+  })
+  const taskLifecycle = new TaskLifecycleService({
+    commands,
+    taskSubmission,
+    topics,
+    tasks,
+    sessions,
+    artifacts,
+    leases,
+    requests,
+    events,
+    communications,
+    ids,
+    clock: { now: () => now },
+  })
   const service = new TeamToolService({
     clock: { now: () => now },
     ids,
@@ -68,11 +129,14 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     sessions,
     communications,
     coordinations,
+    tasks,
+    taskSubmission,
+    taskLifecycle,
     events,
     getAgent: async agentId => agents.get(agentId),
     ...(limits === undefined ? {} : { limits }),
   })
-  return { service, groups, communications, events, advance: (ms: number) => { now += ms } }
+  return { service, groups, communications, events, tasks, taskSubmission, advance: (ms: number) => { now += ms } }
 }
 
 describe('TeamToolService', () => {
@@ -220,6 +284,116 @@ describe('TeamToolService', () => {
       kind: 'coordination.notice',
       text: 'four',
     })).resolves.toBeDefined()
+  })
+
+  it('delegates a child task from Secretary to a Team Worker with depth and ownership audit', async () => {
+    const { service, tasks, communications, events } = await setup()
+    const result = await service.execute('team_delegate_task', actor(secretary.id, 'tool-delegate'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'Implement the migration.',
+      title: 'Migration worker',
+    }) as { task: { taskId: string; agentId?: string; teamGroupId?: string; delegationDepth?: number; parentTaskId?: string }; delegationDepth: number }
+    expect(result).toMatchObject({
+      delegationDepth: 1,
+      task: {
+        agentId: workerA.id,
+        teamGroupId: 'team-alpha',
+        delegationDepth: 1,
+      },
+    })
+    const task = await tasks.get(result.task.taskId)
+    expect(task).toMatchObject({
+      agentId: workerA.id,
+      teamGroupId: 'team-alpha',
+      delegationDepth: 1,
+      createdByAgentId: secretary.id,
+      createdByAgentSessionId: `session-${secretary.id}`,
+    })
+    const assignment = (await communications.list({ recipientAgentId: workerA.id, limit: 10 }))
+      .find(message => message.correlation.taskId === result.task.taskId)
+    expect(assignment).toMatchObject({
+      kind: 'task.assignment',
+      sender: { role: 'secretary', agentId: secretary.id },
+      recipient: { role: 'worker', agentId: workerA.id },
+    })
+    const audit = (await events.readAfter(null)).events.find(item =>
+      item.event.type === 'team_tool.invoked'
+      && typeof item.event.payload === 'object'
+      && item.event.payload !== null
+      && 'toolName' in item.event.payload
+      && item.event.payload.toolName === 'team_delegate_task')
+    expect(audit?.event.payload).toMatchObject({
+      actorAgentId: secretary.id,
+      teamId: 'team-alpha',
+      taskIds: [result.task.taskId],
+    })
+    await expect(service.execute('team_delegate_task', actor(workerA.id, 'tool-worker-delegate'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerB.id,
+      request: 'worker must not delegate',
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('enforces delegation depth and allows only authorized task reads and cancellation', async () => {
+    const { service, tasks, taskSubmission } = await setup()
+    const root = await taskSubmission.submit({
+      request: 'root secretary task',
+      topicId: 'topic-alpha',
+      agentId: secretary.id,
+      sessionMode: 'new',
+    })
+    const rootTask = await tasks.get(root.task.taskId)
+    expect(rootTask).toBeDefined()
+    await tasks.save({
+      ...rootTask!,
+      teamGroupId: 'team-alpha',
+      delegationDepth: 1,
+    })
+    await expect(service.execute('team_delegate_task', actor(secretary.id, 'tool-depth-2', {
+      taskId: root.task.taskId,
+      topicId: 'topic-alpha',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'must exceed depth',
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    const parent2 = await taskSubmission.submit({
+      request: 'root secretary task two',
+      topicId: 'topic-alpha',
+      agentId: secretary.id,
+      sessionMode: 'new',
+    })
+    const child = await service.execute('team_delegate_task', actor(secretary.id, 'tool-child', {
+      taskId: parent2.task.taskId,
+      topicId: 'topic-alpha',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'delegated child',
+    }) as { task: { taskId: string } }
+    const workerRead = await service.execute('team_get_task', actor(workerA.id, 'tool-worker-read'), {
+      taskId: child.task.taskId,
+    }) as { taskId: string; teamGroupId?: string }
+    expect(workerRead).toMatchObject({ taskId: child.task.taskId, teamGroupId: 'team-alpha' })
+    await expect(service.execute('team_get_task', actor(workerB.id, 'tool-other-read'), {
+      taskId: child.task.taskId,
+    })).rejects.toMatchObject({ code: 'conflict' })
+    const result = await service.execute('team_read_result', actor(secretary.id, 'tool-result'), {
+      taskId: child.task.taskId,
+    }) as { task: { taskId: string }; reports: readonly unknown[]; artifacts: readonly unknown[] }
+    expect(result.task.taskId).toBe(child.task.taskId)
+    expect(result.reports).toEqual([])
+    expect(result.artifacts).toEqual([])
+    await expect(service.execute('team_cancel_child_task', actor(workerA.id, 'tool-worker-cancel'), {
+      taskId: child.task.taskId,
+    })).rejects.toMatchObject({ code: 'conflict' })
+    const cancelled = await service.execute('team_cancel_child_task', actor(secretary.id, 'tool-cancel'), {
+      taskId: child.task.taskId,
+      reason: 'no longer needed',
+    }) as { taskId: string; status: string }
+    expect(cancelled).toMatchObject({ taskId: child.task.taskId, status: 'cancelled' })
   })
 
   it('audits successful and failed tool calls without message bodies', async () => {

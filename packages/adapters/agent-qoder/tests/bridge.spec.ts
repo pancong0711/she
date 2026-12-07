@@ -235,13 +235,24 @@ describe('Qoder bridge', () => {
       workspace: { key: 'workspace', path: '/workspace' },
     })
     const events = []
-    for await (const envelope of adapter.prompt({ promptId: 'p-team-adapter', sessionId: session.sessionId, text: 'send' })) {
+    for await (const envelope of adapter.prompt({
+      promptId: 'p-team-adapter',
+      sessionId: session.sessionId,
+      text: 'send',
+      metadata: { agentSessionId: 'she-session-1', taskId: 'task-1', topicId: 'topic-team' },
+    })) {
       events.push(envelope.event)
     }
     expect(calls).toHaveLength(1)
     expect(calls[0]).toMatchObject({
       request: { toolName: 'team_send_message' },
-      context: { agentId: 'worker-a', sessionId: session.sessionId, promptId: 'p-team-adapter' },
+      context: {
+        agentId: 'worker-a',
+        sessionId: 'she-session-1',
+        promptId: 'p-team-adapter',
+        taskId: 'task-1',
+        topicId: 'topic-team',
+      },
     })
     expect(events.some(event => event.kind === 'text-delta' && event.text.includes('comm-tool-1'))).toBe(true)
   })
@@ -264,7 +275,7 @@ describe('Qoder bridge', () => {
         return { messageId: 'comm-1', skipped: [] }
       },
     })
-    expect(handle.toolNames).toHaveLength(6)
+    expect(handle.toolNames).toHaveLength(10)
     expect(definitions.map(item => item.name)).toEqual([
       'team_context',
       'team_list_members',
@@ -272,6 +283,10 @@ describe('Qoder bridge', () => {
       'team_reply_message',
       'team_list_messages',
       'team_get_message',
+      'team_delegate_task',
+      'team_get_task',
+      'team_read_result',
+      'team_cancel_child_task',
     ])
     const send = definitions.find(item => item.name === 'team_send_message')
     expect(send).toBeDefined()
@@ -281,15 +296,32 @@ describe('Qoder bridge', () => {
       kind: 'coordination.notice',
       text: 'hello',
     }) as { content: Array<{ text: string }> }
-    expect(requests).toEqual([{
-      toolName: 'team_send_message',
-      input: {
-        teamId: 'team-alpha',
-        recipient: { kind: 'agent', agentId: 'worker-a' },
-        kind: 'coordination.notice',
-        text: 'hello',
+    const delegate = definitions.find(item => item.name === 'team_delegate_task')
+    expect(delegate).toBeDefined()
+    await delegate!.handler({
+      teamId: 'team-alpha',
+      workerAgentId: 'worker-a',
+      request: 'implement the change',
+    })
+    expect(requests).toEqual([
+      {
+        toolName: 'team_send_message',
+        input: {
+          teamId: 'team-alpha',
+          recipient: { kind: 'agent', agentId: 'worker-a' },
+          kind: 'coordination.notice',
+          text: 'hello',
+        },
       },
-    }])
+      {
+        toolName: 'team_delegate_task',
+        input: {
+          teamId: 'team-alpha',
+          workerAgentId: 'worker-a',
+          request: 'implement the change',
+        },
+      },
+    ])
     expect(JSON.parse(result.content[0]!.text)).toEqual({ messageId: 'comm-1', skipped: [] })
   })
 

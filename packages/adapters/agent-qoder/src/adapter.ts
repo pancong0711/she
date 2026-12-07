@@ -27,6 +27,8 @@ export interface QoderTeamToolInvocationContext {
   readonly promptId: string
   readonly requestId: string
   readonly toolName: QoderTeamToolName
+  readonly taskId?: string
+  readonly topicId?: string
 }
 
 export interface QoderAgentTeamToolsOptions {
@@ -367,10 +369,12 @@ export class QoderAgentAdapter implements AgentAdapter {
           try {
             const result = await handler(event, {
               agentId: this.agentId,
-              sessionId: input.sessionId,
+              sessionId: input.metadata?.agentSessionId ?? input.sessionId,
               promptId: input.promptId,
               requestId: event.requestId,
               toolName: event.toolName as QoderTeamToolName,
+              ...(input.metadata?.taskId === undefined ? {} : { taskId: input.metadata.taskId }),
+              ...(input.metadata?.topicId === undefined ? {} : { topicId: input.metadata.topicId }),
             })
             await this.client.replyToolRequest(input.sessionId, event.requestId, { ok: true, result })
           } catch (error) {

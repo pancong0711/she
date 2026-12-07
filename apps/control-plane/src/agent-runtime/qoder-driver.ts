@@ -152,6 +152,8 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
                   agentId: toolContext.agentId,
                   sessionId: toolContext.sessionId,
                   promptId: toolContext.promptId,
+                  ...(toolContext.taskId === undefined ? {} : { taskId: toolContext.taskId }),
+                  ...(toolContext.topicId === undefined ? {} : { topicId: toolContext.topicId }),
                 },
                 toolName: request.toolName as TeamToolName,
                 input: request.input,
