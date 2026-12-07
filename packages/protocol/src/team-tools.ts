@@ -18,6 +18,7 @@ export type TeamToolName =
   | 'team_get_task'
   | 'team_read_result'
   | 'team_cancel_child_task'
+  | 'team_send_federated_message'
 
 export type TeamToolRole = 'secretary' | 'worker'
 
@@ -41,6 +42,15 @@ export interface TeamToolTeamContextView {
   readonly topicId?: string
   readonly memberCount: number
   readonly allowedActions: readonly string[]
+  readonly federationPeers: readonly {
+    readonly linkId: string
+    readonly sourceGroupId: string
+    readonly teamId: string
+    readonly name: string
+    readonly direction: 'outbound' | 'inbound'
+    readonly allowedKinds: readonly ('coordination.request' | 'coordination.response' | 'coordination.notice')[]
+    readonly secretaryAgentId?: string
+  }[]
 }
 
 export interface TeamToolContextView {
@@ -156,4 +166,17 @@ export interface TeamToolTaskResultView {
 
 export interface TeamToolCancelChildTaskInput extends TeamToolTaskInput {
   readonly reason?: string
+}
+
+
+export interface TeamToolSendFederatedMessageInput {
+  readonly sourceTeamId: string
+  readonly targetTeamId: string
+  readonly kind: 'coordination.request' | 'coordination.response' | 'coordination.notice'
+  readonly text: string
+  readonly replyToMessageId?: string
+}
+
+export interface TeamToolSendFederatedMessageResult {
+  readonly message: CommunicationMessageView
 }

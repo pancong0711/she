@@ -19,6 +19,7 @@ import type {
   CreateConversationBindingRequest,
   CreateScheduleRequest,
   CreateTopicRequest,
+  CreateTeamFederationLinkRequest,
   GatewayHealth,
   GatewaySnapshot,
   GatewayTaskSnapshot,
@@ -36,11 +37,14 @@ import type {
   CommunicationMessageView,
   SubmitTaskResponse,
   TaskDetailView,
+  TeamFederationLinkView,
+  TeamFederationKindView,
   TopicDetailView,
   TopicSummaryView,
   UpdateAgentGroupRequest,
   UpdateAgentRegistrationRequest,
   UpdateScheduleRequest,
+  UpdateTeamFederationLinkRequest,
   UpdateTopicRequest,
 } from '@she/protocol'
 import { apiBase, getJson, getResult, mutateResult } from './http.js'
@@ -317,4 +321,41 @@ export async function addAgentGroupMember(groupId: string, input: AddAgentGroupM
 
 export async function removeAgentGroupMember(groupId: string, agentId: string): Promise<{ readonly removed: true }> {
   return await mutateResult<{ readonly removed: true }>('DELETE', `/v1/agent-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(agentId)}`)
+}
+
+
+export async function loadTeamFederationLinks(
+  query: { readonly sourceGroupId?: string; readonly targetGroupId?: string } = {},
+  signal?: AbortSignal,
+): Promise<readonly TeamFederationLinkView[]> {
+  const params = new URLSearchParams()
+  if (query.sourceGroupId !== undefined) params.set('sourceGroupId', query.sourceGroupId)
+  if (query.targetGroupId !== undefined) params.set('targetGroupId', query.targetGroupId)
+  return await getResult<readonly TeamFederationLinkView[]>(`/v1/team-federation-links${params.size === 0 ? '' : `?${params.toString()}`}`, signal)
+}
+
+export async function createTeamFederationLink(input: CreateTeamFederationLinkRequest): Promise<TeamFederationLinkView> {
+  return await mutateResult<TeamFederationLinkView>('POST', '/v1/team-federation-links', input)
+}
+
+export async function updateTeamFederationLink(linkId: string, input: UpdateTeamFederationLinkRequest): Promise<TeamFederationLinkView> {
+  return await mutateResult<TeamFederationLinkView>('PATCH', `/v1/team-federation-links/${encodeURIComponent(linkId)}`, input)
+}
+
+export async function revokeTeamFederationLink(linkId: string): Promise<TeamFederationLinkView> {
+  return await mutateResult<TeamFederationLinkView>('POST', `/v1/team-federation-links/${encodeURIComponent(linkId)}/revoke`, {})
+}
+
+export async function sendFederatedCoordination(input: {
+  readonly requestId: string
+  readonly senderAgentId: string
+  readonly senderSessionId?: string
+  readonly sourceGroupId: string
+  readonly targetGroupId: string
+  readonly kind: TeamFederationKindView
+  readonly text: string
+  readonly priority?: 'normal' | 'high' | 'urgent'
+  readonly replyToMessageId?: string
+}): Promise<{ readonly message: import('@she/protocol').CommunicationMessageView }> {
+  return await mutateResult('POST', '/v1/team-federation/messages', input)
 }

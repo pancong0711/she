@@ -59,7 +59,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(18)
+    expect(first.schemaVersion()).toBe(19)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -75,7 +75,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(18)
+    expect(second.schemaVersion()).toBe(19)
     second.close()
   })
 
@@ -97,6 +97,7 @@ describe('SQLite store', () => {
       ...base,
       id: 'comm-normal',
       kind: 'task.report',
+      sender: { ...base.sender, groupId: 'team-source' },
       idempotencyKey: 'report-normal',
       priority: 'normal',
       createdAt: 1_000,
@@ -129,7 +130,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(18)
+    expect(store.schemaVersion()).toBe(19)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -683,6 +684,11 @@ describe('SQLite store', () => {
       scope: { kind: 'owner' }, visibility: 'private', capabilities: ['coordination.notice'],
       enabled: true, topicId: 'topic-team', createdBy: 'owner', createdAt: 1_004, updatedAt: 1_004,
     })
+    await first.teamFederationLinks.save({
+      id: 'fed-link-a', schema: 1, sourceGroupId: 'group-workers', targetGroupId: 'team-topic',
+      allowedKinds: ['coordination.request', 'coordination.response'], enabled: true,
+      createdBy: 'owner', createdAt: 1_005, updatedAt: 1_005,
+    })
     await first.workerGrants.save({
       id: 'grant-a', schema: 1, groupId: 'group-workers', principalId: 'user-a', tenantId: 'tenant-a',
       allowedCapabilities: ['agent.prompt'], maxConcurrentTasks: 2, maxQueuedTasks: 10,
@@ -703,6 +709,11 @@ describe('SQLite store', () => {
     })
     expect(await second.agentGroups.get('team-topic')).toMatchObject({
       kind: 'team', topicId: 'topic-team',
+    })
+    expect(await second.teamFederationLinks.get('fed-link-a')).toMatchObject({
+      sourceGroupId: 'group-workers',
+      targetGroupId: 'team-topic',
+      enabled: true,
     })
     expect(await second.agentGroups.listMembers('group-workers')).toMatchObject([
       { agentId: 'worker-a', weight: 2, enabled: true },
@@ -735,7 +746,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(18)
+    expect(reopened.schemaVersion()).toBe(19)
     reopened.close()
   })
 
@@ -755,7 +766,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(18)
+    expect(store.schemaVersion()).toBe(19)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

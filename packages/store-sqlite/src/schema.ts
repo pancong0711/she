@@ -586,4 +586,39 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON tasks(team_group_id, created_at);
     `,
   },
+  {
+    version: 19,
+    name: 'team federation links and sender group audit',
+    sql: `
+      ALTER TABLE communication_messages ADD COLUMN sender_group_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_communication_sender_group
+        ON communication_messages(sender_group_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS team_federation_links (
+        id TEXT PRIMARY KEY,
+        schema INTEGER NOT NULL,
+        source_group_id TEXT NOT NULL,
+        target_group_id TEXT NOT NULL,
+        allowed_kinds_json TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(source_group_id, target_group_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_team_federation_source
+        ON team_federation_links(source_group_id, enabled, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_team_federation_target
+        ON team_federation_links(target_group_id, enabled, updated_at);
+
+      CREATE TRIGGER IF NOT EXISTS trg_team_federation_source_insert
+      BEFORE INSERT ON team_federation_links
+      WHEN NOT EXISTS (SELECT 1 FROM agent_groups WHERE id = NEW.source_group_id)
+      BEGIN SELECT RAISE(ABORT, 'team_federation_links.source_group_id references missing agent group'); END;
+      CREATE TRIGGER IF NOT EXISTS trg_team_federation_target_insert
+      BEFORE INSERT ON team_federation_links
+      WHEN NOT EXISTS (SELECT 1 FROM agent_groups WHERE id = NEW.target_group_id)
+      BEGIN SELECT RAISE(ABORT, 'team_federation_links.target_group_id references missing agent group'); END;
+    `,
+  },
 ]

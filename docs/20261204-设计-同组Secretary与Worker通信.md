@@ -554,7 +554,7 @@ Vitest              ✓ 88 files / 451 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 91 files / 469 tests
+Vitest              ✓ 92 files / 472 tests
 ```
 
 补充完成：
@@ -590,5 +590,33 @@ Vitest              ✓ 91 files / 469 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 91 files / 469 tests
+Vitest              ✓ 92 files / 472 tests
+```
+
+
+### 2026-12-06：跨 Team Secretary↔Secretary 受限联邦
+
+已完成：
+
+- `TeamFederationLink` 数据模型和 SQLite migration v19；
+- federation link 管理 API；
+- `POST /v1/team-federation/messages`；
+- 仅 Secretary 可跨 Team 通信；
+- 目标 Team 唯一 Secretary；
+- allowedKinds 和 enabled link 校验；
+- 目标 Secretary active session 解析；
+- Communication sender 增加 `groupId` 来源审计；
+- Team MCP：
+  - `team_context` 返回 federation peers；
+  - `team_send_federated_message`；
+  - `team_reply_message` 自动反向路由 federated reply；
+- PWA 显示/创建/撤销 federation link；
+- Worker 跨 Team、自动 Task 转发和 worker mesh 继续禁止。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 92 files / 472 tests
 ```

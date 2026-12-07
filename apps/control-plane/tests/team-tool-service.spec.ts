@@ -9,6 +9,7 @@ import {
   InMemoryLeaseRepository,
   InMemoryTaskRepository,
   InMemoryTaskRequestStore,
+  InMemoryTeamFederationLinkRepository,
   InMemoryTopicRepository,
   SequentialIdGenerator,
   TaskService,
@@ -16,6 +17,7 @@ import {
 } from '@she/control'
 import type { AgentInstanceView, TeamToolActorContext } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
+import { FederationService } from '../src/federation-service.js'
 import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
 import { TeamToolService } from '../src/team-tool-service.js'
@@ -23,6 +25,10 @@ import { TeamToolService } from '../src/team-tool-service.js'
 const secretary: AgentInstanceView = {
   id: 'secretary-a', displayName: 'Secretary A', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
   sandboxName: 'sbx-secretary-a', health: 'healthy', enabled: true, agentRole: 'secretary', capabilities: ['agent.prompt'],
+}
+const secretaryB: AgentInstanceView = {
+  id: 'secretary-b', displayName: 'Secretary B', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
+  sandboxName: 'sbx-secretary-b', health: 'healthy', enabled: true, agentRole: 'secretary', capabilities: ['agent.prompt'],
 }
 const workerA: AgentInstanceView = {
   id: 'worker-a', displayName: 'Worker A', kind: 'qoder', adapterId: 'qoder', runtime: 'sandbox',
@@ -55,6 +61,7 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
   const groups = new InMemoryAgentGroupRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const communications = new InMemoryCommunicationRepository()
+  const federationLinks = new InMemoryTeamFederationLinkRepository()
   const events = new InMemoryEventStore()
   const ids = new SequentialIdGenerator()
   const topics = new InMemoryTopicRepository()
@@ -69,7 +76,7 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     workspaceKey: 'workspace', status: 'active', activeTaskId: null,
     createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
   })
-  const agents = new Map([secretary, workerA, workerB, workerOffline].map(agent => [agent.id, agent]))
+  const agents = new Map([secretary, secretaryB, workerA, workerB, workerOffline].map(agent => [agent.id, agent]))
   await groups.save({
     id: 'team-alpha', schema: 1, name: 'Team Alpha', kind: 'team', scope: { kind: 'owner' },
     visibility: 'private', capabilities: ['coordination.notice'], enabled: true, topicId: 'topic-alpha',
@@ -87,6 +94,16 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     clock: { now: () => now },
     ids,
     groups,
+    sessions,
+    communications,
+    events,
+    getAgent: async agentId => agents.get(agentId),
+  })
+  const federation = new FederationService({
+    clock: { now: () => now },
+    ids,
+    groups,
+    links: federationLinks,
     sessions,
     communications,
     events,
@@ -129,6 +146,7 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     sessions,
     communications,
     coordinations,
+    federation,
     tasks,
     taskSubmission,
     taskLifecycle,
@@ -136,7 +154,7 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     getAgent: async agentId => agents.get(agentId),
     ...(limits === undefined ? {} : { limits }),
   })
-  return { service, groups, communications, events, tasks, taskSubmission, advance: (ms: number) => { now += ms } }
+  return { service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics, advance: (ms: number) => { now += ms } }
 }
 
 describe('TeamToolService', () => {
@@ -394,6 +412,60 @@ describe('TeamToolService', () => {
       reason: 'no longer needed',
     }) as { taskId: string; status: string }
     expect(cancelled).toMatchObject({ taskId: child.task.taskId, status: 'cancelled' })
+  })
+
+  it('supports Secretary federation send and automatic federated reply routing', async () => {
+    const { service, groups, sessions, topics, federation } = await setup()
+    await topics.save({
+      id: 'topic-beta', conversationKey: 'pwa:team-beta', displayNo: '2', title: 'Team Beta',
+      workspaceKey: 'workspace', status: 'active', activeTaskId: null,
+      createdAt: 2_000, updatedAt: 2_000, lastActiveAt: 2_000,
+    })
+    await groups.save({
+      id: 'team-beta', schema: 1, name: 'Team Beta', kind: 'team', scope: { kind: 'owner' },
+      visibility: 'private', capabilities: [], enabled: true, topicId: 'topic-beta',
+      createdBy: 'owner', createdAt: 2_000, updatedAt: 2_000,
+    })
+    await groups.saveMember({ groupId: 'team-beta', agentId: secretaryB.id, enabled: true, addedBy: 'owner', addedAt: 2_000 })
+    await sessions.save({
+      id: `session-${secretaryB.id}`, topicId: 'topic-beta', agentId: secretaryB.id, adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: `external-${secretaryB.id}`, state: 'idle', createdAt: 2_000, updatedAt: 2_000,
+    })
+    await federation.createLink({ sourceGroupId: 'team-alpha', targetGroupId: 'team-beta' }, 'owner')
+    await federation.createLink({ sourceGroupId: 'team-beta', targetGroupId: 'team-alpha' }, 'owner')
+
+    const context = await service.execute('team_context', actor(secretary.id, 'tool-fed-context'), {}) as {
+      teams: readonly { teamId: string; federationPeers: readonly { teamId: string; direction: string }[] }[]
+    }
+    expect(context.teams.find(team => team.teamId === 'team-alpha')?.federationPeers).toEqual([
+      expect.objectContaining({ teamId: 'team-beta', direction: 'outbound' }),
+      expect.objectContaining({ teamId: 'team-beta', direction: 'inbound' }),
+    ])
+
+    const sent = await service.execute('team_send_federated_message', actor(secretary.id, 'tool-fed-send'), {
+      sourceTeamId: 'team-alpha',
+      targetTeamId: 'team-beta',
+      kind: 'coordination.request',
+      text: 'Please review this.',
+    }) as { message: { id: string; recipientAgentId: string; recipientGroupId: string; threadId: string } }
+    expect(sent.message).toMatchObject({ recipientAgentId: secretaryB.id, recipientGroupId: 'team-beta' })
+
+    const reply = await service.execute('team_reply_message', actor(secretaryB.id, 'tool-fed-reply'), {
+      messageId: sent.message.id,
+      text: 'Review complete.',
+    }) as { messages: readonly { recipientAgentId: string; parentMessageId?: string; threadId?: string; kind: string }[] }
+    expect(reply.messages[0]).toMatchObject({
+      recipientAgentId: secretary.id,
+      parentMessageId: sent.message.id,
+      threadId: sent.message.threadId,
+      kind: 'coordination.response',
+    })
+    await expect(service.execute('team_send_federated_message', actor(workerA.id, 'tool-fed-worker'), {
+      sourceTeamId: 'team-alpha',
+      targetTeamId: 'team-beta',
+      kind: 'coordination.notice',
+      text: 'worker cannot federate',
+    })).rejects.toMatchObject({ code: 'conflict' })
   })
 
   it('audits successful and failed tool calls without message bodies', async () => {

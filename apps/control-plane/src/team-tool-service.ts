@@ -34,6 +34,8 @@ import type {
   TeamToolRecipient,
   TeamToolReplyMessageInput,
   TeamToolRole,
+  TeamToolSendFederatedMessageInput,
+  TeamToolSendFederatedMessageResult,
   TeamToolSendMessageInput,
   TeamToolSendMessageResult,
   TeamToolTaskInput,
@@ -41,6 +43,7 @@ import type {
 } from '@she/protocol'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import type { CoordinationService } from './coordination-service.js'
+import type { FederationService } from './federation-service.js'
 import type { TaskLifecycleService } from './task-lifecycle-service.js'
 import type { TaskSubmissionService } from './task-submission-service.js'
 import { topicTaskView } from './topic-query-service.js'
@@ -58,6 +61,7 @@ export interface TeamToolServiceDeps {
   readonly sessions: AgentSessionRepository
   readonly communications: CommunicationRepository
   readonly coordinations: CoordinationService
+  readonly federation?: FederationService
   readonly tasks?: TaskRepository
   readonly taskSubmission?: TaskSubmissionService
   readonly taskLifecycle?: TaskLifecycleService
@@ -145,6 +149,10 @@ export class TeamToolService {
         if (first !== undefined && typeof first === 'object' && first !== null && 'recipientGroupId' in first && typeof first.recipientGroupId === 'string') {
           teamId = first.recipientGroupId
         }
+      } else if (typeof result === 'object' && result !== null && 'message' in result
+        && typeof result.message === 'object' && result.message !== null && 'recipientGroupId' in result.message
+        && typeof result.message.recipientGroupId === 'string') {
+        teamId = result.message.recipientGroupId
       } else if (typeof result === 'object' && result !== null && 'task' in result
         && typeof result.task === 'object' && result.task !== null && 'teamGroupId' in result.task
         && typeof result.task.teamGroupId === 'string') {
@@ -174,6 +182,7 @@ export class TeamToolService {
     if (name === 'team_get_task') return await this.getTask(actor, this.parseTaskInput(input))
     if (name === 'team_read_result') return await this.readResult(actor, this.parseTaskInput(input))
     if (name === 'team_cancel_child_task') return await this.cancelChildTask(actor, this.parseCancelTask(input))
+    if (name === 'team_send_federated_message') return await this.sendFederatedMessage(actor, this.parseFederatedSend(input))
     throw new TopicManagementError('invalid_request', `unknown team tool: ${name}`)
   }
 
@@ -245,6 +254,25 @@ export class TeamToolService {
     }
   }
 
+  private parseFederatedSend(input: unknown): TeamToolSendFederatedMessageInput {
+    const raw = record(input, 'input')
+    const kind = raw.kind
+    if (kind !== 'coordination.request' && kind !== 'coordination.response' && kind !== 'coordination.notice') {
+      throw new TopicManagementError('invalid_request', 'invalid federation message kind')
+    }
+    const body = text(raw.text, 'text')
+    this.assertTextSize(body)
+    return {
+      sourceTeamId: text(raw.sourceTeamId, 'sourceTeamId'),
+      targetTeamId: text(raw.targetTeamId, 'targetTeamId'),
+      kind,
+      text: body,
+      ...(optionalText(raw.replyToMessageId, 'replyToMessageId') === undefined
+        ? {}
+        : { replyToMessageId: optionalText(raw.replyToMessageId, 'replyToMessageId') as string }),
+    }
+  }
+
   private parseTaskInput(input: unknown): TeamToolTaskInput {
     return { taskId: text(record(input, 'input').taskId, 'taskId') }
   }
@@ -275,8 +303,21 @@ export class TeamToolService {
         ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
         memberCount: membership.members.length,
         allowedActions: membership.actorRole === 'secretary'
-          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task']
+          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message']
           : ['send_to_secretary', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
+        federationPeers: this.deps.federation === undefined
+          ? []
+          : (await this.deps.federation.listPeers(actor.agentId))
+            .filter(peer => peer.sourceGroupId === group.id)
+            .map(peer => ({
+              linkId: peer.linkId,
+              sourceGroupId: peer.sourceGroupId,
+              teamId: peer.teamId,
+              name: peer.name,
+              direction: peer.direction,
+              allowedKinds: peer.allowedKinds,
+              ...(peer.secretaryAgentId === undefined ? {} : { secretaryAgentId: peer.secretaryAgentId }),
+            })),
       })
     }
     return {
@@ -342,6 +383,22 @@ export class TeamToolService {
     const senderAgentId = parent.sender.agentId
     if (senderAgentId === undefined) throw new TopicManagementError('conflict', 'coordination parent has no sender agent')
     const kind = input.kind ?? (parent.kind === 'coordination.request' ? 'coordination.response' : 'coordination.notice')
+    if (parent.sender.groupId !== undefined && parent.sender.groupId !== teamId) {
+      if (this.deps.federation === undefined) {
+        throw new TopicManagementError('conflict', 'team federation is not configured')
+      }
+      const result = await this.deps.federation.send({
+        requestId: actor.requestId,
+        senderAgentId: actor.agentId,
+        senderSessionId: actor.sessionId,
+        sourceGroupId: teamId,
+        targetGroupId: parent.sender.groupId,
+        kind,
+        text: input.text,
+        replyToMessageId: parent.id,
+      })
+      return { messages: [result.message], skipped: [] }
+    }
     return await this.sendMessage(actor, {
       teamId,
       recipient: { kind: 'agent', agentId: senderAgentId },
@@ -510,6 +567,27 @@ export class TeamToolService {
     return task
   }
 
+  async sendFederatedMessage(
+    actor: TeamToolActorContext,
+    input: TeamToolSendFederatedMessageInput,
+  ): Promise<TeamToolSendFederatedMessageResult> {
+    await this.membership(actor, input.sourceTeamId)
+    if (this.deps.federation === undefined) {
+      throw new TopicManagementError('conflict', 'team federation is not configured')
+    }
+    this.assertRateLimit(actor.agentId)
+    return await this.deps.federation.send({
+      requestId: actor.requestId,
+      senderAgentId: actor.agentId,
+      senderSessionId: actor.sessionId,
+      sourceGroupId: input.sourceTeamId,
+      targetGroupId: input.targetTeamId,
+      kind: input.kind,
+      text: input.text,
+      ...(input.replyToMessageId === undefined ? {} : { replyToMessageId: input.replyToMessageId }),
+    })
+  }
+
   private async requireActor(actor: TeamToolActorContext): Promise<AgentInstanceView> {
     const agent = await this.deps.getAgent(actor.agentId)
     if (agent === undefined || !agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${actor.agentId}`)
@@ -603,7 +681,10 @@ export class TeamToolService {
   ): Promise<void> {
     const messageIds = typeof result === 'object' && result !== null && 'messages' in result && Array.isArray(result.messages)
       ? result.messages.flatMap(item => typeof item === 'object' && item !== null && 'id' in item && typeof item.id === 'string' ? [item.id] : [])
-      : typeof result === 'object' && result !== null && 'id' in result && typeof result.id === 'string' ? [result.id] : []
+      : typeof result === 'object' && result !== null && 'message' in result
+        && typeof result.message === 'object' && result.message !== null && 'id' in result.message && typeof result.message.id === 'string'
+        ? [result.message.id]
+        : typeof result === 'object' && result !== null && 'id' in result && typeof result.id === 'string' ? [result.id] : []
     const taskIds = typeof result === 'object' && result !== null && 'task' in result
       && typeof result.task === 'object' && result.task !== null && 'taskId' in result.task && typeof result.task.taskId === 'string'
       ? [result.task.taskId]

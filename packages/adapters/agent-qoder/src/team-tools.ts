@@ -13,6 +13,7 @@ export const QODER_TEAM_TOOL_NAMES = [
   'team_get_task',
   'team_read_result',
   'team_cancel_child_task',
+  'team_send_federated_message',
 ] as const
 
 export type QoderTeamToolName = typeof QODER_TEAM_TOOL_NAMES[number]
@@ -115,6 +116,13 @@ export async function createQoderTeamToolServer(
       taskId: z.string(),
       reason: z.string().optional(),
     }, async input => await invoke('team_cancel_child_task', input)),
+    tool('team_send_federated_message', 'Send a restricted Secretary-to-Secretary message to a federated TeamGroup.', {
+      sourceTeamId: z.string(),
+      targetTeamId: z.string(),
+      kind: z.enum(['coordination.request', 'coordination.response', 'coordination.notice']),
+      text: z.string(),
+      replyToMessageId: z.string().optional(),
+    }, async input => await invoke('team_send_federated_message', input)),
   ]
   const server = createServer({
     name: 'she_team',

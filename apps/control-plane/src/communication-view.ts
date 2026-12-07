@@ -33,6 +33,7 @@ export function communicationView(message: CommunicationMessage): CommunicationM
     ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
     ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
     ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
+    ...(message.sender.groupId === undefined ? {} : { senderGroupId: message.sender.groupId }),
     ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
     ...(message.recipient.groupId === undefined ? {} : { recipientGroupId: message.recipient.groupId }),
     ...(message.correlation.threadId === undefined ? {} : { threadId: message.correlation.threadId }),

@@ -19,6 +19,7 @@ import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
 import { CoordinationService } from './coordination-service.js'
 import { TeamToolService } from './team-tool-service.js'
+import { FederationService } from './federation-service.js'
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
@@ -642,6 +643,16 @@ async function main(): Promise<void> {
     cancelRunningTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
     unitOfWork: store,
   })
+  const federationService = new FederationService({
+    clock,
+    ids,
+    groups: store.agentGroups,
+    links: store.teamFederationLinks,
+    sessions: store.agentSessions,
+    communications: store.communications,
+    events: store.events,
+    getAgent: agentId => agentRuntime.get(agentId),
+  })
   const teamToolService = new TeamToolService({
     clock,
     ids,
@@ -649,6 +660,7 @@ async function main(): Promise<void> {
     sessions: store.agentSessions,
     communications: store.communications,
     coordinations: coordinationService,
+    federation: federationService,
     tasks: store.tasks,
     taskSubmission,
     taskLifecycle,
@@ -872,6 +884,13 @@ async function main(): Promise<void> {
     agentTasks,
     coordinations: {
       send: input => coordinationService.send(input),
+    },
+    federation: {
+      listLinks: query => federationService.listLinks(query),
+      createLink: input => federationService.createLink(input, localActorId),
+      updateLink: (linkId, input) => federationService.updateLink(linkId, input, localActorId),
+      revokeLink: linkId => federationService.revokeLink(linkId, localActorId),
+      send: input => federationService.send(input),
     },
     agentGroups: agentGroupHandlers,
     workerData: {

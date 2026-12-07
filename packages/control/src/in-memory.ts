@@ -31,6 +31,8 @@ import type {
   LeaseRepository,
   TaskRequestStore,
   TaskRepository,
+  TeamFederationLink,
+  TeamFederationLinkRepository,
   Topic,
   WorkerDataLease,
   WorkerDataLeaseRepository,
@@ -170,6 +172,37 @@ export class InMemoryAgentGroupRepository implements AgentGroupRepository {
 
   async deleteMember(groupId: string, agentId: string): Promise<boolean> {
     return this.members.delete(`${groupId}\u0000${agentId}`)
+  }
+}
+
+export class InMemoryTeamFederationLinkRepository implements TeamFederationLinkRepository {
+  private readonly links = new Map<string, TeamFederationLink>()
+
+  async get(id: string): Promise<TeamFederationLink | undefined> {
+    return this.links.get(id)
+  }
+
+  async find(sourceGroupId: string, targetGroupId: string): Promise<TeamFederationLink | undefined> {
+    return [...this.links.values()].find(link => link.sourceGroupId === sourceGroupId && link.targetGroupId === targetGroupId)
+  }
+
+  async listAll(): Promise<readonly TeamFederationLink[]> {
+    return [...this.links.values()].sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+  }
+
+  async listByGroup(groupId: string): Promise<readonly TeamFederationLink[]> {
+    return [...this.links.values()]
+      .filter(link => link.sourceGroupId === groupId || link.targetGroupId === groupId)
+      .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+  }
+
+  async save(link: TeamFederationLink): Promise<void> {
+    const duplicate = [...this.links.values()].find(item =>
+      item.id !== link.id
+      && item.sourceGroupId === link.sourceGroupId
+      && item.targetGroupId === link.targetGroupId)
+    if (duplicate !== undefined) throw new Error('team federation link already exists')
+    this.links.set(link.id, link)
   }
 }
 

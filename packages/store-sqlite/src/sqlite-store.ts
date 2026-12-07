@@ -28,6 +28,7 @@ import type {
   TaskRisk,
   TaskStatus,
   TaskLease,
+  TeamFederationLinkRepository,
   Schedule,
   ScheduleRepository,
   SchedulerLease,
@@ -60,6 +61,7 @@ import {
   SqliteSchedulerLeaseRepository,
   SqliteTaskRepository,
   SqliteTaskRequestStore,
+  SqliteTeamFederationLinkRepository,
   SqliteTopicAgentSessionPreferenceRepository,
   SqliteTopicRepository,
   SqliteWorkerDataLeaseRepository,
@@ -110,6 +112,7 @@ export class SqliteStore implements UnitOfWork {
   readonly conversationBindings: ConversationBindingRepository
   readonly agentGroups: AgentGroupRepository
   readonly workerGrants: WorkerGrantRepository
+  readonly teamFederationLinks: TeamFederationLinkRepository
   readonly workerDataLeases: WorkerDataLeaseRepository
   readonly agentRegistrations: AgentRegistrationRepository
   readonly agentSessions: AgentSessionRepository
@@ -132,6 +135,7 @@ export class SqliteStore implements UnitOfWork {
     this.conversationBindings = new SqliteConversationBindingRepository(this.executor)
     this.agentGroups = new SqliteAgentGroupRepository(this.executor)
     this.workerGrants = new SqliteWorkerGrantRepository(this.executor)
+    this.teamFederationLinks = new SqliteTeamFederationLinkRepository(this.executor)
     this.workerDataLeases = new SqliteWorkerDataLeaseRepository(this.executor)
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
     this.agentSessions = new SqliteAgentSessionRepository(this.executor)

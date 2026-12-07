@@ -200,6 +200,7 @@ export interface CommunicationMessageView {
   readonly taskId?: string
   readonly topicId?: string
   readonly senderAgentId?: string
+  readonly senderGroupId?: string
   readonly recipientAgentId?: string
   readonly recipientGroupId?: string
   readonly threadId?: string

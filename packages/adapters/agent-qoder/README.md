@@ -74,6 +74,7 @@ mcp__she_team__team_delegate_task
 mcp__she_team__team_get_task
 mcp__she_team__team_read_result
 mcp__she_team__team_cancel_child_task
+mcp__she_team__team_send_federated_message
 ```
 
 The bridge does not execute these tools. It emits a `tool-request` event on the

@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool' | 'team_federation'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -170,8 +170,13 @@ export interface CommunicationEnqueuedPayload {
   readonly deliveryClass: string
   readonly recipientAgentId?: string
   readonly senderAgentId?: string
+  readonly sourceGroupId?: string
+  readonly senderGroupId?: string
+  readonly recipientGroupId?: string
   readonly taskId?: string
   readonly topicId?: string
+  readonly threadId?: string
+  readonly parentMessageId?: string
 }
 
 export interface AgentGroupChangedPayload {
@@ -186,6 +191,15 @@ export interface AgentGroupChangedPayload {
 export interface AgentGroupMemberChangedPayload {
   readonly groupId: string
   readonly agentId: string
+  readonly actorId?: string
+}
+
+export interface TeamFederationChangedPayload {
+  readonly linkId: string
+  readonly sourceGroupId: string
+  readonly targetGroupId: string
+  readonly enabled: boolean
+  readonly allowedKinds: readonly string[]
   readonly actorId?: string
 }
 
@@ -249,6 +263,9 @@ export type AgentGroupEvent =
   | DomainEvent<'agent_group.changed', AgentGroupChangedPayload>
   | DomainEvent<'agent_group.member_added', AgentGroupMemberChangedPayload>
   | DomainEvent<'agent_group.member_removed', AgentGroupMemberChangedPayload>
+export type TeamFederationEvent =
+  | DomainEvent<'team_federation.changed', TeamFederationChangedPayload>
+  | DomainEvent<'team_federation.revoked', TeamFederationChangedPayload>
 export type WorkerGrantEvent =
   | DomainEvent<'worker_grant.changed', WorkerGrantChangedPayload>
   | DomainEvent<'worker_grant.revoked', WorkerGrantChangedPayload>
@@ -263,7 +280,7 @@ export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent | TeamFederationEvent
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]

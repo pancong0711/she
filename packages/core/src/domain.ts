@@ -168,6 +168,19 @@ export interface AgentGroup {
   readonly updatedAt: number
 }
 
+/** Explicit, auditable Secretary↔Secretary Team federation link. */
+export interface TeamFederationLink {
+  readonly id: string
+  readonly schema: 1
+  readonly sourceGroupId: AgentGroupId
+  readonly targetGroupId: AgentGroupId
+  readonly allowedKinds: readonly ('coordination.request' | 'coordination.response' | 'coordination.notice')[]
+  readonly enabled: boolean
+  readonly createdBy: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
 export interface AgentGroupMember {
   readonly groupId: AgentGroupId
   readonly agentId: string
@@ -260,6 +273,8 @@ export interface CommunicationMessage {
     readonly sessionId?: string
     readonly role: CommunicationActorRole
     readonly principalId?: string
+    /** TeamGroup context for same-team or federated messages. */
+    readonly groupId?: AgentGroupId
   }
   readonly recipient: {
     readonly agentId?: string

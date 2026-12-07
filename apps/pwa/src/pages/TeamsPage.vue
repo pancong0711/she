@@ -9,12 +9,14 @@ import type {
   CommunicationMessageView,
   CoordinationKindView,
   GatewayTaskSnapshot,
+  TeamFederationLinkView,
   TopicSummaryView,
 } from '@she/protocol'
 import {
   addAgentGroupMember,
   archiveAgentGroup,
   createAgentGroup,
+  createTeamFederationLink,
   loadAgentGroupAudit,
   loadAgentGroupMembers,
   loadAgentGroups,
@@ -22,10 +24,12 @@ import {
   loadCommunication,
   loadCommunications,
   loadTasks,
+  loadTeamFederationLinks,
   loadTopics,
   removeAgentGroupMember,
   restoreAgentGroup,
   retryCommunication,
+  revokeTeamFederationLink,
   sendCoordination,
   updateAgentGroup,
 } from '../api'
@@ -38,6 +42,9 @@ const members = ref<readonly AgentGroupMemberView[]>([])
 const messages = ref<readonly CommunicationMessageView[]>([])
 const audit = ref<readonly AgentGroupAuditEventView[]>([])
 const teamTasks = ref<readonly GatewayTaskSnapshot[]>([])
+const federationLinks = ref<readonly TeamFederationLinkView[]>([])
+const federationTargetId = ref('')
+const federationBusy = ref('')
 const messageStateFilter = ref('')
 const detailMessage = ref<CommunicationMessageDetailView | undefined>()
 const detailBusy = ref('')
@@ -68,6 +75,10 @@ const topicBusy = ref(false)
 const selectedTeam = computed(() => teams.value.find(team => team.id === selectedId.value))
 const teamActive = computed(() => selectedTeam.value?.enabled === true && selectedTeam.value?.archivedAt === undefined)
 const activeTopics = computed(() => topics.value.filter(topic => topic.status !== 'archived'))
+const federationTargetTeams = computed(() => teams.value.filter(team => team.id !== selectedId.value))
+const selectedFederationLinks = computed(() => federationLinks.value
+  .filter(link => link.sourceGroupId === selectedId.value || link.targetGroupId === selectedId.value)
+  .sort((left, right) => right.updatedAt - left.updatedAt))
 watch(selectedTeam, team => {
   editTopicId.value = team?.topicId ?? ''
 }, { immediate: true })
@@ -149,6 +160,19 @@ function topicLabel(topicId: string | undefined): string {
   return topic === undefined ? topicId : `${topic.title} · ${topic.id}`
 }
 
+function federationPeerId(link: TeamFederationLinkView): string {
+  return link.sourceGroupId === selectedId.value ? link.targetGroupId : link.sourceGroupId
+}
+
+function federationPeerName(link: TeamFederationLinkView): string {
+  const peerId = federationPeerId(link)
+  return teams.value.find(team => team.id === peerId)?.name ?? peerId
+}
+
+function federationDirection(link: TeamFederationLinkView): 'outbound' | 'inbound' {
+  return link.sourceGroupId === selectedId.value ? 'outbound' : 'inbound'
+}
+
 function formatTime(value: number): string {
   return new Date(value).toLocaleString()
 }
@@ -211,10 +235,13 @@ async function refreshTeams(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [groupRows, agentRows, topicRows] = await Promise.all([loadAgentGroups(), loadAgentRegistry(), loadTopics()])
+    const [groupRows, agentRows, topicRows, linkRows] = await Promise.all([
+      loadAgentGroups(), loadAgentRegistry(), loadTopics(), loadTeamFederationLinks(),
+    ])
     teams.value = groupRows.filter(group => group.kind === 'team')
     agents.value = agentRows
     topics.value = topicRows
+    federationLinks.value = linkRows
     if (selectedId.value === '' || !teams.value.some(team => team.id === selectedId.value)) {
       selectedId.value = teams.value[0]?.id ?? ''
     }
@@ -324,6 +351,42 @@ async function removeMember(agentId: string): Promise<void> {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     memberBusy.value = ''
+  }
+}
+
+async function createFederation(): Promise<void> {
+  if (selectedId.value === '' || federationTargetId.value === '') return
+  federationBusy.value = 'create'
+  error.value = ''
+  notice.value = ''
+  try {
+    await createTeamFederationLink({
+      sourceGroupId: selectedId.value,
+      targetGroupId: federationTargetId.value,
+      allowedKinds: ['coordination.request', 'coordination.response', 'coordination.notice'],
+    })
+    federationTargetId.value = ''
+    await refreshTeams()
+    notice.value = 'Team federation link 已创建。'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    federationBusy.value = ''
+  }
+}
+
+async function revokeFederation(linkId: string): Promise<void> {
+  federationBusy.value = linkId
+  error.value = ''
+  notice.value = ''
+  try {
+    await revokeTeamFederationLink(linkId)
+    await refreshTeams()
+    notice.value = 'Team federation link 已撤销。'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    federationBusy.value = ''
   }
 }
 
@@ -516,6 +579,37 @@ onMounted(async () => {
               </span>
             </div>
 
+            <div class="federation-panel">
+              <div class="team-head">
+                <div>
+                  <h3>跨 Team 联邦</h3>
+                  <p class="muted small-note">仅允许 Secretary↔Secretary；不开放 Worker 跨 Team，也不自动转发 Task。</p>
+                </div>
+              </div>
+              <div class="inline-form">
+                <select v-model="federationTargetId" :disabled="!teamActive || federationBusy !== ''">
+                  <option value="">选择目标 TeamGroup</option>
+                  <option v-for="team in federationTargetTeams" :key="team.id" :value="team.id">{{ team.name }}</option>
+                </select>
+                <button class="secondary" :disabled="!teamActive || federationTargetId === '' || federationBusy !== ''" @click="createFederation">
+                  创建有向 federation link
+                </button>
+              </div>
+              <div v-if="selectedFederationLinks.length === 0" class="muted small-note">暂无 federation link。</div>
+              <ul v-else class="federation-list">
+                <li v-for="link in selectedFederationLinks" :key="link.id">
+                  <div>
+                    <strong>{{ federationDirection(link) === 'outbound' ? '→' : '←' }} {{ federationPeerName(link) }}</strong>
+                    <span class="muted small-note"> · {{ federationDirection(link) }} · {{ link.enabled ? 'enabled' : 'disabled' }}</span>
+                  </div>
+                  <small class="muted">{{ link.allowedKinds.join(', ') }}</small>
+                  <button v-if="link.enabled" class="secondary small" :disabled="federationBusy !== ''" @click="revokeFederation(link.id)">
+                    撤销
+                  </button>
+                </li>
+              </ul>
+            </div>
+
             <h3>成员</h3>
             <div class="member-grid">
               <div v-for="member in members" :key="member.agentId" class="member-card">
@@ -685,7 +779,7 @@ onMounted(async () => {
                     </div>
                     <div v-if="detailMessage?.id === message.id" class="message-detail">
                       <div><strong>idempotencyKey</strong><code>{{ detailMessage.idempotencyKey }}</code></div>
-                      <div><strong>sender</strong><span>{{ detailMessage.senderAgentId }} / {{ detailMessage.senderRole }}<template v-if="detailMessage.senderSessionId"> / {{ detailMessage.senderSessionId }}</template></span></div>
+                      <div><strong>sender</strong><span>{{ detailMessage.senderAgentId }} / {{ detailMessage.senderRole }}<template v-if="detailMessage.senderGroupId"> / {{ detailMessage.senderGroupId }}</template><template v-if="detailMessage.senderSessionId"> / {{ detailMessage.senderSessionId }}</template></span></div>
                       <div><strong>recipient</strong><span>{{ detailMessage.recipientAgentId }} / {{ detailMessage.recipientRole }}<template v-if="detailMessage.recipientSessionId"> / {{ detailMessage.recipientSessionId }}</template></span></div>
                       <div><strong>thread</strong><span>{{ detailMessage.correlation.threadId || '—' }}</span></div>
                       <div><strong>parent</strong><span>{{ detailMessage.correlation.parentMessageId || '—' }}</span></div>
@@ -763,6 +857,9 @@ onMounted(async () => {
 .topic-link { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
 .topic-link label { display: flex; gap: 8px; align-items: center; }
 .topic-link select { min-width: 240px; }
+.federation-panel { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
+.federation-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.federation-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px; border: 1px solid #334155; border-radius: 8px; background: #0f172a; }
 .message-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .thread-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .thread-card { padding: 12px; border: 1px solid #334155; border-radius: 12px; background: #0b1220; }

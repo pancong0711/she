@@ -114,6 +114,7 @@ mcp__she_team__team_delegate_task
 mcp__she_team__team_get_task
 mcp__she_team__team_read_result
 mcp__she_team__team_cancel_child_task
+mcp__she_team__team_send_federated_message
 ```
 
 ### 4.1 team_context
@@ -350,7 +351,7 @@ team:read_own_messages
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 91 files / 469 tests
+Vitest              ✓ 92 files / 472 tests
 ```
 
 ### MVP-0.1 补充完成记录
@@ -416,14 +417,59 @@ Vitest              ✓ 91 files / 469 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 91 files / 469 tests
+Vitest              ✓ 92 files / 472 tests
+```
+
+### MVP-2 实施记录：Secretary↔Secretary 受限联邦
+
+已完成：
+
+- 新增 `TeamFederationLink`：
+  - sourceGroupId / targetGroupId；
+  - allowedKinds；
+  - enabled；
+  - createdBy / 时间戳；
+  - SQLite migration v19；
+- CommunicationMessage sender 增加 `groupId`，区分同 Team 与 federated 消息来源；
+- API：
+  - `GET/POST /v1/team-federation-links`；
+  - `PATCH /v1/team-federation-links/:id`；
+  - `POST /v1/team-federation-links/:id/revoke`；
+  - `POST /v1/team-federation/messages`；
+- 权限边界：
+  - 仅 Secretary 可发送联邦消息；
+  - 目标必须是目标 Team 的唯一 enabled Secretary；
+  - 必须有 enabled 的定向 federation link；
+  - link allowedKinds 必须允许该消息类型；
+  - 目标 Secretary 必须有 active session；
+  - Worker 跨 Team 明确拒绝；
+  - 不自动转发 Task、不开放 worker mesh；
+- Team MCP：
+  - `team_context` 返回 federationPeers；
+  - 新增 `team_send_federated_message`；
+  - `team_reply_message` 自动识别 federated parent 并通过反向 link 回复；
+- PWA Teams：
+  - 显示当前 Team 的 inbound/outbound federation links；
+  - 创建有向 link；
+  - 撤销 link；
+- 审计：
+  - `team_federation.changed` / `team_federation.revoked`；
+  - communication.enqueued 记录 sourceGroupId/recipientGroupId/thread/parent；
+  - Group 审计可追踪 MCP federation tool 调用。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 92 files / 472 tests
 ```
 
 ## 9. 明确未实现
 
 - 无 session 的延迟补投；
 - 真实 qodercn 账号的 Docker E2E；
-- 跨 Team Secretary 受限通道；
+- 跨 Team Task 自动转发/审批；
 - 公共 Worker Pool 和 tenant mailbox。
 
 ## 10. 后续规划
@@ -440,6 +486,6 @@ Vitest              ✓ 91 files / 469 tests
 
 ### MVP-2
 
-- 跨 Team Secretary↔Secretary 受限消息；
-- 明确审批后的跨 Team 任务转发；
-- 公共 Worker Pool 暂不进入 MVP。
+- 已完成：跨 Team Secretary↔Secretary 受限消息、federation link、MCP tool 和 PWA 管理；
+- 待补：跨 Team Task 显式审批后转发；
+- 公共 Worker Pool 继续不进入当前 MVP。
