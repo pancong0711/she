@@ -104,11 +104,12 @@ Sandbox 表单可选择以下固定版本 recipe：
 | Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
 | Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
 | Kimi Code | `@moonshot-ai/kimi-code` | `2.8.1` | `kimi` | install-only |
-| Qwen Code | `@qwen-code/qwen-code` | `0.29.1` | `qwen` | Chat/Task routable（command runtime；model discovery 尚未实现） |
+| Qwen Code 0 | `@qwen-code/qwen-code` | `0.29.x` | `qwen` | Chat/Task routable；新增 daemon backend/sidecar（`qwen serve` HTTP+SSE） |
+| Qwen Code 1 | native preview binary | `1.0.0-preview.2` | `qwen` | PoC only；独立 runtime identity `qwen-code-1` |
 | ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
 
 > `install-only` 表示只完成 npm 安装与二进制验证，**不等于**进入 SHE Agent Registry。
-> 目前 OpenCode 使用 HTTP runtime；Qwen Code 使用 command runtime（headless stream-json + session resume）；dsh 使用 command runtime（headless one-shot）。其他 agent 的 Chat/Task adapter 仍需单独实现。
+> OpenCode 当前生产路径使用 HTTP runtime + client-MCP；Qwen Code 0 保留 command runtime fallback，并新增 `qwen serve` daemon backend/sidecar；dsh 继续使用 command runtime，后续升级到 dsh-web-service/ACP。Qwen Code 1.0 preview 使用独立 runtime identity 和本地 PoC，不替换 0.29.x 生产线。
 
 安装命令只在容器内执行，并写入可写 bind mount：
 

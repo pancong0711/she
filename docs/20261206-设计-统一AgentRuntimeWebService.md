@@ -1,7 +1,7 @@
 # 设计：统一 Agent Runtime WebService（Flat Team / A2A 基础）
 
 > 日期：2026-12-06
-> 状态：Phase 0 协议/框架、Phase 1 Qoder、Phase 2 OpenCode 已实现；Phase 3（Qwen）待执行
+> 状态：Phase 0 协议/框架、Phase 1 Qoder、Phase 2 OpenCode、Phase 3 Qwen Code 0 backend/sidecar 已实现
 > 目标：让 dsh、OpenCode、Qoder CN、Qwen Code 共用同一套长会话、事件流、工具调用和 Flat Team 通信框架
 > 关联：`docs/20261202-调研-dsh-web服务与OpenCode-HTTP兼容性.md`、`docs/20261206-实现-Flat-Team-MCP工具与运行时支持矩阵.md`
 
@@ -298,7 +298,7 @@ text / reasoning / tool-call / usage / interaction-request / turn-end / error
 
 ### 6.5 Qwen Code
 
-Qwen Code 是开源的，且能力比当前 SHE adapter 使用的 `stream-json` one-shot 路径丰富得多。对 0.29.5 的调研结论：
+Qwen Code 拆分 `qwen-code-0`（0.29.x）和 `qwen-code-1`（1.0 preview）。0.29.x 已实现 daemon backend/sidecar；1.0 preview 调研表明其 headless/stream-json 可评估，但权限参数、model-proxy 配置和安装方式存在断点，暂不替换生产线。0.29.5/daemon 调研结论：
 
 - 已有 `qwen serve` HTTP + SSE daemon（实验性）：
   - `POST /session` 创建 session；
@@ -421,6 +421,8 @@ Phase 0 已新增 `@she/agent-runtime`：
 Phase 1 已将 Qoder 生产入口切换到统一协议，详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase1.md`。
 
 Phase 2 已实现 OpenCode backend/sidecar 和 host-mediated Team MCP；当前生产 adapter 也已启用 client-MCP 工具路径，详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase2.md`。
+
+Phase 3 已完成 Qwen Code 0（0.29.x）daemon backend/sidecar；1.0 Preview 调研已整合为独立 `qwen-code-1` PoC 线，详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase3.md` 和 `docs/20261207-调研-Qwen-Code-1.0-Preview.md`。
 
 ## 9.2 Qwen Code 版本命名
 
