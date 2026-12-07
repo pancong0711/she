@@ -29,6 +29,40 @@ control plane 只维护一个 HTTP runtime adapter
 
 OpenCode 是参考实现和设计来源，不是兼容目标。
 
+## 1.1 sidecar 是什么
+
+sidecar 不是另一套 agent，也不是远端服务，而是**与 agent runtime 一起运行在同一个 sandbox 内的薄适配进程**：
+
+```text
+同一 sandbox
+  ├─ dsh / opencode / qwen / qoder 原生进程
+  └─ she-<runtime>-sidecar
+       向 host 暴露统一 HTTP/NDJSON
+       向 native runtime 转发 prompt、接收事件、处理工具请求
+```
+
+它承担四件事：
+
+1. 把 native runtime 的 session/prompt/event/cancel 语义翻译成 SHE 协议；
+2. 管理 long-lived 进程和 session；
+3. 承接 host-mediated tool request/reply；
+4. 封装 runtime 差异、版本差异和认证边界。
+
+因此：
+
+- `dsh-web-service`：dsh 生态提供的 HTTP/SSE 服务，是可复用的 backend；
+- `she-dsh-sidecar`：SHE 自己的适配层/协议外壳，可在内部调用 dsh-web-service，也可以切换为 ACP。
+
+两者不是二选一。推荐：
+
+```text
+she-dsh-sidecar
+  -> DshWebServiceBackend（短期验证）
+  -> or DshAcpBackend（长期稳定实现）
+```
+
+dsh-web-service 可以继续作为开源基础使用，但不要让它直接成为 SHE 的公共协议；sidecar 是防止上游 API 变化影响 control-plane 的隔离层。
+
 ## 2. 为什么 WebService 优于把 ACP 作为统一外部边界
 
 | 维度 | WebService | ACP |
@@ -264,20 +298,31 @@ text / reasoning / tool-call / usage / interaction-request / turn-end / error
 
 ### 6.5 Qwen Code
 
-当前是 CLI `stream-json` + `--resume`。
+Qwen Code 是开源的，且能力比当前 SHE adapter 使用的 `stream-json` one-shot 路径丰富得多。对 0.29.5 的调研结论：
 
-仍需：
+- 已有 `qwen serve` HTTP + SSE daemon（实验性）：
+  - `POST /session` 创建 session；
+  - `POST /session/:id/prompt` 发送 prompt；
+  - `GET /session/:id/events` SSE，支持 `Last-Event-ID` 重连回放；
+  - `POST /session/:id/cancel` 取消；
+  - permission requests/responses；
+  - persisted transcript、session load/resume、workspace、models；
+  - 默认 loopback 无 bearer，非 loopback 需要 token，和 sandbox 内网语义可适配。
+- 还有 `qwen --acp`、SDK/headless、`--mcp-config`、MCP runtime management、官方 TypeScript/Python/Java SDK。
+- Qwen SDK 支持 embedded MCP server（`mcpServers` 的 `type: 'sdk'`），因此 Team MCP tool 注入的可行性比其他 runtime 高。
+- Qwen 自身也有 Agent Teams / cross-session mailbox 等内置协同能力，但 SHE 不应让这些能力成为跨 runtime 的控制面；它们最多作为 backend capability。
 
-1. 首选实现通用 `CommandStreamJsonBackend`：
-   - sidecar 管理 command 进程；
-   - 将 stdout stream-json 解析成 BackendEvent；
-   - cancel = kill process group；
-   - resume = session id / CLI resume；
-2. 判断 Qwen 是否有稳定 HTTP/ACP 入口；若有则优先替换；
-3. tool/MCP 支持取决于 Qwen CLI 是否支持 MCP 配置；
-4. 若不支持，则只能作为 worker，不能作为完整 team leader。
+对 SHE 的建议：
 
-**Qwen 可以和 dsh headless 共享通用 command sidecar，而不是单独写一套。**
+1. 首选实现 `QwenDaemonBackend`，把 `qwen serve` 的 session/prompt/SSE/cancel/permission 映射到统一协议；
+2. 用官方 daemon REST 或 SDK 作为 backend，不在 control-plane 直接依赖其 API；
+3. Team MCP tool 优先走：
+   - host-mediated tool channel；或
+   - Qwen SDK embedded MCP + host callback；
+4. 保留 `CommandStreamJsonBackend` 作为 daemon 不可用时的 fallback；
+5. Qwen 有潜力成为可完整担任 Flat Team leader 的 runtime，优先级应高于 dsh。
+
+**Qwen 不需要和 dsh 共用 command sidecar；它已经有独立的 daemon backend，应直接适配其 HTTP/SSE 能力。**
 
 ## 7. 团队通信应放在哪一层
 
