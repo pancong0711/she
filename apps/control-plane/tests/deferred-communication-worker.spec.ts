@@ -40,15 +40,33 @@ describe('DeferredCommunicationWorker', () => {
     const worker = new DeferredCommunicationWorker({
       communications, sessions, service, clock, pollIntervalMs: 10,
     })
-    expect(await worker.runOnce()).toBe(0)
+    expect(await worker.runOnce()).toEqual({ activated: 0, expired: 0, waiting: 1 })
     await sessions.save({
       id: 'session-worker-a', topicId: 'topic-a', agentId: 'worker-a', adapterId: 'fake',
       workspaceKey: 'workspace', externalSessionId: 'external-worker-a', state: 'idle', createdAt: 2, updatedAt: 2,
     })
-    expect(await worker.runOnce()).toBe(1)
+    expect(await worker.runOnce()).toEqual({ activated: 1, expired: 0, waiting: 0 })
     expect(await communications.get('comm-deferred')).toMatchObject({
       state: 'queued',
       recipient: { agentId: 'worker-a', sessionId: 'session-worker-a' },
     })
+    expect(worker.status()).toMatchObject({ activatedTotal: 1, expiredTotal: 0, waitingCount: 0 })
+  })
+
+  it('expires deferred messages after their TTL and reports counters', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    let now = 1_000
+    const clock = { now: () => now }
+    const service = new CommunicationService({ communications, sessions, events, ids, clock })
+    await communications.save({ ...deferredMessage('comm-expired'), expiresAt: 1_500 })
+    const worker = new DeferredCommunicationWorker({ communications, sessions, service, clock, pollIntervalMs: 10 })
+    now = 1_501
+    expect(await worker.runOnce()).toEqual({ activated: 0, expired: 1, waiting: 0 })
+    expect(await communications.get('comm-expired')).toMatchObject({ state: 'expired', lastError: 'deferred message expired' })
+    expect(worker.status()).toMatchObject({ activatedTotal: 0, expiredTotal: 1, lastExpiredId: 'comm-expired' })
+    expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.expired')
   })
 })

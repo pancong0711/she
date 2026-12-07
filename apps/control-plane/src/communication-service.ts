@@ -90,6 +90,16 @@ export class CommunicationService {
     return next
   }
 
+  /** Expire a deferred message that was never bound to a recipient session. */
+  async expire(id: CommunicationId, reason = 'deferred message expired'): Promise<CommunicationMessage> {
+    const message = await this.requireMessage(id)
+    if (message.state !== 'deferred') throw sheError('conflict', `communication ${id} is ${message.state}, not deferred`)
+    const next: CommunicationMessage = { ...message, state: 'expired', lastError: reason }
+    await this.deps.communications.save(next)
+    await this.appendEvent(next, 'communication.expired')
+    return next
+  }
+
   async requeueStaleClaims(olderThanMs: number): Promise<readonly CommunicationMessage[]> {
     if (!Number.isFinite(olderThanMs) || olderThanMs < 1) throw sheError('invalid_request', 'olderThanMs must be positive')
     const now = this.deps.clock.now()
@@ -150,7 +160,7 @@ export class CommunicationService {
     return message
   }
 
-  private async appendEvent(message: CommunicationMessage, type: 'communication.claimed' | 'communication.delivered' | 'communication.acked' | 'communication.failed' | 'communication.requeued' | 'communication.activated'): Promise<void> {
+  private async appendEvent(message: CommunicationMessage, type: 'communication.claimed' | 'communication.delivered' | 'communication.acked' | 'communication.failed' | 'communication.requeued' | 'communication.activated' | 'communication.expired'): Promise<void> {
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'communication',

@@ -351,7 +351,7 @@ team:read_own_messages
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 94 files / 476 tests
+Vitest              ✓ 94 files / 478 tests
 ```
 
 ### MVP-0.1 补充完成记录
@@ -417,7 +417,7 @@ Vitest              ✓ 94 files / 476 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 94 files / 476 tests
+Vitest              ✓ 94 files / 478 tests
 ```
 
 ### MVP-2 实施记录：Secretary↔Secretary 受限联邦
@@ -462,7 +462,7 @@ Vitest              ✓ 94 files / 476 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 94 files / 476 tests
+Vitest              ✓ 94 files / 478 tests
 ```
 
 ### 收尾硬化记录
@@ -492,7 +492,7 @@ Vitest              ✓ 94 files / 476 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 94 files / 476 tests
+Vitest              ✓ 94 files / 478 tests
 ```
 
 ### Phase 4 实施记录：异步可靠投递
@@ -526,12 +526,53 @@ Vitest              ✓ 94 files / 476 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 94 files / 476 tests
+Vitest              ✓ 94 files / 478 tests
+```
+
+### Phase 5 实施记录：Deferred TTL、指标与 PWA 运维面板
+
+已完成：
+
+- deferred message 默认 TTL 24 小时；
+- CoordinationService / FederationService 创建 deferred 消息时写入 `expiresAt`；
+- CommunicationService 增加 `expire()`：
+  - 仅允许 deferred 消息；
+  - 转为 expired；
+  - 写入 `communication.expired` 审计；
+- DeferredCommunicationWorker 每次 tick：
+  - 先清理过期 deferred；
+  - 再绑定可用 session；
+  - 统计 activated / expired / waiting；
+- DeferredCommunicationWorker status 增加：
+  - activatedTotal；
+  - expiredTotal；
+  - waitingCount；
+  - lastActivatedId；
+  - lastExpiredId；
+  - lastRunAt；
+  - lastError；
+- 新 API：
+  - `GET /v1/communications/deferred/status`；
+- PWA Teams 顶部增加 deferred delivery 状态：
+  - state；
+  - waiting；
+  - activated；
+  - expired；
+  - lastError；
+  - 手动刷新；
+- 新增 deferred expiry 和 status 测试。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 94 files / 478 tests
 ```
 
 ## 9. 明确未实现
 
-- deferred 消息 TTL / 过期清理；
+- 长期 deferred 指标存储与趋势图；
 - 真实 qodercn 账号的 Docker E2E；
 - 跨 Team Task 自动转发/审批；
 - 公共 Worker Pool 和 tenant mailbox。

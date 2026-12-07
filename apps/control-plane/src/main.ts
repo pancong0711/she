@@ -889,6 +889,7 @@ async function main(): Promise<void> {
       ack: async id => await communicationService.ack(id),
       fail: async (id, input) => await communicationService.fail(id, input),
       retry: async id => await communicationService.retry(id),
+      deferredStatus: () => deferredCommunicationWorker.status(),
     },
     agentTasks,
     coordinations: {

@@ -554,7 +554,7 @@ Vitest              ✓ 88 files / 451 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 94 files / 476 tests
+Vitest              ✓ 94 files / 478 tests
 ```
 
 补充完成：
@@ -590,7 +590,7 @@ Vitest              ✓ 94 files / 476 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 94 files / 476 tests
+Vitest              ✓ 94 files / 478 tests
 ```
 
 
@@ -618,7 +618,7 @@ Vitest              ✓ 94 files / 476 tests
 ```text
 tsc -b              ✓
 vue-tsc --noEmit    ✓
-Vitest              ✓ 94 files / 476 tests
+Vitest              ✓ 94 files / 478 tests
 ```
 
 
@@ -641,3 +641,14 @@ Vitest              ✓ 94 files / 476 tests
 - communication.deferred / communication.activated 审计；
 - PWA 支持 deferred 状态筛选；
 - 全量门禁：94 files / 476 tests。
+
+
+### 2026-12-06：Phase 5 Deferred TTL 与运维状态
+
+- deferred 消息默认 24h TTL，并写入 expiresAt；
+- CommunicationService.expire() 和 communication.expired 审计；
+- DeferredCommunicationWorker 同时处理激活与过期；
+- status 增加 waiting/activated/expired/lastRunAt/lastError；
+- 新增 GET /v1/communications/deferred/status；
+- PWA Teams 展示 deferred delivery 运维状态；
+- 全量门禁：94 files / 478 tests。

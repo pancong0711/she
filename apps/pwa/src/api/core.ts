@@ -35,6 +35,7 @@ import type {
   ClarifyTaskRequest,
   CommunicationMessageDetailView,
   CommunicationMessageView,
+  DeferredCommunicationStatusView,
   SubmitTaskResponse,
   TaskDetailView,
   TeamFederationLinkView,
@@ -48,7 +49,7 @@ import type {
   UpdateTopicRequest,
 } from '@she/protocol'
 import { apiBase, getJson, getResult, mutateResult } from './http.js'
-export type { CommunicationMessageDetailView, CommunicationMessageView } from '@she/protocol'
+export type { CommunicationMessageDetailView, CommunicationMessageView, DeferredCommunicationStatusView } from '@she/protocol'
 
 export interface SnapshotResult {
   readonly health: GatewayHealth
@@ -358,4 +359,9 @@ export async function sendFederatedCoordination(input: {
   readonly replyToMessageId?: string
 }): Promise<{ readonly message: import('@she/protocol').CommunicationMessageView }> {
   return await mutateResult('POST', '/v1/team-federation/messages', input)
+}
+
+
+export async function loadDeferredCommunicationStatus(signal?: AbortSignal): Promise<DeferredCommunicationStatusView> {
+  return await getResult<DeferredCommunicationStatusView>('/v1/communications/deferred/status', signal)
 }

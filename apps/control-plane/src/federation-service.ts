@@ -26,6 +26,7 @@ import type {
   UpdateTeamFederationLinkRequest,
 } from '@she/protocol'
 import { communicationView } from './communication-view.js'
+import { DEFAULT_DEFERRED_MESSAGE_TTL_MS } from './deferred-delivery.js'
 
 const ALLOWED_KINDS: readonly TeamFederationKindView[] = [
   'coordination.request',
@@ -42,6 +43,7 @@ export interface FederationServiceDeps {
   readonly communications: CommunicationRepository
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  readonly deferredTtlMs?: number
 }
 
 function text(value: string | undefined, field: string, max = 500): string {
@@ -240,6 +242,7 @@ export class FederationService {
         return body
       })() },
       createdAt: now,
+      ...(targetSession === undefined ? { expiresAt: now + (this.deps.deferredTtlMs ?? DEFAULT_DEFERRED_MESSAGE_TTL_MS) } : {}),
       state: targetSession === undefined ? 'deferred' : 'queued',
       attempt: 0,
     }

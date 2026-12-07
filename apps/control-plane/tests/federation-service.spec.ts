@@ -167,6 +167,7 @@ describe('FederationService', () => {
       text: 'no session',
     })
     expect(deferred.message).toMatchObject({ state: 'deferred', recipientAgentId: secretaryB.id })
+    expect(deferred.message.expiresAt).toBeGreaterThan(0)
 
     advance(10)
     await service.updateLink(link.id, { enabled: false }, 'owner')

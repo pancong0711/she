@@ -9,6 +9,7 @@ import type {
   CommunicationMessageDetailView,
   CommunicationMessageView,
   CoordinationKindView,
+  DeferredCommunicationStatusView,
   GatewayTaskSnapshot,
   TeamFederationLinkView,
   TopicSummaryView,
@@ -24,6 +25,7 @@ import {
   loadAgentRegistry,
   loadCommunication,
   loadCommunications,
+  loadDeferredCommunicationStatus,
   loadTasks,
   loadTeamFederationLinks,
   loadTopics,
@@ -44,6 +46,7 @@ const messages = ref<readonly CommunicationMessageView[]>([])
 const audit = ref<readonly AgentGroupAuditEventView[]>([])
 const teamTasks = ref<readonly GatewayTaskSnapshot[]>([])
 const federationLinks = ref<readonly TeamFederationLinkView[]>([])
+const deferredStatus = ref<DeferredCommunicationStatusView | undefined>()
 const federationTargetId = ref('')
 const federationBusy = ref('')
 const messageStateFilter = ref('')
@@ -208,13 +211,14 @@ async function refreshTeams(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [groupRows, agentRows, topicRows, linkRows] = await Promise.all([
-      loadAgentGroups(), loadAgentRegistry(), loadTopics(), loadTeamFederationLinks(),
+    const [groupRows, agentRows, topicRows, linkRows, deferred] = await Promise.all([
+      loadAgentGroups(), loadAgentRegistry(), loadTopics(), loadTeamFederationLinks(), loadDeferredCommunicationStatus(),
     ])
     teams.value = groupRows.filter(group => group.kind === 'team')
     agents.value = agentRows
     topics.value = topicRows
     federationLinks.value = linkRows
+    deferredStatus.value = deferred
     if (selectedId.value === '' || !teams.value.some(team => team.id === selectedId.value)) {
       selectedId.value = teams.value[0]?.id ?? ''
     }
@@ -506,6 +510,18 @@ onMounted(async () => {
       <div class="team-body">
         <p v-if="error" class="error-text">{{ error }}</p>
         <p v-if="notice" class="success-text">{{ notice }}</p>
+
+        <div v-if="deferredStatus" class="deferred-status">
+          <strong>Deferred delivery</strong>
+          <span class="pill pill-muted">{{ deferredStatus.state }}</span>
+          <span class="muted small-note">
+            waiting {{ deferredStatus.waitingCount }}
+            · activated {{ deferredStatus.activatedTotal }}
+            · expired {{ deferredStatus.expiredTotal }}
+            <template v-if="deferredStatus.lastError"> · error: {{ deferredStatus.lastError }}</template>
+          </span>
+          <button class="secondary small" :disabled="loading" @click="refreshTeams">刷新状态</button>
+        </div>
 
         <template v-if="selectedTeam">
           <article class="card">
@@ -816,6 +832,7 @@ onMounted(async () => {
 .team-list-item span { color: #94a3b8; font-size: 12px; }
 .team-create { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid #334155; }
 .team-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.deferred-status { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
 .member-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 10px 0; }
 .member-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
 .member-card > div { display: flex; gap: 8px; align-items: center; justify-content: space-between; }

@@ -190,6 +190,17 @@ export type CommunicationPayloadView =
       readonly artifactIds?: readonly string[]
     }
 
+export interface DeferredCommunicationStatusView {
+  readonly state: string
+  readonly activatedTotal: number
+  readonly expiredTotal: number
+  readonly waitingCount: number
+  readonly lastActivatedId?: string
+  readonly lastExpiredId?: string
+  readonly lastRunAt?: number
+  readonly lastError?: string
+}
+
 export interface CommunicationMessageView {
   readonly id: string
   readonly kind: string

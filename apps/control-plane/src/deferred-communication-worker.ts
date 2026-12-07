@@ -1,6 +1,7 @@
 /** Binds deferred inbox messages to sessions that become available later. */
 
 import type { AgentSessionRepository, Clock, CommunicationRepository } from '@she/core'
+import type { DeferredCommunicationStatusView } from '@she/protocol'
 import type { CommunicationService } from './communication-service.js'
 
 export interface DeferredCommunicationWorkerOptions {
@@ -12,11 +13,22 @@ export interface DeferredCommunicationWorkerOptions {
   readonly limit?: number
 }
 
+export interface DeferredCommunicationRunResult {
+  readonly activated: number
+  readonly expired: number
+  readonly waiting: number
+}
+
 export class DeferredCommunicationWorker {
   private readonly controller = new AbortController()
   private loopPromise: Promise<void> | undefined
   private state: 'idle' | 'running' | 'error' | 'stopped' = 'idle'
   private lastActivatedId: string | undefined
+  private lastExpiredId: string | undefined
+  private lastRunAt: number | undefined
+  private activatedTotal = 0
+  private expiredTotal = 0
+  private waitingCount = 0
   private lastError: string | undefined
 
   constructor(private readonly options: DeferredCommunicationWorkerOptions) {
@@ -38,19 +50,32 @@ export class DeferredCommunicationWorker {
     this.state = 'stopped'
   }
 
-  status(): { readonly state: string; readonly lastActivatedId?: string; readonly lastError?: string } {
+  status(): DeferredCommunicationStatusView {
     return {
       state: this.state,
+      activatedTotal: this.activatedTotal,
+      expiredTotal: this.expiredTotal,
+      waitingCount: this.waitingCount,
       ...(this.lastActivatedId === undefined ? {} : { lastActivatedId: this.lastActivatedId }),
+      ...(this.lastExpiredId === undefined ? {} : { lastExpiredId: this.lastExpiredId }),
+      ...(this.lastRunAt === undefined ? {} : { lastRunAt: this.lastRunAt }),
       ...(this.lastError === undefined ? {} : { lastError: this.lastError }),
     }
   }
 
-  /** One activation pass, exposed for deterministic tests and manual wake-up. */
-  async runOnce(): Promise<number> {
+  /** One activation/expiry pass, exposed for deterministic tests and manual wake-up. */
+  async runOnce(): Promise<DeferredCommunicationRunResult> {
     const messages = await this.options.communications.list({ state: 'deferred', limit: this.options.limit ?? 200 })
     let activated = 0
+    let expired = 0
+    const now = this.options.clock.now()
     for (const message of messages) {
+      if (message.expiresAt !== undefined && message.expiresAt <= now) {
+        await this.options.service.expire(message.id)
+        expired += 1
+        this.lastExpiredId = message.id
+        continue
+      }
       if (message.recipient.agentId === undefined) continue
       const sessions = message.correlation.topicId === undefined
         ? await this.options.sessions.listByAgent(message.recipient.agentId)
@@ -65,7 +90,12 @@ export class DeferredCommunicationWorker {
       activated += 1
       this.lastActivatedId = message.id
     }
-    return activated
+    const waiting = messages.length - activated - expired
+    this.activatedTotal += activated
+    this.expiredTotal += expired
+    this.waitingCount = Math.max(0, waiting)
+    this.lastRunAt = now
+    return { activated, expired, waiting: this.waitingCount }
   }
 
   private async loop(): Promise<void> {
@@ -73,7 +103,8 @@ export class DeferredCommunicationWorker {
       let worked = false
       try {
         this.state = 'running'
-        worked = (await this.runOnce()) > 0
+        const result = await this.runOnce()
+        worked = result.activated > 0 || result.expired > 0
         this.state = 'idle'
         this.lastError = undefined
       } catch (error) {

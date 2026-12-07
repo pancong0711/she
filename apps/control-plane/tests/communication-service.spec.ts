@@ -120,6 +120,19 @@ describe('CommunicationService', () => {
     expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.activated')
   })
 
+  it('expires a deferred message and records an audit event', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    const clock = new SystemClock()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await communications.save(message('comm-expired', { state: 'deferred' }))
+    await expect(service.expire('comm-expired')).resolves.toMatchObject({
+      state: 'expired', lastError: 'deferred message expired',
+    })
+    expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.expired')
+  })
+
   it('fails retryably or moves to dead-letter after max attempts', async () => {
     const communications = new InMemoryCommunicationRepository()
     const events = new InMemoryEventStore()

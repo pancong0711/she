@@ -17,6 +17,7 @@ import type {
 } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
 import { communicationView } from './communication-view.js'
+import { DEFAULT_DEFERRED_MESSAGE_TTL_MS } from './deferred-delivery.js'
 
 export interface CoordinationServiceDeps {
   readonly clock: Clock
@@ -27,6 +28,7 @@ export interface CoordinationServiceDeps {
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly maxTextBytes?: number
+  readonly deferredTtlMs?: number
 }
 
 interface ResolvedRecipient {
@@ -164,6 +166,7 @@ export class CoordinationService {
         priority,
         payload: { type: 'text', text },
         createdAt: now,
+        ...(deferred ? { expiresAt: now + (this.deps.deferredTtlMs ?? DEFAULT_DEFERRED_MESSAGE_TTL_MS) } : {}),
         state: deferred ? 'deferred' : 'queued',
         attempt: 0,
       }

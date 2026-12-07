@@ -1,7 +1,7 @@
 /** Communication Log read and delivery lifecycle API. */
 
 import { sheError } from '@she/protocol'
-import type { CommunicationMessageDetailView, CommunicationMessageView } from '@she/protocol'
+import type { CommunicationMessageDetailView, CommunicationMessageView, DeferredCommunicationStatusView } from '@she/protocol'
 import type { CommunicationMessage } from '@she/core'
 import { communicationDetailView, communicationView } from '../communication-view.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
@@ -24,6 +24,7 @@ export interface CommunicationRouteHandlers {
   ack(id: string): Promise<CommunicationMessage>
   fail(id: string, input: { readonly error: string; readonly retryable?: boolean }): Promise<CommunicationMessage>
   retry(id: string): Promise<CommunicationMessage>
+  deferredStatus?(): Promise<DeferredCommunicationStatusView> | DeferredCommunicationStatusView
 }
 
 function boundedLimit(raw: string | null, fallback: number): number | undefined {
@@ -63,6 +64,15 @@ export async function handleCommunicationRoutes(
       ...(topicId === undefined ? {} : { topicId }),
       ...(state === undefined ? {} : { state }),
     })))
+    return true
+  }
+
+  if (url.pathname === '/v1/communications/deferred/status' && request.method === 'GET') {
+    if (handlers.deferredStatus === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'deferred communication status is not configured')))
+      return true
+    }
+    jsonWrite(response, 200, resultOk(await handlers.deferredStatus()))
     return true
   }
 

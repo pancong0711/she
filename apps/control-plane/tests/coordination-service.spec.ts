@@ -257,6 +257,7 @@ describe('CoordinationService', () => {
     }, { allowAllSkipped: true, deferNoSession: true })
     expect(result.skipped).toEqual([])
     expect(result.messages[0]).toMatchObject({ state: 'deferred', recipientAgentId: workerB.id })
+    expect(result.messages[0]?.expiresAt).toBeGreaterThan(1_000)
     expect((await communications.get(result.messages[0]!.id))?.recipient.sessionId).toBeUndefined()
   })
 
