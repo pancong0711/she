@@ -176,4 +176,28 @@ describe('TeamCoordinationService', () => {
       task.idempotencyKey === `team-child-result:${rawChild.id}`,
     )).toHaveLength(1)
   })
+  it('does not coalesce independent child result wakes', async () => {
+    const h = await harness()
+    const parent = await h.taskSubmission.submit({
+      topicId: 'topic-1', agentId: h.lead.id, request: 'lead parent', sessionMode: 'new',
+    })
+    const first = await h.taskSubmission.submit({
+      topicId: 'topic-1', agentId: h.worker.id, request: 'child one', sessionMode: 'new',
+    }, { parentTaskId: parent.task.taskId })
+    const second = await h.taskSubmission.submit({
+      topicId: 'topic-1', agentId: h.worker.id, request: 'child two', sessionMode: 'new',
+    }, { parentTaskId: parent.task.taskId })
+    const firstRaw = (await h.tasks.get(first.task.taskId))!
+    const secondRaw = (await h.tasks.get(second.task.taskId))!
+    await h.tasks.save({ ...firstRaw, status: 'succeeded', updatedAt: 2, finishedAt: 2 })
+    await h.tasks.save({ ...secondRaw, status: 'succeeded', updatedAt: 3, finishedAt: 3 })
+    const firstWake = await h.coordination.injectChildResult({ ...firstRaw, status: 'succeeded', updatedAt: 2, finishedAt: 2 })
+    const secondWake = await h.coordination.injectChildResult({ ...secondRaw, status: 'succeeded', updatedAt: 3, finishedAt: 3 })
+    expect(firstWake.state).toBe('queued')
+    expect(secondWake.state).toBe('queued')
+    expect((await h.tasks.listByTopic('topic-1')).filter(task =>
+      task.idempotencyKey?.startsWith('team-child-result:') === true,
+    )).toHaveLength(2)
+  })
+
 })

@@ -36,7 +36,7 @@ class FixedClock {
   }
 }
 
-type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'usage-over-budget'
+type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'usage-over-budget' | 'wait-for-abort'
 
 class FakeAgent implements AgentAdapter {
   readonly descriptor: AgentAdapterDescriptor = {
@@ -85,6 +85,27 @@ class FakeAgent implements AgentAdapter {
   async *prompt(_input: AgentPromptRequest): AsyncIterable<AgentEventEnvelope> {
     this.prompts.push(_input.text)
     if (this.behavior === 'throw') throw new Error('fake agent exploded')
+    if (this.behavior === 'wait-for-abort') {
+      yield {
+        eventId: 'event-wait',
+        sessionId: 'session-topic-000001',
+        sequence: 1,
+        emittedAt: this.clock.now(),
+        event: { kind: 'text-delta', text: 'waiting' },
+      }
+      await new Promise<void>(resolvePromise => {
+        if (_input.signal?.aborted === true) resolvePromise()
+        else _input.signal?.addEventListener('abort', () => resolvePromise(), { once: true })
+      })
+      yield {
+        eventId: 'event-abort',
+        sessionId: 'session-topic-000001',
+        sequence: 2,
+        emittedAt: this.clock.now(),
+        event: { kind: 'turn-end', reason: 'cancelled' },
+      }
+      return
+    }
     yield {
       eventId: 'event-1',
       sessionId: 'session-topic-000001',
@@ -346,4 +367,28 @@ describe('TaskRunner', () => {
     const { runner } = createHarness()
     expect(await runner.runNext({ topicId: 'missing', ownerId: 'worker-1' })).toBeUndefined()
   })
+  it('forwards the task abort signal and cancels the adapter session', async () => {
+    const h = createHarness('wait-for-abort')
+    const controller = new AbortController()
+    const runner = new TaskRunner({
+      ...h.deps,
+      agent: h.agent,
+      signalForTask: () => controller.signal,
+    }, { defaultLeaseTtlMs: 100 })
+    const submitted = await h.service.submit({
+      conversationKey: 'chat-cancel',
+      workspaceKey: 'workspace-1',
+      request: 'wait until cancelled',
+      agentId: 'fake',
+    })
+    const running = runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    for (let attempt = 0; attempt < 100 && h.agent.prompts.length === 0; attempt += 1) {
+      await new Promise(resolvePromise => setTimeout(resolvePromise, 5))
+    }
+    controller.abort('test cancel')
+    const result = await running
+    expect(result?.finalStatus).toBe('interrupted')
+    expect(h.agent.cancelledSessions).toHaveLength(1)
+  })
+
 })

@@ -237,4 +237,29 @@ describe('OpenCode runtime sidecar on SHE Agent Runtime Protocol v1', () => {
     expect(report.ok).toBe(true)
     void dir
   })
+  it('restores sidecar session metadata after a process restart', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-opencode-resume-'))
+    cleanup.push(async () => rm(dir, { recursive: true, force: true }))
+    const baseUrl = await startOpenCode((request, response) => {
+      if (request.url === '/api/session' && request.method === 'POST') return json(response, { data: { id: 'ses-resume' } })
+      if (request.url === '/api/session/ses-resume' && request.method === 'GET') return json(response, { data: { id: 'ses-resume' } })
+      return json(response, { message: 'not found' }, 404)
+    })
+    const sessionStatePath = join(dir, 'sidecar-sessions.json')
+    const first = new OpenCodeHttpBackend({ baseUrl, username: 'opencode', credential: 'pw', sessionStatePath })
+    const created = await first.createSession({ sessionKey: 'topic-resume', workspace: { key: 'workspace', path: dir } })
+    await first.close()
+
+    const restarted = new OpenCodeHttpBackend({ baseUrl, username: 'opencode', credential: 'pw', sessionStatePath })
+    try {
+      await expect(restarted.resumeSession(created.sessionId)).resolves.toMatchObject({
+        sessionId: created.sessionId,
+        sessionKey: 'topic-resume',
+        workspace: { key: 'workspace', path: dir },
+      })
+    } finally {
+      await restarted.close()
+    }
+  })
+
 })

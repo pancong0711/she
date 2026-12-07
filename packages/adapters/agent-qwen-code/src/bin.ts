@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Standalone entrypoint for the Qwen Code 0.x runtime sidecar. */
 
+import { join } from 'node:path'
 import { QwenCode0RuntimeSidecar } from './runtime-sidecar.js'
 
 function parsePort(value: string | undefined): number {
@@ -13,8 +14,12 @@ function parsePort(value: string | undefined): number {
 const host = process.env.SHE_QWEN_CODE0_SIDECAR_HOST?.trim() || '127.0.0.1'
 const port = parsePort(process.env.SHE_QWEN_CODE0_SIDECAR_PORT)
 const baseUrl = process.env.QWEN_DAEMON_URL?.trim() || 'http://127.0.0.1:4170'
+const home = process.env.HOME?.trim() || '/home/agent'
+const sessionStatePath = process.env.SHE_QWEN_CODE0_SESSION_STATE?.trim()
+  || join(home, '.local', 'state', 'she', 'qwen-code0-sessions.json')
 const server = new QwenCode0RuntimeSidecar({
   baseUrl,
+  sessionStatePath,
   ...(process.env.QWEN_DAEMON_TOKEN?.trim() ? { bearerToken: process.env.QWEN_DAEMON_TOKEN.trim() } : {}),
   ...(process.env.SHE_QWEN_CODE0_SIDECAR_TOKEN?.trim() ? { sidecarBearerToken: process.env.SHE_QWEN_CODE0_SIDECAR_TOKEN.trim() } : {}),
 })

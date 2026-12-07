@@ -2,6 +2,7 @@
 
 import { stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
+import { RuntimeSessionStore } from '@she/agent-runtime'
 import type { RuntimeBackend, RuntimeBackendPromptContext } from '@she/agent-runtime/sidecar'
 import type {
   RuntimeCapabilities,
@@ -72,6 +73,13 @@ export interface OpenCodeHttpBackendOptions {
   }) => Promise<OpenCodeClientMcpConnection>
   readonly WebSocketImpl?: OpenCodeWebSocketConstructor
   readonly now?: () => number
+  /** Non-secret sidecar session metadata used to recover after a restart. */
+  readonly sessionStatePath?: string
+}
+
+interface PersistedOpenCodeSession {
+  readonly view: RuntimeSessionView
+  readonly directory: string
 }
 
 function wait(ms: number): Promise<void> {
@@ -147,6 +155,7 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
   private readonly options: OpenCodeHttpBackendOptions
   private readonly sessions = new Map<string, SessionRecord>()
   private readonly activePrompts = new Map<string, ActivePrompt>()
+  private readonly sessionStore: RuntimeSessionStore<PersistedOpenCodeSession>
   private readonly mcpConnections = new Map<string, Promise<OpenCodeClientMcpConnection>>()
   private readonly now: () => number
   private readonly promptTimeoutMs: number
@@ -168,6 +177,23 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
     this.pollIntervalMs = options.pollIntervalMs ?? 250
     this.maxReportBytes = options.maxReportBytes ?? MAX_REPORT_BYTES
     this.permissionRules = options.permissionRules ?? SHE_OPENCODE_PERMISSION_RULES
+    this.sessionStore = new RuntimeSessionStore(options.sessionStatePath)
+  }
+
+  private async restoreSession(sessionId: string): Promise<SessionRecord | undefined> {
+    const local = this.sessions.get(sessionId)
+    if (local !== undefined) return local
+    const persisted = await this.sessionStore.get(sessionId)
+    if (persisted === undefined) return undefined
+    try {
+      await this.client.getSession(sessionId)
+    } catch {
+      await this.sessionStore.delete(sessionId)
+      return undefined
+    }
+    const restored: SessionRecord = { view: persisted.view, directory: persisted.directory }
+    this.sessions.set(sessionId, restored)
+    return restored
   }
 
   capabilities(): RuntimeCapabilities {
@@ -261,12 +287,14 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
       createdAt: this.now(),
       ...(input.model === undefined ? {} : { model: input.model }),
     }
-    this.sessions.set(sessionId, { view, directory })
+    const record: SessionRecord = { view, directory }
+    this.sessions.set(sessionId, record)
+    await this.sessionStore.set(sessionId, { view, directory })
     return view
   }
 
   async getSession(sessionId: string): Promise<RuntimeSessionView | undefined> {
-    const local = this.sessions.get(sessionId)
+    const local = await this.restoreSession(sessionId)
     if (local === undefined) return undefined
     const [session, active] = await Promise.all([
       this.client.getSession(sessionId).catch(() => undefined),
@@ -280,18 +308,22 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
   }
 
   async resumeSession(sessionId: string): Promise<RuntimeSessionView> {
-    const local = this.sessions.get(sessionId)
+    const local = await this.restoreSession(sessionId)
     if (local === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
     await this.client.getSession(sessionId)
     return { ...local.view, state: 'idle', lastActivityAt: this.now() }
   }
 
   async disposeSession(sessionId: string): Promise<void> {
-    const local = this.sessions.get(sessionId)
-    if (local === undefined) return
+    const local = await this.restoreSession(sessionId)
+    if (local === undefined) {
+      await this.sessionStore.delete(sessionId)
+      return
+    }
     await this.client.interrupt(sessionId).catch(() => undefined)
     this.activePrompts.delete(sessionId)
     this.sessions.delete(sessionId)
+    await this.sessionStore.delete(sessionId)
     if (![...this.sessions.values()].some(session => session.directory === local.directory)) {
       const connection = await this.mcpConnections.get(local.directory)?.catch(() => undefined)
       await connection?.close().catch(() => undefined)
@@ -446,8 +478,9 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
     }
     const tools = createOpenCodeTeamTools({
       requestTool: async (toolName, input, sessionID) => {
-        const active = sessionID === undefined ? [...this.activePrompts.values()][0] : this.activePrompts.get(sessionID)
-        if (active === undefined) throw new Error('no active OpenCode prompt for host tool request')
+        if (sessionID === undefined) throw new Error('OpenCode team tool request did not include a session id')
+        const active = this.activePrompts.get(sessionID)
+        if (active === undefined) throw new Error(`no active OpenCode prompt for session ${sessionID}`)
         return await active.context.requestTool(toolName, input)
       },
     })

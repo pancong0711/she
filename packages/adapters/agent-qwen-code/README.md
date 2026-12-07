@@ -47,6 +47,7 @@ Environment:
 SHE_QWEN_CODE0_SIDECAR_HOST=127.0.0.1
 SHE_QWEN_CODE0_SIDECAR_PORT=4102
 SHE_QWEN_CODE0_SIDECAR_TOKEN=<optional>
+SHE_QWEN_CODE0_SESSION_STATE=/home/agent/.local/state/she/qwen-code0-sessions.json
 QWEN_DAEMON_URL=http://127.0.0.1:4170
 QWEN_DAEMON_TOKEN=<optional bearer token>
 ```
@@ -73,6 +74,7 @@ team_context
 team_list_members
 team_send_message
 team_list_messages
+team_ack_messages
 team_delegate_task
 team_get_task
 team_read_result

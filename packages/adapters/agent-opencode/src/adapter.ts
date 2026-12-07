@@ -465,10 +465,9 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
     }
     const tools = createOpenCodeTeamTools({
       requestTool: async (toolName, input, openCodeSessionID) => {
-        const handler = openCodeSessionID === undefined
-          ? [...this.activeHostRequests.values()][0]
-          : this.activeHostRequests.get(openCodeSessionID)
-        if (handler === undefined) throw new Error('no active OpenCode prompt for host tool request')
+        if (openCodeSessionID === undefined) throw new Error('OpenCode team tool request did not include a session id')
+        const handler = this.activeHostRequests.get(openCodeSessionID)
+        if (handler === undefined) throw new Error(`no active OpenCode prompt for session ${openCodeSessionID}`)
         return await handler(toolName, input)
       },
     })

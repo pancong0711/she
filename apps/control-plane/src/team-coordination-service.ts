@@ -56,7 +56,9 @@ interface SubmitWakeInput {
   readonly title: string
   readonly request: string
   /** Coalesce with an active wake task of the same family for the recipient. */
-  readonly coalescePrefix: string
+  readonly coalescePrefix?: string
+  /** Re-throw wake submit failures so the caller's transaction rolls back. */
+  readonly throwOnSubmitFailure?: boolean
 }
 
 function errorMessage(error: unknown): string {
@@ -95,9 +97,10 @@ export class TeamCoordinationService {
         `message: ${input.text}`,
         '',
         'This wake task was created because a teammate sent you a durable message.',
-        'Call team_list_messages with direction="inbox" before continuing, then act on any pending messages.',
+        'Call team_list_messages with direction="inbox" and unreadOnly=true before continuing, then call team_ack_messages for every message you have processed.',
       ].join('\n'),
       coalescePrefix: 'team-message-wake:',
+      throwOnSubmitFailure: true,
     })
   }
 
@@ -137,7 +140,9 @@ export class TeamCoordinationService {
         'This wake task was created automatically when a delegated child task reached a terminal state.',
         'Call team_read_result with childTaskId to read its artifacts and timeline, then decide the next step.',
       ].join('\n'),
-      coalescePrefix: 'team-child-result:',
+      // Child results are independently correlated facts. Do not coalesce
+      // them: a queued prompt only names one childTaskId, so merging would lose
+      // the second result until a restart-time reconciliation.
     })
   }
 
@@ -169,10 +174,12 @@ export class TeamCoordinationService {
     if (existing !== undefined) {
       return { state: 'already_queued', taskId: existing.id, agentId: input.agentId }
     }
-    const activeWake = (await this.deps.tasks.listByTopic(input.topicId))
-      .find(task => task.agentId === input.agentId
-        && WAKE_COALESCE_STATUSES.has(task.status)
-        && task.idempotencyKey?.startsWith(input.coalescePrefix) === true)
+    const activeWake = input.coalescePrefix === undefined
+      ? undefined
+      : (await this.deps.tasks.listByTopic(input.topicId))
+          .find(task => task.agentId === input.agentId
+            && WAKE_COALESCE_STATUSES.has(task.status)
+            && task.idempotencyKey?.startsWith(input.coalescePrefix!) === true)
     if (activeWake !== undefined) {
       return { state: 'already_queued', taskId: activeWake.id, agentId: input.agentId }
     }
@@ -191,6 +198,7 @@ export class TeamCoordinationService {
         agentId: input.agentId,
       }
     } catch (error) {
+      if (input.throwOnSubmitFailure === true) throw error
       return { state: 'skipped', reason: 'submit_failed', detail: errorMessage(error) }
     }
   }

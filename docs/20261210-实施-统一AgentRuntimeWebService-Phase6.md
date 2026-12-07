@@ -48,8 +48,10 @@ team_send_message
 wake task 的 prompt 明确要求接收方先调用：
 
 ```text
-team_list_messages(direction="inbox")
+team_list_messages(direction="inbox", unreadOnly=true)
 ```
+
+处理完成后调用 `team_ack_messages`，避免重复处理历史消息。
 
 ## 3. Child result auto-injection
 
@@ -69,8 +71,9 @@ worker.runNext -> terminal result
 - 唤醒 `topic.defaultAgentId`，而不是固定 secretary/worker；
 - idempotency key：`team-child-result:<childTaskId>`；
 - 允许 lead 正忙时排队，保证下一个可用 turn 能读取结果；
-- 同一 lead 已有 queued/dispatching child-result wake 时合并；
+- 每个 child result 使用独立 idempotency key，不与其他 child 合并；
 - startup reconciliation 会扫描已终态 child task，补建丢失的 result wake；
+- 2026-12-12 修复补充：消息写入与 wake task 创建在同一 UnitOfWork 内完成；mailbox 增加 unread/ack 语义；
 - wake task prompt 引导 lead 调用 `team_read_result`。
 
 ## 4. Model policy / token-credit guard

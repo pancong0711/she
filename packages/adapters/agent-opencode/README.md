@@ -36,6 +36,7 @@ team_context
 team_list_members
 team_send_message
 team_list_messages
+team_ack_messages
 team_delegate_task
 team_get_task
 team_read_result
@@ -62,6 +63,7 @@ Environment:
 SHE_OPENCODE_SIDECAR_HOST=127.0.0.1
 SHE_OPENCODE_SIDECAR_PORT=4101
 SHE_OPENCODE_SIDECAR_TOKEN=<optional>
+SHE_OPENCODE_SESSION_STATE=/home/agent/.local/state/she/opencode-sessions.json
 OPENCODE_SERVER_URL=http://127.0.0.1:4096
 OPENCODE_SERVER_USERNAME=opencode
 OPENCODE_SERVER_PASSWORD=<runtime secret>

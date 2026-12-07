@@ -201,4 +201,30 @@ describe('TeamToolService', () => {
     }, leadContext) as { messages: readonly unknown[] }
     expect(outbox.messages).toHaveLength(1)
   })
+  it('tracks unread mailbox messages with explicit acknowledgements', async () => {
+    const h = await seedTeam()
+    const leadContext = { ...invocation, agentId: h.lead.id, taskId: 'task-parent' }
+    const workerContext = { ...invocation, agentId: h.worker.id, taskId: 'task-child' }
+    const sent = await h.toolService.handleToolRequest({
+      requestId: 'ack-send', toolName: 'team_send_message',
+      input: { recipientAgentId: h.worker.id, text: 'Ack me.' },
+    }, leadContext) as { message: { messageId: string } }
+    const unread = await h.toolService.handleToolRequest({
+      requestId: 'ack-list-1', toolName: 'team_list_messages', input: { direction: 'inbox', unreadOnly: true },
+    }, workerContext) as { messages: readonly { messageId: string; acked: boolean }[] }
+    expect(unread.messages).toEqual([expect.objectContaining({ messageId: sent.message.messageId, acked: false })])
+    const acked = await h.toolService.handleToolRequest({
+      requestId: 'ack-mark', toolName: 'team_ack_messages', input: { messageIds: [sent.message.messageId] },
+    }, workerContext) as { newlyAcked: readonly string[] }
+    expect(acked.newlyAcked).toEqual([sent.message.messageId])
+    const after = await h.toolService.handleToolRequest({
+      requestId: 'ack-list-2', toolName: 'team_list_messages', input: { direction: 'inbox', unreadOnly: true },
+    }, workerContext) as { messages: readonly unknown[] }
+    expect(after.messages).toHaveLength(0)
+    const all = await h.toolService.handleToolRequest({
+      requestId: 'ack-list-3', toolName: 'team_list_messages', input: { direction: 'inbox' },
+    }, workerContext) as { messages: readonly { messageId: string; acked: boolean }[] }
+    expect(all.messages).toEqual([expect.objectContaining({ messageId: sent.message.messageId, acked: true })])
+  })
+
 })

@@ -133,6 +133,14 @@ function messageOf(event: { readonly event: { readonly payload: unknown } }): Te
   }
 }
 
+function ackOf(event: { readonly event: { readonly payload: unknown } }): { readonly messageId: string; readonly recipientAgentId: string } | undefined {
+  const payload = event.event.payload
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return undefined
+  const record = payload as Record<string, unknown>
+  if (typeof record.messageId !== 'string' || typeof record.recipientAgentId !== 'string') return undefined
+  return { messageId: record.messageId, recipientAgentId: record.recipientAgentId }
+}
+
 export class TeamToolService implements AgentHostToolHandler {
   readonly enabled = true
 
@@ -152,6 +160,8 @@ export class TeamToolService implements AgentHostToolHandler {
         return await this.sendMessage(request.input, context)
       case 'team_list_messages':
         return await this.listMessages(request.input, context)
+      case 'team_ack_messages':
+        return await this.ackMessages(request.input, context)
       case 'team_delegate_task':
         return await this.delegateTask(request.input, context)
       case 'team_get_task':
@@ -283,6 +293,10 @@ export class TeamToolService implements AgentHostToolHandler {
       const teamId = await this.resolveTeamId(input, context)
       await this.requireTeam(teamId)
       await this.requireMember(teamId, context.agentId)
+      const topic = context.topicId === undefined ? undefined : await this.deps.topics.get(context.topicId)
+      if (topic !== undefined && topic.teamId !== teamId) {
+        throw new TeamToolError('forbidden', 'current topic belongs to another team')
+      }
       const recipientAgentId = stringInput(input, 'recipientAgentId')!
       if (recipientAgentId === context.agentId) {
         throw new TeamToolError('invalid_request', 'recipientAgentId must not be the sender')
@@ -294,7 +308,6 @@ export class TeamToolService implements AgentHostToolHandler {
       }
       const messageId = this.deps.ids.next('team-message')
       const createdAt = this.deps.clock.now()
-      const topic = context.topicId === undefined ? undefined : await this.deps.topics.get(context.topicId)
       await this.deps.events.append([{
         eventId: this.deps.ids.next('event'),
         aggregateType: 'team',
@@ -321,27 +334,26 @@ export class TeamToolService implements AgentHostToolHandler {
         text,
         createdAt,
       }
-      return { message, teamId, ...(topic?.id === undefined ? {} : { topicId: topic.id }) }
+      const wake = this.deps.wakeAgent === undefined || topic?.id === undefined
+        ? undefined
+        : await this.deps.wakeAgent({
+            teamId,
+            topicId: topic.id,
+            messageId: message.messageId,
+            senderAgentId: context.agentId,
+            recipientAgentId: message.recipientAgentId,
+            text: message.text,
+          })
+      return { message, teamId, ...(topic?.id === undefined ? {} : { topicId: topic.id }), ...(wake === undefined ? {} : { wake }) }
     })
-    if (this.deps.wakeAgent === undefined || sent.topicId === undefined) {
+    if (sent.wake === undefined) {
       return {
         message: sent.message,
         delivery: 'mailbox',
         note: 'The recipient can read this message with team_list_messages during its next agent turn.',
       }
     }
-    const wake = await this.deps.wakeAgent({
-      teamId: sent.teamId,
-      topicId: sent.topicId,
-      messageId: sent.message.messageId,
-      senderAgentId: context.agentId,
-      recipientAgentId: sent.message.recipientAgentId,
-      text: sent.message.text,
-    }).catch((error: unknown): TeamMessageWakeOutcome => ({
-      state: 'skipped',
-      reason: 'submit_failed',
-      detail: error instanceof Error ? error.message : String(error),
-    }))
+    const wake = sent.wake
     return {
       message: sent.message,
       delivery: wake.state === 'queued' || wake.state === 'already_queued' ? 'mailbox+wake' : 'mailbox',
@@ -361,8 +373,17 @@ export class TeamToolService implements AgentHostToolHandler {
     if (direction !== 'inbox' && direction !== 'outbox' && direction !== 'all') {
       throw new TeamToolError('invalid_request', 'direction must be inbox, outbox or all')
     }
+    const unreadOnly = input.unreadOnly === true
+    if (input.unreadOnly !== undefined && typeof input.unreadOnly !== 'boolean') {
+      throw new TeamToolError('invalid_request', 'unreadOnly must be a boolean')
+    }
     const limit = Math.min(numberInput(input, 'limit') ?? 20, MAX_MESSAGE_PAGE)
-    const stored = await this.deps.events.listByAggregate('team', teamId, 1_000)
+    const stored = await this.deps.events.listByAggregate('team', teamId, 2_000)
+    const acked = new Set(stored.flatMap(event => {
+      if (event.event.type !== 'team.message_ack') return []
+      const ack = ackOf(event)
+      return ack !== undefined && ack.recipientAgentId === context.agentId ? [ack.messageId] : []
+    }))
     const messages = stored
       .filter(event => event.event.type === 'team.message_sent')
       .flatMap(event => {
@@ -371,11 +392,52 @@ export class TeamToolService implements AgentHostToolHandler {
         if (direction === 'inbox' && message.recipientAgentId !== context.agentId) return []
         if (direction === 'outbox' && message.senderAgentId !== context.agentId) return []
         if (direction === 'all' && message.senderAgentId !== context.agentId && message.recipientAgentId !== context.agentId) return []
-        return [message]
+        if (unreadOnly && acked.has(message.messageId)) return []
+        return [{ ...message, acked: acked.has(message.messageId) }]
       })
       .sort((left, right) => right.createdAt - left.createdAt)
       .slice(0, limit)
     return { teamId, messages }
+  }
+
+  private async ackMessages(input: Readonly<Record<string, unknown>>, context: AgentHostToolInvocationContext): Promise<unknown> {
+    return await this.atomic(async () => {
+      const teamId = await this.resolveTeamId(input, context)
+      await this.requireTeam(teamId)
+      await this.requireMember(teamId, context.agentId)
+      const raw = input.messageIds
+      if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_MESSAGE_PAGE) {
+        throw new TeamToolError('invalid_request', `messageIds must contain 1-${MAX_MESSAGE_PAGE} ids`)
+      }
+      const messageIds = [...new Set(raw.flatMap(value => {
+        if (typeof value !== 'string' || value.trim() === '') throw new TeamToolError('invalid_request', 'messageIds must contain non-empty strings')
+        return [value.trim()]
+      }))]
+      const stored = await this.deps.events.listByAggregate('team', teamId, 2_000)
+      const incoming = new Map(stored.flatMap(event => {
+        if (event.event.type !== 'team.message_sent') return []
+        const message = messageOf(event)
+        return message !== undefined && message.recipientAgentId === context.agentId ? [[message.messageId, message] as const] : []
+      }))
+      const alreadyAcked = new Set(stored.flatMap(event => {
+        if (event.event.type !== 'team.message_ack') return []
+        const ack = ackOf(event)
+        return ack !== undefined && ack.recipientAgentId === context.agentId ? [ack.messageId] : []
+      }))
+      const missing = messageIds.filter(messageId => !incoming.has(messageId))
+      if (missing.length > 0) throw new TeamToolError('not_found', `inbox messages not found: ${missing.join(', ')}`)
+      const now = this.deps.clock.now()
+      const pending = messageIds.filter(messageId => !alreadyAcked.has(messageId))
+      await this.deps.events.append(pending.map(messageId => ({
+        eventId: this.deps.ids.next('event'),
+        aggregateType: 'team',
+        aggregateId: teamId,
+        type: 'team.message_ack',
+        occurredAt: now,
+        payload: { teamId, messageId, recipientAgentId: context.agentId, ackedAt: now },
+      })))
+      return { teamId, ackedMessageIds: messageIds, newlyAcked: pending }
+    })
   }
 
   private async delegateTask(input: Readonly<Record<string, unknown>>, context: AgentHostToolInvocationContext): Promise<unknown> {

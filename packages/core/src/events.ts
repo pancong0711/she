@@ -175,6 +175,13 @@ export interface TeamMessageSentPayload {
   readonly text: string
 }
 
+export interface TeamMessageAckPayload {
+  readonly teamId: string
+  readonly messageId: string
+  readonly recipientAgentId: string
+  readonly ackedAt: number
+}
+
 export interface TeamTaskDelegatedPayload {
   readonly teamId: string
   readonly topicId: string
@@ -196,6 +203,7 @@ export type TeamEvent =
   | DomainEvent<'team.created', TeamCreatedPayload>
   | DomainEvent<'team.member_changed', TeamMemberChangedPayload>
   | DomainEvent<'team.message_sent', TeamMessageSentPayload>
+  | DomainEvent<'team.message_ack', TeamMessageAckPayload>
   | DomainEvent<'team.task_delegated', TeamTaskDelegatedPayload>
   | DomainEvent<'topic.active_agent_changed', TopicActiveAgentChangedPayload>
 

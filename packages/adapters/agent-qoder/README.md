@@ -59,6 +59,7 @@ team_context
 team_list_members
 team_send_message
 team_list_messages
+team_ack_messages
 team_delegate_task
 team_get_task
 team_read_result

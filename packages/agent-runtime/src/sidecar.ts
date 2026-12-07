@@ -60,6 +60,7 @@ export interface RuntimeSidecarServerOptions {
 }
 
 interface PendingToolRequest {
+  readonly sessionId: string
   readonly resolve: (result: unknown) => void
   readonly reject: (error: Error & { code?: string }) => void
   readonly timer: ReturnType<typeof setTimeout>
@@ -294,11 +295,18 @@ export class RuntimeSidecarServer {
 
     const toolReplyMatch = pathMatch(/^\/v1\/sessions\/([^/]+)\/tool-requests\/([^/]+)$/, url.pathname)
     if (method === 'POST' && toolReplyMatch !== undefined) {
+      const sessionId = toolReplyMatch[0]!
       const requestId = toolReplyMatch[1]!
       const pending = this.pendingToolRequests.get(requestId)
-      if (pending === undefined) throw Object.assign(new Error(`tool request not found: ${requestId}`), { code: 'not_found' })
+      if (pending === undefined || pending.sessionId !== sessionId) {
+        throw Object.assign(new Error(`tool request not found: ${requestId}`), { code: 'not_found' })
+      }
       const input = await readJson<RuntimeToolReply>(request, this.maxBodyBytes)
       if (typeof input.ok !== 'boolean') throw Object.assign(new Error('tool reply ok must be a boolean'), { code: 'invalid_request' })
+      if (!input.ok && (typeof input.error !== 'object' || input.error === null
+        || typeof input.error.code !== 'string' || typeof input.error.message !== 'string')) {
+        throw Object.assign(new Error('tool reply error must contain string code and message'), { code: 'invalid_request' })
+      }
       this.pendingToolRequests.delete(requestId)
       clearTimeout(pending.timer)
       if (input.ok) pending.resolve(input.result)
@@ -339,49 +347,56 @@ export class RuntimeSidecarServer {
     if (this.activePrompts.has(sessionId)) {
       throw Object.assign(new Error('session already has an active prompt'), { code: 'conflict' })
     }
-    if (await this.backend.getSession(sessionId) === undefined) {
-      throw Object.assign(new Error(`session not found: ${sessionId}`), { code: 'not_found' })
-    }
-    const input = await readJson<RuntimePromptRequest>(request, this.maxBodyBytes)
-    if (typeof input.promptId !== 'string' || input.promptId.trim() === '' || typeof input.text !== 'string') {
-      throw Object.assign(new Error('promptId and text are required'), { code: 'invalid_request' })
-    }
     const controller = new AbortController()
-    this.activePrompts.set(sessionId, { controller })
-    response.writeHead(200, {
-      'content-type': SHE_AGENT_RUNTIME_NDJSON_CONTENT_TYPE,
-      'cache-control': 'no-store',
-      connection: 'keep-alive',
-      'x-she-runtime-protocol': SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
-    })
-    const send = (line: RuntimeStreamLine): void => {
-      response.write(`${JSON.stringify(line)}\n`)
-    }
-    response.once('close', () => {
-      if (!response.writableEnded) controller.abort()
-    })
-    const context: RuntimeBackendPromptContext = {
-      signal: controller.signal,
-      requestTool: async (toolName, toolInput) => await this.requestTool(sessionId, send, toolName, toolInput),
-    }
+    const active: ActivePrompt = { controller }
+    // Reserve the slot before any await so two concurrent POSTs cannot both
+    // pass the has() check and start the same runtime session twice.
+    this.activePrompts.set(sessionId, active)
     try {
-      for await (const event of this.backend.prompt(sessionId, input, context)) {
-        send({ type: 'event', event })
+      if (await this.backend.getSession(sessionId) === undefined) {
+        throw Object.assign(new Error(`session not found: ${sessionId}`), { code: 'not_found' })
       }
-      send({ type: 'end' })
-    } catch (error) {
-      const mapped = asSheError(error)
-      send({ type: 'event', event: { kind: 'error', error: mapped } })
-      send({ type: 'event', event: { kind: 'turn-end', reason: 'error', detail: mapped.message } })
-      send({ type: 'end' })
+      const input = await readJson<RuntimePromptRequest>(request, this.maxBodyBytes)
+      if (typeof input.promptId !== 'string' || input.promptId.trim() === '' || typeof input.text !== 'string') {
+        throw Object.assign(new Error('promptId and text are required'), { code: 'invalid_request' })
+      }
+      response.writeHead(200, {
+        'content-type': SHE_AGENT_RUNTIME_NDJSON_CONTENT_TYPE,
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+        'x-she-runtime-protocol': SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
+      })
+      const send = (line: RuntimeStreamLine): void => {
+        response.write(`${JSON.stringify(line)}\n`)
+      }
+      response.once('close', () => {
+        if (!response.writableEnded) controller.abort()
+      })
+      const context: RuntimeBackendPromptContext = {
+        signal: controller.signal,
+        requestTool: async (toolName, toolInput) => await this.requestTool(sessionId, send, toolName, toolInput),
+      }
+      try {
+        for await (const event of this.backend.prompt(sessionId, input, context)) {
+          send({ type: 'event', event })
+        }
+        send({ type: 'end' })
+      } catch (error) {
+        const mapped = asSheError(error)
+        send({ type: 'event', event: { kind: 'error', error: mapped } })
+        send({ type: 'event', event: { kind: 'turn-end', reason: 'error', detail: mapped.message } })
+        send({ type: 'end' })
+      } finally {
+        for (const [requestId, pending] of this.pendingToolRequests) {
+          if (pending.sessionId !== sessionId) continue
+          clearTimeout(pending.timer)
+          pending.reject(Object.assign(new Error('prompt ended before tool reply'), { code: 'cancelled' }))
+          this.pendingToolRequests.delete(requestId)
+        }
+        response.end()
+      }
     } finally {
-      this.activePrompts.delete(sessionId)
-      for (const [requestId, pending] of this.pendingToolRequests) {
-        clearTimeout(pending.timer)
-        pending.reject(Object.assign(new Error('prompt ended before tool reply'), { code: 'cancelled' }))
-        this.pendingToolRequests.delete(requestId)
-      }
-      response.end()
+      if (this.activePrompts.get(sessionId) === active) this.activePrompts.delete(sessionId)
     }
   }
 
@@ -404,7 +419,7 @@ export class RuntimeSidecarServer {
         this.pendingToolRequests.delete(requestId)
         reject(Object.assign(new Error(`tool request timed out: ${toolName}`), { code: 'timeout' }))
       }, this.toolRequestTimeoutMs)
-      this.pendingToolRequests.set(requestId, { resolve, reject, timer })
+      this.pendingToolRequests.set(requestId, { sessionId, resolve, reject, timer })
       void sessionId
     })
   }

@@ -39,6 +39,7 @@ interface QwenDaemonHarness {
     mcpConfig?: unknown
     mcpServerUrl?: string
     toolResult?: string
+    modelBody?: unknown
   }
 }
 
@@ -56,6 +57,10 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false): Promise
       }
       if (request.method === 'POST' && url === '/session') {
         return json(response, { sessionId: 'qwen-session-1', workspaceCwd: dir, attached: false })
+      }
+      if (request.method === 'POST' && url === '/session/qwen-session-1/model') {
+        state.modelBody = JSON.parse(body)
+        return json(response, { modelId: 'qwen3-coder' })
       }
       if (request.method === 'POST' && url === '/workspace/mcp/servers') {
         const parsed = JSON.parse(body) as { config?: { httpUrl?: unknown } }
@@ -222,4 +227,34 @@ describe('Qwen Code 0 runtime sidecar', () => {
     const report = await runRuntimeConformance(backend, { promptProbe: true })
     expect(report.ok).toBe(true)
   })
+  it('applies the requested model through the Qwen session model endpoint', async () => {
+    const daemon = await startQwenDaemon()
+    const { client } = await startSidecar(daemon)
+    await client.createSession({
+      sessionKey: 'topic-model',
+      workspace: { key: 'workspace', path: daemon.dir },
+      model: { providerId: 'qwen', modelId: 'qwen3-coder' },
+    })
+    expect(daemon.state.modelBody).toEqual({ modelId: 'qwen3-coder', providerId: 'qwen' })
+  })
+
+  it('restores sidecar session metadata after a process restart', async () => {
+    const daemon = await startQwenDaemon()
+    const sessionStatePath = join(daemon.dir, 'qwen-sidecar-sessions.json')
+    const first = new QwenCode0DaemonBackend({ baseUrl: daemon.baseUrl, sessionStatePath })
+    const created = await first.createSession({ sessionKey: 'topic-resume', workspace: { key: 'workspace', path: daemon.dir } })
+    await first.close()
+
+    const restarted = new QwenCode0DaemonBackend({ baseUrl: daemon.baseUrl, sessionStatePath })
+    try {
+      await expect(restarted.resumeSession(created.sessionId)).resolves.toMatchObject({
+        sessionId: created.sessionId,
+        sessionKey: 'topic-resume',
+        workspace: { key: 'workspace', path: daemon.dir },
+      })
+    } finally {
+      await restarted.close()
+    }
+  })
+
 })

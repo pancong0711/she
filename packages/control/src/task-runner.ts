@@ -430,6 +430,15 @@ export class TaskRunner {
     let failure: DomainError | undefined
     let turnEnd: AgentTurnEndEvent | undefined
     let usedTokens = 0
+    let cancelSent = false
+    const requestCancel = (reason: string): void => {
+      if (cancelSent) return
+      cancelSent = true
+      void agent.cancel(session.sessionId, reason).catch(() => undefined)
+    }
+    const onAbort = (): void => { requestCancel('task cancelled') }
+    if (signal?.aborted === true) onAbort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
     try {
       for await (const envelope of agent.prompt({
         promptId: task.id,
@@ -442,6 +451,7 @@ export class TaskRunner {
           agentSessionId: session.sessionId,
           ...(promptMetadata ?? {}),
         },
+        ...(signal === undefined ? {} : { signal }),
       })) {
         events.push(envelope)
         if (
@@ -477,6 +487,7 @@ export class TaskRunner {
               message: `task token budget exceeded: ${String(usedTokens)} > ${String(maxCreditsPerTask)}`,
               retryable: false,
             }
+            cancelSent = true
             await agent.cancel(session.sessionId, 'task token budget exceeded').catch(() => undefined)
             break
           }
@@ -492,6 +503,8 @@ export class TaskRunner {
       }
     } catch (error) {
       failure = toDomainError(error)
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
     }
     return { events, failure, turnEnd }
   }

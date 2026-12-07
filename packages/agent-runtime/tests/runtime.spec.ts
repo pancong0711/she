@@ -98,6 +98,38 @@ class FakeBackend implements RuntimeBackend {
   }
 }
 
+function deferred<T = void>(): { readonly promise: Promise<T>; readonly resolve: (value: T | PromiseLike<T>) => void } {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  const promise = new Promise<T>(resolvePromise => { resolve = resolvePromise })
+  return { promise, resolve }
+}
+
+class ConcurrentToolBackend extends FakeBackend {
+  readonly firstStarted = deferred()
+  readonly releaseFirst = deferred()
+
+  override async *prompt(sessionId: string, input: RuntimePromptRequest, context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent> {
+    if (input.promptId === 'prompt-a') {
+      this.firstStarted.resolve()
+      await this.releaseFirst.promise
+      yield { kind: 'turn-end', reason: 'completed' }
+      return
+    }
+    if (input.promptId === 'prompt-b') {
+      try {
+        const value = await context.requestTool('team_context', {})
+        yield { kind: 'text-delta', text: `tool-ok:${JSON.stringify(value)}` }
+      } catch (error) {
+        yield { kind: 'text-delta', text: `tool-error:${error instanceof Error ? error.message : String(error)}` }
+      }
+      yield { kind: 'turn-end', reason: 'completed' }
+      return
+    }
+    yield { kind: 'turn-end', reason: 'completed' }
+    void sessionId
+  }
+}
+
 async function harness(): Promise<{ backend: FakeBackend; server: RuntimeSidecarServer; client: RuntimeHttpClient; endpoint: string }> {
   const backend = new FakeBackend()
   const server = new RuntimeSidecarServer({ backend, bearerToken: 'secret', toolRequestTimeoutMs: 5_000 })
@@ -198,4 +230,57 @@ describe('SHE Agent Runtime protocol v1', () => {
     expect(report.ok).toBe(true)
     expect(report.checks.map(item => item.id)).toContain('prompt.stream')
   })
+  it('keeps pending tool requests isolated when another session prompt ends', async () => {
+    const backend = new ConcurrentToolBackend()
+    const server = new RuntimeSidecarServer({ backend, toolRequestTimeoutMs: 5_000 })
+    const started = await server.start('127.0.0.1', 0)
+    const client = new RuntimeHttpClient({ baseUrl: started.endpoint })
+    try {
+      const first = await client.createSession({ sessionKey: 'first', workspace: { key: 'workspace', path: '/workspace' } })
+      const second = await client.createSession({ sessionKey: 'second', workspace: { key: 'workspace', path: '/workspace' } })
+      const firstRead = (async () => {
+        for await (const line of client.prompt(first.sessionId, { promptId: 'prompt-a', text: 'a' })) void line
+      })()
+      await backend.firstStarted.promise
+      const secondEvents: AgentEvent[] = []
+      for await (const line of client.prompt(second.sessionId, { promptId: 'prompt-b', text: 'b' })) {
+        if (line.type === 'tool-request') {
+          backend.releaseFirst.resolve()
+          await client.replyToolRequest(second.sessionId, line.request.requestId, { ok: true, result: {} })
+        }
+        if (line.type === 'event') secondEvents.push(line.event)
+      }
+      await firstRead
+      expect(secondEvents).toContainEqual({ kind: 'text-delta', text: 'tool-ok:{}' })
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('rejects a malformed tool reply without losing the pending request', async () => {
+    const backend = new ConcurrentToolBackend()
+    const server = new RuntimeSidecarServer({ backend, toolRequestTimeoutMs: 5_000 })
+    const started = await server.start('127.0.0.1', 0)
+    const client = new RuntimeHttpClient({ baseUrl: started.endpoint })
+    try {
+      const session = await client.createSession({ sessionKey: 'malformed', workspace: { key: 'workspace', path: '/workspace' } })
+      const events: AgentEvent[] = []
+      for await (const line of client.prompt(session.sessionId, { promptId: 'prompt-b', text: 'b' })) {
+        if (line.type === 'tool-request') {
+          const malformed = await fetch(`${started.endpoint}/v1/sessions/${encodeURIComponent(session.sessionId)}/tool-requests/${encodeURIComponent(line.request.requestId)}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ok: false }),
+          })
+          expect(malformed.status).toBe(400)
+          await client.replyToolRequest(session.sessionId, line.request.requestId, { ok: true, result: { recovered: true } })
+        }
+        if (line.type === 'event') events.push(line.event)
+      }
+      expect(events).toContainEqual({ kind: 'text-delta', text: 'tool-ok:{"recovered":true}' })
+    } finally {
+      await server.close()
+    }
+  })
+
 })

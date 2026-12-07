@@ -47,11 +47,25 @@ export function createOpenCodeTeamTools(context: {
         properties: {
           teamId: { type: 'string' },
           direction: { type: 'string', enum: ['inbox', 'outbox', 'all'] },
+          unreadOnly: { type: 'boolean' },
           limit: { type: 'number', minimum: 1, maximum: 50 },
         },
         additionalProperties: false,
       },
       handler: async (args, toolContext) => await invoke('team_list_messages', args, toolContext.sessionID),
+    },
+    {
+      name: 'team_ack_messages',
+      description: 'Mark processed inbox messages as read for this agent.',
+      inputSchema: {
+        properties: {
+          teamId: { type: 'string' },
+          messageIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50 },
+        },
+        required: ['messageIds'],
+        additionalProperties: false,
+      },
+      handler: async (args, toolContext) => await invoke('team_ack_messages', args, toolContext.sessionID),
     },
     {
       name: 'team_delegate_task',

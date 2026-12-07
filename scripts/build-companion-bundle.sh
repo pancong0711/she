@@ -22,6 +22,10 @@ mkdir -p "$STAGE/apps/companion" "$STAGE/apps/pwa" "$STAGE/apps/feishu-gateway" 
 cp apps/companion/*.mjs apps/companion/package.json "$STAGE/apps/companion/"
 cp apps/feishu-gateway/dist/main.cjs "$STAGE/apps/feishu-gateway/main.cjs"
 cp -a apps/pwa/dist "$STAGE/apps/pwa/dist"
+# Never embed the dev channel's archives/manifests inside the companion
+# bundle. Vite copies public/dev into dist/dev; including that directory would
+# make each dev bundle recursively contain the previous release asset.
+rm -rf "$STAGE/apps/pwa/dist/dev"
 cp scripts/bootstrap-user.sh scripts/bootstrap-user.ps1 scripts/install-core-bundle.sh "$STAGE/scripts/"
 cp scripts/install-companion.sh scripts/install-companion.ps1 "$STAGE/scripts/"
 cp LICENSE README.md "$STAGE/"
@@ -52,9 +56,6 @@ if [ "$RELEASE_CHANNEL" = "dev" ]; then
   cp "$OUT_DIR/companion-release-manifest.json" "$ROOT/apps/pwa/dist/dev/companion-release-manifest.json"
   cp "$ARCHIVE" "$ROOT/apps/pwa/dist/dev/$(basename "$ARCHIVE")"
   cp "$OUT_DIR/she-launcher.mjs" "$ROOT/apps/pwa/dist/dev/she-launcher.mjs"
-  cp "$OUT_DIR/companion-release-manifest.json" "$STAGE/apps/pwa/dist/dev/companion-release-manifest.json"
-  cp "$ARCHIVE" "$STAGE/apps/pwa/dist/dev/$(basename "$ARCHIVE")"
-  cp "$OUT_DIR/she-launcher.mjs" "$STAGE/apps/pwa/dist/dev/she-launcher.mjs"
 else
   cp "$OUT_DIR/companion-release-manifest.json" "$ROOT/apps/pwa/public/companion-release-manifest.json"
   cp "$ARCHIVE" "$ROOT/apps/pwa/public/$(basename "$ARCHIVE")"

@@ -65,9 +65,11 @@ export class TaskWorker {
 
   async stop(): Promise<void> {
     this.controller.abort()
+    // Active TaskRunner prompts only observe per-task signals. Cancel them
+    // before waiting, otherwise shutdown can block for the full agent timeout.
+    this.options.cancellations?.cancelAll()
     await Promise.all(this.loopPromises.map(promise => promise.catch(() => undefined)))
     this.loopPromises = []
-    this.options.cancellations?.cancelAll()
     this.activeTaskIds.clear()
     this.state = 'stopped'
     this.updatedAt = Date.now()

@@ -14,6 +14,7 @@ import {
   TopicManagementService,
 } from '@she/control'
 import { makeCapabilitySet } from '@she/protocol'
+import { TaskCancellationRegistry } from '../src/task-cancellation.js'
 import { TaskWorker } from '../src/worker.js'
 
 // The worker test only needs the structural AgentAdapter surface.
@@ -32,9 +33,20 @@ class GatedAgent {
   async resumeSession(sessionId: string) {
     return { adapterId: 'fake', sessionId, sessionKey: sessionId, workspace: { key: 'workspace' }, createdAt: Date.now() }
   }
-  async *prompt(input: { text: string }) {
+  async *prompt(input: { text: string; signal?: AbortSignal }) {
     this.started.push(input.text)
-    await new Promise<void>(resolvePromise => this.releasers.set(input.text, resolvePromise))
+    let aborted = false
+    await new Promise<void>(resolvePromise => {
+      this.releasers.set(input.text, resolvePromise)
+      input.signal?.addEventListener('abort', () => {
+        aborted = true
+        resolvePromise()
+      }, { once: true })
+    })
+    if (aborted) {
+      yield { eventId: `${input.text}-cancelled`, sessionId: 'x', sequence: 1, emittedAt: Date.now(), event: { kind: 'turn-end', reason: 'cancelled' as const } }
+      return
+    }
     yield { eventId: `${input.text}-1`, sessionId: 'x', sequence: 1, emittedAt: Date.now(), event: { kind: 'text-delta', text: `${input.text}-done` } }
     yield { eventId: `${input.text}-2`, sessionId: 'x', sequence: 2, emittedAt: Date.now(), event: { kind: 'turn-end', reason: 'completed' } }
   }
@@ -113,4 +125,40 @@ describe('TaskWorker concurrency', () => {
       await worker.stop()
     }
   })
+  it('cancels active task signals before waiting during stop', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const topics = new InMemoryTopicRepository()
+    const tasks = new InMemoryTaskRepository()
+    const artifacts = new InMemoryArtifactRepository()
+    const requests = new InMemoryTaskRequestStore()
+    const events = new InMemoryEventStore()
+    const leases = new InMemoryLeaseRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const bindings = new InMemoryConversationBindingRepository()
+    const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases }
+    const commands = new TaskService(deps)
+    const management = new TopicManagementService({ ...deps, bindings, sessions })
+    const topic = await management.createTopic({ title: 'Stop', workspaceKey: 'workspace', defaultAgentId: 'agent-fake' })
+    const session = await management.createSession(topic.id, { agentId: 'agent-fake', externalSessionId: 'ext-stop' })
+    await commands.submit({ topicId: topic.id, request: 'blocking', agentId: 'agent-fake', agentSessionId: session.id, sessionMode: 'reuse' })
+    const agent = new GatedAgent()
+    const cancellations = new TaskCancellationRegistry()
+    const worker = new TaskWorker({
+      deps: { ...deps, sessions },
+      resolveAgent: async () => ({ agent: agent as never, agentId: 'agent-fake', workspaceKey: 'workspace', workspacePath: '/workspace' }),
+      workspacePath: '/workspace',
+      pollIntervalMs: 10,
+      concurrency: 1,
+      cancellations,
+    })
+    worker.start()
+    await waitFor(() => agent.started.length === 1)
+    await expect(Promise.race([
+      worker.stop().then(() => 'stopped'),
+      new Promise<string>(resolvePromise => setTimeout(() => resolvePromise('timeout'), 1_000)),
+    ])).resolves.toBe('stopped')
+    expect(cancellations.size).toBe(0)
+  })
+
 })

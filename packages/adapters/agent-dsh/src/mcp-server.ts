@@ -8,6 +8,7 @@ export type DshTeamToolName =
   | 'team_list_members'
   | 'team_send_message'
   | 'team_list_messages'
+  | 'team_ack_messages'
   | 'team_delegate_task'
   | 'team_get_task'
   | 'team_read_result'
@@ -52,8 +53,22 @@ const TOOLS: readonly ToolDefinition[] = [
       properties: {
         teamId: { type: 'string' },
         direction: { type: 'string', enum: ['inbox', 'outbox', 'all'] },
+        unreadOnly: { type: 'boolean' },
         limit: { type: 'number', minimum: 1, maximum: 50 },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_ack_messages',
+    description: 'Mark processed inbox messages as read for this agent.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        teamId: { type: 'string' },
+        messageIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50 },
+      },
+      required: ['messageIds'],
       additionalProperties: false,
     },
   },

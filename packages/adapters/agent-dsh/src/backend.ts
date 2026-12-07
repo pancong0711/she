@@ -310,6 +310,7 @@ export class DshAcpBackend implements RuntimeBackend {
   private stderrBuffer = ''
   private mcpServerUrl: string | undefined
   private exitDetail: string | undefined
+  private promptTail: Promise<void> = Promise.resolve()
 
   constructor(options: DshAcpBackendOptions = {}) {
     this.options = options
@@ -318,6 +319,15 @@ export class DshAcpBackend implements RuntimeBackend {
     this.controlTimeoutMs = options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS
     this.closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS
     this.mcpServerUrl = options.mcpServerUrl
+  }
+
+  private async acquirePromptLock(): Promise<() => void> {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const previous = this.promptTail
+    this.promptTail = previous.then(() => gate)
+    await previous
+    return release
   }
 
   capabilities(): RuntimeCapabilities {
@@ -454,54 +464,62 @@ export class DshAcpBackend implements RuntimeBackend {
   }
 
   async *prompt(sessionId: string, input: RuntimePromptRequest, context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent> {
-    const session = this.sessions.get(sessionId)
-    if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
-    if (session.activePrompt !== undefined) throw sheError('conflict', 'session already has an active prompt')
-    await this.ensureStarted()
-    const queue = new AgentEventQueue()
-    const active: ActivePrompt = { input, context, queue, cancelSent: false }
-    session.activePrompt = active
-    session.lastActivityAt = this.now()
-    this.activePrompts.set(sessionId, active)
-    const onAbort = (): void => { void this.cancel(sessionId, 'prompt was cancelled by the caller') }
-    context.signal.addEventListener('abort', onAbort, { once: true })
-    if (context.signal.aborted) onAbort()
-    const prompt = this.request('session/prompt', {
-      sessionId,
-      prompt: [{ type: 'text', text: input.text }],
-    }, this.promptTimeoutMs)
-    void prompt.then(result => {
-      const record = objectValue(result)
-      const ending = mapStopReason(record?.stopReason)
-      if (ending.reason === 'error') {
-        queue.push({ kind: 'error', error: sheError('unavailable', ending.detail ?? 'dsh prompt failed', { retryable: false }) })
-      }
-      queue.push({
-        kind: 'turn-end',
-        reason: ending.reason,
-        ...(ending.detail === undefined
-          ? (ending.reason === 'cancelled' && active.cancelSent ? { detail: 'prompt was cancelled by the caller' } : {})
-          : { detail: ending.detail }),
-      })
-    }).catch(error => {
-      if (active.cancelSent) {
-        queue.push({ kind: 'turn-end', reason: 'cancelled', detail: 'prompt was cancelled by the caller' })
-        return
-      }
-      const mapped = this.toError(error)
-      queue.push({ kind: 'error', error: mapped })
-      queue.push({ kind: 'turn-end', reason: 'error', detail: mapped.message })
-    }).finally(() => queue.close())
+    // dsh's ACP MCP bridge does not carry a session id in host tool calls.
+    // Keep exactly one active prompt per sidecar so the ambient tool context
+    // can never be attributed to another agent/topic.
+    const release = await this.acquirePromptLock()
     try {
-      for await (const event of queue) {
-        session.lastActivityAt = this.now()
-        yield event
+      const session = this.sessions.get(sessionId)
+      if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
+      if (session.activePrompt !== undefined) throw sheError('conflict', 'session already has an active prompt')
+      await this.ensureStarted()
+      const queue = new AgentEventQueue()
+      const active: ActivePrompt = { input, context, queue, cancelSent: false }
+      session.activePrompt = active
+      session.lastActivityAt = this.now()
+      this.activePrompts.set(sessionId, active)
+      const onAbort = (): void => { void this.cancel(sessionId, 'prompt was cancelled by the caller') }
+      context.signal.addEventListener('abort', onAbort, { once: true })
+      if (context.signal.aborted) onAbort()
+      const prompt = this.request('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'text', text: input.text }],
+      }, this.promptTimeoutMs)
+      void prompt.then(result => {
+        const record = objectValue(result)
+        const ending = mapStopReason(record?.stopReason)
+        if (ending.reason === 'error') {
+          queue.push({ kind: 'error', error: sheError('unavailable', ending.detail ?? 'dsh prompt failed', { retryable: false }) })
+        }
+        queue.push({
+          kind: 'turn-end',
+          reason: ending.reason,
+          ...(ending.detail === undefined
+            ? (ending.reason === 'cancelled' && active.cancelSent ? { detail: 'prompt was cancelled by the caller' } : {})
+            : { detail: ending.detail }),
+        })
+      }).catch(error => {
+        if (active.cancelSent) {
+          queue.push({ kind: 'turn-end', reason: 'cancelled', detail: 'prompt was cancelled by the caller' })
+          return
+        }
+        const mapped = this.toError(error)
+        queue.push({ kind: 'error', error: mapped })
+        queue.push({ kind: 'turn-end', reason: 'error', detail: mapped.message })
+      }).finally(() => queue.close())
+      try {
+        for await (const event of queue) {
+          session.lastActivityAt = this.now()
+          yield event
+        }
+      } finally {
+        context.signal.removeEventListener('abort', onAbort)
+        session.activePrompt = undefined
+        this.activePrompts.delete(sessionId)
+        this.cancelPendingInteractions(sessionId)
       }
     } finally {
-      context.signal.removeEventListener('abort', onAbort)
-      session.activePrompt = undefined
-      this.activePrompts.delete(sessionId)
-      this.cancelPendingInteractions(sessionId)
+      release()
     }
   }
 
@@ -558,9 +576,11 @@ export class DshAcpBackend implements RuntimeBackend {
 
   /** Route an MCP tool call from the dsh process into the active host prompt context. */
   async callTeamTool(toolName: string, input: Readonly<Record<string, unknown>>): Promise<unknown> {
-    const active = [...this.activePrompts.values()].at(-1)
-    if (active === undefined) throw sheError('conflict', 'no active dsh prompt for host tool request')
-    return await active.context.requestTool(toolName, input)
+    const active = [...this.activePrompts.values()]
+    if (active.length !== 1 || active[0] === undefined) {
+      throw sheError('conflict', 'dsh team tool request is ambiguous: exactly one active prompt is required')
+    }
+    return await active[0].context.requestTool(toolName, input)
   }
 
   private mcpServers(): readonly Record<string, unknown>[] {

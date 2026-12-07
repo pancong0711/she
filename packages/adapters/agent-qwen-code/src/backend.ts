@@ -1,5 +1,6 @@
 /** Qwen Code 0.x daemon backend implementing the shared SHE Agent Runtime backend contract. */
 
+import { RuntimeSessionStore } from '@she/agent-runtime'
 import type { RuntimeBackend, RuntimeBackendPromptContext } from '@she/agent-runtime/sidecar'
 import type {
   RuntimeCapabilities,
@@ -52,6 +53,12 @@ export interface QwenCode0DaemonBackendOptions {
   /** Local MCP endpoint that exposes SHE team tools. */
   readonly mcpServerUrl?: string
   readonly enableTeamTools?: boolean
+  /** Non-secret sidecar session metadata used to recover after a restart. */
+  readonly sessionStatePath?: string
+}
+
+interface PersistedQwenSession {
+  readonly view: RuntimeSessionView
 }
 
 const PROMPT_TIMEOUT_MS = 30 * 60_000
@@ -159,15 +166,37 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   private readonly options: QwenCode0DaemonBackendOptions
   private readonly sessions = new Map<string, SessionRecord>()
   private readonly activePrompts = new Map<string, RuntimeBackendPromptContext>()
+  private readonly sessionStore: RuntimeSessionStore<PersistedQwenSession>
   private mcpServerUrl: string | undefined
   private readonly now: () => number
   private readonly promptTimeoutMs: number
+  private promptTail: Promise<void> = Promise.resolve()
 
   constructor(options: QwenCode0DaemonBackendOptions) {
     this.options = { ...options, baseUrl: options.baseUrl.replace(/\/+$/, '') }
     this.now = options.now ?? Date.now
     this.promptTimeoutMs = options.promptTimeoutMs ?? PROMPT_TIMEOUT_MS
     this.mcpServerUrl = options.mcpServerUrl
+    this.sessionStore = new RuntimeSessionStore(options.sessionStatePath)
+  }
+
+  private async acquirePromptLock(): Promise<() => void> {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const previous = this.promptTail
+    this.promptTail = previous.then(() => gate)
+    await previous
+    return release
+  }
+
+  private async restoreSession(sessionId: string): Promise<SessionRecord | undefined> {
+    const local = this.sessions.get(sessionId)
+    if (local !== undefined) return local
+    const persisted = await this.sessionStore.get(sessionId)
+    if (persisted === undefined) return undefined
+    const restored: SessionRecord = { view: persisted.view }
+    this.sessions.set(sessionId, restored)
+    return restored
   }
 
   private headers(contentType = false): Record<string, string> {
@@ -223,6 +252,7 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
         'events.replay',
         'interaction.permission',
         'models.list',
+        'models.prompt-override',
         ...(this.options.enableTeamTools === false || this.mcpServerUrl === undefined ? [] : ['tools.host-mediated'] as const),
       ],
     }
@@ -281,6 +311,17 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
     })
     const sessionId = stringValue(body.sessionId)
     if (sessionId === undefined) throw sheError('unavailable', 'Qwen daemon session response has no sessionId')
+    if (input.model !== undefined) {
+      try {
+        await this.json(`/session/${encodeURIComponent(sessionId)}/model`, {
+          method: 'POST',
+          body: JSON.stringify({ modelId: input.model.modelId, providerId: input.model.providerId }),
+        })
+      } catch (error) {
+        await this.json(`/session/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }).catch(() => undefined)
+        throw error
+      }
+    }
     const view: RuntimeSessionView = {
       sessionId,
       sessionKey: input.sessionKey,
@@ -289,7 +330,9 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       createdAt: this.now(),
       ...(input.model === undefined ? {} : { model: input.model }),
     }
-    this.sessions.set(sessionId, { view })
+    const record: SessionRecord = { view }
+    this.sessions.set(sessionId, record)
+    await this.sessionStore.set(sessionId, { view })
     if (this.options.enableTeamTools !== false && this.mcpServerUrl !== undefined) {
       await this.json('/workspace/mcp/servers', {
         method: 'POST',
@@ -300,7 +343,7 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   }
 
   async getSession(sessionId: string): Promise<RuntimeSessionView | undefined> {
-    const local = this.sessions.get(sessionId)
+    const local = await this.restoreSession(sessionId)
     if (local === undefined) return undefined
     try {
       const status = await this.json<Record<string, unknown>>(`/session/${encodeURIComponent(sessionId)}/status`)
@@ -315,7 +358,7 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   }
 
   async resumeSession(sessionId: string): Promise<RuntimeSessionView> {
-    const local = this.sessions.get(sessionId)
+    const local = await this.restoreSession(sessionId)
     if (local === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
     await this.json(`/session/${encodeURIComponent(sessionId)}/load`, {
       method: 'POST',
@@ -329,47 +372,56 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       if ((error as { code?: string }).code !== 'not_found') throw error
     })
     this.sessions.delete(sessionId)
+    await this.sessionStore.delete(sessionId)
   }
 
   async *prompt(sessionId: string, input: RuntimePromptRequest, context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent> {
-    const session = this.sessions.get(sessionId)
-    if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
-    if (session.activePromptId !== undefined) throw sheError('conflict', 'session already has an active prompt')
-    const abort = new AbortController()
-    session.activeAbort = abort
-    this.activePrompts.set(sessionId, context)
-    const onAbort = (): void => { abort.abort() }
-    context.signal.addEventListener('abort', onAbort, { once: true })
+    // Qwen's workspace-level MCP bridge has no per-session routing metadata.
+    // Serialize prompts so a team tool call always belongs to the only active
+    // prompt instead of leaking into another session's agent/topic context.
+    const release = await this.acquirePromptLock()
     try {
-      const admitted = await this.json<{ readonly promptId?: unknown; readonly lastEventId?: unknown }>(
-        `/session/${encodeURIComponent(sessionId)}/prompt`,
-        {
-          method: 'POST',
-          signal: abort.signal,
-          body: JSON.stringify({
-            prompt: [{ type: 'text', text: input.text }],
-            ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
-          }),
-        },
-      )
-      const promptId = stringValue(admitted.promptId)
-      if (promptId === undefined) throw sheError('unavailable', 'Qwen daemon prompt response has no promptId')
-      session.activePromptId = promptId
-      const lastEventId = numberValue(admitted.lastEventId) ?? 0
-      yield* this.streamPrompt(session, promptId, lastEventId, abort.signal)
-    } catch (error) {
-      if (abort.signal.aborted) {
-        yield { kind: 'turn-end', reason: 'cancelled', detail: 'prompt was cancelled by the caller' }
-        return
+      const session = await this.restoreSession(sessionId)
+      if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
+      if (session.activePromptId !== undefined) throw sheError('conflict', 'session already has an active prompt')
+      const abort = new AbortController()
+      session.activeAbort = abort
+      this.activePrompts.set(sessionId, context)
+      const onAbort = (): void => { abort.abort() }
+      context.signal.addEventListener('abort', onAbort, { once: true })
+      try {
+        const admitted = await this.json<{ readonly promptId?: unknown; readonly lastEventId?: unknown }>(
+          `/session/${encodeURIComponent(sessionId)}/prompt`,
+          {
+            method: 'POST',
+            signal: abort.signal,
+            body: JSON.stringify({
+              prompt: [{ type: 'text', text: input.text }],
+              ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+            }),
+          },
+        )
+        const promptId = stringValue(admitted.promptId)
+        if (promptId === undefined) throw sheError('unavailable', 'Qwen daemon prompt response has no promptId')
+        session.activePromptId = promptId
+        const lastEventId = numberValue(admitted.lastEventId) ?? 0
+        yield* this.streamPrompt(session, promptId, lastEventId, abort.signal)
+      } catch (error) {
+        if (abort.signal.aborted) {
+          yield { kind: 'turn-end', reason: 'cancelled', detail: 'prompt was cancelled by the caller' }
+          return
+        }
+        const mapped = this.toError(error)
+        yield { kind: 'error', error: mapped }
+        yield { kind: 'turn-end', reason: 'error', detail: mapped.message }
+      } finally {
+        this.activePrompts.delete(sessionId)
+        context.signal.removeEventListener('abort', onAbort)
+        session.activePromptId = undefined
+        session.activeAbort = undefined
       }
-      const mapped = this.toError(error)
-      yield { kind: 'error', error: mapped }
-      yield { kind: 'turn-end', reason: 'error', detail: mapped.message }
     } finally {
-      this.activePrompts.delete(sessionId)
-      context.signal.removeEventListener('abort', onAbort)
-      session.activePromptId = undefined
-      session.activeAbort = undefined
+      release()
     }
   }
 
@@ -505,9 +557,11 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
 
   /** Route a Qwen-hosted MCP tool call into the active host prompt context. */
   async callTeamTool(toolName: string, input: Readonly<Record<string, unknown>>): Promise<unknown> {
-    const active = [...this.activePrompts.values()].at(-1)
-    if (active === undefined) throw sheError('conflict', 'no active Qwen prompt for host tool request')
-    return await active.requestTool(toolName, input)
+    const active = [...this.activePrompts.values()]
+    if (active.length !== 1 || active[0] === undefined) {
+      throw sheError('conflict', 'Qwen team tool request is ambiguous: exactly one active prompt is required')
+    }
+    return await active[0].requestTool(toolName, input)
   }
 
   private toError(error: unknown): SheError {
