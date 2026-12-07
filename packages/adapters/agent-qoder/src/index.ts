@@ -1,4 +1,6 @@
 export * from './adapter.js'
+export * from './backend.js'
+export * from './runtime-sidecar.js'
 export * from './client.js'
 export * from './protocol.js'
 export * from './server.js'

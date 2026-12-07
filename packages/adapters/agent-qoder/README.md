@@ -13,8 +13,21 @@ SHE control plane
        -> /workspace
 ```
 
-`qoderclicn` does not ship an HTTP server. This package adds a thin bridge over
-the official Agent SDK. It does not modify or reverse-engineer the Qoder CLI.
+`qoderclicn` does not ship an HTTP server. This package adds a sidecar bridge over
+the official Agent SDK and exposes the shared **SHE Agent Runtime Protocol v1**.
+It does not modify or reverse-engineer the Qoder CLI.
+
+The production entrypoint is `QoderRuntimeSidecar`:
+
+```text
+QoderSdkBackend
+  + @she/agent-runtime RuntimeSidecarServer
+  -> she-agent-runtime.v1 over HTTP/NDJSON
+```
+
+The legacy `QoderBridgeServer`/`QoderAgentAdapter` exports remain temporarily for
+compatibility and migration tests, but new host integrations should use
+`RuntimeHttpAdapter` from `@she/agent-runtime`.
 
 ## Classification
 
@@ -55,43 +68,40 @@ team_cancel_child_task
 This is a Qoder-specific bridge capability. OpenCode and dsh currently do not
 receive these MCP tools.
 
-## Bridge endpoints
+## Runtime endpoints (she-agent-runtime.v1)
 
 ```text
-GET    /health
+GET    /v1/health
+GET    /v1/capabilities
 GET    /v1/models
-GET    /v1/sessions
 POST   /v1/sessions
 GET    /v1/sessions/:id
-GET    /v1/sessions/:id/messages?after=<sequence>
+POST   /v1/sessions/:id/resume
+DELETE /v1/sessions/:id
 POST   /v1/sessions/:id/prompt             # application/x-ndjson stream
 POST   /v1/sessions/:id/cancel
-POST   /v1/sessions/:id/interactions/:id   # allow/deny permission callback
-POST   /v1/sessions/:id/tool-requests/:id  # host reply to a Team MCP tool call
-DELETE /v1/sessions/:id?deleteTranscript=true
+POST   /v1/sessions/:id/interactions/:id
+POST   /v1/sessions/:id/tool-requests/:id
 ```
 
-The prompt stream emits raw SDK messages, permission requests and a terminal
-marker:
+The prompt stream uses the shared protocol:
 
 ```json
-{"type":"sdk","message":{...}}
-{"type":"permission-request","interactionId":"...","toolName":"Bash","input":{...}}
-{"type":"bridge-end"}
+{"type":"event","event":{"kind":"text-delta","text":"..."}}
+{"type":"event","event":{"kind":"interaction-request","interactionId":"...","title":"...","fields":[]}}
+{"type":"tool-request","request":{"requestId":"...","toolName":"team_context","input":{},"expiresAt":0}}
+{"type":"event","event":{"kind":"turn-end","reason":"completed"}}
+{"type":"end"}
 ```
 
-SDK `canUseTool` callbacks can be bridged to SHE `interaction-request` events,
-but this is **disabled by default**. An in-sandbox bridge is reachable by the
-agent through loopback, so it cannot safely serve as the final approval
-authority. Enable `QODER_BRIDGE_ENABLE_INTERACTIVE_PERMISSIONS=true` only for
-trusted tests or when the bridge is moved behind a sidecar/peer-credential
-boundary. The host reply shape is `{"decision":"allow"}` or
-`{"decision":"deny","message":"..."}`.
+SDK `canUseTool` callbacks are bridged as `interaction-request` events. This is
+still **disabled by default**. Enable
+`QODER_BRIDGE_ENABLE_INTERACTIVE_PERMISSIONS=true` only for trusted tests or
+when the sidecar is behind a trusted peer-credential boundary.
 
-Session messages are retained in bridge memory (bounded) for diagnostics and
-reconnect; Qoder's own transcript remains in the sandbox home.
-
-The SHE adapter maps those messages into `AgentEvent` envelopes.
+Session state is held by `QoderSdkBackend`; Qoder's own transcript remains in
+the sandbox home. The shared host client maps protocol events into
+`AgentEvent` envelopes.
 
 ## Auth env
 

@@ -1,7 +1,8 @@
 /** Qoder CN sandbox runtime (in-sandbox SDK bridge + custom sandbox-native auth). */
 
 import { request as httpRequest } from 'node:http'
-import { QoderAgentAdapter } from '@she/agent-qoder'
+import { RuntimeHttpAdapter, RuntimeHttpClient } from '@she/agent-runtime'
+import { SHE_AGENT_RUNTIME_PROTOCOL_VERSION } from '@she/agent-runtime/protocol'
 import type { AgentAdapter } from '@she/agent-sdk'
 import type {
   AgentDiagnosticCheckView,
@@ -84,6 +85,7 @@ export const QODER_CAPABILITIES = [
   'agent.event.stream',
   'agent.status',
   'agent.health',
+  'agent.interaction.reply',
 ] as const
 
 export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
@@ -115,28 +117,29 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
     return { baseUrl: endpoint.replace(/\/+$/, '') }
   }
 
-  private async request(sandbox: SandboxView, path: string, timeoutMs: number): Promise<Response> {
-    const transport = this.transport(sandbox)
-    const fetchImpl = transport.fetchImpl ?? fetch
-    return await fetchImpl(`${transport.baseUrl}${path}`, {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
-      redirect: 'error',
-    })
-  }
-
   async health(context: SandboxDriverContext): Promise<SandboxDriverHealth> {
     const { sandbox } = context
     if (sandbox.status !== 'running') return { ok: false, detail: `sandbox is ${sandbox.status}`, checkedAt: Date.now() }
     try {
-      const response = await this.request(sandbox, sandbox.agentRuntime?.healthPath ?? '/health', 3_000)
-      if (!response.ok) return { ok: false, detail: `Qoder bridge HTTP ${String(response.status)}`, checkedAt: Date.now() }
-      const body = await response.json() as { ok?: unknown; bridgeVersion?: unknown; detail?: unknown }
-      if (body.ok !== true) return { ok: false, detail: 'Qoder bridge health check failed', checkedAt: Date.now() }
+      const transport = this.transport(sandbox)
+      const client = new RuntimeHttpClient({
+        baseUrl: transport.baseUrl,
+        ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
+        timeoutMs: 3_000,
+      })
+      const health = await client.health()
+      if (!health.ok) return { ok: false, detail: 'Qoder runtime sidecar health check failed', checkedAt: Date.now() }
+      if (health.protocolVersion !== SHE_AGENT_RUNTIME_PROTOCOL_VERSION) {
+        return {
+          ok: false,
+          detail: `Qoder runtime sidecar protocol ${health.protocolVersion} is not compatible with ${SHE_AGENT_RUNTIME_PROTOCOL_VERSION}`,
+          checkedAt: Date.now(),
+        }
+      }
       return {
         ok: true,
-        ...(typeof body.bridgeVersion === 'string' ? { version: body.bridgeVersion } : {}),
-        ...(typeof body.detail === 'string' ? { detail: body.detail } : {}),
+        ...(health.version === undefined ? {} : { version: health.version }),
+        ...(health.detail === undefined ? {} : { detail: health.detail }),
         checkedAt: Date.now(),
       }
     } catch (error) {
@@ -146,10 +149,9 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
 
   async createAdapter(context: SandboxDriverContext): Promise<AgentAdapter> {
     const transport = this.transport(context.sandbox)
-    return new QoderAgentAdapter({
+    return new RuntimeHttpAdapter({
       baseUrl: transport.baseUrl,
       ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
-      ...(context.model === undefined ? {} : { defaultModel: context.model }),
       ...(context.agentId === undefined ? {} : { agentId: context.agentId }),
       ...(context.hostTools === undefined ? {} : { hostTools: context.hostTools }),
     })
@@ -185,11 +187,11 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
     if (health.ok) {
       try {
         const transport = this.transport(context.sandbox)
-        const adapter = new QoderAgentAdapter({
+        const client = new RuntimeHttpClient({
           baseUrl: transport.baseUrl,
           ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
         })
-        models = await adapter.listModels()
+        models = await client.listModels()
         checks.push({
           id: 'models',
           status: models.length > 0 ? 'ok' : 'warn',
@@ -214,7 +216,8 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
       supportsModelOverride: true,
       info: {
         adapter: 'qoder',
-        runtime: 'sdk-http-bridge',
+        runtime: 'she-runtime-sidecar',
+        protocolVersion: SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
         authBoundary: 'sandbox-native-account',
         ...(health.version === undefined ? {} : { version: health.version }),
       },

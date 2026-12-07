@@ -376,10 +376,12 @@ describe('AgentRuntimeManager custom sandbox-native classification', () => {
     await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
     const server = createServer((request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' })
-      if (request.url === '/health') {
-        response.end(JSON.stringify({ ok: true, bridgeVersion: '0.1.0', sdkLoaded: true }))
+      if (request.url === '/v1/health' || request.url === '/health') {
+        response.end(JSON.stringify({ ok: true, value: { ok: true, adapterId: 'qoder', version: '0.1.0', protocolVersion: 'she-agent-runtime.v1', checkedAt: 1 } }))
+      } else if (request.url === '/v1/models') {
+        response.end(JSON.stringify({ ok: true, value: [] }))
       } else {
-        response.end(JSON.stringify({ ok: true }))
+        response.end(JSON.stringify({ ok: true, value: null }))
       }
     })
     await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
@@ -424,7 +426,7 @@ describe('AgentRuntimeManager custom sandbox-native classification', () => {
       },
     })
     const diagnostics = await manager.diagnostics('sandbox:sbx-qoder:qoder')
-    expect(diagnostics?.info).toMatchObject({ adapter: 'qoder', runtime: 'sdk-http-bridge', authBoundary: 'sandbox-native-account' })
+    expect(diagnostics?.info).toMatchObject({ adapter: 'qoder', runtime: 'she-runtime-sidecar', authBoundary: 'sandbox-native-account', protocolVersion: 'she-agent-runtime.v1' })
     expect(diagnostics?.checks.find(check => check.id === 'trust')).toMatchObject({ status: 'warn' })
   })
 })

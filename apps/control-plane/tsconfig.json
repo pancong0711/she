@@ -36,6 +36,9 @@
       "path": "../../packages/adapters/agent-qoder"
     },
     {
+      "path": "../../packages/agent-runtime"
+    },
+    {
       "path": "../../packages/credential-store"
     },
     {

@@ -37,7 +37,7 @@ interface SessionState {
   qoderSessionId?: string
 }
 
-interface MappingState {
+export interface QoderMappingState {
   readonly seenText: Set<string>
   readonly toolNames: Map<string, string>
   sawTerminal: boolean
@@ -71,7 +71,7 @@ function toolResultPart(record: Record<string, unknown>): boolean {
 }
 
 /** Map one raw Qoder SDK message into zero or more SHE events. */
-export function mapQoderSdkMessage(message: unknown, state: MappingState): readonly AgentEvent[] {
+export function mapQoderSdkMessage(message: unknown, state: QoderMappingState): readonly AgentEvent[] {
   const record = objectValue(message)
   if (record === undefined) return []
   const sessionId = stringValue(record.session_id)
@@ -164,7 +164,7 @@ export function mapQoderSdkMessage(message: unknown, state: MappingState): reado
   return []
 }
 
-function createMappingState(): MappingState {
+export function createQoderMappingState(): QoderMappingState {
   return { seenText: new Set(), toolNames: new Map(), sawTerminal: false, sawText: false }
 }
 
@@ -324,7 +324,7 @@ export class QoderAgentAdapter implements AgentAdapter {
       return
     }
     state.status = 'busy'
-    const mapping = createMappingState()
+    const mapping = createQoderMappingState()
     const timeout = AbortSignal.timeout(this.promptTimeoutMs)
     const signal = input.signal === undefined ? timeout : AbortSignal.any([input.signal, timeout])
     try {

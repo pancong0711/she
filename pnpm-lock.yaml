@@ -50,6 +50,9 @@ importers:
       '@she/agent-qoder':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-qoder
+      '@she/agent-runtime':
+        specifier: workspace:*
+        version: link:../../packages/agent-runtime
       '@she/agent-qwen-code':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-qwen-code
@@ -137,6 +140,9 @@ importers:
 
   packages/adapters/agent-qoder:
     dependencies:
+      '@she/agent-runtime':
+        specifier: workspace:*
+        version: link:../../agent-runtime
       '@she/agent-sdk':
         specifier: workspace:*
         version: link:../../agent-sdk

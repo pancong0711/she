@@ -28,6 +28,7 @@
     "she-qoder-bridge": "./dist/bin.js"
   },
   "dependencies": {
+    "@she/agent-runtime": "workspace:*",
     "@she/agent-sdk": "workspace:*",
     "@she/protocol": "workspace:*",
     "zod": "^4.6.7"

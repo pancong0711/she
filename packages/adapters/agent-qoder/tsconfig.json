@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../agent-runtime"
+    },
+    {
       "path": "../../protocol"
     },
     {
