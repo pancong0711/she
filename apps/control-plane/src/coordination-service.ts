@@ -48,7 +48,10 @@ function directionAllowed(senderRole: 'secretary' | 'worker', recipientRole: 'se
 export class CoordinationService {
   constructor(private readonly deps: CoordinationServiceDeps) {}
 
-  async send(input: SendCoordinationRequest): Promise<SendCoordinationResult> {
+  async send(
+    input: SendCoordinationRequest,
+    options: { readonly allowAllSkipped?: boolean } = {},
+  ): Promise<SendCoordinationResult> {
     const requestId = input.requestId?.trim() ?? ''
     if (requestId === '') throw new TopicManagementError('invalid_request', 'requestId is required')
     const senderAgentId = input.senderAgentId?.trim() ?? ''
@@ -92,6 +95,31 @@ export class CoordinationService {
     if (input.target.kind === 'group' && input.target.groupId.trim() !== group.id) {
       throw new TopicManagementError('invalid_request', 'target groupId must match the top-level groupId')
     }
+    const replyToMessageId = input.replyToMessageId?.trim() || undefined
+    const requestedThreadId = input.threadId?.trim() || undefined
+    let parent: CommunicationMessage | undefined
+    if (replyToMessageId !== undefined) {
+      if (input.target.kind !== 'agent') {
+        throw new TopicManagementError('invalid_request', 'coordination replies require a direct agent target')
+      }
+      parent = await this.deps.communications.get(replyToMessageId)
+      if (parent === undefined) throw new TopicManagementError('not_found', `coordination parent message not found: ${replyToMessageId}`)
+      if (parent.recipient.agentId !== senderAgentId) {
+        throw new TopicManagementError('conflict', 'only the original recipient can reply to a coordination message')
+      }
+      if (parent.recipient.groupId !== groupId) {
+        throw new TopicManagementError('conflict', 'coordination reply parent belongs to another team group')
+      }
+      if (parent.sender.agentId === undefined || input.target.agentId.trim() !== parent.sender.agentId) {
+        throw new TopicManagementError('conflict', 'coordination reply must target the original sender')
+      }
+      if (parent.correlation.threadId !== undefined && requestedThreadId !== undefined && parent.correlation.threadId !== requestedThreadId) {
+        throw new TopicManagementError('conflict', 'coordination reply threadId does not match the parent thread')
+      }
+    }
+    const threadId = parent === undefined
+      ? (requestedThreadId ?? `coordination:${requestId}`)
+      : (parent.correlation.threadId ?? requestedThreadId ?? `coordination:${parent.id}`)
     const targets = await this.resolveTargets(input, members, sender, senderRole, effectiveTopicId)
     if (targets.length === 0) throw new TopicManagementError('conflict', 'no eligible recipient for coordination')
     const messages: CommunicationMessage[] = []
@@ -126,7 +154,8 @@ export class CoordinationService {
           groupId,
         },
         correlation: {
-          threadId: `group:${groupId}`,
+          threadId,
+          ...(parent === undefined ? {} : { parentMessageId: parent.id }),
           ...(effectiveTopicId === undefined ? {} : { topicId: effectiveTopicId }),
           ...(input.taskId === undefined || input.taskId.trim() === '' ? {} : { taskId: input.taskId.trim() }),
         },
@@ -152,11 +181,15 @@ export class CoordinationService {
           senderAgentId,
           ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
           ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
+          ...(message.correlation.threadId === undefined ? {} : { threadId: message.correlation.threadId }),
+          ...(message.correlation.parentMessageId === undefined ? {} : { parentMessageId: message.correlation.parentMessageId }),
         },
       }])
       messages.push(message)
     }
-    if (messages.length === 0) throw new TopicManagementError('conflict', 'all coordination recipients have no active session')
+    if (messages.length === 0 && options.allowAllSkipped !== true) {
+      throw new TopicManagementError('conflict', 'all coordination recipients have no active session')
+    }
     return { messages: messages.map(communicationView), skipped }
   }
 

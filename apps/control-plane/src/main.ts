@@ -18,6 +18,7 @@ import { AgentGroupService } from './agent-group-service.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
 import { CoordinationService } from './coordination-service.js'
+import { TeamToolService } from './team-tool-service.js'
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
@@ -336,6 +337,21 @@ async function main(): Promise<void> {
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
   })
+  const teamToolService = new TeamToolService({
+    clock,
+    ids,
+    groups: store.agentGroups,
+    sessions: store.agentSessions,
+    communications: store.communications,
+    coordinations: coordinationService,
+    events: store.events,
+    getAgent: agentId => agentRuntime.get(agentId),
+  })
+  agentRuntime.setTeamToolHandler(async request => await teamToolService.execute(
+    request.toolName,
+    request.actor,
+    request.input,
+  ))
   const workerDataLifecycle = new WorkerDataLifecycleService({
     clock,
     ids,

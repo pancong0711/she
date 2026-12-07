@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -197,6 +197,17 @@ export interface WorkerGrantChangedPayload {
   readonly enabled: boolean
 }
 
+export interface TeamToolInvokedPayload {
+  readonly requestId: string
+  readonly toolName: string
+  readonly actorAgentId: string
+  readonly teamId?: string
+  readonly ok: boolean
+  readonly messageIds?: readonly string[]
+  readonly errorCode?: string
+  readonly error?: string
+}
+
 export interface WorkerDataLeaseEventPayload {
   readonly leaseId: string
   readonly taskId: string
@@ -240,6 +251,9 @@ export type AgentGroupEvent =
 export type WorkerGrantEvent =
   | DomainEvent<'worker_grant.changed', WorkerGrantChangedPayload>
   | DomainEvent<'worker_grant.revoked', WorkerGrantChangedPayload>
+export type TeamToolEvent =
+  | DomainEvent<'team_tool.invoked', TeamToolInvokedPayload>
+  | DomainEvent<'team_tool.failed', TeamToolInvokedPayload>
 export type WorkerDataEvent =
   | DomainEvent<'worker_data.sealed', WorkerDataLeaseEventPayload>
   | DomainEvent<'worker_data.cleaned', WorkerDataLeaseEventPayload>
@@ -248,7 +262,7 @@ export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]

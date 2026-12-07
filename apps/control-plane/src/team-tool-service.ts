@@ -1,0 +1,415 @@
+/** Actor-scoped Team communication tools exposed to agent runtimes over MCP. */
+
+import type {
+  AgentGroup,
+  AgentGroupMember,
+  AgentGroupRepository,
+  AgentSessionRepository,
+  Clock,
+  CommunicationMessage,
+  CommunicationRepository,
+  EventStore,
+  IdGenerator,
+} from '@she/core'
+import { TopicManagementError } from '@she/control'
+import type {
+  AgentInstanceView,
+  CommunicationMessageDetailView,
+  CommunicationMessageView,
+  TeamToolActorContext,
+  TeamToolContextView,
+  TeamToolListMembersInput,
+  TeamToolListMembersResult,
+  TeamToolListMessagesInput,
+  TeamToolListMessagesResult,
+  TeamToolMemberView,
+  TeamToolMessageDetailView,
+  TeamToolMessageView,
+  TeamToolName,
+  TeamToolRecipient,
+  TeamToolReplyMessageInput,
+  TeamToolRole,
+  TeamToolSendMessageInput,
+  TeamToolSendMessageResult,
+} from '@she/protocol'
+import { communicationDetailView, communicationView } from './communication-view.js'
+import type { CoordinationService } from './coordination-service.js'
+
+export interface TeamToolServiceDeps {
+  readonly clock: Clock
+  readonly ids: IdGenerator
+  readonly groups: AgentGroupRepository
+  readonly sessions: AgentSessionRepository
+  readonly communications: CommunicationRepository
+  readonly coordinations: CoordinationService
+  readonly events: EventStore
+  readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+}
+
+interface TeamMembership {
+  readonly group: AgentGroup
+  readonly members: readonly AgentGroupMember[]
+  readonly actorRole: TeamToolRole
+}
+
+function actorRole(agent: AgentInstanceView): TeamToolRole {
+  if (agent.agentRole === 'secretary') return 'secretary'
+  if (agent.agentRole === 'worker') return 'worker'
+  throw new TopicManagementError('conflict', `agent ${agent.id} has no valid team role`)
+}
+
+function directionAllowed(senderRole: TeamToolRole, recipientRole: TeamToolRole): boolean {
+  return !(senderRole === 'worker' && recipientRole === 'worker')
+}
+
+function text(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new TopicManagementError('invalid_request', `${field} is required`)
+  }
+  return value.trim()
+}
+
+function optionalText(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') throw new TopicManagementError('invalid_request', `${field} must be a string`)
+  return value.trim() || undefined
+}
+
+function record(value: unknown, field: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TopicManagementError('invalid_request', `${field} must be an object`)
+  }
+  return value as Record<string, unknown>
+}
+
+function recipientOf(value: unknown): TeamToolRecipient {
+  const input = record(value, 'recipient')
+  if (input.kind === 'agent') {
+    return { kind: 'agent', agentId: text(input.agentId, 'recipient.agentId') }
+  }
+  if (input.kind === 'workers') return { kind: 'workers' }
+  throw new TopicManagementError('invalid_request', 'recipient.kind must be agent or workers')
+}
+
+function messageSummary(message: CommunicationMessage): string {
+  if (message.payload.type === 'text') return message.payload.text.slice(0, 500)
+  if (message.payload.type === 'task-report') return message.payload.summary.slice(0, 500)
+  return JSON.stringify(message.payload.json).slice(0, 500)
+}
+
+export class TeamToolService {
+  constructor(private readonly deps: TeamToolServiceDeps) {}
+
+  async execute(name: TeamToolName, actor: TeamToolActorContext, input: unknown): Promise<unknown> {
+    let teamId: string | undefined
+    try {
+      const result = await this.dispatch(name, actor, input)
+      if (typeof result === 'object' && result !== null && 'teamId' in result && typeof result.teamId === 'string') {
+        teamId = result.teamId
+      } else if (typeof input === 'object' && input !== null && 'teamId' in input && typeof input.teamId === 'string') {
+        teamId = input.teamId
+      } else if (typeof result === 'object' && result !== null && 'messages' in result && Array.isArray(result.messages)) {
+        const first = result.messages.find(item => typeof item === 'object' && item !== null && 'recipientGroupId' in item)
+        if (first !== undefined && typeof first === 'object' && first !== null && 'recipientGroupId' in first && typeof first.recipientGroupId === 'string') {
+          teamId = first.recipientGroupId
+        }
+      }
+      await this.appendToolEvent(actor, name, teamId, true, result)
+      return result
+    } catch (error) {
+      const mapped = error instanceof TopicManagementError
+        ? error
+        : new TopicManagementError('conflict', error instanceof Error ? error.message : String(error))
+      await this.appendToolEvent(actor, name, teamId, false, undefined, mapped.code, mapped.message).catch(() => undefined)
+      throw mapped
+    }
+  }
+
+  private async dispatch(name: TeamToolName, actor: TeamToolActorContext, input: unknown): Promise<unknown> {
+    if (name === 'team_context') return await this.context(actor)
+    if (name === 'team_list_members') return await this.listMembers(actor, this.parseListMembers(input))
+    if (name === 'team_send_message') return await this.sendMessage(actor, this.parseSendMessage(input))
+    if (name === 'team_reply_message') return await this.replyMessage(actor, this.parseReplyMessage(input))
+    if (name === 'team_list_messages') return await this.listMessages(actor, this.parseListMessages(input))
+    if (name === 'team_get_message') return await this.getMessage(actor, text(record(input, 'input').messageId, 'messageId'))
+    throw new TopicManagementError('invalid_request', `unknown team tool: ${name}`)
+  }
+
+  private parseListMembers(input: unknown): TeamToolListMembersInput {
+    const raw = input === undefined || input === null ? {} : record(input, 'input')
+    return { ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }) }
+  }
+
+  private parseSendMessage(input: unknown): TeamToolSendMessageInput {
+    const raw = record(input, 'input')
+    const kind = raw.kind
+    if (kind !== 'coordination.request' && kind !== 'coordination.response' && kind !== 'coordination.notice') {
+      throw new TopicManagementError('invalid_request', 'kind must be coordination.request, coordination.response or coordination.notice')
+    }
+    return {
+      teamId: text(raw.teamId, 'teamId'),
+      recipient: recipientOf(raw.recipient),
+      kind,
+      text: text(raw.text, 'text'),
+      ...(optionalText(raw.replyToMessageId, 'replyToMessageId') === undefined
+        ? {}
+        : { replyToMessageId: optionalText(raw.replyToMessageId, 'replyToMessageId') as string }),
+    }
+  }
+
+  private parseReplyMessage(input: unknown): TeamToolReplyMessageInput {
+    const raw = record(input, 'input')
+    const kind = raw.kind
+    if (kind !== undefined && kind !== 'coordination.request' && kind !== 'coordination.response' && kind !== 'coordination.notice') {
+      throw new TopicManagementError('invalid_request', 'invalid coordination kind')
+    }
+    return {
+      messageId: text(raw.messageId, 'messageId'),
+      text: text(raw.text, 'text'),
+      ...(kind === undefined ? {} : { kind }),
+    }
+  }
+
+  private parseListMessages(input: unknown): TeamToolListMessagesInput {
+    const raw = record(input, 'input')
+    const direction = raw.direction
+    if (direction !== undefined && direction !== 'inbox' && direction !== 'outbox' && direction !== 'all') {
+      throw new TopicManagementError('invalid_request', 'direction must be inbox, outbox or all')
+    }
+    const limit = raw.limit === undefined ? 20 : raw.limit
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50) {
+      throw new TopicManagementError('invalid_request', 'limit must be between 1 and 50')
+    }
+    return {
+      teamId: text(raw.teamId, 'teamId'),
+      ...(direction === undefined ? {} : { direction }),
+      ...(optionalText(raw.state, 'state') === undefined ? {} : { state: optionalText(raw.state, 'state') as string }),
+      ...(optionalText(raw.threadId, 'threadId') === undefined ? {} : { threadId: optionalText(raw.threadId, 'threadId') as string }),
+      limit,
+    }
+  }
+
+  async context(actor: TeamToolActorContext): Promise<TeamToolContextView> {
+    const agent = await this.requireActor(actor)
+    const role = actorRole(agent)
+    const teams = (await this.deps.groups.listGroupsForAgent(actor.agentId))
+      .filter(group => group.kind === 'team' && group.enabled)
+    const result: Array<TeamToolContextView['teams'][number]> = []
+    for (const group of teams) {
+      const membership = await this.membership(actor, group.id)
+      const members = await Promise.all(membership.members.map(async member => ({ member, agent: await this.deps.getAgent(member.agentId) })))
+      const secretary = members.find(item => item.agent?.agentRole === 'secretary')?.member.agentId
+      result.push({
+        teamId: group.id,
+        name: group.name,
+        role: membership.actorRole,
+        ...(secretary === undefined ? {} : { secretaryAgentId: secretary }),
+        ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
+        memberCount: membership.members.length,
+        allowedActions: membership.actorRole === 'secretary'
+          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message']
+          : ['send_to_secretary', 'reply_message', 'list_messages', 'get_message'],
+      })
+    }
+    return {
+      self: { agentId: agent.id, displayName: agent.displayName, role },
+      teams: result,
+    }
+  }
+
+  async listMembers(actor: TeamToolActorContext, input: TeamToolListMembersInput = {}): Promise<TeamToolListMembersResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    const membership = await this.membership(actor, teamId)
+    const members: TeamToolMemberView[] = []
+    for (const member of membership.members) {
+      const agent = await this.deps.getAgent(member.agentId)
+      if (agent === undefined) continue
+      const sessions = await this.deps.sessions.listByAgent(member.agentId)
+      members.push({
+        agentId: agent.id,
+        displayName: agent.displayName,
+        role: actorRole(agent),
+        enabled: agent.enabled,
+        online: agent.enabled && agent.health !== 'unhealthy',
+        hasActiveSession: sessions.some(session => session.state !== 'closed'),
+      })
+    }
+    return { teamId, members }
+  }
+
+  async sendMessage(actor: TeamToolActorContext, input: TeamToolSendMessageInput): Promise<TeamToolSendMessageResult> {
+    const membership = await this.membership(actor, input.teamId)
+    const targets = await this.resolveRecipients(membership, actor.agentId, input.recipient)
+    const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
+    const senderSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
+    const messages: CommunicationMessageView[] = []
+    const skipped: TeamToolSendMessageResult['skipped'][number][] = []
+    for (const target of targets) {
+      const result = await this.deps.coordinations.send({
+        requestId: actor.requestId,
+        senderAgentId: actor.agentId,
+        ...(senderSessionId === undefined ? {} : { senderSessionId }),
+        groupId: membership.group.id,
+        target: { kind: 'agent', agentId: target.id },
+        kind: input.kind,
+        text: input.text,
+        ...(membership.group.topicId === undefined ? {} : { topicId: membership.group.topicId }),
+        ...(input.replyToMessageId === undefined ? {} : { replyToMessageId: input.replyToMessageId }),
+      }, { allowAllSkipped: true })
+      messages.push(...result.messages)
+      skipped.push(...result.skipped)
+    }
+    return { messages, skipped }
+  }
+
+  async replyMessage(actor: TeamToolActorContext, input: TeamToolReplyMessageInput): Promise<TeamToolSendMessageResult> {
+    const parent = await this.deps.communications.get(input.messageId)
+    if (parent === undefined) throw new TopicManagementError('not_found', `coordination message not found: ${input.messageId}`)
+    if (parent.recipient.agentId !== actor.agentId) {
+      throw new TopicManagementError('conflict', 'only the original recipient can reply to a coordination message')
+    }
+    const teamId = parent.recipient.groupId
+    if (teamId === undefined) throw new TopicManagementError('conflict', 'coordination message has no TeamGroup scope')
+    const senderAgentId = parent.sender.agentId
+    if (senderAgentId === undefined) throw new TopicManagementError('conflict', 'coordination parent has no sender agent')
+    const kind = input.kind ?? (parent.kind === 'coordination.request' ? 'coordination.response' : 'coordination.notice')
+    return await this.sendMessage(actor, {
+      teamId,
+      recipient: { kind: 'agent', agentId: senderAgentId },
+      kind,
+      text: input.text,
+      replyToMessageId: parent.id,
+    })
+  }
+
+  async listMessages(actor: TeamToolActorContext, input: TeamToolListMessagesInput): Promise<TeamToolListMessagesResult> {
+    await this.membership(actor, input.teamId)
+    const rows = await this.deps.communications.list({ recipientGroupId: input.teamId, limit: 500 })
+    const messages = rows
+      .filter(message => message.sender.agentId === actor.agentId || message.recipient.agentId === actor.agentId)
+      .filter(message => input.direction === undefined || input.direction === 'all'
+        || (input.direction === 'inbox' ? message.recipient.agentId === actor.agentId : message.sender.agentId === actor.agentId))
+      .filter(message => input.state === undefined || message.state === input.state)
+      .filter(message => input.threadId === undefined || message.correlation.threadId === input.threadId)
+      .sort((left, right) => right.createdAt - left.createdAt)
+      .slice(0, input.limit ?? 20)
+      .map(message => ({
+        id: message.id,
+        teamId: input.teamId,
+        kind: message.kind,
+        state: message.state,
+        priority: message.priority,
+        ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
+        ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
+        ...(message.correlation.threadId === undefined ? {} : { threadId: message.correlation.threadId }),
+        ...(message.correlation.parentMessageId === undefined ? {} : { parentMessageId: message.correlation.parentMessageId }),
+        summary: messageSummary(message),
+        attempt: message.attempt,
+        ...(message.lastError === undefined ? {} : { lastError: message.lastError }),
+        createdAt: message.createdAt,
+      } satisfies TeamToolMessageView))
+    return { teamId: input.teamId, messages }
+  }
+
+  async getMessage(actor: TeamToolActorContext, messageId: string): Promise<TeamToolMessageDetailView> {
+    const message = await this.deps.communications.get(messageId)
+    if (message === undefined) throw new TopicManagementError('not_found', `communication not found: ${messageId}`)
+    if (message.sender.agentId !== actor.agentId && message.recipient.agentId !== actor.agentId) {
+      throw new TopicManagementError('conflict', 'communication is not visible to this agent')
+    }
+    const teamId = message.recipient.groupId
+    if (teamId === undefined) throw new TopicManagementError('conflict', 'communication has no TeamGroup scope')
+    await this.membership(actor, teamId)
+    return { ...communicationDetailView(message), teamId }
+  }
+
+  private async requireActor(actor: TeamToolActorContext): Promise<AgentInstanceView> {
+    const agent = await this.deps.getAgent(actor.agentId)
+    if (agent === undefined || !agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${actor.agentId}`)
+    actorRole(agent)
+    return agent
+  }
+
+  private async membership(actor: TeamToolActorContext, teamId: string): Promise<TeamMembership> {
+    const agent = await this.requireActor(actor)
+    const group = await this.deps.groups.get(teamId)
+    if (group === undefined) throw new TopicManagementError('not_found', `team group not found: ${teamId}`)
+    if (group.kind !== 'team') throw new TopicManagementError('conflict', `group is not a team group: ${teamId}`)
+    if (!group.enabled) throw new TopicManagementError('conflict', `team group is disabled: ${teamId}`)
+    const members = (await this.deps.groups.listMembers(teamId)).filter(member => member.enabled)
+    if (!members.some(member => member.agentId === actor.agentId)) {
+      throw new TopicManagementError('conflict', `agent is not a member of team group ${teamId}`)
+    }
+    return { group, members, actorRole: actorRole(agent) }
+  }
+
+  private async resolveTeamId(actor: TeamToolActorContext, requested: string | undefined): Promise<string> {
+    if (requested !== undefined) {
+      await this.membership(actor, requested)
+      return requested
+    }
+    const teams = (await this.deps.groups.listGroupsForAgent(actor.agentId)).filter(group => group.kind === 'team' && group.enabled)
+    if (teams.length === 0) throw new TopicManagementError('conflict', 'agent does not belong to an enabled team group')
+    if (teams.length > 1) throw new TopicManagementError('invalid_request', 'teamId is required when the agent belongs to multiple teams')
+    return teams[0]!.id
+  }
+
+  private async resolveRecipients(membership: TeamMembership, actorAgentId: string, recipient: TeamToolRecipient): Promise<readonly AgentInstanceView[]> {
+    if (recipient.kind === 'agent') {
+      if (recipient.agentId === actorAgentId) {
+        throw new TopicManagementError('conflict', 'cannot send coordination to self')
+      }
+      const member = membership.members.find(item => item.agentId === recipient.agentId)
+      if (member === undefined) throw new TopicManagementError('conflict', 'recipient is not a member of the same team group')
+      const target = await this.deps.getAgent(recipient.agentId)
+      if (target === undefined || !target.enabled) throw new TopicManagementError('conflict', `recipient agent is unavailable: ${recipient.agentId}`)
+      if (!directionAllowed(membership.actorRole, actorRole(target))) {
+        throw new TopicManagementError('conflict', 'worker-to-worker coordination is not allowed')
+      }
+      return [target]
+    }
+    if (membership.actorRole !== 'secretary') {
+      throw new TopicManagementError('conflict', 'only a secretary can send to all workers')
+    }
+    const workers: AgentInstanceView[] = []
+    for (const member of membership.members) {
+      const target = await this.deps.getAgent(member.agentId)
+      if (target === undefined || !target.enabled) continue
+      if (target.agentRole !== 'worker') continue
+      workers.push(target)
+    }
+    if (workers.length === 0) throw new TopicManagementError('conflict', 'team has no enabled workers')
+    return workers
+  }
+
+  private async appendToolEvent(
+    actor: TeamToolActorContext,
+    toolName: TeamToolName,
+    teamId: string | undefined,
+    ok: boolean,
+    result: unknown,
+    errorCode?: string,
+    error?: string,
+  ): Promise<void> {
+    const messageIds = typeof result === 'object' && result !== null && 'messages' in result && Array.isArray(result.messages)
+      ? result.messages.flatMap(item => typeof item === 'object' && item !== null && 'id' in item && typeof item.id === 'string' ? [item.id] : [])
+      : typeof result === 'object' && result !== null && 'id' in result && typeof result.id === 'string' ? [result.id] : []
+    await this.deps.events.append([{
+      eventId: this.deps.ids.next('event'),
+      aggregateType: 'team_tool',
+      aggregateId: actor.requestId,
+      type: ok ? 'team_tool.invoked' : 'team_tool.failed',
+      occurredAt: this.deps.clock.now(),
+      payload: {
+        requestId: actor.requestId,
+        toolName,
+        actorAgentId: actor.agentId,
+        ...(teamId === undefined ? {} : { teamId }),
+        ok,
+        ...(messageIds.length === 0 ? {} : { messageIds }),
+        ...(errorCode === undefined ? {} : { errorCode }),
+        ...(error === undefined ? {} : { error }),
+      },
+    }])
+  }
+}

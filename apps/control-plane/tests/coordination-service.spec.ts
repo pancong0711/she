@@ -85,7 +85,7 @@ describe('CoordinationService', () => {
       deliveryClass: 'inbox',
       sender: { agentId: workerA.id, role: 'worker' },
       recipient: { agentId: secretary.id, sessionId: 'session-secretary-a', role: 'secretary', groupId: 'team-alpha' },
-      correlation: { topicId: 'topic-1', threadId: 'group:team-alpha' },
+      correlation: { topicId: 'topic-1', threadId: 'coordination:req-worker-question' },
     }])
     expect((await events.readAfter(null)).events.some(item => item.event.type === 'communication.enqueued')).toBe(true)
   })
@@ -159,7 +159,7 @@ describe('CoordinationService', () => {
     expect(result.messages).toHaveLength(1)
     const rows = await communications.list({ recipientAgentId: workerA.id, limit: 10 })
     expect(rows[0]).toMatchObject({
-      correlation: { topicId: 'topic-1', threadId: 'group:team-alpha' },
+      correlation: { topicId: 'topic-1', threadId: 'coordination:req-topic-fallback' },
       recipient: { sessionId: 'session-worker-a' },
     })
     await expect(service.send({
@@ -170,6 +170,77 @@ describe('CoordinationService', () => {
       kind: 'coordination.notice',
       text: 'wrong topic',
       topicId: 'topic-2',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('threads replies to the original sender and enforces reply scope', async () => {
+    const { service, communications } = await setup()
+    const request = await service.send({
+      requestId: 'req-thread-root',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.request',
+      text: 'Please report status.',
+    })
+    const parentId = request.messages[0]?.id
+    expect(parentId).toBeDefined()
+    const parent = await communications.get(parentId!)
+    expect(parent?.correlation.threadId).toBe('coordination:req-thread-root')
+
+    const reply = await service.send({
+      requestId: 'req-thread-reply',
+      senderAgentId: workerA.id,
+      senderSessionId: 'session-worker-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: secretary.id },
+      kind: 'coordination.response',
+      text: 'Status is green.',
+      replyToMessageId: parentId,
+    })
+    expect(reply.messages[0]).toMatchObject({
+      parentMessageId: parentId,
+      threadId: 'coordination:req-thread-root',
+      senderAgentId: workerA.id,
+      recipientAgentId: secretary.id,
+    })
+    const storedReply = await communications.get(reply.messages[0]!.id)
+    expect(storedReply).toMatchObject({
+      correlation: {
+        threadId: 'coordination:req-thread-root',
+        parentMessageId: parentId,
+      },
+    })
+
+    await expect(service.send({
+      requestId: 'req-thread-wrong-sender',
+      senderAgentId: secretary.id,
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.notice',
+      text: 'not the original recipient',
+      replyToMessageId: parentId,
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    await expect(service.send({
+      requestId: 'req-thread-wrong-target',
+      senderAgentId: workerA.id,
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerB.id },
+      kind: 'coordination.notice',
+      text: 'wrong target',
+      replyToMessageId: parentId,
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    await expect(service.send({
+      requestId: 'req-thread-group-target',
+      senderAgentId: workerA.id,
+      groupId: 'team-alpha',
+      target: { kind: 'group', groupId: 'team-alpha' },
+      kind: 'coordination.notice',
+      text: 'group reply',
+      replyToMessageId: parentId,
     })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 

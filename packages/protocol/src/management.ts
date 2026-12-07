@@ -202,6 +202,8 @@ export interface CommunicationMessageView {
   readonly senderAgentId?: string
   readonly recipientAgentId?: string
   readonly recipientGroupId?: string
+  readonly threadId?: string
+  readonly parentMessageId?: string
   readonly summary?: string
   readonly attempt: number
   readonly lastError?: string
@@ -477,6 +479,10 @@ export interface SendCoordinationRequest {
   readonly priority?: 'normal' | 'high' | 'urgent'
   readonly topicId?: string
   readonly taskId?: string
+  /** Reply target. The sender must be the original recipient. */
+  readonly replyToMessageId?: string
+  /** Explicit thread id. Replies inherit the parent thread by default. */
+  readonly threadId?: string
 }
 
 export interface CoordinationSkippedRecipientView {

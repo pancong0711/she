@@ -28,6 +28,8 @@ function sendRequest(value: unknown): SendCoordinationRequest | undefined {
   if (input.priority !== undefined && input.priority !== 'normal' && input.priority !== 'high' && input.priority !== 'urgent') return undefined
   if (input.topicId !== undefined && typeof input.topicId !== 'string') return undefined
   if (input.taskId !== undefined && typeof input.taskId !== 'string') return undefined
+  if (input.replyToMessageId !== undefined && typeof input.replyToMessageId !== 'string') return undefined
+  if (input.threadId !== undefined && typeof input.threadId !== 'string') return undefined
   const target = record(input.target)
   if (target === undefined || (target.kind !== 'agent' && target.kind !== 'group')) return undefined
   if (target.kind === 'agent') {
@@ -55,6 +57,8 @@ function sendRequest(value: unknown): SendCoordinationRequest | undefined {
     ...(input.priority === undefined ? {} : { priority: input.priority }),
     ...(input.topicId === undefined ? {} : { topicId: input.topicId }),
     ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+    ...(input.replyToMessageId === undefined ? {} : { replyToMessageId: input.replyToMessageId }),
+    ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
   }
 }
 

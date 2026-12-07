@@ -168,6 +168,7 @@ export class CommunicationDeliveryWorker {
         metadata: {
           source: 'mailbox',
           communicationId: message.id,
+          agentSessionId: session.id,
           ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
           ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
         },

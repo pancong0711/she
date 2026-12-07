@@ -35,6 +35,8 @@ export function communicationView(message: CommunicationMessage): CommunicationM
     ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
     ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
     ...(message.recipient.groupId === undefined ? {} : { recipientGroupId: message.recipient.groupId }),
+    ...(message.correlation.threadId === undefined ? {} : { threadId: message.correlation.threadId }),
+    ...(message.correlation.parentMessageId === undefined ? {} : { parentMessageId: message.correlation.parentMessageId }),
     summary: summary(message),
     attempt: message.attempt,
     ...(message.lastError === undefined ? {} : { lastError: message.lastError }),

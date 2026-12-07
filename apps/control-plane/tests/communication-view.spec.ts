@@ -30,6 +30,8 @@ describe('communication views', () => {
     expect(communicationView(message)).toMatchObject({
       id: 'comm-1',
       recipientGroupId: 'team-a',
+      threadId: 'group:team-a',
+      parentMessageId: 'comm-parent',
       summary: 'Please prepare the build plan.',
       attempt: 3,
       lastError: 'recipient session missing',
