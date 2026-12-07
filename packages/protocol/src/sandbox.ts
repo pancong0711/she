@@ -40,6 +40,11 @@ export interface SandboxWelcome extends ProtocolWelcome {
   readonly capabilities: CapabilitySet
 }
 
+/**
+ * @deprecated Legacy metadata only. It does not participate in sandbox
+ * routing, lifecycle, or capability checks. New clients should not ask users
+ * to choose it; the PWA sends `utility` until protocol v2 removes the field.
+ */
 export type SandboxRole = 'standalone' | 'main' | 'worker' | 'observer' | 'utility'
 export type SandboxNetworkMode = 'none' | 'egress' | 'model-proxy'
 export type SandboxStatus = 'pending' | 'running' | 'stopped' | 'failed' | 'destroyed' | 'unknown'
@@ -158,6 +163,7 @@ export interface SandboxAgentRuntimeView {
 
 export interface SandboxSpec {
   readonly name: string
+  /** @deprecated Legacy protocol v1 compatibility field; defaults to `utility` in SHE-managed clients. */
   readonly role: SandboxRole
   readonly agentId: string
   readonly image: string
@@ -229,6 +235,7 @@ export type SandboxImagePullEvent =
 
 export interface SandboxView {
   readonly name: string
+  /** @deprecated Legacy metadata retained for registry compatibility; not shown in the PWA. */
   readonly role: SandboxRole
   readonly agentId: string
   readonly status: SandboxStatus

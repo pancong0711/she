@@ -76,6 +76,7 @@ import { handleGatewayRoutes } from './routes/gateway.js'
 import { handleScheduleRoutes } from './routes/schedules.js'
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
+import { handleTeamRoutes, type TeamManagementHandlers } from './routes/teams.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
 
@@ -142,6 +143,7 @@ export interface ControlPlaneServerOptions {
   readonly capabilities?: CapabilitySet
   readonly handlers: ControlPlaneHandlers
   readonly topics?: TopicQueryHandlers
+  readonly teams?: TeamManagementHandlers
   readonly agentTasks?: AgentTaskManagementHandlers
   readonly schedules?: ScheduleManagementHandlers
   readonly eventStore: EventStore
@@ -411,6 +413,7 @@ export class ControlPlaneServer {
   private readonly capabilities: CapabilitySet
   private readonly handlers: ControlPlaneHandlers
   private readonly topics: TopicQueryHandlers | undefined
+  private readonly teams: TeamManagementHandlers | undefined
   private readonly agentTasks: AgentTaskManagementHandlers | undefined
   private readonly schedules: ScheduleManagementHandlers | undefined
   private readonly eventStore: EventStore
@@ -447,6 +450,7 @@ export class ControlPlaneServer {
     this.capabilities = options.capabilities ?? makeCapabilitySet(CHANNEL_CAPABILITIES_V1)
     this.handlers = options.handlers
     this.topics = options.topics
+    this.teams = options.teams
     this.agentTasks = options.agentTasks
     this.schedules = options.schedules
     this.eventStore = options.eventStore
@@ -532,6 +536,7 @@ export class ControlPlaneServer {
         url,
         readJson: () => this.readJson(request),
       }
+      if (await handleTeamRoutes(routeContext, this.teams)) return
       if (await handleTopicRoutes(routeContext, this.topics)) return
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return

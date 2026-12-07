@@ -2,7 +2,7 @@
 
 import { DshAgentAdapter } from '@she/agent-dsh'
 import type { AgentAdapter } from '@she/agent-sdk'
-import type { AgentDiagnosticCheckView, SandboxExecResult } from '@she/protocol'
+import type { AgentDiagnosticCheckView, AgentRuntimeClassification, SandboxExecResult } from '@she/protocol'
 import type {
   SandboxAgentRuntimeDriver,
   SandboxDriverAgentContext,
@@ -34,6 +34,25 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
     return new DshAgentAdapter({
       exec: async (request): Promise<SandboxExecResult> => await broker.exec(context.sandbox.name, request),
     })
+  }
+
+  classify(context: SandboxDriverContext): AgentRuntimeClassification {
+    if (context.sandbox.networkMode === 'model-proxy') {
+      return {
+        runtimeClass: 'managed',
+        authMode: 'host-model-proxy',
+        credentialBoundary: 'host-only',
+        requiresUserLogin: false,
+        detail: 'Model calls are routed through the SHE host-side model proxy capability.',
+      }
+    }
+    return {
+      runtimeClass: 'custom',
+      authMode: 'sandbox-native-account',
+      credentialBoundary: 'long-lived-secret-in-sandbox',
+      requiresUserLogin: true,
+      detail: 'dsh uses its own sandbox-local account/provider authentication; SHE cannot audit every model call.',
+    }
   }
 
   async health(context: SandboxDriverContext): Promise<SandboxDriverHealth> {

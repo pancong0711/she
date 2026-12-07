@@ -58,7 +58,7 @@ function isAssigned(credential: HostCredentialMetadata, sandbox: SandboxView): b
 }
 
 function sandboxAssignmentLabel(sandbox: SandboxView): string {
-  return `${sandbox.name} · ${sandbox.agentId} · ${sandbox.role}`
+  return `${sandbox.name} · ${sandbox.agentId}`
 }
 
 function capabilityUsage(capability: ModelProxyCapabilityView | undefined): string {

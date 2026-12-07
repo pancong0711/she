@@ -367,3 +367,64 @@ describe('AgentRuntimeManager', () => {
   })
 
 })
+
+describe('AgentRuntimeManager custom sandbox-native classification', () => {
+  it('classifies a Qoder sandbox as custom and surfaces the secret boundary', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-qoder-runtime-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      if (request.url === '/health') {
+        response.end(JSON.stringify({ ok: true, bridgeVersion: '0.1.0', sdkLoaded: true }))
+      } else {
+        response.end(JSON.stringify({ ok: true }))
+      }
+    })
+    await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+    cleanup.push(() => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('test server has no port')
+    const endpoint = `http://127.0.0.1:${String(address.port)}`
+    const sandbox: SandboxView = {
+      name: 'sbx-qoder',
+      role: 'worker',
+      agentId: 'qoder',
+      status: 'running',
+      image: 'she-qoder-worker:0.1.0',
+      createdAt: 1,
+      health: 'ok',
+      agentRuntime: { kind: 'qoder', mode: 'http', containerPort: 4100, healthPath: '/health', endpoint, state: 'running' },
+    }
+    const broker = {
+      list: async () => [sandbox],
+      inspect: async () => sandbox,
+      exec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }),
+    } as unknown as SandboxBrokerClient
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1',
+      username: 'opencode',
+      credentialFile,
+      workspacePath: dir,
+    }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
+
+    const qoder = (await manager.list()).find(agent => agent.id === 'sandbox:sbx-qoder:qoder')
+    expect(qoder).toMatchObject({
+      kind: 'qoder',
+      runtime: 'sandbox',
+      sandboxName: 'sbx-qoder',
+      health: 'healthy',
+      version: '0.1.0',
+      classification: {
+        runtimeClass: 'custom',
+        authMode: 'sandbox-native-account',
+        credentialBoundary: 'long-lived-secret-in-sandbox',
+        requiresUserLogin: true,
+      },
+    })
+    const diagnostics = await manager.diagnostics('sandbox:sbx-qoder:qoder')
+    expect(diagnostics?.info).toMatchObject({ adapter: 'qoder', runtime: 'sdk-http-bridge', authBoundary: 'sandbox-native-account' })
+    expect(diagnostics?.checks.find(check => check.id === 'trust')).toMatchObject({ status: 'warn' })
+  })
+})

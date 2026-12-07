@@ -194,10 +194,15 @@ SHE_TOKEN_FILE
   - read-only / read-write 权限意图；
   - realpath、r/w、leafAuthorized 和 warning；
 - Agents：
+  - Flat Team 创建、成员加入/移除、delegate capability 与 target 管理；
+  - Agent runtime classification（runtimeClass / authMode / credentialBoundary）；
   - OpenCode adapter health（版本/错误/checkedAt）；
   - worker 状态与最近 task/error；
   - 凭据文件只显示路径；
   - worker workspace 的 realpath、r/w/x、readOnly 和叶子目录授权状态；
+- Topics：
+  - topic 绑定 Flat Team、列出 team 内可用 lead、切换 topic 级 active agent；
+  - team-bound topic 的 task 路由会拒绝非成员或不可执行 agent；
 - Chat：
   - 任务完成后显示 Markdown 报告下载；
   - 通过 `/she submit` 布置任务；
@@ -209,9 +214,9 @@ SHE_TOKEN_FILE
   - 勾选服务，配置 new/reuse workspace、`/legacy` 只读和凭据目录只读挂载；
   - dry-run 计划、根目录阻断、实时迁移 job 与历史记录；
 - Sandboxes：
-  - 新建 sandbox 表单（名称/角色/镜像/网络/命令/资源）；
+  - 新建 sandbox 表单（名称/镜像/网络/命令/资源；旧 role 元数据不再展示）；
   - 通过 `/broker/v1/*` 代理访问 sandbox broker；
-  - list/status/role/agent/image；
+  - list/status/agent/image（role 仅为兼容元数据）；
   - 按需加载 CPU/memory/PIDs stats；
   - broker 离线时显示启动提示；
 - Packages：

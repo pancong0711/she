@@ -17,6 +17,7 @@ interface TopicRow {
   updated_at: number
   last_active_at: number
   description: string | null
+  team_id: string | null
   default_agent_id: string | null
   concurrency_policy: string | null
   tags_json: string | null
@@ -35,6 +36,7 @@ function topicOf(row: TopicRow): Topic {
     updatedAt: row.updated_at,
     lastActiveAt: row.last_active_at,
     ...(row.description === null ? {} : { description: row.description }),
+    ...(row.team_id === null ? {} : { teamId: row.team_id }),
     ...(row.default_agent_id === null ? {} : { defaultAgentId: row.default_agent_id }),
     ...(row.concurrency_policy === null ? {} : { concurrencyPolicy: row.concurrency_policy as TopicConcurrencyPolicy }),
     ...(row.tags_json === null ? {} : { tags: parseJson<readonly string[]>(row.tags_json) }),
@@ -95,8 +97,8 @@ export class SqliteTopicRepository implements TopicRepository {
       INSERT INTO topics (
         id, conversation_key, display_no, title, workspace_key, status,
         active_task_id, created_at, updated_at, last_active_at,
-        description, default_agent_id, concurrency_policy, tags_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        description, team_id, default_agent_id, concurrency_policy, tags_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         conversation_key = excluded.conversation_key,
         display_no = excluded.display_no,
@@ -107,6 +109,7 @@ export class SqliteTopicRepository implements TopicRepository {
         updated_at = excluded.updated_at,
         last_active_at = excluded.last_active_at,
         description = excluded.description,
+        team_id = excluded.team_id,
         default_agent_id = excluded.default_agent_id,
         concurrency_policy = excluded.concurrency_policy,
         tags_json = excluded.tags_json
@@ -122,6 +125,7 @@ export class SqliteTopicRepository implements TopicRepository {
       topic.updatedAt,
       topic.lastActiveAt,
       topic.description ?? null,
+      topic.teamId ?? null,
       topic.defaultAgentId ?? null,
       topic.concurrencyPolicy ?? null,
       topic.tags === undefined ? null : JSON.stringify(topic.tags),

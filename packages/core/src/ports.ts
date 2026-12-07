@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentRegistration, AgentSession, Artifact, ArtifactId, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Topic, TopicAgentSessionPreference, TopicId } from './domain.js'
+import type { AgentRegistration, AgentSession, Artifact, ArtifactId, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, Team, TeamMember, Topic, TopicAgentSessionPreference, TopicId } from './domain.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -38,6 +38,17 @@ export interface AgentRegistrationRepository {
   listAll(): Promise<readonly AgentRegistration[]>
   save(registration: AgentRegistration): Promise<void>
   delete(id: string): Promise<boolean>
+}
+
+export interface TeamRepository {
+  get(id: string): Promise<Team | undefined>
+  listAll(): Promise<readonly Team[]>
+  save(team: Team): Promise<void>
+  delete(id: string): Promise<boolean>
+  getMember(teamId: string, agentId: string): Promise<TeamMember | undefined>
+  listMembers(teamId: string): Promise<readonly TeamMember[]>
+  saveMember(member: TeamMember): Promise<void>
+  deleteMember(teamId: string, agentId: string): Promise<boolean>
 }
 
 export interface TopicSessionSummary {

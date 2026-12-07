@@ -13,6 +13,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${1:-${OUT_DIR:-$ROOT/artifacts/core}}"
 VERSION="$(node -e "process.stdout.write(require('$ROOT/apps/control-plane/package.json').version)")"
+RELEASE_TAG="${SHE_CORE_RELEASE_TAG:-v${VERSION}-core.1}"
+RELEASE_CHANNEL="${SHE_RELEASE_CHANNEL:-stable}"
+CHANNEL_BASE="${SHE_CHANNEL_BASE:-https://pancong0711.github.io/she}"
 STAGE="$OUT_DIR/she-core-$VERSION"
 ARCHIVE="$OUT_DIR/she-core-$VERSION.tar.gz"
 
@@ -57,7 +60,12 @@ node -e "const fs=require('fs'); const p=process.argv[1]; fs.writeFileSync(proce
 chmod 0755 "$STAGE/run-core.sh" "$STAGE/run-core.mjs"
 
 tar -czf "$ARCHIVE" -C "$OUT_DIR" "she-core-$VERSION"
-node scripts/release-manifest.mjs --root "$ROOT" --bundle "$ARCHIVE" --out "$OUT_DIR/release-manifest.json"
+node scripts/release-manifest.mjs --root "$ROOT" --bundle "$ARCHIVE" --release-tag "$RELEASE_TAG" --channel-base "$CHANNEL_BASE" --out "$OUT_DIR/release-manifest.json"
+if [ "$RELEASE_CHANNEL" = "dev" ]; then
+  mkdir -p "$ROOT/apps/pwa/public/dev"
+  cp "$OUT_DIR/release-manifest.json" "$ROOT/apps/pwa/public/dev/core-release-manifest.json"
+  cp "$ARCHIVE" "$ROOT/apps/pwa/public/dev/$(basename "$ARCHIVE")"
+fi
 node scripts/smoke-core-bundle.mjs "$STAGE"
 
 echo

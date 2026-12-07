@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "she",
+  "version": "0.3.67-dev.1",
+  "commit": "133155f388fb534665afb69f71684b669ae5b339",
+  "generatedAt": "2026-12-07T07:59:30.246Z",
+  "protocols": {
+    "companionApi": "v1",
+    "gateway": "v1",
+    "agent": "v1",
+    "sandbox": "v1"
+  },
+  "entrypoint": {
+    "posix": "run-core.sh",
+    "windows": "run-core.cmd",
+    "args": []
+  },
+  "bundle": {
+    "file": "she-core-0.3.67-dev.1.tar.gz",
+    "url": "https://github.com/pancong0711/she/releases/download/dev/she-core-0.3.67-dev.1.tar.gz",
+    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/dev/she-core-0.3.67-dev.1.tar.gz",
+    "bytes": 183669,
+    "sha256": "44100c6a502d5cbd613c57df7ac22b7ba7635e5b146f629dc2788a06aa70dff1"
+  }
+}

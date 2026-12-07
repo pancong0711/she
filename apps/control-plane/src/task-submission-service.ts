@@ -6,6 +6,11 @@ import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse } from '@
 import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
 import { topicTaskView } from './topic-query-service.js'
 
+export interface InternalTaskSubmissionOptions {
+  /** Host-authenticated parent task; never sourced from public HTTP input. */
+  readonly parentTaskId?: string
+}
+
 export interface TaskSubmissionDeps {
   readonly commands: TaskService
   readonly topics: TopicRepository
@@ -14,6 +19,8 @@ export interface TaskSubmissionDeps {
   readonly preferences?: TopicAgentSessionPreferenceRepository
   readonly topicManagement: TopicManagementService
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  /** When a topic is bound to a Flat Team, execution is restricted to executable team members. */
+  readonly getTeamMember?: (teamId: string, agentId: string) => Promise<{ readonly canExecute: boolean } | undefined>
   readonly now: () => number
   readonly unitOfWork?: UnitOfWork
 }
@@ -30,7 +37,7 @@ export class TaskSubmissionService {
     return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
   }
 
-  async submit(input: SubmitTaskRequest): Promise<SubmitTaskResponse> {
+  async submit(input: SubmitTaskRequest, internal: InternalTaskSubmissionOptions = {}): Promise<SubmitTaskResponse> {
     return await this.atomic(async () => {
     const request = input.request.trim()
     if (request === '') throw new TopicManagementError('invalid_request', 'request must not be empty')
@@ -62,10 +69,30 @@ export class TaskSubmissionService {
     if (topic !== undefined && topic.status !== 'active') {
       throw new TopicManagementError('conflict', `topic ${topic.id} is ${topic.status}; only active topics accept new tasks`)
     }
+    const parentTaskId = internal.parentTaskId?.trim() || undefined
+    if (parentTaskId !== undefined) {
+      const parentTask = await this.deps.tasks.get(parentTaskId)
+      if (parentTask === undefined) throw new TopicManagementError('not_found', `parent task not found: ${parentTaskId}`)
+      if (topic !== undefined && parentTask.topicId !== topic.id) {
+        throw new TopicManagementError('conflict', 'parent task belongs to another topic')
+      }
+    }
 
-    const requestedAgentId = input.agentId?.trim() || topic?.defaultAgentId || HOST_OPENCODE_AGENT_ID
+    let requestedAgentId = input.agentId?.trim() || topic?.defaultAgentId || HOST_OPENCODE_AGENT_ID
     let agent = await this.deps.getAgent(requestedAgentId)
-    if (agent === undefined && input.agentId === undefined) agent = await this.deps.getAgent(HOST_OPENCODE_AGENT_ID)
+    if (agent === undefined && input.agentId === undefined && requestedAgentId !== HOST_OPENCODE_AGENT_ID) {
+      requestedAgentId = HOST_OPENCODE_AGENT_ID
+      agent = await this.deps.getAgent(HOST_OPENCODE_AGENT_ID)
+    }
+    if (topic?.teamId !== undefined && this.deps.getTeamMember !== undefined) {
+      const member = await this.deps.getTeamMember(topic.teamId, requestedAgentId)
+      if (member === undefined) {
+        throw new TopicManagementError('conflict', `agent ${requestedAgentId} is not a member of topic team ${topic.teamId}`)
+      }
+      if (!member.canExecute) {
+        throw new TopicManagementError('conflict', `agent ${requestedAgentId} cannot execute in topic team ${topic.teamId}`)
+      }
+    }
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${requestedAgentId}`)
     if (!agent.enabled) {
       throw new TopicManagementError('conflict', `agent is not available: ${agent.displayName}${agent.detail === undefined ? '' : ` (${agent.detail})`}`)
@@ -148,6 +175,7 @@ export class TaskSubmissionService {
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       ...(input.scheduleId === undefined ? {} : { scheduleId: input.scheduleId }),
+      ...(parentTaskId === undefined ? {} : { parentTaskId }),
     })
 
     return {

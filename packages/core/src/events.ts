@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'team'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -152,7 +152,54 @@ export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent
+
+export interface TeamCreatedPayload {
+  readonly teamId: string
+  readonly name: string
+}
+
+export interface TeamMemberChangedPayload {
+  readonly teamId: string
+  readonly agentId: string
+  readonly action: 'added' | 'updated' | 'removed'
+  readonly canDelegate: boolean
+}
+
+export interface TeamMessageSentPayload {
+  readonly messageId: string
+  readonly teamId: string
+  readonly topicId?: string
+  readonly taskId?: string
+  readonly senderAgentId: string
+  readonly recipientAgentId: string
+  readonly text: string
+}
+
+export interface TeamTaskDelegatedPayload {
+  readonly teamId: string
+  readonly topicId: string
+  readonly parentTaskId: string
+  readonly childTaskId: string
+  readonly fromAgentId: string
+  readonly toAgentId: string
+  readonly depth: number
+}
+
+export interface TopicActiveAgentChangedPayload {
+  readonly topicId: string
+  readonly teamId: string
+  readonly previousAgentId?: string
+  readonly activeAgentId: string
+}
+
+export type TeamEvent =
+  | DomainEvent<'team.created', TeamCreatedPayload>
+  | DomainEvent<'team.member_changed', TeamMemberChangedPayload>
+  | DomainEvent<'team.message_sent', TeamMessageSentPayload>
+  | DomainEvent<'team.task_delegated', TeamTaskDelegatedPayload>
+  | DomainEvent<'topic.active_agent_changed', TopicActiveAgentChangedPayload>
+
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | TeamEvent
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]

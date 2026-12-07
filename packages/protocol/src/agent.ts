@@ -23,6 +23,7 @@ export type KnownAgentCapability =
   | 'agent.event.stream'
   | 'agent.status'
   | 'agent.health'
+  | 'agent.interaction.reply'
 
 export type AgentCapability = KnownAgentCapability | (string & {})
 

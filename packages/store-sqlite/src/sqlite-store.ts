@@ -26,6 +26,9 @@ import type {
   TaskRisk,
   TaskStatus,
   TaskLease,
+  Team,
+  TeamMember,
+  TeamRepository,
   Schedule,
   ScheduleRepository,
   SchedulerLease,
@@ -54,6 +57,7 @@ import {
   SqliteSchedulerLeaseRepository,
   SqliteTaskRepository,
   SqliteTaskRequestStore,
+  SqliteTeamRepository,
   SqliteTopicAgentSessionPreferenceRepository,
   SqliteTopicRepository,
 } from './repositories/index.js'
@@ -101,6 +105,7 @@ export class SqliteStore implements UnitOfWork {
   readonly topics: TopicRepository
   readonly conversationBindings: ConversationBindingRepository
   readonly agentRegistrations: AgentRegistrationRepository
+  readonly teams: TeamRepository
   readonly agentSessions: AgentSessionRepository
   readonly topicSessionPreferences: TopicAgentSessionPreferenceRepository
   readonly tasks: TaskRepository
@@ -119,6 +124,7 @@ export class SqliteStore implements UnitOfWork {
     this.topics = new SqliteTopicRepository(this.executor)
     this.conversationBindings = new SqliteConversationBindingRepository(this.executor)
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
+    this.teams = new SqliteTeamRepository(this.executor)
     this.agentSessions = new SqliteAgentSessionRepository(this.executor)
     this.topicSessionPreferences = new SqliteTopicAgentSessionPreferenceRepository(this.executor)
     this.tasks = new SqliteTaskRepository(this.executor)
@@ -190,6 +196,8 @@ export class SqliteStore implements UnitOfWork {
       { check: 'schedule_runs.schedule_id', sql: 'SELECT COUNT(*) AS count FROM schedule_runs r LEFT JOIN schedules s ON s.id = r.schedule_id WHERE s.id IS NULL', detail: 'schedule runs reference a missing schedule' },
       { check: 'artifacts.task_id', sql: 'SELECT COUNT(*) AS count FROM artifacts a LEFT JOIN tasks t ON t.id = a.task_id WHERE t.id IS NULL', detail: 'artifacts reference a missing task' },
       { check: 'leases.task_id', sql: 'SELECT COUNT(*) AS count FROM leases l LEFT JOIN tasks t ON t.id = l.task_id WHERE t.id IS NULL', detail: 'leases reference a missing task' },
+      { check: 'team_members.team_id', sql: 'SELECT COUNT(*) AS count FROM team_members m LEFT JOIN teams t ON t.id = m.team_id WHERE t.id IS NULL', detail: 'team members reference a missing team' },
+      { check: 'topics.team_id', sql: 'SELECT COUNT(*) AS count FROM topics p LEFT JOIN teams t ON t.id = p.team_id WHERE p.team_id IS NOT NULL AND t.id IS NULL', detail: 'topics reference a missing team' },
     ]
     const issues = checks.map(item => {
       const row = this.db.prepare(item.sql).get() as { count: number }

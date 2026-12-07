@@ -25,6 +25,9 @@ import type {
   LeaseRepository,
   TaskRequestStore,
   TaskRepository,
+  Team,
+  TeamMember,
+  TeamRepository,
   Topic,
   TopicAgentSessionPreference,
   TopicAgentSessionPreferenceRepository,
@@ -120,6 +123,48 @@ export class InMemoryAgentRegistrationRepository implements AgentRegistrationRep
 
   async delete(id: string): Promise<boolean> {
     return this.registrations.delete(id)
+  }
+}
+
+export class InMemoryTeamRepository implements TeamRepository {
+  private readonly teams = new Map<string, Team>()
+  private readonly members = new Map<string, TeamMember>()
+
+  async get(id: string): Promise<Team | undefined> {
+    return this.teams.get(id)
+  }
+
+  async listAll(): Promise<readonly Team[]> {
+    return [...this.teams.values()].sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async save(team: Team): Promise<void> {
+    this.teams.set(team.id, team)
+  }
+
+  async delete(id: string): Promise<boolean> {
+    for (const [key, member] of this.members) {
+      if (member.teamId === id) this.members.delete(key)
+    }
+    return this.teams.delete(id)
+  }
+
+  async getMember(teamId: string, agentId: string): Promise<TeamMember | undefined> {
+    return this.members.get(`${teamId}\u0000${agentId}`)
+  }
+
+  async listMembers(teamId: string): Promise<readonly TeamMember[]> {
+    return [...this.members.values()]
+      .filter(member => member.teamId === teamId)
+      .sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  async saveMember(member: TeamMember): Promise<void> {
+    this.members.set(`${member.teamId}\u0000${member.agentId}`, member)
+  }
+
+  async deleteMember(teamId: string, agentId: string): Promise<boolean> {
+    return this.members.delete(`${teamId}\u0000${agentId}`)
   }
 }
 

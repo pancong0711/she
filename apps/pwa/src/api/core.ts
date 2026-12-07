@@ -27,8 +27,15 @@ import type {
   TaskDetailView,
   TopicDetailView,
   TopicSummaryView,
+  AddTeamMemberRequest,
+  AssignTopicTeamRequest,
+  CreateTeamRequest,
+  SetActiveAgentRequest,
+  TeamLeaderCandidateView,
+  TeamView,
   UpdateAgentRegistrationRequest,
   UpdateScheduleRequest,
+  UpdateTeamMemberRequest,
   UpdateTopicRequest,
 } from '@she/protocol'
 import { apiBase, getJson, getResult, mutateResult } from './http.js'
@@ -228,4 +235,41 @@ export async function cancelTaskRequest(taskId: string, input: CancelTaskRequest
 
 export async function retryTaskRequest(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse> {
   return await mutateResult<SubmitTaskResponse>('POST', `/v1/tasks/${encodeURIComponent(taskId)}/retry`, input)
+}
+
+
+export async function loadTeams(signal?: AbortSignal): Promise<readonly TeamView[]> {
+  return await getResult<readonly TeamView[]>('/v1/teams', signal)
+}
+
+export async function loadTeam(teamId: string, signal?: AbortSignal): Promise<TeamView> {
+  return await getResult<TeamView>(`/v1/teams/${encodeURIComponent(teamId)}`, signal)
+}
+
+export async function createTeam(input: CreateTeamRequest): Promise<TeamView> {
+  return await mutateResult<TeamView>('POST', '/v1/teams', input)
+}
+
+export async function addTeamMember(teamId: string, input: AddTeamMemberRequest): Promise<TeamView> {
+  return await mutateResult<TeamView>('POST', `/v1/teams/${encodeURIComponent(teamId)}/members`, input)
+}
+
+export async function updateTeamMember(teamId: string, agentId: string, input: UpdateTeamMemberRequest): Promise<TeamView> {
+  return await mutateResult<TeamView>('PATCH', `/v1/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(agentId)}`, input)
+}
+
+export async function removeTeamMember(teamId: string, agentId: string): Promise<TeamView> {
+  return await mutateResult<TeamView>('DELETE', `/v1/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(agentId)}`)
+}
+
+export async function loadTeamLeaders(teamId: string, signal?: AbortSignal): Promise<readonly TeamLeaderCandidateView[]> {
+  return await getResult<readonly TeamLeaderCandidateView[]>(`/v1/teams/${encodeURIComponent(teamId)}/leaders`, signal)
+}
+
+export async function assignTopicTeam(topicId: string, input: AssignTopicTeamRequest): Promise<{ readonly topicId: string; readonly teamId: string; readonly activeAgentId?: string }> {
+  return await mutateResult('POST', `/v1/topics/${encodeURIComponent(topicId)}/team`, input)
+}
+
+export async function setTopicActiveAgent(topicId: string, input: SetActiveAgentRequest): Promise<{ readonly topicId: string; readonly teamId: string; readonly activeAgentId: string }> {
+  return await mutateResult('POST', `/v1/topics/${encodeURIComponent(topicId)}/active-agent`, input)
 }

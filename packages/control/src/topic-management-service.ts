@@ -106,6 +106,7 @@ export class TopicManagementService {
     const conversationKey = requestedConversationKey ?? `local:topic:${id}`
     const displayNo = requestedConversationKey === undefined ? null : await this.deps.topics.nextDisplayNo(requestedConversationKey)
     const description = optionalText(input.description)
+    const teamId = optionalText(input.teamId)
     const defaultAgentId = optionalText(input.defaultAgentId)
     const tags = normalizeTags(input.tags)
     const topic: Topic = {
@@ -117,6 +118,7 @@ export class TopicManagementService {
       status: 'active',
       activeTaskId: null,
       ...(description === undefined ? {} : { description }),
+      ...(teamId === undefined ? {} : { teamId }),
       ...(defaultAgentId === undefined ? {} : { defaultAgentId }),
       concurrencyPolicy,
       ...(tags === undefined ? {} : { tags }),
@@ -202,6 +204,7 @@ export class TopicManagementService {
       status: input.status ?? current.status,
       activeTaskId: input.status === 'archived' ? null : current.activeTaskId,
       ...(description === undefined ? {} : { description }),
+      ...(current.teamId === undefined ? {} : { teamId: current.teamId }),
       ...(defaultAgentId === undefined ? {} : { defaultAgentId }),
       concurrencyPolicy: input.concurrencyPolicy ?? current.concurrencyPolicy ?? 'serial',
       ...(tags === undefined ? {} : { tags }),

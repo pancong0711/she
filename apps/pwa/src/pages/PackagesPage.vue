@@ -10,11 +10,15 @@ import type {
 } from '../api'
 import {
   COMPANION_MIN_VERSION,
+  FEISHU4DSH_SOURCE_URL,
   loadCompanionHealth,
   loadPackages,
   loadPlatformStatus,
   loadSandboxPreferences,
   saveSandboxPreferences,
+  startJob,
+  streamJobEvents,
+  type JobEvent,
 } from '../api'
 import { displayInstallSteps, dockerInstallSources, packageInstall, packageStateClass, selectedPlatformDockerSteps } from '../package-helpers'
 
@@ -45,10 +49,26 @@ const sandboxPreferenceError = ref('')
 const sandboxPreferenceMessage = ref('')
 const sandboxPreferenceSaving = ref(false)
 const sandboxPreferencesDirty = ref(false)
+const feishu4dshInstalling = ref(false)
+const feishu4dshError = ref('')
+const feishu4dshMessage = ref('')
+const feishu4dshInstallEvents = ref<JobEvent[]>([])
 
 const companionOutdated = computed(() => companion.value !== null
   && companion.value.version !== COMPANION_MIN_VERSION
   && companion.value.version.localeCompare(COMPANION_MIN_VERSION, undefined, { numeric: true }) < 0)
+
+const feishu4dshInstallLog = computed(() => feishu4dshInstallEvents.value
+  .map(event => {
+    if (event.type === 'log') return `[${event.stream}] ${event.text}`
+    if (event.type === 'system') return event.text
+    if (event.type === 'check') return `${event.status}: ${event.label} — ${event.detail}`
+    if (event.type === 'status') return `status: ${event.status}`
+    if (event.type === 'done') return `done: ${event.status} exit=${event.exitCode}`
+    return ''
+  })
+  .filter(Boolean)
+  .join('\n'))
 
 const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandboxPreferences.value?.imageSources ?? [{
   id: 'official', label: 'Docker Hub 官方源', registryPrefix: null,
@@ -116,6 +136,44 @@ async function refresh(): Promise<void> {
     sandboxPreferenceError.value = preferenceResult.reason instanceof Error ? preferenceResult.reason.message : String(preferenceResult.reason)
   }
   loading.value = false
+}
+
+async function installFeishu4dsh(): Promise<void> {
+  if (feishu4dshInstalling.value || props.jobRunning) return
+  const confirmed = window.confirm(
+    '这会在当前用户的 dsh profile 中安装/更新 feishu4dsh，不会使用 sudo，也不会读取飞书 secret。继续吗？\n\n'
+    + 'profile: feishu4dsh\n'
+    + `source: ${FEISHU4DSH_SOURCE_URL}`,
+  )
+  if (!confirmed) return
+  feishu4dshInstalling.value = true
+  feishu4dshError.value = ''
+  feishu4dshMessage.value = ''
+  feishu4dshInstallEvents.value = []
+  try {
+    const job = await startJob('feishu4dsh-install', {
+      profile: 'feishu4dsh',
+      packageSpec: FEISHU4DSH_SOURCE_URL,
+    })
+    let finalStatus: string | null = null
+    for await (const event of streamJobEvents(job.id)) {
+      feishu4dshInstallEvents.value = [...feishu4dshInstallEvents.value, event]
+      if (event.type === 'done') {
+        finalStatus = event.status
+        break
+      }
+    }
+    await refresh()
+    if (finalStatus === 'succeeded') {
+      feishu4dshMessage.value = 'feishu4dsh 安装任务已完成，Packages 状态已刷新。接下来请到 Gateway 页面配置 0600 env file、用户服务和 gateway.v1 连接。'
+    } else {
+      feishu4dshError.value = `feishu4dsh 安装任务${finalStatus === null ? '未返回最终状态' : `失败（${finalStatus}）`}，请查看下方日志。`
+    }
+  } catch (cause) {
+    feishu4dshError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    feishu4dshInstalling.value = false
+  }
 }
 
 async function copyPackageCommands(item: PackageInfo): Promise<void> {
@@ -195,6 +253,9 @@ onMounted(() => { void refresh() })
         </div>
         <button class="secondary" :disabled="loading" @click="refresh">Refresh</button>
       </div>
+      <p v-if="feishu4dshError" class="error-text">{{ feishu4dshError }}</p>
+      <p v-if="feishu4dshMessage" class="success-text">{{ feishu4dshMessage }}</p>
+      <pre v-if="feishu4dshInstallLog" class="job-log">{{ feishu4dshInstallLog }}</pre>
       <div class="package-grid">
         <article v-for="item in packages" :key="item.id" :class="['package-card', { 'package-missing': ['missing', 'unsupported', 'not-installed'].includes(item.state) }]">
           <div class="sandbox-head">
@@ -239,6 +300,9 @@ onMounted(() => { void refresh() })
               <button v-else-if="item.management === 'core-update' && !props.coreInstalled" class="primary" :disabled="props.jobRunning" @click="emit('installCore')">{{ props.jobRunning ? '安装中…' : '安装 Core' }}</button>
               <button v-else-if="item.management === 'core-update'" class="primary" @click="emit('openSetup')">打开 Core 更新</button>
               <button v-else-if="item.management === 'bootstrap'" class="primary" :disabled="props.jobRunning" @click="emit('runBootstrap')">用户级准备 pnpm</button>
+              <button v-else-if="item.management === 'feishu4dsh-install'" class="primary" :disabled="props.jobRunning || feishu4dshInstalling" @click="installFeishu4dsh">
+                {{ feishu4dshInstalling ? '安装中…' : item.state === 'not-installed' ? '安装 feishu4dsh' : '更新 feishu4dsh' }}
+              </button>
             </div>
           </div>
         </article>

@@ -432,7 +432,12 @@ export class TaskRunner {
         sessionId: session.sessionId,
         text: requestText,
         idempotencyKey: task.id,
-        ...(promptMetadata === undefined ? {} : { metadata: promptMetadata }),
+        metadata: {
+          taskId: task.id,
+          topicId: task.topicId,
+          agentSessionId: session.sessionId,
+          ...(promptMetadata ?? {}),
+        },
       })) {
         events.push(envelope)
         if (

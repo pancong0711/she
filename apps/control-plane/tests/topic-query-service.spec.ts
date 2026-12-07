@@ -36,6 +36,7 @@ describe('TopicQueryService', () => {
       request: 'test project topic',
       agentId: 'opencode',
     })
+    await topics.save({ ...submitted.topic, teamId: 'team-query' })
     await bindings.save({
       id: 'binding-1',
       topicId: submitted.topic.id,
@@ -68,6 +69,7 @@ describe('TopicQueryService', () => {
     expect(list).toHaveLength(1)
     expect(list[0]).toMatchObject({
       id: submitted.topic.id,
+      teamId: 'team-query',
       concurrencyPolicy: 'serial',
       counts: { agents: 1, sessions: 1, tasks: 1, runningTasks: 0 },
     })

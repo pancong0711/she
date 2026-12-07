@@ -26,7 +26,7 @@ import { autostartOptionsFromEnv, autostartStatus, disableAutostart, enableAutos
 import { probeGatewayAdapter, readGatewayConfig, writeGatewayConfig } from './gateway.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
-import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
+import { FEISHU4DSH_SOURCE_URL, defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
 import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
@@ -742,7 +742,7 @@ async function packageCatalog() {
   const pnpmCommand = isWindows ? 'pnpm.cmd' : 'pnpm'
   const shellCommand = isWindows ? 'powershell' : 'bash'
   const shellArgs = isWindows ? ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'] : ['--version']
-  const [pnpmResult, gitResult, dockerVersion, dockerSecurity, shellResult, curlResult, tarResult, sha256sumResult, shasumResult, opencodeResult, npmResult, corepackResult] = await Promise.all([
+  const [pnpmResult, gitResult, dockerVersion, dockerSecurity, shellResult, curlResult, tarResult, sha256sumResult, shasumResult, opencodeResult, npmResult, corepackResult, feishu4dsh] = await Promise.all([
     captureCommand(undefined, pnpmCommand, ['--version']),
     captureCommand(undefined, 'git', ['--version']),
     captureCommand(undefined, 'docker', ['version', '--format', '{{.Server.Version}}']),
@@ -755,6 +755,8 @@ async function packageCatalog() {
     captureCommand(undefined, 'opencode', ['--version']),
     captureCommand(undefined, 'npm', ['--version']),
     captureCommand(undefined, 'corepack', ['--version']),
+    // A broken profile or permission issue must not take down the whole package catalog.
+    inspectFeishu4dsh().catch(() => null),
   ])
   const dockerRootless = dockerVersion.ok && dockerSecurity.ok && dockerSecurity.stdout.includes('rootless')
   const nodeReady = nodeVersionSupported(process.versions.node)
@@ -1022,6 +1024,38 @@ async function packageCatalog() {
         ['# 由你本人安装/启动 OpenCode，然后在 Settings 配置：', '# SHE_OPENCODE_URL / username / password file / workspace', 'opencode --version'],
         'OpenCode 是外部 agent runtime，凭据只保存文件路径，不保存内容。',
         'https://opencode.ai/docs/',
+      ),
+    },
+    {
+      id: 'feishu4dsh',
+      name: 'feishu4dsh (dsh 飞书通道插件)',
+      kind: 'channel',
+      installedVersion: feishu4dsh?.profile?.pluginInstalled === true ? feishu4dsh.profile.dependencySpec : null,
+      state: feishu4dsh === null
+        ? 'unknown'
+        : feishu4dsh.dsh.available !== true
+          ? 'prerequisite-missing'
+          : feishu4dsh.profile.pluginInstalled !== true
+            ? 'not-installed'
+            : feishu4dsh.prerequisitesReady === true
+              ? 'installed-configured'
+              : 'installed-unconfigured',
+      requirement: 'optional',
+      requiredFor: ['飞书 ↔ dsh 通道', 'feishu4dsh → SHE gateway.v1'],
+      management: 'feishu4dsh-install',
+      note: feishu4dsh === null
+        ? '无法读取 dsh/feishu4dsh 安装状态。仍可通过 Gateway 页面查看前置条件和手动安装命令。'
+        : feishu4dsh.dsh.available !== true
+          ? `未检测到 dsh（${feishu4dsh.dsh.detail ?? 'command not found'}）。请先安装 dsh，再安装 feishu4dsh 插件。`
+          : feishu4dsh.profile.pluginInstalled === true
+            ? `dsh profile ${feishu4dsh.profile.name} 已安装 feishu4dsh。env file ${feishu4dsh.envFile.exists ? '已创建' : '尚未创建'}，用户服务 ${feishu4dsh.service.active ? 'active' : feishu4dsh.service.unitExists ? 'installed / inactive' : '尚未安装'}。安装插件不等于 SHE 已连通；仍需配置 0600 env file、启动服务并完成 gateway.v1 真机适配。`
+            : `dsh 可用，但 profile ${feishu4dsh.profile.name} 未检测到 feishu4dsh。点击按钮执行受控的 dsh plugin 安装。`,
+      install: install(
+        'managed',
+        '安装/更新 feishu4dsh dsh 插件',
+        [feishu4dsh?.commands?.installPlugin ?? `dsh plugin --profile feishu4dsh add ${FEISHU4DSH_SOURCE_URL}`],
+        '只执行 dsh plugin --profile <profile> add <source>；不使用 sudo、不读取或保存飞书 secret，也不自动安装用户服务。安装后需到 Gateway 页面完成配置与连接检查。',
+        'https://github.com/pancong0711/feishu4dsh',
       ),
     },
   ]

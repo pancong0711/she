@@ -1,6 +1,6 @@
 {
   "name": "@she/control-plane",
-  "version": "0.3.55",
+  "version": "0.3.67-dev.1",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -28,7 +28,8 @@
     "@she/agent-sdk": "workspace:*",
     "@she/agent-dsh": "workspace:*",
     "@she/credential-store": "workspace:*",
-    "@she/model-proxy": "workspace:*"
+    "@she/model-proxy": "workspace:*",
+    "@she/agent-qoder": "workspace:*"
   },
   "bin": {
     "she-control-plane": "./dist/main.js"

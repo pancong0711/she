@@ -1,5 +1,6 @@
 /** Read/write topic-centric management contracts for PWA, CLI and AI clients. */
 
+import type { AgentModelRef } from './agent.js'
 import type { ArtifactListItem, GatewayTaskSnapshot } from './gateway.js'
 
 export type TopicStatusView = 'active' | 'paused' | 'archived'
@@ -12,6 +13,7 @@ export interface TopicSummaryView {
   readonly description?: string
   readonly status: TopicStatusView
   readonly workspaceKey: string
+  readonly teamId?: string
   readonly defaultAgentId?: string
   readonly concurrencyPolicy: TopicConcurrencyPolicyView
   readonly tags?: readonly string[]
@@ -113,6 +115,7 @@ export interface CreateTopicRequest {
   readonly title: string
   readonly workspaceKey: string
   readonly description?: string
+  readonly teamId?: string
   readonly defaultAgentId?: string
   readonly concurrencyPolicy?: TopicConcurrencyPolicyView
   readonly tags?: readonly string[]
@@ -151,6 +154,114 @@ export interface CreateAgentSessionRequest {
 
 export type AgentRuntimeHealthView = 'unknown' | 'healthy' | 'degraded' | 'unhealthy'
 
+/**
+ * Security/runtime class for an agent instance.
+ *
+ * - `managed`: SHE owns the model credential boundary (for example model-proxy).
+ * - `custom`: the agent has its own login/runtime semantics and needs explicit trust.
+ * - `remote`: execution is delegated to a remote managed agent service.
+ */
+export type AgentRuntimeClass = 'managed' | 'custom' | 'remote'
+
+/** Where the credential material is trusted to live. */
+export type AgentAuthMode =
+  | 'host-model-proxy'
+  | 'host-token-broker'
+  | 'sandbox-native-account'
+  | 'remote-managed'
+  | 'none'
+
+/** The strongest credential exposure implied by the runtime. */
+export type AgentCredentialBoundary =
+  | 'host-only'
+  | 'short-lived-token-in-sandbox'
+  | 'long-lived-secret-in-sandbox'
+  | 'none'
+
+/** Non-secret classification metadata surfaced by the control plane and PWA. */
+export interface AgentRuntimeClassification {
+  readonly runtimeClass: AgentRuntimeClass
+  readonly authMode: AgentAuthMode
+  readonly credentialBoundary: AgentCredentialBoundary
+  /** True when the agent expects a human/account login rather than a plain provider key. */
+  readonly requiresUserLogin: boolean
+  /** Optional short human-readable warning shown before routing work to the agent. */
+  readonly detail?: string
+}
+
+export interface TeamMemberCapabilitiesView {
+  readonly canExecute: boolean
+  readonly canDelegate: boolean
+  readonly canReadTeamResults: boolean
+  readonly canCancelOwnChildren: boolean
+}
+
+export interface TeamMemberModelPolicyView {
+  readonly defaultModel?: AgentModelRef
+  readonly allowedModels?: readonly AgentModelRef[]
+  readonly maxCreditsPerTask?: number
+}
+
+export interface TeamMemberView {
+  readonly teamId: string
+  readonly agentId: string
+  readonly capabilities: TeamMemberCapabilitiesView
+  readonly allowedDelegateTargets: readonly string[]
+  readonly modelPolicy?: TeamMemberModelPolicyView
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface TeamView {
+  readonly id: string
+  readonly name: string
+  readonly members: readonly TeamMemberView[]
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface TeamLeaderCandidateView extends TeamMemberView {
+  readonly agent: AgentInstanceView
+}
+
+export interface CreateTeamRequest {
+  readonly name: string
+}
+
+export interface AddTeamMemberRequest {
+  readonly agentId: string
+  readonly canExecute?: boolean
+  readonly canDelegate?: boolean
+  readonly canReadTeamResults?: boolean
+  readonly canCancelOwnChildren?: boolean
+  readonly allowedDelegateTargets?: readonly string[]
+  readonly modelPolicy?: TeamMemberModelPolicyView
+}
+
+export interface UpdateTeamMemberRequest {
+  readonly canExecute?: boolean
+  readonly canDelegate?: boolean
+  readonly canReadTeamResults?: boolean
+  readonly canCancelOwnChildren?: boolean
+  readonly allowedDelegateTargets?: readonly string[]
+  readonly modelPolicy?: TeamMemberModelPolicyView | null
+}
+
+export interface AssignTopicTeamRequest {
+  readonly teamId: string
+  readonly activeAgentId?: string
+}
+
+export interface SetActiveAgentRequest {
+  readonly agentId: string
+}
+
+export interface TopicActiveAgentView {
+  readonly topicId: string
+  readonly teamId: string
+  readonly activeAgentId: string
+}
+
 /** One routable agent instance. `kind` is the adapter type; `id` is the stable instance. */
 export interface AgentInstanceView {
   readonly id: string
@@ -172,6 +283,8 @@ export interface AgentInstanceView {
   readonly lastCheckedAt?: number
   /** Per-agent model selected in SHE; sandbox sessions use this for new sessions. */
   readonly model?: import('./agent.js').AgentModelRef
+  /** Security/runtime classification. Optional for compatibility with older callers. */
+  readonly classification?: AgentRuntimeClassification
 }
 
 /** Submit a task to an explicit agent/session target. */

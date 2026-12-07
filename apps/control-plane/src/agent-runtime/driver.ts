@@ -1,12 +1,13 @@
 /** Internal driver contract for sandbox-backed agent runtimes. */
 
-import type { AgentAdapter } from '@she/agent-sdk'
+import type { AgentAdapter, AgentHostToolHandler } from '@she/agent-sdk'
 import type {
   AgentDiagnosticCheckView,
   AgentInstanceView,
   AgentModelOptionView,
   AgentModelRef,
   AgentHealth,
+  AgentRuntimeClassification,
   SandboxView,
 } from '@she/protocol'
 import type { SandboxBrokerClient } from '@she/client'
@@ -15,6 +16,10 @@ export interface SandboxDriverContext {
   readonly sandbox: SandboxView
   readonly broker: SandboxBrokerClient
   readonly model?: AgentModelRef
+  /** Stable SHE agent id for this sandbox runtime. */
+  readonly agentId?: string
+  /** Host-mediated tool bridge, currently used by runtimes with in-process MCP support. */
+  readonly hostTools?: AgentHostToolHandler
 }
 
 export interface SandboxDriverAgentContext extends SandboxDriverContext {
@@ -47,6 +52,8 @@ export interface SandboxAgentRuntimeDriver {
   readonly displayName: string
   readonly capabilities: readonly string[]
   credentialRef(sandboxName: string): string
+  /** Non-secret trust classification for this sandbox runtime. */
+  classify(context: SandboxDriverContext): AgentRuntimeClassification
   health(context: SandboxDriverContext): Promise<SandboxDriverHealth>
   createAdapter(context: SandboxDriverContext): Promise<AgentAdapter>
   diagnostics(context: SandboxDriverAgentContext): Promise<SandboxDriverDiagnostics>

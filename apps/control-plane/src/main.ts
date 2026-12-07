@@ -5,7 +5,7 @@ import { constants as fsConstants, existsSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementService, TaskService } from '@she/control'
+import { FlatTeamService, ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementError, TopicManagementService, TaskService } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
 import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, ModelProxyStatusView, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
@@ -17,6 +17,7 @@ import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-man
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
 import { TaskCancellationRegistry } from './task-cancellation.js'
+import { TeamToolService } from './team-tool-service.js'
 import { TaskWorker } from './worker.js'
 import { SessionTranscriptService } from './session-transcript-service.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
@@ -310,6 +311,25 @@ async function main(): Promise<void> {
     workspacePath,
     ...(config.model === undefined ? {} : { model: config.model }),
   }, brokerClient, store.agentRegistrations, () => clock.now())
+  const flatTeam = new FlatTeamService({
+    clock,
+    ids,
+    teams: store.teams,
+    topics: store.topics,
+    events: store.events,
+    getAgent: async agentId => {
+      const agent = await agentRuntime.get(agentId)
+      if (agent === undefined) return undefined
+      return {
+        id: agent.id,
+        displayName: agent.displayName,
+        enabled: agent.enabled,
+        health: agent.health,
+        capabilities: agent.capabilities,
+      }
+    },
+    unitOfWork: store,
+  })
   if (config.workerEnabled) {
     try {
       const credential = await readOpenCodeCredential(join(expandHome(config.opencodePasswordFile)))
@@ -340,8 +360,6 @@ async function main(): Promise<void> {
         cancellations: taskCancellations,
         ...(config.model === undefined ? {} : { model: config.model }),
       })
-      worker.start()
-      process.stdout.write(`she-control-plane worker enabled -> ${config.opencodeUrl}\n`)
     } catch (error) {
       workerDisabledError = error instanceof Error ? error.message : String(error)
       process.stderr.write(`she-control-plane worker disabled: ${workerDisabledError}\n`)
@@ -410,6 +428,10 @@ async function main(): Promise<void> {
     preferences: store.topicSessionPreferences,
     topicManagement,
     getAgent: agentId => agentRuntime.get(agentId),
+    getTeamMember: async (teamId, agentId) => {
+      const member = await store.teams.getMember(teamId, agentId)
+      return member === undefined ? undefined : { canExecute: member.capabilities.canExecute }
+    },
     now: () => clock.now(),
     unitOfWork: store,
   })
@@ -444,6 +466,23 @@ async function main(): Promise<void> {
     cancelRunningTask: (taskId: string, reason: string) => { taskCancellations.cancel(taskId, reason) },
     unitOfWork: store,
   })
+  const teamTools = new TeamToolService({
+    clock,
+    ids,
+    teams: store.teams,
+    topics: store.topics,
+    tasks: store.tasks,
+    events: store.events,
+    getAgent: agentId => agentRuntime.get(agentId),
+    taskSubmission,
+    taskLifecycle,
+    unitOfWork: store,
+  })
+  agentRuntime.setHostToolHandler(teamTools)
+  if (worker !== undefined) {
+    worker.start()
+    process.stdout.write(`she-control-plane worker enabled -> ${config.opencodeUrl}\n`)
+  }
   const requireTopicView = async (topicId: string) => {
     const view = await topicQuery.getTopic(topicId)
     if (view === undefined) throw new Error(`topic disappeared after mutation: ${topicId}`)
@@ -455,12 +494,42 @@ async function main(): Promise<void> {
     listBindings: (topicId: string) => topicQuery.listBindings(topicId),
     listSessions: (topicId: string) => topicQuery.listSessions(topicId),
     createTopic: async (input: CreateTopicRequest) => {
-      const topic = await topicManagement.createTopic(input)
-      return await requireTopicView(topic.id)
+      let createdTopicId = ''
+      // Topic creation and team binding share one outer transaction. If the team
+      // or lead is invalid, the topic is rolled back instead of being orphaned.
+      await store.run(async () => {
+        const { teamId, ...topicInput } = input
+        const topic = await topicManagement.createTopic(topicInput)
+        createdTopicId = topic.id
+        if (teamId !== undefined) {
+          await flatTeam.assignTopicTeam(topic.id, {
+            teamId,
+            ...(input.defaultAgentId === undefined ? {} : { activeAgentId: input.defaultAgentId }),
+          })
+        }
+      })
+      return await requireTopicView(createdTopicId)
     },
     updateTopic: async (topicId: string, input: UpdateTopicRequest) => {
-      const topic = await topicManagement.updateTopic(topicId, input)
-      return await requireTopicView(topic.id)
+      await store.run(async () => {
+        const current = await store.topics.get(topicId)
+        if (current?.teamId !== undefined && input.defaultAgentId !== undefined) {
+          const nextAgentId = input.defaultAgentId?.trim() ?? ''
+          if (nextAgentId === '') {
+            throw new TopicManagementError('conflict', 'team-bound topics must use the active-agent endpoint to switch leads')
+          }
+          if (nextAgentId !== current.defaultAgentId) {
+            await flatTeam.setActiveAgent(topicId, { agentId: nextAgentId })
+          }
+          const { defaultAgentId: _defaultAgentId, ...rest } = input
+          if (Object.values(rest).some(value => value !== undefined)) {
+            await topicManagement.updateTopic(topicId, rest)
+          }
+        } else {
+          await topicManagement.updateTopic(topicId, input)
+        }
+      })
+      return await requireTopicView(topicId)
     },
     archiveTopic: async (topicId: string) => {
       const topic = await topicManagement.archiveTopic(topicId)
@@ -542,6 +611,52 @@ async function main(): Promise<void> {
       return { replied: true as const }
     },
   }
+  const teamHandlers = {
+    listTeams: async () => {
+      const teams = await flatTeam.listTeams()
+      const views = await Promise.all(teams.map(team => flatTeam.getTeamView(team.id)))
+      return views.filter((view): view is NonNullable<typeof view> => view !== undefined)
+    },
+    getTeam: (teamId: string) => flatTeam.getTeamView(teamId),
+    listMembers: (teamId: string) => flatTeam.listMemberViews(teamId),
+    createTeam: async (input: { readonly name: string }) => {
+      const team = await flatTeam.createTeam(input)
+      return (await flatTeam.getTeamView(team.id))!
+    },
+    addMember: async (teamId: string, input: import('@she/protocol').AddTeamMemberRequest) => {
+      await flatTeam.addMember(teamId, input)
+      return (await flatTeam.getTeamView(teamId))!
+    },
+    updateMember: async (teamId: string, agentId: string, input: import('@she/protocol').UpdateTeamMemberRequest) => {
+      await flatTeam.updateMember(teamId, agentId, input)
+      return (await flatTeam.getTeamView(teamId))!
+    },
+    removeMember: async (teamId: string, agentId: string) => {
+      await flatTeam.removeMember(teamId, agentId)
+      return (await flatTeam.getTeamView(teamId))!
+    },
+    listLeaders: async (teamId: string) => {
+      const team = await flatTeam.getTeamView(teamId)
+      if (team === undefined) return undefined
+      const candidates: import('@she/protocol').TeamLeaderCandidateView[] = []
+      for (const member of team.members) {
+        if (!member.capabilities.canExecute) continue
+        const agent = await agentRuntime.get(member.agentId)
+        if (agent === undefined || !agent.enabled) continue
+        candidates.push({ ...member, agent })
+      }
+      return candidates
+    },
+    assignTopicTeam: async (topicId: string, input: import('@she/protocol').AssignTopicTeamRequest) => {
+      const result = await flatTeam.assignTopicTeam(topicId, input)
+      return { topicId, ...result }
+    },
+    setActiveAgent: async (topicId: string, input: import('@she/protocol').SetActiveAgentRequest) => {
+      const result = await flatTeam.setActiveAgent(topicId, input)
+      return { topicId, ...result }
+    },
+    getActiveAgent: (topicId: string) => flatTeam.getTopicActiveAgent(topicId),
+  }
   const scheduleHandlers = {
     listSchedules: (query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly ScheduleView[]> =>
       scheduleService.list(query),
@@ -560,6 +675,7 @@ async function main(): Promise<void> {
     serverVersion: config.serverVersion,
     handlers: service,
     topics: topicHandlers,
+    teams: teamHandlers,
     agentTasks,
     schedules: scheduleHandlers,
     eventStore: store.events,

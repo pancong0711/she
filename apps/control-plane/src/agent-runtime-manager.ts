@@ -1,7 +1,7 @@
 /** Resolve host and sandbox agent instances into live AgentAdapter runtimes. */
 
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
-import type { AgentAdapter } from '@she/agent-sdk'
+import type { AgentAdapter, AgentHostToolHandler } from '@she/agent-sdk'
 import type { SandboxBrokerClient } from '@she/client'
 import type {
   AgentDiagnosticCheckView,
@@ -9,6 +9,7 @@ import type {
   AgentInstanceView,
   AgentModelOptionView,
   AgentModelRef,
+  AgentRuntimeClassification,
   SandboxView,
   UpdateAgentRegistrationRequest,
 } from '@she/protocol'
@@ -16,6 +17,7 @@ import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
 import {
   DshSandboxDriver,
   OpenCodeSandboxDriver,
+  QoderSandboxDriver,
   QwenCodeSandboxDriver,
   type SandboxAgentRuntimeDriver,
 } from './agent-runtime/index.js'
@@ -46,7 +48,38 @@ interface SandboxCredential {
   readonly version?: string
 }
 
+const CLASSIFICATION_METADATA_KEY = 'securityClassification'
+
+function classificationFromMetadata(metadata: Readonly<Record<string, string>> | undefined): AgentRuntimeClassification | undefined {
+  const raw = metadata?.[CLASSIFICATION_METADATA_KEY]
+  if (raw === undefined || raw === '') return undefined
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
+    const record = parsed as Record<string, unknown>
+    const runtimeClass = record.runtimeClass
+    const authMode = record.authMode
+    const credentialBoundary = record.credentialBoundary
+    if (
+      (runtimeClass !== 'managed' && runtimeClass !== 'custom' && runtimeClass !== 'remote')
+      || (authMode !== 'host-model-proxy' && authMode !== 'host-token-broker' && authMode !== 'sandbox-native-account' && authMode !== 'remote-managed' && authMode !== 'none')
+      || (credentialBoundary !== 'host-only' && credentialBoundary !== 'short-lived-token-in-sandbox' && credentialBoundary !== 'long-lived-secret-in-sandbox' && credentialBoundary !== 'none')
+      || typeof record.requiresUserLogin !== 'boolean'
+    ) return undefined
+    return {
+      runtimeClass,
+      authMode,
+      credentialBoundary,
+      requiresUserLogin: record.requiresUserLogin,
+      ...(typeof record.detail === 'string' && record.detail !== '' ? { detail: record.detail } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
 export class AgentRuntimeManager {
+  private hostTools: AgentHostToolHandler | undefined
   private readonly sandboxHealthCache = new Map<string, { readonly checkedAt: number; readonly view: AgentInstanceView }>()
   private readonly sandboxDrivers: ReadonlyMap<string, SandboxAgentRuntimeDriver>
 
@@ -56,7 +89,12 @@ export class AgentRuntimeManager {
     private readonly registrations?: AgentRegistrationRepository,
     private readonly now: () => number = Date.now,
   ) {
-    const drivers: readonly SandboxAgentRuntimeDriver[] = [new OpenCodeSandboxDriver(), new QwenCodeSandboxDriver(), new DshSandboxDriver()]
+    const drivers: readonly SandboxAgentRuntimeDriver[] = [
+      new OpenCodeSandboxDriver(),
+      new QwenCodeSandboxDriver(),
+      new DshSandboxDriver(),
+      new QoderSandboxDriver(),
+    ]
     this.sandboxDrivers = new Map(drivers.map(driver => [driver.kind, driver]))
   }
 
@@ -132,9 +170,17 @@ export class AgentRuntimeManager {
             },
           }
         })(),
+        ...(existing.classification !== undefined
+          ? { classification: existing.classification }
+          : (classificationFromMetadata(existing.metadata) === undefined ? {} : { classification: classificationFromMetadata(existing.metadata)! })),
       })
     }
     return merged
+  }
+
+  /** Installed after task/team services are initialized; avoids a circular construction dependency. */
+  setHostToolHandler(handler: AgentHostToolHandler | undefined): void {
+    this.hostTools = handler
   }
 
   async get(agentId: string): Promise<AgentInstanceView | undefined> {
@@ -229,10 +275,16 @@ export class AgentRuntimeManager {
       enabled: view.enabled,
       ...(view.version === undefined ? {} : { version: view.version }),
       ...(view.detail === undefined ? {} : { detail: view.detail }),
-      ...(existing?.metadata === undefined ? {} : { metadata: existing.metadata }),
+      ...(() => {
+        const metadata: Record<string, string> = { ...(existing?.metadata ?? {}) }
+        if (view.classification === undefined) delete metadata[CLASSIFICATION_METADATA_KEY]
+        else metadata[CLASSIFICATION_METADATA_KEY] = JSON.stringify(view.classification)
+        return Object.keys(metadata).length === 0 ? {} : { metadata }
+      })(),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
       ...(view.lastCheckedAt === undefined ? {} : { lastCheckedAt: view.lastCheckedAt }),
+      ...(view.classification === undefined ? {} : { classification: view.classification }),
       lastSeenAt: now,
     }
   }
@@ -284,6 +336,13 @@ export class AgentRuntimeManager {
       ...(health.version === undefined ? {} : { version: health.version }),
       ...(health.detail === undefined ? {} : { detail: health.detail }),
       capabilities: [...adapter.descriptor.capabilities.values],
+      classification: {
+        runtimeClass: 'managed',
+        authMode: 'host-model-proxy',
+        credentialBoundary: 'host-only',
+        requiresUserLogin: false,
+        detail: 'Host OpenCode runtime credentials stay on the host and are not exposed to sandboxes.',
+      },
       lastCheckedAt: health.checkedAt,
     }
   }
@@ -310,6 +369,13 @@ export class AgentRuntimeManager {
         enabled: false,
         detail,
         capabilities: [],
+        classification: {
+          runtimeClass: 'custom',
+          authMode: 'none',
+          credentialBoundary: 'none',
+          requiresUserLogin: false,
+          detail: 'Unsupported sandbox runtime; no credential or routing classification is available.',
+        },
       }
       this.sandboxHealthCache.set(id, { checkedAt: Date.now(), view })
       return view
@@ -318,11 +384,14 @@ export class AgentRuntimeManager {
     const context = {
       sandbox,
       broker: this.broker,
+      agentId: id,
       ...(model === undefined ? {} : { model }),
+      ...(this.hostTools === undefined ? {} : { hostTools: this.hostTools }),
     }
     const health = sandbox.status === 'running'
       ? await driver.health(context)
       : { ok: false, detail: `sandbox is ${sandbox.status}`, checkedAt: Date.now() }
+    const classification = driver.classify(context)
     const view: AgentInstanceView = {
       id,
       displayName: `${sandbox.name} · ${driver.displayName}`,
@@ -337,6 +406,7 @@ export class AgentRuntimeManager {
       ...(health.version === undefined ? {} : { version: health.version }),
       ...(health.detail === undefined ? {} : { detail: health.detail }),
       capabilities: [...driver.capabilities],
+      classification,
       ...(health.checkedAt === undefined ? {} : { lastCheckedAt: health.checkedAt }),
     }
     this.sandboxHealthCache.set(id, { checkedAt: Date.now(), view })
@@ -364,7 +434,9 @@ export class AgentRuntimeManager {
     const agent = await driver.createAdapter({
       sandbox,
       broker: this.broker,
+      agentId,
       ...(model === undefined ? {} : { model }),
+      ...(this.hostTools === undefined ? {} : { hostTools: this.hostTools }),
     })
     return {
       agentId,

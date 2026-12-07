@@ -55,7 +55,7 @@ describe('SQLite store', () => {
       request: 'persist me',
       idempotencyKey: 'idem-persist',
     })
-    expect(first.schemaVersion()).toBe(7)
+    expect(first.schemaVersion()).toBe(8)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -67,7 +67,47 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(7)
+    expect(second.schemaVersion()).toBe(8)
+    second.close()
+  })
+
+  it('persists flat teams, member capabilities and topic team bindings across reopen', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    await first.teams.save({ id: 'team-1', name: 'Product Team', createdAt: 1_000, updatedAt: 1_000 })
+    await first.teams.saveMember({
+      teamId: 'team-1',
+      agentId: 'agent-a',
+      capabilities: { canExecute: true, canDelegate: true, canReadTeamResults: true, canCancelOwnChildren: false },
+      allowedDelegateTargets: ['agent-b'],
+      modelPolicy: { defaultModel: { providerId: 'qoder', modelId: 'standard' }, maxCreditsPerTask: 20 },
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    })
+    await first.topics.save({
+      id: 'topic-team-1',
+      conversationKey: 'local:topic-team-1',
+      displayNo: null,
+      title: 'Team topic',
+      workspaceKey: 'default',
+      status: 'active',
+      activeTaskId: null,
+      teamId: 'team-1',
+      defaultAgentId: 'agent-a',
+      createdAt: 1_000,
+      updatedAt: 1_000,
+      lastActiveAt: 1_000,
+    })
+    first.close()
+
+    const second = SqliteStore.open(path)
+    expect(await second.teams.get('team-1')).toMatchObject({ name: 'Product Team' })
+    expect(await second.teams.getMember('team-1', 'agent-a')).toMatchObject({
+      capabilities: { canExecute: true, canDelegate: true },
+      allowedDelegateTargets: ['agent-b'],
+      modelPolicy: { maxCreditsPerTask: 20 },
+    })
+    expect(await second.topics.get('topic-team-1')).toMatchObject({ teamId: 'team-1', defaultAgentId: 'agent-a' })
     second.close()
   })
 
@@ -76,7 +116,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(7)
+    expect(store.schemaVersion()).toBe(8)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -626,7 +666,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(7)
+    expect(reopened.schemaVersion()).toBe(8)
     reopened.close()
   })
 
@@ -646,7 +686,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(7)
+    expect(store.schemaVersion()).toBe(8)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

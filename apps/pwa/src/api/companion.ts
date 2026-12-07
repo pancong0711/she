@@ -31,6 +31,8 @@ export interface SandboxImagePreset {
   readonly description: string
   /** Image is expected to already exist in the local Docker daemon. */
   readonly localOnly?: boolean
+  /** Marked by SHE as a preferred base image for coding agents. */
+  readonly recommendedForAgents?: boolean
 }
 
 export interface SandboxImageSource {

@@ -4,6 +4,7 @@ import { request as httpRequest } from 'node:http'
 import { OpenCodeAgentAdapter, OpenCodeClient } from '@she/agent-opencode'
 import type { AgentAdapter } from '@she/agent-sdk'
 import type {
+  AgentRuntimeClassification,
   AgentDiagnosticCheckView,
   AgentHealth,
   AgentModelOptionView,
@@ -139,6 +140,25 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
     }
     this.credentialCache.set(sandboxName, { checkedAt: Date.now(), credential })
     return credential
+  }
+
+  classify(context: SandboxDriverContext): AgentRuntimeClassification {
+    if (context.sandbox.networkMode === 'model-proxy') {
+      return {
+        runtimeClass: 'managed',
+        authMode: 'host-model-proxy',
+        credentialBoundary: 'host-only',
+        requiresUserLogin: false,
+        detail: 'Model calls are routed through the SHE host-side model proxy capability.',
+      }
+    }
+    return {
+      runtimeClass: 'custom',
+      authMode: 'sandbox-native-account',
+      credentialBoundary: 'long-lived-secret-in-sandbox',
+      requiresUserLogin: true,
+      detail: 'OpenCode credentials and provider config live in the sandbox home unless the sandbox uses model-proxy.',
+    }
   }
 
   async health(context: SandboxDriverContext): Promise<SandboxDriverHealth> {

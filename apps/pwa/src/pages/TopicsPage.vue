@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import type { AgentSessionView, ConversationBindingView, GatewayTaskSnapshot, TopicConcurrencyPolicyView, TopicDetailView, TopicSummaryView } from '../api'
+import type { AgentSessionView, ConversationBindingView, GatewayTaskSnapshot, TeamLeaderCandidateView, TeamView, TopicConcurrencyPolicyView, TopicDetailView, TopicSummaryView } from '../api'
 import {
   archiveTopic,
+  assignTopicTeam,
   clearSessionHistory,
   clearTopicHistory,
   closeAgentSession,
@@ -10,9 +11,12 @@ import {
   createConversationBinding,
   createTopic,
   loadGatewayHealth,
+  loadTeamLeaders,
+  loadTeams,
   loadTopic,
   loadTopics,
   resumeAgentSession,
+  setTopicActiveAgent,
   unbindConversation,
   updateTopic,
 } from '../api'
@@ -31,6 +35,8 @@ const emit = defineEmits<{
 }>()
 
 const topics = ref<readonly TopicSummaryView[]>([])
+const teams = ref<readonly TeamView[]>([])
+const leaderCandidates = ref<readonly TeamLeaderCandidateView[]>([])
 const selected = ref<TopicDetailView | null>(null)
 const online = ref(false)
 const loading = ref(false)
@@ -45,11 +51,16 @@ const createDraft = ref({
   workspaceKey: 'default',
   description: '',
   defaultAgentId: 'opencode',
+  teamId: '',
   concurrencyPolicy: 'per-session' as TopicConcurrencyPolicyView,
   tags: '',
 })
 const editBusy = ref(false)
 const editError = ref('')
+const teamBusy = ref(false)
+const teamError = ref('')
+const teamAssignDraft = ref('')
+const leaderDraft = ref('')
 const editDraft = ref({
   title: '',
   workspaceKey: '',
@@ -88,6 +99,8 @@ function applyEditDraft(topic: TopicDetailView): void {
     concurrencyPolicy: topic.concurrencyPolicy,
     tags: topic.tags?.join(', ') ?? '',
   }
+  teamAssignDraft.value = topic.teamId ?? ''
+  leaderDraft.value = topic.defaultAgentId ?? ''
   bindingDraft.value = { conversationKey: '', channel: 'pwa', displayName: '', externalChatId: '' }
   sessionDraft.value = {
     agentId: topic.defaultAgentId ?? 'opencode',
@@ -101,9 +114,10 @@ function applyEditDraft(topic: TopicDetailView): void {
 async function refreshList(): Promise<void> {
   loading.value = true
   try {
-    const [health, items] = await Promise.all([loadGatewayHealth(), loadTopics()])
+    const [health, items, teamItems] = await Promise.all([loadGatewayHealth(), loadTopics(), loadTeams()])
     online.value = health.status === 'ok'
     topics.value = items
+    teams.value = teamItems
     error.value = ''
   } catch (cause) {
     online.value = false
@@ -120,6 +134,8 @@ async function openTopic(topicId: string): Promise<void> {
     selected.value = await loadTopic(topicId)
     applyEditDraft(selected.value)
     editError.value = ''
+    teamError.value = ''
+    await refreshLeaders(selected.value.teamId)
     emit('openTopic', topicId)
   } catch (cause) {
     selected.value = null
@@ -129,7 +145,54 @@ async function openTopic(topicId: string): Promise<void> {
 
 function closeTopic(): void {
   selected.value = null
+  leaderCandidates.value = []
   emit('closeTopic')
+}
+
+async function refreshLeaders(teamId: string | undefined): Promise<void> {
+  if (teamId === undefined || teamId === '') {
+    leaderCandidates.value = []
+    return
+  }
+  try {
+    leaderCandidates.value = await loadTeamLeaders(teamId)
+  } catch (cause) {
+    leaderCandidates.value = []
+    teamError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function bindSelectedTopicTeam(): Promise<void> {
+  if (selected.value === null || teamBusy.value || teamAssignDraft.value === '') return
+  teamBusy.value = true
+  teamError.value = ''
+  try {
+    await assignTopicTeam(selected.value.id, { teamId: teamAssignDraft.value })
+    await openTopic(selected.value.id)
+    await refreshList()
+    mutationMessage.value = 'Topic 已绑定团队，active agent 已按团队能力选择。'
+  } catch (cause) {
+    teamError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    teamBusy.value = false
+  }
+}
+
+async function changeTopicLeader(): Promise<void> {
+  if (selected.value === null || teamBusy.value || leaderDraft.value === '') return
+  teamBusy.value = true
+  teamError.value = ''
+  try {
+    await setTopicActiveAgent(selected.value.id, { agentId: leaderDraft.value })
+    await openTopic(selected.value.id)
+    await refreshList()
+    mutationMessage.value = `当前团队 lead 已切换为 ${leaderDraft.value}。`
+  } catch (cause) {
+    teamError.value = cause instanceof Error ? cause.message : String(cause)
+    leaderDraft.value = selected.value.defaultAgentId ?? ''
+  } finally {
+    teamBusy.value = false
+  }
 }
 
 async function createTopicAction(): Promise<void> {
@@ -147,7 +210,10 @@ async function createTopicAction(): Promise<void> {
       title,
       workspaceKey,
       ...(createDraft.value.description.trim() === '' ? {} : { description: createDraft.value.description.trim() }),
-      ...(createDraft.value.defaultAgentId.trim() === '' ? {} : { defaultAgentId: createDraft.value.defaultAgentId.trim() }),
+      ...(createDraft.value.teamId === '' && createDraft.value.defaultAgentId.trim() !== ''
+        ? { defaultAgentId: createDraft.value.defaultAgentId.trim() }
+        : {}),
+      ...(createDraft.value.teamId === '' ? {} : { teamId: createDraft.value.teamId }),
       concurrencyPolicy: createDraft.value.concurrencyPolicy,
       ...(createDraft.value.tags.trim() === '' ? {} : { tags: createDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean) }),
     })
@@ -156,7 +222,7 @@ async function createTopicAction(): Promise<void> {
     emit('openTopic', created.id)
     mutationMessage.value = `已创建 Topic ${created.id}。`
     createOpen.value = false
-    createDraft.value = { title: '', workspaceKey: 'default', description: '', defaultAgentId: 'opencode', concurrencyPolicy: 'per-session', tags: '' }
+    createDraft.value = { title: '', workspaceKey: 'default', description: '', defaultAgentId: 'opencode', teamId: '', concurrencyPolicy: 'per-session', tags: '' }
     await refreshList()
   } catch (cause) {
     createError.value = cause instanceof Error ? cause.message : String(cause)
@@ -180,7 +246,9 @@ async function saveDetails(): Promise<void> {
       title,
       workspaceKey,
       description: editDraft.value.description.trim() === '' ? null : editDraft.value.description.trim(),
-      defaultAgentId: editDraft.value.defaultAgentId.trim() === '' ? null : editDraft.value.defaultAgentId.trim(),
+      ...(selected.value.teamId === undefined
+        ? { defaultAgentId: editDraft.value.defaultAgentId.trim() === '' ? null : editDraft.value.defaultAgentId.trim() }
+        : {}),
       concurrencyPolicy: editDraft.value.concurrencyPolicy,
       tags: editDraft.value.tags.trim() === '' ? null : editDraft.value.tags.split(',').map(tag => tag.trim()).filter(Boolean),
     })
@@ -374,7 +442,13 @@ watch(() => props.initialTopicId, topicId => {
         <div class="settings-grid">
           <label>标题<input v-model="createDraft.title" placeholder="例如：论文项目" /></label>
           <label>Workspace key<input v-model="createDraft.workspaceKey" placeholder="default" /></label>
-          <label>默认 Agent<input v-model="createDraft.defaultAgentId" placeholder="opencode" /></label>
+          <label>Flat Team
+            <select v-model="createDraft.teamId">
+              <option value="">不绑定团队</option>
+              <option v-for="team in teams" :key="team.id" :value="team.id">{{ team.name }} — {{ team.id }}</option>
+            </select>
+          </label>
+          <label>默认 Agent<input v-model="createDraft.defaultAgentId" :disabled="createDraft.teamId !== ''" placeholder="opencode；绑定团队时自动选择首个可用 lead" /></label>
           <label>并发策略
             <select v-model="createDraft.concurrencyPolicy">
               <option value="serial">serial（Topic 串行）</option>
@@ -401,7 +475,7 @@ watch(() => props.initialTopicId, topicId => {
           <tr v-for="topic in topics" :key="topic.id">
             <td>
               <button class="link-button" @click="openTopic(topic.id)"><strong>{{ topic.title }}</strong></button>
-              <br /><small>{{ topic.id }} · {{ topic.status }} · {{ topic.concurrencyPolicy }}</small>
+              <br /><small>{{ topic.id }} · {{ topic.status }} · {{ topic.concurrencyPolicy }}<span v-if="topic.teamId"> · team {{ topic.teamId }}</span><span v-if="topic.defaultAgentId"> · lead {{ topic.defaultAgentId }}</span></small>
               <div class="job-actions"><button class="secondary" @click="$emit('openChat', topic.id)">在 Chat 中继续</button></div>
             </td>
             <td><code>{{ topic.workspaceKey }}</code></td>
@@ -417,7 +491,7 @@ watch(() => props.initialTopicId, topicId => {
         <div class="section-head">
           <div>
             <h3>{{ selected.title }}</h3>
-            <p class="muted"><code>{{ selected.id }}</code> · <span :class="['pill', selected.status]">{{ selected.status }}</span> · {{ selected.concurrencyPolicy }}</p>
+            <p class="muted"><code>{{ selected.id }}</code> · <span :class="['pill', selected.status]">{{ selected.status }}</span> · {{ selected.concurrencyPolicy }}<span v-if="selected.teamId"> · team {{ selected.teamId }}</span><span v-if="selected.defaultAgentId"> · lead {{ selected.defaultAgentId }}</span></p>
           </div>
           <div class="job-actions">
             <button v-if="selected.status !== 'active'" class="secondary" @click="setStatus('active')">恢复为 active</button>
@@ -430,11 +504,33 @@ watch(() => props.initialTopicId, topicId => {
         </div>
 
         <article class="card wide topic-editor">
+          <h3>Flat Team 协作</h3>
+          <p class="muted small-note">团队绑定后，task 只能路由给 team 内 canExecute=true 的成员；lead 是 topic 级选择，不是永久 secretary 身份。</p>
+          <div class="topic-inline-form">
+            <select v-model="teamAssignDraft">
+              <option value="">选择团队</option>
+              <option v-for="team in teams" :key="team.id" :value="team.id">{{ team.name }} — {{ team.id }}</option>
+            </select>
+            <button class="secondary" :disabled="teamBusy || teamAssignDraft === ''" @click="bindSelectedTopicTeam">{{ teamBusy ? '处理中…' : '绑定 / 重新选择团队' }}</button>
+          </div>
+          <div v-if="selected.teamId" class="topic-inline-form">
+            <select v-model="leaderDraft" @change="changeTopicLeader">
+              <option value="">选择当前 lead</option>
+              <option v-for="candidate in leaderCandidates" :key="candidate.agentId" :value="candidate.agentId">
+                {{ candidate.agent.displayName }} — {{ candidate.agentId }} · {{ candidate.agent.health }}{{ candidate.capabilities.canDelegate ? ' · can delegate' : '' }}
+              </option>
+            </select>
+            <small class="muted">仅列出 team 内可执行且 runtime 启用的 agent。</small>
+          </div>
+          <p v-if="teamError" class="error-text">{{ teamError }}</p>
+        </article>
+
+        <article class="card wide topic-editor">
           <h3>Topic 设置</h3>
           <div class="settings-grid">
             <label>标题<input v-model="editDraft.title" /></label>
             <label>Workspace key<input v-model="editDraft.workspaceKey" /></label>
-            <label>默认 Agent<input v-model="editDraft.defaultAgentId" placeholder="留空表示未指定" /></label>
+            <label>默认 Agent<input v-model="editDraft.defaultAgentId" :disabled="selected.teamId !== undefined" placeholder="留空表示未指定；团队 topic 请用上方 lead 选择器" /></label>
             <label>并发策略
               <select v-model="editDraft.concurrencyPolicy">
                 <option value="serial">serial</option>

@@ -56,6 +56,14 @@ describe('TopicManagementService', () => {
     expect((await events.readAfter(null)).events.map(event => event.event.type)).toEqual(['topic.created'])
   })
 
+  it('persists a team binding and preserves it across metadata updates', async () => {
+    const { service } = harness()
+    const topic = await service.createTopic({ title: 'Team project', workspaceKey: 'default', teamId: 'team-1' })
+    expect(topic.teamId).toBe('team-1')
+    const updated = await service.updateTopic(topic.id, { title: 'Renamed team project' })
+    expect(updated).toMatchObject({ title: 'Renamed team project', teamId: 'team-1' })
+  })
+
   it('updates metadata, clears optional fields and archives without deleting history', async () => {
     const { service } = harness()
     const topic = await service.createTopic({ title: 'Project', workspaceKey: 'default' })

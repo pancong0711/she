@@ -357,5 +357,32 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       BEGIN SELECT RAISE(ABORT, 'topic session preference references invalid topic/agent/session'); END;
     `,
   },
+  {
+    version: 8,
+    name: 'flat teams and topic team binding',
+    sql: `
+      CREATE TABLE IF NOT EXISTS teams (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS team_members (
+        team_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        capabilities_json TEXT NOT NULL,
+        allowed_targets_json TEXT NOT NULL,
+        model_policy_json TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (team_id, agent_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_team_members_agent
+        ON team_members(agent_id);
+      ALTER TABLE topics ADD COLUMN team_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_topics_team
+        ON topics(team_id, updated_at);
+    `,
+  },
 
 ]

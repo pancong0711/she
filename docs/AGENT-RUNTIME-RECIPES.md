@@ -277,3 +277,59 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 - [ ] sandbox 仍使用 broker 的固定路径和受限挂载；
 - [ ] 创建失败不留下半成品容器或目录；
 - [ ] 不自动猜测未知 agent 的安装包/版本/启动命令。
+
+## 9. Qoder CN：custom sandbox-native runtime
+
+Qoder CN 不属于普通 host-side model-proxy agent。它使用 Qoder 自有账号/PAT/Service Account 认证，CLI 也不是 OpenAI-compatible HTTP server。
+
+SHE 中的分类：
+
+```text
+kind: qoder
+runtime: sandbox
+runtimeClass: custom
+authMode: sandbox-native-account
+credentialBoundary: long-lived-secret-in-sandbox
+requiresUserLogin: true
+```
+
+代码位置：
+
+```text
+packages/adapters/agent-qoder
+  src/adapter.ts    # SHE AgentAdapter
+  src/server.ts     # in-sandbox HTTP/NDJSON bridge over Qoder Agent SDK
+  src/client.ts     # bridge HTTP client
+  src/sdk.ts        # dynamic Agent SDK loader + auth modes
+```
+
+运行时结构：
+
+```text
+SHE control plane
+  -> broker agent HTTP tunnel (TCP loopback or Unix socket)
+  -> sandbox: she-qoder-bridge
+       -> @qodercn-ai/qodercn-agent-sdk
+       -> qoderclicn
+       -> /workspace
+```
+
+`qodercn` 本身不提供 HTTP bridge，因此 bridge 是 SHE 维护的薄适配层，不修改 Qoder CLI。
+
+安全要求：
+
+- 使用专用 Service Account，不使用共享个人 PAT；
+- 优先使用 `QODER_BRIDGE_AUTH=host-service-account`：宿主 SA Key 换短期 SAT，SA Key 不进入 sandbox；
+- 即使使用短期 SAT，sandbox 内仍可能读取该 token，不能等同于 host-side model proxy；
+- 一任务一 sandbox，任务结束销毁；
+- egress 只放行 `*.qoder.com.cn` 必要域名；
+- Qoder 输出按不可信输入处理，secretary 不应自动执行 worker artifact；
+- 磁盘配额、pids/CPU/memory 和进程树清理必须设置。
+
+构建 worker 镜像：
+
+```sh
+pnpm qoder:worker-image
+```
+
+默认镜像名：`she-qoder-worker:0.1.0`。可用 `SHE_QODER_WORKER_IMAGE`、`QODERCLI_VERSION`、`QODER_SDK_VERSION` 覆盖。

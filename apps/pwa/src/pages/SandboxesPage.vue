@@ -122,7 +122,6 @@ let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
 
 const sandboxDraft = ref({
   name: `sbx-${crypto.randomUUID().slice(0, 8)}`,
-  role: 'utility',
   agentId: 'opencode',
   image: 'node:24-bookworm',
   imageSource: 'official',
@@ -156,6 +155,19 @@ const sandboxAgentVersion = ref('')
 const sandboxAgentVersionResolution = ref<SandboxAgentVersionResolution | null>(null)
 const sandboxAgentVersionChecking = ref(false)
 const selectedSandboxAgentRecipe = computed(() => sandboxAgentRecipes.value.find(item => item.id === sandboxAgentRecipeId.value))
+/**
+ * Recipes with a complete SHE runtime driver and exercised end-to-end flow.
+ * Keep verified entries first; install-only/bridge-only/custom entries remain
+ * available but should not be the default choice for new users.
+ */
+const TESTED_SANDBOX_AGENT_IDS = new Set(['opencode', 'qwen', 'dsh'])
+const orderedSandboxAgentRecipes = computed(() => [...sandboxAgentRecipes.value].sort((left, right) => {
+  const leftRank = TESTED_SANDBOX_AGENT_IDS.has(left.id) ? 0 : 1
+  const rightRank = TESTED_SANDBOX_AGENT_IDS.has(right.id) ? 0 : 1
+  return leftRank - rightRank || left.label.localeCompare(right.label, 'zh-CN')
+}))
+const testedSandboxAgentRecipes = computed(() => orderedSandboxAgentRecipes.value.filter(recipe => TESTED_SANDBOX_AGENT_IDS.has(recipe.id)))
+const untestedSandboxAgentRecipes = computed(() => orderedSandboxAgentRecipes.value.filter(recipe => !TESTED_SANDBOX_AGENT_IDS.has(recipe.id)))
 const selectedSandboxModelProxyCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId))
 const selectedSandboxConvertCredential = computed(() =>
@@ -924,7 +936,8 @@ async function submitSandbox(): Promise<void> {
     sandboxPullStage.value = '创建 sandbox 容器…'
     await createSandbox({
       name: draft.name,
-      role: draft.role as 'standalone' | 'main' | 'worker' | 'observer' | 'utility',
+      // Kept only for sandbox protocol v1 compatibility; role is deprecated metadata and is not user-configurable.
+      role: 'utility',
       agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
       image: resolvedImage,
       networkMode: effectiveNetworkMode,
@@ -1187,9 +1200,14 @@ onBeforeUnmount(() => {
                 Runtime 一级：Agent / 系统
                 <select v-model="sandboxAgentRecipeId" @change="applySandboxAgentRecipe">
                   <option value="">系统镜像（不预装 Agent）</option>
-                  <optgroup label="Agent">
-                    <option v-for="recipe in sandboxAgentRecipes" :key="recipe.id" :value="recipe.id">
-                      {{ recipe.label }} — {{ recipe.packageName }} · {{ recipe.runtimeStatus === 'chat-routable' ? '可路由 Chat/Task' : recipe.runtimeStatus === 'bridge-only' ? '桥接器，需要外部 runtime' : '仅安装 CLI' }}
+                  <optgroup v-if="testedSandboxAgentRecipes.length > 0" label="已验证 Agent（优先）">
+                    <option v-for="recipe in testedSandboxAgentRecipes" :key="recipe.id" :value="recipe.id">
+                      {{ recipe.label }} — {{ recipe.packageName }} · {{ recipe.runtimeStatus === 'chat-routable' ? '可路由 Chat/Task' : recipe.runtimeStatus === 'custom-sandbox-native' ? 'Custom · sandbox 内登录' : recipe.runtimeStatus === 'bridge-only' ? '桥接器，需要外部 runtime' : '仅安装 CLI' }}
+                    </option>
+                  </optgroup>
+                  <optgroup v-if="untestedSandboxAgentRecipes.length > 0" label="实验性 / 仅安装">
+                    <option v-for="recipe in untestedSandboxAgentRecipes" :key="recipe.id" :value="recipe.id">
+                      {{ recipe.label }} — {{ recipe.packageName }} · {{ recipe.runtimeStatus === 'custom-sandbox-native' ? 'Custom · sandbox 内登录' : recipe.runtimeStatus === 'bridge-only' ? '桥接器，需要外部 runtime' : '仅安装 CLI' }}
                     </option>
                   </optgroup>
                 </select>
@@ -1204,43 +1222,17 @@ onBeforeUnmount(() => {
                 </datalist>
               </label>
               <label>名称<input v-model="sandboxDraft.name" placeholder="sbx-main" /></label>
-              <label>角色
-                <select v-model="sandboxDraft.role">
-                  <option value="utility">utility</option>
-                  <option value="main">main</option>
-                  <option value="worker">worker</option>
-                  <option value="observer">observer</option>
-                  <option value="standalone">standalone</option>
-                </select>
-              </label>
               <label>Agent ID<input v-model="sandboxDraft.agentId" placeholder="opencode" /></label>
-              <label class="wide-label">项目 Workspace（可选）
-                <select v-model="sandboxDraft.workspaceAuthorizationId">
-                  <option value="">不绑定长期项目：/workspace 使用 sandbox 临时 scratch</option>
-                  <option v-for="workspace in sandboxWorkspaceOptions" :key="workspace.id" :value="workspace.id">
-                    {{ workspace.label }} — {{ workspace.realPath }}（{{ workspace.mode }}）
-                  </option>
-                </select>
-              </label>
               <label>镜像源
                 <select v-model="sandboxDraft.imageSource" :disabled="selectedSandboxImagePreset?.localOnly === true">
                   <option v-for="source in sandboxImageSources" :key="source.id" :value="source.id">{{ source.label }}</option>
                 </select>
               </label>
-              <label>镜像预设
-                <select v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined && !sandboxDraft.agentPreinstalled">
-                  <optgroup label="Docker / 系统镜像">
-                    <option v-for="preset in sandboxPreferences?.catalog ?? []" :key="preset.id" :value="preset.image">{{ preset.label }} — {{ preset.image }}</option>
-                  </optgroup>
-                  <option v-if="sandboxPreferences && !sandboxPreferences.catalog.some(preset => preset.image === sandboxDraft.image)" :value="sandboxDraft.image">自定义：{{ sandboxDraft.image }}</option>
-                </select>
-              </label>
-              <label>自定义镜像<input v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined && !sandboxDraft.agentPreinstalled" placeholder="node:24-bookworm 或 your-agent:1.0.0" /></label>
               <label>网络
                 <select v-model="sandboxDraft.networkMode">
+                  <option value="model-proxy">model-proxy（推荐：internal network + credential sidecar）</option>
                   <option value="egress">egress（Docker bridge，仅出站）</option>
-                  <option value="model-proxy">model-proxy（internal network + credential sidecar，无直接出站）</option>
-                  <option value="none">none（完全离线）</option>
+                  <option value="none">none（完全离线，高级/实验）</option>
                 </select>
               </label>
               <template v-if="sandboxDraft.networkMode === 'model-proxy'">
@@ -1319,10 +1311,35 @@ onBeforeUnmount(() => {
                   <button type="button" class="secondary" @click="emit('openModelAccess')">管理 API Keys / 分配模型访问</button>
                 </div>
               </template>
-              <label>启动命令（shell 语法）<input v-model="sandboxDraft.command" :disabled="selectedSandboxAgentRecipe !== undefined" :placeholder="selectedSandboxAgentRecipe ? '由 Agent recipe 生成：安装后启动 agent 服务' : 'sleep infinity 或 sh -lc \'exec ...\''" /></label>
-              <label>CPUs<input v-model.number="sandboxDraft.cpus" type="number" min="0.1" max="64" step="0.1" /></label>
-              <label>Memory MB<input v-model.number="sandboxDraft.memoryMb" type="number" min="128" max="131072" /></label>
-              <label>PIDs<input v-model.number="sandboxDraft.pids" type="number" min="16" max="16384" /></label>
+              <details class="wide-label advanced-sandbox-config">
+                <summary>高级配置：Workspace、镜像预设、启动命令、资源</summary>
+                <div class="settings-grid">
+                  <label class="wide-label">项目 Workspace（可选）
+                    <select v-model="sandboxDraft.workspaceAuthorizationId">
+                      <option value="">不绑定长期项目：/workspace 使用 sandbox 临时 scratch</option>
+                      <option v-for="workspace in sandboxWorkspaceOptions" :key="workspace.id" :value="workspace.id">
+                        {{ workspace.label }} — {{ workspace.realPath }}（{{ workspace.mode }}）
+                      </option>
+                    </select>
+                  </label>
+                  <label>镜像预设
+                    <select v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined && !sandboxDraft.agentPreinstalled">
+                      <optgroup label="推荐 / 已验证基础镜像">
+                        <option v-for="preset in (sandboxPreferences?.catalog ?? []).filter(preset => preset.recommendedForAgents === true)" :key="preset.id" :value="preset.image">{{ preset.label }} — {{ preset.image }}</option>
+                      </optgroup>
+                      <optgroup label="其他系统镜像">
+                        <option v-for="preset in (sandboxPreferences?.catalog ?? []).filter(preset => preset.recommendedForAgents !== true)" :key="preset.id" :value="preset.image">{{ preset.label }} — {{ preset.image }}</option>
+                      </optgroup>
+                      <option v-if="sandboxPreferences && !sandboxPreferences.catalog.some(preset => preset.image === sandboxDraft.image)" :value="sandboxDraft.image">自定义：{{ sandboxDraft.image }}</option>
+                    </select>
+                  </label>
+                  <label>自定义镜像<input v-model="sandboxDraft.image" :disabled="selectedSandboxAgentRecipe !== undefined && !sandboxDraft.agentPreinstalled" placeholder="node:24-bookworm 或 your-agent:1.0.0" /></label>
+                  <label>启动命令（shell 语法）<input v-model="sandboxDraft.command" :disabled="selectedSandboxAgentRecipe !== undefined" :placeholder="selectedSandboxAgentRecipe ? '由 Agent recipe 生成：安装后启动 agent 服务' : 'sleep infinity 或 sh -lc \'exec ...\''" /></label>
+                  <label>CPUs<input v-model.number="sandboxDraft.cpus" type="number" min="0.1" max="64" step="0.1" /></label>
+                  <label>Memory MB<input v-model.number="sandboxDraft.memoryMb" type="number" min="128" max="131072" /></label>
+                  <label>PIDs<input v-model.number="sandboxDraft.pids" type="number" min="16" max="16384" /></label>
+                </div>
+              </details>
             </div>
             <p v-if="sandboxPreferences" class="muted small-note">
               {{ sandboxPreferences.catalog.find(preset => preset.image === sandboxDraft.image)?.description ?? '自定义镜像：其 shell、Node、git、curl 和 agent runtime 均由镜像提供。' }}
@@ -1356,6 +1373,9 @@ onBeforeUnmount(() => {
                   {{ selectedSandboxAgentRecipe.capabilities.sessionResume ? 'session resume' : 'no session adapter' }}
                 </span>
               </div>
+              <p v-if="selectedSandboxAgentRecipe.capabilities.sandboxNativeAuth" class="warn-text small-note">
+                该 recipe 使用 sandbox 内 Qoder 账号/PAT/SA 登录，凭证可能被 agent 工具读取。建议专用 Service Account、一次性 sandbox、egress allowlist，并将输出视为不可信输入。
+              </p>
               <p v-if="!selectedSandboxAgentRecipe.capabilities.chatRoutable" class="warn-text small-note">
                 该 recipe 目前只安装/验证 CLI。SHE 还没有这个 agent 的 AgentRuntimeDriver，因此不会进入 Agent Registry，也不能在 Chat/Task 中选择。
               </p>
@@ -1425,7 +1445,7 @@ onBeforeUnmount(() => {
               <div class="sandbox-head">
                 <div>
                   <strong>{{ sandbox.name }}</strong>
-                  <small>{{ sandbox.agentId }} · {{ sandbox.role }} · {{ sandbox.networkMode }}</small>
+                  <small>{{ sandbox.agentId }} · {{ sandbox.networkMode }}</small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>
               </div>

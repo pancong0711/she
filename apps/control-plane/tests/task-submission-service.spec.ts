@@ -6,6 +6,7 @@ import {
   InMemoryEventStore,
   InMemoryTaskRepository,
   InMemoryTaskRequestStore,
+  InMemoryTeamRepository,
   InMemoryTopicAgentSessionPreferenceRepository,
   InMemoryTopicRepository,
   SequentialIdGenerator,
@@ -15,6 +16,22 @@ import {
 } from '@she/control'
 import type { AgentInstanceView } from '@she/protocol'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
+
+const otherAgent: AgentInstanceView = {
+  id: 'sandbox:sbx-other:qwen',
+  displayName: 'sbx-other · Qwen',
+  kind: 'qwen-code',
+  adapterId: 'qwen-code',
+  runtime: 'sandbox',
+  endpoint: 'http://127.0.0.1:49124',
+  sandboxName: 'sbx-other',
+  workspaceKey: 'workspace',
+  health: 'healthy',
+  enabled: true,
+  version: '1.0.0',
+  capabilities: ['agent.prompt'],
+  lastCheckedAt: 1_000,
+}
 
 const sandboxAgent: AgentInstanceView = {
   id: 'sandbox:sbx-research:opencode',
@@ -43,6 +60,7 @@ function harness() {
   const bindings = new InMemoryConversationBindingRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const preferences = new InMemoryTopicAgentSessionPreferenceRepository()
+  const teams = new InMemoryTeamRepository()
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
   const service = new TaskSubmissionService({
@@ -52,10 +70,15 @@ function harness() {
     sessions,
     preferences,
     topicManagement,
-    getAgent: async agentId => agentId === sandboxAgent.id ? sandboxAgent : undefined,
+    getAgent: async agentId => agentId === sandboxAgent.id ? sandboxAgent : agentId === otherAgent.id ? otherAgent : undefined,
+    getTeamMember: async (teamId, agentId) => {
+      if (teamId !== 'team-1') return undefined
+      const member = await teams.getMember(teamId, agentId)
+      return member === undefined ? undefined : { canExecute: member.capabilities.canExecute }
+    },
     now: () => clock.now(),
   })
-  return { service, topics, tasks, sessions, bindings, preferences, topicManagement }
+  return { service, topics, tasks, sessions, bindings, preferences, topicManagement, teams }
 }
 
 describe('TaskSubmissionService', () => {
@@ -130,6 +153,26 @@ describe('TaskSubmissionService', () => {
     })
     expect(reused.agentSessionId).toBe(first.agentSessionId)
     expect(await sessions.listByTopic(first.topicId)).toHaveLength(2)
+  })
+
+  it('restricts team-bound topic tasks to executable team members', async () => {
+    const { service, topics, teams } = harness()
+    const first = await service.submit({
+      request: 'seed topic', conversationKey: 'pwa:team', agentId: sandboxAgent.id, sessionMode: 'new',
+    })
+    const topic = await topics.get(first.topicId)
+    await topics.save({ ...topic!, teamId: 'team-1', defaultAgentId: sandboxAgent.id })
+    await teams.saveMember({
+      teamId: 'team-1', agentId: sandboxAgent.id,
+      capabilities: { canExecute: true, canDelegate: false, canReadTeamResults: true, canCancelOwnChildren: false },
+      allowedDelegateTargets: [], createdAt: 1, updatedAt: 1,
+    })
+    await expect(service.submit({
+      request: 'team member work', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
+    })).resolves.toMatchObject({ topicId: first.topicId })
+    await expect(service.submit({
+      request: 'outsider work', topicId: first.topicId, agentId: otherAgent.id, sessionMode: 'new',
+    })).rejects.toMatchObject({ code: 'conflict' })
   })
 
   it('rejects unavailable sandbox agents before enqueueing a task', async () => {

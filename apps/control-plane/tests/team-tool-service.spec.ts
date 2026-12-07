@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest'
+import {
+  InMemoryAgentSessionRepository,
+  InMemoryArtifactRepository,
+  InMemoryConversationBindingRepository,
+  InMemoryEventStore,
+  InMemoryTaskRepository,
+  InMemoryTaskRequestStore,
+  InMemoryTeamRepository,
+  InMemoryTopicAgentSessionPreferenceRepository,
+  InMemoryTopicRepository,
+  SequentialIdGenerator,
+  SystemClock,
+  TaskService,
+  TopicManagementService,
+} from '@she/control'
+import type { AgentInstanceView } from '@she/protocol'
+import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
+import { TaskSubmissionService } from '../src/task-submission-service.js'
+import { TeamToolService } from '../src/team-tool-service.js'
+
+function agent(id: string, displayName: string): AgentInstanceView {
+  return {
+    id,
+    displayName,
+    kind: 'qoder',
+    adapterId: 'qoder',
+    runtime: 'sandbox',
+    sandboxName: id.split(':')[1]!,
+    workspaceKey: 'workspace',
+    health: 'healthy',
+    enabled: true,
+    capabilities: ['agent.prompt'],
+  }
+}
+
+async function harness() {
+  const clock = new SystemClock()
+  const ids = new SequentialIdGenerator()
+  const topics = new InMemoryTopicRepository()
+  const tasks = new InMemoryTaskRepository()
+  const artifacts = new InMemoryArtifactRepository()
+  const requests = new InMemoryTaskRequestStore()
+  const events = new InMemoryEventStore()
+  const bindings = new InMemoryConversationBindingRepository()
+  const sessions = new InMemoryAgentSessionRepository()
+  const preferences = new InMemoryTopicAgentSessionPreferenceRepository()
+  const teams = new InMemoryTeamRepository()
+  const lead = agent('sandbox:lead:qoder', 'Lead Qoder')
+  const worker = agent('sandbox:worker:qoder', 'Worker Qoder')
+  const agents = new Map([lead, worker].map(item => [item.id, item]))
+  const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
+  const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
+  const taskSubmission = new TaskSubmissionService({
+    commands,
+    topics,
+    tasks,
+    sessions,
+    preferences,
+    topicManagement,
+    getAgent: async agentId => agents.get(agentId),
+    getTeamMember: async (teamId, agentId) => {
+      const member = await teams.getMember(teamId, agentId)
+      return member === undefined ? undefined : { canExecute: member.capabilities.canExecute }
+    },
+    now: () => clock.now(),
+  })
+  const taskLifecycle = new TaskLifecycleService({
+    commands,
+    taskSubmission,
+    topics,
+    tasks,
+    sessions,
+    artifacts,
+    leases: { findByTaskId: async () => undefined } as never,
+    requests,
+    events,
+  })
+  const toolService = new TeamToolService({
+    clock,
+    ids,
+    teams,
+    topics,
+    tasks,
+    events,
+    getAgent: async agentId => agents.get(agentId),
+    taskSubmission,
+    taskLifecycle,
+  })
+  return { toolService, teams, topics, tasks, taskSubmission, lead, worker }
+}
+
+async function seedTeam() {
+  const h = await harness()
+  const team = await h.teams.save({ id: 'team-1', name: 'Flat Team', createdAt: 1, updatedAt: 1 })
+  void team
+  await h.teams.saveMember({
+    teamId: 'team-1', agentId: h.lead.id,
+    capabilities: { canExecute: true, canDelegate: true, canReadTeamResults: true, canCancelOwnChildren: true },
+    allowedDelegateTargets: [h.worker.id], createdAt: 1, updatedAt: 1,
+  })
+  await h.teams.saveMember({
+    teamId: 'team-1', agentId: h.worker.id,
+    capabilities: { canExecute: true, canDelegate: false, canReadTeamResults: true, canCancelOwnChildren: false },
+    allowedDelegateTargets: [], createdAt: 1, updatedAt: 1,
+  })
+  const topic = await h.topics.save({
+    id: 'topic-1', conversationKey: 'local:topic-1', displayNo: null, title: 'Project',
+    workspaceKey: 'default', status: 'active', activeTaskId: null,
+    teamId: 'team-1', defaultAgentId: h.lead.id, createdAt: 1, updatedAt: 1, lastActiveAt: 1,
+  }).then(async () => (await h.topics.get('topic-1'))!)
+  void topic
+  return h
+}
+
+const invocation = {
+  agentId: '', sessionId: 'session-1', promptId: 'task-1', requestId: 'request-1', topicId: 'topic-1', taskId: '',
+}
+
+describe('TeamToolService', () => {
+  it('exposes team context and members with capability details', async () => {
+    const h = await seedTeam()
+    const parent = await h.taskSubmission.submit({
+      request: 'lead parent task', topicId: 'topic-1', agentId: h.lead.id, sessionMode: 'new',
+    })
+    const context = { ...invocation, agentId: h.lead.id, taskId: parent.task.taskId }
+    const teamContext = await h.toolService.handleToolRequest({ requestId: 'r1', toolName: 'team_context', input: {} }, context) as Record<string, unknown>
+    expect(teamContext).toMatchObject({
+      self: { agentId: h.lead.id, displayName: 'Lead Qoder' },
+      currentTopic: { topicId: 'topic-1', teamId: 'team-1', isActiveLead: true },
+    })
+    const members = await h.toolService.handleToolRequest({ requestId: 'r2', toolName: 'team_list_members', input: {} }, context) as { members: readonly Record<string, unknown>[] }
+    expect(members.members).toHaveLength(2)
+    expect(members.members.find(item => item.agentId === h.worker.id)).toMatchObject({ canExecute: true, isActiveLead: false })
+  })
+
+  it('delegates child tasks, reads results and enforces depth/fanout boundaries', async () => {
+    const h = await seedTeam()
+    const parent = await h.taskSubmission.submit({
+      request: 'lead parent task', topicId: 'topic-1', agentId: h.lead.id, sessionMode: 'new',
+    })
+    const context = { ...invocation, agentId: h.lead.id, taskId: parent.task.taskId }
+    const delegated = await h.toolService.handleToolRequest({
+      requestId: 'r1', toolName: 'team_delegate_task',
+      input: { workerAgentId: h.worker.id, request: 'inspect module', title: 'Inspect' },
+    }, context) as { task: { taskId: string; agentId?: string } }
+    const child = await h.tasks.get(delegated.task.taskId)
+    expect(child).toMatchObject({ parentTaskId: parent.task.taskId, agentId: h.worker.id })
+    const result = await h.toolService.handleToolRequest({
+      requestId: 'r2', toolName: 'team_read_result', input: { taskId: delegated.task.taskId },
+    }, context) as { task: { taskId: string }; artifacts: readonly unknown[] }
+    expect(result.task.taskId).toBe(delegated.task.taskId)
+    expect(result.artifacts).toEqual([])
+    const cancelled = await h.toolService.handleToolRequest({
+      requestId: 'r-cancel', toolName: 'team_cancel_child_task', input: { taskId: delegated.task.taskId, reason: 'reassigned' },
+    }, context) as { task: { status: string } }
+    expect(cancelled.task.status).toBe('cancelled')
+
+    const childContext = { ...context, agentId: h.worker.id, taskId: delegated.task.taskId }
+    await expect(h.toolService.handleToolRequest({
+      requestId: 'r3', toolName: 'team_delegate_task',
+      input: { workerAgentId: h.worker.id, request: 'nested' },
+    }, childContext)).rejects.toMatchObject({ code: 'forbidden' })
+  })
+
+  it('persists direct messages and lists them for the recipient', async () => {
+    const h = await seedTeam()
+    const leadContext = { ...invocation, agentId: h.lead.id, taskId: 'task-parent' }
+    const workerContext = { ...invocation, agentId: h.worker.id, taskId: 'task-child' }
+    const sent = await h.toolService.handleToolRequest({
+      requestId: 'r1', toolName: 'team_send_message',
+      input: { recipientAgentId: h.worker.id, text: 'Please review the API.' },
+    }, leadContext) as { message: { messageId: string } }
+    expect(sent.message.messageId).toContain('team-message')
+    const inbox = await h.toolService.handleToolRequest({
+      requestId: 'r2', toolName: 'team_list_messages', input: { direction: 'inbox' },
+    }, workerContext) as { messages: readonly { text: string; senderAgentId: string }[] }
+    expect(inbox.messages).toEqual([expect.objectContaining({ text: 'Please review the API.', senderAgentId: h.lead.id })])
+    const outbox = await h.toolService.handleToolRequest({
+      requestId: 'r3', toolName: 'team_list_messages', input: { direction: 'outbox' },
+    }, leadContext) as { messages: readonly unknown[] }
+    expect(outbox.messages).toHaveLength(1)
+  })
+})

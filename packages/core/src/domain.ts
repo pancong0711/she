@@ -51,6 +51,9 @@ export interface Topic {
   readonly activeTaskId: TaskId | null
   /** Optional project metadata; legacy topics may omit these fields. */
   readonly description?: string
+  /** Flat Team that owns this topic's collaboration graph. */
+  readonly teamId?: string
+  /** Current active/lead agent for this topic. */
   readonly defaultAgentId?: string
   readonly concurrencyPolicy?: TopicConcurrencyPolicy
   readonly tags?: readonly string[]
@@ -73,6 +76,46 @@ export interface ConversationBinding {
   readonly lastSeenAt: number
 }
 
+
+/** Flat-team Model reference; resolved against the runtime agent registry. */
+export interface TeamModelRef {
+  readonly providerId: string
+  readonly modelId: string
+  readonly variant?: string
+  readonly effort?: string
+}
+
+export interface TeamMemberCapabilities {
+  readonly canExecute: boolean
+  readonly canDelegate: boolean
+  readonly canReadTeamResults: boolean
+  readonly canCancelOwnChildren: boolean
+}
+
+export interface TeamMemberModelPolicy {
+  readonly defaultModel?: TeamModelRef
+  readonly allowedModels?: readonly TeamModelRef[]
+  readonly maxCreditsPerTask?: number
+}
+
+/** Flat Team: all agents are peers; capability grants decide who may delegate. */
+export interface Team {
+  readonly id: string
+  readonly name: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface TeamMember {
+  readonly teamId: string
+  readonly agentId: string
+  readonly capabilities: TeamMemberCapabilities
+  readonly allowedDelegateTargets: readonly string[]
+  readonly modelPolicy?: TeamMemberModelPolicy
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
 /** Persisted, routable host or sandbox agent instance. */
 export interface AgentRegistration {
   readonly id: string
@@ -91,6 +134,8 @@ export interface AgentRegistration {
   readonly version?: string
   readonly detail?: string
   readonly metadata?: Readonly<Record<string, string>>
+  /** Non-secret security/runtime classification persisted with the registration. */
+  readonly classification?: import('@she/protocol').AgentRuntimeClassification
   readonly createdAt: number
   readonly updatedAt: number
   readonly lastCheckedAt?: number
@@ -200,6 +245,7 @@ export type SandboxInstanceState = 'pending' | 'running' | 'stopped' | 'failed' 
 
 export interface SandboxInstance {
   readonly name: string
+  /** @deprecated Legacy metadata; do not use for routing or lifecycle decisions. */
   readonly role: 'standalone' | 'main' | 'worker' | 'observer' | 'utility'
   readonly agentId: string
   readonly state: SandboxInstanceState

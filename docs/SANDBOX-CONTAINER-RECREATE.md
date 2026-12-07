@@ -87,9 +87,10 @@ The form defaults to the recorded image and the recipe Agent binary. Use this
 after rebuilding an Agent image tag instead of deleting and recreating the whole
 sandbox.
 
-Deleting a sandbox and recreating it is still appropriate when changing role,
+Deleting a sandbox and recreating it is still appropriate when changing
 workspace, network mode or resource policy; use **转换为 model-proxy** for the
-egress-to-internal-network transition.
+egress-to-internal-network transition. Legacy `role` is deprecated metadata and
+is not a reason to recreate a sandbox.
 
 ## 7. Tests
 
