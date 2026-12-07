@@ -4,6 +4,7 @@
     { "path": "packages/protocol" },
     { "path": "packages/core" },
     { "path": "packages/gateway-sdk" },
+    { "path": "packages/agent-runtime" },
     { "path": "packages/agent-sdk" },
     { "path": "packages/sandbox-sdk" },
     { "path": "packages/client" },

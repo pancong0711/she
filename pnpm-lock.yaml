@@ -165,6 +165,15 @@ importers:
         specifier: workspace:*
         version: link:../../sandbox-sdk
 
+  packages/agent-runtime:
+    dependencies:
+      '@she/agent-sdk':
+        specifier: workspace:*
+        version: link:../agent-sdk
+      '@she/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/agent-sdk:
     dependencies:
       '@she/protocol':

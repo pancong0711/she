@@ -1,7 +1,7 @@
 # 设计：统一 Agent Runtime WebService（Flat Team / A2A 基础）
 
 > 日期：2026-12-06
-> 状态：架构设计稿
+> 状态：Phase 0 协议/框架已实现；Phase 1（Qoder 收敛）待执行
 > 目标：让 dsh、OpenCode、Qoder CN、Qwen Code 共用同一套长会话、事件流、工具调用和 Flat Team 通信框架
 > 关联：`docs/20261202-调研-dsh-web服务与OpenCode-HTTP兼容性.md`、`docs/20261206-实现-Flat-Team-MCP工具与运行时支持矩阵.md`
 
@@ -405,6 +405,25 @@ host 可把以下事件注入 resident session：
 - child result 自动注入 lead；
 - budget/model policy 执行；
 - 跨 team federation。
+
+## 9.1 Phase 0 已落地
+
+Phase 0 已新增 `@she/agent-runtime`：
+
+- `protocol`：SHE Agent Runtime Protocol v1；
+- `client`：统一 `RuntimeHttpClient` / `RuntimeHttpAdapter`；
+- `sidecar`：`RuntimeSidecarServer` / `RuntimeBackend`；
+- `conformance`：可复用 conformance runner；
+- Fake backend 测试覆盖 health、capability、session、prompt NDJSON、tool request/reply、interaction、auth、cancel 和 conformance runner。
+
+详见 `docs/20261206-实施-统一AgentRuntimeWebService-Phase0.md`。
+
+## 9.2 Qwen Code 版本命名
+
+- `qwen-code-0`：`0.29.x` 系列；
+- `qwen-code-1`：`1.0` preview 系列。
+
+两个系列必须分别声明 adapterId/recipeId 和 capability；不能只靠二进制名 `qwen` 区分 runtime 行为。`qwen-code-1` 的调研由另一个 dsh 推进，后续汇总。
 
 ## 10. 工程原则
 
