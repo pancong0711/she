@@ -186,6 +186,15 @@ pnpm qwen0:worker-image
   - 等待 `/health`；
   - 启动 sidecar。
 
+构建与烟测已执行通过：
+
+```text
+image: she-qwen-code0-worker:0.1.0
+qwen --version: 0.29.5
+sidecar /v1/health: ok
+protocolVersion: she-agent-runtime.v1
+```
+
 ## 6. 当前限制
 
 - 现有 `QwenCodeAgentAdapter`（headless command runtime）保留为兼容 fallback；

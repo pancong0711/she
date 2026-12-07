@@ -44,15 +44,13 @@ chmod 0755 "$CONTEXT/sidecar/she-qwen-code0-start"
 cat > "$CONTEXT/Dockerfile" <<DOCKERFILE
 FROM ${BASE_IMAGE}
 
-RUN apt-get update \\
- && apt-get install -y --no-install-recommends git curl ca-certificates procps \\
- && rm -rf /var/lib/apt/lists/* \\
- && npm install -g --registry ${NPM_REGISTRY} --no-fund --no-audit @qwen-code/qwen-code@${QWEN_VERSION} \\
+RUN npm install -g --registry ${NPM_REGISTRY} --no-fund --no-audit @qwen-code/qwen-code@${QWEN_VERSION} \\
  && npm cache clean --force
 
 COPY sidecar/qwen-code0-sidecar.mjs /opt/she/qwen-code0/qwen-code0-sidecar.mjs
 COPY sidecar/she-qwen-code0-start /usr/local/bin/she-qwen-code0-start
 RUN chmod 0755 /usr/local/bin/she-qwen-code0-start \\
+ && (userdel -r node 2>/dev/null || true) \\
  && useradd --create-home --uid 1000 agent
 
 ENV HOME=/home/agent

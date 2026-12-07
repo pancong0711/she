@@ -89,9 +89,13 @@ host through `TeamToolService`.
 pnpm qwen0:worker-image
 ```
 
-The image contains Qwen Code 0.29.x, the sidecar bundle and a launcher that starts
+The image contains Qwen Code 0.29.5, the sidecar bundle and a launcher that starts
 `qwen serve`, waits for health, then starts `she-qwen-code0-sidecar` on port 4102.
 The `qwen0` sandbox recipe uses runtime kind `qwen-code-0` and `/v1/health`.
+
+The built image `she-qwen-code0-worker:0.1.0` has been smoke-tested:
+`qwen --version` reports `0.29.5` and the sidecar health endpoint returns
+`ok: true` with `she-agent-runtime.v1`.
 
 ## Notes
 
