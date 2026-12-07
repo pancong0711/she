@@ -143,7 +143,16 @@ packages/control/tests/task-runner.spec.ts
 
 ### Phase 7：发布、迁移与 legacy 清理
 
+进行中：
+
 - 发布新的 Companion/Core dev bundle；
 - 预构建镜像版本/摘要清单；
 - legacy direct OpenCode / Qoder bridge / dsh headless 迁移；
 - 多 runtime Docker E2E 与回滚验证。
+
+Phase 7 文档：
+
+```text
+docs/AGENT-RUNTIME-IMAGE-MANIFEST.md
+docs/20261211-迁移-统一AgentRuntimeSidecar.md
+```
