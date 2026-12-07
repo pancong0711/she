@@ -8,13 +8,28 @@ import type {
   AgentModelRef,
   AgentHealth,
   SandboxView,
+  TeamToolActorContext,
+  TeamToolName,
 } from '@she/protocol'
 import type { SandboxBrokerClient } from '@she/client'
+
+export interface SandboxTeamToolRequest {
+  readonly actor: TeamToolActorContext
+  readonly toolName: TeamToolName
+  readonly input: Readonly<Record<string, unknown>>
+}
+
+export type SandboxTeamToolHandler = (request: SandboxTeamToolRequest) => Promise<unknown>
 
 export interface SandboxDriverContext {
   readonly sandbox: SandboxView
   readonly broker: SandboxBrokerClient
   readonly model?: AgentModelRef
+  /** Host-known agent identity for host-mediated runtime tools. */
+  readonly agentId?: string
+  readonly teamTools?: {
+    readonly handle: SandboxTeamToolHandler
+  }
 }
 
 export interface SandboxDriverAgentContext extends SandboxDriverContext {

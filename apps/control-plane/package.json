@@ -28,6 +28,7 @@
     "@she/agent-qwen-code": "workspace:*",
     "@she/agent-sdk": "workspace:*",
     "@she/agent-dsh": "workspace:*",
+    "@she/agent-qoder": "workspace:*",
     "@she/credential-store": "workspace:*",
     "@she/model-proxy": "workspace:*"
   },

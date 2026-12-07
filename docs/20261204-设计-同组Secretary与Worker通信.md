@@ -514,3 +514,52 @@ Vitest              ✓ 88 files / 451 tests
 - 对 TeamGroup Topic 下无可用 session 的情况提供更明确的 PWA 引导；
 - 评估 TeamGroup 归档时是否同时停止 Topic 关联的默认解析；
 - 跨 TeamGroup 通信继续保持显式禁止。
+
+
+### 2026-12-06：Qoder Team MCP Tools 与线程回复
+
+已完成：
+
+- coordination 增加 `replyToMessageId` / `threadId`：
+  - 顶层消息 thread 为 `coordination:<requestId>`；
+  - reply 继承 parent thread；
+  - `correlation.parentMessageId` 持久化；
+  - 只有原 recipient 可以回复，且必须发给原 sender；
+  - group target reply、跨 Team reply、thread 不一致均拒绝；
+- Communication list/detail 暴露 `threadId` 和 `parentMessageId`；
+- 新增 `TeamToolService`，提供 6 个 actor-scoped 工具：
+  - `team_context`；
+  - `team_list_members`；
+  - `team_send_message`；
+  - `team_reply_message`；
+  - `team_list_messages`；
+  - `team_get_message`；
+- Qoder bridge 支持 host-mediated MCP tools：
+  - `createSdkMcpServer` / `tool` 注册 `she_team`；
+  - prompt NDJSON 增加 `tool-request`；
+  - 新增 tool reply endpoint；
+  - host 执行、sandbox 无 control-plane/broker token；
+- Qoder adapter / control-plane 接线：
+  - `AgentRuntimeManager.setTeamToolHandler()`；
+  - Qoder driver 绑定当前 agentId/session；
+  - TeamToolService 执行结果回到 bridge；
+- TeamToolService 审计：
+  - `team_tool.invoked`；
+  - `team_tool.failed`；
+  - 审计只记录 toolName/actor/team/messageIds，不记录正文；
+- 新增 Qoder MCP bridge、adapter、TeamToolService 和端到端集成测试。
+
+验证：
+
+```text
+tsc -b              ✓
+vue-tsc --noEmit    ✓
+Vitest              ✓ 91 files / 466 tests
+```
+
+下一步：
+
+- PWA 按 thread 聚合消息；
+- TeamTool 限流；
+- 真实 qodercn bridge E2E；
+- Task delegation MCP tools 留到 MVP-1。

@@ -33,6 +33,9 @@
       "path": "../../packages/adapters/agent-dsh"
     },
     {
+      "path": "../../packages/adapters/agent-qoder"
+    },
+    {
       "path": "../../packages/credential-store"
     },
     {

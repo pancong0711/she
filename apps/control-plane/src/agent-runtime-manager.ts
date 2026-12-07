@@ -16,8 +16,10 @@ import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
 import {
   DshSandboxDriver,
   OpenCodeSandboxDriver,
+  QoderSandboxDriver,
   QwenCodeSandboxDriver,
   type SandboxAgentRuntimeDriver,
+  type SandboxTeamToolHandler,
 } from './agent-runtime/index.js'
 
 export const HOST_OPENCODE_AGENT_ID = 'host:opencode-default'
@@ -49,6 +51,7 @@ interface SandboxCredential {
 export class AgentRuntimeManager {
   private readonly sandboxHealthCache = new Map<string, { readonly checkedAt: number; readonly view: AgentInstanceView }>()
   private readonly sandboxDrivers: ReadonlyMap<string, SandboxAgentRuntimeDriver>
+  private teamToolHandler: SandboxTeamToolHandler | undefined
 
   constructor(
     private readonly host: HostAgentRuntimeConfig,
@@ -56,8 +59,18 @@ export class AgentRuntimeManager {
     private readonly registrations?: AgentRegistrationRepository,
     private readonly now: () => number = Date.now,
   ) {
-    const drivers: readonly SandboxAgentRuntimeDriver[] = [new OpenCodeSandboxDriver(), new QwenCodeSandboxDriver(), new DshSandboxDriver()]
+    const drivers: readonly SandboxAgentRuntimeDriver[] = [
+      new OpenCodeSandboxDriver(),
+      new QwenCodeSandboxDriver(),
+      new DshSandboxDriver(),
+      new QoderSandboxDriver(),
+    ]
     this.sandboxDrivers = new Map(drivers.map(driver => [driver.kind, driver]))
+  }
+
+  /** Wire host-mediated Team tools after control-plane services are constructed. */
+  setTeamToolHandler(handler: SandboxTeamToolHandler | undefined): void {
+    this.teamToolHandler = handler
   }
 
   private async configuredModel(agentId: string, fallback?: AgentModelRef): Promise<AgentModelRef | undefined> {
@@ -404,7 +417,9 @@ export class AgentRuntimeManager {
     const agent = await driver.createAdapter({
       sandbox,
       broker: this.broker,
+      agentId,
       ...(model === undefined ? {} : { model }),
+      ...(this.teamToolHandler === undefined ? {} : { teamTools: { handle: this.teamToolHandler } }),
     })
     return {
       agentId,

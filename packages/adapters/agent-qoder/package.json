@@ -1,0 +1,35 @@
+{
+  "name": "@she/agent-qoder",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./bridge": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol.d.ts",
+      "import": "./dist/protocol.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "bin": {
+    "she-qoder-bridge": "./dist/bin.js"
+  },
+  "dependencies": {
+    "@she/agent-sdk": "workspace:*",
+    "@she/protocol": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
