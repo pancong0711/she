@@ -1,7 +1,7 @@
 # Flat Team MCP 工具与运行时支持矩阵
 
 > 日期：2026-12-06
-> 状态：Qoder CN、OpenCode、Qwen Code 0、dsh 的 Team MCP tools 已接入
+> 状态：Qoder CN、OpenCode、Qwen Code 0、dsh 的 Team MCP tools 已接入；2026-12-13 完成 readiness、认证与 mailbox 可靠性修复
 > 关联：`docs/20261206-设计-Flat-Team与Qoder远程连接边界.md`
 
 ## 1. 边界
@@ -62,3 +62,8 @@ worker 完成任务后，task status、artifacts、events 由 SHE 持久化；le
 - `modelPolicy` 的 default/allowed model 已接入 task resolve；`maxCreditsPerTask` 作为 streamed usage 的 soft token-credit guard 执行。provider USD 真扣费仍由 model-proxy capability 负责。
 - child task 进入终态后，TaskWorker 会为 active lead 创建幂等 result wake task；启动时还有 reconciliation 补建丢失的 wake。lead 在该 turn 中仍通过 `team_read_result` 读取详细结果。
 - OpenCode/dsh/Qwen Code 0 的 MCP 注入需要各自 runtime 的 tool/MCP 配置路径，不能复用 Qoder 的 in-process SDK 方案。
+- Qwen Team MCP 必须在 sidecar 启动注册成功后才会声明 `tools.host-mediated`；注册失败不会伪报 ready。
+- Qwen/dsh 本地 MCP HTTP endpoint 使用 sidecar 启动时生成的 bearer token；dsh 通过 ACP `mcpServers[].headers` 注入，Qwen 通过 workspace MCP config headers 注入。
+- Team mailbox 支持 `idempotencyKey`、`cursor` 分页和更明确的 unread 语义；child-result reconciliation 同时支持启动补偿和周期补偿。
+- dsh 持久化非 secret session 元数据，sidecar 重启后恢复 workspace/sessionKey/model 并显式 ACP `session/resume`。
+- 详细修复记录见 `docs/20261213-修复-运行时P0与FlatTeam可靠性.md`。

@@ -74,7 +74,8 @@ worker.runNext -> terminal result
 - 每个 child result 使用独立 idempotency key，不与其他 child 合并；
 - startup reconciliation 会扫描已终态 child task，补建丢失的 result wake；
 - 2026-12-12 修复补充：消息写入与 wake task 创建在同一 UnitOfWork 内完成；mailbox 增加 unread/ack 语义；
-- wake task prompt 引导 lead 调用 `team_read_result`。
+- wake task prompt 引导 lead 调用 `team_read_result`；
+- 2026-12-13 修复补充：mailbox 支持发送幂等键和 cursor 分页，child-result reconciliation 增加周期补偿，详见 `docs/20261213-修复-运行时P0与FlatTeam可靠性.md`。
 
 ## 4. Model policy / token-credit guard
 

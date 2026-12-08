@@ -1,7 +1,7 @@
 # Agent Runtime Sidecar Image Manifest
 
-> 日期：2026-12-12
-> 状态：OpenCode / Qwen Code 0 / dsh 本地镜像已构建并 smoke；Qoder 镜像需在可访问 Qoder 静态安装源的环境构建。
+> 日期：2026-12-13
+> 状态：下表 Image ID 为 2026-12-12 构建结果；2026-12-13 的 streaming、MCP auth、session-store 和 per-turn model 修复尚未重进镜像，实机测试前必须重建并更新本表。Qoder 镜像仍需在可访问 Qoder 静态安装源的环境构建。
 > 生成命令：
 
 ```sh
@@ -50,12 +50,27 @@ pnpm e2e:runtime-sidecars
 
 默认行为：
 
-- 已存在镜像：启动容器，校验 `/v1/health`、`/v1/capabilities`、session create/dispose；
+- 已存在镜像：启动容器，校验 `/v1/health`、`/v1/capabilities`、session create/get/resume/dispose；
 - 缺失镜像：标记 `skipped`；
 - `SHE_E2E_REQUIRE_ALL=1`：缺失镜像视为失败；
-- `SHE_E2E_KEEP=1`：保留容器用于排查。
+- `SHE_E2E_KEEP=1`：保留容器用于排查；
+- `SHE_E2E_PROMPT=1`：额外执行真实 prompt，并要求收到 `turn-end: completed`。
 
-Qwen Code 0 用例会在容器内启动本地 mock OpenAI provider，只是为了允许 daemon 创建 session，不会写入宿主凭据。
+Qwen Code 0 用例会在容器内启动本地 mock OpenAI provider。设置 `SHE_E2E_PROMPT=1` 后，该 provider 也会用于真实 prompt smoke；不会写入宿主凭据。
+
+2026-12-13 新增 sidecar 状态文件/环境变量：
+
+```text
+/home/agent/.local/state/she/opencode-sessions.json
+/home/agent/.local/state/she/qwen-code0-sessions.json
+/home/agent/.local/state/she/dsh-sessions.json
+
+SHE_OPENCODE_SESSION_STATE
+SHE_QWEN_CODE0_SESSION_STATE
+SHE_DSH_SESSION_STATE
+```
+
+Qwen/dsh 本地 Team MCP endpoint 需要 sidecar 实例 token；token 只在进程内生成并注入 MCP 配置，不写入状态文件。
 
 ## 发布约束
 
