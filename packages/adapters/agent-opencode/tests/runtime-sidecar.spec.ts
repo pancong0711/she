@@ -237,6 +237,40 @@ describe('OpenCode runtime sidecar on SHE Agent Runtime Protocol v1', () => {
     expect(report.ok).toBe(true)
     void dir
   })
+  it('switches model through the OpenCode session model endpoint before prompting', async () => {
+    let modelBody: unknown
+    let prompted = false
+    const dir = await mkdtemp(join(tmpdir(), 'she-opencode-model-'))
+    cleanup.push(async () => rm(dir, { recursive: true, force: true }))
+    const baseUrl = await startOpenCode((request, response, body) => {
+      if (request.url === '/api/session' && request.method === 'POST') return json(response, { data: { id: 'ses-model' } })
+      if (request.url === '/api/session/ses-model/model' && request.method === 'POST') {
+        modelBody = JSON.parse(body)
+        response.writeHead(204)
+        response.end()
+        return
+      }
+      if (request.url === '/api/session/ses-model/prompt') {
+        prompted = true
+        return json(response, { data: { id: 'msg-user' } })
+      }
+      if (request.url === '/api/session/active') return json(response, { data: {} })
+      if (request.url?.startsWith('/api/session/ses-model/form')) return json(response, { data: [] })
+      if (request.url?.startsWith('/api/session/ses-model/message')) return json(response, { data: [{ id: 'msg-assistant', type: 'assistant', content: [{ type: 'text', text: 'model switched' }] }, { id: 'msg-user', type: 'user', text: 'go' }] })
+      if (request.url === '/api/session/ses-model') return json(response, { data: { id: 'ses-model', ...(prompted ? { outcome: 'succeeded' } : {}) } })
+      return json(response, { message: 'not found' }, 404)
+    })
+    const captured: { tools?: readonly OpenCodeClientMcpTool[] } = {}
+    const { client } = await startSidecar(baseUrl, fakeClientMcp(captured))
+    const session = await client.createSession({ sessionKey: 'topic-model', workspace: { key: 'workspace', path: dir } })
+    for await (const _line of client.prompt(session.sessionId, {
+      promptId: 'model-switch',
+      text: 'switch',
+      model: { providerId: 'qwen', modelId: 'qwen3-coder' },
+    })) { /* consume */ }
+    expect(modelBody).toEqual({ model: { providerID: 'qwen', id: 'qwen3-coder' } })
+  })
+
   it('restores sidecar session metadata after a process restart', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-opencode-resume-'))
     cleanup.push(async () => rm(dir, { recursive: true, force: true }))

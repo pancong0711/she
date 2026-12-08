@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Standalone SHE dsh ACP runtime sidecar entrypoint. */
 
+import { join } from 'node:path'
 import { DshRuntimeSidecar } from './runtime-sidecar.js'
 
 function numberEnv(name: string, fallback: number): number {
@@ -11,6 +12,9 @@ function numberEnv(name: string, fallback: number): number {
 }
 
 async function main(): Promise<void> {
+  const home = process.env.HOME?.trim() || '/home/agent'
+  const sessionStatePath = process.env.SHE_DSH_SESSION_STATE?.trim()
+    || join(home, '.local', 'state', 'she', 'dsh-sessions.json')
   const sidecar = new DshRuntimeSidecar({
     binaryPath: process.env.SHE_DSH_BINARY_PATH?.trim() || 'dsh',
     defaultWorkspacePath: process.env.SHE_DSH_WORKSPACE?.trim() || '/workspace',
@@ -19,6 +23,7 @@ async function main(): Promise<void> {
     promptTimeoutMs: numberEnv('SHE_DSH_PROMPT_TIMEOUT_MS', 30 * 60_000),
     toolRequestTimeoutMs: numberEnv('SHE_DSH_TOOL_REQUEST_TIMEOUT_MS', 60_000),
     enableTeamTools: process.env.SHE_DSH_TEAM_TOOLS !== '0',
+    sessionStatePath,
   })
   const host = process.env.SHE_DSH_SIDECAR_HOST?.trim() || '0.0.0.0'
   const port = numberEnv('SHE_DSH_SIDECAR_PORT', 4103)

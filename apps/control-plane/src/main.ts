@@ -506,13 +506,27 @@ async function main(): Promise<void> {
     await teamCoordination.injectChildResult(result.task)
   })
   if (worker !== undefined) {
-    void teamCoordination.reconcileChildResults().then(result => {
-      if (result.queued > 0) {
-        process.stdout.write(`team coordination recovered ${String(result.queued)} child-result wake task(s)\n`)
+    let reconciliationRunning = false
+    const reconcileTeamChildResults = async (): Promise<void> => {
+      if (reconciliationRunning) return
+      reconciliationRunning = true
+      try {
+        const result = await teamCoordination.reconcileChildResults()
+        if (result.queued > 0) {
+          process.stdout.write(`team coordination recovered ${String(result.queued)} child-result wake task(s)\n`)
+        }
+      } catch (error) {
+        process.stderr.write(`team coordination reconciliation failed: ${error instanceof Error ? error.message : String(error)}\n`)
+      } finally {
+        reconciliationRunning = false
       }
-    }).catch(error => {
-      process.stderr.write(`team coordination reconciliation failed: ${error instanceof Error ? error.message : String(error)}\n`)
-    })
+    }
+    void reconcileTeamChildResults()
+    const configuredInterval = Number(process.env.SHE_TEAM_RECONCILE_INTERVAL_MS ?? '60000')
+    if (Number.isFinite(configuredInterval) && configuredInterval > 0) {
+      const timer = setInterval(() => { void reconcileTeamChildResults() }, configuredInterval)
+      timer.unref()
+    }
   }
   if (worker !== undefined) {
     worker.start()

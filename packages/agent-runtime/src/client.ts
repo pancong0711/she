@@ -53,7 +53,16 @@ export interface RuntimeHttpClientOptions {
   readonly baseUrl: string
   readonly fetchImpl?: typeof fetch
   readonly bearerToken?: string
+  /** Timeout for control requests; streaming requests are not subject to it. */
   readonly timeoutMs?: number
+}
+
+interface RuntimeRequestOptions {
+  /**
+   * Per-request timeout override. `null` disables the timeout for long-lived
+   * streams; the caller's AbortSignal remains authoritative.
+   */
+  readonly timeoutMs?: number | null
 }
 
 interface ResultEnvelope<T> {
@@ -119,18 +128,21 @@ export class RuntimeHttpClient {
     this.timeoutMs = options.timeoutMs ?? 60_000
   }
 
-  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+  private async request(path: string, init: RequestInit = {}, options: RuntimeRequestOptions = {}): Promise<Response> {
     const headers = new Headers(init.headers)
     if (!headers.has('accept')) headers.set('accept', 'application/json')
     if (init.body !== undefined && !headers.has('content-type')) headers.set('content-type', 'application/json')
     if (this.bearerToken !== undefined && this.bearerToken !== '') headers.set('authorization', `Bearer ${this.bearerToken}`)
-    const timeout = AbortSignal.timeout(this.timeoutMs)
-    const signal = init.signal === undefined || init.signal === null
-      ? timeout
-      : AbortSignal.any([init.signal, timeout])
+    const timeoutMs = options.timeoutMs === undefined ? this.timeoutMs : options.timeoutMs
+    const timeout = timeoutMs === null || timeoutMs <= 0 ? undefined : AbortSignal.timeout(timeoutMs)
+    const signal = timeout === undefined
+      ? init.signal ?? undefined
+      : init.signal === undefined || init.signal === null
+        ? timeout
+        : AbortSignal.any([init.signal, timeout])
     return await this.fetchImpl(`${this.baseUrl}${path}`, {
       ...init,
-      signal,
+      ...(signal === undefined ? {} : { signal }),
       redirect: 'error',
       headers,
     })
@@ -231,7 +243,7 @@ export class RuntimeHttpClient {
       method: 'POST',
       body: JSON.stringify(input),
       ...(signal === undefined ? {} : { signal }),
-    })
+    }, { timeoutMs: null })
     if (!response.ok) {
       const body = await response.json().catch(() => undefined) as ResultEnvelope<unknown> | undefined
       throw new RuntimeClientError(
@@ -271,7 +283,7 @@ export class RuntimeHttpClient {
       method: 'GET',
       headers: { accept: SHE_AGENT_RUNTIME_NDJSON_CONTENT_TYPE },
       ...(signal === undefined ? {} : { signal }),
-    })
+    }, { timeoutMs: null })
     if (!response.ok || response.body === null) {
       throw new RuntimeClientError(sheError('unavailable', `runtime event stream HTTP ${String(response.status)}`, { retryable: true }), response.status)
     }
@@ -427,6 +439,7 @@ export class RuntimeHttpAdapter implements AgentAdapter {
         text: input.text,
         ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
         ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+        ...(input.model === undefined ? {} : { model: input.model }),
         ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
       }, signal)) {
         if (line.type === 'event') {

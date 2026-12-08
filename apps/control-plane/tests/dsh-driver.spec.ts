@@ -32,7 +32,7 @@ async function startSidecarStub(): Promise<string> {
       return text({ ok: true, value: { ok: true, adapterId: 'dsh', protocolVersion: 'she-agent-runtime.v1', version: '0.2.2-rc.5', checkedAt: 1 } })
     }
     if (request.url === '/v1/capabilities') {
-      return text({ ok: true, value: { protocolVersion: 'she-agent-runtime.v1', adapterId: 'dsh', displayName: 'dsh (ACP)', capabilities: ['session.create', 'prompt.stream', 'tools.host-mediated'] } })
+      return text({ ok: true, value: { protocolVersion: 'she-agent-runtime.v1', adapterId: 'dsh', displayName: 'dsh (ACP)', capabilities: ['session.create', 'prompt.stream', 'tools.host-mediated', 'models.prompt-override'] } })
     }
     if (request.url === '/v1/models') {
       return text({ ok: true, value: [{ providerId: 'deepseek-official', modelId: 'deepseek-v4-flash', variants: [] }] })

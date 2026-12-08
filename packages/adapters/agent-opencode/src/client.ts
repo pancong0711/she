@@ -151,6 +151,14 @@ export class OpenCodeClient {
     return response.data.id
   }
 
+  async switchModel(sessionId: string, model: { readonly providerID: string; readonly id: string; readonly variant?: string }): Promise<void> {
+    await this.request<unknown>(
+      'POST',
+      `/api/session/${encodeURIComponent(sessionId)}/model`,
+      { model },
+    )
+  }
+
   async prompt(sessionId: string, text: string): Promise<string> {
     const response = await this.request<ApiEnvelope<{ id?: string }>>(
       'POST',

@@ -48,7 +48,7 @@ interface ActivePrompt {
 }
 
 interface SessionRecord {
-  readonly view: RuntimeSessionView
+  view: RuntimeSessionView
   readonly directory: string
 }
 
@@ -80,6 +80,14 @@ export interface OpenCodeHttpBackendOptions {
 interface PersistedOpenCodeSession {
   readonly view: RuntimeSessionView
   readonly directory: string
+}
+
+function sameModel(left: AgentModelRef | undefined, right: AgentModelRef): boolean {
+  if (left === undefined) return false
+  return left.providerId === right.providerId
+    && left.modelId === right.modelId
+    && (left.variant ?? '') === (right.variant ?? '')
+    && (left.effort ?? '') === (right.effort ?? '')
 }
 
 function wait(ms: number): Promise<void> {
@@ -337,6 +345,17 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
     if (this.activePrompts.has(sessionId)) throw sheError('conflict', 'session already has an active prompt')
     this.activePrompts.set(sessionId, { context })
     try {
+      if (input.model !== undefined && !sameModel(local.view.model, input.model)) {
+        await this.client.switchModel(sessionId, {
+          providerID: input.model.providerId,
+          id: input.model.modelId,
+          ...((input.model.variant ?? input.model.effort) === undefined
+            ? {}
+            : { variant: input.model.variant ?? input.model.effort }),
+        })
+        local.view = { ...local.view, model: input.model }
+        await this.sessionStore.set(sessionId, { view: local.view, directory: local.directory })
+      }
       await this.ensureClientMcp(local.directory)
       const startedAt = this.now()
       const baseline = await this.client.messages(sessionId).catch((): readonly OpenCodeMessageInfo[] => [])

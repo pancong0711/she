@@ -16,6 +16,7 @@ class FakeBackend implements RuntimeBackend {
   readonly sessions = new Map<string, RuntimeSessionView>()
   lastInteraction: { readonly sessionId: string; readonly interactionId: string; readonly answer: AgentInteractionAnswer } | undefined
   cancelReason: string | undefined
+  lastPromptInput: RuntimePromptRequest | undefined
   private sequence = 0
 
   capabilities() {
@@ -68,6 +69,7 @@ class FakeBackend implements RuntimeBackend {
   }
 
   async *prompt(sessionId: string, input: RuntimePromptRequest, context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent> {
+    this.lastPromptInput = input
     yield { kind: 'text-delta', text: 'hello ' }
     if (input.metadata?.tool === 'team_context') {
       try {
@@ -127,6 +129,14 @@ class ConcurrentToolBackend extends FakeBackend {
     }
     yield { kind: 'turn-end', reason: 'completed' }
     void sessionId
+  }
+}
+
+class SlowStreamingBackend extends FakeBackend {
+  override async *prompt(_sessionId: string, _input: RuntimePromptRequest, _context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent> {
+    yield { kind: 'text-delta', text: 'first' }
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 80))
+    yield { kind: 'turn-end', reason: 'completed' }
   }
 }
 
@@ -204,9 +214,11 @@ describe('SHE Agent Runtime protocol v1', () => {
         promptId: 'task-1',
         sessionId: session.sessionId,
         text: 'do work',
+        model: { providerId: 'fake', modelId: 'fake-model' },
         metadata: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'she-session-1', tool: 'team_context' },
       })) events.push(envelope.event)
       expect(toolResult).toEqual({})
+      expect(backend.lastPromptInput?.model).toEqual({ providerId: 'fake', modelId: 'fake-model' })
       expect(events.some(event => event.kind === 'text-delta' && event.text.includes('ok'))).toBe(true)
       await adapter.replyInteraction(session.sessionId, 'interaction-1', { decision: 'allow' })
       expect(backend.lastInteraction).toMatchObject({ sessionId: session.sessionId, interactionId: 'interaction-1' })
@@ -230,6 +242,26 @@ describe('SHE Agent Runtime protocol v1', () => {
     expect(report.ok).toBe(true)
     expect(report.checks.map(item => item.id)).toContain('prompt.stream')
   })
+  it('does not apply the control-request timeout to a long streaming prompt', async () => {
+    const backend = new SlowStreamingBackend()
+    const server = new RuntimeSidecarServer({ backend })
+    const started = await server.start('127.0.0.1', 0)
+    const client = new RuntimeHttpClient({ baseUrl: started.endpoint, timeoutMs: 20 })
+    try {
+      const session = await client.createSession({ sessionKey: 'slow', workspace: { key: 'workspace', path: '/workspace' } })
+      const events: AgentEvent[] = []
+      for await (const line of client.prompt(session.sessionId, { promptId: 'slow-prompt', text: 'wait' })) {
+        if (line.type === 'event') events.push(line.event)
+      }
+      expect(events).toEqual([
+        { kind: 'text-delta', text: 'first' },
+        { kind: 'turn-end', reason: 'completed' },
+      ])
+    } finally {
+      await server.close()
+    }
+  })
+
   it('keeps pending tool requests isolated when another session prompt ends', async () => {
     const backend = new ConcurrentToolBackend()
     const server = new RuntimeSidecarServer({ backend, toolRequestTimeoutMs: 5_000 })

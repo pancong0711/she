@@ -11,7 +11,7 @@ import type {
   SandboxDriverDiagnostics,
   SandboxDriverHealth,
 } from './driver.js'
-import { createStreamingUnixSocketFetch } from './qoder-driver.js'
+import { createStreamingUnixSocketFetch } from './unix-socket-fetch.js'
 
 export const DSH_CAPABILITIES = [
   'agent.session.create',
@@ -151,15 +151,15 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
       label: health.ok ? 'dsh ACP sidecar is reachable' : 'dsh ACP sidecar is unavailable',
       ...(health.detail === undefined ? {} : { detail: health.detail }),
     })
-    let hostToolsAvailable = false
+    let capabilities: readonly string[] = []
     if (health.ok) {
       try {
-        const capabilities = await this.client(context.sandbox).capabilities()
-        hostToolsAvailable = capabilities.capabilities.includes('tools.host-mediated')
+        capabilities = (await this.client(context.sandbox).capabilities()).capabilities
       } catch {
-        hostToolsAvailable = false
+        capabilities = []
       }
     }
+    const hostToolsAvailable = capabilities.includes('tools.host-mediated')
     let models: readonly AgentModelOptionView[] = []
     if (health.ok) {
       try {
@@ -185,7 +185,7 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
       checks,
       models,
       modelDiscovery: models.length > 0,
-      supportsModelOverride: true,
+      supportsModelOverride: capabilities.includes('models.prompt-override'),
       info: {
         adapter: 'dsh',
         runtime: 'she-runtime-sidecar',

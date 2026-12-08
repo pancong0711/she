@@ -49,6 +49,7 @@ class FakeAgent implements AgentAdapter {
   readonly createdSessions: string[] = []
   readonly resumedSessions: string[] = []
   readonly prompts: string[] = []
+  readonly promptModels: Array<{ providerId: string; modelId: string }> = []
   readonly cancelledSessions: string[] = []
 
   constructor(
@@ -84,6 +85,7 @@ class FakeAgent implements AgentAdapter {
 
   async *prompt(_input: AgentPromptRequest): AsyncIterable<AgentEventEnvelope> {
     this.prompts.push(_input.text)
+    if (_input.model !== undefined) this.promptModels.push({ providerId: _input.model.providerId, modelId: _input.model.modelId })
     if (this.behavior === 'throw') throw new Error('fake agent exploded')
     if (this.behavior === 'wait-for-abort') {
       yield {
@@ -361,6 +363,29 @@ describe('TaskRunner', () => {
     const page = await h.events.readAfter(null)
     expect(page.events.some(item => item.event.type === 'task.agent_event'
       && (item.event.payload as { event?: { kind?: string } }).event?.kind === 'usage')).toBe(true)
+  })
+
+  it('forwards the resolved per-task model on every prompt turn', async () => {
+    const h = createHarness('success')
+    const runner = new TaskRunner({
+      ...h.deps,
+      resolveAgent: async () => ({
+        agent: h.agent,
+        agentId: 'fake',
+        workspaceKey: 'workspace-1',
+        workspacePath: '/workspace',
+        model: { providerId: 'provider-a', modelId: 'model-a' },
+      }),
+    }, { defaultLeaseTtlMs: 100 })
+    const submitted = await h.service.submit({
+      conversationKey: 'chat-model',
+      workspaceKey: 'workspace-1',
+      request: 'use the policy model',
+      agentId: 'fake',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(h.agent.promptModels).toEqual([{ providerId: 'provider-a', modelId: 'model-a' }])
   })
 
   it('returns undefined when the queue is empty', async () => {

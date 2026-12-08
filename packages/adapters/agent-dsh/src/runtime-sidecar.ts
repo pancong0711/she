@@ -1,5 +1,6 @@
 /** dsh ACP runtime sidecar through the shared SHE runtime WebService protocol. */
 
+import { randomUUID } from 'node:crypto'
 import { RuntimeSidecarServer } from '@she/agent-runtime/sidecar'
 import { DshAcpBackend, type DshAcpBackendOptions } from './backend.js'
 import { DshTeamMcpServer } from './mcp-server.js'
@@ -34,11 +35,13 @@ export class DshRuntimeSidecar {
 
   async start(host = '127.0.0.1', port = 0): Promise<{ readonly host: string; readonly port: number; readonly endpoint: string }> {
     if (this.teamToolsEnabled) {
+      const authToken = randomUUID()
       this.mcpServer = new DshTeamMcpServer({
         callTool: async (toolName, input) => await this.backend.callTeamTool(toolName, input),
+        authToken,
       })
       const mcp = await this.mcpServer.start('127.0.0.1', 0)
-      this.backend.setTeamMcpServerUrl(mcp.endpoint)
+      this.backend.setTeamMcpServerUrl(mcp.endpoint, authToken)
     }
     return await this.server.start(host, port)
   }

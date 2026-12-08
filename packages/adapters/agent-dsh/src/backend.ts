@@ -3,6 +3,7 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Readable, Writable } from 'node:stream'
+import { RuntimeSessionStore } from '@she/agent-runtime'
 import type { RuntimeBackend, RuntimeBackendPromptContext } from '@she/agent-runtime/sidecar'
 import type {
   RuntimeCapabilities,
@@ -86,6 +87,13 @@ interface SessionRecord {
   activePrompt?: ActivePrompt | undefined
   lastActivityAt?: number
   readonly toolNames: Map<string, string>
+  readonly configOptions: readonly unknown[]
+  readonly generation: number
+}
+
+interface PersistedDshSession {
+  readonly view: RuntimeSessionView
+  readonly configOptions: readonly unknown[]
 }
 
 export interface DshAcpBackendOptions {
@@ -104,6 +112,8 @@ export interface DshAcpBackendOptions {
   /** Local MCP endpoint exposing SHE Flat Team tools. */
   readonly mcpServerUrl?: string
   readonly enableTeamTools?: boolean
+  /** Non-secret sidecar session metadata used to recover after a restart. */
+  readonly sessionStatePath?: string
 }
 
 class AgentEventQueue implements AsyncIterable<AgentEvent> {
@@ -234,6 +244,14 @@ function parseModelValue(value: string, group?: string): { readonly providerId: 
   return undefined
 }
 
+function sameModel(left: AgentModelRef | undefined, right: AgentModelRef): boolean {
+  if (left === undefined) return false
+  return left.providerId === right.providerId
+    && left.modelId === right.modelId
+    && (left.variant ?? '') === (right.variant ?? '')
+    && (left.effort ?? '') === (right.effort ?? '')
+}
+
 function modelConfigValues(configOptions: readonly unknown[]): readonly SessionConfigValue[] {
   const model = configOptions.flatMap(item => {
     const option = objectValue(item)
@@ -302,13 +320,16 @@ export class DshAcpBackend implements RuntimeBackend {
   private readonly promptTimeoutMs: number
   private readonly controlTimeoutMs: number
   private readonly closeTimeoutMs: number
+  private readonly sessionStore: RuntimeSessionStore<PersistedDshSession>
   private child: AcpProcess | undefined
   private initialized = false
+  private generation = 0
   private starting: Promise<void> | undefined
   private nextRequestId = 1
   private stdoutBuffer = ''
   private stderrBuffer = ''
   private mcpServerUrl: string | undefined
+  private mcpAuthToken: string | undefined
   private exitDetail: string | undefined
   private promptTail: Promise<void> = Promise.resolve()
 
@@ -319,6 +340,7 @@ export class DshAcpBackend implements RuntimeBackend {
     this.controlTimeoutMs = options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS
     this.closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS
     this.mcpServerUrl = options.mcpServerUrl
+    this.sessionStore = new RuntimeSessionStore(options.sessionStatePath)
   }
 
   private async acquirePromptLock(): Promise<() => void> {
@@ -344,6 +366,7 @@ export class DshAcpBackend implements RuntimeBackend {
         'prompt.cancel',
         'interaction.permission',
         'models.list',
+        'models.prompt-override',
         ...(this.options.enableTeamTools === false || this.mcpServerUrl === undefined ? [] : ['tools.host-mediated'] as const),
       ],
     }
@@ -420,13 +443,25 @@ export class DshAcpBackend implements RuntimeBackend {
       createdAt: this.now(),
       ...(input.model === undefined ? {} : { model: input.model }),
     }
-    this.sessions.set(sessionId, { view, toolNames: new Map() })
+    this.sessions.set(sessionId, {
+      view,
+      toolNames: new Map(),
+      configOptions,
+      generation: this.generation,
+    })
+    await this.sessionStore.set(sessionId, { view, configOptions })
     return view
   }
 
   async getSession(sessionId: string): Promise<RuntimeSessionView | undefined> {
     const local = this.sessions.get(sessionId)
-    if (local === undefined) return undefined
+    if (local === undefined) {
+      if (await this.sessionStore.get(sessionId) === undefined) return undefined
+      return await this.resumeSession(sessionId).catch(() => undefined)
+    }
+    if (local.generation !== this.generation || this.child === undefined) {
+      return await this.resumeSession(sessionId).catch(() => undefined)
+    }
     return {
       ...local.view,
       state: local.activePrompt === undefined ? 'idle' : 'busy',
@@ -436,20 +471,42 @@ export class DshAcpBackend implements RuntimeBackend {
 
   async resumeSession(sessionId: string): Promise<RuntimeSessionView> {
     const local = this.sessions.get(sessionId)
-    if (local !== undefined) return { ...local.view, state: local.activePrompt === undefined ? 'idle' : 'busy' }
+    if (local !== undefined && local.generation === this.generation && this.child !== undefined) {
+      return { ...local.view, state: local.activePrompt === undefined ? 'idle' : 'busy' }
+    }
+    const persisted = await this.sessionStore.get(sessionId)
+    const priorView = local?.view ?? persisted?.view
+    const priorConfigOptions = local?.configOptions ?? persisted?.configOptions ?? []
+    const cwd = priorView?.workspace.path ?? this.options.defaultWorkspacePath ?? '/workspace'
     await this.ensureStarted()
-    const cwd = this.options.defaultWorkspacePath ?? '/workspace'
-    const result = await this.request('session/resume', { sessionId, cwd, mcpServers: this.mcpServers() })
+    let result: unknown
+    try {
+      result = await this.request('session/resume', { sessionId, cwd, mcpServers: this.mcpServers() })
+    } catch (error) {
+      if ((error as { code?: string }).code === 'not_found') await this.sessionStore.delete(sessionId)
+      throw error
+    }
     const record = objectValue(result)
+    const now = this.now()
     const view: RuntimeSessionView = {
       sessionId: stringValue(record?.sessionId) ?? sessionId,
-      sessionKey: sessionId,
-      workspace: { key: sessionId, path: cwd },
+      sessionKey: priorView?.sessionKey ?? sessionId,
+      workspace: priorView?.workspace ?? { key: sessionId, path: cwd },
       state: 'idle',
-      createdAt: this.now(),
-      lastActivityAt: this.now(),
+      createdAt: priorView?.createdAt ?? now,
+      lastActivityAt: now,
+      ...(priorView?.model === undefined ? {} : { model: priorView.model }),
     }
-    this.sessions.set(view.sessionId, { view, lastActivityAt: this.now(), toolNames: new Map() })
+    const configOptions = Array.isArray(record?.configOptions) ? record.configOptions : priorConfigOptions
+    const restored: SessionRecord = {
+      view,
+      lastActivityAt: now,
+      toolNames: new Map(),
+      configOptions,
+      generation: this.generation,
+    }
+    this.sessions.set(view.sessionId, restored)
+    await this.sessionStore.set(view.sessionId, { view, configOptions })
     return view
   }
 
@@ -461,6 +518,7 @@ export class DshAcpBackend implements RuntimeBackend {
       if ((error as { code?: string }).code !== 'not_found') throw error
     })
     this.sessions.delete(sessionId)
+    await this.sessionStore.delete(sessionId)
   }
 
   async *prompt(sessionId: string, input: RuntimePromptRequest, context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent> {
@@ -469,10 +527,19 @@ export class DshAcpBackend implements RuntimeBackend {
     // can never be attributed to another agent/topic.
     const release = await this.acquirePromptLock()
     try {
-      const session = this.sessions.get(sessionId)
+      let session = this.sessions.get(sessionId)
+      if (session === undefined || session.generation !== this.generation || this.child === undefined) {
+        await this.resumeSession(sessionId)
+        session = this.sessions.get(sessionId)
+      }
       if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
       if (session.activePrompt !== undefined) throw sheError('conflict', 'session already has an active prompt')
       await this.ensureStarted()
+      if (input.model !== undefined && !sameModel(session.view.model, input.model)) {
+        await this.applyModelSelection(sessionId, session.configOptions, input.model)
+        session.view = { ...session.view, model: input.model }
+        await this.sessionStore.set(sessionId, { view: session.view, configOptions: session.configOptions })
+      }
       const queue = new AgentEventQueue()
       const active: ActivePrompt = { input, context, queue, cancelSent: false }
       session.activePrompt = active
@@ -570,8 +637,9 @@ export class DshAcpBackend implements RuntimeBackend {
   }
 
   /** Called by the sidecar once the local Team MCP listener is ready. */
-  setTeamMcpServerUrl(mcpServerUrl: string | undefined): void {
+  setTeamMcpServerUrl(mcpServerUrl: string | undefined, authToken?: string): void {
     this.mcpServerUrl = mcpServerUrl
+    this.mcpAuthToken = authToken
   }
 
   /** Route an MCP tool call from the dsh process into the active host prompt context. */
@@ -585,7 +653,14 @@ export class DshAcpBackend implements RuntimeBackend {
 
   private mcpServers(): readonly Record<string, unknown>[] {
     if (this.options.enableTeamTools === false || this.mcpServerUrl === undefined) return []
-    return [{ name: 'she_team', type: 'http', url: this.mcpServerUrl, headers: [] }]
+    return [{
+      name: 'she_team',
+      type: 'http',
+      url: this.mcpServerUrl,
+      headers: this.mcpAuthToken === undefined || this.mcpAuthToken === ''
+        ? []
+        : [{ name: 'Authorization', value: `Bearer ${this.mcpAuthToken}` }],
+    }]
   }
 
   private async applyModelSelection(sessionId: string, configOptions: readonly unknown[], model: AgentModelRef): Promise<void> {
@@ -644,6 +719,7 @@ export class DshAcpBackend implements RuntimeBackend {
         clientInfo: { name: 'she-agent-runtime', version: '0.1.0' },
       }, this.controlTimeoutMs)
       this.initialized = true
+      this.generation += 1
     } catch (error) {
       if (this.child === child) {
         this.child = undefined

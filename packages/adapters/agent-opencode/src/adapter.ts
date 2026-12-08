@@ -11,6 +11,7 @@ import type {
   AgentHealth,
   AgentInteractionAnswer,
   AgentInteractionField,
+  AgentModelRef,
   AgentPromptRequest,
   AgentSessionRef,
   AgentSessionSpec,
@@ -112,6 +113,14 @@ function interactionFieldsOf(form: import('./client.js').OpenCodeFormInfo): read
   }))
 }
 
+function sameModel(left: AgentModelRef | undefined, right: AgentModelRef): boolean {
+  if (left === undefined) return false
+  return left.providerId === right.providerId
+    && left.modelId === right.modelId
+    && (left.variant ?? '') === (right.variant ?? '')
+    && (left.effort ?? '') === (right.effort ?? '')
+}
+
 function wait(ms: number): Promise<void> {
   return new Promise(resolvePromise => {
     const timer = setTimeout(resolvePromise, ms)
@@ -168,6 +177,7 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
   private readonly maxReportBytes: number
   private readonly permissionRules: readonly OpenCodePermissionRule[]
   private readonly sessionDirectories = new Map<string, string>()
+  private readonly sessionModels = new Map<string, AgentModelRef>()
   private readonly mcpConnections = new Map<string, Promise<OpenCodeClientMcpConnection>>()
   private readonly activeHostRequests = new Map<string, (toolName: string, input: Readonly<Record<string, unknown>>) => Promise<unknown>>()
   private readonly agentId: string | undefined
@@ -236,6 +246,7 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
       permissions: this.permissionRules,
     })
     this.sessionDirectories.set(sessionId, directory)
+    if (spec.model !== undefined) this.sessionModels.set(sessionId, spec.model)
     return {
       adapterId: this.descriptor.adapterId,
       sessionId,
@@ -266,6 +277,24 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
         sequence,
         emittedAt: Date.now(),
         event,
+      }
+    }
+
+    if (input.model !== undefined && !sameModel(this.sessionModels.get(input.sessionId), input.model)) {
+      try {
+        await this.client.switchModel(input.sessionId, {
+          providerID: input.model.providerId,
+          id: input.model.modelId,
+          ...((input.model.variant ?? input.model.effort) === undefined
+            ? {}
+            : { variant: input.model.variant ?? input.model.effort }),
+        })
+        this.sessionModels.set(input.sessionId, input.model)
+      } catch (error) {
+        const mapped = toSheError(error)
+        yield nextEvent({ kind: 'error', error: mapped })
+        yield nextEvent({ kind: 'turn-end', reason: 'error', detail: mapped.message })
+        return
       }
     }
 

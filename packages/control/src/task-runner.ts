@@ -177,7 +177,7 @@ export class TaskRunner {
       timer.unref()
 
       try {
-        const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal, runtime.maxCreditsPerTask)
+        const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal, runtime.model, runtime.maxCreditsPerTask)
         agentEvents = outcome.events
         if (heartbeatFailure !== undefined) {
           final = await this.settleFailure(running.task, heartbeatFailure, 'lease_heartbeat_failed')
@@ -420,6 +420,7 @@ export class TaskRunner {
     requestText: string,
     promptMetadata: Readonly<Record<string, string>> | undefined,
     signal: AbortSignal | undefined,
+    model: AgentModelRef | undefined,
     maxCreditsPerTask: number | undefined,
   ): Promise<{
     readonly events: readonly AgentEventEnvelope[]
@@ -445,6 +446,7 @@ export class TaskRunner {
         sessionId: session.sessionId,
         text: requestText,
         idempotencyKey: task.id,
+        ...(model === undefined ? {} : { model }),
         metadata: {
           taskId: task.id,
           topicId: task.topicId,

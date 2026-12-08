@@ -16,11 +16,12 @@ import {
   type AgentInteractionAnswer,
   type AgentInteractionField,
   type AgentModelOptionView,
+  type AgentModelRef,
   type SheError,
 } from '@she/protocol'
 
 interface SessionRecord {
-  readonly view: RuntimeSessionView
+  view: RuntimeSessionView
   activePromptId?: string | undefined
   activeAbort?: AbortController | undefined
   pendingPermission?: {
@@ -62,6 +63,14 @@ interface PersistedQwenSession {
 }
 
 const PROMPT_TIMEOUT_MS = 30 * 60_000
+
+function sameModel(left: AgentModelRef | undefined, right: AgentModelRef): boolean {
+  if (left === undefined) return false
+  return left.providerId === right.providerId
+    && left.modelId === right.modelId
+    && (left.variant ?? '') === (right.variant ?? '')
+    && (left.effort ?? '') === (right.effort ?? '')
+}
 
 function objectValue(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -168,6 +177,9 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   private readonly activePrompts = new Map<string, RuntimeBackendPromptContext>()
   private readonly sessionStore: RuntimeSessionStore<PersistedQwenSession>
   private mcpServerUrl: string | undefined
+  private mcpAuthToken: string | undefined
+  private teamToolsReady = false
+  private teamToolsDetail: string | undefined
   private readonly now: () => number
   private readonly promptTimeoutMs: number
   private promptTail: Promise<void> = Promise.resolve()
@@ -253,7 +265,9 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
         'interaction.permission',
         'models.list',
         'models.prompt-override',
-        ...(this.options.enableTeamTools === false || this.mcpServerUrl === undefined ? [] : ['tools.host-mediated'] as const),
+        ...(this.options.enableTeamTools === false || this.mcpServerUrl === undefined || !this.teamToolsReady
+          ? []
+          : ['tools.host-mediated'] as const),
       ],
     }
   }
@@ -267,7 +281,9 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
         adapterId: 'qwen-code-0',
         protocolVersion: SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
         ...(this.options.adapterVersion === undefined ? {} : { version: this.options.adapterVersion }),
-        ...(response.ok && body?.status === 'ok' ? {} : { detail: stringValue(body?.reason) ?? `Qwen daemon HTTP ${String(response.status)}` }),
+        ...(response.ok && body?.status === 'ok'
+          ? (this.teamToolsDetail === undefined ? {} : { detail: this.teamToolsDetail })
+          : { detail: stringValue(body?.reason) ?? `Qwen daemon HTTP ${String(response.status)}` }),
         checkedAt: this.now(),
       }
     } catch (error) {
@@ -333,11 +349,8 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
     const record: SessionRecord = { view }
     this.sessions.set(sessionId, record)
     await this.sessionStore.set(sessionId, { view })
-    if (this.options.enableTeamTools !== false && this.mcpServerUrl !== undefined) {
-      await this.json('/workspace/mcp/servers', {
-        method: 'POST',
-        body: JSON.stringify({ name: 'she_team', config: { httpUrl: this.mcpServerUrl } }),
-      }).catch(() => undefined)
+    if (this.options.enableTeamTools !== false && this.mcpServerUrl !== undefined && !this.teamToolsReady) {
+      await this.configureTeamTools()
     }
     return view
   }
@@ -384,6 +397,14 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       const session = await this.restoreSession(sessionId)
       if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
       if (session.activePromptId !== undefined) throw sheError('conflict', 'session already has an active prompt')
+      if (input.model !== undefined && !sameModel(session.view.model, input.model)) {
+        await this.json(`/session/${encodeURIComponent(sessionId)}/model`, {
+          method: 'POST',
+          body: JSON.stringify({ modelId: input.model.modelId, providerId: input.model.providerId }),
+        })
+        session.view = { ...session.view, model: input.model }
+        await this.sessionStore.set(sessionId, { view: session.view })
+      }
       const abort = new AbortController()
       session.activeAbort = abort
       this.activePrompts.set(sessionId, context)
@@ -551,8 +572,45 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   }
 
   /** Called by the sidecar once its local MCP listener is ready. */
-  setTeamMcpServerUrl(mcpServerUrl: string | undefined): void {
+  setTeamMcpServerUrl(mcpServerUrl: string | undefined, authToken?: string): void {
     this.mcpServerUrl = mcpServerUrl
+    this.mcpAuthToken = authToken
+    this.teamToolsReady = false
+    this.teamToolsDetail = undefined
+  }
+
+  /**
+   * Register the workspace-level SHE MCP server before the sidecar advertises
+   * Team tools. Qwen 0.x exposes a workspace mutation endpoint, so this does
+   * not need to be duplicated (and silently ignored) per session.
+   */
+  async configureTeamTools(): Promise<{ readonly ok: boolean; readonly detail?: string }> {
+    if (this.options.enableTeamTools === false || this.mcpServerUrl === undefined) {
+      this.teamToolsReady = false
+      this.teamToolsDetail = undefined
+      return { ok: false, detail: 'Team MCP tools are disabled' }
+    }
+    try {
+      await this.json('/workspace/mcp/servers', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'she_team',
+          config: {
+            httpUrl: this.mcpServerUrl,
+            ...(this.mcpAuthToken === undefined || this.mcpAuthToken === ''
+              ? {}
+              : { headers: { authorization: `Bearer ${this.mcpAuthToken}` } }),
+          },
+        }),
+      })
+      this.teamToolsReady = true
+      this.teamToolsDetail = undefined
+      return { ok: true }
+    } catch (error) {
+      this.teamToolsReady = false
+      this.teamToolsDetail = `Team MCP registration failed: ${error instanceof Error ? error.message : String(error)}`
+      return { ok: false, detail: this.teamToolsDetail }
+    }
   }
 
   /** Route a Qwen-hosted MCP tool call into the active host prompt context. */

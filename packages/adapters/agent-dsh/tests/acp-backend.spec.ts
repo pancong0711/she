@@ -1,8 +1,14 @@
 import { EventEmitter } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentEvent } from '@she/protocol'
 import { DshAcpBackend, type DshAcpSpawn } from '../src/index.js'
+
+const cleanup: (() => Promise<void>)[] = []
+afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
 
 class FakeAcpProcess extends EventEmitter {
   readonly stdin = new PassThrough()
@@ -58,6 +64,20 @@ class FakeAcpProcess extends EventEmitter {
         jsonrpc: '2.0', id: message.id,
         result: {
           sessionId: 'dsh-session-1',
+          configOptions: [{
+            id: 'model', name: 'Model', category: 'model', type: 'select',
+            currentValue: '["provider-a","model-a"]',
+            options: [{ group: 'provider-a', name: 'Provider A', options: [{ value: '["provider-a","model-a"]', name: 'model-a' }] }],
+          }],
+        },
+      })
+      return
+    }
+    if (method === 'session/resume') {
+      this.send({
+        jsonrpc: '2.0', id: message.id,
+        result: {
+          sessionId: (message.params as Record<string, unknown>).sessionId,
           configOptions: [{
             id: 'model', name: 'Model', category: 'model', type: 'select',
             currentValue: '["provider-a","model-a"]',
@@ -176,6 +196,56 @@ describe('dsh ACP runtime backend', () => {
     })
     await backend.disposeSession('dsh-session-1')
     await backend.close()
+  })
+
+  it('applies a per-prompt model override through ACP config options', async () => {
+    const child = new FakeAcpProcess({ holdPrompt: true })
+    const backend = new DshAcpBackend({ spawnImpl: spawnFake(child) })
+    await backend.health()
+    const session = await backend.createSession({ sessionKey: 'topic-model', workspace: { key: 'workspace', path: '/workspace' } })
+    const consume = (async () => {
+      for await (const _event of backend.prompt(session.sessionId, {
+        promptId: 'model-override',
+        text: 'use another model',
+        model: { providerId: 'provider-a', modelId: 'model-a' },
+      }, {
+        signal: new AbortController().signal,
+        requestTool: async () => undefined,
+      })) { /* consume */ }
+    })()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await backend.cancel(session.sessionId, 'test complete')
+    await consume
+    expect(child.received.some(item => item.method === 'session/set_config_option')).toBe(true)
+    await backend.close()
+  })
+
+  it('restores persisted session metadata and resumes after a sidecar restart', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-dsh-session-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const sessionStatePath = join(dir, 'dsh-sessions.json')
+    const firstChild = new FakeAcpProcess()
+    const first = new DshAcpBackend({ spawnImpl: spawnFake(firstChild), sessionStatePath })
+    const created = await first.createSession({
+      sessionKey: 'topic-restart',
+      workspace: { key: 'workspace', path: '/workspace/custom' },
+    })
+    await first.close()
+
+    const secondChild = new FakeAcpProcess()
+    const second = new DshAcpBackend({ spawnImpl: spawnFake(secondChild), sessionStatePath })
+    try {
+      const resumed = await second.resumeSession(created.sessionId)
+      expect(resumed).toMatchObject({
+        sessionId: created.sessionId,
+        sessionKey: 'topic-restart',
+        workspace: { key: 'workspace', path: '/workspace/custom' },
+      })
+      const resumeRequest = secondChild.received.find(item => item.method === 'session/resume')
+      expect(resumeRequest?.params).toMatchObject({ sessionId: created.sessionId, cwd: '/workspace/custom' })
+    } finally {
+      await second.close()
+    }
   })
 
   it('cancels an active ACP prompt and reports a cancelled terminal event', async () => {

@@ -76,6 +76,8 @@ export interface AgentPromptRequest {
   readonly text: string
   readonly attachments?: readonly AttachmentRef[]
   readonly idempotencyKey?: string
+  /** Optional model override applied before this turn starts. */
+  readonly model?: AgentModelRef
   /** Adapter-defined scalar metadata (for example `reportPath`). */
   readonly metadata?: Readonly<Record<string, string>>
   readonly signal?: AbortSignal

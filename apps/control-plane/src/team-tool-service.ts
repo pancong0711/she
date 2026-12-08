@@ -83,6 +83,12 @@ export interface TeamToolMessageView {
   readonly recipientAgentId: string
   readonly text: string
   readonly createdAt: number
+  readonly idempotencyKey?: string
+}
+
+interface MessageCursor {
+  readonly createdAt: number
+  readonly messageId: string
 }
 
 const MAX_MESSAGE_CHARS = 8_000
@@ -130,6 +136,26 @@ function messageOf(event: { readonly event: { readonly payload: unknown } }): Te
     recipientAgentId: record.recipientAgentId,
     text: record.text,
     createdAt: typeof record.createdAt === 'number' ? record.createdAt : 0,
+    ...(typeof record.idempotencyKey === 'string' ? { idempotencyKey: record.idempotencyKey } : {}),
+  }
+}
+
+function encodeMessageCursor(message: Pick<TeamToolMessageView, 'createdAt' | 'messageId'>): string {
+  return Buffer.from(`${String(message.createdAt)}|${message.messageId}`, 'utf8').toString('base64url')
+}
+
+function decodeMessageCursor(value: string | undefined): MessageCursor | undefined {
+  if (value === undefined) return undefined
+  try {
+    const decoded = Buffer.from(value, 'base64url').toString('utf8')
+    const separator = decoded.indexOf('|')
+    if (separator <= 0) throw new Error('invalid cursor')
+    const createdAt = Number(decoded.slice(0, separator))
+    const messageId = decoded.slice(separator + 1)
+    if (!Number.isFinite(createdAt) || messageId === '') throw new Error('invalid cursor')
+    return { createdAt, messageId }
+  } catch {
+    throw new TeamToolError('invalid_request', 'cursor is invalid')
   }
 }
 
@@ -306,6 +332,23 @@ export class TeamToolService implements AgentHostToolHandler {
       if (text.length > MAX_MESSAGE_CHARS) {
         throw new TeamToolError('invalid_request', `message text must not exceed ${MAX_MESSAGE_CHARS} characters`)
       }
+      const idempotencyKey = stringInput(input, 'idempotencyKey', false)
+      if (idempotencyKey !== undefined && idempotencyKey.length > 200) {
+        throw new TeamToolError('invalid_request', 'idempotencyKey must not exceed 200 characters')
+      }
+      if (idempotencyKey !== undefined) {
+        const existing = (await this.deps.events.listByAggregate('team', teamId, 2_000))
+          .flatMap(event => event.event.type === 'team.message_sent' ? [messageOf(event)] : [])
+          .find(message => message !== undefined
+            && message.senderAgentId === context.agentId
+            && message.idempotencyKey === idempotencyKey)
+        if (existing !== undefined) {
+          if (existing.recipientAgentId !== recipientAgentId || existing.text !== text) {
+            throw new TeamToolError('conflict', 'idempotencyKey was already used with a different message payload')
+          }
+          return { message: existing, teamId, ...(topic?.id === undefined ? {} : { topicId: topic.id }), replay: true }
+        }
+      }
       const messageId = this.deps.ids.next('team-message')
       const createdAt = this.deps.clock.now()
       await this.deps.events.append([{
@@ -322,6 +365,8 @@ export class TeamToolService implements AgentHostToolHandler {
           senderAgentId: context.agentId,
           recipientAgentId,
           text,
+          createdAt,
+          ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
         },
       }])
       const message: TeamToolMessageView = {
@@ -333,6 +378,7 @@ export class TeamToolService implements AgentHostToolHandler {
         recipientAgentId,
         text,
         createdAt,
+        ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       }
       const wake = this.deps.wakeAgent === undefined || topic?.id === undefined
         ? undefined
@@ -344,8 +390,16 @@ export class TeamToolService implements AgentHostToolHandler {
             recipientAgentId: message.recipientAgentId,
             text: message.text,
           })
-      return { message, teamId, ...(topic?.id === undefined ? {} : { topicId: topic.id }), ...(wake === undefined ? {} : { wake }) }
+      return { message, teamId, ...(topic?.id === undefined ? {} : { topicId: topic.id }), ...(wake === undefined ? {} : { wake }), replay: false }
     })
+    if (sent.replay === true) {
+      return {
+        message: sent.message,
+        delivery: 'mailbox',
+        idempotentReplay: true,
+        note: 'This message was already accepted under the same idempotencyKey; no duplicate wake was created.',
+      }
+    }
     if (sent.wake === undefined) {
       return {
         message: sent.message,
@@ -378,6 +432,7 @@ export class TeamToolService implements AgentHostToolHandler {
       throw new TeamToolError('invalid_request', 'unreadOnly must be a boolean')
     }
     const limit = Math.min(numberInput(input, 'limit') ?? 20, MAX_MESSAGE_PAGE)
+    const cursor = decodeMessageCursor(stringInput(input, 'cursor', false))
     const stored = await this.deps.events.listByAggregate('team', teamId, 2_000)
     const acked = new Set(stored.flatMap(event => {
       if (event.event.type !== 'team.message_ack') return []
@@ -392,12 +447,24 @@ export class TeamToolService implements AgentHostToolHandler {
         if (direction === 'inbox' && message.recipientAgentId !== context.agentId) return []
         if (direction === 'outbox' && message.senderAgentId !== context.agentId) return []
         if (direction === 'all' && message.senderAgentId !== context.agentId && message.recipientAgentId !== context.agentId) return []
-        if (unreadOnly && acked.has(message.messageId)) return []
+        // Unread is an inbox concept. In mixed/outbox views, only unacked
+        // inbox messages remain visible when unreadOnly=true.
+        if (unreadOnly && (message.recipientAgentId !== context.agentId || acked.has(message.messageId))) return []
         return [{ ...message, acked: acked.has(message.messageId) }]
       })
-      .sort((left, right) => right.createdAt - left.createdAt)
-      .slice(0, limit)
-    return { teamId, messages }
+      .sort((left, right) => right.createdAt - left.createdAt || right.messageId.localeCompare(left.messageId))
+      .filter(message => cursor === undefined
+        || message.createdAt < cursor.createdAt
+        || (message.createdAt === cursor.createdAt && message.messageId < cursor.messageId))
+    const page = messages.slice(0, limit + 1)
+    const hasMore = page.length > limit
+    const visible = page.slice(0, limit)
+    const last = visible.at(-1)
+    return {
+      teamId,
+      messages: visible,
+      ...(hasMore && last !== undefined ? { nextCursor: encodeMessageCursor(last) } : {}),
+    }
   }
 
   private async ackMessages(input: Readonly<Record<string, unknown>>, context: AgentHostToolInvocationContext): Promise<unknown> {

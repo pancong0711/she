@@ -13,6 +13,7 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 const keep = process.env.SHE_E2E_KEEP === '1'
 const requireAll = process.env.SHE_E2E_REQUIRE_ALL === '1'
+const promptProbe = process.env.SHE_E2E_PROMPT === '1'
 const results = []
 
 const RUNTIMES = [
@@ -74,6 +75,37 @@ async function waitFor(predicate, label, attempts = 160) {
     await new Promise(resolvePromise => setTimeout(resolvePromise, 250))
   }
   throw new Error(`${label} did not become ready: ${String(last)}`)
+}
+
+async function ndjsonRequest(url, body) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { accept: 'application/x-ndjson', 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(180_000),
+  })
+  if (!response.ok || response.body === null) {
+    throw new Error(`POST ${url} -> ${String(response.status)} ${await response.text().catch(() => '')}`)
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  const lines = []
+  while (true) {
+    const read = await reader.read()
+    if (read.done) break
+    buffer += decoder.decode(read.value, { stream: true })
+    while (true) {
+      const newline = buffer.indexOf('\n')
+      if (newline < 0) break
+      const line = buffer.slice(0, newline).trim()
+      buffer = buffer.slice(newline + 1)
+      if (line !== '') lines.push(JSON.parse(line))
+    }
+  }
+  const tail = buffer.trim()
+  if (tail !== '') lines.push(JSON.parse(tail))
+  return lines
 }
 
 async function jsonRequest(url, init = {}) {
@@ -147,6 +179,21 @@ async function exercise(runtime) {
       body: JSON.stringify({ sessionKey: `${runtime.id}-e2e`, workspace: { key: 'workspace', path: '/workspace' } }),
     })
     if (typeof session.sessionId !== 'string' || session.sessionId === '') throw new Error('session/create returned no sessionId')
+    await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}`, { method: 'GET' })
+    await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/resume`, { method: 'POST', body: '{}' })
+    let prompted = false
+    if (promptProbe) {
+      const lines = await ndjsonRequest(
+        `${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/prompt`,
+        { promptId: `${runtime.id}-e2e-prompt`, text: 'Reply with OK. Do not use tools.' },
+      )
+      const events = lines.flatMap(line => line.type === 'event' ? [line.event] : [])
+      const error = events.find(event => event.kind === 'error')
+      const terminal = events.find(event => event.kind === 'turn-end')
+      if (error !== undefined) throw new Error(`prompt returned error: ${JSON.stringify(error)}`)
+      if (terminal?.reason !== 'completed') throw new Error(`prompt did not complete: ${JSON.stringify(terminal)}`)
+      prompted = true
+    }
     await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}`, { method: 'DELETE' })
     return {
       id: runtime.id,
@@ -156,6 +203,8 @@ async function exercise(runtime) {
       version: health.version ?? null,
       protocolVersion: health.protocolVersion,
       sessionCreated: true,
+      sessionResumed: true,
+      prompted,
     }
   } catch (error) {
     let logs = ''

@@ -1,6 +1,5 @@
 /** Qoder CN sandbox runtime (in-sandbox SDK bridge + custom sandbox-native auth). */
 
-import { request as httpRequest } from 'node:http'
 import { RuntimeHttpAdapter, RuntimeHttpClient } from '@she/agent-runtime'
 import { SHE_AGENT_RUNTIME_PROTOCOL_VERSION } from '@she/agent-runtime/protocol'
 import type { AgentAdapter } from '@she/agent-sdk'
@@ -17,64 +16,11 @@ import type {
   SandboxDriverDiagnostics,
   SandboxDriverHealth,
 } from './driver.js'
+import { createStreamingUnixSocketFetch } from './unix-socket-fetch.js'
+
+export { createStreamingUnixSocketFetch } from './unix-socket-fetch.js'
 
 const QODER_AUTH_DIR = '/home/agent/.qoder-cn/.auth'
-
-function bodyBuffer(body: RequestInit['body']): Buffer | undefined {
-  if (body === null || body === undefined) return undefined
-  if (typeof body === 'string') return Buffer.from(body, 'utf8')
-  if (body instanceof Uint8Array) return Buffer.from(body)
-  if (body instanceof ArrayBuffer) return Buffer.from(body)
-  throw new Error('Qoder Unix-socket transport only supports buffered request bodies')
-}
-
-/** Streaming fetch over a host Unix socket; used by the broker agent tunnel. */
-export function createStreamingUnixSocketFetch(socketPath: string): typeof fetch {
-  return async (input, init = {}) => {
-    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-    const url = new URL(rawUrl)
-    const headers = new Headers(init.headers)
-    const body = bodyBuffer(init.body)
-    if (body !== undefined && !headers.has('content-length')) headers.set('content-length', String(body.byteLength))
-    return await new Promise<Response>((resolvePromise, rejectPromise) => {
-      const request = httpRequest({
-        socketPath,
-        path: `${url.pathname}${url.search}`,
-        method: init.method ?? 'GET',
-        headers: Object.fromEntries(headers.entries()),
-      }, response => {
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            response.on('data', chunk => controller.enqueue(new Uint8Array(Buffer.from(chunk))))
-            response.on('end', () => controller.close())
-            response.on('error', error => controller.error(error))
-          },
-          cancel() {
-            response.destroy()
-          },
-        })
-        const responseHeaders = new Headers()
-        for (const [key, value] of Object.entries(response.headers)) {
-          if (value === undefined) continue
-          if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item)
-          else responseHeaders.set(key, value)
-        }
-        resolvePromise(new Response(stream, { status: response.statusCode ?? 502, headers: responseHeaders }))
-      })
-      request.on('error', rejectPromise)
-      const signal = init.signal
-      const onAbort = (): void => { request.destroy(new Error('Qoder bridge request aborted')) }
-      if (signal?.aborted === true) {
-        onAbort()
-        return
-      }
-      signal?.addEventListener('abort', onAbort, { once: true })
-      request.once('close', () => signal?.removeEventListener('abort', onAbort))
-      if (body === undefined) request.end()
-      else request.end(body)
-    })
-  }
-}
 
 export const QODER_CAPABILITIES = [
   'agent.session.create',

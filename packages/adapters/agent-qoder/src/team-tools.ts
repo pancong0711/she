@@ -77,12 +77,14 @@ export async function createQoderTeamToolServer(
       teamId: z.string().optional(),
       recipientAgentId: z.string(),
       text: z.string(),
+      idempotencyKey: z.string().max(200).optional(),
     }, async input => await invoke('team_send_message', input)),
     tool('team_list_messages', 'List Flat Team messages visible to this agent.', {
       teamId: z.string().optional(),
       direction: z.enum(['inbox', 'outbox', 'all']).optional(),
       unreadOnly: z.boolean().optional(),
       limit: z.number().int().min(1).max(50).optional(),
+      cursor: z.string().optional(),
     }, async input => await invoke('team_list_messages', input)),
     tool('team_ack_messages', 'Mark processed inbox messages as read for this agent.', {
       teamId: z.string().optional(),

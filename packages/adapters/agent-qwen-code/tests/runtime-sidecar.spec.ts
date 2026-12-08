@@ -38,12 +38,13 @@ interface QwenDaemonHarness {
     promptBody?: unknown
     mcpConfig?: unknown
     mcpServerUrl?: string
+    mcpAuthHeader?: string
     toolResult?: string
     modelBody?: unknown
   }
 }
 
-async function startQwenDaemon(permissionMode = false, mcpMode = false): Promise<QwenDaemonHarness> {
+async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegisterFails = false): Promise<QwenDaemonHarness> {
   const dir = await mkdtemp(join(tmpdir(), 'she-qwen0-'))
   cleanup.push(async () => rm(dir, { recursive: true, force: true }))
   const state = { cancelCalls: 0 } as QwenDaemonHarness['state']
@@ -63,10 +64,12 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false): Promise
         return json(response, { modelId: 'qwen3-coder' })
       }
       if (request.method === 'POST' && url === '/workspace/mcp/servers') {
-        const parsed = JSON.parse(body) as { config?: { httpUrl?: unknown } }
+        if (mcpRegisterFails) return json(response, { error: 'mcp mutation is not supported' }, 500)
+        const parsed = JSON.parse(body) as { config?: { httpUrl?: unknown; headers?: Record<string, unknown> } }
         state.mcpConfig = parsed
         state.mcpServerUrl = typeof parsed.config?.httpUrl === 'string' ? parsed.config.httpUrl : undefined
-        return json(response, { name: 'she_team', transport: 'http', replaced: false, shadowedSettings: false, toolCount: 8 })
+        state.mcpAuthHeader = typeof parsed.config?.headers?.authorization === 'string' ? parsed.config.headers.authorization : undefined
+        return json(response, { name: 'she_team', transport: 'http', replaced: false, shadowedSettings: false, toolCount: 9 })
       }
       if (request.method === 'GET' && url === '/session/qwen-session-1/status') {
         return json(response, { sessionId: 'qwen-session-1', hasActivePrompt: false })
@@ -74,9 +77,19 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false): Promise
       if (request.method === 'POST' && url === '/session/qwen-session-1/prompt') {
         state.promptBody = JSON.parse(body)
         if (mcpMode && state.mcpServerUrl !== undefined) {
-          const mcp = await fetch(state.mcpServerUrl, {
+          const unauthenticated = await fetch(state.mcpServerUrl, {
             method: 'POST',
             headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/list' }),
+          })
+          if (unauthenticated.status !== 401) throw new Error(`unauthenticated MCP request returned ${String(unauthenticated.status)}`)
+          const mcp = await fetch(state.mcpServerUrl, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              accept: 'application/json',
+              ...(state.mcpAuthHeader === undefined ? {} : { authorization: state.mcpAuthHeader }),
+            },
             body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'team_context', arguments: {} } }),
           })
           const result = await mcp.json() as { result?: { content?: readonly { text?: string }[] } }
@@ -215,10 +228,26 @@ describe('Qwen Code 0 runtime sidecar', () => {
     for await (const envelope of adapter.prompt({ promptId: 'prompt-mcp', sessionId: session.sessionId, text: 'use team tool', metadata: { taskId: 'task-qwen' } })) {
       events.push(envelope.event)
     }
-    expect(daemon.state.mcpConfig).toMatchObject({ name: 'she_team', config: { httpUrl: expect.stringContaining('/mcp') } })
+    expect(daemon.state.mcpConfig).toMatchObject({
+      name: 'she_team',
+      config: {
+        httpUrl: expect.stringContaining('/mcp'),
+        headers: { authorization: expect.stringMatching(/^Bearer /) },
+      },
+    })
     expect(handlerCalled).toBe(true)
     expect(daemon.state.toolResult).toContain('team-qwen0')
     expect(events.at(-1)).toEqual({ kind: 'turn-end', reason: 'completed' })
+  })
+
+  it('does not advertise Team tools when Qwen MCP registration fails', async () => {
+    const daemon = await startQwenDaemon(false, false, true)
+    const { client } = await startSidecar(daemon)
+    const capabilities = await client.capabilities()
+    expect(capabilities.capabilities).not.toContain('tools.host-mediated')
+    const health = await client.health()
+    expect(health.ok).toBe(true)
+    expect(health.detail).toContain('Team MCP registration failed')
   })
 
   it('passes the shared conformance runner', async () => {
@@ -235,6 +264,19 @@ describe('Qwen Code 0 runtime sidecar', () => {
       workspace: { key: 'workspace', path: daemon.dir },
       model: { providerId: 'qwen', modelId: 'qwen3-coder' },
     })
+    expect(daemon.state.modelBody).toEqual({ modelId: 'qwen3-coder', providerId: 'qwen' })
+  })
+
+  it('applies a model override immediately before a prompt turn', async () => {
+    const daemon = await startQwenDaemon()
+    const { client } = await startSidecar(daemon)
+    const session = await client.createSession({ sessionKey: 'topic-model-turn', workspace: { key: 'workspace', path: daemon.dir } })
+    daemon.state.modelBody = undefined
+    for await (const _line of client.prompt(session.sessionId, {
+      promptId: 'model-turn',
+      text: 'switch model',
+      model: { providerId: 'qwen', modelId: 'qwen3-coder' },
+    })) { /* consume */ }
     expect(daemon.state.modelBody).toEqual({ modelId: 'qwen3-coder', providerId: 'qwen' })
   })
 

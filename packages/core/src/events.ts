@@ -173,6 +173,8 @@ export interface TeamMessageSentPayload {
   readonly senderAgentId: string
   readonly recipientAgentId: string
   readonly text: string
+  readonly createdAt: number
+  readonly idempotencyKey?: string
 }
 
 export interface TeamMessageAckPayload {

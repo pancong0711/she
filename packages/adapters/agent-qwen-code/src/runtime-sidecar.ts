@@ -1,5 +1,6 @@
 /** Qwen Code 0.x runtime sidecar: daemon backend through the shared SHE runtime protocol. */
 
+import { randomUUID } from 'node:crypto'
 import { RuntimeSidecarServer } from '@she/agent-runtime/sidecar'
 import { QwenCode0DaemonBackend, type QwenCode0DaemonBackendOptions } from './backend.js'
 import { QwenTeamMcpServer } from './mcp-server.js'
@@ -32,11 +33,14 @@ export class QwenCode0RuntimeSidecar {
 
   async start(host = '127.0.0.1', port = 0): Promise<{ readonly host: string; readonly port: number; readonly endpoint: string }> {
     if (this.backend['options'].enableTeamTools !== false) {
+      const authToken = randomUUID()
       this.mcpServer = new QwenTeamMcpServer({
         callTool: async (toolName, input) => await this.backend.callTeamTool(toolName, input),
+        authToken,
       })
       const mcp = await this.mcpServer.start('127.0.0.1', 0)
-      this.backend.setTeamMcpServerUrl(mcp.endpoint)
+      this.backend.setTeamMcpServerUrl(mcp.endpoint, authToken)
+      await this.backend.configureTeamTools()
     }
     return await this.server.start(host, port)
   }

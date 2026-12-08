@@ -16,6 +16,8 @@ export type DshTeamToolName =
 
 export interface DshTeamMcpServerOptions {
   readonly callTool: (toolName: DshTeamToolName, input: Readonly<Record<string, unknown>>) => Promise<unknown>
+  /** Optional bearer token required on every MCP request. */
+  readonly authToken?: string
 }
 
 interface ToolDefinition {
@@ -40,7 +42,12 @@ const TOOLS: readonly ToolDefinition[] = [
     description: 'Send a durable coordination message to another member of the current Flat Team.',
     inputSchema: {
       type: 'object',
-      properties: { teamId: { type: 'string' }, recipientAgentId: { type: 'string' }, text: { type: 'string' } },
+      properties: {
+        teamId: { type: 'string' },
+        recipientAgentId: { type: 'string' },
+        text: { type: 'string' },
+        idempotencyKey: { type: 'string', maxLength: 200 },
+      },
       required: ['recipientAgentId', 'text'],
       additionalProperties: false,
     },
@@ -55,6 +62,7 @@ const TOOLS: readonly ToolDefinition[] = [
         direction: { type: 'string', enum: ['inbox', 'outbox', 'all'] },
         unreadOnly: { type: 'boolean' },
         limit: { type: 'number', minimum: 1, maximum: 50 },
+        cursor: { type: 'string' },
       },
       additionalProperties: false,
     },
@@ -179,7 +187,17 @@ export class DshTeamMcpServer {
     })
   }
 
+  private authorized(request: IncomingMessage): boolean {
+    const token = this.options.authToken
+    if (token === undefined || token === '') return true
+    return request.headers.authorization === `Bearer ${token}`
+  }
+
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (!this.authorized(request)) {
+      writeJson(response, 401, { error: 'unauthorized' })
+      return
+    }
     const url = new URL(request.url ?? '/', 'http://dsh-team-mcp.invalid')
     if (url.pathname !== '/mcp') {
       writeJson(response, 404, { error: 'not found' })

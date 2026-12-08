@@ -57,12 +57,23 @@ class FakeAcpProcess extends EventEmitter {
     }
     if (message.method === 'session/prompt') {
       const newSession = this.received.find(item => item.method === 'session/new')
-      const params = newSession?.params as { mcpServers?: readonly { url?: string }[] } | undefined
+      const params = newSession?.params as { mcpServers?: readonly { url?: string; headers?: readonly { name?: string; value?: string }[] }[] } | undefined
       const mcpUrl = params?.mcpServers?.[0]?.url
       if (mcpUrl !== undefined) {
+        const unauthenticated = await fetch(mcpUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/list' }),
+        })
+        if (unauthenticated.status !== 401) throw new Error(`unauthenticated MCP request returned ${String(unauthenticated.status)}`)
+        const auth = params?.mcpServers?.[0]?.headers?.find(header => header.name?.toLowerCase() === 'authorization')?.value
         const response = await fetch(mcpUrl, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            ...(auth === undefined ? {} : { authorization: auth }),
+          },
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'team_context', arguments: {} } }),
         })
         const body = await response.json() as { result?: { content?: readonly { text?: string }[] } }
@@ -116,6 +127,10 @@ describe('dsh runtime sidecar', () => {
     }
     expect(toolRequests).toEqual(['team_context'])
     expect(child.toolResult).toContain('team-1')
+    const mcpServers = (child.received.find(item => item.method === 'session/new')?.params as { mcpServers?: readonly { headers?: readonly { name?: string; value?: string }[] }[] })?.mcpServers
+    expect(mcpServers?.[0]?.headers).toEqual([
+      { name: 'Authorization', value: expect.stringMatching(/^Bearer /) },
+    ])
     expect(events).toContainEqual({ kind: 'text-delta', text: 'team:{"teams":[{"id":"team-1"}]}' })
     expect(events.at(-1)).toEqual({ kind: 'turn-end', reason: 'completed' })
     await client.disposeSession(session.sessionId)

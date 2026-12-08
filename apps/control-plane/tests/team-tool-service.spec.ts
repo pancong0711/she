@@ -201,6 +201,54 @@ describe('TeamToolService', () => {
     }, leadContext) as { messages: readonly unknown[] }
     expect(outbox.messages).toHaveLength(1)
   })
+  it('deduplicates message sends with an idempotency key', async () => {
+    const h = await seedTeam()
+    const leadContext = { ...invocation, agentId: h.lead.id, taskId: 'task-parent' }
+    const workerContext = { ...invocation, agentId: h.worker.id, taskId: 'task-child' }
+    const input = { recipientAgentId: h.worker.id, text: 'Exactly once.', idempotencyKey: 'send-once-1' }
+    const first = await h.toolService.handleToolRequest({
+      requestId: 'idem-1', toolName: 'team_send_message', input,
+    }, leadContext) as { message: { messageId: string }; idempotentReplay?: boolean }
+    const second = await h.toolService.handleToolRequest({
+      requestId: 'idem-2', toolName: 'team_send_message', input,
+    }, leadContext) as { message: { messageId: string }; idempotentReplay?: boolean }
+    expect(second.message.messageId).toBe(first.message.messageId)
+    expect(first.idempotentReplay).toBeUndefined()
+    expect(second.idempotentReplay).toBe(true)
+    const inbox = await h.toolService.handleToolRequest({
+      requestId: 'idem-list', toolName: 'team_list_messages', input: { direction: 'inbox' },
+    }, workerContext) as { messages: readonly { messageId: string }[] }
+    expect(inbox.messages).toHaveLength(1)
+    await expect(h.toolService.handleToolRequest({
+      requestId: 'idem-conflict', toolName: 'team_send_message',
+      input: { ...input, text: 'Different payload.' },
+    }, leadContext)).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('paginates messages with a stable cursor', async () => {
+    const h = await seedTeam()
+    const leadContext = { ...invocation, agentId: h.lead.id, taskId: 'task-parent' }
+    const workerContext = { ...invocation, agentId: h.worker.id, taskId: 'task-child' }
+    for (const text of ['first', 'second', 'third']) {
+      await h.toolService.handleToolRequest({
+        requestId: `page-send-${text}`, toolName: 'team_send_message',
+        input: { recipientAgentId: h.worker.id, text },
+      }, leadContext)
+    }
+    const firstPage = await h.toolService.handleToolRequest({
+      requestId: 'page-1', toolName: 'team_list_messages', input: { direction: 'inbox', limit: 2 },
+    }, workerContext) as { messages: readonly { text: string }[]; nextCursor?: string }
+    expect(firstPage.messages).toHaveLength(2)
+    expect(firstPage.nextCursor).toBeDefined()
+    const secondPage = await h.toolService.handleToolRequest({
+      requestId: 'page-2', toolName: 'team_list_messages',
+      input: { direction: 'inbox', limit: 2, cursor: firstPage.nextCursor },
+    }, workerContext) as { messages: readonly { text: string }[]; nextCursor?: string }
+    expect(secondPage.messages).toHaveLength(1)
+    expect(secondPage.nextCursor).toBeUndefined()
+    expect([...firstPage.messages, ...secondPage.messages].map(message => message.text)).toEqual(['third', 'second', 'first'])
+  })
+
   it('tracks unread mailbox messages with explicit acknowledgements', async () => {
     const h = await seedTeam()
     const leadContext = { ...invocation, agentId: h.lead.id, taskId: 'task-parent' }
@@ -221,6 +269,10 @@ describe('TeamToolService', () => {
       requestId: 'ack-list-2', toolName: 'team_list_messages', input: { direction: 'inbox', unreadOnly: true },
     }, workerContext) as { messages: readonly unknown[] }
     expect(after.messages).toHaveLength(0)
+    const mixedUnread = await h.toolService.handleToolRequest({
+      requestId: 'ack-list-mixed', toolName: 'team_list_messages', input: { direction: 'all', unreadOnly: true },
+    }, leadContext) as { messages: readonly unknown[] }
+    expect(mixedUnread.messages).toHaveLength(0)
     const all = await h.toolService.handleToolRequest({
       requestId: 'ack-list-3', toolName: 'team_list_messages', input: { direction: 'inbox' },
     }, workerContext) as { messages: readonly { messageId: string; acked: boolean }[] }

@@ -11,7 +11,7 @@ import type {
   SandboxDriverDiagnostics,
   SandboxDriverHealth,
 } from './driver.js'
-import { createStreamingUnixSocketFetch } from './qoder-driver.js'
+import { createStreamingUnixSocketFetch } from './unix-socket-fetch.js'
 
 const QWEN_AUTH_PATHS = ['/home/agent/.qwen', '/home/agent/.config/qwen']
 
@@ -138,6 +138,14 @@ export class QwenCode0SidecarSandboxDriver implements SandboxAgentRuntimeDriver 
       label: health.ok ? 'Qwen Code 0 sidecar is reachable' : 'Qwen Code 0 sidecar is unavailable',
       ...(health.detail === undefined ? {} : { detail: health.detail }),
     })
+    let capabilities: readonly string[] = []
+    if (health.ok) {
+      try {
+        capabilities = (await this.client(context.sandbox).capabilities()).capabilities
+      } catch {
+        capabilities = []
+      }
+    }
     let models: readonly AgentModelOptionView[] = []
     if (health.ok) {
       try {
@@ -151,17 +159,20 @@ export class QwenCode0SidecarSandboxDriver implements SandboxAgentRuntimeDriver 
         checks.push({ id: 'models', status: 'warn', label: 'Qwen model discovery is unavailable', detail: error instanceof Error ? error.message : String(error) })
       }
     }
+    const teamToolsAvailable = capabilities.includes('tools.host-mediated')
     checks.push({
       id: 'team-tools',
-      status: 'ok',
-      label: 'host-mediated Team MCP tools are configured by the Qwen sidecar',
+      status: teamToolsAvailable ? 'ok' : 'warn',
+      label: teamToolsAvailable
+        ? 'host-mediated Team MCP tools are configured by the Qwen sidecar'
+        : 'Qwen sidecar did not advertise host-mediated Team MCP tools',
     })
     return {
       credentialAvailable,
       checks,
       models,
       modelDiscovery: models.length > 0,
-      supportsModelOverride: true,
+      supportsModelOverride: capabilities.includes('models.prompt-override'),
       info: {
         adapter: 'qwen-code-0',
         runtime: 'she-runtime-sidecar',
