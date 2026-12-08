@@ -7,7 +7,6 @@ import type {
   AgentDiagnosticCheckView,
   AgentModelOptionView,
   SandboxView,
-  TeamToolName,
 } from '@she/protocol'
 import type {
   SandboxAgentRuntimeDriver,
@@ -141,25 +140,7 @@ export class QoderLegacySandboxDriver implements SandboxAgentRuntimeDriver {
       ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
       ...(context.model === undefined ? {} : { defaultModel: context.model }),
       ...(context.agentId === undefined ? {} : { agentId: context.agentId }),
-      ...(context.teamTools === undefined
-        ? {}
-        : {
-            teamTools: {
-              enabled: true,
-              handleToolRequest: async (request, toolContext) => await context.teamTools!.handle({
-                actor: {
-                  requestId: toolContext.requestId,
-                  agentId: toolContext.agentId,
-                  sessionId: toolContext.sessionId,
-                  promptId: toolContext.promptId,
-                  ...(toolContext.taskId === undefined ? {} : { taskId: toolContext.taskId }),
-                  ...(toolContext.topicId === undefined ? {} : { topicId: toolContext.topicId }),
-                },
-                toolName: request.toolName as TeamToolName,
-                input: request.input,
-              }),
-            },
-          }),
+      ...(context.hostTools === undefined ? {} : { hostTools: context.hostTools }),
     })
   }
 

@@ -153,6 +153,28 @@ export interface CreateAgentSessionRequest {
 export type AgentRuntimeHealthView = 'unknown' | 'healthy' | 'degraded' | 'unhealthy'
 
 /** One routable agent instance. `kind` is the adapter type; `id` is the stable instance. */
+/** Non-secret runtime trust classification surfaced by the control plane and PWA. */
+export type AgentRuntimeClass = 'managed' | 'custom' | 'remote'
+export type AgentAuthMode =
+  | 'host-model-proxy'
+  | 'host-token-broker'
+  | 'sandbox-native-account'
+  | 'remote-managed'
+  | 'none'
+export type AgentCredentialBoundary =
+  | 'host-only'
+  | 'short-lived-token-in-sandbox'
+  | 'long-lived-secret-in-sandbox'
+  | 'none'
+
+export interface AgentRuntimeClassification {
+  readonly runtimeClass: AgentRuntimeClass
+  readonly authMode: AgentAuthMode
+  readonly credentialBoundary: AgentCredentialBoundary
+  readonly requiresUserLogin: boolean
+  readonly detail?: string
+}
+
 export interface AgentInstanceView {
   readonly id: string
   readonly displayName: string
@@ -175,6 +197,8 @@ export interface AgentInstanceView {
   readonly lastCheckedAt?: number
   /** Per-agent model selected in SHE; sandbox sessions use this for new sessions. */
   readonly model?: import('./agent.js').AgentModelRef
+  /** Security/runtime classification. Optional for compatibility with older callers. */
+  readonly classification?: AgentRuntimeClassification
 }
 
 /** Submit a task to an explicit agent/session target. */

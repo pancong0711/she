@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { DshWebAgentAdapter } from '@she/agent-dsh'
 import type { SandboxBrokerClient } from '@she/client'
 import type { AgentInstanceView, SandboxExecRequest, SandboxExecResult, SandboxView } from '@she/protocol'
-import { DshSandboxDriver } from '../src/agent-runtime/dsh-driver.js'
+import { DshWebSandboxDriver } from '../src/agent-runtime/dsh-web-driver.js'
 
 function execResult(overrides: Partial<SandboxExecResult> = {}): SandboxExecResult {
   return {
@@ -61,7 +61,7 @@ describe('dsh sandbox driver diagnostics', () => {
       capabilities: [],
     } as AgentInstanceView
 
-    const result = await new DshSandboxDriver().diagnostics({ sandbox, broker, agent })
+    const result = await new DshWebSandboxDriver().diagnostics({ sandbox, broker, agent })
     expect(result.checks).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'profile-patch', status: 'ok' }),
       expect.objectContaining({ id: 'credential', status: 'ok' }),
@@ -133,7 +133,7 @@ describe('dsh sandbox driver HTTP mode', () => {
         enabled: true,
         capabilities: [],
       } as AgentInstanceView
-      const driver = new DshSandboxDriver()
+      const driver = new DshWebSandboxDriver()
       const health = await driver.health({ sandbox, broker })
       expect(health).toMatchObject({ ok: true, version: '0.8.1' })
       const adapter = await driver.createAdapter({ sandbox, broker })

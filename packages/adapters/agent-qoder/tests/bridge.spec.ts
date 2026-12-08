@@ -221,7 +221,7 @@ describe('Qoder bridge', () => {
     const adapter = new QoderAgentAdapter({
       baseUrl,
       agentId: 'worker-a',
-      teamTools: {
+      hostTools: {
         enabled: true,
         handleToolRequest: async (request, context) => {
           calls.push({ request, context })

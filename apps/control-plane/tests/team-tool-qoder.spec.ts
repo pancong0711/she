@@ -95,7 +95,7 @@ describe('Qoder Team MCP integration', () => {
     const adapter = new QoderAgentAdapter({
       baseUrl: started.endpoint,
       agentId: worker.id,
-      teamTools: {
+      hostTools: {
         enabled: true,
         handleToolRequest: async (request, context) => await teamTools.execute(
           request.toolName as never,

@@ -16,6 +16,8 @@ export interface OpenCodeTeamMcpServerOptions {
   readonly authToken?: string
 }
 
+const TOOLS = SHE_TEAM_TOOL_DEFINITIONS
+
 const MAX_BODY_BYTES = 1024 * 1024
 const SESSION_ID_META_KEY = 'ai.opencode/sessionID'
 

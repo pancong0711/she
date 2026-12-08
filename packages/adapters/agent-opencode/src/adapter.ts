@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
-import type { AgentAdapter } from '@she/agent-sdk'
+import type { AgentAdapter, AgentHostToolHandler, AgentHostToolRequest } from '@she/agent-sdk'
 import type {
   AgentAdapterDescriptor,
   AgentEvent,
@@ -11,6 +11,7 @@ import type {
   AgentHealth,
   AgentInteractionAnswer,
   AgentInteractionField,
+  AgentModelRef,
   AgentPromptRequest,
   AgentSessionRef,
   AgentSessionSpec,
@@ -26,6 +27,13 @@ import {
   type OpenCodeSessionInfo,
 } from './client.js'
 import { SHE_OPENCODE_PERMISSION_RULES, type OpenCodePermissionRule } from './permissions.js'
+import {
+  connectOpenCodeClientMcp,
+  type OpenCodeClientMcpConnection,
+  type OpenCodeClientMcpTool,
+  type OpenCodeWebSocketConstructor,
+} from './client-mcp.js'
+import { createOpenCodeTeamTools } from './team-tools.js'
 
 export interface OpenCodeAgentAdapterOptions {
   readonly baseUrl: string
@@ -37,6 +45,18 @@ export interface OpenCodeAgentAdapterOptions {
   readonly maxReportBytes?: number
   readonly permissionRules?: readonly OpenCodePermissionRule[]
   readonly client?: OpenCodeClient
+  /** Host-known agent identity used by host-mediated Team MCP tools. */
+  readonly agentId?: string
+  readonly hostTools?: AgentHostToolHandler
+  readonly enableTeamTools?: boolean
+  readonly createClientMcp?: (options: {
+    readonly url: string
+    readonly name: string
+    readonly directory: string
+    readonly headers: Readonly<Record<string, string>>
+    readonly tools: readonly OpenCodeClientMcpTool[]
+  }) => Promise<OpenCodeClientMcpConnection>
+  readonly WebSocketImpl?: OpenCodeWebSocketConstructor
 }
 
 function assistantMessageText(message: OpenCodeMessageInfo): string {
@@ -93,6 +113,14 @@ function interactionFieldsOf(form: import('./client.js').OpenCodeFormInfo): read
   }))
 }
 
+function sameModel(left: AgentModelRef | undefined, right: AgentModelRef): boolean {
+  if (left === undefined) return false
+  return left.providerId === right.providerId
+    && left.modelId === right.modelId
+    && (left.variant ?? '') === (right.variant ?? '')
+    && (left.effort ?? '') === (right.effort ?? '')
+}
+
 function wait(ms: number): Promise<void> {
   return new Promise(resolvePromise => {
     const timer = setTimeout(resolvePromise, ms)
@@ -142,13 +170,25 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
   }
 
   private readonly client: OpenCodeClient
+  private readonly baseUrl: string
+  private readonly authorization: string
   private readonly promptTimeoutMs: number
   private readonly pollIntervalMs: number
   private readonly maxReportBytes: number
   private readonly permissionRules: readonly OpenCodePermissionRule[]
   private readonly sessionDirectories = new Map<string, string>()
+  private readonly sessionModels = new Map<string, AgentModelRef>()
+  private readonly mcpConnections = new Map<string, Promise<OpenCodeClientMcpConnection>>()
+  private readonly activeHostRequests = new Map<string, (toolName: string, input: Readonly<Record<string, unknown>>) => Promise<unknown>>()
+  private readonly agentId: string | undefined
+  private readonly hostTools: AgentHostToolHandler | undefined
+  private readonly enableTeamTools: boolean
+  private readonly createClientMcp: OpenCodeAgentAdapterOptions['createClientMcp']
+  private readonly WebSocketImpl: OpenCodeWebSocketConstructor | undefined
 
   constructor(options: OpenCodeAgentAdapterOptions) {
+    this.baseUrl = options.baseUrl.replace(/\/+$/, '')
+    this.authorization = `Basic ${Buffer.from(`${options.username}:${options.credential}`, 'utf8').toString('base64')}`
     this.client = options.client ?? new OpenCodeClient({
       baseUrl: options.baseUrl,
       username: options.username,
@@ -159,6 +199,11 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
     this.pollIntervalMs = options.pollIntervalMs ?? 250
     this.maxReportBytes = options.maxReportBytes ?? 2 * 1024 * 1024
     this.permissionRules = options.permissionRules ?? SHE_OPENCODE_PERMISSION_RULES
+    this.agentId = options.agentId
+    this.hostTools = options.hostTools
+    this.enableTeamTools = options.enableTeamTools !== false
+    this.createClientMcp = options.createClientMcp
+    this.WebSocketImpl = options.WebSocketImpl
     if (this.pollIntervalMs < 1) throw new OpenCodeError('invalid_request', 'pollIntervalMs must be positive')
   }
 
@@ -201,6 +246,7 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
       permissions: this.permissionRules,
     })
     this.sessionDirectories.set(sessionId, directory)
+    if (spec.model !== undefined) this.sessionModels.set(sessionId, spec.model)
     return {
       adapterId: this.descriptor.adapterId,
       sessionId,
@@ -234,8 +280,49 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
       }
     }
 
+    if (input.model !== undefined && !sameModel(this.sessionModels.get(input.sessionId), input.model)) {
+      try {
+        await this.client.switchModel(input.sessionId, {
+          providerID: input.model.providerId,
+          id: input.model.modelId,
+          ...((input.model.variant ?? input.model.effort) === undefined
+            ? {}
+            : { variant: input.model.variant ?? input.model.effort }),
+        })
+        this.sessionModels.set(input.sessionId, input.model)
+      } catch (error) {
+        const mapped = toSheError(error)
+        yield nextEvent({ kind: 'error', error: mapped })
+        yield nextEvent({ kind: 'turn-end', reason: 'error', detail: mapped.message })
+        return
+      }
+    }
+
+    if (this.enableTeamTools && this.hostTools?.enabled === true && this.agentId !== undefined) {
+      this.activeHostRequests.set(input.sessionId, async (toolName, toolInput) => {
+        const requestId = randomUUID()
+        const request: AgentHostToolRequest = { requestId, toolName, input: toolInput }
+        return await this.hostTools!.handleToolRequest(request, {
+          agentId: this.agentId!,
+          sessionId: input.metadata?.agentSessionId ?? input.sessionId,
+          promptId: input.promptId,
+          requestId,
+          ...(input.metadata?.taskId === undefined ? {} : { taskId: input.metadata.taskId }),
+          ...(input.metadata?.topicId === undefined ? {} : { topicId: input.metadata.topicId }),
+        })
+      })
+      try {
+        await this.ensureClientMcp(input.sessionId)
+      } catch (error) {
+        this.activeHostRequests.delete(input.sessionId)
+        const mapped = toSheError(error)
+        yield nextEvent({ kind: 'error', error: mapped })
+        yield nextEvent({ kind: 'turn-end', reason: 'error', detail: mapped.message })
+        return
+      }
+    }
     const startedAt = Date.now()
-    const baseline = await this.client.messages(input.sessionId).catch((): readonly OpenCodeMessageInfo[] => [])
+    const baseline = await this.client.messages(input.sessionId).catch((): OpenCodeMessageInfo[] => [])
     const baselineIds = new Set(baseline.flatMap(message => message.id === undefined ? [] : [message.id]))
     const promptMessageId = await this.client.prompt(input.sessionId, input.text)
     let emittedText = ''
@@ -243,6 +330,7 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
     const emittedInteractions = new Set<string>()
     const emittedTools = new Map<string, string>()
 
+    try {
     while (true) {
       if (input.signal?.aborted === true) {
         await this.client.interrupt(input.sessionId).catch(() => undefined)
@@ -362,6 +450,18 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
       }
       await wait(this.pollIntervalMs)
     }
+    } finally {
+      this.activeHostRequests.delete(input.sessionId)
+    }
+  }
+
+  async selectModel(sessionId: string, model: AgentModelRef): Promise<void> {
+    await this.client.switchModel(sessionId, {
+      providerID: model.providerId,
+      id: model.modelId,
+      ...((model.variant ?? model.effort) === undefined ? {} : { variant: model.variant ?? model.effort }),
+    })
+    this.sessionModels.set(sessionId, model)
   }
 
   async cancel(sessionId: string, _reason?: string): Promise<void> {
@@ -391,6 +491,53 @@ export class OpenCodeAgentAdapter implements AgentAdapter {
   async dispose(_sessionId: string): Promise<void> {
     // OpenCode sessions are persistent; disposal is handled by explicit
     // control-plane policy rather than adapter teardown.
+  }
+
+  private async ensureClientMcp(sessionId: string): Promise<void> {
+    const directory = this.sessionDirectories.get(sessionId)
+    if (directory === undefined) throw new Error(`OpenCode session workspace is unknown: ${sessionId}`)
+    const existing = this.mcpConnections.get(directory)
+    if (existing !== undefined) {
+      await existing
+      return
+    }
+    const tools = createOpenCodeTeamTools({
+      requestTool: async (toolName, input, openCodeSessionID) => {
+        if (openCodeSessionID === undefined) throw new Error('OpenCode team tool request did not include a session id')
+        const handler = this.activeHostRequests.get(openCodeSessionID)
+        if (handler === undefined) throw new Error(`no active OpenCode prompt for session ${openCodeSessionID}`)
+        return await handler(toolName, input)
+      },
+    })
+    const connection = this.createClientMcp === undefined
+      ? Promise.resolve(connectOpenCodeClientMcp({
+          url: this.baseUrl,
+          name: 'she_team',
+          directory,
+          headers: this.webSocketHeaders(),
+          tools,
+          ...(this.WebSocketImpl === undefined ? {} : { WebSocketImpl: this.WebSocketImpl }),
+        }))
+      : this.createClientMcp({
+          url: this.baseUrl,
+          name: 'she_team',
+          directory,
+          headers: this.webSocketHeaders(),
+          tools,
+        })
+    this.mcpConnections.set(directory, connection)
+    try {
+      await connection
+    } catch (error) {
+      this.mcpConnections.delete(directory)
+      throw error
+    }
+  }
+
+  private webSocketHeaders(): Readonly<Record<string, string>> {
+    return {
+      authorization: this.authorization,
+    }
   }
 
   private async validateReport(input: AgentPromptRequest): Promise<SheError | undefined> {

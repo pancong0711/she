@@ -1,7 +1,7 @@
 /** SHE AgentAdapter for the in-sandbox Qoder HTTP bridge. */
 
 import { randomUUID } from 'node:crypto'
-import type { AgentAdapter } from '@she/agent-sdk'
+import type { AgentAdapter, AgentHostToolHandler, AgentHostToolRequest } from '@she/agent-sdk'
 import {
   makeCapabilitySet,
   sheError,
@@ -19,25 +19,6 @@ import {
 } from '@she/protocol'
 import { QoderBridgeClient } from './client.js'
 import type { QoderBridgeStreamEvent, QoderBridgeToolRequest } from './protocol.js'
-import type { QoderTeamToolName } from './team-tools.js'
-
-export interface QoderTeamToolInvocationContext {
-  readonly agentId: string
-  readonly sessionId: string
-  readonly promptId: string
-  readonly requestId: string
-  readonly toolName: QoderTeamToolName
-  readonly taskId?: string
-  readonly topicId?: string
-}
-
-export interface QoderAgentTeamToolsOptions {
-  readonly enabled: boolean
-  readonly handleToolRequest: (
-    request: QoderBridgeToolRequest,
-    context: QoderTeamToolInvocationContext,
-  ) => Promise<unknown>
-}
 
 export interface QoderAgentAdapterOptions {
   readonly baseUrl: string
@@ -46,7 +27,7 @@ export interface QoderAgentAdapterOptions {
   readonly defaultModel?: AgentModelRef
   /** Host-known agent identity used by host-mediated Team MCP tools. */
   readonly agentId?: string
-  readonly teamTools?: QoderAgentTeamToolsOptions
+  readonly hostTools?: AgentHostToolHandler
 }
 
 interface SessionState {
@@ -56,7 +37,7 @@ interface SessionState {
   qoderSessionId?: string
 }
 
-interface MappingState {
+export interface QoderMappingState {
   readonly seenText: Set<string>
   readonly toolNames: Map<string, string>
   sawTerminal: boolean
@@ -90,7 +71,7 @@ function toolResultPart(record: Record<string, unknown>): boolean {
 }
 
 /** Map one raw Qoder SDK message into zero or more SHE events. */
-export function mapQoderSdkMessage(message: unknown, state: MappingState): readonly AgentEvent[] {
+export function mapQoderSdkMessage(message: unknown, state: QoderMappingState): readonly AgentEvent[] {
   const record = objectValue(message)
   if (record === undefined) return []
   const sessionId = stringValue(record.session_id)
@@ -183,7 +164,7 @@ export function mapQoderSdkMessage(message: unknown, state: MappingState): reado
   return []
 }
 
-function createMappingState(): MappingState {
+export function createQoderMappingState(): QoderMappingState {
   return { seenText: new Set(), toolNames: new Map(), sawTerminal: false, sawText: false }
 }
 
@@ -231,7 +212,7 @@ export class QoderAgentAdapter implements AgentAdapter {
   private readonly promptTimeoutMs: number
   private readonly defaultModel: AgentModelRef | undefined
   private readonly agentId: string | undefined
-  private readonly teamTools: QoderAgentTeamToolsOptions | undefined
+  private readonly hostTools: AgentHostToolHandler | undefined
   private readonly sessions = new Map<string, SessionState>()
 
   constructor(options: QoderAgentAdapterOptions) {
@@ -242,7 +223,7 @@ export class QoderAgentAdapter implements AgentAdapter {
     this.promptTimeoutMs = options.promptTimeoutMs ?? 30 * 60_000
     this.defaultModel = options.defaultModel
     this.agentId = options.agentId
-    this.teamTools = options.teamTools
+    this.hostTools = options.hostTools
   }
 
   async listModels(): Promise<readonly AgentModelOptionView[]> {
@@ -288,7 +269,7 @@ export class QoderAgentAdapter implements AgentAdapter {
       sessionKey: spec.sessionKey,
       workspacePath,
       ...(model === undefined ? {} : { model: model.modelId }),
-      ...(this.teamTools?.enabled === true ? { teamTools: true } : {}),
+      ...(this.hostTools?.enabled === true ? { teamTools: true } : {}),
     })
     this.sessions.set(sessionId, {
       workspacePath,
@@ -312,7 +293,7 @@ export class QoderAgentAdapter implements AgentAdapter {
       sessionId,
       workspacePath,
       resume: true,
-      ...(this.teamTools?.enabled === true ? { teamTools: true } : {}),
+      ...(this.hostTools?.enabled === true ? { teamTools: true } : {}),
     })
     if (existing === undefined) {
       this.sessions.set(sessionId, { workspacePath, ...(this.defaultModel === undefined ? {} : { model: this.defaultModel }), status: 'idle' })
@@ -343,7 +324,7 @@ export class QoderAgentAdapter implements AgentAdapter {
       return
     }
     state.status = 'busy'
-    const mapping = createMappingState()
+    const mapping = createQoderMappingState()
     const timeout = AbortSignal.timeout(this.promptTimeoutMs)
     const signal = input.signal === undefined ? timeout : AbortSignal.any([input.signal, timeout])
     try {
@@ -358,35 +339,7 @@ export class QoderAgentAdapter implements AgentAdapter {
           continue
         }
         if (event.type === 'tool-request') {
-          const handler = this.teamTools?.handleToolRequest
-          if (this.teamTools?.enabled !== true || handler === undefined || this.agentId === undefined) {
-            await this.client.replyToolRequest(input.sessionId, event.requestId, {
-              ok: false,
-              error: { code: 'forbidden', message: 'SHE Team tools are not enabled for this agent session' },
-            }).catch(() => undefined)
-            continue
-          }
-          try {
-            const result = await handler(event, {
-              agentId: this.agentId,
-              sessionId: input.metadata?.agentSessionId ?? input.sessionId,
-              promptId: input.promptId,
-              requestId: event.requestId,
-              toolName: event.toolName as QoderTeamToolName,
-              ...(input.metadata?.taskId === undefined ? {} : { taskId: input.metadata.taskId }),
-              ...(input.metadata?.topicId === undefined ? {} : { topicId: input.metadata.topicId }),
-            })
-            await this.client.replyToolRequest(input.sessionId, event.requestId, { ok: true, result })
-          } catch (error) {
-            const record = typeof error === 'object' && error !== null ? error as Record<string, unknown> : {}
-            await this.client.replyToolRequest(input.sessionId, event.requestId, {
-              ok: false,
-              error: {
-                code: typeof record.code === 'string' ? record.code : 'unavailable',
-                message: error instanceof Error ? error.message : String(error),
-              },
-            }).catch(() => undefined)
-          }
+          await this.handleHostToolRequest(event, input, state)
           continue
         }
         if (event.type === 'permission-request') {
@@ -425,6 +378,46 @@ export class QoderAgentAdapter implements AgentAdapter {
         yield envelope({ kind: 'turn-end', reason: 'error', detail: mapped.message })
       }
       state.status = 'failed'
+    }
+  }
+
+  private async handleHostToolRequest(
+    event: QoderBridgeToolRequest,
+    input: AgentPromptRequest,
+    state: SessionState,
+  ): Promise<void> {
+    const handler = this.hostTools
+    if (handler?.enabled !== true || this.agentId === undefined) {
+      await this.client.replyToolRequest(input.sessionId, event.requestId, {
+        ok: false,
+        error: { code: 'forbidden', message: 'SHE team tools are not enabled for this agent session' },
+      }).catch(() => undefined)
+      return
+    }
+    try {
+      const request: AgentHostToolRequest = {
+        requestId: event.requestId,
+        toolName: event.toolName,
+        input: event.input,
+      }
+      const result = await handler.handleToolRequest(request, {
+        agentId: this.agentId,
+        sessionId: input.metadata?.agentSessionId ?? input.sessionId,
+        promptId: input.promptId,
+        requestId: event.requestId,
+        ...(input.metadata?.taskId === undefined ? {} : { taskId: input.metadata.taskId }),
+        ...(input.metadata?.topicId === undefined ? {} : { topicId: input.metadata.topicId }),
+      })
+      await this.client.replyToolRequest(input.sessionId, event.requestId, { ok: true, result })
+    } catch (error) {
+      const record = typeof error === 'object' && error !== null ? error as Record<string, unknown> : {}
+      await this.client.replyToolRequest(input.sessionId, event.requestId, {
+        ok: false,
+        error: {
+          code: typeof record.code === 'string' ? record.code : 'unavailable',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      }).catch(() => undefined)
     }
   }
 
