@@ -14,6 +14,7 @@ const execFileAsync = promisify(execFile)
 const keep = process.env.SHE_E2E_KEEP === '1'
 const requireAll = process.env.SHE_E2E_REQUIRE_ALL === '1'
 const promptProbe = process.env.SHE_E2E_PROMPT === '1'
+const restartProbe = process.env.SHE_E2E_RESTART === '1'
 const results = []
 
 const RUNTIMES = [
@@ -28,18 +29,27 @@ const RUNTIMES = [
     image: process.env.SHE_OPENCODE_WORKER_IMAGE?.trim() || 'she-opencode-worker:0.1.0',
     port: 4101,
     command: ['she-opencode-start'],
+    sidecarCommand: 'node /opt/she/opencode/opencode-sidecar.mjs',
+    mockKind: 'opencode',
+    mockModel: { providerId: 'she-proxy', modelId: 'mock-model' },
   },
   {
     id: 'qwen-code-0',
     image: process.env.SHE_QWEN_CODE0_WORKER_IMAGE?.trim() || 'she-qwen-code0-worker:0.1.0',
     port: 4102,
-    qwenMock: true,
+    command: ['she-qwen-code0-start'],
+    sidecarCommand: 'node /opt/she/qwen-code0/qwen-code0-sidecar.mjs',
+    mockKind: 'qwen',
+    mockModel: { providerId: 'openai', modelId: 'mock(openai)' },
   },
   {
     id: 'dsh',
     image: process.env.SHE_DSH_WORKER_IMAGE?.trim() || 'she-dsh-worker:0.1.0',
     port: 4103,
     command: ['she-dsh-start'],
+    sidecarCommand: `node /opt/she/dsh/dsh-sidecar.mjs`,
+    mockKind: 'dsh',
+    mockModel: { providerId: 'she-proxy', modelId: 'mock-model' },
   },
 ]
 
@@ -121,9 +131,100 @@ async function jsonRequest(url, init = {}) {
   return body.value
 }
 
-async function configureQwenMock(name) {
-  await docker(['exec', name, 'sh', '-lc', `mkdir -p /home/agent/.qwen
-cat > /home/agent/.qwen/settings.json <<'JSON'
+function mockProviderScript() {
+  return [
+    "import { createServer } from 'node:http'",
+    "import { appendFileSync } from 'node:fs'",
+    "createServer(async (request, response) => {",
+    "  let body = ''",
+    "  for await (const chunk of request) body += String(chunk)",
+    "  if (request.method === 'GET') {",
+    "    response.writeHead(200, { 'content-type': 'application/json' })",
+    "    response.end(JSON.stringify({ object: 'list', data: [{ id: 'mock-model', object: 'model' }] }))",
+    "    return",
+    "  }",
+    "  let payload = {}",
+    "  try { payload = JSON.parse(body) } catch {}",
+    "  const messages = Array.isArray(payload.messages) ? payload.messages : []",
+    "  const serializedMessages = JSON.stringify(messages)",
+    "  const toolProbe = serializedMessages.includes('[SHE_E2E_TOOL_PROBE]')",
+    "  const slowProbe = serializedMessages.includes('[SHE_E2E_SLOW_PROBE]')",
+    "  const sawToolResult = messages.some(message => message?.role === 'tool')",
+    "  const toolNames = Array.isArray(payload.tools) ? payload.tools.map(tool => tool?.function?.name ?? tool?.name).filter(Boolean) : []",
+    "  const teamToolName = toolNames.find(name => String(name).includes('team_context'))",
+    "  const toolSearchName = toolNames.find(name => name === 'tool_search')",
+    "  const toolCallBridgeName = toolNames.find(name => name === 'tool_call')",
+    "  const classifierToolName = toolNames.find(name => name === 'respond_in_schema')",
+    "  const toolResults = messages.filter(message => message?.role === 'tool').length",
+    "  appendFileSync('/tmp/she-e2e-mock-requests.jsonl', JSON.stringify({ model: payload.model, stream: payload.stream, toolProbe, sawToolResult, toolNames, toolResults, tools: payload.tools, messages }) + '\\n')",
+    "  let selectedToolName",
+    "  let selectedToolArguments = '{}'",
+    "  if (classifierToolName !== undefined) {",
+    "    selectedToolName = classifierToolName",
+    "    selectedToolArguments = JSON.stringify({ shouldBlock: false })",
+    "  } else if (toolProbe && typeof teamToolName === 'string' && !sawToolResult) {",
+    "    selectedToolName = teamToolName",
+    "  } else if (toolProbe && toolSearchName !== undefined && toolResults === 0) {",
+    "    selectedToolName = toolSearchName",
+    "    selectedToolArguments = JSON.stringify({ query: 'team_context', max_results: 5 })",
+    "  } else if (toolProbe && toolCallBridgeName !== undefined && toolResults === 1) {",
+    "    const firstToolResult = messages.find(message => message?.role === 'tool')",
+    "    const resultText = JSON.stringify(firstToolResult)",
+    "    const discovered = /(mcp__[A-Za-z0-9_-]*team_context[A-Za-z0-9_-]*)/.exec(resultText)?.[1] ?? 'mcp__she_team__team_context'",
+    "    selectedToolName = toolCallBridgeName",
+    "    selectedToolArguments = JSON.stringify({ name: discovered, arguments: {} })",
+    "  }",
+    "  const toolCall = selectedToolName !== undefined",
+    "  if (payload.stream === true) {",
+    "    if (slowProbe) await new Promise(resolve => setTimeout(resolve, 5000))",
+    "    if (response.destroyed) return",
+    "    response.writeHead(200, {",
+    "      'content-type': 'text/event-stream',",
+    "      'cache-control': 'no-cache',",
+    "      connection: 'keep-alive',",
+    "    })",
+    "    const created = Math.floor(Date.now() / 1000)",
+    "    const chunk = (delta, finishReason = null) => JSON.stringify({",
+    "      id: 'chatcmpl-mock',",
+    "      object: 'chat.completion.chunk',",
+    "      created,",
+    "      model: payload.model ?? 'mock-model',",
+    "      choices: [{ index: 0, delta, finish_reason: finishReason }],",
+    "    })",
+    "    response.write('data: ' + chunk({ role: 'assistant' }) + '\\n\\n')",
+    "    if (toolCall) {",
+    "      response.write('data: ' + chunk({ tool_calls: [{ index: 0, id: 'call_she_tool', type: 'function', function: { name: selectedToolName, arguments: selectedToolArguments } }] }) + '\\n\\n')",
+    "      response.write('data: ' + chunk({}, 'tool_calls') + '\\n\\n')",
+    "    } else {",
+    "      response.write('data: ' + chunk({ content: toolProbe && toolResults < 2 ? 'missing team_context bridge' : 'ok' }) + '\\n\\n')",
+    "      response.write('data: ' + chunk({}, 'stop') + '\\n\\n')",
+    "    }",
+    "    response.write('data: [DONE]\\n\\n')",
+    "    response.end()",
+    "    return",
+    "  }",
+    "  response.writeHead(200, { 'content-type': 'application/json' })",
+    "  response.end(JSON.stringify({",
+    "    id: 'chatcmpl-mock',",
+    "    object: 'chat.completion',",
+    "    choices: [toolCall ? { index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_she_tool', type: 'function', function: { name: selectedToolName, arguments: selectedToolArguments } }] }, finish_reason: 'tool_calls' } : { index: 0, message: { role: 'assistant', content: toolProbe && toolResults < 2 ? 'missing team_context bridge' : 'ok' }, finish_reason: 'stop' }],",
+    "    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },",
+    "  }))",
+    "}).listen(9999, '127.0.0.1')",
+    '',
+  ].join('\n')
+}
+
+async function configureMockAgent(name, kind) {
+  const runtimeToken = `SHE_MODEL_PROXY_API_KEY=she-e2e`
+  await docker(['exec', name, 'sh', '-lc', `mkdir -p /home/agent/.qwen /home/agent/.config/opencode /home/agent/.dsh/profiles/acp
+cat > /tmp/she-e2e-mock-provider.mjs <<'JS'
+${mockProviderScript()}
+JS
+nohup node /tmp/she-e2e-mock-provider.mjs >/tmp/she-e2e-mock-provider.log 2>&1 &
+`])
+  if (kind === 'qwen') {
+    await docker(['exec', name, 'sh', '-lc', `cat > /home/agent/.qwen/settings.json <<'JSON'
 {
   "security": { "auth": { "selectedType": "openai" } },
   "modelProviders": {
@@ -134,22 +235,173 @@ cat > /home/agent/.qwen/settings.json <<'JSON'
   "model": { "name": "mock-model" }
 }
 JSON
-cat > /tmp/she-e2e-mock-provider.mjs <<'JS'
-import { createServer } from 'node:http'
-createServer(async (request, response) => {
-  for await (const _chunk of request) { /* drain */ }
-  if (request.method === 'GET') {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(JSON.stringify({ object: 'list', data: [{ id: 'mock-model', object: 'model' }] }))
-    return
-  }
-  response.writeHead(200, { 'content-type': 'application/json' })
-  response.end(JSON.stringify({ id: 'chatcmpl-mock', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }))
-}).listen(9999, '127.0.0.1')
-JS
-nohup node /tmp/she-e2e-mock-provider.mjs >/tmp/she-e2e-mock-provider.log 2>&1 &
 `])
-  await docker(['exec', '-d', name, 'sh', '-lc', 'export HOME=/home/agent; export SHE_MODEL_PROXY_API_KEY=she-e2e; she-qwen-code0-start'])
+  } else if (kind === 'opencode') {
+    await docker(['exec', name, 'sh', '-lc', `cat > /home/agent/.config/opencode/opencode.jsonc <<'JSON'
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "she-proxy/mock-model",
+  "providers": {
+    "she-proxy": {
+      "name": "SHE Test Provider",
+      "env": ["SHE_MODEL_PROXY_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:9999/v1" },
+      "models": { "mock-model": { "name": "mock-model" } }
+    }
+  }
+}
+JSON
+`])
+  } else if (kind === 'dsh') {
+    await docker(['exec', name, 'sh', '-lc', `cat > /home/agent/.dsh/profiles/acp/cordis.patch.yml <<'YAML'
+- id: llm-pi-ai
+  config:
+    providers:
+      she-proxy:
+        displayName: SHE Test Provider
+        apiKeyEnv: SHE_MODEL_PROXY_API_KEY
+        api: openai-completions
+        baseURL: http://127.0.0.1:9999/v1
+        compat:
+          supportsDeveloperRole: false
+          maxTokensField: max_tokens
+        models:
+          - id: mock-model
+            name: mock-model
+- id: agent-default-model
+  config:
+    provider: she-proxy
+    model: mock-model
+YAML
+`])
+  }
+  return runtimeToken
+}
+
+async function startMockRuntime(name, runtime, runtimeToken) {
+  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export ${runtimeToken}; exec ${runtime.command.join(' ')}`])
+}
+
+async function runCancelProbe(baseUrl, sessionId) {
+  const events = []
+  const sendCancel = setTimeout(() => {
+    void fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/cancel`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: 'SHE E2E cancel probe' }),
+    })
+  }, 500)
+  try {
+    const response = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/prompt`, {
+      method: 'POST',
+      headers: { accept: 'application/x-ndjson', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        promptId: `${sessionId}-cancel-prompt`,
+        text: '[SHE_E2E_SLOW_PROBE] Wait before answering.',
+      }),
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!response.ok || response.body === null) throw new Error(`cancel prompt HTTP ${String(response.status)}`)
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    const handleLine = line => {
+      const textLine = line.trim()
+      if (textLine === '') return
+      const value = JSON.parse(textLine)
+      if (value.type === 'event') events.push(value.event)
+    }
+    while (true) {
+      const read = await reader.read()
+      if (read.done) break
+      buffer += decoder.decode(read.value, { stream: true })
+      while (true) {
+        const newline = buffer.indexOf('\n')
+        if (newline < 0) break
+        const line = buffer.slice(0, newline)
+        buffer = buffer.slice(newline + 1)
+        handleLine(line)
+      }
+    }
+    if (buffer.trim() !== '') handleLine(buffer)
+  } finally {
+    clearTimeout(sendCancel)
+  }
+  const terminal = events.find(event => event.kind === 'turn-end')
+  if (terminal?.reason !== 'cancelled') throw new Error(`cancel probe did not end cancelled: ${JSON.stringify(terminal)}`)
+  return terminal
+}
+
+async function runTeamToolProbe(baseUrl, sessionId) {
+  const response = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/prompt`, {
+    method: 'POST',
+    headers: { accept: 'application/x-ndjson', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      promptId: `${sessionId}-team-tool-prompt`,
+      text: '[SHE_E2E_TOOL_PROBE] Call the team_context tool exactly once, then answer with the returned team id.',
+    }),
+    signal: AbortSignal.timeout(180_000),
+  })
+  if (!response.ok || response.body === null) throw new Error(`team-tool prompt HTTP ${String(response.status)}`)
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const events = []
+  const toolRequests = []
+  let buffer = ''
+  const handleLine = async line => {
+    const textLine = line.trim()
+    if (textLine === '') return
+    const lineValue = JSON.parse(textLine)
+    if (lineValue.type === 'event') events.push(lineValue.event)
+    if (lineValue.type === 'tool-request') {
+      toolRequests.push(lineValue.request.toolName)
+      const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/tool-requests/${encodeURIComponent(lineValue.request.requestId)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ok: true, result: { teamId: 'team-e2e', tools: ['team_context'] } }),
+      })
+      if (!reply.ok) throw new Error(`team-tool reply HTTP ${String(reply.status)}`)
+    }
+  }
+  while (true) {
+    const read = await reader.read()
+    if (read.done) break
+    buffer += decoder.decode(read.value, { stream: true })
+    while (true) {
+      const newline = buffer.indexOf('\n')
+      if (newline < 0) break
+      const line = buffer.slice(0, newline)
+      buffer = buffer.slice(newline + 1)
+      await handleLine(line)
+    }
+  }
+  if (buffer.trim() !== '') await handleLine(buffer)
+  const error = events.find(event => event.kind === 'error')
+  if (error !== undefined) throw new Error(`team-tool prompt error: ${JSON.stringify(error)}`)
+  if (!toolRequests.includes('team_context')) throw new Error(`team_context was not bridged to the host: ${JSON.stringify(toolRequests)}`)
+  const terminal = events.find(event => event.kind === 'turn-end')
+  if (terminal?.reason !== 'completed') throw new Error(`team-tool prompt did not complete: ${JSON.stringify(terminal)}`)
+  return { toolRequests, terminal }
+}
+
+async function restartRuntimeSidecar(name, runtime) {
+  const target = runtime.id === 'opencode'
+    ? '/opt/she/opencode/opencode-sidecar.mjs'
+    : runtime.id === 'qwen-code-0'
+      ? '/opt/she/qwen-code0/qwen-code0-sidecar.mjs'
+      : '/opt/she/dsh/dsh-sidecar.mjs'
+  const pattern = `^node ${target}$`
+  await docker(['exec', name, 'sh', '-lc', `pkill -f '${pattern}' || true`])
+  await waitFor(async () => {
+    try {
+      const result = await docker(['exec', name, 'sh', '-lc', `pgrep -f '${pattern}' >/dev/null`], 5_000)
+      return result.stdout.trim() === '' ? true : undefined
+    } catch {
+      return true
+    }
+  }, `${runtime.id} sidecar shutdown`, 80)
+  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export SHE_MODEL_PROXY_API_KEY=she-e2e; exec ${runtime.sidecarCommand}`])
 }
 
 async function exercise(runtime) {
@@ -160,12 +412,16 @@ async function exercise(runtime) {
   const name = `she-e2e-runtime-${runtime.id.replace(/[^a-z0-9]+/g, '-')}-${randomUUID().slice(0, 8)}`
   let started = false
   try {
+    const useMock = promptProbe && runtime.mockKind !== undefined
     const args = ['run', '-d', '--name', name, '-p', `127.0.0.1::${String(runtime.port)}`]
-    if (runtime.qwenMock === true) args.push('--entrypoint', 'sleep', runtime.image, 'infinity')
+    if (useMock) args.push('--entrypoint', 'sleep', runtime.image, 'infinity')
     else args.push(runtime.image, ...runtime.command)
     await docker(args)
     started = true
-    if (runtime.qwenMock === true) await configureQwenMock(name)
+    if (useMock) {
+      const runtimeToken = await configureMockAgent(name, runtime.mockKind)
+      await startMockRuntime(name, runtime, runtimeToken)
+    }
     const port = await waitFor(() => publishedPort(name, runtime.port), `${runtime.id} published port`)
     const baseUrl = `http://127.0.0.1:${String(port)}`
     const health = await waitFor(() => jsonRequest(`${baseUrl}/v1/health`, { method: 'GET' }), `${runtime.id} health`)
@@ -176,7 +432,11 @@ async function exercise(runtime) {
     }
     const session = await jsonRequest(`${baseUrl}/v1/sessions`, {
       method: 'POST',
-      body: JSON.stringify({ sessionKey: `${runtime.id}-e2e`, workspace: { key: 'workspace', path: '/workspace' } }),
+      body: JSON.stringify({
+        sessionKey: `${runtime.id}-e2e`,
+        workspace: { key: 'workspace', path: '/workspace' },
+        ...(promptProbe && runtime.mockModel !== undefined ? { model: runtime.mockModel } : {}),
+      }),
     })
     if (typeof session.sessionId !== 'string' || session.sessionId === '') throw new Error('session/create returned no sessionId')
     await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}`, { method: 'GET' })
@@ -192,7 +452,36 @@ async function exercise(runtime) {
       const terminal = events.find(event => event.kind === 'turn-end')
       if (error !== undefined) throw new Error(`prompt returned error: ${JSON.stringify(error)}`)
       if (terminal?.reason !== 'completed') throw new Error(`prompt did not complete: ${JSON.stringify(terminal)}`)
+      await runTeamToolProbe(baseUrl, session.sessionId)
+      await runCancelProbe(baseUrl, session.sessionId)
       prompted = true
+    }
+    let restartResumed = false
+    let teamToolBridgedAfterRestart = false
+    if (restartProbe) {
+      await restartRuntimeSidecar(name, runtime)
+      await waitFor(() => jsonRequest(`${baseUrl}/v1/health`, { method: 'GET' }), `${runtime.id} sidecar health after restart`)
+      await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/resume`, { method: 'POST', body: '{}' })
+      const resumedLines = await ndjsonRequest(
+        `${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/prompt`,
+        { promptId: `${runtime.id}-restart-resume-prompt`, text: 'Reply with OK after restart.' },
+      )
+      const resumedEvents = resumedLines.flatMap(line => line.type === 'event' ? [line.event] : [])
+      if (resumedEvents.find(event => event.kind === 'error') !== undefined) throw new Error('resumed prompt returned an error')
+      if (resumedEvents.find(event => event.kind === 'turn-end')?.reason !== 'completed') throw new Error('resumed prompt did not complete')
+      restartResumed = true
+
+      const postRestartSession = await jsonRequest(`${baseUrl}/v1/sessions`, {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionKey: `${runtime.id}-e2e-after-restart`,
+          workspace: { key: 'workspace', path: '/workspace' },
+          ...(runtime.mockModel === undefined ? {} : { model: runtime.mockModel }),
+        }),
+      })
+      await runTeamToolProbe(baseUrl, postRestartSession.sessionId)
+      teamToolBridgedAfterRestart = true
+      await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(postRestartSession.sessionId)}`, { method: 'DELETE' })
     }
     await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}`, { method: 'DELETE' })
     return {
@@ -205,6 +494,10 @@ async function exercise(runtime) {
       sessionCreated: true,
       sessionResumed: true,
       prompted,
+      teamToolBridged: prompted,
+      cancelProbe: prompted,
+      restartResumed,
+      teamToolBridgedAfterRestart,
     }
   } catch (error) {
     let logs = ''

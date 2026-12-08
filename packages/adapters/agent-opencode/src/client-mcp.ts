@@ -27,10 +27,14 @@ export interface OpenCodeClientMcpOptions {
   readonly tools: readonly OpenCodeClientMcpTool[]
   /** Injectable WebSocket implementation for tests. */
   readonly WebSocketImpl?: OpenCodeWebSocketConstructor
+  /** Injectable HTTP implementation used to obtain the client-MCP ticket. */
+  readonly fetchImpl?: typeof fetch
   readonly onError?: (error: unknown) => void
 }
 
 export interface OpenCodeClientMcpConnection {
+  /** Resolves once OpenCode has completed the MCP initialize handshake. */
+  readonly ready?: Promise<void>
   close(): Promise<void>
 }
 
@@ -62,15 +66,42 @@ const PROTOCOL_VERSION = '2025-11-25'
 const RECONNECT_MIN_MS = 500
 const RECONNECT_MAX_MS = 10_000
 
-function endpoint(options: OpenCodeClientMcpOptions): string {
+function clientMcpUrl(options: OpenCodeClientMcpOptions, path: string): URL {
   const base = new URL(options.url)
   if (!base.pathname.endsWith('/')) base.pathname += '/'
-  const url = new URL('api/experimental/client-mcp', base)
+  const url = new URL(path, base)
   url.search = base.search
   if (options.directory !== undefined) url.searchParams.set('location[directory]', options.directory)
   url.searchParams.set('name', options.name)
+  return url
+}
+
+function endpoint(options: OpenCodeClientMcpOptions, ticket: string): string {
+  const url = clientMcpUrl(options, 'api/experimental/client-mcp')
+  url.searchParams.set('ticket', ticket)
   url.protocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:'
   return url.toString()
+}
+
+async function requestTicket(options: OpenCodeClientMcpOptions): Promise<string> {
+  const fetchImpl = options.fetchImpl ?? fetch
+  const url = clientMcpUrl(options, 'api/experimental/client-mcp/token')
+  const response = await fetchImpl(url, {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      ...(options.headers ?? {}),
+      'x-opencode-ticket': '1',
+    },
+    redirect: 'error',
+    signal: AbortSignal.timeout(5_000),
+  })
+  const body = await response.json().catch(() => undefined) as { readonly data?: { readonly ticket?: unknown } } | undefined
+  const ticket = body?.data?.ticket
+  if (!response.ok || typeof ticket !== 'string' || ticket === '') {
+    throw new Error(`OpenCode client-MCP ticket request failed: HTTP ${String(response.status)}`)
+  }
+  return ticket
 }
 
 function parseMessage(text: string): JsonRpcMessage | undefined {
@@ -143,35 +174,52 @@ export function connectOpenCodeClientMcp(options: OpenCodeClientMcpOptions): Ope
   let reconnectDelay = RECONNECT_MIN_MS
   let timer: ReturnType<typeof setTimeout> | undefined
   let socket: OpenCodeWebSocket | undefined
+  let markReady!: () => void
+  const ready = new Promise<void>(resolvePromise => { markReady = resolvePromise })
+  const scheduleReconnect = (): void => {
+    if (disposed) return
+    timer = setTimeout(connect, reconnectDelay)
+    reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS)
+  }
   const connect = (): void => {
     if (disposed) return
-    try {
-      socket = new WebSocketImpl(endpoint(options), options.headers === undefined ? undefined : { headers: options.headers })
-    } catch (error) {
-      options.onError?.(error)
-      timer = setTimeout(connect, reconnectDelay)
-      reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS)
-      return
-    }
-    socket.addEventListener('message', event => {
-      if (disposed || typeof event.data !== 'string') return
-      const message = parseMessage(event.data)
-      if (message === undefined) return
-      if (message.method === 'notifications/initialized') reconnectDelay = RECONNECT_MIN_MS
-      if ((typeof message.id !== 'string' && typeof message.id !== 'number') || typeof message.method !== 'string') return
-      void respond(options, message).then(reply => {
-        if (socket !== undefined && socket.readyState === 1) socket.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, ...reply }))
-      }).catch(error => options.onError?.(error))
-    })
-    socket.addEventListener('close', () => {
-      socket = undefined
+    void (async () => {
+      let ticket: string
+      try {
+        ticket = await requestTicket(options)
+      } catch (error) {
+        options.onError?.(error)
+        scheduleReconnect()
+        return
+      }
       if (disposed) return
-      timer = setTimeout(connect, reconnectDelay)
-      reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS)
-    })
+      try {
+        socket = new WebSocketImpl(endpoint(options, ticket), options.headers === undefined ? undefined : { headers: options.headers })
+      } catch (error) {
+        options.onError?.(error)
+        scheduleReconnect()
+        return
+      }
+      socket.addEventListener('message', event => {
+        if (disposed || typeof event.data !== 'string') return
+        const message = parseMessage(event.data)
+        if (message === undefined) return
+        if (message.method === 'notifications/initialized') reconnectDelay = RECONNECT_MIN_MS
+        if ((typeof message.id !== 'string' && typeof message.id !== 'number') || typeof message.method !== 'string') return
+        void respond(options, message).then(reply => {
+          if (socket !== undefined && socket.readyState === 1) socket.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, ...reply }))
+          if (message.method === 'initialize') markReady()
+        }).catch(error => options.onError?.(error))
+      })
+      socket.addEventListener('close', () => {
+        socket = undefined
+        scheduleReconnect()
+      })
+    })()
   }
   connect()
   return {
+    ready,
     async close() {
       disposed = true
       if (timer !== undefined) clearTimeout(timer)

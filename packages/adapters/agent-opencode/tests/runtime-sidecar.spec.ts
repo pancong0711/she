@@ -53,6 +53,7 @@ async function startSidecar(baseUrl: string, createClientMcp: (options: Paramete
     credential: 'pw',
     pollIntervalMs: 1,
     promptTimeoutMs: 2_000,
+    teamMcpMode: 'client',
     createClientMcp,
   })
   cleanup.push(async () => sidecar.close())
@@ -212,6 +213,41 @@ describe('OpenCode runtime sidecar on SHE Agent Runtime Protocol v1', () => {
     expect(events.at(-1)).toEqual({ kind: 'turn-end', reason: 'completed' })
   })
 
+  it('registers the local Team MCP server as an OpenCode remote MCP before session creation', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-opencode-remote-mcp-'))
+    cleanup.push(async () => rm(dir, { recursive: true, force: true }))
+    let registration: Record<string, unknown> | undefined
+    const baseUrl = await startOpenCode((request, response, body) => {
+      if (request.url?.startsWith('/api/experimental/mcp/she_team') === true && request.method === 'PUT') {
+        registration = JSON.parse(body)
+        response.writeHead(204)
+        response.end()
+        return
+      }
+      if (request.url === '/api/session' && request.method === 'POST') return json(response, { data: { id: 'ses-remote-mcp' } })
+      return json(response, { message: 'not found' }, 404)
+    })
+    const sidecar = new OpenCodeRuntimeSidecar({
+      baseUrl,
+      username: 'opencode',
+      credential: 'pw',
+      pollIntervalMs: 1,
+      promptTimeoutMs: 2_000,
+    })
+    cleanup.push(async () => sidecar.close())
+    const started = await sidecar.start('127.0.0.1', 0)
+    const client = new RuntimeHttpClient({ baseUrl: started.endpoint })
+    await client.createSession({ sessionKey: 'topic-remote-mcp', workspace: { key: 'workspace', path: dir } })
+    expect(registration).toMatchObject({
+      config: {
+        type: 'remote',
+        url: expect.stringContaining('/mcp'),
+        codemode: false,
+        headers: { authorization: expect.stringMatching(/^Bearer /) },
+      },
+    })
+  })
+
   it('passes the shared conformance runner', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-opencode-conformance-'))
     cleanup.push(async () => rm(dir, { recursive: true, force: true }))
@@ -280,11 +316,11 @@ describe('OpenCode runtime sidecar on SHE Agent Runtime Protocol v1', () => {
       return json(response, { message: 'not found' }, 404)
     })
     const sessionStatePath = join(dir, 'sidecar-sessions.json')
-    const first = new OpenCodeHttpBackend({ baseUrl, username: 'opencode', credential: 'pw', sessionStatePath })
+    const first = new OpenCodeHttpBackend({ baseUrl, username: 'opencode', credential: 'pw', sessionStatePath, enableTeamTools: false })
     const created = await first.createSession({ sessionKey: 'topic-resume', workspace: { key: 'workspace', path: dir } })
     await first.close()
 
-    const restarted = new OpenCodeHttpBackend({ baseUrl, username: 'opencode', credential: 'pw', sessionStatePath })
+    const restarted = new OpenCodeHttpBackend({ baseUrl, username: 'opencode', credential: 'pw', sessionStatePath, enableTeamTools: false })
     try {
       await expect(restarted.resumeSession(created.sessionId)).resolves.toMatchObject({
         sessionId: created.sessionId,

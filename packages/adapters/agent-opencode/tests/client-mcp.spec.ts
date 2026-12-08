@@ -7,11 +7,13 @@ import {
 
 class FakeWebSocket {
   static latest: FakeWebSocket | undefined
+  static latestUrl: string | undefined
   readyState = 1
   readonly sent: string[] = []
   private readonly listeners = new Map<string, Array<(event?: { readonly data?: unknown }) => void>>()
 
-  constructor(_url: string, _init?: unknown) {
+  constructor(url: string, _init?: unknown) {
+    FakeWebSocket.latestUrl = url
     FakeWebSocket.latest = this
   }
 
@@ -54,11 +56,18 @@ describe('OpenCode client MCP bridge', () => {
       directory: '/workspace',
       tools: [tool],
       WebSocketImpl: FakeWebSocket as unknown as OpenCodeWebSocketConstructor,
+      fetchImpl: async () => new Response(JSON.stringify({ data: { ticket: 'ticket-1', expires_in: 60 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
     })
+    await new Promise(resolve => setTimeout(resolve, 0))
     const socket = FakeWebSocket.latest!
+    expect(FakeWebSocket.latestUrl).toContain('ticket=ticket-1')
     socket.emit({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } })
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(JSON.parse(socket.sent[0]!)).toMatchObject({ id: 1, result: { protocolVersion: '2025-11-25' } })
+    await expect(connection.ready).resolves.toBeUndefined()
     socket.emit({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(JSON.parse(socket.sent[1]!)).toMatchObject({ id: 2, result: { tools: [{ name: 'team_context', inputSchema: { type: 'object' } }] } })

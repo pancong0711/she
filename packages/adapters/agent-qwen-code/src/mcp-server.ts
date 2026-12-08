@@ -184,18 +184,19 @@ export class QwenTeamMcpServer {
     })
   }
 
-  private authorized(request: IncomingMessage): boolean {
+  private authorized(request: IncomingMessage, url: URL): boolean {
     const token = this.options.authToken
     if (token === undefined || token === '') return true
     return request.headers.authorization === `Bearer ${token}`
+      || url.searchParams.get('token') === token
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    if (!this.authorized(request)) {
+    const url = new URL(request.url ?? '/', 'http://qwen-team-mcp.invalid')
+    if (!this.authorized(request, url)) {
       writeJson(response, 401, { error: 'unauthorized' })
       return
     }
-    const url = new URL(request.url ?? '/', 'http://qwen-team-mcp.invalid')
     if (url.pathname !== '/mcp') {
       writeJson(response, 404, { error: 'not found' })
       return
@@ -245,6 +246,18 @@ export class QwenTeamMcpServer {
     }
     if (method === 'ping') {
       writeJson(response, 200, { jsonrpc: '2.0', id, result: {} }, 'she-team-local')
+      return
+    }
+    if (method === 'prompts/list') {
+      writeJson(response, 200, { jsonrpc: '2.0', id, result: { prompts: [] } })
+      return
+    }
+    if (method === 'resources/list') {
+      writeJson(response, 200, { jsonrpc: '2.0', id, result: { resources: [] } })
+      return
+    }
+    if (method === 'resources/templates/list') {
+      writeJson(response, 200, { jsonrpc: '2.0', id, result: { resourceTemplates: [] } })
       return
     }
     if (method === 'tools/list') {

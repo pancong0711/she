@@ -41,6 +41,8 @@ interface QwenDaemonHarness {
     mcpAuthHeader?: string
     toolResult?: string
     modelBody?: unknown
+    disposeFailures?: number
+    disposeCalls?: number
   }
 }
 
@@ -57,7 +59,7 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegis
         return json(response, { providers: [{ authType: 'qwen', models: [{ modelId: 'qwen3-coder', name: 'Qwen3 Coder' }] }] })
       }
       if (request.method === 'POST' && url === '/session') {
-        return json(response, { sessionId: 'qwen-session-1', workspaceCwd: dir, attached: false })
+        return json(response, { sessionId: 'qwen-session-1', workspaceCwd: dir, attached: false, clientId: 'qwen-client-1' })
       }
       if (request.method === 'POST' && url === '/session/qwen-session-1/model') {
         state.modelBody = JSON.parse(body)
@@ -65,10 +67,15 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegis
       }
       if (request.method === 'POST' && url === '/workspace/mcp/servers') {
         if (mcpRegisterFails) return json(response, { error: 'mcp mutation is not supported' }, 500)
-        const parsed = JSON.parse(body) as { config?: { httpUrl?: unknown; headers?: Record<string, unknown> } }
+        const parsed = JSON.parse(body) as { config?: { httpUrl?: unknown; url?: unknown } }
         state.mcpConfig = parsed
-        state.mcpServerUrl = typeof parsed.config?.httpUrl === 'string' ? parsed.config.httpUrl : undefined
-        state.mcpAuthHeader = typeof parsed.config?.headers?.authorization === 'string' ? parsed.config.headers.authorization : undefined
+        state.mcpServerUrl = typeof parsed.config?.httpUrl === 'string'
+          ? parsed.config.httpUrl
+          : (typeof parsed.config?.url === 'string' ? parsed.config.url : undefined)
+        const parsedUrl = state.mcpServerUrl === undefined ? undefined : new URL(state.mcpServerUrl)
+        state.mcpAuthHeader = parsedUrl?.searchParams.get('token') === null || parsedUrl?.searchParams.get('token') === undefined
+          ? undefined
+          : `Bearer ${parsedUrl.searchParams.get('token')!}`
         return json(response, { name: 'she_team', transport: 'http', replaced: false, shadowedSettings: false, toolCount: 9 })
       }
       if (request.method === 'GET' && url === '/session/qwen-session-1/status') {
@@ -77,7 +84,9 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegis
       if (request.method === 'POST' && url === '/session/qwen-session-1/prompt') {
         state.promptBody = JSON.parse(body)
         if (mcpMode && state.mcpServerUrl !== undefined) {
-          const unauthenticated = await fetch(state.mcpServerUrl, {
+          const unauthenticatedUrl = new URL(state.mcpServerUrl)
+          unauthenticatedUrl.searchParams.delete('token')
+          const unauthenticated = await fetch(unauthenticatedUrl, {
             method: 'POST',
             headers: { 'content-type': 'application/json', accept: 'application/json' },
             body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/list' }),
@@ -137,6 +146,11 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegis
       }
       if (request.method === 'POST' && url === '/session/qwen-session-1/load') return json(response, {})
       if (request.method === 'DELETE' && url === '/session/qwen-session-1') {
+        state.disposeCalls = (state.disposeCalls ?? 0) + 1
+        if ((state.disposeFailures ?? 0) > 0) {
+          state.disposeFailures = (state.disposeFailures ?? 0) - 1
+          return json(response, { error: 'Session "qwen-session-1" is being archived or unarchived; retry later.' }, 500)
+        }
         response.writeHead(204)
         response.end()
         return
@@ -231,8 +245,7 @@ describe('Qwen Code 0 runtime sidecar', () => {
     expect(daemon.state.mcpConfig).toMatchObject({
       name: 'she_team',
       config: {
-        httpUrl: expect.stringContaining('/mcp'),
-        headers: { authorization: expect.stringMatching(/^Bearer /) },
+        httpUrl: expect.stringMatching(/\/mcp\?token=/),
       },
     })
     expect(handlerCalled).toBe(true)
@@ -278,6 +291,15 @@ describe('Qwen Code 0 runtime sidecar', () => {
       model: { providerId: 'qwen', modelId: 'qwen3-coder' },
     })) { /* consume */ }
     expect(daemon.state.modelBody).toEqual({ modelId: 'qwen3-coder', providerId: 'qwen' })
+  })
+
+  it('retries dispose while the Qwen daemon is archiving a session', async () => {
+    const daemon = await startQwenDaemon()
+    daemon.state.disposeFailures = 2
+    const backend = new QwenCode0DaemonBackend({ baseUrl: daemon.baseUrl })
+    const session = await backend.createSession({ sessionKey: 'topic-dispose', workspace: { key: 'workspace', path: daemon.dir } })
+    await backend.disposeSession(session.sessionId)
+    expect(daemon.state.disposeCalls).toBe(3)
   })
 
   it('restores sidecar session metadata after a process restart', async () => {

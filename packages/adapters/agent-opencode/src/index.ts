@@ -7,3 +7,5 @@ export * from './backend.js'
 export * from './runtime-sidecar.js'
 export * from './team-tools.js'
 export * from './ws-uds.js'
+
+export * from './team-mcp-server.js'

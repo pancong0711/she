@@ -254,6 +254,18 @@ export class DshTeamMcpServer {
       writeJson(response, 200, { jsonrpc: '2.0', id, result: {} })
       return
     }
+    if (method === 'prompts/list') {
+      writeJson(response, 200, { jsonrpc: '2.0', id, result: { prompts: [] } })
+      return
+    }
+    if (method === 'resources/list') {
+      writeJson(response, 200, { jsonrpc: '2.0', id, result: { resources: [] } })
+      return
+    }
+    if (method === 'resources/templates/list') {
+      writeJson(response, 200, { jsonrpc: '2.0', id, result: { resourceTemplates: [] } })
+      return
+    }
     if (method === 'tools/list') {
       writeJson(response, 200, { jsonrpc: '2.0', id, result: { tools: TOOLS } })
       return

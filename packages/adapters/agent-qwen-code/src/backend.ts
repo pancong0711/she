@@ -22,6 +22,7 @@ import {
 
 interface SessionRecord {
   view: RuntimeSessionView
+  clientId?: string | undefined
   activePromptId?: string | undefined
   activeAbort?: AbortController | undefined
   pendingPermission?: {
@@ -60,6 +61,7 @@ export interface QwenCode0DaemonBackendOptions {
 
 interface PersistedQwenSession {
   readonly view: RuntimeSessionView
+  readonly clientId?: string
 }
 
 const PROMPT_TIMEOUT_MS = 30 * 60_000
@@ -180,6 +182,8 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   private mcpAuthToken: string | undefined
   private teamToolsReady = false
   private teamToolsDetail: string | undefined
+  private warmSessionId: string | undefined
+  private warmClientId: string | undefined
   private readonly now: () => number
   private readonly promptTimeoutMs: number
   private promptTail: Promise<void> = Promise.resolve()
@@ -206,7 +210,10 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
     if (local !== undefined) return local
     const persisted = await this.sessionStore.get(sessionId)
     if (persisted === undefined) return undefined
-    const restored: SessionRecord = { view: persisted.view }
+    const restored: SessionRecord = {
+      view: persisted.view,
+      ...(persisted.clientId === undefined ? {} : { clientId: persisted.clientId }),
+    }
     this.sessions.set(sessionId, restored)
     return restored
   }
@@ -219,6 +226,10 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
         ? {}
         : { authorization: `Bearer ${this.options.bearerToken}` }),
     }
+  }
+
+  private async delay(ms: number): Promise<void> {
+    await new Promise(resolvePromise => setTimeout(resolvePromise, ms))
   }
 
   private async fetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -321,12 +332,13 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   async createSession(input: RuntimeSessionCreateRequest): Promise<RuntimeSessionView> {
     const cwd = input.workspace.path
     if (cwd === undefined || cwd.trim() === '') throw sheError('invalid_request', 'Qwen Code daemon requires workspace.path')
-    const body = await this.json<{ readonly sessionId?: unknown; readonly workspaceCwd?: unknown }>('/session', {
+    const body = await this.json<{ readonly sessionId?: unknown; readonly workspaceCwd?: unknown; readonly clientId?: unknown }>('/session', {
       method: 'POST',
       body: JSON.stringify({ cwd }),
     })
     const sessionId = stringValue(body.sessionId)
     if (sessionId === undefined) throw sheError('unavailable', 'Qwen daemon session response has no sessionId')
+    const clientId = stringValue(body.clientId)
     if (input.model !== undefined) {
       try {
         await this.json(`/session/${encodeURIComponent(sessionId)}/model`, {
@@ -346,9 +358,12 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       createdAt: this.now(),
       ...(input.model === undefined ? {} : { model: input.model }),
     }
-    const record: SessionRecord = { view }
+    const record: SessionRecord = {
+      view,
+      ...(clientId === undefined ? {} : { clientId }),
+    }
     this.sessions.set(sessionId, record)
-    await this.sessionStore.set(sessionId, { view })
+    await this.sessionStore.set(sessionId, { view, ...(clientId === undefined ? {} : { clientId }) })
     if (this.options.enableTeamTools !== false && this.mcpServerUrl !== undefined && !this.teamToolsReady) {
       await this.configureTeamTools()
     }
@@ -373,17 +388,38 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   async resumeSession(sessionId: string): Promise<RuntimeSessionView> {
     const local = await this.restoreSession(sessionId)
     if (local === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
-    await this.json(`/session/${encodeURIComponent(sessionId)}/load`, {
+    const loaded = await this.json<{ readonly clientId?: unknown }>(`/session/${encodeURIComponent(sessionId)}/load`, {
       method: 'POST',
       body: JSON.stringify({ cwd: local.view.workspace.path }),
+    })
+    const clientId = stringValue(loaded.clientId) ?? local.clientId
+    if (clientId !== undefined) local.clientId = clientId
+    await this.sessionStore.set(sessionId, {
+      view: local.view,
+      ...(clientId === undefined ? {} : { clientId }),
     })
     return { ...local.view, state: 'idle', lastActivityAt: this.now() }
   }
 
   async disposeSession(sessionId: string): Promise<void> {
-    await this.json(`/session/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }).catch(error => {
-      if ((error as { code?: string }).code !== 'not_found') throw error
-    })
+    // Qwen returns a transient 500 while a cancelled session is being
+    // archived. Retry briefly so teardown does not surface a false failure.
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      try {
+        await this.json(`/session/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
+        break
+      } catch (error) {
+        const record = typeof error === 'object' && error !== null ? error as Record<string, unknown> : undefined
+        const code = typeof record?.code === 'string' ? record.code : undefined
+        const message = typeof record?.message === 'string' ? record.message : String(error)
+        if (code === 'not_found') break
+        if (/being archived or unarchived/i.test(message) && attempt < 9) {
+          await this.delay(250)
+          continue
+        }
+        throw error
+      }
+    }
     this.sessions.delete(sessionId)
     await this.sessionStore.delete(sessionId)
   }
@@ -403,7 +439,10 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
           body: JSON.stringify({ modelId: input.model.modelId, providerId: input.model.providerId }),
         })
         session.view = { ...session.view, model: input.model }
-        await this.sessionStore.set(sessionId, { view: session.view })
+        await this.sessionStore.set(sessionId, {
+          view: session.view,
+          ...(session.clientId === undefined ? {} : { clientId: session.clientId }),
+        })
       }
       const abort = new AbortController()
       session.activeAbort = abort
@@ -567,6 +606,11 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
 
   async close(): Promise<void> {
     for (const session of this.sessions.values()) session.activeAbort?.abort()
+    if (this.warmSessionId !== undefined) {
+      await this.disposeSession(this.warmSessionId).catch(() => undefined)
+      this.warmSessionId = undefined
+      this.warmClientId = undefined
+    }
     this.activePrompts.clear()
     this.sessions.clear()
   }
@@ -591,18 +635,45 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       return { ok: false, detail: 'Team MCP tools are disabled' }
     }
     try {
+      // Qwen only exposes the live ACP child after at least one session has
+      // been created. Keep one warm session so workspace-level MCP mutation is
+      // available at sidecar startup and Team tools can be advertised before
+      // the first user session.
+      if (this.sessions.size === 0 && this.warmSessionId === undefined) {
+        const warm = await this.json<{ readonly sessionId?: unknown; readonly clientId?: unknown }>('/session', {
+          method: 'POST',
+          body: JSON.stringify({ cwd: '/workspace' }),
+        })
+        const warmSessionId = stringValue(warm.sessionId)
+        if (warmSessionId === undefined) throw sheError('unavailable', 'Qwen warm session response has no sessionId')
+        this.warmSessionId = warmSessionId
+        this.warmClientId = stringValue(warm.clientId)
+      }
+      const clientId = this.warmClientId ?? [...this.sessions.values()].find(session => session.clientId !== undefined)?.clientId
+      if (clientId === undefined) throw sheError('unavailable', 'Qwen daemon did not provide an MCP client id')
+      const separator = this.mcpServerUrl.includes('?') ? '&' : '?'
+      const mcpUrl = this.mcpAuthToken === undefined || this.mcpAuthToken === ''
+        ? this.mcpServerUrl
+        : `${this.mcpServerUrl}${separator}token=${encodeURIComponent(this.mcpAuthToken)}`
       await this.json('/workspace/mcp/servers', {
         method: 'POST',
+        headers: { 'x-qwen-client-id': clientId },
         body: JSON.stringify({
           name: 'she_team',
-          config: {
-            httpUrl: this.mcpServerUrl,
-            ...(this.mcpAuthToken === undefined || this.mcpAuthToken === ''
-              ? {}
-              : { headers: { authorization: `Bearer ${this.mcpAuthToken}` } }),
-          },
+          // Qwen strips security-sensitive fields such as `headers` from
+          // runtime MCP mutations. The sidecar token therefore travels as an
+          // unguessable URL query parameter and is verified by the MCP server.
+          config: { httpUrl: mcpUrl },
         }),
       })
+      // The warm ACP child snapshots its model tool catalog when it starts.
+      // Close it after the runtime MCP overlay is registered so the next real
+      // session boots a fresh child with Team tools available to the model.
+      if (this.sessions.size === 0 && this.warmSessionId !== undefined) {
+        await this.json(`/session/${encodeURIComponent(this.warmSessionId)}`, { method: 'DELETE' }).catch(() => undefined)
+        this.warmSessionId = undefined
+        this.warmClientId = undefined
+      }
       this.teamToolsReady = true
       this.teamToolsDetail = undefined
       return { ok: true }

@@ -75,6 +75,9 @@ export interface OpenCodeHttpBackendOptions {
   readonly now?: () => number
   /** Non-secret sidecar session metadata used to recover after a restart. */
   readonly sessionStatePath?: string
+  /** Local SHE Team MCP endpoint registered into OpenCode as a remote MCP server. */
+  readonly teamMcpServerUrl?: string
+  readonly teamMcpAuthToken?: string
 }
 
 interface PersistedOpenCodeSession {
@@ -165,6 +168,9 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
   private readonly activePrompts = new Map<string, ActivePrompt>()
   private readonly sessionStore: RuntimeSessionStore<PersistedOpenCodeSession>
   private readonly mcpConnections = new Map<string, Promise<OpenCodeClientMcpConnection>>()
+  private readonly remoteMcpDirectories = new Map<string, Promise<void>>()
+  private teamMcpServerUrl: string | undefined
+  private teamMcpAuthToken: string | undefined
   private readonly now: () => number
   private readonly promptTimeoutMs: number
   private readonly pollIntervalMs: number
@@ -186,6 +192,25 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
     this.maxReportBytes = options.maxReportBytes ?? MAX_REPORT_BYTES
     this.permissionRules = options.permissionRules ?? SHE_OPENCODE_PERMISSION_RULES
     this.sessionStore = new RuntimeSessionStore(options.sessionStatePath)
+    this.teamMcpServerUrl = options.teamMcpServerUrl
+    this.teamMcpAuthToken = options.teamMcpAuthToken
+  }
+
+  /** Called by the sidecar once its local Team MCP listener is ready. */
+  setTeamMcpServer(serverUrl: string | undefined, authToken?: string): void {
+    this.teamMcpServerUrl = serverUrl
+    this.teamMcpAuthToken = authToken
+    this.remoteMcpDirectories.clear()
+  }
+
+  /** Route an OpenCode remote-MCP tool call to the exact active prompt session. */
+  async callTeamTool(toolName: string, input: Readonly<Record<string, unknown>>, sessionID?: string): Promise<unknown> {
+    if (sessionID === undefined || sessionID === '') {
+      throw sheError('conflict', 'OpenCode team tool request did not include a session id')
+    }
+    const active = this.activePrompts.get(sessionID)
+    if (active === undefined) throw sheError('conflict', `no active OpenCode prompt for session ${sessionID}`)
+    return await active.context.requestTool(toolName, input)
   }
 
   private async restoreSession(sessionId: string): Promise<SessionRecord | undefined> {
@@ -275,6 +300,10 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
   async createSession(input: RuntimeSessionCreateRequest): Promise<RuntimeSessionView> {
     const directory = input.workspace.path
     if (directory === undefined || directory.trim() === '') throw sheError('invalid_request', 'OpenCode requires workspace.path')
+    // Register Team tools before the session is created. OpenCode snapshots
+    // the available tool catalog per session, so late MCP attachment makes a
+    // freshly created session permanently miss the SHE Team tools.
+    await this.ensureTeamMcp(directory)
     const sessionId = await this.client.createSession({
       title: input.title ?? `SHE ${input.sessionKey}`,
       directory,
@@ -356,7 +385,7 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
         local.view = { ...local.view, model: input.model }
         await this.sessionStore.set(sessionId, { view: local.view, directory: local.directory })
       }
-      await this.ensureClientMcp(local.directory)
+      await this.ensureTeamMcp(local.directory)
       const startedAt = this.now()
       const baseline = await this.client.messages(sessionId).catch((): readonly OpenCodeMessageInfo[] => [])
       const baselineIds = new Set(baseline.flatMap(message => message.id === undefined ? [] : [message.id]))
@@ -485,8 +514,64 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
       await connection?.close().catch(() => undefined)
     }
     this.mcpConnections.clear()
+    this.remoteMcpDirectories.clear()
     this.sessions.clear()
     this.activePrompts.clear()
+  }
+
+  private async ensureTeamMcp(directory: string): Promise<void> {
+    if (this.options.enableTeamTools === false) return
+    if (this.teamMcpServerUrl !== undefined) {
+      await this.ensureRemoteMcp(directory)
+      return
+    }
+    await this.ensureClientMcp(directory)
+  }
+
+  private async ensureRemoteMcp(directory: string): Promise<void> {
+    const serverUrl = this.teamMcpServerUrl
+    if (serverUrl === undefined || serverUrl === '') throw sheError('unavailable', 'OpenCode Team MCP endpoint is not configured')
+    const existing = this.remoteMcpDirectories.get(directory)
+    if (existing !== undefined) {
+      await existing
+      return
+    }
+    const registration = (async () => {
+      const endpoint = new URL('api/experimental/mcp/she_team', this.options.baseUrl.replace(/\/+$/, '') + '/')
+      endpoint.searchParams.set('location[directory]', directory)
+      const fetchImpl = this.options.fetchImpl ?? fetch
+      const response = await fetchImpl(endpoint, {
+        method: 'PUT',
+        headers: {
+          authorization: `Basic ${Buffer.from(`${this.options.username}:${this.options.credential}`, 'utf8').toString('base64')}`,
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          config: {
+            type: 'remote',
+            url: serverUrl,
+            codemode: false,
+            ...(this.teamMcpAuthToken === undefined || this.teamMcpAuthToken === ''
+              ? {}
+              : { headers: { authorization: `Bearer ${this.teamMcpAuthToken}` } }),
+          },
+        }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '')
+        throw sheError('unavailable', `OpenCode Team MCP registration failed: HTTP ${String(response.status)}${detail === '' ? '' : ` ${detail.slice(0, 300)}`}`, { retryable: true })
+      }
+    })()
+    this.remoteMcpDirectories.set(directory, registration)
+    try {
+      await registration
+    } catch (error) {
+      this.remoteMcpDirectories.delete(directory)
+      throw error
+    }
   }
 
   private async ensureClientMcp(directory: string): Promise<void> {
@@ -524,7 +609,16 @@ export class OpenCodeHttpBackend implements RuntimeBackend {
         })
     this.mcpConnections.set(directory, connection)
     try {
-      await connection
+      const connected = await connection
+      if (connected.ready !== undefined) {
+        await Promise.race([
+          connected.ready,
+          new Promise<never>((_resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('OpenCode client-MCP initialize timed out')), 5_000)
+            timer.unref()
+          }),
+        ])
+      }
     } catch (error) {
       this.mcpConnections.delete(directory)
       throw error
