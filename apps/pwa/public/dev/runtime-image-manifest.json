@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "name": "she-runtime-sidecar-images",
+  "generatedAt": "2026-12-08T06:33:00.229Z",
+  "commit": "a50e48da746a992abcd4d1f9d6d3b5fb12598eb4",
+  "images": [
+    {
+      "id": "qoder",
+      "image": "she-qoder-worker:0.1.0",
+      "builder": "scripts/build-qoder-worker-image.sh",
+      "port": 4100,
+      "expectedEnv": [
+        "QODER_SDK_VERSION",
+        "QODERCLI_VERSION"
+      ],
+      "status": "missing"
+    },
+    {
+      "id": "opencode",
+      "image": "she-opencode-worker:0.1.0",
+      "builder": "scripts/build-opencode-worker-image.sh",
+      "port": 4101,
+      "expectedEnv": [
+        "SHE_OPENCODE_VERSION"
+      ],
+      "status": "present",
+      "imageId": "sha256:0a1873282795cf96ac3d3b9686f813442c8641dd34c42d64d2e5988cdf420179",
+      "repoTags": [
+        "she-opencode-worker:0.1.0"
+      ],
+      "repoDigests": [
+        "she-opencode-worker@sha256:0a1873282795cf96ac3d3b9686f813442c8641dd34c42d64d2e5988cdf420179"
+      ],
+      "createdAt": "2026-12-08T14:30:35.161420064+08:00",
+      "os": "linux",
+      "architecture": "amd64",
+      "sizeBytes": 944964357,
+      "versions": {
+        "SHE_OPENCODE_VERSION": "2.4.2"
+      }
+    },
+    {
+      "id": "qwen-code-0",
+      "image": "she-qwen-code0-worker:0.1.0",
+      "builder": "scripts/build-qwen-code0-worker-image.sh",
+      "port": 4102,
+      "expectedEnv": [
+        "SHE_QWEN_CODE0_SIDECAR_PORT"
+      ],
+      "status": "present",
+      "imageId": "sha256:3b231d11ea46cc2bd976475e38fb5ff2d9aadc21603013146f759eab480122e3",
+      "repoTags": [
+        "she-qwen-code0-worker:0.1.0"
+      ],
+      "repoDigests": [
+        "she-qwen-code0-worker@sha256:3b231d11ea46cc2bd976475e38fb5ff2d9aadc21603013146f759eab480122e3"
+      ],
+      "createdAt": "2026-12-08T14:30:52.085104374+08:00",
+      "os": "linux",
+      "architecture": "amd64",
+      "sizeBytes": 513769644,
+      "versions": {
+        "SHE_QWEN_CODE0_SIDECAR_PORT": "4102"
+      }
+    },
+    {
+      "id": "dsh",
+      "image": "she-dsh-worker:0.1.0",
+      "builder": "scripts/build-dsh-worker-image.sh",
+      "port": 4103,
+      "expectedEnv": [
+        "SHE_DSH_VERSION"
+      ],
+      "status": "present",
+      "imageId": "sha256:0a105ad17a23ea509089acfb08a94674187387d422f915b58eabb74b47c4f6ba",
+      "repoTags": [
+        "she-dsh-worker:0.1.0"
+      ],
+      "repoDigests": [
+        "she-dsh-worker@sha256:0a105ad17a23ea509089acfb08a94674187387d422f915b58eabb74b47c4f6ba"
+      ],
+      "createdAt": "2026-12-08T14:31:34.695657637+08:00",
+      "os": "linux",
+      "architecture": "amd64",
+      "sizeBytes": 641245230,
+      "versions": {
+        "SHE_DSH_VERSION": "0.2.2-rc.5"
+      }
+    }
+  ],
+  "summary": {
+    "total": 4,
+    "present": 3,
+    "missing": 1
+  },
+  "complete": false
+}

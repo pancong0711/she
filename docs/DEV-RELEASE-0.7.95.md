@@ -82,12 +82,12 @@ artifacts/runtime-images/runtime-image-manifest.json
 
 ```text
 she-core-0.3.70-dev.1.tar.gz
-sha256:4be4c139e22f08a0ef429d9bc5e2bcb960e8afd7175cc2cc04ff940dd3b2e1e0
-bytes:213481
+sha256:2b8ee892ef93b53056633ef08c1da71c4c7810357f9c7a8bc99480a7e584b445
+bytes:213474
 
 she-companion-0.7.95-dev.1.tar.gz
-sha256:ff3d8700335db2ed0b4af22d6cc8e1ee1645c2119c2a47c752280be7e5e8338a
-bytes:814523
+sha256:cf54b503813febf892bff6db4b7d49557c8691fa16484e93b03a55c074db1a1d
+bytes:814525
 
 she-launcher.mjs
 sha256:c870fcbd60945308cab801314289253b2f717b0bbeebabd5409e18e95dc20b00
