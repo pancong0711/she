@@ -4,7 +4,7 @@
 > Date: 2026-12-13
 > Companion: `0.8.11-dev.1`
 > Core: `0.4.8-dev.1`
-> 状态：已构建，待发布并接入 Pages dev 通道
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成下载 SHA-256 复核
 
 ## 本机实测修复
 
