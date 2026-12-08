@@ -17,7 +17,7 @@ export const REPO_URL = 'https://github.com/pancong0711/she'
 
 export const DEFAULT_CORE_MANIFEST_URL = 'https://github.com/pancong0711/she/releases/download/dev/core-release-manifest.json'
 
-export const COMPANION_RELEASE_VERSION = '0.7.96-dev.1'
+export const COMPANION_RELEASE_VERSION = '0.8.11-dev.1'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
 export const COMPANION_MIN_VERSION = '0.7.76-dev.1'
 export const COMPANION_RELEASE_TAG = 'dev'
