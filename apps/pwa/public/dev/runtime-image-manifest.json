@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "name": "she-runtime-sidecar-images",
-  "generatedAt": "2026-12-08T07:37:00.250Z",
-  "commit": "22d577fa58b5f96d05e3cff9ffb2403bae9f89db",
+  "generatedAt": "2026-12-08T08:54:07.575Z",
+  "commit": "b6dc3deca9d38fc5b494a28e5608edaa2087a803",
   "images": [
     {
       "id": "qoder",

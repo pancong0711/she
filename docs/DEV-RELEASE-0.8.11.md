@@ -87,12 +87,12 @@ Docker Team MCP after restart          ✓ OpenCode / Qwen 0 / dsh
 
 ```text
 she-core-0.4.8-dev.1.tar.gz
-sha256:cf0b36b6cce50dcba15fea35c0b30715e89e32030b187037a20ec46929a3ff25
-bytes:213740
+sha256:6b71c6a684dcfaba86b1972209e4978322ce462a2d925bc1eb1255da30ebba7f
+bytes:213739
 
 she-companion-0.8.11-dev.1.tar.gz
-sha256:6c18ddf432068777a4c066c14ead0d719bcc10f9840fc399395fdb29177ceb6f
-bytes:814533
+sha256:cd1d8c2f9672d856acd15fd5bf31fa4dcf2735ec78e55b839244ed226990f61e
+bytes:814535
 
 she-launcher.mjs
 sha256:c870fcbd60945308cab801314289253b2f717b0bbeebabd5409e18e95dc20b00
