@@ -4,7 +4,7 @@
 > Date: 2026-12-08
 > Companion: `0.8.12-dev.1`
 > Core: `0.4.9-dev.1`
-> 状态：已构建并通过本机类型检查、单测和真实 Docker runtime E2E；正在发布 dev 通道
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新，并完成在线下载与 SHA-256 复核
 
 ## 发布基线
 
@@ -55,8 +55,6 @@ E2E 使用容器内 mock OpenAI provider，验证真实 sidecar、模型请求�
 
 ## Bundle
 
-构建完成后补齐以下校验值：
-
 ```text
 she-core-0.4.9-dev.1.tar.gz
 sha256: e378c663bc025765f15df2888d8f6317e1c2492dfeb19d4ff992b477e6d5c627
@@ -87,6 +85,8 @@ https://github.com/pancong0711/she/releases/tag/dev
 ```
 
 Release commit：`d9f16e48d93e38772fdc83762df10d4813c110d1`；buildId：`20261208185500`。
+
+Pages dev manifest 与 bundle 已通过在线下载复核，SHA-256 与 manifest 一致。
 
 ## Known limits
 
