@@ -4,7 +4,7 @@
 > Date: 2026-12-13
 > Companion: `0.7.96-dev.1`
 > Core: `0.3.71-dev.1`
-> 状态：本机真实 Docker E2E 通过，已构建发布资产
+> 状态：已发布到 GitHub Release `dev`；下载资产 SHA-256 已复核
 
 ## 本机实测修复
 
@@ -106,6 +106,13 @@ Dev manifests：
 ```text
 https://github.com/pancong0711/she/releases/download/dev/core-release-manifest.json
 https://github.com/pancong0711/she/releases/download/dev/companion-release-manifest.json
+```
+
+Release tag `dev` 已指向发布代码提交 `22d577fa58b5f96d05e3cff9ffb2403bae9f89db`。
+Release URL：
+
+```text
+https://github.com/pancong0711/she/releases/tag/dev
 ```
 
 ## Known limits
