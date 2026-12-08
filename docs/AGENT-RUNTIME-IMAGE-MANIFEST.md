@@ -1,7 +1,7 @@
 # Agent Runtime Sidecar Image Manifest
 
 > 日期：2026-12-13
-> 状态：下表 Image ID 为 2026-12-12 构建结果；2026-12-13 的 streaming、MCP auth、session-store 和 per-turn model 修复尚未重进镜像，实机测试前必须重建并更新本表。Qoder 镜像仍需在可访问 Qoder 静态安装源的环境构建。
+> 状态：OpenCode / Qwen Code 0 / dsh 已按 2026-12-13 修复代码重建；未在本机执行真实 prompt/Team MCP 实机测试。Qoder 镜像仍需在可访问 Qoder 静态安装源的环境构建。
 > 生成命令：
 
 ```sh
@@ -20,9 +20,9 @@ artifacts/runtime-images/runtime-image-manifest.json
 
 | Runtime | Image | Image ID | Sidecar Port | Runtime Version | E2E |
 |---|---|---|---:|---|---|
-| OpenCode | `she-opencode-worker:0.1.0` | `sha256:e5282c3bdc71fd34ac28d38a7f80992dc7cd6b16b8c8cf55379604bea8b146c6` | 4101 | 2.4.2 | health + session；重启 resume 修复验证 |
-| Qwen Code 0 | `she-qwen-code0-worker:0.1.0` | `sha256:b3d12403514dabda746106e20ab7b9b285ccbc53b2e9b8f11c61f7db2ae59f7b` | 4102 | 0.29.5 | health + session（mock provider） |
-| dsh | `she-dsh-worker:0.1.0` | `sha256:fcf627e589044c7e869eb6927b0f8ba5364222736cf8427092411d40f1e5c1e1` | 4103 | 0.2.2-rc.5 | health + session |
+| OpenCode | `she-opencode-worker:0.1.0` | `sha256:0a1873282795cf96ac3d3b9686f813442c8641dd34c42d64d2e5988cdf420179` | 4101 | 2.4.2 | 已重建；待实机 prompt/restart smoke |
+| Qwen Code 0 | `she-qwen-code0-worker:0.1.0` | `sha256:3b231d11ea46cc2bd976475e38fb5ff2d9aadc21603013146f759eab480122e3` | 4102 | 0.29.5 | 已重建；待实机 prompt/Team MCP smoke |
+| dsh | `she-dsh-worker:0.1.0` | `sha256:0a105ad17a23ea509089acfb08a94674187387d422f915b58eabb74b47c4f6ba` | 4103 | 0.2.2-rc.5 | 已重建；待实机 prompt/Team MCP/restart smoke |
 | Qoder CN | `she-qoder-worker:0.1.0` | pending | 4100 | SDK 1.0.61 / CLI 1.1.96 | 镜像未构建 |
 
 ## 构建命令
