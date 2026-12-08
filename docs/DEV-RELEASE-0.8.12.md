@@ -4,7 +4,7 @@
 > Date: 2026-12-08
 > Companion: `0.8.12-dev.1`
 > Core: `0.4.9-dev.1`
-> 状态：构建与发布验证中
+> 状态：已构建并通过本机类型检查、单测和真实 Docker runtime E2E；正在发布 dev 通道
 
 ## 发布基线
 
@@ -59,16 +59,16 @@ E2E 使用容器内 mock OpenAI provider，验证真实 sidecar、模型请求�
 
 ```text
 she-core-0.4.9-dev.1.tar.gz
-sha256: TBD
-bytes: TBD
+sha256: e378c663bc025765f15df2888d8f6317e1c2492dfeb19d4ff992b477e6d5c627
+bytes: 264636
 
 she-companion-0.8.12-dev.1.tar.gz
-sha256: TBD
-bytes: TBD
+sha256: fbc62ef68a1278572e7a8b1ac786f31fa34d08bfdfb6e9b2cd15b2cd2cc26582
+bytes: 924469
 
 she-launcher.mjs
-sha256: TBD
-bytes: TBD
+sha256: 75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978
+bytes: 34777
 ```
 
 ## 安装
@@ -85,6 +85,8 @@ Release URL：
 ```text
 https://github.com/pancong0711/she/releases/tag/dev
 ```
+
+Release commit：`d9f16e48d93e38772fdc83762df10d4813c110d1`；buildId：`20261208185500`。
 
 ## Known limits
 
