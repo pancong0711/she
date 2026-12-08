@@ -20,9 +20,9 @@ artifacts/runtime-images/runtime-image-manifest.json
 
 | Runtime | Image | Image ID | Sidecar Port | Runtime Version | E2E |
 |---|---|---|---:|---|---|
-| OpenCode | `she-opencode-worker:0.1.0` | `sha256:7e9ef16c3f9beea1878849350a858572b19b0815dc2e9d3c029475b81849c7fe` | 4101 | 2.4.2 | prompt / Team MCP / cancel / restart+resume ✓ |
-| Qwen Code 0 | `she-qwen-code0-worker:0.1.0` | `sha256:c99b771b32d7e48022be2d63535647721b43d99642300faf05bd2f4f36c85dcb` | 4102 | 0.29.5 | prompt / Team MCP bridge / cancel / restart+resume ✓ |
-| dsh | `she-dsh-worker:0.1.0` | `sha256:5cb8e507be28cbb5db7ac1f3c86716d24d1132c8f9e32265c930ca984b6e612b` | 4103 | 0.2.2-rc.5 | prompt / Team MCP / cancel / restart+resume ✓ |
+| OpenCode | `she-opencode-worker:0.1.0` | `sha256:7e9ef16c3f9bf9a60f1603400441cbedbba9360737b993dd345728a75e45ce1a` | 4101 | 2.4.2 | prompt / Team MCP / cancel / restart+resume ✓ |
+| Qwen Code 0 | `she-qwen-code0-worker:0.1.0` | `sha256:c99b771b32d7a7e0a6a7ff8ec2f99142a59dcb4465b351c52bb4635b2d30b86e` | 4102 | 0.29.5 | prompt / Team MCP bridge / cancel / restart+resume ✓ |
+| dsh | `she-dsh-worker:0.1.0` | `sha256:5cb8e507be286b5d5b6981e97cfe29a48f152246d05ca61dfae9b858c3837334` | 4103 | 0.2.2-rc.5 | prompt / Team MCP / cancel / restart+resume ✓ |
 | Qoder CN | `she-qoder-worker:0.1.0` | pending | 4100 | SDK 1.0.61 / CLI 1.1.96 | 镜像未构建 |
 
 ## 构建命令

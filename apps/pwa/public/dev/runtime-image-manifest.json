@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "name": "she-runtime-sidecar-images",
-  "generatedAt": "2026-12-08T06:33:00.229Z",
-  "commit": "a50e48da746a992abcd4d1f9d6d3b5fb12598eb4",
+  "generatedAt": "2026-12-08T07:37:00.250Z",
+  "commit": "22d577fa58b5f96d05e3cff9ffb2403bae9f89db",
   "images": [
     {
       "id": "qoder",
@@ -24,17 +24,17 @@
         "SHE_OPENCODE_VERSION"
       ],
       "status": "present",
-      "imageId": "sha256:0a1873282795cf96ac3d3b9686f813442c8641dd34c42d64d2e5988cdf420179",
+      "imageId": "sha256:7e9ef16c3f9bf9a60f1603400441cbedbba9360737b993dd345728a75e45ce1a",
       "repoTags": [
         "she-opencode-worker:0.1.0"
       ],
       "repoDigests": [
-        "she-opencode-worker@sha256:0a1873282795cf96ac3d3b9686f813442c8641dd34c42d64d2e5988cdf420179"
+        "she-opencode-worker@sha256:7e9ef16c3f9bf9a60f1603400441cbedbba9360737b993dd345728a75e45ce1a"
       ],
-      "createdAt": "2026-12-08T14:30:35.161420064+08:00",
+      "createdAt": "2026-12-08T15:19:07.557036502+08:00",
       "os": "linux",
       "architecture": "amd64",
-      "sizeBytes": 944964357,
+      "sizeBytes": 944967139,
       "versions": {
         "SHE_OPENCODE_VERSION": "2.4.2"
       }
@@ -48,17 +48,17 @@
         "SHE_QWEN_CODE0_SIDECAR_PORT"
       ],
       "status": "present",
-      "imageId": "sha256:3b231d11ea46cc2bd976475e38fb5ff2d9aadc21603013146f759eab480122e3",
+      "imageId": "sha256:c99b771b32d7a7e0a6a7ff8ec2f99142a59dcb4465b351c52bb4635b2d30b86e",
       "repoTags": [
         "she-qwen-code0-worker:0.1.0"
       ],
       "repoDigests": [
-        "she-qwen-code0-worker@sha256:3b231d11ea46cc2bd976475e38fb5ff2d9aadc21603013146f759eab480122e3"
+        "she-qwen-code0-worker@sha256:c99b771b32d7a7e0a6a7ff8ec2f99142a59dcb4465b351c52bb4635b2d30b86e"
       ],
-      "createdAt": "2026-12-08T14:30:52.085104374+08:00",
+      "createdAt": "2026-12-08T15:33:05.308034806+08:00",
       "os": "linux",
       "architecture": "amd64",
-      "sizeBytes": 513769644,
+      "sizeBytes": 513770326,
       "versions": {
         "SHE_QWEN_CODE0_SIDECAR_PORT": "4102"
       }
@@ -72,17 +72,17 @@
         "SHE_DSH_VERSION"
       ],
       "status": "present",
-      "imageId": "sha256:0a105ad17a23ea509089acfb08a94674187387d422f915b58eabb74b47c4f6ba",
+      "imageId": "sha256:5cb8e507be286b5d5b6981e97cfe29a48f152246d05ca61dfae9b858c3837334",
       "repoTags": [
         "she-dsh-worker:0.1.0"
       ],
       "repoDigests": [
-        "she-dsh-worker@sha256:0a105ad17a23ea509089acfb08a94674187387d422f915b58eabb74b47c4f6ba"
+        "she-dsh-worker@sha256:5cb8e507be286b5d5b6981e97cfe29a48f152246d05ca61dfae9b858c3837334"
       ],
-      "createdAt": "2026-12-08T14:31:34.695657637+08:00",
+      "createdAt": "2026-12-08T15:19:55.21610021+08:00",
       "os": "linux",
       "architecture": "amd64",
-      "sizeBytes": 641245230,
+      "sizeBytes": 641245282,
       "versions": {
         "SHE_DSH_VERSION": "0.2.2-rc.5"
       }

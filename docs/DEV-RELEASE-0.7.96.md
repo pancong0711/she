@@ -56,9 +56,9 @@ E2E 使用容器内 mock OpenAI provider，验证 SHE 的真实 sidecar、模型
 
 | Image | Image ID |
 |---|---|
-| `she-opencode-worker:0.1.0` | `sha256:7e9ef16c3f9beea1878849350a858572b19b0815dc2e9d3c029475b81849c7fe` |
-| `she-qwen-code0-worker:0.1.0` | `sha256:c99b771b32d7e48022be2d63535647721b43d99642300faf05bd2f4f36c85dcb` |
-| `she-dsh-worker:0.1.0` | `sha256:5cb8e507be28cbb5db7ac1f3c86716d24d1132c8f9e32265c930ca984b6e612b` |
+| `she-opencode-worker:0.1.0` | `sha256:7e9ef16c3f9bf9a60f1603400441cbedbba9360737b993dd345728a75e45ce1a` |
+| `she-qwen-code0-worker:0.1.0` | `sha256:c99b771b32d7a7e0a6a7ff8ec2f99142a59dcb4465b351c52bb4635b2d30b86e` |
+| `she-dsh-worker:0.1.0` | `sha256:5cb8e507be286b5d5b6981e97cfe29a48f152246d05ca61dfae9b858c3837334` |
 | `she-qoder-worker:0.1.0` | pending（本环境未构建） |
 
 ## 兼容性与行为变化
@@ -85,12 +85,18 @@ Docker Team MCP after restart          ✓ OpenCode / Qwen 0 / dsh
 
 ## Bundle
 
-构建完成后由发布流程填入实际 SHA-256：
-
 ```text
 she-core-0.3.71-dev.1.tar.gz
+sha256:ef73382f40f2dfa140dbfa6d1fd35c1d671ea9f60940262847ff8a6bdba901cf
+bytes:213743
+
 she-companion-0.7.96-dev.1.tar.gz
+sha256:419603c0b19de76209182c6e927a9e5fb12ab4f6e4db84a573c4d9e472b21abb
+bytes:814527
+
 she-launcher.mjs
+sha256:c870fcbd60945308cab801314289253b2f717b0bbeebabd5409e18e95dc20b00
+bytes:33777
 ```
 
 ## 安装
