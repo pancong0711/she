@@ -1,23 +1,62 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/protocol" },
-    { "path": "packages/core" },
-    { "path": "packages/gateway-sdk" },
-    { "path": "packages/agent-sdk" },
-    { "path": "packages/sandbox-sdk" },
-    { "path": "packages/client" },
-    { "path": "packages/control" },
-    { "path": "packages/store-sqlite" },
-    { "path": "packages/credential-store" },
-    { "path": "packages/model-proxy" },
-    { "path": "packages/adapters/agent-opencode" },
-    { "path": "packages/adapters/agent-qwen-code" },
-    { "path": "packages/adapters/agent-dsh" },
-    { "path": "packages/adapters/agent-qoder" },
-    { "path": "packages/adapters/sandbox-docker" },
-    { "path": "packages/cli" },
-    { "path": "apps/control-plane" },
-    { "path": "apps/broker" }
+    {
+      "path": "packages/protocol"
+    },
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/gateway-sdk"
+    },
+    {
+      "path": "packages/agent-sdk"
+    },
+    {
+      "path": "packages/sandbox-sdk"
+    },
+    {
+      "path": "packages/agent-runtime"
+    },
+    {
+      "path": "packages/client"
+    },
+    {
+      "path": "packages/control"
+    },
+    {
+      "path": "packages/store-sqlite"
+    },
+    {
+      "path": "packages/credential-store"
+    },
+    {
+      "path": "packages/model-proxy"
+    },
+    {
+      "path": "packages/adapters/agent-opencode"
+    },
+    {
+      "path": "packages/adapters/agent-qwen-code"
+    },
+    {
+      "path": "packages/adapters/agent-dsh"
+    },
+    {
+      "path": "packages/adapters/agent-qoder"
+    },
+    {
+      "path": "packages/adapters/sandbox-docker"
+    },
+    {
+      "path": "packages/cli"
+    },
+    {
+      "path": "apps/control-plane"
+    },
+    {
+      "path": "apps/broker"
+    }
   ]
 }

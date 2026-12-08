@@ -1,15 +1,17 @@
 /** OpenCode sandbox runtime driver (HTTP service + service credential). */
 
-import { OpenCodeAgentAdapter, OpenCodeClient } from '@she/agent-opencode'
+import { RuntimeHttpAdapter, RuntimeHttpClient } from '@she/agent-runtime'
+import { SHE_AGENT_RUNTIME_PROTOCOL_VERSION } from '@she/agent-runtime/protocol'
+import { OpenCodeAgentAdapter, OpenCodeClient, createUnixSocketWebSocketConstructor } from '@she/agent-opencode'
 import type { AgentAdapter } from '@she/agent-sdk'
 import type {
+  AgentRuntimeClassification,
   AgentDiagnosticCheckView,
   AgentHealth,
   AgentModelOptionView,
   SandboxView,
 } from '@she/protocol'
 import type { SandboxBrokerClient } from '@she/client'
-import { createUnixSocketFetch } from './http-transport.js'
 import type {
   SandboxAgentRuntimeDriver,
   SandboxDriverAgentContext,
@@ -17,9 +19,11 @@ import type {
   SandboxDriverDiagnostics,
   SandboxDriverHealth,
 } from './driver.js'
+import { createStreamingUnixSocketFetch } from './unix-socket-fetch.js'
+
+export { createStreamingUnixSocketFetch as createUnixSocketFetch } from './unix-socket-fetch.js'
 
 const SANDBOX_CREDENTIAL_PATH = '/home/agent/.local/state/opencode/service.json'
-
 
 interface SandboxCredential {
   readonly password: string
@@ -33,6 +37,7 @@ export const OPENCODE_SANDBOX_CAPABILITIES = [
   'agent.event.stream',
   'agent.status',
   'agent.health',
+  'agent.interaction.reply',
 ] as const
 
 export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
@@ -45,14 +50,27 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
     return `sandbox-exec:${sandboxName}:${SANDBOX_CREDENTIAL_PATH}`
   }
 
-  private transport(sandbox: SandboxView): { readonly baseUrl: string; readonly fetchImpl?: typeof fetch } {
+  private runtimeUsesSidecar(sandbox: SandboxView): boolean {
+    return sandbox.agentRuntime?.healthPath === '/v1/health' || sandbox.agentRuntime?.containerPort === 4101
+  }
+
+  private transport(sandbox: SandboxView): { readonly baseUrl: string; readonly fetchImpl?: typeof fetch; readonly socketPath?: string } {
     const socketPath = sandbox.agentRuntime?.socketPath
     if (socketPath !== undefined && socketPath !== '') {
-      return { baseUrl: 'http://she-agent-socket', fetchImpl: createUnixSocketFetch(socketPath) }
+      return { baseUrl: 'http://she-agent-socket', fetchImpl: createStreamingUnixSocketFetch(socketPath), socketPath }
     }
     const endpoint = sandbox.agentRuntime?.endpoint
     if (endpoint === undefined) throw new Error(`sandbox agent endpoint is not available: ${sandbox.name}`)
     return { baseUrl: endpoint.replace(/\/+$/, '') }
+  }
+
+  private sidecarClient(sandbox: SandboxView): RuntimeHttpClient {
+    const transport = this.transport(sandbox)
+    return new RuntimeHttpClient({
+      baseUrl: transport.baseUrl,
+      ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
+      timeoutMs: 5_000,
+    })
   }
 
   private async response(sandbox: SandboxView, path: string, headers: RequestInit['headers'], timeoutMs: number): Promise<Response> {
@@ -88,12 +106,48 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
     return credential
   }
 
+  classify(context: SandboxDriverContext): AgentRuntimeClassification {
+    if (context.sandbox.networkMode === 'model-proxy') {
+      return {
+        runtimeClass: 'managed',
+        authMode: 'host-model-proxy',
+        credentialBoundary: 'host-only',
+        requiresUserLogin: false,
+        detail: 'Model calls are routed through the SHE host-side model proxy capability.',
+      }
+    }
+    return {
+      runtimeClass: 'custom',
+      authMode: 'sandbox-native-account',
+      credentialBoundary: 'long-lived-secret-in-sandbox',
+      requiresUserLogin: true,
+      detail: 'OpenCode credentials and provider config live in the sandbox home unless the sandbox uses model-proxy.',
+    }
+  }
+
   async health(context: SandboxDriverContext): Promise<SandboxDriverHealth> {
     const { sandbox, broker } = context
     if (sandbox.status !== 'running') {
       return { ok: false, detail: `sandbox is ${sandbox.status}`, checkedAt: Date.now() }
     }
     try {
+      if (this.runtimeUsesSidecar(sandbox)) {
+        const health = await this.sidecarClient(sandbox).health()
+        if (!health.ok) return { ok: false, detail: health.detail ?? 'OpenCode sidecar health check failed', checkedAt: Date.now() }
+        if (health.protocolVersion !== SHE_AGENT_RUNTIME_PROTOCOL_VERSION) {
+          return {
+            ok: false,
+            detail: `OpenCode sidecar protocol ${health.protocolVersion} is incompatible with ${SHE_AGENT_RUNTIME_PROTOCOL_VERSION}`,
+            checkedAt: Date.now(),
+          }
+        }
+        return {
+          ok: true,
+          ...(health.version === undefined ? {} : { version: health.version }),
+          ...(health.detail === undefined ? {} : { detail: health.detail }),
+          checkedAt: Date.now(),
+        }
+      }
       const credential = await this.readCredential(broker, sandbox.name)
       const response = await this.response(sandbox, sandbox.agentRuntime?.healthPath ?? '/api/info', {
         accept: 'application/json',
@@ -116,6 +170,14 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
 
   async createAdapter(context: SandboxDriverContext): Promise<AgentAdapter> {
     const transport = this.transport(context.sandbox)
+    if (this.runtimeUsesSidecar(context.sandbox)) {
+      return new RuntimeHttpAdapter({
+        baseUrl: transport.baseUrl,
+        ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
+        ...(context.agentId === undefined ? {} : { agentId: context.agentId }),
+        ...(context.hostTools === undefined ? {} : { hostTools: context.hostTools }),
+      })
+    }
     const credential = await this.readCredential(context.broker, context.sandbox.name)
     return new OpenCodeAgentAdapter({
       baseUrl: transport.baseUrl,
@@ -127,11 +189,16 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
         credential: credential.password,
         ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
       }),
+      ...(context.agentId === undefined ? {} : { agentId: context.agentId }),
+      ...(context.hostTools === undefined ? {} : { hostTools: context.hostTools }),
+      ...(transport.socketPath === undefined ? {} : { WebSocketImpl: createUnixSocketWebSocketConstructor(transport.socketPath) }),
     })
   }
 
   async diagnostics(context: SandboxDriverAgentContext): Promise<SandboxDriverDiagnostics> {
-    const { sandbox, broker, agent } = context
+    const { sandbox } = context
+    if (this.runtimeUsesSidecar(sandbox)) return await this.sidecarDiagnostics(context)
+    const { broker, agent } = context
     const checks: AgentDiagnosticCheckView[] = []
     let credentialAvailable = false
     let password: string | undefined
@@ -218,6 +285,83 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
       modelDiscovery: true,
       supportsModelOverride: true,
       ...(info === undefined ? {} : { info }),
+    }
+  }
+
+  private async sidecarDiagnostics(context: SandboxDriverAgentContext): Promise<SandboxDriverDiagnostics> {
+    const { sandbox, broker } = context
+    const checks: AgentDiagnosticCheckView[] = []
+    let credentialAvailable = false
+    try {
+      const credential = await this.readCredential(broker, sandbox.name)
+      credentialAvailable = credential.password !== ''
+      checks.push({ id: 'credential', status: 'ok', label: 'OpenCode sidecar service credential is readable' })
+    } catch (error) {
+      checks.push({
+        id: 'credential', status: 'warn', label: 'OpenCode service credential cannot be read',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+    let health: Awaited<ReturnType<RuntimeHttpClient['health']>> | undefined
+    try {
+      health = await this.sidecarClient(sandbox).health()
+      checks.push({
+        id: 'runtime',
+        status: health.ok ? 'ok' : 'fail',
+        label: health.ok ? 'OpenCode runtime sidecar is reachable' : 'OpenCode runtime sidecar is unavailable',
+        ...(health.detail === undefined ? {} : { detail: health.detail }),
+      })
+    } catch (error) {
+      checks.push({
+        id: 'runtime', status: 'fail', label: 'OpenCode runtime sidecar is unreachable',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+    let capabilities: readonly string[] = []
+    if (health?.ok === true) {
+      try {
+        capabilities = (await this.sidecarClient(sandbox).capabilities()).capabilities
+      } catch {
+        capabilities = []
+      }
+    }
+    const hostToolsAvailable = capabilities.includes('tools.host-mediated')
+    let models: readonly AgentModelOptionView[] = []
+    if (health?.ok === true) {
+      try {
+        models = await this.sidecarClient(sandbox).listModels()
+        checks.push({
+          id: 'models',
+          status: models.length > 0 ? 'ok' : 'fail',
+          label: models.length > 0 ? `${String(models.length)} OpenCode models are available` : 'no OpenCode models are available',
+          ...(models.length === 0 ? { detail: 'Configure an OpenCode provider/auth inside the sandbox home, then restart the agent service.' } : {}),
+        })
+      } catch (error) {
+        checks.push({
+          id: 'models', status: 'fail', label: 'OpenCode model catalog is unavailable',
+          detail: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    checks.push({
+      id: 'team-tools',
+      status: hostToolsAvailable ? 'ok' : 'warn',
+      label: hostToolsAvailable
+        ? 'host-mediated Team MCP tools are configured by the OpenCode sidecar'
+        : 'OpenCode sidecar did not advertise host-mediated Team MCP tools',
+    })
+    return {
+      credentialAvailable,
+      checks,
+      models,
+      modelDiscovery: true,
+      supportsModelOverride: capabilities.includes('models.prompt-override'),
+      info: {
+        adapter: 'opencode',
+        runtime: 'she-runtime-sidecar',
+        protocolVersion: SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
+        ...(health?.version === undefined ? {} : { version: health.version }),
+      },
     }
   }
 }

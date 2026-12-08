@@ -1,7 +1,7 @@
 /** Resolve host and sandbox agent instances into live AgentAdapter runtimes. */
 
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
-import type { AgentAdapter } from '@she/agent-sdk'
+import type { AgentAdapter, AgentHostToolHandler } from '@she/agent-sdk'
 import type { SandboxBrokerClient } from '@she/client'
 import type {
   AgentDiagnosticCheckView,
@@ -15,8 +15,11 @@ import type {
 import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
 import {
   DshSandboxDriver,
+  DshWebSandboxDriver,
   OpenCodeSandboxDriver,
+  QoderLegacySandboxDriver,
   QoderSandboxDriver,
+  QwenCode0SidecarSandboxDriver,
   QwenCodeSandboxDriver,
   type SandboxAgentRuntimeDriver,
   type SandboxTeamToolHandler,
@@ -51,7 +54,10 @@ interface SandboxCredential {
 export class AgentRuntimeManager {
   private readonly sandboxHealthCache = new Map<string, { readonly checkedAt: number; readonly view: AgentInstanceView }>()
   private readonly sandboxDrivers: ReadonlyMap<string, SandboxAgentRuntimeDriver>
+  private readonly dshWebDriver = new DshWebSandboxDriver()
+  private readonly qoderLegacyDriver = new QoderLegacySandboxDriver()
   private teamToolHandler: SandboxTeamToolHandler | undefined
+  private hostToolHandler: AgentHostToolHandler | undefined
 
   constructor(
     private readonly host: HostAgentRuntimeConfig,
@@ -62,6 +68,7 @@ export class AgentRuntimeManager {
     const drivers: readonly SandboxAgentRuntimeDriver[] = [
       new OpenCodeSandboxDriver(),
       new QwenCodeSandboxDriver(),
+      new QwenCode0SidecarSandboxDriver(),
       new DshSandboxDriver(),
       new QoderSandboxDriver(),
     ]
@@ -71,6 +78,32 @@ export class AgentRuntimeManager {
   /** Wire host-mediated Team tools after control-plane services are constructed. */
   setTeamToolHandler(handler: SandboxTeamToolHandler | undefined): void {
     this.teamToolHandler = handler
+    this.hostToolHandler = handler === undefined
+      ? undefined
+      : {
+          enabled: true,
+          handleToolRequest: async (request, context) => await handler({
+            actor: {
+              requestId: context.requestId,
+              agentId: context.agentId,
+              sessionId: context.sessionId,
+              promptId: context.promptId,
+              ...(context.taskId === undefined ? {} : { taskId: context.taskId }),
+              ...(context.topicId === undefined ? {} : { topicId: context.topicId }),
+            },
+            toolName: request.toolName as import('@she/protocol').TeamToolName,
+            input: request.input,
+          }),
+        }
+  }
+
+  private driverFor(kind: string, sandbox?: SandboxView): SandboxAgentRuntimeDriver | undefined {
+    const runtime = sandbox?.agentRuntime
+    const sidecar = runtime?.healthPath === '/v1/health' || runtime?.containerPort === 4100
+      || runtime?.containerPort === 4101 || runtime?.containerPort === 4102 || runtime?.containerPort === 4103
+    if (kind === 'dsh' && sandbox !== undefined && !sidecar) return this.dshWebDriver
+    if (kind === 'qoder' && sandbox !== undefined && !sidecar) return this.qoderLegacyDriver
+    return this.sandboxDrivers.get(kind)
   }
 
   private async configuredModel(agentId: string, fallback?: AgentModelRef): Promise<AgentModelRef | undefined> {
@@ -261,7 +294,7 @@ export class AgentRuntimeManager {
 
   private registrationOf(view: AgentInstanceView, existing: AgentRegistration | undefined): AgentRegistration {
     const now = this.now()
-    const driver = this.sandboxDrivers.get(view.kind)
+    const driver = this.driverFor(view.kind)
     return {
       id: view.id,
       displayName: view.displayName,
@@ -346,7 +379,7 @@ export class AgentRuntimeManager {
     const id = `sandbox:${sandbox.name}:${runtime.kind}`
     const cache = this.sandboxHealthCache.get(id)
     if (cache !== undefined && Date.now() - cache.checkedAt < 10_000) return cache.view
-    const driver = this.sandboxDrivers.get(runtime.kind)
+    const driver = this.driverFor(runtime.kind, sandbox)
     if (driver === undefined || this.broker === undefined) {
       const detail = this.broker === undefined ? 'sandbox broker is not configured' : `unsupported agent runtime kind: ${runtime.kind}`
       const view: AgentInstanceView = {
@@ -370,7 +403,9 @@ export class AgentRuntimeManager {
     const context = {
       sandbox,
       broker: this.broker,
+      agentId: id,
       ...(model === undefined ? {} : { model }),
+      ...(this.hostToolHandler === undefined ? {} : { hostTools: this.hostToolHandler }),
     }
     const health = sandbox.status === 'running'
       ? await driver.health(context)
@@ -404,7 +439,7 @@ export class AgentRuntimeManager {
     if (sandbox === undefined) throw new Error(`sandbox not found: ${sandboxName}`)
     const runtime = sandbox.agentRuntime
     if (runtime === undefined) throw new Error(`sandbox agent runtime is not available: ${sandboxName}`)
-    const driver = this.sandboxDrivers.get(kind)
+    const driver = this.driverFor(kind, sandbox)
     if (driver === undefined || runtime.kind !== kind) throw new Error(`unsupported sandbox agent runtime: ${kind}`)
     // Just-in-time capability renewal: model-proxy health participates in the
     // broker's expiry check and atomically refreshes the sidecar token. This
@@ -419,6 +454,7 @@ export class AgentRuntimeManager {
       broker: this.broker,
       agentId,
       ...(model === undefined ? {} : { model }),
+      ...(this.hostToolHandler === undefined ? {} : { hostTools: this.hostToolHandler }),
       ...(this.teamToolHandler === undefined ? {} : { teamTools: { handle: this.teamToolHandler } }),
     })
     return {
@@ -475,7 +511,7 @@ export class AgentRuntimeManager {
     if (sandbox?.agentRuntime === undefined) {
       throw new Error(`sandbox agent runtime is not available: ${agent.sandboxName}`)
     }
-    const driver = this.sandboxDrivers.get(agent.kind)
+    const driver = this.driverFor(agent.kind, sandbox)
     if (driver === undefined) {
       return {
         agent,
@@ -493,6 +529,7 @@ export class AgentRuntimeManager {
       sandbox,
       broker: this.broker,
       agent,
+      ...(this.hostToolHandler === undefined ? {} : { hostTools: this.hostToolHandler }),
       ...(model === undefined ? {} : { model }),
     })
     const checks: AgentDiagnosticCheckView[] = [...result.checks]

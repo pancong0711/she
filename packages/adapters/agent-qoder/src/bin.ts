@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Standalone entrypoint for the in-sandbox Qoder bridge. */
 
-import { QoderBridgeServer } from './server.js'
+import { QoderRuntimeSidecar } from './runtime-sidecar.js'
 
 function parsePort(value: string | undefined): number {
   if (value === undefined || value.trim() === '') return 4100
@@ -12,10 +12,12 @@ function parsePort(value: string | undefined): number {
 
 const host = process.env.QODER_BRIDGE_HOST?.trim() || '127.0.0.1'
 const port = parsePort(process.env.QODER_BRIDGE_PORT)
-const server = new QoderBridgeServer()
+const server = new QoderRuntimeSidecar({
+  ...(process.env.QODER_BRIDGE_TOKEN?.trim() ? { bearerToken: process.env.QODER_BRIDGE_TOKEN.trim() } : {}),
+})
 
 const started = await server.start(host, port)
-process.stdout.write(`${JSON.stringify({ event: 'qoder_bridge_started', endpoint: started.endpoint })}\n`)
+process.stdout.write(`${JSON.stringify({ event: 'qoder_runtime_sidecar_started', endpoint: started.endpoint, protocolVersion: 'she-agent-runtime.v1' })}\n`)
 
 const shutdown = async (): Promise<void> => {
   await server.close().catch(() => undefined)

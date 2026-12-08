@@ -191,7 +191,7 @@ export class TaskRunner {
         timer.unref()
 
         try {
-          const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal)
+          const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal, runtime.model)
           agentEvents = outcome.events
           if (outcome.report !== undefined && outcome.report.reportKind !== 'progress') {
             const reported = await this.recordTaskReport(running.task, outcome.events, executionAgentId, {
@@ -551,6 +551,7 @@ export class TaskRunner {
     requestText: string,
     promptMetadata: Readonly<Record<string, string>> | undefined,
     signal: AbortSignal | undefined,
+    model: AgentModelRef | undefined,
   ): Promise<{
     readonly events: readonly AgentEventEnvelope[]
     readonly failure: DomainError | undefined
@@ -561,12 +562,23 @@ export class TaskRunner {
     let failure: DomainError | undefined
     let turnEnd: AgentTurnEndEvent | undefined
     let report: AgentTaskReportEvent | undefined
+    let cancelSent = false
+    const requestCancel = (reason: string): void => {
+      if (cancelSent) return
+      cancelSent = true
+      void agent.cancel(session.sessionId, reason).catch(() => undefined)
+    }
+    const onAbort = (): void => { requestCancel('task cancelled') }
+    if (signal?.aborted === true) onAbort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
     try {
       for await (const envelope of agent.prompt({
         promptId: task.id,
         sessionId: session.sessionId,
         text: requestText,
         idempotencyKey: task.id,
+        ...(model === undefined ? {} : { model }),
+        ...(signal === undefined ? {} : { signal }),
         ...(promptMetadata === undefined ? {} : { metadata: promptMetadata }),
       })) {
         events.push(envelope)
@@ -607,6 +619,8 @@ export class TaskRunner {
       }
     } catch (error) {
       failure = toDomainError(error)
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
     }
     return { events, failure, turnEnd, report }
   }

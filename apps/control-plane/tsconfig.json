@@ -40,6 +40,9 @@
     },
     {
       "path": "../../packages/model-proxy"
+    },
+    {
+      "path": "../../packages/agent-runtime"
     }
   ]
 }

@@ -1,13 +1,13 @@
 /** Qoder CN sandbox runtime (in-sandbox SDK bridge + custom sandbox-native auth). */
 
-import { request as httpRequest } from 'node:http'
-import { QoderAgentAdapter } from '@she/agent-qoder'
+import { RuntimeHttpAdapter, RuntimeHttpClient } from '@she/agent-runtime'
+import { SHE_AGENT_RUNTIME_PROTOCOL_VERSION } from '@she/agent-runtime/protocol'
 import type { AgentAdapter } from '@she/agent-sdk'
 import type {
   AgentDiagnosticCheckView,
   AgentModelOptionView,
+  AgentRuntimeClassification,
   SandboxView,
-  TeamToolName,
 } from '@she/protocol'
 import type {
   SandboxAgentRuntimeDriver,
@@ -16,64 +16,11 @@ import type {
   SandboxDriverDiagnostics,
   SandboxDriverHealth,
 } from './driver.js'
+import { createStreamingUnixSocketFetch } from './unix-socket-fetch.js'
+
+export { createStreamingUnixSocketFetch } from './unix-socket-fetch.js'
 
 const QODER_AUTH_DIR = '/home/agent/.qoder-cn/.auth'
-
-function bodyBuffer(body: RequestInit['body']): Buffer | undefined {
-  if (body === null || body === undefined) return undefined
-  if (typeof body === 'string') return Buffer.from(body, 'utf8')
-  if (body instanceof Uint8Array) return Buffer.from(body)
-  if (body instanceof ArrayBuffer) return Buffer.from(body)
-  throw new Error('Qoder Unix-socket transport only supports buffered request bodies')
-}
-
-/** Streaming fetch over a host Unix socket; used by the broker agent tunnel. */
-export function createStreamingUnixSocketFetch(socketPath: string): typeof fetch {
-  return async (input, init = {}) => {
-    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-    const url = new URL(rawUrl)
-    const headers = new Headers(init.headers)
-    const body = bodyBuffer(init.body)
-    if (body !== undefined && !headers.has('content-length')) headers.set('content-length', String(body.byteLength))
-    return await new Promise<Response>((resolvePromise, rejectPromise) => {
-      const request = httpRequest({
-        socketPath,
-        path: `${url.pathname}${url.search}`,
-        method: init.method ?? 'GET',
-        headers: Object.fromEntries(headers.entries()),
-      }, response => {
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            response.on('data', chunk => controller.enqueue(new Uint8Array(Buffer.from(chunk))))
-            response.on('end', () => controller.close())
-            response.on('error', error => controller.error(error))
-          },
-          cancel() {
-            response.destroy()
-          },
-        })
-        const responseHeaders = new Headers()
-        for (const [key, value] of Object.entries(response.headers)) {
-          if (value === undefined) continue
-          if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item)
-          else responseHeaders.set(key, value)
-        }
-        resolvePromise(new Response(stream, { status: response.statusCode ?? 502, headers: responseHeaders }))
-      })
-      request.on('error', rejectPromise)
-      const signal = init.signal
-      const onAbort = (): void => { request.destroy(new Error('Qoder bridge request aborted')) }
-      if (signal?.aborted === true) {
-        onAbort()
-        return
-      }
-      signal?.addEventListener('abort', onAbort, { once: true })
-      request.once('close', () => signal?.removeEventListener('abort', onAbort))
-      if (body === undefined) request.end()
-      else request.end(body)
-    })
-  }
-}
 
 export const QODER_CAPABILITIES = [
   'agent.session.create',
@@ -84,6 +31,7 @@ export const QODER_CAPABILITIES = [
   'agent.event.stream',
   'agent.status',
   'agent.health',
+  'agent.interaction.reply',
 ] as const
 
 export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
@@ -93,6 +41,16 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
 
   credentialRef(sandboxName: string): string {
     return `sandbox-home:${sandboxName}:${QODER_AUTH_DIR}`
+  }
+
+  classify(_context: SandboxDriverContext): AgentRuntimeClassification {
+    return {
+      runtimeClass: 'custom',
+      authMode: 'sandbox-native-account',
+      credentialBoundary: 'long-lived-secret-in-sandbox',
+      requiresUserLogin: true,
+      detail: 'Qoder CN authenticates with a Qoder account/PAT/SA inside the sandbox. Use a dedicated Service Account, short TTL, egress allowlist and one sandbox per worker. This is not equivalent to a host-side model proxy.',
+    }
   }
 
   private transport(sandbox: SandboxView): { readonly baseUrl: string; readonly fetchImpl?: typeof fetch } {
@@ -105,28 +63,29 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
     return { baseUrl: endpoint.replace(/\/+$/, '') }
   }
 
-  private async request(sandbox: SandboxView, path: string, timeoutMs: number): Promise<Response> {
-    const transport = this.transport(sandbox)
-    const fetchImpl = transport.fetchImpl ?? fetch
-    return await fetchImpl(`${transport.baseUrl}${path}`, {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
-      redirect: 'error',
-    })
-  }
-
   async health(context: SandboxDriverContext): Promise<SandboxDriverHealth> {
     const { sandbox } = context
     if (sandbox.status !== 'running') return { ok: false, detail: `sandbox is ${sandbox.status}`, checkedAt: Date.now() }
     try {
-      const response = await this.request(sandbox, sandbox.agentRuntime?.healthPath ?? '/health', 3_000)
-      if (!response.ok) return { ok: false, detail: `Qoder bridge HTTP ${String(response.status)}`, checkedAt: Date.now() }
-      const body = await response.json() as { ok?: unknown; bridgeVersion?: unknown; detail?: unknown }
-      if (body.ok !== true) return { ok: false, detail: 'Qoder bridge health check failed', checkedAt: Date.now() }
+      const transport = this.transport(sandbox)
+      const client = new RuntimeHttpClient({
+        baseUrl: transport.baseUrl,
+        ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
+        timeoutMs: 3_000,
+      })
+      const health = await client.health()
+      if (!health.ok) return { ok: false, detail: 'Qoder runtime sidecar health check failed', checkedAt: Date.now() }
+      if (health.protocolVersion !== SHE_AGENT_RUNTIME_PROTOCOL_VERSION) {
+        return {
+          ok: false,
+          detail: `Qoder runtime sidecar protocol ${health.protocolVersion} is not compatible with ${SHE_AGENT_RUNTIME_PROTOCOL_VERSION}`,
+          checkedAt: Date.now(),
+        }
+      }
       return {
         ok: true,
-        ...(typeof body.bridgeVersion === 'string' ? { version: body.bridgeVersion } : {}),
-        ...(typeof body.detail === 'string' ? { detail: body.detail } : {}),
+        ...(health.version === undefined ? {} : { version: health.version }),
+        ...(health.detail === undefined ? {} : { detail: health.detail }),
         checkedAt: Date.now(),
       }
     } catch (error) {
@@ -136,30 +95,11 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
 
   async createAdapter(context: SandboxDriverContext): Promise<AgentAdapter> {
     const transport = this.transport(context.sandbox)
-    return new QoderAgentAdapter({
+    return new RuntimeHttpAdapter({
       baseUrl: transport.baseUrl,
       ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
-      ...(context.model === undefined ? {} : { defaultModel: context.model }),
       ...(context.agentId === undefined ? {} : { agentId: context.agentId }),
-      ...(context.teamTools === undefined
-        ? {}
-        : {
-            teamTools: {
-              enabled: true,
-              handleToolRequest: async (request, toolContext) => await context.teamTools!.handle({
-                actor: {
-                  requestId: toolContext.requestId,
-                  agentId: toolContext.agentId,
-                  sessionId: toolContext.sessionId,
-                  promptId: toolContext.promptId,
-                  ...(toolContext.taskId === undefined ? {} : { taskId: toolContext.taskId }),
-                  ...(toolContext.topicId === undefined ? {} : { topicId: toolContext.topicId }),
-                },
-                toolName: request.toolName as TeamToolName,
-                input: request.input,
-              }),
-            },
-          }),
+      ...(context.hostTools === undefined ? {} : { hostTools: context.hostTools }),
     })
   }
 
@@ -193,11 +133,11 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
     if (health.ok) {
       try {
         const transport = this.transport(context.sandbox)
-        const adapter = new QoderAgentAdapter({
+        const client = new RuntimeHttpClient({
           baseUrl: transport.baseUrl,
           ...(transport.fetchImpl === undefined ? {} : { fetchImpl: transport.fetchImpl }),
         })
-        models = await adapter.listModels()
+        models = await client.listModels()
         checks.push({
           id: 'models',
           status: models.length > 0 ? 'ok' : 'warn',
@@ -222,7 +162,8 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
       supportsModelOverride: true,
       info: {
         adapter: 'qoder',
-        runtime: 'sdk-http-bridge',
+        runtime: 'she-runtime-sidecar',
+        protocolVersion: SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
         authBoundary: 'sandbox-native-account',
         ...(health.version === undefined ? {} : { version: health.version }),
       },

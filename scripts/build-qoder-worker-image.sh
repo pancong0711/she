@@ -33,7 +33,7 @@ RUN apt-get update \\
  && mkdir -p /opt/she/qoder-bridge \\
  && cd /opt/she/qoder-bridge \\
  && npm init -y >/dev/null \\
- && npm install --no-audit --no-fund @qodercn-ai/qodercn-agent-sdk@${QODER_SDK_VERSION} zod@^4.6.7 \\
+ && npm install --no-audit --no-fund @qodercn-ai/qodercn-agent-sdk@${QODER_SDK_VERSION} \\
  && npm cache clean --force
 
 COPY bridge/qoder-bridge.mjs /opt/she/qoder-bridge/qoder-bridge.mjs

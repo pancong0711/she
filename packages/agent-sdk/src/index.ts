@@ -29,3 +29,29 @@ export interface AgentAdapter {
     answer: AgentInteractionAnswer,
   ): Promise<void>
 }
+
+/** Generic request emitted by an in-sandbox agent runtime for a host-mediated tool. */
+export interface AgentHostToolRequest {
+  readonly requestId: string
+  readonly toolName: string
+  readonly input: Readonly<Record<string, unknown>>
+}
+
+/** Host-known invocation context for an Agent runtime tool request. */
+export interface AgentHostToolInvocationContext {
+  readonly agentId: string
+  readonly sessionId: string
+  readonly promptId: string
+  readonly requestId: string
+  readonly taskId?: string
+  readonly topicId?: string
+}
+
+/** Host-mediated tool handler passed to adapters that support in-process MCP tools. */
+export interface AgentHostToolHandler {
+  readonly enabled: boolean
+  handleToolRequest(
+    request: AgentHostToolRequest,
+    context: AgentHostToolInvocationContext,
+  ): Promise<unknown>
+}

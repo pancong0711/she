@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@she/protocol": "workspace:*",
-    "@she/agent-sdk": "workspace:*"
+    "@she/agent-sdk": "workspace:*",
+    "@she/agent-runtime": "workspace:*"
   }
 }

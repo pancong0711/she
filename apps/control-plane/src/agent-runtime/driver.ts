@@ -1,6 +1,6 @@
 /** Internal driver contract for sandbox-backed agent runtimes. */
 
-import type { AgentAdapter } from '@she/agent-sdk'
+import type { AgentAdapter, AgentHostToolHandler } from '@she/agent-sdk'
 import type {
   AgentDiagnosticCheckView,
   AgentInstanceView,
@@ -27,6 +27,9 @@ export interface SandboxDriverContext {
   readonly model?: AgentModelRef
   /** Host-known agent identity for host-mediated runtime tools. */
   readonly agentId?: string
+  /** Runtime WebService host tool handler (OpenCode/Qwen/dsh/Qoder sidecars). */
+  readonly hostTools?: AgentHostToolHandler
+  /** Legacy in-process bridge handler used by the Qoder SDK bridge. */
   readonly teamTools?: {
     readonly handle: SandboxTeamToolHandler
   }

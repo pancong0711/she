@@ -30,6 +30,7 @@
   "dependencies": {
     "@she/agent-sdk": "workspace:*",
     "@she/protocol": "workspace:*",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@she/agent-runtime": "workspace:*"
   }
 }

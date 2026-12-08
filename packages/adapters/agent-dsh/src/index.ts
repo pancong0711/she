@@ -217,3 +217,8 @@ export class DshAgentAdapter implements AgentAdapter {
 }
 
 export * from './web.js'
+
+export * from './web.js'
+export * from './backend.js'
+export * from './runtime-sidecar.js'
+export * from './mcp-server.js'
