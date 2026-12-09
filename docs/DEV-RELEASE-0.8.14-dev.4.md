@@ -4,6 +4,7 @@
 > Date: 2026-12-09
 > Companion: `0.8.14-dev.4`
 > Core: `0.4.11-dev.4`
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成 SHA-256 复核。
 
 ## 问题
 
@@ -59,6 +60,35 @@ Qwen 0 prompt with non-empty text      ✓
 Qwen 0 Team MCP bridge                 ✓
 Qwen 0 cancel                          ✓
 Qwen 0 restart + resume with text      ✓
+```
+
+## Release assets
+
+```text
+Build ID: 20261209231134
+Release commit: 9ebec8c1e9056d84bccf4638f3570c8a8d97de73
+
+she-core-0.4.11-dev.4.tar.gz
+sha256: bcb96baa6008ce4503e44aa403c475711185ee2c1187769efe19a6566373fcb2
+bytes: 275542
+
+she-companion-0.8.14-dev.4.tar.gz
+sha256: aaeeaeb7e106b08ad73f6fe18933e702fad4e92e4fa7b7d5e298b75cef0d8728
+bytes: 945592
+
+she-launcher.mjs
+sha256: ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef
+
+runtime-image-manifest.json
+sha256: e60ab7019c2fb51c6f0bdee282fc58fe94899426daa4252f94a71cc0d7cd110e
+```
+
+Qwen Code 0 worker image（必须重建到该镜像）：
+
+```text
+image: she-qwen-code0-worker:0.1.0
+imageId: sha256:8b9a7fa2797e0200180e783b9b1902697c23dce44b17773916c92798a60f054f
+port: 4102
 ```
 
 ## 升级说明
