@@ -6,6 +6,12 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Added ConversationRoute as the SHE-owned conversation-to-Agent/session routing layer, including SQLite v20 persistence, route audit events, Gateway `/agent <id>` and `/agent new <id>` commands, `/submit` route write-back, client/CLI APIs, and Connector Group/default-Agent ownership (`groupId`, `defaultAgentId`, `ownerActorId`) with legacy `agentId` compatibility.
+- Added dynamic Flat Team coordination: task-tree `rootTaskId`/`coordinatorAgentId`, scoped `TeamLeadGrant` authorization and revocation, task coordinator inheritance, Team MCP authorization by task/lead grant, generic AgentGroup membership, and Federation coordinator resolution without permanent global Secretary/Worker roles.
+- Added per-Agent work scheduling with configurable concurrency, reservation before claim, queued-task visibility, `agent.work.*` events, SQLite active-task counts for cross-process limits, `/v1/agents/:id/work` and `/v1/agents/:id/tasks`, plus PWA workload and concurrency controls.
+- Added unified model control for Agent defaults, AgentSession overrides, and AgentGroup batch updates through shared catalog-validated APIs, Gateway `/model agent`, CLI `agent models`/`session model`, and PWA Agents/Chat/Teams controls.
+- Added legacy Flat Team migration for TeamGroup Secretaries to initial TeamLeadGrants and compatibility fallbacks for historical tasks and Connectors.
+
 - Exposed Qwen Code 0 sidecar as a first-class PWA sandbox recipe (`qwen-code-0`) after the validated OpenCode/dsh recipes, with runtime-worker image build support, `/v1/health` endpoint discovery, model discovery, session resume, and Streamable HTTP Team MCP tools.
 - Added a companion runtime-worker image builder that packages the reviewed Qwen Code 0 daemon launcher and SHE runtime sidecar into `she-agent-qwen-code-0:<version>` with verifiable `she.agent.*` provenance labels.
 - Routed `qwen-code-0` through the reviewed Qwen 0.x model-proxy provider config writer and treated egress-proxy as a managed host-credential boundary.
