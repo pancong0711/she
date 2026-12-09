@@ -232,13 +232,18 @@ export function agentImageSmokeShell(recipe) {
 }
 
 export function agentImageVerifyArgs(tag, recipe) {
+  const runtimeWorker = runtimeWorkerSpec(recipe) !== undefined
   return [
     'run', '--rm', '--pull=never', '--network', 'none', '--read-only',
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--tmpfs', '/tmp:rw,exec,nosuid,size=128m',
     // Simulate the real sandbox home bind mount. Anything installed only in
     // the image's /home/agent is hidden and must not be treated as preinstalled.
-    '--tmpfs', '/home/agent:rw,exec,nosuid,size=256m',
+    // Runtime-worker images run as UID 1000, so the throwaway home must be
+    // writable by that user rather than root-owned.
+    ...(runtimeWorker
+      ? ['--mount', 'type=tmpfs,destination=/home/agent,tmpfs-mode=1777,tmpfs-size=268435456']
+      : ['--tmpfs', '/home/agent:rw,exec,nosuid,size=256m']),
     '--entrypoint', 'sh', tag, '-lc', agentImageSmokeShell(recipe),
   ]
 }

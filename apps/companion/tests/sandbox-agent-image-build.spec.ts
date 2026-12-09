@@ -94,6 +94,9 @@ describe('sandbox Agent image build contract', () => {
     const shell = agentImageSmokeShell(input.recipe)
     expect(shell).toContain('test -f /opt/she/qwen-code0/qwen-code0-sidecar.mjs')
     expect(shell).toContain('test -x /usr/local/bin/she-qwen-code0-start')
+    const verify = agentImageVerifyArgs(input.tag, input.recipe)
+    expect(verify).toContain('type=tmpfs,destination=/home/agent,tmpfs-mode=1777,tmpfs-size=268435456')
+    expect(verify).not.toContain('/home/agent:rw,exec,nosuid,size=256m')
   })
 
   it('declares network and model-proxy limitations for Hermes and ZCode', () => {
