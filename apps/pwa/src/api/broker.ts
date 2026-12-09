@@ -236,6 +236,8 @@ export interface SandboxAgentRecipe {
   }
   readonly imageBuildNetwork: readonly string[]
   readonly imageBuildWarning?: string
+  readonly imageBuildMode: 'package' | 'runtime-worker'
+  readonly imageBuildBaseImage?: string
   readonly runtime?: {
     readonly kind: string
     readonly mode?: 'http' | 'command'

@@ -17,6 +17,10 @@ mkdir -p "$STAGE/apps/companion" "$STAGE/apps/pwa" "$STAGE/scripts" "$STAGE/bin"
 # omitted apps/companion/credentials.mjs, producing 0.7.47 bundles that crashed
 # on startup and were rolled back by the stable supervisor.
 cp apps/companion/*.mjs apps/companion/package.json "$STAGE/apps/companion/"
+if [[ -d apps/companion/runtime-assets ]]; then
+  mkdir -p "$STAGE/apps/companion/runtime-assets"
+  cp -a apps/companion/runtime-assets/. "$STAGE/apps/companion/runtime-assets/"
+fi
 cp -a apps/pwa/dist "$STAGE/apps/pwa/dist"
 
 # Bundle the latest verified standalone connector assets so first install does

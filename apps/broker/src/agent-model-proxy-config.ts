@@ -782,7 +782,7 @@ export async function configureAgentForModelProxy(input: AgentModelProxyConfigIn
   const agentKind = input.agentKind.trim().toLowerCase()
   const configuredRoutes = agentModelRoutes(input)
   const models = configuredRoutes[0]?.models ?? []
-  const normalized = agentKind === 'qwen-code' || agentKind === 'qwen'
+  const normalized = agentKind === 'qwen-code' || agentKind === 'qwen-code-0' || agentKind === 'qwen'
     ? 'qwen'
     : agentKind === 'kimi-code' || agentKind === 'kimicode'
       ? 'kimi'

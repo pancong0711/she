@@ -225,6 +225,19 @@ describe('agent model proxy config writers', () => {
     expect(parsed.model).toEqual({ name: 'qwen-test' })
   })
 
+  it('treats qwen-code-0 and qwen-code as the same reviewed Qwen config writer', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'qwen-code-0', endpoint: 'http://proxy/v1', allowedModels: ['qwen-test'],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'qwen', path: join(root, '.qwen', 'settings.json') })
+    const parsed = JSON.parse(await readFile(join(root, '.qwen', 'settings.json'), 'utf8')) as Record<string, any>
+    expect(parsed.modelProviders.openai).toEqual([
+      { id: 'qwen-test', name: 'qwen-test', envKey: 'SHE_MODEL_PROXY_API_KEY', baseUrl: 'http://proxy/v1' },
+    ])
+    expect(parsed.security.auth.selectedType).toBe('openai')
+  })
+
   it('skips when models are absent', async () => {
     const root = await home()
     await expect(configureAgentForModelProxy({

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 // @ts-expect-error dependency-free companion ESM helper
-import { agentImageDockerfile, agentImageInstallScript, agentImageSmokeShell, agentImageVerifyArgs, validateAgentImageBuildInput } from '../sandbox-agent-image-build.mjs'
+import { agentImageDockerfile, agentImageInstallScript, agentImageSmokeShell, agentImageVerifyArgs, runtimeWorkerSidecarAsset, runtimeWorkerSpec, runtimeWorkerSupportFiles, validateAgentImageBuildInput } from '../sandbox-agent-image-build.mjs'
 // @ts-expect-error dependency-free companion ESM helper
 import { sandboxAgentRecipeCatalog } from '../sandbox-agent-recipes.mjs'
 
@@ -69,6 +69,31 @@ describe('sandbox Agent image build contract', () => {
     expect(script).toContain('ln -sfn "$PREFIX/bin/kimi" "/usr/local/bin/kimi"')
     expect(script).not.toContain('PREFIX=/home/agent')
     expect(script).toContain('command -v kimi')
+  })
+
+  it('builds the Qwen Code 0 runtime-worker image with daemon launcher, sidecar and provenance labels', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'qwen-code-0',
+      version: '0.29.5',
+      baseImage: 'node:24-bookworm',
+    })
+    const dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+    expect(runtimeWorkerSidecarAsset(input.recipe)).toBe('qwen-code0-sidecar.mjs')
+    expect(runtimeWorkerSupportFiles(input.recipe)).toEqual([
+      expect.objectContaining({ name: 'she-qwen-code0-start', mode: '0755' }),
+    ])
+    expect(runtimeWorkerSpec(input.recipe)?.runtimeChecks).toContain('test -f /opt/she/qwen-code0/qwen-code0-sidecar.mjs')
+    expect(dockerfile).toContain('COPY qwen-code0-sidecar.mjs /opt/she/qwen-code0/qwen-code0-sidecar.mjs')
+    expect(dockerfile).toContain('COPY she-qwen-code0-start /usr/local/bin/she-qwen-code0-start')
+    expect(dockerfile).toContain('LABEL she.agent.id="qwen-code-0"')
+    expect(dockerfile).toContain('LABEL she.agent.version="0.29.5"')
+    expect(dockerfile).toContain('LABEL she.agent.runtime="qwen-code-0"')
+    expect(dockerfile).toContain('ENV SHE_QWEN_CODE0_SIDECAR_PORT=4102')
+    expect(dockerfile).toContain('USER agent')
+    expect(dockerfile).not.toContain('sk-')
+    const shell = agentImageSmokeShell(input.recipe)
+    expect(shell).toContain('test -f /opt/she/qwen-code0/qwen-code0-sidecar.mjs')
+    expect(shell).toContain('test -x /usr/local/bin/she-qwen-code0-start')
   })
 
   it('declares network and model-proxy limitations for Hermes and ZCode', () => {

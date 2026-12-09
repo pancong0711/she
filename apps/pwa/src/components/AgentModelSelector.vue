@@ -20,6 +20,11 @@ const message = ref('')
 
 const selectedModel = computed(() => props.diagnostics.models.find(model => `${model.providerId}/${model.modelId}` === selectionKey.value))
 const variants = computed(() => selectedModel.value?.efforts ?? selectedModel.value?.variants ?? [])
+const noModelHint = computed(() => {
+  const discovery = props.diagnostics.checks.find(check => check.id === 'models')
+  if (discovery !== undefined) return discovery.detail ?? discovery.label
+  return '当前 runtime 没有返回可选模型。这可能是该 runtime 不支持模型发现，或 sandbox provider/auth 尚未配置；不一定代表 bridge 或 egress 故障。'
+})
 const thinkingEffortOptions = computed(() => {
   const common = ['low', 'medium', 'high', 'xhigh']
   return [...new Set([...variants.value, ...common])]
@@ -106,7 +111,8 @@ async function clear(): Promise<void> {
     </div>
     <div v-if="diagnostics.models.length === 0" class="alert">
       <strong>没有可用模型</strong>
-      <p>请先在该 sandbox 内配置 OpenCode provider/auth，确认 egress 可用，然后重启 agent 服务并重新诊断。</p>
+      <p>{{ noModelHint }}</p>
+      <p class="muted small-note">Qwen Code command runtime 不支持模型发现，会使用 sandbox 内默认模型；Qwen Code 0 sidecar、OpenCode 和 dsh-web 会通过 runtime 接口返回模型。</p>
     </div>
     <div class="settings-grid">
       <label>模型

@@ -304,6 +304,22 @@ qwen --output-format stream-json --approval-mode yolo
 - Qwen auth 仍需在 sandbox 内配置，SHE 不读取 secret；
 - 当前 broker exec 无法在运行中 kill 子进程，因此 command runtime 的取消是后继项。
 
+## 6.2 Qwen Code 0 runtime sidecar
+
+PWA 的 `Qwen Code 0（sidecar / Team MCP）` recipe 使用 `qwen-code-0` runtime，而不是上面的 command runtime：
+
+```text
+worker image: she-qwen-code0-worker:0.1.0（或 PWA 构建的 she-agent-qwen-code-0:<version>）
+container port: 4102
+health path: /v1/health
+start command: she-qwen-code0-start
+```
+
+镜像内同时包含 Qwen CLI、`qwen serve` daemon 启动器和 SHE runtime sidecar。SHE 通过
+`she-agent-runtime.v1` 的 HTTP/UDS transport 调用，具备 model discovery、session resume、
+cancel 和 Streamable HTTP Team MCP tools。`model-proxy` / `egress-proxy` 下 broker 仍只写入
+非 secret Qwen provider 配置，真实 API key 保留在宿主 credential store。
+
 ## 7. 目标安全边界：Provider 凭据移出 Sandbox
 
 当前把 provider auth 放在 sandbox 内 OpenCode 配置中是**过渡状态**。目标设计由宿主侧

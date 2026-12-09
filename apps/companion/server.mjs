@@ -8,7 +8,7 @@
  */
 
 import { createReadStream, existsSync } from 'node:fs'
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest } from 'node:http'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -32,7 +32,7 @@ import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSI
 import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
-import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
+import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, runtimeWorkerSidecarAsset, runtimeWorkerSupportFiles, runtimeWorkerSpec, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
 import { installedVersionsFor, readAgentVersionRegistry, recordAgentInstall, resolveSandboxAgentVersion } from './sandbox-agent-versions.mjs'
 import { defaultSheHomePointerPath, resolveShePaths } from './paths.mjs'
 import { migrateSheHome, planSheHomeMigration } from './home-migration.mjs'
@@ -1799,17 +1799,26 @@ async function updatesStatus(channel = updateChannel) {
 async function executeAgentImageBuild(job) {
   const { baseImage, tag, recipe, noCache } = validateAgentImageBuildInput(job.input)
   const metadata = agentImageBuildLabelMetadata(recipe)
+  const runtimeWorkerSpecValue = runtimeWorkerSpec(recipe)
   const dockerfile = agentImageDockerfile(recipe, baseImage)
   const installScript = agentImageInstallScript(recipe)
   const contextDir = await mkdtemp(join(paths.home, '.agent-image-'))
   try {
+    const supportFiles = runtimeWorkerSupportFiles(recipe)
+    const sidecarAsset = runtimeWorkerSidecarAsset(recipe)
+    const sidecarAssetPath = sidecarAsset === undefined ? undefined : join(here, 'runtime-assets', sidecarAsset)
+    if (sidecarAssetPath !== undefined && !existsSync(sidecarAssetPath)) {
+      throw new Error(`runtime worker sidecar asset is missing: ${sidecarAssetPath}; run pnpm runtime:assets before building this image`)
+    }
     await Promise.all([
       writeFile(join(contextDir, 'Dockerfile'), dockerfile, { mode: 0o600 }),
       writeFile(join(contextDir, 'she-agent-install.sh'), installScript, { mode: 0o600 }),
+      ...supportFiles.map(file => writeFile(join(contextDir, file.name), file.content, { mode: Number.parseInt(file.mode, 8) })),
+      ...(sidecarAssetPath === undefined ? [] : [copyFile(sidecarAssetPath, join(contextDir, sidecarAsset))]),
     ])
     appendJobEvent(job, {
       type: 'system',
-      text: `agent image recipe: ${metadata.agentId}@${metadata.agentVersion}; binary=${metadata.binary}; model-proxy=${metadata.modelProxy}; smoke=${recipe.smoke.command.join(' ')}`,
+      text: `agent image recipe: ${metadata.agentId}@${metadata.agentVersion}; binary=${metadata.binary}; model-proxy=${metadata.modelProxy}; mode=${recipe.imageBuildMode}; smoke=${recipe.smoke.command.join(' ')}`,
     })
     if (recipe.imageBuildWarning !== undefined) {
       appendJobEvent(job, { type: 'system', text: `warning: ${recipe.imageBuildWarning}` })
@@ -1846,7 +1855,7 @@ async function executeAgentImageBuild(job) {
       const imageId = await captureCommand(undefined, 'docker', ['image', 'inspect', '--format', '{{.Id}}', tag])
       appendJobEvent(job, {
         type: 'system',
-        text: `agent image ready: ${tag}${imageId.ok && imageId.stdout.trim() !== '' ? ` (${imageId.stdout.trim()})` : ''}; binary and smoke command verified; select this image with the preinstalled-Agent checkbox`,
+        text: `agent image ready: ${tag}${imageId.ok && imageId.stdout.trim() !== '' ? ` (${imageId.stdout.trim()})` : ''}; binary, runtime support files and smoke command verified; select this image with the preinstalled-Agent checkbox${runtimeWorkerSpecValue === undefined ? '' : `; launch command: ${recipe.runtime?.command.join(' ') ?? 'none'}`}`,
       })
     } else {
       appendJobEvent(job, {
