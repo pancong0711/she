@@ -4,7 +4,7 @@
 > Date: 2026-12-09
 > Companion: `0.8.14-dev.1`
 > Core: `0.4.11-dev.1`
-> 状态：构建与验证完成，待同步到 GitHub Release `dev`
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道随 main 推送更新
 
 ## 本次变更
 
