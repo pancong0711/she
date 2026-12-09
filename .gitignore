@@ -48,3 +48,8 @@ scratch/
 
 # Real Docker E2E scratch directories
 .she-e2e-*
+
+# Local scratch directories and branch-transfer artifacts
+.tmp-*/
+*.bundle
+/integration-*.patch
