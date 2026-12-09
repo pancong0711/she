@@ -4,6 +4,7 @@
 > Date: 2026-12-09
 > Companion: `0.8.14-dev.2`
 > Core: `0.4.11-dev.2`
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成 SHA-256 复核。
 
 ## 本次变更
 
@@ -23,6 +24,36 @@ pnpm typecheck                 ✓
 pnpm test                      ✓
 Qwen Code 0 runtime worker     ✓
 PWA update button regression   ✓
+```
+
+## Release assets
+
+```text
+Build ID: 20261209221822
+Release commit: fd6b12c11b6c078a9fcdb9cc7432d78a1e8bddeb
+
+she-core-0.4.11-dev.2.tar.gz
+sha256: ca2d3df1824e217a4ed527e3faad8a20a0b96b01ca325a35287f890f6cbe3f11
+bytes: 275542
+
+she-companion-0.8.14-dev.2.tar.gz
+sha256: 2eff4b259413a3811278de4b0603c09ac59c3bb048790dc4743c24a9771cbdeb
+bytes: 944744
+
+she-launcher.mjs
+sha256: 75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978
+bytes: 34777
+
+runtime-image-manifest.json
+sha256: bec2badabef3c830a525eb74bd93ae2665260f630e72e524008b4109f66bf06e
+```
+
+Qwen Code 0 worker image（已包含在最新 runtime manifest）：
+
+```text
+image: she-qwen-code0-worker:0.1.0
+imageId: sha256:a657472ac2891df2dc5a3eb1f4a161f8993d03be78cc4283037d7ee639ab8207
+port: 4102
 ```
 
 ## 升级说明
