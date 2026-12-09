@@ -33,6 +33,161 @@ node scripts/migrate-she-home.mjs --apply
 
 迁移只复制、不删除旧目录；完成后重启 SHE。
 
+## 首次安装与启动 launcher
+
+SHE 的安装分为两层：
+
+- **App Shell / companion**：稳定启动层，负责 PWA host、本地 API 代理、更新和进程监督；
+- **Core**：高频更新的 control-plane + broker bundle，可以在 PWA 的 Install & Doctor / Update Center 中安装和更新。
+
+terminal 只需要完成首次 App Shell 引导；Provider、模型、Workspace、Sandbox、Connector、Core 安装和日常更新都可以在 PWA 中完成。
+
+### 前置条件
+
+- 普通用户运行，不要使用 root；
+- Node.js `^22.19.0 || >=24.0.0`；
+- `curl`、`tar`；
+- Docker/rootless Docker 可选，sandbox 功能需要。
+
+`start.sh`、`start.ps1`、launcher 和 companion 都不会安装 Node/Docker，不会请求 sudo。
+
+### 方式一：从 PWA 下载启动脚本
+
+打开 <https://pancong0711.github.io/she/>，下载并运行：
+
+```text
+start.bat       # Windows
+start.command   # macOS
+start.sh        # macOS/Linux
+```
+
+启动脚本会：
+
+1. 检查 Node.js、curl、tar；
+2. 从 release manifest 下载 checksum-verified launcher；
+3. 安装 companion 到 `SHE_HOME/app`；
+4. 创建 `SHE_HOME/bin/she` 和 `SHE_HOME/bin/she-companion`；
+5. 启动 companion；
+6. 在桌面环境自动打开 `http://127.0.0.1:8787`。
+
+首次运行后，日常更新在 PWA 的 **Install & Doctor → 版本与更新** 中完成，不需要重复下载启动脚本。
+
+### 方式二：服务器或终端首次安装
+
+stable 通道：
+
+```sh
+curl -fsSLO https://pancong0711.github.io/she/start.sh
+SHE_NO_BROWSER=1 bash start.sh
+```
+
+dev 通道仅用于测试：
+
+```sh
+SHE_NO_BROWSER=1 \
+SHE_UPDATE_CHANNEL=dev \
+SHE_COMPANION_MANIFEST_URL=https://pancong0711.github.io/she/dev/companion-release-manifest.json \
+SHE_CORE_MANIFEST_URL=https://pancong0711.github.io/she/dev/core-release-manifest.json \
+bash start.sh
+```
+
+`start.sh` 是非交互脚本，不会询问 API Key、模型或 Docker 配置。`SHE_NO_BROWSER=1` 用于服务器/无桌面环境，避免调用 `xdg-open`。
+
+服务器上建议用 `tmux`、`nohup` 或 systemd user service 保持进程：
+
+```sh
+tmux new -s she
+SHE_NO_BROWSER=1 bash start.sh
+```
+
+安装完成后，默认 launcher 和命令位于：
+
+```text
+${XDG_DATA_HOME:-~/.local/share}/she/app/launcher.mjs
+${XDG_DATA_HOME:-~/.local/share}/she/bin/she
+${XDG_DATA_HOME:-~/.local/share}/she/bin/she-companion
+```
+
+首次启动 companion 后，浏览器打开：
+
+```text
+http://127.0.0.1:8787
+```
+
+在 Setup / Install & Doctor 页面点击“安装 Core”，然后完成 Provider、Model、Workspace 等配置。
+
+### 日常启动与更新
+
+安装完成后不需要每次运行 `start.sh`，可以直接启动 launcher：
+
+```sh
+~/.local/share/she/bin/she
+# 或
+~/.local/share/she/bin/she-companion
+```
+
+也可以通过 PWA Settings 开启登录自启动，交给 systemd user service 或系统启动项管理。
+
+`start.sh` 是幂等的：再次运行会优先使用已安装的 launcher，不会重复安装。PWA 内的 companion 自更新要求 companion 由 launcher/supervisor 启动；如果通过 `pnpm companion` 以开发模式直接运行，Core 和设置仍可管理，但 companion 自更新/重启按钮会受限。
+
+### 远程服务器通过 SSH 访问 PWA
+
+SHE companion 只监听 `127.0.0.1:8787`。远程服务器推荐先建立 SSH 隧道，再在本地浏览器打开 PWA。
+
+每台客户端各自转发（推荐，不需要额外配置 CORS）：
+
+```sh
+ssh -N -L 8787:127.0.0.1:8787 user@server
+```
+
+然后打开：
+
+```text
+http://127.0.0.1:8787
+```
+
+如果由一台局域网网关机共享给其他机器，可在网关机执行：
+
+```sh
+ssh -N -g -L 0.0.0.0:18787:127.0.0.1:8787 user@server
+```
+
+服务器启动 companion 时需要允许该浏览器 origin，例如：
+
+```sh
+SHE_ALLOWED_ORIGINS='http://192.168.1.50:18787,http://127.0.0.1:8787,http://localhost:8787' \
+SHE_NO_BROWSER=1 bash start.sh
+```
+
+其他机器打开 `http://192.168.1.50:18787`，并在 PWA 的 Setup / Settings 中将 Companion URL 设置为同一地址。
+
+注意：
+
+- SSH 只加密“客户端/网关 ↔ 服务器”这一段；
+- 共享网关模式到其他局域网机器通常是明文 HTTP，只适合可信内网；
+- companion 具备安装、代理凭据和 Docker 操作能力，不要直接暴露到公网；
+- `http://192.168.x.x` 通常不是浏览器安全上下文，完整 PWA/Service Worker 体验建议使用每客户端 localhost 隧道或 HTTPS 反向代理。
+
+### 高级安装方式
+
+如果需要固定 bundle 和 SHA-256：
+
+```sh
+bash scripts/install-companion.sh she-companion-<version>.tar.gz \
+  --sha256 <sha256>
+~/.local/share/she/bin/she
+```
+
+源码开发模式：
+
+```sh
+pnpm install
+pnpm pwa:build
+pnpm companion
+```
+
+开发模式直接运行 companion，不等同于安装后的 supervised launcher。
+
 ## 初始原则
 
 - 独立仓库、独立发布节奏；
@@ -78,7 +233,7 @@ pnpm typecheck
 pnpm test
 ```
 
-当前进度：Companion `0.8.2` / Core `0.4.2`；M0–M3 基线、M4 SHE 侧契约、M6 PWA 控制台与 M7 分层更新已完成主要闭环。PWA 已覆盖 Topic/Task/Chat/Agent/Schedule/Sandbox/Workspace/Model Access/Packages/Install & Doctor；Broker 支持 rootless Docker lifecycle、host mount 授权、model-proxy internal network、Agent HTTP UDS tunnel、容器 recreate、egress→model-proxy conversion 与 Agent image identity pin。OpenCode/Qwen/dsh 已有 sandbox runtime driver 和真实 Docker smoke；OS keychain、浏览器 E2E、Windows/macOS Docker Desktop 验收仍待推进。
+当前 dev 通道：Companion `0.8.12-dev.1` / Core `0.4.9-dev.1`；M0–M3 基线、M4 SHE 侧契约、M6 PWA 控制台与 M7 分层更新已完成主要闭环。PWA 已覆盖 Topic/Task/Chat/Agent/Schedule/Sandbox/Workspace/Model Access/Packages/Install & Doctor；Broker 支持 rootless Docker lifecycle、host mount 授权、model-proxy internal network、Agent HTTP UDS tunnel、容器 recreate、egress→model-proxy conversion 与 Agent image identity pin。OpenCode/Qwen/dsh 已有 sandbox runtime driver 和真实 Docker smoke；OS keychain、浏览器 E2E、Windows/macOS Docker Desktop 验收仍待推进。
 
 ## PWA 本地控制台
 
