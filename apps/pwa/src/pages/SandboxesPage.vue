@@ -561,7 +561,7 @@ function applySandboxAgentRecipe(): void {
           pids: recipe.recommendedResources.pids,
         }),
     command: 'sleep infinity',
-    agentPreinstalled: false,
+    agentPreinstalled: recipe.imageBuildMode === 'runtime-worker',
   }
 }
 
@@ -780,7 +780,11 @@ async function buildPreinstalledAgentImage(forceRebuild = false): Promise<string
   try {
     const version = (sandboxAgentVersion.value.trim() || recipe.version)
     const selectedImageSource = sandboxImageSources.value.find(source => source.id === sandboxDraft.value.imageSource)
-    const baseImage = resolveSandboxImage(recipe.image, selectedImageSource, false)
+    const baseImage = resolveSandboxImage(
+      recipe.imageBuildMode === 'runtime-worker' ? (recipe.imageBuildBaseImage ?? 'node:24-bookworm') : recipe.image,
+      selectedImageSource,
+      false,
+    )
     const tag = `she-agent-${recipe.id}:${version.replace(/[^A-Za-z0-9_.-]/g, '-')}`
     const job = await startJob('agent-image-build', {
       agentId: recipe.id,
@@ -868,8 +872,13 @@ async function submitSandbox(): Promise<void> {
       selectedImageSource,
       preinstalledImageMode || (recipe === undefined && selectedImagePreset?.localOnly === true),
     )
-    if (preinstalledImageMode && recipe !== undefined && draft.image.trim() === recipe.image) {
-      sandboxPullStage.value = `当前镜像不包含 Agent，正在自动构建预装 ${recipe.binary} 的本地镜像…`
+    const recipeImageAlreadyLocal = recipe !== undefined
+      && draft.image.trim() === recipe.image
+      && (sandboxPreferences.value?.localImages ?? []).includes(recipe.image)
+    if (preinstalledImageMode && recipe !== undefined && draft.image.trim() === recipe.image && !recipeImageAlreadyLocal) {
+      sandboxPullStage.value = recipe.imageBuildMode === 'runtime-worker'
+        ? `本地没有 ${recipe.image}，正在构建 ${recipe.label} runtime worker 镜像…`
+        : `当前镜像不包含 Agent，正在自动构建预装 ${recipe.binary} 的本地镜像…`
       const builtTag = await buildPreinstalledAgentImage()
       if (builtTag === undefined) throw new Error('预装 Agent 镜像构建失败；请查看构建日志后重试。')
       resolvedImage = resolveSandboxImage(builtTag, selectedImageSource, true)
@@ -1321,18 +1330,24 @@ onBeforeUnmount(() => {
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
                 <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为 OpenCode/Qwen 写入非 secret provider 配置</label>
-                <label v-if="selectedSandboxAgentRecipe && sandboxDraft.networkMode === 'model-proxy'" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
+                <label v-if="selectedSandboxAgentRecipe && sandboxDraft.networkMode === 'model-proxy' && selectedSandboxAgentRecipe.imageBuildMode !== 'runtime-worker'" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
+                <p v-else-if="selectedSandboxAgentRecipe?.imageBuildMode === 'runtime-worker'" class="muted small-note wide-label">
+                  runtime-worker recipe 固定使用预装镜像模式，不会在容器内执行 npm install。
+                </p>
                 <div v-if="selectedSandboxAgentRecipe" class="wide-label">
                   <div class="job-actions">
                     <button type="button" class="secondary" :disabled="agentImageBuilding" @click="buildPreinstalledAgentImage()">
-                      {{ agentImageBuilding ? '构建 Agent 镜像中…' : `构建预装 ${selectedSandboxAgentRecipe.binary} 的本地镜像` }}
+                      {{ agentImageBuilding ? '构建 Agent 镜像中…' : selectedSandboxAgentRecipe.imageBuildMode === 'runtime-worker' ? `构建/重建 ${selectedSandboxAgentRecipe.label} worker 镜像` : `构建预装 ${selectedSandboxAgentRecipe.binary} 的本地镜像` }}
                     </button>
                     <button type="button" class="secondary" :disabled="agentImageChecking" @click="checkSelectedAgentImage">
                       {{ agentImageChecking ? '检查中…' : '检查当前镜像的 Agent' }}
                     </button>
                   </div>
                   <p v-if="agentImageCheckMessage" class="muted small-note">{{ agentImageCheckMessage }}</p>
-                  <p v-if="preinstalledAgentNeedsBuild" class="warn-text small-note">
+                  <p v-if="selectedSandboxAgentRecipe.imageBuildMode === 'runtime-worker'" class="muted small-note">
+                    该 recipe 使用 SHE runtime worker 镜像；镜像内同时包含 Qwen CLI、Qwen daemon 启动器和 runtime sidecar。创建时会校验镜像身份，缺失时自动构建。
+                  </p>
+                  <p v-else-if="preinstalledAgentNeedsBuild" class="warn-text small-note">
                     当前镜像仍是 recipe base，不包含 Agent。点击创建时会先自动构建预装镜像。
                   </p>
                   <p v-if="selectedSandboxAgentRecipe.imageBuildWarning" class="warn-text small-note">

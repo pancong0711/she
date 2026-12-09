@@ -9,7 +9,7 @@
     "node": "^22.19.0 || >=24.0.0"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && pnpm runtime:assets",
     "typecheck": "tsc -b --pretty false && pnpm --filter @she/pwa typecheck",
     "test": "pnpm build && vitest run",
     "test:watch": "vitest",
@@ -40,7 +40,8 @@
     "dsh:worker-image": "bash scripts/build-dsh-worker-image.sh",
     "opencode:worker-image": "bash scripts/build-opencode-worker-image.sh",
     "e2e:runtime-sidecars": "node scripts/e2e-runtime-sidecars.mjs",
-    "runtime:image-manifest": "node scripts/runtime-image-manifest.mjs"
+    "runtime:image-manifest": "node scripts/runtime-image-manifest.mjs",
+    "runtime:assets": "bash scripts/build-qwen-code0-runtime-asset.sh"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

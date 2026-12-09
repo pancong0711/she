@@ -4,9 +4,16 @@ All notable changes to SHE are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Exposed Qwen Code 0 sidecar as a first-class PWA sandbox recipe (`qwen-code-0`) after the validated OpenCode/dsh recipes, with runtime-worker image build support, `/v1/health` endpoint discovery, model discovery, session resume, and Streamable HTTP Team MCP tools.
+- Added a companion runtime-worker image builder that packages the reviewed Qwen Code 0 daemon launcher and SHE runtime sidecar into `she-agent-qwen-code-0:<version>` with verifiable `she.agent.*` provenance labels.
+- Routed `qwen-code-0` through the reviewed Qwen 0.x model-proxy provider config writer and treated egress-proxy as a managed host-credential boundary.
+
 ### Fixed
 
 - Fixed runtime P0 findings found by real-Docker E2E: long prompt streams no longer inherit the 60-second control-request timeout; OpenCode Unix-socket transport streams NDJSON instead of buffering Team MCP round-trips; Qwen advertises host-mediated tools only after MCP registration succeeds; runtime model overrides are applied before each prompt turn; dsh persists non-secret session metadata and resumes after ACP/sidecar restarts; local Team MCP endpoints require per-sidecar bearer tokens.
+- Fixed the Agent diagnostics model selector falsely instructing every runtime to configure OpenCode provider/auth when model discovery is unavailable; the hint now reflects the runtime diagnosis.
 - Fixed OpenCode Team MCP visibility by registering the sidecar Team MCP server before session creation with `codemode:false`, and fixed Qwen daemon MCP registration by supplying the ACP client id, using Streamable HTTP `httpUrl`, and answering MCP prompt/resource capability probes.
 - Fixed companion-managed connector restart loops on `EADDRINUSE` in companion 0.8.10: before spawning, companion now probes the connector status endpoint, reclaims a stale same-connector process holding the loopback port, and fails closed with a clear conflict when another connector or process owns the port. This prevents repeated 2-second restarts when an orphaned DingTalk gateway still listens on `127.0.0.1:9190`.
 

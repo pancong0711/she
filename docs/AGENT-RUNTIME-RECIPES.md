@@ -102,6 +102,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 | OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | Chat/Task routable + model discovery + session resume |
 | dsh | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（headless one-shot；无原生 session resume） |
 | **dsh + Web Service（Secretary/Worker 推荐）** | `@deepseek-ai/dsh` + `dsh-web-service@0.8.1` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（HTTP + SSE；cancel/resume/model discovery；创建时同装 pnpm 与 web profile） |
+| **Qwen Code 0（sidecar / Team MCP）** | `@qwen-code/qwen-code` | `0.29.5` | `qwen` | Chat/Task routable（runtime sidecar；model discovery/session resume/cancel；Team MCP `tool_search`/`tool_call` bridge） |
 | Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
 | Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
 | Kimi Code | `@moonshot-ai/kimi-code` | `2.8.1` | `kimi` | install-only |
@@ -109,7 +110,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 | ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
 
 > `install-only` 表示只完成 npm 安装与二进制验证，**不等于**进入 SHE Agent Registry。
-> 目前 OpenCode 使用 HTTP runtime；Qwen Code 使用 command runtime（headless stream-json + session resume）；dsh 保留 command runtime（headless one-shot），并新增 `dsh + Web Service` HTTP runtime 作为 secretary/worker 推荐 recipe。其他 agent 的 Chat/Task adapter 仍需单独实现。
+> 目前 OpenCode、Qwen Code 0 sidecar 和 `dsh + Web Service` 使用 HTTP runtime；旧 Qwen Code command runtime 使用 broker exec（headless stream-json + session resume）；dsh 保留 command runtime（headless one-shot）。PWA 中已验证的 OpenCode、dsh、dsh-web recipe 排在前面，Qwen Code 0 紧随其后；Qwen Code 1.0 preview 尚未接入。其他 agent 的 Chat/Task adapter 仍需单独实现。
 
 安装命令只在容器内执行，并写入可写 bind mount：
 

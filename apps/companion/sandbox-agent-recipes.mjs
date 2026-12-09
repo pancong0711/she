@@ -99,6 +99,8 @@ function recipe(input) {
     },
     imageBuildNetwork: input.imageBuildNetwork ?? ['npm registry'],
     ...(input.imageBuildWarning === undefined ? {} : { imageBuildWarning: input.imageBuildWarning }),
+    imageBuildMode: input.imageBuildMode ?? 'package',
+    ...(input.imageBuildBaseImage === undefined ? {} : { imageBuildBaseImage: input.imageBuildBaseImage }),
     exampleCommand: input.exampleCommand,
     ...(input.auxiliaryPackages === undefined ? {} : { auxiliaryPackages: input.auxiliaryPackages }),
     ...(input.dshPlugins === undefined ? {} : { dshPlugins: input.dshPlugins }),
@@ -191,6 +193,39 @@ export const SANDBOX_AGENT_RECIPES = [
     imageBuildNetwork: ['npm registry'],
     timeoutMs: 900_000,
     exampleCommand: 'dsh --version',
+  }),
+  recipe({
+    id: 'qwen-code-0',
+    label: 'Qwen Code 0（sidecar / Team MCP）',
+    description: 'Qwen Code 0.x daemon + SHE runtime sidecar：支持 model discovery、session resume、Team MCP tools 和 model-proxy。',
+    packageName: '@qwen-code/qwen-code',
+    version: '0.29.5',
+    binary: 'qwen',
+    image: 'she-qwen-code0-worker:0.1.0',
+    networkMode: 'egress',
+    requirements: ['Node.js >= 22', '可用 npm registry（构建 worker 镜像时）', 'Qwen provider 由 sandbox-native auth 或 model-proxy capability 提供'],
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
+    notes: [
+      '这是 SHE runtime sidecar 版本，不是旧的 qwen-code command runtime。',
+      'worker 镜像启动 Qwen daemon 与 she-agent-runtime sidecar；SHE 通过 HTTP/UDS runtime 协议调用。',
+      'Team tools 通过 Streamable HTTP MCP + tool_search/tool_call deferred bridge 暴露。',
+      'model-proxy / egress-proxy 下由 broker 写入非 secret Qwen provider 配置，真实 key 不进入 sandbox。',
+    ],
+    capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
+    knownVersions: ['0.29.5'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Uses the reviewed Qwen 0.x provider writer; the worker image starts the Qwen daemon and SHE runtime sidecar together.' },
+    smokeArgs: ['--version'],
+    runtime: {
+      kind: 'qwen-code-0',
+      mode: 'http',
+      containerPort: 4102,
+      healthPath: '/v1/health',
+      command: ['she-qwen-code0-start'],
+    },
+    imageBuildMode: 'runtime-worker',
+    imageBuildBaseImage: 'node:24-bookworm',
+    imageBuildNetwork: ['npm registry'],
+    exampleCommand: 'qwen --version',
   }),
   recipe({
     id: 'hermes',
@@ -292,7 +327,7 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
 ]
 
-export function sandboxAgentRecipeCatalog() {  return SANDBOX_AGENT_RECIPES.map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, runtimeStatus, capabilities, knownVersions, install, verify, bootstrap, smoke, modelProxySupport, imageBuildNetwork, imageBuildWarning, runtime, exampleCommand }) => ({
+export function sandboxAgentRecipeCatalog() {  return SANDBOX_AGENT_RECIPES.map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, runtimeStatus, capabilities, knownVersions, install, verify, bootstrap, smoke, modelProxySupport, imageBuildNetwork, imageBuildWarning, imageBuildMode, imageBuildBaseImage, runtime, exampleCommand }) => ({
     schema,
     id,
     label,
@@ -314,6 +349,8 @@ export function sandboxAgentRecipeCatalog() {  return SANDBOX_AGENT_RECIPES.map(
     modelProxySupport,
     imageBuildNetwork,
     ...(imageBuildWarning === undefined ? {} : { imageBuildWarning }),
+    imageBuildMode,
+    ...(imageBuildBaseImage === undefined ? {} : { imageBuildBaseImage }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(exampleCommand === undefined ? {} : { exampleCommand }),
   }))

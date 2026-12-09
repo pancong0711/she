@@ -12,12 +12,8 @@ trap 'rm -rf "$CONTEXT"' EXIT
 cd "$ROOT"
 pnpm --filter @she/agent-qwen-code build >/dev/null
 mkdir -p "$CONTEXT/sidecar"
-./node_modules/.bin/esbuild packages/adapters/agent-qwen-code/src/bin.ts \
-  --bundle \
-  --platform=node \
-  --format=esm \
-  --target=node22 \
-  --outfile="$CONTEXT/sidecar/qwen-code0-sidecar.mjs" >/dev/null
+SHE_QWEN_CODE0_SIDECAR_ASSET="$CONTEXT/sidecar/qwen-code0-sidecar.mjs" \
+  bash scripts/build-qwen-code0-runtime-asset.sh >/dev/null
 
 cat > "$CONTEXT/sidecar/she-qwen-code0-start" <<'SCRIPT'
 #!/bin/sh
@@ -49,9 +45,20 @@ RUN npm install -g --registry ${NPM_REGISTRY} --no-fund --no-audit @qwen-code/qw
 
 COPY sidecar/qwen-code0-sidecar.mjs /opt/she/qwen-code0/qwen-code0-sidecar.mjs
 COPY sidecar/she-qwen-code0-start /usr/local/bin/she-qwen-code0-start
-RUN chmod 0755 /usr/local/bin/she-qwen-code0-start \\
+RUN chmod 0755 /opt/she/qwen-code0/qwen-code0-sidecar.mjs /usr/local/bin/she-qwen-code0-start \\
  && (userdel -r node 2>/dev/null || true) \\
  && useradd --create-home --uid 1000 agent
+
+LABEL she.agent.id="qwen-code-0"
+LABEL she.agent.version="${QWEN_VERSION}"
+LABEL she.agent.binary="qwen"
+LABEL she.agent.package="@qwen-code/qwen-code"
+LABEL she.agent.runtime="qwen-code-0"
+LABEL she.agent.model-proxy="managed-config"
+LABEL she.agent.model-proxy-compatible="true"
+LABEL she.agent.build-schema="1"
+LABEL she.agent.base-image="${BASE_IMAGE}"
+LABEL she.agent.command="she-qwen-code0-start"
 
 ENV HOME=/home/agent
 ENV QWEN_DAEMON_URL=http://127.0.0.1:4170

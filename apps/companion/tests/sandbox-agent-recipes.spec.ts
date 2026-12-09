@@ -5,7 +5,7 @@ import { SANDBOX_AGENT_RECIPES, sandboxAgentRecipeCatalog } from '../sandbox-age
 
 describe('sandbox agent recipes', () => {
   it('provides pinned recipes for the supported agents', () => {
-    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'dsh-web', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'zcode'])
+    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'dsh-web', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'qwen-code-0', 'zcode'])
     for (const item of SANDBOX_AGENT_RECIPES) {
       expect(item.packageName).not.toContain('latest')
       expect(item.version).toMatch(/^\d+\.\d+\.\d+/)
@@ -55,12 +55,20 @@ describe('sandbox agent recipes', () => {
       capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: true },
       runtime: { kind: 'qwen-code', mode: 'command' },
     })
+    expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'qwen-code-0')).toMatchObject({
+      capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
+      runtime: { kind: 'qwen-code-0', mode: 'http', containerPort: 4102, healthPath: '/v1/health', command: ['she-qwen-code0-start'] },
+      imageBuildMode: 'runtime-worker',
+      imageBuildBaseImage: 'node:24-bookworm',
+      modelProxySupport: { mode: 'managed-config' },
+    })
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'zcode')?.runtimeStatus).toBe('bridge-only')
+    expect(SANDBOX_AGENT_RECIPES.slice(0, 4).map(item => item.id)).toEqual(['opencode', 'dsh', 'dsh-web', 'qwen-code-0'])
   })
 
   it('only exposes immutable catalog data', () => {
     const catalog = sandboxAgentRecipeCatalog()
-    expect(catalog).toHaveLength(8)
+    expect(catalog).toHaveLength(9)
     expect(catalog.find(item => item.id === 'opencode')?.knownVersions).toContain('2.4.2')
     expect(JSON.stringify(catalog)).not.toContain('password')
   })

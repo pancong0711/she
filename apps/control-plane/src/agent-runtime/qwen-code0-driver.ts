@@ -56,7 +56,7 @@ export class QwenCode0SidecarSandboxDriver implements SandboxAgentRuntimeDriver 
   }
 
   classify(context: SandboxDriverContext): AgentRuntimeClassification {
-    if (context.sandbox.networkMode === 'model-proxy') {
+    if (context.sandbox.networkMode === 'model-proxy' || context.sandbox.networkMode === 'egress-proxy') {
       return {
         runtimeClass: 'managed',
         authMode: 'host-model-proxy',
