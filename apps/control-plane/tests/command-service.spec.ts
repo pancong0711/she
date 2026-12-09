@@ -10,6 +10,7 @@ import {
   TaskService,
 } from '@she/control'
 import type { GatewayCommandInvocation, GatewayMessageEvent } from '@she/protocol'
+import { TopicManagementError } from '@she/control'
 import { SheCommandService, resolveControlPlaneConfig } from '@she/control-plane'
 
 function createCommand(text: string, requestId = 'req-1'): GatewayCommandInvocation {
@@ -145,6 +146,7 @@ describe('SheCommandService', () => {
       requests: new InMemoryTaskRequestStore(),
       events,
     })
+    const remembered: Array<{ topicId: string; agentId?: string }> = []
     const service = new SheCommandService({
       commands,
       tasks,
@@ -154,11 +156,74 @@ describe('SheCommandService', () => {
         agentId: 'sandbox:sbx-secretary:dsh',
         routeId: 'connector:feishu-owner',
       }),
+      rememberCommandTask: async (_command, result) => {
+        remembered.push({
+          topicId: result.topicId,
+          ...(result.agentId === undefined ? {} : { agentId: result.agentId }),
+        })
+      },
     })
     const submitted = await service.command(createCommand('/submit connector-bound task', 'req-connector-submit'))
     expect(submitted.accepted).toBe(true)
     expect(await tasks.get(submitted.taskId!)).toMatchObject({
       agentId: 'sandbox:sbx-secretary:dsh',
+    })
+    expect(remembered).toEqual([{
+      topicId: submitted.topicId,
+      agentId: 'sandbox:sbx-secretary:dsh',
+    }])
+  })
+
+  it('switches the active Agent and optionally creates a new session through /agent', async () => {
+    const clock = new SystemClock()
+    const events = new InMemoryEventStore()
+    const tasks = new InMemoryTaskRepository()
+    const commands = new TaskService({
+      clock,
+      ids: new SequentialIdGenerator(),
+      topics: new InMemoryTopicRepository(),
+      tasks,
+      artifacts: new InMemoryArtifactRepository(),
+      requests: new InMemoryTaskRequestStore(),
+      events,
+    })
+    const calls: Array<{ agentId: string; newSession: boolean }> = []
+    const service = new SheCommandService({
+      commands,
+      tasks,
+      events,
+      clock,
+      switchConversationAgent: async (_command, input) => {
+        calls.push(input)
+        return {
+          agentId: input.agentId,
+          topicId: 'topic-1',
+          ...(input.newSession ? { sessionId: 'session-new' } : {}),
+        }
+      },
+    })
+    const switched = await service.command(createCommand('/agent sandbox:b:opencode', 'req-agent'))
+    expect(switched.accepted).toBe(true)
+    expect(calls.at(-1)).toEqual({ agentId: 'sandbox:b:opencode', newSession: false })
+    const fresh = await service.command(createCommand('/agent new sandbox:c:opencode', 'req-agent-new'))
+    expect(fresh.accepted).toBe(true)
+    expect(calls.at(-1)).toEqual({ agentId: 'sandbox:c:opencode', newSession: true })
+    expect(fresh.commandResult?.renderIntents[0]).toMatchObject({
+      kind: 'text',
+      text: expect.stringContaining('session-new'),
+    })
+    const rejecting = new SheCommandService({
+      commands,
+      tasks,
+      events,
+      clock,
+      switchConversationAgent: async () => { throw new TopicManagementError('conflict', 'agent unavailable') },
+    })
+    const failed = await rejecting.command(createCommand('/agent missing', 'req-agent-fail'))
+    expect(failed.accepted).toBe(false)
+    expect(failed.commandResult?.renderIntents[0]).toMatchObject({
+      kind: 'text',
+      text: expect.stringContaining('agent unavailable'),
     })
   })
 
@@ -214,6 +279,42 @@ describe('SheCommandService', () => {
     expect(selected.at(-1)).toEqual({ routeId: 'openai-main', providerId: 'she-proxy-openai-main', modelId: 'gpt-5.1', effort: 'high' })
   })
 
+
+  it('lists and sets another Agent model through /model agent', async () => {
+    const { service, tasks } = createService()
+    const selected: Array<{ agentId: string; providerId: string; modelId: string }> = []
+    const withModels = new SheCommandService({
+      commands: (service as unknown as { deps: { commands: TaskService } }).deps.commands,
+      tasks,
+      events: new InMemoryEventStore(),
+      clock: new SystemClock(),
+      resolveAgentModelCatalog: async (_command, agentId) => agentId === 'agent-b'
+        ? {
+            agentId,
+            current: { providerId: 'openai', modelId: 'gpt-a' },
+            models: [{ providerId: 'openai', modelId: 'gpt-a' }, { providerId: 'openai', modelId: 'gpt-b' }],
+            supportsLiveSwitch: false,
+            checkedAt: 1,
+          }
+        : undefined,
+      selectAgentModel: async (_command, agentId, model) => {
+        selected.push({ agentId, providerId: model.providerId, modelId: model.modelId })
+        return {
+          agentId,
+          current: model,
+          models: [{ providerId: 'openai', modelId: 'gpt-a' }, { providerId: 'openai', modelId: 'gpt-b' }],
+          supportsLiveSwitch: false,
+          checkedAt: 2,
+        }
+      },
+    })
+    const listed = await withModels.command(createCommand('/model agent agent-b', 'req-agent-model-list'))
+    expect(listed.accepted).toBe(true)
+    expect(listed.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'Agent model · agent-b' })
+    const changed = await withModels.command(createCommand('/model agent agent-b openai/gpt-b', 'req-agent-model-set'))
+    expect(changed.accepted).toBe(true)
+    expect(selected).toEqual([{ agentId: 'agent-b', providerId: 'openai', modelId: 'gpt-b' }])
+  })
 
   it('accepts ordinary messages, deduplicates idempotency keys and routes conversations to topics', async () => {
     const { service, tasks } = createService()

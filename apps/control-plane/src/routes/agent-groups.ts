@@ -9,12 +9,16 @@ import type {
   ArchiveAgentGroupRequest,
   CreateAgentGroupRequest,
   CreateWorkerGrantRequest,
+  AgentModelCatalogView,
+  GroupAgentModelUpdateRequest,
+  GroupAgentModelUpdateResultView,
   UpdateAgentGroupRequest,
   UpdateWorkerGrantRequest,
   WorkerDataPolicyView,
   WorkerGrantView,
 } from '@she/protocol'
 import { domainErrorToHttp } from '../http/errors.js'
+import { isGroupAgentModelUpdateRequest } from '../http/validation.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
 
@@ -33,6 +37,8 @@ export interface AgentGroupRouteHandlers {
   createWorkerGrant(input: CreateWorkerGrantRequest): Promise<WorkerGrantView>
   updateWorkerGrant(grantId: string, input: UpdateWorkerGrantRequest): Promise<WorkerGrantView>
   revokeWorkerGrant(grantId: string): Promise<WorkerGrantView>
+  listAgentModels?(groupId: string): Promise<readonly AgentModelCatalogView[]>
+  updateAgentModels?(groupId: string, input: GroupAgentModelUpdateRequest): Promise<GroupAgentModelUpdateResultView>
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -230,6 +236,36 @@ export async function handleAgentGroupRoutes(
       return true
     }
     jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+    return true
+  }
+
+  const groupModelsMatch = /^\/v1\/agent-groups\/([^/]+)\/agents\/models$/.exec(url.pathname)
+  if (request.method === 'GET' && groupModelsMatch !== null) {
+    if (handlers?.listAgentModels === undefined) { notConfigured(); return true }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.listAgentModels(decodeURIComponent(groupModelsMatch[1] ?? ''))))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const groupModelMatch = /^\/v1\/agent-groups\/([^/]+)\/agents\/model$/.exec(url.pathname)
+  if (request.method === 'PATCH' && groupModelMatch !== null) {
+    if (handlers?.updateAgentModels === undefined) { notConfigured(); return true }
+    const body = await readJson()
+    if (!isGroupAgentModelUpdateRequest(body)) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid group agent model request')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.updateAgentModels(
+        decodeURIComponent(groupModelMatch[1] ?? ''),
+        body,
+      )))
+    } catch (error) {
+      writeError(error)
+    }
     return true
   }
 

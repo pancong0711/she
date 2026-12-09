@@ -52,6 +52,12 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly communications?: CommunicationRepository
   /** Optional per-agent serialization shared with inbox delivery. */
   readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
+  /** Effective per-Agent concurrency used for cross-process claim checks. */
+  readonly agentConcurrencyLimit?: (agentId: string) => Promise<number> | number
+  /** Reserve an Agent turn slot before claiming a task. */
+  readonly reserveAgentSlot?: (task: Task) => Promise<boolean> | boolean
+  /** Release the Agent turn slot after a task settles. */
+  readonly releaseAgentSlot?: (task: Task) => Promise<void> | void
   /** Called after a terminal task report is durable; failures must not change task state. */
   readonly onTaskTerminal?: (task: Task) => Promise<void>
 }
@@ -117,7 +123,12 @@ export class TaskRunner {
    * Returns `undefined` when there is no claimable task.
    */
   async runNext(input: RunNextInput): Promise<RunNextResult | undefined> {
-    const claimed = await this.queue.claimNext(input)
+    const claimed = await this.queue.claimNext({
+      ...input,
+      ...(this.deps.agentConcurrencyLimit === undefined ? {} : { agentConcurrencyLimit: this.deps.agentConcurrencyLimit }),
+      ...(this.deps.reserveAgentSlot === undefined ? {} : { reserveAgentSlot: this.deps.reserveAgentSlot }),
+      ...(this.deps.releaseAgentSlot === undefined ? {} : { releaseAgentSlot: this.deps.releaseAgentSlot }),
+    })
     if (claimed === undefined) return undefined
     input.onClaim?.(claimed.task)
 
@@ -254,6 +265,7 @@ export class TaskRunner {
       } catch {
         // Recovery will reclaim an orphaned lease if the owner was lost.
       }
+      await Promise.resolve(this.deps.releaseAgentSlot?.(claimed.task)).catch(() => undefined)
       if (final !== undefined && TASK_TERMINAL_STATUSES.has(final.task.status) && final.task.status !== 'needs_attention') {
         await this.deps.requests.delete(final.task.id).catch(() => undefined)
       }

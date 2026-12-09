@@ -64,8 +64,14 @@ export interface ConnectorInstanceView {
   readonly id: string
   readonly channel: string
   readonly label: string
-  /** Dedicated SHE Agent bound to this connector. */
+  /** AgentGroup owned by this connector's user. */
+  readonly groupId?: string
+  /** Initial Agent used before a ConversationRoute exists. */
+  readonly defaultAgentId?: string
+  /** Legacy alias for defaultAgentId. */
   readonly agentId?: string
+  /** Optional external actor allowed to manage this connector's group. */
+  readonly ownerActorId?: string
   readonly statusEndpoint?: string
   readonly processMode?: 'companion-managed' | 'external'
   readonly envFile?: string

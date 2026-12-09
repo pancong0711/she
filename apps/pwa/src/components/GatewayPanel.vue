@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
+  loadAgentGroups,
   loadAgentRegistry,
   loadConnectorDefaults,
   loadConnectorEnv,
@@ -16,6 +17,7 @@ import {
   startConnector,
   stopConnector,
   streamJobEvents,
+  type AgentGroupView,
   type AgentInstanceView,
   type ConnectorInstanceView,
   type ConnectorStatusView,
@@ -40,6 +42,8 @@ interface EditableConnector {
   id: string
   channel: ConnectorChannel
   label: string
+  groupId: string
+  /** Initial/default Agent for conversations without an active route. */
   agentId: string
   statusEndpoint: string
   processMode: 'companion-managed' | 'external'
@@ -71,6 +75,7 @@ const controlPlaneHealth = ref<GatewayHealth | null>(null)
 const controlPlaneReachable = ref(false)
 const controlPlaneError = ref('')
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
+const agentGroups = ref<readonly AgentGroupView[]>([])
 const connectors = ref<readonly ConnectorInstanceView[]>([])
 const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
 const feishu4dshConnector = ref<Feishu4dshConnectorStatus | null>(null)
@@ -93,10 +98,7 @@ const controlCapabilities = computed(() => controlPlaneHealth.value?.capabilitie
 
 const healthyAgents = computed(() => agentRegistry.value.filter(agent => agent.enabled))
 const connectorAgentOptions = computed(() => {
-  const secretaryAgents = healthyAgents.value.filter(agent =>
-    agent.agentRole === undefined || agent.agentRole === 'secretary',
-  )
-  const byId = new Map(secretaryAgents.map(agent => [agent.id, agent]))
+  const byId = new Map(healthyAgents.value.map(agent => [agent.id, agent]))
   for (const connector of editableConnectors.value) {
     const agentId = connector.agentId.trim()
     if (agentId === '' || byId.has(agentId)) continue
@@ -108,18 +110,6 @@ const connectorAgentOptions = computed(() => {
 
 function connectorPersisted(connectorId: string): boolean {
   return connectors.value.some(connector => connector.id === connectorId)
-}
-
-function connectorAgentLocked(connectorId: string): boolean {
-  const persisted = connectors.value.find(connector => connector.id === connectorId)
-  return persisted?.agentId !== undefined && persisted.agentId.trim() !== ''
-}
-
-function connectorAgentUsedByAnotherConnector(agentId: string, index: number): boolean {
-  if (agentId === '') return false
-  return editableConnectors.value.some((connector, current) =>
-    current !== index && connector.agentId.trim() === agentId,
-  )
 }
 
 function connectorAgentLabel(agentId: string): string {
@@ -164,7 +154,8 @@ function editableFromView(connector: ConnectorInstanceView): EditableConnector {
     id: connector.id,
     channel,
     label: connector.label,
-    agentId: connector.agentId ?? '',
+    groupId: connector.groupId ?? '',
+    agentId: connector.defaultAgentId ?? connector.agentId ?? '',
     statusEndpoint: connector.statusEndpoint ?? '',
     processMode: connector.processMode ?? 'external',
     envFile: connector.envFile ?? '',
@@ -231,9 +222,10 @@ async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<R
 
 async function refresh(): Promise<void> {
   loading.value = true
-  const [gatewayResult, agentsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
+  const [gatewayResult, agentsResult, groupsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
     loadGatewayHealth(),
     loadAgentRegistry(),
+    loadAgentGroups(),
     loadConnectors(),
     loadConnectorStatuses(),
     loadFeishu4dshConnectorStatus(),
@@ -249,6 +241,7 @@ async function refresh(): Promise<void> {
     controlPlaneError.value = gatewayResult.reason instanceof Error ? gatewayResult.reason.message : String(gatewayResult.reason)
   }
   agentRegistry.value = agentsResult.status === 'fulfilled' ? agentsResult.value : []
+  agentGroups.value = groupsResult.status === 'fulfilled' ? groupsResult.value.filter(group => group.enabled) : []
   connectors.value = connectorsResult.status === 'fulfilled' ? connectorsResult.value.connectors : []
   connectorStatuses.value = connectorStatusesResult.status === 'fulfilled' ? connectorStatusesResult.value.connectors : []
   feishu4dshConnector.value = feishu4dshConnectorResult.status === 'fulfilled' ? feishu4dshConnectorResult.value : null
@@ -365,6 +358,7 @@ function defaultDraft(channel: ConnectorChannel, defaults: ConnectorSetupDefault
     id: defaults.connectorId,
     channel,
     label: defaults.label,
+    groupId: '',
     agentId: '',
     statusEndpoint: defaults.statusEndpoint,
     processMode: defaults.processMode,
@@ -440,16 +434,10 @@ function normalizedDrafts(): EditableConnector[] {
   const envRoot = connectorDefaults.value?.envRoot
   if (envRoot === undefined || envRoot === '') throw new Error('connector env root unavailable; refresh the page first')
   const rows = normalizeConnectorDrafts(editableConnectors.value, { envRoot })
-  const usedAgents = new Set<string>()
   for (const row of rows) {
-    const agentId = row.agentId.trim()
-    if (agentId === '') {
-      throw new Error(`Connector ${row.id} 尚未绑定 Secretary Agent。请先选择一个已注册的 sandbox Agent。`)
+    if (row.agentId.trim() === '') {
+      throw new Error(`Connector ${row.id} 尚未配置默认 Agent。请选择一个已注册的 sandbox Agent。`)
     }
-    if (usedAgents.has(agentId)) {
-      throw new Error(`Agent ${agentId} 已被另一个 Connector 绑定；一个 Agent 只能服务一个 Bot。`)
-    }
-    usedAgents.add(agentId)
   }
   editableConnectors.value = rows
   return rows
@@ -462,7 +450,8 @@ function registryFromDrafts(rows: readonly EditableConnector[]): ConnectorRegist
       id: connector.id.trim(),
       channel: connector.channel.trim(),
       label: connector.label.trim() || connector.id.trim(),
-      agentId: connector.agentId.trim(),
+      ...(connector.groupId.trim() === '' ? {} : { groupId: connector.groupId.trim() }),
+      defaultAgentId: connector.agentId.trim(),
       ...(connector.statusEndpoint.trim() === '' ? {} : { statusEndpoint: connector.statusEndpoint.trim() }),
       processMode: connector.processMode,
       ...(connector.envFile.trim() === '' ? {} : { envFile: connector.envFile.trim() }),
@@ -580,7 +569,7 @@ async function saveAndStart(index: number): Promise<void> {
     const rows = normalizedDrafts()
     const row = rows[index]
     if (row === undefined) throw new Error('connector row no longer exists')
-    if (row.agentId.trim() === '') throw new Error(`Connector ${row.id} 尚未绑定 Secretary Agent，已取消启动。`)
+    if (row.agentId.trim() === '') throw new Error(`Connector ${row.id} 尚未配置默认 Agent，已取消启动。`)
     await persistRegistry(rows)
     await writeEnvIfNeeded(index)
     const writtenEnv = await loadConnectorEnv(row.id)
@@ -607,7 +596,7 @@ async function startConnectorProcess(id: string): Promise<void> {
   try {
     const current = connectors.value.find(connector => connector.id === id)
     if (current?.agentId === undefined || current.agentId.trim() === '') {
-      throw new Error(`Connector ${id} 尚未绑定 Secretary Agent，无法启动。请先在 Connector 表单中选择 Agent。`)
+      throw new Error(`Connector ${id} 尚未配置默认 Agent，无法启动。请先在 Connector 表单中选择默认 Agent。`)
     }
     await startConnector(id)
     connectorsMessage.value = `Connector ${id} 已启动。`
@@ -628,7 +617,7 @@ async function restartConnectorProcess(id: string): Promise<void> {
   try {
     const current = connectors.value.find(connector => connector.id === id)
     if (current?.agentId === undefined || current.agentId.trim() === '') {
-      throw new Error(`Connector ${id} 尚未绑定 Secretary Agent，无法重启。`)
+      throw new Error(`Connector ${id} 尚未配置默认 Agent，无法重启。`)
     }
     const env = await loadConnectorEnv(id)
     if (!env.exists || env.credentialsConfigured !== true) {
@@ -678,9 +667,9 @@ onBeforeUnmount(() => {
       <div class="section-head">
         <div>
           <p class="eyebrow">GATEWAY / CONNECTIONS</p>
-          <h2>飞书 / 钉钉连接与 Secretary Agent</h2>
+          <h2>飞书 / 钉钉连接与 Agent Group</h2>
           <p class="muted">
-            每个 Connector（飞书 App 或钉钉机器人）必须绑定一个专用的 Secretary Agent。推荐关系：一个 Bot ↔ 一个用户 ↔ 一个 Agent。
+            每个 Connector 归属一个人类用户的 Agent Group，并配置一个默认 Agent。实际会话由 SHE ConversationRoute 动态路由。
             配置完成后，平台消息由该 Agent 执行，SHE 不把平台用户身份传给 Agent。
           </p>
         </div>
@@ -701,7 +690,7 @@ onBeforeUnmount(() => {
         <div class="section-head">
           <div>
             <h2>Connector 实例</h2>
-            <p class="muted">一个飞书 App 或钉钉机器人对应一个 Connector 进程，并必须绑定一个专用 Secretary Agent。一个 Agent 不能同时绑定多个 Bot。</p>
+            <p class="muted">一个飞书 App 或钉钉机器人对应一个 Connector 进程。Connector 不再永久拥有 Agent；Group 和 ConversationRoute 才定义 Agent 的访问边界。</p>
           </div>
           <div class="job-actions">
             <span class="pill pill-muted">{{ connectors.length }} registered</span>
@@ -779,21 +768,24 @@ onBeforeUnmount(() => {
               <input v-model="connector.label" :placeholder="connector.channel === 'dingtalk' ? '钉钉 Connector' : '飞书 Connector'" />
             </label>
             <label>
-              Secretary Agent
-              <select v-model="connector.agentId" :disabled="connectorAgentLocked(connector.id)">
-                <option value="" disabled>选择已注册的 sandbox Secretary Agent</option>
-                <option
-                  v-for="agent in connectorAgentOptions"
-                  :key="agent.id"
-                  :value="agent.id"
-                  :disabled="connectorAgentUsedByAnotherConnector(agent.id, index)"
-                >
-                  {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }}
-                  {{ connectorAgentUsedByAnotherConnector(agent.id, index) ? '（已绑定其他 Bot）' : '' }}
+              Agent Group
+              <select v-model="connector.groupId">
+                <option value="">未关联 Group（legacy）</option>
+                <option v-for="group in agentGroups" :key="group.id" :value="group.id">
+                  {{ group.name }} · {{ group.kind }} · {{ group.id }}
                 </option>
               </select>
-              <small v-if="connectorAgentLocked(connector.id)" class="muted small-note">
-                Agent 在 Connector 创建时固定；暂不支持普通编辑切换 Agent。
+            </label>
+            <label>
+              默认 Agent
+              <select v-model="connector.agentId">
+                <option value="" disabled>选择已注册的 sandbox Agent</option>
+                <option v-for="agent in connectorAgentOptions" :key="agent.id" :value="agent.id">
+                  {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }}
+                </option>
+              </select>
+              <small class="muted small-note">
+                仅用于 conversation 尚无 active route 时；后续可通过 `/agent` 动态切换。
               </small>
             </label>
             <template v-if="connector.channel === 'feishu'">
@@ -899,7 +891,8 @@ onBeforeUnmount(() => {
           </details>
 
           <div class="health-grid compact-health">
-            <div><span>Secretary Agent</span><b :class="connector.agentId.trim() ? '' : 'error-text'">{{ connectorAgentLabel(connector.agentId) }}</b></div>
+            <div><span>Group</span><b>{{ connector.groupId.trim() || 'legacy' }}</b></div>
+            <div><span>默认 Agent</span><b :class="connector.agentId.trim() ? '' : 'error-text'">{{ connectorAgentLabel(connector.agentId) }}</b></div>
             <div><span>status endpoint</span><b class="path-text">{{ connector.statusEndpoint || '-' }}</b></div>
             <div><span>env file</span><b class="path-text">{{ connector.envFile || '-' }}</b></div>
             <div><span>pid</span><b>{{ connectorStatusFor(connector.id)?.process?.pid ?? '-' }}</b></div>

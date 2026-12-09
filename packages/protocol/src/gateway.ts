@@ -480,6 +480,10 @@ export interface GatewayTaskSnapshot {
   readonly sandboxName?: string
   readonly scheduleId?: string
   readonly parentTaskId?: string
+  /** Root task of this task tree. */
+  readonly rootTaskId?: string
+  /** Agent coordinating this task tree. */
+  readonly coordinatorAgentId?: string
   /** WorkerGroup selected for this task, when routing used a group. */
   readonly targetGroupId?: string
   /** TeamGroup that owns a delegated child task. */

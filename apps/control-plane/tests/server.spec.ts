@@ -176,6 +176,26 @@ async function harness() {
       }
     },
   }
+  let teamLeadGrant = {
+    id: 'lead-1',
+    schema: 1 as const,
+    scope: { kind: 'team' as const, teamGroupId: 'team-1' },
+    leaderAgentId: 'sandbox:sbx-1:opencode',
+    permissions: ['team.delegate_task' as const],
+    maxDelegationDepth: 1,
+    maxFanout: 3,
+    createdBy: 'owner',
+    createdAt: 1_700_000_000_000,
+  }
+  let conversationRoute = {
+    connectorId: 'feishu-owner',
+    conversationKey: 'feishu:chat-1',
+    topicId: 'topic-1',
+    activeAgentId: 'sandbox:sbx-1:opencode',
+    activeAgentSessionId: 'session-1',
+    selectedBy: { kind: 'user' as const, id: 'owner' },
+    updatedAt: 1_700_000_000_000,
+  }
   const server = new ControlPlaneServer({
     socketPath,
     token: 'test-token',
@@ -183,6 +203,48 @@ async function harness() {
     capabilities: makeCapabilitySet(['text.inbound', 'text.outbound']),
     handlers,
     topics,
+    teamLeadGrants: {
+      async list(query) {
+        return query.teamGroupId === 'team-1' || query.rootTaskId === undefined ? [teamLeadGrant] : []
+      },
+      async create(input, actorId) {
+        teamLeadGrant = {
+          ...teamLeadGrant,
+          id: 'lead-created',
+          scope: input.scope,
+          leaderAgentId: input.leaderAgentId,
+          permissions: input.permissions ?? teamLeadGrant.permissions,
+          createdBy: actorId,
+        }
+        return teamLeadGrant
+      },
+      async revoke(grantId) {
+        teamLeadGrant = { ...teamLeadGrant, id: grantId, revokedAt: 1_700_000_000_100 }
+        return teamLeadGrant
+      },
+    },
+    conversationRoutes: {
+      async getConversationRoute(connectorId, conversationKey) {
+        return connectorId === conversationRoute.connectorId && conversationKey === conversationRoute.conversationKey
+          ? conversationRoute
+          : undefined
+      },
+      async putConversationRoute(connectorId, conversationKey, input) {
+        conversationRoute = {
+          ...conversationRoute,
+          ...(connectorId === undefined ? {} : { connectorId }),
+          conversationKey,
+          ...(input.topicId === undefined ? {} : { topicId: input.topicId }),
+          activeAgentId: input.agentId,
+          ...(input.agentSessionId === null || input.agentSessionId === undefined
+            ? {}
+            : { activeAgentSessionId: input.agentSessionId }),
+          selectedBy: input.selectedBy ?? { kind: 'user' as const },
+          updatedAt: 1_700_000_000_100,
+        }
+        return conversationRoute
+      },
+    },
     agentTasks: {
       async listAgents() {
         return [{
@@ -218,6 +280,41 @@ async function harness() {
           checks: [{ id: 'endpoint', status: 'ok' as const, label: 'OpenCode endpoint is reachable' }],
           checkedAt: 1_700_000_000_000,
         }
+      },
+      async getAgentModels(agentId: string) {
+        return {
+          agentId,
+          current: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' },
+          models: [{ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' }],
+          supportsLiveSwitch: false,
+          checkedAt: 1_700_000_000_000,
+        }
+      },
+      async setAgentModel(agentId: string, input: import('@she/protocol').SetAgentModelRequest) {
+        return {
+          agentId,
+          ...(input.model === null ? {} : { current: input.model }),
+          models: [{ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' }],
+          supportsLiveSwitch: false,
+          checkedAt: 1_700_000_000_001,
+        }
+      },
+      async getAgentWork(agentId: string) {
+        return {
+          agentId,
+          configuredConcurrency: 4,
+          effectiveConcurrency: 4,
+          running: [],
+          queued: [{
+            taskId: 'task-queued', topicId: 'topic-1', status: 'queued', agentId,
+            title: 'queued task', queuePosition: 1, createdAt: 1_700_000_000_000,
+          }],
+          recent: [],
+          updatedAt: 1_700_000_000_000,
+        }
+      },
+      async listAgentTasks(agentId: string) {
+        return [{ ...GATEWAY_V1_FIXTURES.snapshot.tasks[0]!, agentId }]
       },
       async listTasks() {
         return [GATEWAY_V1_FIXTURES.snapshot.tasks[0]!]
@@ -551,6 +648,35 @@ describe('control-plane gateway.v1 server', () => {
     })
   })
 
+  it('creates, lists and revokes scoped team lead grants', async () => {
+    const { client } = await harness()
+    await expect(client.teamLeadGrants({ teamGroupId: 'team-1' })).resolves.toMatchObject([
+      { id: 'lead-1', leaderAgentId: 'sandbox:sbx-1:opencode' },
+    ])
+    await expect(client.createTeamLeadGrant({
+      scope: { kind: 'team', teamGroupId: 'team-1' },
+      leaderAgentId: 'sandbox:sbx-2:opencode',
+    })).resolves.toMatchObject({ id: 'lead-created', leaderAgentId: 'sandbox:sbx-2:opencode' })
+    await expect(client.revokeTeamLeadGrant('lead-created')).resolves.toMatchObject({
+      id: 'lead-created', revokedAt: 1_700_000_000_100,
+    })
+  })
+
+  it('reads and switches the active Agent route for a conversation', async () => {
+    const { client } = await harness()
+    await expect(client.conversationRoute('feishu-owner', 'feishu:chat-1')).resolves.toMatchObject({
+      connectorId: 'feishu-owner', conversationKey: 'feishu:chat-1', activeAgentId: 'sandbox:sbx-1:opencode',
+    })
+    await expect(client.putConversationRoute('feishu-owner', 'feishu:chat-1', {
+      agentId: 'sandbox:sbx-2:opencode',
+      agentSessionId: null,
+      selectedBy: { kind: 'user', id: 'owner' },
+    })).resolves.toMatchObject({
+      activeAgentId: 'sandbox:sbx-2:opencode', selectedBy: { kind: 'user', id: 'owner' },
+    })
+    await expect(client.conversationRoute('feishu-owner', 'missing')).rejects.toMatchObject({ code: 'not_found' })
+  })
+
   it('writes topics, bindings and sessions through the management API', async () => {
     const { client } = await harness()
     const created = await client.createTopic({ title: 'Created topic', workspaceKey: 'default' })
@@ -587,6 +713,33 @@ describe('control-plane gateway.v1 server', () => {
       task: { taskId: 'task-submitted', agentId: 'sandbox:sbx-1:opencode' },
     })
     expect(await client.agentSessions({ agentId: 'opencode' })).toHaveLength(1)
+  })
+
+  it('reads and updates Agent model catalogs through the unified API', async () => {
+    const { client } = await harness()
+    await expect(client.agentModels('sandbox:sbx-1:opencode')).resolves.toMatchObject({
+      agentId: 'sandbox:sbx-1:opencode',
+      current: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' },
+      supportsLiveSwitch: false,
+    })
+    await expect(client.setAgentModel('sandbox:sbx-1:opencode', {
+      providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash',
+    })).resolves.toMatchObject({
+      agentId: 'sandbox:sbx-1:opencode',
+      current: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' },
+    })
+  })
+
+  it('exposes per-Agent workload and task lists', async () => {
+    const { client } = await harness()
+    await expect(client.agentWork('sandbox:sbx-1:opencode')).resolves.toMatchObject({
+      agentId: 'sandbox:sbx-1:opencode',
+      effectiveConcurrency: 4,
+      queued: [{ taskId: 'task-queued', queuePosition: 1 }],
+    })
+    await expect(client.agentTasks('sandbox:sbx-1:opencode')).resolves.toMatchObject([
+      { agentId: 'sandbox:sbx-1:opencode' },
+    ])
   })
 
   it('updates agent registration preferences and refreshes health', async () => {

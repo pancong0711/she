@@ -1,5 +1,7 @@
 # 设计：Agent2Agent 通信、AgentGroup 与公共 Worker 池
 
+> 兼容说明（2026-12-09）：AgentGroup/WorkerGroup 模型仍有效，但全局 Secretary/Worker 角色限制已移除；见 `docs/FLAT-TEAM-DYNAMIC-COORDINATOR.md`、`docs/FLAT-TEAM-COMPATIBILITY.md`。
+
 > 日期：2026-12-04 ｜ 状态：需求已确认，设计 v0.1，评审后按 Slice 实施
 > 范围：SHE control-plane 内部的 Agent 通信、任务路由、Agent Group 和公共 Worker 池
 > 关联：

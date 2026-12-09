@@ -67,6 +67,10 @@ export interface SubmitTaskInput {
   readonly sandboxName?: string
   readonly scheduleId?: string
   readonly parentTaskId?: string
+  /** Root task of the task tree; defaults to this task for roots and inherits for children. */
+  readonly rootTaskId?: string
+  /** Coordinator of the task tree; defaults to the execution Agent for roots. */
+  readonly coordinatorAgentId?: string
   readonly laneKey?: string
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
   /** Communication message that created this task. */
@@ -193,7 +197,18 @@ export class TaskService {
     const resolvedTeamGroupId = input.teamGroupId?.trim()
     const resolvedCreatedByAgentId = input.createdByAgentId?.trim()
     const resolvedCreatedByAgentSessionId = input.createdByAgentSessionId?.trim()
+    const parentTask = resolvedParentTaskId === undefined || resolvedParentTaskId === ''
+      ? undefined
+      : await this.deps.tasks.get(resolvedParentTaskId)
     const taskId = this.deps.ids.next('task')
+    const resolvedRootTaskId = input.rootTaskId?.trim()
+      || parentTask?.rootTaskId
+      || parentTask?.id
+      || taskId
+    const resolvedCoordinatorAgentId = input.coordinatorAgentId?.trim()
+      || parentTask?.coordinatorAgentId
+      || parentTask?.agentId
+      || resolvedAgentId
     const resolvedLaneKey = input.laneKey?.trim() || resolveTaskLane(topic, {
       taskId,
       ...(resolvedAgentId === undefined || resolvedAgentId === '' ? {} : { agentId: resolvedAgentId }),
@@ -222,6 +237,8 @@ export class TaskService {
       ...(resolvedWorkerGrantId === undefined || resolvedWorkerGrantId === '' ? {} : { workerGrantId: resolvedWorkerGrantId }),
       ...(resolvedScheduleId === undefined || resolvedScheduleId === '' ? {} : { scheduleId: resolvedScheduleId }),
       ...(resolvedParentTaskId === undefined || resolvedParentTaskId === '' ? {} : { parentTaskId: resolvedParentTaskId }),
+      ...(resolvedRootTaskId === undefined || resolvedRootTaskId === '' ? {} : { rootTaskId: resolvedRootTaskId }),
+      ...(resolvedCoordinatorAgentId === undefined || resolvedCoordinatorAgentId === '' ? {} : { coordinatorAgentId: resolvedCoordinatorAgentId }),
       ...(resolvedTeamGroupId === undefined || resolvedTeamGroupId === '' ? {} : { teamGroupId: resolvedTeamGroupId }),
       ...(input.delegationDepth === undefined ? {} : { delegationDepth: input.delegationDepth }),
       laneKey: resolvedLaneKey,

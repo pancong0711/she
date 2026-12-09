@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest'
+import {
+  InMemoryAgentSessionRepository,
+  InMemoryConversationRouteRepository,
+  InMemoryEventStore,
+  InMemoryTopicRepository,
+  SequentialIdGenerator,
+} from '@she/control'
+import type { AgentInstanceView } from '@she/protocol'
+import { ConversationRouteService } from '../src/conversation-route-service.js'
+
+const NOW = 10_000
+
+function agent(id: string, overrides: Partial<AgentInstanceView> = {}): AgentInstanceView {
+  return {
+    id,
+    displayName: id,
+    kind: 'opencode',
+    adapterId: 'opencode',
+    runtime: 'sandbox',
+    health: 'healthy',
+    enabled: true,
+    capabilities: ['agent.prompt'],
+    ...overrides,
+  }
+}
+
+async function harness() {
+  const topics = new InMemoryTopicRepository()
+  const sessions = new InMemoryAgentSessionRepository()
+  const routes = new InMemoryConversationRouteRepository()
+  const events = new InMemoryEventStore()
+  const ids = new SequentialIdGenerator()
+  const agents = new Map<string, AgentInstanceView>([
+    ['agent-a', agent('agent-a')],
+    ['agent-b', agent('agent-b')],
+    ['agent-offline', agent('agent-offline', { enabled: false })],
+  ])
+  const service = new ConversationRouteService({
+    routes,
+    topics,
+    sessions,
+    getAgent: agentId => agents.get(agentId),
+    clock: { now: () => NOW },
+    ids,
+    events,
+  })
+  await topics.save({
+    id: 'topic-1',
+    conversationKey: 'chat-1',
+    displayNo: '1',
+    title: 'Topic',
+    workspaceKey: 'default',
+    status: 'active',
+    activeTaskId: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    lastActiveAt: NOW,
+  })
+  await sessions.save({
+    id: 'session-a',
+    topicId: 'topic-1',
+    agentId: 'agent-a',
+    adapterId: 'opencode',
+    workspaceKey: 'default',
+    state: 'ready',
+    createdAt: NOW,
+    updatedAt: NOW,
+  })
+  return { topics, sessions, routes, events, ids, agents, service }
+}
+
+describe('ConversationRouteService', () => {
+  it('switches the active Agent for one conversation and records an audit event', async () => {
+    const { service, routes, events } = await harness()
+    const route = await service.switch('feishu-owner', 'chat-1', {
+      topicId: 'topic-1',
+      agentId: 'agent-a',
+      agentSessionId: 'session-a',
+    })
+    expect(route).toMatchObject({
+      connectorId: 'feishu-owner',
+      conversationKey: 'chat-1',
+      topicId: 'topic-1',
+      activeAgentId: 'agent-a',
+      activeAgentSessionId: 'session-a',
+      selectedBy: { kind: 'user' },
+    })
+    expect(await routes.get('feishu-owner', 'chat-1')).toMatchObject({ activeAgentId: 'agent-a' })
+    expect((await events.readAfter(null)).events).toMatchObject([
+      { event: { aggregateType: 'conversation_route', type: 'conversation_route.changed' } },
+    ])
+  })
+
+  it('clears the previous session when switching to another Agent', async () => {
+    const { service } = await harness()
+    await service.switch(undefined, 'chat-1', {
+      topicId: 'topic-1',
+      agentId: 'agent-a',
+      agentSessionId: 'session-a',
+    })
+    const switched = await service.switch(undefined, 'chat-1', { agentId: 'agent-b' })
+    expect(switched.activeAgentId).toBe('agent-b')
+    expect(switched.activeAgentSessionId).toBeUndefined()
+  })
+
+  it('does not duplicate the audit event when the same route is remembered again', async () => {
+    const { service, events } = await harness()
+    const input = {
+      conversationKey: 'chat-1',
+      topicId: 'topic-1',
+      agentId: 'agent-a',
+      selectedBy: { kind: 'system' as const, id: 'gateway-message' },
+    }
+    await service.remember(input)
+    await service.remember(input)
+    expect((await events.readAfter(null)).events).toHaveLength(1)
+  })
+
+  it('fails closed when the routed Agent is disabled', async () => {
+    const { service } = await harness()
+    await service.remember({
+      conversationKey: 'chat-1',
+      topicId: 'topic-1',
+      agentId: 'agent-offline',
+      selectedBy: { kind: 'system' },
+    })
+    await expect(service.resolve(undefined, 'chat-1')).rejects.toMatchObject({
+      code: 'conflict',
+      message: expect.stringContaining('unavailable'),
+    })
+  })
+
+  it('rejects sessions that belong to another Agent', async () => {
+    const { service } = await harness()
+    await expect(service.switch(undefined, 'chat-1', {
+      topicId: 'topic-1',
+      agentId: 'agent-b',
+      agentSessionId: 'session-a',
+    })).rejects.toMatchObject({
+      code: 'conflict',
+      message: expect.stringContaining('belongs to agent-a'),
+    })
+  })
+})

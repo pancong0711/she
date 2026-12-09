@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, Topic, TopicAgentSessionPreference, TopicId, WorkerDataLease, WorkerGrant } from './domain.js'
+import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, ConversationRoute, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, TeamLeadGrant, Topic, TopicAgentSessionPreference, TopicId, WorkerDataLease, WorkerGrant } from './domain.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -32,6 +32,13 @@ export interface ConversationBindingRepository {
   save(binding: ConversationBinding): Promise<void>
 }
 
+export interface ConversationRouteRepository {
+  get(connectorId: string | undefined, conversationKey: string): Promise<ConversationRoute | undefined>
+  listAll(): Promise<readonly ConversationRoute[]>
+  listByTopic(topicId: TopicId): Promise<readonly ConversationRoute[]>
+  save(route: ConversationRoute): Promise<void>
+}
+
 export interface AgentRegistrationRepository {
   get(id: string): Promise<AgentRegistration | undefined>
   findBySandbox(sandboxName: string): Promise<AgentRegistration | undefined>
@@ -57,6 +64,14 @@ export interface TeamFederationLinkRepository {
   listAll(): Promise<readonly TeamFederationLink[]>
   listByGroup(groupId: AgentGroupId): Promise<readonly TeamFederationLink[]>
   save(link: TeamFederationLink): Promise<void>
+}
+
+export interface TeamLeadGrantRepository {
+  get(id: string): Promise<TeamLeadGrant | undefined>
+  listAll(): Promise<readonly TeamLeadGrant[]>
+  listByTeam(teamGroupId: AgentGroupId): Promise<readonly TeamLeadGrant[]>
+  listByRootTask(rootTaskId: TaskId): Promise<readonly TeamLeadGrant[]>
+  save(grant: TeamLeadGrant): Promise<void>
 }
 
 export interface WorkerGrantRepository {
@@ -126,6 +141,8 @@ export interface TaskRepository {
   listPage(query: TaskListQuery): Promise<readonly Task[]>
   summarizeByTopic(): Promise<readonly TopicTaskSummary[]>
   summarizeActiveByAgent(): Promise<readonly AgentTaskLoad[]>
+  /** Number of dispatching/submitted/running tasks for one Agent. */
+  countActiveByAgent(agentId: string): Promise<number>
   nextSeq(topicId: TopicId): Promise<number>
   save(task: Task): Promise<void>
 }

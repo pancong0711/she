@@ -31,6 +31,8 @@ interface TaskRow {
   agent_id: string | null
   schedule_id: string | null
   parent_task_id: string | null
+  root_task_id: string | null
+  coordinator_agent_id: string | null
   target_group_id: string | null
   team_group_id: string | null
   delegation_depth: number | null
@@ -66,6 +68,8 @@ function taskOf(row: TaskRow): Task {
     ...(row.agent_id === null ? {} : { agentId: row.agent_id }),
     ...(row.schedule_id === null ? {} : { scheduleId: row.schedule_id }),
     ...(row.parent_task_id === null ? {} : { parentTaskId: row.parent_task_id }),
+    ...(row.root_task_id === null ? {} : { rootTaskId: row.root_task_id }),
+    ...(row.coordinator_agent_id === null ? {} : { coordinatorAgentId: row.coordinator_agent_id }),
     ...(row.target_group_id === null ? {} : { targetGroupId: row.target_group_id }),
     ...(row.team_group_id === null ? {} : { teamGroupId: row.team_group_id }),
     ...(row.delegation_depth === null ? {} : { delegationDepth: row.delegation_depth }),
@@ -156,6 +160,17 @@ export class SqliteTaskRepository implements TaskRepository {
     })
   }
 
+  async countActiveByAgent(agentId: string): Promise<number> {
+    return await this.executor.read(async () => {
+      const row = this.db.prepare(`
+        SELECT COUNT(*) AS count
+        FROM tasks
+        WHERE agent_id = ? AND status IN ('dispatching', 'submitted', 'running')
+      `).get(agentId) as { count: number }
+      return row.count
+    })
+  }
+
   async nextSeq(topicId: string): Promise<number> {
     return await this.executor.read(async () => {
     const row = this.db.prepare(
@@ -172,8 +187,8 @@ export class SqliteTaskRepository implements TaskRepository {
         id, topic_id, seq, status, priority, risk, request_hash, request_excerpt,
         idempotency_key, attachments_json, origin_message_id, created_by_agent_id, created_by_agent_session_id, last_report_message_id,
         agent_session_id, sandbox_name, report_artifact_id, error_json, created_at, updated_at, started_at, finished_at,
-        agent_id, schedule_id, parent_task_id, target_group_id, team_group_id, delegation_depth, worker_grant_id, lane_key, session_mode
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        agent_id, schedule_id, parent_task_id, root_task_id, coordinator_agent_id, target_group_id, team_group_id, delegation_depth, worker_grant_id, lane_key, session_mode
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         status = excluded.status,
         priority = excluded.priority,
@@ -193,6 +208,8 @@ export class SqliteTaskRepository implements TaskRepository {
         agent_id = excluded.agent_id,
         schedule_id = excluded.schedule_id,
         parent_task_id = excluded.parent_task_id,
+        root_task_id = excluded.root_task_id,
+        coordinator_agent_id = excluded.coordinator_agent_id,
         target_group_id = excluded.target_group_id,
         team_group_id = excluded.team_group_id,
         delegation_depth = excluded.delegation_depth,
@@ -225,6 +242,8 @@ export class SqliteTaskRepository implements TaskRepository {
       task.agentId ?? null,
       task.scheduleId ?? null,
       task.parentTaskId ?? null,
+      task.rootTaskId ?? null,
+      task.coordinatorAgentId ?? null,
       task.targetGroupId ?? null,
       task.teamGroupId ?? null,
       task.delegationDepth ?? null,

@@ -27,8 +27,10 @@ import type {
   AgentDiagnosticsView,
   AgentInstanceView,
   AgentSessionView,
+  AgentWorkView,
   CancelTaskRequest,
   ConversationBindingView,
+  ConversationRouteView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
@@ -48,6 +50,7 @@ import type {
   IssueModelProxyCapabilityResult,
   RebindModelProxyCapabilityRequest,
   RotateModelProxyCapabilityResult,
+  PutConversationRouteRequest,
   RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
@@ -83,6 +86,8 @@ import { handleCoordinationRoutes, type CoordinationRouteHandlers } from './rout
 import { handleFederationRoutes, type FederationRouteHandlers } from './routes/federation.js'
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
+import { handleConversationRoutes, type ConversationRouteHandlers } from './routes/conversations.js'
+import { handleTeamLeadGrantRoutes, type TeamLeadGrantRouteHandlers } from './routes/team-lead-grants.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
 
@@ -115,6 +120,8 @@ export interface AgentTaskManagementHandlers {
   updateAgent(agentId: string, input: UpdateAgentRegistrationRequest): Promise<AgentInstanceView | undefined>
   refreshAgentHealth(agentId: string): Promise<AgentInstanceView | undefined>
   getAgentDiagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined>
+  getAgentWork?(agentId: string): Promise<AgentWorkView | undefined>
+  listAgentTasks?(agentId: string, query: { readonly limit?: number; readonly offset?: number }): Promise<readonly GatewayTaskSnapshot[]>
   listTasks(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly GatewayTaskSnapshot[]>
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
@@ -152,6 +159,8 @@ export interface ControlPlaneServerOptions {
   readonly handlers: ControlPlaneHandlers
   readonly topics?: TopicQueryHandlers
   readonly agentTasks?: AgentTaskManagementHandlers
+  readonly conversationRoutes?: ConversationRouteHandlers
+  readonly teamLeadGrants?: TeamLeadGrantRouteHandlers
   readonly agentGroups?: AgentGroupRouteHandlers
   readonly workerData?: WorkerDataRouteHandlers
   readonly secretaryRoutes?: SecretaryRouteHandlers
@@ -437,6 +446,8 @@ export class ControlPlaneServer {
   private readonly handlers: ControlPlaneHandlers
   private readonly topics: TopicQueryHandlers | undefined
   private readonly agentTasks: AgentTaskManagementHandlers | undefined
+  private readonly conversationRoutes: ConversationRouteHandlers | undefined
+  private readonly teamLeadGrants: TeamLeadGrantRouteHandlers | undefined
   private readonly agentGroups: AgentGroupRouteHandlers | undefined
   private readonly workerData: WorkerDataRouteHandlers | undefined
   private readonly secretaryRoutes: SecretaryRouteHandlers | undefined
@@ -480,6 +491,8 @@ export class ControlPlaneServer {
     this.handlers = options.handlers
     this.topics = options.topics
     this.agentTasks = options.agentTasks
+    this.conversationRoutes = options.conversationRoutes
+    this.teamLeadGrants = options.teamLeadGrants
     this.agentGroups = options.agentGroups
     this.workerData = options.workerData
     this.secretaryRoutes = options.secretaryRoutes
@@ -579,6 +592,8 @@ export class ControlPlaneServer {
       if (await handleCommunicationRoutes(routeContext, this.communications)) return
       if (await handleCoordinationRoutes(routeContext, this.coordinations)) return
       if (await handleFederationRoutes(routeContext, this.federation)) return
+      if (await handleConversationRoutes(routeContext, this.conversationRoutes)) return
+      if (await handleTeamLeadGrantRoutes(routeContext, this.teamLeadGrants)) return
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return

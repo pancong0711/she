@@ -23,6 +23,7 @@ interface CliOptions {
   readonly adapter?: string
   readonly sandbox?: string
   readonly conversation?: string
+  readonly connector?: string
   readonly channel?: string
   readonly displayName?: string
   readonly label?: string
@@ -106,6 +107,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     adapter?: string
     sandbox?: string
     conversation?: string
+    connector?: string
     channel?: string
     displayName?: string
     label?: string
@@ -164,6 +166,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--adapter') { options.adapter = value(); continue }
     if (arg === '--sandbox') { options.sandbox = value(); continue }
     if (arg === '--conversation') { options.conversation = value(); continue }
+    if (arg === '--connector') { options.connector = value(); continue }
     if (arg === '--channel') { options.channel = value(); continue }
     if (arg === '--display-name') { options.displayName = value(); continue }
     if (arg === '--label') { options.label = value(); continue }
@@ -532,6 +535,24 @@ async function main(): Promise<void> {
       output(options, 'topic.unbind', await client.unbindConversation(bindingId))
       return
     }
+    if (args[0] === 'conversation' && args[1] === 'route' && args[2] !== undefined && args[3] !== 'set') {
+      const route = await client.conversationRoute(options.connector, args[2])
+      output(options, 'conversation.route', route)
+      return
+    }
+    if (args[0] === 'conversation' && args[1] === 'route' && args[2] === 'set' && args[3] !== undefined) {
+      if (options.agent === undefined || options.agent.trim() === '') {
+        throw new SheClientError('invalid_request', 'conversation route set requires --agent <agent-id>')
+      }
+      const route = await client.putConversationRoute(options.connector, args[3], {
+        ...(options.topic === undefined ? {} : { topicId: options.topic }),
+        agentId: options.agent.trim(),
+        ...(options.session === undefined ? {} : { agentSessionId: options.session }),
+        selectedBy: { kind: 'user', id: 'cli' },
+      })
+      output(options, 'conversation.route.set', route)
+      return
+    }
     if (args[0] === 'topic' && args[1] === 'bindings' && args[2] !== undefined) {
       const bindings = await client.topicBindings(args[2])
       output(options, 'topic.bindings', options.json ? bindings : printHumanBindings(bindings))
@@ -570,6 +591,18 @@ async function main(): Promise<void> {
       output(options, 'session.close', await client.closeAgentSession(args[2]))
       return
     }
+    if (args[0] === 'session' && args[1] === 'model' && args[2] !== undefined) {
+      if (options.provider === undefined || options.model === undefined) {
+        throw new SheClientError('invalid_request', 'session model requires --provider <provider> --model <model>')
+      }
+      output(options, 'session.model', await client.selectAgentSessionModel(args[2], {
+        providerId: options.provider.trim(),
+        modelId: options.model.trim(),
+        ...(options.variant === undefined || options.variant.trim() === '' ? {} : { variant: options.variant.trim() }),
+        ...(options.effort === undefined || options.effort.trim() === '' ? {} : { effort: options.effort.trim() }),
+      }))
+      return
+    }
     if (args[0] === 'agent' && args[1] === 'list') {
       const agents = await client.agentRegistry()
       output(options, 'agent.list', options.json ? agents : printHumanAgents(agents))
@@ -591,21 +624,23 @@ async function main(): Promise<void> {
       output(options, `agent.${args[1]}`, await client.updateAgent(args[2], { enabled: args[1] === 'enable' }))
       return
     }
+    if (args[0] === 'agent' && args[1] === 'models' && args[2] !== undefined) {
+      output(options, 'agent.models', await client.agentModels(args[2]))
+      return
+    }
     if (args[0] === 'agent' && args[1] === 'model' && args[2] !== undefined) {
       if (options.clear === true) {
-        output(options, 'agent.model', await client.updateAgent(args[2], { model: null }))
+        output(options, 'agent.model', await client.setAgentModel(args[2], null))
         return
       }
       if (options.provider === undefined || options.model === undefined) {
         throw new SheClientError('invalid_request', 'agent model requires --provider <provider> --model <model> or --clear')
       }
-      output(options, 'agent.model', await client.updateAgent(args[2], {
-        model: {
-          providerId: options.provider.trim(),
-          modelId: options.model.trim(),
-          ...(options.variant === undefined || options.variant.trim() === '' ? {} : { variant: options.variant.trim() }),
-          ...(options.effort === undefined || options.effort.trim() === '' ? {} : { effort: options.effort.trim() }),
-        },
+      output(options, 'agent.model', await client.setAgentModel(args[2], {
+        providerId: options.provider.trim(),
+        modelId: options.model.trim(),
+        ...(options.variant === undefined || options.variant.trim() === '' ? {} : { variant: options.variant.trim() }),
+        ...(options.effort === undefined || options.effort.trim() === '' ? {} : { effort: options.effort.trim() }),
       }))
       return
     }

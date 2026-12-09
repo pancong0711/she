@@ -39,6 +39,32 @@ export interface ConversationBindingView {
   readonly lastSeenAt: number
 }
 
+/** SHE-owned routing decision for one external conversation. */
+export interface ConversationRouteView {
+  readonly connectorId?: string
+  readonly conversationKey: string
+  readonly topicId: string
+  readonly activeAgentId: string
+  readonly activeAgentSessionId?: string
+  readonly selectedBy: {
+    readonly kind: 'user' | 'system' | 'policy'
+    readonly id?: string
+  }
+  readonly updatedAt: number
+}
+
+/** Explicit user/system route change for one external conversation. */
+export interface PutConversationRouteRequest {
+  readonly topicId?: string
+  readonly agentId: string
+  /** When omitted or null, the route points at the Agent without a session. */
+  readonly agentSessionId?: string | null
+  readonly selectedBy?: {
+    readonly kind: 'user' | 'system' | 'policy'
+    readonly id?: string
+  }
+}
+
 export interface AgentSessionView {
   readonly id: string
   readonly topicId: string
@@ -197,6 +223,8 @@ export interface AgentInstanceView {
   readonly lastCheckedAt?: number
   /** Per-agent model selected in SHE; sandbox sessions use this for new sessions. */
   readonly model?: import('./agent.js').AgentModelRef
+  /** User-configured concurrent Agent turns; effective value is bounded by runtime safety. */
+  readonly concurrencyLimit?: number
   /** Security/runtime classification. Optional for compatibility with older callers. */
   readonly classification?: AgentRuntimeClassification
 }
@@ -273,11 +301,17 @@ export interface ConnectorInstanceView {
   readonly id: string
   readonly channel: string
   readonly label: string
+  /** AgentGroup owned by this connector's user. One connector per group initially. */
+  readonly groupId?: string
+  /** Initial Agent used when a conversation has no active ConversationRoute yet. */
+  readonly defaultAgentId?: string
   /**
-   * Dedicated SHE Agent bound to this connector. New connectors must set it;
-   * legacy registries may omit it until migrated.
+   * Legacy alias for `defaultAgentId`. It is still read for old registries but
+   * new configuration should use `defaultAgentId`.
    */
   readonly agentId?: string
+  /** Optional external actor allowed to manage this connector's group. */
+  readonly ownerActorId?: string
   /** Optional loopback connector status URL; secrets never belong here. */
   readonly statusEndpoint?: string
   readonly processMode?: 'companion-managed' | 'external'
@@ -296,6 +330,44 @@ export interface ConnectorInstanceView {
 export interface ConnectorRegistryView {
   readonly schema: 1
   readonly connectors: readonly ConnectorInstanceView[]
+}
+
+export type TeamLeadPermissionView =
+  | 'team.delegate_task'
+  | 'team.cancel_child_task'
+  | 'team.message_workers'
+  | 'team.send_federated_message'
+
+export type TeamLeadGrantScopeView =
+  | { readonly kind: 'conversation'; readonly conversationKey: string }
+  | { readonly kind: 'team'; readonly teamGroupId: string }
+  | { readonly kind: 'task'; readonly rootTaskId: string }
+
+export interface TeamLeadGrantView {
+  readonly id: string
+  readonly schema: 1
+  readonly scope: TeamLeadGrantScopeView
+  readonly leaderAgentId: string
+  readonly permissions: readonly TeamLeadPermissionView[]
+  readonly maxDelegationDepth: number
+  readonly maxFanout: number
+  readonly expiresAt?: number
+  readonly createdBy: string
+  readonly createdAt: number
+  readonly revokedAt?: number
+}
+
+export interface CreateTeamLeadGrantRequest {
+  readonly scope: TeamLeadGrantScopeView
+  readonly leaderAgentId: string
+  readonly permissions?: readonly TeamLeadPermissionView[]
+  readonly maxDelegationDepth?: number
+  readonly maxFanout?: number
+  readonly expiresAt?: number
+}
+
+export interface RevokeTeamLeadGrantRequest {
+  readonly reason?: string
 }
 
 export type AgentGroupKindView = 'secretary' | 'worker' | 'team'
@@ -563,12 +635,70 @@ export interface SelectAgentSessionModelRequest {
   readonly model: import('./agent.js').AgentModelRef
 }
 
+export interface SetAgentModelRequest {
+  /** `null` clears the per-agent model override. */
+  readonly model: import('./agent.js').AgentModelRef | null
+}
+
+export interface AgentModelCatalogView {
+  readonly agentId: string
+  readonly current?: import('./agent.js').AgentModelRef
+  readonly models: readonly AgentModelOptionView[]
+  readonly supportsLiveSwitch: boolean
+  readonly checkedAt: number
+}
+
+export interface GroupAgentModelUpdateRequest {
+  readonly items: readonly {
+    readonly agentId: string
+    readonly model: import('./agent.js').AgentModelRef | null
+  }[]
+}
+
+export interface AgentModelUpdateResultView {
+  readonly agentId: string
+  readonly ok: boolean
+  readonly model?: import('./agent.js').AgentModelRef | null
+  readonly error?: import('./common.js').SheError
+}
+
+export interface GroupAgentModelUpdateResultView {
+  readonly groupId: string
+  readonly results: readonly AgentModelUpdateResultView[]
+  readonly updatedAt: number
+}
+
 export interface UpdateAgentRegistrationRequest {
   readonly enabled?: boolean
   /** `null` clears the user display-name override. */
   readonly displayName?: string | null
   /** `null` clears the per-agent model override. */
   readonly model?: import('./agent.js').AgentModelRef | null
+  /** `null` restores the default CPU-derived concurrency. */
+  readonly concurrencyLimit?: number | null
+}
+
+export interface AgentWorkItemView {
+  readonly taskId: string
+  readonly topicId: string
+  readonly status: string
+  readonly agentId: string
+  readonly agentSessionId?: string
+  readonly title: string
+  readonly queuePosition?: number
+  readonly createdAt: number
+  readonly startedAt?: number
+  readonly finishedAt?: number
+}
+
+export interface AgentWorkView {
+  readonly agentId: string
+  readonly configuredConcurrency: number
+  readonly effectiveConcurrency: number
+  readonly running: readonly AgentWorkItemView[]
+  readonly queued: readonly AgentWorkItemView[]
+  readonly recent: readonly AgentWorkItemView[]
+  readonly updatedAt: number
 }
 
 export interface SubmitTaskResponse {

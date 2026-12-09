@@ -125,6 +125,8 @@ export class AgentRuntimeManager {
     const registration = existing ?? await this.registrations.get(view.id)
     const userDisabled = registration?.metadata?.userDisabled === 'true'
     const displayName = registration?.metadata?.displayNameOverride?.trim()
+    const concurrencyRaw = registration?.metadata?.agentConcurrencyLimit?.trim()
+    const concurrencyLimit = concurrencyRaw === undefined ? undefined : Number(concurrencyRaw)
     const model = await this.configuredModel(view.id, view.model)
     const next: AgentInstanceView = {
       ...view,
@@ -132,6 +134,9 @@ export class AgentRuntimeManager {
       enabled: userDisabled ? false : view.enabled,
       ...(userDisabled ? { disabledByUser: true } : {}),
       ...(model === undefined ? {} : { model }),
+      ...(concurrencyLimit === undefined || !Number.isInteger(concurrencyLimit) || concurrencyLimit < 1
+        ? {}
+        : { concurrencyLimit }),
     }
     await this.registrations.save(this.registrationOf(next, registration))
     return next
@@ -238,6 +243,16 @@ export class AgentRuntimeManager {
       const value = input.displayName?.trim() ?? ''
       if (value === '') delete metadata.displayNameOverride
       else metadata.displayNameOverride = value
+    }
+    if (input.concurrencyLimit !== undefined) {
+      if (input.concurrencyLimit === null) {
+        delete metadata.agentConcurrencyLimit
+      } else {
+        if (!Number.isInteger(input.concurrencyLimit) || input.concurrencyLimit < 1 || input.concurrencyLimit > 64) {
+          throw new Error('agent concurrencyLimit must be an integer between 1 and 64')
+        }
+        metadata.agentConcurrencyLimit = String(input.concurrencyLimit)
+      }
     }
     if (input.model !== undefined) {
       if (input.model === null) {

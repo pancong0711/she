@@ -4,7 +4,10 @@ import type {
   AgentDiagnosticsView,
   AgentInstanceView,
   AgentSessionView,
+  AgentWorkView,
+  AgentModelCatalogView,
   ClearTopicHistoryResultView,
+  SetAgentModelRequest,
   ReplySessionInteractionRequest,
   SessionTranscriptView,
   UpdateAgentRegistrationRequest,
@@ -12,7 +15,7 @@ import type {
 import { sheError } from '@she/protocol'
 import { domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
-import { isUpdateAgentRequest } from '../http/validation.js'
+import { isSetAgentModelRequest, isUpdateAgentRequest, parseBoundedInt } from '../http/validation.js'
 import type { RouteContext } from './types.js'
 
 export interface AgentRouteHandlers {
@@ -20,6 +23,10 @@ export interface AgentRouteHandlers {
   updateAgent(agentId: string, input: UpdateAgentRegistrationRequest): Promise<AgentInstanceView | undefined>
   refreshAgentHealth(agentId: string): Promise<AgentInstanceView | undefined>
   getAgentDiagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined>
+  getAgentWork?(agentId: string): Promise<AgentWorkView | undefined>
+  getAgentModels?(agentId: string): Promise<AgentModelCatalogView | undefined>
+  setAgentModel?(agentId: string, input: SetAgentModelRequest): Promise<AgentModelCatalogView | undefined>
+  listAgentTasks?(agentId: string, query: { readonly limit?: number; readonly offset?: number }): Promise<readonly import('@she/protocol').GatewayTaskSnapshot[]>
   listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
   getSessionTranscript?(sessionId: string, limit?: number): Promise<SessionTranscriptView | undefined>
   replySessionInteraction?(
@@ -59,6 +66,78 @@ export async function handleAgentRoutes(context: RouteContext, handlers: AgentRo
       const diagnostics = await handlers.getAgentDiagnostics(decodeURIComponent(diagnosticsMatch[1] ?? ''))
       if (diagnostics === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent not found')))
       else jsonWrite(response, 200, resultOk(diagnostics))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const workMatch = /^\/v1\/agents\/([^/]+)\/work$/.exec(url.pathname)
+  if (request.method === 'GET' && workMatch !== null) {
+    if (handlers?.getAgentWork === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'agent work inspection is not configured')))
+      return true
+    }
+    try {
+      const work = await handlers.getAgentWork(decodeURIComponent(workMatch[1] ?? ''))
+      if (work === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent not found')))
+      else jsonWrite(response, 200, resultOk(work))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const agentTasksMatch = /^\/v1\/agents\/([^/]+)\/tasks$/.exec(url.pathname)
+  if (request.method === 'GET' && agentTasksMatch !== null) {
+    if (handlers?.listAgentTasks === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'agent task list is not configured')))
+      return true
+    }
+    try {
+      const limit = parseBoundedInt(url.searchParams.get('limit'), 'limit', 200, 1, 500)
+      const offset = parseBoundedInt(url.searchParams.get('offset'), 'offset', 0, 0, 100_000)
+      jsonWrite(response, 200, resultOk(await handlers.listAgentTasks(
+        decodeURIComponent(agentTasksMatch[1] ?? ''),
+        { limit, offset },
+      )))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const modelsMatch = /^\/v1\/agents\/([^/]+)\/models$/.exec(url.pathname)
+  if (request.method === 'GET' && modelsMatch !== null) {
+    if (handlers?.getAgentModels === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'agent model catalog is not configured')))
+      return true
+    }
+    try {
+      const catalog = await handlers.getAgentModels(decodeURIComponent(modelsMatch[1] ?? ''))
+      if (catalog === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent not found')))
+      else jsonWrite(response, 200, resultOk(catalog))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const modelMatch = /^\/v1\/agents\/([^/]+)\/model$/.exec(url.pathname)
+  if (request.method === 'PATCH' && modelMatch !== null) {
+    if (handlers?.setAgentModel === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'agent model control is not configured')))
+      return true
+    }
+    const body = await readJson()
+    if (!isSetAgentModelRequest(body)) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid agent model request')))
+      return true
+    }
+    try {
+      const catalog = await handlers.setAgentModel(decodeURIComponent(modelMatch[1] ?? ''), body)
+      if (catalog === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'agent not found')))
+      else jsonWrite(response, 200, resultOk(catalog))
     } catch (error) {
       writeError(error)
     }

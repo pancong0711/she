@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { AgentDiagnosticsView, AgentInstanceView, AgentRuntimeStatus, GatewayHealth } from '../api'
+import type { AgentDiagnosticsView, AgentInstanceView, AgentRuntimeStatus, AgentWorkView, GatewayHealth } from '../api'
 import {
   loadAgentDiagnostics,
   loadAgentRegistry,
+  loadAgentWork,
   loadAgentRuntime,
   loadGatewayHealth,
   refreshAgentHealth,
@@ -31,6 +32,8 @@ const registryError = ref('')
 const busy = ref('')
 const diagnostics = ref<AgentDiagnosticsView | null>(null)
 const diagnosticsError = ref('')
+const agentWork = ref<AgentWorkView | null>(null)
+const workError = ref('')
 
 const enabledRegistry = computed(() => registry.value.filter(agent => agent.enabled))
 
@@ -110,11 +113,53 @@ async function openDiagnostics(agent: AgentInstanceView): Promise<void> {
   busy.value = `diagnostics:${agent.id}`
   diagnosticsError.value = ''
   try {
-    diagnostics.value = await loadAgentDiagnostics(agent.id)
+    const [diagnosticsResult, workResult] = await Promise.allSettled([
+      loadAgentDiagnostics(agent.id),
+      loadAgentWork(agent.id),
+    ])
+    if (diagnosticsResult.status === 'fulfilled') diagnostics.value = diagnosticsResult.value
+    else {
+      diagnostics.value = null
+      diagnosticsError.value = diagnosticsResult.reason instanceof Error
+        ? diagnosticsResult.reason.message
+        : String(diagnosticsResult.reason)
+    }
+    if (workResult.status === 'fulfilled') {
+      agentWork.value = workResult.value
+      workError.value = ''
+    } else {
+      agentWork.value = null
+      workError.value = workResult.reason instanceof Error ? workResult.reason.message : String(workResult.reason)
+    }
     emit('openAgent', agent.id)
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function configureConcurrency(): Promise<void> {
+  const agent = diagnostics.value?.agent
+  if (agent === undefined) return
+  const value = window.prompt(
+    `设置 ${agent.displayName} 的并发任务上限（留空恢复 CPU 默认；当前 ${agentWork.value?.configuredConcurrency ?? 'CPU 默认'}）`,
+    agentWork.value?.configuredConcurrency === undefined ? '' : String(agentWork.value.configuredConcurrency),
+  )
+  if (value === null) return
+  const trimmed = value.trim()
+  const concurrencyLimit = trimmed === '' ? null : Number(trimmed)
+  if (concurrencyLimit !== null && (!Number.isInteger(concurrencyLimit) || concurrencyLimit < 1 || concurrencyLimit > 64)) {
+    workError.value = '并发上限必须是 1–64 的整数，或留空恢复默认。'
+    return
+  }
+  busy.value = `concurrency:${agent.id}`
+  try {
+    const updated = await updateAgentRegistration(agent.id, { concurrencyLimit })
+    registry.value = registry.value.map(item => item.id === updated.id ? updated : item)
+    diagnostics.value = await loadAgentDiagnostics(agent.id)
+    agentWork.value = await loadAgentWork(agent.id)
+    workError.value = ''
   } catch (cause) {
-    diagnostics.value = null
-    diagnosticsError.value = cause instanceof Error ? cause.message : String(cause)
+    workError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     busy.value = ''
   }
@@ -127,6 +172,8 @@ function handleModelUpdated(agent: AgentInstanceView, refreshed: AgentDiagnostic
 
 function closeDiagnostics(): void {
   diagnostics.value = null
+  agentWork.value = null
+  workError.value = ''
   emit('closeAgent')
 }
 
@@ -225,6 +272,34 @@ watch(() => props.initialAgentId, agentId => {
               </div>
             </li>
           </ul>
+          <div class="model-config-card">
+            <div class="section-head">
+              <div>
+                <h4>Agent 工作队列</h4>
+                <p class="muted small-note">
+                  并发默认取 sandbox CPU 配额；同一 AgentSession 始终串行，超出上限的任务保持 queued。
+                </p>
+              </div>
+              <button class="secondary" :disabled="busy !== ''" @click="configureConcurrency">调整并发上限</button>
+            </div>
+            <p v-if="workError" class="error-text">{{ workError }}</p>
+            <div v-if="agentWork" class="health-grid">
+              <div><span>configured</span><b>{{ agentWork.configuredConcurrency }}</b></div>
+              <div><span>effective</span><b>{{ agentWork.effectiveConcurrency }}</b></div>
+              <div><span>running</span><b>{{ agentWork.running.length }}</b></div>
+              <div><span>queued</span><b>{{ agentWork.queued.length }}</b></div>
+            </div>
+            <div v-if="agentWork && agentWork.queued.length > 0">
+              <h5>排队任务</h5>
+              <ol class="task-list">
+                <li v-for="item in agentWork.queued" :key="item.taskId">
+                  <span class="pill pill-muted">#{{ item.queuePosition }}</span>
+                  <div><strong>{{ item.title }}</strong><small>{{ item.taskId }} · {{ item.status }}</small></div>
+                </li>
+              </ol>
+            </div>
+            <p v-else-if="agentWork" class="muted small-note">当前没有排队任务。</p>
+          </div>
           <AgentModelSelector :diagnostics="diagnostics" @updated="handleModelUpdated" />
           <div v-if="diagnostics.models.length > 0">
             <h4>可用模型</h4>

@@ -7,11 +7,14 @@ import {
   InMemoryAgentSessionRepository,
   InMemoryCommunicationRepository,
   InMemoryEventStore,
+  InMemoryTaskRepository,
+  InMemoryTeamLeadGrantRepository,
   SequentialIdGenerator,
 } from '@she/control'
 import type { AgentInstanceView } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
 import { TeamToolService } from '../src/team-tool-service.js'
+import { TeamLeadGrantService } from '../src/team-lead-grant-service.js'
 
 const secretary: AgentInstanceView = {
   id: 'secretary-a', displayName: 'Secretary A', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
@@ -47,6 +50,16 @@ describe('Qoder Team MCP integration', () => {
         externalSessionId: `external-${agentId}`, state: 'idle', createdAt: 1_000, updatedAt: 1_000,
       })
     }
+    const teamLeadGrantService = new TeamLeadGrantService({
+      grants: new InMemoryTeamLeadGrantRepository(),
+      groups,
+      tasks: new InMemoryTaskRepository(),
+      getAgent: async agentId => agents.get(agentId),
+      clock: { now: () => 1_000 },
+      ids,
+      events,
+    })
+    await teamLeadGrantService.create({ scope: { kind: 'team', teamGroupId: 'team-alpha' }, leaderAgentId: secretary.id }, 'owner')
     const coordinations = new CoordinationService({
       clock: { now: () => 1_000 },
       ids,
@@ -63,6 +76,7 @@ describe('Qoder Team MCP integration', () => {
       sessions,
       communications,
       coordinations,
+      teamLeadGrants: teamLeadGrantService,
       events,
       getAgent: async agentId => agents.get(agentId),
     })

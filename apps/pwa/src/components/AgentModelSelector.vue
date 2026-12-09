@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { AgentDiagnosticsView, AgentInstanceView } from '../api'
-import { loadAgentDiagnostics, selectAgentSessionModel, updateAgentRegistration } from '../api'
+import { loadAgentDiagnostics, selectAgentSessionModel, setAgentModel } from '../api'
 
 const props = defineProps<{
   readonly diagnostics: AgentDiagnosticsView
@@ -64,9 +64,9 @@ async function apply(): Promise<void> {
       message.value = '当前 session 模型已切换；DSH web 会立即生效，不支持 live switch 的 runtime 会在下一个 session 生效。'
       return
     }
-    const updated = await updateAgentRegistration(props.diagnostics.agent.id, { model })
+    await setAgentModel(props.diagnostics.agent.id, model)
     const diagnostics = await loadAgentDiagnostics(props.diagnostics.agent.id)
-    emit('updated', updated, diagnostics)
+    emit('updated', diagnostics.agent, diagnostics)
     message.value = 'Agent 默认模型已保存。新建 AgentSession 会使用该模型；已有 session 可能保留旧模型。'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -81,9 +81,9 @@ async function clear(): Promise<void> {
   error.value = ''
   message.value = ''
   try {
-    const updated = await updateAgentRegistration(props.diagnostics.agent.id, { model: null })
+    await setAgentModel(props.diagnostics.agent.id, null)
     const diagnostics = await loadAgentDiagnostics(props.diagnostics.agent.id)
-    emit('updated', updated, diagnostics)
+    emit('updated', diagnostics.agent, diagnostics)
     message.value = '已清除 SHE 模型覆盖；新 session 将使用 sandbox 自身 OpenCode 默认配置。'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)

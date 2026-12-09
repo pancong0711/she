@@ -621,4 +621,104 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       BEGIN SELECT RAISE(ABORT, 'team_federation_links.target_group_id references missing agent group'); END;
     `,
   },
+  {
+    version: 20,
+    name: 'conversation routes',
+    sql: `
+      CREATE TABLE IF NOT EXISTS conversation_routes (
+        connector_id TEXT NOT NULL DEFAULT '',
+        conversation_key TEXT NOT NULL,
+        topic_id TEXT NOT NULL,
+        active_agent_id TEXT NOT NULL,
+        active_agent_session_id TEXT,
+        selected_by_kind TEXT NOT NULL,
+        selected_by_id TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (connector_id, conversation_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_conversation_routes_topic
+        ON conversation_routes(topic_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_conversation_routes_agent
+        ON conversation_routes(active_agent_id, updated_at);
+
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_routes_topic_insert
+      BEFORE INSERT ON conversation_routes
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'conversation_routes.topic_id references missing topic'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_routes_topic_update
+      BEFORE UPDATE OF topic_id ON conversation_routes
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'conversation_routes.topic_id references missing topic'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_routes_session_insert
+      BEFORE INSERT ON conversation_routes
+      WHEN NEW.active_agent_session_id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM agent_sessions
+          WHERE id = NEW.active_agent_session_id
+            AND topic_id = NEW.topic_id
+            AND agent_id = NEW.active_agent_id
+        )
+      BEGIN SELECT RAISE(ABORT, 'conversation_routes.active_agent_session_id references invalid agent session'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_routes_session_update
+      BEFORE UPDATE OF active_agent_session_id, active_agent_id, topic_id ON conversation_routes
+      WHEN NEW.active_agent_session_id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM agent_sessions
+          WHERE id = NEW.active_agent_session_id
+            AND topic_id = NEW.topic_id
+            AND agent_id = NEW.active_agent_id
+        )
+      BEGIN SELECT RAISE(ABORT, 'conversation_routes.active_agent_session_id references invalid agent session'); END;
+    `,
+  },
+  {
+    version: 21,
+    name: 'team lead grants and task tree coordination',
+    sql: `
+      ALTER TABLE tasks ADD COLUMN root_task_id TEXT;
+      ALTER TABLE tasks ADD COLUMN coordinator_agent_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_tasks_root_task
+        ON tasks(root_task_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_tasks_coordinator
+        ON tasks(coordinator_agent_id, status);
+
+      CREATE TABLE IF NOT EXISTS team_lead_grants (
+        id TEXT PRIMARY KEY,
+        schema INTEGER NOT NULL,
+        scope_kind TEXT NOT NULL,
+        conversation_key TEXT,
+        team_group_id TEXT,
+        root_task_id TEXT,
+        leader_agent_id TEXT NOT NULL,
+        permissions_json TEXT NOT NULL,
+        max_delegation_depth INTEGER NOT NULL,
+        max_fanout INTEGER NOT NULL,
+        expires_at INTEGER,
+        created_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        revoked_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_team_lead_grants_team
+        ON team_lead_grants(team_group_id, leader_agent_id, revoked_at, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_team_lead_grants_task
+        ON team_lead_grants(root_task_id, leader_agent_id, revoked_at, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_team_lead_grants_conversation
+        ON team_lead_grants(conversation_key, leader_agent_id, revoked_at, expires_at);
+
+      CREATE TRIGGER IF NOT EXISTS trg_team_lead_grants_team_insert
+      BEFORE INSERT ON team_lead_grants
+      WHEN NEW.scope_kind = 'team'
+        AND NOT EXISTS (SELECT 1 FROM agent_groups WHERE id = NEW.team_group_id)
+      BEGIN SELECT RAISE(ABORT, 'team_lead_grants.team_group_id references missing agent group'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_team_lead_grants_task_insert
+      BEFORE INSERT ON team_lead_grants
+      WHEN NEW.scope_kind = 'task'
+        AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = NEW.root_task_id)
+      BEGIN SELECT RAISE(ABORT, 'team_lead_grants.root_task_id references missing task'); END;
+    `,
+  },
 ]

@@ -6,12 +6,14 @@ import type {
   AgentGroupMemberView,
   AgentGroupView,
   AgentInstanceView,
+  AgentModelCatalogView,
   CommunicationMessageDetailView,
   CommunicationMessageView,
   CoordinationKindView,
   DeferredCommunicationStatusView,
   GatewayTaskSnapshot,
   TeamFederationLinkView,
+  TeamLeadGrantView,
   TopicSummaryView,
 } from '@she/protocol'
 import {
@@ -19,6 +21,7 @@ import {
   archiveAgentGroup,
   createAgentGroup,
   createTeamFederationLink,
+  createTeamLeadGrant,
   loadAgentGroupAudit,
   loadAgentGroupMembers,
   loadAgentGroups,
@@ -28,16 +31,19 @@ import {
   loadDeferredCommunicationStatus,
   loadTasks,
   loadTeamFederationLinks,
+  loadGroupAgentModels,
+  loadTeamLeadGrants,
   loadTopics,
   removeAgentGroupMember,
   restoreAgentGroup,
   retryCommunication,
   revokeTeamFederationLink,
+  revokeTeamLeadGrant,
   sendCoordination,
+  setGroupAgentModels,
   updateAgentGroup,
 } from '../api'
 
-type TeamRole = 'secretary' | 'worker'
 const teams = ref<readonly AgentGroupView[]>([])
 const agents = ref<readonly AgentInstanceView[]>([])
 const topics = ref<readonly TopicSummaryView[]>([])
@@ -46,9 +52,14 @@ const messages = ref<readonly CommunicationMessageView[]>([])
 const audit = ref<readonly AgentGroupAuditEventView[]>([])
 const teamTasks = ref<readonly GatewayTaskSnapshot[]>([])
 const federationLinks = ref<readonly TeamFederationLinkView[]>([])
+const teamLeadGrants = ref<readonly TeamLeadGrantView[]>([])
+const groupModelCatalogs = ref<readonly AgentModelCatalogView[]>([])
+const groupModelSelection = ref('')
+const groupModelBusy = ref('')
 const deferredStatus = ref<DeferredCommunicationStatusView | undefined>()
 const federationTargetId = ref('')
 const federationBusy = ref('')
+const leadBusy = ref('')
 const messageStateFilter = ref('')
 const detailMessage = ref<CommunicationMessageDetailView | undefined>()
 const detailBusy = ref('')
@@ -87,18 +98,37 @@ watch(selectedTeam, team => {
   editTopicId.value = team?.topicId ?? ''
 }, { immediate: true })
 const memberAgentIds = computed(() => new Set(members.value.map(member => member.agentId)))
+const groupModelOptions = computed(() => {
+  const seen = new Set<string>()
+  return groupModelCatalogs.value.flatMap(catalog => catalog.models)
+    .filter(model => {
+      const key = `${model.routeId ?? ''}/${model.providerId}/${model.modelId}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .map(model => ({
+      key: `${model.routeId ?? ''}/${model.providerId}/${model.modelId}`,
+      label: `${model.providerId}/${model.modelId}`,
+      model,
+    }))
+})
 const memberAgents = computed(() => members.value
   .map(member => agents.value.find(agent => agent.id === member.agentId))
   .filter((agent): agent is AgentInstanceView => agent !== undefined))
 const availableAgents = computed(() => agents.value.filter(agent =>
-  (agent.agentRole === 'secretary' || agent.agentRole === 'worker')
-  && !memberAgentIds.value.has(agent.id),
+  agent.enabled && !memberAgentIds.value.has(agent.id),
 ))
-const senderRole = computed<TeamRole | undefined>(() => agentRole(senderAgentId.value))
+const activeTeamLead = computed(() => teamLeadGrants.value.find(grant =>
+  grant.scope.kind === 'team'
+  && grant.scope.teamGroupId === selectedId.value
+  && grant.revokedAt === undefined
+  && (grant.expiresAt === undefined || grant.expiresAt > Date.now()),
+))
+const senderIsCoordinator = computed(() => activeTeamLead.value?.leaderAgentId === senderAgentId.value)
 const targetAgents = computed(() => memberAgents.value.filter(agent => {
   if (agent.id === senderAgentId.value) return false
-  if (senderRole.value === 'worker') return agent.agentRole === 'secretary'
-  return agent.agentRole === 'secretary' || agent.agentRole === 'worker'
+  return senderIsCoordinator.value || agent.id === activeTeamLead.value?.leaderAgentId
 }))
 const canSend = computed(() =>
   selectedId.value !== ''
@@ -115,11 +145,6 @@ watch(members, rows => {
   if (!rows.some(row => row.agentId === targetAgentId.value)) targetAgentId.value = ''
 })
 
-function agentRole(agentId: string): TeamRole | undefined {
-  const role = agents.value.find(agent => agent.id === agentId)?.agentRole
-  return role === 'secretary' || role === 'worker' ? role : undefined
-}
-
 function agentLabel(agentId: string | undefined): string {
   if (agentId === undefined || agentId === '') return 'unknown'
   const agent = agents.value.find(item => item.id === agentId)
@@ -127,7 +152,7 @@ function agentLabel(agentId: string | undefined): string {
 }
 
 function roleLabel(agentId: string): string {
-  return agentRole(agentId) === 'secretary' ? 'Secretary' : 'Worker'
+  return activeTeamLead.value?.leaderAgentId === agentId ? 'Coordinator' : 'Member'
 }
 
 function topicLabel(topicId: string | undefined): string {
@@ -240,6 +265,8 @@ async function refreshSelected(): Promise<void> {
     messages.value = []
     audit.value = []
     teamTasks.value = []
+    teamLeadGrants.value = []
+    groupModelCatalogs.value = []
     return
   }
   loading.value = true
@@ -247,7 +274,7 @@ async function refreshSelected(): Promise<void> {
   detailMessage.value = undefined
   try {
     const team = teams.value.find(item => item.id === selectedId.value)
-    const [memberRows, messageRows, auditRows, taskRows] = await Promise.all([
+    const [memberRows, messageRows, auditRows, taskRows, leadRows, modelRows] = await Promise.all([
       loadAgentGroupMembers(selectedId.value),
       loadCommunications({
         recipientGroupId: selectedId.value,
@@ -256,8 +283,15 @@ async function refreshSelected(): Promise<void> {
       }),
       loadAgentGroupAudit(selectedId.value, 100),
       team?.topicId === undefined ? Promise.resolve([]) : loadTasks({ topicId: team.topicId, limit: 200 }),
+      loadTeamLeadGrants({ teamGroupId: selectedId.value }),
+      loadGroupAgentModels(selectedId.value),
     ])
     members.value = memberRows
+    teamLeadGrants.value = leadRows
+    groupModelCatalogs.value = modelRows
+    if (groupModelSelection.value === '' && groupModelOptions.value.length > 0) {
+      groupModelSelection.value = groupModelOptions.value[0]!.key
+    }
     messages.value = [...messageRows].sort((left, right) => right.createdAt - left.createdAt)
     audit.value = auditRows
     teamTasks.value = taskRows
@@ -295,6 +329,107 @@ async function createTeam(): Promise<void> {
     notice.value = `TeamGroup ${group.name} 已创建。`
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function setCoordinator(agentId: string): Promise<void> {
+  if (leadBusy.value !== '' || selectedId.value === '') return
+  leadBusy.value = `set-${agentId}`
+  error.value = ''
+  notice.value = ''
+  try {
+    const existing = activeTeamLead.value
+    if (existing !== undefined) await revokeTeamLeadGrant(existing.id, { reason: 'replace coordinator' })
+    await createTeamLeadGrant({
+      scope: { kind: 'team', teamGroupId: selectedId.value },
+      leaderAgentId: agentId,
+      permissions: ['team.delegate_task', 'team.cancel_child_task', 'team.message_workers', 'team.send_federated_message'],
+    })
+    notice.value = `${agentLabel(agentId)} 已成为当前 TeamGroup Coordinator。`
+    await refreshSelected()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    leadBusy.value = ''
+  }
+}
+
+async function clearCoordinator(): Promise<void> {
+  const existing = activeTeamLead.value
+  if (existing === undefined || leadBusy.value !== '') return
+  leadBusy.value = `revoke-${existing.id}`
+  error.value = ''
+  notice.value = ''
+  try {
+    await revokeTeamLeadGrant(existing.id, { reason: 'cleared from Teams page' })
+    notice.value = 'TeamGroup Coordinator 已撤销。'
+    await refreshSelected()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    leadBusy.value = ''
+  }
+}
+
+function catalogForAgent(agentId: string): AgentModelCatalogView | undefined {
+  return groupModelCatalogs.value.find(catalog => catalog.agentId === agentId)
+}
+
+function modelKey(model: { readonly routeId?: string; readonly providerId: string; readonly modelId: string }): string {
+  return `${model.routeId ?? ''}/${model.providerId}/${model.modelId}`
+}
+
+function selectedModelFromKey(key: string) {
+  const option = groupModelOptions.value.find(item => item.key === key)
+  return option?.model
+}
+
+function agentModelKey(agentId: string): string {
+  const current = catalogForAgent(agentId)?.current
+  return current === undefined ? '' : modelKey(current)
+}
+
+async function applyAgentModel(agentId: string, key: string): Promise<void> {
+  const model = selectedModelFromKey(key)
+  if (model === undefined || groupModelBusy.value !== '') return
+  groupModelBusy.value = `agent-${agentId}`
+  error.value = ''
+  notice.value = ''
+  try {
+    const result = await setGroupAgentModels(selectedId.value, {
+      items: [{ agentId, model }],
+    })
+    const failure = result.results.find(item => !item.ok)
+    if (failure !== undefined) throw new Error(failure.error?.message ?? `模型更新失败：${failure.agentId}`)
+    notice.value = `${agentLabel(agentId)} 的模型已更新。`
+    groupModelCatalogs.value = await loadGroupAgentModels(selectedId.value)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    groupModelBusy.value = ''
+  }
+}
+
+async function applyModelToGroup(): Promise<void> {
+  const model = selectedModelFromKey(groupModelSelection.value)
+  if (model === undefined || groupModelBusy.value !== '') return
+  groupModelBusy.value = 'group'
+  error.value = ''
+  notice.value = ''
+  try {
+    const items = groupModelCatalogs.value
+      .filter(catalog => catalog.models.some(option => modelKey(option) === groupModelSelection.value))
+      .map(catalog => ({ agentId: catalog.agentId, model }))
+    if (items.length === 0) throw new Error('没有 Agent 支持所选模型。')
+    const result = await setGroupAgentModels(selectedId.value, { items })
+    const success = result.results.filter(item => item.ok).length
+    const failed = result.results.filter(item => !item.ok)
+    notice.value = `已应用模型到 ${success} 个 Agent${failed.length === 0 ? '' : `；${failed.length} 个失败：${failed.map(item => item.agentId).join(', ')}`}。`
+    groupModelCatalogs.value = await loadGroupAgentModels(selectedId.value)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    groupModelBusy.value = ''
   }
 }
 
@@ -607,6 +742,13 @@ onMounted(async () => {
                   <span class="pill pill-muted">{{ roleLabel(member.agentId) }}</span>
                 </div>
                 <code>{{ member.agentId }}</code>
+                <button
+                  class="secondary small"
+                  :disabled="memberBusy !== '' || leadBusy !== '' || activeTeamLead?.leaderAgentId === member.agentId"
+                  @click="setCoordinator(member.agentId)"
+                >
+                  {{ activeTeamLead?.leaderAgentId === member.agentId ? '当前 Coordinator' : '设为 Coordinator' }}
+                </button>
                 <button class="secondary small" :disabled="memberBusy !== ''" @click="removeMember(member.agentId)">移出</button>
               </div>
             </div>
@@ -615,12 +757,48 @@ onMounted(async () => {
               <select v-model="memberAgentId">
                 <option value="">选择 Agent</option>
                 <option v-for="agent in availableAgents" :key="agent.id" :value="agent.id">
-                  {{ agent.displayName }} · {{ agent.agentRole }}
+                  {{ agent.displayName }}
                 </option>
               </select>
               <button class="secondary" :disabled="memberAgentId === '' || memberBusy !== ''" @click="addMember">
                 加入 TeamGroup
               </button>
+              <button v-if="activeTeamLead" class="secondary danger" :disabled="leadBusy !== ''" @click="clearCoordinator">
+                撤销 Coordinator
+              </button>
+            </div>
+
+            <h3>Agent 模型 / Provider</h3>
+            <p class="muted small-note">
+              Group owner 可批量设置组内 Agent 的默认模型。模型列表来自各 Agent runtime；不支持该模型的 Agent 会逐项失败并保留原值。
+            </p>
+            <div class="inline-form">
+              <select v-model="groupModelSelection">
+                <option value="">选择模型</option>
+                <option v-for="option in groupModelOptions" :key="option.key" :value="option.key">{{ option.label }}</option>
+              </select>
+              <button class="secondary" :disabled="groupModelSelection === '' || groupModelBusy !== ''" @click="applyModelToGroup">
+                应用到支持该模型的全部 Agent
+              </button>
+            </div>
+            <div class="support-table-wrap">
+              <table class="support-table">
+                <thead><tr><th>Agent</th><th>当前模型</th><th>设置</th></tr></thead>
+                <tbody>
+                  <tr v-for="catalog in groupModelCatalogs" :key="catalog.agentId">
+                    <td>{{ agentLabel(catalog.agentId) }}<br /><code>{{ catalog.agentId }}</code></td>
+                    <td><code>{{ catalog.current ? `${catalog.current.providerId}/${catalog.current.modelId}` : 'runtime default' }}</code></td>
+                    <td>
+                      <select :value="agentModelKey(catalog.agentId)" @change="applyAgentModel(catalog.agentId, ($event.target as HTMLSelectElement).value)">
+                        <option value="">runtime default</option>
+                        <option v-for="model in catalog.models" :key="modelKey(model)" :value="modelKey(model)">
+                          {{ model.providerId }}/{{ model.modelId }}
+                        </option>
+                      </select>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </article>
 

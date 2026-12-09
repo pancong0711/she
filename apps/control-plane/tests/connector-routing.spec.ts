@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentInstanceView, ConnectorRegistryView } from '@she/protocol'
-import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute } from '../src/connector-routing.js'
+import { assertConnectorOwnerAllowed, resolveConnectorAgentRoute } from '../src/connector-routing.js'
 
 function registry(connectors: ConnectorRegistryView['connectors']): ConnectorRegistryView {
   return { schema: 1, connectors }
@@ -49,7 +49,7 @@ describe('connector agent routing', () => {
   it('fails closed when a connector is unbound, disabled or points at an unavailable agent', async () => {
     const unbound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', capabilities: [], enabled: true, updatedAt: 1 }])
     await expect(resolveConnectorAgentRoute(unbound, 'feishu-owner', () => undefined))
-      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/not bound/) })
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/no default Agent/) })
 
     const disabled = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-a', capabilities: [], enabled: false, updatedAt: 1 }])
     await expect(resolveConnectorAgentRoute(disabled, 'feishu-owner', () => agent('agent-a')))
@@ -63,25 +63,21 @@ describe('connector agent routing', () => {
       .rejects.toMatchObject({ code: 'not_found', message: expect.stringMatching(/unknown Agent/) })
   })
 
-  it('keeps an existing agent binding immutable but allows one-time migration of legacy connectors', () => {
-    const current = registry([
-      { id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-a', capabilities: [], enabled: true, updatedAt: 1 },
-      { id: 'feishu-legacy', channel: 'feishu', label: 'Legacy', capabilities: [], enabled: true, updatedAt: 1 },
-    ])
-    expect(() => assertConnectorAgentBindingsImmutable(current, registry([
-      { id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-b', capabilities: [], enabled: true, updatedAt: 2 },
-      { id: 'feishu-legacy', channel: 'feishu', label: 'Legacy', capabilities: [], enabled: true, updatedAt: 2 },
-    ]))).toThrow(/fixed at creation/)
-
-    expect(() => assertConnectorAgentBindingsImmutable(current, registry([
-      { id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-a', capabilities: [], enabled: true, updatedAt: 2 },
-      { id: 'feishu-legacy', channel: 'feishu', label: 'Legacy', agentId: 'agent-b', capabilities: [], enabled: true, updatedAt: 2 },
-    ]))).not.toThrow()
+  it('enforces the optional connector owner actor for management commands', () => {
+    const connector = { id: 'feishu-owner', channel: 'feishu', label: 'Owner', ownerActorId: 'feishu:owner', capabilities: [], enabled: true, updatedAt: 1 }
+    expect(() => assertConnectorOwnerAllowed(connector, 'feishu:owner')).not.toThrow()
+    expect(() => assertConnectorOwnerAllowed(connector, 'feishu:other')).toThrow(/not allowed/)
+    expect(() => assertConnectorOwnerAllowed({ ...connector, ownerActorId: undefined }, 'anyone')).not.toThrow()
   })
 
-  it('rejects non-secretary agents as connector bindings', async () => {
-    const bound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-worker', capabilities: [], enabled: true, updatedAt: 1 }])
+  it('accepts any enabled Agent as the connector default and exposes the Group', async () => {
+    const bound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', groupId: 'team-owner', defaultAgentId: 'agent-worker', capabilities: [], enabled: true, updatedAt: 1 }])
     await expect(resolveConnectorAgentRoute(bound, 'feishu-owner', () => agent('agent-worker', { agentRole: 'worker' })))
-      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/Secretary Agent/) })
+      .resolves.toEqual({
+        agentId: 'agent-worker',
+        connectorId: 'feishu-owner',
+        groupId: 'team-owner',
+        routeId: 'connector:feishu-owner',
+      })
   })
 })

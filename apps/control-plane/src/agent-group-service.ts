@@ -116,7 +116,6 @@ function normalizeSchedulingPolicy(input: CreateAgentGroupRequest): AgentGroup['
   }
 }
 
-const MAX_TEAM_WORKERS = 3
 
 const DEFAULT_SHARED_DATA_POLICY: WorkerDataPolicy = {
   mode: 'ephemeral',
@@ -423,30 +422,10 @@ export class AgentGroupService {
     const agent = await this.deps.getAgent(agentId)
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)
     if (!agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${agentId}`)
-    if (group.kind === 'team') {
-      if (agent.agentRole !== 'secretary' && agent.agentRole !== 'worker') {
-        throw new TopicManagementError('conflict', `agent ${agentId} role ${agent.agentRole ?? 'unknown'} cannot join team group`)
-      }
-    } else if (agent.agentRole !== group.kind) {
-      throw new TopicManagementError('conflict', `agent ${agentId} role ${agent.agentRole ?? 'unknown'} cannot join ${group.kind} group`)
-    }
     if (group.kind === 'worker') {
       const existing = (await this.deps.groups.listGroupsForAgent(agentId)).filter(item => item.kind === 'worker' && item.id !== groupId)
       if (existing.length > 0) {
         throw new TopicManagementError('conflict', `worker ${agentId} already belongs to scheduling group ${existing[0]?.id ?? ''}`)
-      }
-    }
-    if (group.kind === 'team') {
-      const existingMembers = (await this.deps.groups.listMembers(groupId)).filter(member => member.agentId !== agentId)
-      const roles = await Promise.all(existingMembers.map(async member => {
-        const existingAgent = await this.deps.getAgent(member.agentId)
-        return existingAgent?.agentRole
-      }))
-      if (agent.agentRole === 'secretary' && roles.includes('secretary')) {
-        throw new TopicManagementError('conflict', 'team group already has a secretary')
-      }
-      if (agent.agentRole === 'worker' && roles.filter(role => role === 'worker').length >= MAX_TEAM_WORKERS) {
-        throw new TopicManagementError('conflict', `team group cannot have more than ${String(MAX_TEAM_WORKERS)} workers`)
       }
     }
     const weight = input.weight

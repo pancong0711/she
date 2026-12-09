@@ -15,13 +15,15 @@ import type {
   SheError,
   AgentModelOptionView,
   AgentModelRef,
+  AgentModelCatalogView,
 } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION, sheError } from '@she/protocol'
-import { TaskService, TaskServiceError } from '@she/control'
+import { TaskService, TaskServiceError, TopicManagementError } from '@she/control'
 import type { ControlPlaneHandlers } from './server.js'
 
 export interface GatewayMessageRoute {
   readonly agentId?: string
+  readonly agentSessionId?: string
   readonly workspaceKey?: string
   readonly routeId?: string
 }
@@ -29,6 +31,7 @@ export interface GatewayMessageRoute {
 export interface GatewayMessageSubmission {
   readonly taskId: string
   readonly topicId: string
+  readonly agentSessionId?: string
 }
 
 export interface GatewayModelCatalog {
@@ -62,6 +65,27 @@ export interface SheCommandServiceDeps {
   ) => Promise<GatewayMessageSubmission>
   readonly resolveModelCatalog?: (command: GatewayCommandInvocation) => Promise<GatewayModelCatalog | undefined>
   readonly selectModel?: (command: GatewayCommandInvocation, model: AgentModelRef) => Promise<GatewayModelSelectionResult | undefined>
+  /** Resolve a model catalog for another Group Agent. */
+  readonly resolveAgentModelCatalog?: (
+    command: GatewayCommandInvocation,
+    agentId: string,
+  ) => Promise<AgentModelCatalogView | undefined>
+  /** Set the default model for another Group Agent with owner authorization. */
+  readonly selectAgentModel?: (
+    command: GatewayCommandInvocation,
+    agentId: string,
+    model: AgentModelRef,
+  ) => Promise<AgentModelCatalogView | undefined>
+  /** Switch the active Agent for this gateway conversation. */
+  readonly switchConversationAgent?: (
+    command: GatewayCommandInvocation,
+    input: { readonly agentId: string; readonly newSession: boolean },
+  ) => Promise<{ readonly agentId: string; readonly topicId: string; readonly sessionId?: string }>
+  /** Persist the resolved Agent/Topic after a write command creates a task. */
+  readonly rememberCommandTask?: (
+    command: GatewayCommandInvocation,
+    result: { readonly taskId: string; readonly topicId: string; readonly agentId?: string },
+  ) => Promise<void>
 }
 
 function textRender(renderId: string, text: string, format: 'plain' | 'markdown' = 'markdown'): RenderIntent {
@@ -101,6 +125,8 @@ function taskSnapshotOf(task: Task): GatewayTaskSnapshot {
     excerpt: task.requestExcerpt,
     ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
     ...(task.sandboxName === null ? {} : { sandboxName: task.sandboxName }),
+    ...(task.rootTaskId === undefined ? {} : { rootTaskId: task.rootTaskId }),
+    ...(task.coordinatorAgentId === undefined ? {} : { coordinatorAgentId: task.coordinatorAgentId }),
     ...(error === undefined ? {} : { error }),
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -146,6 +172,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length))
     if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim())
     if (args === 'model' || args.startsWith('model ')) return this.model(command, renderId, args.slice('model'.length).trim())
+    if (args === 'agent' || args.startsWith('agent ')) return this.agent(command, renderId, args.slice('agent'.length).trim())
     return {
       accepted: false,
       requestId: command.requestId,
@@ -231,8 +258,11 @@ export class SheCommandService implements ControlPlaneHandlers {
             { id: 'status', primary: '/status <task-id>', secondary: 'show task status' },
             { id: 'cancel', primary: '/cancel <task-id>', secondary: 'cancel a queued/running task' },
             { id: 'stop', primary: '/stop', secondary: 'cancel the latest active task in this conversation' },
+            { id: 'agent', primary: '/agent <agent-id>', secondary: 'switch the active Agent for this conversation' },
+            { id: 'agent-new', primary: '/agent new <agent-id>', secondary: 'switch and create a new AgentSession' },
             { id: 'model', primary: '/model', secondary: 'list or switch this agent model' },
             { id: 'model-effort', primary: '/model effort <level>', secondary: 'set reasoning effort for the current model' },
+            { id: 'model-agent', primary: '/model agent <agent-id> [provider/model]', secondary: 'list or set another Group Agent default model (owner only)' },
           ],
         },
       ],
@@ -324,6 +354,11 @@ export class SheCommandService implements ControlPlaneHandlers {
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
         ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
       })
+      await this.deps.rememberCommandTask?.(command, {
+        taskId: result.task.id,
+        topicId: result.topic.id,
+        ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+      })
       return {
         accepted: true,
         requestId: command.requestId,
@@ -358,7 +393,41 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
+  private async agent(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
+    if (this.deps.switchConversationAgent === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '会话 Agent 切换尚未配置。')] } }
+    }
+    const trimmed = body.trim()
+    if (trimmed === '') {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent <agent-id>` 或 `/agent new <agent-id>`。')] } }
+    }
+    const newSession = trimmed === 'new' || trimmed.startsWith('new ')
+    const agentId = (newSession ? trimmed.slice('new'.length) : trimmed).trim()
+    if (agentId === '') {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent <agent-id>` 或 `/agent new <agent-id>`。')] } }
+    }
+    try {
+      const switched = await this.deps.switchConversationAgent(command, { agentId, newSession })
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: {
+          renderIntents: [textRender(
+            renderId,
+            `当前会话已切换到 \`${switched.agentId}\`${switched.sessionId === undefined ? '' : `，session \`${switched.sessionId}\``}。`,
+          )],
+        },
+      }
+    } catch (error) {
+      if (error instanceof TaskServiceError || error instanceof TopicManagementError) return this.error(command.requestId, renderId, error.code, error.message)
+      throw error
+    }
+  }
+
   private async model(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
+    if (body.startsWith('agent ')) {
+      return await this.agentModel(command, renderId, body.slice('agent '.length).trim())
+    }
     if (this.deps.resolveModelCatalog === undefined) {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '模型选择尚未配置。')] } }
     }
@@ -426,6 +495,62 @@ export class SheCommandService implements ControlPlaneHandlers {
     const selected = await this.deps.selectModel?.(command, model)
     if (selected === undefined) return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '模型切换失败。')] } }
     return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `${selected.live ? '模型已切换' : '已保存为下一 session 默认模型'}：${model.providerId}/${model.modelId}。`)] } }
+  }
+
+  private async agentModel(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
+    if (this.deps.resolveAgentModelCatalog === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '跨 Agent 模型控制尚未配置。')] } }
+    }
+    const match = /^(\S+)(?:\s+(\S+\/\S+))?$/.exec(body)
+    if (match === null) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model agent <agent-id>` 或 `/model agent <agent-id> <provider>/<model>`。')] } }
+    }
+    const agentId = match[1]!
+    const catalog = await this.deps.resolveAgentModelCatalog(command, agentId)
+    if (catalog === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `Agent 模型目录不可用：${agentId}`)] } }
+    }
+    if (match[2] === undefined) {
+      const card: CardRenderIntent = {
+        kind: 'card',
+        renderId,
+        sequence: 1,
+        title: `Agent model · ${agentId}`,
+        blocks: [
+          { type: 'fields', fields: [
+            { label: 'Current', value: catalog.current === undefined ? 'runtime default' : `${catalog.current.providerId}/${catalog.current.modelId}` },
+            { label: 'Models', value: String(catalog.models.length) },
+          ] },
+          { type: 'list', items: catalog.models.slice(0, 80).map(model => ({
+            id: `${model.providerId}/${model.modelId}`,
+            primary: `${model.providerId}/${model.modelId}${model.name === undefined ? '' : ` · ${model.name}`}`,
+          })) },
+        ],
+      }
+      return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
+    }
+    const separator = match[2].indexOf('/')
+    const providerId = match[2].slice(0, separator).trim()
+    const modelId = match[2].slice(separator + 1).trim()
+    const option = catalog.models.find(model => model.providerId === providerId && model.modelId === modelId)
+    if (option === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `模型不可用或未启用：${providerId}/${modelId}`)] } }
+    }
+    const selected = this.deps.selectAgentModel === undefined
+      ? undefined
+      : await this.deps.selectAgentModel(command, agentId, {
+          ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
+          providerId: option.providerId,
+          modelId: option.modelId,
+        })
+    if (selected === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, 'Agent 模型切换失败或当前用户无权限。')] } }
+    }
+    return {
+      accepted: true,
+      requestId: command.requestId,
+      commandResult: { renderIntents: [textRender(renderId, `Agent ${agentId} 默认模型已设置为 ${providerId}/${modelId}；新 session 生效。`)] },
+    }
   }
 
   private invalid(requestId: string, renderId: string, usage: string): GatewayCommandResult {

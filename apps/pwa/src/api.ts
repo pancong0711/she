@@ -28,7 +28,10 @@ export * from './api/runtime.js'
 
 export type {
   AgentDiagnosticsView,
+  AgentGroupView,
   AgentInstanceView,
+  AgentModelCatalogView,
+  AgentWorkView,
   AgentInteractionField,
   AgentRuntimeStatus,
   AgentSessionView,
@@ -60,6 +63,7 @@ export type {
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
+  TeamLeadGrantView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,

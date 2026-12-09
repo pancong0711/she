@@ -2,7 +2,7 @@
 /** Executable entrypoint for the local SHE control-plane daemon. */
 
 import { constants as fsConstants, existsSync } from 'node:fs'
-import { homedir, hostname } from 'node:os'
+import { availableParallelism, homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementError, TopicManagementService, TaskService } from '@she/control'
@@ -27,7 +27,12 @@ import { TaskWorker } from './worker.js'
 import { SessionTranscriptService } from './session-transcript-service.js'
 import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-routing.js'
 import { loadConnectorRegistry, parseConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
-import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute } from './connector-routing.js'
+import { assertConnectorOwnerAllowed, resolveConnectorAgentRoute } from './connector-routing.js'
+import { ConversationRouteService } from './conversation-route-service.js'
+import { TeamLeadGrantService } from './team-lead-grant-service.js'
+import { AgentWorkScheduler } from './agent-work-scheduler.js'
+import { ModelControlService } from './model-control-service.js'
+import { migrateLegacyTeamLeadGrants } from './legacy-flat-team-migration.js'
 import { CommunicationService } from './communication-service.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
@@ -53,6 +58,7 @@ export interface ControlPlaneConfig {
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
+  readonly agentDefaultConcurrency: number
   readonly schedulerEnabled: boolean
   readonly schedulerPollIntervalMs: number
   readonly schedulerLeaseTtlMs: number
@@ -117,6 +123,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const workerPollIntervalMs = Number(env.SHE_WORKER_POLL_MS ?? 1_000)
   const workerLeaseTtlMs = Number(env.SHE_WORKER_LEASE_TTL_MS ?? 5 * 60_000)
   const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
+  const agentDefaultConcurrency = Number(env.SHE_AGENT_DEFAULT_CONCURRENCY ?? availableParallelism())
   const schedulerPollIntervalMs = Number(env.SHE_SCHEDULER_POLL_MS ?? 5_000)
   const schedulerLeaseTtlMs = Number(env.SHE_SCHEDULER_LEASE_TTL_MS ?? 30_000)
   const slowTransactionMs = Number(env.SHE_SLOW_TRANSACTION_MS ?? 1_000)
@@ -143,6 +150,9 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
+    agentDefaultConcurrency: Number.isInteger(agentDefaultConcurrency) && agentDefaultConcurrency > 0
+      ? Math.min(agentDefaultConcurrency, 64)
+      : Math.min(availableParallelism(), 64),
     schedulerEnabled: env.SHE_SCHEDULER_ENABLED !== '0',
     schedulerPollIntervalMs: Number.isInteger(schedulerPollIntervalMs) && schedulerPollIntervalMs > 0 ? schedulerPollIntervalMs : 5_000,
     schedulerLeaseTtlMs: Number.isInteger(schedulerLeaseTtlMs) && schedulerLeaseTtlMs >= 1_000 ? schedulerLeaseTtlMs : 30_000,
@@ -338,6 +348,24 @@ async function main(): Promise<void> {
     workspacePath,
     ...(config.model === undefined ? {} : { model: config.model }),
   }, brokerClient, store.agentRegistrations, () => clock.now())
+  const modelControlService = new ModelControlService({
+    groups: store.agentGroups,
+    sessions: store.agentSessions,
+    getAgent: agentId => agentRuntime.get(agentId),
+    diagnostics: agentId => agentRuntime.diagnostics(agentId),
+    updateAgent: (agentId, input) => agentRuntime.update(agentId, input),
+    selectRuntimeSessionModel: (agentId, externalSessionId, model) =>
+      agentRuntime.selectSessionModel(agentId, externalSessionId, model),
+    clock,
+  })
+  const agentWorkScheduler = new AgentWorkScheduler({
+    tasks: store.tasks,
+    getAgent: agentId => agentRuntime.get(agentId),
+    clock,
+    ids,
+    events: store.events,
+    defaultConcurrency: config.agentDefaultConcurrency,
+  })
   const coordinationService = new CoordinationService({
     clock,
     ids,
@@ -393,7 +421,10 @@ async function main(): Promise<void> {
         leaseTtlMs: config.workerLeaseTtlMs,
         concurrency: config.workerConcurrency,
         cancellations: taskCancellations,
-        runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn),
+        runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId)),
+        agentConcurrencyLimit: agentId => agentWorkScheduler.effectiveConcurrency(agentId),
+        reserveAgentSlot: task => agentWorkScheduler.reserve(task),
+        releaseAgentSlot: task => agentWorkScheduler.release(task),
         onTaskTerminal: async task => { await workerDataLifecycle.onTaskTerminal(task) },
         ...(config.model === undefined ? {} : { model: config.model }),
       })
@@ -413,7 +444,7 @@ async function main(): Promise<void> {
             ...(resolved.sandboxName === undefined ? {} : { sandboxName: resolved.sandboxName }),
           }
         },
-        runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn),
+        runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId)),
         pollIntervalMs: config.workerPollIntervalMs,
       })
       communicationWorker.start()
@@ -501,31 +532,111 @@ async function main(): Promise<void> {
     unitOfWork: store,
   })
 
+  const conversationRouteService = new ConversationRouteService({
+    routes: store.conversationRoutes,
+    topics: store.topics,
+    sessions: store.agentSessions,
+    getAgent: agentId => agentRuntime.get(agentId),
+    clock,
+    ids,
+    events: store.events,
+  })
+  const teamLeadGrantService = new TeamLeadGrantService({
+    grants: store.teamLeadGrants,
+    groups: store.agentGroups,
+    tasks: store.tasks,
+    getAgent: agentId => agentRuntime.get(agentId),
+    clock,
+    ids,
+    events: store.events,
+  })
+  const authorizeAgentModelManagement = async (connectorId: string | undefined, agentId: string): Promise<void> => {
+    if (connectorId === undefined || connectorId.trim() === '') return
+    const connector = connectorRegistry.connectors.find(item => item.id === connectorId.trim())
+    if (connector === undefined) throw new TopicManagementError('not_found', `connector not found: ${connectorId}`)
+    if (connector.groupId === undefined || connector.groupId.trim() === '') {
+      throw new TopicManagementError('forbidden', 'Connector must belong to an Agent Group before other Agent models can be managed')
+    }
+    const members = await store.agentGroups.listMembers(connector.groupId.trim())
+    if (!members.some(member => member.enabled && member.agentId === agentId)) {
+      throw new TopicManagementError('conflict', `agent ${agentId} is not an enabled member of connector group ${connector.groupId}`)
+    }
+  }
+  const legacyMigration = await migrateLegacyTeamLeadGrants({
+    groups: store.agentGroups,
+    teamLeadGrants: store.teamLeadGrants,
+    getAgent: agentId => agentRuntime.get(agentId),
+    clock,
+    ids,
+    events: store.events,
+    log: message => process.stderr.write(`${message}\n`),
+  })
+  if (legacyMigration.created > 0) {
+    process.stdout.write(`she-control-plane migrated ${String(legacyMigration.created)} legacy Team Secretary grant(s)\n`)
+  }
   const secretaryRouter = await loadSecretaryRouter(config.secretaryRoutesPath)
   let connectorRegistry = await loadConnectorRegistry(config.connectorsPath)
-  const resolveBoundConnectorRoute = async (event: { readonly connectorId?: string }) => {
-    const connectorId = event.connectorId?.trim()
-    if (connectorId === undefined || connectorId === '') return undefined
+  const resolveBoundConnectorRoute = async (event: {
+    readonly connectorId?: string
+    readonly conversation: { readonly id: string }
+  }) => {
+    const connectorId = event.connectorId?.trim() || undefined
+    const activeRoute = await conversationRouteService.resolve(connectorId, event.conversation.id)
+    if (activeRoute !== undefined) {
+      return {
+        agentId: activeRoute.activeAgentId,
+        ...(activeRoute.activeAgentSessionId === undefined ? {} : { agentSessionId: activeRoute.activeAgentSessionId }),
+        routeId: `conversation:${connectorId ?? ''}:${activeRoute.conversationKey}`,
+      }
+    }
+    if (connectorId === undefined) return undefined
     return await resolveConnectorAgentRoute(connectorRegistry, connectorId, agentId => agentRuntime.get(agentId))
   }
   const validateConnectorRegistryBindings = async (registry: import('@she/protocol').ConnectorRegistryView) => {
     for (const connector of registry.connectors) {
-      const agentId = connector.agentId?.trim() ?? ''
+      const agentId = connector.defaultAgentId?.trim() || connector.agentId?.trim() || ''
       if (agentId === '') {
         throw new TopicManagementError(
           'conflict',
-          `connector ${connector.id} must be bound to a Secretary Agent before it can be saved or started。请在 Connector 表单中选择一个 sandbox Agent。`,
+          `connector ${connector.id} must define a default Agent before it can be saved or started。`,
         )
       }
       const agent = await agentRuntime.get(agentId)
       if (agent === undefined) {
-        throw new TopicManagementError('not_found', `connector ${connector.id} references an unknown Agent: ${agentId}。请选择当前已注册的 Agent。`)
+        throw new TopicManagementError('not_found', `connector ${connector.id} references an unknown Agent: ${agentId}。`)
       }
       if (!agent.enabled) {
         throw new TopicManagementError('conflict', `connector ${connector.id} references an unavailable Agent: ${agentId}。请检查 sandbox/Agent 健康状态。`)
       }
-      if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
-        throw new TopicManagementError('conflict', `connector ${connector.id} must bind a Secretary Agent, not ${agent.agentRole}: ${agentId}`)
+      if (!agent.capabilities.includes('agent.prompt')) {
+        throw new TopicManagementError('conflict', `connector ${connector.id} default Agent lacks agent.prompt: ${agentId}`)
+      }
+      if (connector.groupId !== undefined && connector.groupId.trim() !== '') {
+        const groupId = connector.groupId.trim()
+        const group = await store.agentGroups.get(groupId)
+        if (group === undefined) {
+          throw new TopicManagementError('not_found', `connector ${connector.id} references an unknown Group: ${groupId}`)
+        }
+        if (!group.enabled || group.archivedAt !== undefined) {
+          throw new TopicManagementError('conflict', `connector ${connector.id} references an unavailable Group: ${groupId}`)
+        }
+        const members = await store.agentGroups.listMembers(groupId)
+        if (!members.some(member => member.agentId === agentId && member.enabled)) {
+          throw new TopicManagementError('conflict', `connector ${connector.id} default Agent ${agentId} is not an enabled member of Group ${groupId}`)
+        }
+      }
+    }
+  }
+  const authorizeConnectorOwner = async (connectorId: string | undefined, actorId: string): Promise<void> => {
+    if (connectorId === undefined || connectorId.trim() === '') return
+    const connector = connectorRegistry.connectors.find(item => item.id === connectorId.trim())
+    if (connector === undefined) throw new TopicManagementError('not_found', `connector not found: ${connectorId}`)
+    assertConnectorOwnerAllowed(connector, actorId)
+    if (connector.groupId !== undefined && connector.groupId.trim() !== '') {
+      const group = await store.agentGroups.get(connector.groupId.trim())
+      if (group === undefined) throw new TopicManagementError('not_found', `connector group not found: ${connector.groupId}`)
+      if (!group.enabled || group.archivedAt !== undefined) {
+        throw new TopicManagementError('conflict', `connector group is unavailable: ${connector.groupId}`)
       }
     }
   }
@@ -605,17 +716,110 @@ async function main(): Promise<void> {
       }
       return { live, model, ...(context.session?.id === undefined ? {} : { sessionId: context.session.id }) }
     },
+    resolveAgentModelCatalog: async (command, agentId) => {
+      const connectorId = command.connectorId?.trim() || undefined
+      if (connectorId !== undefined) {
+        const connector = connectorRegistry.connectors.find(item => item.id === connectorId)
+        if (connector === undefined) throw new TopicManagementError('not_found', `connector not found: ${connectorId}`)
+        assertConnectorOwnerAllowed(connector, command.actor.id)
+      }
+      await authorizeAgentModelManagement(connectorId, agentId)
+      return await modelControlService.agentCatalog(agentId)
+    },
+    selectAgentModel: async (command, agentId, model) => {
+      const connectorId = command.connectorId?.trim() || undefined
+      if (connectorId !== undefined) {
+        const connector = connectorRegistry.connectors.find(item => item.id === connectorId)
+        if (connector === undefined) throw new TopicManagementError('not_found', `connector not found: ${connectorId}`)
+        assertConnectorOwnerAllowed(connector, command.actor.id)
+      }
+      await authorizeAgentModelManagement(connectorId, agentId)
+      return await modelControlService.setAgentModel(agentId, model)
+    },
+    switchConversationAgent: async (command, input) => {
+      const connectorId = command.connectorId?.trim() || undefined
+      await authorizeConnectorOwner(connectorId, command.actor.id)
+      const currentRoute = await conversationRouteService.get(connectorId, command.conversation.id)
+      const topic = currentRoute === undefined
+        ? await store.topics.findActiveByConversation(command.conversation.id)
+        : await store.topics.get(currentRoute.topicId)
+      if (topic === undefined) {
+        throw new TopicManagementError('not_found', '当前会话还没有关联 Topic；请先发送一条普通消息。')
+      }
+      const target = await agentRuntime.get(input.agentId)
+      if (target === undefined) throw new TopicManagementError('not_found', `agent not found: ${input.agentId}`)
+      if (!target.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${input.agentId}`)
+      if (!target.capabilities.includes('agent.prompt')) {
+        throw new TopicManagementError('conflict', `agent ${input.agentId} does not declare agent.prompt`)
+      }
+      const session = input.newSession
+        ? await topicManagement.createSession(topic.id, {
+            agentId: target.id,
+            adapterId: target.adapterId,
+            ...(target.sandboxName === undefined ? {} : { sandboxName: target.sandboxName }),
+            workspaceKey: target.workspaceKey ?? topic.workspaceKey,
+            state: 'starting',
+          })
+        : undefined
+      const route = await conversationRouteService.switch(connectorId, command.conversation.id, {
+        topicId: topic.id,
+        agentId: target.id,
+        ...(session !== undefined
+          ? { agentSessionId: session.id }
+          : currentRoute?.activeAgentId === target.id
+            ? {}
+            : { agentSessionId: null }),
+        selectedBy: { kind: 'user', id: command.actor.id },
+      })
+      return {
+        agentId: route.activeAgentId,
+        topicId: route.topicId,
+        ...(route.activeAgentSessionId === undefined ? {} : { sessionId: route.activeAgentSessionId }),
+      }
+    },
+    rememberCommandTask: async (command, result) => {
+      if (result.agentId === undefined || result.agentId.trim() === '') return
+      const connectorId = command.connectorId?.trim() || undefined
+      const previous = await conversationRouteService.get(connectorId, command.conversation.id)
+      await conversationRouteService.remember({
+        ...(connectorId === undefined ? {} : { connectorId }),
+        conversationKey: command.conversation.id,
+        topicId: result.topicId,
+        agentId: result.agentId.trim(),
+        ...(previous?.activeAgentId === result.agentId.trim() && previous.activeAgentSessionId !== undefined
+          ? { agentSessionId: previous.activeAgentSessionId }
+          : {}),
+        selectedBy: { kind: 'system', id: 'gateway-command' },
+      })
+    },
     submitMessage: async (message, route) => {
       const submitted = await taskSubmission.submit({
         conversationKey: message.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
         request: message.text,
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+        ...(route.agentSessionId === undefined ? {} : { agentSessionId: route.agentSessionId }),
         sessionMode: 'reuse',
         ...(message.attachments === undefined || message.attachments.length === 0 ? {} : { attachments: message.attachments }),
         ...(message.idempotencyKey === undefined ? {} : { idempotencyKey: message.idempotencyKey }),
       })
-      return { taskId: submitted.task.taskId, topicId: submitted.topicId }
+      if (route.agentId !== undefined && route.agentId.trim() !== '') {
+        await conversationRouteService.remember({
+          ...(message.connectorId === undefined || message.connectorId.trim() === ''
+            ? {}
+            : { connectorId: message.connectorId.trim() }),
+          conversationKey: message.conversation.id,
+          topicId: submitted.topicId,
+          agentId: route.agentId.trim(),
+          ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
+          selectedBy: { kind: 'system', id: 'gateway-message' },
+        })
+      }
+      return {
+        taskId: submitted.task.taskId,
+        topicId: submitted.topicId,
+        ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
+      }
     },
   })
   const scheduleService = new ScheduleService({
@@ -661,8 +865,10 @@ async function main(): Promise<void> {
     communications: store.communications,
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
+    teamLeadGrants: teamLeadGrantService,
   })
   const teamToolService = new TeamToolService({
+    teamLeadGrants: teamLeadGrantService,
     clock,
     ids,
     groups: store.agentGroups,
@@ -710,29 +916,8 @@ async function main(): Promise<void> {
       topicSessionView(await topicManagement.createSession(topicId, input)),
     resumeSession: async (sessionId: string) => topicSessionView(await topicManagement.resumeSession(sessionId)),
     closeSession: async (sessionId: string) => topicSessionView(await topicManagement.closeSession(sessionId)),
-    selectSessionModel: async (sessionId: string, model: import('@she/protocol').AgentModelRef) => {
-      const session = await store.agentSessions.get(sessionId)
-      if (session === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)
-      const agent = await agentRuntime.get(session.agentId)
-      if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${session.agentId}`)
-      if (session.externalSessionId !== undefined && session.externalSessionId !== '') {
-        await agentRuntime.selectSessionModel(session.agentId, session.externalSessionId, model)
-      }
-      const updated = {
-        ...session,
-        updatedAt: clock.now(),
-        metadata: {
-          ...(session.metadata ?? {}),
-          ...(model.routeId === undefined ? {} : { modelRouteId: model.routeId }),
-          modelProvider: model.providerId,
-          modelId: model.modelId,
-          ...(model.effort === undefined ? {} : { modelEffort: model.effort }),
-          ...(model.variant === undefined ? {} : { modelVariant: model.variant }),
-        },
-      }
-      await store.agentSessions.save(updated)
-      return topicSessionView(updated)
-    },
+    selectSessionModel: async (sessionId: string, model: import('@she/protocol').AgentModelRef) =>
+      await modelControlService.setSessionModel(sessionId, model),
     clearTopicHistory: async (topicId: string) => {
       const cleared = await topicManagement.clearTopicHistory(topicId)
       return {
@@ -747,6 +932,22 @@ async function main(): Promise<void> {
     updateAgent: (agentId: string, input: UpdateAgentRegistrationRequest) => agentRuntime.update(agentId, input),
     refreshAgentHealth: (agentId: string) => agentRuntime.refreshHealth(agentId),
     getAgentDiagnostics: (agentId: string) => agentRuntime.diagnostics(agentId),
+    getAgentWork: async (agentId: string) => {
+      if (await agentRuntime.get(agentId) === undefined) return undefined
+      return await agentWorkScheduler.work(agentId)
+    },
+    getAgentModels: (agentId: string) => modelControlService.agentCatalog(agentId),
+    setAgentModel: (agentId: string, input: import('@she/protocol').SetAgentModelRequest) =>
+      modelControlService.setAgentModel(agentId, input.model),
+    listAgentTasks: async (agentId: string, query: { readonly limit?: number; readonly offset?: number }) => {
+      const limit = query.limit ?? 200
+      const offset = query.offset ?? 0
+      return (await store.tasks.listAll())
+        .filter(task => task.agentId === agentId)
+        .sort((left, right) => right.createdAt - left.createdAt || right.seq - left.seq)
+        .slice(offset, offset + limit)
+        .map(topicTaskView)
+    },
     listTasks: (query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }) => taskLifecycle.list(query),
     getTask: (taskId: string) => taskLifecycle.get(taskId),
     cancelTask: (taskId: string, input: CancelTaskRequest) => taskLifecycle.cancel(taskId, input),
@@ -831,6 +1032,9 @@ async function main(): Promise<void> {
     createWorkerGrant: (input: Parameters<AgentGroupService['createWorkerGrant']>[0]) => agentGroupService.createWorkerGrant(input, localActorId),
     updateWorkerGrant: (grantId: string, input: Parameters<AgentGroupService['updateWorkerGrant']>[1]) => agentGroupService.updateWorkerGrant(grantId, input),
     revokeWorkerGrant: (grantId: string) => agentGroupService.revokeWorkerGrant(grantId),
+    listAgentModels: (groupId: string) => modelControlService.groupCatalogs(groupId),
+    updateAgentModels: (groupId: string, input: import('@she/protocol').GroupAgentModelUpdateRequest) =>
+      modelControlService.setGroupModels(groupId, input),
   }
   const scheduleHandlers = {
     listSchedules: (query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly ScheduleView[]> =>
@@ -845,6 +1049,27 @@ async function main(): Promise<void> {
     listScheduleRuns: (scheduleId: string): Promise<readonly ScheduleRunView[]> => scheduleService.listRuns(scheduleId),
   }
   const server = new ControlPlaneServer({
+    teamLeadGrants: {
+      list: query => teamLeadGrantService.list(query),
+      create: (input, actorId) => teamLeadGrantService.create(input, actorId),
+      revoke: (grantId, _input, actorId) => teamLeadGrantService.revoke(grantId, actorId),
+    },
+    conversationRoutes: {
+      getConversationRoute: async (connectorId, conversationKey) => {
+        const route = await conversationRouteService.get(connectorId, conversationKey)
+        return route === undefined ? undefined : {
+          ...(route.connectorId === undefined ? {} : { connectorId: route.connectorId }),
+          conversationKey: route.conversationKey,
+          topicId: route.topicId,
+          activeAgentId: route.activeAgentId,
+          ...(route.activeAgentSessionId === undefined ? {} : { activeAgentSessionId: route.activeAgentSessionId }),
+          selectedBy: route.selectedBy,
+          updatedAt: route.updatedAt,
+        }
+      },
+      putConversationRoute: async (connectorId, conversationKey, input) =>
+        await conversationRouteService.switch(connectorId, conversationKey, input),
+    },
     socketPath: config.socketPath,
     ...(await readOptionalToken(join(expandHome(config.tokenFile))).then(token => token === undefined ? {} : { token })),
     serverVersion: config.serverVersion,
@@ -862,7 +1087,6 @@ async function main(): Promise<void> {
       getRegistry: () => connectorRegistry,
       updateRegistry: async input => {
         const next = parseConnectorRegistry(input)
-        assertConnectorAgentBindingsImmutable(connectorRegistry, next)
         await validateConnectorRegistryBindings(next)
         connectorRegistry = await writeConnectorRegistry(config.connectorsPath, next)
         return connectorRegistry

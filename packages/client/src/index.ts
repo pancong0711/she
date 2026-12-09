@@ -28,13 +28,18 @@ import type {
   RebindModelProxyCapabilityRequest,
   RotateModelProxyCapabilityResult,
   AgentInstanceView,
+  AgentWorkView,
+  AgentModelCatalogView,
   AgentModelRef,
+  GroupAgentModelUpdateRequest,
+  GroupAgentModelUpdateResultView,
   AgentRuntimeStatus,
   ArtifactListItem,
   Result,
   SheError,
   AgentSessionView,
   ConversationBindingView,
+  ConversationRouteView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
@@ -45,11 +50,15 @@ import type {
   ScheduleDetailView,
   ScheduleRunView,
   ScheduleView,
+  PutConversationRouteRequest,
   ReplySessionInteractionRequest,
   SessionTranscriptView,
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
+  TeamLeadGrantView,
+  CreateTeamLeadGrantRequest,
+  RevokeTeamLeadGrantRequest,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
@@ -274,6 +283,40 @@ export class SheClient {
     return unwrapResult<AgentInstanceView>(response, 'agent health refresh failed')
   }
 
+  async agentModels(agentId: string, signal?: AbortSignal): Promise<AgentModelCatalogView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/agents/${encodeURIComponent(agentId)}/models`, undefined, signal)
+    return unwrapResult<AgentModelCatalogView>(response, 'agent model catalog lookup failed')
+  }
+
+  async setAgentModel(agentId: string, model: AgentModelRef | null, signal?: AbortSignal): Promise<AgentModelCatalogView> {
+    const response = await this.requestJson<unknown>('PATCH', `/v1/agents/${encodeURIComponent(agentId)}/model`, { model }, signal)
+    return unwrapResult<AgentModelCatalogView>(response, 'agent model update failed')
+  }
+
+  async groupAgentModels(groupId: string, signal?: AbortSignal): Promise<readonly AgentModelCatalogView[]> {
+    const response = await this.requestJson<unknown>('GET', `/v1/agent-groups/${encodeURIComponent(groupId)}/agents/models`, undefined, signal)
+    return unwrapResult<readonly AgentModelCatalogView[]>(response, 'group model catalog lookup failed')
+  }
+
+  async setGroupAgentModels(groupId: string, input: GroupAgentModelUpdateRequest, signal?: AbortSignal): Promise<GroupAgentModelUpdateResultView> {
+    const response = await this.requestJson<unknown>('PATCH', `/v1/agent-groups/${encodeURIComponent(groupId)}/agents/model`, input, signal)
+    return unwrapResult<GroupAgentModelUpdateResultView>(response, 'group model update failed')
+  }
+
+  async agentWork(agentId: string, signal?: AbortSignal): Promise<AgentWorkView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/agents/${encodeURIComponent(agentId)}/work`, undefined, signal)
+    return unwrapResult<AgentWorkView>(response, 'agent work lookup failed')
+  }
+
+  async agentTasks(agentId: string, query: { readonly limit?: number; readonly offset?: number } = {}, signal?: AbortSignal): Promise<readonly GatewayTaskSnapshot[]> {
+    const params = new URLSearchParams()
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    if (query.offset !== undefined) params.set('offset', String(query.offset))
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/agents/${encodeURIComponent(agentId)}/tasks${suffix}`, undefined, signal)
+    return unwrapResult<readonly GatewayTaskSnapshot[]>(response, 'agent task list failed')
+  }
+
   async agentDiagnostics(agentId: string, signal?: AbortSignal): Promise<AgentDiagnosticsView> {
     const response = await this.requestJson<unknown>('GET', `/v1/agents/${encodeURIComponent(agentId)}/diagnostics`, undefined, signal)
     return unwrapResult<AgentDiagnosticsView>(response, 'agent diagnostics failed')
@@ -302,6 +345,61 @@ export class SheClient {
   async clearSessionHistory(sessionId: string, signal?: AbortSignal): Promise<AgentSessionView> {
     const response = await this.requestJson<unknown>('DELETE', `/v1/sessions/${encodeURIComponent(sessionId)}/messages`, undefined, signal)
     return unwrapResult<AgentSessionView>(response, 'session history clear failed')
+  }
+
+  async teamLeadGrants(query: { readonly teamGroupId?: string; readonly rootTaskId?: string } = {}, signal?: AbortSignal): Promise<readonly TeamLeadGrantView[]> {
+    const params = new URLSearchParams()
+    if (query.teamGroupId !== undefined) params.set('teamGroupId', query.teamGroupId)
+    if (query.rootTaskId !== undefined) params.set('rootTaskId', query.rootTaskId)
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/team-lead-grants${suffix}`, undefined, signal)
+    return unwrapResult<readonly TeamLeadGrantView[]>(response, 'team lead grant list failed')
+  }
+
+  async createTeamLeadGrant(input: CreateTeamLeadGrantRequest, signal?: AbortSignal): Promise<TeamLeadGrantView> {
+    const response = await this.requestJson<unknown>('POST', '/v1/team-lead-grants', input, signal)
+    return unwrapResult<TeamLeadGrantView>(response, 'team lead grant creation failed')
+  }
+
+  async revokeTeamLeadGrant(grantId: string, input: RevokeTeamLeadGrantRequest = {}, signal?: AbortSignal): Promise<TeamLeadGrantView> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/team-lead-grants/${encodeURIComponent(grantId)}/revoke`,
+      input,
+      signal,
+    )
+    return unwrapResult<TeamLeadGrantView>(response, 'team lead grant revoke failed')
+  }
+
+  async conversationRoute(connectorId: string | undefined, conversationKey: string, signal?: AbortSignal): Promise<ConversationRouteView> {
+    const params = new URLSearchParams()
+    if (connectorId !== undefined && connectorId.trim() !== '') params.set('connectorId', connectorId.trim())
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const response = await this.requestJson<unknown>(
+      'GET',
+      `/v1/conversations/${encodeURIComponent(conversationKey)}/route${suffix}`,
+      undefined,
+      signal,
+    )
+    return unwrapResult<ConversationRouteView>(response, 'conversation route lookup failed')
+  }
+
+  async putConversationRoute(
+    connectorId: string | undefined,
+    conversationKey: string,
+    input: PutConversationRouteRequest,
+    signal?: AbortSignal,
+  ): Promise<ConversationRouteView> {
+    const params = new URLSearchParams()
+    if (connectorId !== undefined && connectorId.trim() !== '') params.set('connectorId', connectorId.trim())
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const response = await this.requestJson<unknown>(
+      'PUT',
+      `/v1/conversations/${encodeURIComponent(conversationKey)}/route${suffix}`,
+      input,
+      signal,
+    )
+    return unwrapResult<ConversationRouteView>(response, 'conversation route update failed')
   }
 
   async clearTopicHistory(topicId: string, signal?: AbortSignal): Promise<ClearTopicHistoryResultView> {
@@ -557,7 +655,7 @@ export class SheClient {
   }
 
   private async requestJson<T>(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
     path: string,
     body: unknown,
     signal?: AbortSignal,
@@ -588,7 +686,7 @@ export class SheClient {
   }
 
   private async openRequest(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
     path: string,
     body: unknown,
     signal?: AbortSignal,

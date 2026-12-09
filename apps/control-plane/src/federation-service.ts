@@ -27,6 +27,7 @@ import type {
 } from '@she/protocol'
 import { communicationView } from './communication-view.js'
 import { DEFAULT_DEFERRED_MESSAGE_TTL_MS } from './deferred-delivery.js'
+import type { TeamLeadGrantService } from './team-lead-grant-service.js'
 
 const ALLOWED_KINDS: readonly TeamFederationKindView[] = [
   'coordination.request',
@@ -43,6 +44,7 @@ export interface FederationServiceDeps {
   readonly communications: CommunicationRepository
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  readonly teamLeadGrants?: TeamLeadGrantService
   readonly deferredTtlMs?: number
 }
 
@@ -135,7 +137,7 @@ export class FederationService {
 
   async listPeers(actorAgentId: string): Promise<readonly TeamFederationPeerView[]> {
     const actor = await this.deps.getAgent(actorAgentId)
-    if (actor === undefined || !actor.enabled || actor.agentRole !== 'secretary') return []
+    if (actor === undefined || !actor.enabled) return []
     const groups = (await this.deps.groups.listGroupsForAgent(actorAgentId)).filter(group => group.kind === 'team' && group.enabled)
     const peers: TeamFederationPeerView[] = []
     for (const group of groups) {
@@ -287,22 +289,18 @@ export class FederationService {
     const group = await this.requireTeam(teamId, 'teamId')
     const members = (await this.deps.groups.listMembers(teamId)).filter(member => member.enabled)
     if (!members.some(member => member.agentId === agentId)) throw new TopicManagementError('conflict', `agent is not a member of team group ${teamId}`)
-    const agent = await this.requireAgent(agentId)
-    if (agent.agentRole !== 'secretary' && agent.agentRole !== 'worker') {
-      throw new TopicManagementError('conflict', `agent ${agentId} has no valid team role`)
-    }
-    return { group, members, role: agent.agentRole }
+    await this.requireAgent(agentId)
+    const lead = await this.deps.teamLeadGrants?.activeTeamLead(teamId)
+    return { group, members, role: lead?.leaderAgentId === agentId ? 'secretary' : 'worker' }
   }
 
   private async secretaryOf(teamId: string): Promise<AgentInstanceView | undefined> {
+    const grant = await this.deps.teamLeadGrants?.activeTeamLead(teamId)
+    if (grant === undefined) return undefined
     const members = (await this.deps.groups.listMembers(teamId)).filter(member => member.enabled)
-    const secretaries: AgentInstanceView[] = []
-    for (const member of members) {
-      const agent = await this.deps.getAgent(member.agentId)
-      if (agent !== undefined && agent.enabled && agent.agentRole === 'secretary') secretaries.push(agent)
-    }
-    if (secretaries.length > 1) throw new TopicManagementError('conflict', `team has multiple enabled secretaries: ${teamId}`)
-    return secretaries[0]
+    if (!members.some(member => member.agentId === grant.leaderAgentId)) return undefined
+    const agent = await this.deps.getAgent(grant.leaderAgentId)
+    return agent?.enabled === true ? agent : undefined
   }
 
   private async appendLinkEvent(link: TeamFederationLink, type: 'team_federation.changed' | 'team_federation.revoked', actorId: string): Promise<void> {

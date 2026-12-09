@@ -59,7 +59,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(19)
+    expect(first.schemaVersion()).toBe(21)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -75,10 +75,47 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(19)
+    expect(second.schemaVersion()).toBe(21)
     second.close()
   })
 
+
+  it('persists conversation routes and rejects routes to missing topics', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    await first.topics.save({
+      id: 'topic-route', conversationKey: 'chat-route', displayNo: '1', title: 'Route',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+    })
+    await first.conversationRoutes.save({
+      connectorId: 'feishu-owner',
+      conversationKey: 'chat-route',
+      topicId: 'topic-route',
+      activeAgentId: 'agent-a',
+      selectedBy: { kind: 'user', id: 'owner' },
+      updatedAt: 1_001,
+    })
+    expect(await first.conversationRoutes.get('feishu-owner', 'chat-route')).toMatchObject({
+      activeAgentId: 'agent-a', topicId: 'topic-route', selectedBy: { kind: 'user', id: 'owner' },
+    })
+    await expect(first.conversationRoutes.save({
+      connectorId: 'feishu-owner',
+      conversationKey: 'missing-chat',
+      topicId: 'missing-topic',
+      activeAgentId: 'agent-a',
+      selectedBy: { kind: 'system' },
+      updatedAt: 1_002,
+    })).rejects.toThrow('conversation_routes.topic_id references missing topic')
+    first.close()
+
+    const second = SqliteStore.open(path)
+    expect(await second.conversationRoutes.get('feishu-owner', 'chat-route')).toMatchObject({
+      connectorId: 'feishu-owner', conversationKey: 'chat-route', activeAgentId: 'agent-a',
+    })
+    expect(await second.conversationRoutes.listByTopic('topic-route')).toHaveLength(1)
+    second.close()
+  })
 
   it('persists and prioritizes durable communication messages', async () => {
     const path = await databasePath()
@@ -130,7 +167,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(19)
+    expect(store.schemaVersion()).toBe(21)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -729,6 +766,42 @@ describe('SQLite store', () => {
     second.close()
   })
 
+  it('persists task tree coordination fields and scoped team lead grants', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    await first.topics.save({
+      id: 'topic-coordination', conversationKey: 'coordination', displayNo: '1', title: 'Coordination',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+    })
+    await first.agentGroups.save({
+      id: 'team-coordination', schema: 1, name: 'Coordination', kind: 'team', scope: { kind: 'owner' },
+      visibility: 'private', capabilities: [], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await first.tasks.save({
+      id: 'task-root', topicId: 'topic-coordination', seq: 1, status: 'queued', priority: 'interactive',
+      risk: 'workspace-write', requestHash: 'a'.repeat(64), requestExcerpt: 'root', idempotencyKey: null,
+      attachments: [], originMessageId: null, lastReportMessageId: null, agentSessionId: null, sandboxName: null,
+      agentId: 'agent-lead', rootTaskId: 'task-root', coordinatorAgentId: 'agent-lead', teamGroupId: 'team-coordination',
+      reportArtifactId: null, error: null, createdAt: 1_000, updatedAt: 1_000, startedAt: null, finishedAt: null,
+    })
+    await first.teamLeadGrants.save({
+      id: 'lead-1', schema: 1, scope: { kind: 'team', teamGroupId: 'team-coordination' },
+      leaderAgentId: 'agent-lead', permissions: ['team.delegate_task'], maxDelegationDepth: 2, maxFanout: 3,
+      createdBy: 'owner', createdAt: 1_000,
+    })
+    first.close()
+
+    const second = SqliteStore.open(path)
+    expect(await second.tasks.get('task-root')).toMatchObject({
+      rootTaskId: 'task-root', coordinatorAgentId: 'agent-lead', teamGroupId: 'team-coordination',
+    })
+    expect(await second.teamLeadGrants.listByTeam('team-coordination')).toMatchObject([{
+      id: 'lead-1', leaderAgentId: 'agent-lead', permissions: ['team.delegate_task'],
+    }])
+    second.close()
+  })
+
   it('creates a consistent VACUUM INTO backup that can be reopened', async () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
@@ -746,7 +819,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(19)
+    expect(reopened.schemaVersion()).toBe(21)
     reopened.close()
   })
 
@@ -766,7 +839,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(19)
+    expect(store.schemaVersion()).toBe(21)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

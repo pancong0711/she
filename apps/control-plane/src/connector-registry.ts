@@ -45,7 +45,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
   if (record.schema !== 1) throw new Error('connector registry schema must be 1')
   if (!Array.isArray(record.connectors)) throw new Error('connector registry connectors must be an array')
   const seen = new Set<string>()
-  const seenAgentIds = new Set<string>()
+  const seenGroupIds = new Set<string>()
   const seenStatusEndpoints = new Set<string>()
   const seenEnvFiles = new Set<string>()
   const connectors = record.connectors.map((item, index) => {
@@ -54,10 +54,16 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
     if (seen.has(id)) throw new Error(`duplicate connector id: ${id}`)
     seen.add(id)
     const agentId = optionalText(row.agentId, `connectors[${String(index)}].agentId`, 300)
-    if (agentId !== undefined) {
-      if (seenAgentIds.has(agentId)) throw new Error(`duplicate connector agentId binding: ${agentId}`)
-      seenAgentIds.add(agentId)
+    const defaultAgentId = optionalText(row.defaultAgentId, `connectors[${String(index)}].defaultAgentId`, 300)
+    if (agentId !== undefined && defaultAgentId !== undefined && agentId !== defaultAgentId) {
+      throw new Error(`connectors[${String(index)}].agentId and defaultAgentId must match when both are set`)
     }
+    const groupId = optionalText(row.groupId, `connectors[${String(index)}].groupId`, 300)
+    if (groupId !== undefined) {
+      if (seenGroupIds.has(groupId)) throw new Error(`duplicate connector groupId binding: ${groupId}`)
+      seenGroupIds.add(groupId)
+    }
+    const ownerActorId = optionalText(row.ownerActorId, `connectors[${String(index)}].ownerActorId`, 300)
     if (!Array.isArray(row.capabilities) || row.capabilities.some(capability => typeof capability !== 'string')) {
       throw new Error(`connectors[${String(index)}].capabilities must be a string array`)
     }
@@ -91,7 +97,10 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       id,
       channel: text(row.channel, `connectors[${String(index)}].channel`, 80),
       label: text(row.label, `connectors[${String(index)}].label`, 200),
+      ...(groupId === undefined ? {} : { groupId }),
+      ...(defaultAgentId === undefined ? {} : { defaultAgentId }),
       ...(agentId === undefined ? {} : { agentId }),
+      ...(ownerActorId === undefined ? {} : { ownerActorId }),
       ...(statusEndpoint === undefined ? {} : { statusEndpoint }),
       ...(processMode === undefined ? {} : { processMode }),
       ...(envFile === undefined ? {} : { envFile }),

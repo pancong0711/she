@@ -15,7 +15,9 @@ describe('connector registry', () => {
           id: 'feishu-owner',
           channel: 'feishu',
           label: 'Owner Feishu',
-          agentId: 'sandbox:sbx-secretary:dsh',
+          groupId: 'team-owner',
+          defaultAgentId: 'sandbox:sbx-secretary:dsh',
+          ownerActorId: 'feishu:user-owner',
           statusEndpoint: 'http://127.0.0.1:9090/status',
           processMode: 'external',
           capabilities: ['text.inbound', 'text.outbound', 'text.inbound'],
@@ -27,7 +29,9 @@ describe('connector registry', () => {
       expect(written.connectors[0]).toMatchObject({
         id: 'feishu-owner',
         channel: 'feishu',
-        agentId: 'sandbox:sbx-secretary:dsh',
+        groupId: 'team-owner',
+        defaultAgentId: 'sandbox:sbx-secretary:dsh',
+        ownerActorId: 'feishu:user-owner',
         capabilities: ['text.inbound', 'text.outbound'],
       })
       expect((await stat(path)).mode & 0o777).toBe(0o600)
@@ -73,9 +77,16 @@ describe('connector registry', () => {
     expect(() => parseConnectorRegistry({
       schema: 1,
       connectors: [
-        { id: 'one', channel: 'feishu', label: 'A', agentId: 'sandbox:same:dsh', capabilities: [] },
-        { id: 'two', channel: 'feishu', label: 'B', agentId: 'sandbox:same:dsh', capabilities: [] },
+        { id: 'one', channel: 'feishu', label: 'A', groupId: 'team-same', capabilities: [] },
+        { id: 'two', channel: 'feishu', label: 'B', groupId: 'team-same', capabilities: [] },
       ],
-    })).toThrow(/duplicate connector agentId binding/)
+    })).toThrow(/duplicate connector groupId binding/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'conflicting', channel: 'feishu', label: 'A',
+        agentId: 'agent-a', defaultAgentId: 'agent-b', capabilities: [],
+      }],
+    })).toThrow(/must match/)
   })
 })

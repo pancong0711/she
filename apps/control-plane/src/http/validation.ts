@@ -109,11 +109,59 @@ function isAgentModelRef(value: unknown): boolean {
     && (value.effort === undefined || typeof value.effort === 'string')
 }
 
+export function isPutConversationRouteRequest(value: unknown): value is import('@she/protocol').PutConversationRouteRequest {
+  if (!isRecord(value) || typeof value.agentId !== 'string') return false
+  return (value.topicId === undefined || typeof value.topicId === 'string')
+    && (value.agentSessionId === undefined || value.agentSessionId === null || typeof value.agentSessionId === 'string')
+    && (value.selectedBy === undefined || (
+      isRecord(value.selectedBy)
+      && (value.selectedBy.kind === 'user' || value.selectedBy.kind === 'system' || value.selectedBy.kind === 'policy')
+      && (value.selectedBy.id === undefined || typeof value.selectedBy.id === 'string')
+    ))
+}
+
+const TEAM_LEAD_PERMISSIONS = new Set([
+  'team.delegate_task', 'team.cancel_child_task', 'team.message_workers', 'team.send_federated_message',
+])
+
+export function isCreateTeamLeadGrantRequest(value: unknown): value is import('@she/protocol').CreateTeamLeadGrantRequest {
+  if (!isRecord(value) || typeof value.leaderAgentId !== 'string' || !isRecord(value.scope)) return false
+  if (!Array.isArray(value.permissions) || value.permissions.some(item => typeof item !== 'string' || !TEAM_LEAD_PERMISSIONS.has(item))) {
+    if (value.permissions !== undefined) return false
+  }
+  const scope = value.scope
+  const validScope = (scope.kind === 'conversation' && typeof scope.conversationKey === 'string')
+    || (scope.kind === 'team' && typeof scope.teamGroupId === 'string')
+    || (scope.kind === 'task' && typeof scope.rootTaskId === 'string')
+  return validScope
+    && (value.maxDelegationDepth === undefined || typeof value.maxDelegationDepth === 'number')
+    && (value.maxFanout === undefined || typeof value.maxFanout === 'number')
+    && (value.expiresAt === undefined || typeof value.expiresAt === 'number')
+}
+
+export function isRevokeTeamLeadGrantRequest(value: unknown): value is import('@she/protocol').RevokeTeamLeadGrantRequest {
+  return isRecord(value) && (value.reason === undefined || typeof value.reason === 'string')
+}
+
+export function isSetAgentModelRequest(value: unknown): value is import('@she/protocol').SetAgentModelRequest {
+  return isRecord(value) && (value.model === null || isAgentModelRef(value.model))
+}
+
+export function isGroupAgentModelUpdateRequest(value: unknown): value is import('@she/protocol').GroupAgentModelUpdateRequest {
+  if (!isRecord(value) || !Array.isArray(value.items)) return false
+  return value.items.every(item => isRecord(item)
+    && typeof item.agentId === 'string'
+    && (item.model === null || isAgentModelRef(item.model)))
+}
+
 export function isUpdateAgentRequest(value: unknown): value is UpdateAgentRegistrationRequest {
   if (!isRecord(value)) return false
   return (value.enabled === undefined || typeof value.enabled === 'boolean')
     && (value.displayName === undefined || value.displayName === null || typeof value.displayName === 'string')
     && (value.model === undefined || value.model === null || isAgentModelRef(value.model))
+    && (value.concurrencyLimit === undefined || value.concurrencyLimit === null
+      || (typeof value.concurrencyLimit === 'number' && Number.isInteger(value.concurrencyLimit)
+        && value.concurrencyLimit >= 1 && value.concurrencyLimit <= 64))
 }
 
 export function isCancelTaskRequest(value: unknown): value is CancelTaskRequest {

@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool' | 'team_federation'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool' | 'team_federation' | 'conversation_route' | 'team_lead_grant' | 'agent_work'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -70,6 +70,17 @@ export interface ConversationBindingChangedPayload {
   readonly conversationKey: string
   readonly channel: string
   readonly active: boolean
+}
+
+export interface ConversationRouteChangedPayload {
+  readonly connectorId?: string
+  readonly conversationKey: string
+  readonly topicId: string
+  readonly previousAgentId?: string
+  readonly activeAgentId: string
+  readonly activeAgentSessionId?: string
+  readonly selectedByKind: 'user' | 'system' | 'policy'
+  readonly selectedById?: string
 }
 
 export interface AgentSessionChangedPayload {
@@ -194,6 +205,26 @@ export interface AgentGroupMemberChangedPayload {
   readonly actorId?: string
 }
 
+export interface AgentWorkChangedPayload {
+  readonly agentId: string
+  readonly taskId: string
+  readonly topicId: string
+  readonly state: 'started' | 'finished'
+  readonly running: number
+  readonly limit: number
+}
+
+export interface TeamLeadGrantChangedPayload {
+  readonly grantId: string
+  readonly scopeKind: 'conversation' | 'team' | 'task'
+  readonly teamGroupId?: string
+  readonly rootTaskId?: string
+  readonly conversationKey?: string
+  readonly leaderAgentId: string
+  readonly revoked: boolean
+  readonly occurredAt: number
+}
+
 export interface TeamFederationChangedPayload {
   readonly linkId: string
   readonly sourceGroupId: string
@@ -258,6 +289,7 @@ export type TopicEvent =
   | DomainEvent<'topic.created', TopicCreatedPayload>
   | DomainEvent<'topic.updated', TopicUpdatedPayload>
   | DomainEvent<'conversation_binding.changed', ConversationBindingChangedPayload>
+  | DomainEvent<'conversation_route.changed', ConversationRouteChangedPayload>
   | DomainEvent<'agent_session.changed', AgentSessionChangedPayload>
   | DomainEvent<'agent_session.history_cleared', AgentSessionHistoryClearedPayload>
   | DomainEvent<'topic.history_cleared', TopicHistoryClearedPayload>
@@ -269,6 +301,12 @@ export type AgentGroupEvent =
 export type TeamFederationEvent =
   | DomainEvent<'team_federation.changed', TeamFederationChangedPayload>
   | DomainEvent<'team_federation.revoked', TeamFederationChangedPayload>
+export type TeamLeadGrantEvent =
+  | DomainEvent<'team_lead_grant.changed', TeamLeadGrantChangedPayload>
+  | DomainEvent<'team_lead_grant.revoked', TeamLeadGrantChangedPayload>
+export type AgentWorkEvent =
+  | DomainEvent<'agent.work.started', AgentWorkChangedPayload>
+  | DomainEvent<'agent.work.finished', AgentWorkChangedPayload>
 export type WorkerGrantEvent =
   | DomainEvent<'worker_grant.changed', WorkerGrantChangedPayload>
   | DomainEvent<'worker_grant.revoked', WorkerGrantChangedPayload>
@@ -283,7 +321,7 @@ export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent | TeamFederationEvent
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent | TeamFederationEvent | TeamLeadGrantEvent | AgentWorkEvent
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]

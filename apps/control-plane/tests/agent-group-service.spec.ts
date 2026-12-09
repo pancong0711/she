@@ -33,7 +33,7 @@ function setup() {
 }
 
 describe('AgentGroupService', () => {
-  it('creates secretary and worker groups, enforces roles and one scheduling group per worker', async () => {
+  it('creates all group kinds, allows any enabled agent and enforces one scheduling group per worker', async () => {
     const { service } = setup()
     const secretaries = await service.createGroup({
       name: 'Team Secretaries',
@@ -46,8 +46,10 @@ describe('AgentGroupService', () => {
       groupId: secretaries.id,
       agentId: 'secretary-a',
     })
-    await expect(service.addMember(secretaries.id, { agentId: 'worker-a' }, 'owner'))
-      .rejects.toMatchObject({ code: 'conflict' })
+    await expect(service.addMember(secretaries.id, { agentId: 'worker-a' }, 'owner')).resolves.toMatchObject({
+      groupId: secretaries.id,
+      agentId: 'worker-a',
+    })
 
     const workers = await service.createGroup({
       name: 'Build Workers',
@@ -158,8 +160,9 @@ describe('AgentGroupService', () => {
       name: 'Schedulable Workers', kind: 'worker', scope: { kind: 'owner' }, capabilities: ['agent.prompt'],
     }, 'owner')
     await expect(service.addMember(workerGroup.id, { agentId: 'worker-a' }, 'owner')).resolves.toBeDefined()
-    await expect(service.addMember(team.id, { agentId: 'secretary-b' }, 'owner'))
-      .rejects.toMatchObject({ code: 'conflict' })
+    await expect(service.addMember(team.id, { agentId: 'secretary-b' }, 'owner')).resolves.toMatchObject({
+      groupId: team.id, agentId: 'secretary-b',
+    })
 
     const capped = await service.createGroup({
       name: 'Capped Team', kind: 'team', scope: { kind: 'owner' },
@@ -168,8 +171,9 @@ describe('AgentGroupService', () => {
     await service.addMember(capped.id, { agentId: 'worker-a' }, 'owner')
     await service.addMember(capped.id, { agentId: 'worker-b' }, 'owner')
     await service.addMember(capped.id, { agentId: 'worker-c' }, 'owner')
-    await expect(service.addMember(capped.id, { agentId: 'worker-d' }, 'owner'))
-      .rejects.toMatchObject({ code: 'conflict' })
+    await expect(service.addMember(capped.id, { agentId: 'worker-d' }, 'owner')).resolves.toMatchObject({
+      groupId: capped.id, agentId: 'worker-d',
+    })
 
     await expect(service.createGroup({
       name: 'Shared Team', kind: 'team', scope: { kind: 'shared' },

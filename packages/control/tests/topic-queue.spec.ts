@@ -85,6 +85,64 @@ describe('TopicQueue', () => {
     expect(results.filter(Boolean)).toHaveLength(1)
   })
 
+  it('leaves tasks queued when the Agent turn reservation is at capacity', async () => {
+    const { service, queue, clock } = createHarness()
+    const initial = await service.submit({ conversationKey: 'chat-agent-capacity', workspaceKey: 'workspace-1', request: 'bootstrap' })
+    const first = await service.submit({ topicId: initial.topic.id, request: 'agent task 1', agentId: 'agent-a' })
+    const second = await service.submit({ topicId: initial.topic.id, request: 'agent task 2', agentId: 'agent-a' })
+    const bootstrap = await queue.claimNext({ topicId: initial.topic.id, ownerId: 'worker-0' })
+    if (bootstrap === undefined) throw new Error('bootstrap claim expected')
+    await service.transitionTask(bootstrap.task.id, 'failed', 'test')
+
+    let reserved = false
+    const claimed = await queue.claimNext({
+      topicId: initial.topic.id,
+      ownerId: 'worker-1',
+      reserveAgentSlot: task => {
+        if (task.agentId !== 'agent-a') return true
+        if (reserved) return false
+        reserved = true
+        return true
+      },
+    })
+    expect(claimed?.task.id).toBe(first.task.id)
+    expect(await queue.claimNext({
+      topicId: initial.topic.id,
+      ownerId: 'worker-2',
+      reserveAgentSlot: () => !reserved,
+    })).toBeUndefined()
+    expect((await service.getTask(second.task.id))?.status).toBe('queued')
+
+    clock.advance(10)
+    await service.transitionTask(first.task.id, 'failed', 'test')
+    reserved = false
+    expect((await queue.claimNext({ topicId: initial.topic.id, ownerId: 'worker-3' }))?.task.id).toBe(second.task.id)
+  })
+
+  it('enforces per-Agent concurrency across different Topics', async () => {
+    const { service, queue, clock } = createHarness()
+    const one = await service.submit({ conversationKey: 'chat-cap-a', workspaceKey: 'workspace-1', request: 'topic a', agentId: 'agent-a' })
+    const two = await service.submit({ conversationKey: 'chat-cap-b', workspaceKey: 'workspace-1', request: 'topic b', agentId: 'agent-a' })
+    const first = await queue.claimNext({
+      topicId: one.topic.id,
+      ownerId: 'worker-1',
+      agentConcurrencyLimit: () => 1,
+    })
+    expect(first?.task.id).toBe(one.task.id)
+    expect(await queue.claimNext({
+      topicId: two.topic.id,
+      ownerId: 'worker-2',
+      agentConcurrencyLimit: () => 1,
+    })).toBeUndefined()
+    clock.advance(10)
+    await service.transitionTask(first!.task.id, 'failed', 'test')
+    expect((await queue.claimNext({
+      topicId: two.topic.id,
+      ownerId: 'worker-3',
+      agentConcurrencyLimit: () => 1,
+    }))?.task.id).toBe(two.task.id)
+  })
+
   it('claims the next task after the current task reaches a terminal state', async () => {
     const { service, queue, clock } = createHarness()
     const { topicId, first, second } = await submitTwo(service)
