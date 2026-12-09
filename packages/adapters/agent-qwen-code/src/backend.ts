@@ -540,7 +540,11 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
 
   private *mapEnvelope(session: SessionRecord, promptId: string, envelope: QwenDaemonEvent): Iterable<AgentEvent> {
     if (envelope.type === 'session_update') {
-      const update = objectValue(envelope.data)
+      // Real qwen serve envelopes wrap the ACP session update one level deeper
+      // (`data.update.sessionUpdate`). Older/mock daemons used the update
+      // fields directly on `data`, so accept both shapes.
+      const payload = objectValue(envelope.data)
+      const update = objectValue(payload?.update) ?? payload
       const event = update === undefined ? undefined : mapSessionUpdate(update)
       if (event !== undefined) yield event
       return

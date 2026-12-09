@@ -452,6 +452,9 @@ async function exercise(runtime) {
       const terminal = events.find(event => event.kind === 'turn-end')
       if (error !== undefined) throw new Error(`prompt returned error: ${JSON.stringify(error)}`)
       if (terminal?.reason !== 'completed') throw new Error(`prompt did not complete: ${JSON.stringify(terminal)}`)
+      if (!events.some(event => event.kind === 'text-delta' && typeof event.text === 'string' && event.text.trim() !== '')) {
+        throw new Error(`prompt completed without agent text: ${JSON.stringify(events)}`)
+      }
       await runTeamToolProbe(baseUrl, session.sessionId)
       await runCancelProbe(baseUrl, session.sessionId)
       prompted = true
@@ -469,6 +472,9 @@ async function exercise(runtime) {
       const resumedEvents = resumedLines.flatMap(line => line.type === 'event' ? [line.event] : [])
       if (resumedEvents.find(event => event.kind === 'error') !== undefined) throw new Error('resumed prompt returned an error')
       if (resumedEvents.find(event => event.kind === 'turn-end')?.reason !== 'completed') throw new Error('resumed prompt did not complete')
+      if (!resumedEvents.some(event => event.kind === 'text-delta' && typeof event.text === 'string' && event.text.trim() !== '')) {
+        throw new Error(`resumed prompt completed without agent text: ${JSON.stringify(resumedEvents)}`)
+      }
       restartResumed = true
 
       const postRestartSession = await jsonRequest(`${baseUrl}/v1/sessions`, {

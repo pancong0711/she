@@ -46,13 +46,19 @@ interface QwenDaemonHarness {
   }
 }
 
-async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegisterFails = false): Promise<QwenDaemonHarness> {
+async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegisterFails = false, nestedUpdates = true): Promise<QwenDaemonHarness> {
   const dir = await mkdtemp(join(tmpdir(), 'she-qwen0-'))
   cleanup.push(async () => rm(dir, { recursive: true, force: true }))
   const state = { cancelCalls: 0 } as QwenDaemonHarness['state']
   let writeAfterPermission: (() => void) | undefined
   const server = createServer((request, response) => {
     void readBody(request).then(async body => {
+      const sessionUpdate = (id: number, update: Record<string, unknown>): void => sse(response, {
+        id,
+        v: 1,
+        type: 'session_update',
+        data: nestedUpdates ? { sessionId: 'qwen-session-1', update } : update,
+      })
       const url = request.url ?? '/'
       if (request.method === 'GET' && url === '/health') return json(response, { status: 'ok' })
       if (request.method === 'GET' && url === '/workspace/providers') {
@@ -108,11 +114,11 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegis
       }
       if (request.method === 'GET' && url.startsWith('/session/qwen-session-1/events')) {
         response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
-        sse(response, { id: 1, v: 1, type: 'session_update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'qwen0 says hi' } } })
+        sessionUpdate(1, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'qwen0 says hi' } })
         if (!permissionMode) {
-          sse(response, { id: 2, v: 1, type: 'session_update', data: { sessionUpdate: 'tool_call', title: 'Read', status: 'started' } })
+          sessionUpdate(2, { sessionUpdate: 'tool_call', title: 'Read', status: 'started' })
           if (state.toolResult !== undefined) {
-            sse(response, { id: 2.5, v: 1, type: 'session_update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: state.toolResult } } })
+            sessionUpdate(2.5, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: state.toolResult } })
           }
           sse(response, { id: 3, v: 1, type: 'turn_complete', data: { sessionId: 'qwen-session-1', promptId: 'prompt-1', stopReason: 'end_turn' } })
           response.end()
@@ -202,6 +208,17 @@ describe('Qwen Code 0 runtime sidecar', () => {
     expect(events.at(-1)).toEqual({ kind: 'turn-end', reason: 'completed' })
     await client.cancel(session.sessionId)
     expect(daemon.state.cancelCalls).toBe(1)
+  })
+
+  it('also accepts legacy direct session_update payloads', async () => {
+    const daemon = await startQwenDaemon(false, false, false, false)
+    const { client } = await startSidecar(daemon)
+    const session = await client.createSession({ sessionKey: 'topic-qwen-legacy', workspace: { key: 'workspace', path: daemon.dir } })
+    const events: AgentEvent[] = []
+    for await (const line of client.prompt(session.sessionId, { promptId: 'she-prompt-legacy', text: 'inspect' })) {
+      if (line.type === 'event') events.push(line.event)
+    }
+    expect(events).toContainEqual({ kind: 'text-delta', text: 'qwen0 says hi' })
   })
 
   it('maps permission_request to interaction and sends the selected option', async () => {
