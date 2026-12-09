@@ -4,7 +4,7 @@
 > Date: 2026-12-09
 > Companion: `0.8.13-dev.1`
 > Core: `0.4.10-dev.1`
-> 状态：Qwen Code 0 PWA 接入完成，真实 Docker runtime E2E 通过，待发布资产与在线校验。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新，并完成在线下载与 SHA-256 复核。
 
 ## 本次变更
 
@@ -52,6 +52,36 @@ Qwen Code 0 E2E 结果：
   "restartResumed": true,
   "teamToolBridgedAfterRestart": true
 }
+```
+
+## Release assets
+
+```text
+Build ID: 20261209164140
+Release commit: 18473e001d51f4a7f1381b439194bb84af5c1758
+
+she-core-0.4.10-dev.1.tar.gz
+sha256: f2ac666886a211516e2c91f682c722273668c64390cfd5566f4536760e0257ce
+bytes: 264651
+
+she-companion-0.8.13-dev.1.tar.gz
+sha256: 480c36a0246702f26443dfe93ccd03b420f298781f298cae684b212d28f3bce4
+bytes: 942086
+
+she-launcher.mjs
+sha256: 75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978
+bytes: 34777
+
+runtime-image-manifest.json
+sha256: dfe9cc61ff4eab800317490ed9c149ac1ea63677716d7eb97be65e0d7821aaa8
+```
+
+Runtime image manifest 中 Qwen Code 0 worker：
+
+```text
+image: she-qwen-code0-worker:0.1.0
+imageId: sha256:ee6efcbc8941a2584671def7102702d89cf635cbe8c39c2c0ceec88801572e30
+port: 4102
 ```
 
 ## 使用说明
