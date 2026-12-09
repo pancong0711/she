@@ -57,23 +57,23 @@ Qwen Code 0 E2E 结果：
 ## Release assets
 
 ```text
-Build ID: 20261209164140
-Release commit: 18473e001d51f4a7f1381b439194bb84af5c1758
+Build ID: 20261209165657
+Release commit: 323fc46a70851993713471088bd16fba7c8a13fa
 
 she-core-0.4.10-dev.1.tar.gz
-sha256: f2ac666886a211516e2c91f682c722273668c64390cfd5566f4536760e0257ce
-bytes: 264651
+sha256: 3c32beb871ad3f30f7c965c82a4ac63a5f0a3515f5ee510257c96fb5bbab78a8
+bytes: 264653
 
 she-companion-0.8.13-dev.1.tar.gz
-sha256: 480c36a0246702f26443dfe93ccd03b420f298781f298cae684b212d28f3bce4
-bytes: 942086
+sha256: 1dcca1a6faf47c9f6aeac3139439ba7301ca101c06651e87f8c2c94aaca2c11d
+bytes: 942178
 
 she-launcher.mjs
 sha256: 75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978
 bytes: 34777
 
 runtime-image-manifest.json
-sha256: dfe9cc61ff4eab800317490ed9c149ac1ea63677716d7eb97be65e0d7821aaa8
+sha256: 2059f472d41e789dc6af6cd1a90bd81816adfd3c3bcb3fe94eac9d6b756ec235
 ```
 
 Runtime image manifest 中 Qwen Code 0 worker：
