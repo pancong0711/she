@@ -4,11 +4,11 @@
 > Date: 2026-12-09
 > Companion: `0.8.14-dev.1`
 > Core: `0.4.11-dev.1`
-> 状态：构建、验证与远端发布
+> 状态：构建与验证完成，待同步到 GitHub Release `dev`
 
 ## 本次变更
 
-本版在 0.8.13-dev.1 / core 0.4.10-dev.1 基础上合入真正 Flat Team 与动态 Agent 管理，并保留 Qwen Code 0 runtime recipe。
+本版在 0.8.13-dev.2 / core 0.4.10-dev.2 基础上合入真正 Flat Team 与动态 Agent 管理，并保留 Qwen Code 0 runtime recipe 与 root-owned home mount 修复。
 
 ### 会话路由
 
@@ -65,16 +65,16 @@ released core contains /agent  ✓
 ## Release assets
 
 ```text
-Build ID: 20261209215444
-Release commit: b82acc5fcadf0639c77eed0929938e4ba5c6510d
+Build ID: 20261209220930
+Release commit: c45c5640289de365a78b4bd30e1f6c20e6537e3a
 
 she-core-0.4.11-dev.1.tar.gz
-sha256: ae227071becac75f2a64383c600d090d18a2a2268d0868c8e16b5ec2898cc01f
+sha256: 7fe481002140fa20618e15fa0deb7030e2a0eaa2ff3d1b5c92bd829f517a5397
 bytes: 275529
 
 she-companion-0.8.14-dev.1.tar.gz
-sha256: 4b5d737ebab7cca478e904ae2fa3f23d3a879c466cd09b7c41e5c387d1fa428f
-bytes: 944309
+sha256: 398102fa67341e72cfedfde287eadc69db8f7294d62fe08594c56794b9c10e81
+bytes: 944380
 
 she-launcher.mjs
 sha256: 75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978

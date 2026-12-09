@@ -3,9 +3,9 @@
   "name": "she",
   "version": "0.4.11-dev.1",
   "channel": "dev",
-  "buildId": 20261209215444,
-  "commit": "b82acc5fcadf0639c77eed0929938e4ba5c6510d",
-  "generatedAt": "2026-12-09T13:55:01.159Z",
+  "buildId": 20261209220930,
+  "commit": "c45c5640289de365a78b4bd30e1f6c20e6537e3a",
+  "generatedAt": "2026-12-09T14:09:48.009Z",
   "protocols": {
     "companionApi": "v1",
     "gateway": "v1",
@@ -22,6 +22,6 @@
     "url": "https://pancong0711.github.io/she/dev/she-core-0.4.11-dev.1.tar.gz",
     "fallbackUrl": "https://github.com/pancong0711/she/releases/download/dev/she-core-0.4.11-dev.1.tar.gz",
     "bytes": 275529,
-    "sha256": "ae227071becac75f2a64383c600d090d18a2a2268d0868c8e16b5ec2898cc01f"
+    "sha256": "7fe481002140fa20618e15fa0deb7030e2a0eaa2ff3d1b5c92bd829f517a5397"
   }
 }
