@@ -45,9 +45,7 @@ RUN npm install -g --registry ${NPM_REGISTRY} --no-fund --no-audit @qwen-code/qw
 
 COPY sidecar/qwen-code0-sidecar.mjs /opt/she/qwen-code0/qwen-code0-sidecar.mjs
 COPY sidecar/she-qwen-code0-start /usr/local/bin/she-qwen-code0-start
-RUN chmod 0755 /opt/she/qwen-code0/qwen-code0-sidecar.mjs /usr/local/bin/she-qwen-code0-start \\
- && (userdel -r node 2>/dev/null || true) \\
- && useradd --create-home --uid 1000 agent
+RUN chmod 0755 /opt/she/qwen-code0/qwen-code0-sidecar.mjs /usr/local/bin/she-qwen-code0-start
 
 LABEL she.agent.id="qwen-code-0"
 LABEL she.agent.version="${QWEN_VERSION}"
@@ -64,7 +62,6 @@ ENV HOME=/home/agent
 ENV QWEN_DAEMON_URL=http://127.0.0.1:4170
 ENV SHE_QWEN_CODE0_SIDECAR_HOST=0.0.0.0
 ENV SHE_QWEN_CODE0_SIDECAR_PORT=4102
-USER agent
 WORKDIR /workspace
 CMD ["sleep", "infinity"]
 DOCKERFILE

@@ -161,6 +161,11 @@ export function runtimeWorkerSidecarAsset(recipe) {
 function runtimeWorkerDockerfile(recipe, baseImage) {
   const spec = runtimeWorkerSpec(recipe)
   if (spec === undefined) throw new Error('runtimeWorkerDockerfile requires a runtime-worker recipe')
+  // Do not switch to a numbered `agent` user. The broker bind-mounts the
+  // persistent host home into /home/agent; under rootless Docker that path is
+  // visible as root-owned inside the container, so a UID 1000 process cannot
+  // read it. The sandbox still runs with a read-only rootfs, no capabilities,
+  // no-new-privileges and a bounded writable home/cache/tmp.
   return [
     `FROM ${baseImage}`,
     'ENV HOME=/home/agent',
@@ -172,11 +177,8 @@ function runtimeWorkerDockerfile(recipe, baseImage) {
     'RUN sh /tmp/she-agent-install.sh && rm -f /tmp/she-agent-install.sh',
     `COPY ${spec.sidecarAsset} ${spec.sidecarDestination}`,
     `COPY ${spec.startScriptName} ${spec.startScriptDestination}`,
-    `RUN chmod 0755 ${spec.sidecarDestination} ${spec.startScriptDestination} \\
-      && (userdel -r node 2>/dev/null || true) \\
-      && useradd --create-home --uid 1000 agent`,
+    `RUN chmod 0755 ${spec.sidecarDestination} ${spec.startScriptDestination}`,
     ...spec.runtimeEnvironment,
-    'USER agent',
     'WORKDIR /workspace',
     ...agentImageLabelLines(recipe, baseImage),
     'CMD ["sleep", "infinity"]',
