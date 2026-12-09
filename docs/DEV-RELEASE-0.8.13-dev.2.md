@@ -4,7 +4,7 @@
 > Date: 2026-12-09
 > Companion: `0.8.13-dev.2`
 > Core: `0.4.10-dev.2`
-> 状态：修复 Qwen Code 0 在 rootless Docker 下的 sidecar 启动失败。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成 SHA-256 复核。
 
 ## 根因
 
@@ -36,11 +36,43 @@ Qwen Code 0 sidecar is unavailable: fetch failed
 ## 验证
 
 ```text
-pnpm typecheck                 ✓
-pnpm test                      ✓
-Qwen Code 0 worker image build ✓
-Qwen Code 0 sidecar health     ✓
-Qwen 0 prompt/Team MCP/cancel/restart E2E ✓
+pnpm typecheck                          ✓
+pnpm test                               ✓ 102 files / 515 tests
+Qwen Code 0 worker image build          ✓
+Qwen Code 0 sidecar /v1/health          ✓
+Qwen 0 prompt/Team MCP/cancel/restart   ✓
+CI                                      ✓ success
+Pages                                   ✓ success
+```
+
+## Release assets
+
+```text
+Build ID: 20261209215402
+Release commit: 5f56574ee9aed4d48fa44906440aa287e1f57197
+
+she-core-0.4.10-dev.2.tar.gz
+sha256: 7ea96518599f671531e00bca6116d06bda4707dd556558319a248de3ebffc81f
+bytes: 264653
+
+she-companion-0.8.13-dev.2.tar.gz
+sha256: 82e686fc0b37ce71556b467b01bba48b4e307322b42ff16d60f0b5929adef913
+bytes: 942261
+
+she-launcher.mjs
+sha256: 75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978
+bytes: 34777
+
+runtime-image-manifest.json
+sha256: 6378af7043f8af3ce3ffcac78d19b99bfd298bb760f170aa77f43208a3f94835
+```
+
+Qwen Code 0 worker image：
+
+```text
+image: she-qwen-code0-worker:0.1.0
+imageId: sha256:a657472ac2891df2dc5a3eb1f4a161f8993d03be78cc4283037d7ee639ab8207
+port: 4102
 ```
 
 ## 升级说明
