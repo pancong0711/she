@@ -87,6 +87,8 @@ const jobKind = ref('')
 const jobWarnings = computed(() => jobEvents.value.filter((event): event is Extract<JobEvent, { type: 'check' }> => event.type === 'check' && event.status === 'warn'))
 const companionOutdated = computed(() => companion.value !== null && isVersionOlder(companion.value.version, COMPANION_MIN_VERSION))
 const companionOnline = computed(() => companion.value !== null)
+const companionUpdateBlocked = computed(() =>
+  companionUpdateCheck.value?.needsUpdate === true && companion.value?.supervised !== true)
 
 async function waitForCompanion(timeoutMs = 30_000): Promise<CompanionHealth> {
   const deadline = Date.now() + timeoutMs
@@ -202,6 +204,10 @@ async function checkCompanionUpdateFromPage(): Promise<void> {
 
 async function installCompanionUpdateFromPage(): Promise<void> {
   if (companionActionRunning.value !== '' || companionUpdateCheck.value === null) return
+  if (companion.value?.supervised !== true) {
+    companionUpdateError.value = '当前 Companion 不是由安装版 launcher/supervisor 启动，页面内无法自更新。请停止当前进程并从 launcher 启动，或手动安装 dev Companion bundle。'
+    return
+  }
   const target = companionUpdateCheck.value.available
   if (!window.confirm(`安装 companion ${target} 并重启？安装使用 checksum 校验；新进程启动失败时 supervisor 会尝试回滚。`)) return
   companionActionRunning.value = 'apply-update'
@@ -236,12 +242,39 @@ function changeUpdateChannel(): void {
     : '已切换到 stable 更新通道。'
 }
 
+function syncUpdateChecksFromStatus(status: UpdatesStatus): void {
+  if (status.app.available !== null && status.app.current !== null) {
+    companionUpdateCheck.value = {
+      current: status.app.current,
+      available: status.app.available,
+      needsUpdate: status.app.needsUpdate,
+      manifest: null,
+      ...(status.app.channel === undefined ? {} : { channel: status.app.channel }),
+      ...(status.app.buildId === undefined ? {} : { buildId: status.app.buildId }),
+      ...(status.app.commit === undefined ? {} : { commit: status.app.commit }),
+    }
+  }
+  if (status.core.available !== null) {
+    coreUpdateCheck.value = {
+      current: status.core.current,
+      available: status.core.available,
+      needsUpdate: status.core.needsUpdate,
+      manifest: null,
+      ...(status.core.channel === undefined ? {} : { channel: status.core.channel }),
+      ...(status.core.buildId === undefined ? {} : { buildId: status.core.buildId }),
+      ...(status.core.commit === undefined ? {} : { commit: status.core.commit }),
+    }
+  }
+}
+
 async function checkAllUpdatesFromPage(): Promise<void> {
   if (updatesStatusLoading.value) return
   updatesStatusLoading.value = true
   companionUpdateError.value = ''
   try {
-    updatesStatus.value = await loadUpdatesStatus(updateChannel.value)
+    const status = await loadUpdatesStatus(updateChannel.value)
+    updatesStatus.value = status
+    syncUpdateChecksFromStatus(status)
   } catch (cause) {
     companionUpdateError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -492,13 +525,13 @@ onMounted(refreshAll)
               <button class="secondary" :disabled="updatesStatusLoading" @click="checkAllUpdatesFromPage">
                 {{ updatesStatusLoading ? '检查中…' : '检查全部更新' }}
               </button>
-              <button class="secondary" :disabled="companionActionRunning !== '' || !companion?.supervised" @click="checkCompanionUpdateFromPage">
+              <button class="secondary" :disabled="companionActionRunning !== ''" @click="checkCompanionUpdateFromPage">
                 {{ companionActionRunning === 'check-update' ? '检查中…' : '检查 App Shell 更新' }}
               </button>
               <button
                 v-if="companionUpdateCheck?.needsUpdate"
                 class="primary"
-                :disabled="companionActionRunning !== ''"
+                :disabled="companionActionRunning !== '' || companion?.supervised !== true"
                 @click="installCompanionUpdateFromPage"
               >{{ companionActionRunning === 'apply-update' ? '安装并重启中…' : `安装 App Shell ${companionUpdateCheck.available} 并重启` }}</button>
               <button class="secondary" :disabled="jobRunning" @click="runCoreUpdateCheck">
@@ -510,6 +543,9 @@ onMounted(refreshAll)
               <button class="secondary" @click="forceReloadLocalPwa">强制刷新 PWA</button>
             </div>
             <p v-if="companionMessage" class="success-text">{{ companionMessage }}</p>
+            <p v-if="companionUpdateBlocked" class="warn-text small-note">
+              检测到 App Shell {{ companionUpdateCheck?.available }}，但当前 Companion 不是由 launcher/supervisor 启动（supervised=false），因此不能从页面内自更新。请停止当前进程并使用安装版 launcher 启动；或手动安装 dev Companion bundle。
+            </p>
             <p v-if="companionUpdateError" class="error-text">{{ companionUpdateError }}</p>
             <p v-if="coreUpdateError" class="error-text">{{ coreUpdateError }}</p>
             <label for="update-core-manifest">Core Release manifest URL（当前通道默认值，可手动覆盖）</label>
