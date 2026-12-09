@@ -79,6 +79,11 @@ bytes: 944380
 she-launcher.mjs
 sha256: 75d0a79127c7379e8d4e3d22ea54228834c7833d3fa8a9583e94d1a05c4ca978
 bytes: 34777
+
+runtime-image-manifest.json
+sha256: 5d191739157dcb7dae65cd49d60cb4850c0bdada7bc11e4eef0a06d8cea7e472
+present: opencode / qwen-code-0 / dsh
+missing: qoder
 ```
 
 ## 安装
