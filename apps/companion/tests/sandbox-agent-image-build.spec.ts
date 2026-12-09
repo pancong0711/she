@@ -89,7 +89,7 @@ describe('sandbox Agent image build contract', () => {
     expect(dockerfile).toContain('LABEL she.agent.version="0.29.5"')
     expect(dockerfile).toContain('LABEL she.agent.runtime="qwen-code-0"')
     expect(dockerfile).toContain('ENV SHE_QWEN_CODE0_SIDECAR_PORT=4102')
-    expect(dockerfile).toContain('USER agent')
+    expect(dockerfile).not.toContain('USER agent')
     expect(dockerfile).not.toContain('sk-')
     const shell = agentImageSmokeShell(input.recipe)
     expect(shell).toContain('test -f /opt/she/qwen-code0/qwen-code0-sidecar.mjs')
@@ -97,6 +97,8 @@ describe('sandbox Agent image build contract', () => {
     const verify = agentImageVerifyArgs(input.tag, input.recipe)
     expect(verify).toContain('type=tmpfs,destination=/home/agent,tmpfs-mode=1777,tmpfs-size=268435456')
     expect(verify).not.toContain('/home/agent:rw,exec,nosuid,size=256m')
+    expect(dockerfile).toContain('WORKDIR /workspace')
+    expect(dockerfile).not.toContain('USER agent')
   })
 
   it('declares network and model-proxy limitations for Hermes and ZCode', () => {
