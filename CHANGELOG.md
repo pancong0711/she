@@ -21,6 +21,7 @@ All notable changes to SHE are documented here.
 ### Fixed
 
 - Fixed the PWA update center so “检查全部更新” also populates the App Shell/Core install actions, and so an unsupervised Companion shows an explicit explanation instead of silently hiding the update action.
+- Fixed same-line dev version upgrades: semver comparison now honors prerelease identifiers, so `0.8.13-dev.1 → 0.8.13-dev.2` and `0.4.11-dev.1 → 0.4.11-dev.2` are detected even when the running process has no `SHE_BUILD_ID`.
 - Fixed runtime P0 findings found by real-Docker E2E: long prompt streams no longer inherit the 60-second control-request timeout; OpenCode Unix-socket transport streams NDJSON instead of buffering Team MCP round-trips; Qwen advertises host-mediated tools only after MCP registration succeeds; runtime model overrides are applied before each prompt turn; dsh persists non-secret session metadata and resumes after ACP/sidecar restarts; local Team MCP endpoints require per-sidecar bearer tokens.
 - Fixed runtime-worker sandboxes on rootless Docker: the Qwen Code 0 worker image no longer switches to UID 1000, because the broker's persistent `/home/agent` bind mount is visible as root-owned inside the container. The previous image exited after the Qwen daemon could not read `~/.qwen/settings.json`, which surfaced as `Qwen Code 0 sidecar is unavailable: fetch failed`.
 - Fixed the Agent diagnostics model selector falsely instructing every runtime to configure OpenCode provider/auth when model discovery is unavailable; the hint now reflects the runtime diagnosis.
