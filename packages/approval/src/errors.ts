@@ -5,6 +5,7 @@ export type ApprovalErrorCode =
   | 'expired'
   | 'invalid_decision'
   | 'policy_unenforceable'
+  | 'forbidden'
 
 export class ApprovalError extends Error {
   readonly code: ApprovalErrorCode
