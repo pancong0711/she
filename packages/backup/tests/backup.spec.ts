@@ -9,6 +9,8 @@ import {
   deriveBackupEncryptionKey,
   queryBackupCatalog,
   resolveGroupWorkspaceSources,
+  GroupBackupService,
+  InMemoryGroupBackupJobStore,
   encryptBackupSnapshot,
   restoreBackupSnapshot,
   uploadEncryptedSnapshot,
@@ -301,5 +303,90 @@ describe('group workspace source resolver', () => {
     expect(result.sources.map(source => source.id)).toEqual(['missing'])
     expect(result.warnings[0]).toContain('currently missing')
     expect(result.skipped[0]).toMatchObject({ candidateId: 'ro', reason: 'read-only workspace is skipped by default' })
+  })
+})
+
+
+describe('group backup service', () => {
+  it('previews and executes one shared backup job through encryption and remote upload', async () => {
+    const root = await tempRoot('group-service')
+    const source = join(root, 'workspace')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'notes.txt'), 'service-output')
+    const remote = new Map<string, Buffer>()
+    const remoteStore: RemoteBlobStore = {
+      async stat(remotePath: string): Promise<RemoteObjectView | undefined> {
+        const content = remote.get(remotePath)
+        return content === undefined ? undefined : { path: remotePath, size: content.byteLength }
+      },
+      async putFile(localPath: string, remotePath: string): Promise<RemoteObjectView> {
+        const { readFile } = await import('node:fs/promises')
+        const content = await readFile(localPath)
+        remote.set(remotePath, content)
+        return { path: remotePath, size: content.byteLength }
+      },
+    }
+    const ids = ['backup-job-1', 'snapshot-1']
+    const service = new GroupBackupService({
+      sourceProvider: {
+        async resolve(groupId: string) {
+          expect(groupId).toBe('team-a')
+          return {
+            sources: [{ id: 'leader-workspace', kind: 'leader-sandbox-workspace', rootPath: source, logicalRoot: 'agents/leader/workspace', agentId: 'leader-1' }],
+            leaderAgentId: 'leader-1',
+            leaderEpoch: 3,
+          }
+        },
+      },
+      jobs: new InMemoryGroupBackupJobStore(),
+      workRoot: join(root, 'work'),
+      encryptionKeyForGroup: () => 'group-key',
+      remoteRootForGroup: () => '/apps/RemoteSync/team-a',
+      remoteStoreForGroup: () => remoteStore,
+      now: () => 1000,
+      idFactory: () => ids.shift() ?? 'id',
+    })
+    const preview = await service.preview('team-a')
+    expect(preview).toMatchObject({ groupId: 'team-a', leaderAgentId: 'leader-1', leaderEpoch: 3, fileCount: 0, totalBytes: 0 })
+    expect(preview.scopeDigest).toMatch(/^[a-f0-9]{64}$/)
+    const job = await service.run({
+      groupId: 'team-a',
+      previewId: preview.previewId,
+      scopeDigest: preview.scopeDigest,
+      actor: { kind: 'user', id: 'user-1', channel: 'cli' },
+    })
+    expect(job).toMatchObject({ id: 'backup-job-1', groupId: 'team-a', state: 'succeeded', snapshotId: 'snapshot-1', remoteRoot: '/apps/RemoteSync/team-a' })
+    expect([...remote.keys()].some(path => path.endsWith('/manifest.enc'))).toBe(true)
+    expect([...remote.keys()].some(path => path.endsWith('/snapshots/snapshot-1/manifest.enc'))).toBe(true)
+    expect(await service.getJob('backup-job-1')).toMatchObject({ state: 'succeeded' })
+    expect((await service.listJobs('team-a')).map(item => item.id)).toEqual(['backup-job-1'])
+  })
+
+  it('rejects a run when the workspace scope changed after preview', async () => {
+    const root = await tempRoot('group-service-stale')
+    const source = join(root, 'workspace')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'a.txt'), 'a')
+    const service = new GroupBackupService({
+      sourceProvider: {
+        async resolve() {
+          return { sources: [{ id: 's1', kind: 'agent-workspace', rootPath: source, logicalRoot: 'agents/a/workspace' }] }
+        },
+      },
+      jobs: new InMemoryGroupBackupJobStore(),
+      workRoot: join(root, 'work'),
+      encryptionKeyForGroup: () => 'key',
+      remoteRootForGroup: () => '/apps/RemoteSync/team-a',
+      remoteStoreForGroup: () => ({
+        async stat() { return undefined },
+        async putFile() { throw new Error('should not upload') },
+      }),
+    })
+    await expect(service.run({
+      groupId: 'team-a',
+      previewId: 'preview-stale',
+      scopeDigest: '0'.repeat(64),
+      actor: { kind: 'user', id: 'u', channel: 'pwa' },
+    })).rejects.toThrow('scope changed')
   })
 })

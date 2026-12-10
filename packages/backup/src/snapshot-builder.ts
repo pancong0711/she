@@ -41,7 +41,7 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal !== undefined && signal.aborted) throw signal.reason
 }
 
-function digestScope(sources: readonly BackupSourceInput[]): string {
+export function computeBackupScopeDigest(sources: readonly BackupSourceInput[]): string {
   const canonical = sources.map(source => ({
     id: source.id,
     kind: source.kind,
@@ -228,7 +228,7 @@ export async function buildBackupSnapshot(input: BuildSnapshotInput): Promise<Bu
     files,
     objectCount: objectIds.size,
     totalBytes: summaries.reduce((total, source) => total + source.totalBytes, 0),
-    scopeDigest: digestScope(input.sources),
+    scopeDigest: computeBackupScopeDigest(input.sources),
   }
   const manifestPath = join(stagingRoot, 'manifest.json')
   await writeBackupManifest(manifestPath, manifest)

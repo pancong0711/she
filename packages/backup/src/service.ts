@@ -1,0 +1,219 @@
+/** Shared execution service used by PWA, CLI, gateway commands and leader tools. */
+
+import { randomUUID } from 'node:crypto'
+import { mkdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import type {
+  GroupBackupActorView,
+  GroupBackupJobState,
+  GroupBackupJobView,
+  GroupBackupPreviewView,
+  GroupBackupSourceView,
+} from '@she/protocol'
+import { deriveBackupEncryptionKey, encryptBackupSnapshot } from './crypto.js'
+import { buildBackupSnapshot, computeBackupScopeDigest } from './snapshot-builder.js'
+import type { BackupSourceInput } from './types.js'
+import { uploadEncryptedSnapshot, type RemoteBlobStore } from './uploader.js'
+
+export interface GroupBackupSourceResolution {
+  readonly sources: readonly BackupSourceInput[]
+  readonly leaderAgentId?: string
+  readonly leaderEpoch?: number
+  readonly warnings?: readonly string[]
+}
+
+export interface GroupBackupSourceProvider {
+  resolve(groupId: string): Promise<GroupBackupSourceResolution>
+}
+
+export interface GroupBackupJobStore {
+  save(job: GroupBackupJobView): Promise<void> | void
+  get(jobId: string): Promise<GroupBackupJobView | undefined> | GroupBackupJobView | undefined
+  listByGroup(groupId: string): Promise<readonly GroupBackupJobView[]> | readonly GroupBackupJobView[]
+}
+
+export class InMemoryGroupBackupJobStore implements GroupBackupJobStore {
+  private readonly jobs = new Map<string, GroupBackupJobView>()
+
+  save(job: GroupBackupJobView): void {
+    this.jobs.set(job.id, job)
+  }
+
+  get(jobId: string): GroupBackupJobView | undefined {
+    return this.jobs.get(jobId)
+  }
+
+  listByGroup(groupId: string): readonly GroupBackupJobView[] {
+    return [...this.jobs.values()].filter(job => job.groupId === groupId).sort((left, right) => right.createdAt - left.createdAt)
+  }
+}
+
+export interface GroupBackupServiceOptions {
+  readonly sourceProvider: GroupBackupSourceProvider
+  readonly jobs: GroupBackupJobStore
+  readonly workRoot: string
+  readonly encryptionKeyForGroup: (groupId: string) => Promise<string | Buffer> | string | Buffer
+  readonly remoteRootForGroup: (groupId: string) => Promise<string> | string
+  readonly remoteStoreForGroup: (groupId: string) => Promise<RemoteBlobStore> | RemoteBlobStore
+  readonly now?: () => number
+  readonly idFactory?: (prefix: string) => string
+}
+
+export interface RunGroupBackupInput {
+  readonly groupId: string
+  readonly previewId: string
+  readonly scopeDigest: string
+  readonly actor: GroupBackupActorView
+  readonly note?: string
+}
+
+function previewIdOf(scopeDigest: string): string {
+  return `preview-${scopeDigest.slice(0, 24)}`
+}
+
+function sourceView(source: BackupSourceInput): GroupBackupSourceView {
+  return {
+    kind: source.kind,
+    sourceId: source.id,
+    ...(source.agentId === undefined ? {} : { agentId: source.agentId }),
+    ...(source.agentSessionId === undefined ? {} : { agentSessionId: source.agentSessionId }),
+    ...(source.taskId === undefined ? {} : { taskId: source.taskId }),
+    ...(source.sandboxName === undefined ? {} : { sandboxName: source.sandboxName }),
+    logicalRoot: source.logicalRoot,
+    fileCount: 0,
+    totalBytes: 0,
+    status: 'available',
+  }
+}
+
+export class GroupBackupService {
+  private readonly now: () => number
+  private readonly idFactory: (prefix: string) => string
+
+  constructor(private readonly options: GroupBackupServiceOptions) {
+    this.now = options.now ?? Date.now
+    this.idFactory = options.idFactory ?? (prefix => `${prefix}-${randomUUID()}`)
+  }
+
+  async preview(groupId: string): Promise<GroupBackupPreviewView> {
+    const normalizedGroupId = groupId.trim()
+    if (normalizedGroupId === '') throw new Error('groupId must not be empty')
+    const resolved = await this.options.sourceProvider.resolve(normalizedGroupId)
+    if (resolved.sources.length === 0) throw new Error('group backup scope contains no associated workspace sources')
+    const scopeDigest = computeBackupScopeDigest(resolved.sources)
+    return {
+      previewId: previewIdOf(scopeDigest),
+      schema: 1,
+      groupId: normalizedGroupId,
+      generatedAt: this.now(),
+      ...(resolved.leaderAgentId === undefined ? {} : { leaderAgentId: resolved.leaderAgentId }),
+      ...(resolved.leaderEpoch === undefined ? {} : { leaderEpoch: resolved.leaderEpoch }),
+      sources: resolved.sources.map(sourceView),
+      fileCount: 0,
+      totalBytes: 0,
+      warnings: [...(resolved.warnings ?? [])],
+      scopeDigest,
+    }
+  }
+
+  async run(input: RunGroupBackupInput): Promise<GroupBackupJobView> {
+    const groupId = input.groupId.trim()
+    if (groupId === '') throw new Error('groupId must not be empty')
+    const resolved = await this.options.sourceProvider.resolve(groupId)
+    if (resolved.sources.length === 0) throw new Error('group backup scope contains no associated workspace sources')
+    const scopeDigest = computeBackupScopeDigest(resolved.sources)
+    if (input.scopeDigest !== scopeDigest) throw new Error('backup scope changed since preview; create a new preview')
+    if (input.previewId !== previewIdOf(scopeDigest)) throw new Error('backup previewId does not match the resolved scope')
+    const now = this.now()
+    const jobId = this.idFactory('backup-job')
+    const snapshotId = this.idFactory('snapshot')
+    let job: GroupBackupJobView = {
+      id: jobId,
+      schema: 1,
+      groupId,
+      requestedBy: input.actor,
+      mode: 'full',
+      state: 'queued',
+      progress: { filesTotal: 0, filesDone: 0, bytesTotal: 0, bytesUploaded: 0 },
+      createdAt: now,
+    }
+    const update = async (patch: Partial<GroupBackupJobView>): Promise<void> => {
+      job = { ...job, ...patch }
+      await this.options.jobs.save(job)
+    }
+    await this.options.jobs.save(job)
+    const jobRoot = join(this.options.workRoot, jobId)
+    const stagingRoot = join(jobRoot, 'staging')
+    const encryptedRoot = join(jobRoot, 'encrypted')
+    await mkdir(jobRoot, { recursive: true, mode: 0o700 })
+    try {
+      await update({ state: 'capturing', startedAt: this.now() })
+      const built = await buildBackupSnapshot({ stagingRoot, groupId, snapshotId, sources: resolved.sources })
+      await update({
+        progress: {
+          filesTotal: built.manifest.files.length,
+          filesDone: 0,
+          bytesTotal: built.manifest.totalBytes,
+          bytesUploaded: 0,
+        },
+      })
+      await update({ state: 'encrypting' })
+      const key = deriveBackupEncryptionKey(await this.options.encryptionKeyForGroup(groupId))
+      await encryptBackupSnapshot(stagingRoot, encryptedRoot, key)
+      await update({ state: 'uploading' })
+      const remoteRoot = await this.options.remoteRootForGroup(groupId)
+      const store = await this.options.remoteStoreForGroup(groupId)
+      await uploadEncryptedSnapshot({
+        encryptedRoot,
+        remoteRoot,
+        snapshotId,
+        store,
+        onProgress: (uploadedBytes, totalBytes) => {
+          void update({
+            progress: {
+              filesTotal: built.manifest.files.length,
+              filesDone: Math.min(built.manifest.files.length, Math.floor((uploadedBytes / Math.max(1, totalBytes)) * built.manifest.files.length)),
+              bytesTotal: totalBytes,
+              bytesUploaded: uploadedBytes,
+            },
+          })
+        },
+      })
+      await update({ state: 'verifying' })
+      await update({
+        state: 'succeeded',
+        snapshotId,
+        remoteRoot,
+        finishedAt: this.now(),
+        progress: {
+          filesTotal: built.manifest.files.length,
+          filesDone: built.manifest.files.length,
+          bytesTotal: built.manifest.totalBytes,
+          bytesUploaded: built.manifest.totalBytes,
+        },
+      })
+      return job
+    } catch (error) {
+      await update({
+        state: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+        finishedAt: this.now(),
+      })
+      throw error
+    } finally {
+      await rm(jobRoot, { recursive: true, force: true })
+    }
+  }
+
+  async getJob(jobId: string): Promise<GroupBackupJobView | undefined> {
+    return await this.options.jobs.get(jobId)
+  }
+
+  async listJobs(groupId: string): Promise<readonly GroupBackupJobView[]> {
+    return await this.options.jobs.listByGroup(groupId)
+  }
+}
+
+export function isTerminalGroupBackupState(state: GroupBackupJobState): boolean {
+  return state === 'succeeded' || state === 'failed' || state === 'cancelled'
+}
