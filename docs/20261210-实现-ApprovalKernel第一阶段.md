@@ -43,6 +43,8 @@ packages/approval/
 │  ├─ grants.ts      # Leader 工具权限 ApprovalGrant 守卫
 │  ├─ coordinator.ts # Qwen permission -> policy -> kernel -> runtime reply
 │  ├─ wire.ts        # approval wire invariants and record validation
+│  ├─ file-store.ts  # atomic file-backed ApprovalStore
+│  ├─ service.ts     # ApprovalService facade
 │  └─ index.ts
 ├─ fixtures/
 │  ├─ permission-policy-cases.json
@@ -56,6 +58,7 @@ packages/approval/
    ├─ grants.spec.ts
    ├─ coordinator.spec.ts
    ├─ wire.spec.ts
+   ├─ store-service.spec.ts
    └─ contract.spec.ts
 ```
 
@@ -254,7 +257,25 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 - wire schema 可选 `ApprovalContext`；
 - `PERMISSION_APPROVAL_FIXTURE.requestedBy` 从 policy 改为 runtime/system。
 
-### 5.7 尚未接入 adapter 的原因
+### 5.7 持久化与 ApprovalService
+
+新增：
+
+- `FileApprovalStore`
+  - 实现现有 `ApprovalStore` 接口；
+  - 0600 文件 + 0700 目录；
+  - 临时文件 + rename 原子写；
+  - 拒绝 symlink；
+  - 用于本地开发、测试和尚未接 SQLite 的过渡环境。
+- `ApprovalService`
+  - 包装 ApprovalKernel；
+  - `create/get/list/listPending/resolve/cancel/expireDue/markReplyFailed`；
+  - `cancelForTask(taskId, by, reason)`：任务取消/session 关闭时批量撤销该 Task 的 pending approval；
+  - 后续 control-plane 可以把它适配为 HTTP API，而不需要重新实现状态机。
+
+本阶段仍不提供 SQLite repository；生产路径应以 SQLite 为最终存储，FileApprovalStore 作为过渡和测试实现。
+
+### 5.8 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -303,8 +324,8 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 110 files / 562 tests
-packages/approval tests        ✓ 8 files / 47 tests
+./node_modules/.bin/vitest run ✓ 111 files / 564 tests
+packages/approval tests        ✓ 9 files / 49 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。
