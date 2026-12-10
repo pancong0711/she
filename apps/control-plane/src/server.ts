@@ -3,7 +3,7 @@
 import { chmod, mkdir, readFile, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { ArtifactRepository, Clock, EventStore, SheDomainEvent, StoredEvent } from '@she/core'
+import type { ApprovalEventPayload, ArtifactRepository, Clock, EventStore, SheDomainEvent, StoredEvent } from '@she/core'
 import type {
   CapabilitySet,
   GatewayCommandInvocation,
@@ -400,6 +400,29 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         topicId: payload.topicId,
         text: payload.text,
       },
+    }
+  }
+  if (event.aggregateType === 'approval') {
+    const payload = event.payload as ApprovalEventPayload
+    const baseApproval = {
+      ...base,
+      approvalId: payload.approvalId,
+      approvalKind: payload.kind,
+      ...(payload.taskId === undefined ? {} : { taskId: payload.taskId }),
+      ...(payload.topicId === undefined ? {} : { topicId: payload.topicId }),
+      ...(payload.teamGroupId === undefined ? {} : { teamGroupId: payload.teamGroupId }),
+      approval: payload.approval,
+    }
+    if (event.type === 'approval.requested' || event.type === 'approval.evaluated') {
+      return { type: 'approval', event: { ...baseApproval, type: event.type } }
+    }
+    if (event.type === 'approval.resolved') {
+      const decision = payload.approval.resolution?.decision
+      if (decision === undefined) return undefined
+      return { type: 'approval', event: { ...baseApproval, type: event.type, decision } }
+    }
+    if (event.type === 'approval.cancelled' || event.type === 'approval.expired' || event.type === 'approval.reply_failed') {
+      return { type: 'approval', event: { ...baseApproval, type: event.type } }
     }
   }
   if (event.aggregateType === 'artifact' && event.type === 'artifact.created') {

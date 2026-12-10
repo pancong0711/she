@@ -106,6 +106,10 @@ export class SheGatewayBridge implements GatewayInboundSink {
     }
     if (event.type === 'task') {
       await this.options.adapter.onTaskEvent?.(event.event)
+      return
+    }
+    if (event.type === 'approval') {
+      await this.options.adapter.onApprovalEvent?.(event.event)
     }
   }
 

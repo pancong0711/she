@@ -354,3 +354,46 @@ interface AgentPermissionRequestEvent {
 - runtimeSessionId 不进入 approval wire payload；
 - permission-request 不映射为 `interaction-request`；
 - question 继续使用 `interaction-request`。
+
+
+## 13. Gateway approval realtime events
+
+新增顶层审批事件流，避免为了 approval 伪造 taskId/topicId：
+
+```ts
+interface GatewayApprovalServerEvent {
+  type: 'approval'
+  event: GatewayApprovalEvent
+}
+```
+
+事件类型：
+
+- `approval.requested`
+- `approval.evaluated`
+- `approval.resolved`
+- `approval.cancelled`
+- `approval.expired`
+- `approval.reply_failed`
+
+共同字段：
+
+```ts
+eventId, sequence, cursor, emittedAt
+approvalId
+approvalKind
+taskId?
+topicId?
+teamGroupId?
+approval: AnyApprovalView
+```
+
+`approval.resolved` 额外包含 `decision`。
+
+Gateway SDK 新增可选：
+
+```ts
+GatewayAdapter.onApprovalEvent?(event: GatewayApprovalEvent): Promise<void>
+```
+
+与 `onTaskEvent` 分离，避免把 permission/task_execution 审批塞入 task 生命周期。
