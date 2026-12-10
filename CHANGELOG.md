@@ -1,3 +1,14 @@
+## 0.8.16-dev.1 (2026-12-10)
+
+**Group 工作区备份（百度网盘）Phase 1 收尾**
+
+- 合入独立 Group backup 线到最新 dev 基线；
+- 新增 Baidu PCS/OAuth、客户端加密、catalog、manifest、上传/下载和远端恢复；
+- 新增 control-plane API、CLI、PWA、Gateway 命令和 Leader Team tools；
+- 新增 WorkerDataLease backupHold 与用户批准 restore；
+- 修复下载大小校验、restore pathPrefix、SQLite reopen、restore actor 权限等问题；
+- 本地门禁：tsc ✓，vitest 111 files / 570 tests ✓，vue-tsc ✓，vite build ✓。
+
 # Changelog
 
 All notable changes to SHE are documented here.
