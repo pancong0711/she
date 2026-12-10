@@ -22,7 +22,10 @@ import type {
   SheDomainEvent,
   StoredEvent,
   Task,
+  ProposalTaskLinkRepository,
+  TaskExecutionGrantRepository,
   TaskPriority,
+  TaskProposalRepository,
   TaskRepository,
   TaskRequestStore,
   TaskRisk,
@@ -41,6 +44,7 @@ import type {
   TopicRepository,
   TopicStatus,
   UnitOfWork,
+  WorkTaskRepository,
   WorkerDataLeaseRepository,
   WorkerGrantRepository,
 } from '@she/core'
@@ -59,8 +63,12 @@ import {
   SqliteScheduleRepository,
   SqliteScheduleRunRepository,
   SqliteSchedulerLeaseRepository,
+  SqliteProposalTaskLinkRepository,
+  SqliteTaskExecutionGrantRepository,
+  SqliteTaskProposalRepository,
   SqliteTaskRepository,
   SqliteTaskRequestStore,
+  SqliteWorkTaskRepository,
   SqliteTeamFederationLinkRepository,
   SqliteTopicAgentSessionPreferenceRepository,
   SqliteTopicRepository,
@@ -125,6 +133,10 @@ export class SqliteStore implements UnitOfWork {
   readonly scheduleRuns: ScheduleRunRepository
   readonly schedulerLeases: SchedulerLeaseRepository
   readonly requests: TaskRequestStore
+  readonly proposals: TaskProposalRepository
+  readonly workTasks: WorkTaskRepository
+  readonly proposalTaskLinks: ProposalTaskLinkRepository
+  readonly taskExecutionGrants: TaskExecutionGrantRepository
   readonly events: EventStore
 
   private readonly executor: SqliteDatabaseExecutor
@@ -148,6 +160,10 @@ export class SqliteStore implements UnitOfWork {
     this.scheduleRuns = new SqliteScheduleRunRepository(this.executor)
     this.schedulerLeases = new SqliteSchedulerLeaseRepository(this.executor)
     this.requests = new SqliteTaskRequestStore(this.executor)
+    this.proposals = new SqliteTaskProposalRepository(this.executor)
+    this.workTasks = new SqliteWorkTaskRepository(this.executor)
+    this.proposalTaskLinks = new SqliteProposalTaskLinkRepository(this.executor)
+    this.taskExecutionGrants = new SqliteTaskExecutionGrantRepository(this.executor)
     this.events = new SqliteEventStore(this.executor)
   }
 

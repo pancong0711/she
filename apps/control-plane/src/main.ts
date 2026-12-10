@@ -307,6 +307,39 @@ async function inspectWorkspace(path: string): Promise<WorkspaceAccessView> {
   }
 }
 
+async function migrateLegacyTaskStores(store: SqliteStore, config: ControlPlaneConfig, now: () => number): Promise<number> {
+  let imported = 0
+  if ((await store.proposals.listAll()).length === 0 && existsSync(config.proposalStorePath)) {
+    const file = new FileTaskProposalRepository(config.proposalStorePath, { now })
+    for (const proposal of await file.listAll()) {
+      await store.proposals.save(proposal)
+      imported += 1
+    }
+  }
+  if ((await store.workTasks.listAll()).length === 0 && existsSync(config.workTaskStorePath)) {
+    const file = new FileWorkTaskStore(config.workTaskStorePath, { now })
+    const tasks = await file.listAll()
+    for (const task of tasks) {
+      await store.workTasks.save(task)
+      imported += 1
+    }
+    for (const task of tasks) {
+      for (const link of await file.listByTask(task.taskId)) {
+        await store.proposalTaskLinks.saveLink(link)
+        imported += 1
+      }
+    }
+  }
+  if ((await store.taskExecutionGrants.listAll()).length === 0 && existsSync(config.taskExecutionGrantsPath)) {
+    const file = new FileTaskExecutionGrantStore(config.taskExecutionGrantsPath, { now })
+    for (const grant of await file.listAll()) {
+      await store.taskExecutionGrants.save(grant)
+      imported += 1
+    }
+  }
+  return imported
+}
+
 async function main(): Promise<void> {
   const config = resolveControlPlaneConfig()
   const store = SqliteStore.open(config.databasePath, {
@@ -317,7 +350,11 @@ async function main(): Promise<void> {
   })
   const clock = new SystemClock()
   const ids = new TimeOrderedIdGenerator()
-  const proposalRepository = new FileTaskProposalRepository(config.proposalStorePath, { now: () => clock.now() })
+  const migratedTaskRecords = await migrateLegacyTaskStores(store, config, () => clock.now())
+  if (migratedTaskRecords > 0) {
+    process.stdout.write(`she-control-plane migrated ${String(migratedTaskRecords)} legacy proposal/work-task/grant records into SQLite\n`)
+  }
+  const proposalRepository = store.proposals
   const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
   const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
   const approvalGrantStore = new FileApprovalGrantStore(config.approvalGrantsPath, { now: () => clock.now() })
@@ -338,9 +375,8 @@ async function main(): Promise<void> {
       }])
     },
   })
-  const taskExecutionGrantStore = new FileTaskExecutionGrantStore(config.taskExecutionGrantsPath, { now: () => clock.now() })
   const taskExecutionGrantService = new TaskExecutionGrantService({
-    grants: taskExecutionGrantStore,
+    grants: store.taskExecutionGrants,
     proposals: proposalRepository,
     clock,
     ids,
@@ -376,10 +412,9 @@ async function main(): Promise<void> {
     ids,
     policy: new PermissionPolicy(),
   })
-  const workTaskStore = new FileWorkTaskStore(config.workTaskStorePath, { now: () => clock.now() })
   const workTaskService = new WorkTaskService({
-    workTasks: workTaskStore,
-    links: workTaskStore,
+    workTasks: store.workTasks,
+    links: store.proposalTaskLinks,
     clock,
     ids,
   })
@@ -422,10 +457,10 @@ async function main(): Promise<void> {
   const proposalQueryService = new ProposalQueryService({
     listProposals: async topicId => await proposalRepository.listByTopic(topicId),
     listProposalLinks: async topicId => {
-      const tasks = await workTaskStore.listByTopic(topicId)
-      return (await Promise.all(tasks.map(task => workTaskStore.listByTask(task.taskId)))).flat()
+      const tasks = await store.workTasks.listByTopic(topicId)
+      return (await Promise.all(tasks.map(task => store.proposalTaskLinks.listByTask(task.taskId)))).flat()
     },
-    listWorkTasks: async topicId => await workTaskStore.listByTopic(topicId),
+    listWorkTasks: async topicId => await store.workTasks.listByTopic(topicId),
     // AgentRun persistence is owned by the runtime line; result-list views do
     // not depend on it yet.
     listAgentRuns: async () => [],
@@ -447,7 +482,7 @@ async function main(): Promise<void> {
       readonly artifactCount?: number
     }) => {
       const task = await workTaskService.recordResult(taskId, input)
-      return workTaskView(task, await workTaskStore.listByTask(taskId))
+      return workTaskView(task, await store.proposalTaskLinks.listByTask(taskId))
     },
   }
   const materializationReconciler = new WorkTaskMaterializationReconciler({

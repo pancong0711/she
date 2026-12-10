@@ -136,6 +136,12 @@ export class FileWorkTaskStore implements WorkTaskRepository, ProposalTaskLinkRe
       .sort((left, right) => right.updatedAt - left.updatedAt || left.taskId.localeCompare(right.taskId))
   }
 
+  /** Legacy-store import helper; not part of the runtime WorkTaskRepository port. */
+  async listAll(): Promise<readonly WorkTask[]> {
+    return [...this.load().tasks.values()]
+      .sort((left, right) => left.createdAt - right.createdAt || left.taskId.localeCompare(right.taskId))
+  }
+
   async save(task: WorkTask): Promise<void> {
     this.load().tasks.set(task.taskId, task)
     this.flush()

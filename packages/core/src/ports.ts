@@ -43,6 +43,8 @@ export interface TaskExecutionGrantRepository {
 export interface WorkTaskRepository {
   get(taskId: string): Promise<WorkTask | undefined>
   listByTopic(topicId: TopicId): Promise<readonly WorkTask[]>
+  /** Durable recovery/import scans; user reads must still filter by topic. */
+  listAll(): Promise<readonly WorkTask[]>
   save(task: WorkTask): Promise<void>
 }
 

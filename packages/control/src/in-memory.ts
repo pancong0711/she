@@ -372,6 +372,11 @@ export class InMemoryWorkTaskRepository implements WorkTaskRepository {
       .sort((left, right) => right.updatedAt - left.updatedAt || left.taskId.localeCompare(right.taskId))
   }
 
+  async listAll(): Promise<readonly WorkTask[]> {
+    return [...this.tasks.values()]
+      .sort((left, right) => left.createdAt - right.createdAt || left.taskId.localeCompare(right.taskId))
+  }
+
   async save(task: WorkTask): Promise<void> {
     this.tasks.set(task.taskId, task)
   }
