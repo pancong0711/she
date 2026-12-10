@@ -1,6 +1,6 @@
 /** TaskProposal management API for the PWA. */
 
-import type { TaskProposalView, WorkTaskResultItemView, WorkTaskStatusView } from '@she/protocol'
+import type { TaskProposalView, WorkTaskResultItemView, WorkTaskStatusView, WorkTaskView } from '@she/protocol'
 import { getResult, mutateResult } from './http.js'
 
 export async function loadProposal(proposalId: string, signal?: AbortSignal): Promise<TaskProposalView> {
@@ -20,6 +20,17 @@ export interface WorkTaskResultQuery {
 }
 
 /** Read the approved WorkTask/result projection for one topic. */
+export async function updateWorkTaskResult(
+  taskId: string,
+  input: {
+    readonly status?: WorkTaskStatusView
+    readonly resultSummary?: string
+    readonly artifactCount?: number
+  },
+): Promise<WorkTaskView> {
+  return await mutateResult<WorkTaskView>('PATCH', `/v1/work-tasks/${encodeURIComponent(taskId)}`, input)
+}
+
 export async function loadWorkTaskResults(
   query: WorkTaskResultQuery,
   signal?: AbortSignal,

@@ -322,13 +322,39 @@ async function main(): Promise<void> {
   const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
   const approvalGrantStore = new FileApprovalGrantStore(config.approvalGrantsPath, { now: () => clock.now() })
   const approvalDecisionAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrantStore, clock })
-  const approvalGrantService = new ApprovalGrantService({ grants: approvalGrantStore, clock, ids })
+  const approvalGrantService = new ApprovalGrantService({
+    grants: approvalGrantStore,
+    clock,
+    ids,
+    onAudit: async ({ type, grant, at }) => {
+      await store.events.append([{
+        eventId: ids.next('event'),
+        aggregateType: 'approval_grant',
+        aggregateId: grant.grantId,
+        type: `approval_grant.${type}`,
+        occurredAt: at,
+        idempotencyKey: `approval-grant:${grant.grantId}:${type}`,
+        payload: { grantId: grant.grantId, grant },
+      }])
+    },
+  })
   const taskExecutionGrantStore = new FileTaskExecutionGrantStore(config.taskExecutionGrantsPath, { now: () => clock.now() })
   const taskExecutionGrantService = new TaskExecutionGrantService({
     grants: taskExecutionGrantStore,
     proposals: proposalRepository,
     clock,
     ids,
+    onAudit: async ({ type, grant, at }) => {
+      await store.events.append([{
+        eventId: ids.next('event'),
+        aggregateType: 'task_execution_grant',
+        aggregateId: grant.grantId,
+        type: `task_execution_grant.${type}`,
+        occurredAt: at,
+        idempotencyKey: `task-execution-grant:${grant.grantId}:${type}`,
+        payload: { grantId: grant.grantId, grant },
+      }])
+    },
   })
   const approvalActorSecret = config.approvalActorSecretFile === undefined
     ? undefined
@@ -415,6 +441,14 @@ async function main(): Promise<void> {
       ...(query.statuses === undefined ? {} : { statuses: query.statuses }),
       includeChildTasks: query.includeChildTasks === true,
     }),
+    updateResult: async (taskId: string, input: {
+      readonly status?: import('@she/protocol').WorkTaskStatusView
+      readonly resultSummary?: string
+      readonly artifactCount?: number
+    }) => {
+      const task = await workTaskService.recordResult(taskId, input)
+      return workTaskView(task, await workTaskStore.listByTask(taskId))
+    },
   }
   const materializationReconciler = new WorkTaskMaterializationReconciler({
     proposals: proposalRepository,

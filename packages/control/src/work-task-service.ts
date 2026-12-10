@@ -30,6 +30,12 @@ export interface MaterializedWorkTasks {
   readonly links: readonly ProposalTaskLink[]
 }
 
+export interface RecordWorkTaskResultInput {
+  readonly status?: WorkTaskStatus
+  readonly resultSummary?: string
+  readonly artifactCount?: number
+}
+
 export class WorkTaskServiceError extends Error {
   readonly code: 'invalid_request' | 'conflict'
 
@@ -46,8 +52,45 @@ function requiredText(value: string, field: string): string {
   return text
 }
 
+const WORK_TASK_STATUSES = new Set<WorkTaskStatus>([
+  'approved',
+  'queued',
+  'running',
+  'needs_attention',
+  'succeeded',
+  'failed',
+  'cancelled',
+])
+
 export class WorkTaskService {
   constructor(private readonly options: WorkTaskServiceOptions) {}
+
+  /** Persist execution status/summary fields projected by the result-list read model. */
+  async recordResult(taskId: string, input: RecordWorkTaskResultInput): Promise<WorkTask> {
+    const id = requiredText(taskId, 'taskId')
+    const current = await this.options.workTasks.get(id)
+    if (current === undefined) throw new WorkTaskServiceError('invalid_request', `WorkTask not found: ${id}`)
+    if (input.status !== undefined && !WORK_TASK_STATUSES.has(input.status)) {
+      throw new WorkTaskServiceError('invalid_request', `invalid WorkTask status: ${input.status}`)
+    }
+    if (input.artifactCount !== undefined && (!Number.isSafeInteger(input.artifactCount) || input.artifactCount < 0)) {
+      throw new WorkTaskServiceError('invalid_request', 'artifactCount must be a non-negative integer')
+    }
+    const resultSummary = input.resultSummary?.trim()
+    if (input.status === undefined && input.resultSummary === undefined && input.artifactCount === undefined) {
+      throw new WorkTaskServiceError('invalid_request', 'at least one result field is required')
+    }
+    const { resultSummary: _previousSummary, ...base } = current
+    const next: WorkTask = {
+      ...base,
+      ...(input.status === undefined ? {} : { status: input.status }),
+      ...(resultSummary === undefined || resultSummary === '' ? {} : { resultSummary }),
+      ...(input.artifactCount === undefined ? {} : { artifactCount: input.artifactCount }),
+      updatedAt: this.options.clock.now(),
+    }
+    await this.options.workTasks.save(next)
+    return next
+  }
 
   /**
    * Idempotently creates WorkTasks and ProposalTaskLinks for an approved

@@ -66,6 +66,20 @@ describe('WorkTaskService', () => {
     expect(await links.listByTask('worktask-shared')).toHaveLength(2)
   })
 
+  it('records execution status and result-list projection fields', async () => {
+    const { service, workTasks } = setup()
+    await service.materializeFromProposal(proposal(), { workTaskIds: ['worktask-result'] })
+    const updated = await service.recordResult('worktask-result', {
+      status: 'succeeded',
+      resultSummary: 'Login fixed',
+      artifactCount: 2,
+    })
+    expect(updated).toMatchObject({ status: 'succeeded', resultSummary: 'Login fixed', artifactCount: 2, updatedAt: 100 })
+    expect(await workTasks.get('worktask-result')).toMatchObject({ resultSummary: 'Login fixed' })
+    await expect(service.recordResult('missing', { status: 'failed' })).rejects.toBeInstanceOf(WorkTaskServiceError)
+    await expect(service.recordResult('worktask-result', {})).rejects.toBeInstanceOf(WorkTaskServiceError)
+  })
+
   it('rejects unapproved proposals and cross-topic task reuse', async () => {
     const { service } = setup()
     await expect(service.materializeFromProposal(proposal('draft'))).rejects.toBeInstanceOf(WorkTaskServiceError)

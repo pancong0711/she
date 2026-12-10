@@ -142,6 +142,10 @@ async function harness() {
         ...(query.statuses === undefined ? {} : { statuses: query.statuses }),
         includeChildTasks: query.includeChildTasks === true,
       }),
+      updateResult: async (taskId, input) => {
+        const task = await workTaskService.recordResult(taskId, input)
+        return workTaskView(task, await linkStore.listByTask(taskId))
+      },
     },
     approvals: {
       resolvePrincipal,
@@ -288,13 +292,12 @@ describe('proposal and approval HTTP API', () => {
     await client.resolveApproval(requested.approval.request.approvalId, { decision: 'approve' })
     const task = await workTaskStore.get('worktask-result-1')
     expect(task).toBeDefined()
-    await workTaskStore.save({
-      ...task!,
+    const updated = await client.updateWorkTaskResult('worktask-result-1', {
       status: 'succeeded',
       resultSummary: 'Login regression fixed',
       artifactCount: 2,
-      updatedAt: Date.now(),
     })
+    expect(updated).toMatchObject({ status: 'succeeded', resultSummary: 'Login regression fixed', artifactCount: 2 })
 
     await expect(client.workTaskResults({ topicId: 'topic-1' })).resolves.toMatchObject([{
       type: 'work_task',

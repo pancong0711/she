@@ -203,3 +203,49 @@ describe('SessionTranscriptService approval projection', () => {
     })
   })
 })
+
+
+describe('SessionTranscriptService approval terminal statuses', () => {
+  it('maps approved, denied, cancelled, expired and reply_failed to distinct chat statuses', async () => {
+    const sessions = new InMemoryAgentSessionRepository()
+    const tasks = new InMemoryTaskRepository()
+    const events = new InMemoryEventStore()
+    await sessions.save({
+      id: 'session-1', topicId: 'topic-1', agentId: 'sandbox:sbx-test:opencode', adapterId: 'opencode',
+      sandboxName: 'sbx-test', workspaceKey: 'workspace', state: 'idle', createdAt: 1_000, updatedAt: 2_000,
+    })
+    await tasks.save(task({ status: 'running', finishedAt: null }))
+    const base = APPROVAL_WIRE_FIXTURES.permissionHighRisk as ApprovalRecord
+    const resolution = (approvalId: string, decision: 'approve' | 'reject') => ({
+      approvalId,
+      decision,
+      optionId: decision === 'approve' ? 'allow' : 'deny',
+      resolvedBy: { kind: 'user' as const, id: 'user-1' },
+      resolvedAt: 1_100,
+    })
+    const withId = (approvalId: string): ApprovalRecord => ({
+      ...base,
+      request: { ...base.request, approvalId },
+    })
+    const records: ApprovalRecord[] = [
+      { ...base, status: 'approved', updatedAt: 1_100, resolution: resolution(base.request.approvalId, 'approve') },
+      { ...withId('approval-denied'), status: 'denied', updatedAt: 1_200, resolution: resolution('approval-denied', 'reject') },
+      { ...withId('approval-cancelled'), status: 'cancelled', updatedAt: 1_300 },
+      { ...withId('approval-expired'), status: 'expired', updatedAt: 1_400 },
+      { ...withId('approval-reply-failed'), status: 'reply_failed', updatedAt: 1_500, resolution: resolution('approval-reply-failed', 'approve') },
+    ]
+    const transcript = await new SessionTranscriptService({
+      sessions,
+      tasks,
+      events,
+      approvals: { listByTask: async () => records },
+    }).get('session-1')
+    expect(transcript?.messages.filter(message => message.role === 'approval').map(message => [message.approval?.status, message.status])).toEqual([
+      ['approved', 'completed'],
+      ['denied', 'failed'],
+      ['cancelled', 'interrupted'],
+      ['expired', 'failed'],
+      ['reply_failed', 'failed'],
+    ])
+  })
+})

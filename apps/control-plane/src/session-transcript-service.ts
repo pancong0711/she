@@ -29,6 +29,13 @@ function textOfTask(task: Task): string {
   return task.requestExcerpt.trim() === '' ? '（历史请求摘要不可用）' : task.requestExcerpt
 }
 
+function approvalTranscriptStatus(status: ApprovalRecord['status']): SessionMessageView['status'] {
+  if (status === 'pending') return 'running'
+  if (status === 'approved') return 'completed'
+  if (status === 'cancelled') return 'interrupted'
+  return 'failed'
+}
+
 function statusText(status: Task['status'], error: Task['error']): string | undefined {
   if (status === 'succeeded') return '任务完成'
   if (status === 'failed' || status === 'needs_attention') return `任务失败：${error?.message ?? 'unknown error'}`
@@ -146,11 +153,7 @@ export class SessionTranscriptService {
       }
       for (const approval of taskApprovals) {
         if (clearBoundary > 0 && approval.request.requestedAt <= clearBoundary) continue
-        const approvalStatus = approval.status === 'pending'
-          ? 'running' as const
-          : approval.status === 'reply_failed'
-            ? 'failed' as const
-            : 'completed' as const
+        const approvalStatus = approvalTranscriptStatus(approval.status)
         messages.push({
           id: `approval:${approval.request.approvalId}`,
           sessionId: session.id,

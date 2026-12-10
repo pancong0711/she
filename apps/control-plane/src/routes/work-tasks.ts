@@ -1,6 +1,6 @@
 /** WorkTask result-list HTTP routes. */
 
-import type { WorkTaskResultItemView, WorkTaskStatusView } from '@she/protocol'
+import type { WorkTaskResultItemView, WorkTaskStatusView, WorkTaskView } from '@she/protocol'
 import { sheError } from '@she/protocol'
 import { domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
@@ -13,6 +13,11 @@ export interface WorkTaskRouteHandlers {
     readonly statuses?: readonly WorkTaskStatusView[]
     readonly includeChildTasks?: boolean
   }): Promise<readonly WorkTaskResultItemView[]>
+  updateResult(taskId: string, input: {
+    readonly status?: WorkTaskStatusView
+    readonly resultSummary?: string
+    readonly artifactCount?: number
+  }): Promise<WorkTaskView>
 }
 
 const WORK_TASK_STATUSES = new Set<WorkTaskStatusView>([
@@ -31,6 +36,38 @@ function parseBoolean(value: string | null): boolean {
 
 export async function handleWorkTaskRoutes(context: RouteContext, handlers: WorkTaskRouteHandlers | undefined): Promise<boolean> {
   const { request, response, url } = context
+  const taskMatch = /^\/v1\/work-tasks\/([^/]+)$/.exec(url.pathname)
+  if (request.method === 'PATCH' && taskMatch !== null) {
+    if (handlers === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'work task result management is not configured')))
+      return true
+    }
+    const body = await context.readJson()
+    if (typeof body !== 'object' || body === null) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid work task result request')))
+      return true
+    }
+    const input = body as { readonly status?: unknown; readonly resultSummary?: unknown; readonly artifactCount?: unknown }
+    if ((input.status !== undefined && !WORK_TASK_STATUSES.has(input.status as WorkTaskStatusView))
+      || (input.resultSummary !== undefined && typeof input.resultSummary !== 'string')
+      || (input.artifactCount !== undefined && typeof input.artifactCount !== 'number')) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid work task result request')))
+      return true
+    }
+    try {
+      const taskId = decodeURIComponent(taskMatch[1] ?? '')
+      jsonWrite(response, 200, resultOk(await handlers.updateResult(taskId, input as {
+        readonly status?: WorkTaskStatusView
+        readonly resultSummary?: string
+        readonly artifactCount?: number
+      })))
+    } catch (error) {
+      const mapped = domainErrorToHttp(error)
+      jsonWrite(response, mapped.status, resultErr(mapped.error))
+    }
+    return true
+  }
+
   if (request.method !== 'GET' || url.pathname !== '/v1/work-tasks') return false
   if (handlers === undefined) {
     jsonWrite(response, 404, resultErr(sheError('not_found', 'work task result management is not configured')))

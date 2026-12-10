@@ -27,10 +27,17 @@ export interface ListApprovalGrantsInput {
   readonly includeRevoked?: boolean
 }
 
+export interface ApprovalGrantAuditInput {
+  readonly type: 'created' | 'revoked'
+  readonly grant: ApprovalGrant
+  readonly at: number
+}
+
 export interface ApprovalGrantServiceOptions {
   readonly grants: ApprovalGrantRepository
   readonly clock: { now(): number }
   readonly ids: ApprovalGrantIdGenerator
+  readonly onAudit?: (input: ApprovalGrantAuditInput) => Promise<void> | void
 }
 
 function requiredText(value: string | undefined, field: string): string {
@@ -100,6 +107,7 @@ export class ApprovalGrantService {
       createdAt: now,
     }
     await this.options.grants.save(grant)
+    await this.options.onAudit?.({ type: 'created', grant, at: now })
     return grant
   }
 
@@ -123,6 +131,7 @@ export class ApprovalGrantService {
       ...(reason?.trim() === undefined || reason.trim() === '' ? {} : { revokeReason: reason.trim().slice(0, 1_000) }),
     }
     await this.options.grants.save(next)
+    await this.options.onAudit?.({ type: 'revoked', grant: next, at: now })
     return next
   }
 }

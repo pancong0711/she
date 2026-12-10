@@ -11,11 +11,18 @@ import {
   type TaskExecutionGrantCheck,
 } from './task-execution-grant-authorizer.js'
 
+export interface TaskExecutionGrantAuditInput {
+  readonly type: 'created' | 'revoked'
+  readonly grant: TaskExecutionGrant
+  readonly at: number
+}
+
 export interface TaskExecutionGrantServiceOptions {
   readonly grants: TaskExecutionGrantRepository
   readonly proposals: TaskProposalRepository
   readonly clock: { now(): number }
   readonly ids: { next(prefix: string): string }
+  readonly onAudit?: (input: TaskExecutionGrantAuditInput) => Promise<void> | void
 }
 
 export interface CreateTaskExecutionGrantInput {
@@ -100,6 +107,7 @@ export class TaskExecutionGrantService {
       createdAt: now,
     }
     await this.options.grants.save(grant)
+    await this.options.onAudit?.({ type: 'created', grant, at: now })
     return grant
   }
 
@@ -115,13 +123,15 @@ export class TaskExecutionGrantService {
     const current = await this.options.grants.get(id)
     if (current === undefined) throw Object.assign(new Error(`TaskExecutionGrant not found: ${id}`), { code: 'not_found' })
     if (current.revokedAt !== undefined) return current
+    const now = this.options.clock.now()
     const next: TaskExecutionGrant = {
       ...current,
-      revokedAt: this.options.clock.now(),
+      revokedAt: now,
       revokedBy: principal.id,
       ...(reason?.trim() === undefined || reason.trim() === '' ? {} : { revokeReason: reason.trim().slice(0, 1_000) }),
     }
     await this.options.grants.save(next)
+    await this.options.onAudit?.({ type: 'revoked', grant: next, at: now })
     return next
   }
 

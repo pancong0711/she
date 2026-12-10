@@ -16,12 +16,14 @@ class Ids {
 
 function setup() {
   const grants = new InMemoryApprovalGrantStore()
+  const audit: string[] = []
   const service = new ApprovalGrantService({
     grants,
     clock: new FixedClock(1_000),
     ids: new Ids(),
+    onAudit: input => { audit.push(input.type) },
   })
-  return { grants, service }
+  return { grants, service, audit }
 }
 
 const input = {
@@ -34,7 +36,7 @@ const input = {
 
 describe('ApprovalGrantService', () => {
   it('creates a normalized user-owned grant and lists/filter it', async () => {
-    const { service } = setup()
+    const { service, audit } = setup()
     const created = await service.create(input, { kind: 'user', id: 'user-1' })
     expect(created).toMatchObject({
       grantId: 'approval-grant-1',
@@ -47,6 +49,7 @@ describe('ApprovalGrantService', () => {
     })
     await expect(service.list()).resolves.toHaveLength(1)
     await expect(service.list({ teamGroupId: 'team-2' })).resolves.toEqual([])
+    expect(audit).toEqual(['created'])
   })
 
   it('rejects non-user creation and invalid scopes', async () => {
@@ -60,12 +63,13 @@ describe('ApprovalGrantService', () => {
   })
 
   it('revokes a grant idempotently and hides it by default', async () => {
-    const { service } = setup()
+    const { service, audit } = setup()
     const created = await service.create(input, { kind: 'user', id: 'user-1' })
     const revoked = await service.revoke(created.grantId, { kind: 'user', id: 'user-1' }, 'scope changed')
     expect(revoked).toMatchObject({ revokedAt: 1_000, revokedBy: 'user-1', revokeReason: 'scope changed' })
     await expect(service.revoke(created.grantId, { kind: 'user', id: 'user-1' })).resolves.toEqual(revoked)
     await expect(service.list()).resolves.toEqual([])
     await expect(service.list({ includeRevoked: true })).resolves.toHaveLength(1)
+    expect(audit).toEqual(['created', 'revoked'])
   })
 })

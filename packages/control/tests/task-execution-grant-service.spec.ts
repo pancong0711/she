@@ -85,7 +85,11 @@ describe('TaskExecutionGrant authorizer and service', () => {
     const clock = new FixedClock(1_000)
     const grants = new InMemoryTaskExecutionGrantStore()
     const proposals = new InMemoryTaskProposalRepository()
-    const service = new TaskExecutionGrantService({ grants, proposals, clock, ids: new SequentialIdGenerator() })
+    const audit: string[] = []
+    const service = new TaskExecutionGrantService({
+      grants, proposals, clock, ids: new SequentialIdGenerator(),
+      onAudit: input => { audit.push(input.type) },
+    })
     const current = proposal()
     await proposals.save(current)
     const created = await service.create({
@@ -114,6 +118,7 @@ describe('TaskExecutionGrant authorizer and service', () => {
     const revoked = await service.revoke(created.grantId, { kind: 'user', id: 'user-1' }, 'done')
     expect(revoked.revokedAt).toBe(1_000)
     await expect(service.list()).resolves.toEqual([])
+    expect(audit).toEqual(['created', 'revoked'])
   })
 
   it('auto-approves a proposal through the real grant service and consumes one use', async () => {

@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent, AnyApprovalView } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool' | 'team_federation' | 'approval'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool' | 'team_federation' | 'approval' | 'approval_grant' | 'task_execution_grant'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -301,7 +301,27 @@ export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ApprovalEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent | TeamFederationEvent
+export interface ApprovalGrantAuditPayload {
+  readonly grantId: string
+  readonly grant: unknown
+}
+
+export type ApprovalGrantAuditEvent = DomainEvent<
+  'approval_grant.created' | 'approval_grant.revoked',
+  ApprovalGrantAuditPayload
+>
+
+export interface TaskExecutionGrantAuditPayload {
+  readonly grantId: string
+  readonly grant: unknown
+}
+
+export type TaskExecutionGrantAuditEvent = DomainEvent<
+  'task_execution_grant.created' | 'task_execution_grant.revoked',
+  TaskExecutionGrantAuditPayload
+>
+
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ApprovalEvent | ApprovalGrantAuditEvent | TaskExecutionGrantAuditEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent | TeamFederationEvent
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]

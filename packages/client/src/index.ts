@@ -76,6 +76,7 @@ import type {
   WorkTaskMaterializationView,
   WorkTaskResultItemView,
   WorkTaskStatusView,
+  WorkTaskView,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
 import { approvalActorHeaders, type SheApprovalActorAuth } from './approval-actor.js'
@@ -263,6 +264,24 @@ export class SheClient {
     if (query.includeChildTasks === true) search.set('includeChildTasks', '1')
     const response = await this.requestJson<unknown>('GET', `/v1/work-tasks?${search.toString()}`, undefined, signal)
     return unwrapResult<readonly WorkTaskResultItemView[]>(response, 'work task result list failed')
+  }
+
+  async updateWorkTaskResult(
+    taskId: string,
+    input: {
+      readonly status?: WorkTaskStatusView
+      readonly resultSummary?: string
+      readonly artifactCount?: number
+    },
+    signal?: AbortSignal,
+  ): Promise<WorkTaskView> {
+    const response = await this.requestJson<unknown>(
+      'PATCH',
+      `/v1/work-tasks/${encodeURIComponent(taskId)}`,
+      input,
+      signal,
+    )
+    return unwrapResult<WorkTaskView>(response, 'work task result update failed')
   }
 
   async createProposalWorkTasks(
