@@ -18,6 +18,7 @@ export const QODER_TEAM_TOOL_NAMES = [
   'team_backup_run',
   'team_backup_status',
   'team_backup_list',
+  'team_restore_request',
 ] as const
 
 export type QoderTeamToolName = typeof QODER_TEAM_TOOL_NAMES[number]
@@ -135,6 +136,11 @@ export async function createQoderTeamToolServer(
     tool('team_backup_list', 'List backup jobs for one TeamGroup.', {
       teamId: z.string().optional(),
     }, async input => await invoke('team_backup_list', input)),
+    tool('team_restore_request', 'Create a user-approved restore request from a TeamGroup backup snapshot.', {
+      teamId: z.string().optional(),
+      snapshotId: z.string(),
+      mode: z.enum(['download-only', 'restore-to-new-path']).optional(),
+    }, async input => await invoke('team_restore_request', input)),
     tool('team_send_federated_message', 'Send a restricted Secretary-to-Secretary message to a federated TeamGroup.', {
       sourceTeamId: z.string(),
       targetTeamId: z.string(),

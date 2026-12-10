@@ -58,6 +58,10 @@ export interface GroupBackupServiceOptions {
   readonly remoteStoreForGroup: (groupId: string) => Promise<RemoteBlobStore> | RemoteBlobStore
   readonly now?: () => number
   readonly idFactory?: (prefix: string) => string
+  /** Called after a job is created and its source set is frozen. */
+  readonly onJobStarted?: (job: GroupBackupJobView, sources: readonly BackupSourceInput[]) => Promise<void> | void
+  /** Called after a job reaches a terminal state. Must not mask the job result. */
+  readonly onJobFinished?: (job: GroupBackupJobView) => Promise<void> | void
 }
 
 export interface RunGroupBackupInput {
@@ -143,6 +147,7 @@ export class GroupBackupService {
   /** Start a backup and return the queued job immediately for API/UI polling. */
   async start(input: RunGroupBackupInput): Promise<GroupBackupJobView> {
     const prepared = await this.prepare(input)
+    await this.options.onJobStarted?.(prepared.job, prepared.sources)
     void this.execute(prepared.job, input.groupId.trim(), prepared.sources).catch(() => undefined)
     return prepared.job
   }
@@ -219,6 +224,7 @@ export class GroupBackupService {
       })
       throw error
     } finally {
+      await Promise.resolve(this.options.onJobFinished?.(job)).catch(() => undefined)
       await rm(jobRoot, { recursive: true, force: true })
     }
   }

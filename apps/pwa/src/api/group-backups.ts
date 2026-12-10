@@ -9,6 +9,8 @@ import type {
   StartGroupBackupAuthorizationResult,
   StartGroupBackupRequest,
   UpdateGroupBackupConnectionRequest,
+  GroupRestoreView,
+  RequestGroupRestoreRequest,
 } from '@she/protocol'
 import { apiBase, getResult, mutateResult } from './http.js'
 
@@ -47,4 +49,25 @@ export async function loadGroupBackupJobs(groupId: string, signal?: AbortSignal)
 
 export async function loadGroupBackupJob(groupId: string, jobId: string, signal?: AbortSignal): Promise<GroupBackupJobView | undefined> {
   return await getResult<GroupBackupJobView | undefined>(`/v1/agent-groups/${encodeURIComponent(groupId)}/backups/${encodeURIComponent(jobId)}`, signal)
+}
+
+
+export async function requestGroupRestore(groupId: string, input: RequestGroupRestoreRequest): Promise<GroupRestoreView> {
+  return await mutateResult<GroupRestoreView>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores`, input)
+}
+
+export async function approveGroupRestore(groupId: string, restoreId: string): Promise<GroupRestoreView> {
+  return await mutateResult<GroupRestoreView>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}/approve`, {})
+}
+
+export async function rejectGroupRestore(groupId: string, restoreId: string): Promise<GroupRestoreView> {
+  return await mutateResult<GroupRestoreView>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}/reject`, {})
+}
+
+export async function loadGroupRestores(groupId: string, signal?: AbortSignal): Promise<readonly GroupRestoreView[]> {
+  return await getResult<readonly GroupRestoreView[]>(`/v1/agent-groups/${encodeURIComponent(groupId)}/restores`, signal)
+}
+
+export async function loadGroupRestore(groupId: string, restoreId: string, signal?: AbortSignal): Promise<GroupRestoreView | undefined> {
+  return await getResult<GroupRestoreView | undefined>(`/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}`, signal)
 }

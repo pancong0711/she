@@ -11,6 +11,9 @@ export interface BackupCommandOptions {
   readonly previewId?: string
   readonly scopeDigest?: string
   readonly job?: string
+  readonly snapshot?: string
+  readonly restore?: string
+  readonly mode?: string
   readonly channel?: string
 }
 
@@ -77,7 +80,23 @@ export async function runBackupCommand(
       return { command: 'backup.list', data: await client.listGroupBackupJobs(groupId()) }
     case 'status':
       return { command: 'backup.status', data: await client.getGroupBackupJob(groupId(), required(options.job, '--job')) }
+    case 'restore':
+      return {
+        command: 'backup.restore',
+        data: await client.requestGroupRestore(groupId(), {
+          snapshotId: required(options.snapshot, '--snapshot'),
+          mode: options.mode === 'download-only' ? 'download-only' : 'restore-to-new-path',
+        }),
+      }
+    case 'restore-approve':
+      return { command: 'backup.restore-approve', data: await client.approveGroupRestore(groupId(), required(options.restore, '--restore')) }
+    case 'restore-reject':
+      return { command: 'backup.restore-reject', data: await client.rejectGroupRestore(groupId(), required(options.restore, '--restore')) }
+    case 'restores':
+      return { command: 'backup.restores', data: await client.listGroupRestores(groupId()) }
+    case 'restore-status':
+      return { command: 'backup.restore-status', data: await client.getGroupRestore(groupId(), required(options.restore, '--restore')) }
     default:
-      throw new SheClientError('invalid_request', 'usage: she backup connection|connections|connect|complete|root|disconnect|preview|run|list|status')
+      throw new SheClientError('invalid_request', 'usage: she backup connection|connections|connect|complete|root|disconnect|preview|run|list|status|restore|restore-approve|restore-reject|restores|restore-status')
   }
 }

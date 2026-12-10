@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { AgentGroupView, GroupBackupConnectionView, GroupBackupJobView, GroupBackupPreviewView } from '@she/protocol'
+import type { AgentGroupView, GroupBackupConnectionView, GroupBackupJobView, GroupBackupPreviewView, GroupRestoreView } from '@she/protocol'
 import { loadAgentGroups } from '../api/core'
 import {
+  approveGroupRestore,
   completeGroupBackupAuthorization,
   disconnectGroupBackup,
+  loadGroupRestore,
+  loadGroupRestores,
+  rejectGroupRestore,
+  requestGroupRestore,
   loadGroupBackupConnection,
   loadGroupBackupJobs,
   loadGroupBackupJob,
@@ -19,6 +24,7 @@ const groups = ref<readonly AgentGroupView[]>([])
 const selectedGroupId = ref('')
 const connection = ref<GroupBackupConnectionView | null>(null)
 const jobs = ref<readonly GroupBackupJobView[]>([])
+const restores = ref<readonly GroupRestoreView[]>([])
 const preview = ref<GroupBackupPreviewView | null>(null)
 const activeJob = ref<GroupBackupJobView | null>(null)
 const busy = ref(false)
@@ -56,18 +62,21 @@ async function loadGroupData(): Promise<void> {
   if (selectedGroupId.value === '') {
     connection.value = null
     jobs.value = []
+    restores.value = []
     preview.value = null
     return
   }
   error.value = ''
   try {
-    const [nextConnection, nextJobs] = await Promise.all([
+    const [nextConnection, nextJobs, nextRestores] = await Promise.all([
       loadGroupBackupConnection(selectedGroupId.value),
       loadGroupBackupJobs(selectedGroupId.value),
+      loadGroupRestores(selectedGroupId.value),
     ])
     connection.value = nextConnection ?? null
     remoteRoot.value = nextConnection?.remoteRoot ?? `/apps/RemoteSync/${selectedGroupId.value}`
     jobs.value = nextJobs
+    restores.value = nextRestores
     activeJob.value = nextJobs.find(job => !['succeeded', 'failed', 'cancelled'].includes(job.state)) ?? nextJobs[0] ?? null
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -185,6 +194,71 @@ async function pollJob(jobId: string): Promise<void> {
       status.value = `备份完成：${next.snapshotId ?? next.id}`
     } else if (next?.state === 'failed') {
       error.value = next.error ?? '备份失败'
+    }
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function requestRestore(jobId: string): Promise<void> {
+  if (selectedGroupId.value === '') return
+  const job = jobs.value.find(item => item.id === jobId)
+  if (job?.snapshotId === undefined) return
+  busy.value = true
+  error.value = ''
+  try {
+    const restore = await requestGroupRestore(selectedGroupId.value, {
+      snapshotId: job.snapshotId,
+      mode: 'restore-to-new-path',
+    })
+    restores.value = [restore, ...restores.value]
+    status.value = `恢复请求已创建，等待用户批准：${restore.id}`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function approveRestore(restoreId: string): Promise<void> {
+  if (selectedGroupId.value === '') return
+  busy.value = true
+  error.value = ''
+  try {
+    const approved = await approveGroupRestore(selectedGroupId.value, restoreId)
+    restores.value = restores.value.map(item => item.id === restoreId ? approved : item)
+    status.value = '恢复已批准，正在下载、解密并恢复到隔离目录。'
+    setTimeout(() => { void refreshRestore(restoreId) }, 1500)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function rejectRestore(restoreId: string): Promise<void> {
+  if (selectedGroupId.value === '') return
+  busy.value = true
+  error.value = ''
+  try {
+    const rejected = await rejectGroupRestore(selectedGroupId.value, restoreId)
+    restores.value = restores.value.map(item => item.id === restoreId ? rejected : item)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function refreshRestore(restoreId: string): Promise<void> {
+  if (selectedGroupId.value === '') return
+  try {
+    const restore = await loadGroupRestore(selectedGroupId.value, restoreId)
+    if (restore !== undefined) {
+      restores.value = restores.value.map(item => item.id === restoreId ? restore : item)
+      if (['approved', 'downloading', 'verified'].includes(restore.state)) {
+        setTimeout(() => { void refreshRestore(restoreId) }, 2000)
+      }
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -312,6 +386,32 @@ onBeforeUnmount(clearPoll)
         </tr>
       </tbody>
     </table>
+
+    <div class="section-head"><h3>恢复请求</h3></div>
+    <div v-if="restores.length === 0" class="muted">尚无恢复请求。恢复只会进入隔离 staging 目录，不会覆盖原 workspace。</div>
+    <table v-else class="support-table">
+      <thead><tr><th>时间</th><th>状态</th><th>快照</th><th>staging</th><th></th></tr></thead>
+      <tbody>
+        <tr v-for="restore in restores" :key="restore.id">
+          <td>{{ relativeTime(restore.createdAt) }}</td>
+          <td>{{ restore.state }}</td>
+          <td class="mono">{{ restore.snapshotId }}</td>
+          <td class="mono">{{ restore.stagingPath ?? restore.targetPath ?? '—' }}</td>
+          <td class="job-actions">
+            <button v-if="restore.state === 'pending_approval'" class="primary" :disabled="busy" @click="approveRestore(restore.id)">批准恢复</button>
+            <button v-if="restore.state === 'pending_approval'" class="secondary" :disabled="busy" @click="rejectRestore(restore.id)">拒绝</button>
+            <button v-else class="secondary" @click="refreshRestore(restore.id)">刷新</button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="section-head"><h3>可恢复快照</h3></div>
+    <div class="job-actions">
+      <button v-for="job in jobs.filter(item => item.state === 'succeeded' && item.snapshotId)" :key="job.id" class="secondary" :disabled="busy" @click="requestRestore(job.id)">
+        请求恢复 {{ job.snapshotId }}
+      </button>
+    </div>
   </section>
 </template>
 

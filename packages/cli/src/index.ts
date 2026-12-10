@@ -66,6 +66,8 @@ interface CliOptions {
   readonly previewId?: string
   readonly scopeDigest?: string
   readonly job?: string
+  readonly snapshot?: string
+  readonly restore?: string
 }
 
 function expandHome(path: string): string {
@@ -157,6 +159,8 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     previewId?: string
     scopeDigest?: string
     job?: string
+    snapshot?: string
+    restore?: string
   } = { json: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -222,6 +226,8 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--preview-id') { options.previewId = value(); continue }
     if (arg === '--scope-digest') { options.scopeDigest = value(); continue }
     if (arg === '--job') { options.job = value(); continue }
+    if (arg === '--snapshot') { options.snapshot = value(); continue }
+    if (arg === '--restore') { options.restore = value(); continue }
     args.push(arg)
   }
   return { args, options }

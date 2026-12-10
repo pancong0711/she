@@ -3,7 +3,7 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { GroupBackupConnectionView, GroupBackupJobView } from '@she/protocol'
+import type { GroupBackupConnectionView, GroupBackupJobView, GroupRestoreView } from '@she/protocol'
 import type { GroupBackupJobStore } from './service.js'
 
 function rowToConnection(row: Record<string, unknown>): GroupBackupConnectionView {
@@ -40,6 +40,25 @@ function rowToJob(row: Record<string, unknown>): GroupBackupJobView {
     createdAt: Number(row.created_at),
     ...(row.started_at === null || row.started_at === undefined ? {} : { startedAt: Number(row.started_at) }),
     ...(row.finished_at === null || row.finished_at === undefined ? {} : { finishedAt: Number(row.finished_at) }),
+  }
+}
+
+
+function rowToRestore(row: Record<string, unknown>): GroupRestoreView {
+  return {
+    id: String(row.id),
+    schema: 1,
+    groupId: String(row.group_id),
+    snapshotId: String(row.snapshot_id),
+    requestedBy: JSON.parse(String(row.requested_by_json)) as GroupRestoreView['requestedBy'],
+    mode: row.mode as GroupRestoreView['mode'],
+    state: row.state as GroupRestoreView['state'],
+    ...(row.target_path === null || row.target_path === undefined ? {} : { targetPath: String(row.target_path) }),
+    ...(row.staging_path === null || row.staging_path === undefined ? {} : { stagingPath: String(row.staging_path) }),
+    ...(row.approved_by === null || row.approved_by === undefined ? {} : { approvedBy: String(row.approved_by) }),
+    ...(row.error === null || row.error === undefined ? {} : { error: String(row.error) }),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
   }
 }
 
@@ -94,6 +113,37 @@ export class GroupBackupDb implements GroupBackupJobStore {
       );
       CREATE INDEX IF NOT EXISTS idx_group_backup_jobs_group
         ON group_backup_jobs(group_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS group_backup_holds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id TEXT NOT NULL,
+        group_id TEXT NOT NULL,
+        task_id TEXT,
+        sandbox_name TEXT,
+        created_at INTEGER NOT NULL,
+        released_at INTEGER
+      );
+      CREATE INDEX idx_group_backup_holds_active
+        ON group_backup_holds(released_at, created_at);
+      CREATE INDEX idx_group_backup_holds_task
+        ON group_backup_holds(task_id, released_at);
+      CREATE INDEX idx_group_backup_holds_sandbox
+        ON group_backup_holds(sandbox_name, released_at);
+      CREATE TABLE IF NOT EXISTS group_restore_requests (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL,
+        snapshot_id TEXT NOT NULL,
+        requested_by_json TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        state TEXT NOT NULL,
+        target_path TEXT,
+        staging_path TEXT,
+        approved_by TEXT,
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_group_restore_requests_group
+        ON group_restore_requests(group_id, created_at DESC);
     `)
   }
 
@@ -200,5 +250,81 @@ export class GroupBackupDb implements GroupBackupJobStore {
 
   listByGroup(groupId: string): readonly GroupBackupJobView[] {
     return (this.db.prepare('SELECT * FROM group_backup_jobs WHERE group_id = ? ORDER BY created_at DESC').all(groupId) as Record<string, unknown>[]).map(rowToJob)
+  }
+
+  saveHolds(jobId: string, groupId: string, holds: readonly { readonly taskId?: string; readonly sandboxName?: string }[], now: number): void {
+    const insert = this.db.prepare('INSERT INTO group_backup_holds(job_id, group_id, task_id, sandbox_name, created_at) VALUES (?, ?, ?, ?, ?)')
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      for (const hold of holds) {
+        if (hold.taskId === undefined && hold.sandboxName === undefined) continue
+        insert.run(jobId, groupId, hold.taskId ?? null, hold.sandboxName ?? null, now)
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  releaseHolds(jobId: string, now: number): void {
+    this.db.prepare('UPDATE group_backup_holds SET released_at = ? WHERE job_id = ? AND released_at IS NULL').run(now, jobId)
+  }
+
+  findActiveHold(query: { readonly groupId?: string; readonly taskId?: string; readonly sandboxName?: string }): { readonly jobId: string; readonly groupId: string } | undefined {
+    const conditions = ['released_at IS NULL']
+    const values: Array<string> = []
+    if (query.groupId !== undefined) { conditions.push('group_id = ?'); values.push(query.groupId) }
+    if (query.taskId !== undefined) { conditions.push('task_id = ?'); values.push(query.taskId) }
+    if (query.sandboxName !== undefined) { conditions.push('sandbox_name = ?'); values.push(query.sandboxName) }
+    if (values.length === 0) return undefined
+    const row = this.db.prepare(`SELECT job_id, group_id FROM group_backup_holds WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC LIMIT 1`).get(...values) as
+      | { readonly job_id: string; readonly group_id: string }
+      | undefined
+    return row === undefined ? undefined : { jobId: row.job_id, groupId: row.group_id }
+  }
+
+  findJobBySnapshotId(groupId: string, snapshotId: string): GroupBackupJobView | undefined {
+    const row = this.db.prepare('SELECT * FROM group_backup_jobs WHERE group_id = ? AND snapshot_id = ? ORDER BY created_at DESC LIMIT 1')
+      .get(groupId, snapshotId) as Record<string, unknown> | undefined
+    return row === undefined ? undefined : rowToJob(row)
+  }
+
+  saveRestore(restore: GroupRestoreView): void {
+    this.db.prepare(`
+      INSERT INTO group_restore_requests(
+        id, group_id, snapshot_id, requested_by_json, mode, state, target_path,
+        staging_path, approved_by, error, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        state = excluded.state,
+        target_path = excluded.target_path,
+        staging_path = excluded.staging_path,
+        approved_by = excluded.approved_by,
+        error = excluded.error,
+        updated_at = excluded.updated_at
+    `).run(
+      restore.id,
+      restore.groupId,
+      restore.snapshotId,
+      JSON.stringify(restore.requestedBy),
+      restore.mode,
+      restore.state,
+      restore.targetPath ?? null,
+      restore.stagingPath ?? null,
+      restore.approvedBy ?? null,
+      restore.error ?? null,
+      restore.createdAt,
+      restore.updatedAt,
+    )
+  }
+
+  getRestore(restoreId: string): GroupRestoreView | undefined {
+    const row = this.db.prepare('SELECT * FROM group_restore_requests WHERE id = ?').get(restoreId) as Record<string, unknown> | undefined
+    return row === undefined ? undefined : rowToRestore(row)
+  }
+
+  listRestoresByGroup(groupId: string): readonly GroupRestoreView[] {
+    return (this.db.prepare('SELECT * FROM group_restore_requests WHERE group_id = ? ORDER BY created_at DESC').all(groupId) as Record<string, unknown>[]).map(rowToRestore)
   }
 }

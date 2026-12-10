@@ -397,6 +397,12 @@ async function main(): Promise<void> {
         ...(policy.scrubScopes.includes('home') ? { confirmHomeClear: true } : {}),
       })
     },
+    beforeScrub: async lease => {
+      const task = await store.tasks.get(lease.taskId)
+      const hold = (lease.sandboxName === undefined ? undefined : groupBackupRuntime.holds.findActive({ sandboxName: lease.sandboxName }))
+        ?? (task?.teamGroupId === undefined ? undefined : groupBackupRuntime.holds.findActive({ groupId: task.teamGroupId, taskId: lease.taskId }))
+      if (hold !== undefined) throw new Error(`group backup hold active: ${hold.jobId}`)
+    },
     pollIntervalMs: 15_000,
   })
   if (config.workerEnabled) {
@@ -907,6 +913,13 @@ async function main(): Promise<void> {
     taskLifecycle,
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
+    groupBackup: {
+      preview: async (groupId, actor) => await groupBackupRuntime.handlers.preview(groupId),
+      start: async (groupId, input, actor) => await groupBackupRuntime.handlers.startBackup(groupId, input, actor),
+      list: async groupId => await groupBackupRuntime.handlers.listJobs(groupId),
+      get: async (groupId, jobId) => await groupBackupRuntime.handlers.getJob(groupId, jobId),
+      requestRestore: async (groupId, input, actor) => await groupBackupRuntime.handlers.requestRestore(groupId, { ...input, mode: input.mode ?? 'restore-to-new-path' }, actor),
+    },
   })
   agentRuntime.setTeamToolHandler(async request => await teamToolService.execute(
     request.toolName,

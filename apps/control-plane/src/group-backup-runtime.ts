@@ -3,9 +3,10 @@
 import type { AgentGroupMember, Task } from '@she/core'
 import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, SandboxView, StartGroupBackupRequest } from '@she/protocol'
 import { BaiduOAuthClient } from '@she/baidu-pcs'
-import { GroupBackupDb, GroupBackupService } from '@she/backup'
+import { BackupDomainError, GroupBackupDb, GroupBackupService, type BackupSourceInput } from '@she/backup'
 import type { FileCredentialStore } from '@she/credential-store'
 import { GroupBackupConnectionService } from './group-backup-connection-service.js'
+import { GroupRestoreService } from './group-restore-service.js'
 import { ControlPlaneGroupBackupSourceProvider } from './group-backup-source-provider.js'
 import type { GroupBackupActorInput, GroupBackupRouteHandlers } from './routes/group-backups.js'
 
@@ -23,8 +24,13 @@ export interface GroupBackupRuntimeDeps {
   readonly groupExists: (groupId: string) => Promise<boolean>
 }
 
+export interface GroupBackupHoldController {
+  findActive(query: { readonly groupId?: string; readonly taskId?: string; readonly sandboxName?: string }): { readonly jobId: string; readonly groupId: string } | undefined
+}
+
 export interface GroupBackupRuntime {
   readonly handlers: GroupBackupRouteHandlers
+  readonly holds: GroupBackupHoldController
   close(): void
 }
 
@@ -62,6 +68,18 @@ export function createGroupBackupRuntime(deps: GroupBackupRuntimeDeps): GroupBac
     encryptionKeyForGroup: groupId => connections.encryptionKeyForGroup(groupId),
     remoteRootForGroup: groupId => connections.remoteRootForGroup(groupId),
     remoteStoreForGroup: groupId => connections.remoteStoreForGroup(groupId),
+    onJobStarted: (job: GroupBackupJobView, sources: readonly BackupSourceInput[]) => {
+      db.saveHolds(job.id, job.groupId, sources.map(source => ({
+        ...(source.taskId === undefined ? {} : { taskId: source.taskId }),
+        ...(source.sandboxName === undefined ? {} : { sandboxName: source.sandboxName }),
+      })), Date.now())
+    },
+    onJobFinished: job => { db.releaseHolds(job.id, Date.now()) },
+  })
+  const restores = new GroupRestoreService({
+    db,
+    connections,
+    restoreRoot: `${deps.workRoot}/restores`,
   })
   const handlers: GroupBackupRouteHandlers = {
     getConnection: groupId => connections.getConnection(groupId),
@@ -92,6 +110,26 @@ export function createGroupBackupRuntime(deps: GroupBackupRuntimeDeps): GroupBac
     },
     listJobs: groupId => service.listJobs(groupId),
     getJob: (groupId, jobId) => service.getJob(jobId).then(job => job?.groupId === groupId ? job : undefined),
+    requestRestore: (groupId, input, actor) => restores.request(groupId, input, actor),
+    approveRestore: (groupId, restoreId, approvedBy) => {
+      const restore = restores.get(restoreId)
+      if (restore === undefined || restore.groupId !== groupId) throw new BackupDomainError('not_found', `group restore not found: ${restoreId}`)
+      return restores.approve(restoreId, approvedBy)
+    },
+    rejectRestore: (groupId, restoreId, rejectedBy) => {
+      const restore = restores.get(restoreId)
+      if (restore === undefined || restore.groupId !== groupId) throw new BackupDomainError('not_found', `group restore not found: ${restoreId}`)
+      return restores.reject(restoreId, rejectedBy)
+    },
+    listRestores: groupId => restores.list(groupId),
+    getRestore: (groupId, restoreId) => {
+      const restore = restores.get(restoreId)
+      return restore?.groupId === groupId ? restore : undefined
+    },
   }
-  return { handlers, close: () => db.close() }
+  return {
+    handlers,
+    holds: { findActive: query => db.findActiveHold(query) },
+    close: () => db.close(),
+  }
 }

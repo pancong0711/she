@@ -14,6 +14,7 @@ import {
   InMemoryGroupBackupJobStore,
   encryptBackupSnapshot,
   restoreBackupSnapshot,
+  restoreEncryptedSnapshotFromRemote,
   uploadEncryptedSnapshot,
   verifyBackupSnapshot,
   type RemoteBlobStore,
@@ -221,6 +222,12 @@ describe('backup uploader', () => {
         order.push(remotePath)
         return view
       },
+      async getFile(remotePath: string, localPath: string): Promise<void> {
+        const { writeFile } = await import('node:fs/promises')
+        const file = files.get(remotePath)
+        if (file === undefined) throw new Error(`missing remote file: ${remotePath}`)
+        await writeFile(localPath, file.content)
+      },
     }
     const first = await uploadEncryptedSnapshot({
       encryptedRoot: encrypted,
@@ -326,6 +333,12 @@ describe('group backup service', () => {
         remote.set(remotePath, content)
         return { path: remotePath, size: content.byteLength }
       },
+      async getFile(remotePath: string, localPath: string): Promise<void> {
+        const { writeFile } = await import('node:fs/promises')
+        const content = remote.get(remotePath)
+        if (content === undefined) throw new Error(`missing remote file: ${remotePath}`)
+        await writeFile(localPath, content)
+      },
     }
     const ids = ['backup-job-1', 'snapshot-1']
     const service = new GroupBackupService({
@@ -381,6 +394,7 @@ describe('group backup service', () => {
       remoteStoreForGroup: () => ({
         async stat() { return undefined },
         async putFile() { throw new Error('should not upload') },
+        async getFile() { throw new Error('should not download') },
       }),
     })
     await expect(service.run({
@@ -418,8 +432,64 @@ describe('group backup sqlite store', () => {
       })
       expect(store.get('job-1')).toMatchObject({ state: 'succeeded', snapshotId: 'snap-1', requestedBy: { channel: 'cli' } })
       expect(store.listByGroup('team-a').map(job => job.id)).toEqual(['job-1'])
+      store.saveHolds('job-1', 'team-a', [{ taskId: 'task-1', sandboxName: 'sbx-a' }], 20)
+      expect(store.findActiveHold({ sandboxName: 'sbx-a' })).toEqual({ jobId: 'job-1', groupId: 'team-a' })
+      expect(store.findActiveHold({ groupId: 'team-a', taskId: 'task-1' })).toEqual({ jobId: 'job-1', groupId: 'team-a' })
+      store.releaseHolds('job-1', 21)
+      expect(store.findActiveHold({ sandboxName: 'sbx-a' })).toBeUndefined()
     } finally {
       store.close()
     }
   })
+describe('remote restore', () => {
+  it('downloads, decrypts and restores an uploaded snapshot into a new directory', async () => {
+    const root = await tempRoot('remote-restore')
+    const source = join(root, 'workspace')
+    const staging = join(root, 'staging')
+    const encrypted = join(root, 'encrypted')
+    const target = join(root, 'target')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'a.txt'), 'remote-restore-content')
+    await buildBackupSnapshot({
+      stagingRoot: staging,
+      groupId: 'team-a',
+      snapshotId: 'snap-restore-1',
+      sources: [{ id: 'src', kind: 'agent-workspace', rootPath: source, logicalRoot: 'agents/a/workspace' }],
+    })
+    const key = deriveBackupEncryptionKey('restore-key')
+    await encryptBackupSnapshot(staging, encrypted, key)
+    const remote = new Map<string, Buffer>()
+    const store: RemoteBlobStore = {
+      async stat(remotePath) {
+        const content = remote.get(remotePath)
+        return content === undefined ? undefined : { path: remotePath, size: content.byteLength }
+      },
+      async putFile(localPath, remotePath) {
+        const { readFile } = await import('node:fs/promises')
+        const content = await readFile(localPath)
+        remote.set(remotePath, content)
+        return { path: remotePath, size: content.byteLength }
+      },
+      async getFile(remotePath, localPath) {
+        const { writeFile } = await import('node:fs/promises')
+        const content = remote.get(remotePath)
+        if (content === undefined) throw new Error(`missing remote file: ${remotePath}`)
+        await writeFile(localPath, content)
+      },
+    }
+    await uploadEncryptedSnapshot({ encryptedRoot: encrypted, remoteRoot: '/apps/RemoteSync/team-a', snapshotId: 'snap-restore-1', store })
+    const result = await restoreEncryptedSnapshotFromRemote({
+      remoteRoot: '/apps/RemoteSync/team-a',
+      snapshotId: 'snap-restore-1',
+      store,
+      encryptionKey: key,
+      workRoot: join(root, 'restore-work'),
+      targetRoot: target,
+    })
+    expect(result).toMatchObject({ restoredFiles: 1, restoredBytes: 22 })
+    expect(result.verification.ok).toBe(true)
+    expect(await readFile(join(target, 'agents/a/workspace/a.txt'), 'utf8')).toBe('remote-restore-content')
+  })
+})
+
 })

@@ -11,6 +11,7 @@ export interface RemoteObjectView {
 export interface RemoteBlobStore {
   stat(remotePath: string): Promise<RemoteObjectView | undefined>
   putFile(localPath: string, remotePath: string): Promise<RemoteObjectView>
+  getFile(remotePath: string, localPath: string): Promise<void>
 }
 
 export interface UploadSnapshotInput {

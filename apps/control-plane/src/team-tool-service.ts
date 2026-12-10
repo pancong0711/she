@@ -48,6 +48,8 @@ import type {
   TeamToolBackupRunResult,
   TeamToolBackupJobResult,
   TeamToolBackupListResult,
+  TeamToolRestoreRequestInput,
+  TeamToolRestoreRequestResult,
 } from '@she/protocol'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import type { CoordinationService } from './coordination-service.js'
@@ -68,6 +70,7 @@ export interface TeamToolGroupBackupHandlers {
   start(groupId: string, input: { readonly previewId: string; readonly scopeDigest: string }, actor: { readonly kind: 'agent'; readonly id: string; readonly channel: 'agent' }): Promise<TeamToolBackupRunResult>
   list(groupId: string): Promise<TeamToolBackupListResult>
   get(groupId: string, jobId: string): Promise<TeamToolBackupJobResult | undefined>
+  requestRestore(groupId: string, input: { readonly snapshotId: string; readonly mode?: 'download-only' | 'restore-to-new-path' }, actor: { readonly kind: 'agent'; readonly id: string; readonly channel: 'agent' }): Promise<TeamToolRestoreRequestResult>
 }
 
 export interface TeamToolServiceDeps {
@@ -200,6 +203,7 @@ export class TeamToolService {
     if (name === 'team_backup_run') return await this.runBackup(actor, this.parseBackupRun(input))
     if (name === 'team_backup_status') return await this.getBackupJob(actor, this.parseBackupJob(input))
     if (name === 'team_backup_list') return await this.listBackups(actor, this.parseBackupList(input))
+    if (name === 'team_restore_request') return await this.requestRestore(actor, this.parseRestoreRequest(input))
     throw new TopicManagementError('invalid_request', `unknown team tool: ${name}`)
   }
 
@@ -317,6 +321,16 @@ export class TeamToolService {
     return { ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }) }
   }
 
+  private parseRestoreRequest(input: unknown): TeamToolRestoreRequestInput {
+    const raw = record(input, 'input')
+    const mode = raw.mode === 'download-only' ? 'download-only' : raw.mode === 'restore-to-new-path' ? 'restore-to-new-path' : undefined
+    return {
+      ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }),
+      snapshotId: text(raw.snapshotId, 'snapshotId'),
+      ...(mode === undefined ? {} : { mode }),
+    }
+  }
+
   private parseTaskInput(input: unknown): TeamToolTaskInput {
     return { taskId: text(record(input, 'input').taskId, 'taskId') }
   }
@@ -347,7 +361,7 @@ export class TeamToolService {
         ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
         memberCount: membership.members.length,
         allowedActions: membership.actorRole === 'secretary'
-          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list']
+          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list', 'restore_request']
           : ['send_to_secretary', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
         federationPeers: this.deps.federation === undefined
           ? []
@@ -642,6 +656,17 @@ export class TeamToolService {
     await this.membership(actor, teamId)
     if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
     return await this.deps.groupBackup.list(teamId)
+  }
+
+  async requestRestore(actor: TeamToolActorContext, input: TeamToolRestoreRequestInput): Promise<TeamToolRestoreRequestResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    const membership = await this.membership(actor, teamId)
+    if (membership.actorRole !== 'secretary') throw new TopicManagementError('conflict', 'only the current leader/secretary can request group restore')
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    return await this.deps.groupBackup.requestRestore(teamId, {
+      snapshotId: input.snapshotId,
+      ...(input.mode === undefined ? {} : { mode: input.mode }),
+    }, { kind: 'agent', id: actor.agentId, channel: 'agent' })
   }
 
   async sendFederatedMessage(

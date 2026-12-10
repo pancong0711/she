@@ -6,7 +6,7 @@ import type {
   TaskDetailView,
 } from './management.js'
 import type { GatewayTaskSnapshot } from './gateway.js'
-import type { GroupBackupJobView, GroupBackupPreviewView } from './backup.js'
+import type { GroupBackupJobView, GroupBackupPreviewView, GroupRestoreView } from './backup.js'
 
 export type TeamToolName =
   | 'team_context'
@@ -24,6 +24,7 @@ export type TeamToolName =
   | 'team_backup_run'
   | 'team_backup_status'
   | 'team_backup_list'
+  | 'team_restore_request'
 
 export type TeamToolRole = 'secretary' | 'worker'
 
@@ -210,3 +211,12 @@ export type TeamToolBackupPreviewResult = GroupBackupPreviewView
 export type TeamToolBackupRunResult = GroupBackupJobView
 export type TeamToolBackupJobResult = GroupBackupJobView
 export type TeamToolBackupListResult = readonly GroupBackupJobView[]
+
+
+export interface TeamToolRestoreRequestInput {
+  readonly teamId?: string
+  readonly snapshotId: string
+  readonly mode?: 'download-only' | 'restore-to-new-path'
+}
+
+export type TeamToolRestoreRequestResult = GroupRestoreView

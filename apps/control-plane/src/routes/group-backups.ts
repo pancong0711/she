@@ -10,6 +10,8 @@ import type {
   StartGroupBackupAuthorizationResult,
   StartGroupBackupRequest,
   UpdateGroupBackupConnectionRequest,
+  GroupRestoreView,
+  RequestGroupRestoreRequest,
 } from '@she/protocol'
 import { domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
@@ -32,6 +34,11 @@ export interface GroupBackupRouteHandlers {
   startBackup(groupId: string, input: StartGroupBackupRequest, actor: GroupBackupActorInput): Promise<GroupBackupJobView>
   listJobs(groupId: string): Promise<readonly GroupBackupJobView[]> | readonly GroupBackupJobView[]
   getJob(groupId: string, jobId: string): Promise<GroupBackupJobView | undefined> | GroupBackupJobView | undefined
+  requestRestore(groupId: string, input: RequestGroupRestoreRequest, actor: GroupBackupActorInput): Promise<GroupRestoreView> | GroupRestoreView
+  approveRestore(groupId: string, restoreId: string, approvedBy: string): Promise<GroupRestoreView> | GroupRestoreView
+  rejectRestore(groupId: string, restoreId: string, rejectedBy: string): Promise<GroupRestoreView> | GroupRestoreView
+  listRestores(groupId: string): Promise<readonly GroupRestoreView[]> | readonly GroupRestoreView[]
+  getRestore(groupId: string, restoreId: string): Promise<GroupRestoreView | undefined> | GroupRestoreView | undefined
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -92,6 +99,22 @@ function startBackupRequest(value: unknown): StartGroupBackupRequest | undefined
   }
 }
 
+function requestRestoreInput(value: unknown): RequestGroupRestoreRequest | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  const snapshotId = text(input.snapshotId)
+  if (snapshotId === undefined) return undefined
+  if (input.mode !== 'download-only' && input.mode !== 'restore-to-new-path') return undefined
+  if (input.pathPrefix !== undefined && typeof input.pathPrefix !== 'string') return undefined
+  if (input.note !== undefined && typeof input.note !== 'string') return undefined
+  return {
+    snapshotId,
+    mode: input.mode,
+    ...(input.pathPrefix === undefined ? {} : { pathPrefix: input.pathPrefix }),
+    ...(input.note === undefined ? {} : { note: input.note }),
+  }
+}
+
 function actorOf(context: RouteContext): GroupBackupActorInput {
   const rawChannel = context.request.headers['x-she-backup-channel']
   const channel = rawChannel === 'pwa' || rawChannel === 'cli' || rawChannel === 'feishu' || rawChannel === 'dingtalk' || rawChannel === 'agent'
@@ -116,7 +139,7 @@ export async function handleGroupBackupRoutes(context: RouteContext, handlers: G
     return true
   }
   if (!url.pathname.startsWith('/v1/agent-groups/')) return false
-  const match = /^\/v1\/agent-groups\/([^/]+)\/(backup(?:\/.*)?|backups(?:\/.*)?)$/.exec(url.pathname)
+  const match = /^\/v1\/agent-groups\/([^/]+)\/(backup(?:\/.*)?|backups(?:\/.*)?|restores(?:\/.*)?)$/.exec(url.pathname)
   if (match === null) return false
   if (handlers === undefined) {
     jsonWrite(response, 404, resultErr(sheError('not_found', 'group backup is not configured')))
@@ -190,6 +213,36 @@ export async function handleGroupBackupRoutes(context: RouteContext, handlers: G
       } else {
         jsonWrite(response, 200, resultOk(job))
       }
+      return true
+    }
+    if (request.method === 'POST' && path === 'restores') {
+      const input = requestRestoreInput(await readJson().catch(() => undefined))
+      if (input === undefined) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid group restore request')))
+        return true
+      }
+      jsonWrite(response, 201, resultOk(await handlers.requestRestore(groupId, input, actorOf(context))))
+      return true
+    }
+    if (request.method === 'GET' && path === 'restores') {
+      jsonWrite(response, 200, resultOk(await handlers.listRestores(groupId)))
+      return true
+    }
+    const restoreMatch = /^restores\/([^/]+)$/.exec(path)
+    if (request.method === 'GET' && restoreMatch !== null) {
+      const restore = await handlers.getRestore(groupId, decodeURIComponent(restoreMatch[1] ?? ''))
+      if (restore === undefined) jsonWrite(response, 404, resultErr(sheError('not_found', 'group restore not found')))
+      else jsonWrite(response, 200, resultOk(restore))
+      return true
+    }
+    const restoreApproveMatch = /^restores\/([^/]+)\/approve$/.exec(path)
+    if (request.method === 'POST' && restoreApproveMatch !== null) {
+      jsonWrite(response, 200, resultOk(await handlers.approveRestore(groupId, decodeURIComponent(restoreApproveMatch[1] ?? ''), actorOf(context).id)))
+      return true
+    }
+    const restoreRejectMatch = /^restores\/([^/]+)\/reject$/.exec(path)
+    if (request.method === 'POST' && restoreRejectMatch !== null) {
+      jsonWrite(response, 200, resultOk(await handlers.rejectRestore(groupId, decodeURIComponent(restoreRejectMatch[1] ?? ''), actorOf(context).id)))
       return true
     }
     return false

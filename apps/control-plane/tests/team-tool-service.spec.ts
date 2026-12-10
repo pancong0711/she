@@ -596,6 +596,14 @@ describe('TeamToolService', () => {
         calls.push(`get:${groupId}:${jobId}`)
         return job
       },
+      async requestRestore(groupId, input, actor) {
+        calls.push(`restore:${groupId}:${input.snapshotId}:${actor.id}`)
+        return {
+          id: 'restore-1', schema: 1, groupId, snapshotId: input.snapshotId,
+          requestedBy: { kind: 'agent', id: actor.id, channel: 'agent' },
+          mode: input.mode ?? 'restore-to-new-path', state: 'pending_approval', createdAt: 1_000, updatedAt: 1_000,
+        }
+      },
     })
     expect(await service.execute('team_backup_preview', actor(secretary.id, 'tool-backup-preview'), { teamId: 'team-alpha' })).toEqual(preview)
     expect(await service.execute('team_backup_run', actor(secretary.id, 'tool-backup-run'), {
@@ -603,11 +611,13 @@ describe('TeamToolService', () => {
     })).toEqual(job)
     expect(await service.execute('team_backup_list', actor(secretary.id, 'tool-backup-list'), { teamId: 'team-alpha' })).toEqual([job])
     expect(await service.execute('team_backup_status', actor(secretary.id, 'tool-backup-status'), { teamId: 'team-alpha', jobId: 'job-1' })).toEqual(job)
+    expect(await service.execute('team_restore_request', actor(secretary.id, 'tool-restore-request'), { teamId: 'team-alpha', snapshotId: 'snap-1' })).toMatchObject({ state: 'pending_approval', snapshotId: 'snap-1' })
     expect(calls).toEqual([
       `preview:team-alpha:${secretary.id}`,
       `start:team-alpha:preview-1:${secretary.id}`,
       'list:team-alpha',
       'get:team-alpha:job-1',
+      `restore:team-alpha:snap-1:${secretary.id}`,
     ])
     await expect(service.execute('team_backup_preview', actor(workerA.id, 'tool-backup-worker'), { teamId: 'team-alpha' })).rejects.toThrow('only the current leader/secretary')
   })

@@ -25,6 +25,8 @@ import type {
   CompleteGroupBackupAuthorizationRequest,
   StartGroupBackupRequest,
   UpdateGroupBackupConnectionRequest,
+  GroupRestoreView,
+  RequestGroupRestoreRequest,
   StoreTransactionStatsView,
   StoreBackupResultView,
   EventInspectorPageView,
@@ -584,6 +586,31 @@ export class SheClient {
   async getGroupBackupJob(groupId: string, jobId: string, signal?: AbortSignal): Promise<GroupBackupJobView | undefined> {
     const response = await this.requestJson<unknown>('GET', `/v1/agent-groups/${encodeURIComponent(groupId)}/backups/${encodeURIComponent(jobId)}`, undefined, signal)
     return unwrapResult<GroupBackupJobView | undefined>(response, 'group backup job failed')
+  }
+
+  async requestGroupRestore(groupId: string, input: RequestGroupRestoreRequest): Promise<GroupRestoreView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores`, input)
+    return unwrapResult<GroupRestoreView>(response, 'group restore request failed')
+  }
+
+  async approveGroupRestore(groupId: string, restoreId: string): Promise<GroupRestoreView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}/approve`, {})
+    return unwrapResult<GroupRestoreView>(response, 'group restore approval failed')
+  }
+
+  async rejectGroupRestore(groupId: string, restoreId: string): Promise<GroupRestoreView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}/reject`, {})
+    return unwrapResult<GroupRestoreView>(response, 'group restore rejection failed')
+  }
+
+  async listGroupRestores(groupId: string, signal?: AbortSignal): Promise<readonly GroupRestoreView[]> {
+    const response = await this.requestJson<unknown>('GET', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores`, undefined, signal)
+    return unwrapResult<readonly GroupRestoreView[]>(response, 'group restores failed')
+  }
+
+  async getGroupRestore(groupId: string, restoreId: string, signal?: AbortSignal): Promise<GroupRestoreView | undefined> {
+    const response = await this.requestJson<unknown>('GET', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}`, undefined, signal)
+    return unwrapResult<GroupRestoreView | undefined>(response, 'group restore failed')
   }
 
   async storeIntegrity(signal?: AbortSignal): Promise<StoreIntegrityReportView> {

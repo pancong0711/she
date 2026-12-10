@@ -105,6 +105,10 @@ export class BaiduRemoteBlobStore implements RemoteBlobStore {
     const uploaded = await this.client.uploadFile(localPath, remotePath)
     return { path: uploaded.remotePath, size: uploaded.size }
   }
+
+  async getFile(remotePath: string, localPath: string): Promise<void> {
+    await this.client.downloadFile(remotePath, localPath)
+  }
 }
 
 export interface GroupBackupConnectionServiceOptions {

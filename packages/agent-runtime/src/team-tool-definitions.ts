@@ -16,6 +16,7 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_backup_run',
   'team_backup_status',
   'team_backup_list',
+  'team_restore_request',
 ] as const
 
 export type SheTeamToolName = typeof SHE_TEAM_TOOL_NAMES[number]
@@ -184,6 +185,20 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
     name: 'team_backup_list',
     description: 'List backup jobs for one TeamGroup.',
     inputSchema: { type: 'object', properties: { teamId: { type: 'string' } }, additionalProperties: false },
+  },
+  {
+    name: 'team_restore_request',
+    description: 'Create a user-approved restore request from a TeamGroup backup snapshot; never restores or overwrites live files directly.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        teamId: { type: 'string' },
+        snapshotId: { type: 'string' },
+        mode: { type: 'string', enum: ['download-only', 'restore-to-new-path'] },
+      },
+      required: ['snapshotId'],
+      additionalProperties: false,
+    },
   },
   {
     name: 'team_send_federated_message',
