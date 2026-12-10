@@ -21,6 +21,7 @@ All notable changes to SHE are documented here.
 ### Fixed
 
 - Fixed the PWA update center so “检查全部更新” also populates the App Shell/Core install actions, and so an unsupervised Companion shows an explicit explanation instead of silently hiding the update action.
+- Released the update-detection repair as a new minor dev line (`0.8.15-dev.1` / `0.4.12-dev.1`) so older same-line dev clients whose `0.8.14-dev.N` comparator ignored prerelease suffixes can still see the numeric minor bump and upgrade.
 - Fixed same-line dev version upgrades: semver comparison now honors prerelease identifiers, so `0.8.13-dev.1 → 0.8.13-dev.2` and `0.4.11-dev.1 → 0.4.11-dev.2` are detected even when the running process has no `SHE_BUILD_ID`.
 - Fixed Qwen Code 0 prompt responses being dropped: real `qwen serve` nests ACP updates under `data.update`, while the sidecar only read `data`, so task turns completed with no text or report. The parser now accepts both the real nested envelope and the legacy direct shape, and Docker E2E asserts non-empty `text-delta` events.
 - Fixed runtime P0 findings found by real-Docker E2E: long prompt streams no longer inherit the 60-second control-request timeout; OpenCode Unix-socket transport streams NDJSON instead of buffering Team MCP round-trips; Qwen advertises host-mediated tools only after MCP registration succeeds; runtime model overrides are applied before each prompt turn; dsh persists non-secret session metadata and resumes after ACP/sidecar restarts; local Team MCP endpoints require per-sidecar bearer tokens.
