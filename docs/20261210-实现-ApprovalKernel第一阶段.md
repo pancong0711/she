@@ -47,6 +47,7 @@ packages/approval/
 │  ├─ service.ts     # ApprovalService facade
 │  ├─ qwen-runtime.ts# Qwen permission reply HTTP transport
 │  ├─ qwen-bridge.ts # session-aware Qwen coordinator bridge
+│  ├─ permission-reply.ts # resolved permission -> runtime reply target
 │  └─ index.ts
 ├─ fixtures/
 │  ├─ permission-policy-cases.json
@@ -63,6 +64,7 @@ packages/approval/
    ├─ store-service.spec.ts
    ├─ qwen-runtime.spec.ts
    ├─ qwen-bridge.spec.ts
+   ├─ service-reply.spec.ts
    └─ contract.spec.ts
 ```
 
@@ -302,7 +304,24 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 该 bridge 是后续 adapter 接入的边界，不直接修改 Qwen adapter 文件。
 
-### 5.10 尚未接入 adapter 的原因
+### 5.10 resolveWithReply 与 runtime reply target
+
+新增：
+
+- `ApprovalService.resolveWithReply`：
+  - 先 resolve；
+  - 再调用 runtime reply 回调；
+  - reply 失败时自动 `markReplyFailed`，不伪造成功。
+- `ApprovalService.rejectWithReply`：
+  - permission 取消/拒绝时选择 reject/cancel option 并回复 runtime；
+  - 无可用 option 时 cancel 并返回 `replied:false`。
+- `permissionReplyTarget(record)`：
+  - 提取 `agentSessionId/agentId/runtimeId/permissionId/optionId`；
+  - task_execution approval 返回 undefined。
+
+这些 API 是为 control-plane permission 分支准备的；当前 task line 的 `/v1/approvals/:id/resolve` 只更新 Kernel，尚未回复 agent runtime，已在协调文档 §18 写清楚需要对方配合。
+
+### 5.11 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -351,8 +370,8 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 113 files / 570 tests
-packages/approval tests        ✓ 11 files / 55 tests
+./node_modules/.bin/vitest run ✓ 114 files / 575 tests
+packages/approval tests        ✓ 12 files / 60 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。

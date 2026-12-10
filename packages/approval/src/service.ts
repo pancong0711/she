@@ -8,6 +8,14 @@ export interface ApprovalServiceOptions {
   readonly kernel: ApprovalKernel
 }
 
+export type ApprovalReplyHandler = (record: ApprovalRecord) => Promise<void>
+
+export interface ApprovalReplyResult {
+  readonly record: ApprovalRecord
+  readonly replied: boolean
+  readonly error?: string
+}
+
 export class ApprovalService {
   private readonly kernel: ApprovalKernel
 
@@ -37,6 +45,63 @@ export class ApprovalService {
 
   async cancel(approvalId: string, input: CancelApprovalInput): Promise<ApprovalRecord> {
     return await this.kernel.cancel(approvalId, input)
+  }
+
+  /**
+   * Resolve an approval and then deliver the selected option to the agent
+   * runtime. A reply failure is recorded as `reply_failed` instead of being
+   * reported as a successful resolution.
+   */
+  async resolveWithReply(
+    approvalId: string,
+    input: ResolveApprovalInput,
+    reply: ApprovalReplyHandler,
+  ): Promise<ApprovalReplyResult> {
+    const resolved = await this.kernel.resolve(approvalId, input)
+    return await this.deliver(approvalId, resolved, reply)
+  }
+
+  /**
+   * Reject a pending approval through its reject/cancel option and deliver the
+   * decision to the runtime. If no reject/cancel option exists, cancel the
+   * approval without pretending it was delivered.
+   */
+  async rejectWithReply(
+    approvalId: string,
+    input: CancelApprovalInput,
+    reply: ApprovalReplyHandler,
+  ): Promise<ApprovalReplyResult> {
+    const record = await this.kernel.get(approvalId)
+    if (record === undefined) throw new ApprovalError('not_found', `approval not found: ${approvalId}`)
+    if (record.status !== 'pending') throw new ApprovalError('conflict', `approval is ${record.status}: ${approvalId}`)
+    const option = record.request.options.find(item => item.effect === 'reject')
+      ?? record.request.options.find(item => item.effect === 'cancel')
+    if (option === undefined) {
+      const cancelled = await this.kernel.cancel(approvalId, input)
+      return { record: cancelled, replied: false, error: 'no reject or cancel option available' }
+    }
+    const resolved = await this.kernel.resolve(approvalId, {
+      decision: 'reject',
+      optionId: option.optionId,
+      resolvedBy: input.by,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+    })
+    return await this.deliver(approvalId, resolved, reply)
+  }
+
+  private async deliver(
+    approvalId: string,
+    record: ApprovalRecord,
+    reply: ApprovalReplyHandler,
+  ): Promise<ApprovalReplyResult> {
+    try {
+      await reply(record)
+      return { record, replied: true }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      const failed = await this.kernel.markReplyFailed(approvalId, { detail })
+      return { record: failed, replied: false, error: detail }
+    }
   }
 
   /** Cancel every pending approval attached to a Task, e.g. on task cancellation/session close. */
