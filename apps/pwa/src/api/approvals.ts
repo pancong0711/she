@@ -12,9 +12,9 @@ function querySuffix(query: ApprovalListQuery): string {
   const params = new URLSearchParams()
   if (query.kind !== undefined) params.set('kind', query.kind)
   if (query.status !== undefined) params.set('status', query.status)
-  if (query.taskId !== undefined) params.set('taskId', query.taskId)
-  if (query.topicId !== undefined) params.set('topicId', query.topicId)
-  if (query.teamGroupId !== undefined) params.set('teamGroupId', query.teamGroupId)
+  if (query.taskId !== undefined && query.taskId !== '') params.set('taskId', query.taskId)
+  if (query.topicId !== undefined && query.topicId !== '') params.set('topicId', query.topicId)
+  if (query.teamGroupId !== undefined && query.teamGroupId !== '') params.set('teamGroupId', query.teamGroupId)
   return params.size === 0 ? '' : `?${params.toString()}`
 }
 

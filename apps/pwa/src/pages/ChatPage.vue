@@ -45,6 +45,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   openSetup: []
   openAgents: []
+  openApprovals: []
   topicChanged: [topicId: string]
   sessionChanged: [sessionId: string | undefined]
 }>()
@@ -886,9 +887,13 @@ onBeforeUnmount(() => eventAbortController?.abort())
                 :busy="message.approvalBusy === true"
                 @decide="decideApproval(message, $event)"
               />
-              <div v-else class="muted small-note">
-                Task execution approval: {{ message.approval.request.summary }}
+              <div v-else class="chat-approval-head">
+                <strong>任务执行审批</strong>
+                <span class="pill">{{ message.approval.status }}</span>
+                <span class="pill">{{ message.approval.request.risk }}</span>
+                <p class="muted small-note">{{ message.approval.request.summary }}</p>
               </div>
+              <button class="secondary" @click="$emit('openApprovals')">打开 Approvals 处理</button>
             </div>
             <div v-if="message.role === 'interaction' && message.interaction" class="chat-interaction">
               <p v-if="message.interaction.body" class="muted small-note">{{ message.interaction.body }}</p>
