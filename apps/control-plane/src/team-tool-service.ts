@@ -665,7 +665,7 @@ export class TeamToolService {
     if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
     return await this.deps.groupBackup.requestRestore(teamId, {
       snapshotId: input.snapshotId,
-      ...(input.mode === undefined ? {} : { mode: input.mode }),
+      mode: input.mode ?? 'restore-to-new-path',
     }, { kind: 'agent', id: actor.agentId, channel: 'agent' })
   }
 

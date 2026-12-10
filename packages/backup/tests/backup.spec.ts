@@ -410,7 +410,8 @@ describe('group backup service', () => {
 describe('group backup sqlite store', () => {
   it('persists connections, one-time OAuth states and jobs', async () => {
     const root = await tempRoot('store')
-    const store = new GroupBackupDb(join(root, 'group-backups.db'))
+    const path = join(root, 'group-backups.db')
+    const store = new GroupBackupDb(path)
     try {
       store.saveConnection({
         id: 'conn-1', schema: 1, groupId: 'team-a', provider: 'baidu', status: 'connected',
@@ -440,7 +441,16 @@ describe('group backup sqlite store', () => {
     } finally {
       store.close()
     }
+    const reopened = new GroupBackupDb(path)
+    try {
+      expect(reopened.getConnection('team-a')).toMatchObject({ groupId: 'team-a' })
+      expect(reopened.get('job-1')).toMatchObject({ snapshotId: 'snap-1' })
+    } finally {
+      reopened.close()
+    }
   })
+})
+
 describe('remote restore', () => {
   it('downloads, decrypts and restores an uploaded snapshot into a new directory', async () => {
     const root = await tempRoot('remote-restore')
@@ -490,6 +500,4 @@ describe('remote restore', () => {
     expect(result.verification.ok).toBe(true)
     expect(await readFile(join(target, 'agents/a/workspace/a.txt'), 'utf8')).toBe('remote-restore-content')
   })
-})
-
 })

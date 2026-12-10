@@ -122,11 +122,11 @@ export class GroupBackupDb implements GroupBackupJobStore {
         created_at INTEGER NOT NULL,
         released_at INTEGER
       );
-      CREATE INDEX idx_group_backup_holds_active
+      CREATE INDEX IF NOT EXISTS idx_group_backup_holds_active
         ON group_backup_holds(released_at, created_at);
-      CREATE INDEX idx_group_backup_holds_task
+      CREATE INDEX IF NOT EXISTS idx_group_backup_holds_task
         ON group_backup_holds(task_id, released_at);
-      CREATE INDEX idx_group_backup_holds_sandbox
+      CREATE INDEX IF NOT EXISTS idx_group_backup_holds_sandbox
         ON group_backup_holds(sandbox_name, released_at);
       CREATE TABLE IF NOT EXISTS group_restore_requests (
         id TEXT PRIMARY KEY,
@@ -135,6 +135,7 @@ export class GroupBackupDb implements GroupBackupJobStore {
         requested_by_json TEXT NOT NULL,
         mode TEXT NOT NULL,
         state TEXT NOT NULL,
+        path_prefix TEXT,
         target_path TEXT,
         staging_path TEXT,
         approved_by TEXT,
@@ -145,6 +146,10 @@ export class GroupBackupDb implements GroupBackupJobStore {
       CREATE INDEX IF NOT EXISTS idx_group_restore_requests_group
         ON group_restore_requests(group_id, created_at DESC);
     `)
+    const restoreColumns = this.db.prepare('PRAGMA table_info(group_restore_requests)').all() as Array<{ readonly name?: string }>
+    if (!restoreColumns.some(column => column.name === 'path_prefix')) {
+      this.db.exec('ALTER TABLE group_restore_requests ADD COLUMN path_prefix TEXT')
+    }
   }
 
   close(): void {
@@ -293,11 +298,12 @@ export class GroupBackupDb implements GroupBackupJobStore {
   saveRestore(restore: GroupRestoreView): void {
     this.db.prepare(`
       INSERT INTO group_restore_requests(
-        id, group_id, snapshot_id, requested_by_json, mode, state, target_path,
+        id, group_id, snapshot_id, requested_by_json, mode, state, path_prefix, target_path,
         staging_path, approved_by, error, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         state = excluded.state,
+        path_prefix = excluded.path_prefix,
         target_path = excluded.target_path,
         staging_path = excluded.staging_path,
         approved_by = excluded.approved_by,
@@ -310,6 +316,7 @@ export class GroupBackupDb implements GroupBackupJobStore {
       JSON.stringify(restore.requestedBy),
       restore.mode,
       restore.state,
+      restore.pathPrefix ?? null,
       restore.targetPath ?? null,
       restore.stagingPath ?? null,
       restore.approvedBy ?? null,

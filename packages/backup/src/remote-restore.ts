@@ -15,6 +15,7 @@ export interface RestoreFromRemoteInput {
   readonly encryptionKey: string | Buffer
   readonly workRoot: string
   readonly targetRoot: string
+  readonly pathPrefix?: string
   readonly onProgress?: (downloadedBytes: number, totalBytes: number) => void
 }
 
@@ -58,7 +59,11 @@ export async function restoreEncryptedSnapshotFromRemote(input: RestoreFromRemot
   }
   const decrypted = await decryptBackupSnapshot(encryptedRoot, decryptedRoot, key)
   if (!decrypted.verification.ok) throw new Error(`restored snapshot verification failed: ${decrypted.verification.issues.join('; ')}`)
-  const restored = await restoreBackupSnapshot({ stagingRoot: decryptedRoot, targetRoot: input.targetRoot })
+  const restored = await restoreBackupSnapshot({
+    stagingRoot: decryptedRoot,
+    targetRoot: input.targetRoot,
+    ...(input.pathPrefix === undefined ? {} : { pathPrefix: input.pathPrefix }),
+  })
   await rm(workRoot, { recursive: true, force: true })
   return {
     targetRoot: restored.targetRoot,

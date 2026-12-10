@@ -237,12 +237,22 @@ export async function handleGroupBackupRoutes(context: RouteContext, handlers: G
     }
     const restoreApproveMatch = /^restores\/([^/]+)\/approve$/.exec(path)
     if (request.method === 'POST' && restoreApproveMatch !== null) {
-      jsonWrite(response, 200, resultOk(await handlers.approveRestore(groupId, decodeURIComponent(restoreApproveMatch[1] ?? ''), actorOf(context).id)))
+      const actor = actorOf(context)
+      if (actor.kind !== 'user') {
+        jsonWrite(response, 403, resultErr(sheError('forbidden', 'only a user can approve a group restore')))
+        return true
+      }
+      jsonWrite(response, 200, resultOk(await handlers.approveRestore(groupId, decodeURIComponent(restoreApproveMatch[1] ?? ''), actor.id)))
       return true
     }
     const restoreRejectMatch = /^restores\/([^/]+)\/reject$/.exec(path)
     if (request.method === 'POST' && restoreRejectMatch !== null) {
-      jsonWrite(response, 200, resultOk(await handlers.rejectRestore(groupId, decodeURIComponent(restoreRejectMatch[1] ?? ''), actorOf(context).id)))
+      const actor = actorOf(context)
+      if (actor.kind !== 'user') {
+        jsonWrite(response, 403, resultErr(sheError('forbidden', 'only a user can reject a group restore')))
+        return true
+      }
+      jsonWrite(response, 200, resultOk(await handlers.rejectRestore(groupId, decodeURIComponent(restoreRejectMatch[1] ?? ''), actor.id)))
       return true
     }
     return false

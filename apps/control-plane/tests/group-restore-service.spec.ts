@@ -87,10 +87,14 @@ describe('GroupRestoreService', () => {
       now: () => 3_000,
       idFactory: () => 'restore-1',
     })
-    const requested = service.request('team-a', { snapshotId: 'snap-1', mode: 'restore-to-new-path' }, {
+    const requested = service.request('team-a', {
+      snapshotId: 'snap-1',
+      mode: 'restore-to-new-path',
+      pathPrefix: 'agents/a/workspace',
+    }, {
       kind: 'agent', id: 'leader-1', channel: 'agent',
     })
-    expect(requested).toMatchObject({ id: 'restore-1', state: 'pending_approval' })
+    expect(requested).toMatchObject({ id: 'restore-1', state: 'pending_approval', pathPrefix: 'agents/a/workspace' })
     const approved = service.approve('restore-1', 'user-1')
     expect(approved).toMatchObject({ state: 'approved', approvedBy: 'user-1' })
     await waitForStaged(service, 'restore-1')

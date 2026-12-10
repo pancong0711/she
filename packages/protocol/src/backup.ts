@@ -195,6 +195,7 @@ export interface GroupRestoreView {
   readonly requestedBy: GroupBackupActorView
   readonly mode: GroupRestoreMode
   readonly state: GroupRestoreState
+  readonly pathPrefix?: string
   readonly targetPath?: string
   readonly stagingPath?: string
   readonly approvedBy?: string

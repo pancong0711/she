@@ -751,8 +751,9 @@ export class SheClient {
     path: string,
     body: unknown,
     signal?: AbortSignal,
+    extraHeaders?: Readonly<Record<string, string>>,
   ): Promise<T> {
-    const response = await this.openRequest(method, path, body, signal)
+    const response = await this.openRequest(method, path, body, signal, extraHeaders === undefined ? {} : { headers: extraHeaders })
     const chunks: Buffer[] = []
     for await (const chunk of response) chunks.push(Buffer.from(chunk))
     const text = Buffer.concat(chunks).toString('utf8')
@@ -782,7 +783,7 @@ export class SheClient {
     path: string,
     body: unknown,
     signal?: AbortSignal,
-    options: { readonly timeoutMs?: number | false } = {},
+    options: { readonly timeoutMs?: number | false; readonly headers?: Readonly<Record<string, string>> } = {},
   ): Promise<IncomingMessage> {
     this.assertOpen()
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8')
@@ -794,6 +795,7 @@ export class SheClient {
       headers['content-length'] = String(payload.byteLength)
     }
     if (this.token !== undefined && this.token !== '') headers.authorization = `Bearer ${this.token}`
+    if (options.headers !== undefined) Object.assign(headers, options.headers)
 
     const timeoutMs = options.timeoutMs === false ? undefined : (options.timeoutMs ?? this.timeoutMs)
     const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)

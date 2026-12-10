@@ -39,6 +39,7 @@ export class GroupRestoreService {
       requestedBy: actor,
       mode: input.mode as GroupRestoreMode,
       state: 'pending_approval',
+      ...(input.pathPrefix?.trim() === undefined || input.pathPrefix.trim() === '' ? {} : { pathPrefix: input.pathPrefix.trim() }),
       createdAt: now,
       updatedAt: now,
     }
@@ -102,6 +103,7 @@ export class GroupRestoreService {
         encryptionKey: key,
         workRoot: `${targetPath}.work`,
         targetRoot: targetPath,
+        ...(restore.pathPrefix === undefined ? {} : { pathPrefix: restore.pathPrefix }),
       })
       update({ state: 'verified' })
       update({ state: 'staged', stagingPath: result.targetRoot })
