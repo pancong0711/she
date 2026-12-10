@@ -348,9 +348,9 @@ interface ApprovalGrant {
 | 类型 | owner | 授权内容 | 不能做什么 |
 |---|---|---|---|
 | `ApprovalGrant` | 审批/授权线 | Leader 代批 Worker 运行中的具体工具权限 | 不能创建 Task、不能扩大任务范围、不能批准 critical |
-| `TaskExecutionGrant` | 消息/任务线 | Leader 在预算/风险范围内提出并执行/分发 Task | 不能替代具体工具权限审批、不能自动放行 high/critical 工具动作 |
+| `TaskExecutionGrant` | 消息/任务线 | Leader 在限定风险/预算内自动批准新 proposal 或 plan revision 的预授权 | 不是用户批准后创建 WorkTask 的前置条件；不能替代具体工具权限审批，也不能绕过 high 用户确认和 critical 拒绝 |
 
-两者可以共享 principal、scope、expiry、revocation 和审计模型，但类型、校验入口和审计事件必须分开。没有 `TaskExecutionGrant` 时，Leader 仍可以向用户提出 TaskProposal；没有 `ApprovalGrant` 时，Worker 的工具权限申请由用户审批或按策略自动处理。
+两者可以共享 principal、scope、expiry、revocation 和审计模型，但类型、校验入口和审计事件必须分开。用户已经批准的 proposal 创建 WorkTask 不需要 `TaskExecutionGrant`；没有 `ApprovalGrant` 时，Worker 的工具权限申请由用户审批或按策略自动处理。
 
 ### 6.4 Leader 审批约束
 

@@ -40,14 +40,19 @@ packages/approval/
 │  ├─ kernel.ts      # 状态机、幂等、过期、取消、reply_failed
 │  ├─ policy.ts      # 工具权限 policy 与风险分类
 │  ├─ qwen.ts        # Qwen permission_request 规范化
+│  ├─ grants.ts      # Leader 工具权限 ApprovalGrant 守卫
 │  └─ index.ts
 ├─ fixtures/
 │  ├─ permission-policy-cases.json
-│  └─ qwen-permission-cases.json
+│  ├─ qwen-permission-cases.json
+│  ├─ approval-task-execution.json
+│  └─ approval-permission-high-user.json
 └─ tests/
    ├─ kernel.spec.ts
    ├─ policy.spec.ts
-   └─ qwen.spec.ts
+   ├─ qwen.spec.ts
+   ├─ grants.spec.ts
+   └─ contract.spec.ts
 ```
 
 根 `tsconfig.json` 已增加 `packages/approval` project reference；`pnpm-lock.yaml` 只增加空的 workspace importer。
@@ -152,7 +157,19 @@ critical hard deny
   - 返回 policy decision、risk、建议 decision 和 optionId；
   - 如果没有匹配的 allow/reject option，返回 `enforceable=false`，调用方不得回退放行。
 
-### 5.1 尚未接入 adapter 的原因
+### 5.1 Leader 工具权限 ApprovalGrant 守卫
+
+`src/grants.ts` 实现 `checkLeaderApprovalGrant`，只处理工具权限代批：
+
+- 校验 grant 属于当前 Leader；
+- 禁止 Leader 审批自己的请求；
+- 要求同一 team、请求来自该 Leader 委派的任务；
+- 校验 revoked / expired / maxUses；
+- 只允许 low/medium，high 必须升级用户，critical 由策略拒绝；
+- 校验 toolKinds、allowedPathPrefixes 和 allowNetwork；
+- 不包含 Task 创建、TaskProposal 审批或 TaskExecutionGrant 逻辑。
+
+### 5.2 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -181,7 +198,13 @@ critical hard deny
 - unknown tool；
 - network。
 
-### 6.2 `qwen-permission-cases.json`
+### 6.2 跨领域 approval fixture
+
+- `approval-task-execution.json`：验证 Kernel 支持 `task_execution` 与 `digest`，但不实现 Task 领域；
+- `approval-permission-high-user.json`：验证 high risk permission 由用户审批；
+- `contract.spec.ts` 还验证同一个 proposal 可以有多个 approval / 多个 WorkTask 关联，Kernel 不内置一对一假设。
+
+### 6.3 `qwen-permission-cases.json`
 
 覆盖：
 
@@ -195,11 +218,20 @@ critical hard deny
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 105 files / 539 tests
-packages/approval tests        ✓ 3 files / 24 tests
+./node_modules/.bin/vitest run ✓ 107 files / 545 tests
+packages/approval tests        ✓ 5 files / 30 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。
+
+## 7.1 任务线 review 整合
+
+任务线 §9 的 4 个契约修正点已整合：
+
+- Kernel 只保存 `subject.id + version + digest`，不建模 Proposal/Turn/Task，也不保存 Proposal 正文；
+- 同一 Proposal 可以有多个 approval / WorkTask 关联，contract test 覆盖；
+- `TaskExecutionGrant` 的精确语义已写回协调文档；`ApprovalGrant` 只实现工具权限代批；
+- 结果列表与 permission 审批列表的 UI 边界已确认，permission 只进入 Task 详情/时间线。
 
 ## 8. 下一阶段接口
 

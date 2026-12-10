@@ -38,6 +38,8 @@ export interface ApprovalSubjectRef {
   readonly id: string
   /** Request hash, plan version or other immutable subject version. */
   readonly version: string
+  /** Optional content digest for payloads whose version alone is not enough. */
+  readonly digest?: string
 }
 
 export interface ApprovalPolicyView {
