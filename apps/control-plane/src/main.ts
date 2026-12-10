@@ -5,7 +5,7 @@ import { constants as fsConstants, existsSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { ApprovalKernel, ApprovalService, FileApprovalStore } from '@she/approval'
+import { ApprovalKernel, ApprovalService, FileApprovalStore, PermissionPolicy, callbackPermissionApprovalRuntime } from '@she/approval'
 import {
   ScheduleService,
   SchedulerLoop,
@@ -19,6 +19,7 @@ import {
   InMemoryWorkTaskRepository,
   TaskProposalService,
   TaskProposalApprovalService,
+  PermissionApprovalService,
   WorkTaskService,
   approvalRecordToView,
   proposalListItemView,
@@ -276,6 +277,12 @@ async function main(): Promise<void> {
     ids,
   })
   const workTaskRepository = new InMemoryWorkTaskRepository()
+  const permissionApprovalService = new PermissionApprovalService({
+    approvals: approvalService,
+    clock,
+    ids,
+    policy: new PermissionPolicy(),
+  })
   const proposalTaskLinkRepository = new InMemoryProposalTaskLinkRepository()
   const workTaskService = new WorkTaskService({
     workTasks: workTaskRepository,
@@ -440,6 +447,31 @@ async function main(): Promise<void> {
         concurrency: config.workerConcurrency,
         cancellations: taskCancellations,
         runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn),
+        onPermissionRequest: async ({ task, agentId, agent, session, event }) => {
+          if (task.agentSessionId === null || task.agentSessionId === '') {
+            throw new Error('permission request task has no SHE agent session')
+          }
+          if (agent.replyInteraction === undefined) {
+            throw new Error(`agent runtime does not support permission replies: ${agentId}`)
+          }
+          const reply = callbackPermissionApprovalRuntime(async input => {
+            await agent.replyInteraction!(session.sessionId, input.permissionId, { optionId: input.optionId })
+          })
+          await permissionApprovalService.handlePermissionRequest({
+            event,
+            context: {
+              agentId,
+              agentSessionId: task.agentSessionId,
+              runtimeId: event.runtimeId ?? agent.descriptor.adapterId,
+              taskId: task.id,
+              topicId: task.topicId,
+              ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+            },
+            reply,
+            expiresAt: clock.now() + 5 * 60_000,
+            workspaceRoots: [workspacePath],
+          })
+        },
         onTaskTerminal: async task => { await workerDataLifecycle.onTaskTerminal(task) },
         ...(config.model === undefined ? {} : { model: config.model }),
       })

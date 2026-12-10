@@ -37,7 +37,7 @@ class FixedClock {
   }
 }
 
-type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'input-required'
+type FakeBehavior = 'success' | 'throw' | 'error-event' | 'no-turn-end' | 'input-required' | 'permission-request'
 
 class FakeAgent implements AgentAdapter {
   readonly descriptor: AgentAdapterDescriptor = {
@@ -92,6 +92,25 @@ class FakeAgent implements AgentAdapter {
       emittedAt: this.clock.now(),
       event: { kind: 'text-delta', text: 'working' },
     }
+    if (this.behavior === 'permission-request') {
+      yield {
+        eventId: 'event-permission',
+        sessionId: 'session-topic-000001',
+        sequence: 2,
+        emittedAt: this.clock.now(),
+        event: {
+          kind: 'permission-request',
+          requestId: 'permission-1',
+          toolName: 'Fetch',
+          runtimeId: 'qwen-code-0',
+          action: { kind: 'network', toolName: 'Fetch', hosts: ['example.com'] },
+          options: [
+            { optionId: 'allow', effect: 'approve', scope: 'once', label: 'Allow' },
+            { optionId: 'deny', effect: 'reject', scope: 'once', label: 'Deny' },
+          ],
+        },
+      }
+    }
     if (this.behavior === 'input-required') {
       yield {
         eventId: 'event-2',
@@ -145,7 +164,11 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map(run => run()))
 })
 
-function createHarness(behavior: FakeBehavior = 'success', runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>) {
+function createHarness(
+  behavior: FakeBehavior = 'success',
+  runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>,
+  onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest'],
+) {
   const clock = new FixedClock(1_000)
   const ids = new SequentialIdGenerator()
   const events = new InMemoryEventStore()
@@ -166,7 +189,13 @@ function createHarness(behavior: FakeBehavior = 'success', runAgentTurn?: (agent
     artifacts,
     communications,
     service: new TaskService(deps),
-    runner: new TaskRunner({ ...deps, agent: new FakeAgent(clock, behavior), communications, ...(runAgentTurn === undefined ? {} : { runAgentTurn }) }, { defaultLeaseTtlMs: 100 }),
+    runner: new TaskRunner({
+      ...deps,
+      agent: new FakeAgent(clock, behavior),
+      communications,
+      ...(runAgentTurn === undefined ? {} : { runAgentTurn }),
+      ...(onPermissionRequest === undefined ? {} : { onPermissionRequest }),
+    }, { defaultLeaseTtlMs: 100 }),
   }
 }
 
@@ -189,6 +218,59 @@ describe('TaskRunner', () => {
     expect(await leases.findByTaskId(submitted.task.id)).toBeUndefined()
     const page = await events.readAfter(null)
     expect(page.events.some(item => item.event.type === 'task.agent_event')).toBe(true)
+  })
+
+  it('persists structured permission-request events for control-plane handling', async () => {
+    const { service, runner, events } = createHarness('permission-request', undefined, async () => undefined)
+    const submitted = await service.submit({
+      conversationKey: 'chat-1',
+      workspaceKey: 'workspace-1',
+      request: 'run a permissioned tool',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    const page = await events.readAfter(null)
+    const permissionEvent = page.events.find(item => item.event.type === 'task.agent_event'
+      && (item.event.payload as { event?: { kind?: string } }).event?.kind === 'permission-request')
+    expect(permissionEvent?.event).toMatchObject({
+      type: 'task.agent_event',
+      payload: {
+        taskId: submitted.task.id,
+        event: {
+          kind: 'permission-request',
+          requestId: 'permission-1',
+          options: [{ effect: 'approve' }, { effect: 'reject' }],
+        },
+      },
+    })
+  })
+
+  it('invokes the control-plane permission handler and fails closed when it rejects', async () => {
+    const seen: string[] = []
+    const { service, runner } = createHarness('permission-request', undefined, async input => {
+      seen.push(input.event.requestId)
+    })
+    const submitted = await service.submit({
+      conversationKey: 'chat-1',
+      workspaceKey: 'workspace-1',
+      request: 'permission callback',
+    })
+    await expect(runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })).resolves.toMatchObject({
+      finalStatus: 'succeeded',
+    })
+    expect(seen).toEqual(['permission-1'])
+
+    const failing = createHarness('permission-request', undefined, async () => {
+      throw new Error('approval persistence failed')
+    })
+    const second = await failing.service.submit({
+      conversationKey: 'chat-2',
+      workspaceKey: 'workspace-1',
+      request: 'failing permission callback',
+    })
+    await expect(failing.runner.runNext({ topicId: second.topic.id, ownerId: 'worker-1' })).resolves.toMatchObject({
+      finalStatus: 'failed',
+    })
   })
 
   it('reports the claim before agent execution starts', async () => {

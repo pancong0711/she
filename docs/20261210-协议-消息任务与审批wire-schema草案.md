@@ -316,3 +316,41 @@ POST   /v1/approvals/:id/cancel
 - work-tasks 使用 `WorkTaskMaterializationView`；
 - 所有接口通过 `{ ok, value }` / `{ ok, error }` 包装；
 - 错误码复用 `invalid_request`、`not_found`、`conflict`。
+
+
+## 12. Agent permission event（Additive）
+
+Agent 协议新增：
+
+```ts
+interface AgentPermissionRequestEvent {
+  kind: 'permission-request'
+  requestId: string
+  toolName: string
+  toolKind?: string
+  runtimeId?: string
+  action?: {
+    kind: 'shell' | 'file-read' | 'file-write' | 'network' | 'mcp-tool' | 'unknown'
+    toolName: string
+    command?: string
+    path?: string
+    hosts?: readonly string[]
+    detail?: string
+  }
+  options: readonly {
+    optionId: string
+    effect: 'approve' | 'reject' | 'cancel' | 'unknown'
+    scope: 'once' | 'session'
+    label: string
+  }[]
+  rawInputDigest?: string
+}
+```
+
+规则：
+
+- adapter 只发送它真实知道的 requestId/toolCall/options；
+- control-plane 补全 agentId/agentSessionId/taskId/topicId/teamGroupId；
+- runtimeSessionId 不进入 approval wire payload；
+- permission-request 不映射为 `interaction-request`；
+- question 继续使用 `interaction-request`。
