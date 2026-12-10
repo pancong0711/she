@@ -197,7 +197,9 @@ export function normalizeQwenPermissionRequest(
       ? 'reject' as const
       : undefined
   const selectedOption = suggestedDecision === undefined ? undefined : findOption(approvalOptions, suggestedDecision)
-  const enforceable = evaluation.decision === 'ask' || selectedOption !== undefined
+  const enforceable = evaluation.decision === 'ask'
+    ? approvalOptions.length > 0
+    : selectedOption !== undefined
 
   return {
     request,

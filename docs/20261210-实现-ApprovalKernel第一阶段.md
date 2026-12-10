@@ -41,6 +41,7 @@ packages/approval/
 │  ├─ policy.ts      # 工具权限 policy 与风险分类
 │  ├─ qwen.ts        # Qwen permission_request 规范化
 │  ├─ grants.ts      # Leader 工具权限 ApprovalGrant 守卫
+│  ├─ coordinator.ts # Qwen permission -> policy -> kernel -> runtime reply
 │  └─ index.ts
 ├─ fixtures/
 │  ├─ permission-policy-cases.json
@@ -52,6 +53,7 @@ packages/approval/
    ├─ policy.spec.ts
    ├─ qwen.spec.ts
    ├─ grants.spec.ts
+   ├─ coordinator.spec.ts
    └─ contract.spec.ts
 ```
 
@@ -169,7 +171,31 @@ critical hard deny
 - 校验 toolKinds、allowedPathPrefixes 和 allowNetwork；
 - 不包含 Task 创建、TaskProposal 审批或 TaskExecutionGrant 逻辑。
 
-### 5.2 尚未接入 adapter 的原因
+### 5.2 PermissionApprovalCoordinator
+
+`src/coordinator.ts` 把现有模块串成可测试的完整 permission 流程：
+
+```text
+Qwen request
+  → normalizeQwenPermissionRequest
+  → PermissionPolicy.evaluate
+  → ApprovalKernel.create
+      allow  → auto approve + runtime.replyPermission
+      deny   → auto reject + runtime.replyPermission
+      ask    → pending，等待用户/Leader resolve
+      无法映射上游 option → cancel + policy_unenforceable
+  → reply 失败 → reply_failed，不伪造成功
+```
+
+提供的 API：
+
+- `handleQwenPermission(input, options)`；
+- `resolvePending({ approvalId, decision, resolvedBy, optionId?, reason? })`。
+
+`resolvePending` 会在 Kernel 写入终态后调用 runtime 回复；如果 runtime 回复失败，
+Kernel 会进入 `reply_failed`。该协调器只处理 permission，不涉及 Task 执行审批。
+
+### 5.3 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -218,8 +244,8 @@ critical hard deny
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 107 files / 545 tests
-packages/approval tests        ✓ 5 files / 30 tests
+./node_modules/.bin/vitest run ✓ 108 files / 551 tests
+packages/approval tests        ✓ 6 files / 36 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。
