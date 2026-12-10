@@ -23,6 +23,7 @@ import {
   PermissionApprovalService,
   WorkTaskService,
   WorkTaskMaterializationReconciler,
+  ApprovalExpiryWorker,
   approvalRecordToView,
   proposalListItemView,
   proposalTaskLinkView,
@@ -81,6 +82,7 @@ export interface ControlPlaneConfig {
   /** Optional shared secret file used to authenticate connector actor assertions. */
   readonly approvalActorSecretFile?: string
   readonly approvalActorMaxSkewMs: number
+  readonly approvalExpiryPollMs: number
   readonly proposalStorePath: string
   readonly workTaskStorePath: string
   readonly materializationReconcileMs: number
@@ -152,6 +154,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const configHome = env.SHE_CONFIG_HOME?.trim() || join(sheHome, 'config')
   const tokenFile = env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token')
   const approvalActorMaxSkewMs = Number(env.SHE_APPROVAL_ACTOR_MAX_SKEW_MS ?? 5 * 60_000)
+  const approvalExpiryPollMs = Number(env.SHE_APPROVAL_EXPIRY_POLL_MS ?? 5_000)
   const materializationReconcileMs = Number(env.SHE_MATERIALIZATION_RECONCILE_MS ?? 30_000)
   const materializationMaxAttempts = Number(env.SHE_MATERIALIZATION_MAX_ATTEMPTS ?? 5)
   const materializationRetryDelayMs = Number(env.SHE_MATERIALIZATION_RETRY_DELAY_MS ?? 5_000)
@@ -186,6 +189,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     ...(env.SHE_APPROVAL_PRINCIPAL_ID?.trim() ? { approvalPrincipalId: env.SHE_APPROVAL_PRINCIPAL_ID.trim() } : {}),
     ...(env.SHE_APPROVAL_ACTOR_SECRET_FILE?.trim() ? { approvalActorSecretFile: expandHome(env.SHE_APPROVAL_ACTOR_SECRET_FILE.trim()) } : {}),
     approvalActorMaxSkewMs: Number.isInteger(approvalActorMaxSkewMs) && approvalActorMaxSkewMs >= 0 ? approvalActorMaxSkewMs : 5 * 60_000,
+    approvalExpiryPollMs: Number.isInteger(approvalExpiryPollMs) && approvalExpiryPollMs >= 0 ? approvalExpiryPollMs : 5_000,
     proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
     workTaskStorePath: env.SHE_WORK_TASK_STORE_FILE?.trim() || join(stateHome, 'work-tasks.json'),
     materializationReconcileMs: Number.isInteger(materializationReconcileMs) && materializationReconcileMs >= 0 ? materializationReconcileMs : 30_000,
@@ -339,6 +343,17 @@ async function main(): Promise<void> {
       const payload = approval.request.payload as { readonly workTaskIds?: readonly string[] }
       if (payload.workTaskIds === undefined || payload.workTaskIds.length === 0) return
       await workTaskService.materializeFromProposal(proposal, { workTaskIds: payload.workTaskIds })
+    },
+  })
+  const approvalExpiryWorker = new ApprovalExpiryWorker({
+    approvals: approvalService,
+    proposals: proposalRepository,
+    clock,
+    pollIntervalMs: Math.max(10, config.approvalExpiryPollMs),
+    onResult: result => {
+      if (result.expired.length > 0 || result.proposalsReopened > 0) {
+        process.stdout.write(`she-control-plane approval expiry: expired=${result.expired.length} proposalsReopened=${result.proposalsReopened}\n`)
+      }
     },
   })
   const proposalQueryService = new ProposalQueryService({
@@ -1260,6 +1275,12 @@ async function main(): Promise<void> {
     process.stdout.write('she-control-plane signed connector approval actors enabled\n')
   }
   await server.start()
+  if (config.approvalExpiryPollMs > 0) {
+    approvalExpiryWorker.start()
+    process.stdout.write(`she-control-plane approval expiry worker enabled (poll ${config.approvalExpiryPollMs}ms)\n`)
+  } else {
+    process.stdout.write('she-control-plane approval expiry worker disabled (SHE_APPROVAL_EXPIRY_POLL_MS=0)\n')
+  }
   if (config.materializationReconcileMs > 0) {
     void reconcileMaterializations()
     materializationReconcileTimer = setInterval(() => { void reconcileMaterializations() }, config.materializationReconcileMs)
@@ -1280,6 +1301,7 @@ async function main(): Promise<void> {
 
   const shutdown = async (signal: string) => {
     process.stdout.write(`she-control-plane shutting down (${signal})\n`)
+    approvalExpiryWorker.stop()
     if (materializationReconcileTimer !== undefined) clearInterval(materializationReconcileTimer)
     await scheduler?.stop()
     await communicationWorker?.stop()
