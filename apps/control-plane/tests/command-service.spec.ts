@@ -33,7 +33,7 @@ function createMessage(text: string, requestId = 'req-message', conversationId =
   }
 }
 
-function createService() {
+function createService(groupBackup?: import('../src/command-service.js').GroupBackupCommandHandlers) {
   const clock = new SystemClock()
   const events = new InMemoryEventStore()
   const tasks = new InMemoryTaskRepository()
@@ -46,7 +46,7 @@ function createService() {
     requests: new InMemoryTaskRequestStore(),
     events,
   })
-  return { service: new SheCommandService({ commands, tasks, events, clock }), tasks }
+  return { service: new SheCommandService({ commands, tasks, events, clock, ...(groupBackup === undefined ? {} : { groupBackup }) }), tasks }
 }
 
 describe('SheCommandService', () => {
@@ -382,4 +382,38 @@ describe('resolveControlPlaneConfig', () => {
       tokenFile: '/config/token',
     })
   })
+  it('routes /backup commands through the shared group backup handlers', async () => {
+    const calls: string[] = []
+    const { service } = createService({
+      async preview(groupId, actor) {
+        calls.push(`preview:${groupId}:${actor.kind}:${actor.id}`)
+        return {
+          previewId: 'preview-1', schema: 1, groupId, generatedAt: 1_000,
+          sources: [], fileCount: 0, totalBytes: 0, warnings: [], scopeDigest: 'a'.repeat(64),
+        }
+      },
+      async start(groupId, input, actor) {
+        calls.push(`start:${groupId}:${input.previewId}:${actor.channel}`)
+        return {
+          id: 'job-1', schema: 1, groupId, requestedBy: actor, mode: 'full', state: 'queued',
+          progress: { filesTotal: 0, filesDone: 0, bytesTotal: 0, bytesUploaded: 0 }, createdAt: 1_000,
+        }
+      },
+      async list(groupId) { calls.push(`list:${groupId}`); return [] },
+      async get(groupId, jobId) { calls.push(`get:${groupId}:${jobId}`); return undefined },
+    })
+    const preview = await service.command(createCommand('/backup preview team-a', 'req-backup-preview'))
+    expect(preview.accepted).toBe(true)
+    const run = await service.command(createCommand('/backup run team-a preview-1 ' + 'a'.repeat(64), 'req-backup-run'))
+    expect(run.accepted).toBe(true)
+    await service.command(createCommand('/backup list team-a', 'req-backup-list'))
+    await service.command(createCommand('/backup status team-a job-1', 'req-backup-status'))
+    expect(calls).toEqual([
+      'preview:team-a:user:user-1',
+      'start:team-a:preview-1:api',
+      'list:team-a',
+      'get:team-a:job-1',
+    ])
+  })
+
 })

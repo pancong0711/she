@@ -16,7 +16,7 @@ import {
   TaskService,
   TopicManagementService,
 } from '@she/control'
-import type { AgentInstanceView, TeamToolActorContext } from '@she/protocol'
+import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, TeamToolActorContext } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
 import { FederationService } from '../src/federation-service.js'
 import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
@@ -59,7 +59,10 @@ function actor(
   }
 }
 
-async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly maxTextBytes?: number; readonly maxWorkers?: number }) {
+async function setup(
+  limits?: { readonly maxMessagesPerMinute?: number; readonly maxTextBytes?: number; readonly maxWorkers?: number },
+  groupBackup?: import('../src/team-tool-service.js').TeamToolGroupBackupHandlers,
+) {
   const groups = new InMemoryAgentGroupRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const communications = new InMemoryCommunicationRepository()
@@ -171,6 +174,7 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     events,
     getAgent: async agentId => agents.get(agentId),
     ...(limits === undefined ? {} : { limits }),
+    ...(groupBackup === undefined ? {} : { groupBackup }),
   })
   return { service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics, teamLeadGrantService, advance: (ms: number) => { now += ms } }
 }
@@ -562,4 +566,50 @@ describe('TeamToolService', () => {
     expect(rows.map(item => item.event.type)).toEqual(expect.arrayContaining(['team_tool.invoked', 'team_tool.failed']))
     expect(JSON.stringify(rows.map(item => item.event.payload))).not.toContain('Only for Worker B.')
   })
+  it('delegates group backup tools to the shared backup handlers', async () => {
+    const preview: GroupBackupPreviewView = {
+      previewId: 'preview-1', schema: 1, groupId: 'team-alpha', generatedAt: 1_000,
+      sources: [], fileCount: 0, totalBytes: 0, warnings: [], scopeDigest: 'a'.repeat(64),
+    }
+    const job: GroupBackupJobView = {
+      id: 'job-1', schema: 1, groupId: 'team-alpha',
+      requestedBy: { kind: 'agent', id: secretary.id, channel: 'agent' },
+      mode: 'full', state: 'queued',
+      progress: { filesTotal: 0, filesDone: 0, bytesTotal: 0, bytesUploaded: 0 },
+      createdAt: 1_000,
+    }
+    const calls: string[] = []
+    const { service } = await setup(undefined, {
+      async preview(groupId, actor) {
+        calls.push(`preview:${groupId}:${actor.id}`)
+        return preview
+      },
+      async start(groupId, input, actor) {
+        calls.push(`start:${groupId}:${input.previewId}:${actor.id}`)
+        return job
+      },
+      async list(groupId) {
+        calls.push(`list:${groupId}`)
+        return [job]
+      },
+      async get(groupId, jobId) {
+        calls.push(`get:${groupId}:${jobId}`)
+        return job
+      },
+    })
+    expect(await service.execute('team_backup_preview', actor(secretary.id, 'tool-backup-preview'), { teamId: 'team-alpha' })).toEqual(preview)
+    expect(await service.execute('team_backup_run', actor(secretary.id, 'tool-backup-run'), {
+      teamId: 'team-alpha', previewId: 'preview-1', scopeDigest: 'a'.repeat(64),
+    })).toEqual(job)
+    expect(await service.execute('team_backup_list', actor(secretary.id, 'tool-backup-list'), { teamId: 'team-alpha' })).toEqual([job])
+    expect(await service.execute('team_backup_status', actor(secretary.id, 'tool-backup-status'), { teamId: 'team-alpha', jobId: 'job-1' })).toEqual(job)
+    expect(calls).toEqual([
+      `preview:team-alpha:${secretary.id}`,
+      `start:team-alpha:preview-1:${secretary.id}`,
+      'list:team-alpha',
+      'get:team-alpha:job-1',
+    ])
+    await expect(service.execute('team_backup_preview', actor(workerA.id, 'tool-backup-worker'), { teamId: 'team-alpha' })).rejects.toThrow('only the current leader/secretary')
+  })
+
 })

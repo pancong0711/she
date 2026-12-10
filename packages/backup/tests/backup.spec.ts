@@ -10,6 +10,7 @@ import {
   queryBackupCatalog,
   resolveGroupWorkspaceSources,
   GroupBackupService,
+  GroupBackupDb,
   InMemoryGroupBackupJobStore,
   encryptBackupSnapshot,
   restoreBackupSnapshot,
@@ -388,5 +389,37 @@ describe('group backup service', () => {
       scopeDigest: '0'.repeat(64),
       actor: { kind: 'user', id: 'u', channel: 'pwa' },
     })).rejects.toThrow('scope changed')
+  })
+})
+
+
+describe('group backup sqlite store', () => {
+  it('persists connections, one-time OAuth states and jobs', async () => {
+    const root = await tempRoot('store')
+    const store = new GroupBackupDb(join(root, 'group-backups.db'))
+    try {
+      store.saveConnection({
+        id: 'conn-1', schema: 1, groupId: 'team-a', provider: 'baidu', status: 'connected',
+        displayAccount: 'account-a', accountFingerprint: 'fingerprint-a', remoteRoot: '/apps/RemoteSync/team-a',
+        createdAt: 1, updatedAt: 2, lastVerifiedAt: 2,
+      })
+      expect(store.getConnection('team-a')).toMatchObject({ groupId: 'team-a', status: 'connected', remoteRoot: '/apps/RemoteSync/team-a' })
+      store.saveOAuthState('state-1', 'team-a', '/apps/RemoteSync/team-a', 100, 1)
+      expect(store.consumeOAuthState('state-1', 50)).toEqual({ groupId: 'team-a', remoteRoot: '/apps/RemoteSync/team-a' })
+      expect(store.consumeOAuthState('state-1', 50)).toBeUndefined()
+      store.saveOAuthState('state-2', 'team-a', undefined, 100, 1)
+      expect(store.consumeOAuthState('state-2', 101)).toBeUndefined()
+      store.save({
+        id: 'job-1', schema: 1, groupId: 'team-a',
+        requestedBy: { kind: 'user', id: 'u1', channel: 'cli' },
+        mode: 'full', state: 'succeeded',
+        progress: { filesTotal: 1, filesDone: 1, bytesTotal: 10, bytesUploaded: 10 },
+        snapshotId: 'snap-1', remoteRoot: '/apps/RemoteSync/team-a', createdAt: 10, startedAt: 11, finishedAt: 12,
+      })
+      expect(store.get('job-1')).toMatchObject({ state: 'succeeded', snapshotId: 'snap-1', requestedBy: { channel: 'cli' } })
+      expect(store.listByGroup('team-a').map(job => job.id)).toEqual(['job-1'])
+    } finally {
+      store.close()
+    }
   })
 })

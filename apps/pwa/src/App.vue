@@ -12,6 +12,7 @@ import AgentsPage from './pages/AgentsPage.vue'
 import TeamsPage from './pages/TeamsPage.vue'
 import PackagesPage from './pages/PackagesPage.vue'
 import ChatPage from './pages/ChatPage.vue'
+import GroupBackupsPage from './pages/GroupBackupsPage.vue'
 import SandboxesPage from './pages/SandboxesPage.vue'
 import ModelAccessPage from './pages/ModelAccessPage.vue'
 import SetupPage from './pages/SetupPage.vue'
@@ -48,7 +49,7 @@ import {
   type JobSummary,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'agents' | 'teams' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'agents' | 'teams' | 'backups' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
 
 interface NavGroup {
   readonly label: string
@@ -65,6 +66,7 @@ const navGroups: readonly NavGroup[] = [
   ] },
   { label: '协作', tabs: [
     { id: 'teams', label: 'Teams' },
+    { id: 'backups', label: 'Group 备份' },
   ] },
   { label: '运行面', tabs: [
     { id: 'agents', label: 'Agents' },
@@ -523,6 +525,10 @@ onBeforeUnmount(() => {
 
       <section v-else-if="active === 'teams'">
         <TeamsPage />
+      </section>
+
+      <section v-else-if="active === 'backups'">
+        <GroupBackupsPage />
       </section>
 
       <section v-else-if="active === 'agents'">

@@ -16,6 +16,9 @@ import type {
   AgentModelOptionView,
   AgentModelRef,
   AgentModelCatalogView,
+  GroupBackupJobView,
+  GroupBackupPreviewView,
+  StartGroupBackupRequest,
 } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION, sheError } from '@she/protocol'
 import { TaskService, TaskServiceError, TopicManagementError } from '@she/control'
@@ -86,6 +89,14 @@ export interface SheCommandServiceDeps {
     command: GatewayCommandInvocation,
     result: { readonly taskId: string; readonly topicId: string; readonly agentId?: string },
   ) => Promise<void>
+  readonly groupBackup?: GroupBackupCommandHandlers
+}
+
+export interface GroupBackupCommandHandlers {
+  preview(groupId: string, actor: { readonly kind: 'user' | 'agent'; readonly id: string; readonly channel: 'feishu' | 'dingtalk' | 'api' | 'pwa' | 'cli' | 'agent' }): Promise<GroupBackupPreviewView>
+  start(groupId: string, input: StartGroupBackupRequest, actor: { readonly kind: 'user' | 'agent'; readonly id: string; readonly channel: 'feishu' | 'dingtalk' | 'api' | 'pwa' | 'cli' | 'agent' }): Promise<GroupBackupJobView>
+  list(groupId: string): Promise<readonly GroupBackupJobView[]>
+  get(groupId: string, jobId: string): Promise<GroupBackupJobView | undefined>
 }
 
 function textRender(renderId: string, text: string, format: 'plain' | 'markdown' = 'markdown'): RenderIntent {
@@ -173,6 +184,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim())
     if (args === 'model' || args.startsWith('model ')) return this.model(command, renderId, args.slice('model'.length).trim())
     if (args === 'agent' || args.startsWith('agent ')) return this.agent(command, renderId, args.slice('agent'.length).trim())
+    if (args === 'backup' || args.startsWith('backup ')) return this.backup(command, renderId, args.slice('backup'.length).trim())
     return {
       accepted: false,
       requestId: command.requestId,
@@ -263,6 +275,10 @@ export class SheCommandService implements ControlPlaneHandlers {
             { id: 'model', primary: '/model', secondary: 'list or switch this agent model' },
             { id: 'model-effort', primary: '/model effort <level>', secondary: 'set reasoning effort for the current model' },
             { id: 'model-agent', primary: '/model agent <agent-id> [provider/model]', secondary: 'list or set another Group Agent default model (owner only)' },
+            { id: 'backup-preview', primary: '/backup preview <groupId>', secondary: 'preview group workspace backup scope' },
+            { id: 'backup-run', primary: '/backup run <groupId> <previewId> <scopeDigest>', secondary: 'start group workspace backup' },
+            { id: 'backup-status', primary: '/backup status <groupId> <jobId>', secondary: 'show backup job status' },
+            { id: 'backup-list', primary: '/backup list <groupId>', secondary: 'list group backup jobs' },
           ],
         },
       ],
@@ -551,6 +567,60 @@ export class SheCommandService implements ControlPlaneHandlers {
       requestId: command.requestId,
       commandResult: { renderIntents: [textRender(renderId, `Agent ${agentId} 默认模型已设置为 ${providerId}/${modelId}；新 session 生效。`)] },
     }
+  }
+
+  private backupActor(command: GatewayCommandInvocation): { readonly kind: 'user' | 'agent'; readonly id: string; readonly channel: 'feishu' | 'dingtalk' | 'api' | 'pwa' | 'cli' | 'agent' } {
+    return {
+      kind: command.actor.kind === 'agent' ? 'agent' : 'user',
+      id: command.actor.id,
+      channel: 'api',
+    }
+  }
+
+  private async backup(command: GatewayCommandInvocation, renderId: string, args: string): Promise<GatewayCommandResult> {
+    if (this.deps.groupBackup === undefined) return this.notFound(command.requestId, renderId, 'group backup')
+    const parts = args.trim().split(/\s+/).filter(part => part !== '')
+    if (parts.length === 0 || parts[0] === 'help') {
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, 'Usage: /backup preview <groupId> | run <groupId> <previewId> <scopeDigest> | status <groupId> <jobId> | list <groupId>')] },
+      }
+    }
+    if (parts[0] === 'preview' && parts[1] !== undefined) {
+      const preview = await this.deps.groupBackup.preview(parts[1], this.backupActor(command))
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, `Backup preview ${preview.previewId}\nSources: ${String(preview.sources.length)}\nScope digest: \`${preview.scopeDigest}\`\n\nRun: /backup run ${parts[1]} ${preview.previewId} ${preview.scopeDigest}`)] },
+      }
+    }
+    if (parts[0] === 'run' && parts[1] !== undefined && parts[2] !== undefined && parts[3] !== undefined) {
+      const job = await this.deps.groupBackup.start(parts[1], { previewId: parts[2], scopeDigest: parts[3] }, this.backupActor(command))
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, `Backup job started: \`${job.id}\`\nState: ${job.state}`)] },
+      }
+    }
+    if (parts[0] === 'status' && parts[1] !== undefined && parts[2] !== undefined) {
+      const job = await this.deps.groupBackup.get(parts[1], parts[2])
+      if (job === undefined) return this.notFound(command.requestId, renderId, parts[2])
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, `Backup job \`${job.id}\`\nState: ${job.state}\nFiles: ${String(job.progress.filesDone)} / ${String(job.progress.filesTotal)}${job.error === undefined ? '' : `\nError: ${job.error}`}`)] },
+      }
+    }
+    if (parts[0] === 'list' && parts[1] !== undefined) {
+      const jobs = await this.deps.groupBackup.list(parts[1])
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, jobs.length === 0 ? 'No backup jobs.' : jobs.map(job => `${job.id} · ${job.state} · ${job.snapshotId ?? 'no snapshot'}`).join('\n'))] },
+      }
+    }
+    return this.invalid(command.requestId, renderId, '/backup preview <groupId> | run <groupId> <previewId> <scopeDigest> | status <groupId> <jobId> | list <groupId>')
   }
 
   private invalid(requestId: string, renderId: string, usage: string): GatewayCommandResult {

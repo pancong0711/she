@@ -11,6 +11,7 @@ import type {
   GroupBackupSourceView,
 } from '@she/protocol'
 import { deriveBackupEncryptionKey, encryptBackupSnapshot } from './crypto.js'
+import { BackupDomainError } from './errors.js'
 import { buildBackupSnapshot, computeBackupScopeDigest } from './snapshot-builder.js'
 import type { BackupSourceInput } from './types.js'
 import { uploadEncryptedSnapshot, type RemoteBlobStore } from './uploader.js'
@@ -97,9 +98,9 @@ export class GroupBackupService {
 
   async preview(groupId: string): Promise<GroupBackupPreviewView> {
     const normalizedGroupId = groupId.trim()
-    if (normalizedGroupId === '') throw new Error('groupId must not be empty')
+    if (normalizedGroupId === '') throw new BackupDomainError('invalid_request', 'groupId must not be empty')
     const resolved = await this.options.sourceProvider.resolve(normalizedGroupId)
-    if (resolved.sources.length === 0) throw new Error('group backup scope contains no associated workspace sources')
+    if (resolved.sources.length === 0) throw new BackupDomainError('invalid_request', 'group backup scope contains no associated workspace sources')
     const scopeDigest = computeBackupScopeDigest(resolved.sources)
     return {
       previewId: previewIdOf(scopeDigest),
@@ -116,19 +117,17 @@ export class GroupBackupService {
     }
   }
 
-  async run(input: RunGroupBackupInput): Promise<GroupBackupJobView> {
+  private async prepare(input: RunGroupBackupInput): Promise<{ readonly groupId: string; readonly sources: readonly BackupSourceInput[]; readonly job: GroupBackupJobView }> {
     const groupId = input.groupId.trim()
-    if (groupId === '') throw new Error('groupId must not be empty')
+    if (groupId === '') throw new BackupDomainError('invalid_request', 'groupId must not be empty')
     const resolved = await this.options.sourceProvider.resolve(groupId)
-    if (resolved.sources.length === 0) throw new Error('group backup scope contains no associated workspace sources')
+    if (resolved.sources.length === 0) throw new BackupDomainError('invalid_request', 'group backup scope contains no associated workspace sources')
     const scopeDigest = computeBackupScopeDigest(resolved.sources)
-    if (input.scopeDigest !== scopeDigest) throw new Error('backup scope changed since preview; create a new preview')
-    if (input.previewId !== previewIdOf(scopeDigest)) throw new Error('backup previewId does not match the resolved scope')
+    if (input.scopeDigest !== scopeDigest) throw new BackupDomainError('conflict', 'backup scope changed since preview; create a new preview')
+    if (input.previewId !== previewIdOf(scopeDigest)) throw new BackupDomainError('conflict', 'backup previewId does not match the resolved scope')
     const now = this.now()
-    const jobId = this.idFactory('backup-job')
-    const snapshotId = this.idFactory('snapshot')
-    let job: GroupBackupJobView = {
-      id: jobId,
+    const job: GroupBackupJobView = {
+      id: this.idFactory('backup-job'),
       schema: 1,
       groupId,
       requestedBy: input.actor,
@@ -137,18 +136,37 @@ export class GroupBackupService {
       progress: { filesTotal: 0, filesDone: 0, bytesTotal: 0, bytesUploaded: 0 },
       createdAt: now,
     }
+    await this.options.jobs.save(job)
+    return { groupId, sources: resolved.sources, job }
+  }
+
+  /** Start a backup and return the queued job immediately for API/UI polling. */
+  async start(input: RunGroupBackupInput): Promise<GroupBackupJobView> {
+    const prepared = await this.prepare(input)
+    void this.execute(prepared.job, input.groupId.trim(), prepared.sources).catch(() => undefined)
+    return prepared.job
+  }
+
+  /** Test/synchronous convenience: run through completion and return the final job. */
+  async run(input: RunGroupBackupInput): Promise<GroupBackupJobView> {
+    const prepared = await this.prepare(input)
+    return await this.execute(prepared.job, prepared.groupId, prepared.sources)
+  }
+
+  private async execute(initialJob: GroupBackupJobView, groupId: string, sources: readonly BackupSourceInput[]): Promise<GroupBackupJobView> {
+    let job = initialJob
+    const snapshotId = this.idFactory('snapshot')
     const update = async (patch: Partial<GroupBackupJobView>): Promise<void> => {
       job = { ...job, ...patch }
       await this.options.jobs.save(job)
     }
-    await this.options.jobs.save(job)
-    const jobRoot = join(this.options.workRoot, jobId)
+    const jobRoot = join(this.options.workRoot, job.id)
     const stagingRoot = join(jobRoot, 'staging')
     const encryptedRoot = join(jobRoot, 'encrypted')
     await mkdir(jobRoot, { recursive: true, mode: 0o700 })
     try {
       await update({ state: 'capturing', startedAt: this.now() })
-      const built = await buildBackupSnapshot({ stagingRoot, groupId, snapshotId, sources: resolved.sources })
+      const built = await buildBackupSnapshot({ stagingRoot, groupId, snapshotId, sources })
       await update({
         progress: {
           filesTotal: built.manifest.files.length,
@@ -163,20 +181,20 @@ export class GroupBackupService {
       await update({ state: 'uploading' })
       const remoteRoot = await this.options.remoteRootForGroup(groupId)
       const store = await this.options.remoteStoreForGroup(groupId)
+      let latestProgress = job.progress
       await uploadEncryptedSnapshot({
         encryptedRoot,
         remoteRoot,
         snapshotId,
         store,
         onProgress: (uploadedBytes, totalBytes) => {
-          void update({
-            progress: {
-              filesTotal: built.manifest.files.length,
-              filesDone: Math.min(built.manifest.files.length, Math.floor((uploadedBytes / Math.max(1, totalBytes)) * built.manifest.files.length)),
-              bytesTotal: totalBytes,
-              bytesUploaded: uploadedBytes,
-            },
-          })
+          latestProgress = {
+            filesTotal: built.manifest.files.length,
+            filesDone: Math.min(built.manifest.files.length, Math.floor((uploadedBytes / Math.max(1, totalBytes)) * built.manifest.files.length)),
+            bytesTotal: totalBytes,
+            bytesUploaded: uploadedBytes,
+          }
+          void update({ progress: latestProgress })
         },
       })
       await update({ state: 'verifying' })

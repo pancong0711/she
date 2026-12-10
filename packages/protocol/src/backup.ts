@@ -31,6 +31,8 @@ export interface GroupBackupConnectionView {
 export interface StartGroupBackupAuthorizationRequest {
   /** Optional provider-specific redirect URI. */
   readonly redirectUri?: string
+  /** User-selected directory under /apps/RemoteSync for this group. */
+  readonly remoteRoot?: string
 }
 
 export interface StartGroupBackupAuthorizationResult {

@@ -17,6 +17,14 @@ import type {
   GatewayWelcome,
   AgentDiagnosticsView,
   StoreIntegrityReportView,
+  GroupBackupConnectionView,
+  GroupBackupJobView,
+  GroupBackupPreviewView,
+  StartGroupBackupAuthorizationRequest,
+  StartGroupBackupAuthorizationResult,
+  CompleteGroupBackupAuthorizationRequest,
+  StartGroupBackupRequest,
+  UpdateGroupBackupConnectionRequest,
   StoreTransactionStatsView,
   StoreBackupResultView,
   EventInspectorPageView,
@@ -519,6 +527,63 @@ export class SheClient {
       contentType: typeof response.headers['content-type'] === 'string' ? response.headers['content-type'] : undefined,
       contentDisposition: typeof response.headers['content-disposition'] === 'string' ? response.headers['content-disposition'] : undefined,
     }
+  }
+
+  async listGroupBackupConnections(signal?: AbortSignal): Promise<readonly GroupBackupConnectionView[]> {
+    const response = await this.requestJson<unknown>('GET', '/v1/group-backup-connections', undefined, signal)
+    return unwrapResult<readonly GroupBackupConnectionView[]>(response, 'group backup connections failed')
+  }
+
+  async getGroupBackupConnection(groupId: string, signal?: AbortSignal): Promise<GroupBackupConnectionView | undefined> {
+    const response = await this.requestJson<unknown>('GET', `/v1/agent-groups/${encodeURIComponent(groupId)}/backup/connection`, undefined, signal)
+    return unwrapResult<GroupBackupConnectionView | undefined>(response, 'group backup connection failed')
+  }
+
+  async startGroupBackupAuthorization(groupId: string, input: StartGroupBackupAuthorizationRequest = {}): Promise<StartGroupBackupAuthorizationResult> {
+    const response = await this.requestJson<unknown>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/backup/baidu/authorize/start`, input)
+    return unwrapResult<StartGroupBackupAuthorizationResult>(response, 'Baidu authorization start failed')
+  }
+
+  async completeGroupBackupAuthorization(groupId: string, input: CompleteGroupBackupAuthorizationRequest): Promise<GroupBackupConnectionView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/backup/baidu/authorize/complete`, input)
+    return unwrapResult<GroupBackupConnectionView>(response, 'Baidu authorization completion failed')
+  }
+
+  async updateGroupBackupConnection(groupId: string, input: UpdateGroupBackupConnectionRequest): Promise<GroupBackupConnectionView> {
+    const response = await this.requestJson<unknown>('PATCH', `/v1/agent-groups/${encodeURIComponent(groupId)}/backup/connection`, input)
+    return unwrapResult<GroupBackupConnectionView>(response, 'group backup connection update failed')
+  }
+
+  async disconnectGroupBackup(groupId: string): Promise<boolean> {
+    const response = await this.requestJson<unknown>('DELETE', `/v1/agent-groups/${encodeURIComponent(groupId)}/backup/connection`, undefined)
+    const value = unwrapResult<{ readonly disconnected: boolean }>(response, 'group backup disconnect failed')
+    return value.disconnected
+  }
+
+  async previewGroupBackup(groupId: string, signal?: AbortSignal): Promise<GroupBackupPreviewView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/backups/preview`, {}, signal)
+    return unwrapResult<GroupBackupPreviewView>(response, 'group backup preview failed')
+  }
+
+  async startGroupBackup(groupId: string, input: StartGroupBackupRequest, channel: 'pwa' | 'cli' | 'feishu' | 'dingtalk' | 'api' | 'agent' = 'cli'): Promise<GroupBackupJobView> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/agent-groups/${encodeURIComponent(groupId)}/backups`,
+      input,
+      undefined,
+      { 'x-she-backup-channel': channel },
+    )
+    return unwrapResult<GroupBackupJobView>(response, 'group backup start failed')
+  }
+
+  async listGroupBackupJobs(groupId: string, signal?: AbortSignal): Promise<readonly GroupBackupJobView[]> {
+    const response = await this.requestJson<unknown>('GET', `/v1/agent-groups/${encodeURIComponent(groupId)}/backups`, undefined, signal)
+    return unwrapResult<readonly GroupBackupJobView[]>(response, 'group backup jobs failed')
+  }
+
+  async getGroupBackupJob(groupId: string, jobId: string, signal?: AbortSignal): Promise<GroupBackupJobView | undefined> {
+    const response = await this.requestJson<unknown>('GET', `/v1/agent-groups/${encodeURIComponent(groupId)}/backups/${encodeURIComponent(jobId)}`, undefined, signal)
+    return unwrapResult<GroupBackupJobView | undefined>(response, 'group backup job failed')
   }
 
   async storeIntegrity(signal?: AbortSignal): Promise<StoreIntegrityReportView> {

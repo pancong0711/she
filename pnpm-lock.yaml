@@ -59,6 +59,12 @@ importers:
       '@she/agent-sdk':
         specifier: workspace:*
         version: link:../../packages/agent-sdk
+      '@she/backup':
+        specifier: workspace:*
+        version: link:../../packages/backup
+      '@she/baidu-pcs':
+        specifier: workspace:*
+        version: link:../../packages/baidu-pcs
       '@she/client':
         specifier: workspace:*
         version: link:../../packages/client
@@ -186,13 +192,13 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
-  packages/baidu-pcs: {}
-
   packages/backup:
     dependencies:
       '@she/protocol':
         specifier: workspace:*
         version: link:../protocol
+
+  packages/baidu-pcs: {}
 
   packages/cli:
     dependencies:

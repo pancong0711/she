@@ -6,6 +6,7 @@ import type {
   TaskDetailView,
 } from './management.js'
 import type { GatewayTaskSnapshot } from './gateway.js'
+import type { GroupBackupJobView, GroupBackupPreviewView } from './backup.js'
 
 export type TeamToolName =
   | 'team_context'
@@ -19,6 +20,10 @@ export type TeamToolName =
   | 'team_read_result'
   | 'team_cancel_child_task'
   | 'team_send_federated_message'
+  | 'team_backup_preview'
+  | 'team_backup_run'
+  | 'team_backup_status'
+  | 'team_backup_list'
 
 export type TeamToolRole = 'secretary' | 'worker'
 
@@ -180,3 +185,28 @@ export interface TeamToolSendFederatedMessageInput {
 export interface TeamToolSendFederatedMessageResult {
   readonly message: CommunicationMessageView
 }
+
+
+export interface TeamToolBackupPreviewInput {
+  readonly teamId?: string
+}
+
+export interface TeamToolBackupRunInput {
+  readonly teamId?: string
+  readonly previewId: string
+  readonly scopeDigest: string
+}
+
+export interface TeamToolBackupJobInput {
+  readonly teamId?: string
+  readonly jobId: string
+}
+
+export interface TeamToolBackupListInput {
+  readonly teamId?: string
+}
+
+export type TeamToolBackupPreviewResult = GroupBackupPreviewView
+export type TeamToolBackupRunResult = GroupBackupJobView
+export type TeamToolBackupJobResult = GroupBackupJobView
+export type TeamToolBackupListResult = readonly GroupBackupJobView[]

@@ -40,6 +40,14 @@ import type {
   TeamToolSendMessageResult,
   TeamToolTaskInput,
   TeamToolTaskResultView,
+  TeamToolBackupPreviewInput,
+  TeamToolBackupRunInput,
+  TeamToolBackupJobInput,
+  TeamToolBackupListInput,
+  TeamToolBackupPreviewResult,
+  TeamToolBackupRunResult,
+  TeamToolBackupJobResult,
+  TeamToolBackupListResult,
 } from '@she/protocol'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import type { CoordinationService } from './coordination-service.js'
@@ -53,6 +61,13 @@ export interface TeamToolLimits {
   readonly maxMessagesPerMinute?: number
   readonly maxTextBytes?: number
   readonly maxWorkers?: number
+}
+
+export interface TeamToolGroupBackupHandlers {
+  preview(groupId: string, actor: { readonly kind: 'agent'; readonly id: string; readonly channel: 'agent' }): Promise<TeamToolBackupPreviewResult>
+  start(groupId: string, input: { readonly previewId: string; readonly scopeDigest: string }, actor: { readonly kind: 'agent'; readonly id: string; readonly channel: 'agent' }): Promise<TeamToolBackupRunResult>
+  list(groupId: string): Promise<TeamToolBackupListResult>
+  get(groupId: string, jobId: string): Promise<TeamToolBackupJobResult | undefined>
 }
 
 export interface TeamToolServiceDeps {
@@ -70,6 +85,7 @@ export interface TeamToolServiceDeps {
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly limits?: TeamToolLimits
+  readonly groupBackup?: TeamToolGroupBackupHandlers
 }
 
 interface TeamMembership {
@@ -180,6 +196,10 @@ export class TeamToolService {
     if (name === 'team_read_result') return await this.readResult(actor, this.parseTaskInput(input))
     if (name === 'team_cancel_child_task') return await this.cancelChildTask(actor, this.parseCancelTask(input))
     if (name === 'team_send_federated_message') return await this.sendFederatedMessage(actor, this.parseFederatedSend(input))
+    if (name === 'team_backup_preview') return await this.previewBackup(actor, this.parseBackupPreview(input))
+    if (name === 'team_backup_run') return await this.runBackup(actor, this.parseBackupRun(input))
+    if (name === 'team_backup_status') return await this.getBackupJob(actor, this.parseBackupJob(input))
+    if (name === 'team_backup_list') return await this.listBackups(actor, this.parseBackupList(input))
     throw new TopicManagementError('invalid_request', `unknown team tool: ${name}`)
   }
 
@@ -270,6 +290,33 @@ export class TeamToolService {
     }
   }
 
+  private parseBackupPreview(input: unknown): TeamToolBackupPreviewInput {
+    const raw = input === undefined || input === null ? {} : record(input, 'input')
+    return { ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }) }
+  }
+
+  private parseBackupRun(input: unknown): TeamToolBackupRunInput {
+    const raw = record(input, 'input')
+    return {
+      ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }),
+      previewId: text(raw.previewId, 'previewId'),
+      scopeDigest: text(raw.scopeDigest, 'scopeDigest'),
+    }
+  }
+
+  private parseBackupJob(input: unknown): TeamToolBackupJobInput {
+    const raw = record(input, 'input')
+    return {
+      ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }),
+      jobId: text(raw.jobId, 'jobId'),
+    }
+  }
+
+  private parseBackupList(input: unknown): TeamToolBackupListInput {
+    const raw = input === undefined || input === null ? {} : record(input, 'input')
+    return { ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }) }
+  }
+
   private parseTaskInput(input: unknown): TeamToolTaskInput {
     return { taskId: text(record(input, 'input').taskId, 'taskId') }
   }
@@ -300,7 +347,7 @@ export class TeamToolService {
         ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
         memberCount: membership.members.length,
         allowedActions: membership.actorRole === 'secretary'
-          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message']
+          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list']
           : ['send_to_secretary', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
         federationPeers: this.deps.federation === undefined
           ? []
@@ -563,6 +610,38 @@ export class TeamToolService {
       throw new TopicManagementError('conflict', 'worker can only read its own delegated tasks')
     }
     return task
+  }
+
+  async previewBackup(actor: TeamToolActorContext, input: TeamToolBackupPreviewInput): Promise<TeamToolBackupPreviewResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    const membership = await this.membership(actor, teamId)
+    if (membership.actorRole !== 'secretary') throw new TopicManagementError('conflict', 'only the current leader/secretary can preview group backup')
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    return await this.deps.groupBackup.preview(teamId, { kind: 'agent', id: actor.agentId, channel: 'agent' })
+  }
+
+  async runBackup(actor: TeamToolActorContext, input: TeamToolBackupRunInput): Promise<TeamToolBackupRunResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    const membership = await this.membership(actor, teamId)
+    if (membership.actorRole !== 'secretary') throw new TopicManagementError('conflict', 'only the current leader/secretary can start group backup')
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    return await this.deps.groupBackup.start(teamId, { previewId: input.previewId, scopeDigest: input.scopeDigest }, { kind: 'agent', id: actor.agentId, channel: 'agent' })
+  }
+
+  async getBackupJob(actor: TeamToolActorContext, input: TeamToolBackupJobInput): Promise<TeamToolBackupJobResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    await this.membership(actor, teamId)
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    const job = await this.deps.groupBackup.get(teamId, input.jobId)
+    if (job === undefined) throw new TopicManagementError('not_found', `backup job not found: ${input.jobId}`)
+    return job
+  }
+
+  async listBackups(actor: TeamToolActorContext, input: TeamToolBackupListInput): Promise<TeamToolBackupListResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    await this.membership(actor, teamId)
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    return await this.deps.groupBackup.list(teamId)
   }
 
   async sendFederatedMessage(

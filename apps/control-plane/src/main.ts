@@ -36,6 +36,7 @@ import { migrateLegacyTeamLeadGrants } from './legacy-flat-team-migration.js'
 import { CommunicationService } from './communication-service.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
+import { createGroupBackupRuntime } from './group-backup-runtime.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
 import { DeferredCommunicationWorker } from './deferred-communication-worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
@@ -53,6 +54,9 @@ export interface ControlPlaneConfig {
   readonly brokerSocketPath: string
   readonly brokerTokenFile: string
   readonly workspacePath: string
+  readonly sandboxRoot: string
+  readonly groupBackupDatabasePath: string
+  readonly groupBackupWorkRoot: string
   readonly secretaryRoutesPath: string
   readonly connectorsPath: string
   readonly workerPollIntervalMs: number
@@ -145,6 +149,9 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     brokerTokenFile: env.SHE_BROKER_TOKEN_FILE?.trim() || join(configHome, 'broker-token'),
     workspacePath: env.SHE_WORKSPACE_PATH?.trim()
       || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
+    sandboxRoot: env.SHE_SANDBOX_ROOT?.trim() || join(sheHome, 'sandboxes'),
+    groupBackupDatabasePath: env.SHE_GROUP_BACKUP_DB_PATH?.trim() || join(stateHome, 'group-backups.db'),
+    groupBackupWorkRoot: env.SHE_GROUP_BACKUP_WORK_ROOT?.trim() || join(stateHome, 'group-backup-staging'),
     secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),
     connectorsPath: env.SHE_CONNECTORS_FILE?.trim() || join(configHome, 'connectors.json'),
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
@@ -485,6 +492,19 @@ async function main(): Promise<void> {
       workspace: await inspectWorkspace(workspacePath),
     }
   }
+  const groupBackupRuntime = createGroupBackupRuntime({
+    env: process.env,
+    databasePath: config.groupBackupDatabasePath,
+    workRoot: config.groupBackupWorkRoot,
+    sandboxRoot: config.sandboxRoot,
+    hostWorkspacePath: workspacePath,
+    credentials: credentialStore,
+    listMembers: groupId => store.agentGroups.listMembers(groupId),
+    listTasks: () => store.tasks.listAll(),
+    getAgent: agentId => agentRuntime.get(agentId),
+    listSandboxes: () => brokerClient.list(),
+    groupExists: groupId => store.agentGroups.get(groupId).then(group => group !== undefined),
+  })
   const topicQuery = new TopicQueryService({
     topics: store.topics,
     tasks: store.tasks,
@@ -776,6 +796,12 @@ async function main(): Promise<void> {
         topicId: route.topicId,
         ...(route.activeAgentSessionId === undefined ? {} : { sessionId: route.activeAgentSessionId }),
       }
+    },
+    groupBackup: {
+      preview: groupId => groupBackupRuntime.handlers.preview(groupId),
+      start: (groupId, input, actor) => groupBackupRuntime.handlers.startBackup(groupId, input, actor),
+      list: async groupId => await groupBackupRuntime.handlers.listJobs(groupId),
+      get: async (groupId, jobId) => await groupBackupRuntime.handlers.getJob(groupId, jobId),
     },
     rememberCommandTask: async (command, result) => {
       if (result.agentId === undefined || result.agentId.trim() === '') return
@@ -1127,6 +1153,7 @@ async function main(): Promise<void> {
       send: input => federationService.send(input),
     },
     agentGroups: agentGroupHandlers,
+    groupBackups: groupBackupRuntime.handlers,
     workerData: {
       listLeases: () => workerDataLifecycle.list(),
       reapLease: (id: string) => workerDataLifecycle.reapLeaseById(id),
@@ -1199,6 +1226,7 @@ async function main(): Promise<void> {
     await worker?.stop()
     await workerDataLifecycle.stop()
     await modelProxy?.close()
+    groupBackupRuntime.close()
     await server.close()
     store.close()
     process.exit(0)

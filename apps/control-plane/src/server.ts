@@ -74,6 +74,7 @@ import { jsonWrite, resultErr, resultOk } from './http/respond.js'
 import { handleAdminRoutes } from './routes/admin.js'
 import { handleAgentRoutes } from './routes/agents.js'
 import { handleAgentGroupRoutes, type AgentGroupRouteHandlers } from './routes/agent-groups.js'
+import { handleGroupBackupRoutes, type GroupBackupRouteHandlers } from './routes/group-backups.js'
 import { handleWorkerDataRoutes, type WorkerDataRouteHandlers } from './routes/worker-data.js'
 import { handleArtifactRoutes } from './routes/artifacts.js'
 import { handleEventInspectorRoutes } from './routes/events.js'
@@ -162,6 +163,7 @@ export interface ControlPlaneServerOptions {
   readonly conversationRoutes?: ConversationRouteHandlers
   readonly teamLeadGrants?: TeamLeadGrantRouteHandlers
   readonly agentGroups?: AgentGroupRouteHandlers
+  readonly groupBackups?: GroupBackupRouteHandlers
   readonly workerData?: WorkerDataRouteHandlers
   readonly secretaryRoutes?: SecretaryRouteHandlers
   readonly connectors?: ConnectorRouteHandlers
@@ -449,6 +451,7 @@ export class ControlPlaneServer {
   private readonly conversationRoutes: ConversationRouteHandlers | undefined
   private readonly teamLeadGrants: TeamLeadGrantRouteHandlers | undefined
   private readonly agentGroups: AgentGroupRouteHandlers | undefined
+  private readonly groupBackups: GroupBackupRouteHandlers | undefined
   private readonly workerData: WorkerDataRouteHandlers | undefined
   private readonly secretaryRoutes: SecretaryRouteHandlers | undefined
   private readonly connectors: ConnectorRouteHandlers | undefined
@@ -494,6 +497,7 @@ export class ControlPlaneServer {
     this.conversationRoutes = options.conversationRoutes
     this.teamLeadGrants = options.teamLeadGrants
     this.agentGroups = options.agentGroups
+    this.groupBackups = options.groupBackups
     this.workerData = options.workerData
     this.secretaryRoutes = options.secretaryRoutes
     this.connectors = options.connectors
@@ -585,6 +589,7 @@ export class ControlPlaneServer {
         readJson: () => this.readJson(request),
       }
       if (await handleTopicRoutes(routeContext, this.topics)) return
+      if (await handleGroupBackupRoutes(routeContext, this.groupBackups)) return
       if (await handleAgentGroupRoutes(routeContext, this.agentGroups)) return
       if (await handleWorkerDataRoutes(routeContext, this.workerData)) return
       if (await handleSecretaryRouteRoutes(routeContext, this.secretaryRoutes)) return

@@ -7,3 +7,13 @@ export class BackupSnapshotError extends Error {
     this.code = code
   }
 }
+
+export class BackupDomainError extends Error {
+  readonly code: 'invalid_request' | 'not_found' | 'conflict' | 'forbidden' | 'unavailable'
+
+  constructor(code: BackupDomainError['code'], message: string) {
+    super(message)
+    this.name = 'BackupDomainError'
+    this.code = code
+  }
+}

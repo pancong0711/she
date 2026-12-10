@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { SandboxBrokerClient, SheClient, SheClientError } from '@she/client'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import type { AgentInstanceView, AgentSessionView, ConversationBindingView, CreateScheduleRequest, ScheduleRunView, ScheduleTriggerView, SandboxView, ScheduleView, TopicConcurrencyPolicyView, TopicSummaryView } from '@she/protocol'
+import { runBackupCommand } from './backup-command.js'
 
 interface CliOptions {
   readonly json: boolean
@@ -58,6 +59,13 @@ interface CliOptions {
   readonly effort?: string
   readonly clear?: boolean
   readonly offset?: string
+  readonly group?: string
+  readonly root?: string
+  readonly state?: string
+  readonly code?: string
+  readonly previewId?: string
+  readonly scopeDigest?: string
+  readonly job?: string
 }
 
 function expandHome(path: string): string {
@@ -142,6 +150,13 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     effort?: string
     clear?: boolean
     offset?: string
+    group?: string
+    root?: string
+    state?: string
+    code?: string
+    previewId?: string
+    scopeDigest?: string
+    job?: string
   } = { json: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -200,6 +215,13 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--variant') { options.variant = value(); continue }
     if (arg === '--effort') { options.effort = value(); continue }
     if (arg === '--offset') { options.offset = value(); continue }
+    if (arg === '--group') { options.group = value(); continue }
+    if (arg === '--root') { options.root = value(); continue }
+    if (arg === '--state') { options.state = value(); continue }
+    if (arg === '--code') { options.code = value(); continue }
+    if (arg === '--preview-id') { options.previewId = value(); continue }
+    if (arg === '--scope-digest') { options.scopeDigest = value(); continue }
+    if (arg === '--job') { options.job = value(); continue }
     args.push(arg)
   }
   return { args, options }
@@ -433,6 +455,11 @@ async function main(): Promise<void> {
   const broker = new SandboxBrokerClient({ socketPath: brokerSocket, ...(brokerToken === undefined ? {} : { token: brokerToken }) })
   const command = args.slice(0, 2).join(' ')
   try {
+    const backupResult = await runBackupCommand(client, args, options)
+    if (backupResult !== undefined) {
+      output(options, backupResult.command, backupResult.data)
+      return
+    }
     if (args[0] === 'credential') {
       await credentialCommand(args, options)
       return

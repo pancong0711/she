@@ -31,7 +31,9 @@
     "@she/agent-qoder": "workspace:*",
     "@she/credential-store": "workspace:*",
     "@she/model-proxy": "workspace:*",
-    "@she/agent-runtime": "workspace:*"
+    "@she/agent-runtime": "workspace:*",
+    "@she/backup": "workspace:*",
+    "@she/baidu-pcs": "workspace:*"
   },
   "bin": {
     "she-control-plane": "./dist/main.js"
