@@ -57,6 +57,7 @@ type ApprovalStatusView =
 - `risk`；
 - `requestedBy: ApprovalPrincipalView`；
 - `requestedAt` / `expiresAt?`；
+- 可选 `context: { taskId?, topicId?, teamGroupId? }`，用于 Approvals inbox、Leader 路由和按任务过滤；
 - canonical `options`，只依赖 `effect + scope`，不依赖上游 label；
 - 领域 `payload`；
 - 可选 `policy`。
@@ -85,6 +86,8 @@ interface TaskExecutionApprovalPayloadView {
 `payload` 只承载审批展示和关联所需的摘要，不承载完整 Proposal 正文。canonical 的 plan version/digest 必须放在 `subject.version` / `subject.digest`。Proposal 正文仍由任务线保存，Approval Kernel 不应读取或修改它。
 
 任务线已在 `packages/protocol/tests/work-approval.spec.ts` 中直接读取审批线的 `packages/approval/fixtures/approval-task-execution.json` 和 `approval-permission-high-user.json`，验证 wire 类型可以无损承载其关键字段。
+
+权限请求的 `requestedBy` 必须是 runtime/system/agent，例如 `{ kind: 'system', id: 'qwen-code-0' }`；`policy` 只用于 `request.policy` 的策略评估结果。
 
 ### 3.4 PermissionApprovalPayloadView
 
@@ -231,11 +234,17 @@ interface GatewayArtifactRef {
 - `agent-run-without-work-task`；
 - `proposal-progress`。
 
-## 7. 兼容性
+## 7. 兼容性与 Gateway 映射
 
 - 新增文件，不删除或重命名现有 protocol 类型；
 - `SessionMessageView.role` 只增加新成员，`approval` 为可选字段；
-- 现有 `GatewayApprovalRequestedEvent` 保持可用，下一步才增加映射；
+- 现有 `GatewayApprovalRequestedEvent` 保持可用，并 additive 增加：
+  - `approvalKind?: 'permission' | 'task_execution'`；
+  - `approval?: AnyApprovalView`；
+  - `interactionId` 作为 `approval.request.approvalId` 兼容别名。
+- 新增 `approval.resolved` gateway task event：
+  - 至少包含 `approvalId`、`approvalKind`、`decision`、`resolvedBy`、`resolvedAt`；
+  - 可选携带完整 `approval` view。
 - 所有新增字段为 additive，旧连接器可忽略未知字段；
 - 不改 `packages/approval` 的 Kernel 类型，避免循环依赖。
 
@@ -256,3 +265,23 @@ interface GatewayArtifactRef {
 - PWA 渲染；
 - TaskRunner 的 AgentRun/WorkTask 拆分；
 - 持久化与迁移。
+
+
+## 10. 运行时 invariant
+
+TypeScript 泛型不能保证 `kind / subject / payload / options / resolution` 一致，因此 wire v0 在跨域投影前必须经过审批线 validator：
+
+```text
+validateApprovalRequest
+validateApprovalRecordForWire
+assertApprovalRequestWireCompatible
+assertApprovalRecordWireCompatible
+```
+
+任务线已新增 `packages/control/tests/approval-wire-contract.spec.ts`，验证：
+
+- permission：`subject.version === payload.requestHash`；
+- task_execution：`subject.version === "plan-v<N>"`，`subject.digest` 必填，payload 副本存在时必须一致；
+- options 至少包含 approve 与 reject/cancel，optionId 唯一；
+- pending 不得有 resolution；approved/denied 必须匹配对应 option；
+- context 可携带 taskId/topicId/teamGroupId。

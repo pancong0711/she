@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   APPROVAL_WIRE_FIXTURES,
+  GATEWAY_V1_FIXTURES,
   WORK_WIRE_FIXTURES,
   type ApprovalRequestView,
   type ApprovalView,
@@ -130,5 +131,61 @@ describe('approval-line fixture compatibility', () => {
     expect(request.payload.permissionId).toBe('perm-high-1')
     expect(request.payload.requestHash).toBe('hash-high-1')
     expect(request.payload.action.kind).toBe('network')
+  })
+})
+
+
+describe('approval wire runtime invariants', () => {
+  it('keeps canonical subject and payload identifiers in sync', () => {
+    const task = APPROVAL_WIRE_FIXTURES.taskExecution
+    expect(task.request.subject.id).toBe(task.request.payload.proposalId)
+    expect(task.request.subject.version).toBe(`plan-v${String(task.request.payload.planVersion)}`)
+    expect(task.request.subject.digest).toBe(task.request.payload.planDigest)
+
+    const permission = APPROVAL_WIRE_FIXTURES.permissionHighRisk
+    expect(permission.request.subject.kind).toBe('permission')
+    expect(permission.request.subject.id).toBe(permission.request.payload.permissionId)
+    expect(permission.request.subject.version).toBe(permission.request.payload.requestHash)
+    expect(permission.request.requestedBy).toEqual({ kind: 'system', id: 'qwen-code-0' })
+    expect(permission.request.policy?.decision).toBe('ask')
+  })
+
+  it('carries optional routing context for approvals inbox filtering', () => {
+    expect(APPROVAL_WIRE_FIXTURES.taskExecution.request.context).toEqual({ topicId: 'topic-fixture-1' })
+    expect(APPROVAL_WIRE_FIXTURES.permissionHighRisk.request.context).toEqual({
+      taskId: 'worktask-fixture-1',
+      topicId: 'topic-fixture-1',
+    })
+  })
+
+  it('keeps approval option ids unique and includes approve plus reject/cancel semantics', () => {
+    for (const approval of Object.values(APPROVAL_WIRE_FIXTURES)) {
+      const options = approval.request.options
+      expect(new Set(options.map(option => option.optionId)).size).toBe(options.length)
+      expect(options.some(option => option.effect === 'approve')).toBe(true)
+      expect(options.some(option => option.effect === 'reject' || option.effect === 'cancel')).toBe(true)
+    }
+  })
+})
+
+
+describe('gateway approval mapping compatibility', () => {
+  it('keeps the legacy interactionId alias while carrying the structured approval', () => {
+    const event = GATEWAY_V1_FIXTURES.approvalEvent
+    expect(event.type).toBe('approval.requested')
+    expect(event.approvalKind).toBe('permission')
+    expect(event.approval?.request.approvalId).toBe(event.interactionId)
+    expect(event.approval?.request.kind).toBe('permission')
+  })
+
+  it('exposes approval.resolved as a structured task event', () => {
+    const event = GATEWAY_V1_FIXTURES.approvalResolvedEvent
+    expect(event).toMatchObject({
+      type: 'approval.resolved',
+      approvalKind: 'permission',
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'user-fixture' },
+      approval: { status: 'approved' },
+    })
   })
 })
