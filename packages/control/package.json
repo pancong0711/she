@@ -18,8 +18,9 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@she/protocol": "workspace:*",
+    "@she/agent-sdk": "workspace:*",
+    "@she/approval": "workspace:*",
     "@she/core": "workspace:*",
-    "@she/agent-sdk": "workspace:*"
+    "@she/protocol": "workspace:*"
   }
 }

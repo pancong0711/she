@@ -211,6 +211,9 @@ importers:
       '@she/agent-sdk':
         specifier: workspace:*
         version: link:../agent-sdk
+      '@she/approval':
+        specifier: workspace:*
+        version: link:../approval
       '@she/core':
         specifier: workspace:*
         version: link:../core
