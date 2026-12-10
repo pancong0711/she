@@ -4,6 +4,7 @@
 > Date: 2026-12-09
 > Companion: `0.8.15-dev.1`
 > Core: `0.4.12-dev.1`
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成 SHA-256 复核。
 
 ## 为什么单独发新版
 
@@ -41,6 +42,35 @@
   - prompt 正常产生非空文本和任务报告；
   - Docker E2E 强制检查 text-delta。
 - Pages 部署保持 stable launcher 固定，不再被 dev launcher 覆盖。
+
+## Release assets
+
+```text
+Build ID: 20261210083019
+Release commit: cd4b12cc88b74d84aed5d1047b66e83a3c1f117f
+
+she-core-0.4.12-dev.1.tar.gz
+sha256: 865e0aa6692c7f89323f1cb07e1b9b6a116ab4a7dd3497ddaeb48f99b1a82862
+bytes: 275531
+
+she-companion-0.8.15-dev.1.tar.gz
+sha256: 72906af05e0d1774379072f799fac14ca40d2cba9dc2da114e9ef760a15372ab
+bytes: 945584
+
+she-launcher.mjs
+sha256: ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef
+
+runtime-image-manifest.json
+sha256: c63889de27702389b1b417e3676810dbbbe0c57b8f4cec206188256d1b68d8c7
+```
+
+Qwen Code 0 worker image：
+
+```text
+image: she-qwen-code0-worker:0.1.0
+imageId: sha256:8b9a7fa2797e0200180e783b9b1902697c23dce44b17773916c92798a60f054f
+port: 4102
+```
 
 ## 升级说明
 
