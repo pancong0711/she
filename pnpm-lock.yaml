@@ -186,6 +186,8 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
+  packages/baidu-pcs: {}
+
   packages/cli:
     dependencies:
       '@she/client':
