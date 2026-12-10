@@ -46,6 +46,7 @@ packages/approval/
 │  ├─ file-store.ts  # atomic file-backed ApprovalStore
 │  ├─ service.ts     # ApprovalService facade
 │  ├─ qwen-runtime.ts# Qwen permission reply HTTP transport
+│  ├─ qwen-bridge.ts # session-aware Qwen coordinator bridge
 │  └─ index.ts
 ├─ fixtures/
 │  ├─ permission-policy-cases.json
@@ -61,6 +62,7 @@ packages/approval/
    ├─ wire.spec.ts
    ├─ store-service.spec.ts
    ├─ qwen-runtime.spec.ts
+   ├─ qwen-bridge.spec.ts
    └─ contract.spec.ts
 ```
 
@@ -288,7 +290,19 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 它只负责传输，不决定 allow/deny；策略与状态仍由 coordinator/kernel 决定。
 
-### 5.9 尚未接入 adapter 的原因
+### 5.9 QwenPermissionApprovalBridge
+
+新增 session-aware bridge：
+
+- `handlePermission(input, { runtimeSessionId, agentId, agentSessionId, taskId?, topicId?, teamGroupId? })`；
+- `resolvePending({ runtimeSessionId, approvalId, decision, resolvedBy, optionId?, reason? })`；
+- 按 runtimeSessionId 缓存 coordinator；
+- 自动审批和 pending 审批都通过同一个 QwenPermissionRuntime 回传；
+- `clearSession` 释放 session 级缓存。
+
+该 bridge 是后续 adapter 接入的边界，不直接修改 Qwen adapter 文件。
+
+### 5.10 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -337,8 +351,8 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 112 files / 567 tests
-packages/approval tests        ✓ 10 files / 52 tests
+./node_modules/.bin/vitest run ✓ 113 files / 570 tests
+packages/approval tests        ✓ 11 files / 55 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。
