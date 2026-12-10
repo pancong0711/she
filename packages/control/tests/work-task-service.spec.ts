@@ -69,6 +69,8 @@ describe('WorkTaskService', () => {
   it('records execution status and result-list projection fields', async () => {
     const { service, workTasks } = setup()
     await service.materializeFromProposal(proposal(), { workTaskIds: ['worktask-result'] })
+    const queued = await service.markExecutionSubmitted('worktask-result', 'agent-task-1')
+    expect(queued).toMatchObject({ status: 'queued', executionTaskId: 'agent-task-1' })
     const updated = await service.recordResult('worktask-result', {
       status: 'succeeded',
       resultSummary: 'Login fixed',

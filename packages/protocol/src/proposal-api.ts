@@ -1,6 +1,7 @@
 /** HTTP/CLI API contracts for TaskProposal design and execution approval. */
 
 import type { AnyApprovalView } from './approval.js'
+import type { SubmitTaskResponse } from './management.js'
 import type {
   ProposalAcceptanceCriterionView,
   ProposalBudgetView,
@@ -77,4 +78,16 @@ export interface CreateWorkTasksFromProposalRequest {
 export interface WorkTaskMaterializationView {
   readonly tasks: readonly WorkTaskView[]
   readonly links: readonly ProposalTaskLinkView[]
+}
+
+export interface ExecuteWorkTaskRequest {
+  readonly request?: string
+  readonly agentId?: string
+  readonly sessionMode?: 'new' | 'reuse' | 'resume'
+  readonly idempotencyKey?: string
+}
+
+export interface ExecuteWorkTaskResponse {
+  readonly task: WorkTaskView
+  readonly execution: SubmitTaskResponse
 }

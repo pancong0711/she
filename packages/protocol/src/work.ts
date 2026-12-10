@@ -128,6 +128,8 @@ export interface WorkTaskView {
   readonly createdFromSessionId?: string
   readonly createdFromTurnIds: readonly string[]
   readonly approvedPlanVersion: number
+  /** Agent Task currently executing this WorkTask commitment. */
+  readonly executionTaskId?: string
   readonly proposalLinks?: readonly ProposalTaskLinkView[]
   readonly resultSummary?: string
   readonly artifactCount?: number

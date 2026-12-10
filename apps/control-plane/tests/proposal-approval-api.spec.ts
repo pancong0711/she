@@ -146,6 +146,7 @@ async function harness() {
         const task = await workTaskService.recordResult(taskId, input)
         return workTaskView(task, await linkStore.listByTask(taskId))
       },
+      execute: async () => { throw Object.assign(new Error('not used in this test'), { code: 'invalid_request' }) },
     },
     approvals: {
       resolvePrincipal,

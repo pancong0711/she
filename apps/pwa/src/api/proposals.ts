@@ -1,6 +1,13 @@
 /** TaskProposal management API for the PWA. */
 
-import type { TaskProposalView, WorkTaskResultItemView, WorkTaskStatusView, WorkTaskView } from '@she/protocol'
+import type {
+  ExecuteWorkTaskRequest,
+  ExecuteWorkTaskResponse,
+  TaskProposalView,
+  WorkTaskResultItemView,
+  WorkTaskStatusView,
+  WorkTaskView,
+} from '@she/protocol'
 import { getResult, mutateResult } from './http.js'
 
 export async function loadProposal(proposalId: string, signal?: AbortSignal): Promise<TaskProposalView> {
@@ -10,6 +17,13 @@ export async function loadProposal(proposalId: string, signal?: AbortSignal): Pr
 /** Retry the durable WorkTask materialization intent of an approved proposal. */
 export async function retryProposalMaterialization(proposalId: string): Promise<TaskProposalView> {
   return await mutateResult<TaskProposalView>('POST', `/v1/proposals/${encodeURIComponent(proposalId)}/materialize`)
+}
+
+export async function executeWorkTask(
+  taskId: string,
+  input: ExecuteWorkTaskRequest = {},
+): Promise<ExecuteWorkTaskResponse> {
+  return await mutateResult<ExecuteWorkTaskResponse>('POST', `/v1/work-tasks/${encodeURIComponent(taskId)}/execute`, input)
 }
 
 export interface WorkTaskResultQuery {

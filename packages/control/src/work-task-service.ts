@@ -65,6 +65,25 @@ const WORK_TASK_STATUSES = new Set<WorkTaskStatus>([
 export class WorkTaskService {
   constructor(private readonly options: WorkTaskServiceOptions) {}
 
+  /** Link a WorkTask to the Agent Task submitted for execution. */
+  async markExecutionSubmitted(taskId: string, executionTaskId: string): Promise<WorkTask> {
+    const id = requiredText(taskId, 'taskId')
+    const executionId = requiredText(executionTaskId, 'executionTaskId')
+    const current = await this.options.workTasks.get(id)
+    if (current === undefined) throw new WorkTaskServiceError('invalid_request', `WorkTask not found: ${id}`)
+    if (current.status !== 'approved' && current.status !== 'queued' && current.status !== 'needs_attention') {
+      throw new WorkTaskServiceError('conflict', `WorkTask ${id} cannot execute from status ${current.status}`)
+    }
+    const next: WorkTask = {
+      ...current,
+      status: 'queued',
+      executionTaskId: executionId,
+      updatedAt: this.options.clock.now(),
+    }
+    await this.options.workTasks.save(next)
+    return next
+  }
+
   /** Persist execution status/summary fields projected by the result-list read model. */
   async recordResult(taskId: string, input: RecordWorkTaskResultInput): Promise<WorkTask> {
     const id = requiredText(taskId, 'taskId')

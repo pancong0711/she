@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import {
+  executeWorkTask,
   loadTopics,
   loadWorkTaskResults,
   type TopicSummaryView,
@@ -15,6 +16,7 @@ const query = ref('')
 const includeChildTasks = ref(false)
 const results = ref<readonly WorkTaskResultItemView[]>([])
 const loading = ref(false)
+const executingId = ref('')
 const error = ref('')
 
 const selectedTopic = computed(() => topics.value.find(topic => topic.id === topicId.value))
@@ -47,6 +49,19 @@ async function refresh(): Promise<void> {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     loading.value = false
+  }
+}
+
+async function execute(item: WorkTaskResultItemView): Promise<void> {
+  executingId.value = item.task.taskId
+  error.value = ''
+  try {
+    await executeWorkTask(item.task.taskId)
+    await refresh()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    executingId.value = ''
   }
 }
 
@@ -124,8 +139,14 @@ onMounted(async () => {
           <span>Plan v{{ item.task.approvedPlanVersion }}</span>
           <span>{{ proposalProgressText(item) }}</span>
           <span v-if="item.task.artifactCount !== undefined">Artifacts：{{ item.task.artifactCount }}</span>
+          <span v-if="item.task.executionTaskId">Agent Task：{{ item.task.executionTaskId }}</span>
         </div>
         <p v-if="item.task.resultSummary" class="result-summary">{{ item.task.resultSummary }}</p>
+        <div v-if="item.task.status === 'approved' || item.task.status === 'needs_attention'" class="result-actions">
+          <button class="primary" :disabled="executingId !== ''" @click="execute(item)">
+            {{ executingId === item.task.taskId ? '提交执行中…' : '执行 WorkTask' }}
+          </button>
+        </div>
         <div v-if="item.task.proposalLinks?.length" class="proposal-links">
           <span v-for="link in item.task.proposalLinks" :key="`${link.proposalId}:${link.role}`" class="link-pill">
             {{ link.proposalId }} · {{ link.role }}
@@ -149,6 +170,7 @@ onMounted(async () => {
 .result-head h3 { margin: 2px 0 0; }
 .work-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12px; }
 .result-summary { margin: 0; white-space: pre-wrap; }
+.result-actions { display: flex; gap: 8px; }
 .proposal-links { display: flex; flex-wrap: wrap; gap: 6px; }
 .link-pill { border: 1px solid var(--border); border-radius: 999px; padding: 3px 8px; font-size: 11px; color: var(--muted); }
 .work-status-approved { color: #22c55e; }

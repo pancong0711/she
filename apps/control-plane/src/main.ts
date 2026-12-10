@@ -469,6 +469,7 @@ async function main(): Promise<void> {
     // not depend on it yet.
     listAgentRuns: async () => [],
   })
+  let taskSubmissionForWorkTask: TaskSubmissionService | undefined
   const workTaskHandlers = {
     listWorkTaskResults: async (query: {
       readonly topicId: string
@@ -487,6 +488,28 @@ async function main(): Promise<void> {
     }) => {
       const task = await workTaskService.recordResult(taskId, input)
       return workTaskView(task, await store.proposalTaskLinks.listByTask(taskId))
+    },
+    execute: async (taskId: string, input: import('@she/protocol').ExecuteWorkTaskRequest) => {
+      const workTask = await store.workTasks.get(taskId)
+      if (workTask === undefined) throw new TopicManagementError('not_found', `WorkTask not found: ${taskId}`)
+      if (workTask.status !== 'approved' && workTask.status !== 'queued' && workTask.status !== 'needs_attention') {
+        throw new TopicManagementError('conflict', `WorkTask ${taskId} cannot execute from status ${workTask.status}`)
+      }
+      const submissionService = taskSubmissionForWorkTask
+      if (submissionService === undefined) throw new TopicManagementError('conflict', 'task submission is not configured')
+      const execution = await submissionService.submit({
+        topicId: workTask.topicId,
+        request: input.request?.trim() || `Execute approved WorkTask: ${workTask.title}`,
+        workTaskId: workTask.taskId,
+        ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
+        ...(input.sessionMode === undefined ? {} : { sessionMode: input.sessionMode }),
+        ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+      })
+      const updated = await workTaskService.markExecutionSubmitted(workTask.taskId, execution.task.taskId)
+      return {
+        task: workTaskView(updated, await store.proposalTaskLinks.listByTask(workTask.taskId)),
+        execution,
+      }
     },
   }
   const materializationReconciler = new WorkTaskMaterializationReconciler({
@@ -823,6 +846,7 @@ async function main(): Promise<void> {
     events: store.events,
     unitOfWork: store,
   })
+  taskSubmissionForWorkTask = taskSubmission
 
   const secretaryRouter = await loadSecretaryRouter(config.secretaryRoutesPath)
   let connectorRegistry = await loadConnectorRegistry(config.connectorsPath)

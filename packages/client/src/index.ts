@@ -63,6 +63,8 @@ import type {
   CreateApprovalGrantRequest,
   CreateTaskExecutionGrantRequest,
   CreateTaskProposalRequest,
+  ExecuteWorkTaskRequest,
+  ExecuteWorkTaskResponse,
   ProposalListItemView,
   RequestTaskExecutionApprovalRequest,
   ResolveApprovalApiRequest,
@@ -282,6 +284,20 @@ export class SheClient {
       signal,
     )
     return unwrapResult<WorkTaskView>(response, 'work task result update failed')
+  }
+
+  async executeWorkTask(
+    taskId: string,
+    input: ExecuteWorkTaskRequest = {},
+    signal?: AbortSignal,
+  ): Promise<ExecuteWorkTaskResponse> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/work-tasks/${encodeURIComponent(taskId)}/execute`,
+      input,
+      signal,
+    )
+    return unwrapResult<ExecuteWorkTaskResponse>(response, 'WorkTask execution failed')
   }
 
   async createProposalWorkTasks(

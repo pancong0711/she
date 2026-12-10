@@ -1,6 +1,6 @@
 /** WorkTask result-list HTTP routes. */
 
-import type { WorkTaskResultItemView, WorkTaskStatusView, WorkTaskView } from '@she/protocol'
+import type { ExecuteWorkTaskRequest, ExecuteWorkTaskResponse, WorkTaskResultItemView, WorkTaskStatusView, WorkTaskView } from '@she/protocol'
 import { sheError } from '@she/protocol'
 import { domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
@@ -18,6 +18,16 @@ export interface WorkTaskRouteHandlers {
     readonly resultSummary?: string
     readonly artifactCount?: number
   }): Promise<WorkTaskView>
+  execute(taskId: string, input: ExecuteWorkTaskRequest): Promise<ExecuteWorkTaskResponse>
+}
+
+function isExecuteInput(value: unknown): value is ExecuteWorkTaskRequest {
+  if (typeof value !== 'object' || value === null) return false
+  const input = value as Partial<ExecuteWorkTaskRequest>
+  return (input.request === undefined || typeof input.request === 'string')
+    && (input.agentId === undefined || typeof input.agentId === 'string')
+    && (input.sessionMode === undefined || input.sessionMode === 'new' || input.sessionMode === 'reuse' || input.sessionMode === 'resume')
+    && (input.idempotencyKey === undefined || typeof input.idempotencyKey === 'string')
 }
 
 const WORK_TASK_STATUSES = new Set<WorkTaskStatusView>([
@@ -36,6 +46,26 @@ function parseBoolean(value: string | null): boolean {
 
 export async function handleWorkTaskRoutes(context: RouteContext, handlers: WorkTaskRouteHandlers | undefined): Promise<boolean> {
   const { request, response, url } = context
+  const executeMatch = /^\/v1\/work-tasks\/([^/]+)\/execute$/.exec(url.pathname)
+  if (request.method === 'POST' && executeMatch !== null) {
+    if (handlers === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'work task execution is not configured')))
+      return true
+    }
+    const body = await context.readJson()
+    if (!isExecuteInput(body)) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid WorkTask execution request')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.execute(decodeURIComponent(executeMatch[1] ?? ''), body)))
+    } catch (error) {
+      const mapped = domainErrorToHttp(error)
+      jsonWrite(response, mapped.status, resultErr(mapped.error))
+    }
+    return true
+  }
+
   const taskMatch = /^\/v1\/work-tasks\/([^/]+)$/.exec(url.pathname)
   if (request.method === 'PATCH' && taskMatch !== null) {
     if (handlers === undefined) {

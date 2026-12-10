@@ -80,6 +80,8 @@ export type {
   TaskExecutionGrantView,
   TaskProposalView,
   ProposalWorkTaskMaterializationView,
+  ExecuteWorkTaskRequest,
+  ExecuteWorkTaskResponse,
   WorkTaskResultItemView,
   WorkTaskStatusView,
   TopicDetailView,

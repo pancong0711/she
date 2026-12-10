@@ -161,6 +161,7 @@ export function workTaskView(
     ...(task.createdFromSessionId === undefined ? {} : { createdFromSessionId: task.createdFromSessionId }),
     createdFromTurnIds: task.createdFromTurnIds,
     approvedPlanVersion: task.approvedPlanVersion,
+    ...(task.executionTaskId === undefined ? {} : { executionTaskId: task.executionTaskId }),
     proposalLinks: links.map(proposalTaskLinkView),
     ...(task.resultSummary === undefined ? {} : { resultSummary: task.resultSummary }),
     ...(task.artifactCount === undefined ? {} : { artifactCount: task.artifactCount }),
