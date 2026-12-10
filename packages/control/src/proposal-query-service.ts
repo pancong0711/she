@@ -132,6 +132,16 @@ export function taskProposalView(proposal: TaskProposal): TaskProposalView {
     planDigest: proposal.planDigest,
     status: proposal.status,
     ...(proposal.approvalId === undefined ? {} : { approvalId: proposal.approvalId }),
+    ...(proposal.workTaskMaterialization === undefined ? {} : {
+      workTaskMaterialization: {
+        approvalId: proposal.workTaskMaterialization.approvalId,
+        workTaskIds: proposal.workTaskMaterialization.workTaskIds,
+        status: proposal.workTaskMaterialization.status,
+        attempts: proposal.workTaskMaterialization.attempts,
+        updatedAt: proposal.workTaskMaterialization.updatedAt,
+        ...(proposal.workTaskMaterialization.lastError === undefined ? {} : { lastError: proposal.workTaskMaterialization.lastError }),
+      },
+    }),
     createdAt: proposal.createdAt,
     updatedAt: proposal.updatedAt,
   }

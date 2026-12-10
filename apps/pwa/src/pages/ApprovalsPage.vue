@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   cancelApproval,
   loadApprovals,
+  loadProposal,
   resolveApproval,
+  retryProposalMaterialization,
+  subscribeGatewayEvents,
   type AnyApprovalView,
   type ApprovalListQuery,
+  type TaskProposalView,
 } from '../api'
+import { upsertApprovalInbox } from '../approval-inbox'
 
 const kind = ref<'' | 'permission' | 'task_execution'>('')
 const status = ref<'' | 'pending' | 'approved' | 'denied' | 'expired' | 'cancelled' | 'reply_failed'>('pending')
@@ -16,6 +21,12 @@ const selectedId = ref('')
 const loading = ref(false)
 const actionBusy = ref('')
 const error = ref('')
+const selectedProposal = ref<TaskProposalView | null>(null)
+const proposalLoading = ref(false)
+const proposalError = ref('')
+const materializationBusy = ref(false)
+let eventAbortController: AbortController | undefined
+let proposalLoadSequence = 0
 
 const selected = computed(() => approvals.value.find(item => item.request.approvalId === selectedId.value) ?? approvals.value[0])
 const pending = computed(() => selected.value?.status === 'pending')
@@ -28,17 +39,48 @@ function query(): ApprovalListQuery {
   }
 }
 
+function ensureSelection(): void {
+  if (selectedId.value === '' || !approvals.value.some(item => item.request.approvalId === selectedId.value)) {
+    selectedId.value = approvals.value[0]?.request.approvalId ?? ''
+  }
+}
+
+async function refreshSelectedProposal(): Promise<void> {
+  const approval = selected.value
+  if (approval === undefined || approval.request.kind !== 'task_execution') {
+    selectedProposal.value = null
+    proposalError.value = ''
+    proposalLoading.value = false
+    return
+  }
+  const proposalId = approval.request.payload.proposalId
+  const sequence = ++proposalLoadSequence
+  proposalLoading.value = true
+  proposalError.value = ''
+  try {
+    const proposal = await loadProposal(proposalId)
+    if (sequence === proposalLoadSequence) selectedProposal.value = proposal
+  } catch (cause) {
+    if (sequence === proposalLoadSequence) {
+      selectedProposal.value = null
+      proposalError.value = cause instanceof Error ? cause.message : String(cause)
+    }
+  } finally {
+    if (sequence === proposalLoadSequence) proposalLoading.value = false
+  }
+}
+
 async function refresh(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
     approvals.value = await loadApprovals(query())
-    if (selectedId.value === '' || !approvals.value.some(item => item.request.approvalId === selectedId.value)) {
-      selectedId.value = approvals.value[0]?.request.approvalId ?? ''
-    }
+    ensureSelection()
+    await refreshSelectedProposal()
   } catch (cause) {
     approvals.value = []
     selectedId.value = ''
+    selectedProposal.value = null
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     loading.value = false
@@ -53,9 +95,28 @@ async function resolve(optionId: string, decision: 'approve' | 'reject'): Promis
     await resolveApproval(selected.value.request.approvalId, { decision, optionId })
     await refresh()
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    const message = cause instanceof Error ? cause.message : String(cause)
+    // Resolution may have committed before a downstream WorkTask
+    // materialization failure. Reload authoritative state, then keep the
+    // actionable error visible instead of leaving a stale pending card.
+    await refresh()
+    error.value = message
   } finally {
     actionBusy.value = ''
+  }
+}
+
+async function retryMaterialization(): Promise<void> {
+  if (selectedProposal.value === null) return
+  materializationBusy.value = true
+  error.value = ''
+  try {
+    selectedProposal.value = await retryProposalMaterialization(selectedProposal.value.proposalId)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+    await refreshSelectedProposal()
+  } finally {
+    materializationBusy.value = false
   }
 }
 
@@ -67,7 +128,9 @@ async function cancelSelected(): Promise<void> {
     await cancelApproval(selected.value.request.approvalId, { reason: 'cancelled in PWA approvals inbox' })
     await refresh()
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    const message = cause instanceof Error ? cause.message : String(cause)
+    await refresh()
+    error.value = message
   } finally {
     actionBusy.value = ''
   }
@@ -85,8 +148,36 @@ function statusClass(value: string): string {
   return `approval-status-${value}`
 }
 
+function handleApprovalEvent(approval: AnyApprovalView): void {
+  approvals.value = upsertApprovalInbox(approvals.value, approval, query())
+  ensureSelection()
+  if (selected.value?.request.approvalId === approval.request.approvalId) {
+    void refreshSelectedProposal()
+  }
+}
+
+async function approvalEventLoop(signal: AbortSignal): Promise<void> {
+  while (!signal.aborted) {
+    try {
+      for await (const event of subscribeGatewayEvents(signal)) {
+        if (event.type === 'approval') handleApprovalEvent(event.event.approval)
+      }
+    } catch (cause) {
+      if (signal.aborted) return
+      error.value = cause instanceof Error ? cause.message : String(cause)
+      await new Promise(resolvePromise => setTimeout(resolvePromise, 2_000))
+    }
+  }
+}
+
 watch([kind, status], () => { void refresh() })
-onMounted(() => { void refresh() })
+watch(() => selected.value?.request.approvalId, () => { void refreshSelectedProposal() })
+onMounted(() => {
+  void refresh()
+  eventAbortController = new AbortController()
+  void approvalEventLoop(eventAbortController.signal)
+})
+onBeforeUnmount(() => eventAbortController?.abort())
 </script>
 
 <template>
@@ -180,6 +271,30 @@ onMounted(() => { void refresh() })
             <div v-if="selected.request.payload.planVersion"><span>Plan</span><strong>v{{ selected.request.payload.planVersion }}</strong></div>
             <div v-if="selected.request.payload.workTaskIds?.length"><span>WorkTasks</span><strong>{{ selected.request.payload.workTaskIds.join(', ') }}</strong></div>
           </div>
+          <div class="materialization-state">
+            <h3>WorkTask 物化</h3>
+            <p v-if="proposalLoading" class="muted">正在读取 Proposal 物化状态…</p>
+            <p v-else-if="proposalError" class="error-text">{{ proposalError }}</p>
+            <template v-else-if="selectedProposal?.workTaskMaterialization">
+              <div class="approval-fields">
+                <div><span>状态</span><strong :class="['approval-status', statusClass(selectedProposal.workTaskMaterialization.status)]">{{ selectedProposal.workTaskMaterialization.status }}</strong></div>
+                <div><span>尝试次数</span><strong>{{ selectedProposal.workTaskMaterialization.attempts }}</strong></div>
+                <div><span>更新时间</span><strong>{{ formatTime(selectedProposal.workTaskMaterialization.updatedAt) }}</strong></div>
+              </div>
+              <p v-if="selectedProposal.workTaskMaterialization.lastError" class="error-text">
+                {{ selectedProposal.workTaskMaterialization.lastError }}
+              </p>
+              <button
+                v-if="selectedProposal.workTaskMaterialization.status === 'failed'"
+                class="secondary"
+                :disabled="materializationBusy"
+                @click="retryMaterialization"
+              >
+                {{ materializationBusy ? '重试中…' : '重试创建 WorkTasks' }}
+              </button>
+            </template>
+            <p v-else class="muted">本次审批未请求 WorkTask 物化，或物化尚未开始。</p>
+          </div>
         </div>
 
         <div v-if="selected.resolution" class="approval-resolution">
@@ -233,8 +348,8 @@ onMounted(() => { void refresh() })
 .approval-kind { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .approval-status { font-size: 12px; font-weight: 700; }
 .approval-status-pending { color: #f5a524; }
-.approval-status-approved { color: #22c55e; }
-.approval-status-denied, .approval-status-reply_failed { color: #ef4444; }
+.approval-status-approved, .approval-status-succeeded { color: #22c55e; }
+.approval-status-denied, .approval-status-failed, .approval-status-reply_failed { color: #ef4444; }
 .approval-frame { display: flex; justify-content: space-between; gap: 12px; }
 .approval-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 12px 0; }
 .approval-fields > div { display: grid; gap: 4px; }
@@ -244,6 +359,7 @@ onMounted(() => { void refresh() })
 .risk-medium { background: rgba(245, 165, 36, .15); color: #f5a524; }
 .risk-high, .risk-critical { background: rgba(239, 68, 68, .15); color: #ef4444; }
 .approval-body { border-top: 1px solid var(--border); padding-top: 12px; }
+.materialization-state { border-top: 1px dashed var(--border); margin-top: 12px; padding-top: 12px; }
 .approval-resolution { border-top: 1px solid var(--border); padding-top: 12px; display: flex; gap: 12px; flex-wrap: wrap; }
 .approval-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 @media (max-width: 900px) { .approvals-layout { grid-template-columns: 1fr; } }

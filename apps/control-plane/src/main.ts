@@ -963,6 +963,10 @@ async function main(): Promise<void> {
         links: materialized.links.map(proposalTaskLinkView),
       }
     },
+    retryMaterialization: async (proposalId: string) => {
+      const result = await taskProposalApprovalService.retryMaterialization(proposalId)
+      return taskProposalView(result.proposal)
+    },
   }
   const replyPermission = async (record: import('@she/approval').ApprovalRecord) => {
     await replyPermissionToRuntime(record, {

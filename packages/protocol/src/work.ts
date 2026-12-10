@@ -50,6 +50,17 @@ export interface ProposalBudgetView {
   readonly deadline?: number
 }
 
+export type ProposalWorkTaskMaterializationStatusView = 'pending' | 'succeeded' | 'failed'
+
+export interface ProposalWorkTaskMaterializationView {
+  readonly approvalId: string
+  readonly workTaskIds: readonly string[]
+  readonly status: ProposalWorkTaskMaterializationStatusView
+  readonly attempts: number
+  readonly updatedAt: number
+  readonly lastError?: string
+}
+
 export interface TaskProposalView {
   readonly proposalId: string
   readonly topicId: string
@@ -80,6 +91,8 @@ export interface TaskProposalView {
   readonly planDigest: string
   readonly status: ProposalLifecycleStatusView
   readonly approvalId?: string
+  /** Durable WorkTask materialization intent/result for the current approval. */
+  readonly workTaskMaterialization?: ProposalWorkTaskMaterializationView
   /** Compact approval state; present when the proposal is submitted or approved. */
   readonly latestApproval?: TaskExecutionApprovalView
   readonly createdAt: number

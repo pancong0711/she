@@ -97,6 +97,10 @@ async function harness() {
         })
         return { proposal: taskProposalView(result.proposal), approval: approvalRecordToView(result.approval) }
       },
+      retryMaterialization: async proposalId => {
+        const result = await proposalApprovalService.retryMaterialization(proposalId)
+        return taskProposalView(result.proposal)
+      },
       createWorkTasks: async (proposalId, input) => {
         const proposal = await proposalService.get(proposalId)
         if (proposal === undefined) throw Object.assign(new Error(`proposal not found: ${proposalId}`), { code: 'not_found' })
@@ -203,7 +207,10 @@ describe('proposal and approval HTTP API', () => {
       reason: 'approved in test',
     })
     expect(resolved.status).toBe('approved')
-    await expect(client.proposal(created.proposalId)).resolves.toMatchObject({ status: 'approved' })
+    await expect(client.proposal(created.proposalId)).resolves.toMatchObject({
+      status: 'approved',
+      workTaskMaterialization: { status: 'succeeded', attempts: 1 },
+    })
   })
 
   it('auto-materializes requested WorkTasks when task_execution approval is resolved', async () => {
@@ -219,6 +226,8 @@ describe('proposal and approval HTTP API', () => {
     await expect(linkStore.listByProposal(created.proposalId)).resolves.toMatchObject([
       { proposalId: created.proposalId, taskId: 'worktask-auto', role: 'implements' },
     ])
+    const retried = await client.retryProposalMaterialization(created.proposalId)
+    expect(retried.workTaskMaterialization).toMatchObject({ status: 'succeeded', attempts: 2 })
   })
 
   it('materializes approved proposals into WorkTasks through HTTP', async () => {

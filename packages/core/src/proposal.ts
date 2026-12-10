@@ -50,6 +50,23 @@ export interface ProposalBudget {
   readonly deadline?: number
 }
 
+/**
+ * Durable materialization intent after a task_execution approval is approved.
+ * The proposal stores this before creating WorkTasks, so a cross-store failure
+ * leaves a visible, retryable state instead of an approved proposal with no
+ * executable commitment.
+ */
+export type WorkTaskMaterializationStatus = 'pending' | 'succeeded' | 'failed'
+
+export interface WorkTaskMaterialization {
+  readonly approvalId: string
+  readonly workTaskIds: readonly string[]
+  readonly status: WorkTaskMaterializationStatus
+  readonly attempts: number
+  readonly updatedAt: number
+  readonly lastError?: string
+}
+
 /** A structured task design that can be discussed, revised and approved. */
 export interface TaskProposal {
   readonly proposalId: string
@@ -90,6 +107,8 @@ export interface TaskProposal {
   readonly status: ProposalLifecycleStatus
   /** Current approval pointer only; approval history remains in the Approval Kernel/audit. */
   readonly approvalId?: string
+  /** Durable WorkTask materialization intent/result for the current approval. */
+  readonly workTaskMaterialization?: WorkTaskMaterialization
   readonly createdAt: number
   readonly updatedAt: number
 }

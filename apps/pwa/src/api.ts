@@ -26,6 +26,7 @@ export * from './api/admin.js'
 export * from './api/gateway.js'
 export * from './api/runtime.js'
 export * from './api/approvals.js'
+export * from './api/proposals.js'
 
 export type {
   AgentDiagnosticsView,
@@ -66,6 +67,8 @@ export type {
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
+  TaskProposalView,
+  ProposalWorkTaskMaterializationView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,

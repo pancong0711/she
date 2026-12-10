@@ -44,9 +44,9 @@ export interface TaskProposalApprovalResult {
 }
 
 export class TaskProposalApprovalError extends Error {
-  readonly code: 'invalid_request' | 'not_found' | 'conflict'
+  readonly code: 'invalid_request' | 'not_found' | 'conflict' | 'materialization_failed'
 
-  constructor(code: 'invalid_request' | 'not_found' | 'conflict', message: string) {
+  constructor(code: 'invalid_request' | 'not_found' | 'conflict' | 'materialization_failed', message: string) {
     super(message)
     this.name = 'TaskProposalApprovalError'
     this.code = code
@@ -71,6 +71,20 @@ function sameApprovalSubject(
     && left.id === right.id
     && left.version === right.version
     && left.digest === right.digest
+}
+
+function approvalWorkTaskIds(approval: ApprovalRecord): readonly string[] {
+  const payload = approval.request.payload as Partial<TaskExecutionApprovalPayload>
+  return [...new Set((payload.workTaskIds ?? []).map(value => value.trim()).filter(value => value !== ''))]
+}
+
+function withoutMaterialization(proposal: TaskProposal): TaskProposal {
+  const { workTaskMaterialization: _materialization, ...without } = proposal
+  return without
+}
+
+function materializationFailureMessage(cause: unknown): string {
+  return (cause instanceof Error ? cause.message : String(cause)).slice(0, 1_000)
 }
 
 /**
@@ -118,7 +132,7 @@ export class TaskProposalApprovalService {
     }
     const approval = await this.options.approvals.create(request)
     const next: TaskProposal = {
-      ...proposal,
+      ...withoutMaterialization(proposal),
       planDigest: computeProposalPlanDigest(proposal),
       approvalId: approval.request.approvalId,
       status: 'proposed',
@@ -156,16 +170,126 @@ export class TaskProposalApprovalService {
       ...(current.subject.digest === undefined ? {} : { expectedSubjectDigest: current.subject.digest }),
     })
     const next: TaskProposal = {
-      ...proposal,
+      ...withoutMaterialization(proposal),
       status: resolved.status === 'approved' ? 'approved' : 'rejected',
       approvalId: resolved.request.approvalId,
       updatedAt: this.options.clock.now(),
     }
-    await this.options.proposals.save(next)
-    if (next.status === 'approved' && this.options.onApproved !== undefined) {
-      await this.options.onApproved({ proposal: next, approval: resolved })
+    const workTaskIds = approvalWorkTaskIds(resolved)
+    if (next.status === 'approved' && this.options.onApproved !== undefined && workTaskIds.length > 0) {
+      const materialized = await this.runMaterialization(next, resolved, workTaskIds)
+      return { proposal: materialized, approval: resolved }
     }
+    await this.options.proposals.save(next)
     return { proposal: next, approval: resolved }
+  }
+
+  /**
+   * Retry the approved proposal's durable WorkTask materialization intent.
+   * WorkTask creation is idempotent, so repeated attempts are safe.
+   */
+  async retryMaterialization(proposalId: string): Promise<TaskProposalApprovalResult> {
+    const proposal = await this.requireProposal(proposalId)
+    if (proposal.status !== 'approved') {
+      throw new TaskProposalApprovalError('conflict', `proposal ${proposal.proposalId} is not approved: ${proposal.status}`)
+    }
+    const approvalId = proposal.approvalId ?? proposal.workTaskMaterialization?.approvalId
+    if (approvalId === undefined) {
+      throw new TaskProposalApprovalError('conflict', `proposal ${proposal.proposalId} has no task_execution approval to materialize`)
+    }
+    const approval = await this.options.approvals.get(approvalId)
+    if (approval === undefined) throw new TaskProposalApprovalError('not_found', `approval not found: ${approvalId}`)
+    if (approval.request.kind !== 'task_execution') {
+      throw new TaskProposalApprovalError('invalid_request', `approval ${approvalId} is not a task_execution approval`)
+    }
+    if (approval.status !== 'approved') {
+      throw new TaskProposalApprovalError('conflict', `approval ${approvalId} is not approved: ${approval.status}`)
+    }
+    if (this.options.onApproved === undefined) {
+      throw new TaskProposalApprovalError('conflict', 'work task materialization is not configured')
+    }
+    const current = buildTaskExecutionApprovalRequest({
+      proposal,
+      approvalId,
+      requestedBy: approval.request.requestedBy,
+      requestedAt: approval.request.requestedAt,
+      verifyPlanDigest: true,
+    })
+    if (!sameApprovalSubject(approval.request.subject, current.subject)) {
+      throw new TaskProposalApprovalError('conflict', `proposal ${proposal.proposalId} changed after approval`)
+    }
+    const workTaskIds = approvalWorkTaskIds(approval)
+    if (workTaskIds.length === 0) {
+      throw new TaskProposalApprovalError('invalid_request', `approval ${approvalId} has no WorkTask ids to materialize`)
+    }
+    const materialized = await this.runMaterialization(proposal, approval, workTaskIds)
+    return { proposal: materialized, approval }
+  }
+
+  private async runMaterialization(
+    proposal: TaskProposal,
+    approval: ApprovalRecord,
+    workTaskIds: readonly string[],
+  ): Promise<TaskProposal> {
+    const onApproved = this.options.onApproved
+    if (onApproved === undefined) {
+      throw new TaskProposalApprovalError('conflict', 'work task materialization is not configured')
+    }
+    const previousAttempts = proposal.workTaskMaterialization?.approvalId === approval.request.approvalId
+      ? proposal.workTaskMaterialization.attempts
+      : 0
+    const requestedAt = this.options.clock.now()
+    const pending: TaskProposal = {
+      ...proposal,
+      updatedAt: requestedAt,
+      workTaskMaterialization: {
+        approvalId: approval.request.approvalId,
+        workTaskIds,
+        status: 'pending',
+        attempts: previousAttempts + 1,
+        updatedAt: requestedAt,
+      },
+    }
+    // Persist the intent before touching WorkTask storage. A crash or write
+    // failure now leaves enough information for retryMaterialization().
+    await this.options.proposals.save(pending)
+    try {
+      await onApproved({ proposal: pending, approval })
+      const completedAt = this.options.clock.now()
+      const completed: TaskProposal = {
+        ...pending,
+        updatedAt: completedAt,
+        workTaskMaterialization: {
+          approvalId: approval.request.approvalId,
+          workTaskIds,
+          status: 'succeeded',
+          attempts: pending.workTaskMaterialization?.attempts ?? previousAttempts + 1,
+          updatedAt: completedAt,
+        },
+      }
+      await this.options.proposals.save(completed)
+      return completed
+    } catch (cause) {
+      const failedAt = this.options.clock.now()
+      const message = materializationFailureMessage(cause)
+      const failed: TaskProposal = {
+        ...pending,
+        updatedAt: failedAt,
+        workTaskMaterialization: {
+          approvalId: approval.request.approvalId,
+          workTaskIds,
+          status: 'failed',
+          attempts: pending.workTaskMaterialization?.attempts ?? previousAttempts + 1,
+          updatedAt: failedAt,
+          lastError: message,
+        },
+      }
+      await this.options.proposals.save(failed)
+      throw new TaskProposalApprovalError(
+        'materialization_failed',
+        `approval ${approval.request.approvalId} was approved but WorkTask materialization failed: ${message}`,
+      )
+    }
   }
 
   async cancelExecution(
@@ -185,7 +309,7 @@ export class TaskProposalApprovalService {
       by,
       ...(reason === undefined ? {} : { reason }),
     })
-    const { approvalId: _approvalId, ...withoutPointer } = proposal
+    const { approvalId: _approvalId, workTaskMaterialization: _materialization, ...withoutPointer } = proposal
     const next: TaskProposal = {
       ...withoutPointer,
       status: 'draft',

@@ -45,7 +45,7 @@ function proposal(overrides: Partial<TaskProposal> = {}): TaskProposal {
   return { ...base, planDigest: computeProposalPlanDigest(base) }
 }
 
-function setup() {
+function setup(onApproved?: (input: { proposal: TaskProposal; approval: import('@she/approval').ApprovalRecord }) => Promise<void>) {
   const clock = new FixedClock(100)
   const kernel = new ApprovalKernel({
     clock: () => clock.now(),
@@ -58,6 +58,7 @@ function setup() {
     proposals,
     clock,
     ids: new SequentialIdGenerator(),
+    ...(onApproved === undefined ? {} : { onApproved }),
   })
   return { clock, kernel, approvals, proposals, service }
 }
@@ -162,6 +163,63 @@ describe('TaskProposalApprovalService', () => {
       resolvedBy: { kind: 'user', id: 'owner-1' },
     })
     expect(approved).toEqual([input.proposalId])
+  })
+
+  it('records durable pending and succeeded materialization state', async () => {
+    let observedMaterializationStatus = ''
+    const { proposals, service } = setup(async ({ proposal }) => {
+      observedMaterializationStatus = proposal.workTaskMaterialization?.status ?? ''
+    })
+    const input = proposal()
+    await proposals.save(input)
+    const requested = await service.requestExecution(input.proposalId, {
+      requestedBy: { kind: 'user', id: 'owner-1' },
+      workTaskIds: ['worktask-1'],
+    })
+    const resolved = await service.resolveExecution(requested.approval.request.approvalId, {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner-1' },
+    })
+    expect(observedMaterializationStatus).toBe('pending')
+    expect(resolved.proposal.workTaskMaterialization).toMatchObject({
+      approvalId: requested.approval.request.approvalId,
+      workTaskIds: ['worktask-1'],
+      status: 'succeeded',
+      attempts: 1,
+    })
+  })
+
+  it('records a failed materialization and retries it idempotently', async () => {
+    let fail = true
+    const { proposals, service } = setup(async () => {
+      if (fail) throw new Error('work task store unavailable')
+    })
+    const input = proposal()
+    await proposals.save(input)
+    const requested = await service.requestExecution(input.proposalId, {
+      requestedBy: { kind: 'user', id: 'owner-1' },
+      workTaskIds: ['worktask-1'],
+    })
+    await expect(service.resolveExecution(requested.approval.request.approvalId, {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner-1' },
+    })).rejects.toMatchObject({ code: 'materialization_failed' })
+
+    const failed = await proposals.get(input.proposalId)
+    expect(failed?.status).toBe('approved')
+    expect(failed?.workTaskMaterialization).toMatchObject({
+      status: 'failed',
+      attempts: 1,
+      lastError: 'work task store unavailable',
+    })
+
+    fail = false
+    const retried = await service.retryMaterialization(input.proposalId)
+    expect(retried.proposal.workTaskMaterialization).toMatchObject({
+      status: 'succeeded',
+      attempts: 2,
+    })
+    expect(retried.approval.status).toBe('approved')
   })
 
   it('cancels a pending approval and clears the current proposal approval pointer', async () => {

@@ -24,6 +24,7 @@ export interface ProposalRouteHandlers {
   createProposal(input: CreateTaskProposalRequest): Promise<TaskProposalView>
   requestApproval(proposalId: string, input: RequestTaskExecutionApprovalRequest): Promise<TaskProposalApprovalResultView>
   createWorkTasks(proposalId: string, input: CreateWorkTasksFromProposalRequest): Promise<WorkTaskMaterializationView>
+  retryMaterialization(proposalId: string): Promise<TaskProposalView>
 }
 
 function isCreateTaskProposalRequest(value: unknown): value is CreateTaskProposalRequest {
@@ -122,6 +123,16 @@ export async function handleProposalRoutes(context: RouteContext, handlers: Prop
     try {
       const proposalId = decodeURIComponent(approvalMatch[1] ?? '')
       jsonWrite(response, 200, resultOk(await handlers.requestApproval(proposalId, body)))
+    } catch (error) { writeError(error) }
+    return true
+  }
+
+  const materializeMatch = /^\/v1\/proposals\/([^/]+)\/materialize$/.exec(url.pathname)
+  if (request.method === 'POST' && materializeMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    try {
+      const proposalId = decodeURIComponent(materializeMatch[1] ?? '')
+      jsonWrite(response, 200, resultOk(await handlers.retryMaterialization(proposalId)))
     } catch (error) { writeError(error) }
     return true
   }

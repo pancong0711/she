@@ -226,6 +226,16 @@ export class SheClient {
     return unwrapResult<TaskProposalApprovalResultView>(response, 'proposal approval request failed')
   }
 
+  async retryProposalMaterialization(proposalId: string, signal?: AbortSignal): Promise<TaskProposalView> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/proposals/${encodeURIComponent(proposalId)}/materialize`,
+      undefined,
+      signal,
+    )
+    return unwrapResult<TaskProposalView>(response, 'work task materialization retry failed')
+  }
+
   async createProposalWorkTasks(
     proposalId: string,
     input: CreateWorkTasksFromProposalRequest,
