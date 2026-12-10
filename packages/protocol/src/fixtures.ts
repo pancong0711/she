@@ -6,6 +6,7 @@
  */
 
 import type {
+  GatewayApprovalServerEvent,
   GatewayCommandRequest,
   GatewayCommandResult,
   GatewayMessageRequest,
@@ -17,7 +18,7 @@ import type {
 } from './gateway.js'
 import { GATEWAY_PROTOCOL_VERSION } from './common.js'
 import { CHANNEL_CAPABILITIES_V1, GATEWAY_TASK_PROGRESS_STAGES_V1 } from './gateway.js'
-import { PERMISSION_APPROVAL_FIXTURE } from './approval-fixtures.js'
+import { PERMISSION_APPROVAL_FIXTURE, TASK_EXECUTION_APPROVAL_FIXTURE } from './approval-fixtures.js'
 
 export const GATEWAY_V1_COMMAND_REQUEST: GatewayCommandRequest = {
   protocolVersion: GATEWAY_PROTOCOL_VERSION,
@@ -222,6 +223,99 @@ export const GATEWAY_V1_TASK_APPROVAL_RESOLVED_EVENT: GatewayTaskEvent = {
   },
 }
 
+export const GATEWAY_APPROVAL_PERMISSION_REQUESTED_EVENT: GatewayApprovalServerEvent = {
+  type: 'approval',
+  event: {
+    type: 'approval.requested',
+    eventId: 'event-fixture-gateway-approval-requested',
+    sequence: 21,
+    cursor: 'evt:21',
+    emittedAt: 1_700_000_000_011,
+    approvalId: PERMISSION_APPROVAL_FIXTURE.request.approvalId,
+    approvalKind: 'permission',
+    taskId: 'task-fixture-1',
+    topicId: 'topic-fixture-1',
+    approval: PERMISSION_APPROVAL_FIXTURE,
+  },
+}
+
+export const GATEWAY_APPROVAL_TASK_EXECUTION_REQUESTED_EVENT: GatewayApprovalServerEvent = {
+  type: 'approval',
+  event: {
+    type: 'approval.requested',
+    eventId: 'event-fixture-gateway-task-approval-requested',
+    sequence: 22,
+    cursor: 'evt:22',
+    emittedAt: 1_700_000_000_012,
+    approvalId: TASK_EXECUTION_APPROVAL_FIXTURE.request.approvalId,
+    approvalKind: 'task_execution',
+    topicId: 'topic-fixture-1',
+    approval: TASK_EXECUTION_APPROVAL_FIXTURE,
+  },
+}
+
+export const GATEWAY_APPROVAL_RESOLVED_EVENT: GatewayApprovalServerEvent = {
+  type: 'approval',
+  event: {
+    type: 'approval.resolved',
+    eventId: 'event-fixture-gateway-approval-resolved',
+    sequence: 23,
+    cursor: 'evt:23',
+    emittedAt: 1_700_000_000_013,
+    approvalId: PERMISSION_APPROVAL_FIXTURE.request.approvalId,
+    approvalKind: 'permission',
+    taskId: 'task-fixture-1',
+    topicId: 'topic-fixture-1',
+    decision: 'approve',
+    approval: {
+      ...PERMISSION_APPROVAL_FIXTURE,
+      status: 'approved',
+      updatedAt: 1_700_000_000_013,
+      resolution: {
+        approvalId: PERMISSION_APPROVAL_FIXTURE.request.approvalId,
+        decision: 'approve',
+        optionId: 'allow',
+        resolvedBy: { kind: 'user', id: 'feishu:ou_fixture' },
+        resolvedAt: 1_700_000_000_013,
+      },
+    },
+  },
+}
+
+export const GATEWAY_APPROVAL_REPLY_FAILED_EVENT: GatewayApprovalServerEvent = {
+  type: 'approval',
+  event: {
+    type: 'approval.reply_failed',
+    eventId: 'event-fixture-gateway-approval-reply-failed',
+    sequence: 24,
+    cursor: 'evt:24',
+    emittedAt: 1_700_000_000_014,
+    approvalId: PERMISSION_APPROVAL_FIXTURE.request.approvalId,
+    approvalKind: 'permission',
+    taskId: 'task-fixture-1',
+    topicId: 'topic-fixture-1',
+    approval: {
+      ...PERMISSION_APPROVAL_FIXTURE,
+      status: 'reply_failed',
+      updatedAt: 1_700_000_000_014,
+      resolution: {
+        approvalId: PERMISSION_APPROVAL_FIXTURE.request.approvalId,
+        decision: 'approve',
+        optionId: 'allow',
+        resolvedBy: { kind: 'user', id: 'feishu:ou_fixture' },
+        resolvedAt: 1_700_000_000_013,
+      },
+    },
+  },
+}
+
+export const GATEWAY_V1_APPROVAL_SERVER_EVENTS: readonly GatewayApprovalServerEvent[] = [
+  GATEWAY_APPROVAL_PERMISSION_REQUESTED_EVENT,
+  GATEWAY_APPROVAL_TASK_EXECUTION_REQUESTED_EVENT,
+  GATEWAY_APPROVAL_RESOLVED_EVENT,
+  GATEWAY_APPROVAL_REPLY_FAILED_EVENT,
+]
+
 export const GATEWAY_V1_TASK_ARTIFACT_EVENT: GatewayTaskEvent = {
   type: 'artifact.created',
   eventId: 'event-fixture-artifact',
@@ -312,6 +406,11 @@ export const GATEWAY_V1_FIXTURES = {
   interactionEvent: GATEWAY_V1_TASK_INTERACTION_EVENT,
   approvalEvent: GATEWAY_V1_TASK_APPROVAL_EVENT,
   approvalResolvedEvent: GATEWAY_V1_TASK_APPROVAL_RESOLVED_EVENT,
+  gatewayApprovalPermissionRequestedEvent: GATEWAY_APPROVAL_PERMISSION_REQUESTED_EVENT,
+  gatewayApprovalTaskExecutionRequestedEvent: GATEWAY_APPROVAL_TASK_EXECUTION_REQUESTED_EVENT,
+  gatewayApprovalResolvedEvent: GATEWAY_APPROVAL_RESOLVED_EVENT,
+  gatewayApprovalReplyFailedEvent: GATEWAY_APPROVAL_REPLY_FAILED_EVENT,
+  gatewayApprovalServerEvents: GATEWAY_V1_APPROVAL_SERVER_EVENTS,
   artifactEvent: GATEWAY_V1_TASK_ARTIFACT_EVENT,
   completedEvent: GATEWAY_V1_TASK_COMPLETED_EVENT,
   failedEvent: GATEWAY_V1_TASK_FAILED_EVENT,

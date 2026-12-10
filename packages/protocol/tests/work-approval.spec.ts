@@ -189,3 +189,43 @@ describe('gateway approval mapping compatibility', () => {
     })
   })
 })
+
+describe('gateway approval server event fixtures', () => {
+  it('exposes permission and task_execution approval events at the top level', () => {
+    const permission = GATEWAY_V1_FIXTURES.gatewayApprovalPermissionRequestedEvent
+    const taskExecution = GATEWAY_V1_FIXTURES.gatewayApprovalTaskExecutionRequestedEvent
+    expect(permission).toMatchObject({
+      type: 'approval',
+      event: {
+        type: 'approval.requested',
+        approvalKind: 'permission',
+        approval: { status: 'pending', request: { kind: 'permission' } },
+      },
+    })
+    expect(taskExecution).toMatchObject({
+      type: 'approval',
+      event: {
+        type: 'approval.requested',
+        approvalKind: 'task_execution',
+        approval: { status: 'pending', request: { kind: 'task_execution' } },
+      },
+    })
+    expect(permission.event.approval.request.approvalId).toBe(permission.event.approvalId)
+    expect(taskExecution.event.approval.request.approvalId).toBe(taskExecution.event.approvalId)
+  })
+
+  it('keeps resolved and reply_failed terminal states explicit', () => {
+    const resolved = GATEWAY_V1_FIXTURES.gatewayApprovalResolvedEvent
+    const replyFailed = GATEWAY_V1_FIXTURES.gatewayApprovalReplyFailedEvent
+    expect(resolved.event).toMatchObject({
+      type: 'approval.resolved',
+      decision: 'approve',
+      approval: { status: 'approved', resolution: { decision: 'approve' } },
+    })
+    expect(replyFailed.event).toMatchObject({
+      type: 'approval.reply_failed',
+      approval: { status: 'reply_failed' },
+    })
+    expect(GATEWAY_V1_FIXTURES.gatewayApprovalServerEvents).toHaveLength(4)
+  })
+})
