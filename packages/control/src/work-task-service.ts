@@ -95,7 +95,7 @@ export class WorkTaskService {
           role,
           createdAt: now,
         }
-      await this.options.links.save(link)
+      await this.options.links.saveLink(link)
       tasks.push(task)
       links.push(link)
     }

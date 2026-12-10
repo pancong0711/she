@@ -255,6 +255,9 @@ describe('resolveControlPlaneConfig', () => {
     const defaults = resolveControlPlaneConfig({ SHE_HOME: '/srv/she' })
     expect(defaults.socketPath).toBe('/srv/she/run/control.sock')
     expect(defaults.databasePath).toBe('/srv/she/state/she.db')
+    expect(defaults.approvalDatabasePath).toBe('/srv/she/state/approvals.db')
+    expect(defaults.proposalStorePath).toBe('/srv/she/state/proposals.json')
+    expect(defaults.workTaskStorePath).toBe('/srv/she/state/work-tasks.json')
     expect(defaults.modelProxyEnabled).toBe(true)
     expect(defaults.modelProxySocketPath).toBe('/srv/she/run/model-proxy.sock')
     expect(defaults.modelProxyCapabilitiesPath).toBe('/srv/she/state/model-proxy/capabilities.json')
@@ -274,10 +277,16 @@ describe('resolveControlPlaneConfig', () => {
       SHE_CONFIG_HOME: '/config',
       SHE_CONTROL_SOCKET: '/tmp/custom.sock',
       SHE_DB_PATH: '/tmp/custom.db',
+      SHE_APPROVAL_DB_PATH: '/tmp/approvals.db',
+      SHE_PROPOSAL_STORE_FILE: '/tmp/proposals.json',
+      SHE_WORK_TASK_STORE_FILE: '/tmp/work-tasks.json',
     })
     expect(overridden).toMatchObject({
       socketPath: '/tmp/custom.sock',
       databasePath: '/tmp/custom.db',
+      approvalDatabasePath: '/tmp/approvals.db',
+      proposalStorePath: '/tmp/proposals.json',
+      workTaskStorePath: '/tmp/work-tasks.json',
       tokenFile: '/config/token',
     })
   })
