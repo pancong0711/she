@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
+  computeProposalPlanDigest,
   computeProposalProgress,
   detectMaterialProposalChanges,
   type ProposalTaskLink,
@@ -77,12 +78,15 @@ describe('proposal progress projection', () => {
 })
 
 describe('material plan change detection', () => {
-  it('returns no changes for equivalent plans with a new internal step order', () => {
+  it('does not treat mutable acceptance status, title or motivation changes as material plan changes', () => {
     const previous = proposal()
     const next = proposal({
-      planVersion: 2,
-      planDigest: 'sha256:two',
-      plan: [{ step: 'Inspect auth flow and tests', assigneeAgentId: 'worker-1' }],
+      title: 'Renamed proposal',
+      motivation: 'Updated context',
+      acceptanceCriteria: [
+        { criterionId: 'ac-1', description: 'Login test passes', status: 'pending' },
+        { criterionId: 'ac-2', description: 'No auth regression', status: 'met' },
+      ],
     })
     expect(detectMaterialProposalChanges(previous, next)).toEqual([])
   })
@@ -97,6 +101,7 @@ describe('material plan change detection', () => {
     }))
     expect(changes.map(change => change.code)).toEqual([
       'goal_changed',
+      'plan_changed',
       'risk_increased',
       'assignee_set_changed',
       'side_effects_added',
@@ -132,5 +137,81 @@ describe('shared proposal flow fixtures', () => {
     expect(progress.linkedTasks.total).toBe(1)
     expect(progress.linkedTasks.succeeded).toBe(1)
     expect(progress.childProposals.completed).toBe(1)
+  })
+})
+
+
+describe('proposal plan digest', () => {
+  it('is deterministic and ignores mutable acceptance status and descriptive metadata', () => {
+    const first = proposal()
+    const second = proposal({
+      title: 'Different title',
+      motivation: 'Different motivation',
+      updatedAt: 99,
+      status: 'approved',
+      acceptanceCriteria: [
+        { criterionId: 'ac-2', description: 'No auth regression', status: 'met' },
+        { criterionId: 'ac-1', description: 'Login test passes', status: 'met' },
+      ],
+    })
+    expect(computeProposalPlanDigest(first)).toBe(computeProposalPlanDigest(second))
+    expect(computeProposalPlanDigest(first)).toMatch(/^sha256:[a-f0-9]{64}$/)
+  })
+
+  it('changes when goal, plan, task tree, constraints, risk, budget or side effects change', () => {
+    const base = proposal()
+    const baseline = computeProposalPlanDigest(base)
+    expect(computeProposalPlanDigest({ ...base, goal: 'Different goal' })).not.toBe(baseline)
+    expect(computeProposalPlanDigest({ ...base, plan: [{ step: 'Different step', assigneeAgentId: 'worker-1' }] })).not.toBe(baseline)
+    expect(computeProposalPlanDigest({
+      ...base,
+      taskTreeDraft: [{ nodeId: 'node-1', title: 'Child', goal: 'Do child work', assigneeAgentId: 'worker-2' }],
+    })).not.toBe(baseline)
+    expect(computeProposalPlanDigest({ ...base, constraints: ['No network'] })).not.toBe(baseline)
+    expect(computeProposalPlanDigest({ ...base, risk: 'high' })).not.toBe(baseline)
+    expect(computeProposalPlanDigest({ ...base, budget: { maxTokens: 5000 } })).not.toBe(baseline)
+    expect(computeProposalPlanDigest({ ...base, sideEffects: ['deploy'] })).not.toBe(baseline)
+  })
+
+  it('changes when a plan dependency changes', () => {
+    const base = proposal({
+      plan: [
+        { step: 'Inspect', assigneeAgentId: 'worker-1' },
+        { step: 'Implement', assigneeAgentId: 'worker-2', dependsOn: ['Inspect'] },
+      ],
+    })
+    const changed = proposal({
+      plan: [
+        { step: 'Inspect', assigneeAgentId: 'worker-1' },
+        { step: 'Implement', assigneeAgentId: 'worker-2', dependsOn: [] },
+      ],
+    })
+    expect(computeProposalPlanDigest(base)).not.toBe(computeProposalPlanDigest(changed))
+    expect(detectMaterialProposalChanges(base, changed).map(change => change.code)).toContain('plan_changed')
+  })
+})
+
+
+describe('proposal plan digest fixtures', () => {
+  it('keeps equivalent descriptive/status variants stable and changes the digest for every material case', () => {
+    const fixture = JSON.parse(readFileSync(new URL('../fixtures/proposal-plan-digest-cases.json', import.meta.url), 'utf8')) as {
+      base: TaskProposal
+      equivalent: Partial<TaskProposal>
+      changes: Array<{ name: string; patch: Partial<TaskProposal>; expectedCode: string }>
+    }
+    const base = fixture.base
+    const baseline = computeProposalPlanDigest(base)
+    const equivalent = { ...base, ...fixture.equivalent }
+    expect(computeProposalPlanDigest(equivalent)).toBe(baseline)
+    expect(detectMaterialProposalChanges(base, equivalent)).toEqual([])
+
+    for (const item of fixture.changes) {
+      const changed = { ...base, ...item.patch }
+      expect(computeProposalPlanDigest(changed), `${item.name} must change planDigest`).not.toBe(baseline)
+      expect(
+        detectMaterialProposalChanges(base, changed).map(change => change.code),
+        `${item.name} must be reported as material`,
+      ).toContain(item.expectedCode)
+    }
   })
 })

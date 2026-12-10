@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   APPROVAL_WIRE_FIXTURES,
   WORK_WIRE_FIXTURES,
+  type ApprovalRequestView,
   type ApprovalView,
+  type PermissionApprovalPayloadView,
   type SessionMessageView,
+  type TaskExecutionApprovalPayloadView,
   type TaskExecutionApprovalView,
 } from '@she/protocol'
 
@@ -97,5 +101,34 @@ describe('artifact delivery semantics', () => {
     }
     expect(report.final).toBe(false)
     expect(report.delivery).toBe('on-demand')
+  })
+})
+
+
+describe('approval-line fixture compatibility', () => {
+  function fixture(name: string): unknown {
+    return JSON.parse(readFileSync(new URL(`../../approval/fixtures/${name}`, import.meta.url), 'utf8'))
+  }
+
+  it('consumes the approval line task_execution fixture without losing subject version/digest', () => {
+    const request = fixture('approval-task-execution.json') as ApprovalRequestView<'task_execution', TaskExecutionApprovalPayloadView>
+    expect(request.kind).toBe('task_execution')
+    expect(request.subject).toEqual({
+      kind: 'task_proposal',
+      id: 'proposal-1',
+      version: 'plan-v1',
+      digest: 'sha256:1111111111111111111111111111111111111111111111111111111111111111',
+    })
+    expect(request.payload.proposalId).toBe('proposal-1')
+    expect(request.payload.workTaskIds).toEqual(['worktask-1', 'worktask-2'])
+  })
+
+  it('consumes the approval line high-risk permission fixture', () => {
+    const request = fixture('approval-permission-high-user.json') as ApprovalRequestView<'permission', PermissionApprovalPayloadView>
+    expect(request.kind).toBe('permission')
+    expect(request.risk).toBe('high')
+    expect(request.payload.permissionId).toBe('perm-high-1')
+    expect(request.payload.requestHash).toBe('hash-high-1')
+    expect(request.payload.action.kind).toBe('network')
   })
 })

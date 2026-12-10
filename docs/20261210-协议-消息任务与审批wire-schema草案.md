@@ -73,16 +73,18 @@ type ApprovalStatusView =
 ```ts
 interface TaskExecutionApprovalPayloadView {
   proposalId: string
-  planVersion: number
-  planDigest: string
-  goalSummary: string
-  scopeSummary: string
+  planVersion?: number       // 可选展示副本；canonical 值在 subject.version
+  planDigest?: string        // 可选展示副本；canonical 值在 subject.digest
+  goalSummary?: string
+  scopeSummary?: string
   approvedBudget?: ApprovalBudgetView
   workTaskIds?: readonly string[]
 }
 ```
 
-`payload` 只承载审批展示和关联所需的摘要，不承载完整 Proposal 正文。Proposal 正文仍由任务线保存，Approval Kernel 不应读取或修改它。
+`payload` 只承载审批展示和关联所需的摘要，不承载完整 Proposal 正文。canonical 的 plan version/digest 必须放在 `subject.version` / `subject.digest`。Proposal 正文仍由任务线保存，Approval Kernel 不应读取或修改它。
+
+任务线已在 `packages/protocol/tests/work-approval.spec.ts` 中直接读取审批线的 `packages/approval/fixtures/approval-task-execution.json` 和 `approval-permission-high-user.json`，验证 wire 类型可以无损承载其关键字段。
 
 ### 3.4 PermissionApprovalPayloadView
 
