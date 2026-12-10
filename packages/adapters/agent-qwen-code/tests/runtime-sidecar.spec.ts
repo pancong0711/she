@@ -34,6 +34,7 @@ interface QwenDaemonHarness {
   readonly dir: string
   readonly state: {
     permissionBody?: unknown
+    permissionCalls?: number
     cancelCalls: number
     promptBody?: unknown
     mcpConfig?: unknown
@@ -137,6 +138,7 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegis
       }
       if (request.method === 'POST' && url === '/session/qwen-session-1/permission/permission-1') {
         state.permissionBody = JSON.parse(body)
+        state.permissionCalls = (state.permissionCalls ?? 0) + 1
         writeAfterPermission?.()
         return json(response, {})
       }
@@ -214,6 +216,10 @@ describe('Qwen Code 0 runtime sidecar', () => {
       events.push(line.event)
       if (line.event.kind === 'permission-request') {
         await client.replyInteraction(session.sessionId, line.event.requestId, { answer: { optionId: 'allow-once' } })
+        await client.replyInteraction(session.sessionId, line.event.requestId, { answer: { optionId: 'allow-once' } })
+        await expect(client.replyInteraction(session.sessionId, line.event.requestId, {
+          answer: { optionId: 'reject-once' },
+        })).rejects.toThrow()
       }
     }
     const permission = events.find(event => event.kind === 'permission-request')
@@ -231,6 +237,7 @@ describe('Qwen Code 0 runtime sidecar', () => {
     })
     expect(events.some(event => event.kind === 'interaction-request')).toBe(false)
     expect(daemon.state.permissionBody).toEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+    expect(daemon.state.permissionCalls).toBe(1)
     expect(events.at(-1)).toEqual({ kind: 'turn-end', reason: 'completed' })
   })
 

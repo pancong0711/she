@@ -10,12 +10,13 @@ import type {
   GatewayInboundEvent,
   GatewayInboundSink,
   GatewayTaskEvent,
+  GatewayApprovalEvent,
   RenderIntent,
   RenderReceipt,
   RenderTarget,
 } from '@she/gateway-sdk'
 import type { GatewayCommandInvocation, RenderIntent as ProtocolRenderIntent } from '@she/protocol'
-import { makeCapabilitySet } from '@she/protocol'
+import { APPROVAL_WIRE_FIXTURES, makeCapabilitySet } from '@she/protocol'
 import {
   InMemoryArtifactRepository,
   InMemoryEventStore,
@@ -40,6 +41,7 @@ class RecordingGatewayAdapter implements GatewayAdapter {
   sink: GatewayInboundSink | undefined
   readonly renders: Array<{ target: RenderTarget; intent: RenderIntent }> = []
   readonly taskEvents: GatewayTaskEvent[] = []
+  readonly approvalEvents: GatewayApprovalEvent[] = []
 
   async start(sink: GatewayInboundSink): Promise<void> {
     this.sink = sink
@@ -52,6 +54,10 @@ class RecordingGatewayAdapter implements GatewayAdapter {
 
   async onTaskEvent(event: GatewayTaskEvent): Promise<void> {
     this.taskEvents.push(event)
+  }
+
+  async onApprovalEvent(event: GatewayApprovalEvent): Promise<void> {
+    this.approvalEvents.push(event)
   }
 
   async stop(): Promise<void> {}
@@ -191,6 +197,25 @@ describe('SheGatewayBridge', () => {
 
     await waitFor(() => adapter.taskEvents.some(event => event.type === 'task.accepted'))
     expect(adapter.taskEvents.some(event => event.type === 'task.accepted')).toBe(true)
+
+    await events.append([{
+      eventId: 'event-approval-requested',
+      aggregateType: 'approval',
+      aggregateId: APPROVAL_WIRE_FIXTURES.permissionHighRisk.request.approvalId,
+      type: 'approval.requested',
+      occurredAt: Date.now(),
+      payload: {
+        approvalId: APPROVAL_WIRE_FIXTURES.permissionHighRisk.request.approvalId,
+        kind: 'permission',
+        approval: APPROVAL_WIRE_FIXTURES.permissionHighRisk,
+      },
+    }])
+    await waitFor(() => adapter.approvalEvents.some(event => event.type === 'approval.requested'))
+    expect(adapter.approvalEvents[0]).toMatchObject({
+      type: 'approval.requested',
+      approvalKind: 'permission',
+      approval: { status: 'pending' },
+    })
 
     await adapter.sink.onInbound({
       kind: 'interaction',

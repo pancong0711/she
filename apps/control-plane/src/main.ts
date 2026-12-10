@@ -51,6 +51,7 @@ import { loadConnectorRegistry, parseConnectorRegistry, writeConnectorRegistry }
 import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute } from './connector-routing.js'
 import { CommunicationService } from './communication-service.js'
 import { replyPermissionToRuntime } from './permission-runtime-reply.js'
+import { createApprovalEventSink } from './approval-event-sink.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
@@ -265,9 +266,16 @@ async function main(): Promise<void> {
   const ids = new TimeOrderedIdGenerator()
   const proposalRepository = new FileTaskProposalRepository(config.proposalStorePath, { now: () => clock.now() })
   const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
+  const approvalStore = new FileApprovalStore(config.approvalStorePath, { now: () => clock.now() })
+  const approvalEventSink = createApprovalEventSink({
+    events: store.events,
+    ids,
+    getApproval: async approvalId => await approvalStore.get(approvalId),
+  })
   const approvalKernel = new ApprovalKernel({
     clock: () => clock.now(),
-    store: new FileApprovalStore(config.approvalStorePath, { now: () => clock.now() }),
+    store: approvalStore,
+    onEvent: approvalEventSink,
   })
   const approvalService = new ApprovalService({ kernel: approvalKernel })
   const taskProposalApprovalService = new TaskProposalApprovalService({

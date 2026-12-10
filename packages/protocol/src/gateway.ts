@@ -408,6 +408,39 @@ export type GatewayTaskEvent =
   | GatewayTaskCompletedEvent
   | GatewayTaskFailedEvent
 
+export interface GatewayApprovalEventBase {
+  readonly eventId: string
+  readonly sequence: number
+  readonly cursor: string
+  readonly emittedAt: number
+  readonly approvalId: string
+  readonly approvalKind: ApprovalKindView
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly teamGroupId?: string
+}
+
+export type GatewayApprovalEvent =
+  | (GatewayApprovalEventBase & {
+      readonly type: 'approval.requested' | 'approval.evaluated'
+      readonly approval: AnyApprovalView
+    })
+  | (GatewayApprovalEventBase & {
+      readonly type: 'approval.resolved'
+      readonly approval: AnyApprovalView
+      readonly decision: ApprovalDecisionView
+    })
+  | (GatewayApprovalEventBase & {
+      readonly type: 'approval.cancelled' | 'approval.expired' | 'approval.reply_failed'
+      readonly approval: AnyApprovalView
+    })
+
+/** Top-level approval stream item, independent of task lifecycle. */
+export interface GatewayApprovalServerEvent {
+  readonly type: 'approval'
+  readonly event: GatewayApprovalEvent
+}
+
 export interface RenderServerEvent {
   readonly type: 'render'
   readonly target: RenderTarget
@@ -424,7 +457,7 @@ export interface HeartbeatServerEvent {
   readonly at: number
 }
 
-export type GatewayServerEvent = RenderServerEvent | TaskServerEvent | HeartbeatServerEvent
+export type GatewayServerEvent = RenderServerEvent | TaskServerEvent | GatewayApprovalServerEvent | HeartbeatServerEvent
 
 export interface GatewayApi {
   hello(hello: GatewayHello): Promise<GatewayWelcome>

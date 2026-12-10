@@ -33,6 +33,8 @@ interface SessionRecord {
     readonly requestId: string
     readonly options: readonly QwenPermissionOption[]
   } | undefined
+  /** Successful permission replies retained briefly for idempotent retries. */
+  completedPermissions?: Map<string, string> | undefined
 }
 
 interface QwenPermissionOption {
@@ -594,6 +596,13 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   async replyInteraction(sessionId: string, interactionId: string, answer: AgentInteractionAnswer): Promise<void> {
     const session = this.sessions.get(sessionId)
     if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
+    const explicit = answer.optionId
+    const explicitOptionId = Array.isArray(explicit) ? explicit[0] : explicit
+    const completedOptionId = session.completedPermissions?.get(interactionId)
+    if (completedOptionId !== undefined) {
+      if (typeof explicitOptionId === 'string' && explicitOptionId === completedOptionId) return
+      throw sheError('conflict', `permission request already answered: ${interactionId}`)
+    }
     const pending = session.pendingPermission
     if (pending === undefined || pending.requestId !== interactionId) throw sheError('not_found', `permission request not found: ${interactionId}`)
     const option = permissionOptionForAnswer(answer, pending.options)
@@ -603,6 +612,14 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       body: JSON.stringify({ outcome: { outcome: 'selected', optionId: option.optionId } }),
     })
     session.pendingPermission = undefined
+    const completed = session.completedPermissions ?? new Map<string, string>()
+    completed.set(interactionId, option.optionId)
+    while (completed.size > 100) {
+      const oldest = completed.keys().next().value
+      if (oldest === undefined) break
+      completed.delete(oldest)
+    }
+    session.completedPermissions = completed
   }
 
   async close(): Promise<void> {
