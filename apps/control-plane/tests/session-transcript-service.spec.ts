@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import type { ApprovalRecord } from '@she/approval'
 import type { AgentSession, Task } from '@she/core'
+import { APPROVAL_WIRE_FIXTURES } from '@she/protocol'
 import {
   InMemoryAgentSessionRepository,
   InMemoryEventStore,
@@ -161,6 +163,43 @@ describe('SessionTranscriptService', () => {
     expect(transcript?.messages.find(message => message.role === 'interaction')).toMatchObject({
       status: 'completed',
       interaction: { interactionId: 'frm-1', resolved: true },
+    })
+  })
+})
+
+
+describe('SessionTranscriptService approval projection', () => {
+  it('projects pending and resolved approvals as role=approval messages', async () => {
+    const sessions = new InMemoryAgentSessionRepository()
+    const tasks = new InMemoryTaskRepository()
+    const events = new InMemoryEventStore()
+    await sessions.save({
+      id: 'session-1', topicId: 'topic-1', agentId: 'sandbox:sbx-test:opencode', adapterId: 'opencode',
+      sandboxName: 'sbx-test', workspaceKey: 'workspace', externalSessionId: 'ses-oc-1',
+      state: 'busy', lastTaskId: 'task-1', createdAt: 1_000, updatedAt: 2_000,
+    })
+    await tasks.save(task({ status: 'running', finishedAt: null }))
+    await events.append([{
+      eventId: 'evt-user', aggregateType: 'task', aggregateId: 'task-1', type: 'task.user_message', occurredAt: 1_100,
+      payload: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'session-1', text: 'Please run the tool' },
+    }])
+    const approval = APPROVAL_WIRE_FIXTURES.permissionHighRisk as ApprovalRecord
+    const service = new SessionTranscriptService({
+      sessions,
+      tasks,
+      events,
+      approvals: { listByTask: async () => [approval] },
+    })
+    const transcript = await service.get('session-1')
+    const approvalMessage = transcript?.messages.find(message => message.role === 'approval')
+    expect(approvalMessage).toMatchObject({
+      role: 'approval',
+      text: approval.request.summary,
+      status: 'running',
+      approval: {
+        status: 'pending',
+        request: { kind: 'permission', approvalId: approval.request.approvalId },
+      },
     })
   })
 })

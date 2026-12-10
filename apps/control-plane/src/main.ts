@@ -551,6 +551,9 @@ async function main(): Promise<void> {
     sessions: store.agentSessions,
     tasks: store.tasks,
     events: store.events,
+    approvals: {
+      listByTask: async taskId => await approvalService.list({ taskId }),
+    },
   })
   const topicManagement = new TopicManagementService({
     clock,

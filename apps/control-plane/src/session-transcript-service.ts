@@ -1,13 +1,20 @@
 /** Rebuild a durable Chat transcript for one SHE AgentSession from task events. */
 
 import type { AgentSessionRepository, EventStore, Task, TaskRepository } from '@she/core'
+import type { ApprovalRecord } from '@she/approval'
 import type { AgentEvent, SessionInteractionView, SessionMessageView, SessionTranscriptView } from '@she/protocol'
+import { approvalRecordToView } from '@she/control'
 import { topicSessionView, topicTaskView } from './topic-query-service.js'
+
+export interface SessionTranscriptApprovalSource {
+  listByTask(taskId: string): Promise<readonly ApprovalRecord[]>
+}
 
 export interface SessionTranscriptDeps {
   readonly sessions: AgentSessionRepository
   readonly tasks: TaskRepository
   readonly events: EventStore
+  readonly approvals?: SessionTranscriptApprovalSource
 }
 
 export interface SessionTranscriptOptions {
@@ -44,6 +51,7 @@ interface MutableSessionMessage {
   readonly at: number
   status?: SessionMessageView['status']
   interaction?: SessionInteractionView
+  approval?: SessionMessageView['approval']
 }
 
 /**
@@ -67,7 +75,10 @@ export class SessionTranscriptService {
     const clearBoundary = Number.isSafeInteger(clearedAt) && clearedAt > 0 ? clearedAt : 0
 
     for (const task of selectedTasks) {
-      const taskEvents = await this.deps.events.listByAggregate('task', task.id, 10_000)
+      const [taskEvents, taskApprovals] = await Promise.all([
+        this.deps.events.listByAggregate('task', task.id, 10_000),
+        this.deps.approvals?.listByTask(task.id) ?? Promise.resolve([]),
+      ])
       const repliedInteractions = new Set<string>()
       let assistantText = ''
       let assistantAt: number | undefined
@@ -132,6 +143,25 @@ export class SessionTranscriptService {
             },
           })
         }
+      }
+      for (const approval of taskApprovals) {
+        if (clearBoundary > 0 && approval.request.requestedAt <= clearBoundary) continue
+        const approvalStatus = approval.status === 'pending'
+          ? 'running' as const
+          : approval.status === 'reply_failed'
+            ? 'failed' as const
+            : 'completed' as const
+        messages.push({
+          id: `approval:${approval.request.approvalId}`,
+          sessionId: session.id,
+          topicId: session.topicId,
+          taskId: task.id,
+          role: 'approval',
+          text: approval.request.summary,
+          at: approval.request.requestedAt,
+          status: approvalStatus,
+          approval: approvalRecordToView(approval),
+        })
       }
       if (assistantText.trim() !== '') {
         messages.push({
