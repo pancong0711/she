@@ -29,6 +29,8 @@ import type {
   Task,
   TaskLease,
   LeaseRepository,
+  TaskProposal,
+  TaskProposalRepository,
   TaskRequestStore,
   TaskRepository,
   TeamFederationLink,
@@ -327,6 +329,24 @@ export class InMemoryTopicAgentSessionPreferenceRepository implements TopicAgent
 
   async delete(topicId: string, agentId: string): Promise<void> {
     this.preferences.delete(`${topicId}\u0000${agentId}`)
+  }
+}
+
+export class InMemoryTaskProposalRepository implements TaskProposalRepository {
+  private readonly proposals = new Map<string, TaskProposal>()
+
+  async get(proposalId: string): Promise<TaskProposal | undefined> {
+    return this.proposals.get(proposalId)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly TaskProposal[]> {
+    return [...this.proposals.values()]
+      .filter(proposal => proposal.topicId === topicId)
+      .sort((left, right) => left.createdAt - right.createdAt || left.proposalId.localeCompare(right.proposalId))
+  }
+
+  async save(proposal: TaskProposal): Promise<void> {
+    this.proposals.set(proposal.proposalId, proposal)
   }
 }
 
