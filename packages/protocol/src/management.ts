@@ -556,6 +556,8 @@ export interface SubmitTaskRequest {
   readonly scheduleId?: string
   /** Internal task-tree link used when a secretary submits a worker task. */
   readonly parentTaskId?: string
+  /** Approved WorkTask commitment executed by this agent task. */
+  readonly workTaskId?: string
   /** Explicit Agent or WorkerGroup target. Mutually exclusive with legacy agentId. */
   readonly target?: TaskWorkerTargetView
   /** Optional capabilities required from a WorkerGroup member. */

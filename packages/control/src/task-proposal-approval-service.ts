@@ -48,6 +48,7 @@ export interface RequestTaskExecutionInput {
   readonly workTaskIds?: readonly string[]
   readonly taskId?: string
   readonly teamGroupId?: string
+  readonly extensions?: Readonly<Record<string, string>>
   /** Optional caller-provided id; useful for retries and deterministic tests. */
   readonly approvalId?: string
 }
@@ -134,6 +135,7 @@ export class TaskProposalApprovalService {
       ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
       ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
       ...(input.teamGroupId === undefined ? {} : { teamGroupId: input.teamGroupId }),
+      ...(input.extensions === undefined ? {} : { extensions: input.extensions }),
     })
     const pending = await this.options.approvals.list({
       kind: 'task_execution',

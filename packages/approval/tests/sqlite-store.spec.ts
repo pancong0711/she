@@ -76,3 +76,27 @@ describe('SqliteApprovalStore', () => {
     store.close()
   })
 })
+
+
+describe('SqliteApprovalStore approval grants', () => {
+  it('persists ApprovalGrants and exposes a repository adapter', async () => {
+    const path = await tempDb()
+    const first = SqliteApprovalStore.open(path)
+    const repository = first.grantRepository()
+    await repository.save({
+      grantId: 'grant-sqlite-1',
+      teamGroupId: 'team-1',
+      granteeAgentId: 'leader-1',
+      scope: { toolKinds: ['shell'], maxRisk: 'medium' },
+      expiresAt: 10_000,
+      createdBy: 'user-1',
+      createdAt: 1_000,
+    })
+    await expect(repository.get('grant-sqlite-1')).resolves.toMatchObject({ granteeAgentId: 'leader-1' })
+    first.close()
+
+    const second = SqliteApprovalStore.open(path)
+    await expect(second.listGrants()).resolves.toMatchObject([{ grantId: 'grant-sqlite-1' }])
+    second.close()
+  })
+})

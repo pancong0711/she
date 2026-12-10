@@ -357,7 +357,11 @@ async function main(): Promise<void> {
   const proposalRepository = store.proposals
   const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
   const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
-  const approvalGrantStore = new FileApprovalGrantStore(config.approvalGrantsPath, { now: () => clock.now() })
+  const approvalGrantStore = approvalStore.grantRepository()
+  if ((await approvalGrantStore.listAll()).length === 0 && existsSync(config.approvalGrantsPath)) {
+    const legacyApprovalGrants = new FileApprovalGrantStore(config.approvalGrantsPath, { now: () => clock.now() })
+    for (const grant of await legacyApprovalGrants.listAll()) await approvalGrantStore.save(grant)
+  }
   const approvalDecisionAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrantStore, clock })
   const approvalGrantService = new ApprovalGrantService({
     grants: approvalGrantStore,
@@ -689,7 +693,28 @@ async function main(): Promise<void> {
             workspaceRoots: [workspacePath],
           })
         },
-        onTaskTerminal: async task => { await workerDataLifecycle.onTaskTerminal(task) },
+        onTaskTerminal: async task => {
+          await workerDataLifecycle.onTaskTerminal(task)
+          if (task.workTaskId === undefined) return
+          try {
+            const artifacts = await store.artifacts.listByTask(task.id)
+            const status = task.status === 'succeeded'
+              ? 'succeeded' as const
+              : task.status === 'cancelled'
+                ? 'cancelled' as const
+                : task.status === 'needs_attention'
+                  ? 'needs_attention' as const
+                  : 'failed' as const
+            const resultSummary = task.error?.message?.trim() || task.requestExcerpt.trim()
+            await workTaskService.recordResult(task.workTaskId, {
+              status,
+              artifactCount: artifacts.length,
+              ...(resultSummary === '' ? {} : { resultSummary }),
+            })
+          } catch (cause) {
+            process.stderr.write(`she-control-plane WorkTask result sync failed: ${cause instanceof Error ? cause.message : String(cause)}\n`)
+          }
+        },
         ...(config.model === undefined ? {} : { model: config.model }),
       })
       worker.start()
@@ -1153,6 +1178,7 @@ async function main(): Promise<void> {
         ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
         ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
         ...(input.teamGroupId === undefined ? {} : { teamGroupId: input.teamGroupId }),
+        ...(input.extensions === undefined ? {} : { extensions: input.extensions }),
       })
       return { proposal: taskProposalView(result.proposal), approval: approvalRecordToView(result.approval) }
     },

@@ -44,6 +44,7 @@ describe('task execution approval mapping', () => {
       workTaskIds: ['worktask-1', 'worktask-2'],
       taskId: 'worktask-1',
       teamGroupId: 'team-1',
+      extensions: { feishuChatId: 'oc_chat', feishuMessageId: 'om_message' },
     })
     expect(request).toMatchObject({
       approvalId: 'approval-1',

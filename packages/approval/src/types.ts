@@ -55,6 +55,8 @@ export interface ApprovalContext {
   readonly teamGroupId?: string
   /** Agent that delegated the task; required for leader ApprovalGrant checks. */
   readonly delegatedByAgentId?: string
+  /** Channel-specific routing hints; values must be strings and are never trusted as policy. */
+  readonly extensions?: Readonly<Record<string, string>>
 }
 
 export interface ApprovalRequest<TKind extends string = ApprovalKind, TPayload = unknown> {

@@ -40,6 +40,8 @@ export interface RequestTaskExecutionApprovalRequest {
   readonly workTaskIds?: readonly string[]
   readonly taskId?: string
   readonly teamGroupId?: string
+  /** Connector/channel routing hints preserved in approval context. */
+  readonly extensions?: Readonly<Record<string, string>>
 }
 
 export interface TaskProposalApprovalResultView {

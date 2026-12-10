@@ -60,6 +60,10 @@ function isRequestApprovalInput(value: unknown): value is RequestTaskExecutionAp
     && (input.workTaskIds === undefined || (Array.isArray(input.workTaskIds) && input.workTaskIds.every(item => typeof item === 'string')))
     && (input.taskId === undefined || typeof input.taskId === 'string')
     && (input.teamGroupId === undefined || typeof input.teamGroupId === 'string')
+    && (input.extensions === undefined
+      || (typeof input.extensions === 'object'
+        && input.extensions !== null
+        && Object.values(input.extensions).every(value => typeof value === 'string')))
 }
 
 export async function handleProposalRoutes(context: RouteContext, handlers: ProposalRouteHandlers | undefined): Promise<boolean> {

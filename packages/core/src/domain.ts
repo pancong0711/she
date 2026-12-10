@@ -339,6 +339,8 @@ export interface Task {
   readonly delegationDepth?: number
   /** Explicit WorkerGrant used for public pool execution. */
   readonly workerGrantId?: string
+  /** Approved WorkTask commitment this agent task executes. */
+  readonly workTaskId?: string
   readonly scheduleId?: string
   readonly parentTaskId?: TaskId
   readonly laneKey?: string

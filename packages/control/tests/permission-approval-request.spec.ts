@@ -14,6 +14,7 @@ describe('buildPermissionApprovalRequest', () => {
         taskId: 'task-1',
         topicId: 'topic-1',
         teamGroupId: 'team-1',
+        extensions: { feishuChatId: 'oc_chat', feishuMessageId: 'om_message' },
       },
       approvalId: 'approval-1',
       requestedAt: 1000,
@@ -23,7 +24,12 @@ describe('buildPermissionApprovalRequest', () => {
       approvalId: 'approval-1',
       kind: 'permission',
       subject: { kind: 'permission', id: 'permission-fixture-1' },
-      context: { taskId: 'task-1', topicId: 'topic-1', teamGroupId: 'team-1' },
+      context: {
+        taskId: 'task-1',
+        topicId: 'topic-1',
+        teamGroupId: 'team-1',
+        extensions: { feishuChatId: 'oc_chat', feishuMessageId: 'om_message' },
+      },
       payload: {
         permissionId: 'permission-fixture-1',
         agentId: 'worker-1',

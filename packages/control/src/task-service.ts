@@ -63,6 +63,8 @@ export interface SubmitTaskInput {
   readonly delegationDepth?: number
   /** Explicit public-pool WorkerGrant used for routing. */
   readonly workerGrantId?: string
+  /** Approved WorkTask commitment executed by this agent task. */
+  readonly workTaskId?: string
   readonly agentSessionId?: string
   readonly sandboxName?: string
   readonly scheduleId?: string
@@ -185,6 +187,7 @@ export class TaskService {
     const resolvedAgentId = input.agentId?.trim() || topic.defaultAgentId
     const resolvedTargetGroupId = input.targetGroupId?.trim()
     const resolvedWorkerGrantId = input.workerGrantId?.trim()
+    const resolvedWorkTaskId = input.workTaskId?.trim()
     const resolvedAgentSessionId = input.agentSessionId?.trim()
     const resolvedSandboxName = input.sandboxName?.trim()
     const resolvedScheduleId = input.scheduleId?.trim()
@@ -220,6 +223,7 @@ export class TaskService {
       ...(resolvedAgentId === undefined || resolvedAgentId === '' ? {} : { agentId: resolvedAgentId }),
       ...(resolvedTargetGroupId === undefined || resolvedTargetGroupId === '' ? {} : { targetGroupId: resolvedTargetGroupId }),
       ...(resolvedWorkerGrantId === undefined || resolvedWorkerGrantId === '' ? {} : { workerGrantId: resolvedWorkerGrantId }),
+      ...(resolvedWorkTaskId === undefined || resolvedWorkTaskId === '' ? {} : { workTaskId: resolvedWorkTaskId }),
       ...(resolvedScheduleId === undefined || resolvedScheduleId === '' ? {} : { scheduleId: resolvedScheduleId }),
       ...(resolvedParentTaskId === undefined || resolvedParentTaskId === '' ? {} : { parentTaskId: resolvedParentTaskId }),
       ...(resolvedTeamGroupId === undefined || resolvedTeamGroupId === '' ? {} : { teamGroupId: resolvedTeamGroupId }),

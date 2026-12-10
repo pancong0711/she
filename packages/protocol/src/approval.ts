@@ -43,6 +43,8 @@ export interface ApprovalContextView {
   readonly teamGroupId?: string
   /** Agent that delegated the task; used for leader grant authorization. */
   readonly delegatedByAgentId?: string
+  /** Channel-specific routing hints for connector card delivery. */
+  readonly extensions?: Readonly<Record<string, string>>
 }
 
 export interface ApprovalPolicyEvaluationView {

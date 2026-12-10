@@ -25,6 +25,7 @@ export interface BuildTaskExecutionApprovalInput {
   /** Routing context; topicId defaults to the proposal topic. */
   readonly taskId?: string
   readonly teamGroupId?: string
+  readonly extensions?: Readonly<Record<string, string>>
   /**
    * Fail closed when the stored digest has drifted from the proposal fields.
    * Callers should recompute planDigest before requesting approval.
@@ -83,6 +84,7 @@ export function buildTaskExecutionApprovalRequest(
       topicId: proposal.topicId,
       ...(input.taskId === undefined || input.taskId.trim() === '' ? {} : { taskId: input.taskId.trim() }),
       ...(input.teamGroupId === undefined || input.teamGroupId.trim() === '' ? {} : { teamGroupId: input.teamGroupId.trim() }),
+      ...(input.extensions === undefined ? {} : { extensions: input.extensions }),
     },
     summary: input.summary?.trim() || `Approve TaskProposal plan v${String(proposal.planVersion)}: ${proposal.title}`,
     risk: proposal.risk,

@@ -3,6 +3,8 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import type { ApprovalGrantRepository } from './approval-grant-store.js'
+import type { ApprovalGrant } from './grants.js'
 import type { ApprovalStore } from './kernel.js'
 import type { ApprovalRecord } from './types.js'
 
@@ -43,6 +45,16 @@ export class SqliteApprovalStore implements ApprovalStore {
       );
       CREATE INDEX IF NOT EXISTS approvals_status_idx ON approvals(status, updated_at);
       CREATE INDEX IF NOT EXISTS approvals_kind_status_idx ON approvals(kind, status, updated_at);
+      CREATE TABLE IF NOT EXISTS approval_grants (
+        grant_id TEXT PRIMARY KEY,
+        team_group_id TEXT NOT NULL,
+        grantee_agent_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER,
+        grant_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS approval_grants_team_idx
+        ON approval_grants(team_group_id, expires_at);
     `)
   }
 
@@ -89,6 +101,50 @@ export class SqliteApprovalStore implements ApprovalStore {
     this.assertOpen()
     const rows = this.db.prepare('SELECT record_json FROM approvals ORDER BY updated_at DESC, approval_id DESC').all() as unknown as ApprovalRow[]
     return rows.map(row => parseRecord(row.record_json))
+  }
+
+  async getGrant(grantId: string): Promise<ApprovalGrant | undefined> {
+    this.assertOpen()
+    const row = this.db.prepare('SELECT grant_json FROM approval_grants WHERE grant_id = ?')
+      .get(grantId) as { readonly grant_json: string } | undefined
+    return row === undefined ? undefined : JSON.parse(row.grant_json) as ApprovalGrant
+  }
+
+  async listGrants(): Promise<readonly ApprovalGrant[]> {
+    this.assertOpen()
+    const rows = this.db.prepare('SELECT grant_json FROM approval_grants ORDER BY grant_id ASC')
+      .all() as unknown as Array<{ readonly grant_json: string }>
+    return rows.map(row => JSON.parse(row.grant_json) as ApprovalGrant)
+  }
+
+  async saveGrant(grant: ApprovalGrant): Promise<void> {
+    this.assertOpen()
+    this.db.prepare(`
+      INSERT INTO approval_grants (
+        grant_id, team_group_id, grantee_agent_id, expires_at, revoked_at, grant_json
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(grant_id) DO UPDATE SET
+        team_group_id = excluded.team_group_id,
+        grantee_agent_id = excluded.grantee_agent_id,
+        expires_at = excluded.expires_at,
+        revoked_at = excluded.revoked_at,
+        grant_json = excluded.grant_json
+    `).run(
+      grant.grantId,
+      grant.teamGroupId,
+      grant.granteeAgentId,
+      grant.expiresAt,
+      grant.revokedAt ?? null,
+      JSON.stringify(grant),
+    )
+  }
+
+  grantRepository(): ApprovalGrantRepository {
+    return {
+      get: async grantId => await this.getGrant(grantId),
+      listAll: async () => await this.listGrants(),
+      save: async grant => { await this.saveGrant(grant) },
+    }
   }
 
   close(): void {
