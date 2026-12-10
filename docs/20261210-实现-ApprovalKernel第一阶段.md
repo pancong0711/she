@@ -45,6 +45,7 @@ packages/approval/
 │  ├─ wire.ts        # approval wire invariants and record validation
 │  ├─ file-store.ts  # atomic file-backed ApprovalStore
 │  ├─ service.ts     # ApprovalService facade
+│  ├─ qwen-runtime.ts# Qwen permission reply HTTP transport
 │  └─ index.ts
 ├─ fixtures/
 │  ├─ permission-policy-cases.json
@@ -59,6 +60,7 @@ packages/approval/
    ├─ coordinator.spec.ts
    ├─ wire.spec.ts
    ├─ store-service.spec.ts
+   ├─ qwen-runtime.spec.ts
    └─ contract.spec.ts
 ```
 
@@ -275,7 +277,18 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 本阶段仍不提供 SQLite repository；生产路径应以 SQLite 为最终存储，FileApprovalStore 作为过渡和测试实现。
 
-### 5.8 尚未接入 adapter 的原因
+### 5.8 Qwen permission reply transport
+
+新增 `QwenPermissionRuntime`，实现 `PermissionApprovalRuntime`：
+
+- `POST /session/<qwen-session>/permission/<permissionId>`；
+- body `{ outcome: { outcome: 'selected', optionId } }`；
+- 支持 bearer token、超时、URL 编码；
+- 非 2xx/transport error fail-closed。
+
+它只负责传输，不决定 allow/deny；策略与状态仍由 coordinator/kernel 决定。
+
+### 5.9 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -324,8 +337,8 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 111 files / 564 tests
-packages/approval tests        ✓ 9 files / 49 tests
+./node_modules/.bin/vitest run ✓ 112 files / 567 tests
+packages/approval tests        ✓ 10 files / 52 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。
