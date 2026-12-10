@@ -48,6 +48,7 @@ packages/approval/
 │  ├─ qwen-runtime.ts# Qwen permission reply HTTP transport
 │  ├─ qwen-bridge.ts # session-aware Qwen coordinator bridge
 │  ├─ permission-reply.ts # resolved permission -> runtime reply target
+│  ├─ callback-runtime.ts # host callback -> PermissionApprovalRuntime
 │  └─ index.ts
 ├─ fixtures/
 │  ├─ permission-policy-cases.json
@@ -65,6 +66,7 @@ packages/approval/
    ├─ qwen-runtime.spec.ts
    ├─ qwen-bridge.spec.ts
    ├─ service-reply.spec.ts
+   ├─ callback-runtime.spec.ts
    └─ contract.spec.ts
 ```
 
@@ -321,7 +323,18 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 这些 API 是为 control-plane permission 分支准备的；当前 task line 的 `/v1/approvals/:id/resolve` 只更新 Kernel，尚未回复 agent runtime，已在协调文档 §18 写清楚需要对方配合。
 
-### 5.11 尚未接入 adapter 的原因
+### 5.11 CallbackPermissionApprovalRuntime
+
+新增 host-callback runtime adapter：
+
+- control-plane 可以把 `replyInteraction` 包装成 `PermissionApprovalRuntime`；
+- 不需要 control-plane 直接访问 Qwen daemon；
+- 自动 allow/deny 与 pending resolve 都复用同一 callback；
+- 与 `PermissionApprovalCoordinator`、`ApprovalService.resolveWithReply` 兼容。
+
+这是 control-plane owner 模式下的正式接线方式；`QwenPermissionRuntime` / `QwenPermissionApprovalBridge` 保留给嵌入式/测试路径。
+
+### 5.12 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -370,8 +383,8 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 114 files / 575 tests
-packages/approval tests        ✓ 12 files / 60 tests
+./node_modules/.bin/vitest run ✓ 115 files / 576 tests
+packages/approval tests        ✓ 13 files / 61 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。
