@@ -56,6 +56,8 @@ export interface ArtifactCreatedPayload {
   readonly caption?: string
   /** True when the artifact belongs to the task's final output. */
   readonly final?: boolean
+  /** Default delivery policy; `on-demand` artifacts are not auto-pushed as chat messages. */
+  readonly delivery?: 'auto' | 'on-demand' | 'inline'
 }
 
 export interface TopicUpdatedPayload {

@@ -399,6 +399,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       bytes: number
       caption?: string
       final?: boolean
+      delivery?: 'auto' | 'on-demand' | 'inline'
     }
     return {
       type: 'task',
@@ -414,6 +415,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           taskId: payload.taskId,
           kind: payload.kind,
           final: payload.final ?? payload.kind === 'report',
+          ...(payload.delivery === undefined ? {} : { delivery: payload.delivery }),
           ...(payload.caption === undefined ? {} : { caption: payload.caption }),
         },
       },

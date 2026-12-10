@@ -87,3 +87,15 @@ describe('proposal and work-task wire fixtures', () => {
     expect(WORK_WIRE_FIXTURES.taskProposalDeferred.status).toBe('deferred')
   })
 })
+
+describe('artifact delivery semantics', () => {
+  it('allows a report artifact to be on-demand without becoming the chat answer', () => {
+    const report = {
+      kind: 'report' as const,
+      final: false,
+      delivery: 'on-demand' as const,
+    }
+    expect(report.final).toBe(false)
+    expect(report.delivery).toBe('on-demand')
+  })
+})

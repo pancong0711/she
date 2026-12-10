@@ -180,7 +180,25 @@ interface ProposalTaskLinkView {
 
 AgentRun 是执行记录，不是结果列表条目。
 
-### 5.5 ProposalProgressView
+### 5.5 Artifact delivery
+
+`GatewayArtifactRef` 增加可选字段：
+
+```ts
+type ArtifactDeliveryView = 'auto' | 'on-demand' | 'inline'
+interface GatewayArtifactRef {
+  // ...existing fields
+  final?: boolean
+  delivery?: ArtifactDeliveryView
+}
+```
+
+- `auto`：连接器可按策略自动发送；
+- `on-demand`：只在用户查看/下载时发送，不进入默认聊天流；
+- `inline`：可由连接器尝试内联展示；
+- report artifact 默认使用 `on-demand`，AgentAnswer 正文仍由 session/task 消息承载。
+
+### 5.6 ProposalProgressView
 
 只暴露分组计数：
 

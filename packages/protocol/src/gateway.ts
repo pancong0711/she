@@ -271,6 +271,9 @@ export type GatewayTaskProgressStageV1 = (typeof GATEWAY_TASK_PROGRESS_STAGES_V1
 
 export type GatewayArtifactKind = 'report' | 'output' | 'diff'
 
+/** How a connector should handle an artifact by default. */
+export type ArtifactDeliveryView = 'auto' | 'on-demand' | 'inline'
+
 /**
  * Artifact metadata exposed to gateways. Fields beyond the base ArtifactRef are
  * additive and optional so older adapters remain compatible.
@@ -281,6 +284,8 @@ export interface GatewayArtifactRef extends ArtifactRef {
   readonly caption?: string
   /** True when the artifact belongs to the task's final output. */
   readonly final?: boolean
+  /** Default delivery policy. `on-demand` artifacts are not auto-pushed as chat messages. */
+  readonly delivery?: ArtifactDeliveryView
 }
 
 /**
