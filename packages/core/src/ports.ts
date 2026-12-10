@@ -1,7 +1,7 @@
 /** Repository and service ports for the control-plane core. */
 
 import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, Topic, TopicAgentSessionPreference, TopicId, WorkerDataLease, WorkerGrant } from './domain.js'
-import type { TaskProposal } from './proposal.js'
+import type { ProposalTaskLink, TaskProposal, WorkTask } from './proposal.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -30,6 +30,18 @@ export interface TaskProposalRepository {
   get(proposalId: string): Promise<TaskProposal | undefined>
   listByTopic(topicId: TopicId): Promise<readonly TaskProposal[]>
   save(proposal: TaskProposal): Promise<void>
+}
+
+export interface WorkTaskRepository {
+  get(taskId: string): Promise<WorkTask | undefined>
+  listByTopic(topicId: TopicId): Promise<readonly WorkTask[]>
+  save(task: WorkTask): Promise<void>
+}
+
+export interface ProposalTaskLinkRepository {
+  listByProposal(proposalId: string): Promise<readonly ProposalTaskLink[]>
+  listByTask(taskId: string): Promise<readonly ProposalTaskLink[]>
+  save(link: ProposalTaskLink): Promise<void>
 }
 
 export interface ConversationBindingRepository {

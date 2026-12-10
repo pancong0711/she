@@ -64,6 +64,8 @@ import type {
   ResolveApprovalApiRequest,
   TaskProposalApprovalResultView,
   TaskProposalView,
+  CreateWorkTasksFromProposalRequest,
+  WorkTaskMaterializationView,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
 import {
@@ -222,6 +224,20 @@ export class SheClient {
       signal,
     )
     return unwrapResult<TaskProposalApprovalResultView>(response, 'proposal approval request failed')
+  }
+
+  async createProposalWorkTasks(
+    proposalId: string,
+    input: CreateWorkTasksFromProposalRequest,
+    signal?: AbortSignal,
+  ): Promise<WorkTaskMaterializationView> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/proposals/${encodeURIComponent(proposalId)}/work-tasks`,
+      input,
+      signal,
+    )
+    return unwrapResult<WorkTaskMaterializationView>(response, 'work task creation failed')
   }
 
   async approvals(query: ApprovalListQuery = {}, signal?: AbortSignal): Promise<readonly AnyApprovalView[]> {

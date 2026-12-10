@@ -296,6 +296,7 @@ GET    /v1/proposals?topicId=...&query=...&status=...
 POST   /v1/proposals
 GET    /v1/proposals/:id
 POST   /v1/proposals/:id/request-approval
+POST   /v1/proposals/:id/work-tasks
 ```
 
 Approval：
@@ -312,5 +313,6 @@ POST   /v1/approvals/:id/cancel
 - Proposal 使用 `TaskProposalView` / `ProposalListItemView`；
 - Approval 使用 `AnyApprovalView`；
 - request-approval 使用 `TaskProposalApprovalResultView`；
+- work-tasks 使用 `WorkTaskMaterializationView`；
 - 所有接口通过 `{ ok, value }` / `{ ok, error }` 包装；
 - 错误码复用 `invalid_request`、`not_found`、`conflict`。
