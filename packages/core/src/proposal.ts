@@ -1,5 +1,7 @@
 /** TaskProposal, WorkTask and AgentRun domain contracts. */
 
+import { createHash } from 'node:crypto'
+
 export type ProposalOrigin = 'user' | 'agent' | 'schedule' | 'system'
 export type ProposalRisk = 'low' | 'medium' | 'high' | 'critical'
 
@@ -83,8 +85,10 @@ export interface TaskProposal {
   readonly sourceTurnIds: readonly string[]
 
   readonly planVersion: number
+  /** Digest of the immutable execution contract for this plan revision. */
   readonly planDigest: string
   readonly status: ProposalLifecycleStatus
+  /** Current approval pointer only; approval history remains in the Approval Kernel/audit. */
   readonly approvalId?: string
   readonly createdAt: number
   readonly updatedAt: number
@@ -212,9 +216,12 @@ export type MaterialPlanChangeCode =
   | 'scope_changed'
   | 'acceptance_criteria_changed'
   | 'expected_outputs_changed'
+  | 'plan_changed'
+  | 'task_tree_changed'
+  | 'assignee_set_changed'
+  | 'constraints_changed'
   | 'risk_increased'
   | 'budget_increased'
-  | 'assignee_set_changed'
   | 'side_effects_added'
 
 export interface MaterialPlanChange {
@@ -251,6 +258,101 @@ function arraysEqual(left: readonly string[], right: readonly string[]): boolean
   return left.length === right.length && left.every((value, index) => value === right[index])
 }
 
+function normalizedPlanStructure(proposal: TaskProposal): readonly string[] {
+  return proposal.plan.map(step => JSON.stringify({
+    step: step.step.trim(),
+    dependsOn: uniqueStrings(step.dependsOn ?? []),
+  }))
+}
+
+function normalizedTaskTree(proposal: TaskProposal): readonly string[] {
+  return (proposal.taskTreeDraft ?? [])
+    .map(node => JSON.stringify({
+      nodeId: node.nodeId,
+      title: node.title.trim(),
+      goal: node.goal.trim(),
+      assigneeAgentId: node.assigneeAgentId ?? null,
+      dependsOn: uniqueStrings(node.dependsOn ?? []),
+    }))
+    .sort()
+}
+
+function canonicalAcceptanceCriteria(proposal: TaskProposal): readonly object[] {
+  return proposal.acceptanceCriteria
+    .map(criterion => ({
+      criterionId: criterion.criterionId,
+      description: criterion.description.trim(),
+    }))
+    .sort((left, right) => left.criterionId.localeCompare(right.criterionId) || left.description.localeCompare(right.description))
+}
+
+function canonicalExpectedOutputs(proposal: TaskProposal): readonly object[] {
+  return proposal.expectedOutputs
+    .map(output => ({ kind: output.kind, description: output.description.trim() }))
+    .sort((left, right) => left.kind.localeCompare(right.kind) || left.description.localeCompare(right.description))
+}
+
+function canonicalPlan(proposal: TaskProposal): readonly object[] {
+  return proposal.plan.map(step => ({
+    step: step.step.trim(),
+    assigneeAgentId: step.assigneeAgentId ?? null,
+    dependsOn: uniqueStrings(step.dependsOn ?? []),
+  }))
+}
+
+function canonicalTaskTree(proposal: TaskProposal): readonly object[] {
+  return (proposal.taskTreeDraft ?? [])
+    .map(node => ({
+      nodeId: node.nodeId,
+      title: node.title.trim(),
+      goal: node.goal.trim(),
+      assigneeAgentId: node.assigneeAgentId ?? null,
+      dependsOn: uniqueStrings(node.dependsOn ?? []),
+    }))
+    .sort((left, right) => left.nodeId.localeCompare(right.nodeId))
+}
+
+function canonicalBudget(budget: ProposalBudget | undefined): object | null {
+  if (budget === undefined) return null
+  return {
+    maxChildTasks: budget.maxChildTasks ?? null,
+    maxDelegationDepth: budget.maxDelegationDepth ?? null,
+    maxTokens: budget.maxTokens ?? null,
+    maxCost: budget.maxCost ?? null,
+    deadline: budget.deadline ?? null,
+  }
+}
+
+/**
+ * Computes the immutable digest for a proposal revision. It covers every field
+ * that can change the approved execution contract. Mutable progress fields
+ * (acceptance status, timestamps, status, approvalId) and descriptive metadata
+ * (title, motivation, source turns) are intentionally excluded.
+ */
+export function computeProposalPlanDigest(proposal: TaskProposal): string {
+  const canonical = {
+    proposalId: proposal.proposalId,
+    topicId: proposal.topicId,
+    goal: proposal.goal.trim(),
+    scope: proposal.scope.trim(),
+    acceptanceCriteria: canonicalAcceptanceCriteria(proposal),
+    expectedOutputs: canonicalExpectedOutputs(proposal),
+    plan: canonicalPlan(proposal),
+    taskTreeDraft: canonicalTaskTree(proposal),
+    constraints: uniqueStrings(proposal.constraints ?? []),
+    sideEffects: uniqueStrings(proposal.sideEffects ?? []),
+    risk: proposal.risk,
+    budget: canonicalBudget(proposal.budget),
+    parentProposalId: proposal.parentProposalId ?? null,
+    rootProposalId: proposal.rootProposalId ?? null,
+    mergedFromProposalIds: uniqueStrings(proposal.mergedFromProposalIds ?? []),
+    splitFromProposalId: proposal.splitFromProposalId ?? null,
+    supersedesProposalIds: uniqueStrings(proposal.supersedesProposalIds ?? []),
+    mergedIntoProposalId: proposal.mergedIntoProposalId ?? null,
+  }
+  return `sha256:${createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex')}`
+}
+
 /**
  * Detects plan changes that cross the approved execution envelope and should
  * trigger a new approval. Purely internal implementation changes are not
@@ -273,11 +375,20 @@ export function detectMaterialProposalChanges(
   if (!arraysEqual(normalizedOutputs(previous), normalizedOutputs(next))) {
     changes.push({ code: 'expected_outputs_changed', detail: 'expected outputs changed' })
   }
+  if (!arraysEqual(normalizedPlanStructure(previous), normalizedPlanStructure(next))) {
+    changes.push({ code: 'plan_changed', detail: 'plan steps or dependencies changed' })
+  }
+  if (!arraysEqual(normalizedTaskTree(previous), normalizedTaskTree(next))) {
+    changes.push({ code: 'task_tree_changed', detail: 'task tree structure changed' })
+  }
   if (RISK_RANK[next.risk] > RISK_RANK[previous.risk]) {
     changes.push({ code: 'risk_increased', detail: `risk increased from ${previous.risk} to ${next.risk}` })
   }
   if (!arraysEqual(assignedAgents(previous), assignedAgents(next))) {
     changes.push({ code: 'assignee_set_changed', detail: 'assigned agent set changed' })
+  }
+  if (!arraysEqual(uniqueStrings(previous.constraints ?? []), uniqueStrings(next.constraints ?? []))) {
+    changes.push({ code: 'constraints_changed', detail: 'execution constraints changed' })
   }
   const previousSideEffects = uniqueStrings(previous.sideEffects ?? [])
   const nextSideEffects = uniqueStrings(next.sideEffects ?? [])

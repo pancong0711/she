@@ -54,10 +54,11 @@ export interface ApprovalBudgetView {
 /** TaskProposal execution approval payload. It must not carry mutable proposal prose. */
 export interface TaskExecutionApprovalPayloadView {
   readonly proposalId: string
-  readonly planVersion: number
-  readonly planDigest: string
-  readonly goalSummary: string
-  readonly scopeSummary: string
+  /** Optional display copies; canonical version/digest live in subject. */
+  readonly planVersion?: number
+  readonly planDigest?: string
+  readonly goalSummary?: string
+  readonly scopeSummary?: string
   readonly approvedBudget?: ApprovalBudgetView
   /** WorkTasks expected to be created by this approval. */
   readonly workTaskIds?: readonly string[]
