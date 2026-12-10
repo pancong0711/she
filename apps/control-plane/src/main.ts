@@ -234,6 +234,11 @@ async function readOptionalToken(path: string): Promise<string | undefined> {
 async function readRequiredSecretFile(path: string): Promise<string> {
   let value: string
   try {
+    const info = await stat(path)
+    if (!info.isFile()) throw new Error('not a regular file')
+    if ((info.mode & 0o077) !== 0) {
+      throw new Error('file must not be readable or writable by group/others')
+    }
     value = (await readFile(path, 'utf8')).trim()
   } catch (cause) {
     throw new Error(`cannot read approval actor secret file ${path}: ${cause instanceof Error ? cause.message : String(cause)}`)
