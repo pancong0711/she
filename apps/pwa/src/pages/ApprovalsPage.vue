@@ -27,6 +27,7 @@ const proposalError = ref('')
 const materializationBusy = ref(false)
 let eventAbortController: AbortController | undefined
 let proposalLoadSequence = 0
+let proposalPollTimer: ReturnType<typeof setInterval> | undefined
 
 const selected = computed(() => approvals.value.find(item => item.request.approvalId === selectedId.value) ?? approvals.value[0])
 const pending = computed(() => selected.value?.status === 'pending')
@@ -37,6 +38,16 @@ function query(): ApprovalListQuery {
     ...(status.value === '' ? {} : { status: status.value }),
     ...(topicId.value.trim() === '' ? {} : { topicId: topicId.value.trim() }),
   }
+}
+
+function syncProposalPolling(): void {
+  if (proposalPollTimer !== undefined) {
+    clearInterval(proposalPollTimer)
+    proposalPollTimer = undefined
+  }
+  const state = selectedProposal.value?.workTaskMaterialization
+  if (state === undefined || state.status === 'succeeded') return
+  proposalPollTimer = setInterval(() => { void refreshSelectedProposal() }, 5_000)
 }
 
 function ensureSelection(): void {
@@ -51,6 +62,10 @@ async function refreshSelectedProposal(): Promise<void> {
     selectedProposal.value = null
     proposalError.value = ''
     proposalLoading.value = false
+    if (proposalPollTimer !== undefined) {
+      clearInterval(proposalPollTimer)
+      proposalPollTimer = undefined
+    }
     return
   }
   const proposalId = approval.request.payload.proposalId
@@ -66,7 +81,10 @@ async function refreshSelectedProposal(): Promise<void> {
       proposalError.value = cause instanceof Error ? cause.message : String(cause)
     }
   } finally {
-    if (sequence === proposalLoadSequence) proposalLoading.value = false
+    if (sequence === proposalLoadSequence) {
+      proposalLoading.value = false
+      syncProposalPolling()
+    }
   }
 }
 
@@ -177,7 +195,10 @@ onMounted(() => {
   eventAbortController = new AbortController()
   void approvalEventLoop(eventAbortController.signal)
 })
-onBeforeUnmount(() => eventAbortController?.abort())
+onBeforeUnmount(() => {
+  eventAbortController?.abort()
+  if (proposalPollTimer !== undefined) clearInterval(proposalPollTimer)
+})
 </script>
 
 <template>

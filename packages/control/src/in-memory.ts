@@ -349,6 +349,11 @@ export class InMemoryTaskProposalRepository implements TaskProposalRepository {
       .sort((left, right) => left.createdAt - right.createdAt || left.proposalId.localeCompare(right.proposalId))
   }
 
+  async listAll(): Promise<readonly TaskProposal[]> {
+    return [...this.proposals.values()]
+      .sort((left, right) => left.createdAt - right.createdAt || left.proposalId.localeCompare(right.proposalId))
+  }
+
   async save(proposal: TaskProposal): Promise<void> {
     this.proposals.set(proposal.proposalId, proposal)
   }

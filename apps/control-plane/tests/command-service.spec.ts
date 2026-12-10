@@ -258,6 +258,10 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.approvalDatabasePath).toBe('/srv/she/state/approvals.db')
     expect(defaults.proposalStorePath).toBe('/srv/she/state/proposals.json')
     expect(defaults.workTaskStorePath).toBe('/srv/she/state/work-tasks.json')
+    expect(defaults.materializationReconcileMs).toBe(30_000)
+    expect(defaults.materializationMaxAttempts).toBe(5)
+    expect(defaults.materializationRetryDelayMs).toBe(5_000)
+    expect(defaults.materializationPendingStaleMs).toBe(60_000)
     expect(defaults.modelProxyEnabled).toBe(true)
     expect(defaults.modelProxySocketPath).toBe('/srv/she/run/model-proxy.sock')
     expect(defaults.modelProxyCapabilitiesPath).toBe('/srv/she/state/model-proxy/capabilities.json')
@@ -281,6 +285,10 @@ describe('resolveControlPlaneConfig', () => {
       SHE_PROPOSAL_STORE_FILE: '/tmp/proposals.json',
       SHE_WORK_TASK_STORE_FILE: '/tmp/work-tasks.json',
       SHE_APPROVAL_PRINCIPAL_ID: 'pwa:owner',
+      SHE_MATERIALIZATION_RECONCILE_MS: '0',
+      SHE_MATERIALIZATION_MAX_ATTEMPTS: '7',
+      SHE_MATERIALIZATION_RETRY_DELAY_MS: '1000',
+      SHE_MATERIALIZATION_PENDING_STALE_MS: '120000',
     })
     expect(overridden).toMatchObject({
       socketPath: '/tmp/custom.sock',
@@ -289,6 +297,10 @@ describe('resolveControlPlaneConfig', () => {
       proposalStorePath: '/tmp/proposals.json',
       workTaskStorePath: '/tmp/work-tasks.json',
       approvalPrincipalId: 'pwa:owner',
+      materializationReconcileMs: 0,
+      materializationMaxAttempts: 7,
+      materializationRetryDelayMs: 1_000,
+      materializationPendingStaleMs: 120_000,
       tokenFile: '/config/token',
     })
   })

@@ -29,6 +29,8 @@ export interface TopicRepository {
 export interface TaskProposalRepository {
   get(proposalId: string): Promise<TaskProposal | undefined>
   listByTopic(topicId: TopicId): Promise<readonly TaskProposal[]>
+  /** Durable recovery scans use this; callers must still filter by topic for user reads. */
+  listAll(): Promise<readonly TaskProposal[]>
   save(proposal: TaskProposal): Promise<void>
 }
 

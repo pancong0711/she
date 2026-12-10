@@ -20,6 +20,7 @@ import {
   TaskProposalApprovalService,
   PermissionApprovalService,
   WorkTaskService,
+  WorkTaskMaterializationReconciler,
   approvalRecordToView,
   proposalListItemView,
   proposalTaskLinkView,
@@ -77,6 +78,10 @@ export interface ControlPlaneConfig {
   readonly approvalPrincipalId?: string
   readonly proposalStorePath: string
   readonly workTaskStorePath: string
+  readonly materializationReconcileMs: number
+  readonly materializationMaxAttempts: number
+  readonly materializationRetryDelayMs: number
+  readonly materializationPendingStaleMs: number
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
@@ -141,6 +146,10 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const stateHome = env.SHE_STATE_HOME?.trim() || join(sheHome, 'state')
   const configHome = env.SHE_CONFIG_HOME?.trim() || join(sheHome, 'config')
   const tokenFile = env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token')
+  const materializationReconcileMs = Number(env.SHE_MATERIALIZATION_RECONCILE_MS ?? 30_000)
+  const materializationMaxAttempts = Number(env.SHE_MATERIALIZATION_MAX_ATTEMPTS ?? 5)
+  const materializationRetryDelayMs = Number(env.SHE_MATERIALIZATION_RETRY_DELAY_MS ?? 5_000)
+  const materializationPendingStaleMs = Number(env.SHE_MATERIALIZATION_PENDING_STALE_MS ?? 60_000)
   const workerPollIntervalMs = Number(env.SHE_WORKER_POLL_MS ?? 1_000)
   const workerLeaseTtlMs = Number(env.SHE_WORKER_LEASE_TTL_MS ?? 5 * 60_000)
   const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
@@ -171,6 +180,10 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     ...(env.SHE_APPROVAL_PRINCIPAL_ID?.trim() ? { approvalPrincipalId: env.SHE_APPROVAL_PRINCIPAL_ID.trim() } : {}),
     proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
     workTaskStorePath: env.SHE_WORK_TASK_STORE_FILE?.trim() || join(stateHome, 'work-tasks.json'),
+    materializationReconcileMs: Number.isInteger(materializationReconcileMs) && materializationReconcileMs >= 0 ? materializationReconcileMs : 30_000,
+    materializationMaxAttempts: Number.isInteger(materializationMaxAttempts) && materializationMaxAttempts > 0 ? materializationMaxAttempts : 5,
+    materializationRetryDelayMs: Number.isInteger(materializationRetryDelayMs) && materializationRetryDelayMs >= 0 ? materializationRetryDelayMs : 5_000,
+    materializationPendingStaleMs: Number.isInteger(materializationPendingStaleMs) && materializationPendingStaleMs >= 0 ? materializationPendingStaleMs : 60_000,
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
@@ -306,6 +319,27 @@ async function main(): Promise<void> {
       await workTaskService.materializeFromProposal(proposal, { workTaskIds: payload.workTaskIds })
     },
   })
+  const materializationReconciler = new WorkTaskMaterializationReconciler({
+    proposals: proposalRepository,
+    approvals: taskProposalApprovalService,
+    clock,
+    maxAttempts: config.materializationMaxAttempts,
+    retryDelayMs: config.materializationRetryDelayMs,
+    pendingStaleMs: config.materializationPendingStaleMs,
+  })
+  let materializationReconcileTimer: NodeJS.Timeout | undefined
+  const reconcileMaterializations = async (): Promise<void> => {
+    try {
+      const result = await materializationReconciler.runOnce()
+      if (result.attempted > 0 || result.failed > 0) {
+        process.stdout.write(
+          `she-control-plane materialization reconcile: scanned=${result.scanned} attempted=${result.attempted} succeeded=${result.succeeded} failed=${result.failed} deferred=${result.deferred} exhausted=${result.exhausted}\n`,
+        )
+      }
+    } catch (cause) {
+      process.stderr.write(`she-control-plane materialization reconcile failed: ${cause instanceof Error ? cause.message : String(cause)}\n`)
+    }
+  }
   const taskCancellations = new TaskCancellationRegistry()
   const commands = new TaskService({
     clock,
@@ -1169,6 +1203,14 @@ async function main(): Promise<void> {
     process.stderr.write('she-control-plane approval actions disabled: set SHE_APPROVAL_PRINCIPAL_ID to an explicit user/leader principal\n')
   }
   await server.start()
+  if (config.materializationReconcileMs > 0) {
+    void reconcileMaterializations()
+    materializationReconcileTimer = setInterval(() => { void reconcileMaterializations() }, config.materializationReconcileMs)
+    materializationReconcileTimer.unref()
+    process.stdout.write(`she-control-plane materialization reconciler enabled (poll ${config.materializationReconcileMs}ms)\n`)
+  } else {
+    process.stdout.write('she-control-plane materialization reconciler disabled (SHE_MATERIALIZATION_RECONCILE_MS=0)\n')
+  }
   deferredCommunicationWorker.start()
   workerDataLifecycle.start()
   if (scheduler !== undefined) {
@@ -1181,6 +1223,7 @@ async function main(): Promise<void> {
 
   const shutdown = async (signal: string) => {
     process.stdout.write(`she-control-plane shutting down (${signal})\n`)
+    if (materializationReconcileTimer !== undefined) clearInterval(materializationReconcileTimer)
     await scheduler?.stop()
     await communicationWorker?.stop()
     await deferredCommunicationWorker.stop()

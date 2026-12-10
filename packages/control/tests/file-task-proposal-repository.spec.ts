@@ -50,6 +50,11 @@ describe('FileTaskProposalRepository', () => {
       { proposalId: 'proposal-1' },
       { proposalId: 'proposal-2' },
     ])
+    await expect(reopened.listAll()).resolves.toMatchObject([
+      { proposalId: 'proposal-1' },
+      { proposalId: 'proposal-2' },
+      { proposalId: 'proposal-3' },
+    ])
   })
 
   it('rejects a symlink-backed proposal store', async () => {

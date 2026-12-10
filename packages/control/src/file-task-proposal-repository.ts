@@ -117,6 +117,11 @@ export class FileTaskProposalRepository implements TaskProposalRepository {
       .sort((left, right) => left.createdAt - right.createdAt || left.proposalId.localeCompare(right.proposalId))
   }
 
+  async listAll(): Promise<readonly TaskProposal[]> {
+    return [...this.load().values()]
+      .sort((left, right) => left.createdAt - right.createdAt || left.proposalId.localeCompare(right.proposalId))
+  }
+
   async save(proposal: TaskProposal): Promise<void> {
     this.load().set(proposal.proposalId, proposal)
     this.flush()
