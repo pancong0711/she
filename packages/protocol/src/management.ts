@@ -1,5 +1,6 @@
 /** Read/write topic-centric management contracts for PWA, CLI and AI clients. */
 
+import type { ApprovalView } from './approval.js'
 import type { ArtifactListItem, GatewayTaskSnapshot } from './gateway.js'
 
 export type TopicStatusView = 'active' | 'paused' | 'archived'
@@ -70,11 +71,13 @@ export interface SessionMessageView {
   readonly sessionId: string
   readonly topicId: string
   readonly taskId?: string
-  readonly role: 'user' | 'assistant' | 'tool' | 'system' | 'interaction'
+  readonly role: 'user' | 'assistant' | 'tool' | 'system' | 'interaction' | 'approval'
   readonly text: string
   readonly at: number
   readonly status?: 'running' | 'completed' | 'failed' | 'interrupted'
   readonly interaction?: SessionInteractionView
+  /** Structured approval card; present when role is `approval`. */
+  readonly approval?: ApprovalView
 }
 
 export interface SessionTranscriptView {

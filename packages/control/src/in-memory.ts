@@ -29,6 +29,12 @@ import type {
   Task,
   TaskLease,
   LeaseRepository,
+  ProposalTaskLink,
+  ProposalTaskLinkRepository,
+  TaskProposal,
+  TaskProposalRepository,
+  WorkTask,
+  WorkTaskRepository,
   TaskRequestStore,
   TaskRepository,
   TeamFederationLink,
@@ -327,6 +333,62 @@ export class InMemoryTopicAgentSessionPreferenceRepository implements TopicAgent
 
   async delete(topicId: string, agentId: string): Promise<void> {
     this.preferences.delete(`${topicId}\u0000${agentId}`)
+  }
+}
+
+export class InMemoryTaskProposalRepository implements TaskProposalRepository {
+  private readonly proposals = new Map<string, TaskProposal>()
+
+  async get(proposalId: string): Promise<TaskProposal | undefined> {
+    return this.proposals.get(proposalId)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly TaskProposal[]> {
+    return [...this.proposals.values()]
+      .filter(proposal => proposal.topicId === topicId)
+      .sort((left, right) => left.createdAt - right.createdAt || left.proposalId.localeCompare(right.proposalId))
+  }
+
+  async save(proposal: TaskProposal): Promise<void> {
+    this.proposals.set(proposal.proposalId, proposal)
+  }
+}
+
+export class InMemoryWorkTaskRepository implements WorkTaskRepository {
+  private readonly tasks = new Map<string, WorkTask>()
+
+  async get(taskId: string): Promise<WorkTask | undefined> {
+    return this.tasks.get(taskId)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly WorkTask[]> {
+    return [...this.tasks.values()]
+      .filter(task => task.topicId === topicId)
+      .sort((left, right) => right.updatedAt - left.updatedAt || left.taskId.localeCompare(right.taskId))
+  }
+
+  async save(task: WorkTask): Promise<void> {
+    this.tasks.set(task.taskId, task)
+  }
+}
+
+export class InMemoryProposalTaskLinkRepository implements ProposalTaskLinkRepository {
+  private readonly links = new Map<string, ProposalTaskLink>()
+
+  private key(proposalId: string, taskId: string, role: ProposalTaskLink['role']): string {
+    return `${proposalId}\u0000${taskId}\u0000${role}`
+  }
+
+  async listByProposal(proposalId: string): Promise<readonly ProposalTaskLink[]> {
+    return [...this.links.values()].filter(link => link.proposalId === proposalId)
+  }
+
+  async listByTask(taskId: string): Promise<readonly ProposalTaskLink[]> {
+    return [...this.links.values()].filter(link => link.taskId === taskId)
+  }
+
+  async save(link: ProposalTaskLink): Promise<void> {
+    this.links.set(this.key(link.proposalId, link.taskId, link.role), link)
   }
 }
 

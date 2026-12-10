@@ -17,6 +17,7 @@ import type {
 } from './gateway.js'
 import { GATEWAY_PROTOCOL_VERSION } from './common.js'
 import { CHANNEL_CAPABILITIES_V1, GATEWAY_TASK_PROGRESS_STAGES_V1 } from './gateway.js'
+import { PERMISSION_APPROVAL_FIXTURE } from './approval-fixtures.js'
 
 export const GATEWAY_V1_COMMAND_REQUEST: GatewayCommandRequest = {
   protocolVersion: GATEWAY_PROTOCOL_VERSION,
@@ -185,17 +186,48 @@ export const GATEWAY_V1_TASK_APPROVAL_EVENT: GatewayTaskEvent = {
   emittedAt: 1_700_000_000_006,
   taskId: 'task-fixture-1',
   topicId: 'topic-fixture-1',
-  interactionId: 'approval-fixture-1',
-  title: 'Approve file write',
-  body: 'Allow the agent to write the report?',
+  interactionId: PERMISSION_APPROVAL_FIXTURE.request.approvalId,
+  title: PERMISSION_APPROVAL_FIXTURE.request.summary,
+  body: PERMISSION_APPROVAL_FIXTURE.request.payload.actionPreview,
+  approvalKind: 'permission',
+  approval: PERMISSION_APPROVAL_FIXTURE,
+}
+
+export const GATEWAY_V1_TASK_APPROVAL_RESOLVED_EVENT: GatewayTaskEvent = {
+  type: 'approval.resolved',
+  eventId: 'event-fixture-approval-resolved',
+  sequence: 8,
+  cursor: 'evt:8',
+  emittedAt: 1_700_000_000_007,
+  taskId: 'task-fixture-1',
+  topicId: 'topic-fixture-1',
+  approvalId: PERMISSION_APPROVAL_FIXTURE.request.approvalId,
+  approvalKind: 'permission',
+  decision: 'approve',
+  resolvedBy: { kind: 'user', id: 'user-fixture' },
+  resolvedAt: 1_700_000_000_008,
+  reason: 'Approved once in fixture',
+  approval: {
+    ...PERMISSION_APPROVAL_FIXTURE,
+    status: 'approved',
+    updatedAt: 1_700_000_000_008,
+    resolution: {
+      approvalId: PERMISSION_APPROVAL_FIXTURE.request.approvalId,
+      decision: 'approve',
+      optionId: 'allow',
+      resolvedBy: { kind: 'user', id: 'user-fixture' },
+      resolvedAt: 1_700_000_000_008,
+      reason: 'Approved once in fixture',
+    },
+  },
 }
 
 export const GATEWAY_V1_TASK_ARTIFACT_EVENT: GatewayTaskEvent = {
   type: 'artifact.created',
   eventId: 'event-fixture-artifact',
-  sequence: 8,
-  cursor: 'evt:8',
-  emittedAt: 1_700_000_000_007,
+  sequence: 9,
+  cursor: 'evt:9',
+  emittedAt: 1_700_000_000_008,
   taskId: 'task-fixture-1',
   topicId: 'topic-fixture-1',
   artifact: {
@@ -214,9 +246,9 @@ export const GATEWAY_V1_TASK_ARTIFACT_EVENT: GatewayTaskEvent = {
 export const GATEWAY_V1_TASK_COMPLETED_EVENT: GatewayTaskEvent = {
   type: 'task.completed',
   eventId: 'event-fixture-completed',
-  sequence: 9,
-  cursor: 'evt:9',
-  emittedAt: 1_700_000_000_008,
+  sequence: 10,
+  cursor: 'evt:10',
+  emittedAt: 1_700_000_000_009,
   taskId: 'task-fixture-1',
   topicId: 'topic-fixture-1',
   summary: 'Task completed successfully.',
@@ -225,9 +257,9 @@ export const GATEWAY_V1_TASK_COMPLETED_EVENT: GatewayTaskEvent = {
 export const GATEWAY_V1_TASK_FAILED_EVENT: GatewayTaskEvent = {
   type: 'task.failed',
   eventId: 'event-fixture-failed',
-  sequence: 10,
-  cursor: 'evt:10',
-  emittedAt: 1_700_000_000_009,
+  sequence: 11,
+  cursor: 'evt:11',
+  emittedAt: 1_700_000_000_010,
   taskId: 'task-fixture-1',
   topicId: 'topic-fixture-1',
   outcome: 'cancelled',
@@ -247,6 +279,7 @@ export const GATEWAY_V1_TASK_EVENTS: readonly GatewayTaskEvent[] = [
   GATEWAY_V1_TASK_USER_MESSAGE_EVENT,
   GATEWAY_V1_TASK_INTERACTION_EVENT,
   GATEWAY_V1_TASK_APPROVAL_EVENT,
+  GATEWAY_V1_TASK_APPROVAL_RESOLVED_EVENT,
   GATEWAY_V1_TASK_ARTIFACT_EVENT,
   GATEWAY_V1_TASK_COMPLETED_EVENT,
   GATEWAY_V1_TASK_FAILED_EVENT,
@@ -278,6 +311,7 @@ export const GATEWAY_V1_FIXTURES = {
   userMessageEvent: GATEWAY_V1_TASK_USER_MESSAGE_EVENT,
   interactionEvent: GATEWAY_V1_TASK_INTERACTION_EVENT,
   approvalEvent: GATEWAY_V1_TASK_APPROVAL_EVENT,
+  approvalResolvedEvent: GATEWAY_V1_TASK_APPROVAL_RESOLVED_EVENT,
   artifactEvent: GATEWAY_V1_TASK_ARTIFACT_EVENT,
   completedEvent: GATEWAY_V1_TASK_COMPLETED_EVENT,
   failedEvent: GATEWAY_V1_TASK_FAILED_EVENT,

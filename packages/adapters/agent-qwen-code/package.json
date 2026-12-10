@@ -20,6 +20,7 @@
   "dependencies": {
     "@she/protocol": "workspace:*",
     "@she/agent-sdk": "workspace:*",
-    "@she/agent-runtime": "workspace:*"
+    "@she/agent-runtime": "workspace:*",
+    "@she/approval": "workspace:*"
   }
 }

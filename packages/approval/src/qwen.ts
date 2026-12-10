@@ -87,7 +87,7 @@ function actionKind(toolName: string, rawKind: string | undefined): PermissionAc
   return 'unknown'
 }
 
-function inferAction(toolCall: QwenRawToolCall | undefined): PermissionAction {
+export function inferQwenPermissionAction(toolCall: QwenRawToolCall | undefined): PermissionAction {
   const toolName = toolCall?.title ?? toolCall?.kind ?? 'tool'
   const kind = actionKind(toolName, toolCall?.kind)
   const raw = objectValue(toolCall?.rawInput) ?? objectValue(toolCall?.input)
@@ -154,7 +154,7 @@ export function normalizeQwenPermissionRequest(
   if (options.agentId.trim() === '') throw new ApprovalError('invalid_request', 'agentId must not be empty')
   if (options.agentSessionId.trim() === '') throw new ApprovalError('invalid_request', 'agentSessionId must not be empty')
 
-  const action = inferAction(input.toolCall)
+  const action = inferQwenPermissionAction(input.toolCall)
   const policy = options.policy ?? new PermissionPolicy()
   const evaluation = policy.evaluate({
     action,

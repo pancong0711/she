@@ -54,6 +54,18 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
   /** Called after a terminal task report is durable; failures must not change task state. */
   readonly onTaskTerminal?: (task: Task) => Promise<void>
+  /**
+   * Called for adapter-originated permission events. The control-plane supplies
+   * task/topic/session context, creates the approval and optionally replies to
+   * the runtime. Failures fail the task closed.
+   */
+  readonly onPermissionRequest?: (input: {
+    readonly task: Task
+    readonly agentId: string
+    readonly agent: AgentAdapter
+    readonly session: AgentSessionRef
+    readonly event: import('@she/protocol').AgentPermissionRequestEvent
+  }) => Promise<void>
 }
 
 export interface RunNextInput {
@@ -191,7 +203,7 @@ export class TaskRunner {
         timer.unref()
 
         try {
-          const outcome = await this.consumePrompt(running.task, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal, runtime.model)
+          const outcome = await this.consumePrompt(running.task, agentTurnId, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal, runtime.model)
           agentEvents = outcome.events
           if (outcome.report !== undefined && outcome.report.reportKind !== 'progress') {
             const reported = await this.recordTaskReport(running.task, outcome.events, executionAgentId, {
@@ -534,7 +546,10 @@ export class TaskRunner {
             kind: artifact.kind,
             fileName: artifact.fileName,
             bytes: artifact.bytes,
-            final: artifact.kind === 'report',
+            // The answer text is already recorded in task/session events and is the
+            // primary delivery. Keep the generated report as an on-demand export.
+            final: false,
+            delivery: 'on-demand',
           },
         }])
       })
@@ -546,6 +561,7 @@ export class TaskRunner {
 
   private async consumePrompt(
     task: Task,
+    agentId: string,
     agent: AgentAdapter,
     session: AgentSessionRef,
     requestText: string,
@@ -587,6 +603,7 @@ export class TaskRunner {
           || envelope.event.kind === 'reasoning-delta'
           || envelope.event.kind === 'tool-call'
           || envelope.event.kind === 'interaction-request'
+          || envelope.event.kind === 'permission-request'
           || envelope.event.kind === 'usage'
           || envelope.event.kind === 'task-report'
         ) {
@@ -603,6 +620,18 @@ export class TaskRunner {
               event: envelope.event,
             },
           }])
+        }
+        if (envelope.event.kind === 'permission-request') {
+          if (this.deps.onPermissionRequest === undefined) {
+            throw new Error('permission-request received but no control-plane handler is configured')
+          }
+          await this.deps.onPermissionRequest({
+            task,
+            agentId,
+            agent,
+            session,
+            event: envelope.event,
+          })
         }
         if (envelope.event.kind === 'error') {
           failure = sheErrorToDomainError(envelope.event.error)
