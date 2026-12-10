@@ -90,6 +90,9 @@ importers:
 
   apps/pwa:
     dependencies:
+      '@she/approval':
+        specifier: workspace:*
+        version: link:../../packages/approval
       '@she/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol

@@ -25,9 +25,11 @@ export * from './api/events.js'
 export * from './api/admin.js'
 export * from './api/gateway.js'
 export * from './api/runtime.js'
+export * from './api/approvals.js'
 
 export type {
   AgentDiagnosticsView,
+  AnyApprovalView,
   AgentInstanceView,
   AgentInteractionField,
   AgentRuntimeStatus,
@@ -37,6 +39,7 @@ export type {
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  GatewayApprovalEvent,
   GatewayHealth,
   GatewayServerEvent,
   GatewaySnapshot,
