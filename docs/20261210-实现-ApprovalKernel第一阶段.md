@@ -49,6 +49,7 @@ packages/approval/
 │  ├─ qwen-bridge.ts # session-aware Qwen coordinator bridge
 │  ├─ permission-reply.ts # resolved permission -> runtime reply target
 │  ├─ callback-runtime.ts # host callback -> PermissionApprovalRuntime
+│  ├─ sqlite-store.ts # SQLite-backed ApprovalStore
 │  └─ index.ts
 ├─ fixtures/
 │  ├─ permission-policy-cases.json
@@ -67,6 +68,7 @@ packages/approval/
    ├─ qwen-bridge.spec.ts
    ├─ service-reply.spec.ts
    ├─ callback-runtime.spec.ts
+   ├─ sqlite-store.spec.ts
    └─ contract.spec.ts
 ```
 
@@ -334,7 +336,19 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 这是 control-plane owner 模式下的正式接线方式；`QwenPermissionRuntime` / `QwenPermissionApprovalBridge` 保留给嵌入式/测试路径。
 
-### 5.12 尚未接入 adapter 的原因
+### 5.12 SQLite ApprovalStore
+
+新增 `SqliteApprovalStore`：
+
+- `node:sqlite` 持久化；
+- `approvals` 表保存完整 record JSON 和索引列；
+- 0600 数据库文件；
+- 支持重启加载和 Kernel list 过滤；
+- 与 `FileApprovalStore` 共用 `ApprovalStore` 接口。
+
+这为 control-plane 从 FileApprovalStore 迁移到 SQLite 做好准备，不需要修改 ApprovalKernel/ApprovalService。
+
+### 5.13 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -383,8 +397,8 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 115 files / 576 tests
-packages/approval tests        ✓ 13 files / 61 tests
+./node_modules/.bin/vitest run ✓ 116 files / 578 tests
+packages/approval tests        ✓ 14 files / 63 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。
