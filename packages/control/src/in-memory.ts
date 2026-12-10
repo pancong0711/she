@@ -387,7 +387,7 @@ export class InMemoryProposalTaskLinkRepository implements ProposalTaskLinkRepos
     return [...this.links.values()].filter(link => link.taskId === taskId)
   }
 
-  async save(link: ProposalTaskLink): Promise<void> {
+  async saveLink(link: ProposalTaskLink): Promise<void> {
     this.links.set(this.key(link.proposalId, link.taskId, link.role), link)
   }
 }

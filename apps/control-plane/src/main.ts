@@ -5,7 +5,7 @@ import { constants as fsConstants, existsSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { ApprovalKernel, ApprovalService, FileApprovalStore, PermissionPolicy, callbackPermissionApprovalRuntime } from '@she/approval'
+import { ApprovalKernel, ApprovalService, SqliteApprovalStore, PermissionPolicy, callbackPermissionApprovalRuntime } from '@she/approval'
 import {
   ScheduleService,
   SchedulerLoop,
@@ -15,8 +15,7 @@ import {
   TopicManagementService,
   TaskService,
   FileTaskProposalRepository,
-  InMemoryProposalTaskLinkRepository,
-  InMemoryWorkTaskRepository,
+  FileWorkTaskStore,
   TaskProposalService,
   TaskProposalApprovalService,
   PermissionApprovalService,
@@ -73,8 +72,9 @@ export interface ControlPlaneConfig {
   readonly workspacePath: string
   readonly secretaryRoutesPath: string
   readonly connectorsPath: string
-  readonly approvalStorePath: string
+  readonly approvalDatabasePath: string
   readonly proposalStorePath: string
+  readonly workTaskStorePath: string
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
@@ -165,8 +165,9 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
       || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
     secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),
     connectorsPath: env.SHE_CONNECTORS_FILE?.trim() || join(configHome, 'connectors.json'),
-    approvalStorePath: env.SHE_APPROVAL_STORE_FILE?.trim() || join(stateHome, 'approvals.json'),
+    approvalDatabasePath: env.SHE_APPROVAL_DB_PATH?.trim() || join(stateHome, 'approvals.db'),
     proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
+    workTaskStorePath: env.SHE_WORK_TASK_STORE_FILE?.trim() || join(stateHome, 'work-tasks.json'),
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
@@ -266,7 +267,7 @@ async function main(): Promise<void> {
   const ids = new TimeOrderedIdGenerator()
   const proposalRepository = new FileTaskProposalRepository(config.proposalStorePath, { now: () => clock.now() })
   const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
-  const approvalStore = new FileApprovalStore(config.approvalStorePath, { now: () => clock.now() })
+  const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
   const approvalEventSink = createApprovalEventSink({
     events: store.events,
     ids,
@@ -284,17 +285,16 @@ async function main(): Promise<void> {
     clock,
     ids,
   })
-  const workTaskRepository = new InMemoryWorkTaskRepository()
   const permissionApprovalService = new PermissionApprovalService({
     approvals: approvalService,
     clock,
     ids,
     policy: new PermissionPolicy(),
   })
-  const proposalTaskLinkRepository = new InMemoryProposalTaskLinkRepository()
+  const workTaskStore = new FileWorkTaskStore(config.workTaskStorePath, { now: () => clock.now() })
   const workTaskService = new WorkTaskService({
-    workTasks: workTaskRepository,
-    links: proposalTaskLinkRepository,
+    workTasks: workTaskStore,
+    links: workTaskStore,
     clock,
     ids,
   })
@@ -1168,6 +1168,7 @@ async function main(): Promise<void> {
     await workerDataLifecycle.stop()
     await modelProxy?.close()
     await server.close()
+    approvalStore.close()
     store.close()
     process.exit(0)
   }

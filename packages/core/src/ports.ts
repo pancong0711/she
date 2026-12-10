@@ -41,7 +41,7 @@ export interface WorkTaskRepository {
 export interface ProposalTaskLinkRepository {
   listByProposal(proposalId: string): Promise<readonly ProposalTaskLink[]>
   listByTask(taskId: string): Promise<readonly ProposalTaskLink[]>
-  save(link: ProposalTaskLink): Promise<void>
+  saveLink(link: ProposalTaskLink): Promise<void>
 }
 
 export interface ConversationBindingRepository {
