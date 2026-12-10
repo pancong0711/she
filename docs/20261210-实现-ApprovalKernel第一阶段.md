@@ -195,7 +195,22 @@ Qwen request
 `resolvePending` 会在 Kernel 写入终态后调用 runtime 回复；如果 runtime 回复失败，
 Kernel 会进入 `reply_failed`。该协调器只处理 permission，不涉及 Task 执行审批。
 
-### 5.3 尚未接入 adapter 的原因
+### 5.3 Task Proposal 兼容 helper
+
+`src/subject.ts` 新增：
+
+- `TaskProposalApprovalSource`：只依赖 `proposalId + planVersion + planDigest` 的结构化输入；
+- `taskExecutionApprovalSubject(source)`：映射为 `kind='task_proposal'` 的 `ApprovalSubjectRef`；
+- `approvalSubjectMatches(subject, current)`：判断审批是否仍对应当前 plan 版本和 digest。
+
+`ApprovalKernel.resolve` 同时支持：
+
+- `expectedSubjectVersion`；
+- `expectedSubjectDigest`。
+
+调用方在 plan revision 后传入当前 proposal 快照；不匹配时 fail-closed 返回 `conflict`，避免旧审批被复用。
+
+### 5.4 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -244,8 +259,8 @@ Kernel 会进入 `reply_failed`。该协调器只处理 permission，不涉及 T
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 108 files / 551 tests
-packages/approval tests        ✓ 6 files / 36 tests
+./node_modules/.bin/vitest run ✓ 109 files / 554 tests
+packages/approval tests        ✓ 7 files / 39 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。

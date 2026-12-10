@@ -4,6 +4,7 @@ import { ApprovalError } from './errors.js'
 import type {
   ApprovalDecision,
   ApprovalEvent,
+  ApprovalKind,
   ApprovalOption,
   ApprovalPrincipal,
   ApprovalRecord,
@@ -45,6 +46,9 @@ export interface ResolveApprovalInput {
   readonly resolvedBy: ApprovalPrincipal
   readonly optionId?: string
   readonly reason?: string
+  /** Fail closed if the caller's current subject version has moved. */
+  readonly expectedSubjectVersion?: string
+  readonly expectedSubjectDigest?: string
 }
 
 export interface CancelApprovalInput {
@@ -54,6 +58,11 @@ export interface CancelApprovalInput {
 
 export interface MarkReplyFailedInput {
   readonly detail: string
+}
+
+export interface ApprovalListFilter {
+  readonly kind?: ApprovalKind
+  readonly status?: ApprovalStatus
 }
 
 function isTerminal(status: ApprovalStatus): boolean {
@@ -135,6 +144,18 @@ export class ApprovalKernel {
     return await this.store.get(approvalId)
   }
 
+  async list(filter: ApprovalListFilter = {}): Promise<readonly ApprovalRecord[]> {
+    return (await this.store.list()).filter(record => {
+      if (filter.kind !== undefined && record.request.kind !== filter.kind) return false
+      if (filter.status !== undefined && record.status !== filter.status) return false
+      return true
+    })
+  }
+
+  async listPending(kind?: ApprovalKind): Promise<readonly ApprovalRecord[]> {
+    return await this.list({ status: 'pending', ...(kind === undefined ? {} : { kind }) })
+  }
+
   async resolve(approvalId: string, input: ResolveApprovalInput): Promise<ApprovalRecord> {
     const record = await this.store.get(approvalId)
     if (record === undefined) throw new ApprovalError('not_found', `approval not found: ${approvalId}`)
@@ -148,6 +169,12 @@ export class ApprovalKernel {
       throw new ApprovalError('conflict', `approval already resolved: ${approvalId}`)
     }
     if (isTerminal(record.status)) throw new ApprovalError('conflict', `approval is ${record.status}: ${approvalId}`)
+    if (input.expectedSubjectVersion !== undefined && record.request.subject.version !== input.expectedSubjectVersion) {
+      throw new ApprovalError('conflict', `approval subject version changed: ${approvalId}`)
+    }
+    if (input.expectedSubjectDigest !== undefined && record.request.subject.digest !== input.expectedSubjectDigest) {
+      throw new ApprovalError('conflict', `approval subject digest changed: ${approvalId}`)
+    }
     const now = this.clock()
     if (record.request.expiresAt !== undefined && record.request.expiresAt <= now) {
       const expired: ApprovalRecord = { ...record, status: 'expired', updatedAt: now }

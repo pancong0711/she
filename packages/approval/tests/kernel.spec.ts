@@ -126,6 +126,24 @@ describe('ApprovalKernel', () => {
     expect(failed.resolution?.decision).toBe('approve')
   })
 
+  it('lists approvals by kind and pending status', async () => {
+    const { kernel } = setup()
+    await kernel.create(request())
+    await kernel.create(request({
+      approvalId: 'approval-2',
+      kind: 'task_execution',
+      subject: { kind: 'task_proposal', id: 'proposal-1', version: 'plan-v1', digest: 'sha256:p1' },
+    }))
+    await kernel.resolve('approval-1', {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner' },
+    })
+    expect(await kernel.listPending()).toHaveLength(1)
+    expect(await kernel.listPending('permission')).toEqual([])
+    expect((await kernel.listPending('task_execution')).map(record => record.request.approvalId)).toEqual(['approval-2'])
+    expect(await kernel.list({ kind: 'permission', status: 'approved' })).toHaveLength(1)
+  })
+
   it('rejects unknown options and invalid decisions', async () => {
     const { kernel } = setup()
     await kernel.create(request())
