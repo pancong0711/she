@@ -222,6 +222,35 @@ describe('TaskProposalApprovalService', () => {
     expect(retried.approval.status).toBe('approved')
   })
 
+  it('auto-approves a leader request when a TaskExecutionGrant decision allows it', async () => {
+    let consumed = 0
+    const clock = new FixedClock(100)
+    const kernel = new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() })
+    const approvals = new ApprovalService({ kernel })
+    const proposals = new InMemoryTaskProposalRepository()
+    const service = new TaskProposalApprovalService({
+      approvals,
+      proposals,
+      clock,
+      ids: new SequentialIdGenerator(),
+      autoApprove: async () => ({
+        allowed: true,
+        grantId: 'teg-1',
+        consume: async () => { consumed += 1 },
+      }),
+    })
+    const input = proposal()
+    await proposals.save(input)
+    const result = await service.requestExecution(input.proposalId, {
+      requestedBy: { kind: 'leader', id: 'leader-1', grantId: 'teg-1' },
+      workTaskIds: ['worktask-auto'],
+    })
+    expect(result.approval.status).toBe('approved')
+    expect(result.approval.resolution?.resolvedBy).toEqual({ kind: 'leader', id: 'leader-1', grantId: 'teg-1' })
+    expect(result.proposal.status).toBe('approved')
+    expect(consumed).toBe(1)
+  })
+
   it('cancels a pending approval and clears the current proposal approval pointer', async () => {
     const { proposals, service } = setup()
     const input = proposal()

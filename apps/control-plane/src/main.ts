@@ -15,10 +15,12 @@ import {
   TopicManagementError,
   TopicManagementService,
   TaskService,
+  FileTaskExecutionGrantStore,
   FileTaskProposalRepository,
   FileWorkTaskStore,
   TaskProposalService,
   TaskProposalApprovalService,
+  TaskExecutionGrantService,
   ProposalQueryService,
   PermissionApprovalService,
   WorkTaskService,
@@ -26,6 +28,7 @@ import {
   ApprovalExpiryWorker,
   approvalGrantView,
   approvalRecordToView,
+  taskExecutionGrantView,
   proposalListItemView,
   proposalTaskLinkView,
   taskProposalView,
@@ -85,6 +88,7 @@ export interface ControlPlaneConfig {
   readonly approvalActorMaxSkewMs: number
   readonly approvalExpiryPollMs: number
   readonly approvalGrantsPath: string
+  readonly taskExecutionGrantsPath: string
   readonly proposalStorePath: string
   readonly workTaskStorePath: string
   readonly materializationReconcileMs: number
@@ -193,6 +197,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     approvalActorMaxSkewMs: Number.isInteger(approvalActorMaxSkewMs) && approvalActorMaxSkewMs >= 0 ? approvalActorMaxSkewMs : 5 * 60_000,
     approvalExpiryPollMs: Number.isInteger(approvalExpiryPollMs) && approvalExpiryPollMs >= 0 ? approvalExpiryPollMs : 5_000,
     approvalGrantsPath: env.SHE_APPROVAL_GRANTS_FILE?.trim() || join(stateHome, 'approval-grants.json'),
+    taskExecutionGrantsPath: env.SHE_TASK_EXECUTION_GRANTS_FILE?.trim() || join(stateHome, 'task-execution-grants.json'),
     proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
     workTaskStorePath: env.SHE_WORK_TASK_STORE_FILE?.trim() || join(stateHome, 'work-tasks.json'),
     materializationReconcileMs: Number.isInteger(materializationReconcileMs) && materializationReconcileMs >= 0 ? materializationReconcileMs : 30_000,
@@ -318,6 +323,13 @@ async function main(): Promise<void> {
   const approvalGrantStore = new FileApprovalGrantStore(config.approvalGrantsPath, { now: () => clock.now() })
   const approvalDecisionAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrantStore, clock })
   const approvalGrantService = new ApprovalGrantService({ grants: approvalGrantStore, clock, ids })
+  const taskExecutionGrantStore = new FileTaskExecutionGrantStore(config.taskExecutionGrantsPath, { now: () => clock.now() })
+  const taskExecutionGrantService = new TaskExecutionGrantService({
+    grants: taskExecutionGrantStore,
+    proposals: proposalRepository,
+    clock,
+    ids,
+  })
   const approvalActorSecret = config.approvalActorSecretFile === undefined
     ? undefined
     : await readRequiredSecretFile(config.approvalActorSecretFile)
@@ -354,6 +366,20 @@ async function main(): Promise<void> {
       const payload = approval.request.payload as { readonly workTaskIds?: readonly string[] }
       if (payload.workTaskIds === undefined || payload.workTaskIds.length === 0) return
       await workTaskService.materializeFromProposal(proposal, { workTaskIds: payload.workTaskIds })
+    },
+    autoApprove: async ({ proposal, requestedBy, workTaskIds }) => {
+      const decision = await taskExecutionGrantService.authorizeProposal({
+        proposalId: proposal.proposalId,
+        leader: requestedBy,
+        ...(workTaskIds === undefined ? {} : { requestedWorkTaskIds: workTaskIds }),
+      })
+      if (!decision.allowed) return { allowed: false, reason: decision.reason }
+      return {
+        allowed: true,
+        grantId: decision.grant.grantId,
+        reason: decision.grant.grantId,
+        consume: async () => { await taskExecutionGrantService.consume(decision.grant, proposal.proposalId) },
+      }
     },
   })
   const approvalExpiryWorker = new ApprovalExpiryWorker({
@@ -1088,6 +1114,18 @@ async function main(): Promise<void> {
       resolveAgent: async agentId => await agentRuntime.resolve(agentId),
     })
   }
+  const taskExecutionGrantHandlers = {
+    resolvePrincipal: currentApprovalPrincipal,
+    listGrants: async (query: import('@she/protocol').TaskExecutionGrantListQuery) =>
+      (await taskExecutionGrantService.list(query)).map(taskExecutionGrantView),
+    createGrant: async (input: import('@she/protocol').CreateTaskExecutionGrantRequest, principal: import('@she/approval').ApprovalPrincipal) =>
+      taskExecutionGrantView(await taskExecutionGrantService.create(input, principal)),
+    revokeGrant: async (
+      grantId: string,
+      input: import('@she/protocol').RevokeTaskExecutionGrantRequest,
+      principal: import('@she/approval').ApprovalPrincipal,
+    ) => taskExecutionGrantView(await taskExecutionGrantService.revoke(grantId, principal, input.reason)),
+  }
   const approvalGrantHandlers = {
     resolvePrincipal: currentApprovalPrincipal,
     listGrants: async (query: import('@she/protocol').ApprovalGrantListQuery) =>
@@ -1268,6 +1306,7 @@ async function main(): Promise<void> {
     workTasks: workTaskHandlers,
     approvals: approvalHandlers,
     approvalGrants: approvalGrantHandlers,
+    taskExecutionGrants: taskExecutionGrantHandlers,
     eventStore: store.events,
     clock,
     workerStatus,

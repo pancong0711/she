@@ -116,6 +116,27 @@ export interface TaskProposal {
 export type ProposalTaskRole = 'implements' | 'contributes' | 'supports' | 'tracks'
 
 /** Many-to-many relation between proposals and executable work tasks. */
+/** User-created preauthorization for a leader to auto-approve a proposal revision. */
+export interface TaskExecutionGrant {
+  readonly grantId: string
+  readonly granteeAgentId: string
+  readonly topicId: string
+  readonly allowedRisk: 'low' | 'medium'
+  /** Mirrors ProposalBudget.maxCost. */
+  readonly maxBudget?: number
+  readonly maxChildTasks?: number
+  readonly maxDelegationDepth?: number
+  readonly maxUses?: number
+  readonly usedCount?: number
+  readonly usedProposalIds?: readonly string[]
+  readonly expiresAt: number
+  readonly createdBy: string
+  readonly createdAt?: number
+  readonly revokedAt?: number
+  readonly revokedBy?: string
+  readonly revokeReason?: string
+}
+
 export interface ProposalTaskLink {
   readonly proposalId: string
   readonly taskId: string

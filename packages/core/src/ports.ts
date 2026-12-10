@@ -1,7 +1,7 @@
 /** Repository and service ports for the control-plane core. */
 
 import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, Topic, TopicAgentSessionPreference, TopicId, WorkerDataLease, WorkerGrant } from './domain.js'
-import type { ProposalTaskLink, TaskProposal, WorkTask } from './proposal.js'
+import type { ProposalTaskLink, TaskExecutionGrant, TaskProposal, WorkTask } from './proposal.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -32,6 +32,12 @@ export interface TaskProposalRepository {
   /** Durable recovery scans use this; callers must still filter by topic for user reads. */
   listAll(): Promise<readonly TaskProposal[]>
   save(proposal: TaskProposal): Promise<void>
+}
+
+export interface TaskExecutionGrantRepository {
+  get(grantId: string): Promise<TaskExecutionGrant | undefined>
+  listAll(): Promise<readonly TaskExecutionGrant[]>
+  save(grant: TaskExecutionGrant): Promise<void>
 }
 
 export interface WorkTaskRepository {

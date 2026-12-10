@@ -61,11 +61,15 @@ import type {
   ApprovalListQuery,
   CancelApprovalApiRequest,
   CreateApprovalGrantRequest,
+  CreateTaskExecutionGrantRequest,
   CreateTaskProposalRequest,
   ProposalListItemView,
   RequestTaskExecutionApprovalRequest,
   ResolveApprovalApiRequest,
   RevokeApprovalGrantRequest,
+  RevokeTaskExecutionGrantRequest,
+  TaskExecutionGrantListQuery,
+  TaskExecutionGrantView,
   TaskProposalApprovalResultView,
   TaskProposalView,
   CreateWorkTasksFromProposalRequest,
@@ -315,6 +319,49 @@ export class SheClient {
       actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
     )
     return unwrapResult<ApprovalGrantView>(response, 'approval grant revoke failed')
+  }
+
+  async taskExecutionGrants(query: TaskExecutionGrantListQuery = {}, signal?: AbortSignal): Promise<readonly TaskExecutionGrantView[]> {
+    const search = new URLSearchParams()
+    if (query.topicId !== undefined && query.topicId.trim() !== '') search.set('topicId', query.topicId)
+    if (query.granteeAgentId !== undefined && query.granteeAgentId.trim() !== '') search.set('granteeAgentId', query.granteeAgentId)
+    if (query.includeRevoked === true) search.set('includeRevoked', '1')
+    const suffix = search.size === 0 ? '' : `?${search.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/task-execution-grants${suffix}`, undefined, signal)
+    return unwrapResult<readonly TaskExecutionGrantView[]>(response, 'task execution grant list failed')
+  }
+
+  async createTaskExecutionGrant(
+    input: CreateTaskExecutionGrantRequest,
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<TaskExecutionGrantView> {
+    const path = '/v1/task-execution-grants'
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
+    return unwrapResult<TaskExecutionGrantView>(response, 'task execution grant create failed')
+  }
+
+  async revokeTaskExecutionGrant(
+    grantId: string,
+    input: RevokeTaskExecutionGrantRequest = {},
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<TaskExecutionGrantView> {
+    const path = `/v1/task-execution-grants/${encodeURIComponent(grantId)}/revoke`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
+    return unwrapResult<TaskExecutionGrantView>(response, 'task execution grant revoke failed')
   }
 
   async approvals(query: ApprovalListQuery = {}, signal?: AbortSignal): Promise<readonly AnyApprovalView[]> {

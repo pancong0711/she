@@ -27,6 +27,7 @@ export * from './api/gateway.js'
 export * from './api/runtime.js'
 export * from './api/approvals.js'
 export * from './api/approval-grants.js'
+export * from './api/task-execution-grants.js'
 export * from './api/proposals.js'
 
 export type {
@@ -41,8 +42,10 @@ export type {
   ApprovalListQuery,
   CancelApprovalApiRequest,
   CreateApprovalGrantRequest,
+  CreateTaskExecutionGrantRequest,
   ResolveApprovalApiRequest,
   RevokeApprovalGrantRequest,
+  RevokeTaskExecutionGrantRequest,
   AgentSessionView,
   ArtifactListItem,
   ConversationBindingView,
@@ -73,6 +76,8 @@ export type {
   SubmitTaskRequest,
   SubmitTaskResponse,
   TaskDetailView,
+  TaskExecutionGrantListQuery,
+  TaskExecutionGrantView,
   TaskProposalView,
   ProposalWorkTaskMaterializationView,
   WorkTaskResultItemView,

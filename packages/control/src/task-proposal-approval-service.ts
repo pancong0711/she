@@ -18,6 +18,14 @@ import {
   type TaskExecutionApprovalPayload,
 } from './task-execution-approval.js'
 
+export interface TaskExecutionAutoApprovalDecision {
+  readonly allowed: boolean
+  readonly reason?: string
+  readonly grantId?: string
+  /** Idempotently charge the grant after the approval is persisted. */
+  readonly consume?: () => Promise<void>
+}
+
 export interface TaskProposalApprovalServiceOptions {
   readonly approvals: ApprovalService
   readonly proposals: TaskProposalRepository
@@ -25,6 +33,12 @@ export interface TaskProposalApprovalServiceOptions {
   readonly ids: IdGenerator
   /** Idempotent side effect after a proposal is approved (e.g. WorkTask creation). */
   readonly onApproved?: (input: { readonly proposal: TaskProposal; readonly approval: ApprovalRecord }) => Promise<void>
+  /** Optional TaskExecutionGrant-backed auto approval for leader requests. */
+  readonly autoApprove?: (input: {
+    readonly proposal: TaskProposal
+    readonly requestedBy: ApprovalPrincipal
+    readonly workTaskIds?: readonly string[]
+  }) => Promise<TaskExecutionAutoApprovalDecision>
 }
 
 export interface RequestTaskExecutionInput {
@@ -139,6 +153,24 @@ export class TaskProposalApprovalService {
       updatedAt: now,
     }
     await this.options.proposals.save(next)
+    if (input.requestedBy.kind === 'leader' && this.options.autoApprove !== undefined) {
+      const decision = await this.options.autoApprove({
+        proposal: next,
+        requestedBy: input.requestedBy,
+        ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
+      })
+      if (decision.allowed) {
+        const approved = await this.resolveExecution(approval.request.approvalId, {
+          decision: 'approve',
+          resolvedBy: input.requestedBy,
+          reason: decision.grantId === undefined
+            ? decision.reason ?? 'auto-approved by TaskExecutionGrant'
+            : `auto-approved by TaskExecutionGrant ${decision.grantId}`,
+        })
+        await decision.consume?.()
+        return approved
+      }
+    }
     return { proposal: next, approval }
   }
 
