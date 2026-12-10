@@ -188,6 +188,12 @@ importers:
 
   packages/baidu-pcs: {}
 
+  packages/backup:
+    dependencies:
+      '@she/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/cli:
     dependencies:
       '@she/client':
