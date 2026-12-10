@@ -6,14 +6,19 @@ import { ApprovalKernel, ApprovalService, InMemoryApprovalStore } from '@she/app
 import { SheClient } from '@she/client'
 import {
   InMemoryEventStore,
+  InMemoryProposalTaskLinkRepository,
   InMemoryTaskProposalRepository,
+  InMemoryWorkTaskRepository,
   SequentialIdGenerator,
   SystemClock,
   TaskProposalApprovalService,
   TaskProposalService,
+  WorkTaskService,
   approvalRecordToView,
   proposalListItemView,
+  proposalTaskLinkView,
   taskProposalView,
+  workTaskView,
 } from '@she/control'
 import type { GatewayMessageEvent } from '@she/protocol'
 import { ControlPlaneServer } from '@she/control-plane'
@@ -36,6 +41,12 @@ async function harness() {
   const proposalApprovalService = new TaskProposalApprovalService({
     approvals: approvalService,
     proposals,
+    clock,
+    ids,
+  })
+  const workTaskService = new WorkTaskService({
+    workTasks: new InMemoryWorkTaskRepository(),
+    links: new InMemoryProposalTaskLinkRepository(),
     clock,
     ids,
   })
@@ -77,6 +88,19 @@ async function harness() {
           ...(input.teamGroupId === undefined ? {} : { teamGroupId: input.teamGroupId }),
         })
         return { proposal: taskProposalView(result.proposal), approval: approvalRecordToView(result.approval) }
+      },
+      createWorkTasks: async (proposalId, input) => {
+        const proposal = await proposalService.get(proposalId)
+        if (proposal === undefined) throw Object.assign(new Error(`proposal not found: ${proposalId}`), { code: 'not_found' })
+        const materialized = await workTaskService.materializeFromProposal(proposal, {
+          ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.role === undefined ? {} : { role: input.role }),
+        })
+        return {
+          tasks: materialized.tasks.map(task => workTaskView(task, materialized.links.filter(link => link.taskId === task.taskId))),
+          links: materialized.links.map(proposalTaskLinkView),
+        }
       },
     },
     approvals: {
@@ -172,6 +196,27 @@ describe('proposal and approval HTTP API', () => {
     })
     expect(resolved.status).toBe('approved')
     await expect(client.proposal(created.proposalId)).resolves.toMatchObject({ status: 'approved' })
+  })
+
+  it('materializes approved proposals into WorkTasks through HTTP', async () => {
+    const { client } = await harness()
+    const created = await client.createProposal(proposalInput)
+    const requested = await client.requestProposalApproval(created.proposalId, { workTaskIds: ['worktask-1', 'worktask-2'] })
+    await client.resolveApproval(requested.approval.request.approvalId, { decision: 'approve' })
+    const materialized = await client.createProposalWorkTasks(created.proposalId, {
+      workTaskIds: ['worktask-1', 'worktask-2'],
+    })
+    expect(materialized.tasks).toHaveLength(2)
+    expect(materialized.tasks.every(task => task.status === 'approved')).toBe(true)
+    expect(materialized.links).toHaveLength(2)
+    expect(materialized.links.every(link => link.proposalId === created.proposalId)).toBe(true)
+  })
+
+  it('rejects WorkTask materialization before proposal approval', async () => {
+    const { client } = await harness()
+    const created = await client.createProposal(proposalInput)
+    await expect(client.createProposalWorkTasks(created.proposalId, { workTaskIds: ['worktask-1'] }))
+      .rejects.toMatchObject({ code: 'conflict' })
   })
 
   it('cancels a pending task_execution approval and returns the proposal to draft', async () => {

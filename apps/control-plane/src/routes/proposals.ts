@@ -3,9 +3,11 @@
 import type {
   CreateTaskProposalRequest,
   ProposalListItemView,
+  CreateWorkTasksFromProposalRequest,
   RequestTaskExecutionApprovalRequest,
   TaskProposalApprovalResultView,
   TaskProposalView,
+  WorkTaskMaterializationView,
 } from '@she/protocol'
 import { sheError } from '@she/protocol'
 import { domainErrorToHttp } from '../http/errors.js'
@@ -21,6 +23,7 @@ export interface ProposalRouteHandlers {
   getProposal(proposalId: string): Promise<TaskProposalView | undefined>
   createProposal(input: CreateTaskProposalRequest): Promise<TaskProposalView>
   requestApproval(proposalId: string, input: RequestTaskExecutionApprovalRequest): Promise<TaskProposalApprovalResultView>
+  createWorkTasks(proposalId: string, input: CreateWorkTasksFromProposalRequest): Promise<WorkTaskMaterializationView>
 }
 
 function isCreateTaskProposalRequest(value: unknown): value is CreateTaskProposalRequest {
@@ -35,6 +38,14 @@ function isCreateTaskProposalRequest(value: unknown): value is CreateTaskProposa
     && Array.isArray(input.acceptanceCriteria)
     && Array.isArray(input.expectedOutputs)
     && Array.isArray(input.plan)
+}
+
+function isCreateWorkTasksInput(value: unknown): value is CreateWorkTasksFromProposalRequest {
+  if (typeof value !== 'object' || value === null) return false
+  const input = value as CreateWorkTasksFromProposalRequest
+  return (input.workTaskIds === undefined || (Array.isArray(input.workTaskIds) && input.workTaskIds.every(item => typeof item === 'string')))
+    && (input.title === undefined || typeof input.title === 'string')
+    && (input.role === undefined || input.role === 'implements' || input.role === 'contributes' || input.role === 'supports' || input.role === 'tracks')
 }
 
 function isRequestApprovalInput(value: unknown): value is RequestTaskExecutionApprovalRequest {
@@ -111,6 +122,21 @@ export async function handleProposalRoutes(context: RouteContext, handlers: Prop
     try {
       const proposalId = decodeURIComponent(approvalMatch[1] ?? '')
       jsonWrite(response, 200, resultOk(await handlers.requestApproval(proposalId, body)))
+    } catch (error) { writeError(error) }
+    return true
+  }
+
+  const workTasksMatch = /^\/v1\/proposals\/([^/]+)\/work-tasks$/.exec(url.pathname)
+  if (request.method === 'POST' && workTasksMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    const body = await readJson()
+    if (!isCreateWorkTasksInput(body)) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid work task creation request')))
+      return true
+    }
+    try {
+      const proposalId = decodeURIComponent(workTasksMatch[1] ?? '')
+      jsonWrite(response, 201, resultOk(await handlers.createWorkTasks(proposalId, body)))
     } catch (error) { writeError(error) }
     return true
   }

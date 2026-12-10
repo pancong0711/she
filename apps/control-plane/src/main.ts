@@ -14,12 +14,17 @@ import {
   TopicManagementError,
   TopicManagementService,
   TaskService,
-  InMemoryTaskProposalRepository,
+  FileTaskProposalRepository,
+  InMemoryProposalTaskLinkRepository,
+  InMemoryWorkTaskRepository,
   TaskProposalService,
   TaskProposalApprovalService,
+  WorkTaskService,
   approvalRecordToView,
   proposalListItemView,
+  proposalTaskLinkView,
   taskProposalView,
+  workTaskView,
 } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
 import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, ModelProxyStatusView, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
@@ -66,6 +71,7 @@ export interface ControlPlaneConfig {
   readonly secretaryRoutesPath: string
   readonly connectorsPath: string
   readonly approvalStorePath: string
+  readonly proposalStorePath: string
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
@@ -157,6 +163,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),
     connectorsPath: env.SHE_CONNECTORS_FILE?.trim() || join(configHome, 'connectors.json'),
     approvalStorePath: env.SHE_APPROVAL_STORE_FILE?.trim() || join(stateHome, 'approvals.json'),
+    proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
@@ -254,7 +261,7 @@ async function main(): Promise<void> {
   })
   const clock = new SystemClock()
   const ids = new TimeOrderedIdGenerator()
-  const proposalRepository = new InMemoryTaskProposalRepository()
+  const proposalRepository = new FileTaskProposalRepository(config.proposalStorePath, { now: () => clock.now() })
   const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
   const approvalKernel = new ApprovalKernel({
     clock: () => clock.now(),
@@ -264,6 +271,14 @@ async function main(): Promise<void> {
   const taskProposalApprovalService = new TaskProposalApprovalService({
     approvals: approvalService,
     proposals: proposalRepository,
+    clock,
+    ids,
+  })
+  const workTaskRepository = new InMemoryWorkTaskRepository()
+  const proposalTaskLinkRepository = new InMemoryProposalTaskLinkRepository()
+  const workTaskService = new WorkTaskService({
+    workTasks: workTaskRepository,
+    links: proposalTaskLinkRepository,
     clock,
     ids,
   })
@@ -877,6 +892,22 @@ async function main(): Promise<void> {
         ...(input.teamGroupId === undefined ? {} : { teamGroupId: input.teamGroupId }),
       })
       return { proposal: taskProposalView(result.proposal), approval: approvalRecordToView(result.approval) }
+    },
+    createWorkTasks: async (proposalId: string, input: import('@she/protocol').CreateWorkTasksFromProposalRequest) => {
+      const proposal = await taskProposalService.get(proposalId)
+      if (proposal === undefined) throw new TopicManagementError('not_found', `proposal not found: ${proposalId}`)
+      const materialized = await workTaskService.materializeFromProposal(proposal, {
+        ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.role === undefined ? {} : { role: input.role }),
+      })
+      return {
+        tasks: materialized.tasks.map(task => workTaskView(
+          task,
+          materialized.links.filter(link => link.taskId === task.taskId),
+        )),
+        links: materialized.links.map(proposalTaskLinkView),
+      }
     },
   }
   const approvalHandlers = {

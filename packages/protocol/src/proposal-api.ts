@@ -7,8 +7,11 @@ import type {
   ProposalExpectedOutputView,
   ProposalPlanStepView,
   ProposalRiskView,
+  ProposalTaskLinkView,
   ProposalTaskNodeView,
+  ProposalTaskRoleView,
   TaskProposalView,
+  WorkTaskView,
 } from './work.js'
 
 export interface CreateTaskProposalRequest {
@@ -60,4 +63,16 @@ export interface ApprovalListQuery {
   readonly taskId?: string
   readonly topicId?: string
   readonly teamGroupId?: string
+}
+
+
+export interface CreateWorkTasksFromProposalRequest {
+  readonly workTaskIds?: readonly string[]
+  readonly title?: string
+  readonly role?: ProposalTaskRoleView
+}
+
+export interface WorkTaskMaterializationView {
+  readonly tasks: readonly WorkTaskView[]
+  readonly links: readonly ProposalTaskLinkView[]
 }
