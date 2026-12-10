@@ -11,6 +11,7 @@ import {
   type QwenPermissionRequestInput,
 } from './qwen.js'
 import type { ApprovalDecision, ApprovalPrincipal, ApprovalRecord } from './types.js'
+import { assertApprovalRequestWireCompatible } from './wire.js'
 
 export interface PermissionApprovalRuntime {
   /** Send the selected upstream option back to the agent runtime. */
@@ -112,6 +113,7 @@ export class PermissionApprovalCoordinator {
       ...(expiresAt === undefined ? {} : { expiresAt }),
     }, expiresAt))
     const request = normalization.request
+    assertApprovalRequestWireCompatible(request)
 
     if (!normalization.enforceable && request.options.length === 0) {
       throw new ApprovalError('policy_unenforceable', `permission request has no reply options: ${request.approvalId}`)

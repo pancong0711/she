@@ -42,6 +42,7 @@ packages/approval/
 │  ├─ qwen.ts        # Qwen permission_request 规范化
 │  ├─ grants.ts      # Leader 工具权限 ApprovalGrant 守卫
 │  ├─ coordinator.ts # Qwen permission -> policy -> kernel -> runtime reply
+│  ├─ wire.ts        # approval wire invariants and record validation
 │  └─ index.ts
 ├─ fixtures/
 │  ├─ permission-policy-cases.json
@@ -54,6 +55,7 @@ packages/approval/
    ├─ qwen.spec.ts
    ├─ grants.spec.ts
    ├─ coordinator.spec.ts
+   ├─ wire.spec.ts
    └─ contract.spec.ts
 ```
 
@@ -210,7 +212,19 @@ Kernel 会进入 `reply_failed`。该协调器只处理 permission，不涉及 T
 
 调用方在 plan revision 后传入当前 proposal 快照；不匹配时 fail-closed 返回 `conflict`，避免旧审批被复用。
 
-### 5.4 尚未接入 adapter 的原因
+### 5.4 Wire compatibility validation
+
+`src/wire.ts` 为任务线 wire schema 提供运行时 invariant：
+
+- permission：`subject.id = permissionId`、`subject.version = requestHash`、`toolName` 一致；
+- task_execution：`subject.id = proposalId`、`subject.version = plan-v<N>`、`subject.digest = planDigest`；
+- options 唯一且至少包含 approve + reject/cancel；
+- record 状态与 resolution、option effect 一致；
+- `assert*WireCompatible` 在跨领域/trancript/gateway 前 fail-closed。
+
+`PermissionApprovalCoordinator` 在创建 approval 前调用 request validator，避免不合法的 Qwen option / payload 进入 Kernel。
+
+### 5.5 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -259,8 +273,8 @@ Kernel 会进入 `reply_failed`。该协调器只处理 permission，不涉及 T
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 109 files / 554 tests
-packages/approval tests        ✓ 7 files / 39 tests
+./node_modules/.bin/vitest run ✓ 110 files / 560 tests
+packages/approval tests        ✓ 8 files / 45 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。

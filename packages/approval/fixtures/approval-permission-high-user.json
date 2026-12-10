@@ -4,7 +4,7 @@
   "subject": {
     "kind": "permission",
     "id": "perm-high-1",
-    "version": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    "version": "hash-high-1"
   },
   "summary": "Qwen permission: Fetch",
   "risk": "high",
@@ -15,8 +15,18 @@
   "requestedAt": 1000,
   "expiresAt": 61000,
   "options": [
-    { "optionId": "allow-once", "effect": "approve", "scope": "once", "label": "允许本次" },
-    { "optionId": "reject-once", "effect": "reject", "scope": "once", "label": "拒绝" }
+    {
+      "optionId": "allow-once",
+      "effect": "approve",
+      "scope": "once",
+      "label": "允许本次"
+    },
+    {
+      "optionId": "reject-once",
+      "effect": "reject",
+      "scope": "once",
+      "label": "拒绝"
+    }
   ],
   "payload": {
     "permissionId": "perm-high-1",
@@ -25,7 +35,13 @@
     "agentSessionId": "session-1",
     "runtimeId": "qwen-code-0",
     "toolName": "Fetch",
-    "action": { "kind": "network", "toolName": "Fetch", "hosts": ["example.com"] },
+    "action": {
+      "kind": "network",
+      "toolName": "Fetch",
+      "hosts": [
+        "example.com"
+      ]
+    },
     "actionPreview": "example.com"
   }
 }

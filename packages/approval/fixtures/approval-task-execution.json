@@ -16,12 +16,32 @@
   },
   "requestedAt": 1000,
   "options": [
-    { "optionId": "approve", "effect": "approve", "scope": "once", "label": "批准执行" },
-    { "optionId": "reject", "effect": "reject", "scope": "once", "label": "拒绝" },
-    { "optionId": "cancel", "effect": "cancel", "scope": "once", "label": "取消" }
+    {
+      "optionId": "approve",
+      "effect": "approve",
+      "scope": "once",
+      "label": "批准执行"
+    },
+    {
+      "optionId": "reject",
+      "effect": "reject",
+      "scope": "once",
+      "label": "拒绝"
+    },
+    {
+      "optionId": "cancel",
+      "effect": "cancel",
+      "scope": "once",
+      "label": "取消"
+    }
   ],
   "payload": {
     "proposalId": "proposal-1",
-    "workTaskIds": ["worktask-1", "worktask-2"]
+    "workTaskIds": [
+      "worktask-1",
+      "worktask-2"
+    ],
+    "planVersion": 1,
+    "planDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
   }
 }

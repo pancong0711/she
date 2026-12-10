@@ -80,17 +80,15 @@ describe('PermissionApprovalCoordinator', () => {
     expect((await kernel.get(handled.record.request.approvalId))?.status).toBe('approved')
   })
 
-  it('fails closed when policy cannot map to an upstream option', async () => {
+  it('fails closed when the normalized request is not wire-compatible', async () => {
     const { coordinator, replies } = setup()
-    const handled = await coordinator.handleQwenPermission(request('ls -la', [
+    await expect(coordinator.handleQwenPermission(request('ls -la', [
       { optionId: 'opaque', name: 'Continue', kind: 'unknown_option' },
     ]), {
       agentId: 'worker-1',
       agentSessionId: 'session-1',
       workspaceRoots: ['/workspace'],
-    })
-    expect(handled.outcome).toBe('policy_unenforceable')
-    expect(handled.record.status).toBe('cancelled')
+    })).rejects.toMatchObject({ code: 'invalid_request' })
     expect(replies).toHaveLength(0)
   })
 
@@ -114,6 +112,6 @@ describe('PermissionApprovalCoordinator', () => {
       agentId: 'worker-1',
       agentSessionId: 'session-1',
       workspaceRoots: ['/workspace'],
-    })).rejects.toMatchObject({ code: 'policy_unenforceable' })
+    })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 })
