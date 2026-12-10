@@ -234,7 +234,8 @@ describe('TaskRunner', () => {
         taskId: submitted.task.id,
         topicId: submitted.topic.id,
         kind: 'report',
-        final: true,
+        final: false,
+        delivery: 'on-demand',
       },
     })
   })

@@ -459,7 +459,7 @@ describe('control-plane gateway event mapping', () => {
         eventId: 'event-artifact', aggregateType: 'artifact', aggregateId: 'artifact-1', type: 'artifact.created', occurredAt: 5,
         payload: {
           artifactId: 'artifact-1', taskId: 'task-1', topicId: 'topic-1', kind: 'report',
-          fileName: 'report.md', bytes: 12, caption: 'Final report', final: true,
+          fileName: 'report.md', bytes: 12, caption: 'Report export', final: false, delivery: 'on-demand',
         },
       },
     } as StoredEvent<SheDomainEvent>)
@@ -467,7 +467,7 @@ describe('control-plane gateway event mapping', () => {
       type: 'task',
       event: {
         type: 'artifact.created', topicId: 'topic-1',
-        artifact: { id: 'artifact-1', taskId: 'task-1', kind: 'report', caption: 'Final report', final: true },
+        artifact: { id: 'artifact-1', taskId: 'task-1', kind: 'report', caption: 'Report export', final: false, delivery: 'on-demand' },
       },
     })
   })

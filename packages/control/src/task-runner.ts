@@ -534,7 +534,10 @@ export class TaskRunner {
             kind: artifact.kind,
             fileName: artifact.fileName,
             bytes: artifact.bytes,
-            final: artifact.kind === 'report',
+            // The answer text is already recorded in task/session events and is the
+            // primary delivery. Keep the generated report as an on-demand export.
+            final: false,
+            delivery: 'on-demand',
           },
         }])
       })
