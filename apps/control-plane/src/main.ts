@@ -49,6 +49,7 @@ import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-rou
 import { loadConnectorRegistry, parseConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
 import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute } from './connector-routing.js'
 import { CommunicationService } from './communication-service.js'
+import { replyPermissionToRuntime } from './permission-runtime-reply.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
@@ -910,6 +911,12 @@ async function main(): Promise<void> {
       }
     },
   }
+  const replyPermission = async (record: import('@she/approval').ApprovalRecord) => {
+    await replyPermissionToRuntime(record, {
+      sessions: store.agentSessions,
+      resolveAgent: async agentId => await agentRuntime.resolve(agentId),
+    })
+  }
   const approvalHandlers = {
     listApprovals: async (query: import('@she/protocol').ApprovalListQuery) => {
       const records = await approvalService.list(query)
@@ -931,15 +938,15 @@ async function main(): Promise<void> {
         })
         return approvalRecordToView(result.approval)
       }
-      const resolved = await approvalService.resolve(approvalId, {
+      const result = await approvalService.resolveWithReply(approvalId, {
         decision: input.decision,
         resolvedBy: localApprovalPrincipal,
         ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
         ...(input.reason === undefined ? {} : { reason: input.reason }),
         expectedSubjectVersion: record.request.subject.version,
         ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
-      })
-      return approvalRecordToView(resolved)
+      }, replyPermission)
+      return approvalRecordToView(result.record)
     },
     cancelApproval: async (approvalId: string, input: import('@she/protocol').CancelApprovalApiRequest) => {
       const record = await approvalService.get(approvalId)
@@ -952,11 +959,11 @@ async function main(): Promise<void> {
         )
         return approvalRecordToView(result.approval)
       }
-      const cancelled = await approvalService.cancel(approvalId, {
+      const result = await approvalService.rejectWithReply(approvalId, {
         by: localApprovalPrincipal,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
-      })
-      return approvalRecordToView(cancelled)
+      }, replyPermission)
+      return approvalRecordToView(result.record)
     },
   }
   const agentGroupHandlers = {
