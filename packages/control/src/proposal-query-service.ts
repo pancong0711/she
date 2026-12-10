@@ -162,6 +162,8 @@ export function workTaskView(
     createdFromTurnIds: task.createdFromTurnIds,
     approvedPlanVersion: task.approvedPlanVersion,
     proposalLinks: links.map(proposalTaskLinkView),
+    ...(task.resultSummary === undefined ? {} : { resultSummary: task.resultSummary }),
+    ...(task.artifactCount === undefined ? {} : { artifactCount: task.artifactCount }),
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
   }

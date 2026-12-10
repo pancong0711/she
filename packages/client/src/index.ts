@@ -66,6 +66,8 @@ import type {
   TaskProposalView,
   CreateWorkTasksFromProposalRequest,
   WorkTaskMaterializationView,
+  WorkTaskResultItemView,
+  WorkTaskStatusView,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
 import {
@@ -234,6 +236,20 @@ export class SheClient {
       signal,
     )
     return unwrapResult<TaskProposalView>(response, 'work task materialization retry failed')
+  }
+
+  async workTaskResults(query: {
+    readonly topicId: string
+    readonly query?: string
+    readonly statuses?: readonly WorkTaskStatusView[]
+    readonly includeChildTasks?: boolean
+  }, signal?: AbortSignal): Promise<readonly WorkTaskResultItemView[]> {
+    const search = new URLSearchParams({ topicId: query.topicId })
+    if (query.query !== undefined && query.query.trim() !== '') search.set('query', query.query)
+    for (const status of query.statuses ?? []) search.append('status', status)
+    if (query.includeChildTasks === true) search.set('includeChildTasks', '1')
+    const response = await this.requestJson<unknown>('GET', `/v1/work-tasks?${search.toString()}`, undefined, signal)
+    return unwrapResult<readonly WorkTaskResultItemView[]>(response, 'work task result list failed')
   }
 
   async createProposalWorkTasks(

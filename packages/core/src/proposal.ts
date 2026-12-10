@@ -144,6 +144,10 @@ export interface WorkTask {
   readonly createdFromSessionId?: string
   readonly createdFromTurnIds: readonly string[]
   readonly approvedPlanVersion: number
+  /** Optional execution result summary projected into the result list. */
+  readonly resultSummary?: string
+  /** Optional artifact count projected into the result list. */
+  readonly artifactCount?: number
   readonly createdAt: number
   readonly updatedAt: number
 }

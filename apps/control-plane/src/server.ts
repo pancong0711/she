@@ -93,6 +93,7 @@ import { handleFederationRoutes, type FederationRouteHandlers } from './routes/f
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
 import { handleProposalRoutes, type ProposalRouteHandlers } from './routes/proposals.js'
+import { handleWorkTaskRoutes, type WorkTaskRouteHandlers } from './routes/work-tasks.js'
 import { handleApprovalRoutes, type ApprovalRouteHandlers } from './routes/approvals.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
@@ -172,6 +173,7 @@ export interface ControlPlaneServerOptions {
   readonly federation?: FederationRouteHandlers
   readonly schedules?: ScheduleManagementHandlers
   readonly proposals?: ProposalRouteHandlers
+  readonly workTasks?: WorkTaskRouteHandlers
   readonly approvals?: ApprovalRouteHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
@@ -484,6 +486,7 @@ export class ControlPlaneServer {
   private readonly federation: FederationRouteHandlers | undefined
   private readonly schedules: ScheduleManagementHandlers | undefined
   private readonly proposals: ProposalRouteHandlers | undefined
+  private readonly workTasks: WorkTaskRouteHandlers | undefined
   private readonly approvals: ApprovalRouteHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
@@ -529,6 +532,7 @@ export class ControlPlaneServer {
     this.federation = options.federation
     this.schedules = options.schedules
     this.proposals = options.proposals
+    this.workTasks = options.workTasks
     this.approvals = options.approvals
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
@@ -624,6 +628,7 @@ export class ControlPlaneServer {
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return
       if (await handleProposalRoutes(routeContext, this.proposals)) return
+      if (await handleWorkTaskRoutes(routeContext, this.workTasks)) return
       if (await handleApprovalRoutes(routeContext, this.approvals)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
 

@@ -13,6 +13,7 @@ import {
   SystemClock,
   TaskProposalApprovalService,
   TaskProposalService,
+  ProposalQueryService,
   WorkTaskService,
   approvalRecordToView,
   proposalListItemView,
@@ -57,6 +58,15 @@ async function harness() {
         await workTaskService.materializeFromProposal(proposal, { workTaskIds: payload.workTaskIds })
       }
     },
+  })
+  const proposalQueryService = new ProposalQueryService({
+    listProposals: async topicId => await proposals.listByTopic(topicId),
+    listProposalLinks: async topicId => {
+      const topicTasks = await workTaskStore.listByTopic(topicId)
+      return (await Promise.all(topicTasks.map(task => linkStore.listByTask(task.taskId)))).flat()
+    },
+    listWorkTasks: async topicId => await workTaskStore.listByTopic(topicId),
+    listAgentRuns: async () => [],
   })
   const principal = { kind: 'user' as const, id: 'pwa:local-user' }
   const server = new ControlPlaneServer({
@@ -115,6 +125,13 @@ async function harness() {
           links: materialized.links.map(proposalTaskLinkView),
         }
       },
+    },
+    workTasks: {
+      listWorkTaskResults: async query => await proposalQueryService.listWorkTaskResults(query.topicId, {
+        ...(query.query === undefined ? {} : { query: query.query }),
+        ...(query.statuses === undefined ? {} : { statuses: query.statuses }),
+        includeChildTasks: query.includeChildTasks === true,
+      }),
     },
     approvals: {
       resolvePrincipal: () => principal,
@@ -230,6 +247,34 @@ describe('proposal and approval HTTP API', () => {
     ])
     const retried = await client.retryProposalMaterialization(created.proposalId)
     expect(retried.workTaskMaterialization).toMatchObject({ status: 'succeeded', attempts: 2 })
+  })
+
+  it('projects approved WorkTasks into the result list', async () => {
+    const { client, workTaskStore } = await harness()
+    const created = await client.createProposal(proposalInput)
+    const requested = await client.requestProposalApproval(created.proposalId, { workTaskIds: ['worktask-result-1'] })
+    await client.resolveApproval(requested.approval.request.approvalId, { decision: 'approve' })
+    const task = await workTaskStore.get('worktask-result-1')
+    expect(task).toBeDefined()
+    await workTaskStore.save({
+      ...task!,
+      status: 'succeeded',
+      resultSummary: 'Login regression fixed',
+      artifactCount: 2,
+      updatedAt: Date.now(),
+    })
+
+    await expect(client.workTaskResults({ topicId: 'topic-1' })).resolves.toMatchObject([{
+      type: 'work_task',
+      primaryProposalTitle: 'Fix login',
+      task: {
+        taskId: 'worktask-result-1',
+        status: 'succeeded',
+        resultSummary: 'Login regression fixed',
+        artifactCount: 2,
+      },
+    }])
+    await expect(client.workTaskResults({ topicId: 'topic-1', statuses: ['failed'] })).resolves.toEqual([])
   })
 
   it('materializes approved proposals into WorkTasks through HTTP', async () => {

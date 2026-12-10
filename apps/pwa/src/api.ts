@@ -69,6 +69,8 @@ export type {
   TaskDetailView,
   TaskProposalView,
   ProposalWorkTaskMaterializationView,
+  WorkTaskResultItemView,
+  WorkTaskStatusView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,

@@ -19,6 +19,7 @@ import {
   FileWorkTaskStore,
   TaskProposalService,
   TaskProposalApprovalService,
+  ProposalQueryService,
   PermissionApprovalService,
   WorkTaskService,
   WorkTaskMaterializationReconciler,
@@ -340,6 +341,29 @@ async function main(): Promise<void> {
       await workTaskService.materializeFromProposal(proposal, { workTaskIds: payload.workTaskIds })
     },
   })
+  const proposalQueryService = new ProposalQueryService({
+    listProposals: async topicId => await proposalRepository.listByTopic(topicId),
+    listProposalLinks: async topicId => {
+      const tasks = await workTaskStore.listByTopic(topicId)
+      return (await Promise.all(tasks.map(task => workTaskStore.listByTask(task.taskId)))).flat()
+    },
+    listWorkTasks: async topicId => await workTaskStore.listByTopic(topicId),
+    // AgentRun persistence is owned by the runtime line; result-list views do
+    // not depend on it yet.
+    listAgentRuns: async () => [],
+  })
+  const workTaskHandlers = {
+    listWorkTaskResults: async (query: {
+      readonly topicId: string
+      readonly query?: string
+      readonly statuses?: readonly import('@she/protocol').WorkTaskStatusView[]
+      readonly includeChildTasks?: boolean
+    }) => await proposalQueryService.listWorkTaskResults(query.topicId, {
+      ...(query.query === undefined ? {} : { query: query.query }),
+      ...(query.statuses === undefined ? {} : { statuses: query.statuses }),
+      includeChildTasks: query.includeChildTasks === true,
+    }),
+  }
   const materializationReconciler = new WorkTaskMaterializationReconciler({
     proposals: proposalRepository,
     approvals: taskProposalApprovalService,
@@ -1181,6 +1205,7 @@ async function main(): Promise<void> {
     },
     schedules: scheduleHandlers,
     proposals: proposalHandlers,
+    workTasks: workTaskHandlers,
     approvals: approvalHandlers,
     eventStore: store.events,
     clock,

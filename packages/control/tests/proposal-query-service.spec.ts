@@ -62,7 +62,7 @@ const proposals = [
 ]
 
 const tasks = [
-  task({ taskId: 'task-1', title: 'Implement login fix', updatedAt: 6 }),
+  task({ taskId: 'task-1', title: 'Implement login fix', updatedAt: 6, resultSummary: 'Login fixed', artifactCount: 3 }),
   task({ taskId: 'task-2', title: 'Child verification', parentTaskId: 'task-1', status: 'running', updatedAt: 7 }),
 ]
 
@@ -85,6 +85,8 @@ describe('proposal query service', () => {
     expect(results).toHaveLength(1)
     expect(results[0]?.task.taskId).toBe('task-1')
     expect(results[0]?.task.proposalLinks).toHaveLength(2)
+    expect(results[0]?.task.resultSummary).toBe('Login fixed')
+    expect(results[0]?.task.artifactCount).toBe(3)
     expect(results[0]?.proposalProgress).toHaveLength(2)
     expect(results[0]?.primaryProposalTitle).toBe('Fix login')
 
