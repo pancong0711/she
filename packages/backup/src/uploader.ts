@@ -1,6 +1,6 @@
 /** Upload an encrypted snapshot to a remote object store, manifest last. */
 
-import { readdir, stat } from 'node:fs/promises'
+import { access, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export interface RemoteObjectView {
@@ -24,6 +24,7 @@ export interface UploadSnapshotInput {
 export interface UploadSnapshotResult {
   readonly snapshotPrefix: string
   readonly manifestPath: string
+  readonly catalogPath?: string
   readonly uploadedObjects: number
   readonly skippedObjects: number
   readonly uploadedBytes: number
@@ -52,7 +53,10 @@ export async function uploadEncryptedSnapshot(input: UploadSnapshotInput): Promi
   const objectFiles = objects.filter(name => name.endsWith('.enc')).sort()
   const manifestLocal = join(input.encryptedRoot, 'manifest.enc')
   const manifestInfo = await stat(manifestLocal)
-  let totalBytes = manifestInfo.size
+  const catalogLocal = join(input.encryptedRoot, 'catalog.enc')
+  const catalogExists = await access(catalogLocal).then(() => true).catch(() => false)
+  const catalogInfo = catalogExists ? await stat(catalogLocal) : undefined
+  let totalBytes = manifestInfo.size + (catalogInfo?.size ?? 0)
   for (const objectFile of objectFiles) totalBytes += (await stat(join(input.encryptedRoot, 'objects', objectFile))).size
   let uploadedBytes = 0
   let uploadedObjects = 0
@@ -76,6 +80,20 @@ export async function uploadEncryptedSnapshot(input: UploadSnapshotInput): Promi
     input.onProgress?.(uploadedBytes, totalBytes)
   }
   const snapshotPrefix = `${remoteRoot}/snapshots/${snapshotId}`
+  let catalogPath: string | undefined
+  if (catalogExists && catalogInfo !== undefined) {
+    catalogPath = `${snapshotPrefix}/catalog.enc`
+    const existingCatalog = await input.store.stat(catalogPath)
+    if (existingCatalog === undefined) {
+      const uploadedCatalog = await input.store.putFile(catalogLocal, catalogPath)
+      if (uploadedCatalog.size !== catalogInfo.size) throw new Error('remote catalog upload size mismatch')
+      uploadedBytes += uploadedCatalog.size
+    } else if (existingCatalog.size !== catalogInfo.size) {
+      throw new Error('remote catalog already exists with a different size')
+    } else {
+      uploadedBytes += catalogInfo.size
+    }
+  }
   const manifestPath = `${snapshotPrefix}/manifest.enc`
   const manifestExisting = await input.store.stat(manifestPath)
   if (manifestExisting === undefined) {
@@ -91,6 +109,7 @@ export async function uploadEncryptedSnapshot(input: UploadSnapshotInput): Promi
   return {
     snapshotPrefix,
     manifestPath,
+    ...(catalogPath === undefined ? {} : { catalogPath }),
     uploadedObjects,
     skippedObjects,
     uploadedBytes,

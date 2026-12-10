@@ -2,7 +2,7 @@
 
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { appendFile, chmod, mkdir, open, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { access, appendFile, chmod, mkdir, open, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { join, resolve } from 'node:path'
 import { readBackupManifest, writeBackupManifest } from './manifest.js'
@@ -19,6 +19,7 @@ export interface EncryptedSnapshotResult {
   readonly manifest: BackupManifest
   readonly encryptedRoot: string
   readonly manifestPath: string
+  readonly catalogPath?: string
   readonly objectCount: number
   readonly encryptedBytes: number
 }
@@ -124,6 +125,12 @@ export async function encryptBackupSnapshot(stagingRoot: string, encryptedRoot: 
       key,
     )
   }
+  const catalogSource = join(sourceRoot, 'catalog.sqlite')
+  const catalogExists = await access(catalogSource).then(() => true).catch(() => false)
+  const catalogPath = catalogExists ? join(targetRoot, 'catalog.enc') : undefined
+  if (catalogPath !== undefined) {
+    encryptedBytes += await encryptBackupFile(catalogSource, catalogPath, key)
+  }
   const plainManifest = join(targetRoot, 'manifest.json')
   await writeBackupManifest(plainManifest, manifest)
   encryptedBytes += await encryptBackupFile(plainManifest, join(targetRoot, 'manifest.enc'), key)
@@ -132,6 +139,7 @@ export async function encryptBackupSnapshot(stagingRoot: string, encryptedRoot: 
     manifest,
     encryptedRoot: targetRoot,
     manifestPath: join(targetRoot, 'manifest.enc'),
+    ...(catalogPath === undefined ? {} : { catalogPath }),
     objectCount: objectIds.size,
     encryptedBytes,
   }
@@ -144,6 +152,9 @@ export async function decryptBackupSnapshot(encryptedRoot: string, decryptedRoot
   await requireEmptyDirectory(targetRoot)
   const objectsRoot = join(targetRoot, 'objects')
   await mkdir(objectsRoot, { recursive: true, mode: 0o700 })
+  const catalogEncrypted = join(sourceRoot, 'catalog.enc')
+  const catalogExists = await access(catalogEncrypted).then(() => true).catch(() => false)
+  if (catalogExists) await decryptBackupFile(catalogEncrypted, join(targetRoot, 'catalog.sqlite'), key)
   const manifestPath = join(targetRoot, 'manifest.json')
   await decryptBackupFile(join(sourceRoot, 'manifest.enc'), manifestPath, key)
   const manifest = await readBackupManifest(manifestPath)

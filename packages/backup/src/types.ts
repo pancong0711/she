@@ -65,6 +65,7 @@ export interface BuildSnapshotInput {
 export interface BuildSnapshotResult {
   readonly manifest: BackupManifest
   readonly manifestPath: string
+  readonly catalogPath: string
   readonly objectsRoot: string
 }
 

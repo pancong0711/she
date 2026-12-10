@@ -4,6 +4,7 @@ import { chmod, lstat, mkdir, readdir, readlink, rename, rm, stat } from 'node:f
 import { basename, join, resolve } from 'node:path'
 import { DEFAULT_BACKUP_EXCLUDES, matchesBackupExclude } from './excludes.js'
 import { BackupSnapshotError } from './errors.js'
+import { buildBackupCatalog } from './catalog.js'
 import { writeBackupManifest } from './manifest.js'
 import { normalizeLogicalRoot } from './paths.js'
 import type {
@@ -231,5 +232,6 @@ export async function buildBackupSnapshot(input: BuildSnapshotInput): Promise<Bu
   }
   const manifestPath = join(stagingRoot, 'manifest.json')
   await writeBackupManifest(manifestPath, manifest)
-  return { manifest, manifestPath, objectsRoot }
+  const catalog = await buildBackupCatalog(stagingRoot)
+  return { manifest, manifestPath, catalogPath: catalog.catalogPath, objectsRoot }
 }

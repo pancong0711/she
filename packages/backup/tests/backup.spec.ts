@@ -7,6 +7,8 @@ import {
   buildBackupSnapshot,
   decryptBackupSnapshot,
   deriveBackupEncryptionKey,
+  queryBackupCatalog,
+  resolveGroupWorkspaceSources,
   encryptBackupSnapshot,
   restoreBackupSnapshot,
   uploadEncryptedSnapshot,
@@ -152,6 +154,7 @@ describe('backup encryption', () => {
     const key = deriveBackupEncryptionKey('group-key-material')
     const result = await encryptBackupSnapshot(staging, encrypted, key)
     expect(result.objectCount).toBe(1)
+    expect(result.catalogPath).toBe(join(encrypted, 'catalog.enc'))
     const objectFiles = await import('node:fs/promises').then(fs => fs.readdir(join(encrypted, 'objects')))
     expect(objectFiles).toHaveLength(1)
     expect(objectFiles[0]).toMatch(/^[a-f0-9]{64}\.enc$/)
@@ -159,6 +162,7 @@ describe('backup encryption', () => {
     expect(encryptedBytes.includes(Buffer.from('very-secret-workspace-content'))).toBe(false)
     const decryptedResult = await decryptBackupSnapshot(encrypted, decrypted, key)
     expect(decryptedResult.verification).toMatchObject({ ok: true, checkedFiles: 1, checkedObjects: 1 })
+    expect(await readFile(join(decrypted, 'catalog.sqlite'))).toBeInstanceOf(Buffer)
     const restore = await restoreBackupSnapshot({ stagingRoot: decrypted, targetRoot: restored })
     expect(restore.restoredFiles).toBe(1)
     expect(await readFile(join(restored, 'agents/a/workspace/secret.txt'), 'utf8')).toBe('very-secret-workspace-content')
@@ -230,5 +234,72 @@ describe('backup uploader', () => {
       store,
     })
     expect(second).toMatchObject({ uploadedObjects: 0, skippedObjects: 1 })
+  })
+})
+
+
+describe('backup catalog', () => {
+  it('builds a queryable structured catalog with source and file indexes', async () => {
+    const root = await tempRoot('catalog')
+    const source = join(root, 'workspace')
+    const staging = join(root, 'staging')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'a.txt'), 'a')
+    await writeFile(join(source, 'b.txt'), 'b')
+    const built = await buildBackupSnapshot({
+      stagingRoot: staging,
+      groupId: 'team-1',
+      snapshotId: 'snap-1',
+      sources: [{ id: 'src', kind: 'agent-workspace', rootPath: source, logicalRoot: 'agents/a/workspace', agentId: 'agent-a' }],
+    })
+    expect(built.catalogPath).toBe(join(staging, 'catalog.sqlite'))
+    const page = queryBackupCatalog(built.catalogPath, { pathPrefix: 'agents/a/workspace', limit: 1 })
+    expect(page.summary).toMatchObject({ snapshotId: 'snap-1', groupId: 'team-1', sourceCount: 1, fileCount: 2, objectCount: 2 })
+    expect(page.files).toHaveLength(1)
+    expect(page.files[0]?.logicalPath).toBe('agents/a/workspace/a.txt')
+    expect(page.nextOffset).toBe(1)
+    const all = queryBackupCatalog(built.catalogPath)
+    expect(all.files.map(file => file.logicalPath)).toEqual(['agents/a/workspace/a.txt', 'agents/a/workspace/b.txt'])
+  })
+})
+
+
+describe('group workspace source resolver', () => {
+  it('keeps only group-associated sources, prefers leader source, and deduplicates paths', async () => {
+    const root = await tempRoot('resolver')
+    const shared = join(root, 'shared')
+    const other = join(root, 'other')
+    await mkdir(shared, { recursive: true })
+    await mkdir(other, { recursive: true })
+    const resolved = await resolveGroupWorkspaceSources({
+      groupId: 'team-a',
+      leaderAgentId: 'leader-1',
+      candidates: [
+        { id: 'leader-shared', groupIds: ['team-a'], kind: 'leader-sandbox-workspace', workspacePath: shared, logicalRoot: 'agents/leader-1/workspace', agentId: 'leader-1' },
+        { id: 'task-shared', groupIds: ['team-a'], kind: 'task-sandbox-workspace', workspacePath: shared, logicalRoot: 'tasks/t1/workspace', taskId: 't1' },
+        { id: 'other-group', groupIds: ['team-b'], kind: 'agent-workspace', workspacePath: other, logicalRoot: 'agents/other/workspace', agentId: 'agent-b' },
+        { id: 'old-leader', groupIds: ['team-a'], kind: 'leader-sandbox-workspace', workspacePath: other, logicalRoot: 'agents/old/workspace', agentId: 'leader-old' },
+      ],
+    })
+    expect(resolved.sources).toHaveLength(1)
+    expect(resolved.sources[0]).toMatchObject({ id: 'leader-shared', agentId: 'leader-1', rootPath: shared })
+    expect(resolved.skipped.map(item => item.candidateId)).toEqual(expect.arrayContaining(['task-shared', 'other-group', 'old-leader']))
+  })
+
+  it('skips read-only sources unless explicitly included and reports missing paths', async () => {
+    const root = await tempRoot('resolver-readonly')
+    const writable = join(root, 'writable')
+    await mkdir(writable, { recursive: true })
+    const missing = join(root, 'missing')
+    const result = await resolveGroupWorkspaceSources({
+      groupId: 'team-a',
+      candidates: [
+        { id: 'ro', groupIds: ['team-a'], kind: 'agent-workspace', workspacePath: writable, logicalRoot: 'agents/ro/workspace', readOnly: true },
+        { id: 'missing', groupIds: ['team-a'], kind: 'agent-workspace', workspacePath: missing, logicalRoot: 'agents/missing/workspace' },
+      ],
+    })
+    expect(result.sources.map(source => source.id)).toEqual(['missing'])
+    expect(result.warnings[0]).toContain('currently missing')
+    expect(result.skipped[0]).toMatchObject({ candidateId: 'ro', reason: 'read-only workspace is skipped by default' })
   })
 })
