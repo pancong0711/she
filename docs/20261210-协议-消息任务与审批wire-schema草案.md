@@ -285,3 +285,32 @@ assertApprovalRecordWireCompatible
 - options 至少包含 approve 与 reject/cancel，optionId 唯一；
 - pending 不得有 resolution；approved/denied 必须匹配对应 option；
 - context 可携带 taskId/topicId/teamGroupId。
+
+
+## 11. HTTP API（Additive）
+
+Proposal：
+
+```text
+GET    /v1/proposals?topicId=...&query=...&status=...
+POST   /v1/proposals
+GET    /v1/proposals/:id
+POST   /v1/proposals/:id/request-approval
+```
+
+Approval：
+
+```text
+GET    /v1/approvals?kind=&status=&taskId=&topicId=&teamGroupId=
+GET    /v1/approvals/:id
+POST   /v1/approvals/:id/resolve
+POST   /v1/approvals/:id/cancel
+```
+
+返回体：
+
+- Proposal 使用 `TaskProposalView` / `ProposalListItemView`；
+- Approval 使用 `AnyApprovalView`；
+- request-approval 使用 `TaskProposalApprovalResultView`；
+- 所有接口通过 `{ ok, value }` / `{ ok, error }` 包装；
+- 错误码复用 `invalid_request`、`not_found`、`conflict`。

@@ -1,0 +1,119 @@
+/** TaskProposal design and execution-approval HTTP routes. */
+
+import type {
+  CreateTaskProposalRequest,
+  ProposalListItemView,
+  RequestTaskExecutionApprovalRequest,
+  TaskProposalApprovalResultView,
+  TaskProposalView,
+} from '@she/protocol'
+import { sheError } from '@she/protocol'
+import { domainErrorToHttp } from '../http/errors.js'
+import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
+import type { RouteContext } from './types.js'
+
+export interface ProposalRouteHandlers {
+  listProposals(query: {
+    readonly topicId?: string
+    readonly query?: string
+    readonly statuses?: readonly string[]
+  }): Promise<readonly ProposalListItemView[]>
+  getProposal(proposalId: string): Promise<TaskProposalView | undefined>
+  createProposal(input: CreateTaskProposalRequest): Promise<TaskProposalView>
+  requestApproval(proposalId: string, input: RequestTaskExecutionApprovalRequest): Promise<TaskProposalApprovalResultView>
+}
+
+function isCreateTaskProposalRequest(value: unknown): value is CreateTaskProposalRequest {
+  if (typeof value !== 'object' || value === null) return false
+  const input = value as Partial<CreateTaskProposalRequest>
+  return typeof input.topicId === 'string'
+    && typeof input.title === 'string'
+    && typeof input.motivation === 'string'
+    && typeof input.goal === 'string'
+    && typeof input.scope === 'string'
+    && typeof input.risk === 'string'
+    && Array.isArray(input.acceptanceCriteria)
+    && Array.isArray(input.expectedOutputs)
+    && Array.isArray(input.plan)
+}
+
+function isRequestApprovalInput(value: unknown): value is RequestTaskExecutionApprovalRequest {
+  if (typeof value !== 'object' || value === null) return false
+  const input = value as RequestTaskExecutionApprovalRequest
+  return (input.expiresAt === undefined || typeof input.expiresAt === 'number')
+    && (input.summary === undefined || typeof input.summary === 'string')
+    && (input.workTaskIds === undefined || (Array.isArray(input.workTaskIds) && input.workTaskIds.every(item => typeof item === 'string')))
+    && (input.taskId === undefined || typeof input.taskId === 'string')
+    && (input.teamGroupId === undefined || typeof input.teamGroupId === 'string')
+}
+
+export async function handleProposalRoutes(context: RouteContext, handlers: ProposalRouteHandlers | undefined): Promise<boolean> {
+  const { request, response, url, readJson } = context
+  const notConfigured = (): void => {
+    jsonWrite(response, 404, resultErr(sheError('not_found', 'proposal management is not configured')))
+  }
+  const writeError = (error: unknown): void => {
+    const mapped = domainErrorToHttp(error)
+    jsonWrite(response, mapped.status, resultErr(mapped.error))
+  }
+
+  if (request.method === 'GET' && url.pathname === '/v1/proposals') {
+    if (handlers === undefined) { notConfigured(); return true }
+    try {
+      const statuses = url.searchParams.getAll('status').flatMap(value => value.split(',')).map(value => value.trim()).filter(value => value !== '')
+      const topicId = url.searchParams.get('topicId')?.trim() || undefined
+      const query = url.searchParams.get('query')?.trim() || undefined
+      jsonWrite(response, 200, resultOk(await handlers.listProposals({
+        ...(topicId === undefined ? {} : { topicId }),
+        ...(query === undefined ? {} : { query }),
+        ...(statuses.length === 0 ? {} : { statuses }),
+      })))
+    } catch (error) { writeError(error) }
+    return true
+  }
+
+  if (request.method === 'POST' && url.pathname === '/v1/proposals') {
+    if (handlers === undefined) { notConfigured(); return true }
+    const body = await readJson()
+    if (!isCreateTaskProposalRequest(body)) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid proposal request')))
+      return true
+    }
+    try {
+      jsonWrite(response, 201, resultOk(await handlers.createProposal(body)))
+    } catch (error) { writeError(error) }
+    return true
+  }
+
+  const proposalMatch = /^\/v1\/proposals\/([^/]+)$/.exec(url.pathname)
+  if (request.method === 'GET' && proposalMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    try {
+      const proposalId = decodeURIComponent(proposalMatch[1] ?? '')
+      const proposal = await handlers.getProposal(proposalId)
+      if (proposal === undefined) {
+        jsonWrite(response, 404, resultErr(sheError('not_found', `proposal not found: ${proposalId}`)))
+        return true
+      }
+      jsonWrite(response, 200, resultOk(proposal))
+    } catch (error) { writeError(error) }
+    return true
+  }
+
+  const approvalMatch = /^\/v1\/proposals\/([^/]+)\/request-approval$/.exec(url.pathname)
+  if (request.method === 'POST' && approvalMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    const body = await readJson()
+    if (!isRequestApprovalInput(body)) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid task execution approval request')))
+      return true
+    }
+    try {
+      const proposalId = decodeURIComponent(approvalMatch[1] ?? '')
+      jsonWrite(response, 200, resultOk(await handlers.requestApproval(proposalId, body)))
+    } catch (error) { writeError(error) }
+    return true
+  }
+
+  return false
+}

@@ -59,6 +59,15 @@ import type {
   ReplySessionInteractionRequest,
   SessionTranscriptView,
   UpdateScheduleRequest,
+  AnyApprovalView,
+  ApprovalListQuery,
+  CancelApprovalApiRequest,
+  CreateTaskProposalRequest,
+  ProposalListItemView,
+  RequestTaskExecutionApprovalRequest,
+  ResolveApprovalApiRequest,
+  TaskProposalApprovalResultView,
+  TaskProposalView,
 } from '@she/protocol'
 import {
   CHANNEL_CAPABILITIES_V1,
@@ -83,6 +92,8 @@ import { handleCoordinationRoutes, type CoordinationRouteHandlers } from './rout
 import { handleFederationRoutes, type FederationRouteHandlers } from './routes/federation.js'
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
+import { handleProposalRoutes, type ProposalRouteHandlers } from './routes/proposals.js'
+import { handleApprovalRoutes, type ApprovalRouteHandlers } from './routes/approvals.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
 
@@ -160,6 +171,8 @@ export interface ControlPlaneServerOptions {
   readonly coordinations?: CoordinationRouteHandlers
   readonly federation?: FederationRouteHandlers
   readonly schedules?: ScheduleManagementHandlers
+  readonly proposals?: ProposalRouteHandlers
+  readonly approvals?: ApprovalRouteHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
   readonly eventPollIntervalMs?: number
@@ -447,6 +460,8 @@ export class ControlPlaneServer {
   private readonly coordinations: CoordinationRouteHandlers | undefined
   private readonly federation: FederationRouteHandlers | undefined
   private readonly schedules: ScheduleManagementHandlers | undefined
+  private readonly proposals: ProposalRouteHandlers | undefined
+  private readonly approvals: ApprovalRouteHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
   private readonly eventPollIntervalMs: number
@@ -490,6 +505,8 @@ export class ControlPlaneServer {
     this.coordinations = options.coordinations
     this.federation = options.federation
     this.schedules = options.schedules
+    this.proposals = options.proposals
+    this.approvals = options.approvals
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
@@ -583,6 +600,8 @@ export class ControlPlaneServer {
       if (await handleFederationRoutes(routeContext, this.federation)) return
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return
+      if (await handleProposalRoutes(routeContext, this.proposals)) return
+      if (await handleApprovalRoutes(routeContext, this.approvals)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
 
       if (request.method === 'GET' && url.pathname === '/v1/agents') {

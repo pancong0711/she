@@ -44,6 +44,9 @@ importers:
       '@she/agent-dsh':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-dsh
+      '@she/approval':
+        specifier: workspace:*
+        version: link:../../packages/approval
       '@she/agent-opencode':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-opencode

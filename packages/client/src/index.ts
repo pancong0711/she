@@ -55,6 +55,15 @@ import type {
   TopicSummaryView,
   UpdateScheduleRequest,
   UpdateTopicRequest,
+  AnyApprovalView,
+  ApprovalListQuery,
+  CancelApprovalApiRequest,
+  CreateTaskProposalRequest,
+  ProposalListItemView,
+  RequestTaskExecutionApprovalRequest,
+  ResolveApprovalApiRequest,
+  TaskProposalApprovalResultView,
+  TaskProposalView,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
 import {
@@ -180,6 +189,66 @@ export class SheClient {
   async snapshot(signal?: AbortSignal): Promise<GatewaySnapshot> {
     const response = await this.requestJson<unknown>('GET', '/v1/snapshot', undefined, signal)
     return unwrapResult<GatewaySnapshot>(response, 'snapshot failed')
+  }
+
+  /** List TaskProposals for a topic. */
+  async proposals(query: { readonly topicId: string; readonly query?: string; readonly statuses?: readonly string[] }, signal?: AbortSignal): Promise<readonly ProposalListItemView[]> {
+    const search = new URLSearchParams({ topicId: query.topicId })
+    if (query.query !== undefined && query.query.trim() !== '') search.set('query', query.query)
+    for (const status of query.statuses ?? []) search.append('status', status)
+    const response = await this.requestJson<unknown>('GET', `/v1/proposals?${search.toString()}`, undefined, signal)
+    return unwrapResult<readonly ProposalListItemView[]>(response, 'proposal list failed')
+  }
+
+  async proposal(proposalId: string, signal?: AbortSignal): Promise<TaskProposalView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/proposals/${encodeURIComponent(proposalId)}`, undefined, signal)
+    return unwrapResult<TaskProposalView>(response, 'proposal detail failed')
+  }
+
+  async createProposal(input: CreateTaskProposalRequest, signal?: AbortSignal): Promise<TaskProposalView> {
+    const response = await this.requestJson<unknown>('POST', '/v1/proposals', input, signal)
+    return unwrapResult<TaskProposalView>(response, 'proposal create failed')
+  }
+
+  async requestProposalApproval(
+    proposalId: string,
+    input: RequestTaskExecutionApprovalRequest,
+    signal?: AbortSignal,
+  ): Promise<TaskProposalApprovalResultView> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/proposals/${encodeURIComponent(proposalId)}/request-approval`,
+      input,
+      signal,
+    )
+    return unwrapResult<TaskProposalApprovalResultView>(response, 'proposal approval request failed')
+  }
+
+  async approvals(query: ApprovalListQuery = {}, signal?: AbortSignal): Promise<readonly AnyApprovalView[]> {
+    const search = new URLSearchParams()
+    if (query.kind !== undefined) search.set('kind', query.kind)
+    if (query.status !== undefined) search.set('status', query.status)
+    if (query.taskId !== undefined) search.set('taskId', query.taskId)
+    if (query.topicId !== undefined) search.set('topicId', query.topicId)
+    if (query.teamGroupId !== undefined) search.set('teamGroupId', query.teamGroupId)
+    const suffix = search.size === 0 ? '' : `?${search.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/approvals${suffix}`, undefined, signal)
+    return unwrapResult<readonly AnyApprovalView[]>(response, 'approval list failed')
+  }
+
+  async approval(approvalId: string, signal?: AbortSignal): Promise<AnyApprovalView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/approvals/${encodeURIComponent(approvalId)}`, undefined, signal)
+    return unwrapResult<AnyApprovalView>(response, 'approval detail failed')
+  }
+
+  async resolveApproval(approvalId: string, input: ResolveApprovalApiRequest, signal?: AbortSignal): Promise<AnyApprovalView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/approvals/${encodeURIComponent(approvalId)}/resolve`, input, signal)
+    return unwrapResult<AnyApprovalView>(response, 'approval resolve failed')
+  }
+
+  async cancelApproval(approvalId: string, input: CancelApprovalApiRequest = {}, signal?: AbortSignal): Promise<AnyApprovalView> {
+    const response = await this.requestJson<unknown>('POST', `/v1/approvals/${encodeURIComponent(approvalId)}/cancel`, input, signal)
+    return unwrapResult<AnyApprovalView>(response, 'approval cancel failed')
   }
 
   /** Read-only Topic list for PWA/CLI management surfaces. */

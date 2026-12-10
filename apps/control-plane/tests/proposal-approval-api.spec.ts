@@ -1,0 +1,191 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { ApprovalKernel, ApprovalService, InMemoryApprovalStore } from '@she/approval'
+import { SheClient } from '@she/client'
+import {
+  InMemoryEventStore,
+  InMemoryTaskProposalRepository,
+  SequentialIdGenerator,
+  SystemClock,
+  TaskProposalApprovalService,
+  TaskProposalService,
+  approvalRecordToView,
+  proposalListItemView,
+  taskProposalView,
+} from '@she/control'
+import type { GatewayMessageEvent } from '@she/protocol'
+import { ControlPlaneServer } from '@she/control-plane'
+
+const cleanup: (() => Promise<void>)[] = []
+
+afterEach(async () => {
+  await Promise.all(cleanup.splice(0).map(run => run()))
+})
+
+async function harness() {
+  const dir = await mkdtemp(join(tmpdir(), 'she-proposal-api-'))
+  const socketPath = join(dir, 'control.sock')
+  const clock = new SystemClock()
+  const ids = new SequentialIdGenerator()
+  const proposals = new InMemoryTaskProposalRepository()
+  const proposalService = new TaskProposalService({ proposals, clock, ids })
+  const kernel = new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() })
+  const approvalService = new ApprovalService({ kernel })
+  const proposalApprovalService = new TaskProposalApprovalService({
+    approvals: approvalService,
+    proposals,
+    clock,
+    ids,
+  })
+  const principal = { kind: 'user' as const, id: 'pwa:local-user' }
+  const server = new ControlPlaneServer({
+    socketPath,
+    serverVersion: 'test',
+    eventStore: new InMemoryEventStore(),
+    handlers: {
+      async command() { throw new Error('not used') },
+      async message(input: GatewayMessageEvent) { return { accepted: true, requestId: input.requestId } },
+      async interaction(input) { return { accepted: true, interactionId: input.interactionId } },
+      async snapshot() { return { protocolVersion: 'gateway.v1', generatedAt: 1, cursor: null, tasks: [] } },
+    },
+    proposals: {
+      listProposals: async query => {
+        const topicId = query.topicId?.trim()
+        if (topicId === undefined || topicId === '') throw Object.assign(new Error('topicId is required'), { code: 'invalid_request' })
+        const statuses = query.statuses === undefined ? undefined : new Set(query.statuses)
+        const search = query.query?.trim().toLowerCase()
+        return (await proposalService.listByTopic(topicId))
+          .filter(proposal => statuses === undefined || statuses.has(proposal.status))
+          .filter(proposal => search === undefined || search === '' || proposal.title.toLowerCase().includes(search) || proposal.goal.toLowerCase().includes(search))
+          .sort((left, right) => right.updatedAt - left.updatedAt || left.proposalId.localeCompare(right.proposalId))
+          .map(proposalListItemView)
+      },
+      getProposal: async proposalId => {
+        const proposal = await proposalService.get(proposalId)
+        return proposal === undefined ? undefined : taskProposalView(proposal)
+      },
+      createProposal: async input => taskProposalView(await proposalService.create(input)),
+      requestApproval: async (proposalId, input) => {
+        const result = await proposalApprovalService.requestExecution(proposalId, {
+          requestedBy: principal,
+          ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+          ...(input.summary === undefined ? {} : { summary: input.summary }),
+          ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
+          ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+          ...(input.teamGroupId === undefined ? {} : { teamGroupId: input.teamGroupId }),
+        })
+        return { proposal: taskProposalView(result.proposal), approval: approvalRecordToView(result.approval) }
+      },
+    },
+    approvals: {
+      listApprovals: async query => (await approvalService.list(query)).map(approvalRecordToView),
+      getApproval: async approvalId => {
+        const record = await approvalService.get(approvalId)
+        return record === undefined ? undefined : approvalRecordToView(record)
+      },
+      resolveApproval: async (approvalId, input) => {
+        const record = await approvalService.get(approvalId)
+        if (record === undefined) throw Object.assign(new Error(`approval not found: ${approvalId}`), { code: 'not_found' })
+        if (record.request.kind === 'task_execution') {
+          const result = await proposalApprovalService.resolveExecution(approvalId, {
+            decision: input.decision,
+            resolvedBy: principal,
+            ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
+            ...(input.reason === undefined ? {} : { reason: input.reason }),
+          })
+          return approvalRecordToView(result.approval)
+        }
+        return approvalRecordToView(await approvalService.resolve(approvalId, {
+          decision: input.decision,
+          resolvedBy: principal,
+          ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          expectedSubjectVersion: record.request.subject.version,
+          ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
+        }))
+      },
+      cancelApproval: async (approvalId, input) => {
+        const record = await approvalService.get(approvalId)
+        if (record === undefined) throw Object.assign(new Error(`approval not found: ${approvalId}`), { code: 'not_found' })
+        if (record.request.kind === 'task_execution') {
+          const result = await proposalApprovalService.cancelExecution(approvalId, principal, input.reason)
+          return approvalRecordToView(result.approval)
+        }
+        return approvalRecordToView(await approvalService.cancel(approvalId, {
+          by: principal,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        }))
+      },
+    },
+  })
+  await server.start()
+  cleanup.push(async () => {
+    await server.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  return { client: new SheClient({ socketPath }), proposals, proposalService, approvalService, principal }
+}
+
+const proposalInput = {
+  topicId: 'topic-1',
+  title: 'Fix login',
+  motivation: 'Login is broken',
+  goal: 'Restore login',
+  scope: 'Workspace auth changes',
+  acceptanceCriteria: [{ criterionId: 'ac-1', description: 'Login test passes' }],
+  expectedOutputs: [{ kind: 'answer' as const, description: 'Fix summary' }],
+  plan: [{ step: 'Patch auth guard', assigneeAgentId: 'worker-1' }],
+  risk: 'medium' as const,
+  sourceTurnIds: ['turn-1'],
+}
+
+describe('proposal and approval HTTP API', () => {
+  it('creates, lists and reads a draft proposal', async () => {
+    const { client } = await harness()
+    const created = await client.createProposal(proposalInput)
+    expect(created.status).toBe('draft')
+    expect(created.planDigest).toMatch(/^sha256:[a-f0-9]{64}$/)
+    await expect(client.proposals({ topicId: 'topic-1' })).resolves.toMatchObject([
+      { proposalId: created.proposalId, title: 'Fix login', status: 'draft' },
+    ])
+    await expect(client.proposal(created.proposalId)).resolves.toMatchObject({ proposalId: created.proposalId })
+  })
+
+  it('requests and resolves a task_execution approval through HTTP', async () => {
+    const { client } = await harness()
+    const created = await client.createProposal(proposalInput)
+    const requested = await client.requestProposalApproval(created.proposalId, { workTaskIds: ['worktask-1'] })
+    expect(requested.proposal.status).toBe('proposed')
+    expect(requested.approval.request.kind).toBe('task_execution')
+    expect(requested.approval.status).toBe('pending')
+
+    await expect(client.approvals({ kind: 'task_execution', status: 'pending', topicId: 'topic-1' }))
+      .resolves.toHaveLength(1)
+    await expect(client.approval(requested.approval.request.approvalId))
+      .resolves.toMatchObject({ status: 'pending', request: { kind: 'task_execution' } })
+
+    const resolved = await client.resolveApproval(requested.approval.request.approvalId, {
+      decision: 'approve',
+      reason: 'approved in test',
+    })
+    expect(resolved.status).toBe('approved')
+    await expect(client.proposal(created.proposalId)).resolves.toMatchObject({ status: 'approved' })
+  })
+
+  it('cancels a pending task_execution approval and returns the proposal to draft', async () => {
+    const { client } = await harness()
+    const created = await client.createProposal(proposalInput)
+    const requested = await client.requestProposalApproval(created.proposalId, {})
+    const cancelled = await client.cancelApproval(requested.approval.request.approvalId, { reason: 'revise first' })
+    expect(cancelled.status).toBe('cancelled')
+    await expect(client.proposal(created.proposalId)).resolves.toMatchObject({ status: 'draft' })
+  })
+
+  it('returns 404 for unknown proposal and approval ids', async () => {
+    const { client } = await harness()
+    await expect(client.proposal('missing')).rejects.toMatchObject({ code: 'not_found' })
+    await expect(client.approval('missing')).rejects.toMatchObject({ code: 'not_found' })
+  })
+})
