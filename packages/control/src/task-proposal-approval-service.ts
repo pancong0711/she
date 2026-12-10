@@ -23,6 +23,8 @@ export interface TaskProposalApprovalServiceOptions {
   readonly proposals: TaskProposalRepository
   readonly clock: Clock
   readonly ids: IdGenerator
+  /** Idempotent side effect after a proposal is approved (e.g. WorkTask creation). */
+  readonly onApproved?: (input: { readonly proposal: TaskProposal; readonly approval: ApprovalRecord }) => Promise<void>
 }
 
 export interface RequestTaskExecutionInput {
@@ -160,6 +162,9 @@ export class TaskProposalApprovalService {
       updatedAt: this.options.clock.now(),
     }
     await this.options.proposals.save(next)
+    if (next.status === 'approved' && this.options.onApproved !== undefined) {
+      await this.options.onApproved({ proposal: next, approval: resolved })
+    }
     return { proposal: next, approval: resolved }
   }
 

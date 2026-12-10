@@ -138,6 +138,32 @@ describe('TaskProposalApprovalService', () => {
     })).rejects.toBeInstanceOf(ApprovalError)
   })
 
+  it('invokes the idempotent onApproved side effect after approval', async () => {
+    const clock = new FixedClock(100)
+    const kernel = new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() })
+    const approvals = new ApprovalService({ kernel })
+    const proposals = new InMemoryTaskProposalRepository()
+    const approved: string[] = []
+    const service = new TaskProposalApprovalService({
+      approvals,
+      proposals,
+      clock,
+      ids: new SequentialIdGenerator(),
+      onApproved: async ({ proposal }) => { approved.push(proposal.proposalId) },
+    })
+    const input = proposal()
+    await proposals.save(input)
+    const requested = await service.requestExecution(input.proposalId, {
+      requestedBy: { kind: 'user', id: 'owner-1' },
+      workTaskIds: ['worktask-1'],
+    })
+    await service.resolveExecution(requested.approval.request.approvalId, {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner-1' },
+    })
+    expect(approved).toEqual([input.proposalId])
+  })
+
   it('cancels a pending approval and clears the current proposal approval pointer', async () => {
     const { proposals, service } = setup()
     const input = proposal()

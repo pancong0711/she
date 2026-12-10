@@ -38,17 +38,25 @@ async function harness() {
   const proposalService = new TaskProposalService({ proposals, clock, ids })
   const kernel = new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() })
   const approvalService = new ApprovalService({ kernel })
+  const workTaskStore = new InMemoryWorkTaskRepository()
+  const linkStore = new InMemoryProposalTaskLinkRepository()
+  const workTaskService = new WorkTaskService({
+    workTasks: workTaskStore,
+    links: linkStore,
+    clock,
+    ids,
+  })
   const proposalApprovalService = new TaskProposalApprovalService({
     approvals: approvalService,
     proposals,
     clock,
     ids,
-  })
-  const workTaskService = new WorkTaskService({
-    workTasks: new InMemoryWorkTaskRepository(),
-    links: new InMemoryProposalTaskLinkRepository(),
-    clock,
-    ids,
+    onApproved: async ({ proposal, approval }) => {
+      const payload = approval.request.payload as { readonly workTaskIds?: readonly string[] }
+      if (payload.workTaskIds !== undefined && payload.workTaskIds.length > 0) {
+        await workTaskService.materializeFromProposal(proposal, { workTaskIds: payload.workTaskIds })
+      }
+    },
   })
   const principal = { kind: 'user' as const, id: 'pwa:local-user' }
   const server = new ControlPlaneServer({
@@ -149,7 +157,7 @@ async function harness() {
     await server.close()
     await rm(dir, { recursive: true, force: true })
   })
-  return { client: new SheClient({ socketPath }), proposals, proposalService, approvalService, principal }
+  return { client: new SheClient({ socketPath }), proposals, proposalService, approvalService, principal, workTaskStore, linkStore }
 }
 
 const proposalInput = {
@@ -196,6 +204,21 @@ describe('proposal and approval HTTP API', () => {
     })
     expect(resolved.status).toBe('approved')
     await expect(client.proposal(created.proposalId)).resolves.toMatchObject({ status: 'approved' })
+  })
+
+  it('auto-materializes requested WorkTasks when task_execution approval is resolved', async () => {
+    const { client, workTaskStore, linkStore } = await harness()
+    const created = await client.createProposal(proposalInput)
+    const requested = await client.requestProposalApproval(created.proposalId, { workTaskIds: ['worktask-auto'] })
+    await client.resolveApproval(requested.approval.request.approvalId, { decision: 'approve' })
+    await expect(workTaskStore.get('worktask-auto')).resolves.toMatchObject({
+      taskId: 'worktask-auto',
+      topicId: 'topic-1',
+      status: 'approved',
+    })
+    await expect(linkStore.listByProposal(created.proposalId)).resolves.toMatchObject([
+      { proposalId: created.proposalId, taskId: 'worktask-auto', role: 'implements' },
+    ])
   })
 
   it('materializes approved proposals into WorkTasks through HTTP', async () => {

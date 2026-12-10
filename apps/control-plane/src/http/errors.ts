@@ -27,6 +27,7 @@ export function domainErrorToHttp(error: unknown): { status: number; error: SheE
   if (code === 'invalid_request') return { status: 400, error: sheError('invalid_request', message) }
   if (code === 'not_found') return { status: 404, error: sheError('not_found', message) }
   if (code === 'conflict') return { status: 409, error: sheError('conflict', message) }
+  if (code === 'forbidden') return { status: 403, error: sheError('forbidden', message) }
   if (code === 'invalid_transition') return { status: 409, error: sheError('conflict', message) }
   return { status: 500, error: asSheError(error) }
 }

@@ -51,6 +51,7 @@ import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute } fro
 import { CommunicationService } from './communication-service.js'
 import { replyPermissionToRuntime } from './permission-runtime-reply.js'
 import { createApprovalEventSink } from './approval-event-sink.js'
+import { resolveApprovalPrincipal } from './approval-principal.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
@@ -73,6 +74,7 @@ export interface ControlPlaneConfig {
   readonly secretaryRoutesPath: string
   readonly connectorsPath: string
   readonly approvalDatabasePath: string
+  readonly approvalPrincipalId?: string
   readonly proposalStorePath: string
   readonly workTaskStorePath: string
   readonly workerPollIntervalMs: number
@@ -166,6 +168,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),
     connectorsPath: env.SHE_CONNECTORS_FILE?.trim() || join(configHome, 'connectors.json'),
     approvalDatabasePath: env.SHE_APPROVAL_DB_PATH?.trim() || join(stateHome, 'approvals.db'),
+    ...(env.SHE_APPROVAL_PRINCIPAL_ID?.trim() ? { approvalPrincipalId: env.SHE_APPROVAL_PRINCIPAL_ID.trim() } : {}),
     proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
     workTaskStorePath: env.SHE_WORK_TASK_STORE_FILE?.trim() || join(stateHome, 'work-tasks.json'),
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
@@ -279,12 +282,6 @@ async function main(): Promise<void> {
     onEvent: approvalEventSink,
   })
   const approvalService = new ApprovalService({ kernel: approvalKernel })
-  const taskProposalApprovalService = new TaskProposalApprovalService({
-    approvals: approvalService,
-    proposals: proposalRepository,
-    clock,
-    ids,
-  })
   const permissionApprovalService = new PermissionApprovalService({
     approvals: approvalService,
     clock,
@@ -297,6 +294,17 @@ async function main(): Promise<void> {
     links: workTaskStore,
     clock,
     ids,
+  })
+  const taskProposalApprovalService = new TaskProposalApprovalService({
+    approvals: approvalService,
+    proposals: proposalRepository,
+    clock,
+    ids,
+    onApproved: async ({ proposal, approval }) => {
+      const payload = approval.request.payload as { readonly workTaskIds?: readonly string[] }
+      if (payload.workTaskIds === undefined || payload.workTaskIds.length === 0) return
+      await workTaskService.materializeFromProposal(proposal, { workTaskIds: payload.workTaskIds })
+    },
   })
   const taskCancellations = new TaskCancellationRegistry()
   const commands = new TaskService({
@@ -905,7 +913,9 @@ async function main(): Promise<void> {
     },
   })
   const localActorId = 'pwa:local-user'
-  const localApprovalPrincipal = { kind: 'user' as const, id: localActorId }
+  const currentApprovalPrincipal = () => resolveApprovalPrincipal({
+    ...(config.approvalPrincipalId === undefined ? {} : { approvalPrincipalId: config.approvalPrincipalId }),
+  })
   const proposalHandlers = {
     listProposals: async (query: { readonly topicId?: string; readonly query?: string; readonly statuses?: readonly string[] }) => {
       const topicId = query.topicId?.trim() || ''
@@ -928,7 +938,7 @@ async function main(): Promise<void> {
     },
     requestApproval: async (proposalId: string, input: import('@she/protocol').RequestTaskExecutionApprovalRequest) => {
       const result = await taskProposalApprovalService.requestExecution(proposalId, {
-        requestedBy: localApprovalPrincipal,
+        requestedBy: currentApprovalPrincipal(),
         ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
         ...(input.summary === undefined ? {} : { summary: input.summary }),
         ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
@@ -975,7 +985,7 @@ async function main(): Promise<void> {
       if (record.request.kind === 'task_execution') {
         const result = await taskProposalApprovalService.resolveExecution(approvalId, {
           decision: input.decision,
-          resolvedBy: localApprovalPrincipal,
+          resolvedBy: currentApprovalPrincipal(),
           ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         })
@@ -983,7 +993,7 @@ async function main(): Promise<void> {
       }
       const result = await approvalService.resolveWithReply(approvalId, {
         decision: input.decision,
-        resolvedBy: localApprovalPrincipal,
+        resolvedBy: currentApprovalPrincipal(),
         ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
         ...(input.reason === undefined ? {} : { reason: input.reason }),
         expectedSubjectVersion: record.request.subject.version,
@@ -997,13 +1007,13 @@ async function main(): Promise<void> {
       if (record.request.kind === 'task_execution') {
         const result = await taskProposalApprovalService.cancelExecution(
           approvalId,
-          localApprovalPrincipal,
+          currentApprovalPrincipal(),
           input.reason,
         )
         return approvalRecordToView(result.approval)
       }
       const result = await approvalService.rejectWithReply(approvalId, {
-        by: localApprovalPrincipal,
+        by: currentApprovalPrincipal(),
         ...(input.reason === undefined ? {} : { reason: input.reason }),
       }, replyPermission)
       return approvalRecordToView(result.record)
@@ -1151,6 +1161,9 @@ async function main(): Promise<void> {
       return modelProxyCapabilities.rebind(capabilityId, input)
     },
   })
+  if (config.approvalPrincipalId === undefined) {
+    process.stderr.write('she-control-plane approval actions disabled: set SHE_APPROVAL_PRINCIPAL_ID to an explicit user/leader principal\n')
+  }
   await server.start()
   deferredCommunicationWorker.start()
   workerDataLifecycle.start()
