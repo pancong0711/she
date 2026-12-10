@@ -1,5 +1,6 @@
 /** TaskProposal design and execution-approval HTTP routes. */
 
+import type { ApprovalPrincipal } from '@she/approval'
 import type {
   CreateTaskProposalRequest,
   ProposalListItemView,
@@ -15,6 +16,8 @@ import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
 
 export interface ProposalRouteHandlers {
+  /** Resolve the authenticated actor for approval-request actions. */
+  resolvePrincipal(request: RouteContext['request']): ApprovalPrincipal
   listProposals(query: {
     readonly topicId?: string
     readonly query?: string
@@ -22,7 +25,7 @@ export interface ProposalRouteHandlers {
   }): Promise<readonly ProposalListItemView[]>
   getProposal(proposalId: string): Promise<TaskProposalView | undefined>
   createProposal(input: CreateTaskProposalRequest): Promise<TaskProposalView>
-  requestApproval(proposalId: string, input: RequestTaskExecutionApprovalRequest): Promise<TaskProposalApprovalResultView>
+  requestApproval(proposalId: string, input: RequestTaskExecutionApprovalRequest, principal: ApprovalPrincipal): Promise<TaskProposalApprovalResultView>
   createWorkTasks(proposalId: string, input: CreateWorkTasksFromProposalRequest): Promise<WorkTaskMaterializationView>
   retryMaterialization(proposalId: string): Promise<TaskProposalView>
 }
@@ -122,7 +125,8 @@ export async function handleProposalRoutes(context: RouteContext, handlers: Prop
     }
     try {
       const proposalId = decodeURIComponent(approvalMatch[1] ?? '')
-      jsonWrite(response, 200, resultOk(await handlers.requestApproval(proposalId, body)))
+      const principal = handlers.resolvePrincipal(request)
+      jsonWrite(response, 200, resultOk(await handlers.requestApproval(proposalId, body, principal)))
     } catch (error) { writeError(error) }
     return true
   }

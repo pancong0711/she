@@ -2,6 +2,7 @@
 /** Executable entrypoint for the local SHE control-plane daemon. */
 
 import { constants as fsConstants, existsSync } from 'node:fs'
+import type { IncomingMessage } from 'node:http'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
@@ -52,7 +53,7 @@ import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute } fro
 import { CommunicationService } from './communication-service.js'
 import { replyPermissionToRuntime } from './permission-runtime-reply.js'
 import { createApprovalEventSink } from './approval-event-sink.js'
-import { resolveApprovalPrincipal } from './approval-principal.js'
+import { resolveRequestApprovalPrincipal } from './approval-principal.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
@@ -76,6 +77,9 @@ export interface ControlPlaneConfig {
   readonly connectorsPath: string
   readonly approvalDatabasePath: string
   readonly approvalPrincipalId?: string
+  /** Optional shared secret file used to authenticate connector actor assertions. */
+  readonly approvalActorSecretFile?: string
+  readonly approvalActorMaxSkewMs: number
   readonly proposalStorePath: string
   readonly workTaskStorePath: string
   readonly materializationReconcileMs: number
@@ -146,6 +150,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const stateHome = env.SHE_STATE_HOME?.trim() || join(sheHome, 'state')
   const configHome = env.SHE_CONFIG_HOME?.trim() || join(sheHome, 'config')
   const tokenFile = env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token')
+  const approvalActorMaxSkewMs = Number(env.SHE_APPROVAL_ACTOR_MAX_SKEW_MS ?? 5 * 60_000)
   const materializationReconcileMs = Number(env.SHE_MATERIALIZATION_RECONCILE_MS ?? 30_000)
   const materializationMaxAttempts = Number(env.SHE_MATERIALIZATION_MAX_ATTEMPTS ?? 5)
   const materializationRetryDelayMs = Number(env.SHE_MATERIALIZATION_RETRY_DELAY_MS ?? 5_000)
@@ -178,6 +183,8 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     connectorsPath: env.SHE_CONNECTORS_FILE?.trim() || join(configHome, 'connectors.json'),
     approvalDatabasePath: env.SHE_APPROVAL_DB_PATH?.trim() || join(stateHome, 'approvals.db'),
     ...(env.SHE_APPROVAL_PRINCIPAL_ID?.trim() ? { approvalPrincipalId: env.SHE_APPROVAL_PRINCIPAL_ID.trim() } : {}),
+    ...(env.SHE_APPROVAL_ACTOR_SECRET_FILE?.trim() ? { approvalActorSecretFile: expandHome(env.SHE_APPROVAL_ACTOR_SECRET_FILE.trim()) } : {}),
+    approvalActorMaxSkewMs: Number.isInteger(approvalActorMaxSkewMs) && approvalActorMaxSkewMs >= 0 ? approvalActorMaxSkewMs : 5 * 60_000,
     proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
     workTaskStorePath: env.SHE_WORK_TASK_STORE_FILE?.trim() || join(stateHome, 'work-tasks.json'),
     materializationReconcileMs: Number.isInteger(materializationReconcileMs) && materializationReconcileMs >= 0 ? materializationReconcileMs : 30_000,
@@ -215,6 +222,17 @@ async function readOptionalToken(path: string): Promise<string | undefined> {
   } catch {
     return undefined
   }
+}
+
+async function readRequiredSecretFile(path: string): Promise<string> {
+  let value: string
+  try {
+    value = (await readFile(path, 'utf8')).trim()
+  } catch (cause) {
+    throw new Error(`cannot read approval actor secret file ${path}: ${cause instanceof Error ? cause.message : String(cause)}`)
+  }
+  if (value === '') throw new Error(`approval actor secret file is empty: ${path}`)
+  return value
 }
 
 async function readOpenCodeCredential(path: string): Promise<string> {
@@ -284,6 +302,9 @@ async function main(): Promise<void> {
   const proposalRepository = new FileTaskProposalRepository(config.proposalStorePath, { now: () => clock.now() })
   const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
   const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
+  const approvalActorSecret = config.approvalActorSecretFile === undefined
+    ? undefined
+    : await readRequiredSecretFile(config.approvalActorSecretFile)
   const approvalEventSink = createApprovalEventSink({
     events: store.events,
     ids,
@@ -947,10 +968,18 @@ async function main(): Promise<void> {
     },
   })
   const localActorId = 'pwa:local-user'
-  const currentApprovalPrincipal = () => resolveApprovalPrincipal({
+  const currentApprovalPrincipal = (request: IncomingMessage) => resolveRequestApprovalPrincipal({
+    headers: request.headers,
+    method: request.method ?? 'GET',
+    pathname: new URL(request.url ?? '/', 'http://localhost').pathname,
+  }, {
     ...(config.approvalPrincipalId === undefined ? {} : { approvalPrincipalId: config.approvalPrincipalId }),
+    ...(approvalActorSecret === undefined ? {} : { actorSecret: approvalActorSecret }),
+    actorMaxSkewMs: config.approvalActorMaxSkewMs,
+    now: clock.now(),
   })
   const proposalHandlers = {
+    resolvePrincipal: currentApprovalPrincipal,
     listProposals: async (query: { readonly topicId?: string; readonly query?: string; readonly statuses?: readonly string[] }) => {
       const topicId = query.topicId?.trim() || ''
       if (topicId === '') throw new TopicManagementError('invalid_request', 'topicId is required')
@@ -970,9 +999,9 @@ async function main(): Promise<void> {
     createProposal: async (input: import('@she/protocol').CreateTaskProposalRequest) => {
       return taskProposalView(await taskProposalService.create(input))
     },
-    requestApproval: async (proposalId: string, input: import('@she/protocol').RequestTaskExecutionApprovalRequest) => {
+    requestApproval: async (proposalId: string, input: import('@she/protocol').RequestTaskExecutionApprovalRequest, principal: import('@she/approval').ApprovalPrincipal) => {
       const result = await taskProposalApprovalService.requestExecution(proposalId, {
-        requestedBy: currentApprovalPrincipal(),
+        requestedBy: principal,
         ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
         ...(input.summary === undefined ? {} : { summary: input.summary }),
         ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
@@ -1009,6 +1038,7 @@ async function main(): Promise<void> {
     })
   }
   const approvalHandlers = {
+    resolvePrincipal: currentApprovalPrincipal,
     listApprovals: async (query: import('@she/protocol').ApprovalListQuery) => {
       const records = await approvalService.list(query)
       return records.map(approvalRecordToView)
@@ -1017,13 +1047,13 @@ async function main(): Promise<void> {
       const record = await approvalService.get(approvalId)
       return record === undefined ? undefined : approvalRecordToView(record)
     },
-    resolveApproval: async (approvalId: string, input: import('@she/protocol').ResolveApprovalApiRequest) => {
+    resolveApproval: async (approvalId: string, input: import('@she/protocol').ResolveApprovalApiRequest, principal: import('@she/approval').ApprovalPrincipal) => {
       const record = await approvalService.get(approvalId)
       if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${approvalId}`)
       if (record.request.kind === 'task_execution') {
         const result = await taskProposalApprovalService.resolveExecution(approvalId, {
           decision: input.decision,
-          resolvedBy: currentApprovalPrincipal(),
+          resolvedBy: principal,
           ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         })
@@ -1031,7 +1061,7 @@ async function main(): Promise<void> {
       }
       const result = await approvalService.resolveWithReply(approvalId, {
         decision: input.decision,
-        resolvedBy: currentApprovalPrincipal(),
+        resolvedBy: principal,
         ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
         ...(input.reason === undefined ? {} : { reason: input.reason }),
         expectedSubjectVersion: record.request.subject.version,
@@ -1039,19 +1069,19 @@ async function main(): Promise<void> {
       }, replyPermission)
       return approvalRecordToView(result.record)
     },
-    cancelApproval: async (approvalId: string, input: import('@she/protocol').CancelApprovalApiRequest) => {
+    cancelApproval: async (approvalId: string, input: import('@she/protocol').CancelApprovalApiRequest, principal: import('@she/approval').ApprovalPrincipal) => {
       const record = await approvalService.get(approvalId)
       if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${approvalId}`)
       if (record.request.kind === 'task_execution') {
         const result = await taskProposalApprovalService.cancelExecution(
           approvalId,
-          currentApprovalPrincipal(),
+          principal,
           input.reason,
         )
         return approvalRecordToView(result.approval)
       }
       const result = await approvalService.rejectWithReply(approvalId, {
-        by: currentApprovalPrincipal(),
+        by: principal,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
       }, replyPermission)
       return approvalRecordToView(result.record)
@@ -1199,8 +1229,10 @@ async function main(): Promise<void> {
       return modelProxyCapabilities.rebind(capabilityId, input)
     },
   })
-  if (config.approvalPrincipalId === undefined) {
-    process.stderr.write('she-control-plane approval actions disabled: set SHE_APPROVAL_PRINCIPAL_ID to an explicit user/leader principal\n')
+  if (config.approvalPrincipalId === undefined && approvalActorSecret === undefined) {
+    process.stderr.write('she-control-plane approval actions disabled: set SHE_APPROVAL_PRINCIPAL_ID or SHE_APPROVAL_ACTOR_SECRET_FILE\n')
+  } else if (approvalActorSecret !== undefined) {
+    process.stdout.write('she-control-plane signed connector approval actors enabled\n')
   }
   await server.start()
   if (config.materializationReconcileMs > 0) {

@@ -1,5 +1,6 @@
 /** Shared approval inbox and decision HTTP routes. */
 
+import type { ApprovalPrincipal } from '@she/approval'
 import type {
   AnyApprovalView,
   ApprovalListQuery,
@@ -12,10 +13,12 @@ import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
 
 export interface ApprovalRouteHandlers {
+  /** Resolve the authenticated actor for one approval action request. */
+  resolvePrincipal(request: RouteContext['request']): ApprovalPrincipal
   listApprovals(query: ApprovalListQuery): Promise<readonly AnyApprovalView[]>
   getApproval(approvalId: string): Promise<AnyApprovalView | undefined>
-  resolveApproval(approvalId: string, input: ResolveApprovalApiRequest): Promise<AnyApprovalView>
-  cancelApproval(approvalId: string, input: CancelApprovalApiRequest): Promise<AnyApprovalView>
+  resolveApproval(approvalId: string, input: ResolveApprovalApiRequest, principal: ApprovalPrincipal): Promise<AnyApprovalView>
+  cancelApproval(approvalId: string, input: CancelApprovalApiRequest, principal: ApprovalPrincipal): Promise<AnyApprovalView>
 }
 
 const APPROVAL_KINDS = new Set(['task_execution', 'permission'])
@@ -97,7 +100,8 @@ export async function handleApprovalRoutes(context: RouteContext, handlers: Appr
     }
     try {
       const approvalId = decodeURIComponent(resolveMatch[1] ?? '')
-      jsonWrite(response, 200, resultOk(await handlers.resolveApproval(approvalId, body)))
+      const principal = handlers.resolvePrincipal(request)
+      jsonWrite(response, 200, resultOk(await handlers.resolveApproval(approvalId, body, principal)))
     } catch (error) { writeError(error) }
     return true
   }
@@ -112,7 +116,8 @@ export async function handleApprovalRoutes(context: RouteContext, handlers: Appr
     }
     try {
       const approvalId = decodeURIComponent(cancelMatch[1] ?? '')
-      jsonWrite(response, 200, resultOk(await handlers.cancelApproval(approvalId, body)))
+      const principal = handlers.resolvePrincipal(request)
+      jsonWrite(response, 200, resultOk(await handlers.cancelApproval(approvalId, body, principal)))
     } catch (error) { writeError(error) }
     return true
   }

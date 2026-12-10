@@ -262,6 +262,7 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.materializationMaxAttempts).toBe(5)
     expect(defaults.materializationRetryDelayMs).toBe(5_000)
     expect(defaults.materializationPendingStaleMs).toBe(60_000)
+    expect(defaults.approvalActorMaxSkewMs).toBe(300_000)
     expect(defaults.modelProxyEnabled).toBe(true)
     expect(defaults.modelProxySocketPath).toBe('/srv/she/run/model-proxy.sock')
     expect(defaults.modelProxyCapabilitiesPath).toBe('/srv/she/state/model-proxy/capabilities.json')
@@ -285,6 +286,8 @@ describe('resolveControlPlaneConfig', () => {
       SHE_PROPOSAL_STORE_FILE: '/tmp/proposals.json',
       SHE_WORK_TASK_STORE_FILE: '/tmp/work-tasks.json',
       SHE_APPROVAL_PRINCIPAL_ID: 'pwa:owner',
+      SHE_APPROVAL_ACTOR_SECRET_FILE: '/run/secrets/approval-actor',
+      SHE_APPROVAL_ACTOR_MAX_SKEW_MS: '60000',
       SHE_MATERIALIZATION_RECONCILE_MS: '0',
       SHE_MATERIALIZATION_MAX_ATTEMPTS: '7',
       SHE_MATERIALIZATION_RETRY_DELAY_MS: '1000',
@@ -297,6 +300,8 @@ describe('resolveControlPlaneConfig', () => {
       proposalStorePath: '/tmp/proposals.json',
       workTaskStorePath: '/tmp/work-tasks.json',
       approvalPrincipalId: 'pwa:owner',
+      approvalActorSecretFile: '/run/secrets/approval-actor',
+      approvalActorMaxSkewMs: 60_000,
       materializationReconcileMs: 0,
       materializationMaxAttempts: 7,
       materializationRetryDelayMs: 1_000,

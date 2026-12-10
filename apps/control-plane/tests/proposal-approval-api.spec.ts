@@ -70,6 +70,7 @@ async function harness() {
       async snapshot() { return { protocolVersion: 'gateway.v1', generatedAt: 1, cursor: null, tasks: [] } },
     },
     proposals: {
+      resolvePrincipal: () => principal,
       listProposals: async query => {
         const topicId = query.topicId?.trim()
         if (topicId === undefined || topicId === '') throw Object.assign(new Error('topicId is required'), { code: 'invalid_request' })
@@ -86,9 +87,9 @@ async function harness() {
         return proposal === undefined ? undefined : taskProposalView(proposal)
       },
       createProposal: async input => taskProposalView(await proposalService.create(input)),
-      requestApproval: async (proposalId, input) => {
+      requestApproval: async (proposalId, input, actor) => {
         const result = await proposalApprovalService.requestExecution(proposalId, {
-          requestedBy: principal,
+          requestedBy: actor,
           ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
           ...(input.summary === undefined ? {} : { summary: input.summary }),
           ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
@@ -116,18 +117,19 @@ async function harness() {
       },
     },
     approvals: {
+      resolvePrincipal: () => principal,
       listApprovals: async query => (await approvalService.list(query)).map(approvalRecordToView),
       getApproval: async approvalId => {
         const record = await approvalService.get(approvalId)
         return record === undefined ? undefined : approvalRecordToView(record)
       },
-      resolveApproval: async (approvalId, input) => {
+      resolveApproval: async (approvalId, input, actor) => {
         const record = await approvalService.get(approvalId)
         if (record === undefined) throw Object.assign(new Error(`approval not found: ${approvalId}`), { code: 'not_found' })
         if (record.request.kind === 'task_execution') {
           const result = await proposalApprovalService.resolveExecution(approvalId, {
             decision: input.decision,
-            resolvedBy: principal,
+            resolvedBy: actor,
             ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
             ...(input.reason === undefined ? {} : { reason: input.reason }),
           })
@@ -135,22 +137,22 @@ async function harness() {
         }
         return approvalRecordToView(await approvalService.resolve(approvalId, {
           decision: input.decision,
-          resolvedBy: principal,
+          resolvedBy: actor,
           ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
           expectedSubjectVersion: record.request.subject.version,
           ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
         }))
       },
-      cancelApproval: async (approvalId, input) => {
+      cancelApproval: async (approvalId, input, actor) => {
         const record = await approvalService.get(approvalId)
         if (record === undefined) throw Object.assign(new Error(`approval not found: ${approvalId}`), { code: 'not_found' })
         if (record.request.kind === 'task_execution') {
-          const result = await proposalApprovalService.cancelExecution(approvalId, principal, input.reason)
+          const result = await proposalApprovalService.cancelExecution(approvalId, actor, input.reason)
           return approvalRecordToView(result.approval)
         }
         return approvalRecordToView(await approvalService.cancel(approvalId, {
-          by: principal,
+          by: actor,
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         }))
       },
