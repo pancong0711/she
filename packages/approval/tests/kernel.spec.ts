@@ -146,6 +146,21 @@ describe('ApprovalKernel', () => {
     expect(await kernel.list({ topicId: 'topic-1', teamGroupId: 'team-1' })).toHaveLength(1)
   })
 
+  it('checks expected subject version even for idempotent repeats', async () => {
+    const { kernel } = setup()
+    await kernel.create(request())
+    await kernel.resolve('approval-1', {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner' },
+      expectedSubjectVersion: 'hash-1',
+    })
+    await expect(kernel.resolve('approval-1', {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner' },
+      expectedSubjectVersion: 'hash-2',
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
   it('rejects unknown options and invalid decisions', async () => {
     const { kernel } = setup()
     await kernel.create(request())

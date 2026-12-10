@@ -52,10 +52,11 @@ function decisionFor(effect: string): 'approve' | 'reject' | undefined {
           v-for="option in view.body.options"
           :key="option.optionId"
           :class="option.effect === 'approve' ? 'primary' : 'secondary'"
-          :disabled="!pending || busy === true || decisionFor(option.effect) === undefined"
-          @click="decisionFor(option.effect) && emit('decide', { decision: decisionFor(option.effect)!, optionId: option.optionId })"
+          :disabled="!pending || busy === true || option.scope === 'session' || decisionFor(option.effect) === undefined"
+          :title="option.scope === 'session' ? '首版不支持 session-wide allow，请选择 once 选项' : undefined"
+          @click="decisionFor(option.effect) && option.scope === 'once' && emit('decide', { decision: decisionFor(option.effect)!, optionId: option.optionId })"
         >
-          {{ option.label }}
+          {{ option.label }}{{ option.scope === 'session' ? '（暂不支持）' : '' }}
         </button>
         <span v-if="!pending" class="pill succeeded">resolved</span>
       </div>

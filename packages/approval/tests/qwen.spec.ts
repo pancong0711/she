@@ -46,6 +46,32 @@ describe('Qwen permission normalization', () => {
     })
   }
 
+  it('prefers once-scoped approve options and refuses session-only auto-allow', () => {
+    const base = {
+      requestId: 'perm-scope-1',
+      toolCall: { title: 'Bash', kind: 'execute', rawInput: { command: 'ls -la' } },
+    }
+    const mixed = normalizeQwenPermissionRequest({
+      ...base,
+      options: [
+        { optionId: 'allow-always', name: 'Allow always', kind: 'allow_always' },
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, { agentId: 'worker-1', agentSessionId: 'session-1', workspaceRoots: ['/workspace'], now: 1_000 })
+    expect(mixed.selectedOptionId).toBe('allow-once')
+
+    const sessionOnly = normalizeQwenPermissionRequest({
+      ...base,
+      options: [
+        { optionId: 'allow-always', name: 'Allow always', kind: 'allow_always' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, { agentId: 'worker-1', agentSessionId: 'session-1', workspaceRoots: ['/workspace'], now: 1_000 })
+    expect(sessionOnly.enforceable).toBe(false)
+    expect(sessionOnly.selectedOptionId).toBeUndefined()
+  })
+
   it('propagates task/topic/team routing context', () => {
     const normalized = normalizeQwenPermissionRequest({
       requestId: 'perm-context-1',

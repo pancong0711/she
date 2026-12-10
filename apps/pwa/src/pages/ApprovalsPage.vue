@@ -191,7 +191,7 @@ onMounted(() => { void refresh() })
 
         <div v-if="pending" class="approval-actions">
           <button
-            v-for="option in selected.request.options.filter(option => option.effect === 'approve')"
+            v-for="option in selected.request.options.filter(option => option.effect === 'approve' && option.scope === 'once')"
             :key="option.optionId"
             class="primary"
             :disabled="actionBusy !== ''"
@@ -200,7 +200,7 @@ onMounted(() => { void refresh() })
             {{ option.label }}
           </button>
           <button
-            v-for="option in selected.request.options.filter(option => option.effect === 'reject')"
+            v-for="option in selected.request.options.filter(option => option.effect === 'reject' && option.scope === 'once')"
             :key="option.optionId"
             class="danger"
             :disabled="actionBusy !== ''"
@@ -208,7 +208,12 @@ onMounted(() => { void refresh() })
           >
             {{ option.label }}
           </button>
-          <button class="secondary" :disabled="actionBusy !== ''" @click="cancelSelected">
+          <button
+            v-if="selected.request.kind === 'task_execution' || selected.request.options.some(option => option.effect === 'reject' || option.effect === 'cancel')"
+            class="secondary"
+            :disabled="actionBusy !== ''"
+            @click="cancelSelected"
+          >
             {{ actionBusy === 'cancel' ? '取消中…' : '取消审批' }}
           </button>
         </div>

@@ -137,8 +137,16 @@ export function normalizeQwenPermissionOptions(
 }
 
 function findOption(options: readonly ApprovalOption[], effect: 'approve' | 'reject'): ApprovalOption | undefined {
-  if (effect === 'approve') return options.find(option => option.effect === 'approve')
-  return options.find(option => option.effect === 'reject') ?? options.find(option => option.effect === 'cancel')
+  const once = options.filter(option => option.scope === 'once')
+  if (effect === 'approve') {
+    // Session-wide allow is intentionally unsupported by the first policy
+    // baseline. Fail closed instead of auto-selecting allow_always.
+    return once.find(option => option.effect === 'approve')
+  }
+  return once.find(option => option.effect === 'reject')
+    ?? once.find(option => option.effect === 'cancel')
+    ?? options.find(option => option.effect === 'reject')
+    ?? options.find(option => option.effect === 'cancel')
 }
 
 function requestHash(toolName: string, action: PermissionAction): string {

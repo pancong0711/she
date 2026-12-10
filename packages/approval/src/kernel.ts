@@ -165,6 +165,12 @@ export class ApprovalKernel {
   async resolve(approvalId: string, input: ResolveApprovalInput): Promise<ApprovalRecord> {
     const record = await this.store.get(approvalId)
     if (record === undefined) throw new ApprovalError('not_found', `approval not found: ${approvalId}`)
+    if (input.expectedSubjectVersion !== undefined && record.request.subject.version !== input.expectedSubjectVersion) {
+      throw new ApprovalError('conflict', `approval subject version changed: ${approvalId}`)
+    }
+    if (input.expectedSubjectDigest !== undefined && record.request.subject.digest !== input.expectedSubjectDigest) {
+      throw new ApprovalError('conflict', `approval subject digest changed: ${approvalId}`)
+    }
     if (record.status === 'approved' || record.status === 'denied') {
       const existing = record.resolution
       if (existing !== undefined
@@ -175,12 +181,6 @@ export class ApprovalKernel {
       throw new ApprovalError('conflict', `approval already resolved: ${approvalId}`)
     }
     if (isTerminal(record.status)) throw new ApprovalError('conflict', `approval is ${record.status}: ${approvalId}`)
-    if (input.expectedSubjectVersion !== undefined && record.request.subject.version !== input.expectedSubjectVersion) {
-      throw new ApprovalError('conflict', `approval subject version changed: ${approvalId}`)
-    }
-    if (input.expectedSubjectDigest !== undefined && record.request.subject.digest !== input.expectedSubjectDigest) {
-      throw new ApprovalError('conflict', `approval subject digest changed: ${approvalId}`)
-    }
     const now = this.clock()
     if (record.request.expiresAt !== undefined && record.request.expiresAt <= now) {
       const expired: ApprovalRecord = { ...record, status: 'expired', updatedAt: now }
