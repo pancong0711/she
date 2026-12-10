@@ -26,17 +26,23 @@ export * from './api/admin.js'
 export * from './api/gateway.js'
 export * from './api/runtime.js'
 export * from './api/approvals.js'
+export * from './api/approval-grants.js'
 export * from './api/proposals.js'
 
 export type {
   AgentDiagnosticsView,
+  AgentGroupView,
   AnyApprovalView,
+  ApprovalGrantListQuery,
+  ApprovalGrantView,
   AgentInstanceView,
   AgentInteractionField,
   AgentRuntimeStatus,
   ApprovalListQuery,
   CancelApprovalApiRequest,
+  CreateApprovalGrantRequest,
   ResolveApprovalApiRequest,
+  RevokeApprovalGrantRequest,
   AgentSessionView,
   ArtifactListItem,
   ConversationBindingView,

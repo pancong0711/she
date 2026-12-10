@@ -14,6 +14,7 @@ import PackagesPage from './pages/PackagesPage.vue'
 import ChatPage from './pages/ChatPage.vue'
 import ApprovalsPage from './pages/ApprovalsPage.vue'
 import WorkTasksPage from './pages/WorkTasksPage.vue'
+import ApprovalGrantsPage from './pages/ApprovalGrantsPage.vue'
 import SandboxesPage from './pages/SandboxesPage.vue'
 import ModelAccessPage from './pages/ModelAccessPage.vue'
 import SetupPage from './pages/SetupPage.vue'
@@ -50,7 +51,7 @@ import {
   type JobSummary,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'results' | 'agents' | 'teams' | 'approvals' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'results' | 'agents' | 'teams' | 'approvals' | 'grants' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
 
 interface NavGroup {
   readonly label: string
@@ -68,6 +69,7 @@ const navGroups: readonly NavGroup[] = [
   { label: '协作', tabs: [
     { id: 'teams', label: 'Teams' },
     { id: 'approvals', label: 'Approvals' },
+    { id: 'grants', label: 'Grants' },
     { id: 'results', label: 'Results' },
   ] },
   { label: '运行面', tabs: [
@@ -531,6 +533,10 @@ onBeforeUnmount(() => {
 
       <section v-else-if="active === 'approvals'">
         <ApprovalsPage />
+      </section>
+
+      <section v-else-if="active === 'grants'">
+        <ApprovalGrantsPage />
       </section>
 
       <section v-else-if="active === 'results'">

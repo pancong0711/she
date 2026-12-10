@@ -6,7 +6,7 @@ import type { IncomingMessage } from 'node:http'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { ApprovalDecisionAuthorizer, ApprovalError, ApprovalKernel, ApprovalService, FileApprovalGrantStore, SqliteApprovalStore, PermissionPolicy, callbackPermissionApprovalRuntime } from '@she/approval'
+import { ApprovalDecisionAuthorizer, ApprovalError, ApprovalGrantService, ApprovalKernel, ApprovalService, FileApprovalGrantStore, SqliteApprovalStore, PermissionPolicy, callbackPermissionApprovalRuntime } from '@she/approval'
 import {
   ScheduleService,
   SchedulerLoop,
@@ -24,6 +24,7 @@ import {
   WorkTaskService,
   WorkTaskMaterializationReconciler,
   ApprovalExpiryWorker,
+  approvalGrantView,
   approvalRecordToView,
   proposalListItemView,
   proposalTaskLinkView,
@@ -316,6 +317,7 @@ async function main(): Promise<void> {
   const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
   const approvalGrantStore = new FileApprovalGrantStore(config.approvalGrantsPath, { now: () => clock.now() })
   const approvalDecisionAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrantStore, clock })
+  const approvalGrantService = new ApprovalGrantService({ grants: approvalGrantStore, clock, ids })
   const approvalActorSecret = config.approvalActorSecretFile === undefined
     ? undefined
     : await readRequiredSecretFile(config.approvalActorSecretFile)
@@ -1086,6 +1088,18 @@ async function main(): Promise<void> {
       resolveAgent: async agentId => await agentRuntime.resolve(agentId),
     })
   }
+  const approvalGrantHandlers = {
+    resolvePrincipal: currentApprovalPrincipal,
+    listGrants: async (query: import('@she/protocol').ApprovalGrantListQuery) =>
+      (await approvalGrantService.list(query)).map(approvalGrantView),
+    createGrant: async (input: import('@she/protocol').CreateApprovalGrantRequest, principal: import('@she/approval').ApprovalPrincipal) =>
+      approvalGrantView(await approvalGrantService.create(input, principal)),
+    revokeGrant: async (
+      grantId: string,
+      input: import('@she/protocol').RevokeApprovalGrantRequest,
+      principal: import('@she/approval').ApprovalPrincipal,
+    ) => approvalGrantView(await approvalGrantService.revoke(grantId, principal, input.reason)),
+  }
   const approvalHandlers = {
     resolvePrincipal: currentApprovalPrincipal,
     listApprovals: async (query: import('@she/protocol').ApprovalListQuery) => {
@@ -1253,6 +1267,7 @@ async function main(): Promise<void> {
     proposals: proposalHandlers,
     workTasks: workTaskHandlers,
     approvals: approvalHandlers,
+    approvalGrants: approvalGrantHandlers,
     eventStore: store.events,
     clock,
     workerStatus,

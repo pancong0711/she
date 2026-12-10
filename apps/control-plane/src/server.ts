@@ -95,6 +95,7 @@ import { handleTaskRoutes } from './routes/tasks.js'
 import { handleProposalRoutes, type ProposalRouteHandlers } from './routes/proposals.js'
 import { handleWorkTaskRoutes, type WorkTaskRouteHandlers } from './routes/work-tasks.js'
 import { handleApprovalRoutes, type ApprovalRouteHandlers } from './routes/approvals.js'
+import { handleApprovalGrantRoutes, type ApprovalGrantRouteHandlers } from './routes/approval-grants.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
 
@@ -175,6 +176,7 @@ export interface ControlPlaneServerOptions {
   readonly proposals?: ProposalRouteHandlers
   readonly workTasks?: WorkTaskRouteHandlers
   readonly approvals?: ApprovalRouteHandlers
+  readonly approvalGrants?: ApprovalGrantRouteHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
   readonly eventPollIntervalMs?: number
@@ -488,6 +490,7 @@ export class ControlPlaneServer {
   private readonly proposals: ProposalRouteHandlers | undefined
   private readonly workTasks: WorkTaskRouteHandlers | undefined
   private readonly approvals: ApprovalRouteHandlers | undefined
+  private readonly approvalGrants: ApprovalGrantRouteHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
   private readonly eventPollIntervalMs: number
@@ -534,6 +537,7 @@ export class ControlPlaneServer {
     this.proposals = options.proposals
     this.workTasks = options.workTasks
     this.approvals = options.approvals
+    this.approvalGrants = options.approvalGrants
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
@@ -630,6 +634,7 @@ export class ControlPlaneServer {
       if (await handleProposalRoutes(routeContext, this.proposals)) return
       if (await handleWorkTaskRoutes(routeContext, this.workTasks)) return
       if (await handleApprovalRoutes(routeContext, this.approvals)) return
+      if (await handleApprovalGrantRoutes(routeContext, this.approvalGrants)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
 
       if (request.method === 'GET' && url.pathname === '/v1/agents') {

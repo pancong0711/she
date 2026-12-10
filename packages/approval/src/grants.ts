@@ -25,7 +25,10 @@ export interface ApprovalGrant {
   readonly usedApprovalIds?: readonly string[]
   readonly expiresAt: number
   readonly createdBy: string
+  readonly createdAt?: number
   readonly revokedAt?: number
+  readonly revokedBy?: string
+  readonly revokeReason?: string
 }
 
 export type ApprovalGrantDenialCode =
