@@ -280,6 +280,7 @@ describe('resolveControlPlaneConfig', () => {
       SHE_APPROVAL_DB_PATH: '/tmp/approvals.db',
       SHE_PROPOSAL_STORE_FILE: '/tmp/proposals.json',
       SHE_WORK_TASK_STORE_FILE: '/tmp/work-tasks.json',
+      SHE_APPROVAL_PRINCIPAL_ID: 'pwa:owner',
     })
     expect(overridden).toMatchObject({
       socketPath: '/tmp/custom.sock',
@@ -287,6 +288,7 @@ describe('resolveControlPlaneConfig', () => {
       approvalDatabasePath: '/tmp/approvals.db',
       proposalStorePath: '/tmp/proposals.json',
       workTaskStorePath: '/tmp/work-tasks.json',
+      approvalPrincipalId: 'pwa:owner',
       tokenFile: '/config/token',
     })
   })
