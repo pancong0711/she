@@ -42,6 +42,8 @@ describe('task execution approval mapping', () => {
       requestedAt: 100,
       expiresAt: 200,
       workTaskIds: ['worktask-1', 'worktask-2'],
+      taskId: 'worktask-1',
+      teamGroupId: 'team-1',
     })
     expect(request).toMatchObject({
       approvalId: 'approval-1',
@@ -53,6 +55,7 @@ describe('task execution approval mapping', () => {
         digest: input.planDigest,
       },
       risk: 'medium',
+      context: { topicId: 'topic-1', taskId: 'worktask-1', teamGroupId: 'team-1' },
       payload: {
         proposalId: 'proposal-1',
         planVersion: 1,

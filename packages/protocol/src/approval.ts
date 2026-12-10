@@ -36,6 +36,13 @@ export interface ApprovalSubjectRefView {
   readonly digest?: string
 }
 
+/** Routing/display context for Approvals inbox and leader delegation. */
+export interface ApprovalContextView {
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly teamGroupId?: string
+}
+
 export interface ApprovalPolicyEvaluationView {
   readonly decision: 'allow' | 'deny' | 'ask'
   readonly ruleId: string
@@ -104,6 +111,7 @@ export interface ApprovalRequestView<
   readonly approvalId: string
   readonly kind: TKind
   readonly subject: ApprovalSubjectRefView
+  readonly context?: ApprovalContextView
   readonly summary: string
   readonly risk: ApprovalRiskView
   readonly requestedBy: ApprovalPrincipalView

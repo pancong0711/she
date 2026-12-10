@@ -90,6 +90,7 @@ describe('protocol common primitives', () => {
       'user.message',
       'interaction.requested',
       'approval.requested',
+      'approval.resolved',
       'artifact.created',
       'task.completed',
       'task.failed',

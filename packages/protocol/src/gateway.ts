@@ -14,6 +14,7 @@ import type {
   SheError,
 } from './common.js'
 import { GATEWAY_PROTOCOL_VERSION } from './common.js'
+import type { AnyApprovalView, ApprovalDecisionView, ApprovalKindView, ApprovalPrincipalView } from './approval.js'
 
 export type GatewayProtocolVersion = typeof GATEWAY_PROTOCOL_VERSION
 
@@ -348,9 +349,25 @@ export interface GatewayAgentInteractionEvent extends GatewayTaskEventBase {
 
 export interface GatewayApprovalRequestedEvent extends GatewayTaskEventBase {
   readonly type: 'approval.requested'
+  /** Backward-compatible alias for approval.approvalId. */
   readonly interactionId: string
   readonly title: string
   readonly body?: string
+  /** Additive approval-aware fields; legacy connectors may ignore them. */
+  readonly approvalKind?: ApprovalKindView
+  readonly approval?: AnyApprovalView
+}
+
+export interface GatewayApprovalResolvedEvent extends GatewayTaskEventBase {
+  readonly type: 'approval.resolved'
+  readonly approvalId: string
+  readonly approvalKind: ApprovalKindView
+  readonly decision: ApprovalDecisionView
+  readonly resolvedBy: ApprovalPrincipalView
+  readonly resolvedAt: number
+  readonly reason?: string
+  /** Optional full approval projection for card refresh and audit display. */
+  readonly approval?: AnyApprovalView
 }
 
 export interface GatewayArtifactCreatedEvent extends GatewayTaskEventBase {
@@ -386,6 +403,7 @@ export type GatewayTaskEvent =
   | GatewayUserMessageEvent
   | GatewayAgentInteractionEvent
   | GatewayApprovalRequestedEvent
+  | GatewayApprovalResolvedEvent
   | GatewayArtifactCreatedEvent
   | GatewayTaskCompletedEvent
   | GatewayTaskFailedEvent
