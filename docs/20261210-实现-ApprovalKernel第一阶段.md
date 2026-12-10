@@ -224,7 +224,17 @@ Kernel 会进入 `reply_failed`。该协调器只处理 permission，不涉及 T
 
 `PermissionApprovalCoordinator` 在创建 approval 前调用 request validator，避免不合法的 Qwen option / payload 进入 Kernel。
 
-### 5.5 尚未接入 adapter 的原因
+### 5.5 ApprovalContext 与筛选
+
+`ApprovalRequest` 增加可选 `context`：
+
+```ts
+context?: { taskId?: string; topicId?: string; teamGroupId?: string }
+```
+
+`ApprovalKernel.list` / `listPending` 支持按 taskId/topicId/teamGroupId 过滤，为 Approvals 页面和 Leader 路由提供基础查询能力。wire schema 建议在下一版 additive 增加同名可选字段。
+
+### 5.6 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -290,18 +300,27 @@ packages/approval tests        ✓ 8 files / 45 tests
 
 ## 8. 下一阶段接口
 
-### 8.1 需要消息/任务线确认
+### 8.1 与消息/任务线的已确认项与待办
 
-- permission event 的最终 `kind` 和 content block；
-- `approval.requested` / `approval.resolved` 的 wire schema；
-- transcript 中 permission 的 role / card 字段；
-- artifact 和 permission 的展示边界。
+已确认：
+
+- `packages/protocol/src/approval.ts` 的 approval wire v0 与审批域类型可一一映射；
+- transcript 使用 `role='approval'`，permission 不进入结果列表；
+- permission question/artifact 继续分离；
+- approval wire 需要运行时 invariant，审批线已提供 validator。
+
+待任务线在下一版 additive schema 中补充：
+
+- 可选 `ApprovalContext`：`taskId/topicId/teamGroupId`；
+- `PERMISSION_APPROVAL_FIXTURE.requestedBy` 从 policy 改为 runtime/system；
+- 在 fixture 测试中校验 `subject.id/version/digest` 与领域 payload 一致。
 
 ### 8.2 需要审批线继续实现
 
+- wire record → transcript/gateway 的映射适配器；
 - SQLite / store 持久化；
 - 控制面 ApprovalService；
-- Qwen adapter 接入；
+- Qwen adapter 接入（把规范化结果映射到 wire view）；
 - OpenCode 规则迁移；
 - PWA permission 审批卡片；
 - ApprovalGrant 和 Leader 代批；

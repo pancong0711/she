@@ -43,5 +43,9 @@
     ],
     "planVersion": 1,
     "planDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "context": {
+    "topicId": "topic-fixture-1",
+    "teamGroupId": "team-fixture-1"
   }
 }

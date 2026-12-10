@@ -58,6 +58,9 @@ export function validateApprovalRequest(request: ApprovalRequest): readonly Appr
   if (!isNonEmptyString(request.subject.id)) issues.push({ code: 'empty_field', message: 'subject.id must not be empty' })
   if (!isNonEmptyString(request.subject.version)) issues.push({ code: 'empty_field', message: 'subject.version must not be empty' })
   if (!isNonEmptyString(request.summary)) issues.push({ code: 'empty_field', message: 'summary must not be empty' })
+  for (const [key, value] of Object.entries(request.context ?? {})) {
+    if (value !== undefined && !isNonEmptyString(value)) issues.push({ code: 'empty_field', message: `context.${key} must not be empty` })
+  }
   if (request.options.length === 0) {
     issues.push({ code: 'invalid_options', message: 'at least one approval option is required' })
   }

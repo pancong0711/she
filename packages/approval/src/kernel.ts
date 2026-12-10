@@ -63,6 +63,9 @@ export interface MarkReplyFailedInput {
 export interface ApprovalListFilter {
   readonly kind?: ApprovalKind
   readonly status?: ApprovalStatus
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly teamGroupId?: string
 }
 
 function isTerminal(status: ApprovalStatus): boolean {
@@ -148,6 +151,9 @@ export class ApprovalKernel {
     return (await this.store.list()).filter(record => {
       if (filter.kind !== undefined && record.request.kind !== filter.kind) return false
       if (filter.status !== undefined && record.status !== filter.status) return false
+      if (filter.taskId !== undefined && record.request.context?.taskId !== filter.taskId) return false
+      if (filter.topicId !== undefined && record.request.context?.topicId !== filter.topicId) return false
+      if (filter.teamGroupId !== undefined && record.request.context?.teamGroupId !== filter.teamGroupId) return false
       return true
     })
   }

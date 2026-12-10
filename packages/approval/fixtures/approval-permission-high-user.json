@@ -43,5 +43,10 @@
       ]
     },
     "actionPreview": "example.com"
+  },
+  "context": {
+    "taskId": "task-fixture-1",
+    "topicId": "topic-fixture-1",
+    "teamGroupId": "team-fixture-1"
   }
 }

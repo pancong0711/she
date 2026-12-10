@@ -133,6 +133,7 @@ describe('ApprovalKernel', () => {
       approvalId: 'approval-2',
       kind: 'task_execution',
       subject: { kind: 'task_proposal', id: 'proposal-1', version: 'plan-v1', digest: 'sha256:p1' },
+      context: { topicId: 'topic-1', teamGroupId: 'team-1' },
     }))
     await kernel.resolve('approval-1', {
       decision: 'approve',
@@ -142,6 +143,7 @@ describe('ApprovalKernel', () => {
     expect(await kernel.listPending('permission')).toEqual([])
     expect((await kernel.listPending('task_execution')).map(record => record.request.approvalId)).toEqual(['approval-2'])
     expect(await kernel.list({ kind: 'permission', status: 'approved' })).toHaveLength(1)
+    expect(await kernel.list({ topicId: 'topic-1', teamGroupId: 'team-1' })).toHaveLength(1)
   })
 
   it('rejects unknown options and invalid decisions', async () => {

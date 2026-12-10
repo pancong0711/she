@@ -49,10 +49,18 @@ export interface ApprovalPolicyView {
   readonly version?: string
 }
 
+export interface ApprovalContext {
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly teamGroupId?: string
+}
+
 export interface ApprovalRequest<TKind extends string = ApprovalKind, TPayload = unknown> {
   readonly approvalId: string
   readonly kind: TKind
   readonly subject: ApprovalSubjectRef
+  /** Routing/display context for Approvals inbox and leader delegation. */
+  readonly context?: ApprovalContext
   readonly summary: string
   readonly risk: ApprovalRisk
   readonly requestedBy: ApprovalPrincipal
