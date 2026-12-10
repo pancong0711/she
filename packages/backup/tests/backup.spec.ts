@@ -5,8 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   BackupSnapshotError,
   buildBackupSnapshot,
+  decryptBackupSnapshot,
+  deriveBackupEncryptionKey,
+  encryptBackupSnapshot,
   restoreBackupSnapshot,
+  uploadEncryptedSnapshot,
   verifyBackupSnapshot,
+  type RemoteBlobStore,
+  type RemoteObjectView,
 } from '../src/index.js'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -123,5 +129,106 @@ describe('backup snapshot', () => {
     })
     expect(built.manifest.files.map(file => file.relativePath)).toEqual(['x.txt'])
     expect(built.manifest.sources[0]?.warnings[0]).toContain('unsafe symlink')
+  })
+})
+
+
+describe('backup encryption', () => {
+  it('encrypts snapshot objects and restores after decryption', async () => {
+    const root = await tempRoot('encryption')
+    const source = join(root, 'workspace')
+    const staging = join(root, 'staging')
+    const encrypted = join(root, 'encrypted')
+    const decrypted = join(root, 'decrypted')
+    const restored = join(root, 'restored')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'secret.txt'), 'very-secret-workspace-content')
+    await buildBackupSnapshot({
+      stagingRoot: staging,
+      groupId: 'team-1',
+      snapshotId: 'snap-1',
+      sources: [{ id: 'src', kind: 'agent-workspace', rootPath: source, logicalRoot: 'agents/a/workspace' }],
+    })
+    const key = deriveBackupEncryptionKey('group-key-material')
+    const result = await encryptBackupSnapshot(staging, encrypted, key)
+    expect(result.objectCount).toBe(1)
+    const objectFiles = await import('node:fs/promises').then(fs => fs.readdir(join(encrypted, 'objects')))
+    expect(objectFiles).toHaveLength(1)
+    expect(objectFiles[0]).toMatch(/^[a-f0-9]{64}\.enc$/)
+    const encryptedBytes = await readFile(join(encrypted, 'objects', objectFiles[0]!))
+    expect(encryptedBytes.includes(Buffer.from('very-secret-workspace-content'))).toBe(false)
+    const decryptedResult = await decryptBackupSnapshot(encrypted, decrypted, key)
+    expect(decryptedResult.verification).toMatchObject({ ok: true, checkedFiles: 1, checkedObjects: 1 })
+    const restore = await restoreBackupSnapshot({ stagingRoot: decrypted, targetRoot: restored })
+    expect(restore.restoredFiles).toBe(1)
+    expect(await readFile(join(restored, 'agents/a/workspace/secret.txt'), 'utf8')).toBe('very-secret-workspace-content')
+  })
+
+  it('fails closed when decrypting with the wrong key', async () => {
+    const root = await tempRoot('wrong-key')
+    const source = join(root, 'workspace')
+    const staging = join(root, 'staging')
+    const encrypted = join(root, 'encrypted')
+    const decrypted = join(root, 'decrypted')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'a.txt'), 'a')
+    await buildBackupSnapshot({
+      stagingRoot: staging,
+      groupId: 'team-1',
+      snapshotId: 'snap-1',
+      sources: [{ id: 'src', kind: 'agent-workspace', rootPath: source, logicalRoot: 'agents/a/workspace' }],
+    })
+    await encryptBackupSnapshot(staging, encrypted, deriveBackupEncryptionKey('right-key'))
+    await expect(decryptBackupSnapshot(encrypted, decrypted, deriveBackupEncryptionKey('wrong-key'))).rejects.toThrow('decryption failed')
+  })
+})
+
+
+describe('backup uploader', () => {
+  it('uploads objects before manifest and reuses identical remote objects', async () => {
+    const root = await tempRoot('uploader')
+    const source = join(root, 'workspace')
+    const staging = join(root, 'staging')
+    const encrypted = join(root, 'encrypted')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'a.txt'), 'a')
+    await buildBackupSnapshot({
+      stagingRoot: staging,
+      groupId: 'team-1',
+      snapshotId: 'snap-1',
+      sources: [{ id: 'src', kind: 'agent-workspace', rootPath: source, logicalRoot: 'agents/a/workspace' }],
+    })
+    await encryptBackupSnapshot(staging, encrypted, deriveBackupEncryptionKey('key'))
+    const files = new Map<string, { size: number; content: Buffer }>()
+    const order: string[] = []
+    const store: RemoteBlobStore = {
+      async stat(remotePath: string): Promise<RemoteObjectView | undefined> {
+        const file = files.get(remotePath)
+        return file === undefined ? undefined : { path: remotePath, size: file.size }
+      },
+      async putFile(localPath: string, remotePath: string): Promise<RemoteObjectView> {
+        const { readFile } = await import('node:fs/promises')
+        const content = await readFile(localPath)
+        const view = { path: remotePath, size: content.byteLength }
+        files.set(remotePath, { size: view.size, content })
+        order.push(remotePath)
+        return view
+      },
+    }
+    const first = await uploadEncryptedSnapshot({
+      encryptedRoot: encrypted,
+      remoteRoot: '/apps/RemoteSync/team-a',
+      snapshotId: 'snap-1',
+      store,
+    })
+    expect(first).toMatchObject({ snapshotPrefix: '/apps/RemoteSync/team-a/snapshots/snap-1', uploadedObjects: 1, skippedObjects: 0 })
+    expect(order[order.length - 1]).toBe('/apps/RemoteSync/team-a/snapshots/snap-1/manifest.enc')
+    const second = await uploadEncryptedSnapshot({
+      encryptedRoot: encrypted,
+      remoteRoot: '/apps/RemoteSync/team-a',
+      snapshotId: 'snap-2',
+      store,
+    })
+    expect(second).toMatchObject({ uploadedObjects: 0, skippedObjects: 1 })
   })
 })

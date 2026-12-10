@@ -20,7 +20,7 @@ export interface GroupBackupConnectionView {
   readonly displayAccount?: string
   /** Stable account fingerprint; may be shared by multiple group bindings. */
   readonly accountFingerprint?: string
-  /** User-defined cloud directory for this group. */
+  /** User-selected directory under /apps/RemoteSync for this group. */
   readonly remoteRoot?: string
   readonly createdAt: number
   readonly updatedAt: number

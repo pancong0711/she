@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BaiduOAuthClient, BaiduPcsClient, BaiduPcsError, type BaiduTokenProvider } from '../src/index.js'
+import { BaiduOAuthClient, BaiduPcsClient, BaiduPcsError, normalizeBaiduRemoteRoot, isBaiduRemotePathUnderRoot, type BaiduTokenProvider } from '../src/index.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -168,5 +168,22 @@ describe('BaiduPcsClient', () => {
     expect(result).toMatchObject({ remotePath: '/file.txt', bytes: 5 })
     expect(await readFile(target, 'utf8')).toBe('hello')
     await expect(client.downloadFile('/file.txt', target)).rejects.toThrow()
+  })
+})
+
+
+describe('Baidu remote root policy', () => {
+  it('only accepts normalized roots under /apps/RemoteSync', () => {
+    expect(normalizeBaiduRemoteRoot('/apps/RemoteSync')).toBe('/apps/RemoteSync')
+    expect(normalizeBaiduRemoteRoot('/apps/RemoteSync/team-a/')).toBe('/apps/RemoteSync/team-a')
+    expect(() => normalizeBaiduRemoteRoot('/apps/RemoteSync/../escape')).toThrow('normalized')
+    expect(() => normalizeBaiduRemoteRoot('/apps/RemoteSync2/team')).toThrow('must be under')
+    expect(() => normalizeBaiduRemoteRoot('/team-a')).toThrow('must be under')
+    expect(() => normalizeBaiduRemoteRoot('apps/RemoteSync/team')).toThrow('absolute')
+  })
+
+  it('checks remote paths against the selected root', () => {
+    expect(isBaiduRemotePathUnderRoot('/apps/RemoteSync/team-a', '/apps/RemoteSync/team-a/snapshots/1')).toBe(true)
+    expect(isBaiduRemotePathUnderRoot('/apps/RemoteSync/team-a', '/apps/RemoteSync/team-b/snapshots/1')).toBe(false)
   })
 })
