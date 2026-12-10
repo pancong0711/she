@@ -264,6 +264,7 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.materializationPendingStaleMs).toBe(60_000)
     expect(defaults.approvalActorMaxSkewMs).toBe(300_000)
     expect(defaults.approvalExpiryPollMs).toBe(5_000)
+    expect(defaults.approvalGrantsPath).toBe('/srv/she/state/approval-grants.json')
     expect(defaults.modelProxyEnabled).toBe(true)
     expect(defaults.modelProxySocketPath).toBe('/srv/she/run/model-proxy.sock')
     expect(defaults.modelProxyCapabilitiesPath).toBe('/srv/she/state/model-proxy/capabilities.json')
@@ -290,6 +291,7 @@ describe('resolveControlPlaneConfig', () => {
       SHE_APPROVAL_ACTOR_SECRET_FILE: '/run/secrets/approval-actor',
       SHE_APPROVAL_ACTOR_MAX_SKEW_MS: '60000',
       SHE_APPROVAL_EXPIRY_POLL_MS: '0',
+      SHE_APPROVAL_GRANTS_FILE: '/tmp/approval-grants.json',
       SHE_MATERIALIZATION_RECONCILE_MS: '0',
       SHE_MATERIALIZATION_MAX_ATTEMPTS: '7',
       SHE_MATERIALIZATION_RETRY_DELAY_MS: '1000',
@@ -305,6 +307,7 @@ describe('resolveControlPlaneConfig', () => {
       approvalActorSecretFile: '/run/secrets/approval-actor',
       approvalActorMaxSkewMs: 60_000,
       approvalExpiryPollMs: 0,
+      approvalGrantsPath: '/tmp/approval-grants.json',
       materializationReconcileMs: 0,
       materializationMaxAttempts: 7,
       materializationRetryDelayMs: 1_000,

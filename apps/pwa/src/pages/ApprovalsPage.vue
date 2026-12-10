@@ -268,6 +268,7 @@ onBeforeUnmount(() => {
           <div v-if="selected.request.context?.topicId"><span>Topic</span><strong>{{ selected.request.context.topicId }}</strong></div>
           <div v-if="selected.request.context?.taskId"><span>Task</span><strong>{{ selected.request.context.taskId }}</strong></div>
           <div v-if="selected.request.context?.teamGroupId"><span>Team</span><strong>{{ selected.request.context.teamGroupId }}</strong></div>
+          <div v-if="selected.request.context?.delegatedByAgentId"><span>委派者</span><strong>{{ selected.request.context.delegatedByAgentId }}</strong></div>
         </div>
 
         <div v-if="selected.request.kind === 'permission'" class="approval-body">

@@ -19,6 +19,10 @@ export interface ApprovalGrant {
   readonly granteeAgentId: string
   readonly scope: ApprovalGrantScope
   readonly maxUses?: number
+  /** Number of successful leader decisions already charged to this grant. */
+  readonly usedCount?: number
+  /** Approval ids already charged, making grant use idempotent across retries. */
+  readonly usedApprovalIds?: readonly string[]
   readonly expiresAt: number
   readonly createdBy: string
   readonly revokedAt?: number

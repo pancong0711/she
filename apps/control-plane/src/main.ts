@@ -6,7 +6,7 @@ import type { IncomingMessage } from 'node:http'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { ApprovalKernel, ApprovalService, SqliteApprovalStore, PermissionPolicy, callbackPermissionApprovalRuntime } from '@she/approval'
+import { ApprovalDecisionAuthorizer, ApprovalError, ApprovalKernel, ApprovalService, FileApprovalGrantStore, SqliteApprovalStore, PermissionPolicy, callbackPermissionApprovalRuntime } from '@she/approval'
 import {
   ScheduleService,
   SchedulerLoop,
@@ -83,6 +83,7 @@ export interface ControlPlaneConfig {
   readonly approvalActorSecretFile?: string
   readonly approvalActorMaxSkewMs: number
   readonly approvalExpiryPollMs: number
+  readonly approvalGrantsPath: string
   readonly proposalStorePath: string
   readonly workTaskStorePath: string
   readonly materializationReconcileMs: number
@@ -190,6 +191,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     ...(env.SHE_APPROVAL_ACTOR_SECRET_FILE?.trim() ? { approvalActorSecretFile: expandHome(env.SHE_APPROVAL_ACTOR_SECRET_FILE.trim()) } : {}),
     approvalActorMaxSkewMs: Number.isInteger(approvalActorMaxSkewMs) && approvalActorMaxSkewMs >= 0 ? approvalActorMaxSkewMs : 5 * 60_000,
     approvalExpiryPollMs: Number.isInteger(approvalExpiryPollMs) && approvalExpiryPollMs >= 0 ? approvalExpiryPollMs : 5_000,
+    approvalGrantsPath: env.SHE_APPROVAL_GRANTS_FILE?.trim() || join(stateHome, 'approval-grants.json'),
     proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
     workTaskStorePath: env.SHE_WORK_TASK_STORE_FILE?.trim() || join(stateHome, 'work-tasks.json'),
     materializationReconcileMs: Number.isInteger(materializationReconcileMs) && materializationReconcileMs >= 0 ? materializationReconcileMs : 30_000,
@@ -307,6 +309,8 @@ async function main(): Promise<void> {
   const proposalRepository = new FileTaskProposalRepository(config.proposalStorePath, { now: () => clock.now() })
   const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
   const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
+  const approvalGrantStore = new FileApprovalGrantStore(config.approvalGrantsPath, { now: () => clock.now() })
+  const approvalDecisionAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrantStore, clock })
   const approvalActorSecret = config.approvalActorSecretFile === undefined
     ? undefined
     : await readRequiredSecretFile(config.approvalActorSecretFile)
@@ -576,6 +580,7 @@ async function main(): Promise<void> {
               taskId: task.id,
               topicId: task.topicId,
               ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+              ...(task.createdByAgentId === undefined ? {} : { delegatedByAgentId: task.createdByAgentId }),
             },
             reply,
             expiresAt: clock.now() + 5 * 60_000,
@@ -1089,6 +1094,18 @@ async function main(): Promise<void> {
     resolveApproval: async (approvalId: string, input: import('@she/protocol').ResolveApprovalApiRequest, principal: import('@she/approval').ApprovalPrincipal) => {
       const record = await approvalService.get(approvalId)
       if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${approvalId}`)
+      const authority = record.status === 'pending'
+        ? await approvalDecisionAuthorizer.authorize({ record, actor: principal, action: 'resolve' })
+        : undefined
+      if (authority !== undefined && !authority.allowed) {
+        throw new ApprovalError('forbidden', `approval decision denied (${authority.code}): ${authority.reason}`)
+      }
+      if (authority?.allowed === true && authority.grant !== undefined) {
+        // Charge before committing the decision. A rare later conflict may
+        // consume one use, which is safer than allowing unlimited retries past
+        // maxUses. usedApprovalIds keeps successful retries idempotent.
+        await approvalDecisionAuthorizer.consumeGrantUse(authority.grant, approvalId)
+      }
       if (record.request.kind === 'task_execution') {
         const result = await taskProposalApprovalService.resolveExecution(approvalId, {
           decision: input.decision,
@@ -1111,6 +1128,15 @@ async function main(): Promise<void> {
     cancelApproval: async (approvalId: string, input: import('@she/protocol').CancelApprovalApiRequest, principal: import('@she/approval').ApprovalPrincipal) => {
       const record = await approvalService.get(approvalId)
       if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${approvalId}`)
+      const authority = record.status === 'pending'
+        ? await approvalDecisionAuthorizer.authorize({ record, actor: principal, action: 'cancel' })
+        : undefined
+      if (authority !== undefined && !authority.allowed) {
+        throw new ApprovalError('forbidden', `approval cancellation denied (${authority.code}): ${authority.reason}`)
+      }
+      if (authority?.allowed === true && authority.grant !== undefined) {
+        await approvalDecisionAuthorizer.consumeGrantUse(authority.grant, approvalId)
+      }
       if (record.request.kind === 'task_execution') {
         const result = await taskProposalApprovalService.cancelExecution(
           approvalId,

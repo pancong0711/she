@@ -53,6 +53,8 @@ export interface ApprovalContext {
   readonly taskId?: string
   readonly topicId?: string
   readonly teamGroupId?: string
+  /** Agent that delegated the task; required for leader ApprovalGrant checks. */
+  readonly delegatedByAgentId?: string
 }
 
 export interface ApprovalRequest<TKind extends string = ApprovalKind, TPayload = unknown> {

@@ -19,6 +19,7 @@ export interface PermissionApprovalContext {
   readonly taskId?: string
   readonly topicId?: string
   readonly teamGroupId?: string
+  readonly delegatedByAgentId?: string
 }
 
 export interface BuildPermissionApprovalInput {
@@ -126,13 +127,17 @@ export function buildPermissionApprovalRequest(
     approvalId,
     kind: 'permission',
     subject: { kind: 'permission', id: requiredText(event.requestId, 'requestId'), version: hash },
-    ...(input.context.taskId === undefined && input.context.topicId === undefined && input.context.teamGroupId === undefined
+    ...(input.context.taskId === undefined
+      && input.context.topicId === undefined
+      && input.context.teamGroupId === undefined
+      && input.context.delegatedByAgentId === undefined
       ? {}
       : {
           context: {
             ...(input.context.taskId === undefined ? {} : { taskId: input.context.taskId }),
             ...(input.context.topicId === undefined ? {} : { topicId: input.context.topicId }),
             ...(input.context.teamGroupId === undefined ? {} : { teamGroupId: input.context.teamGroupId }),
+            ...(input.context.delegatedByAgentId === undefined ? {} : { delegatedByAgentId: input.context.delegatedByAgentId }),
           },
         }),
     summary: `Permission request: ${toolName}`,

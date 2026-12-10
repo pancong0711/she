@@ -41,6 +41,8 @@ export interface ApprovalContextView {
   readonly taskId?: string
   readonly topicId?: string
   readonly teamGroupId?: string
+  /** Agent that delegated the task; used for leader grant authorization. */
+  readonly delegatedByAgentId?: string
 }
 
 export interface ApprovalPolicyEvaluationView {
