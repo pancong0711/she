@@ -354,6 +354,12 @@ export class BaiduPcsClient {
     } finally {
       await handle.close()
     }
+    if (downloaded !== file.size) {
+      throw new BaiduPcsError(`Baidu download size mismatch for ${normalized}: expected ${String(file.size)}, got ${String(downloaded)}`, {
+        code: 'download_failed',
+        retryable: true,
+      })
+    }
     return { remotePath: normalized, localPath, bytes: downloaded }
   }
 

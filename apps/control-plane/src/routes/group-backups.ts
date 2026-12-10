@@ -82,7 +82,7 @@ function startBackupRequest(value: unknown): StartGroupBackupRequest | undefined
   const previewId = text(input.previewId)
   const scopeDigest = text(input.scopeDigest)
   if (previewId === undefined || scopeDigest === undefined) return undefined
-  if (input.mode !== undefined && input.mode !== 'full' && input.mode !== 'incremental') return undefined
+  if (input.mode !== undefined && input.mode !== 'full') return undefined
   if (input.note !== undefined && typeof input.note !== 'string') return undefined
   return {
     previewId,
