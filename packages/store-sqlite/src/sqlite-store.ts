@@ -7,6 +7,7 @@ import type {
   AgentGroupRepository,
   AgentRegistration,
   AgentRegistrationRepository,
+  AgentRunRepository,
   AgentSession,
   AgentSessionRepository,
   CommunicationRepository,
@@ -54,6 +55,7 @@ import { SqliteDatabaseExecutor, type SqliteDatabaseExecutorOptions } from './ex
 import {
   SqliteAgentGroupRepository,
   SqliteAgentRegistrationRepository,
+  SqliteAgentRunRepository,
   SqliteAgentSessionRepository,
   SqliteArtifactRepository,
   SqliteCommunicationRepository,
@@ -124,6 +126,7 @@ export class SqliteStore implements UnitOfWork {
   readonly workerDataLeases: WorkerDataLeaseRepository
   readonly agentRegistrations: AgentRegistrationRepository
   readonly agentSessions: AgentSessionRepository
+  readonly agentRuns: AgentRunRepository
   readonly topicSessionPreferences: TopicAgentSessionPreferenceRepository
   readonly communications: CommunicationRepository
   readonly tasks: TaskRepository
@@ -151,6 +154,7 @@ export class SqliteStore implements UnitOfWork {
     this.workerDataLeases = new SqliteWorkerDataLeaseRepository(this.executor)
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
     this.agentSessions = new SqliteAgentSessionRepository(this.executor)
+    this.agentRuns = new SqliteAgentRunRepository(this.executor)
     this.topicSessionPreferences = new SqliteTopicAgentSessionPreferenceRepository(this.executor)
     this.communications = new SqliteCommunicationRepository(this.executor)
     this.tasks = new SqliteTaskRepository(this.executor)

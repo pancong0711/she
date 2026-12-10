@@ -13,6 +13,8 @@ import type {
 } from '@she/protocol'
 import {
   TASK_TERMINAL_STATUSES,
+  type AgentRun,
+  type AgentRunRepository,
   type AgentSession,
   type AgentSessionRepository,
   type Artifact,
@@ -46,6 +48,8 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly resolveAgent?: (task: Task, topic: Topic) => Promise<ResolvedTaskAgent>
   /** Durable SHE sessions; when present, tasks reuse/resume adapter sessions. */
   readonly sessions?: AgentSessionRepository
+  /** Durable AgentRun records for proposal/result projections. */
+  readonly agentRuns?: AgentRunRepository
   /** Optional per-task abort signal, used by control-plane cancellation. */
   readonly signalForTask?: (taskId: string) => AbortSignal | undefined
   /** Durable Communication Log; task reports are appended here when present. */
@@ -138,6 +142,7 @@ export class TaskRunner {
     let final: { readonly task: Task; readonly topic: Topic } | undefined
     let heartbeatFailure: DomainError | undefined
     let executionAgentId: string | undefined
+    let agentRun: AgentRun | undefined
 
     try {
       const requestText = await this.deps.requests.get(claimed.task.id)
@@ -177,12 +182,14 @@ export class TaskRunner {
           'running',
           'agent_prompt_started',
         )
+        const userEventId = this.deps.ids.next('event')
+        const runStartedAt = this.deps.clock.now()
         await this.deps.events.append([{
-          eventId: this.deps.ids.next('event'),
+          eventId: userEventId,
           aggregateType: 'task',
           aggregateId: running.task.id,
           type: 'task.user_message',
-          occurredAt: this.deps.clock.now(),
+          occurredAt: runStartedAt,
           payload: {
             taskId: running.task.id,
             topicId: running.task.topicId,
@@ -191,6 +198,20 @@ export class TaskRunner {
             text: requestText,
           },
         }])
+        if (this.deps.agentRuns !== undefined) {
+          agentRun = {
+            runId: this.deps.ids.next('agentrun'),
+            sessionId: prepared.sheSessionId ?? agentSession.sessionId,
+            agentId: agentTurnId,
+            agentSessionId: agentSession.sessionId,
+            taskId: running.task.id,
+            status: 'running',
+            inputMessageId: userEventId,
+            outputMessageIds: [],
+            startedAt: runStartedAt,
+          }
+          await this.deps.agentRuns.save(agentRun).catch(() => undefined)
+        }
 
         const heartbeatInterval = Math.max(10, Math.floor(claimed.lease.ttlMs / 2))
         const timer = setInterval(() => {
@@ -274,6 +295,21 @@ export class TaskRunner {
     if (final === undefined) throw new Error(`task ${claimed.task.id} did not reach a terminal state`)
     await this.finalizeAgentSession(final.task).catch(() => undefined)
     const reportedTask = await this.recordTaskReport(final.task, agentEvents, executionAgentId)
+    if (agentRun !== undefined && this.deps.agentRuns !== undefined) {
+      const status: AgentRun['status'] = reportedTask.status === 'succeeded'
+        ? 'succeeded'
+        : reportedTask.status === 'interrupted'
+          ? 'interrupted'
+          : reportedTask.status === 'cancelled'
+            ? 'cancelled'
+            : 'failed'
+      await this.deps.agentRuns.save({
+        ...agentRun,
+        status,
+        outputMessageIds: agentEvents.map(envelope => envelope.eventId),
+        endedAt: this.deps.clock.now(),
+      }).catch(() => undefined)
+    }
     await this.deps.onTaskTerminal?.(reportedTask).catch(() => undefined)
     return {
       task: reportedTask,

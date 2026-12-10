@@ -14,6 +14,7 @@ import type {
 } from '@she/protocol'
 import { makeCapabilitySet } from '@she/protocol'
 import {
+  InMemoryAgentRunRepository,
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
   InMemoryCommunicationRepository,
@@ -178,7 +179,8 @@ function createHarness(
   const requests = new InMemoryTaskRequestStore()
   const leases = new InMemoryLeaseRepository()
   const communications = new InMemoryCommunicationRepository()
-  const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, communications }
+  const agentRuns = new InMemoryAgentRunRepository()
+  const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, communications, agentRuns }
   return {
     clock,
     topics,
@@ -188,6 +190,7 @@ function createHarness(
     events,
     artifacts,
     communications,
+    agentRuns,
     service: new TaskService(deps),
     runner: new TaskRunner({
       ...deps,
@@ -201,7 +204,7 @@ function createHarness(
 
 describe('TaskRunner', () => {
   it('runs a queued task through a fake agent to succeeded', async () => {
-    const { service, runner, tasks, requests, leases, events } = createHarness('success')
+    const { service, runner, tasks, requests, leases, events, agentRuns } = createHarness('success')
     const submitted = await service.submit({
       conversationKey: 'chat-1',
       workspaceKey: 'workspace-1',
@@ -218,6 +221,12 @@ describe('TaskRunner', () => {
     expect(await leases.findByTaskId(submitted.task.id)).toBeUndefined()
     const page = await events.readAfter(null)
     expect(page.events.some(item => item.event.type === 'task.agent_event')).toBe(true)
+    await expect(agentRuns.listByTask(submitted.task.id)).resolves.toMatchObject([{
+      taskId: submitted.task.id,
+      status: 'succeeded',
+      inputMessageId: expect.any(String),
+      endedAt: expect.any(Number),
+    }])
   })
 
   it('persists structured permission-request events for control-plane handling', async () => {

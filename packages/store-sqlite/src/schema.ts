@@ -686,4 +686,24 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON task_execution_grants(topic_id, grantee_agent_id, expires_at);
     `,
   },
+  {
+    version: 21,
+    name: 'agent runs',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_runs (
+        run_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        task_id TEXT,
+        agent_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        data_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_runs_task_started
+        ON agent_runs(task_id, started_at);
+      CREATE INDEX IF NOT EXISTS idx_agent_runs_session_started
+        ON agent_runs(session_id, started_at);
+    `,
+  },
 ]

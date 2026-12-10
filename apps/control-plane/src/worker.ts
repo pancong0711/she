@@ -3,12 +3,12 @@
 import type { GatewayWorkerHealth } from '@she/protocol'
 import { TaskRunner, type ResolvedTaskAgent, type TopicQueueDeps } from '@she/control'
 import type { OpenCodeAgentAdapter } from '@she/agent-opencode'
-import type { AgentSessionRepository, CommunicationRepository, Task, Topic } from '@she/core'
+import type { AgentRunRepository, AgentSessionRepository, CommunicationRepository, Task, Topic } from '@she/core'
 import type { AgentModelRef } from '@she/protocol'
 import type { TaskCancellationRegistry } from './task-cancellation.js'
 
 export interface TaskWorkerOptions {
-  readonly deps: TopicQueueDeps & { readonly sessions?: AgentSessionRepository; readonly communications?: CommunicationRepository }
+  readonly deps: TopicQueueDeps & { readonly sessions?: AgentSessionRepository; readonly agentRuns?: AgentRunRepository; readonly communications?: CommunicationRepository }
   readonly agent?: OpenCodeAgentAdapter
   readonly resolveAgent?: (task: Task, topic: Topic) => Promise<ResolvedTaskAgent>
   readonly workspacePath: string

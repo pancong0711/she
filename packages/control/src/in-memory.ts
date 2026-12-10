@@ -2,6 +2,8 @@
 
 import type {
   AgentGroup,
+  AgentRun,
+  AgentRunRepository,
   AgentGroupMember,
   AgentGroupRepository,
   AgentRegistration,
@@ -333,6 +335,30 @@ export class InMemoryTopicAgentSessionPreferenceRepository implements TopicAgent
 
   async delete(topicId: string, agentId: string): Promise<void> {
     this.preferences.delete(`${topicId}\u0000${agentId}`)
+  }
+}
+
+export class InMemoryAgentRunRepository implements AgentRunRepository {
+  private readonly runs = new Map<string, AgentRun>()
+
+  async get(runId: string): Promise<AgentRun | undefined> {
+    return this.runs.get(runId)
+  }
+
+  async listByTask(taskId: string): Promise<readonly AgentRun[]> {
+    return [...this.runs.values()]
+      .filter(run => run.taskId === taskId)
+      .sort((left, right) => left.startedAt - right.startedAt || left.runId.localeCompare(right.runId))
+  }
+
+  async listBySession(sessionId: string): Promise<readonly AgentRun[]> {
+    return [...this.runs.values()]
+      .filter(run => run.sessionId === sessionId)
+      .sort((left, right) => left.startedAt - right.startedAt || left.runId.localeCompare(right.runId))
+  }
+
+  async save(run: AgentRun): Promise<void> {
+    this.runs.set(run.runId, run)
   }
 }
 

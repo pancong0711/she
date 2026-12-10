@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ApprovalDecisionAuthorizer, ApprovalKernel, ApprovalService, InMemoryApprovalGrantStore, InMemoryApprovalStore } from '@she/approval'
 import {
   InMemoryAgentGroupRepository,
   InMemoryAgentSessionRepository,
@@ -14,8 +15,10 @@ import {
   SequentialIdGenerator,
   TaskService,
   TopicManagementService,
+  approvalRecordToView,
 } from '@she/control'
 import type { AgentInstanceView, TeamToolActorContext } from '@she/protocol'
+import { PERMISSION_APPROVAL_FIXTURE } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
 import { FederationService } from '../src/federation-service.js'
 import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
@@ -139,6 +142,12 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     ids,
     clock: { now: () => now },
   })
+  const approvals = new ApprovalService({
+    kernel: new ApprovalKernel({ clock: () => now, store: new InMemoryApprovalStore() }),
+  })
+  const approvalGrants = new InMemoryApprovalGrantStore()
+  const approvalAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrants, clock: { now: () => now } })
+  let repliedPermission = 0
   const service = new TeamToolService({
     clock: { now: () => now },
     ids,
@@ -152,9 +161,29 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     taskLifecycle,
     events,
     getAgent: async agentId => agents.get(agentId),
+    approvals,
+    approvalGrants,
+    approvalAuthorizer,
+    resolvePermissionApproval: async input => {
+      const record = await approvals.get(input.approvalId)
+      if (record === undefined) throw new Error('missing approval')
+      const result = await approvals.resolveWithReply(input.approvalId, {
+        decision: input.decision,
+        optionId: input.optionId,
+        resolvedBy: input.principal,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        expectedSubjectVersion: record.request.subject.version,
+        ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
+      }, async () => { repliedPermission += 1 })
+      return approvalRecordToView(result.record)
+    },
     ...(limits === undefined ? {} : { limits }),
   })
-  return { service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics, advance: (ms: number) => { now += ms } }
+  return {
+    service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics, approvals, approvalGrants,
+    repliedPermission: () => repliedPermission,
+    advance: (ms: number) => { now += ms },
+  }
 }
 
 describe('TeamToolService', () => {
@@ -477,5 +506,76 @@ describe('TeamToolService', () => {
     const rows = (await events.readAfter(null)).events.filter(item => item.event.aggregateType === 'agent_group' || item.event.aggregateType === 'team_tool')
     expect(rows.map(item => item.event.type)).toEqual(expect.arrayContaining(['team_tool.invoked', 'team_tool.failed']))
     expect(JSON.stringify(rows.map(item => item.event.payload))).not.toContain('Only for Worker B.')
+  })
+})
+
+
+describe('TeamToolService delegated permission approvals', () => {
+  it('lists and decides a worker permission request through an ApprovalGrant', async () => {
+    const { service, approvals, approvalGrants, repliedPermission } = await setup()
+    await approvalGrants.save({
+      grantId: 'grant-team-1',
+      teamGroupId: 'team-alpha',
+      granteeAgentId: secretary.id,
+      scope: { toolKinds: ['network', 'fetch'], maxRisk: 'medium', allowNetwork: true },
+      expiresAt: 60_000,
+      createdBy: 'owner',
+      createdAt: 1_000,
+    })
+    await approvals.create({
+      ...PERMISSION_APPROVAL_FIXTURE.request,
+      approvalId: 'approval-team-permission-1',
+      risk: 'medium',
+      requestedAt: 1_000,
+      expiresAt: 60_000,
+      context: { teamGroupId: 'team-alpha', delegatedByAgentId: secretary.id },
+      payload: {
+        ...PERMISSION_APPROVAL_FIXTURE.request.payload,
+        agentId: workerA.id,
+        agentSessionId: 'session-worker-a',
+      },
+    })
+
+    const listed = await service.execute('team_list_pending_approvals', actor(secretary.id, 'tool-list-approvals'), {
+      teamId: 'team-alpha',
+    }) as { approvals: readonly { request: { approvalId: string } }[] }
+    expect(listed.approvals.map(item => item.request.approvalId)).toEqual(['approval-team-permission-1'])
+
+    const decided = await service.execute('team_decide_permission', actor(secretary.id, 'tool-decide-approval'), {
+      teamId: 'team-alpha',
+      approvalId: 'approval-team-permission-1',
+      decision: 'approve',
+    }) as { approval: { status: string; resolution?: { resolvedBy: { id: string; kind: string; grantId?: string } } } }
+    expect(decided.approval.status).toBe('approved')
+    expect(decided.approval.resolution?.resolvedBy).toMatchObject({ kind: 'leader', id: secretary.id, grantId: 'grant-team-1' })
+    expect(repliedPermission()).toBe(1)
+    await expect(service.execute('team_decide_permission', actor(secretary.id, 'tool-decide-again'), {
+      teamId: 'team-alpha',
+      approvalId: 'approval-team-permission-1',
+      decision: 'approve',
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('rejects workers and approvals delegated to another secretary', async () => {
+    const { service, approvals, approvalGrants } = await setup()
+    await approvalGrants.save({
+      grantId: 'grant-team-2', teamGroupId: 'team-alpha', granteeAgentId: secretary.id,
+      scope: { toolKinds: ['network'], maxRisk: 'medium', allowNetwork: true }, expiresAt: 60_000, createdBy: 'owner',
+    })
+    await approvals.create({
+      ...PERMISSION_APPROVAL_FIXTURE.request,
+      approvalId: 'approval-team-permission-2',
+      risk: 'medium',
+      requestedAt: 1_000,
+      expiresAt: 60_000,
+      context: { teamGroupId: 'team-alpha', delegatedByAgentId: secretary.id },
+      payload: { ...PERMISSION_APPROVAL_FIXTURE.request.payload, agentId: workerB.id },
+    })
+    await expect(service.execute('team_decide_permission', actor(workerA.id, 'tool-worker-decide'), {
+      teamId: 'team-alpha', approvalId: 'approval-team-permission-2', decision: 'approve',
+    })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(service.execute('team_decide_permission', actor(secretaryB.id, 'tool-other-secretary'), {
+      teamId: 'team-alpha', approvalId: 'approval-team-permission-2', decision: 'approve',
+    })).rejects.toMatchObject({ code: 'conflict' })
   })
 })

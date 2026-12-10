@@ -9,7 +9,7 @@ import {
   TaskService,
   TopicQueue,
 } from '@she/control'
-import type { EventStore, ProposalTaskLink, TaskExecutionGrant, TaskProposal, WorkTask } from '@she/core'
+import type { AgentRun, EventStore, ProposalTaskLink, TaskExecutionGrant, TaskProposal, WorkTask } from '@she/core'
 import { SQLITE_STORE_MIGRATIONS, SqliteStore, pruneBackups } from '@she/store-sqlite'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -59,7 +59,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(20)
+    expect(first.schemaVersion()).toBe(21)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -75,7 +75,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(20)
+    expect(second.schemaVersion()).toBe(21)
     second.close()
   })
 
@@ -130,7 +130,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(20)
+    expect(store.schemaVersion()).toBe(21)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -769,6 +769,18 @@ describe('SQLite store', () => {
       role: 'implements',
       createdAt: 2_000,
     }
+    const run: AgentRun = {
+      runId: 'agent-run-sqlite-1',
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      agentSessionId: 'agent-session-1',
+      taskId: task.taskId,
+      status: 'succeeded',
+      inputMessageId: 'message-1',
+      outputMessageIds: ['message-2'],
+      startedAt: 2_000,
+      endedAt: 3_000,
+    }
     const grant: TaskExecutionGrant = {
       grantId: 'teg-sqlite-1',
       granteeAgentId: 'leader-1',
@@ -782,6 +794,7 @@ describe('SQLite store', () => {
     await first.workTasks.save(task)
     await first.proposalTaskLinks.saveLink(link)
     await first.taskExecutionGrants.save(grant)
+    await first.agentRuns.save(run)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -790,6 +803,8 @@ describe('SQLite store', () => {
     await expect(second.workTasks.get(task.taskId)).resolves.toMatchObject({ resultSummary: 'done', artifactCount: 2 })
     await expect(second.proposalTaskLinks.listByProposal(proposal.proposalId)).resolves.toMatchObject([{ taskId: task.taskId }])
     await expect(second.taskExecutionGrants.get(grant.grantId)).resolves.toMatchObject({ granteeAgentId: 'leader-1' })
+    await expect(second.agentRuns.listByTask(task.taskId)).resolves.toMatchObject([{ runId: run.runId, status: 'succeeded' }])
+    await expect(second.agentRuns.listBySession('session-1')).resolves.toHaveLength(1)
     second.close()
   })
 
@@ -810,7 +825,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(20)
+    expect(reopened.schemaVersion()).toBe(21)
     reopened.close()
   })
 
@@ -830,7 +845,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(20)
+    expect(store.schemaVersion()).toBe(21)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

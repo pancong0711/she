@@ -465,9 +465,7 @@ async function main(): Promise<void> {
       return (await Promise.all(tasks.map(task => store.proposalTaskLinks.listByTask(task.taskId)))).flat()
     },
     listWorkTasks: async topicId => await store.workTasks.listByTopic(topicId),
-    // AgentRun persistence is owned by the runtime line; result-list views do
-    // not depend on it yet.
-    listAgentRuns: async () => [],
+    listAgentRuns: async taskId => await store.agentRuns.listByTask(taskId),
   })
   let taskSubmissionForWorkTask: TaskSubmissionService | undefined
   const workTaskHandlers = {
@@ -680,6 +678,7 @@ async function main(): Promise<void> {
           events: store.events,
           leases: store.leases,
           sessions: store.agentSessions,
+          agentRuns: store.agentRuns,
           communications: store.communications,
           unitOfWork: store,
         },
@@ -1009,6 +1008,13 @@ async function main(): Promise<void> {
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
   })
+  let resolvePermissionForTeamTool: ((input: {
+    readonly approvalId: string
+    readonly decision: 'approve' | 'reject'
+    readonly optionId: string
+    readonly reason?: string
+    readonly principal: import('@she/approval').ApprovalPrincipal
+  }) => Promise<import('@she/protocol').AnyApprovalView>) | undefined
   const teamToolService = new TeamToolService({
     clock,
     ids,
@@ -1022,6 +1028,13 @@ async function main(): Promise<void> {
     taskLifecycle,
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
+    approvals: approvalService,
+    approvalGrants: approvalGrantStore,
+    approvalAuthorizer: approvalDecisionAuthorizer,
+    resolvePermissionApproval: async input => {
+      if (resolvePermissionForTeamTool === undefined) throw new TopicManagementError('conflict', 'permission runtime reply is not configured')
+      return await resolvePermissionForTeamTool(input)
+    },
   })
   agentRuntime.setTeamToolHandler(async request => await teamToolService.execute(
     request.toolName,
@@ -1232,6 +1245,19 @@ async function main(): Promise<void> {
       sessions: store.agentSessions,
       resolveAgent: async agentId => await agentRuntime.resolve(agentId),
     })
+  }
+  resolvePermissionForTeamTool = async input => {
+    const record = await approvalService.get(input.approvalId)
+    if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${input.approvalId}`)
+    const result = await approvalService.resolveWithReply(input.approvalId, {
+      decision: input.decision,
+      optionId: input.optionId,
+      resolvedBy: input.principal,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+      expectedSubjectVersion: record.request.subject.version,
+      ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
+    }, replyPermission)
+    return approvalRecordToView(result.record)
   }
   const taskExecutionGrantHandlers = {
     resolvePrincipal: currentApprovalPrincipal,
