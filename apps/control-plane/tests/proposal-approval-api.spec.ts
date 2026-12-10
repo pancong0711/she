@@ -23,6 +23,7 @@ import {
 } from '@she/control'
 import type { GatewayMessageEvent } from '@she/protocol'
 import { ControlPlaneServer } from '@she/control-plane'
+import { resolveRequestApprovalPrincipal } from '../src/approval-principal.js'
 
 const cleanup: (() => Promise<void>)[] = []
 
@@ -68,7 +69,16 @@ async function harness() {
     listWorkTasks: async topicId => await workTaskStore.listByTopic(topicId),
     listAgentRuns: async () => [],
   })
-  const principal = { kind: 'user' as const, id: 'pwa:local-user' }
+  const actorSecret = 'actor-secret'
+  const resolvePrincipal = (request: import('node:http').IncomingMessage) => resolveRequestApprovalPrincipal({
+    headers: request.headers,
+    method: request.method ?? 'GET',
+    pathname: new URL(request.url ?? '/', 'http://localhost').pathname,
+  }, {
+    approvalPrincipalId: 'pwa:local-user',
+    actorSecret,
+    actorMaxSkewMs: 5 * 60_000,
+  })
   const server = new ControlPlaneServer({
     socketPath,
     serverVersion: 'test',
@@ -80,7 +90,7 @@ async function harness() {
       async snapshot() { return { protocolVersion: 'gateway.v1', generatedAt: 1, cursor: null, tasks: [] } },
     },
     proposals: {
-      resolvePrincipal: () => principal,
+      resolvePrincipal,
       listProposals: async query => {
         const topicId = query.topicId?.trim()
         if (topicId === undefined || topicId === '') throw Object.assign(new Error('topicId is required'), { code: 'invalid_request' })
@@ -134,7 +144,7 @@ async function harness() {
       }),
     },
     approvals: {
-      resolvePrincipal: () => principal,
+      resolvePrincipal,
       listApprovals: async query => (await approvalService.list(query)).map(approvalRecordToView),
       getApproval: async approvalId => {
         const record = await approvalService.get(approvalId)
@@ -180,7 +190,7 @@ async function harness() {
     await server.close()
     await rm(dir, { recursive: true, force: true })
   })
-  return { client: new SheClient({ socketPath }), proposals, proposalService, approvalService, principal, workTaskStore, linkStore }
+  return { client: new SheClient({ socketPath }), proposals, proposalService, approvalService, workTaskStore, linkStore, actorSecret }
 }
 
 const proposalInput = {
@@ -247,6 +257,28 @@ describe('proposal and approval HTTP API', () => {
     ])
     const retried = await client.retryProposalMaterialization(created.proposalId)
     expect(retried.workTaskMaterialization).toMatchObject({ status: 'succeeded', attempts: 2 })
+  })
+
+  it('records signed connector actors for approval request and resolution', async () => {
+    const { client, actorSecret } = await harness()
+    const created = await client.createProposal(proposalInput)
+    const requester = { kind: 'user' as const, id: 'feishu:ou_requester' }
+    const approver = { kind: 'user' as const, id: 'feishu:ou_owner' }
+    const requested = await client.requestProposalApproval(
+      created.proposalId,
+      { workTaskIds: ['worktask-signed'] },
+      undefined,
+      { actor: requester, secret: actorSecret },
+    )
+    expect(requested.approval.request.requestedBy).toEqual(requester)
+
+    const resolved = await client.resolveApproval(
+      requested.approval.request.approvalId,
+      { decision: 'approve' },
+      undefined,
+      { actor: approver, secret: actorSecret },
+    )
+    expect(resolved.resolution?.resolvedBy).toEqual(approver)
   })
 
   it('projects approved WorkTasks into the result list', async () => {

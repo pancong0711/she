@@ -70,6 +70,7 @@ import type {
   WorkTaskStatusView,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
+import { approvalActorHeaders, type SheApprovalActorAuth } from './approval-actor.js'
 import {
   CHANNEL_CAPABILITIES_V1,
   GATEWAY_PROTOCOL_VERSION,
@@ -78,6 +79,7 @@ import {
 
 export { SHE_CLIENT_VERSION, SheClientError } from './errors.js'
 export type { SheClientErrorCode } from './errors.js'
+export { approvalActorHeaders, SHE_APPROVAL_ACTOR_HEADERS, type SheApprovalActorAuth } from './approval-actor.js'
 
 export interface SheClientOptions {
   readonly socketPath: string
@@ -218,12 +220,15 @@ export class SheClient {
     proposalId: string,
     input: RequestTaskExecutionApprovalRequest,
     signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
   ): Promise<TaskProposalApprovalResultView> {
+    const path = `/v1/proposals/${encodeURIComponent(proposalId)}/request-approval`
     const response = await this.requestJson<unknown>(
       'POST',
-      `/v1/proposals/${encodeURIComponent(proposalId)}/request-approval`,
+      path,
       input,
       signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
     )
     return unwrapResult<TaskProposalApprovalResultView>(response, 'proposal approval request failed')
   }
@@ -283,13 +288,37 @@ export class SheClient {
     return unwrapResult<AnyApprovalView>(response, 'approval detail failed')
   }
 
-  async resolveApproval(approvalId: string, input: ResolveApprovalApiRequest, signal?: AbortSignal): Promise<AnyApprovalView> {
-    const response = await this.requestJson<unknown>('POST', `/v1/approvals/${encodeURIComponent(approvalId)}/resolve`, input, signal)
+  async resolveApproval(
+    approvalId: string,
+    input: ResolveApprovalApiRequest,
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<AnyApprovalView> {
+    const path = `/v1/approvals/${encodeURIComponent(approvalId)}/resolve`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
     return unwrapResult<AnyApprovalView>(response, 'approval resolve failed')
   }
 
-  async cancelApproval(approvalId: string, input: CancelApprovalApiRequest = {}, signal?: AbortSignal): Promise<AnyApprovalView> {
-    const response = await this.requestJson<unknown>('POST', `/v1/approvals/${encodeURIComponent(approvalId)}/cancel`, input, signal)
+  async cancelApproval(
+    approvalId: string,
+    input: CancelApprovalApiRequest = {},
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<AnyApprovalView> {
+    const path = `/v1/approvals/${encodeURIComponent(approvalId)}/cancel`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
     return unwrapResult<AnyApprovalView>(response, 'approval cancel failed')
   }
 
@@ -672,8 +701,9 @@ export class SheClient {
     path: string,
     body: unknown,
     signal?: AbortSignal,
+    extraHeaders?: Readonly<Record<string, string>>,
   ): Promise<T> {
-    const response = await this.openRequest(method, path, body, signal)
+    const response = await this.openRequest(method, path, body, signal, extraHeaders === undefined ? {} : { headers: extraHeaders })
     const chunks: Buffer[] = []
     for await (const chunk of response) chunks.push(Buffer.from(chunk))
     const text = Buffer.concat(chunks).toString('utf8')
@@ -703,7 +733,7 @@ export class SheClient {
     path: string,
     body: unknown,
     signal?: AbortSignal,
-    options: { readonly timeoutMs?: number | false } = {},
+    options: { readonly timeoutMs?: number | false; readonly headers?: Readonly<Record<string, string>> } = {},
   ): Promise<IncomingMessage> {
     this.assertOpen()
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8')
@@ -715,6 +745,7 @@ export class SheClient {
       headers['content-length'] = String(payload.byteLength)
     }
     if (this.token !== undefined && this.token !== '') headers.authorization = `Bearer ${this.token}`
+    if (options.headers !== undefined) Object.assign(headers, options.headers)
 
     const timeoutMs = options.timeoutMs === false ? undefined : (options.timeoutMs ?? this.timeoutMs)
     const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)
