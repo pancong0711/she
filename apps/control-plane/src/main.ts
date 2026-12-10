@@ -5,7 +5,22 @@ import { constants as fsConstants, existsSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementError, TopicManagementService, TaskService } from '@she/control'
+import { ApprovalKernel, ApprovalService, FileApprovalStore } from '@she/approval'
+import {
+  ScheduleService,
+  SchedulerLoop,
+  SystemClock,
+  TimeOrderedIdGenerator,
+  TopicManagementError,
+  TopicManagementService,
+  TaskService,
+  InMemoryTaskProposalRepository,
+  TaskProposalService,
+  TaskProposalApprovalService,
+  approvalRecordToView,
+  proposalListItemView,
+  taskProposalView,
+} from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
 import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, ModelProxyStatusView, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
@@ -50,6 +65,7 @@ export interface ControlPlaneConfig {
   readonly workspacePath: string
   readonly secretaryRoutesPath: string
   readonly connectorsPath: string
+  readonly approvalStorePath: string
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
@@ -140,6 +156,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
       || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
     secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),
     connectorsPath: env.SHE_CONNECTORS_FILE?.trim() || join(configHome, 'connectors.json'),
+    approvalStorePath: env.SHE_APPROVAL_STORE_FILE?.trim() || join(stateHome, 'approvals.json'),
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
@@ -237,6 +254,19 @@ async function main(): Promise<void> {
   })
   const clock = new SystemClock()
   const ids = new TimeOrderedIdGenerator()
+  const proposalRepository = new InMemoryTaskProposalRepository()
+  const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
+  const approvalKernel = new ApprovalKernel({
+    clock: () => clock.now(),
+    store: new FileApprovalStore(config.approvalStorePath, { now: () => clock.now() }),
+  })
+  const approvalService = new ApprovalService({ kernel: approvalKernel })
+  const taskProposalApprovalService = new TaskProposalApprovalService({
+    approvals: approvalService,
+    proposals: proposalRepository,
+    clock,
+    ids,
+  })
   const taskCancellations = new TaskCancellationRegistry()
   const commands = new TaskService({
     clock,
@@ -816,6 +846,88 @@ async function main(): Promise<void> {
     },
   })
   const localActorId = 'pwa:local-user'
+  const localApprovalPrincipal = { kind: 'user' as const, id: localActorId }
+  const proposalHandlers = {
+    listProposals: async (query: { readonly topicId?: string; readonly query?: string; readonly statuses?: readonly string[] }) => {
+      const topicId = query.topicId?.trim() || ''
+      if (topicId === '') throw new TopicManagementError('invalid_request', 'topicId is required')
+      const proposals = await taskProposalService.listByTopic(topicId)
+      const statuses = query.statuses === undefined ? undefined : new Set(query.statuses)
+      const search = query.query?.trim().toLowerCase()
+      return proposals
+        .filter(proposal => statuses === undefined || statuses.has(proposal.status))
+        .filter(proposal => search === undefined || search === '' || proposal.title.toLowerCase().includes(search) || proposal.goal.toLowerCase().includes(search))
+        .sort((left, right) => right.updatedAt - left.updatedAt || left.proposalId.localeCompare(right.proposalId))
+        .map(proposalListItemView)
+    },
+    getProposal: async (proposalId: string) => {
+      const proposal = await taskProposalService.get(proposalId)
+      return proposal === undefined ? undefined : taskProposalView(proposal)
+    },
+    createProposal: async (input: import('@she/protocol').CreateTaskProposalRequest) => {
+      return taskProposalView(await taskProposalService.create(input))
+    },
+    requestApproval: async (proposalId: string, input: import('@she/protocol').RequestTaskExecutionApprovalRequest) => {
+      const result = await taskProposalApprovalService.requestExecution(proposalId, {
+        requestedBy: localApprovalPrincipal,
+        ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+        ...(input.summary === undefined ? {} : { summary: input.summary }),
+        ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
+        ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+        ...(input.teamGroupId === undefined ? {} : { teamGroupId: input.teamGroupId }),
+      })
+      return { proposal: taskProposalView(result.proposal), approval: approvalRecordToView(result.approval) }
+    },
+  }
+  const approvalHandlers = {
+    listApprovals: async (query: import('@she/protocol').ApprovalListQuery) => {
+      const records = await approvalService.list(query)
+      return records.map(approvalRecordToView)
+    },
+    getApproval: async (approvalId: string) => {
+      const record = await approvalService.get(approvalId)
+      return record === undefined ? undefined : approvalRecordToView(record)
+    },
+    resolveApproval: async (approvalId: string, input: import('@she/protocol').ResolveApprovalApiRequest) => {
+      const record = await approvalService.get(approvalId)
+      if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${approvalId}`)
+      if (record.request.kind === 'task_execution') {
+        const result = await taskProposalApprovalService.resolveExecution(approvalId, {
+          decision: input.decision,
+          resolvedBy: localApprovalPrincipal,
+          ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        })
+        return approvalRecordToView(result.approval)
+      }
+      const resolved = await approvalService.resolve(approvalId, {
+        decision: input.decision,
+        resolvedBy: localApprovalPrincipal,
+        ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        expectedSubjectVersion: record.request.subject.version,
+        ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
+      })
+      return approvalRecordToView(resolved)
+    },
+    cancelApproval: async (approvalId: string, input: import('@she/protocol').CancelApprovalApiRequest) => {
+      const record = await approvalService.get(approvalId)
+      if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${approvalId}`)
+      if (record.request.kind === 'task_execution') {
+        const result = await taskProposalApprovalService.cancelExecution(
+          approvalId,
+          localApprovalPrincipal,
+          input.reason,
+        )
+        return approvalRecordToView(result.approval)
+      }
+      const cancelled = await approvalService.cancel(approvalId, {
+        by: localApprovalPrincipal,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      })
+      return approvalRecordToView(cancelled)
+    },
+  }
   const agentGroupHandlers = {
     listGroups: () => agentGroupService.listGroups(),
     getGroup: (groupId: string) => agentGroupService.getGroup(groupId),
@@ -909,6 +1021,8 @@ async function main(): Promise<void> {
       status: () => workerDataLifecycle.status(),
     },
     schedules: scheduleHandlers,
+    proposals: proposalHandlers,
+    approvals: approvalHandlers,
     eventStore: store.events,
     clock,
     workerStatus,

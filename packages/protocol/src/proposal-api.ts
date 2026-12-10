@@ -1,0 +1,63 @@
+/** HTTP/CLI API contracts for TaskProposal design and execution approval. */
+
+import type { AnyApprovalView } from './approval.js'
+import type {
+  ProposalAcceptanceCriterionView,
+  ProposalBudgetView,
+  ProposalExpectedOutputView,
+  ProposalPlanStepView,
+  ProposalRiskView,
+  ProposalTaskNodeView,
+  TaskProposalView,
+} from './work.js'
+
+export interface CreateTaskProposalRequest {
+  readonly topicId: string
+  readonly title: string
+  readonly motivation: string
+  readonly goal: string
+  readonly scope: string
+  readonly acceptanceCriteria: readonly ProposalAcceptanceCriterionView[]
+  readonly expectedOutputs: readonly ProposalExpectedOutputView[]
+  readonly plan: readonly ProposalPlanStepView[]
+  readonly taskTreeDraft?: readonly ProposalTaskNodeView[]
+  readonly constraints?: readonly string[]
+  readonly sideEffects?: readonly string[]
+  readonly risk: ProposalRiskView
+  readonly budget?: ProposalBudgetView
+  readonly createdByAgentId?: string
+  readonly createdByAgentSessionId?: string
+  readonly sourceSessionId?: string
+  readonly sourceTurnIds?: readonly string[]
+}
+
+export interface RequestTaskExecutionApprovalRequest {
+  readonly expiresAt?: number
+  readonly summary?: string
+  readonly workTaskIds?: readonly string[]
+  readonly taskId?: string
+  readonly teamGroupId?: string
+}
+
+export interface TaskProposalApprovalResultView {
+  readonly proposal: TaskProposalView
+  readonly approval: AnyApprovalView
+}
+
+export interface ResolveApprovalApiRequest {
+  readonly decision: 'approve' | 'reject'
+  readonly optionId?: string
+  readonly reason?: string
+}
+
+export interface CancelApprovalApiRequest {
+  readonly reason?: string
+}
+
+export interface ApprovalListQuery {
+  readonly kind?: 'task_execution' | 'permission'
+  readonly status?: 'pending' | 'approved' | 'denied' | 'expired' | 'cancelled' | 'reply_failed'
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly teamGroupId?: string
+}

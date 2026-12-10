@@ -166,7 +166,7 @@ export function proposalProgressView(
   return computeProposalProgress({ proposal, links, tasks, childProposals: proposals })
 }
 
-function proposalListItemView(proposal: TaskProposal): ProposalListItemView {
+export function proposalListItemView(proposal: TaskProposal): ProposalListItemView {
   return {
     proposalId: proposal.proposalId,
     topicId: proposal.topicId,

@@ -19,19 +19,20 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
-    "@she/protocol": "workspace:*",
-    "@she/core": "workspace:*",
-    "@she/control": "workspace:*",
-    "@she/client": "workspace:*",
-    "@she/store-sqlite": "workspace:*",
-    "@she/agent-opencode": "workspace:*",
-    "@she/agent-qwen-code": "workspace:*",
-    "@she/agent-sdk": "workspace:*",
     "@she/agent-dsh": "workspace:*",
+    "@she/agent-opencode": "workspace:*",
     "@she/agent-qoder": "workspace:*",
+    "@she/agent-qwen-code": "workspace:*",
+    "@she/agent-runtime": "workspace:*",
+    "@she/agent-sdk": "workspace:*",
+    "@she/approval": "workspace:*",
+    "@she/client": "workspace:*",
+    "@she/control": "workspace:*",
+    "@she/core": "workspace:*",
     "@she/credential-store": "workspace:*",
     "@she/model-proxy": "workspace:*",
-    "@she/agent-runtime": "workspace:*"
+    "@she/protocol": "workspace:*",
+    "@she/store-sqlite": "workspace:*"
   },
   "bin": {
     "she-control-plane": "./dist/main.js"
