@@ -41,13 +41,14 @@ const props = defineProps<{
 const emit = defineEmits<{
   openSetup: []
   openAgents: []
+  openApprovals: []
   topicChanged: [topicId: string]
   sessionChanged: [sessionId: string | undefined]
 }>()
 
 interface ChatMessage {
   readonly id: string
-  readonly role: 'user' | 'assistant' | 'system' | 'tool' | 'interaction'
+  readonly role: 'user' | 'assistant' | 'system' | 'tool' | 'interaction' | 'approval'
   text: string
   readonly at: number
   taskId?: string
@@ -61,6 +62,7 @@ interface ChatMessage {
   }
   answers?: Record<string, string>
   replyBusy?: boolean
+  approval?: SessionMessageView['approval']
 }
 
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
@@ -213,6 +215,7 @@ async function loadTranscript(sessionId: string): Promise<void> {
         ...(message.taskId === undefined ? {} : { taskId: message.taskId }),
         ...(message.status === undefined ? {} : { status: message.status }),
         ...(message.role === 'interaction' ? { answers: {} } : {}),
+        ...(message.approval === undefined ? {} : { approval: message.approval }),
       }
       if (message.interaction !== undefined) {
         mapped.interaction = { ...message.interaction }
@@ -822,6 +825,17 @@ onBeforeUnmount(() => eventAbortController?.abort())
           <span>{{ message.role }}</span>
           <div>
             <p>{{ message.text }}</p>
+            <div v-if="message.role === 'approval' && message.approval" class="chat-approval">
+              <div class="chat-approval-head">
+                <strong>{{ message.approval.request.kind === 'permission' ? '工具权限审批' : '任务执行审批' }}</strong>
+                <span class="pill">{{ message.approval.status }}</span>
+                <span class="pill">{{ message.approval.request.risk }}</span>
+              </div>
+              <p v-if="message.approval.request.policy" class="muted small-note">
+                {{ message.approval.request.policy.decision }} · {{ message.approval.request.policy.ruleId }} · {{ message.approval.request.policy.reason }}
+              </p>
+              <button class="secondary" @click="$emit('openApprovals')">打开 Approvals 处理</button>
+            </div>
             <div v-if="message.role === 'interaction' && message.interaction" class="chat-interaction">
               <p v-if="message.interaction.body" class="muted small-note">{{ message.interaction.body }}</p>
               <label v-for="field in message.interaction.fields" :key="field.key" class="chat-interaction-field">

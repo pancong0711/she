@@ -12,6 +12,7 @@ import AgentsPage from './pages/AgentsPage.vue'
 import TeamsPage from './pages/TeamsPage.vue'
 import PackagesPage from './pages/PackagesPage.vue'
 import ChatPage from './pages/ChatPage.vue'
+import ApprovalsPage from './pages/ApprovalsPage.vue'
 import SandboxesPage from './pages/SandboxesPage.vue'
 import ModelAccessPage from './pages/ModelAccessPage.vue'
 import SetupPage from './pages/SetupPage.vue'
@@ -48,7 +49,7 @@ import {
   type JobSummary,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'agents' | 'teams' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'agents' | 'teams' | 'approvals' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
 
 interface NavGroup {
   readonly label: string
@@ -65,6 +66,7 @@ const navGroups: readonly NavGroup[] = [
   ] },
   { label: '协作', tabs: [
     { id: 'teams', label: 'Teams' },
+    { id: 'approvals', label: 'Approvals' },
   ] },
   { label: '运行面', tabs: [
     { id: 'agents', label: 'Agents' },
@@ -525,6 +527,10 @@ onBeforeUnmount(() => {
         <TeamsPage />
       </section>
 
+      <section v-else-if="active === 'approvals'">
+        <ApprovalsPage />
+      </section>
+
       <section v-else-if="active === 'agents'">
         <AgentsPage
           :initial-agent-id="agentRouteId"
@@ -571,6 +577,7 @@ onBeforeUnmount(() => {
           :initial-prompt="chatPrompt"
           @open-setup="navigateTo('setup')"
           @open-agents="navigateTo('agents')"
+          @open-approvals="navigateTo('approvals')"
           @topic-changed="handleChatTopicChanged"
           @session-changed="handleChatSessionChanged"
         />
