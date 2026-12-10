@@ -37,6 +37,16 @@ describe('approval wire validation', () => {
     expect(validateApprovalRequest(qwen)).toEqual([])
   })
 
+  it('accepts task execution approvals with canonical subject-only plan metadata', () => {
+    const request = fixture('approval-task-execution.json')
+    const payload = request.payload as Record<string, unknown>
+    const canonical: ApprovalRequest = {
+      ...request,
+      payload: { proposalId: payload.proposalId, workTaskIds: payload.workTaskIds },
+    }
+    expect(validateApprovalRequest(canonical)).toEqual([])
+  })
+
   it('rejects task execution approvals whose subject no longer matches the plan payload', () => {
     const request = fixture('approval-task-execution.json')
     const broken: ApprovalRequest = {

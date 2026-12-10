@@ -234,7 +234,27 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 `ApprovalKernel.list` / `listPending` 支持按 taskId/topicId/teamGroupId 过滤，为 Approvals 页面和 Leader 路由提供基础查询能力。wire schema 建议在下一版 additive 增加同名可选字段。
 
-### 5.6 尚未接入 adapter 的原因
+### 5.6 Task-line response integration
+
+任务线已在 `067439b` 完成 review 回应：
+
+- `computeProposalPlanDigest` 冻结并覆盖材料字段；
+- `detectMaterialProposalChanges` 补全 plan/taskTree/constraints；
+- `TaskProposal -> task_execution approval` 映射服务直接使用审批线的 subject helpers；
+- wire payload 的 planVersion/digest 改为 subject 的可选展示副本。
+
+审批线已同步：
+
+- Qwen normalization 支持 taskId/topicId/teamGroupId context；
+- wire validator 支持 subject-only task_execution payload；
+- record lifecycle validator 继续作为 transcript/gateway 投影门禁。
+
+仍待任务线补充：
+
+- wire schema 可选 `ApprovalContext`；
+- `PERMISSION_APPROVAL_FIXTURE.requestedBy` 从 policy 改为 runtime/system。
+
+### 5.7 尚未接入 adapter 的原因
 
 真实 adapter 接入需要：
 
@@ -283,8 +303,8 @@ context?: { taskId?: string; topicId?: string; teamGroupId?: string }
 
 ```text
 ./node_modules/.bin/tsc -b     ✓
-./node_modules/.bin/vitest run ✓ 110 files / 560 tests
-packages/approval tests        ✓ 8 files / 45 tests
+./node_modules/.bin/vitest run ✓ 110 files / 562 tests
+packages/approval tests        ✓ 8 files / 47 tests
 ```
 
 注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。

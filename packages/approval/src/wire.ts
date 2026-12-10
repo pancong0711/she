@@ -103,25 +103,32 @@ export function validateApprovalRequest(request: ApprovalRequest): readonly Appr
 
   if (request.kind === 'task_execution') {
     const payload = taskExecutionPayload(request)
-    if (typeof payload.planVersion !== 'number' || !Number.isSafeInteger(payload.planVersion) || payload.planVersion < 1) {
-      issues.push({ code: 'invalid_task_execution_payload', message: 'planVersion must be a positive safe integer' })
-    }
     if (!isNonEmptyString(payload.proposalId)) issues.push({ code: 'invalid_task_execution_payload', message: 'proposalId must not be empty' })
-    if (!isNonEmptyString(payload.planDigest)) issues.push({ code: 'invalid_task_execution_payload', message: 'planDigest must not be empty' })
+    if (!isNonEmptyString(request.subject.digest)) {
+      issues.push({ code: 'invalid_task_execution_payload', message: 'task_execution subject.digest must not be empty' })
+    }
     if (request.subject.kind !== 'task_proposal') {
       issues.push({ code: 'subject_mismatch', message: 'task_execution approval subject.kind must be "task_proposal"' })
     }
     if (isNonEmptyString(payload.proposalId) && request.subject.id !== payload.proposalId) {
       issues.push({ code: 'subject_mismatch', message: 'subject.id must equal payload.proposalId' })
     }
-    if (typeof payload.planVersion === 'number' && Number.isSafeInteger(payload.planVersion)) {
-      const expected = `plan-v${String(payload.planVersion)}`
-      if (request.subject.version !== expected) {
-        issues.push({ code: 'subject_mismatch', message: `subject.version must be ${expected}` })
+    if (!/^plan-v[1-9][0-9]*$/.test(request.subject.version)) {
+      issues.push({ code: 'subject_mismatch', message: 'subject.version must use plan-v<N> format' })
+    }
+    if (payload.planVersion !== undefined) {
+      if (typeof payload.planVersion !== 'number' || !Number.isSafeInteger(payload.planVersion) || payload.planVersion < 1) {
+        issues.push({ code: 'invalid_task_execution_payload', message: 'payload.planVersion must be a positive safe integer when present' })
+      } else if (request.subject.version !== `plan-v${String(payload.planVersion)}`) {
+        issues.push({ code: 'subject_mismatch', message: 'subject.version must match payload.planVersion when present' })
       }
     }
-    if (isNonEmptyString(payload.planDigest) && request.subject.digest !== payload.planDigest) {
-      issues.push({ code: 'subject_mismatch', message: 'subject.digest must equal payload.planDigest' })
+    if (payload.planDigest !== undefined) {
+      if (!isNonEmptyString(payload.planDigest)) {
+        issues.push({ code: 'invalid_task_execution_payload', message: 'payload.planDigest must not be empty when present' })
+      } else if (request.subject.digest !== payload.planDigest) {
+        issues.push({ code: 'subject_mismatch', message: 'subject.digest must equal payload.planDigest when present' })
+      }
     }
   }
 

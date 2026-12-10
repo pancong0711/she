@@ -33,6 +33,9 @@ export interface QwenPermissionNormalizeOptions {
   readonly expiresAt?: number
   readonly approvalIdPrefix?: string
   readonly policy?: PermissionPolicy
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly teamGroupId?: string
 }
 
 export interface PermissionApprovalPayload {
@@ -177,6 +180,15 @@ export function normalizeQwenPermissionRequest(
     kind: 'permission',
     subject: { kind: 'permission', id: requestId, version: hash },
     summary: `Qwen permission: ${action.toolName}`,
+    ...(options.taskId === undefined && options.topicId === undefined && options.teamGroupId === undefined
+      ? {}
+      : {
+          context: {
+            ...(options.taskId === undefined ? {} : { taskId: options.taskId }),
+            ...(options.topicId === undefined ? {} : { topicId: options.topicId }),
+            ...(options.teamGroupId === undefined ? {} : { teamGroupId: options.teamGroupId }),
+          },
+        }),
     risk: evaluation.risk,
     requestedBy,
     requestedAt: now,

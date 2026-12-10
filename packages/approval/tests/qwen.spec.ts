@@ -46,6 +46,26 @@ describe('Qwen permission normalization', () => {
     })
   }
 
+  it('propagates task/topic/team routing context', () => {
+    const normalized = normalizeQwenPermissionRequest({
+      requestId: 'perm-context-1',
+      toolCall: { title: 'Bash', kind: 'execute', rawInput: { command: 'ls -la' } },
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, {
+      agentId: 'worker-1',
+      agentSessionId: 'session-1',
+      workspaceRoots: ['/workspace'],
+      taskId: 'task-1',
+      topicId: 'topic-1',
+      teamGroupId: 'team-1',
+      now: 1_000,
+    })
+    expect(normalized.request.context).toEqual({ taskId: 'task-1', topicId: 'topic-1', teamGroupId: 'team-1' })
+  })
+
   it('maps session-scoped approve options without relying on labels', () => {
     const options = normalizeQwenPermissionOptions([
       { optionId: 'a1', name: 'Anything', kind: 'allow_always' },
