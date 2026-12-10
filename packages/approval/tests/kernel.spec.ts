@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest'
+import { ApprovalError } from '../src/errors.js'
+import { ApprovalKernel, InMemoryApprovalStore } from '../src/kernel.js'
+import type { ApprovalEvent, ApprovalRequest } from '../src/types.js'
+
+class FixedClock {
+  constructor(private value: number) {}
+  now(): number { return this.value }
+  advance(ms: number): void { this.value += ms }
+}
+
+function request(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest {
+  return {
+    approvalId: 'approval-1',
+    kind: 'permission',
+    subject: { kind: 'permission', id: 'perm-1', version: 'hash-1' },
+    summary: 'Run a tool',
+    risk: 'medium',
+    requestedBy: { kind: 'system', id: 'test' },
+    requestedAt: 1_000,
+    options: [
+      { optionId: 'allow-once', effect: 'approve', scope: 'once', label: 'Allow once' },
+      { optionId: 'reject-once', effect: 'reject', scope: 'once', label: 'Reject' },
+    ],
+    payload: { action: 'test' },
+    ...overrides,
+  }
+}
+
+function setup() {
+  const clock = new FixedClock(1_000)
+  const events: ApprovalEvent[] = []
+  const kernel = new ApprovalKernel({
+    clock: () => clock.now(),
+    store: new InMemoryApprovalStore(),
+    onEvent: event => { events.push(event) },
+  })
+  return { kernel, clock, events }
+}
+
+describe('ApprovalKernel', () => {
+  it('creates and resolves an approval idempotently', async () => {
+    const { kernel, events } = setup()
+    await kernel.create(request())
+    const resolved = await kernel.resolve('approval-1', {
+      decision: 'approve',
+      optionId: 'allow-once',
+      resolvedBy: { kind: 'user', id: 'owner' },
+      reason: 'reviewed',
+    })
+    expect(resolved.status).toBe('approved')
+    expect(resolved.resolution).toMatchObject({
+      decision: 'approve',
+      optionId: 'allow-once',
+      resolvedBy: { kind: 'user', id: 'owner' },
+      reason: 'reviewed',
+    })
+    const duplicate = await kernel.resolve('approval-1', {
+      decision: 'approve',
+      optionId: 'allow-once',
+      resolvedBy: { kind: 'user', id: 'owner' },
+    })
+    expect(duplicate.status).toBe('approved')
+    expect(events.map(event => event.type)).toEqual(['approval.requested', 'approval.resolved'])
+  })
+
+  it('rejects a conflicting second decision', async () => {
+    const { kernel } = setup()
+    await kernel.create(request())
+    await kernel.resolve('approval-1', {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner' },
+    })
+    await expect(kernel.resolve('approval-1', {
+      decision: 'reject',
+      resolvedBy: { kind: 'user', id: 'owner' },
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('maps reject decisions to a cancel option when no reject option exists', async () => {
+    const { kernel } = setup()
+    await kernel.create(request({
+      options: [
+        { optionId: 'allow-once', effect: 'approve', scope: 'once', label: 'Allow' },
+        { optionId: 'cancel', effect: 'cancel', scope: 'once', label: 'Cancel' },
+      ],
+    }))
+    const resolved = await kernel.resolve('approval-1', {
+      decision: 'reject',
+      resolvedBy: { kind: 'policy', id: 'policy', ruleId: 'test' },
+    })
+    expect(resolved.status).toBe('denied')
+    expect(resolved.resolution?.optionId).toBe('cancel')
+  })
+
+  it('expires pending approvals', async () => {
+    const { kernel, clock, events } = setup()
+    await kernel.create(request({ expiresAt: 1_010 }))
+    clock.advance(10)
+    const expired = await kernel.expireDue()
+    expect(expired).toHaveLength(1)
+    expect(expired[0]?.status).toBe('expired')
+    expect(events.map(event => event.type)).toEqual(['approval.requested', 'approval.expired'])
+    await expect(kernel.resolve('approval-1', {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner' },
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('cancels pending approvals and marks reply failures', async () => {
+    const { kernel } = setup()
+    await kernel.create(request())
+    const cancelled = await kernel.cancel('approval-1', {
+      by: { kind: 'system', id: 'task-runner' },
+      reason: 'task cancelled',
+    })
+    expect(cancelled.status).toBe('cancelled')
+
+    await kernel.create(request({ approvalId: 'approval-2', subject: { kind: 'permission', id: 'perm-2', version: 'hash-2' } }))
+    await kernel.resolve('approval-2', {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner' },
+    })
+    const failed = await kernel.markReplyFailed('approval-2', { detail: 'runtime unavailable' })
+    expect(failed.status).toBe('reply_failed')
+    expect(failed.resolution?.decision).toBe('approve')
+  })
+
+  it('rejects unknown options and invalid decisions', async () => {
+    const { kernel } = setup()
+    await kernel.create(request())
+    await expect(kernel.resolve('approval-1', {
+      decision: 'approve',
+      optionId: 'missing',
+      resolvedBy: { kind: 'user', id: 'owner' },
+    })).rejects.toBeInstanceOf(ApprovalError)
+    await expect(kernel.resolve('approval-1', {
+      decision: 'approve',
+      optionId: 'reject-once',
+      resolvedBy: { kind: 'user', id: 'owner' },
+    })).rejects.toMatchObject({ code: 'invalid_decision' })
+  })
+})

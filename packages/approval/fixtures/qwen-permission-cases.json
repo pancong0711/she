@@ -1,0 +1,49 @@
+[
+  {
+    "name": "qwen-safe-shell",
+    "request": {
+      "requestId": "perm-safe-1",
+      "toolCall": {
+        "title": "Bash",
+        "kind": "execute",
+        "rawInput": { "command": "ls -la" }
+      },
+      "options": [
+        { "optionId": "allow-once", "name": "Allow once", "kind": "allow_once" },
+        { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" }
+      ]
+    },
+    "expected": { "decision": "allow", "risk": "low", "suggestedDecision": "approve", "selectedOptionId": "allow-once" }
+  },
+  {
+    "name": "qwen-critical-shell",
+    "request": {
+      "requestId": "perm-critical-1",
+      "toolCall": {
+        "title": "Bash",
+        "kind": "execute",
+        "rawInput": { "command": "sudo rm -rf /" }
+      },
+      "options": [
+        { "optionId": "allow-once", "name": "Allow once", "kind": "allow_once" },
+        { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" }
+      ]
+    },
+    "expected": { "decision": "deny", "risk": "critical", "suggestedDecision": "reject", "selectedOptionId": "reject-once" }
+  },
+  {
+    "name": "qwen-unknown-option",
+    "request": {
+      "requestId": "perm-unknown-1",
+      "toolCall": {
+        "title": "MysteryTool",
+        "kind": "mystery",
+        "rawInput": {}
+      },
+      "options": [
+        { "optionId": "opaque-1", "name": "Continue", "kind": "unknown_option" }
+      ]
+    },
+    "expected": { "decision": "ask", "risk": "high", "enforceable": true }
+  }
+]

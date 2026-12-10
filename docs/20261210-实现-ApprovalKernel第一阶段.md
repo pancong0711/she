@@ -1,0 +1,229 @@
+# 实现记录：Approval Kernel 第一阶段
+
+> 日期：2026-12-10 ｜ 状态：第一阶段已完成，可并行评审
+> 分支：`feature/approval-kernel-phase1`
+> 关联：
+> - `docs/20261210-设计-Agent权限审批与多Agent授权.md`
+> - `docs/20261210-设计-双线并行与审批平台边界.md`
+> - `docs/20261210-设计-Agent回复任务与结果列表语义.md`
+
+## 1. 本阶段目标
+
+在不改动消息 wire schema、Task schema 和 PWA 的前提下，先完成一个可独立测试的审批内核与工具权限策略，作为后续两条线并行的公共接口。
+
+本阶段只做：
+
+- runtime 无关的 Approval Kernel；
+- permission 领域类型；
+- PermissionPolicy；
+- Qwen permission_request 规范化；
+- 共享 fixture 和单元测试。
+
+本阶段不做：
+
+- 修改 `@she/protocol` 的消息类型；
+- 修改 PWA；
+- 接入真实 Qwen adapter 的 `permission_request` 回复链路；
+- TaskProposal / TaskExecutionGrant；
+- Leader 代批 API / Team MCP 工具；
+- 持久化到 SQLite。
+
+## 2. 新增包
+
+```text
+packages/approval/
+├─ package.json
+├─ tsconfig.json
+├─ src/
+│  ├─ types.ts       # 通用 approval 类型和事件
+│  ├─ errors.ts      # 稳定错误码
+│  ├─ kernel.ts      # 状态机、幂等、过期、取消、reply_failed
+│  ├─ policy.ts      # 工具权限 policy 与风险分类
+│  ├─ qwen.ts        # Qwen permission_request 规范化
+│  └─ index.ts
+├─ fixtures/
+│  ├─ permission-policy-cases.json
+│  └─ qwen-permission-cases.json
+└─ tests/
+   ├─ kernel.spec.ts
+   ├─ policy.spec.ts
+   └─ qwen.spec.ts
+```
+
+根 `tsconfig.json` 已增加 `packages/approval` project reference；`pnpm-lock.yaml` 只增加空的 workspace importer。
+
+## 3. Approval Kernel
+
+### 3.1 类型
+
+`src/types.ts` 定义了：
+
+- `ApprovalRisk`：`low | medium | high | critical`；
+- `ApprovalStatus`：`pending | approved | denied | expired | cancelled | reply_failed`；
+- `ApprovalOption`：canonical `effect` + `scope`，不依赖上游 label；
+- `ApprovalPrincipal`：`user | leader | policy | system`；
+- `ApprovalSubjectRef`：`kind + id + version`；
+- `ApprovalRequest`：支持 `kind` 和 payload 泛型；
+- `ApprovalRecord` / `ApprovalResolution` / `ApprovalEvent`。
+
+`kind` 当前包含 `task_execution` 和 `permission`，但 Kernel 本身不强依赖具体领域 payload。
+
+### 3.2 Kernel 能力
+
+`src/kernel.ts` 实现：
+
+- `create(request)`：创建 pending 审批并发出 `approval.requested`；policy 存在时同时发 `approval.evaluated`；
+- `resolve(id, decision)`：只接受 pending 状态，校验 option effect，写 resolution 并发出 `approval.resolved`；
+- 重复提交相同决定幂等返回；
+- 冲突决定抛 `conflict`；
+- `cancel(id, by)`：任务取消或 session 结束时撤销 pending；
+- `expireDue(now)`：扫描并过期超时审批；
+- `markReplyFailed(id, detail)`：runtime 回复失败时保留 resolution 并进入 `reply_failed`。
+
+错误码：
+
+```text
+invalid_request
+not_found
+conflict
+expired
+invalid_decision
+policy_unenforceable
+```
+
+### 3.3 存储
+
+本阶段提供 `InMemoryApprovalStore`，用于测试和 contract 验证。Kernel 通过 `ApprovalStore` 接口注入存储，后续可接 SQLite，不需要改状态机。
+
+所有变更都同时写入 `onEvent` 回调，后续可直接映射到领域事件表。本阶段不定义最终 wire schema。
+
+## 4. PermissionPolicy
+
+`src/policy.ts` 实现第一版工具权限策略：
+
+```text
+critical hard deny
+  → explicit deny
+  → safe allow
+  → ask
+```
+
+当前规则：
+
+- critical deny：
+  - sudo / su / pkexec / doas / setcap / mount / nsenter / unshare；
+  - `rm -rf`；
+  - credential-like 文件（`.env`、`.pem`、`.key`）；
+- deny：
+  - 工作区外文件读写；
+  - `webfetch` / `websearch` / `subagent` / `task`；
+  - 危险 git 操作：commit / push / merge / reset --hard / clean；
+  - npm / pnpm / yarn 安装；
+  - network action；
+- allow：
+  - workspace 内文件读写；
+  - 低风险只读 shell：pwd / ls / cat / head / tail / grep / rg / find / wc / stat；
+  - read-only git：status / diff / log / show / branch / rev-parse；
+  - `npm test` / `pnpm test` / `node --version` 等已知构建测试命令；
+- ask：
+  - 未知 shell 命令；
+  - 未知工具；
+  - MCP tool；
+  - 缺路径的文件操作。
+
+已知限制：
+
+- 这是应用层纵深防御，不是 shell parser，也不是 OS 沙箱；
+- shell 参数和路径检查只能降低风险，最终隔离仍依赖 broker 的只读 rootfs、cap-drop、no-new-privileges 和固定挂载；
+- 后续需要真实 Qwen/OpenCode E2E 校准规则，避免误报和漏报。
+
+## 5. Qwen permission_request 规范化
+
+`src/qwen.ts` 实现：
+
+- `normalizeQwenPermissionOptions`：
+  - 将上游 option 映射为 canonical `effect` / `scope`；
+  - 支持 approve / reject / cancel / unknown；
+  - 识别 once / session；
+- `normalizeQwenPermissionRequest`：
+  - 从 `toolCall.title` / `kind` / `rawInput` 推断 action；
+  - 生成 permission payload、`requestHash` 和 `subject.version`；
+  - 调用 PermissionPolicy；
+  - 返回 policy decision、risk、建议 decision 和 optionId；
+  - 如果没有匹配的 allow/reject option，返回 `enforceable=false`，调用方不得回退放行。
+
+### 5.1 尚未接入 adapter 的原因
+
+真实 adapter 接入需要：
+
+1. 消息/任务线确认 permission event 的 wire schema；
+2. 决定 `interaction-request` 是否继续承载 question，permission 是否新类型；
+3. 任务线确认 permission 在 transcript / PWA 的展示位置；
+4. 控制面增加 Approval Kernel 的生命周期持有者。
+
+因此本阶段先把规范化逻辑独立成可测试模块，避免与 protocol / PWA 文件冲突。
+
+## 6. 共享 fixture
+
+### 6.1 `permission-policy-cases.json`
+
+覆盖：
+
+- safe shell；
+- sudo；
+- rm -rf；
+- sensitive `.env`；
+- outside workspace；
+- workspace write；
+- dangerous git；
+- package install；
+- unknown shell；
+- unknown tool；
+- network。
+
+### 6.2 `qwen-permission-cases.json`
+
+覆盖：
+
+- Qwen safe shell → policy allow → approve once；
+- Qwen critical shell → policy deny → reject；
+- Qwen unknown tool/option → policy ask → enforceable。
+
+这些 fixture 可直接给消息/任务线作为 contract 测试的输入，避免两条线对 permission 语义理解不同。
+
+## 7. 验证
+
+```text
+./node_modules/.bin/tsc -b     ✓
+./node_modules/.bin/vitest run ✓ 105 files / 539 tests
+packages/approval tests        ✓ 3 files / 24 tests
+```
+
+注：由于本机 pnpm store 数据库异常，直接使用 `pnpm` 会触发 install 检查失败；本阶段验证使用仓库内 `node_modules/.bin/tsc` 和 `node_modules/.bin/vitest`。`pnpm-lock.yaml` 已补上 `packages/approval: {}` importer。
+
+## 8. 下一阶段接口
+
+### 8.1 需要消息/任务线确认
+
+- permission event 的最终 `kind` 和 content block；
+- `approval.requested` / `approval.resolved` 的 wire schema；
+- transcript 中 permission 的 role / card 字段；
+- artifact 和 permission 的展示边界。
+
+### 8.2 需要审批线继续实现
+
+- SQLite / store 持久化；
+- 控制面 ApprovalService；
+- Qwen adapter 接入；
+- OpenCode 规则迁移；
+- PWA permission 审批卡片；
+- ApprovalGrant 和 Leader 代批；
+- 超时、取消、reply_failed 的真实任务集成。
+
+### 8.3 建议集成顺序
+
+1. 消息/任务线先给 approval schema 草案；
+2. 审批线把 `normalizeQwenPermissionRequest` 接进 Qwen adapter 的 permission 分支；
+3. 控制面用 Approval Kernel 管理 pending approval；
+4. PWA 读取 pending approval 并复用 ApprovalCardFrame；
+5. 最后接 Leader 代批和 TaskExecutionGrant 的并行工作。

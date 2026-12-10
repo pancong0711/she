@@ -186,6 +186,8 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
+  packages/approval: {}
+
   packages/cli:
     dependencies:
       '@she/client':
