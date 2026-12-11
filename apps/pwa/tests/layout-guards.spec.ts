@@ -44,6 +44,9 @@ describe('PWA layout guards', () => {
 
   it('keeps global shell/card grid children shrinkable and prevents page-level horizontal overflow', () => {
     const css = readFileSync(join(SRC, 'style.css'), 'utf8')
+    expect(css).toMatch(/\.pill\s*\{[^}]*max-width:\s*100%/)
+    expect(css).toMatch(/\.pill\s*\{[^}]*overflow-wrap:\s*anywhere/)
+    expect(css).toMatch(/\.small-note\s*\{[^}]*overflow-wrap:\s*anywhere/)
     expect(css).toMatch(/html,\s*body,\s*#app\s*\{[^}]*max-width:\s*100%/)
     expect(css).toMatch(/body\s*\{[^}]*overflow-x:\s*hidden/)
     expect(css).toMatch(/\.shell\s*\{[^}]*grid-template-columns:\s*240px\s+minmax\(0,\s*1fr\)/)

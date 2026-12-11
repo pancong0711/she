@@ -53,7 +53,7 @@ h2 { margin: 0 0 12px; font-size: 18px; }
 .task-list li > div { min-width: 0; }
 .task-list strong { display: block; }
 .task-list small { color: #64748b; }
-.pill { display: inline-block; padding: 4px 8px; border-radius: 999px; background: #1e293b; color: #cbd5e1; font-size: 11px; white-space: nowrap; }
+.pill { display: inline-block; max-width: 100%; padding: 4px 8px; border-radius: 999px; background: #1e293b; color: #cbd5e1; font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
 .pill.running, .pill.submitted, .pill.dispatching { background: #075985; color: #bae6fd; }
 .pill.succeeded { background: #14532d; color: #bbf7d0; }
 .pill.failed, .pill.needs_attention { background: #7f1d1d; color: #fecaca; }
@@ -164,7 +164,7 @@ button:disabled { cursor: not-allowed; opacity: .65; }
 .policy-note .muted { color: #d6b96a; }
 
 .core-card { align-self: start; }
-.small-note { font-size: 12px; line-height: 1.6; }
+.small-note { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .update-check { margin-top: 12px; padding: 12px; border-radius: 10px; background: #0f172a; }
 .update-check p { margin: 0 0 10px; color: #cbd5e1; }
 

@@ -6,55 +6,12 @@ IMAGE="${SHE_QWEN_CODE0_WORKER_IMAGE:-she-qwen-code0-worker:0.1.0}"
 QWEN_VERSION="${QWEN_CODE_VERSION:-0.29.5}"
 BASE_IMAGE="${SHE_QWEN_CODE0_BASE_IMAGE:-node:24-bookworm}"
 NPM_REGISTRY="${SHE_QWEN_NPM_REGISTRY:-https://registry.npmmirror.com}"
-CONTEXT="$(mktemp -d -t she-qwen-code0-worker.XXXXXX)"
-trap 'rm -rf "$CONTEXT"' EXIT
 
 cd "$ROOT"
-pnpm --filter @she/agent-qwen-code build >/dev/null
-mkdir -p "$CONTEXT/sidecar"
-SHE_QWEN_CODE0_SIDECAR_ASSET="$CONTEXT/sidecar/qwen-code0-sidecar.mjs" \
-  bash scripts/build-qwen-code0-runtime-asset.sh >/dev/null
-
-cat > "$CONTEXT/sidecar/she-qwen-code0-start" <<'SCRIPT'
-#!/bin/sh
-set -eu
-export HOME="${HOME:-/home/agent}"
-export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
-exec node /opt/she/qwen-code0/qwen-code0-sidecar.mjs
-SCRIPT
-chmod 0755 "$CONTEXT/sidecar/she-qwen-code0-start"
-
-cat > "$CONTEXT/Dockerfile" <<DOCKERFILE
-FROM ${BASE_IMAGE}
-
-RUN npm install -g --registry ${NPM_REGISTRY} --no-fund --no-audit @qwen-code/qwen-code@${QWEN_VERSION} \\
- && npm cache clean --force
-
-COPY sidecar/qwen-code0-sidecar.mjs /opt/she/qwen-code0/qwen-code0-sidecar.mjs
-COPY sidecar/she-qwen-code0-start /usr/local/bin/she-qwen-code0-start
-RUN chmod 0755 /opt/she/qwen-code0/qwen-code0-sidecar.mjs /usr/local/bin/she-qwen-code0-start
-
-LABEL she.agent.id="qwen-code-0"
-LABEL she.agent.version="${QWEN_VERSION}"
-LABEL she.agent.binary="qwen"
-LABEL she.agent.package="@qwen-code/qwen-code"
-LABEL she.agent.runtime="qwen-code-0"
-LABEL she.agent.model-proxy="managed-config"
-LABEL she.agent.prompt-concurrency="2"
-LABEL she.agent.model-proxy-compatible="true"
-LABEL she.agent.build-schema="1"
-LABEL she.agent.base-image="${BASE_IMAGE}"
-LABEL she.agent.command="she-qwen-code0-start"
-
-ENV HOME=/home/agent
-ENV SHE_QWEN_CODE0_BACKEND=acp
-ENV SHE_QWEN_CODE0_WORKSPACE=/workspace
-ENV SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS=2
-ENV SHE_QWEN_CODE0_SIDECAR_HOST=0.0.0.0
-ENV SHE_QWEN_CODE0_SIDECAR_PORT=4102
-WORKDIR /workspace
-CMD ["sleep", "infinity"]
-DOCKERFILE
-
-docker build --pull=false -t "$IMAGE" "$CONTEXT"
-echo "Built $IMAGE"
+node scripts/build-runtime-worker-image.mjs \
+  --agent-id qwen-code-0 \
+  --version "$QWEN_VERSION" \
+  --base-image "$BASE_IMAGE" \
+  --tag "$IMAGE" \
+  --npm-registry "$NPM_REGISTRY" \
+  "$@"

@@ -180,11 +180,14 @@ onMounted(refresh)
 .workspace-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end; margin-top: 14px; }
 .workspace-form label { display: grid; gap: 6px; }
 .workspace-list { display: grid; gap: 10px; margin-top: 14px; }
-.workspace-card { border: 1px solid #1e293b; border-radius: 12px; padding: 14px; background: #02061788; }
-.workspace-card-head { display: flex; justify-content: space-between; gap: 12px; }
-.workspace-card-head strong { display: block; }
-.workspace-card-head small { color: #64748b; }
-.workspace-meta { display: grid; gap: 6px; margin: 12px 0; font-size: 12px; color: #64748b; }
+.workspace-card { min-width: 0; border: 1px solid #1e293b; border-radius: 12px; padding: 14px; background: #02061788; }
+.workspace-card-head { display: flex; justify-content: space-between; gap: 12px; min-width: 0; }
+.workspace-card-head > div { min-width: 0; }
+.workspace-card-head strong { display: block; overflow-wrap: anywhere; }
+.workspace-card-head small { color: #64748b; overflow-wrap: anywhere; }
+.workspace-meta { display: grid; gap: 6px; margin: 12px 0; font-size: 12px; color: #64748b; min-width: 0; }
+.workspace-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.workspace-meta code { overflow-wrap: anywhere; }
 .workspace-meta b { color: #cbd5e1; font-weight: 500; overflow-wrap: anywhere; }
 .danger { border-color: #7f1d1d; color: #fca5a5; }
 </style>

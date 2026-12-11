@@ -82,6 +82,8 @@ jobs:
 
       - name: PWA layout smoke
         run: pnpm e2e:pwa-layout
+        env:
+          SHE_PWA_MOCK_API: '1'
 
       - name: Pack public packages
         run: pnpm pack:public

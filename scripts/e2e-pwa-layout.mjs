@@ -7,7 +7,12 @@
  * - page-level horizontal overflow;
  * - visible elements escaping the viewport outside intentional scroll regions;
  * - clipped text without ellipsis;
- * - blank page headings.
+ * - blank page headings;
+ * - uncaught renderer exceptions.
+ *
+ * By default it serves deterministic mock API data with long IDs/text. Set
+ * SHE_PWA_MOCK_API=0 to disable. Set SHE_PWA_SCREENSHOT_DIR to also capture
+ * key-route screenshots for visual review/baseline updates.
  *
  * Set SHE_CHROME_BIN to a Chrome/Chromium binary. If no browser is available,
  * the script exits successfully with status=skipped so lightweight CI hosts do
@@ -17,12 +22,16 @@ import { spawn } from 'node:child_process'
 import { createServer as createNetServer } from 'node:net'
 import { createServer } from 'node:http'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
+import { mockPwaApiResponse } from './pwa-layout-mock-api.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DIST = resolve(process.env.SHE_PWA_DIST?.trim() || join(ROOT, 'apps/pwa/dist'))
+const MOCK_API = process.env.SHE_PWA_MOCK_API !== '0'
+const SCREENSHOT_DIR = process.env.SHE_PWA_SCREENSHOT_DIR?.trim()
+const SCREENSHOT_ROUTES = new Set(['dashboard', 'topics', 'tasks/task-1', 'teams', 'sandboxes', 'gateway'])
 const ROUTES = [
   'dashboard', 'chat', 'topics', 'tasks', 'tasks/task-1', 'events', 'history', 'teams', 'backups', 'approvals', 'grants',
   'execution-grants', 'results', 'agents', 'schedules', 'workspaces', 'sandboxes',
@@ -80,7 +89,21 @@ async function waitJson(url, attempts = 120) {
 
 async function serveDist(port) {
   const server = createServer(async (request, response) => {
-    const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+    const requestUrl = new URL(request.url ?? '/', 'http://127.0.0.1')
+    const pathname = requestUrl.pathname
+    if (MOCK_API) {
+      const mocked = mockPwaApiResponse(pathname)
+      if (mocked !== undefined) {
+        const text = JSON.stringify(mocked.body)
+        response.writeHead(mocked.status, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-length': String(Buffer.byteLength(text)),
+        })
+        response.end(text)
+        return
+      }
+    }
     let file = join(DIST, decodeURIComponent(pathname))
     try {
       if ((await stat(file)).isDirectory()) file = join(file, 'index.html')
@@ -123,6 +146,7 @@ const appPort = await freePort()
 const debugPort = await freePort()
 const server = await serveDist(appPort)
 const userDataDir = await mkdtemp(join(tmpdir(), 'she-pwa-layout-'))
+if (SCREENSHOT_DIR !== undefined && SCREENSHOT_DIR !== '') await mkdir(SCREENSHOT_DIR, { recursive: true })
 const chrome = spawn(chromePath, [
   '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
   `--remote-debugging-port=${String(debugPort)}`, `--user-data-dir=${userDataDir}`, 'about:blank',
@@ -144,6 +168,13 @@ try {
     const pending = new Map()
     websocket.addEventListener('message', event => {
       const message = JSON.parse(String(event.data))
+      if (message.method === 'Runtime.exceptionThrown') {
+        const detail = message.params?.exceptionDetails
+        exceptions.push({
+          text: detail?.exception?.description ?? detail?.text ?? 'runtime exception',
+          url: detail?.url ?? '',
+        })
+      }
       if (message.id === undefined || !pending.has(message.id)) return
       const entry = pending.get(message.id)
       pending.delete(message.id)
@@ -157,13 +188,15 @@ try {
     })
     await send('Page.enable')
     await send('Runtime.enable')
+    const exceptions = []
     await send('Emulation.setDeviceMetricsOverride', {
       width, height, deviceScaleFactor: 1, mobile: false, screenWidth: width, screenHeight: height,
     })
     for (const route of ROUTES) {
       checks += 1
+      exceptions.length = 0
       await send('Page.navigate', { url: `http://127.0.0.1:${String(appPort)}/#/${route}` })
-      await new Promise(resolvePromise => setTimeout(resolvePromise, 500))
+      await new Promise(resolvePromise => setTimeout(resolvePromise, 700))
       const evaluated = await send('Runtime.evaluate', {
         returnByValue: true,
         expression: `(() => {
@@ -196,7 +229,10 @@ try {
                 left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width),
               });
             }
-            if (['hidden', 'clip'].includes(style.overflowX)
+            // Form controls intentionally scroll their internal text value.
+            const formControl = ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName);
+            if (!formControl
+              && ['hidden', 'clip'].includes(style.overflowX)
               && style.textOverflow !== 'ellipsis'
               && element.clientWidth > 0
               && element.scrollWidth > element.clientWidth + 2) {
@@ -233,12 +269,26 @@ try {
       if (value.templateBraceCount > 0) problems.push(`${String(value.templateBraceCount)} literal template brace(s)`)
       if (value.offenderCount > 0) problems.push(`${String(value.offenderCount)} viewport offender(s)`)
       if (value.clippedCount > 0) problems.push(`${String(value.clippedCount)} clipped element(s)`)
-      if (problems.length > 0) failures.push({ size: `${String(width)}x${String(height)}`, route, problems, ...value })
+      if (exceptions.length > 0) problems.push(`${String(exceptions.length)} runtime exception(s)`)
+      if (problems.length > 0) failures.push({ size: `${String(width)}x${String(height)}`, route, problems, exceptions: [...exceptions], ...value })
+      if (SCREENSHOT_DIR !== undefined && SCREENSHOT_DIR !== '' && SCREENSHOT_ROUTES.has(route)) {
+        const screenshot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true })
+        const safeRoute = route.replace(/[^a-zA-Z0-9_-]+/g, '-')
+        await writeFile(join(SCREENSHOT_DIR, `${String(width)}x${String(height)}-${safeRoute}.png`), Buffer.from(screenshot.data, 'base64'))
+      }
     }
     websocket.close()
     await fetch(`http://127.0.0.1:${String(debugPort)}/json/close/${tab.id}`).catch(() => undefined)
   }
-  const result = { ok: failures.length === 0, status: failures.length === 0 ? 'ok' : 'failed', browser: chromePath, checks, failures }
+  const result = {
+    ok: failures.length === 0,
+    status: failures.length === 0 ? 'ok' : 'failed',
+    browser: chromePath,
+    mockApi: MOCK_API,
+    screenshotDir: SCREENSHOT_DIR ?? null,
+    checks,
+    failures,
+  }
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   if (failures.length > 0) process.exitCode = 1
 } finally {
