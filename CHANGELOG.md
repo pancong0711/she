@@ -1,3 +1,15 @@
+## 0.8.18-dev.2 (2026-12-11)
+
+**dsh ACP 多 Session 并行与 session-scoped Team MCP**
+
+- 每个 dsh ACP Session 使用独立随机 Bearer token，并在 `session/new` / `session/resume` 的 `mcpServers` 中注入；
+- Team MCP server 按 token 路由到绑定的 Session active prompt，初始化阶段支持 pending token；
+- 移除全局 dsh ACP prompt 串行锁，改为 `SHE_DSH_MAX_CONCURRENT_PROMPTS` 并发槽（默认 2，设 1 回退串行）；
+- 同一 Session 仍保持一次仅一个 active prompt；
+- 声明 `prompt.concurrent`，control-plane 新增 `prompt-concurrency` 诊断；
+- 新增并发 Session、token 路由、resume token 轮换与串行回退回归测试；
+- 本地门禁：tsc ✓，vitest 161 files / 790 tests ✓，vue-tsc ✓，dsh-acp sidecar asset build/check ✓。
+
 ## 0.8.18-dev.1 (2026-12-11)
 
 **dsh ACP 优先、Team 命令与 Gateway Session 接口**
