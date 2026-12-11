@@ -1,3 +1,14 @@
+## 0.8.17-dev.1 (2026-12-11)
+
+**审批/任务线 + Group 备份线全功能整合**
+
+- 将 `integration/approval-task-phase1` 全部功能合并到最新 dev 基线；
+- 保留最新 dev 的 Agent model、conversation route、TeamLeadGrant、agent work scheduler 等能力；
+- 合并 Approval/Task 与 Group Backup 的 protocol、client、control-plane、PWA、CLI、Team tools 和 SQLite migrations；
+- SQLite migrations 统一为连续 v20-v23；
+- 本地门禁：tsc ✓，vitest 159 files / 770 tests ✓，vue-tsc ✓，vite build ✓；
+- core bundle smoke / companion bundle verify ✓。
+
 ## 0.8.16-dev.1 (2026-12-10)
 
 **Group 工作区备份（百度网盘）Phase 1 收尾**
