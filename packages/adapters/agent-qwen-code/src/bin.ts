@@ -3,6 +3,7 @@
 
 import { join } from 'node:path'
 import { QwenCode0AcpRuntimeSidecar } from './acp-runtime-sidecar.js'
+import { parseQwenCode0Backend, qwenCode0BackendDeprecationNotice } from './backend-policy.js'
 import { QwenCode0RuntimeSidecar } from './runtime-sidecar.js'
 
 function numberEnv(name: string, fallback: number): number {
@@ -25,13 +26,22 @@ const port = numberEnv('SHE_QWEN_CODE0_SIDECAR_PORT', 4102)
 const home = process.env.HOME?.trim() || '/home/agent'
 const sessionStatePath = process.env.SHE_QWEN_CODE0_SESSION_STATE?.trim()
   || join(home, '.local', 'state', 'she', 'qwen-code0-sessions.json')
-const backend = (process.env.SHE_QWEN_CODE0_BACKEND?.trim() || 'acp').toLowerCase()
+const backend = parseQwenCode0Backend(process.env.SHE_QWEN_CODE0_BACKEND)
 const enableTeamTools = booleanEnv('SHE_QWEN_CODE0_TEAM_TOOLS', true)
 const sidecarToken = process.env.SHE_QWEN_CODE0_SIDECAR_TOKEN?.trim()
 const runtimeVersion = process.env.SHE_QWEN_CODE0_VERSION?.trim()
 
+if (backend === undefined) {
+  process.stderr.write(`Unsupported SHE_QWEN_CODE0_BACKEND: ${process.env.SHE_QWEN_CODE0_BACKEND ?? ''}\n`)
+  process.exit(1)
+}
+const deprecationNotice = qwenCode0BackendDeprecationNotice(backend)
+if (deprecationNotice !== undefined) {
+  process.stderr.write(`${JSON.stringify({ event: 'qwen_code0_backend_deprecated', backend, message: deprecationNotice })}\n`)
+}
+
 let server: QwenCode0AcpRuntimeSidecar | QwenCode0RuntimeSidecar
-if (backend === 'daemon-http' || backend === 'http') {
+if (backend === 'daemon-http') {
   const baseUrl = process.env.QWEN_DAEMON_URL?.trim() || 'http://127.0.0.1:4170'
   server = new QwenCode0RuntimeSidecar({
     baseUrl,
@@ -66,9 +76,6 @@ if (backend === 'daemon-http' || backend === 'http') {
     process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
     process.exit(1)
   })
-} else {
-  process.stderr.write(`Unsupported SHE_QWEN_CODE0_BACKEND: ${backend}\n`)
-  process.exit(1)
 }
 
 let closing = false

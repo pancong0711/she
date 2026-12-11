@@ -1,6 +1,9 @@
 /** Shared browser HTTP transport for PWA API domains. */
 
+import { RequestDeduper } from './request-deduper.js'
+
 const COMPANION_KEY = 'she.companionUrl'
+const getRequestDeduper = new RequestDeduper()
 
 export const DEFAULT_COMPANION_URL = 'http://127.0.0.1:8787'
 
@@ -38,7 +41,7 @@ function companionNetworkError(error: unknown): Error {
   )
 }
 
-export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function fetchJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   let response: Response
   try {
     response = await fetch(`${apiBase()}${path}`, {
@@ -55,6 +58,13 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T>
   return await response.json() as T
 }
 
+export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  // Signals are caller-specific, so they bypass shared in-flight requests.
+  if (signal !== undefined) return await fetchJson<T>(path, signal)
+  const base = apiBase()
+  return await getRequestDeduper.run(`${base}${path}`, async () => await fetchJson<T>(path))
+}
+
 export async function getResult<T>(path: string, signal?: AbortSignal): Promise<T> {
   const payload = await getJson<{ ok: boolean; value?: T; error?: { message?: string } }>(path, signal)
   if (!payload.ok) throw new Error(payload.error?.message ?? 'SHE request failed')
@@ -62,6 +72,7 @@ export async function getResult<T>(path: string, signal?: AbortSignal): Promise<
 }
 
 export async function mutateResult<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  getRequestDeduper.clear()
   let response: Response
   try {
     response = await fetch(`${apiBase()}${path}`, {
