@@ -151,7 +151,7 @@ export const SANDBOX_AGENT_RECIPES = [
       '长驻 dsh --profile acp 支持 session create/resume/close、prompt stream、cancel、permission、model discovery 和 Team MCP。',
       'Team MCP 工具包括 team_context、team_list_members、team_send_message、team_delegate_task 等。',
       'model-proxy 模式会写入 headless/web/acp profile 的非 secret she-proxy provider，真实 API key 留在宿主。',
-      '当前 sidecar 同一时间只执行一个 active prompt，适合 SHE 当前按 Agent 串行的 turn 模型。',
+      '默认允许同一 sidecar 内 2 个不同 AgentSession 并行 prompt；可通过 SHE_DSH_MAX_CONCURRENT_PROMPTS 调整，设为 1 可回退串行。',
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
     knownVersions: ['0.2.2-rc.5'],

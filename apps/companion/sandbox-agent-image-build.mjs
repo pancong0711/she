@@ -70,6 +70,7 @@ export function runtimeWorkerSpec(recipe) {
         'ENV SHE_DSH_SIDECAR_HOST=0.0.0.0',
         'ENV SHE_DSH_SIDECAR_PORT=4103',
         'ENV SHE_DSH_WORKSPACE=/workspace',
+        'ENV SHE_DSH_MAX_CONCURRENT_PROMPTS=2',
       ],
       runtimeChecks: [
         'test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs',

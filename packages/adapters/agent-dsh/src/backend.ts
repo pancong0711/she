@@ -89,6 +89,7 @@ interface SessionRecord {
   readonly toolNames: Map<string, string>
   readonly configOptions: readonly unknown[]
   readonly generation: number
+  toolToken?: string
 }
 
 interface PersistedDshSession {
@@ -112,6 +113,8 @@ export interface DshAcpBackendOptions {
   /** Local MCP endpoint exposing SHE Flat Team tools. */
   readonly mcpServerUrl?: string
   readonly enableTeamTools?: boolean
+  /** Maximum concurrently running prompts across distinct sessions (default 1). */
+  readonly maxConcurrentPrompts?: number
   /** Non-secret sidecar session metadata used to recover after a restart. */
   readonly sessionStatePath?: string
 }
@@ -320,7 +323,11 @@ export class DshAcpBackend implements RuntimeBackend {
   private readonly promptTimeoutMs: number
   private readonly controlTimeoutMs: number
   private readonly closeTimeoutMs: number
+  private readonly maxConcurrentPrompts: number
   private readonly sessionStore: RuntimeSessionStore<PersistedDshSession>
+  private readonly toolTokens = new Map<string, string | undefined>()
+  private activePromptCount = 0
+  private readonly promptWaiters: Array<() => void> = []
   private child: AcpProcess | undefined
   private initialized = false
   private generation = 0
@@ -329,9 +336,7 @@ export class DshAcpBackend implements RuntimeBackend {
   private stdoutBuffer = ''
   private stderrBuffer = ''
   private mcpServerUrl: string | undefined
-  private mcpAuthToken: string | undefined
   private exitDetail: string | undefined
-  private promptTail: Promise<void> = Promise.resolve()
 
   constructor(options: DshAcpBackendOptions = {}) {
     this.options = options
@@ -339,17 +344,58 @@ export class DshAcpBackend implements RuntimeBackend {
     this.promptTimeoutMs = options.promptTimeoutMs ?? DEFAULT_PROMPT_TIMEOUT_MS
     this.controlTimeoutMs = options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS
     this.closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS
+    this.maxConcurrentPrompts = options.maxConcurrentPrompts === undefined
+      ? 1
+      : Math.max(1, Math.min(32, Math.trunc(options.maxConcurrentPrompts)))
     this.mcpServerUrl = options.mcpServerUrl
     this.sessionStore = new RuntimeSessionStore(options.sessionStatePath)
   }
 
-  private async acquirePromptLock(): Promise<() => void> {
-    let release!: () => void
-    const gate = new Promise<void>(resolve => { release = resolve })
-    const previous = this.promptTail
-    this.promptTail = previous.then(() => gate)
-    await previous
-    return release
+  private async acquirePromptSlot(): Promise<() => void> {
+    if (this.activePromptCount < this.maxConcurrentPrompts) {
+      this.activePromptCount += 1
+      return this.promptSlotRelease()
+    }
+    await new Promise<void>(resolve => { this.promptWaiters.push(resolve) })
+    return this.promptSlotRelease()
+  }
+
+  private promptSlotRelease(): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const next = this.promptWaiters.shift()
+      if (next !== undefined) {
+        next()
+        return
+      }
+      this.activePromptCount = Math.max(0, this.activePromptCount - 1)
+    }
+  }
+
+  /** True when this opaque token belongs to a live ACP session. */
+  hasTeamToolToken(sessionToken: string): boolean {
+    return this.toolTokens.has(sessionToken)
+  }
+
+  private createPendingToolToken(): string | undefined {
+    if (this.options.enableTeamTools === false || this.mcpServerUrl === undefined) return undefined
+    const token = randomUUID()
+    this.toolTokens.set(token, undefined)
+    return token
+  }
+
+  private revokeToolToken(sessionId: string): void {
+    for (const [token, owner] of this.toolTokens) {
+      if (owner === sessionId) this.toolTokens.delete(token)
+    }
+  }
+
+  private releasePromptWaiters(): void {
+    const waiters = this.promptWaiters.splice(0)
+    this.activePromptCount = 0
+    for (const waiter of waiters) waiter()
   }
 
   capabilities(): RuntimeCapabilities {
@@ -364,6 +410,7 @@ export class DshAcpBackend implements RuntimeBackend {
         'session.dispose',
         'prompt.stream',
         'prompt.cancel',
+        ...(this.maxConcurrentPrompts > 1 ? ['prompt.concurrent'] as const : []),
         'interaction.permission',
         'models.list',
         'models.prompt-override',
@@ -419,19 +466,31 @@ export class DshAcpBackend implements RuntimeBackend {
     const cwd = input.workspace.path
     if (cwd === undefined || cwd.trim() === '') throw sheError('invalid_request', 'dsh ACP requires workspace.path')
     await this.ensureStarted()
-    const result = await this.request('session/new', {
-      cwd,
-      mcpServers: this.mcpServers(),
-    })
+    const pendingToolToken = this.createPendingToolToken()
+    let result: unknown
+    try {
+      result = await this.request('session/new', {
+        cwd,
+        mcpServers: this.mcpServers(pendingToolToken),
+      })
+    } catch (error) {
+      if (pendingToolToken !== undefined) this.toolTokens.delete(pendingToolToken)
+      throw error
+    }
     const record = objectValue(result)
     const sessionId = stringValue(record?.sessionId)
-    if (sessionId === undefined) throw sheError('unavailable', 'dsh ACP session/new did not return a sessionId')
+    if (sessionId === undefined) {
+      if (pendingToolToken !== undefined) this.toolTokens.delete(pendingToolToken)
+      throw sheError('unavailable', 'dsh ACP session/new did not return a sessionId')
+    }
+    if (pendingToolToken !== undefined) this.toolTokens.set(pendingToolToken, sessionId)
     const configOptions = Array.isArray(record?.configOptions) ? record.configOptions : []
     if (input.model !== undefined) {
       try {
         await this.applyModelSelection(sessionId, configOptions, input.model)
       } catch (error) {
         await this.request('session/close', { sessionId }).catch(() => undefined)
+        if (pendingToolToken !== undefined) this.toolTokens.delete(pendingToolToken)
         throw error
       }
     }
@@ -448,6 +507,7 @@ export class DshAcpBackend implements RuntimeBackend {
       toolNames: new Map(),
       configOptions,
       generation: this.generation,
+      ...(pendingToolToken === undefined ? {} : { toolToken: pendingToolToken }),
     })
     await this.sessionStore.set(sessionId, { view, configOptions })
     return view
@@ -479,10 +539,13 @@ export class DshAcpBackend implements RuntimeBackend {
     const priorConfigOptions = local?.configOptions ?? persisted?.configOptions ?? []
     const cwd = priorView?.workspace.path ?? this.options.defaultWorkspacePath ?? '/workspace'
     await this.ensureStarted()
+    this.revokeToolToken(sessionId)
+    const pendingToolToken = this.createPendingToolToken()
     let result: unknown
     try {
-      result = await this.request('session/resume', { sessionId, cwd, mcpServers: this.mcpServers() })
+      result = await this.request('session/resume', { sessionId, cwd, mcpServers: this.mcpServers(pendingToolToken) })
     } catch (error) {
+      if (pendingToolToken !== undefined) this.toolTokens.delete(pendingToolToken)
       if ((error as { code?: string }).code === 'not_found') await this.sessionStore.delete(sessionId)
       throw error
     }
@@ -498,12 +561,14 @@ export class DshAcpBackend implements RuntimeBackend {
       ...(priorView?.model === undefined ? {} : { model: priorView.model }),
     }
     const configOptions = Array.isArray(record?.configOptions) ? record.configOptions : priorConfigOptions
+    if (pendingToolToken !== undefined) this.toolTokens.set(pendingToolToken, view.sessionId)
     const restored: SessionRecord = {
       view,
       lastActivityAt: now,
       toolNames: new Map(),
       configOptions,
       generation: this.generation,
+      ...(pendingToolToken === undefined ? {} : { toolToken: pendingToolToken }),
     }
     this.sessions.set(view.sessionId, restored)
     await this.sessionStore.set(view.sessionId, { view, configOptions })
@@ -514,6 +579,7 @@ export class DshAcpBackend implements RuntimeBackend {
     const local = this.sessions.get(sessionId)
     if (local?.activePrompt !== undefined) await this.cancel(sessionId, 'session disposed')
     this.cancelPendingInteractions(sessionId)
+    this.revokeToolToken(sessionId)
     await this.request('session/close', { sessionId }).catch(error => {
       if ((error as { code?: string }).code !== 'not_found') throw error
     })
@@ -522,19 +588,19 @@ export class DshAcpBackend implements RuntimeBackend {
   }
 
   async *prompt(sessionId: string, input: RuntimePromptRequest, context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent> {
-    // dsh's ACP MCP bridge does not carry a session id in host tool calls.
-    // Keep exactly one active prompt per sidecar so the ambient tool context
-    // can never be attributed to another agent/topic.
-    const release = await this.acquirePromptLock()
+    let session = this.sessions.get(sessionId)
+    if (session === undefined || session.generation !== this.generation || this.child === undefined) {
+      await this.resumeSession(sessionId)
+      session = this.sessions.get(sessionId)
+    }
+    if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
+    if (session.activePrompt !== undefined) throw sheError('conflict', 'session already has an active prompt')
+    await this.ensureStarted()
+    const release = await this.acquirePromptSlot()
     try {
-      let session = this.sessions.get(sessionId)
-      if (session === undefined || session.generation !== this.generation || this.child === undefined) {
-        await this.resumeSession(sessionId)
-        session = this.sessions.get(sessionId)
-      }
+      session = this.sessions.get(sessionId)
       if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
       if (session.activePrompt !== undefined) throw sheError('conflict', 'session already has an active prompt')
-      await this.ensureStarted()
       if (input.model !== undefined && !sameModel(session.view.model, input.model)) {
         await this.applyModelSelection(sessionId, session.configOptions, input.model)
         session.view = { ...session.view, model: input.model }
@@ -613,6 +679,8 @@ export class DshAcpBackend implements RuntimeBackend {
   }
 
   async close(): Promise<void> {
+    this.toolTokens.clear()
+    this.releasePromptWaiters()
     for (const sessionId of this.sessions.keys()) this.cancelPendingInteractions(sessionId)
     for (const active of this.activePrompts.values()) active.queue.close()
     this.activePrompts.clear()
@@ -637,29 +705,35 @@ export class DshAcpBackend implements RuntimeBackend {
   }
 
   /** Called by the sidecar once the local Team MCP listener is ready. */
-  setTeamMcpServerUrl(mcpServerUrl: string | undefined, authToken?: string): void {
+  setTeamMcpServerUrl(mcpServerUrl: string | undefined): void {
     this.mcpServerUrl = mcpServerUrl
-    this.mcpAuthToken = authToken
   }
 
-  /** Route an MCP tool call from the dsh process into the active host prompt context. */
-  async callTeamTool(toolName: string, input: Readonly<Record<string, unknown>>): Promise<unknown> {
-    const active = [...this.activePrompts.values()]
-    if (active.length !== 1 || active[0] === undefined) {
-      throw sheError('conflict', 'dsh team tool request is ambiguous: exactly one active prompt is required')
+  /** Route an MCP tool call to the active prompt bound to this session token. */
+  async callTeamTool(
+    sessionToken: string,
+    toolName: string,
+    input: Readonly<Record<string, unknown>>,
+  ): Promise<unknown> {
+    if (!this.toolTokens.has(sessionToken)) throw sheError('forbidden', 'dsh team tool session token is invalid')
+    const sessionId = this.toolTokens.get(sessionToken)
+    if (sessionId === undefined) {
+      throw sheError('conflict', 'dsh team tool session token is not bound to a session yet')
     }
-    return await active[0].context.requestTool(toolName, input)
+    const active = this.activePrompts.get(sessionId)
+    if (active === undefined) {
+      throw sheError('conflict', `dsh team tool request has no active prompt for session ${sessionId}`)
+    }
+    return await active.context.requestTool(toolName, input)
   }
 
-  private mcpServers(): readonly Record<string, unknown>[] {
-    if (this.options.enableTeamTools === false || this.mcpServerUrl === undefined) return []
+  private mcpServers(sessionToken: string | undefined): readonly Record<string, unknown>[] {
+    if (this.options.enableTeamTools === false || this.mcpServerUrl === undefined || sessionToken === undefined) return []
     return [{
       name: 'she_team',
       type: 'http',
       url: this.mcpServerUrl,
-      headers: this.mcpAuthToken === undefined || this.mcpAuthToken === ''
-        ? []
-        : [{ name: 'Authorization', value: `Bearer ${this.mcpAuthToken}` }],
+      headers: [{ name: 'Authorization', value: `Bearer ${sessionToken}` }],
     }]
   }
 
@@ -871,6 +945,8 @@ export class DshAcpBackend implements RuntimeBackend {
   private onProcessExit(detail: string): void {
     if (this.child === undefined) return
     this.child = undefined
+    this.toolTokens.clear()
+    this.releasePromptWaiters()
     this.initialized = false
     this.exitDetail = this.stderrBuffer.trim() === '' ? detail : `${detail}: ${this.stderrBuffer.trim()}`
     for (const [id, pending] of this.pendingRequests) {

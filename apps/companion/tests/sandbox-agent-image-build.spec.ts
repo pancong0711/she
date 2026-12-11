@@ -71,6 +71,7 @@ describe('sandbox Agent image build contract', () => {
     expect(dockerfile).toContain('COPY she-dsh-acp-start /usr/local/bin/she-dsh-acp-start')
     expect(dockerfile).toContain('ENV SHE_DSH_SIDECAR_PORT=4103')
     expect(dockerfile).toContain('ENV SHE_DSH_WORKSPACE=/workspace')
+    expect(dockerfile).toContain('ENV SHE_DSH_MAX_CONCURRENT_PROMPTS=2')
     expect(dockerfile).not.toContain('sk-')
     const shell = agentImageSmokeShell(input.recipe)
     expect(shell).toContain('test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs')

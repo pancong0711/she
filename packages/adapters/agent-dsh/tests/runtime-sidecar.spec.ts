@@ -11,6 +11,7 @@ class FakeAcpProcess extends EventEmitter {
   readonly stderr = new PassThrough()
   readonly received: Record<string, unknown>[] = []
   toolResult: string | undefined
+  toolsListDuringCreateStatus: number | undefined
 
   constructor() {
     super()
@@ -52,6 +53,17 @@ class FakeAcpProcess extends EventEmitter {
       return
     }
     if (message.method === 'session/new') {
+      const params = message.params as { mcpServers?: readonly { url?: string; headers?: readonly { name?: string; value?: string }[] }[] }
+      const mcpUrl = params.mcpServers?.[0]?.url
+      const auth = params.mcpServers?.[0]?.headers?.find(header => header.name?.toLowerCase() === 'authorization')?.value
+      if (mcpUrl !== undefined && auth !== undefined) {
+        const listed = await fetch(mcpUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: auth },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 98, method: 'tools/list' }),
+        })
+        this.toolsListDuringCreateStatus = listed.status
+      }
       this.send({ jsonrpc: '2.0', id: message.id, result: { sessionId: 'dsh-sidecar-session', configOptions: [] } })
       return
     }
@@ -66,6 +78,12 @@ class FakeAcpProcess extends EventEmitter {
           body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/list' }),
         })
         if (unauthenticated.status !== 401) throw new Error(`unauthenticated MCP request returned ${String(unauthenticated.status)}`)
+        const invalid = await fetch(mcpUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: 'Bearer invalid-token' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 100, method: 'tools/list' }),
+        })
+        if (invalid.status !== 401) throw new Error(`invalid-token MCP request returned ${String(invalid.status)}`)
         const auth = params?.mcpServers?.[0]?.headers?.find(header => header.name?.toLowerCase() === 'authorization')?.value
         const response = await fetch(mcpUrl, {
           method: 'POST',
@@ -126,6 +144,7 @@ describe('dsh runtime sidecar', () => {
       }
     }
     expect(toolRequests).toEqual(['team_context'])
+    expect(child.toolsListDuringCreateStatus).toBe(200)
     expect(child.toolResult).toContain('team-1')
     const mcpServers = (child.received.find(item => item.method === 'session/new')?.params as { mcpServers?: readonly { headers?: readonly { name?: string; value?: string }[] }[] })?.mcpServers
     expect(mcpServers?.[0]?.headers).toEqual([

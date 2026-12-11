@@ -7,9 +7,14 @@ import { SHE_TEAM_TOOL_DEFINITIONS, type SheTeamToolName } from '@she/agent-runt
 export type DshTeamToolName = SheTeamToolName
 
 export interface DshTeamMcpServerOptions {
-  readonly callTool: (toolName: DshTeamToolName, input: Readonly<Record<string, unknown>>) => Promise<unknown>
-  /** Optional bearer token required on every MCP request. */
-  readonly authToken?: string
+  /** Validate the per-session bearer token before dispatching any tool call. */
+  readonly authenticate: (sessionToken: string) => boolean
+  /** Route a tool call to the active prompt bound to this session token. */
+  readonly callTool: (
+    sessionToken: string,
+    toolName: DshTeamToolName,
+    input: Readonly<Record<string, unknown>>,
+  ) => Promise<unknown>
 }
 
 const TOOLS = SHE_TEAM_TOOL_DEFINITIONS
@@ -89,14 +94,16 @@ export class DshTeamMcpServer {
     })
   }
 
-  private authorized(request: IncomingMessage): boolean {
-    const token = this.options.authToken
-    if (token === undefined || token === '') return true
-    return request.headers.authorization === `Bearer ${token}`
+  private sessionToken(request: IncomingMessage): string | undefined {
+    const authorization = request.headers.authorization
+    if (typeof authorization !== 'string' || !authorization.startsWith('Bearer ')) return undefined
+    const token = authorization.slice('Bearer '.length).trim()
+    return token === '' || !this.options.authenticate(token) ? undefined : token
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    if (!this.authorized(request)) {
+    const sessionToken = this.sessionToken(request)
+    if (sessionToken === undefined) {
       writeJson(response, 401, { error: 'unauthorized' })
       return
     }
@@ -181,7 +188,7 @@ export class DshTeamMcpServer {
       }
       const input = isRecord(params.arguments) ? params.arguments : {}
       try {
-        const result = await this.options.callTool(name, input)
+        const result = await this.options.callTool(sessionToken, name, input)
         writeJson(response, 200, {
           jsonrpc: '2.0',
           id,
