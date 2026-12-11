@@ -1,3 +1,19 @@
+## 0.8.18-dev.5 (2026-12-11)
+
+**共享 Agent transport、PWA 版式压力门禁与构建模板统一**
+
+- 提取共享 Team MCP server，统一 dsh / Qwen / OpenCode 的 JSON-RPC、鉴权、tool call 和 `_meta` 处理；
+- 提取共享 ACP transport、event queue、concurrency limiter、permission 与 session-update 映射；
+- PWA 页面改为路由级动态加载，`TeamsPage` 和 `ChatPage` 拆出消息渲染组件；
+- PWA 全局轮询与页面刷新增加 in-flight GET 去重，避免重复 API 请求；
+- layout smoke 默认使用 mock API 大文本/长 ID 数据，并增加 renderer exception 检查；
+- 修复 Teams 长错误、Workspace 授权卡、长 sandbox pill 在窄屏下的页面级横向溢出；
+- 统一 dsh/Qwen runtime-worker 独立构建脚本与 Companion canonical Dockerfile；
+- CI 上传 PWA layout screenshots artifact；
+- Qwen `daemon-http` 标记为兼容路径并输出 deprecated warning；
+- 新增多轮审核记录与 Qwen daemon-http 维护策略文档；
+- 本地门禁：tsc ✓，vitest 170 files / 824 tests ✓，vue-tsc ✓，PWA mock layout 120/120 ✓，release hygiene ✓。
+
 ## 0.8.18-dev.4 (2026-12-11)
 
 **全项目审核、诊断去敏与发布卫生门禁**
