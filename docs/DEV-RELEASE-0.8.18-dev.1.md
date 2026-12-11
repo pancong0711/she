@@ -92,3 +92,22 @@ she-launcher.mjs
 core/core-release-manifest.json
 companion/companion-release-manifest.json
 ```
+
+## 校验值
+
+```text
+sha256 core:      5230ecc90f7b976ee17d99c4d53d09e8dd8a466a0535ae0652a07100f3c121e6  she-core-0.4.15-dev.1.tar.gz
+sha256 companion: 6bbd6ad430000887cd9ac8faa7fb2ff4885e738b2859cb523eb00f73568cdd22  she-companion-0.8.18-dev.1.tar.gz
+sha256 launcher:  ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef  she-launcher.mjs
+buildId:          20261211181006
+source commit:    169163289e8a3e5e278e00063253fac10eafc3f0
+```
+
+## 安装产物验证
+
+```text
+core bundle smoke       ✓
+install-core-bundle     ✓
+companion bundle verify ✓
+install-companion       ✓
+```
