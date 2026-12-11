@@ -1,3 +1,14 @@
+## 0.8.17-dev.2 (2026-12-11)
+
+**全项目审核修复与集中测试基线**
+
+- 修复 ApprovalGrant 多 Grant 场景下只尝试第一个候选、导致有效 Grant 被忽略的问题；
+- 修复并发审批可能突破 ApprovalGrant `maxUses` 的竞态；
+- 审批解析失败时按 approvalId 幂等释放预留的 Grant 使用次数；
+- AgentRun `outputMessageIds` 改为写入 EventStore 的真实持久事件 ID；
+- 增加 ApprovalGrant 并发/失败回滚/Grant 选择和 AgentRun 审计 ID 回归测试；
+- 本地门禁：tsc ✓，vitest 159 files / 773 tests ✓，vue-tsc ✓，vite build ✓。
+
 ## 0.8.17-dev.1 (2026-12-11)
 
 **审批/任务线 + Group 备份线全功能整合**

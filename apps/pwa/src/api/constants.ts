@@ -19,7 +19,7 @@ export const STABLE_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/core-
 export const DEV_CORE_MANIFEST_URL = 'https://pancong0711.github.io/she/dev/core-release-manifest.json'
 export const DEFAULT_CORE_MANIFEST_URL = DEV_CORE_MANIFEST_URL
 
-export const COMPANION_RELEASE_VERSION = '0.8.17-dev.1'
+export const COMPANION_RELEASE_VERSION = '0.8.17-dev.2'
 export const PWA_BUILD_VERSION = COMPANION_RELEASE_VERSION
 export const COMPANION_MIN_VERSION = '0.8.2'
 export const COMPANION_RELEASE_TAG = 'dev'

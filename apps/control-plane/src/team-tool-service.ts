@@ -754,21 +754,44 @@ export class TeamToolService {
     if (record.request.context?.delegatedByAgentId !== actor.agentId) {
       throw new TopicManagementError('conflict', 'approval was not delegated by this secretary')
     }
-    const grants = input.grantId === undefined
-      ? (await this.deps.approvalGrants.listAll()).filter(grant =>
-          grant.granteeAgentId === actor.agentId
-          && grant.teamGroupId === input.teamId
-          && grant.revokedAt === undefined
-          && grant.expiresAt > this.deps.clock.now()
-          && (grant.maxUses === undefined || (grant.usedCount ?? 0) < grant.maxUses))
-      : [await this.deps.approvalGrants.get(input.grantId)].filter((grant): grant is NonNullable<typeof grant> => grant !== undefined)
-    const grant = grants.sort((left, right) => left.grantId.localeCompare(right.grantId))[0]
-    if (grant === undefined) throw new TopicManagementError('conflict', 'no active ApprovalGrant covers this secretary and team')
-    const principal: ApprovalPrincipal = { kind: 'leader', id: actor.agentId, grantId: grant.grantId }
-    const authority = await this.deps.approvalAuthorizer.authorize({ record, actor: principal, action: 'resolve' })
-    if (!authority.allowed) {
-      throw new TopicManagementError('forbidden', `approval decision denied (${authority.code}): ${authority.reason}`)
+    const candidates = input.grantId === undefined
+      ? (await this.deps.approvalGrants.listAll())
+          .filter(grant =>
+            grant.granteeAgentId === actor.agentId
+            && grant.teamGroupId === input.teamId
+            && grant.revokedAt === undefined
+            && grant.expiresAt > this.deps.clock.now()
+            && (grant.maxUses === undefined || Math.max(grant.usedCount ?? 0, grant.usedApprovalIds?.length ?? 0) < grant.maxUses))
+          .sort((left, right) => left.grantId.localeCompare(right.grantId))
+      : [await this.deps.approvalGrants.get(input.grantId)]
+          .filter((grant): grant is NonNullable<typeof grant> => grant !== undefined)
+    if (candidates.length === 0) {
+      throw new TopicManagementError('conflict', 'no active ApprovalGrant covers this secretary and team')
     }
+
+    // A secretary can hold more than one grant. Try all active candidates in a
+    // deterministic order instead of rejecting because the first grant happens
+    // to be outside the request's tool/path/risk scope.
+    let principal: ApprovalPrincipal | undefined
+    let grantId: string | undefined
+    let denied: { readonly code: string; readonly reason: string } | undefined
+    for (const candidate of candidates) {
+      const candidatePrincipal: ApprovalPrincipal = { kind: 'leader', id: actor.agentId, grantId: candidate.grantId }
+      const authority = await this.deps.approvalAuthorizer.authorize({ record, actor: candidatePrincipal, action: 'resolve' })
+      if (authority.allowed) {
+        principal = candidatePrincipal
+        grantId = authority.grant?.grantId ?? candidate.grantId
+        break
+      }
+      denied = { code: authority.code, reason: authority.reason }
+    }
+    if (principal === undefined || grantId === undefined) {
+      throw new TopicManagementError(
+        'forbidden',
+        `approval decision denied (${denied?.code ?? 'no_grant'}): ${denied?.reason ?? 'no grant covers this approval'}`,
+      )
+    }
+
     const expectedEffect = input.decision === 'approve' ? 'approve' : 'reject'
     const option = input.optionId === undefined
       ? record.request.options.find(candidate => candidate.scope === 'once' && (candidate.effect === expectedEffect || (expectedEffect === 'reject' && candidate.effect === 'cancel')))
@@ -777,15 +800,32 @@ export class TeamToolService {
       || (expectedEffect === 'approve' ? option.effect !== 'approve' : option.effect !== 'reject' && option.effect !== 'cancel')) {
       throw new TopicManagementError('invalid_request', 'optionId is not a canonical once-scoped option for this decision')
     }
+
+    // Reserve the use before committing the decision. If resolution fails
+    // (expired/race/storage), release the reservation so failed attempts do not
+    // burn a bounded grant use.
+    const grant = await this.deps.approvalGrants.get(grantId)
+    if (grant === undefined) throw new TopicManagementError('conflict', 'selected ApprovalGrant disappeared')
     await this.deps.approvalAuthorizer.consumeGrantUse(grant, record.request.approvalId)
-    const approval = await this.deps.resolvePermissionApproval({
-      approvalId: record.request.approvalId,
-      decision: input.decision,
-      optionId: option.optionId,
-      ...(input.reason === undefined ? {} : { reason: input.reason }),
-      principal,
-    })
-    return { teamId: input.teamId, approval }
+    try {
+      const approval = await this.deps.resolvePermissionApproval({
+        approvalId: record.request.approvalId,
+        decision: input.decision,
+        optionId: option.optionId,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        principal,
+      })
+      return { teamId: input.teamId, approval }
+    } catch (error) {
+      // Release only when the decision did not commit. If the kernel resolved
+      // the approval but a later projection/reply step failed, the grant use is
+      // real and must remain charged.
+      const latest = await this.deps.approvals.get(record.request.approvalId).catch(() => undefined)
+      if (latest === undefined || latest.status === 'pending' || latest.status === 'expired' || latest.status === 'cancelled') {
+        await this.deps.approvalAuthorizer.releaseGrantUse(grantId, record.request.approvalId).catch(() => undefined)
+      }
+      throw error
+    }
   }
 
   async sendFederatedMessage(

@@ -701,6 +701,61 @@ describe('TeamToolService delegated permission approvals', () => {
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 
+  it('selects a grant that covers the request instead of stopping at an unrelated grant', async () => {
+    const { service, approvals, approvalGrants } = await setup()
+    await approvalGrants.save({
+      grantId: 'grant-a-shell-only', teamGroupId: 'team-alpha', granteeAgentId: secretary.id,
+      scope: { toolKinds: ['shell'], maxRisk: 'medium' }, expiresAt: 60_000, createdBy: 'owner', createdAt: 1_000,
+    })
+    await approvalGrants.save({
+      grantId: 'grant-z-network', teamGroupId: 'team-alpha', granteeAgentId: secretary.id,
+      scope: { toolKinds: ['network'], maxRisk: 'medium', allowNetwork: true }, expiresAt: 60_000, createdBy: 'owner', createdAt: 1_000,
+    })
+    await approvals.create({
+      ...PERMISSION_APPROVAL_FIXTURE.request,
+      approvalId: 'approval-team-permission-grant-selection',
+      risk: 'medium',
+      requestedAt: 1_000,
+      expiresAt: 60_000,
+      context: { teamGroupId: 'team-alpha', delegatedByAgentId: secretary.id },
+      payload: { ...PERMISSION_APPROVAL_FIXTURE.request.payload, agentId: workerA.id },
+    })
+
+    const decided = await service.execute('team_decide_permission', actor(secretary.id, 'tool-decide-grant-selection'), {
+      teamId: 'team-alpha',
+      approvalId: 'approval-team-permission-grant-selection',
+      decision: 'approve',
+    }) as { approval: { status: string; resolution?: { resolvedBy: { grantId?: string } } } }
+    expect(decided.approval.status).toBe('approved')
+    expect(decided.approval.resolution?.resolvedBy.grantId).toBe('grant-z-network')
+  })
+
+  it('releases a reserved grant use when approval resolution fails', async () => {
+    const { service, approvals, approvalGrants, advance } = await setup()
+    await approvalGrants.save({
+      grantId: 'grant-expiring-approval', teamGroupId: 'team-alpha', granteeAgentId: secretary.id,
+      scope: { toolKinds: ['network'], maxRisk: 'medium', allowNetwork: true }, maxUses: 2,
+      expiresAt: 120_000, createdBy: 'owner', createdAt: 1_000,
+    })
+    await approvals.create({
+      ...PERMISSION_APPROVAL_FIXTURE.request,
+      approvalId: 'approval-team-permission-expired',
+      risk: 'medium',
+      requestedAt: 1_000,
+      expiresAt: 60_000,
+      context: { teamGroupId: 'team-alpha', delegatedByAgentId: secretary.id },
+      payload: { ...PERMISSION_APPROVAL_FIXTURE.request.payload, agentId: workerA.id },
+    })
+    advance(60_001)
+
+    await expect(service.execute('team_decide_permission', actor(secretary.id, 'tool-decide-expired'), {
+      teamId: 'team-alpha',
+      approvalId: 'approval-team-permission-expired',
+      decision: 'approve',
+    })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(approvalGrants.get('grant-expiring-approval')).resolves.toMatchObject({ usedCount: 0 })
+  })
+
   it('rejects workers and approvals delegated to another secretary', async () => {
     const { service, approvals, approvalGrants } = await setup()
     await approvalGrants.save({

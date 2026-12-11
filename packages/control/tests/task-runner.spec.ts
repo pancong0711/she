@@ -221,12 +221,17 @@ describe('TaskRunner', () => {
     expect(await leases.findByTaskId(submitted.task.id)).toBeUndefined()
     const page = await events.readAfter(null)
     expect(page.events.some(item => item.event.type === 'task.agent_event')).toBe(true)
-    await expect(agentRuns.listByTask(submitted.task.id)).resolves.toMatchObject([{
+    const runs = await agentRuns.listByTask(submitted.task.id)
+    expect(runs).toMatchObject([{
       taskId: submitted.task.id,
       status: 'succeeded',
       inputMessageId: expect.any(String),
       endedAt: expect.any(Number),
     }])
+    const storedEventIds = new Set((await events.readAfter(null)).events.map(item => item.event.eventId))
+    expect(runs[0]?.outputMessageIds.length).toBeGreaterThan(0)
+    expect(runs[0]?.outputMessageIds.every(eventId => storedEventIds.has(eventId))).toBe(true)
+    expect(storedEventIds.has(runs[0]!.inputMessageId)).toBe(true)
   })
 
   it('persists structured permission-request events for control-plane handling', async () => {

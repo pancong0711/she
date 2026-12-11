@@ -1,6 +1,7 @@
 /** Server-side authorization for public approval decisions. */
 
 import type { ApprovalGrantRepository } from './approval-grant-store.js'
+import { ApprovalError } from './errors.js'
 import {
   checkLeaderApprovalGrant,
   type ApprovalGrant,
@@ -42,7 +43,26 @@ function grantUsageCount(grant: ApprovalGrant): number {
  * exact leader. Task-execution decisions remain user-owned.
  */
 export class ApprovalDecisionAuthorizer {
+  private grantMutationTail: Promise<void> = Promise.resolve()
+
   constructor(private readonly options: ApprovalDecisionAuthorizerOptions) {}
+
+  /**
+   * Serialize grant usage mutations. A caller authorizes immediately before
+   * charging, and consumeGrantUse re-reads the durable grant while holding this
+   * mutex so two concurrent decisions cannot both spend the last maxUses slot.
+   */
+  private async withGrantMutation<T>(fn: () => Promise<T>): Promise<T> {
+    const previous = this.grantMutationTail
+    let release!: () => void
+    this.grantMutationTail = new Promise(resolve => { release = resolve })
+    await previous
+    try {
+      return await fn()
+    } finally {
+      release()
+    }
+  }
 
   async authorize(input: AuthorizeApprovalDecisionInput): Promise<ApprovalDecisionAuthority> {
     const { record, actor } = input
@@ -80,18 +100,55 @@ export class ApprovalDecisionAuthorizer {
   }
 
   /**
-   * Charge a successful leader decision exactly once. Called after the approval
-   * kernel has committed its resolution, so retries do not consume extra uses.
+   * Reserve one grant use exactly once. The latest durable grant is re-read
+   * under an in-process mutex, so concurrent decisions cannot race past
+   * maxUses. Callers must release the reservation if approval resolution fails
+   * before committing.
    */
   async consumeGrantUse(grant: ApprovalGrant, approvalId: string): Promise<ApprovalGrant> {
-    const usedApprovalIds = grant.usedApprovalIds ?? []
-    if (usedApprovalIds.includes(approvalId)) return grant
-    const next: ApprovalGrant = {
-      ...grant,
-      usedCount: grantUsageCount(grant) + 1,
-      usedApprovalIds: [...usedApprovalIds, approvalId],
-    }
-    await this.options.grants.save(next)
-    return next
+    return await this.withGrantMutation(async () => {
+      const current = await this.options.grants.get(grant.grantId)
+      if (current === undefined) {
+        throw new ApprovalError('not_found', `ApprovalGrant not found: ${grant.grantId}`)
+      }
+      const usedApprovalIds = current.usedApprovalIds ?? []
+      if (usedApprovalIds.includes(approvalId)) return current
+      if (current.revokedAt !== undefined) {
+        throw new ApprovalError('forbidden', `ApprovalGrant is revoked: ${current.grantId}`)
+      }
+      if (current.expiresAt <= this.options.clock.now()) {
+        throw new ApprovalError('expired', `ApprovalGrant expired: ${current.grantId}`)
+      }
+      if (current.maxUses !== undefined && grantUsageCount(current) >= current.maxUses) {
+        throw new ApprovalError('forbidden', `ApprovalGrant use limit reached: ${current.grantId}`)
+      }
+      const next: ApprovalGrant = {
+        ...current,
+        usedCount: grantUsageCount(current) + 1,
+        usedApprovalIds: [...usedApprovalIds, approvalId],
+      }
+      await this.options.grants.save(next)
+      return next
+    })
+  }
+
+  /**
+   * Undo a reservation that was charged before a failed approval resolution.
+   * The approval id makes this idempotent and avoids releasing an unrelated use.
+   */
+  async releaseGrantUse(grantId: string, approvalId: string): Promise<ApprovalGrant | undefined> {
+    return await this.withGrantMutation(async () => {
+      const current = await this.options.grants.get(grantId)
+      if (current === undefined) return undefined
+      const usedApprovalIds = current.usedApprovalIds ?? []
+      if (!usedApprovalIds.includes(approvalId)) return current
+      const next: ApprovalGrant = {
+        ...current,
+        usedCount: Math.max(0, grantUsageCount(current) - 1),
+        usedApprovalIds: usedApprovalIds.filter(id => id !== approvalId),
+      }
+      await this.options.grants.save(next)
+      return next
+    })
   }
 }
