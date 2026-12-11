@@ -90,6 +90,14 @@ rm -f "$DEV_PUBLIC"/she-companion-*.tar.gz "$DEV_PUBLIC"/she-core-*.tar.gz "$DEV
 # local companion hosting. This does not alter the stable manifest backup.
 pnpm --filter @she/pwa build
 
+# Fail closed on accidental real credentials or developer-local absolute paths in
+# tracked release sources and generated bundle directories.
+node "$ROOT/scripts/check-release-hygiene.mjs" --root "$ROOT" --tracked \
+  "$OUT_DIR/core/she-core-$CORE_VERSION" \
+  "$OUT_DIR/companion/she-companion-$COMPANION_VERSION" \
+  "$DEV_PUBLIC"
+
+
 echo
 echo "Dev channel artifacts:"
 ls -lh "$OUT_DIR/core" "$OUT_DIR/companion" "$DEV_PUBLIC" | sed -n '1,120p'

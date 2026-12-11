@@ -9,7 +9,7 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 - 为发布、镜像构建和再分发提供可追溯的许可证与来源清单。
 
 > 本文件由 `scripts/generate-third-party-notices.mjs` 基于本地 `package.json`、`pnpm-lock.yaml` 和已安装包元数据生成。
-> 生成日期：2026-12-03。
+> 生成日期：2026-12-11。
 > 作者字段优先使用包元数据中的 `author` / `maintainers`；两者都缺失时回退到源码仓库 owner，并明确标注。
 > 这是工程归因清单，不构成法律意见。发布前仍应对许可证义务做最终法务确认。
 
@@ -25,7 +25,9 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 | she | vitest | ^4.1.0 | 4.1.12 | MIT | Anthony Fu | https://github.com/vitest-dev/vitest |
 | @she/pwa | vue | ^3.5.46 | 3.5.46 | MIT | Evan You | https://github.com/vuejs/core |
 | @she/pwa | vue-tsc | ^3.3.14 | 3.3.14 | MIT | vuejs/language-tools（仓库 owner；包元数据未声明作者） | https://github.com/vuejs/language-tools |
+| @she/agent-opencode | ws | ^8.23.0 | 8.23.1 | MIT | Einar Otto Stangvik | https://github.com/websockets/ws |
 | @she/broker | yaml | 2.8.1 | 2.8.1 | ISC | Eemeli Aro | https://github.com/eemeli/yaml |
+| @she/agent-qoder | zod | ^4.6.7 | 4.6.7 | MIT | Colin McDonnell | https://github.com/colinhacks/zod |
 
 ## 2. Sandbox recipe 安装的第三方 Agent / 服务
 
@@ -130,7 +132,9 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 | vue-tsc | 3.3.14 | MIT | vuejs/language-tools（仓库 owner；包元数据未声明作者） | https://github.com/vuejs/language-tools |
 | vue | 3.5.46 | MIT | Evan You | https://github.com/vuejs/core |
 | why-is-node-running | 2.3.0 | MIT | Mathias Buus (@mafintosh) | https://github.com/mafintosh/why-is-node-running |
+| ws | 8.23.1 | MIT | Einar Otto Stangvik | https://github.com/websockets/ws |
 | yaml | 2.8.1 | ISC | Eemeli Aro | https://github.com/eemeli/yaml |
+| zod | 4.6.7 | MIT | Colin McDonnell | https://github.com/colinhacks/zod |
 
 ## 4. 特别说明
 

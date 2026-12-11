@@ -3,7 +3,7 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Readable, Writable } from 'node:stream'
-import { RuntimeSessionStore } from '@she/agent-runtime'
+import { RuntimeSessionStore, redactSensitiveText } from '@she/agent-runtime'
 import type { RuntimeBackend, RuntimeBackendPromptContext } from '@she/agent-runtime/sidecar'
 import type {
   RuntimeCapabilities,
@@ -966,11 +966,15 @@ export class QwenCode0AcpBackend implements RuntimeBackend {
 
   private onProcessExit(detail: string): void {
     if (this.child === undefined) return
+    const sessionTokens = [...this.toolTokens.keys()]
     this.child = undefined
     this.toolTokens.clear()
     this.releasePromptWaiters()
     this.initialized = false
-    this.exitDetail = this.stderrBuffer.trim() === '' ? detail : `${detail}: ${this.stderrBuffer.trim()}`
+    this.exitDetail = redactSensitiveText(
+      this.stderrBuffer.trim() === '' ? detail : `${detail}: ${this.stderrBuffer.trim()}`,
+      sessionTokens,
+    )
     for (const [id, pending] of this.pendingRequests) {
       clearTimeout(pending.timer)
       pending.reject(Object.assign(new Error(this.exitDetail), { code: 'unavailable' }))
@@ -991,11 +995,11 @@ export class QwenCode0AcpBackend implements RuntimeBackend {
           ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'internal'].includes(record.code)
             ? record.code as SheError['code']
             : 'unavailable',
-          record.message,
+          redactSensitiveText(record.message, [...this.toolTokens.keys()]),
           { retryable: record.retryable === true },
         )
       }
     }
-    return sheError('unavailable', error instanceof Error ? error.message : String(error), { retryable: true })
+    return sheError('unavailable', redactSensitiveText(error instanceof Error ? error.message : String(error), [...this.toolTokens.keys()]), { retryable: true })
   }
 }

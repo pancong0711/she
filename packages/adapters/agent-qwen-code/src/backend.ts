@@ -1,6 +1,6 @@
 /** Qwen Code 0.x daemon backend implementing the shared SHE Agent Runtime backend contract. */
 
-import { RuntimeSessionStore } from '@she/agent-runtime'
+import { RuntimeSessionStore, redactSensitiveText } from '@she/agent-runtime'
 import type { RuntimeBackend, RuntimeBackendPromptContext } from '@she/agent-runtime/sidecar'
 import type {
   RuntimeCapabilities,
@@ -295,7 +295,7 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
         ok: false,
         adapterId: 'qwen-code-0',
         protocolVersion: SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
-        detail: error instanceof Error ? error.message : String(error),
+        detail: redactSensitiveText(error instanceof Error ? error.message : String(error), this.mcpAuthToken === undefined ? [] : [this.mcpAuthToken]),
         checkedAt: this.now(),
       }
     }
@@ -723,11 +723,11 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
           ['invalid_request', 'not_found', 'conflict', 'unauthorized', 'forbidden', 'unavailable', 'timeout', 'cancelled', 'protocol_mismatch', 'capability_missing', 'cursor_expired', 'internal'].includes(record.code)
             ? record.code as SheError['code']
             : 'unavailable',
-          record.message,
+          redactSensitiveText(record.message, this.mcpAuthToken === undefined ? [] : [this.mcpAuthToken]),
           { retryable: record.retryable === true },
         )
       }
     }
-    return sheError('unavailable', error instanceof Error ? error.message : String(error), { retryable: true })
+    return sheError('unavailable', redactSensitiveText(error instanceof Error ? error.message : String(error), this.mcpAuthToken === undefined ? [] : [this.mcpAuthToken]), { retryable: true })
   }
 }

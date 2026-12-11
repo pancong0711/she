@@ -35,6 +35,7 @@
     "e2e:opencode-interaction": "node scripts/e2e-opencode-interaction.mjs",
     "notices:generate": "node scripts/generate-third-party-notices.mjs",
     "notices:check": "node scripts/generate-third-party-notices.mjs --check",
+    "security:check": "node scripts/check-release-hygiene.mjs --tracked",
     "qoder:worker-image": "bash scripts/build-qoder-worker-image.sh",
     "qwen0:worker-image": "bash scripts/build-qwen-code0-worker-image.sh",
     "dsh:worker-image": "bash scripts/build-dsh-worker-image.sh",
