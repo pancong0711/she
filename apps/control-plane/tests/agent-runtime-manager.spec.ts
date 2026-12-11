@@ -359,10 +359,10 @@ describe('AgentRuntimeManager', () => {
     expect(diagnostics).toMatchObject({
       credentialAvailable: true,
       models: [],
-      info: { adapter: 'dsh', runtime: 'command', sessionResume: false, version: '0.2.2-rc.5' },
+      info: { adapter: 'dsh', runtime: 'command', sessionResume: false, teamTools: 'prompt-context-only', version: '0.2.2-rc.5' },
     })
     expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
-      ['credential', 'ok'], ['enabled', 'ok'], ['runtime', 'ok'], ['models', 'warn'], ['configured_model', 'warn'],
+      ['credential', 'ok'], ['enabled', 'ok'], ['runtime', 'ok'], ['team-tools', 'warn'], ['models', 'warn'], ['configured_model', 'warn'],
     ])
   })
 

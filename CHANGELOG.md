@@ -1,3 +1,18 @@
+## 0.8.18-dev.1 (2026-12-11)
+
+**dsh ACP 优先、Team 命令与 Gateway Session 接口**
+
+- `/help` 改为按功能分类，并为每条命令生成独立文本块，修复钉钉文本降级吞换行；
+- 新增 `/agent` / `/model agent` 无参数 TeamGroup 成员与模型列表，同时保留原有 Agent 切换和跨 Agent 模型设置语义；
+- 新增 `/session`、`/session new`、`/new`、`/session use`、`/session resume`，通过 ConversationRouteService 更新当前会话 active session；
+- `/submit` 接入共享 TaskSubmissionService，与普通消息统一复用 session；
+- TaskRunner 支持只读 TeamGroup prompt context，不污染用户消息与 transcript；
+- dsh-web runtime 诊断显式标记 host-mediated Team MCP 不可用；
+- 新增 dsh ACP sidecar PWA recipe，推荐顺序调整为 OpenCode → dsh ACP → Qwen Code 0；
+- dsh model-proxy 配置增加 `acp` profile，真实 provider key 留在宿主；
+- 新增 dsh-acp runtime-worker sidecar 资产构建与 launcher；
+- 本地门禁：tsc ✓，vitest 161 files / 789 tests ✓，vue-tsc ✓。
+
 ## 0.8.17-dev.6 (2026-12-11)
 
 **ApprovalGrant shell 网络范围加固**

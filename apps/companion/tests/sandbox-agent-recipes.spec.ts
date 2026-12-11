@@ -5,7 +5,7 @@ import { SANDBOX_AGENT_RECIPES, sandboxAgentRecipeCatalog } from '../sandbox-age
 
 describe('sandbox agent recipes', () => {
   it('provides pinned recipes for the supported agents', () => {
-    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'dsh-web', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'qwen-code-0', 'zcode'])
+    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'dsh-acp', 'dsh-web', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'qwen-code-0', 'zcode'])
     for (const item of SANDBOX_AGENT_RECIPES) {
       expect(item.packageName).not.toContain('latest')
       expect(item.version).toMatch(/^\d+\.\d+\.\d+/)
@@ -37,6 +37,13 @@ describe('sandbox agent recipes', () => {
       runtime: { kind: 'dsh', mode: 'command' },
       modelProxySupport: { mode: 'managed-config' },
     })
+    expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-acp')).toMatchObject({
+      capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
+      runtime: { kind: 'dsh', mode: 'http', containerPort: 4103, healthPath: '/v1/health', command: ['she-dsh-acp-start'] },
+      imageBuildMode: 'runtime-worker',
+      imageBuildBaseImage: 'node:24-bookworm',
+      modelProxySupport: { mode: 'managed-config' },
+    })
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-web')).toMatchObject({
       capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
       runtime: { kind: 'dsh', mode: 'http', containerPort: 4096, healthPath: '/api/v1/system/status' },
@@ -63,12 +70,12 @@ describe('sandbox agent recipes', () => {
       modelProxySupport: { mode: 'managed-config' },
     })
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'zcode')?.runtimeStatus).toBe('bridge-only')
-    expect(SANDBOX_AGENT_RECIPES.slice(0, 4).map(item => item.id)).toEqual(['opencode', 'dsh', 'dsh-web', 'qwen-code-0'])
+    expect(sandboxAgentRecipeCatalog().slice(0, 3).map(item => item.id)).toEqual(['opencode', 'dsh-acp', 'qwen-code-0'])
   })
 
   it('only exposes immutable catalog data', () => {
     const catalog = sandboxAgentRecipeCatalog()
-    expect(catalog).toHaveLength(9)
+    expect(catalog).toHaveLength(10)
     expect(catalog.find(item => item.id === 'opencode')?.knownVersions).toContain('2.4.2')
     expect(JSON.stringify(catalog)).not.toContain('password')
   })

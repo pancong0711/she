@@ -65,6 +65,11 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   /** Called after a terminal task report is durable; failures must not change task state. */
   readonly onTaskTerminal?: (task: Task) => Promise<void>
   /**
+   * Optional host-authored context prepended to the agent prompt. It is not
+   * written into the user message/transcript, so task requests stay unchanged.
+   */
+  readonly promptContextForTask?: (task: Task, agentId: string) => Promise<string | undefined>
+  /**
    * Called for adapter-originated permission events. The control-plane supplies
    * task/topic/session context, creates the approval and optionally replies to
    * the runtime. Failures fail the task closed.
@@ -236,7 +241,13 @@ export class TaskRunner {
         timer.unref()
 
         try {
-          const outcome = await this.consumePrompt(running.task, agentTurnId, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal, runtime.model)
+          const promptContext = this.deps.promptContextForTask === undefined
+            ? undefined
+            : await this.deps.promptContextForTask(running.task, agentTurnId).catch(() => undefined)
+          const promptText = promptContext === undefined || promptContext.trim() === ''
+            ? requestText
+            : `${promptContext.trim()}\n\n${requestText}`
+          const outcome = await this.consumePrompt(running.task, agentTurnId, runtime.agent, agentSession, promptText, input.promptMetadata, taskSignal, runtime.model)
           agentEvents = outcome.events
           agentOutputMessageIds = outcome.outputEventIds
           if (outcome.report !== undefined && outcome.report.reportKind !== 'progress') {

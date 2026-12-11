@@ -11,7 +11,7 @@ import {
 } from '@she/control'
 import type { GatewayCommandInvocation, GatewayMessageEvent } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
-import { SheCommandService, resolveControlPlaneConfig } from '@she/control-plane'
+import { SheCommandService, resolveControlPlaneConfig, type SheCommandServiceDeps } from '@she/control-plane'
 
 function createCommand(text: string, requestId = 'req-1'): GatewayCommandInvocation {
   return {
@@ -33,7 +33,10 @@ function createMessage(text: string, requestId = 'req-message', conversationId =
   }
 }
 
-function createService(groupBackup?: import('../src/command-service.js').GroupBackupCommandHandlers) {
+function createService(
+  groupBackup?: import('../src/command-service.js').GroupBackupCommandHandlers,
+  overrides: Partial<Pick<SheCommandServiceDeps, 'resolveTeamAgentGroups' | 'submitCommand' | 'agentSessions'>> = {},
+) {
   const clock = new SystemClock()
   const events = new InMemoryEventStore()
   const tasks = new InMemoryTaskRepository()
@@ -46,15 +49,32 @@ function createService(groupBackup?: import('../src/command-service.js').GroupBa
     requests: new InMemoryTaskRequestStore(),
     events,
   })
-  return { service: new SheCommandService({ commands, tasks, events, clock, ...(groupBackup === undefined ? {} : { groupBackup }) }), tasks }
+  return { service: new SheCommandService({ commands, tasks, events, clock, ...(groupBackup === undefined ? {} : { groupBackup }), ...overrides }), tasks }
 }
 
 describe('SheCommandService', () => {
-  it('returns a help card and handles direct as well as legacy commands', async () => {
+  it('returns a categorized help card with one command per block', async () => {
     const { service } = createService()
     const help = await service.command(createCommand('/help'))
     expect(help.accepted).toBe(true)
-    expect(help.commandResult?.renderIntents[0]?.kind).toBe('card')
+    const helpIntent = help.commandResult?.renderIntents[0]
+    if (helpIntent?.kind !== 'card') throw new Error('help card expected')
+    expect(helpIntent.title).toBe('SHE help')
+    const texts = helpIntent.blocks.filter(block => block.type === 'text').map(block => block.text)
+    expect(texts).toContain('Available commands, grouped by purpose.')
+    expect(texts).toEqual(expect.arrayContaining([
+      '**Tasks**',
+      '`/agent` — list agents in the current TeamGroup',
+      '`/model agent` — list TeamGroup agents and their current models',
+      '**Sessions**',
+      '`/session` — list sessions for this conversation and Agent',
+      '`/session new` — create a new session and make it active',
+      '**Team backup**',
+      '`/backup preview <groupId>` — preview group workspace backup scope',
+      '**General**',
+      '`/help` — show this command list',
+    ]))
+    expect(helpIntent.blocks.every(block => block.type === 'text')).toBe(true)
     const legacy = await service.command(createCommand('/she help'))
     expect(legacy.accepted).toBe(true)
     const unknown = await service.command(createCommand('/nope'))
@@ -314,6 +334,115 @@ describe('SheCommandService', () => {
     const changed = await withModels.command(createCommand('/model agent agent-b openai/gpt-b', 'req-agent-model-set'))
     expect(changed.accepted).toBe(true)
     expect(selected).toEqual([{ agentId: 'agent-b', providerId: 'openai', modelId: 'gpt-b' }])
+  })
+
+  it('lists TeamGroup agents and their models through /agent and /model agent', async () => {
+    const { service } = createService(undefined, {
+      resolveTeamAgentGroups: async () => ([{
+        groupId: 'team-alpha',
+        name: 'Team Alpha',
+        topicId: 'topic-alpha',
+        members: [
+          {
+            agentId: 'secretary-a',
+            displayName: 'Secretary A',
+            role: 'secretary',
+            enabled: true,
+            model: { providerId: 'proxy-openai', modelId: 'gpt-5.1', effort: 'high' },
+          },
+          { agentId: 'worker-a', displayName: 'Worker A', role: 'worker', enabled: true },
+        ],
+      }]),
+    })
+    const agents = await service.command(createCommand('/agent'))
+    const agentIntent = agents.commandResult?.renderIntents[0]
+    if (agentIntent?.kind !== 'card') throw new Error('agent card expected')
+    expect(agentIntent.title).toBe('SHE agents')
+    expect(agentIntent.blocks.filter(block => block.type === 'text').map(block => block.text)).toEqual([
+      '**Team Alpha** · `team-alpha` · topic `topic-alpha`',
+      '`secretary-a` · Secretary A · secretary',
+      '`worker-a` · Worker A · worker',
+    ])
+
+    const models = await service.command(createCommand('/model agent'))
+    const modelIntent = models.commandResult?.renderIntents[0]
+    if (modelIntent?.kind !== 'card') throw new Error('agent model card expected')
+    expect(modelIntent.title).toBe('SHE agent models')
+    expect(modelIntent.blocks.filter(block => block.type === 'text').map(block => block.text)).toEqual([
+      '**Team Alpha** · `team-alpha` · topic `topic-alpha`',
+      '`secretary-a` · Secretary A · secretary · model `proxy-openai/gpt-5.1 · high`',
+      '`worker-a` · Worker A · worker · model not configured',
+    ])
+  })
+
+  it('lists, creates, selects and resumes gateway sessions', async () => {
+    const calls: string[] = []
+    const session = (sessionId: string, state: string, preferred = false) => ({
+      sessionId,
+      topicId: 'topic-alpha',
+      agentId: 'secretary-a',
+      state,
+      updatedAt: 1_700_000_000_000,
+      preferred,
+    })
+    const { service } = createService(undefined, {
+      agentSessions: {
+        list: async () => {
+          calls.push('list')
+          return {
+            topicId: 'topic-alpha',
+            agentId: 'secretary-a',
+            preferredSessionId: 'session-1',
+            sessions: [session('session-1', 'idle', true), session('session-2', 'closed')],
+          }
+        },
+        create: async () => {
+          calls.push('create')
+          return session('session-3', 'starting', true)
+        },
+        use: async (_command, sessionId) => {
+          calls.push(`use:${sessionId}`)
+          return session(sessionId, 'idle', true)
+        },
+        resume: async (_command, sessionId) => {
+          calls.push(`resume:${sessionId}`)
+          return session(sessionId, 'idle', true)
+        },
+      },
+    })
+    const listed = await service.command(createCommand('/session'))
+    const listedIntent = listed.commandResult?.renderIntents[0]
+    if (listedIntent?.kind !== 'card') throw new Error('session card expected')
+    expect(listedIntent.title).toBe('SHE sessions')
+    expect(listedIntent.blocks.filter(block => block.type === 'text').map(block => block.text)).toEqual([
+      '**Sessions**',
+      '✓ `session-1` · idle · 2023-11-14T22:13:20.000Z',
+      '• `session-2` · closed · 2023-11-14T22:13:20.000Z',
+    ])
+    const created = await service.command(createCommand('/session new'))
+    const used = await service.command(createCommand('/session use session-1'))
+    const resumed = await service.command(createCommand('/session resume session-2'))
+    expect(created.accepted).toBe(true)
+    expect(used.accepted).toBe(true)
+    expect(resumed.accepted).toBe(true)
+    expect(calls).toEqual(['list', 'create', 'use:session-1', 'resume:session-2'])
+  })
+
+  it('routes /submit through the shared task submitter so it can reuse a session', async () => {
+    const seen: Array<{ agentId?: string; request: string; sessionMode?: string }> = []
+    const { service } = createService(undefined, {
+      submitCommand: async (_command, route, request) => {
+        seen.push({
+          ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+          request,
+          sessionMode: 'reuse',
+        })
+        return { taskId: 'task-routed', topicId: 'topic-routed' }
+      },
+    })
+    const submitted = await service.command(createCommand('/submit implement feature'))
+    expect(submitted).toMatchObject({ accepted: true, taskId: 'task-routed', topicId: 'topic-routed' })
+    expect(seen).toEqual([{ request: 'implement feature', sessionMode: 'reuse' }])
   })
 
   it('accepts ordinary messages, deduplicates idempotency keys and routes conversations to topics', async () => {

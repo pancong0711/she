@@ -135,9 +135,45 @@ export const SANDBOX_AGENT_RECIPES = [
     exampleCommand: 'opencode --version',
   }),
   recipe({
+    id: 'dsh-acp',
+    label: 'dsh ACP sidecar（Secretary/Worker 推荐）',
+    description: 'DeepSeek Harness + SHE ACP runtime sidecar：长驻 session、流式 prompt、cancel/resume、模型发现、Team MCP 和宿主 model-proxy。',
+    packageName: '@deepseek-ai/dsh',
+    version: '0.2.2-rc.5',
+    binary: 'dsh',
+    image: 'she-dsh-acp-worker:0.1.0',
+    networkMode: 'egress',
+    requirements: ['Node.js >= 24.9', '可用 npm registry（构建 worker 镜像时）', 'model-proxy 模式需使用预装 ACP sidecar 的 worker 镜像'],
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
+    allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
+    notes: [
+      '这是 SHE runtime sidecar，不是 dsh-web-service；SHE 通过 UDS/HTTP runtime 协议驱动 dsh ACP。',
+      '长驻 dsh --profile acp 支持 session create/resume/close、prompt stream、cancel、permission、model discovery 和 Team MCP。',
+      'Team MCP 工具包括 team_context、team_list_members、team_send_message、team_delegate_task 等。',
+      'model-proxy 模式会写入 headless/web/acp profile 的非 secret she-proxy provider，真实 API key 留在宿主。',
+      '当前 sidecar 同一时间只执行一个 active prompt，适合 SHE 当前按 Agent 串行的 turn 模型。',
+    ],
+    capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
+    knownVersions: ['0.2.2-rc.5'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Merges dsh headless/web/acp cordis.patch.yml with provider she-proxy; the sandbox contains only the model-proxy placeholder, not the provider key.' },
+    smokeArgs: ['--version'],
+    runtime: {
+      kind: 'dsh',
+      mode: 'http',
+      containerPort: 4103,
+      healthPath: '/v1/health',
+      command: ['she-dsh-acp-start'],
+    },
+    imageBuildMode: 'runtime-worker',
+    imageBuildBaseImage: 'node:24-bookworm',
+    imageBuildNetwork: ['npm registry'],
+    timeoutMs: 900_000,
+    exampleCommand: 'dsh --version',
+  }),
+  recipe({
     id: 'dsh',
-    label: 'dsh',
-    description: 'DeepSeek Harness CLI；需要 Node.js >= 24.9。',
+    label: 'dsh（headless command 兼容）',
+    description: 'DeepSeek Harness CLI headless one-shot；仅保留给旧的 command runtime 兼容。',
     packageName: '@deepseek-ai/dsh',
     version: '0.2.2-rc.5',
     binary: 'dsh',
@@ -162,7 +198,7 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
   recipe({
     id: 'dsh-web',
-    label: 'dsh + Web Service（Secretary/Worker 推荐）',
+    label: 'dsh + Web Service（外部 Web API 兼容）',
     description: 'DeepSeek Harness CLI 与 dsh-web-service 同装：sandbox 创建时安装 dsh、pnpm 和 dsh-web-service，并启动 dsh web + /api/v1 REST/SSE 服务。',
     packageName: '@deepseek-ai/dsh',
     version: '0.2.2-rc.5',
@@ -171,7 +207,8 @@ export const SANDBOX_AGENT_RECIPES = [
     recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
     allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
     notes: [
-      '推荐用于 secretary/worker：dsh 的 session/prompt/event/cancel 通过 dsh-web-service 暴露为 REST + SSE。',
+      '保留用于需要 dsh-web-service REST/OpenAI 兼容面或外部客户端的场景。',
+      'SHE Agent runtime 推荐使用 dsh ACP sidecar；dsh-web 当前没有 host-mediated Team MCP。',
       '安装时会同时安装 pnpm@11.22.0，并执行 dsh plugin --profile web add dsh-web-service@0.8.1。',
       'dsh-web-service 是社区插件；固定版本便于审计和回滚。',
       'SHE model-proxy 模式会同时写 headless 和 web profile 的 cordis.patch.yml；真实 API key 不进入 sandbox。',
@@ -327,7 +364,13 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
 ]
 
-export function sandboxAgentRecipeCatalog() {  return SANDBOX_AGENT_RECIPES.map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, runtimeStatus, capabilities, knownVersions, install, verify, bootstrap, smoke, modelProxySupport, imageBuildNetwork, imageBuildWarning, imageBuildMode, imageBuildBaseImage, runtime, exampleCommand }) => ({
+const RECOMMENDED_AGENT_ORDER = ['opencode', 'dsh-acp', 'qwen-code-0']
+
+export function sandboxAgentRecipeCatalog() {
+  const rank = new Map(RECOMMENDED_AGENT_ORDER.map((id, index) => [id, index]))
+  return [...SANDBOX_AGENT_RECIPES]
+    .sort((left, right) => (rank.get(left.id) ?? 100) - (rank.get(right.id) ?? 100))
+    .map(({ schema, id, label, description, packageName, version, binary, image, networkMode, requirements, notes, runtimeStatus, capabilities, knownVersions, install, verify, bootstrap, smoke, modelProxySupport, imageBuildNetwork, imageBuildWarning, imageBuildMode, imageBuildBaseImage, runtime, exampleCommand }) => ({
     schema,
     id,
     label,

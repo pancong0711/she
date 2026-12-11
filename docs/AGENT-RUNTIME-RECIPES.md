@@ -99,10 +99,11 @@ Sandbox 表单可选择以下固定版本 recipe：
 
 | Agent | npm 包 | 固定版本 | binary | SHE 能力 |
 |---|---|---|---|---|
-| OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | Chat/Task routable + model discovery + session resume |
-| dsh | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（headless one-shot；无原生 session resume） |
-| **dsh + Web Service（Secretary/Worker 推荐）** | `@deepseek-ai/dsh` + `dsh-web-service@0.8.1` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（HTTP + SSE；cancel/resume/model discovery；创建时同装 pnpm 与 web profile） |
+| OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | Chat/Task routable + model discovery + session resume + Team MCP |
+| **dsh ACP sidecar（Secretary/Worker 推荐）** | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（ACP runtime sidecar；HTTP/UDS + SSE；cancel/resume/model discovery；Team MCP；model-proxy） |
 | **Qwen Code 0（sidecar / Team MCP）** | `@qwen-code/qwen-code` | `0.29.5` | `qwen` | Chat/Task routable（runtime sidecar；model discovery/session resume/cancel；Team MCP `tool_search`/`tool_call` bridge） |
+| dsh headless command | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（one-shot；无原生 session resume；无 host Team MCP） |
+| dsh + Web Service（外部 API 兼容） | `@deepseek-ai/dsh` + `dsh-web-service@0.8.1` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（REST/SSE；cancel/resume/model discovery；当前无 host-mediated Team MCP） |
 | Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
 | Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
 | Kimi Code | `@moonshot-ai/kimi-code` | `2.8.1` | `kimi` | install-only |
@@ -110,7 +111,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 | ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
 
 > `install-only` 表示只完成 npm 安装与二进制验证，**不等于**进入 SHE Agent Registry。
-> 目前 OpenCode、Qwen Code 0 sidecar 和 `dsh + Web Service` 使用 HTTP runtime；旧 Qwen Code command runtime 使用 broker exec（headless stream-json + session resume）；dsh 保留 command runtime（headless one-shot）。PWA 中已验证的 OpenCode、dsh、dsh-web recipe 排在前面，Qwen Code 0 紧随其后；Qwen Code 1.0 preview 尚未接入。其他 agent 的 Chat/Task adapter 仍需单独实现。
+> SHE 推荐的 runtime 顺序是 **OpenCode → dsh ACP sidecar → Qwen Code 0**。三者都使用 Host-mediated Team MCP；dsh ACP 通过长驻 `dsh --profile acp` + SHE runtime sidecar 提供 session/prompt/cancel/resume/model discovery，并通过 model-proxy 把真实 API key 留在宿主。旧 dsh command 与 dsh-web-service 继续保留用于兼容/外部 Web API 场景。Qwen Code 1.0 preview 尚未接入。
 
 安装命令只在容器内执行，并写入可写 bind mount：
 
@@ -266,9 +267,13 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 - [x] Qwen Code command-mode AgentRuntimeDriver（headless stream-json / --session-id / --resume）；
 - [ ] Qwen Code model discovery 和 auth 配置向导；
 - [x] dsh command-mode AgentRuntimeDriver（headless one-shot）；
-- [x] dsh-web-service HTTP/SSE runtime（Sandbox 创建时同装 dsh + pnpm + dsh-web-service；secretary/worker 推荐）；
+- [x] dsh-web-service HTTP/SSE runtime（Sandbox 创建时同装 dsh + pnpm + dsh-web-service；外部 Web API 兼容）；
 - [x] sandbox 内 dsh web + UDS tunnel + model-proxy 的假 upstream E2E 闭环；
-- [ ] dsh SDK/ACP 持久 stdio transport 与更多交互能力；
+- [x] dsh ACP sidecar runtime（长驻 stdio ACP、session/resume/cancel/model discovery、Team MCP、UDS tunnel）;
+- [x] broker 为 dsh `headless/web/acp` 三个 profile 写入 model-proxy provider；
+- [x] PWA recipe：dsh ACP sidecar runtime-worker 镜像与 sidecar 资产构建；
+- [ ] DingTalk/Feishu → dsh ACP Secretary → `team_delegate_task` 的真实端到端验收；
+- [ ] dsh ACP 更多交互类型（当前 permission interaction）；
 - [ ] Hermes ACP process transport；
 - [ ] Kimi Code / ZCode AgentRuntimeDriver；
 - [ ] 新增 recipe 不需要修改 broker 核心逻辑；

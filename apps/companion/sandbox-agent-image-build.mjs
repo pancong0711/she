@@ -24,6 +24,13 @@ printf 'Qwen daemon failed to become healthy\\n' >&2
 exit 1
 `
 
+const DSH_ACP_START_SCRIPT = `#!/bin/sh
+set -eu
+export HOME="\${HOME:-/home/agent}"
+export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
+exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs
+`
+
 /**
  * Runtime-worker recipes are not plain npm package installs: the image must
  * contain the reviewed SHE runtime sidecar next to the upstream daemon.
@@ -32,6 +39,7 @@ export function runtimeWorkerSpec(recipe) {
   if (recipe?.imageBuildMode !== 'runtime-worker') return undefined
   if (recipe.id === 'qwen-code-0') {
     return {
+      runtimeDir: '/opt/she/qwen-code0',
       sidecarAsset: 'qwen-code0-sidecar.mjs',
       sidecarDestination: '/opt/she/qwen-code0/qwen-code0-sidecar.mjs',
       startScriptName: 'she-qwen-code0-start',
@@ -46,6 +54,26 @@ export function runtimeWorkerSpec(recipe) {
       runtimeChecks: [
         'test -f /opt/she/qwen-code0/qwen-code0-sidecar.mjs',
         'test -x /usr/local/bin/she-qwen-code0-start',
+      ],
+    }
+  }
+  if (recipe.id === 'dsh-acp') {
+    return {
+      runtimeDir: '/opt/she/dsh-acp',
+      sidecarAsset: 'dsh-acp-sidecar.mjs',
+      sidecarDestination: '/opt/she/dsh-acp/dsh-acp-sidecar.mjs',
+      startScriptName: 'she-dsh-acp-start',
+      startScriptDestination: '/usr/local/bin/she-dsh-acp-start',
+      startScript: DSH_ACP_START_SCRIPT,
+      runtimeEnvironment: [
+        'ENV HOME=/home/agent',
+        'ENV SHE_DSH_SIDECAR_HOST=0.0.0.0',
+        'ENV SHE_DSH_SIDECAR_PORT=4103',
+        'ENV SHE_DSH_WORKSPACE=/workspace',
+      ],
+      runtimeChecks: [
+        'test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs',
+        'test -x /usr/local/bin/she-dsh-acp-start',
       ],
     }
   }
@@ -172,7 +200,7 @@ function runtimeWorkerDockerfile(recipe, baseImage) {
     'ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin',
     `ENV NPM_CONFIG_PREFIX=/opt/she/agents/${recipe.id}/${recipe.version}`,
     'ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/',
-    `RUN mkdir -p /opt/she/agents/${recipe.id}/${recipe.version} /opt/she/qwen-code0 /usr/local/bin /home/agent /cache/npm`,
+    `RUN mkdir -p /opt/she/agents/${recipe.id}/${recipe.version} ${spec.runtimeDir} /usr/local/bin /home/agent /cache/npm`,
     'COPY she-agent-install.sh /tmp/she-agent-install.sh',
     'RUN sh /tmp/she-agent-install.sh && rm -f /tmp/she-agent-install.sh',
     `COPY ${spec.sidecarAsset} ${spec.sidecarDestination}`,

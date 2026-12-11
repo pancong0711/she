@@ -737,10 +737,11 @@ function mergeDshPatch(source: string, routes: readonly ResolvedAgentModelRoute[
 }
 
 async function configureDsh(input: AgentModelProxyConfigInput, models: readonly string[]): Promise<SandboxModelProxyAgentConfigView> {
-  // dsh one-shot uses the headless profile; dsh-web-service uses the web
-  // profile. Write the same managed provider patch to both so a sandbox can
-  // move between command and HTTP runtimes without exposing provider secrets.
-  const profiles = ['headless', 'web'] as const
+  // dsh one-shot uses the headless profile, dsh-web-service uses the web
+  // profile and the SHE ACP sidecar uses the acp profile. Write the same
+  // managed provider patch to all of them so a sandbox can move between
+  // command, HTTP and ACP runtimes without exposing provider secrets.
+  const profiles = ['headless', 'web', 'acp'] as const
   const paths = profiles.map(profile => join(input.homeRoot, '.dsh', 'profiles', profile, 'cordis.patch.yml'))
   const current: { readonly exists: boolean; readonly text?: string }[] = []
   try {
