@@ -81,7 +81,9 @@ exports: ./lib/*
 3. 重新生成 `SHA256SUMS-feishu4dsh-<version>.txt`，使用相对文件名；
 4. 提供 archive SHA-256；
 5. 保持 `compatibility.json` 的 client/protocol pin 与实际 tarball 一致；
-6. 发布后通知 SHE 做 clean install 与审批/事件流回归。
+6. 审批卡片只渲染 `permissionApprovalCardView()` / `redactSensitiveText()` 的展示字段，
+   不要把原始 `payload.action.command/path` 写入卡片或日志；
+7. 发布后通知 SHE 做 clean install 与审批/事件流回归。
 
 ## 4. SHE 侧当前处理
 

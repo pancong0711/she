@@ -139,6 +139,13 @@ Leader 持有 `allowNetwork: false` 的 shell Grant 时，仍可能批准 `curl`
 
 ## 4. 剩余风险与建议
 
+### MEDIUM：connector 必须使用脱敏后的 approval card view
+
+`AnyApprovalView` 中保留原始 permission action 供审批域审计，但 connector 不应直接把
+`payload.action.command/path` 渲染到 Feishu/DingTalk 卡片或日志。connector 侧必须使用
+`permissionApprovalCardView()` / `redactSensitiveText()` 的展示字段，或执行等价脱敏。
+这是跨仓库渲染边界，需在 feishu4dsh 回归中显式验证。
+
 ### LOW：静态 bearer token 使用普通字符串比较
 
 UDS `0600` 已限制同用户访问；若未来增加 TCP/TLS，应改为 timing-safe 比较并校验 peer credential。
