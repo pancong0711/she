@@ -207,6 +207,10 @@ packages/
   gateway-sdk/    # channel adapter 契约
   agent-sdk/      # agent runtime adapter 契约
   sandbox-sdk/    # sandbox provider 契约
+  agent-runtime/  # 通用 Agent Runtime WebService/sidecar 契约与 client
+  approval/       # Approval Kernel、policy、grant、signed actor
+  backup/         # Group Backup 快照、加密、上传、恢复
+  baidu-pcs/      # 百度网盘 PCS/OAuth/remote-root 客户端
   client/         # 供 feishu4dsh/CLI 使用的公开客户端
   control/        # 控制面用例、队列、调度和 worker
   store-sqlite/   # SQLite repository、migration、UnitOfWork
@@ -217,6 +221,7 @@ packages/
     agent-opencode/
     agent-qwen-code/
     agent-dsh/
+    agent-qoder/
     sandbox-docker/
 apps/
   control-plane/  # control daemon
@@ -233,7 +238,7 @@ pnpm typecheck
 pnpm test
 ```
 
-当前 dev 通道：Companion `0.8.15-dev.1` / Core `0.4.12-dev.1`；M0–M3 基线、M4 SHE 侧契约、M6 PWA 控制台与 M7 分层更新已完成主要闭环。PWA 已覆盖 Topic/Task/Chat/Agent/Schedule/Sandbox/Workspace/Model Access/Packages/Install & Doctor；Broker 支持 rootless Docker lifecycle、host mount 授权、model-proxy internal network、Agent HTTP UDS tunnel、容器 recreate、egress→model-proxy conversion 与 Agent image identity pin。OpenCode/Qwen/dsh 已有 sandbox runtime driver 和真实 Docker smoke；OS keychain、浏览器 E2E、Windows/macOS Docker Desktop 验收仍待推进。
+当前 dev 通道：Companion `0.8.17-dev.4` / Core `0.4.14-dev.4`；M0–M3 基线、M4 SHE 侧契约、M6 PWA 控制台与 M7 分层更新已完成主要闭环。PWA 已覆盖 Topic/Task/Chat/Agent/Schedule/Sandbox/Workspace/Model Access/Packages/Install & Doctor；Broker 支持 rootless Docker lifecycle、host mount 授权、model-proxy internal network、Agent HTTP UDS tunnel、容器 recreate、egress→model-proxy conversion 与 Agent image identity pin。OpenCode/Qwen/dsh 已有 sandbox runtime driver 和真实 Docker smoke；feishu4dsh connector 暂固定为已审核的 0.26.3，待上游修复 0.27.2 发布物后升级；OS keychain、浏览器 E2E、Windows/macOS Docker Desktop 验收仍待推进。
 
 ## PWA 本地控制台
 
