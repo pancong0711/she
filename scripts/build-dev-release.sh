@@ -30,6 +30,7 @@ if ! [[ "$BUILD_ID" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
+node "$ROOT/scripts/check-version-consistency.mjs"
 COMPANION_VERSION="$(node -e "process.stdout.write(require('$ROOT/apps/companion/package.json').version)")"
 CORE_VERSION="$(node -e "process.stdout.write(require('$ROOT/apps/control-plane/package.json').version)")"
 mkdir -p "$OUT_DIR/core" "$OUT_DIR/companion"

@@ -24,6 +24,10 @@
     "./conformance": {
       "types": "./dist/conformance.d.ts",
       "import": "./dist/conformance.js"
+    },
+    "./team-mcp-server": {
+      "types": "./dist/team-mcp-server.d.ts",
+      "import": "./dist/team-mcp-server.js"
     }
   },
   "files": [

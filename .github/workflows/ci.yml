@@ -37,6 +37,9 @@ jobs:
       - name: Release hygiene
         run: pnpm security:check
 
+      - name: Version consistency
+        run: pnpm release:check-versions
+
       - name: Typecheck
         run: pnpm typecheck
 

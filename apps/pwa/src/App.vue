@@ -1,26 +1,29 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import HelpPanel from './components/HelpPanel.vue'
-import AgentMigrationPanel from './components/AgentMigrationPanel.vue'
-import WorkspaceAuthorizationPanel from './components/WorkspaceAuthorizationPanel.vue'
-import GatewayPanel from './components/GatewayPanel.vue'
-import SchedulePanel from './components/SchedulePanel.vue'
-import DashboardPage from './pages/DashboardPage.vue'
-import TopicsPage from './pages/TopicsPage.vue'
-import HistoryPage from './pages/HistoryPage.vue'
-import AgentsPage from './pages/AgentsPage.vue'
-import TeamsPage from './pages/TeamsPage.vue'
-import PackagesPage from './pages/PackagesPage.vue'
-import ChatPage from './pages/ChatPage.vue'
-import GroupBackupsPage from './pages/GroupBackupsPage.vue'
-import ApprovalsPage from './pages/ApprovalsPage.vue'
-import WorkTasksPage from './pages/WorkTasksPage.vue'
-import ApprovalGrantsPage from './pages/ApprovalGrantsPage.vue'
-import TaskExecutionGrantsPage from './pages/TaskExecutionGrantsPage.vue'
-import SandboxesPage from './pages/SandboxesPage.vue'
-import ModelAccessPage from './pages/ModelAccessPage.vue'
-import SetupPage from './pages/SetupPage.vue'
-import SettingsPage from './pages/SettingsPage.vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+
+// Route-level code splitting keeps the initial PWA shell small. Each page is
+// fetched only when its tab becomes active, then cached by the browser.
+const HelpPanel = defineAsyncComponent(() => import('./components/HelpPanel.vue'))
+const AgentMigrationPanel = defineAsyncComponent(() => import('./components/AgentMigrationPanel.vue'))
+const WorkspaceAuthorizationPanel = defineAsyncComponent(() => import('./components/WorkspaceAuthorizationPanel.vue'))
+const GatewayPanel = defineAsyncComponent(() => import('./components/GatewayPanel.vue'))
+const SchedulePanel = defineAsyncComponent(() => import('./components/SchedulePanel.vue'))
+const DashboardPage = defineAsyncComponent(() => import('./pages/DashboardPage.vue'))
+const TopicsPage = defineAsyncComponent(() => import('./pages/TopicsPage.vue'))
+const HistoryPage = defineAsyncComponent(() => import('./pages/HistoryPage.vue'))
+const AgentsPage = defineAsyncComponent(() => import('./pages/AgentsPage.vue'))
+const TeamsPage = defineAsyncComponent(() => import('./pages/TeamsPage.vue'))
+const PackagesPage = defineAsyncComponent(() => import('./pages/PackagesPage.vue'))
+const ChatPage = defineAsyncComponent(() => import('./pages/ChatPage.vue'))
+const GroupBackupsPage = defineAsyncComponent(() => import('./pages/GroupBackupsPage.vue'))
+const ApprovalsPage = defineAsyncComponent(() => import('./pages/ApprovalsPage.vue'))
+const WorkTasksPage = defineAsyncComponent(() => import('./pages/WorkTasksPage.vue'))
+const ApprovalGrantsPage = defineAsyncComponent(() => import('./pages/ApprovalGrantsPage.vue'))
+const TaskExecutionGrantsPage = defineAsyncComponent(() => import('./pages/TaskExecutionGrantsPage.vue'))
+const SandboxesPage = defineAsyncComponent(() => import('./pages/SandboxesPage.vue'))
+const ModelAccessPage = defineAsyncComponent(() => import('./pages/ModelAccessPage.vue'))
+const SetupPage = defineAsyncComponent(() => import('./pages/SetupPage.vue'))
+const SettingsPage = defineAsyncComponent(() => import('./pages/SettingsPage.vue'))
 import { parseHashRoute as parseRouteHash, routeHash, type DeepLinkRoute } from './route'
 import { NAV_GROUPS, ROUTE_TABS, TAB_LABELS, type Tab } from './navigation'
 import type {
@@ -94,6 +97,7 @@ const remoteConnectionIssue = computed(() => remoteMode && !companionOnline.valu
   : '')
 
 async function refreshLive(): Promise<void> {
+  if (loading.value) return
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
   const jobs: Promise<void>[] = [
     loadSnapshot().then(result => {
@@ -360,7 +364,9 @@ async function resetCompanionConnection(): Promise<void> {
 }
 
 onMounted(() => {
-  void refresh().then(() => applyHashRoute())
+  // Deep links must select the target page before slow status panels load.
+  applyHashRoute()
+  void refresh()
   timer = setInterval(() => void refreshLive(), 5000)
   document.addEventListener('visibilitychange', handleVisibilityChange)
   window.addEventListener('popstate', handleHistoryNavigation)

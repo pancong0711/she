@@ -1,9 +1,23 @@
 /** dsh ACP backend implementing the shared SHE Agent Runtime backend contract. */
 
-import { spawn as nodeSpawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import type { Readable, Writable } from 'node:stream'
-import { RuntimeSessionStore, redactSensitiveText } from '@she/agent-runtime'
+import {
+  AcpProcessTransport,
+  AgentEventQueue,
+  PromptConcurrencyLimiter,
+  RuntimeSessionStore,
+  acpPermissionFields,
+  acpPermissionOptionForAnswer,
+  acpPermissionOptions,
+  mapAcpSessionUpdate,
+  mapAcpStopReason,
+  objectValue,
+  redactSensitiveText,
+  sameModel,
+  stringValue,
+  type AcpPermissionOption,
+  type AcpSpawn,
+} from '@she/agent-runtime'
 import type { RuntimeBackend, RuntimeBackendPromptContext } from '@she/agent-runtime/sidecar'
 import type {
   RuntimeCapabilities,
@@ -17,7 +31,6 @@ import {
   sheError,
   type AgentEvent,
   type AgentInteractionAnswer,
-  type AgentInteractionField,
   type AgentModelOptionView,
   type AgentModelRef,
   type SheError,
@@ -29,43 +42,12 @@ const DEFAULT_PROMPT_TIMEOUT_MS = 30 * 60_000
 const DEFAULT_CLOSE_TIMEOUT_MS = 5_000
 const MAX_STDERR_BYTES = 8_192
 
-interface AcpProcess {
-  readonly stdin: Writable
-  readonly stdout: Readable
-  readonly stderr: Readable
-  on(event: 'error', listener: (error: Error) => void): this
-  on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): this
-  once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): this
-  kill(signal?: NodeJS.Signals | number): boolean
-}
-
-export type DshAcpSpawn = (
-  command: string,
-  args: readonly string[],
-  options: {
-    readonly cwd: string
-    readonly env: NodeJS.ProcessEnv
-    readonly stdio: readonly ['pipe', 'pipe', 'pipe']
-  },
-) => AcpProcess
-
-interface PendingRequest {
-  readonly method: string
-  readonly resolve: (value: unknown) => void
-  readonly reject: (error: Error & { code?: string }) => void
-  readonly timer: ReturnType<typeof setTimeout>
-}
-
-interface PermissionOption {
-  readonly optionId: string
-  readonly name: string
-  readonly kind?: string
-}
+export type DshAcpSpawn = AcpSpawn
 
 interface PendingInteraction {
   readonly sessionId: string
   readonly requestId: string | number | null
-  readonly options: readonly PermissionOption[]
+  readonly options: readonly AcpPermissionOption[]
 }
 
 interface SessionConfigValue {
@@ -78,7 +60,7 @@ interface SessionConfigValue {
 interface ActivePrompt {
   readonly input: RuntimePromptRequest
   readonly context: RuntimeBackendPromptContext
-  readonly queue: AgentEventQueue
+  readonly queue: AgentEventQueue<AgentEvent>
   cancelSent: boolean
 }
 
@@ -119,113 +101,6 @@ export interface DshAcpBackendOptions {
   readonly sessionStatePath?: string
 }
 
-class AgentEventQueue implements AsyncIterable<AgentEvent> {
-  private readonly values: AgentEvent[] = []
-  private readonly waiters: Array<(result: IteratorResult<AgentEvent>) => void> = []
-  private closed = false
-
-  push(value: AgentEvent): void {
-    if (this.closed) return
-    const waiter = this.waiters.shift()
-    if (waiter === undefined) this.values.push(value)
-    else waiter({ done: false, value })
-  }
-
-  close(): void {
-    if (this.closed) return
-    this.closed = true
-    while (this.waiters.length > 0) this.waiters.shift()!({ done: true, value: undefined })
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<AgentEvent> {
-    return {
-      next: async () => {
-        const value = this.values.shift()
-        if (value !== undefined) return { done: false, value }
-        if (this.closed) return { done: true, value: undefined }
-        return await new Promise<IteratorResult<AgentEvent>>(resolve => this.waiters.push(resolve))
-      },
-      return: async () => {
-        this.close()
-        return { done: true, value: undefined }
-      },
-    }
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
-}
-
-function numberValue(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
-}
-
-function textValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value : undefined
-}
-
-function objectValue(value: unknown): Record<string, unknown> | undefined {
-  return isRecord(value) ? value : undefined
-}
-
-function asAcpError(error: unknown): Error & { code?: string } {
-  if (error instanceof Error) return error as Error & { code?: string }
-  return Object.assign(new Error(String(error)), { code: 'unavailable' })
-}
-
-function mapStopReason(value: unknown): { readonly reason: 'completed' | 'cancelled' | 'error' | 'max-tokens'; readonly detail?: string } {
-  const reason = stringValue(value)
-  if (reason === 'cancelled') return { reason: 'cancelled' }
-  if (reason === 'max_tokens') return { reason: 'max-tokens' }
-  if (reason === 'refusal') return { reason: 'error', detail: 'dsh refused the prompt turn' }
-  return { reason: 'completed' }
-}
-
-function permissionFields(options: readonly PermissionOption[]): readonly AgentInteractionField[] {
-  return [{
-    key: 'optionId',
-    title: 'Permission option',
-    type: 'select',
-    required: true,
-    options: options.map(option => ({
-      value: option.optionId,
-      label: option.name,
-      ...(option.kind === undefined ? {} : { description: option.kind }),
-    })),
-  }]
-}
-
-function permissionOptions(value: unknown): readonly PermissionOption[] {
-  const raw = Array.isArray(value) ? value : []
-  return raw.flatMap(item => {
-    const record = objectValue(item)
-    const optionId = stringValue(record?.optionId)
-    if (optionId === undefined) return []
-    return [{
-      optionId,
-      name: stringValue(record?.name) ?? optionId,
-      ...(stringValue(record?.kind) === undefined ? {} : { kind: stringValue(record?.kind)! }),
-    }]
-  })
-}
-
-function permissionOptionForAnswer(answer: AgentInteractionAnswer, options: readonly PermissionOption[]): PermissionOption | undefined {
-  const explicit = answer.optionId
-  const optionId = Array.isArray(explicit) ? explicit[0] : explicit
-  if (typeof optionId === 'string' && optionId !== '') return options.find(option => option.optionId === optionId)
-  const decision = answer.decision
-  const value = Array.isArray(decision) ? decision[0] : decision
-  const denied = value === 'deny' || value === 'reject' || value === 'cancel'
-  return denied
-    ? options.find(option => /reject|deny|cancel/i.test(`${option.kind ?? ''} ${option.name}`)) ?? options.at(-1)
-    : options.find(option => !/reject|deny|cancel/i.test(`${option.kind ?? ''} ${option.name}`)) ?? options[0]
-}
-
 function parseModelValue(value: string, group?: string): { readonly providerId: string; readonly modelId: string } | undefined {
   const trimmed = value.trim()
   if (trimmed === '') return undefined
@@ -245,14 +120,6 @@ function parseModelValue(value: string, group?: string): { readonly providerId: 
     return { providerId: group ?? 'dsh', modelId: trimmed }
   }
   return undefined
-}
-
-function sameModel(left: AgentModelRef | undefined, right: AgentModelRef): boolean {
-  if (left === undefined) return false
-  return left.providerId === right.providerId
-    && left.modelId === right.modelId
-    && (left.variant ?? '') === (right.variant ?? '')
-    && (left.effort ?? '') === (right.effort ?? '')
 }
 
 function modelConfigValues(configOptions: readonly unknown[]): readonly SessionConfigValue[] {
@@ -284,57 +151,20 @@ function modelConfigValues(configOptions: readonly unknown[]): readonly SessionC
   return values
 }
 
-function mapSessionUpdate(update: Record<string, unknown>, toolNameHint?: string): readonly AgentEvent[] {
-  const kind = stringValue(update.sessionUpdate)
-  const content = objectValue(update.content)
-  if (kind === 'agent_message_chunk') {
-    const text = textValue(content?.text)
-    return text === undefined ? [] : [{ kind: 'text-delta', text }]
-  }
-  if (kind === 'agent_thought_chunk') {
-    const text = textValue(content?.text)
-    return text === undefined ? [] : [{ kind: 'reasoning-delta', text }]
-  }
-  if (kind === 'tool_call' || kind === 'tool_call_update') {
-    const toolName = stringValue(update.title) ?? stringValue(update.kind) ?? toolNameHint ?? stringValue(update.toolCallId) ?? 'tool'
-    const rawStatus = stringValue(update.status)
-    const status = rawStatus === 'completed'
-      ? 'completed'
-      : rawStatus === 'failed' || rawStatus === 'error'
-        ? 'failed'
-        : 'started'
-    return [{ kind: 'tool-call', toolName, status }]
-  }
-  if (kind === 'usage_update') {
-    const used = numberValue(update.used)
-    return used === undefined ? [] : [{ kind: 'usage', totalTokens: used }]
-  }
-  return []
-}
-
 /** Long-lived dsh ACP profile backend over JSON-RPC/NDJSON stdio. */
 export class DshAcpBackend implements RuntimeBackend {
   private readonly options: DshAcpBackendOptions
   private readonly sessions = new Map<string, SessionRecord>()
   private readonly activePrompts = new Map<string, ActivePrompt>()
-  private readonly pendingRequests = new Map<number, PendingRequest>()
   private readonly pendingInteractions = new Map<string, PendingInteraction>()
   private readonly now: () => number
   private readonly promptTimeoutMs: number
   private readonly controlTimeoutMs: number
-  private readonly closeTimeoutMs: number
   private readonly maxConcurrentPrompts: number
   private readonly sessionStore: RuntimeSessionStore<PersistedDshSession>
   private readonly toolTokens = new Map<string, string | undefined>()
-  private activePromptCount = 0
-  private readonly promptWaiters: Array<() => void> = []
-  private child: AcpProcess | undefined
-  private initialized = false
-  private generation = 0
-  private starting: Promise<void> | undefined
-  private nextRequestId = 1
-  private stdoutBuffer = ''
-  private stderrBuffer = ''
+  private readonly promptLimiter: PromptConcurrencyLimiter
+  private readonly transport: AcpProcessTransport
   private mcpServerUrl: string | undefined
   private exitDetail: string | undefined
 
@@ -343,35 +173,26 @@ export class DshAcpBackend implements RuntimeBackend {
     this.now = options.now ?? Date.now
     this.promptTimeoutMs = options.promptTimeoutMs ?? DEFAULT_PROMPT_TIMEOUT_MS
     this.controlTimeoutMs = options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS
-    this.closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS
     this.maxConcurrentPrompts = options.maxConcurrentPrompts === undefined
       ? 1
       : Math.max(1, Math.min(32, Math.trunc(options.maxConcurrentPrompts)))
     this.mcpServerUrl = options.mcpServerUrl
     this.sessionStore = new RuntimeSessionStore(options.sessionStatePath)
-  }
-
-  private async acquirePromptSlot(): Promise<() => void> {
-    if (this.activePromptCount < this.maxConcurrentPrompts) {
-      this.activePromptCount += 1
-      return this.promptSlotRelease()
-    }
-    await new Promise<void>(resolve => { this.promptWaiters.push(resolve) })
-    return this.promptSlotRelease()
-  }
-
-  private promptSlotRelease(): () => void {
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      const next = this.promptWaiters.shift()
-      if (next !== undefined) {
-        next()
-        return
-      }
-      this.activePromptCount = Math.max(0, this.activePromptCount - 1)
-    }
+    this.promptLimiter = new PromptConcurrencyLimiter(this.maxConcurrentPrompts)
+    this.transport = new AcpProcessTransport({
+      label: 'dsh ACP',
+      binaryPath: options.binaryPath ?? 'dsh',
+      args: options.args ?? ['--profile', 'acp'],
+      cwd: options.cwd ?? options.defaultWorkspacePath ?? '/workspace',
+      ...(options.env === undefined ? {} : { env: options.env }),
+      controlTimeoutMs: this.controlTimeoutMs,
+      closeTimeoutMs: options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS,
+      ...(options.spawnImpl === undefined ? {} : { spawnImpl: options.spawnImpl }),
+      getSensitiveTokens: () => [...this.toolTokens.keys()],
+      onNotification: (method, params) => { this.handleNotification(method, params) },
+      onRequest: (id, method, params) => { void this.handleIncomingRequest(id, method, params) },
+      onExit: detail => { this.onProcessExit(detail) },
+    })
   }
 
   /** True when this opaque token belongs to a live ACP session. */
@@ -390,12 +211,6 @@ export class DshAcpBackend implements RuntimeBackend {
     for (const [token, owner] of this.toolTokens) {
       if (owner === sessionId) this.toolTokens.delete(token)
     }
-  }
-
-  private releasePromptWaiters(): void {
-    const waiters = this.promptWaiters.splice(0)
-    this.activePromptCount = 0
-    for (const waiter of waiters) waiter()
   }
 
   capabilities(): RuntimeCapabilities {
@@ -506,7 +321,7 @@ export class DshAcpBackend implements RuntimeBackend {
       view,
       toolNames: new Map(),
       configOptions,
-      generation: this.generation,
+      generation: this.transport.generation,
       ...(pendingToolToken === undefined ? {} : { toolToken: pendingToolToken }),
     })
     await this.sessionStore.set(sessionId, { view, configOptions })
@@ -519,7 +334,7 @@ export class DshAcpBackend implements RuntimeBackend {
       if (await this.sessionStore.get(sessionId) === undefined) return undefined
       return await this.resumeSession(sessionId).catch(() => undefined)
     }
-    if (local.generation !== this.generation || this.child === undefined) {
+    if (local.generation !== this.transport.generation || !this.transport.isRunning) {
       return await this.resumeSession(sessionId).catch(() => undefined)
     }
     return {
@@ -531,7 +346,7 @@ export class DshAcpBackend implements RuntimeBackend {
 
   async resumeSession(sessionId: string): Promise<RuntimeSessionView> {
     const local = this.sessions.get(sessionId)
-    if (local !== undefined && local.generation === this.generation && this.child !== undefined) {
+    if (local !== undefined && local.generation === this.transport.generation && this.transport.isRunning) {
       return { ...local.view, state: local.activePrompt === undefined ? 'idle' : 'busy' }
     }
     const persisted = await this.sessionStore.get(sessionId)
@@ -567,7 +382,7 @@ export class DshAcpBackend implements RuntimeBackend {
       lastActivityAt: now,
       toolNames: new Map(),
       configOptions,
-      generation: this.generation,
+      generation: this.transport.generation,
       ...(pendingToolToken === undefined ? {} : { toolToken: pendingToolToken }),
     }
     this.sessions.set(view.sessionId, restored)
@@ -589,14 +404,14 @@ export class DshAcpBackend implements RuntimeBackend {
 
   async *prompt(sessionId: string, input: RuntimePromptRequest, context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent> {
     let session = this.sessions.get(sessionId)
-    if (session === undefined || session.generation !== this.generation || this.child === undefined) {
+    if (session === undefined || session.generation !== this.transport.generation || !this.transport.isRunning) {
       await this.resumeSession(sessionId)
       session = this.sessions.get(sessionId)
     }
     if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
     if (session.activePrompt !== undefined) throw sheError('conflict', 'session already has an active prompt')
     await this.ensureStarted()
-    const release = await this.acquirePromptSlot()
+    const release = await this.promptLimiter.acquire()
     try {
       session = this.sessions.get(sessionId)
       if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
@@ -606,7 +421,7 @@ export class DshAcpBackend implements RuntimeBackend {
         session.view = { ...session.view, model: input.model }
         await this.sessionStore.set(sessionId, { view: session.view, configOptions: session.configOptions })
       }
-      const queue = new AgentEventQueue()
+      const queue = new AgentEventQueue<AgentEvent>()
       const active: ActivePrompt = { input, context, queue, cancelSent: false }
       session.activePrompt = active
       session.lastActivityAt = this.now()
@@ -620,7 +435,7 @@ export class DshAcpBackend implements RuntimeBackend {
       }, this.promptTimeoutMs)
       void prompt.then(result => {
         const record = objectValue(result)
-        const ending = mapStopReason(record?.stopReason)
+        const ending = mapAcpStopReason(record?.stopReason, 'dsh')
         if (ending.reason === 'error') {
           queue.push({ kind: 'error', error: sheError('unavailable', ending.detail ?? 'dsh prompt failed', { retryable: false }) })
         }
@@ -668,7 +483,7 @@ export class DshAcpBackend implements RuntimeBackend {
   async replyInteraction(sessionId: string, interactionId: string, answer: AgentInteractionAnswer): Promise<void> {
     const pending = this.pendingInteractions.get(interactionId)
     if (pending === undefined || pending.sessionId !== sessionId) throw sheError('not_found', `permission request not found: ${interactionId}`)
-    const option = permissionOptionForAnswer(answer, pending.options)
+    const option = acpPermissionOptionForAnswer(answer, pending.options)
     if (option === undefined) throw sheError('invalid_request', 'no matching permission option')
     this.pendingInteractions.delete(interactionId)
     this.writeMessage({
@@ -680,28 +495,12 @@ export class DshAcpBackend implements RuntimeBackend {
 
   async close(): Promise<void> {
     this.toolTokens.clear()
-    this.releasePromptWaiters()
+    this.promptLimiter.releaseAll()
     for (const sessionId of this.sessions.keys()) this.cancelPendingInteractions(sessionId)
     for (const active of this.activePrompts.values()) active.queue.close()
     this.activePrompts.clear()
     this.sessions.clear()
-    for (const pending of this.pendingRequests.values()) {
-      clearTimeout(pending.timer)
-      pending.reject(Object.assign(new Error('dsh ACP backend closed'), { code: 'cancelled' }))
-    }
-    this.pendingRequests.clear()
-    const child = this.child
-    this.child = undefined
-    this.initialized = false
-    this.starting = undefined
-    if (child !== undefined) {
-      await new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, this.closeTimeoutMs)
-        const done = (): void => { clearTimeout(timer); resolve() }
-        child.once?.('exit', done)
-        try { child.kill('SIGTERM') } catch { done() }
-      })
-    }
+    await this.transport.close()
   }
 
   /** Called by the sidecar once the local Team MCP listener is ready. */
@@ -748,146 +547,19 @@ export class DshAcpBackend implements RuntimeBackend {
   }
 
   private ensureStarted(): Promise<void> {
-    if (this.child !== undefined && this.initialized) return Promise.resolve()
-    if (this.starting !== undefined) return this.starting
-    this.starting = this.start().finally(() => { this.starting = undefined })
-    return this.starting
-  }
-
-  private async start(): Promise<void> {
-    const binary = this.options.binaryPath ?? 'dsh'
-    const args = [...(this.options.args ?? ['--profile', 'acp'])]
-    const spawnImpl = this.options.spawnImpl ?? ((command, spawnArgs, options) => nodeSpawn(command, [...spawnArgs], {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }) as unknown as AcpProcess)
-    let child: AcpProcess
-    try {
-      child = spawnImpl(binary, args, {
-        cwd: this.options.cwd ?? this.options.defaultWorkspacePath ?? '/workspace',
-        env: this.options.env ?? process.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      })
-    } catch (error) {
-      throw sheError('unavailable', error instanceof Error ? error.message : String(error), { retryable: true })
-    }
-    this.child = child
-    this.exitDetail = undefined
-    this.stdoutBuffer = ''
-    this.stderrBuffer = ''
-    child.stdout.on('data', chunk => { this.onStdout(String(chunk)) })
-    child.stderr.on('data', chunk => {
-      this.stderrBuffer = `${this.stderrBuffer}${String(chunk)}`.slice(-MAX_STDERR_BYTES)
-    })
-    child.on('error', error => { this.onProcessExit(`dsh ACP process error: ${error.message}`) })
-    child.on('exit', (code, signal) => { this.onProcessExit(`dsh ACP exited (code=${String(code)}, signal=${String(signal)})`) })
-    try {
-      await this.requestNow('initialize', {
-        protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-          auth: { terminal: false },
-        },
-        clientInfo: { name: 'she-agent-runtime', version: '0.1.0' },
-      }, this.controlTimeoutMs)
-      this.initialized = true
-      this.generation += 1
-    } catch (error) {
-      if (this.child === child) {
-        this.child = undefined
-        try { child.kill('SIGTERM') } catch { /* process already exited */ }
-      }
-      throw error
-    }
+    return this.transport.ensureStarted()
   }
 
   private request(method: string, params: unknown, timeoutMs = this.controlTimeoutMs): Promise<unknown> {
-    return this.ensureStarted().then(async () => await this.requestNow(method, params, timeoutMs))
-  }
-
-  private requestNow(method: string, params: unknown, timeoutMs: number): Promise<unknown> {
-    const child = this.child
-    if (child === undefined) return Promise.reject(sheError('unavailable', 'dsh ACP process is not running', { retryable: true }))
-    const id = this.nextRequestId++
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingRequests.delete(id)
-        reject(sheError('timeout', `dsh ACP request timed out: ${method}`, { retryable: true }))
-      }, timeoutMs)
-      this.pendingRequests.set(id, { method, resolve, reject, timer })
-      try {
-        this.writeMessage({ jsonrpc: '2.0', id, method, params })
-      } catch (error) {
-        clearTimeout(timer)
-        this.pendingRequests.delete(id)
-        reject(asAcpError(error))
-      }
-    })
+    return this.transport.request(method, params, timeoutMs)
   }
 
   private notify(method: string, params: unknown): Promise<void> {
-    try {
-      this.writeMessage({ jsonrpc: '2.0', method, params })
-      return Promise.resolve()
-    } catch (error) {
-      return Promise.reject(asAcpError(error))
-    }
+    return this.transport.notify(method, params)
   }
 
   private writeMessage(message: unknown): void {
-    const child = this.child
-    if (child === undefined) throw Object.assign(new Error('dsh ACP process is not running'), { code: 'unavailable' })
-    child.stdin.write(`${JSON.stringify(message)}\n`)
-  }
-
-  private onStdout(chunk: string): void {
-    this.stdoutBuffer += chunk
-    while (true) {
-      const newline = this.stdoutBuffer.indexOf('\n')
-      if (newline < 0) break
-      const line = this.stdoutBuffer.slice(0, newline).trim()
-      this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1)
-      if (line === '') continue
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(line) as unknown
-      } catch {
-        continue
-      }
-      this.handleAcpMessage(parsed)
-    }
-  }
-
-  private handleAcpMessage(message: unknown): void {
-    if (Array.isArray(message)) {
-      for (const item of message) this.handleAcpMessage(item)
-      return
-    }
-    const record = objectValue(message)
-    if (record === undefined) return
-    const method = stringValue(record.method)
-    if (method !== undefined) {
-      if (record.id !== undefined) void this.handleIncomingRequest(record.id, method, record.params)
-      else this.handleNotification(method, record.params)
-      return
-    }
-    if (typeof record.id === 'number') {
-      const pending = this.pendingRequests.get(record.id)
-      if (pending === undefined) return
-      clearTimeout(pending.timer)
-      this.pendingRequests.delete(record.id)
-      if (isRecord(record.error)) {
-        const error = Object.assign(new Error(stringValue(record.error.message) ?? `dsh ACP ${pending.method} failed`), {
-          code: record.error.code === -32601 ? 'capability_missing' : 'unavailable',
-          data: record.error.data,
-        })
-        pending.reject(error)
-      } else {
-        pending.resolve(record.result)
-      }
-    }
+    this.transport.writeMessage(message)
   }
 
   private handleNotification(method: string, params: unknown): void {
@@ -905,7 +577,7 @@ export class DshAcpBackend implements RuntimeBackend {
       if (toolName !== undefined) session.toolNames.set(toolCallId, toolName)
     }
     const toolNameHint = toolCallId === undefined ? undefined : session.toolNames.get(toolCallId)
-    for (const event of mapSessionUpdate(update, toolNameHint)) session.activePrompt?.queue.push(event)
+    for (const event of mapAcpSessionUpdate(update, toolNameHint)) session.activePrompt?.queue.push(event)
   }
 
   private async handleIncomingRequest(id: unknown, method: string, params: unknown): Promise<void> {
@@ -921,7 +593,7 @@ export class DshAcpBackend implements RuntimeBackend {
       this.writeMessage({ jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } })
       return
     }
-    const options = permissionOptions(record?.options)
+    const options = acpPermissionOptions(record?.options)
     const toolCall = objectValue(record?.toolCall)
     const interactionId = String(id)
     this.pendingInteractions.set(interactionId, { sessionId, requestId: id, options })
@@ -930,7 +602,7 @@ export class DshAcpBackend implements RuntimeBackend {
       interactionId,
       title: `dsh permission: ${stringValue(toolCall?.title) ?? stringValue(toolCall?.kind) ?? 'tool'}`,
       body: JSON.stringify(toolCall ?? {}, null, 2),
-      fields: permissionFields(options),
+      fields: acpPermissionFields(options),
     })
   }
 
@@ -943,24 +615,12 @@ export class DshAcpBackend implements RuntimeBackend {
   }
 
   private onProcessExit(detail: string): void {
-    if (this.child === undefined) return
-    const sessionTokens = [...this.toolTokens.keys()]
-    this.child = undefined
     this.toolTokens.clear()
-    this.releasePromptWaiters()
-    this.initialized = false
-    this.exitDetail = redactSensitiveText(
-      this.stderrBuffer.trim() === '' ? detail : `${detail}: ${this.stderrBuffer.trim()}`,
-      sessionTokens,
-    )
-    for (const [id, pending] of this.pendingRequests) {
-      clearTimeout(pending.timer)
-      pending.reject(Object.assign(new Error(this.exitDetail), { code: 'unavailable' }))
-      this.pendingRequests.delete(id)
-    }
+    this.promptLimiter.releaseAll()
+    this.exitDetail = detail
     for (const active of this.activePrompts.values()) {
-      active.queue.push({ kind: 'error', error: sheError('unavailable', this.exitDetail, { retryable: true }) })
-      active.queue.push({ kind: 'turn-end', reason: 'error', detail: this.exitDetail })
+      active.queue.push({ kind: 'error', error: sheError('unavailable', detail, { retryable: true }) })
+      active.queue.push({ kind: 'turn-end', reason: 'error', detail })
       active.queue.close()
     }
   }

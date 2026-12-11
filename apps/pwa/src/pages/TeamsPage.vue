@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { groupMessageThreads } from '../team-thread'
+import TeamMessageTimeline from '../components/TeamMessageTimeline.vue'
 import type {
   AgentGroupAuditEventView,
   AgentGroupMemberView,
   AgentGroupView,
   AgentInstanceView,
   AgentModelCatalogView,
-  CommunicationMessageDetailView,
   CommunicationMessageView,
   CoordinationKindView,
   DeferredCommunicationStatusView,
@@ -26,7 +25,6 @@ import {
   loadAgentGroupMembers,
   loadAgentGroups,
   loadAgentRegistry,
-  loadCommunication,
   loadCommunications,
   loadDeferredCommunicationStatus,
   loadTasks,
@@ -36,7 +34,6 @@ import {
   loadTopics,
   removeAgentGroupMember,
   restoreAgentGroup,
-  retryCommunication,
   revokeTeamFederationLink,
   revokeTeamLeadGrant,
   sendCoordination,
@@ -61,9 +58,6 @@ const federationTargetId = ref('')
 const federationBusy = ref('')
 const leadBusy = ref('')
 const messageStateFilter = ref('')
-const detailMessage = ref<CommunicationMessageDetailView | undefined>()
-const detailBusy = ref('')
-const retryBusy = ref('')
 const selectedId = ref('')
 const loading = ref(false)
 const memberBusy = ref('')
@@ -138,8 +132,6 @@ const canSend = computed(() =>
   && (targetKind.value === 'group' || targetAgentId.value !== ''),
 )
 
-const messageThreads = computed(() => groupMessageThreads(messages.value))
-
 watch(members, rows => {
   if (!rows.some(row => row.agentId === senderAgentId.value)) senderAgentId.value = rows[0]?.agentId ?? ''
   if (!rows.some(row => row.agentId === targetAgentId.value)) targetAgentId.value = ''
@@ -178,46 +170,9 @@ function formatTime(value: number): string {
   return new Date(value).toLocaleString()
 }
 
-function messageSummary(message: CommunicationMessageView): string {
-  return message.summary ?? message.kind
-}
-
-function messagePayloadText(message: CommunicationMessageDetailView): string {
-  if (message.payload.type === 'text') return message.payload.text
-  if (message.payload.type === 'task-report') return message.payload.summary
-  return JSON.stringify(message.payload.json, null, 2)
-}
-
-async function toggleMessageDetail(messageId: string): Promise<void> {
-  if (detailMessage.value?.id === messageId) {
-    detailMessage.value = undefined
-    return
-  }
-  detailBusy.value = messageId
-  error.value = ''
-  try {
-    detailMessage.value = await loadCommunication(messageId)
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    detailBusy.value = ''
-  }
-}
-
-async function retryMessage(messageId: string): Promise<void> {
-  retryBusy.value = messageId
-  error.value = ''
-  notice.value = ''
-  try {
-    await retryCommunication(messageId)
-    detailMessage.value = undefined
-    await refreshSelected()
-    notice.value = '消息已重新入队，等待 CommunicationDeliveryWorker 投递。'
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    retryBusy.value = ''
-  }
+function handleMessageRetried(): void {
+  notice.value = '消息已重新入队，等待 CommunicationDeliveryWorker 投递。'
+  void refreshSelected()
 }
 
 function auditLabel(event: AgentGroupAuditEventView): string {
@@ -271,7 +226,6 @@ async function refreshSelected(): Promise<void> {
   }
   loading.value = true
   error.value = ''
-  detailMessage.value = undefined
   try {
     const team = teams.value.find(item => item.id === selectedId.value)
     const [memberRows, messageRows, auditRows, taskRows, leadRows, modelRows] = await Promise.all([
@@ -881,89 +835,14 @@ onMounted(async () => {
             </div>
           </article>
 
-          <article class="card">
-            <div class="team-head">
-              <div>
-                <h3>协作消息时间线</h3>
-                <p class="muted small-note">按 recipientGroupId 读取；最多显示最近 100 条。</p>
-              </div>
-              <div class="message-actions">
-                <select v-model="messageStateFilter" @change="refreshSelected">
-                  <option value="">全部状态</option>
-                  <option value="deferred">deferred</option>
-                  <option value="queued">queued</option>
-                  <option value="claimed">claimed</option>
-                  <option value="delivered">delivered</option>
-                  <option value="acked">acked</option>
-                  <option value="failed">failed</option>
-                  <option value="expired">expired</option>
-                  <option value="dead-letter">dead-letter</option>
-                </select>
-                <button class="secondary" :disabled="loading" @click="refreshSelected">刷新消息</button>
-              </div>
-            </div>
-            <div v-if="messageThreads.length === 0" class="muted">当前筛选下暂无 TeamGroup 协作消息。</div>
-            <div v-else class="thread-list">
-              <section v-for="thread in messageThreads" :key="thread.id" class="thread-card">
-                <div class="message-head">
-                  <div>
-                    <strong>Thread</strong>
-                    <code class="thread-id">{{ thread.id }}</code>
-                  </div>
-                  <div class="message-actions">
-                    <span class="pill pill-muted">{{ thread.messages.length }} messages</span>
-                    <span v-for="state in thread.states" :key="state" class="pill pill-muted">{{ state }}</span>
-                  </div>
-                </div>
-                <small class="muted">
-                  {{ thread.participants.map(agentLabel).join(' ↔ ') }} · last {{ formatTime(thread.lastAt) }}
-                </small>
-                <ol class="message-list">
-                  <li v-for="message in thread.messages" :key="message.id">
-                    <div class="message-head">
-                      <strong>{{ message.kind }}</strong>
-                      <span :class="['pill', message.state === 'dead-letter' ? 'failed' : 'pill-muted']">{{ message.state }}</span>
-                      <span class="muted small-note">{{ formatTime(message.createdAt) }}</span>
-                    </div>
-                    <p>{{ messageSummary(message) }}</p>
-                    <small class="muted">
-                      {{ agentLabel(message.senderAgentId) }} → {{ agentLabel(message.recipientAgentId) }}
-                      · {{ message.priority }} · attempt {{ message.attempt }}
-                      <template v-if="message.parentMessageId"> · reply to {{ message.parentMessageId }}</template>
-                    </small>
-                    <p v-if="message.lastError" class="error-text small-note">{{ message.lastError }}</p>
-                    <div class="message-actions">
-                      <button class="secondary small" :disabled="detailBusy !== ''" @click="toggleMessageDetail(message.id)">
-                        {{ detailMessage?.id === message.id ? '收起详情' : detailBusy === message.id ? '加载中…' : '详情' }}
-                      </button>
-                      <button
-                        v-if="message.state === 'dead-letter' || message.state === 'failed'"
-                        class="danger small"
-                        :disabled="retryBusy !== ''"
-                        @click="retryMessage(message.id)"
-                      >
-                        {{ retryBusy === message.id ? '重试中…' : '重新入队' }}
-                      </button>
-                    </div>
-                    <div v-if="detailMessage?.id === message.id" class="message-detail">
-                      <div><strong>idempotencyKey</strong><code>{{ detailMessage.idempotencyKey }}</code></div>
-                      <div><strong>sender</strong><span>{{ detailMessage.senderAgentId }} / {{ detailMessage.senderRole }}<template v-if="detailMessage.senderGroupId"> / {{ detailMessage.senderGroupId }}</template><template v-if="detailMessage.senderSessionId"> / {{ detailMessage.senderSessionId }}</template></span></div>
-                      <div><strong>recipient</strong><span>{{ detailMessage.recipientAgentId }} / {{ detailMessage.recipientRole }}<template v-if="detailMessage.recipientSessionId"> / {{ detailMessage.recipientSessionId }}</template></span></div>
-                      <div><strong>thread</strong><span>{{ detailMessage.correlation.threadId || '—' }}</span></div>
-                      <div><strong>parent</strong><span>{{ detailMessage.correlation.parentMessageId || '—' }}</span></div>
-                      <div><strong>attempt</strong><span>{{ detailMessage.attempt }}</span></div>
-                      <div v-if="detailMessage.lastError"><strong>lastError</strong><span class="error-text">{{ detailMessage.lastError }}</span></div>
-                      <div><strong>created</strong><span>{{ formatTime(detailMessage.createdAt) }}</span></div>
-                      <div v-if="detailMessage.claimedAt"><strong>claimed</strong><span>{{ formatTime(detailMessage.claimedAt) }}</span></div>
-                      <div v-if="detailMessage.deliveredAt"><strong>delivered</strong><span>{{ formatTime(detailMessage.deliveredAt) }}</span></div>
-                      <div v-if="detailMessage.ackedAt"><strong>acked</strong><span>{{ formatTime(detailMessage.ackedAt) }}</span></div>
-                      <pre>{{ messagePayloadText(detailMessage) }}</pre>
-                    </div>
-                  </li>
-                </ol>
-              </section>
-            </div>
-          </article>
+          <TeamMessageTimeline
+            v-model:state-filter="messageStateFilter"
+            :messages="messages"
+            :agents="agents"
+            :loading="loading"
+            @refresh="refreshSelected"
+            @retried="handleMessageRetried"
+          />
 
           <article class="card">
             <div class="team-head">
@@ -1029,18 +908,8 @@ onMounted(async () => {
 .federation-panel { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
 .federation-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .federation-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px; border: 1px solid #334155; border-radius: 8px; background: #0f172a; }
-.message-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.thread-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.thread-card { padding: 12px; border: 1px solid #334155; border-radius: 12px; background: #0b1220; }
-.thread-id { margin-left: 8px; color: #94a3b8; font-size: 12px; overflow-wrap: anywhere; }
-.message-list, .audit-list, .task-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
-.task-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
-.message-list li, .audit-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
-.message-list p { margin: 6px 0; overflow-wrap: anywhere; }
-.message-detail { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 10px; border-top: 1px solid #334155; background: #020617; border-radius: 8px; }
-.message-detail > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px; align-items: start; }
-.message-detail code, .message-detail span { overflow-wrap: anywhere; }
-.message-detail pre { margin: 6px 0 0; padding: 10px; border-radius: 8px; background: #0f172a; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.task-list, .audit-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.task-list li, .audit-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
 @media (max-width: 1000px) {
   .team-shell { grid-template-columns: minmax(0, 1fr); }
   .coordination-form { grid-template-columns: minmax(0, 1fr); }

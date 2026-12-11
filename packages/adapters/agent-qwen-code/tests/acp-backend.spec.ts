@@ -395,4 +395,19 @@ describe('Qwen Code 0 ACP runtime backend', () => {
     expect(valid.status).toBe(200)
     expect(seenTokens).toEqual(['valid-token'])
   })
+  it('deduplicates concurrent model catalog discovery', async () => {
+    const child = new FakeAcpProcess()
+    const backend = new QwenCode0AcpBackend({ spawnImpl: () => child as unknown as ReturnType<QwenCode0AcpSpawn> })
+    try {
+      const [first, second] = await Promise.all([backend.listModels(), backend.listModels()])
+      expect(first).toEqual([
+        { providerId: 'openai', modelId: 'qwen3-coder', name: 'Qwen3 Coder', variants: [] },
+        { providerId: 'openai', modelId: 'qwen3-max', name: 'Qwen3 Max', variants: [] },
+      ])
+      expect(second).toEqual(first)
+      expect(child.received.filter(item => item.method === 'session/new')).toHaveLength(1)
+    } finally {
+      await backend.close()
+    }
+  })
 })

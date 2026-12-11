@@ -34,6 +34,14 @@ describe('PWA layout guards', () => {
     expect(missing).toEqual([])
   })
 
+
+  it('loads route pages lazily instead of bundling every page into the shell', () => {
+    const app = readFileSync(join(SRC, 'App.vue'), 'utf8')
+    expect(app).not.toMatch(/^import\s+[A-Z][A-Za-z]+\s+from\s+'\.\/pages\//m)
+    const lazyPages = [...app.matchAll(/defineAsyncComponent\(\(\) => import\('\.\/pages\/[^']+'\)\)/g)]
+    expect(lazyPages.length).toBeGreaterThanOrEqual(16)
+  })
+
   it('keeps global shell/card grid children shrinkable and prevents page-level horizontal overflow', () => {
     const css = readFileSync(join(SRC, 'style.css'), 'utf8')
     expect(css).toMatch(/html,\s*body,\s*#app\s*\{[^}]*max-width:\s*100%/)
