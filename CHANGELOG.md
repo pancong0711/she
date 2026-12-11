@@ -1,3 +1,15 @@
+## 0.8.17-dev.5 (2026-12-11)
+
+**feishu4dsh connector 0.27.3 接入**
+
+- 确认 `connector-v0.27.3` 发布物包含 `lib/`，gateway 入口可运行；
+- pin connector 0.27.3，SHA-256 `34060ccd...`；
+- pin `@she/client 0.1.4`、`@she/protocol 0.1.3`；
+- companion 同时校验 client/protocol 实际解析版本，并清理 connector 内旧的 nested client/protocol；
+- PWA Gateway 面板展示 @she/client 与 @she/protocol 实际版本/目标版本；
+- 完成 clean prefix npm 安装验证：两个 gateway 均输出 0.27.3；
+- 本地门禁：tsc ✓，vitest 161 files / 784 tests ✓，vue-tsc ✓，vite build ✓。
+
 ## 0.8.17-dev.4 (2026-12-11)
 
 **继续全项目审核收口**

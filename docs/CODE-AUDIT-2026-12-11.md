@@ -158,7 +158,7 @@ UDS `0600` 已限制同用户访问；若未来增加 TCP/TLS，应改为 timing
 
 ```text
 tsc -b                  ✓
-vitest run              ✓ 161 files / 783 tests
+vitest run              ✓ 161 files / 784 tests
 apps/pwa vue-tsc        ✓
 apps/pwa vite build     ✓
 core bundle smoke       ✓

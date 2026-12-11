@@ -28,7 +28,7 @@ import { ConnectorProcessManager } from './connector-process-manager.mjs'
 import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
-import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, evaluateFeishu4dshLatestRelease, npmResolvedPackageJsonCandidates, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
+import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, SHE_CONNECTOR_PROTOCOL_VERSION, evaluateFeishu4dshLatestRelease, npmResolvedPackageJsonCandidates, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
 import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
@@ -761,9 +761,9 @@ async function connectorBinaryStatus(job, binary) {
   }
 }
 
-async function readInstalledSheClientVersion(connectorVersion) {
+async function readInstalledPackageVersion(connectorVersion, packageName) {
   if (connectorVersion === null || connectorVersion === '') return null
-  const candidates = npmResolvedPackageJsonCandidates(feishu4dshConnectorPrefix(connectorVersion), 'feishu4dsh', '@she/client')
+  const candidates = npmResolvedPackageJsonCandidates(feishu4dshConnectorPrefix(connectorVersion), 'feishu4dsh', packageName)
   for (const packageFile of candidates) {
     try {
       const parsed = JSON.parse(await readFile(packageFile, 'utf8'))
@@ -781,7 +781,10 @@ async function feishu4dshConnectorStatus(job) {
     connectorBinaryStatus(job, 'dingtalk4dsh-gateway'),
   ])
   const installed = feishu.ok && dingtalk.ok
-  const sheClientVersion = await readInstalledSheClientVersion(feishu.version)
+  const [sheClientVersion, sheProtocolVersion] = await Promise.all([
+    readInstalledPackageVersion(feishu.version, '@she/client'),
+    readInstalledPackageVersion(feishu.version, '@she/protocol'),
+  ])
   return {
     schema: 1,
     installed,
@@ -790,6 +793,8 @@ async function feishu4dshConnectorStatus(job) {
     targetVersion: LATEST_FEISHU4DSH_CONNECTOR_VERSION,
     sheClientVersion,
     sheClientTargetVersion: SHE_CONNECTOR_CLIENT_VERSION,
+    sheProtocolVersion,
+    sheProtocolTargetVersion: SHE_CONNECTOR_PROTOCOL_VERSION,
     ...(feishu.detail === undefined ? {} : { detail: feishu.detail }),
     dingtalkInstalled: dingtalk.ok,
     dingtalkVersion: dingtalk.version,
@@ -889,6 +894,7 @@ async function executeFeishu4dshConnectorInstall(job) {
     && before.version === release.version
     && before.dingtalkVersion === release.version
     && before.sheClientVersion === SHE_CONNECTOR_CLIENT_VERSION
+    && before.sheProtocolVersion === SHE_CONNECTOR_PROTOCOL_VERSION
     && before.installed) {
     appendJobEvent(job, {
       type: 'system',
@@ -908,7 +914,9 @@ async function executeFeishu4dshConnectorInstall(job) {
     // stale nested copy so the explicitly pinned 0.1.3 tarball is used.
     await Promise.all([
       rm(join(prefix, 'lib', 'node_modules', 'feishu4dsh', 'node_modules', '@she', 'client'), { recursive: true, force: true }),
+      rm(join(prefix, 'lib', 'node_modules', 'feishu4dsh', 'node_modules', '@she', 'protocol'), { recursive: true, force: true }),
       rm(join(prefix, 'node_modules', 'feishu4dsh', 'node_modules', '@she', 'client'), { recursive: true, force: true }),
+      rm(join(prefix, 'node_modules', 'feishu4dsh', 'node_modules', '@she', 'protocol'), { recursive: true, force: true }),
     ]).catch(() => undefined)
     appendJobEvent(job, { type: 'system', text: `installing feishu4dsh connector ${release.version} into ${prefix}` })
     const install = await runCommand(job, 'npm', [
@@ -955,6 +963,9 @@ async function executeFeishu4dshConnectorInstall(job) {
     }
     if (status.sheClientVersion !== SHE_CONNECTOR_CLIENT_VERSION) {
       throw new Error(`installed feishu4dsh connector uses @she/client ${String(status.sheClientVersion)}, expected ${SHE_CONNECTOR_CLIENT_VERSION}; reinstall the connector to update its event-stream client`)
+    }
+    if (status.sheProtocolVersion !== SHE_CONNECTOR_PROTOCOL_VERSION) {
+      throw new Error(`installed feishu4dsh connector uses @she/protocol ${String(status.sheProtocolVersion)}, expected ${SHE_CONNECTOR_PROTOCOL_VERSION}; reinstall the connector to update its approval/gateway contracts`)
     }
     appendJobEvent(job, { type: 'system', text: `feishu4dsh connector ${status.version} installed at ${prefix}; feishu4dsh-gateway and dingtalk4dsh-gateway are runnable` })
     job.exitCode = 0

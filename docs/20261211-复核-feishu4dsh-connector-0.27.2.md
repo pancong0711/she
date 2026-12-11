@@ -1,8 +1,8 @@
-# 复核：feishu4dsh connector 0.27.2 发布物
+# 复核：feishu4dsh connector 0.27.2 / 0.27.3 发布物
 
 > 日期：2026-12-11
-> 上游 release：`connector-v0.27.2`
-> 结论：协议/兼容声明已就绪，但**当前 tarball 不可安装，暂不能进入 SHE pinned allowlist**。
+> 上游 release：`connector-v0.27.2`（撤回）→ `connector-v0.27.3`（已修复）
+> 结论：0.27.3 已通过 SHE 发布物与 clean install 验证，可作为 pinned connector。
 
 ## 1. 已确认
 
@@ -90,3 +90,28 @@ exports: ./lib/*
 - 继续固定使用 `0.26.3`，不提升 `SHE_CONNECTOR_CLIENT_VERSION`；
 - 不将 0.27.2 加入 `FEISHU4DSH_CONNECTOR_RELEASES`；
 - 待上游修复并发布新 connector release 后，再增加 pinned entry、SHA-256 和安装回归。
+
+
+## 5. 0.27.3 复核结果
+
+`connector-v0.27.3` 已修复 0.27.2 的阻塞项：
+
+```text
+feishu4dsh-0.27.3.tgz
+sha256: 34060ccd6e133bafb1d11f6927dc6496f150ad766f1a928f57479d98178ea6cf
+package/lib 文件数: 276
+feishu4dsh-gateway --version: 0.27.3
+dingtalk4dsh-gateway --version: 0.27.3
+SHA256SUMS 使用 basename: 是
+```
+
+SHE clean prefix 安装验证通过：
+
+```text
+@she/client   0.1.4
+@she/protocol 0.1.3
+feishu4dsh    0.27.3
+nested stale @she/client / @she/protocol: 无
+```
+
+SHE companion 已 pin 0.27.3，并新增 client/protocol 双版本校验。

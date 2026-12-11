@@ -8,6 +8,10 @@ export interface ConnectorBinaryVersionState {
   readonly sheClientVersion?: string | null
   /** SHE-verified @she/client version required by the connector. */
   readonly sheClientTargetVersion?: string | null
+  /** Actual resolved @she/protocol version used by the connector process. */
+  readonly sheProtocolVersion?: string | null
+  /** SHE-verified @she/protocol version required by the connector. */
+  readonly sheProtocolTargetVersion?: string | null
 }
 
 function parseVersion(value: string): number[] {
@@ -39,6 +43,9 @@ export function connectorInstallNeedsUpdate(
   const client = state.sheClientVersion ?? undefined
   const clientTarget = state.sheClientTargetVersion ?? undefined
   if (clientTarget !== undefined && clientTarget !== '' && client !== clientTarget) return true
+  const protocol = state.sheProtocolVersion ?? undefined
+  const protocolTarget = state.sheProtocolTargetVersion ?? undefined
+  if (protocolTarget !== undefined && protocolTarget !== '' && protocol !== protocolTarget) return true
   return connectorVersionIsOlder(feishu, targetVersion)
 }
 
@@ -55,6 +62,11 @@ export function connectorInstallStatusLabel(input: {
       && input.state.sheClientTargetVersion !== ''
       && input.state.sheClientVersion !== input.state.sheClientTargetVersion) {
       return `@she/client ${input.state.sheClientVersion ?? 'unknown'} / 目标 ${input.state.sheClientTargetVersion}，需要重新安装`
+    }
+    if (input.state.sheProtocolTargetVersion !== undefined
+      && input.state.sheProtocolTargetVersion !== ''
+      && input.state.sheProtocolVersion !== input.state.sheProtocolTargetVersion) {
+      return `@she/protocol ${input.state.sheProtocolVersion ?? 'unknown'} / 目标 ${input.state.sheProtocolTargetVersion}，需要重新安装`
     }
     return target === undefined ? '需要更新' : `有新版本可更新到 ${target}`
   }

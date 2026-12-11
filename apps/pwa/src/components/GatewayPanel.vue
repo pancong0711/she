@@ -270,6 +270,8 @@ function feishu4dshBinaryState() {
     dingtalkVersion: feishu4dshConnector.value?.dingtalkVersion ?? null,
     sheClientVersion: feishu4dshConnector.value?.sheClientVersion ?? null,
     sheClientTargetVersion: feishu4dshConnector.value?.sheClientTargetVersion ?? null,
+    sheProtocolVersion: feishu4dshConnector.value?.sheProtocolVersion ?? null,
+    sheProtocolTargetVersion: feishu4dshConnector.value?.sheProtocolTargetVersion ?? null,
   }
 }
 
@@ -710,6 +712,7 @@ onBeforeUnmount(() => {
             <div><span>dingtalk4dsh-gateway</span><b>{{ feishu4dshConnector?.dingtalkInstalled && feishu4dshConnector?.dingtalkVersion ? `installed ${feishu4dshConnector.dingtalkVersion}` : 'not installed' }}</b></div>
             <div><span>SHE 已验证版本</span><b>{{ feishu4dshConnector?.targetVersion ?? '-' }}</b></div>
             <div><span>@she/client</span><b :class="feishu4dshConnector?.sheClientVersion !== feishu4dshConnector?.sheClientTargetVersion ? 'warn-text' : ''">{{ feishu4dshConnector?.sheClientVersion ?? 'unknown' }} / target {{ feishu4dshConnector?.sheClientTargetVersion ?? '-' }}</b></div>
+            <div><span>@she/protocol</span><b :class="feishu4dshConnector?.sheProtocolVersion !== feishu4dshConnector?.sheProtocolTargetVersion ? 'warn-text' : ''">{{ feishu4dshConnector?.sheProtocolVersion ?? 'unknown' }} / target {{ feishu4dshConnector?.sheProtocolTargetVersion ?? '-' }}</b></div>
             <div><span>上游最新</span><b>{{ feishu4dshLatest?.upstreamVersion ?? '未检查' }}</b></div>
             <div><span>安装状态</span><b :class="feishu4dshNeedsUpdate() ? 'warn-text' : ''">{{ feishu4dshInstallStatus() }}</b></div>
             <div><span>安装目录</span><b class="path-text">{{ feishu4dshConnector?.installRoot ?? '-' }}</b></div>
