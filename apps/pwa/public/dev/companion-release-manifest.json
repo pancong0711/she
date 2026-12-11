@@ -4,8 +4,8 @@
   "version": "0.8.17-dev.3",
   "channel": "dev",
   "buildId": 20261211113500,
-  "commit": "4626d3ba1968ac2aecab4bd2edfa33445530624a",
-  "generatedAt": "2026-12-11T03:35:17.491Z",
+  "commit": "e55dc3711544b2a5f3a161ef6b08e53031526a1d",
+  "generatedAt": "2026-12-11T03:36:50.669Z",
   "node": "^22.19.0 || >=24.0.0",
   "protocols": {
     "companionApi": "v1"

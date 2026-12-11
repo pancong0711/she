@@ -42,7 +42,7 @@ companion bundle verify         ✓
 
 ```text
 Build ID: 20261211113500
-Release commit: 4626d3b
+Release commit: e55dc3711544b2a5f3a161ef6b08e53031526a1d
 
 she-core-0.4.14-dev.3.tar.gz
 sha256: ab0d93afc44a7d1b4c4b2afbbd27deef8fecb524d9fdd5491d2397107087f976
