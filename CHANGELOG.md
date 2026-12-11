@@ -1,3 +1,16 @@
+## 0.8.18-dev.4 (2026-12-11)
+
+**全项目审核、诊断去敏与发布卫生门禁**
+
+- 新增共享 `redactSensitiveText`，对诊断中的 Bearer、token、password、secret、URL userinfo 与已知 Session token 脱敏；
+- dsh ACP、Qwen ACP 和 Qwen HTTP backend 的进程 stderr / 错误消息在进入诊断前统一脱敏；
+- 新增 `scripts/check-release-hygiene.mjs`，扫描 tracked source、core/companion 解包目录和 dev manifests；
+- CI 增加 `pnpm security:check`，dev release 构建在打包后、上传前 fail closed；
+- 清理文档示例 provider key 与开发者绝对路径；
+- 重新生成 `THIRD_PARTY_NOTICES.md`（11 direct / 84 transitive / 9 sandbox components）；
+- 新增全项目审核记录 `docs/CODE-AUDIT-2026-12-11-FULL-PROJECT.md`；
+- 本地门禁：tsc ✓，vitest 163 files / 798 tests ✓，vue-tsc ✓，release hygiene ✓，notices check ✓。
+
 ## 0.8.18-dev.3 (2026-12-11)
 
 **Qwen Code 0 ACP 多 Session 并行**
