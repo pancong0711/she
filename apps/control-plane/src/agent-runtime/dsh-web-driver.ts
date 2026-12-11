@@ -9,7 +9,7 @@ import type {
   SandboxView,
 } from '@she/protocol'
 import type { SandboxBrokerClient } from '@she/client'
-import { createUnixSocketFetch } from './http-transport.js'
+import { createStreamingUnixSocketFetch } from './unix-socket-fetch.js'
 import type {
   SandboxAgentRuntimeDriver,
   SandboxDriverAgentContext,
@@ -70,7 +70,7 @@ export class DshWebSandboxDriver implements SandboxAgentRuntimeDriver {
   private transport(sandbox: SandboxView): DshTransport {
     const socketPath = sandbox.agentRuntime?.socketPath
     if (socketPath !== undefined && socketPath !== '') {
-      return { baseUrl: 'http://she-agent-socket', fetchImpl: createUnixSocketFetch(socketPath) }
+      return { baseUrl: 'http://she-agent-socket', fetchImpl: createStreamingUnixSocketFetch(socketPath) }
     }
     const endpoint = sandbox.agentRuntime?.endpoint
     if (endpoint === undefined || endpoint === '') throw new Error(`sandbox agent endpoint is not available: ${sandbox.name}`)

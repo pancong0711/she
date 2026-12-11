@@ -168,8 +168,9 @@ defineProps<{
 
     <article class="card">
       <h2>状态与页面说明</h2>
-      <table>
-        <thead><tr><th>页面</th><th>当前能力</th></tr></thead>
+      <div class="support-table-wrap">
+        <table>
+          <thead><tr><th>页面</th><th>当前能力</th></tr></thead>
         <tbody>
           <tr><td>Dashboard</td><td>control plane health、task/sandbox 计数、最近任务。</td></tr>
           <tr><td>Tasks</td><td>只读 task snapshot；Chat 提交后的任务也在这里显示。</td></tr>
@@ -183,7 +184,8 @@ defineProps<{
           <tr><td>Settings</td><td>companion URL、服务状态、worker/OpenCode/workspace 配置（密码仅保存路径）。</td></tr>
           <tr><td>Help</td><td>本页：概念、边界、操作说明和故障排查。</td></tr>
         </tbody>
-      </table>
+        </table>
+      </div>
     </article>
 
     <article class="card">

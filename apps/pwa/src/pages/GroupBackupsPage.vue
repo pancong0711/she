@@ -374,7 +374,8 @@ onBeforeUnmount(clearPoll)
 
     <div class="section-head"><h3>历史任务</h3></div>
     <div v-if="jobs.length === 0" class="muted">尚无备份任务。</div>
-    <table v-else class="support-table">
+    <div v-else class="support-table-wrap">
+      <table class="support-table">
       <thead><tr><th>时间</th><th>状态</th><th>文件</th><th>快照</th><th></th></tr></thead>
       <tbody>
         <tr v-for="job in jobs" :key="job.id">
@@ -385,11 +386,13 @@ onBeforeUnmount(clearPoll)
           <td><button class="secondary" @click="pollJob(job.id)">刷新</button></td>
         </tr>
       </tbody>
-    </table>
+      </table>
+    </div>
 
     <div class="section-head"><h3>恢复请求</h3></div>
     <div v-if="restores.length === 0" class="muted">尚无恢复请求。恢复只会进入隔离 staging 目录，不会覆盖原 workspace。</div>
-    <table v-else class="support-table">
+    <div v-else class="support-table-wrap">
+      <table class="support-table">
       <thead><tr><th>时间</th><th>状态</th><th>快照</th><th>staging</th><th></th></tr></thead>
       <tbody>
         <tr v-for="restore in restores" :key="restore.id">
@@ -404,7 +407,8 @@ onBeforeUnmount(clearPoll)
           </td>
         </tr>
       </tbody>
-    </table>
+      </table>
+    </div>
 
     <div class="section-head"><h3>可恢复快照</h3></div>
     <div class="job-actions">
@@ -429,6 +433,9 @@ onBeforeUnmount(clearPoll)
   gap: 8px;
   align-items: center;
   font-size: 0.9rem;
+}
+@media (max-width: 640px) {
+  .backup-source-list li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
 .long-code {
   display: block;

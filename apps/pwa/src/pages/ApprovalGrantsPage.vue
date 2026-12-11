@@ -234,7 +234,7 @@ onMounted(async () => {
 .grants-page { display: grid; gap: 16px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .page-head h2, .page-head p { margin: 0; }
-.grants-layout { display: grid; grid-template-columns: minmax(320px, .9fr) minmax(420px, 1.3fr); gap: 16px; }
+.grants-layout { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr); gap: 16px; }
 .grant-form { display: grid; gap: 12px; }
 .grant-form label { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
 .grant-form .inline-check { display: flex; align-items: center; gap: 8px; }
@@ -246,5 +246,5 @@ onMounted(async () => {
 .grant-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
 .revoke-row { display: flex; gap: 8px; }
 .revoke-row input { flex: 1; }
-@media (max-width: 900px) { .grants-layout { grid-template-columns: 1fr; } }
+@media (max-width: 1000px) { .grants-layout { grid-template-columns: minmax(0, 1fr); } }
 </style>

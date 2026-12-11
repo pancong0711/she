@@ -1,0 +1,45 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const SRC = join(import.meta.dirname, '..', 'src')
+
+function vueFiles(path = SRC): string[] {
+  const result: string[] = []
+  for (const entry of readdirSync(path, { withFileTypes: true })) {
+    const target = join(path, entry.name)
+    if (entry.isDirectory()) result.push(...vueFiles(target))
+    else if (entry.isFile() && entry.name.endsWith('.vue')) result.push(target)
+  }
+  return result
+}
+
+describe('PWA layout guards', () => {
+  it('wraps every data table in a horizontal-scroll container', () => {
+    for (const file of vueFiles()) {
+      const text = readFileSync(file, 'utf8')
+      const tableCount = (text.match(/<table\b/g) ?? []).length
+      if (tableCount === 0) continue
+      const wrapperCount = (text.match(/class="[^"]*support-table-wrap/g) ?? []).length
+      expect(wrapperCount, `${file}: table count ${String(tableCount)} exceeds responsive wrappers ${String(wrapperCount)}`)
+        .toBeGreaterThanOrEqual(tableCount)
+    }
+  })
+
+  it('defines every shared CSS custom property used by pages and components', () => {
+    const css = [readFileSync(join(SRC, 'style.css'), 'utf8'), ...vueFiles().map(file => readFileSync(file, 'utf8'))].join('\n')
+    const defined = new Set([...css.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)].map(match => match[1]!))
+    const used = new Set([...css.matchAll(/var\((--[a-zA-Z0-9_-]+)/g)].map(match => match[1]!))
+    const missing = [...used].filter(name => !defined.has(name) && name !== '--session-hue')
+    expect(missing).toEqual([])
+  })
+
+  it('keeps global shell/card grid children shrinkable and prevents page-level horizontal overflow', () => {
+    const css = readFileSync(join(SRC, 'style.css'), 'utf8')
+    expect(css).toMatch(/html,\s*body,\s*#app\s*\{[^}]*max-width:\s*100%/)
+    expect(css).toMatch(/body\s*\{[^}]*overflow-x:\s*hidden/)
+    expect(css).toMatch(/\.shell\s*\{[^}]*grid-template-columns:\s*240px\s+minmax\(0,\s*1fr\)/)
+    expect(css).toMatch(/main\s*\{[^}]*min-width:\s*0/)
+    expect(css).toMatch(/\.card\s*\{[^}]*min-width:\s*0/)
+  })
+})

@@ -41,6 +41,7 @@
     "dsh:worker-image": "bash scripts/build-dsh-worker-image.sh",
     "opencode:worker-image": "bash scripts/build-opencode-worker-image.sh",
     "e2e:runtime-sidecars": "node scripts/e2e-runtime-sidecars.mjs",
+    "e2e:pwa-layout": "node scripts/e2e-pwa-layout.mjs",
     "runtime:image-manifest": "node scripts/runtime-image-manifest.mjs",
     "runtime:assets": "bash scripts/build-qwen-code0-runtime-asset.sh && bash scripts/build-dsh-acp-runtime-asset.sh"
   },

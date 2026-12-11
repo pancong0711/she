@@ -111,7 +111,7 @@ onMounted(refresh)
       <div class="workspace-stats">
         <span class="pill">{{ registry?.workspaces.length ?? 0 }} authorized</span>
         <span class="pill">{{ writableCount }} read-write</span>
-        <span class="pill">{(registry?.workspaces.length ?? 0) - writableCount} read-only</span>
+        <span class="pill">{{ (registry?.workspaces.length ?? 0) - writableCount }} read-only</span>
       </div>
       <p v-if="registry?.path" class="muted small-note">registry: <code>{{ registry.path }}</code></p>
       <p v-if="error" class="error-text">{{ error }}</p>

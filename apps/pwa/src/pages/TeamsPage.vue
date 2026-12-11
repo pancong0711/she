@@ -1025,7 +1025,7 @@ onMounted(async () => {
 .team-lifecycle input { flex: 1 1 220px; min-width: 0; }
 .topic-link { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
 .topic-link label { display: flex; gap: 8px; align-items: center; }
-.topic-link select { min-width: 240px; }
+.topic-link select { min-width: 0; width: 100%; }
 .federation-panel { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
 .federation-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .federation-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px; border: 1px solid #334155; border-radius: 8px; background: #0f172a; }
@@ -1041,9 +1041,9 @@ onMounted(async () => {
 .message-detail > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px; align-items: start; }
 .message-detail code, .message-detail span { overflow-wrap: anywhere; }
 .message-detail pre { margin: 6px 0 0; padding: 10px; border-radius: 8px; background: #0f172a; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-@media (max-width: 900px) {
-  .team-shell { grid-template-columns: 1fr; }
-  .coordination-form { grid-template-columns: 1fr; }
+@media (max-width: 1000px) {
+  .team-shell { grid-template-columns: minmax(0, 1fr); }
+  .coordination-form { grid-template-columns: minmax(0, 1fr); }
   .coordination-form textarea, .coordination-form button { grid-column: auto; }
 }
 </style>
