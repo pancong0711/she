@@ -94,7 +94,7 @@ describe('sandbox Agent image build contract', () => {
     expect(script).toContain('command -v kimi')
   })
 
-  it('builds the Qwen Code 0 runtime-worker image with daemon launcher, sidecar and provenance labels', () => {
+  it('builds the Qwen Code 0 runtime-worker image with ACP sidecar launcher and provenance labels', () => {
     const input = validateAgentImageBuildInput({
       agentId: 'qwen-code-0',
       version: '0.29.5',
@@ -111,7 +111,10 @@ describe('sandbox Agent image build contract', () => {
     expect(dockerfile).toContain('LABEL she.agent.id="qwen-code-0"')
     expect(dockerfile).toContain('LABEL she.agent.version="0.29.5"')
     expect(dockerfile).toContain('LABEL she.agent.runtime="qwen-code-0"')
+    expect(dockerfile).toContain('ENV SHE_QWEN_CODE0_BACKEND=acp')
+    expect(dockerfile).toContain('ENV SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS=2')
     expect(dockerfile).toContain('ENV SHE_QWEN_CODE0_SIDECAR_PORT=4102')
+    expect(dockerfile).not.toContain('qwen serve --no-web')
     expect(dockerfile).not.toContain('USER agent')
     expect(dockerfile).not.toContain('sk-')
     const shell = agentImageSmokeShell(input.recipe)

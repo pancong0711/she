@@ -15,6 +15,8 @@ const keep = process.env.SHE_E2E_KEEP === '1'
 const requireAll = process.env.SHE_E2E_REQUIRE_ALL === '1'
 const promptProbe = process.env.SHE_E2E_PROMPT === '1'
 const restartProbe = process.env.SHE_E2E_RESTART === '1'
+const runtimeFilter = new Set((process.env.SHE_E2E_RUNTIME ?? '').split(',').map(item => item.trim()).filter(item => item !== ''))
+const concurrencyProbeEnabled = process.env.SHE_E2E_CONCURRENCY === '1'
 const results = []
 
 const RUNTIMES = [
@@ -40,7 +42,7 @@ const RUNTIMES = [
     command: ['she-qwen-code0-start'],
     sidecarCommand: 'node /opt/she/qwen-code0/qwen-code0-sidecar.mjs',
     mockKind: 'qwen',
-    mockModel: { providerId: 'openai', modelId: 'mock(openai)' },
+    mockModel: { providerId: 'openai', modelId: 'mock' },
   },
   {
     id: 'dsh',
@@ -149,6 +151,7 @@ function mockProviderScript() {
     "  const serializedMessages = JSON.stringify(messages)",
     "  const toolProbe = serializedMessages.includes('[SHE_E2E_TOOL_PROBE]')",
     "  const slowProbe = serializedMessages.includes('[SHE_E2E_SLOW_PROBE]')",
+    "  const concurrencyProbe = serializedMessages.includes('[SHE_E2E_CONCURRENCY_PROBE]')",
     "  const sawToolResult = messages.some(message => message?.role === 'tool')",
     "  const toolNames = Array.isArray(payload.tools) ? payload.tools.map(tool => tool?.function?.name ?? tool?.name).filter(Boolean) : []",
     "  const teamToolName = toolNames.find(name => String(name).includes('team_context'))",
@@ -177,6 +180,7 @@ function mockProviderScript() {
     "  const toolCall = selectedToolName !== undefined",
     "  if (payload.stream === true) {",
     "    if (slowProbe) await new Promise(resolve => setTimeout(resolve, 5000))",
+    "    if (concurrencyProbe) await new Promise(resolve => setTimeout(resolve, 2000))",
     "    if (response.destroyed) return",
     "    response.writeHead(200, {",
     "      'content-type': 'text/event-stream',",
@@ -333,6 +337,94 @@ async function runCancelProbe(baseUrl, sessionId) {
   return terminal
 }
 
+async function runPromptProbe(baseUrl, sessionId, text) {
+  const startedAt = Date.now()
+  const response = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/prompt`, {
+    method: 'POST',
+    headers: { accept: 'application/x-ndjson', 'content-type': 'application/json' },
+    body: JSON.stringify({ promptId: `${sessionId}-${String(Date.now())}`, text }),
+    signal: AbortSignal.timeout(180_000),
+  })
+  if (!response.ok || response.body === null) throw new Error(`prompt HTTP ${String(response.status)}`)
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const events = []
+  const toolRequests = []
+  let buffer = ''
+  const handleLine = async line => {
+    const textLine = line.trim()
+    if (textLine === '') return
+    const lineValue = JSON.parse(textLine)
+    if (lineValue.type === 'event') events.push(lineValue.event)
+    if (lineValue.type === 'tool-request') {
+      toolRequests.push(lineValue.request.toolName)
+      const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/tool-requests/${encodeURIComponent(lineValue.request.requestId)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ok: true, result: { teamId: 'team-e2e', tools: ['team_context'] } }),
+      })
+      if (!reply.ok) throw new Error(`tool reply HTTP ${String(reply.status)}`)
+    }
+  }
+  while (true) {
+    const read = await reader.read()
+    if (read.done) break
+    buffer += decoder.decode(read.value, { stream: true })
+    while (true) {
+      const newline = buffer.indexOf('\n')
+      if (newline < 0) break
+      const line = buffer.slice(0, newline)
+      buffer = buffer.slice(newline + 1)
+      await handleLine(line)
+    }
+  }
+  if (buffer.trim() !== '') await handleLine(buffer)
+  const error = events.find(event => event.kind === 'error')
+  if (error !== undefined) throw new Error(`prompt error: ${JSON.stringify(error)}`)
+  const terminal = events.find(event => event.kind === 'turn-end')
+  if (terminal?.reason !== 'completed') throw new Error(`prompt did not complete: ${JSON.stringify(terminal)}`)
+  return { events, toolRequests, terminal, elapsedMs: Date.now() - startedAt }
+}
+
+async function createProbeSession(baseUrl, runtimeId, suffix) {
+  return await jsonRequest(`${baseUrl}/v1/sessions`, {
+    method: 'POST',
+    body: JSON.stringify({
+      sessionKey: `${runtimeId}-${suffix}`,
+      workspace: { key: 'workspace', path: '/workspace' },
+    }),
+  })
+}
+
+async function runConcurrencyProbe(baseUrl, runtimeId) {
+  const text = '[SHE_E2E_TOOL_PROBE] [SHE_E2E_CONCURRENCY_PROBE] Call team_context once, then answer OK.'
+  const baselineSession = await createProbeSession(baseUrl, runtimeId, 'concurrency-baseline')
+  const baseline = await runPromptProbe(baseUrl, baselineSession.sessionId, text)
+  if (!baseline.toolRequests.includes('team_context')) throw new Error(`baseline did not bridge team_context: ${JSON.stringify(baseline.toolRequests)}`)
+  await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(baselineSession.sessionId)}`, { method: 'DELETE' })
+
+  const first = await createProbeSession(baseUrl, runtimeId, 'concurrency-a')
+  const second = await createProbeSession(baseUrl, runtimeId, 'concurrency-b')
+  const startedAt = Date.now()
+  const [firstRun, secondRun] = await Promise.all([
+    runPromptProbe(baseUrl, first.sessionId, text),
+    runPromptProbe(baseUrl, second.sessionId, text),
+  ])
+  const elapsedMs = Date.now() - startedAt
+  if (!firstRun.toolRequests.includes('team_context') || !secondRun.toolRequests.includes('team_context')) {
+    throw new Error(`concurrent prompts did not both bridge team_context: ${JSON.stringify([firstRun.toolRequests, secondRun.toolRequests])}`)
+  }
+  await Promise.all([
+    jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(first.sessionId)}`, { method: 'DELETE' }),
+    jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(second.sessionId)}`, { method: 'DELETE' }),
+  ])
+  const ratio = baseline.elapsedMs === 0 ? 0 : elapsedMs / baseline.elapsedMs
+  if (ratio > 1.7) {
+    throw new Error(`concurrent prompts did not overlap: baseline=${String(baseline.elapsedMs)}ms concurrent=${String(elapsedMs)}ms ratio=${ratio.toFixed(2)}`)
+  }
+  return { baselineMs: baseline.elapsedMs, concurrentMs: elapsedMs, ratio: Number(ratio.toFixed(2)) }
+}
+
 async function runTeamToolProbe(baseUrl, sessionId) {
   const response = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/prompt`, {
     method: 'POST',
@@ -442,6 +534,7 @@ async function exercise(runtime) {
     await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}`, { method: 'GET' })
     await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/resume`, { method: 'POST', body: '{}' })
     let prompted = false
+    let concurrency
     if (promptProbe) {
       const lines = await ndjsonRequest(
         `${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/prompt`,
@@ -458,6 +551,9 @@ async function exercise(runtime) {
       await runTeamToolProbe(baseUrl, session.sessionId)
       await runCancelProbe(baseUrl, session.sessionId)
       prompted = true
+      if (concurrencyProbeEnabled && runtime.id === 'qwen-code-0') {
+        concurrency = await runConcurrencyProbe(baseUrl, runtime.id)
+      }
     }
     let restartResumed = false
     let teamToolBridgedAfterRestart = false
@@ -504,6 +600,7 @@ async function exercise(runtime) {
       cancelProbe: prompted,
       restartResumed,
       teamToolBridgedAfterRestart,
+      ...(concurrency === undefined ? {} : { concurrency }),
     }
   } catch (error) {
     let logs = ''
@@ -522,7 +619,10 @@ async function exercise(runtime) {
 }
 
 try {
-  for (const runtime of RUNTIMES) results.push(await exercise(runtime))
+  for (const runtime of RUNTIMES) {
+    if (runtimeFilter.size > 0 && !runtimeFilter.has(runtime.id)) continue
+    results.push(await exercise(runtime))
+  }
   const failed = results.filter(item => item.status === 'failed')
   process.stdout.write(`${JSON.stringify({ ok: failed.length === 0, results }, null, 2)}\n`)
   if (failed.length > 0) process.exitCode = 1

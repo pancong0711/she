@@ -7,9 +7,15 @@ import { SHE_TEAM_TOOL_DEFINITIONS, type SheTeamToolName } from '@she/agent-runt
 export type QwenTeamToolName = SheTeamToolName
 
 export interface QwenTeamMcpServerOptions {
-  readonly callTool: (toolName: QwenTeamToolName, input: Readonly<Record<string, unknown>>) => Promise<unknown>
-  /** Optional bearer token required on every MCP request. */
+  readonly callTool: (
+    toolName: QwenTeamToolName,
+    input: Readonly<Record<string, unknown>>,
+    sessionToken?: string,
+  ) => Promise<unknown>
+  /** Optional static bearer token required on every MCP request. */
   readonly authToken?: string
+  /** Optional dynamic token validator for session-scoped MCP routing. */
+  readonly authenticate?: (sessionToken: string) => boolean
 }
 
 const TOOLS = SHE_TEAM_TOOL_DEFINITIONS
@@ -86,11 +92,21 @@ export class QwenTeamMcpServer {
     })
   }
 
+  private sessionToken(request: IncomingMessage, url: URL): string | undefined {
+    const authorization = request.headers.authorization
+    const bearer = typeof authorization === 'string' && authorization.startsWith('Bearer ')
+      ? authorization.slice('Bearer '.length).trim()
+      : undefined
+    const token = bearer === undefined || bearer === '' ? url.searchParams.get('token') ?? undefined : bearer
+    if (token === undefined || token === '') return undefined
+    const staticToken = this.options.authToken
+    if (staticToken !== undefined && staticToken !== '') return token === staticToken ? token : undefined
+    return this.options.authenticate?.(token) === true ? token : undefined
+  }
+
   private authorized(request: IncomingMessage, url: URL): boolean {
-    const token = this.options.authToken
-    if (token === undefined || token === '') return true
-    return request.headers.authorization === `Bearer ${token}`
-      || url.searchParams.get('token') === token
+    if ((this.options.authToken === undefined || this.options.authToken === '') && this.options.authenticate === undefined) return true
+    return this.sessionToken(request, url) !== undefined
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -99,6 +115,7 @@ export class QwenTeamMcpServer {
       writeJson(response, 401, { error: 'unauthorized' })
       return
     }
+    const sessionToken = this.sessionToken(request, url)
     if (url.pathname !== '/mcp') {
       writeJson(response, 404, { error: 'not found' })
       return
@@ -175,7 +192,7 @@ export class QwenTeamMcpServer {
       }
       const input = isRecord(params.arguments) ? params.arguments : {}
       try {
-        const result = await this.options.callTool(name, input)
+        const result = await this.options.callTool(name, input, sessionToken)
         writeJson(response, 200, {
           jsonrpc: '2.0',
           id,

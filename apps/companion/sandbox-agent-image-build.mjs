@@ -6,22 +6,9 @@ export const AGENT_IMAGE_BUILD_SCHEMA = 1
 
 const QWEN_CODE0_START_SCRIPT = `#!/bin/sh
 set -eu
-qwen serve --no-web --hostname 127.0.0.1 --port 4170 --workspace /workspace >/tmp/she-qwen-daemon.log 2>&1 &
-daemon_pid=$!
-cleanup() {
-  kill "$daemon_pid" 2>/dev/null || true
-}
-trap cleanup TERM INT EXIT
-i=0
-while [ "$i" -lt 120 ]; do
-  if curl -fsS http://127.0.0.1:4170/health >/dev/null 2>&1; then
-    exec node /opt/she/qwen-code0/qwen-code0-sidecar.mjs
-  fi
-  i=$((i + 1))
-  sleep 0.5
-done
-printf 'Qwen daemon failed to become healthy\\n' >&2
-exit 1
+export HOME="\${HOME:-/home/agent}"
+export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
+exec node /opt/she/qwen-code0/qwen-code0-sidecar.mjs
 `
 
 const DSH_ACP_START_SCRIPT = `#!/bin/sh
@@ -47,7 +34,9 @@ export function runtimeWorkerSpec(recipe) {
       startScript: QWEN_CODE0_START_SCRIPT,
       runtimeEnvironment: [
         'ENV HOME=/home/agent',
-        'ENV QWEN_DAEMON_URL=http://127.0.0.1:4170',
+        'ENV SHE_QWEN_CODE0_BACKEND=acp',
+        'ENV SHE_QWEN_CODE0_WORKSPACE=/workspace',
+        'ENV SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS=2',
         'ENV SHE_QWEN_CODE0_SIDECAR_HOST=0.0.0.0',
         'ENV SHE_QWEN_CODE0_SIDECAR_PORT=4102',
       ],
