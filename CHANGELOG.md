@@ -1,3 +1,16 @@
+## 0.8.18-dev.3 (2026-12-11)
+
+**Qwen Code 0 ACP 多 Session 并行**
+
+- Qwen Code 0 生产 sidecar 切换为长驻 `qwen --acp`，保留 `SHE_QWEN_CODE0_BACKEND=daemon-http` 兼容路径；
+- 每个 ACP Session 生成独立 Team MCP token，并注入 `session/new` / `session/load` 的 `mcpServers.headers`；
+- Team MCP server 按 token 路由到绑定 Session 的 active prompt，非法/未绑定 token fail closed；
+- 移除 ACP sidecar 跨 Session 全局串行，改为 `SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS`（默认 2，设 1 回退串行）；
+- 同一 Session 继续只允许一个 active prompt；resume 轮换 token，dispose/close/进程退出撤销 token；
+- control-plane 增加 Qwen `prompt-concurrency` 诊断；
+- 新增真实 Docker E2E：Team MCP bridge、cancel、restart resume 与双 Session 并发；
+- 本地门禁：tsc ✓，vitest 162 files / 796 tests ✓，vue-tsc ✓，qwen sidecar asset build/check ✓。
+
 ## 0.8.18-dev.2 (2026-12-11)
 
 **dsh ACP 多 Session 并行与 session-scoped Team MCP**
