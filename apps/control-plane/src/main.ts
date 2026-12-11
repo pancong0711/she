@@ -2,10 +2,38 @@
 /** Executable entrypoint for the local SHE control-plane daemon. */
 
 import { constants as fsConstants, existsSync } from 'node:fs'
+import type { IncomingMessage } from 'node:http'
 import { availableParallelism, homedir, hostname } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { ScheduleService, SchedulerLoop, SystemClock, TimeOrderedIdGenerator, TopicManagementError, TopicManagementService, TaskService } from '@she/control'
+import { ApprovalDecisionAuthorizer, ApprovalError, ApprovalGrantService, ApprovalKernel, ApprovalService, FileApprovalGrantStore, SqliteApprovalStore, PermissionPolicy, callbackPermissionApprovalRuntime } from '@she/approval'
+import {
+  ScheduleService,
+  SchedulerLoop,
+  SystemClock,
+  TimeOrderedIdGenerator,
+  TopicManagementError,
+  TopicManagementService,
+  TaskService,
+  FileTaskExecutionGrantStore,
+  FileTaskProposalRepository,
+  FileWorkTaskStore,
+  TaskProposalService,
+  TaskProposalApprovalService,
+  TaskExecutionGrantService,
+  ProposalQueryService,
+  PermissionApprovalService,
+  WorkTaskService,
+  WorkTaskMaterializationReconciler,
+  ApprovalExpiryWorker,
+  approvalGrantView,
+  approvalRecordToView,
+  taskExecutionGrantView,
+  proposalListItemView,
+  proposalTaskLinkView,
+  taskProposalView,
+  workTaskView,
+} from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
 import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, ModelProxyStatusView, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
@@ -34,6 +62,9 @@ import { AgentWorkScheduler } from './agent-work-scheduler.js'
 import { ModelControlService } from './model-control-service.js'
 import { migrateLegacyTeamLeadGrants } from './legacy-flat-team-migration.js'
 import { CommunicationService } from './communication-service.js'
+import { replyPermissionToRuntime } from './permission-runtime-reply.js'
+import { createApprovalEventSink } from './approval-event-sink.js'
+import { resolveRequestApprovalPrincipal } from './approval-principal.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { createGroupBackupRuntime } from './group-backup-runtime.js'
@@ -59,6 +90,20 @@ export interface ControlPlaneConfig {
   readonly groupBackupWorkRoot: string
   readonly secretaryRoutesPath: string
   readonly connectorsPath: string
+  readonly approvalDatabasePath: string
+  readonly approvalPrincipalId?: string
+  /** Optional shared secret file used to authenticate connector actor assertions. */
+  readonly approvalActorSecretFile?: string
+  readonly approvalActorMaxSkewMs: number
+  readonly approvalExpiryPollMs: number
+  readonly approvalGrantsPath: string
+  readonly taskExecutionGrantsPath: string
+  readonly proposalStorePath: string
+  readonly workTaskStorePath: string
+  readonly materializationReconcileMs: number
+  readonly materializationMaxAttempts: number
+  readonly materializationRetryDelayMs: number
+  readonly materializationPendingStaleMs: number
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
@@ -124,6 +169,12 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const stateHome = env.SHE_STATE_HOME?.trim() || join(sheHome, 'state')
   const configHome = env.SHE_CONFIG_HOME?.trim() || join(sheHome, 'config')
   const tokenFile = env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token')
+  const approvalActorMaxSkewMs = Number(env.SHE_APPROVAL_ACTOR_MAX_SKEW_MS ?? 5 * 60_000)
+  const approvalExpiryPollMs = Number(env.SHE_APPROVAL_EXPIRY_POLL_MS ?? 5_000)
+  const materializationReconcileMs = Number(env.SHE_MATERIALIZATION_RECONCILE_MS ?? 30_000)
+  const materializationMaxAttempts = Number(env.SHE_MATERIALIZATION_MAX_ATTEMPTS ?? 5)
+  const materializationRetryDelayMs = Number(env.SHE_MATERIALIZATION_RETRY_DELAY_MS ?? 5_000)
+  const materializationPendingStaleMs = Number(env.SHE_MATERIALIZATION_PENDING_STALE_MS ?? 60_000)
   const workerPollIntervalMs = Number(env.SHE_WORKER_POLL_MS ?? 1_000)
   const workerLeaseTtlMs = Number(env.SHE_WORKER_LEASE_TTL_MS ?? 5 * 60_000)
   const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
@@ -154,6 +205,19 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     groupBackupWorkRoot: env.SHE_GROUP_BACKUP_WORK_ROOT?.trim() || join(stateHome, 'group-backup-staging'),
     secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),
     connectorsPath: env.SHE_CONNECTORS_FILE?.trim() || join(configHome, 'connectors.json'),
+    approvalDatabasePath: env.SHE_APPROVAL_DB_PATH?.trim() || join(stateHome, 'approvals.db'),
+    ...(env.SHE_APPROVAL_PRINCIPAL_ID?.trim() ? { approvalPrincipalId: env.SHE_APPROVAL_PRINCIPAL_ID.trim() } : {}),
+    ...(env.SHE_APPROVAL_ACTOR_SECRET_FILE?.trim() ? { approvalActorSecretFile: expandHome(env.SHE_APPROVAL_ACTOR_SECRET_FILE.trim()) } : {}),
+    approvalActorMaxSkewMs: Number.isInteger(approvalActorMaxSkewMs) && approvalActorMaxSkewMs >= 0 ? approvalActorMaxSkewMs : 5 * 60_000,
+    approvalExpiryPollMs: Number.isInteger(approvalExpiryPollMs) && approvalExpiryPollMs >= 0 ? approvalExpiryPollMs : 5_000,
+    approvalGrantsPath: env.SHE_APPROVAL_GRANTS_FILE?.trim() || join(stateHome, 'approval-grants.json'),
+    taskExecutionGrantsPath: env.SHE_TASK_EXECUTION_GRANTS_FILE?.trim() || join(stateHome, 'task-execution-grants.json'),
+    proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
+    workTaskStorePath: env.SHE_WORK_TASK_STORE_FILE?.trim() || join(stateHome, 'work-tasks.json'),
+    materializationReconcileMs: Number.isInteger(materializationReconcileMs) && materializationReconcileMs >= 0 ? materializationReconcileMs : 30_000,
+    materializationMaxAttempts: Number.isInteger(materializationMaxAttempts) && materializationMaxAttempts > 0 ? materializationMaxAttempts : 5,
+    materializationRetryDelayMs: Number.isInteger(materializationRetryDelayMs) && materializationRetryDelayMs >= 0 ? materializationRetryDelayMs : 5_000,
+    materializationPendingStaleMs: Number.isInteger(materializationPendingStaleMs) && materializationPendingStaleMs >= 0 ? materializationPendingStaleMs : 60_000,
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
@@ -188,6 +252,22 @@ async function readOptionalToken(path: string): Promise<string | undefined> {
   } catch {
     return undefined
   }
+}
+
+async function readRequiredSecretFile(path: string): Promise<string> {
+  let value: string
+  try {
+    const info = await stat(path)
+    if (!info.isFile()) throw new Error('not a regular file')
+    if ((info.mode & 0o077) !== 0) {
+      throw new Error('file must not be readable or writable by group/others')
+    }
+    value = (await readFile(path, 'utf8')).trim()
+  } catch (cause) {
+    throw new Error(`cannot read approval actor secret file ${path}: ${cause instanceof Error ? cause.message : String(cause)}`)
+  }
+  if (value === '') throw new Error(`approval actor secret file is empty: ${path}`)
+  return value
 }
 
 async function readOpenCodeCredential(path: string): Promise<string> {
@@ -244,6 +324,39 @@ async function inspectWorkspace(path: string): Promise<WorkspaceAccessView> {
   }
 }
 
+async function migrateLegacyTaskStores(store: SqliteStore, config: ControlPlaneConfig, now: () => number): Promise<number> {
+  let imported = 0
+  if ((await store.proposals.listAll()).length === 0 && existsSync(config.proposalStorePath)) {
+    const file = new FileTaskProposalRepository(config.proposalStorePath, { now })
+    for (const proposal of await file.listAll()) {
+      await store.proposals.save(proposal)
+      imported += 1
+    }
+  }
+  if ((await store.workTasks.listAll()).length === 0 && existsSync(config.workTaskStorePath)) {
+    const file = new FileWorkTaskStore(config.workTaskStorePath, { now })
+    const tasks = await file.listAll()
+    for (const task of tasks) {
+      await store.workTasks.save(task)
+      imported += 1
+    }
+    for (const task of tasks) {
+      for (const link of await file.listByTask(task.taskId)) {
+        await store.proposalTaskLinks.saveLink(link)
+        imported += 1
+      }
+    }
+  }
+  if ((await store.taskExecutionGrants.listAll()).length === 0 && existsSync(config.taskExecutionGrantsPath)) {
+    const file = new FileTaskExecutionGrantStore(config.taskExecutionGrantsPath, { now })
+    for (const grant of await file.listAll()) {
+      await store.taskExecutionGrants.save(grant)
+      imported += 1
+    }
+  }
+  return imported
+}
+
 async function main(): Promise<void> {
   const config = resolveControlPlaneConfig()
   const store = SqliteStore.open(config.databasePath, {
@@ -254,6 +367,187 @@ async function main(): Promise<void> {
   })
   const clock = new SystemClock()
   const ids = new TimeOrderedIdGenerator()
+  const migratedTaskRecords = await migrateLegacyTaskStores(store, config, () => clock.now())
+  if (migratedTaskRecords > 0) {
+    process.stdout.write(`she-control-plane migrated ${String(migratedTaskRecords)} legacy proposal/work-task/grant records into SQLite\n`)
+  }
+  const proposalRepository = store.proposals
+  const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
+  const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
+  const approvalGrantStore = approvalStore.grantRepository()
+  if ((await approvalGrantStore.listAll()).length === 0 && existsSync(config.approvalGrantsPath)) {
+    const legacyApprovalGrants = new FileApprovalGrantStore(config.approvalGrantsPath, { now: () => clock.now() })
+    for (const grant of await legacyApprovalGrants.listAll()) await approvalGrantStore.save(grant)
+  }
+  const approvalDecisionAuthorizer = new ApprovalDecisionAuthorizer({ grants: approvalGrantStore, clock })
+  const approvalGrantService = new ApprovalGrantService({
+    grants: approvalGrantStore,
+    clock,
+    ids,
+    onAudit: async ({ type, grant, at }) => {
+      await store.events.append([{
+        eventId: ids.next('event'),
+        aggregateType: 'approval_grant',
+        aggregateId: grant.grantId,
+        type: `approval_grant.${type}`,
+        occurredAt: at,
+        idempotencyKey: `approval-grant:${grant.grantId}:${type}`,
+        payload: { grantId: grant.grantId, grant },
+      }])
+    },
+  })
+  const taskExecutionGrantService = new TaskExecutionGrantService({
+    grants: store.taskExecutionGrants,
+    proposals: proposalRepository,
+    clock,
+    ids,
+    onAudit: async ({ type, grant, at }) => {
+      await store.events.append([{
+        eventId: ids.next('event'),
+        aggregateType: 'task_execution_grant',
+        aggregateId: grant.grantId,
+        type: `task_execution_grant.${type}`,
+        occurredAt: at,
+        idempotencyKey: `task-execution-grant:${grant.grantId}:${type}`,
+        payload: { grantId: grant.grantId, grant },
+      }])
+    },
+  })
+  const approvalActorSecret = config.approvalActorSecretFile === undefined
+    ? undefined
+    : await readRequiredSecretFile(config.approvalActorSecretFile)
+  const approvalEventSink = createApprovalEventSink({
+    events: store.events,
+    ids,
+    getApproval: async approvalId => await approvalStore.get(approvalId),
+  })
+  const approvalKernel = new ApprovalKernel({
+    clock: () => clock.now(),
+    store: approvalStore,
+    onEvent: approvalEventSink,
+  })
+  const approvalService = new ApprovalService({ kernel: approvalKernel })
+  const permissionApprovalService = new PermissionApprovalService({
+    approvals: approvalService,
+    clock,
+    ids,
+    policy: new PermissionPolicy(),
+  })
+  const workTaskService = new WorkTaskService({
+    workTasks: store.workTasks,
+    links: store.proposalTaskLinks,
+    clock,
+    ids,
+  })
+  const taskProposalApprovalService = new TaskProposalApprovalService({
+    approvals: approvalService,
+    proposals: proposalRepository,
+    clock,
+    ids,
+    onApproved: async ({ proposal, approval }) => {
+      const payload = approval.request.payload as { readonly workTaskIds?: readonly string[] }
+      if (payload.workTaskIds === undefined || payload.workTaskIds.length === 0) return
+      await workTaskService.materializeFromProposal(proposal, { workTaskIds: payload.workTaskIds })
+    },
+    autoApprove: async ({ proposal, requestedBy, workTaskIds }) => {
+      const decision = await taskExecutionGrantService.authorizeProposal({
+        proposalId: proposal.proposalId,
+        leader: requestedBy,
+        ...(workTaskIds === undefined ? {} : { requestedWorkTaskIds: workTaskIds }),
+      })
+      if (!decision.allowed) return { allowed: false, reason: decision.reason }
+      return {
+        allowed: true,
+        grantId: decision.grant.grantId,
+        reason: decision.grant.grantId,
+        consume: async () => { await taskExecutionGrantService.consume(decision.grant, proposal.proposalId) },
+      }
+    },
+  })
+  const approvalExpiryWorker = new ApprovalExpiryWorker({
+    approvals: approvalService,
+    proposals: proposalRepository,
+    clock,
+    pollIntervalMs: Math.max(10, config.approvalExpiryPollMs),
+    onResult: result => {
+      if (result.expired.length > 0 || result.proposalsReopened > 0) {
+        process.stdout.write(`she-control-plane approval expiry: expired=${result.expired.length} proposalsReopened=${result.proposalsReopened}\n`)
+      }
+    },
+  })
+  const proposalQueryService = new ProposalQueryService({
+    listProposals: async topicId => await proposalRepository.listByTopic(topicId),
+    listProposalLinks: async topicId => {
+      const tasks = await store.workTasks.listByTopic(topicId)
+      return (await Promise.all(tasks.map(task => store.proposalTaskLinks.listByTask(task.taskId)))).flat()
+    },
+    listWorkTasks: async topicId => await store.workTasks.listByTopic(topicId),
+    listAgentRuns: async taskId => await store.agentRuns.listByTask(taskId),
+  })
+  let taskSubmissionForWorkTask: TaskSubmissionService | undefined
+  const workTaskHandlers = {
+    listWorkTaskResults: async (query: {
+      readonly topicId: string
+      readonly query?: string
+      readonly statuses?: readonly import('@she/protocol').WorkTaskStatusView[]
+      readonly includeChildTasks?: boolean
+    }) => await proposalQueryService.listWorkTaskResults(query.topicId, {
+      ...(query.query === undefined ? {} : { query: query.query }),
+      ...(query.statuses === undefined ? {} : { statuses: query.statuses }),
+      includeChildTasks: query.includeChildTasks === true,
+    }),
+    updateResult: async (taskId: string, input: {
+      readonly status?: import('@she/protocol').WorkTaskStatusView
+      readonly resultSummary?: string
+      readonly artifactCount?: number
+    }) => {
+      const task = await workTaskService.recordResult(taskId, input)
+      return workTaskView(task, await store.proposalTaskLinks.listByTask(taskId))
+    },
+    execute: async (taskId: string, input: import('@she/protocol').ExecuteWorkTaskRequest) => {
+      const workTask = await store.workTasks.get(taskId)
+      if (workTask === undefined) throw new TopicManagementError('not_found', `WorkTask not found: ${taskId}`)
+      if (workTask.status !== 'approved' && workTask.status !== 'queued' && workTask.status !== 'needs_attention') {
+        throw new TopicManagementError('conflict', `WorkTask ${taskId} cannot execute from status ${workTask.status}`)
+      }
+      const submissionService = taskSubmissionForWorkTask
+      if (submissionService === undefined) throw new TopicManagementError('conflict', 'task submission is not configured')
+      const execution = await submissionService.submit({
+        topicId: workTask.topicId,
+        request: input.request?.trim() || `Execute approved WorkTask: ${workTask.title}`,
+        workTaskId: workTask.taskId,
+        ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
+        ...(input.sessionMode === undefined ? {} : { sessionMode: input.sessionMode }),
+        ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+      })
+      const updated = await workTaskService.markExecutionSubmitted(workTask.taskId, execution.task.taskId)
+      return {
+        task: workTaskView(updated, await store.proposalTaskLinks.listByTask(workTask.taskId)),
+        execution,
+      }
+    },
+  }
+  const materializationReconciler = new WorkTaskMaterializationReconciler({
+    proposals: proposalRepository,
+    approvals: taskProposalApprovalService,
+    clock,
+    maxAttempts: config.materializationMaxAttempts,
+    retryDelayMs: config.materializationRetryDelayMs,
+    pendingStaleMs: config.materializationPendingStaleMs,
+  })
+  let materializationReconcileTimer: NodeJS.Timeout | undefined
+  const reconcileMaterializations = async (): Promise<void> => {
+    try {
+      const result = await materializationReconciler.runOnce()
+      if (result.attempted > 0 || result.failed > 0) {
+        process.stdout.write(
+          `she-control-plane materialization reconcile: scanned=${result.scanned} attempted=${result.attempted} succeeded=${result.succeeded} failed=${result.failed} deferred=${result.deferred} exhausted=${result.exhausted}\n`,
+        )
+      }
+    } catch (cause) {
+      process.stderr.write(`she-control-plane materialization reconcile failed: ${cause instanceof Error ? cause.message : String(cause)}\n`)
+    }
+  }
   const taskCancellations = new TaskCancellationRegistry()
   const commands = new TaskService({
     clock,
@@ -425,6 +719,7 @@ async function main(): Promise<void> {
           events: store.events,
           leases: store.leases,
           sessions: store.agentSessions,
+          agentRuns: store.agentRuns,
           communications: store.communications,
           unitOfWork: store,
         },
@@ -438,7 +733,54 @@ async function main(): Promise<void> {
         agentConcurrencyLimit: agentId => agentWorkScheduler.effectiveConcurrency(agentId),
         reserveAgentSlot: task => agentWorkScheduler.reserve(task),
         releaseAgentSlot: task => agentWorkScheduler.release(task),
-        onTaskTerminal: async task => { await workerDataLifecycle.onTaskTerminal(task) },
+        onPermissionRequest: async ({ task, agentId, agent, session, event }) => {
+          if (task.agentSessionId === null || task.agentSessionId === '') {
+            throw new Error('permission request task has no SHE agent session')
+          }
+          if (agent.replyInteraction === undefined) {
+            throw new Error(`agent runtime does not support permission replies: ${agentId}`)
+          }
+          const reply = callbackPermissionApprovalRuntime(async input => {
+            await agent.replyInteraction!(session.sessionId, input.permissionId, { optionId: input.optionId })
+          })
+          await permissionApprovalService.handlePermissionRequest({
+            event,
+            context: {
+              agentId,
+              agentSessionId: task.agentSessionId,
+              runtimeId: event.runtimeId ?? agent.descriptor.adapterId,
+              taskId: task.id,
+              topicId: task.topicId,
+              ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+              ...(task.createdByAgentId === undefined ? {} : { delegatedByAgentId: task.createdByAgentId }),
+            },
+            reply,
+            expiresAt: clock.now() + 5 * 60_000,
+            workspaceRoots: [workspacePath],
+          })
+        },
+        onTaskTerminal: async task => {
+          await workerDataLifecycle.onTaskTerminal(task)
+          if (task.workTaskId === undefined) return
+          try {
+            const artifacts = await store.artifacts.listByTask(task.id)
+            const status = task.status === 'succeeded'
+              ? 'succeeded' as const
+              : task.status === 'cancelled'
+                ? 'cancelled' as const
+                : task.status === 'needs_attention'
+                  ? 'needs_attention' as const
+                  : 'failed' as const
+            const resultSummary = task.error?.message?.trim() || task.requestExcerpt.trim()
+            await workTaskService.recordResult(task.workTaskId, {
+              status,
+              artifactCount: artifacts.length,
+              ...(resultSummary === '' ? {} : { resultSummary }),
+            })
+          } catch (cause) {
+            process.stderr.write(`she-control-plane WorkTask result sync failed: ${cause instanceof Error ? cause.message : String(cause)}\n`)
+          }
+        },
         ...(config.model === undefined ? {} : { model: config.model }),
       })
       worker.start()
@@ -522,6 +864,9 @@ async function main(): Promise<void> {
     sessions: store.agentSessions,
     tasks: store.tasks,
     events: store.events,
+    approvals: {
+      listByTask: async taskId => await approvalService.list({ taskId }),
+    },
   })
   const topicManagement = new TopicManagementService({
     clock,
@@ -557,6 +902,7 @@ async function main(): Promise<void> {
     events: store.events,
     unitOfWork: store,
   })
+  taskSubmissionForWorkTask = taskSubmission
 
   const conversationRouteService = new ConversationRouteService({
     routes: store.conversationRoutes,
@@ -899,6 +1245,13 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     teamLeadGrants: teamLeadGrantService,
   })
+  let resolvePermissionForTeamTool: ((input: {
+    readonly approvalId: string
+    readonly decision: 'approve' | 'reject'
+    readonly optionId: string
+    readonly reason?: string
+    readonly principal: import('@she/approval').ApprovalPrincipal
+  }) => Promise<import('@she/protocol').AnyApprovalView>) | undefined
   const teamToolService = new TeamToolService({
     teamLeadGrants: teamLeadGrantService,
     clock,
@@ -919,6 +1272,13 @@ async function main(): Promise<void> {
       list: async groupId => await groupBackupRuntime.handlers.listJobs(groupId),
       get: async (groupId, jobId) => await groupBackupRuntime.handlers.getJob(groupId, jobId),
       requestRestore: async (groupId, input, actor) => await groupBackupRuntime.handlers.requestRestore(groupId, { ...input, mode: input.mode ?? 'restore-to-new-path' }, actor),
+    },
+    approvals: approvalService,
+    approvalGrants: approvalGrantStore,
+    approvalAuthorizer: approvalDecisionAuthorizer,
+    resolvePermissionApproval: async input => {
+      if (resolvePermissionForTeamTool === undefined) throw new TopicManagementError('conflict', 'permission runtime reply is not configured')
+      return await resolvePermissionForTeamTool(input)
     },
   })
   agentRuntime.setTeamToolHandler(async request => await teamToolService.execute(
@@ -1056,6 +1416,184 @@ async function main(): Promise<void> {
     },
   })
   const localActorId = 'pwa:local-user'
+  const currentApprovalPrincipal = (request: IncomingMessage) => resolveRequestApprovalPrincipal({
+    headers: request.headers,
+    method: request.method ?? 'GET',
+    pathname: new URL(request.url ?? '/', 'http://localhost').pathname,
+  }, {
+    ...(config.approvalPrincipalId === undefined ? {} : { approvalPrincipalId: config.approvalPrincipalId }),
+    ...(approvalActorSecret === undefined ? {} : { actorSecret: approvalActorSecret }),
+    actorMaxSkewMs: config.approvalActorMaxSkewMs,
+    now: clock.now(),
+  })
+  const proposalHandlers = {
+    resolvePrincipal: currentApprovalPrincipal,
+    listProposals: async (query: { readonly topicId?: string; readonly query?: string; readonly statuses?: readonly string[] }) => {
+      const topicId = query.topicId?.trim() || ''
+      if (topicId === '') throw new TopicManagementError('invalid_request', 'topicId is required')
+      const proposals = await taskProposalService.listByTopic(topicId)
+      const statuses = query.statuses === undefined ? undefined : new Set(query.statuses)
+      const search = query.query?.trim().toLowerCase()
+      return proposals
+        .filter(proposal => statuses === undefined || statuses.has(proposal.status))
+        .filter(proposal => search === undefined || search === '' || proposal.title.toLowerCase().includes(search) || proposal.goal.toLowerCase().includes(search))
+        .sort((left, right) => right.updatedAt - left.updatedAt || left.proposalId.localeCompare(right.proposalId))
+        .map(proposalListItemView)
+    },
+    getProposal: async (proposalId: string) => {
+      const proposal = await taskProposalService.get(proposalId)
+      return proposal === undefined ? undefined : taskProposalView(proposal)
+    },
+    createProposal: async (input: import('@she/protocol').CreateTaskProposalRequest) => {
+      return taskProposalView(await taskProposalService.create(input))
+    },
+    requestApproval: async (proposalId: string, input: import('@she/protocol').RequestTaskExecutionApprovalRequest, principal: import('@she/approval').ApprovalPrincipal) => {
+      const result = await taskProposalApprovalService.requestExecution(proposalId, {
+        requestedBy: principal,
+        ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+        ...(input.summary === undefined ? {} : { summary: input.summary }),
+        ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
+        ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+        ...(input.teamGroupId === undefined ? {} : { teamGroupId: input.teamGroupId }),
+        ...(input.extensions === undefined ? {} : { extensions: input.extensions }),
+      })
+      return { proposal: taskProposalView(result.proposal), approval: approvalRecordToView(result.approval) }
+    },
+    createWorkTasks: async (proposalId: string, input: import('@she/protocol').CreateWorkTasksFromProposalRequest) => {
+      const proposal = await taskProposalService.get(proposalId)
+      if (proposal === undefined) throw new TopicManagementError('not_found', `proposal not found: ${proposalId}`)
+      const materialized = await workTaskService.materializeFromProposal(proposal, {
+        ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.role === undefined ? {} : { role: input.role }),
+      })
+      return {
+        tasks: materialized.tasks.map(task => workTaskView(
+          task,
+          materialized.links.filter(link => link.taskId === task.taskId),
+        )),
+        links: materialized.links.map(proposalTaskLinkView),
+      }
+    },
+    retryMaterialization: async (proposalId: string) => {
+      const result = await taskProposalApprovalService.retryMaterialization(proposalId)
+      return taskProposalView(result.proposal)
+    },
+  }
+  const replyPermission = async (record: import('@she/approval').ApprovalRecord) => {
+    await replyPermissionToRuntime(record, {
+      sessions: store.agentSessions,
+      resolveAgent: async agentId => await agentRuntime.resolve(agentId),
+    })
+  }
+  resolvePermissionForTeamTool = async input => {
+    const record = await approvalService.get(input.approvalId)
+    if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${input.approvalId}`)
+    const result = await approvalService.resolveWithReply(input.approvalId, {
+      decision: input.decision,
+      optionId: input.optionId,
+      resolvedBy: input.principal,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+      expectedSubjectVersion: record.request.subject.version,
+      ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
+    }, replyPermission)
+    return approvalRecordToView(result.record)
+  }
+  const taskExecutionGrantHandlers = {
+    resolvePrincipal: currentApprovalPrincipal,
+    listGrants: async (query: import('@she/protocol').TaskExecutionGrantListQuery) =>
+      (await taskExecutionGrantService.list(query)).map(taskExecutionGrantView),
+    createGrant: async (input: import('@she/protocol').CreateTaskExecutionGrantRequest, principal: import('@she/approval').ApprovalPrincipal) =>
+      taskExecutionGrantView(await taskExecutionGrantService.create(input, principal)),
+    revokeGrant: async (
+      grantId: string,
+      input: import('@she/protocol').RevokeTaskExecutionGrantRequest,
+      principal: import('@she/approval').ApprovalPrincipal,
+    ) => taskExecutionGrantView(await taskExecutionGrantService.revoke(grantId, principal, input.reason)),
+  }
+  const approvalGrantHandlers = {
+    resolvePrincipal: currentApprovalPrincipal,
+    listGrants: async (query: import('@she/protocol').ApprovalGrantListQuery) =>
+      (await approvalGrantService.list(query)).map(approvalGrantView),
+    createGrant: async (input: import('@she/protocol').CreateApprovalGrantRequest, principal: import('@she/approval').ApprovalPrincipal) =>
+      approvalGrantView(await approvalGrantService.create(input, principal)),
+    revokeGrant: async (
+      grantId: string,
+      input: import('@she/protocol').RevokeApprovalGrantRequest,
+      principal: import('@she/approval').ApprovalPrincipal,
+    ) => approvalGrantView(await approvalGrantService.revoke(grantId, principal, input.reason)),
+  }
+  const approvalHandlers = {
+    resolvePrincipal: currentApprovalPrincipal,
+    listApprovals: async (query: import('@she/protocol').ApprovalListQuery) => {
+      const records = await approvalService.list(query)
+      return records.map(approvalRecordToView)
+    },
+    getApproval: async (approvalId: string) => {
+      const record = await approvalService.get(approvalId)
+      return record === undefined ? undefined : approvalRecordToView(record)
+    },
+    resolveApproval: async (approvalId: string, input: import('@she/protocol').ResolveApprovalApiRequest, principal: import('@she/approval').ApprovalPrincipal) => {
+      const record = await approvalService.get(approvalId)
+      if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${approvalId}`)
+      const authority = record.status === 'pending'
+        ? await approvalDecisionAuthorizer.authorize({ record, actor: principal, action: 'resolve' })
+        : undefined
+      if (authority !== undefined && !authority.allowed) {
+        throw new ApprovalError('forbidden', `approval decision denied (${authority.code}): ${authority.reason}`)
+      }
+      if (authority?.allowed === true && authority.grant !== undefined) {
+        // Charge before committing the decision. A rare later conflict may
+        // consume one use, which is safer than allowing unlimited retries past
+        // maxUses. usedApprovalIds keeps successful retries idempotent.
+        await approvalDecisionAuthorizer.consumeGrantUse(authority.grant, approvalId)
+      }
+      if (record.request.kind === 'task_execution') {
+        const result = await taskProposalApprovalService.resolveExecution(approvalId, {
+          decision: input.decision,
+          resolvedBy: principal,
+          ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        })
+        return approvalRecordToView(result.approval)
+      }
+      const result = await approvalService.resolveWithReply(approvalId, {
+        decision: input.decision,
+        resolvedBy: principal,
+        ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        expectedSubjectVersion: record.request.subject.version,
+        ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
+      }, replyPermission)
+      return approvalRecordToView(result.record)
+    },
+    cancelApproval: async (approvalId: string, input: import('@she/protocol').CancelApprovalApiRequest, principal: import('@she/approval').ApprovalPrincipal) => {
+      const record = await approvalService.get(approvalId)
+      if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${approvalId}`)
+      const authority = record.status === 'pending'
+        ? await approvalDecisionAuthorizer.authorize({ record, actor: principal, action: 'cancel' })
+        : undefined
+      if (authority !== undefined && !authority.allowed) {
+        throw new ApprovalError('forbidden', `approval cancellation denied (${authority.code}): ${authority.reason}`)
+      }
+      if (authority?.allowed === true && authority.grant !== undefined) {
+        await approvalDecisionAuthorizer.consumeGrantUse(authority.grant, approvalId)
+      }
+      if (record.request.kind === 'task_execution') {
+        const result = await taskProposalApprovalService.cancelExecution(
+          approvalId,
+          principal,
+          input.reason,
+        )
+        return approvalRecordToView(result.approval)
+      }
+      const result = await approvalService.rejectWithReply(approvalId, {
+        by: principal,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      }, replyPermission)
+      return approvalRecordToView(result.record)
+    },
+  }
   const agentGroupHandlers = {
     listGroups: () => agentGroupService.listGroups(),
     getGroup: (groupId: string) => agentGroupService.getGroup(groupId),
@@ -1173,6 +1711,11 @@ async function main(): Promise<void> {
       status: () => workerDataLifecycle.status(),
     },
     schedules: scheduleHandlers,
+    proposals: proposalHandlers,
+    workTasks: workTaskHandlers,
+    approvals: approvalHandlers,
+    approvalGrants: approvalGrantHandlers,
+    taskExecutionGrants: taskExecutionGrantHandlers,
     eventStore: store.events,
     clock,
     workerStatus,
@@ -1220,7 +1763,26 @@ async function main(): Promise<void> {
       return modelProxyCapabilities.rebind(capabilityId, input)
     },
   })
+  if (config.approvalPrincipalId === undefined && approvalActorSecret === undefined) {
+    process.stderr.write('she-control-plane approval actions disabled: set SHE_APPROVAL_PRINCIPAL_ID or SHE_APPROVAL_ACTOR_SECRET_FILE\n')
+  } else if (approvalActorSecret !== undefined) {
+    process.stdout.write('she-control-plane signed connector approval actors enabled\n')
+  }
   await server.start()
+  if (config.approvalExpiryPollMs > 0) {
+    approvalExpiryWorker.start()
+    process.stdout.write(`she-control-plane approval expiry worker enabled (poll ${config.approvalExpiryPollMs}ms)\n`)
+  } else {
+    process.stdout.write('she-control-plane approval expiry worker disabled (SHE_APPROVAL_EXPIRY_POLL_MS=0)\n')
+  }
+  if (config.materializationReconcileMs > 0) {
+    void reconcileMaterializations()
+    materializationReconcileTimer = setInterval(() => { void reconcileMaterializations() }, config.materializationReconcileMs)
+    materializationReconcileTimer.unref()
+    process.stdout.write(`she-control-plane materialization reconciler enabled (poll ${config.materializationReconcileMs}ms)\n`)
+  } else {
+    process.stdout.write('she-control-plane materialization reconciler disabled (SHE_MATERIALIZATION_RECONCILE_MS=0)\n')
+  }
   deferredCommunicationWorker.start()
   workerDataLifecycle.start()
   if (scheduler !== undefined) {
@@ -1233,6 +1795,8 @@ async function main(): Promise<void> {
 
   const shutdown = async (signal: string) => {
     process.stdout.write(`she-control-plane shutting down (${signal})\n`)
+    approvalExpiryWorker.stop()
+    if (materializationReconcileTimer !== undefined) clearInterval(materializationReconcileTimer)
     await scheduler?.stop()
     await communicationWorker?.stop()
     await deferredCommunicationWorker.stop()
@@ -1241,6 +1805,7 @@ async function main(): Promise<void> {
     await modelProxy?.close()
     groupBackupRuntime.close()
     await server.close()
+    approvalStore.close()
     store.close()
     process.exit(0)
   }

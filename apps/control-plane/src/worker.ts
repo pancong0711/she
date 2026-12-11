@@ -3,12 +3,12 @@
 import type { GatewayWorkerHealth } from '@she/protocol'
 import { TaskRunner, type ResolvedTaskAgent, type TopicQueueDeps } from '@she/control'
 import type { OpenCodeAgentAdapter } from '@she/agent-opencode'
-import type { AgentSessionRepository, CommunicationRepository, Task, Topic } from '@she/core'
+import type { AgentRunRepository, AgentSessionRepository, CommunicationRepository, Task, Topic } from '@she/core'
 import type { AgentModelRef } from '@she/protocol'
 import type { TaskCancellationRegistry } from './task-cancellation.js'
 
 export interface TaskWorkerOptions {
-  readonly deps: TopicQueueDeps & { readonly sessions?: AgentSessionRepository; readonly communications?: CommunicationRepository }
+  readonly deps: TopicQueueDeps & { readonly sessions?: AgentSessionRepository; readonly agentRuns?: AgentRunRepository; readonly communications?: CommunicationRepository }
   readonly agent?: OpenCodeAgentAdapter
   readonly resolveAgent?: (task: Task, topic: Topic) => Promise<ResolvedTaskAgent>
   readonly workspacePath: string
@@ -25,6 +25,8 @@ export interface TaskWorkerOptions {
   readonly releaseAgentSlot?: (task: Task) => Promise<void> | void
   /** Durable terminal-task hook used by worker data lifecycle. */
   readonly onTaskTerminal?: (task: Task) => Promise<void>
+  /** Structured permission event handler owned by control-plane approval wiring. */
+  readonly onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest']
 }
 
 export class TaskWorker {
@@ -55,6 +57,7 @@ export class TaskWorker {
         ...(options.reserveAgentSlot === undefined ? {} : { reserveAgentSlot: options.reserveAgentSlot }),
         ...(options.releaseAgentSlot === undefined ? {} : { releaseAgentSlot: options.releaseAgentSlot }),
         ...(options.onTaskTerminal === undefined ? {} : { onTaskTerminal: options.onTaskTerminal }),
+        ...(options.onPermissionRequest === undefined ? {} : { onPermissionRequest: options.onPermissionRequest }),
       },
       options.leaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.leaseTtlMs },
     )

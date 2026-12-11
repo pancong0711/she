@@ -13,6 +13,10 @@ import TeamsPage from './pages/TeamsPage.vue'
 import PackagesPage from './pages/PackagesPage.vue'
 import ChatPage from './pages/ChatPage.vue'
 import GroupBackupsPage from './pages/GroupBackupsPage.vue'
+import ApprovalsPage from './pages/ApprovalsPage.vue'
+import WorkTasksPage from './pages/WorkTasksPage.vue'
+import ApprovalGrantsPage from './pages/ApprovalGrantsPage.vue'
+import TaskExecutionGrantsPage from './pages/TaskExecutionGrantsPage.vue'
 import SandboxesPage from './pages/SandboxesPage.vue'
 import ModelAccessPage from './pages/ModelAccessPage.vue'
 import SetupPage from './pages/SetupPage.vue'
@@ -49,7 +53,7 @@ import {
   type JobSummary,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'agents' | 'teams' | 'backups' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'results' | 'agents' | 'teams' | 'backups' | 'approvals' | 'grants' | 'execution-grants' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
 
 interface NavGroup {
   readonly label: string
@@ -67,6 +71,10 @@ const navGroups: readonly NavGroup[] = [
   { label: '协作', tabs: [
     { id: 'teams', label: 'Teams' },
     { id: 'backups', label: 'Group 备份' },
+    { id: 'approvals', label: 'Approvals' },
+    { id: 'grants', label: 'Grants' },
+    { id: 'execution-grants', label: 'Run Grants' },
+    { id: 'results', label: 'Results' },
   ] },
   { label: '运行面', tabs: [
     { id: 'agents', label: 'Agents' },
@@ -531,6 +539,22 @@ onBeforeUnmount(() => {
         <GroupBackupsPage />
       </section>
 
+      <section v-else-if="active === 'approvals'">
+        <ApprovalsPage />
+      </section>
+
+      <section v-else-if="active === 'grants'">
+        <ApprovalGrantsPage />
+      </section>
+
+      <section v-else-if="active === 'execution-grants'">
+        <TaskExecutionGrantsPage />
+      </section>
+
+      <section v-else-if="active === 'results'">
+        <WorkTasksPage />
+      </section>
+
       <section v-else-if="active === 'agents'">
         <AgentsPage
           :initial-agent-id="agentRouteId"
@@ -577,6 +601,7 @@ onBeforeUnmount(() => {
           :initial-prompt="chatPrompt"
           @open-setup="navigateTo('setup')"
           @open-agents="navigateTo('agents')"
+          @open-approvals="navigateTo('approvals')"
           @topic-changed="handleChatTopicChanged"
           @session-changed="handleChatSessionChanged"
         />

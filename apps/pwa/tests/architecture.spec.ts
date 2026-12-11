@@ -54,7 +54,7 @@ describe('architecture boundaries', () => {
   })
 
   it('keeps control services on core/protocol/agent-sdk', async () => {
-    await assertOnlyPackages('packages/control/src', ['@she/protocol', '@she/core', '@she/agent-sdk'])
+    await assertOnlyPackages('packages/control/src', ['@she/protocol', '@she/core', '@she/agent-sdk', '@she/approval'])
   })
 
   it('keeps sqlite implementation on core/protocol', async () => {

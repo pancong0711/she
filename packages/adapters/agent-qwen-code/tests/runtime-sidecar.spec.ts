@@ -34,6 +34,7 @@ interface QwenDaemonHarness {
   readonly dir: string
   readonly state: {
     permissionBody?: unknown
+    permissionCalls?: number
     cancelCalls: number
     promptBody?: unknown
     mcpConfig?: unknown
@@ -143,6 +144,7 @@ async function startQwenDaemon(permissionMode = false, mcpMode = false, mcpRegis
       }
       if (request.method === 'POST' && url === '/session/qwen-session-1/permission/permission-1') {
         state.permissionBody = JSON.parse(body)
+        state.permissionCalls = (state.permissionCalls ?? 0) + 1
         writeAfterPermission?.()
         return json(response, {})
       }
@@ -221,7 +223,7 @@ describe('Qwen Code 0 runtime sidecar', () => {
     expect(events).toContainEqual({ kind: 'text-delta', text: 'qwen0 says hi' })
   })
 
-  it('maps permission_request to interaction and sends the selected option', async () => {
+  it('maps permission_request to a structured permission event and sends the selected option', async () => {
     const daemon = await startQwenDaemon(true)
     const { client } = await startSidecar(daemon)
     const session = await client.createSession({ sessionKey: 'topic-permission', workspace: { key: 'workspace', path: daemon.dir } })
@@ -229,12 +231,30 @@ describe('Qwen Code 0 runtime sidecar', () => {
     for await (const line of client.prompt(session.sessionId, { promptId: 'she-prompt-permission', text: 'run' })) {
       if (line.type !== 'event') continue
       events.push(line.event)
-      if (line.event.kind === 'interaction-request') {
-        await client.replyInteraction(session.sessionId, line.event.interactionId, { answer: { optionId: 'allow-once' } })
+      if (line.event.kind === 'permission-request') {
+        await client.replyInteraction(session.sessionId, line.event.requestId, { answer: { optionId: 'allow-once' } })
+        await client.replyInteraction(session.sessionId, line.event.requestId, { answer: { optionId: 'allow-once' } })
+        await expect(client.replyInteraction(session.sessionId, line.event.requestId, {
+          answer: { optionId: 'reject-once' },
+        })).rejects.toThrow()
       }
     }
-    expect(events.some(event => event.kind === 'interaction-request')).toBe(true)
+    const permission = events.find(event => event.kind === 'permission-request')
+    expect(permission).toMatchObject({
+      kind: 'permission-request',
+      requestId: 'permission-1',
+      toolName: 'Bash',
+      toolKind: 'execute',
+      runtimeId: 'qwen-code-0',
+      action: { kind: 'shell', toolName: 'Bash' },
+      options: [
+        { optionId: 'allow-once', effect: 'approve', scope: 'once', label: 'Allow once' },
+        { optionId: 'reject-once', effect: 'reject', scope: 'once', label: 'Reject' },
+      ],
+    })
+    expect(events.some(event => event.kind === 'interaction-request')).toBe(false)
     expect(daemon.state.permissionBody).toEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+    expect(daemon.state.permissionCalls).toBe(1)
     expect(events.at(-1)).toEqual({ kind: 'turn-end', reason: 'completed' })
   })
 

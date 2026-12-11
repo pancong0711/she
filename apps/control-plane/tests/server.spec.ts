@@ -7,6 +7,7 @@ import { SheClient, SheClientError } from '@she/client'
 import type { SheDomainEvent, StoredEvent } from '@she/core'
 import {
   GATEWAY_PROTOCOL_VERSION,
+  APPROVAL_WIRE_FIXTURES,
   GATEWAY_V1_FIXTURES,
   makeCapabilitySet,
   type GatewayCommandInvocation,
@@ -556,7 +557,7 @@ describe('control-plane gateway event mapping', () => {
         eventId: 'event-artifact', aggregateType: 'artifact', aggregateId: 'artifact-1', type: 'artifact.created', occurredAt: 5,
         payload: {
           artifactId: 'artifact-1', taskId: 'task-1', topicId: 'topic-1', kind: 'report',
-          fileName: 'report.md', bytes: 12, caption: 'Final report', final: true,
+          fileName: 'report.md', bytes: 12, caption: 'Report export', final: false, delivery: 'on-demand',
         },
       },
     } as StoredEvent<SheDomainEvent>)
@@ -564,7 +565,78 @@ describe('control-plane gateway event mapping', () => {
       type: 'task',
       event: {
         type: 'artifact.created', topicId: 'topic-1',
-        artifact: { id: 'artifact-1', taskId: 'task-1', kind: 'report', caption: 'Final report', final: true },
+        artifact: { id: 'artifact-1', taskId: 'task-1', kind: 'report', caption: 'Report export', final: false, delivery: 'on-demand' },
+      },
+    })
+  })
+})
+
+describe('approval gateway event mapping', () => {
+  it('maps approval domain events to top-level approval server events', () => {
+    const pending = APPROVAL_WIRE_FIXTURES.taskExecution
+    const requested = mapDomainEventToGateway({
+      cursor: 'evt:20',
+      sequence: 20,
+      event: {
+        eventId: 'event-approval-requested',
+        aggregateType: 'approval',
+        aggregateId: pending.request.approvalId,
+        type: 'approval.requested',
+        occurredAt: 20,
+        payload: {
+          approvalId: pending.request.approvalId,
+          kind: 'task_execution',
+          topicId: 'topic-fixture-1',
+          approval: pending,
+        },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(requested).toMatchObject({
+      type: 'approval',
+      event: {
+        type: 'approval.requested',
+        approvalId: pending.request.approvalId,
+        approvalKind: 'task_execution',
+        topicId: 'topic-fixture-1',
+        approval: { status: 'pending' },
+      },
+    })
+
+    const resolvedView = {
+      ...pending,
+      status: 'approved' as const,
+      updatedAt: 21,
+      resolution: {
+        approvalId: pending.request.approvalId,
+        decision: 'approve' as const,
+        optionId: 'approve',
+        resolvedBy: { kind: 'user' as const, id: 'owner-1' },
+        resolvedAt: 21,
+      },
+    }
+    const resolved = mapDomainEventToGateway({
+      cursor: 'evt:21',
+      sequence: 21,
+      event: {
+        eventId: 'event-approval-resolved',
+        aggregateType: 'approval',
+        aggregateId: pending.request.approvalId,
+        type: 'approval.resolved',
+        occurredAt: 21,
+        payload: {
+          approvalId: pending.request.approvalId,
+          kind: 'task_execution',
+          topicId: 'topic-fixture-1',
+          approval: resolvedView,
+        },
+      },
+    } as StoredEvent<SheDomainEvent>)
+    expect(resolved).toMatchObject({
+      type: 'approval',
+      event: {
+        type: 'approval.resolved',
+        decision: 'approve',
+        approval: { status: 'approved' },
       },
     })
   })

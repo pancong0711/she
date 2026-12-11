@@ -74,8 +74,33 @@ import type {
   TopicSummaryView,
   UpdateScheduleRequest,
   UpdateTopicRequest,
+  AnyApprovalView,
+  ApprovalGrantListQuery,
+  ApprovalGrantView,
+  ApprovalListQuery,
+  CancelApprovalApiRequest,
+  CreateApprovalGrantRequest,
+  CreateTaskExecutionGrantRequest,
+  CreateTaskProposalRequest,
+  ExecuteWorkTaskRequest,
+  ExecuteWorkTaskResponse,
+  ProposalListItemView,
+  RequestTaskExecutionApprovalRequest,
+  ResolveApprovalApiRequest,
+  RevokeApprovalGrantRequest,
+  RevokeTaskExecutionGrantRequest,
+  TaskExecutionGrantListQuery,
+  TaskExecutionGrantView,
+  TaskProposalApprovalResultView,
+  TaskProposalView,
+  CreateWorkTasksFromProposalRequest,
+  WorkTaskMaterializationView,
+  WorkTaskResultItemView,
+  WorkTaskStatusView,
+  WorkTaskView,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
+import { approvalActorHeaders, type SheApprovalActorAuth } from './approval-actor.js'
 import {
   CHANNEL_CAPABILITIES_V1,
   GATEWAY_PROTOCOL_VERSION,
@@ -84,6 +109,7 @@ import {
 
 export { SHE_CLIENT_VERSION, SheClientError } from './errors.js'
 export type { SheClientErrorCode } from './errors.js'
+export { approvalActorHeaders, SHE_APPROVAL_ACTOR_HEADERS, type SheApprovalActorAuth } from './approval-actor.js'
 
 export interface SheClientOptions {
   readonly socketPath: string
@@ -199,6 +225,248 @@ export class SheClient {
   async snapshot(signal?: AbortSignal): Promise<GatewaySnapshot> {
     const response = await this.requestJson<unknown>('GET', '/v1/snapshot', undefined, signal)
     return unwrapResult<GatewaySnapshot>(response, 'snapshot failed')
+  }
+
+  /** List TaskProposals for a topic. */
+  async proposals(query: { readonly topicId: string; readonly query?: string; readonly statuses?: readonly string[] }, signal?: AbortSignal): Promise<readonly ProposalListItemView[]> {
+    const search = new URLSearchParams({ topicId: query.topicId })
+    if (query.query !== undefined && query.query.trim() !== '') search.set('query', query.query)
+    for (const status of query.statuses ?? []) search.append('status', status)
+    const response = await this.requestJson<unknown>('GET', `/v1/proposals?${search.toString()}`, undefined, signal)
+    return unwrapResult<readonly ProposalListItemView[]>(response, 'proposal list failed')
+  }
+
+  async proposal(proposalId: string, signal?: AbortSignal): Promise<TaskProposalView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/proposals/${encodeURIComponent(proposalId)}`, undefined, signal)
+    return unwrapResult<TaskProposalView>(response, 'proposal detail failed')
+  }
+
+  async createProposal(input: CreateTaskProposalRequest, signal?: AbortSignal): Promise<TaskProposalView> {
+    const response = await this.requestJson<unknown>('POST', '/v1/proposals', input, signal)
+    return unwrapResult<TaskProposalView>(response, 'proposal create failed')
+  }
+
+  async requestProposalApproval(
+    proposalId: string,
+    input: RequestTaskExecutionApprovalRequest,
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<TaskProposalApprovalResultView> {
+    const path = `/v1/proposals/${encodeURIComponent(proposalId)}/request-approval`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
+    return unwrapResult<TaskProposalApprovalResultView>(response, 'proposal approval request failed')
+  }
+
+  async retryProposalMaterialization(proposalId: string, signal?: AbortSignal): Promise<TaskProposalView> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/proposals/${encodeURIComponent(proposalId)}/materialize`,
+      undefined,
+      signal,
+    )
+    return unwrapResult<TaskProposalView>(response, 'work task materialization retry failed')
+  }
+
+  async workTaskResults(query: {
+    readonly topicId: string
+    readonly query?: string
+    readonly statuses?: readonly WorkTaskStatusView[]
+    readonly includeChildTasks?: boolean
+  }, signal?: AbortSignal): Promise<readonly WorkTaskResultItemView[]> {
+    const search = new URLSearchParams({ topicId: query.topicId })
+    if (query.query !== undefined && query.query.trim() !== '') search.set('query', query.query)
+    for (const status of query.statuses ?? []) search.append('status', status)
+    if (query.includeChildTasks === true) search.set('includeChildTasks', '1')
+    const response = await this.requestJson<unknown>('GET', `/v1/work-tasks?${search.toString()}`, undefined, signal)
+    return unwrapResult<readonly WorkTaskResultItemView[]>(response, 'work task result list failed')
+  }
+
+  async updateWorkTaskResult(
+    taskId: string,
+    input: {
+      readonly status?: WorkTaskStatusView
+      readonly resultSummary?: string
+      readonly artifactCount?: number
+    },
+    signal?: AbortSignal,
+  ): Promise<WorkTaskView> {
+    const response = await this.requestJson<unknown>(
+      'PATCH',
+      `/v1/work-tasks/${encodeURIComponent(taskId)}`,
+      input,
+      signal,
+    )
+    return unwrapResult<WorkTaskView>(response, 'work task result update failed')
+  }
+
+  async executeWorkTask(
+    taskId: string,
+    input: ExecuteWorkTaskRequest = {},
+    signal?: AbortSignal,
+  ): Promise<ExecuteWorkTaskResponse> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/work-tasks/${encodeURIComponent(taskId)}/execute`,
+      input,
+      signal,
+    )
+    return unwrapResult<ExecuteWorkTaskResponse>(response, 'WorkTask execution failed')
+  }
+
+  async createProposalWorkTasks(
+    proposalId: string,
+    input: CreateWorkTasksFromProposalRequest,
+    signal?: AbortSignal,
+  ): Promise<WorkTaskMaterializationView> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/proposals/${encodeURIComponent(proposalId)}/work-tasks`,
+      input,
+      signal,
+    )
+    return unwrapResult<WorkTaskMaterializationView>(response, 'work task creation failed')
+  }
+
+  async approvalGrants(query: ApprovalGrantListQuery = {}, signal?: AbortSignal): Promise<readonly ApprovalGrantView[]> {
+    const search = new URLSearchParams()
+    if (query.teamGroupId !== undefined && query.teamGroupId.trim() !== '') search.set('teamGroupId', query.teamGroupId)
+    if (query.includeRevoked === true) search.set('includeRevoked', '1')
+    const suffix = search.size === 0 ? '' : `?${search.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/approval-grants${suffix}`, undefined, signal)
+    return unwrapResult<readonly ApprovalGrantView[]>(response, 'approval grant list failed')
+  }
+
+  async createApprovalGrant(
+    input: CreateApprovalGrantRequest,
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<ApprovalGrantView> {
+    const path = '/v1/approval-grants'
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
+    return unwrapResult<ApprovalGrantView>(response, 'approval grant create failed')
+  }
+
+  async revokeApprovalGrant(
+    grantId: string,
+    input: RevokeApprovalGrantRequest = {},
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<ApprovalGrantView> {
+    const path = `/v1/approval-grants/${encodeURIComponent(grantId)}/revoke`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
+    return unwrapResult<ApprovalGrantView>(response, 'approval grant revoke failed')
+  }
+
+  async taskExecutionGrants(query: TaskExecutionGrantListQuery = {}, signal?: AbortSignal): Promise<readonly TaskExecutionGrantView[]> {
+    const search = new URLSearchParams()
+    if (query.topicId !== undefined && query.topicId.trim() !== '') search.set('topicId', query.topicId)
+    if (query.granteeAgentId !== undefined && query.granteeAgentId.trim() !== '') search.set('granteeAgentId', query.granteeAgentId)
+    if (query.includeRevoked === true) search.set('includeRevoked', '1')
+    const suffix = search.size === 0 ? '' : `?${search.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/task-execution-grants${suffix}`, undefined, signal)
+    return unwrapResult<readonly TaskExecutionGrantView[]>(response, 'task execution grant list failed')
+  }
+
+  async createTaskExecutionGrant(
+    input: CreateTaskExecutionGrantRequest,
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<TaskExecutionGrantView> {
+    const path = '/v1/task-execution-grants'
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
+    return unwrapResult<TaskExecutionGrantView>(response, 'task execution grant create failed')
+  }
+
+  async revokeTaskExecutionGrant(
+    grantId: string,
+    input: RevokeTaskExecutionGrantRequest = {},
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<TaskExecutionGrantView> {
+    const path = `/v1/task-execution-grants/${encodeURIComponent(grantId)}/revoke`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
+    return unwrapResult<TaskExecutionGrantView>(response, 'task execution grant revoke failed')
+  }
+
+  async approvals(query: ApprovalListQuery = {}, signal?: AbortSignal): Promise<readonly AnyApprovalView[]> {
+    const search = new URLSearchParams()
+    if (query.kind !== undefined) search.set('kind', query.kind)
+    if (query.status !== undefined) search.set('status', query.status)
+    if (query.taskId !== undefined) search.set('taskId', query.taskId)
+    if (query.topicId !== undefined) search.set('topicId', query.topicId)
+    if (query.teamGroupId !== undefined) search.set('teamGroupId', query.teamGroupId)
+    const suffix = search.size === 0 ? '' : `?${search.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/approvals${suffix}`, undefined, signal)
+    return unwrapResult<readonly AnyApprovalView[]>(response, 'approval list failed')
+  }
+
+  async approval(approvalId: string, signal?: AbortSignal): Promise<AnyApprovalView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/approvals/${encodeURIComponent(approvalId)}`, undefined, signal)
+    return unwrapResult<AnyApprovalView>(response, 'approval detail failed')
+  }
+
+  async resolveApproval(
+    approvalId: string,
+    input: ResolveApprovalApiRequest,
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<AnyApprovalView> {
+    const path = `/v1/approvals/${encodeURIComponent(approvalId)}/resolve`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
+    return unwrapResult<AnyApprovalView>(response, 'approval resolve failed')
+  }
+
+  async cancelApproval(
+    approvalId: string,
+    input: CancelApprovalApiRequest = {},
+    signal?: AbortSignal,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<AnyApprovalView> {
+    const path = `/v1/approvals/${encodeURIComponent(approvalId)}/cancel`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      input,
+      signal,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
+    return unwrapResult<AnyApprovalView>(response, 'approval cancel failed')
   }
 
   /** Read-only Topic list for PWA/CLI management surfaces. */

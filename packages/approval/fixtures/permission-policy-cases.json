@@ -1,0 +1,68 @@
+[
+  {
+    "name": "safe-shell-list",
+    "action": { "kind": "shell", "toolName": "Bash", "command": "ls -la" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "allow", "risk": "low", "ruleId": "permission.allow.safe-shell-read" }
+  },
+  {
+    "name": "critical-sudo",
+    "action": { "kind": "shell", "toolName": "Bash", "command": "sudo ls /" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "deny", "risk": "critical", "ruleId": "permission.deny.privilege-escalation" }
+  },
+  {
+    "name": "critical-rm-rf",
+    "action": { "kind": "shell", "toolName": "Bash", "command": "rm -rf /workspace" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "deny", "risk": "critical", "ruleId": "permission.deny.destructive-rm" }
+  },
+  {
+    "name": "sensitive-env-read",
+    "action": { "kind": "file-read", "toolName": "Read", "path": "/workspace/.env.local" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "deny", "risk": "critical", "ruleId": "permission.deny.sensitive-file" }
+  },
+  {
+    "name": "outside-workspace-read",
+    "action": { "kind": "file-read", "toolName": "Read", "path": "/etc/passwd" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "deny", "risk": "high", "ruleId": "permission.deny.outside-workspace" }
+  },
+  {
+    "name": "workspace-write",
+    "action": { "kind": "file-write", "toolName": "Write", "path": "/workspace/src/a.ts" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "allow", "risk": "low", "ruleId": "permission.allow.workspace-write" }
+  },
+  {
+    "name": "dangerous-git",
+    "action": { "kind": "shell", "toolName": "Bash", "command": "git push origin main" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "deny", "risk": "high", "ruleId": "permission.deny.dangerous-git" }
+  },
+  {
+    "name": "package-install",
+    "action": { "kind": "shell", "toolName": "Bash", "command": "pnpm add left-pad" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "deny", "risk": "high", "ruleId": "permission.deny.package-install" }
+  },
+  {
+    "name": "unknown-shell",
+    "action": { "kind": "shell", "toolName": "Bash", "command": "some-custom-command --flag" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "ask", "risk": "medium", "ruleId": "permission.ask.shell-unknown" }
+  },
+  {
+    "name": "unknown-tool",
+    "action": { "kind": "unknown", "toolName": "MysteryTool" },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "ask", "risk": "high", "ruleId": "permission.ask.unknown-tool" }
+  },
+  {
+    "name": "network",
+    "action": { "kind": "network", "toolName": "Fetch", "hosts": ["example.com"] },
+    "workspaceRoots": ["/workspace"],
+    "expected": { "decision": "deny", "risk": "high", "ruleId": "permission.deny.network" }
+  }
+]

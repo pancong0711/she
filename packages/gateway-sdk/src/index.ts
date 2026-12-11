@@ -34,6 +34,9 @@ export interface GatewayAdapter {
   render(target: RenderTarget, intent: RenderIntent): Promise<RenderReceipt>
   /** Optional task lifecycle hook for status panels/notifications. */
   onTaskEvent?(event: GatewayTaskEvent): Promise<void>
+  /** Optional approval lifecycle hook for approval cards/inbox updates. */
+  onApprovalEvent?(event: import('@she/protocol').GatewayApprovalEvent): Promise<void>
   stop(): Promise<void>
 }
 export * from './bridge.js'
+export * from './text.js'

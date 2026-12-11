@@ -13,7 +13,8 @@ import type {
   Task,
   TaskRepository,
 } from '@she/core'
-import { TopicManagementError } from '@she/control'
+import { TopicManagementError, approvalRecordToView } from '@she/control'
+import type { ApprovalDecisionAuthorizer, ApprovalGrantRepository, ApprovalService, ApprovalPrincipal } from '@she/approval'
 import type {
   AgentInstanceView,
   CommunicationMessageDetailView,
@@ -23,7 +24,11 @@ import type {
   TeamToolContextView,
   TeamToolDelegateTaskInput,
   TeamToolDelegateTaskResult,
+  TeamToolDecidePermissionInput,
+  TeamToolDecidePermissionResult,
   TeamToolListMembersInput,
+  TeamToolListPendingApprovalsInput,
+  TeamToolListPendingApprovalsResult,
   TeamToolListMembersResult,
   TeamToolListMessagesInput,
   TeamToolListMessagesResult,
@@ -87,6 +92,16 @@ export interface TeamToolServiceDeps {
   readonly teamLeadGrants?: TeamLeadGrantService
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  readonly approvals?: ApprovalService
+  readonly approvalGrants?: ApprovalGrantRepository
+  readonly approvalAuthorizer?: ApprovalDecisionAuthorizer
+  readonly resolvePermissionApproval?: (input: {
+    readonly approvalId: string
+    readonly decision: 'approve' | 'reject'
+    readonly optionId: string
+    readonly reason?: string
+    readonly principal: ApprovalPrincipal
+  }) => Promise<import('@she/protocol').AnyApprovalView>
   readonly limits?: TeamToolLimits
   readonly groupBackup?: TeamToolGroupBackupHandlers
 }
@@ -204,6 +219,8 @@ export class TeamToolService {
     if (name === 'team_backup_status') return await this.getBackupJob(actor, this.parseBackupJob(input))
     if (name === 'team_backup_list') return await this.listBackups(actor, this.parseBackupList(input))
     if (name === 'team_restore_request') return await this.requestRestore(actor, this.parseRestoreRequest(input))
+    if (name === 'team_list_pending_approvals') return await this.listPendingApprovals(actor, this.parseListPendingApprovals(input))
+    if (name === 'team_decide_permission') return await this.decidePermission(actor, this.parseDecidePermission(input))
     throw new TopicManagementError('invalid_request', `unknown team tool: ${name}`)
   }
 
@@ -272,6 +289,30 @@ export class TeamToolService {
       workerAgentId: text(raw.workerAgentId, 'workerAgentId'),
       request: text(raw.request, 'request'),
       ...(optionalText(raw.title, 'title') === undefined ? {} : { title: optionalText(raw.title, 'title') as string }),
+    }
+  }
+
+  private parseListPendingApprovals(input: unknown): TeamToolListPendingApprovalsInput {
+    const raw = record(input, 'input')
+    const limit = raw.limit === undefined ? 50 : raw.limit
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new TopicManagementError('invalid_request', 'limit must be between 1 and 100')
+    }
+    return { teamId: text(raw.teamId, 'teamId'), limit }
+  }
+
+  private parseDecidePermission(input: unknown): TeamToolDecidePermissionInput {
+    const raw = record(input, 'input')
+    if (raw.decision !== 'approve' && raw.decision !== 'reject') {
+      throw new TopicManagementError('invalid_request', 'decision must be approve or reject')
+    }
+    return {
+      teamId: text(raw.teamId, 'teamId'),
+      approvalId: text(raw.approvalId, 'approvalId'),
+      decision: raw.decision,
+      ...(optionalText(raw.optionId, 'optionId') === undefined ? {} : { optionId: optionalText(raw.optionId, 'optionId') as string }),
+      ...(optionalText(raw.reason, 'reason') === undefined ? {} : { reason: optionalText(raw.reason, 'reason') as string }),
+      ...(optionalText(raw.grantId, 'grantId') === undefined ? {} : { grantId: optionalText(raw.grantId, 'grantId') as string }),
     }
   }
 
@@ -361,7 +402,7 @@ export class TeamToolService {
         ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
         memberCount: membership.members.length,
         allowedActions: membership.actorRole === 'secretary'
-          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list', 'restore_request']
+          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list', 'restore_request', 'list_pending_approvals', 'decide_permission']
           : ['send_to_secretary', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
         federationPeers: this.deps.federation === undefined
           ? []
@@ -667,6 +708,84 @@ export class TeamToolService {
       snapshotId: input.snapshotId,
       mode: input.mode ?? 'restore-to-new-path',
     }, { kind: 'agent', id: actor.agentId, channel: 'agent' })
+  }
+
+  private async listPendingApprovals(
+    actor: TeamToolActorContext,
+    input: TeamToolListPendingApprovalsInput,
+  ): Promise<TeamToolListPendingApprovalsResult> {
+    const membership = await this.membership(actor, input.teamId)
+    if (membership.actorRole !== 'secretary') {
+      throw new TopicManagementError('conflict', 'only a secretary can list delegated approval requests')
+    }
+    if (this.deps.approvals === undefined) {
+      throw new TopicManagementError('conflict', 'approval service is not configured')
+    }
+    const records = await this.deps.approvals.list({ kind: 'permission', status: 'pending', teamGroupId: input.teamId })
+    const approvals = records
+      .filter(record => record.request.context?.delegatedByAgentId === actor.agentId)
+      .sort((left, right) => right.request.requestedAt - left.request.requestedAt || left.request.approvalId.localeCompare(right.request.approvalId))
+      .slice(0, input.limit ?? 50)
+      .map(approvalRecordToView)
+    return { teamId: input.teamId, approvals }
+  }
+
+  private async decidePermission(
+    actor: TeamToolActorContext,
+    input: TeamToolDecidePermissionInput,
+  ): Promise<TeamToolDecidePermissionResult> {
+    const membership = await this.membership(actor, input.teamId)
+    if (membership.actorRole !== 'secretary') {
+      throw new TopicManagementError('conflict', 'only a secretary can decide delegated permission approvals')
+    }
+    if (this.deps.approvals === undefined || this.deps.approvalGrants === undefined
+      || this.deps.approvalAuthorizer === undefined || this.deps.resolvePermissionApproval === undefined) {
+      throw new TopicManagementError('conflict', 'team approval tools are not configured')
+    }
+    const record = await this.deps.approvals.get(input.approvalId)
+    if (record === undefined) throw new TopicManagementError('not_found', `approval not found: ${input.approvalId}`)
+    if (record.request.kind !== 'permission') {
+      throw new TopicManagementError('conflict', 'team_decide_permission only accepts permission approvals')
+    }
+    if (record.status !== 'pending') throw new TopicManagementError('conflict', `approval is ${record.status}`)
+    if (record.request.context?.teamGroupId !== input.teamId) {
+      throw new TopicManagementError('conflict', 'approval belongs to another TeamGroup')
+    }
+    if (record.request.context?.delegatedByAgentId !== actor.agentId) {
+      throw new TopicManagementError('conflict', 'approval was not delegated by this secretary')
+    }
+    const grants = input.grantId === undefined
+      ? (await this.deps.approvalGrants.listAll()).filter(grant =>
+          grant.granteeAgentId === actor.agentId
+          && grant.teamGroupId === input.teamId
+          && grant.revokedAt === undefined
+          && grant.expiresAt > this.deps.clock.now()
+          && (grant.maxUses === undefined || (grant.usedCount ?? 0) < grant.maxUses))
+      : [await this.deps.approvalGrants.get(input.grantId)].filter((grant): grant is NonNullable<typeof grant> => grant !== undefined)
+    const grant = grants.sort((left, right) => left.grantId.localeCompare(right.grantId))[0]
+    if (grant === undefined) throw new TopicManagementError('conflict', 'no active ApprovalGrant covers this secretary and team')
+    const principal: ApprovalPrincipal = { kind: 'leader', id: actor.agentId, grantId: grant.grantId }
+    const authority = await this.deps.approvalAuthorizer.authorize({ record, actor: principal, action: 'resolve' })
+    if (!authority.allowed) {
+      throw new TopicManagementError('forbidden', `approval decision denied (${authority.code}): ${authority.reason}`)
+    }
+    const expectedEffect = input.decision === 'approve' ? 'approve' : 'reject'
+    const option = input.optionId === undefined
+      ? record.request.options.find(candidate => candidate.scope === 'once' && (candidate.effect === expectedEffect || (expectedEffect === 'reject' && candidate.effect === 'cancel')))
+      : record.request.options.find(candidate => candidate.optionId === input.optionId)
+    if (option === undefined || option.scope !== 'once'
+      || (expectedEffect === 'approve' ? option.effect !== 'approve' : option.effect !== 'reject' && option.effect !== 'cancel')) {
+      throw new TopicManagementError('invalid_request', 'optionId is not a canonical once-scoped option for this decision')
+    }
+    await this.deps.approvalAuthorizer.consumeGrantUse(grant, record.request.approvalId)
+    const approval = await this.deps.resolvePermissionApproval({
+      approvalId: record.request.approvalId,
+      decision: input.decision,
+      optionId: option.optionId,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+      principal,
+    })
+    return { teamId: input.teamId, approval }
   }
 
   async sendFederatedMessage(

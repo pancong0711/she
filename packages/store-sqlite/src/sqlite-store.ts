@@ -7,6 +7,7 @@ import type {
   AgentGroupRepository,
   AgentRegistration,
   AgentRegistrationRepository,
+  AgentRunRepository,
   AgentSession,
   AgentSessionRepository,
   CommunicationRepository,
@@ -24,7 +25,10 @@ import type {
   SheDomainEvent,
   StoredEvent,
   Task,
+  ProposalTaskLinkRepository,
+  TaskExecutionGrantRepository,
   TaskPriority,
+  TaskProposalRepository,
   TaskRepository,
   TaskRequestStore,
   TaskRisk,
@@ -44,6 +48,7 @@ import type {
   TopicRepository,
   TopicStatus,
   UnitOfWork,
+  WorkTaskRepository,
   WorkerDataLeaseRepository,
   WorkerGrantRepository,
 } from '@she/core'
@@ -53,6 +58,7 @@ import { SqliteDatabaseExecutor, type SqliteDatabaseExecutorOptions } from './ex
 import {
   SqliteAgentGroupRepository,
   SqliteAgentRegistrationRepository,
+  SqliteAgentRunRepository,
   SqliteAgentSessionRepository,
   SqliteArtifactRepository,
   SqliteCommunicationRepository,
@@ -63,8 +69,12 @@ import {
   SqliteScheduleRepository,
   SqliteScheduleRunRepository,
   SqliteSchedulerLeaseRepository,
+  SqliteProposalTaskLinkRepository,
+  SqliteTaskExecutionGrantRepository,
+  SqliteTaskProposalRepository,
   SqliteTaskRepository,
   SqliteTaskRequestStore,
+  SqliteWorkTaskRepository,
   SqliteTeamFederationLinkRepository,
   SqliteTeamLeadGrantRepository,
   SqliteTopicAgentSessionPreferenceRepository,
@@ -123,6 +133,7 @@ export class SqliteStore implements UnitOfWork {
   readonly workerDataLeases: WorkerDataLeaseRepository
   readonly agentRegistrations: AgentRegistrationRepository
   readonly agentSessions: AgentSessionRepository
+  readonly agentRuns: AgentRunRepository
   readonly topicSessionPreferences: TopicAgentSessionPreferenceRepository
   readonly communications: CommunicationRepository
   readonly tasks: TaskRepository
@@ -132,6 +143,10 @@ export class SqliteStore implements UnitOfWork {
   readonly scheduleRuns: ScheduleRunRepository
   readonly schedulerLeases: SchedulerLeaseRepository
   readonly requests: TaskRequestStore
+  readonly proposals: TaskProposalRepository
+  readonly workTasks: WorkTaskRepository
+  readonly proposalTaskLinks: ProposalTaskLinkRepository
+  readonly taskExecutionGrants: TaskExecutionGrantRepository
   readonly events: EventStore
 
   private readonly executor: SqliteDatabaseExecutor
@@ -148,6 +163,7 @@ export class SqliteStore implements UnitOfWork {
     this.workerDataLeases = new SqliteWorkerDataLeaseRepository(this.executor)
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
     this.agentSessions = new SqliteAgentSessionRepository(this.executor)
+    this.agentRuns = new SqliteAgentRunRepository(this.executor)
     this.topicSessionPreferences = new SqliteTopicAgentSessionPreferenceRepository(this.executor)
     this.communications = new SqliteCommunicationRepository(this.executor)
     this.tasks = new SqliteTaskRepository(this.executor)
@@ -157,6 +173,10 @@ export class SqliteStore implements UnitOfWork {
     this.scheduleRuns = new SqliteScheduleRunRepository(this.executor)
     this.schedulerLeases = new SqliteSchedulerLeaseRepository(this.executor)
     this.requests = new SqliteTaskRequestStore(this.executor)
+    this.proposals = new SqliteTaskProposalRepository(this.executor)
+    this.workTasks = new SqliteWorkTaskRepository(this.executor)
+    this.proposalTaskLinks = new SqliteProposalTaskLinkRepository(this.executor)
+    this.taskExecutionGrants = new SqliteTaskExecutionGrantRepository(this.executor)
     this.events = new SqliteEventStore(this.executor)
   }
 

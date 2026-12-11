@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../packages/approval"
+    },
+    {
       "path": "../../packages/protocol"
     },
     {

@@ -54,9 +54,11 @@ describe('TaskService', () => {
       workspaceKey: 'workspace-1',
       request: '  implement the task service  ',
       idempotencyKey: 'idem-1',
+      workTaskId: 'worktask-1',
     })
 
     expect(result.deduplicated).toBe(false)
+    expect(result.task.workTaskId).toBe('worktask-1')
     expect(result.topic.conversationKey).toBe('chat-1')
     expect(result.topic.displayNo).toBe('1')
     expect(result.task.status).toBe('queued')

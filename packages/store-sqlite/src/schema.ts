@@ -721,4 +721,89 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       BEGIN SELECT RAISE(ABORT, 'team_lead_grants.root_task_id references missing task'); END;
     `,
   },
+  {
+    version: 22,
+    name: 'task proposals work tasks and execution grants',
+    sql: `
+      CREATE TABLE IF NOT EXISTS task_proposals (
+        proposal_id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        plan_version INTEGER NOT NULL,
+        plan_digest TEXT NOT NULL,
+        approval_id TEXT,
+        data_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_proposals_topic_updated
+        ON task_proposals(topic_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_task_proposals_status
+        ON task_proposals(status, updated_at);
+
+      CREATE TABLE IF NOT EXISTS proposal_task_links (
+        proposal_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        weight REAL,
+        data_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY(proposal_id, task_id, role)
+      );
+      CREATE INDEX IF NOT EXISTS idx_proposal_task_links_task
+        ON proposal_task_links(task_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_proposal_task_links_proposal
+        ON proposal_task_links(proposal_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS work_tasks (
+        task_id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        parent_task_id TEXT,
+        root_task_id TEXT,
+        approved_plan_version INTEGER NOT NULL,
+        result_summary TEXT,
+        artifact_count INTEGER,
+        data_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_work_tasks_topic_updated
+        ON work_tasks(topic_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_work_tasks_status
+        ON work_tasks(status, updated_at);
+
+      CREATE TABLE IF NOT EXISTS task_execution_grants (
+        grant_id TEXT PRIMARY KEY,
+        topic_id TEXT NOT NULL,
+        grantee_agent_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER,
+        data_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_execution_grants_topic_grantee
+        ON task_execution_grants(topic_id, grantee_agent_id, expires_at);
+    `,
+  },
+  {
+    version: 23,
+    name: 'agent runs',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_runs (
+        run_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        task_id TEXT,
+        agent_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        data_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_runs_task_started
+        ON agent_runs(task_id, started_at);
+      CREATE INDEX IF NOT EXISTS idx_agent_runs_session_started
+        ON agent_runs(session_id, started_at);
+    `,
+  },
 ]

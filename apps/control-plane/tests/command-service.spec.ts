@@ -356,6 +356,17 @@ describe('resolveControlPlaneConfig', () => {
     const defaults = resolveControlPlaneConfig({ SHE_HOME: '/srv/she' })
     expect(defaults.socketPath).toBe('/srv/she/run/control.sock')
     expect(defaults.databasePath).toBe('/srv/she/state/she.db')
+    expect(defaults.approvalDatabasePath).toBe('/srv/she/state/approvals.db')
+    expect(defaults.proposalStorePath).toBe('/srv/she/state/proposals.json')
+    expect(defaults.workTaskStorePath).toBe('/srv/she/state/work-tasks.json')
+    expect(defaults.materializationReconcileMs).toBe(30_000)
+    expect(defaults.materializationMaxAttempts).toBe(5)
+    expect(defaults.materializationRetryDelayMs).toBe(5_000)
+    expect(defaults.materializationPendingStaleMs).toBe(60_000)
+    expect(defaults.approvalActorMaxSkewMs).toBe(300_000)
+    expect(defaults.approvalExpiryPollMs).toBe(5_000)
+    expect(defaults.approvalGrantsPath).toBe('/srv/she/state/approval-grants.json')
+    expect(defaults.taskExecutionGrantsPath).toBe('/srv/she/state/task-execution-grants.json')
     expect(defaults.modelProxyEnabled).toBe(true)
     expect(defaults.modelProxySocketPath).toBe('/srv/she/run/model-proxy.sock')
     expect(defaults.modelProxyCapabilitiesPath).toBe('/srv/she/state/model-proxy/capabilities.json')
@@ -375,10 +386,36 @@ describe('resolveControlPlaneConfig', () => {
       SHE_CONFIG_HOME: '/config',
       SHE_CONTROL_SOCKET: '/tmp/custom.sock',
       SHE_DB_PATH: '/tmp/custom.db',
+      SHE_APPROVAL_DB_PATH: '/tmp/approvals.db',
+      SHE_PROPOSAL_STORE_FILE: '/tmp/proposals.json',
+      SHE_WORK_TASK_STORE_FILE: '/tmp/work-tasks.json',
+      SHE_APPROVAL_PRINCIPAL_ID: 'pwa:owner',
+      SHE_APPROVAL_ACTOR_SECRET_FILE: '/run/secrets/approval-actor',
+      SHE_APPROVAL_ACTOR_MAX_SKEW_MS: '60000',
+      SHE_APPROVAL_EXPIRY_POLL_MS: '0',
+      SHE_APPROVAL_GRANTS_FILE: '/tmp/approval-grants.json',
+      SHE_TASK_EXECUTION_GRANTS_FILE: '/tmp/task-execution-grants.json',
+      SHE_MATERIALIZATION_RECONCILE_MS: '0',
+      SHE_MATERIALIZATION_MAX_ATTEMPTS: '7',
+      SHE_MATERIALIZATION_RETRY_DELAY_MS: '1000',
+      SHE_MATERIALIZATION_PENDING_STALE_MS: '120000',
     })
     expect(overridden).toMatchObject({
       socketPath: '/tmp/custom.sock',
       databasePath: '/tmp/custom.db',
+      approvalDatabasePath: '/tmp/approvals.db',
+      proposalStorePath: '/tmp/proposals.json',
+      workTaskStorePath: '/tmp/work-tasks.json',
+      approvalPrincipalId: 'pwa:owner',
+      approvalActorSecretFile: '/run/secrets/approval-actor',
+      approvalActorMaxSkewMs: 60_000,
+      approvalExpiryPollMs: 0,
+      approvalGrantsPath: '/tmp/approval-grants.json',
+      taskExecutionGrantsPath: '/tmp/task-execution-grants.json',
+      materializationReconcileMs: 0,
+      materializationMaxAttempts: 7,
+      materializationRetryDelayMs: 1_000,
+      materializationPendingStaleMs: 120_000,
       tokenFile: '/config/token',
     })
   })

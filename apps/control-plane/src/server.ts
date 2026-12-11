@@ -3,7 +3,7 @@
 import { chmod, mkdir, readFile, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { ArtifactRepository, Clock, EventStore, SheDomainEvent, StoredEvent } from '@she/core'
+import type { ApprovalEventPayload, ArtifactRepository, Clock, EventStore, SheDomainEvent, StoredEvent } from '@she/core'
 import type {
   CapabilitySet,
   GatewayCommandInvocation,
@@ -62,6 +62,15 @@ import type {
   ReplySessionInteractionRequest,
   SessionTranscriptView,
   UpdateScheduleRequest,
+  AnyApprovalView,
+  ApprovalListQuery,
+  CancelApprovalApiRequest,
+  CreateTaskProposalRequest,
+  ProposalListItemView,
+  RequestTaskExecutionApprovalRequest,
+  ResolveApprovalApiRequest,
+  TaskProposalApprovalResultView,
+  TaskProposalView,
 } from '@she/protocol'
 import {
   CHANNEL_CAPABILITIES_V1,
@@ -89,6 +98,11 @@ import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
 import { handleConversationRoutes, type ConversationRouteHandlers } from './routes/conversations.js'
 import { handleTeamLeadGrantRoutes, type TeamLeadGrantRouteHandlers } from './routes/team-lead-grants.js'
+import { handleProposalRoutes, type ProposalRouteHandlers } from './routes/proposals.js'
+import { handleWorkTaskRoutes, type WorkTaskRouteHandlers } from './routes/work-tasks.js'
+import { handleApprovalRoutes, type ApprovalRouteHandlers } from './routes/approvals.js'
+import { handleApprovalGrantRoutes, type ApprovalGrantRouteHandlers } from './routes/approval-grants.js'
+import { handleTaskExecutionGrantRoutes, type TaskExecutionGrantRouteHandlers } from './routes/task-execution-grants.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
 
@@ -171,6 +185,11 @@ export interface ControlPlaneServerOptions {
   readonly coordinations?: CoordinationRouteHandlers
   readonly federation?: FederationRouteHandlers
   readonly schedules?: ScheduleManagementHandlers
+  readonly proposals?: ProposalRouteHandlers
+  readonly workTasks?: WorkTaskRouteHandlers
+  readonly approvals?: ApprovalRouteHandlers
+  readonly approvalGrants?: ApprovalGrantRouteHandlers
+  readonly taskExecutionGrants?: TaskExecutionGrantRouteHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
   readonly eventPollIntervalMs?: number
@@ -400,6 +419,29 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       },
     }
   }
+  if (event.aggregateType === 'approval') {
+    const payload = event.payload as ApprovalEventPayload
+    const baseApproval = {
+      ...base,
+      approvalId: payload.approvalId,
+      approvalKind: payload.kind,
+      ...(payload.taskId === undefined ? {} : { taskId: payload.taskId }),
+      ...(payload.topicId === undefined ? {} : { topicId: payload.topicId }),
+      ...(payload.teamGroupId === undefined ? {} : { teamGroupId: payload.teamGroupId }),
+      approval: payload.approval,
+    }
+    if (event.type === 'approval.requested' || event.type === 'approval.evaluated') {
+      return { type: 'approval', event: { ...baseApproval, type: event.type } }
+    }
+    if (event.type === 'approval.resolved') {
+      const decision = payload.approval.resolution?.decision
+      if (decision === undefined) return undefined
+      return { type: 'approval', event: { ...baseApproval, type: event.type, decision } }
+    }
+    if (event.type === 'approval.cancelled' || event.type === 'approval.expired' || event.type === 'approval.reply_failed') {
+      return { type: 'approval', event: { ...baseApproval, type: event.type } }
+    }
+  }
   if (event.aggregateType === 'artifact' && event.type === 'artifact.created') {
     const payload = event.payload as {
       artifactId: string
@@ -410,6 +452,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       bytes: number
       caption?: string
       final?: boolean
+      delivery?: 'auto' | 'on-demand' | 'inline'
     }
     return {
       type: 'task',
@@ -425,6 +468,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           taskId: payload.taskId,
           kind: payload.kind,
           final: payload.final ?? payload.kind === 'report',
+          ...(payload.delivery === undefined ? {} : { delivery: payload.delivery }),
           ...(payload.caption === undefined ? {} : { caption: payload.caption }),
         },
       },
@@ -459,6 +503,11 @@ export class ControlPlaneServer {
   private readonly coordinations: CoordinationRouteHandlers | undefined
   private readonly federation: FederationRouteHandlers | undefined
   private readonly schedules: ScheduleManagementHandlers | undefined
+  private readonly proposals: ProposalRouteHandlers | undefined
+  private readonly workTasks: WorkTaskRouteHandlers | undefined
+  private readonly approvals: ApprovalRouteHandlers | undefined
+  private readonly approvalGrants: ApprovalGrantRouteHandlers | undefined
+  private readonly taskExecutionGrants: TaskExecutionGrantRouteHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
   private readonly eventPollIntervalMs: number
@@ -505,6 +554,11 @@ export class ControlPlaneServer {
     this.coordinations = options.coordinations
     this.federation = options.federation
     this.schedules = options.schedules
+    this.proposals = options.proposals
+    this.workTasks = options.workTasks
+    this.approvals = options.approvals
+    this.approvalGrants = options.approvalGrants
+    this.taskExecutionGrants = options.taskExecutionGrants
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
@@ -601,6 +655,11 @@ export class ControlPlaneServer {
       if (await handleTeamLeadGrantRoutes(routeContext, this.teamLeadGrants)) return
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return
+      if (await handleProposalRoutes(routeContext, this.proposals)) return
+      if (await handleWorkTaskRoutes(routeContext, this.workTasks)) return
+      if (await handleApprovalRoutes(routeContext, this.approvals)) return
+      if (await handleApprovalGrantRoutes(routeContext, this.approvalGrants)) return
+      if (await handleTaskExecutionGrantRoutes(routeContext, this.taskExecutionGrants)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
 
       if (request.method === 'GET' && url.pathname === '/v1/agents') {

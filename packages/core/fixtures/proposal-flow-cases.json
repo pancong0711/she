@@ -1,0 +1,197 @@
+{
+  "proposals": [
+    {
+      "proposalId": "proposal-draft",
+      "topicId": "topic-1",
+      "title": "Investigate slow login",
+      "motivation": "Users report slow login",
+      "goal": "Identify the cause of slow login",
+      "scope": "Read-only investigation",
+      "acceptanceCriteria": [
+        { "criterionId": "ac-1", "description": "Root cause documented", "status": "pending" }
+      ],
+      "expectedOutputs": [
+        { "kind": "answer", "description": "Root-cause summary" }
+      ],
+      "plan": [
+        { "step": "Inspect auth logs", "assigneeAgentId": "worker-1" }
+      ],
+      "risk": "low",
+      "origin": "agent",
+      "sourceTurnIds": ["turn-1"],
+      "planVersion": 1,
+      "planDigest": "sha256:draft-v1",
+      "status": "draft",
+      "createdAt": 1,
+      "updatedAt": 2
+    },
+    {
+      "proposalId": "proposal-split-parent",
+      "topicId": "topic-1",
+      "title": "Fix login reliability",
+      "motivation": "Login failures are increasing",
+      "goal": "Restore reliable login",
+      "scope": "Auth service and tests",
+      "acceptanceCriteria": [
+        { "criterionId": "ac-1", "description": "Regression suite passes", "status": "pending" }
+      ],
+      "expectedOutputs": [
+        { "kind": "answer", "description": "Implementation summary" }
+      ],
+      "plan": [
+        { "step": "Split investigation and implementation", "assigneeAgentId": "leader-1" }
+      ],
+      "risk": "medium",
+      "origin": "agent",
+      "sourceTurnIds": ["turn-2"],
+      "planVersion": 1,
+      "planDigest": "sha256:split-parent-v1",
+      "status": "executing",
+      "createdAt": 3,
+      "updatedAt": 4
+    },
+    {
+      "proposalId": "proposal-split-child",
+      "topicId": "topic-1",
+      "parentProposalId": "proposal-split-parent",
+      "rootProposalId": "proposal-split-parent",
+      "splitFromProposalId": "proposal-split-parent",
+      "title": "Investigate auth errors",
+      "motivation": "Need root cause before implementation",
+      "goal": "Find auth failure cause",
+      "scope": "Read-only investigation",
+      "acceptanceCriteria": [
+        { "criterionId": "ac-1", "description": "Cause identified", "status": "met" }
+      ],
+      "expectedOutputs": [
+        { "kind": "answer", "description": "Cause report" }
+      ],
+      "plan": [
+        { "step": "Inspect logs", "assigneeAgentId": "worker-1" }
+      ],
+      "risk": "low",
+      "origin": "agent",
+      "sourceTurnIds": ["turn-2"],
+      "planVersion": 1,
+      "planDigest": "sha256:split-child-v1",
+      "status": "completed",
+      "createdAt": 5,
+      "updatedAt": 6
+    },
+    {
+      "proposalId": "proposal-merged",
+      "topicId": "topic-1",
+      "mergedFromProposalIds": ["proposal-a", "proposal-b"],
+      "title": "Consolidated auth fix",
+      "motivation": "Two investigations overlap",
+      "goal": "Fix the shared auth defect once",
+      "scope": "Workspace-only implementation",
+      "acceptanceCriteria": [
+        { "criterionId": "ac-1", "description": "One regression test added", "status": "pending" }
+      ],
+      "expectedOutputs": [
+        { "kind": "artifact", "description": "patch.diff" }
+      ],
+      "plan": [
+        { "step": "Implement shared fix", "assigneeAgentId": "worker-2" }
+      ],
+      "risk": "medium",
+      "origin": "agent",
+      "sourceTurnIds": ["turn-3"],
+      "planVersion": 1,
+      "planDigest": "sha256:merged-v1",
+      "status": "proposed",
+      "createdAt": 7,
+      "updatedAt": 8
+    },
+    {
+      "proposalId": "proposal-deferred",
+      "topicId": "topic-1",
+      "title": "Refactor auth module",
+      "motivation": "Avoid future defects",
+      "goal": "Refactor auth module",
+      "scope": "Auth module only",
+      "acceptanceCriteria": [
+        { "criterionId": "ac-1", "description": "No behavior change", "status": "pending" }
+      ],
+      "expectedOutputs": [
+        { "kind": "answer", "description": "Refactor summary" }
+      ],
+      "plan": [
+        { "step": "Refactor", "assigneeAgentId": "worker-2" }
+      ],
+      "risk": "high",
+      "origin": "user",
+      "sourceTurnIds": ["turn-4"],
+      "planVersion": 1,
+      "planDigest": "sha256:deferred-v1",
+      "status": "deferred",
+      "createdAt": 9,
+      "updatedAt": 10
+    },
+    {
+      "proposalId": "proposal-revised",
+      "topicId": "topic-1",
+      "title": "Fix login regression",
+      "motivation": "Login regression blocks release",
+      "goal": "Fix login regression",
+      "scope": "Auth tests and implementation",
+      "acceptanceCriteria": [
+        { "criterionId": "ac-1", "description": "Regression test passes", "status": "pending" }
+      ],
+      "expectedOutputs": [
+        { "kind": "answer", "description": "Fix summary" }
+      ],
+      "plan": [
+        { "step": "Patch auth guard", "assigneeAgentId": "worker-1" }
+      ],
+      "risk": "medium",
+      "origin": "agent",
+      "sourceTurnIds": ["turn-5"],
+      "planVersion": 2,
+      "planDigest": "sha256:revised-v2",
+      "status": "proposed",
+      "createdAt": 11,
+      "updatedAt": 12
+    }
+  ],
+  "workTasks": [
+    {
+      "taskId": "worktask-1",
+      "topicId": "topic-1",
+      "title": "Investigate auth errors",
+      "status": "succeeded",
+      "createdFromTurnIds": ["turn-2"],
+      "approvedPlanVersion": 1,
+      "createdAt": 20,
+      "updatedAt": 21
+    },
+    {
+      "taskId": "worktask-2",
+      "topicId": "topic-1",
+      "title": "Implement shared auth fix",
+      "status": "running",
+      "createdFromTurnIds": ["turn-3"],
+      "approvedPlanVersion": 1,
+      "createdAt": 22,
+      "updatedAt": 23
+    }
+  ],
+  "proposalTaskLinks": [
+    { "proposalId": "proposal-split-parent", "taskId": "worktask-1", "role": "contributes", "createdAt": 30 },
+    { "proposalId": "proposal-merged", "taskId": "worktask-2", "role": "implements", "createdAt": 31 }
+  ],
+  "agentRuns": [
+    {
+      "runId": "run-conversation-1",
+      "sessionId": "session-1",
+      "turnId": "turn-1",
+      "agentId": "leader-1",
+      "status": "succeeded",
+      "inputMessageId": "message-1",
+      "outputMessageIds": ["message-2"],
+      "startedAt": 40,
+      "endedAt": 41
+    }
+  ]
+}

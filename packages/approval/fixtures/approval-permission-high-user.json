@@ -1,0 +1,52 @@
+{
+  "approvalId": "approval-permission-high-1",
+  "kind": "permission",
+  "subject": {
+    "kind": "permission",
+    "id": "perm-high-1",
+    "version": "hash-high-1"
+  },
+  "summary": "Qwen permission: Fetch",
+  "risk": "high",
+  "requestedBy": {
+    "kind": "system",
+    "id": "qwen-code-0"
+  },
+  "requestedAt": 1000,
+  "expiresAt": 61000,
+  "options": [
+    {
+      "optionId": "allow-once",
+      "effect": "approve",
+      "scope": "once",
+      "label": "允许本次"
+    },
+    {
+      "optionId": "reject-once",
+      "effect": "reject",
+      "scope": "once",
+      "label": "拒绝"
+    }
+  ],
+  "payload": {
+    "permissionId": "perm-high-1",
+    "requestHash": "hash-high-1",
+    "agentId": "worker-1",
+    "agentSessionId": "session-1",
+    "runtimeId": "qwen-code-0",
+    "toolName": "Fetch",
+    "action": {
+      "kind": "network",
+      "toolName": "Fetch",
+      "hosts": [
+        "example.com"
+      ]
+    },
+    "actionPreview": "example.com"
+  },
+  "context": {
+    "taskId": "task-fixture-1",
+    "topicId": "topic-fixture-1",
+    "teamGroupId": "team-fixture-1"
+  }
+}

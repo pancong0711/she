@@ -1,0 +1,121 @@
+{
+  "base": {
+    "proposalId": "proposal-digest-fixture",
+    "topicId": "topic-1",
+    "title": "Fix login regression",
+    "motivation": "Release is blocked by a login regression",
+    "goal": "Restore login flow",
+    "scope": "Auth implementation and regression tests",
+    "acceptanceCriteria": [
+      { "criterionId": "ac-1", "description": "Login test passes", "status": "pending" },
+      { "criterionId": "ac-2", "description": "No auth regression", "status": "pending" }
+    ],
+    "expectedOutputs": [
+      { "kind": "answer", "description": "Fix summary" },
+      { "kind": "artifact", "description": "patch.diff" }
+    ],
+    "plan": [
+      { "step": "Inspect auth flow", "assigneeAgentId": "worker-1" },
+      { "step": "Implement fix", "assigneeAgentId": "worker-2", "dependsOn": ["Inspect auth flow"] }
+    ],
+    "taskTreeDraft": [
+      { "nodeId": "node-investigate", "title": "Investigate", "goal": "Find root cause", "assigneeAgentId": "worker-1" },
+      { "nodeId": "node-fix", "title": "Implement", "goal": "Patch regression", "assigneeAgentId": "worker-2", "dependsOn": ["node-investigate"] }
+    ],
+    "constraints": ["No network access"],
+    "sideEffects": [],
+    "risk": "medium",
+    "budget": { "maxChildTasks": 2, "maxDelegationDepth": 1, "maxTokens": 10000, "deadline": 2000 },
+    "origin": "agent",
+    "createdByAgentId": "leader-1",
+    "sourceSessionId": "session-1",
+    "sourceTurnIds": ["turn-1"],
+    "planVersion": 1,
+    "planDigest": "placeholder",
+    "status": "proposed",
+    "createdAt": 1000,
+    "updatedAt": 1000
+  },
+  "equivalent": {
+    "title": "Renamed proposal",
+    "motivation": "Updated motivation text",
+    "status": "approved",
+    "updatedAt": 2000,
+    "acceptanceCriteria": [
+      { "criterionId": "ac-2", "description": "No auth regression", "status": "met" },
+      { "criterionId": "ac-1", "description": "Login test passes", "status": "met" }
+    ]
+  },
+  "changes": [
+    {
+      "name": "goal",
+      "patch": { "goal": "Rebuild the entire auth system" },
+      "expectedCode": "goal_changed"
+    },
+    {
+      "name": "scope",
+      "patch": { "scope": "Auth, deployment and production verification" },
+      "expectedCode": "scope_changed"
+    },
+    {
+      "name": "acceptance",
+      "patch": {
+        "acceptanceCriteria": [
+          { "criterionId": "ac-1", "description": "Login test passes", "status": "pending" },
+          { "criterionId": "ac-2", "description": "Production traffic verified", "status": "pending" }
+        ]
+      },
+      "expectedCode": "acceptance_criteria_changed"
+    },
+    {
+      "name": "plan",
+      "patch": {
+        "plan": [
+          { "step": "Inspect auth flow", "assigneeAgentId": "worker-1" },
+          { "step": "Implement broader auth rewrite", "assigneeAgentId": "worker-2", "dependsOn": ["Inspect auth flow"] }
+        ]
+      },
+      "expectedCode": "plan_changed"
+    },
+    {
+      "name": "task-tree",
+      "patch": {
+        "taskTreeDraft": [
+          { "nodeId": "node-investigate", "title": "Investigate", "goal": "Find root cause", "assigneeAgentId": "worker-1" },
+          { "nodeId": "node-fix", "title": "Implement and deploy", "goal": "Patch regression and deploy", "assigneeAgentId": "worker-2", "dependsOn": ["node-investigate"] }
+        ]
+      },
+      "expectedCode": "task_tree_changed"
+    },
+    {
+      "name": "assignee",
+      "patch": {
+        "plan": [
+          { "step": "Inspect auth flow", "assigneeAgentId": "worker-3" },
+          { "step": "Implement fix", "assigneeAgentId": "worker-2", "dependsOn": ["Inspect auth flow"] }
+        ]
+      },
+      "expectedCode": "assignee_set_changed"
+    },
+    {
+      "name": "constraints",
+      "patch": { "constraints": ["No network access", "No dependency upgrades"] },
+      "expectedCode": "constraints_changed"
+    },
+    {
+      "name": "risk",
+      "patch": { "risk": "high" },
+      "expectedCode": "risk_increased"
+    },
+    {
+      "name": "budget",
+      "patch": { "budget": { "maxChildTasks": 5, "maxDelegationDepth": 2, "maxTokens": 50000, "deadline": 5000 } },
+      "expectedCode": "budget_increased"
+    },
+    {
+      "name": "side-effects",
+      "patch": { "sideEffects": ["deploy to production"] },
+      "expectedCode": "side_effects_added"
+    }
+  ]
+}

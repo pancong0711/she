@@ -25,21 +25,36 @@ export * from './api/events.js'
 export * from './api/admin.js'
 export * from './api/gateway.js'
 export * from './api/runtime.js'
+export * from './api/approvals.js'
+export * from './api/approval-grants.js'
+export * from './api/task-execution-grants.js'
+export * from './api/proposals.js'
 
 export type {
   AgentDiagnosticsView,
   AgentGroupView,
+  AnyApprovalView,
+  ApprovalGrantListQuery,
+  ApprovalGrantView,
   AgentInstanceView,
   AgentModelCatalogView,
   AgentWorkView,
   AgentInteractionField,
   AgentRuntimeStatus,
+  ApprovalListQuery,
+  CancelApprovalApiRequest,
+  CreateApprovalGrantRequest,
+  CreateTaskExecutionGrantRequest,
+  ResolveApprovalApiRequest,
+  RevokeApprovalGrantRequest,
+  RevokeTaskExecutionGrantRequest,
   AgentSessionView,
   ArtifactListItem,
   ConversationBindingView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  GatewayApprovalEvent,
   GatewayHealth,
   GatewayServerEvent,
   GatewaySnapshot,
@@ -64,6 +79,14 @@ export type {
   SubmitTaskResponse,
   TaskDetailView,
   TeamLeadGrantView,
+  TaskExecutionGrantListQuery,
+  TaskExecutionGrantView,
+  TaskProposalView,
+  ProposalWorkTaskMaterializationView,
+  ExecuteWorkTaskRequest,
+  ExecuteWorkTaskResponse,
+  WorkTaskResultItemView,
+  WorkTaskStatusView,
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,

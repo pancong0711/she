@@ -17,6 +17,8 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_backup_status',
   'team_backup_list',
   'team_restore_request',
+  'team_list_pending_approvals',
+  'team_decide_permission',
 ] as const
 
 export type SheTeamToolName = typeof SHE_TEAM_TOOL_NAMES[number]
@@ -197,6 +199,33 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
         mode: { type: 'string', enum: ['download-only', 'restore-to-new-path'] },
       },
       required: ['snapshotId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_list_pending_approvals',
+    description: 'List pending permission approvals delegated to this Secretary for the TeamGroup.',
+    inputSchema: {
+      type: 'object',
+      properties: { teamId: { type: 'string' }, limit: { type: 'number', minimum: 1, maximum: 100 } },
+      required: ['teamId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_decide_permission',
+    description: 'Approve or reject one delegated permission approval under an active ApprovalGrant.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        teamId: { type: 'string' },
+        approvalId: { type: 'string' },
+        decision: { type: 'string', enum: ['approve', 'reject'] },
+        optionId: { type: 'string' },
+        reason: { type: 'string' },
+        grantId: { type: 'string' },
+      },
+      required: ['teamId', 'approvalId', 'decision'],
       additionalProperties: false,
     },
   },

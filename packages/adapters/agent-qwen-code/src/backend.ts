@@ -14,11 +14,15 @@ import {
   sheError,
   type AgentEvent,
   type AgentInteractionAnswer,
-  type AgentInteractionField,
   type AgentModelOptionView,
   type AgentModelRef,
   type SheError,
 } from '@she/protocol'
+import {
+  inferQwenPermissionAction,
+  normalizeQwenPermissionOptions,
+  type QwenRawToolCall,
+} from '@she/approval/qwen'
 
 interface SessionRecord {
   view: RuntimeSessionView
@@ -29,6 +33,8 @@ interface SessionRecord {
     readonly requestId: string
     readonly options: readonly QwenPermissionOption[]
   } | undefined
+  /** Successful permission replies retained briefly for idempotent retries. */
+  completedPermissions?: Map<string, string> | undefined
 }
 
 interface QwenPermissionOption {
@@ -100,19 +106,6 @@ function permissionOptions(data: Record<string, unknown>): readonly QwenPermissi
   })
 }
 
-function permissionFields(options: readonly QwenPermissionOption[]): readonly AgentInteractionField[] {
-  return [{
-    key: 'optionId',
-    title: 'Permission option',
-    type: 'select',
-    required: true,
-    options: options.map(option => ({
-      value: option.optionId,
-      label: option.name,
-      ...(option.kind === undefined ? {} : { description: option.kind }),
-    })),
-  }]
-}
 
 function permissionOptionForAnswer(answer: AgentInteractionAnswer, options: readonly QwenPermissionOption[]): QwenPermissionOption | undefined {
   const explicit = answer.optionId
@@ -555,12 +548,22 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       const options = permissionOptions(envelope.data)
       session.pendingPermission = { requestId, options }
       const toolCall = objectValue(envelope.data.toolCall)
+      const rawToolCall: QwenRawToolCall = {
+        ...(stringValue(toolCall?.title) === undefined ? {} : { title: stringValue(toolCall?.title)! }),
+        ...(stringValue(toolCall?.kind) === undefined ? {} : { kind: stringValue(toolCall?.kind)! }),
+        ...(toolCall?.rawInput === undefined ? {} : { rawInput: toolCall.rawInput }),
+        ...(toolCall?.input === undefined ? {} : { input: toolCall.input }),
+      }
+      const action = inferQwenPermissionAction(rawToolCall)
+      const normalizedOptions = normalizeQwenPermissionOptions(options)
       yield {
-        kind: 'interaction-request',
-        interactionId: requestId,
-        title: `Qwen permission: ${stringValue(toolCall?.title) ?? stringValue(toolCall?.kind) ?? 'tool'}`,
-        body: JSON.stringify(envelope.data.toolCall ?? {}, null, 2),
-        fields: permissionFields(options),
+        kind: 'permission-request',
+        requestId,
+        toolName: action.toolName,
+        ...(rawToolCall.kind === undefined ? {} : { toolKind: rawToolCall.kind }),
+        runtimeId: 'qwen-code-0',
+        action,
+        options: normalizedOptions,
       }
       return
     }
@@ -597,6 +600,13 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
   async replyInteraction(sessionId: string, interactionId: string, answer: AgentInteractionAnswer): Promise<void> {
     const session = this.sessions.get(sessionId)
     if (session === undefined) throw sheError('not_found', `session not found: ${sessionId}`)
+    const explicit = answer.optionId
+    const explicitOptionId = Array.isArray(explicit) ? explicit[0] : explicit
+    const completedOptionId = session.completedPermissions?.get(interactionId)
+    if (completedOptionId !== undefined) {
+      if (typeof explicitOptionId === 'string' && explicitOptionId === completedOptionId) return
+      throw sheError('conflict', `permission request already answered: ${interactionId}`)
+    }
     const pending = session.pendingPermission
     if (pending === undefined || pending.requestId !== interactionId) throw sheError('not_found', `permission request not found: ${interactionId}`)
     const option = permissionOptionForAnswer(answer, pending.options)
@@ -606,6 +616,14 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       body: JSON.stringify({ outcome: { outcome: 'selected', optionId: option.optionId } }),
     })
     session.pendingPermission = undefined
+    const completed = session.completedPermissions ?? new Map<string, string>()
+    completed.set(interactionId, option.optionId)
+    while (completed.size > 100) {
+      const oldest = completed.keys().next().value
+      if (oldest === undefined) break
+      completed.delete(oldest)
+    }
+    session.completedPermissions = completed
   }
 
   async close(): Promise<void> {

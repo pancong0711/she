@@ -14,6 +14,7 @@ import type {
   SheError,
 } from './common.js'
 import { GATEWAY_PROTOCOL_VERSION } from './common.js'
+import type { AnyApprovalView, ApprovalDecisionView, ApprovalKindView, ApprovalPrincipalView } from './approval.js'
 
 export type GatewayProtocolVersion = typeof GATEWAY_PROTOCOL_VERSION
 
@@ -271,6 +272,9 @@ export type GatewayTaskProgressStageV1 = (typeof GATEWAY_TASK_PROGRESS_STAGES_V1
 
 export type GatewayArtifactKind = 'report' | 'output' | 'diff'
 
+/** How a connector should handle an artifact by default. */
+export type ArtifactDeliveryView = 'auto' | 'on-demand' | 'inline'
+
 /**
  * Artifact metadata exposed to gateways. Fields beyond the base ArtifactRef are
  * additive and optional so older adapters remain compatible.
@@ -281,6 +285,8 @@ export interface GatewayArtifactRef extends ArtifactRef {
   readonly caption?: string
   /** True when the artifact belongs to the task's final output. */
   readonly final?: boolean
+  /** Default delivery policy. `on-demand` artifacts are not auto-pushed as chat messages. */
+  readonly delivery?: ArtifactDeliveryView
 }
 
 /**
@@ -343,9 +349,25 @@ export interface GatewayAgentInteractionEvent extends GatewayTaskEventBase {
 
 export interface GatewayApprovalRequestedEvent extends GatewayTaskEventBase {
   readonly type: 'approval.requested'
+  /** Backward-compatible alias for approval.approvalId. */
   readonly interactionId: string
   readonly title: string
   readonly body?: string
+  /** Additive approval-aware fields; legacy connectors may ignore them. */
+  readonly approvalKind?: ApprovalKindView
+  readonly approval?: AnyApprovalView
+}
+
+export interface GatewayApprovalResolvedEvent extends GatewayTaskEventBase {
+  readonly type: 'approval.resolved'
+  readonly approvalId: string
+  readonly approvalKind: ApprovalKindView
+  readonly decision: ApprovalDecisionView
+  readonly resolvedBy: ApprovalPrincipalView
+  readonly resolvedAt: number
+  readonly reason?: string
+  /** Optional full approval projection for card refresh and audit display. */
+  readonly approval?: AnyApprovalView
 }
 
 export interface GatewayArtifactCreatedEvent extends GatewayTaskEventBase {
@@ -381,9 +403,43 @@ export type GatewayTaskEvent =
   | GatewayUserMessageEvent
   | GatewayAgentInteractionEvent
   | GatewayApprovalRequestedEvent
+  | GatewayApprovalResolvedEvent
   | GatewayArtifactCreatedEvent
   | GatewayTaskCompletedEvent
   | GatewayTaskFailedEvent
+
+export interface GatewayApprovalEventBase {
+  readonly eventId: string
+  readonly sequence: number
+  readonly cursor: string
+  readonly emittedAt: number
+  readonly approvalId: string
+  readonly approvalKind: ApprovalKindView
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly teamGroupId?: string
+}
+
+export type GatewayApprovalEvent =
+  | (GatewayApprovalEventBase & {
+      readonly type: 'approval.requested' | 'approval.evaluated'
+      readonly approval: AnyApprovalView
+    })
+  | (GatewayApprovalEventBase & {
+      readonly type: 'approval.resolved'
+      readonly approval: AnyApprovalView
+      readonly decision: ApprovalDecisionView
+    })
+  | (GatewayApprovalEventBase & {
+      readonly type: 'approval.cancelled' | 'approval.expired' | 'approval.reply_failed'
+      readonly approval: AnyApprovalView
+    })
+
+/** Top-level approval stream item, independent of task lifecycle. */
+export interface GatewayApprovalServerEvent {
+  readonly type: 'approval'
+  readonly event: GatewayApprovalEvent
+}
 
 export interface RenderServerEvent {
   readonly type: 'render'
@@ -401,7 +457,7 @@ export interface HeartbeatServerEvent {
   readonly at: number
 }
 
-export type GatewayServerEvent = RenderServerEvent | TaskServerEvent | HeartbeatServerEvent
+export type GatewayServerEvent = RenderServerEvent | TaskServerEvent | GatewayApprovalServerEvent | HeartbeatServerEvent
 
 export interface GatewayApi {
   hello(hello: GatewayHello): Promise<GatewayWelcome>

@@ -1,9 +1,9 @@
 /** Durable control-plane event model with monotonic cursor semantics. */
 
 import type { TaskPriority, TaskStatus } from './domain.js'
-import type { AgentEvent } from '@she/protocol'
+import type { AgentEvent, AnyApprovalView } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool' | 'team_federation' | 'conversation_route' | 'team_lead_grant' | 'agent_work'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool' | 'team_federation' | 'conversation_route' | 'team_lead_grant' | 'agent_work' | 'approval' | 'approval_grant' | 'task_execution_grant'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -56,6 +56,8 @@ export interface ArtifactCreatedPayload {
   readonly caption?: string
   /** True when the artifact belongs to the task's final output. */
   readonly final?: boolean
+  /** Default delivery policy; `on-demand` artifacts are not auto-pushed as chat messages. */
+  readonly delivery?: 'auto' | 'on-demand' | 'inline'
 }
 
 export interface TopicUpdatedPayload {
@@ -277,6 +279,15 @@ export type CommunicationEvent =
   | DomainEvent<'communication.requeued', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.agent_event', CommunicationAgentEventPayload>
 
+export interface ApprovalEventPayload {
+  readonly approvalId: string
+  readonly kind: 'task_execution' | 'permission'
+  readonly taskId?: string
+  readonly topicId?: string
+  readonly teamGroupId?: string
+  readonly approval: AnyApprovalView
+}
+
 export type TaskEvent =
   | DomainEvent<'task.enqueued', TaskEnqueuedPayload>
   | DomainEvent<'task.status_changed', TaskStatusChangedPayload>
@@ -294,6 +305,13 @@ export type TopicEvent =
   | DomainEvent<'agent_session.history_cleared', AgentSessionHistoryClearedPayload>
   | DomainEvent<'topic.history_cleared', TopicHistoryClearedPayload>
 export type ArtifactEvent = DomainEvent<'artifact.created', ArtifactCreatedPayload>
+export type ApprovalEvent =
+  | DomainEvent<'approval.requested', ApprovalEventPayload>
+  | DomainEvent<'approval.evaluated', ApprovalEventPayload>
+  | DomainEvent<'approval.resolved', ApprovalEventPayload>
+  | DomainEvent<'approval.cancelled', ApprovalEventPayload>
+  | DomainEvent<'approval.expired', ApprovalEventPayload>
+  | DomainEvent<'approval.reply_failed', ApprovalEventPayload>
 export type AgentGroupEvent =
   | DomainEvent<'agent_group.changed', AgentGroupChangedPayload>
   | DomainEvent<'agent_group.member_added', AgentGroupMemberChangedPayload>
@@ -321,7 +339,28 @@ export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent | TeamFederationEvent | TeamLeadGrantEvent | AgentWorkEvent
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ApprovalEvent | ApprovalGrantAuditEvent | TaskExecutionGrantAuditEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent | TeamFederationEvent | TeamLeadGrantEvent | AgentWorkEvent
+
+export interface ApprovalGrantAuditPayload {
+  readonly grantId: string
+  readonly grant: unknown
+}
+
+export type ApprovalGrantAuditEvent = DomainEvent<
+  'approval_grant.created' | 'approval_grant.revoked',
+  ApprovalGrantAuditPayload
+>
+
+export interface TaskExecutionGrantAuditPayload {
+  readonly grantId: string
+  readonly grant: unknown
+}
+
+export type TaskExecutionGrantAuditEvent = DomainEvent<
+  'task_execution_grant.created' | 'task_execution_grant.revoked',
+  TaskExecutionGrantAuditPayload
+>
+
 
 export interface EventPage {
   readonly events: readonly StoredEvent<SheDomainEvent>[]

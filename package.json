@@ -14,7 +14,7 @@
     "test": "pnpm build && vitest run",
     "test:watch": "vitest",
     "clean": "tsc -b --clean",
-    "pack:public": "bash scripts/pack-packages.sh",
+    "pack:public": "node scripts/pack-public-packages.mjs",
     "control-plane": "pnpm --filter @she/control-plane start",
     "broker": "pnpm --filter @she/broker start",
     "launcher:build": "bash scripts/build-launcher-asset.sh",

@@ -9,7 +9,7 @@ import {
   TaskService,
   TopicQueue,
 } from '@she/control'
-import type { EventStore } from '@she/core'
+import type { AgentRun, EventStore, ProposalTaskLink, TaskExecutionGrant, TaskProposal, WorkTask } from '@she/core'
 import { SQLITE_STORE_MIGRATIONS, SqliteStore, pruneBackups } from '@she/store-sqlite'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -59,7 +59,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(21)
+    expect(first.schemaVersion()).toBe(23)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -75,7 +75,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(21)
+    expect(second.schemaVersion()).toBe(23)
     second.close()
   })
 
@@ -167,7 +167,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(21)
+    expect(store.schemaVersion()).toBe(23)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -802,6 +802,85 @@ describe('SQLite store', () => {
     second.close()
   })
 
+  it('persists proposals, work tasks, links and task execution grants across reopen', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    const proposal: TaskProposal = {
+      proposalId: 'proposal-sqlite-1',
+      topicId: 'topic-sqlite-1',
+      title: 'SQLite proposal',
+      motivation: 'persist',
+      goal: 'persist proposal',
+      scope: 'test',
+      acceptanceCriteria: [{ criterionId: 'ac-1', description: 'done', status: 'pending' }],
+      expectedOutputs: [{ kind: 'answer', description: 'summary' }],
+      plan: [{ step: 'work' }],
+      risk: 'low',
+      origin: 'user',
+      sourceTurnIds: [],
+      planVersion: 1,
+      planDigest: 'sha256:test',
+      status: 'approved',
+      createdAt: 1_000,
+      updatedAt: 2_000,
+    }
+    const task: WorkTask = {
+      taskId: 'worktask-sqlite-1',
+      topicId: 'topic-sqlite-1',
+      title: 'SQLite work task',
+      status: 'succeeded',
+      createdFromTurnIds: [],
+      approvedPlanVersion: 1,
+      resultSummary: 'done',
+      artifactCount: 2,
+      createdAt: 2_000,
+      updatedAt: 3_000,
+    }
+    const link: ProposalTaskLink = {
+      proposalId: proposal.proposalId,
+      taskId: task.taskId,
+      role: 'implements',
+      createdAt: 2_000,
+    }
+    const run: AgentRun = {
+      runId: 'agent-run-sqlite-1',
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      agentSessionId: 'agent-session-1',
+      taskId: task.taskId,
+      status: 'succeeded',
+      inputMessageId: 'message-1',
+      outputMessageIds: ['message-2'],
+      startedAt: 2_000,
+      endedAt: 3_000,
+    }
+    const grant: TaskExecutionGrant = {
+      grantId: 'teg-sqlite-1',
+      granteeAgentId: 'leader-1',
+      topicId: proposal.topicId,
+      allowedRisk: 'low',
+      expiresAt: 10_000,
+      createdBy: 'user-1',
+      createdAt: 1_000,
+    }
+    await first.proposals.save(proposal)
+    await first.workTasks.save(task)
+    await first.proposalTaskLinks.saveLink(link)
+    await first.taskExecutionGrants.save(grant)
+    await first.agentRuns.save(run)
+    first.close()
+
+    const second = SqliteStore.open(path)
+    await expect(second.proposals.get(proposal.proposalId)).resolves.toMatchObject({ title: 'SQLite proposal' })
+    await expect(second.proposals.listByTopic(proposal.topicId)).resolves.toHaveLength(1)
+    await expect(second.workTasks.get(task.taskId)).resolves.toMatchObject({ resultSummary: 'done', artifactCount: 2 })
+    await expect(second.proposalTaskLinks.listByProposal(proposal.proposalId)).resolves.toMatchObject([{ taskId: task.taskId }])
+    await expect(second.taskExecutionGrants.get(grant.grantId)).resolves.toMatchObject({ granteeAgentId: 'leader-1' })
+    await expect(second.agentRuns.listByTask(task.taskId)).resolves.toMatchObject([{ runId: run.runId, status: 'succeeded' }])
+    await expect(second.agentRuns.listBySession('session-1')).resolves.toHaveLength(1)
+    second.close()
+  })
+
   it('creates a consistent VACUUM INTO backup that can be reopened', async () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
@@ -819,7 +898,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(21)
+    expect(reopened.schemaVersion()).toBe(23)
     reopened.close()
   })
 
@@ -839,7 +918,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(21)
+    expect(store.schemaVersion()).toBe(23)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',

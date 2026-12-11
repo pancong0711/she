@@ -47,6 +47,7 @@ export function topicTaskView(task: Task): GatewayTaskSnapshot {
     ...(task.parentTaskId === undefined ? {} : { parentTaskId: task.parentTaskId }),
     ...(task.rootTaskId === undefined ? {} : { rootTaskId: task.rootTaskId }),
     ...(task.coordinatorAgentId === undefined ? {} : { coordinatorAgentId: task.coordinatorAgentId }),
+    ...(task.workTaskId === undefined ? {} : { workTaskId: task.workTaskId }),
     ...(task.targetGroupId === undefined ? {} : { targetGroupId: task.targetGroupId }),
     ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
     ...(task.delegationDepth === undefined ? {} : { delegationDepth: task.delegationDepth }),

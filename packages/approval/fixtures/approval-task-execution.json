@@ -1,0 +1,51 @@
+{
+  "approvalId": "approval-task-execution-1",
+  "kind": "task_execution",
+  "subject": {
+    "kind": "task_proposal",
+    "id": "proposal-1",
+    "version": "plan-v1",
+    "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "summary": "Approve TaskProposal plan v1",
+  "risk": "medium",
+  "requestedBy": {
+    "kind": "leader",
+    "id": "leader-1",
+    "grantId": "task-execution-grant-1"
+  },
+  "requestedAt": 1000,
+  "options": [
+    {
+      "optionId": "approve",
+      "effect": "approve",
+      "scope": "once",
+      "label": "批准执行"
+    },
+    {
+      "optionId": "reject",
+      "effect": "reject",
+      "scope": "once",
+      "label": "拒绝"
+    },
+    {
+      "optionId": "cancel",
+      "effect": "cancel",
+      "scope": "once",
+      "label": "取消"
+    }
+  ],
+  "payload": {
+    "proposalId": "proposal-1",
+    "workTaskIds": [
+      "worktask-1",
+      "worktask-2"
+    ],
+    "planVersion": 1,
+    "planDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "context": {
+    "topicId": "topic-fixture-1",
+    "teamGroupId": "team-fixture-1"
+  }
+}

@@ -44,6 +44,9 @@ importers:
       '@she/agent-dsh':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-dsh
+      '@she/approval':
+        specifier: workspace:*
+        version: link:../../packages/approval
       '@she/agent-opencode':
         specifier: workspace:*
         version: link:../../packages/adapters/agent-opencode
@@ -93,6 +96,9 @@ importers:
 
   apps/pwa:
     dependencies:
+      '@she/approval':
+        specifier: workspace:*
+        version: link:../../packages/approval
       '@she/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -164,6 +170,9 @@ importers:
       '@she/agent-sdk':
         specifier: workspace:*
         version: link:../../agent-sdk
+      '@she/approval':
+        specifier: workspace:*
+        version: link:../../approval
       '@she/protocol':
         specifier: workspace:*
         version: link:../../protocol
@@ -191,6 +200,8 @@ importers:
       '@she/protocol':
         specifier: workspace:*
         version: link:../protocol
+
+  packages/approval: {}
 
   packages/backup:
     dependencies:
@@ -223,6 +234,9 @@ importers:
       '@she/agent-sdk':
         specifier: workspace:*
         version: link:../agent-sdk
+      '@she/approval':
+        specifier: workspace:*
+        version: link:../approval
       '@she/core':
         specifier: workspace:*
         version: link:../core

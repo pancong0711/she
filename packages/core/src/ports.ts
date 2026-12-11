@@ -1,6 +1,7 @@
 /** Repository and service ports for the control-plane core. */
 
 import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, ConversationRoute, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, TeamLeadGrant, Topic, TopicAgentSessionPreference, TopicId, WorkerDataLease, WorkerGrant } from './domain.js'
+import type { AgentRun, ProposalTaskLink, TaskExecutionGrant, TaskProposal, WorkTask } from './proposal.js'
 import type { TaskLease } from './lease.js'
 
 export interface Clock {
@@ -23,6 +24,41 @@ export interface TopicRepository {
   listAll(): Promise<readonly Topic[]>
   nextDisplayNo(conversationKey: string): Promise<string>
   save(topic: Topic): Promise<void>
+}
+
+export interface TaskProposalRepository {
+  get(proposalId: string): Promise<TaskProposal | undefined>
+  listByTopic(topicId: TopicId): Promise<readonly TaskProposal[]>
+  /** Durable recovery scans use this; callers must still filter by topic for user reads. */
+  listAll(): Promise<readonly TaskProposal[]>
+  save(proposal: TaskProposal): Promise<void>
+}
+
+export interface AgentRunRepository {
+  get(runId: string): Promise<AgentRun | undefined>
+  listByTask(taskId: string): Promise<readonly AgentRun[]>
+  listBySession(sessionId: string): Promise<readonly AgentRun[]>
+  save(run: AgentRun): Promise<void>
+}
+
+export interface TaskExecutionGrantRepository {
+  get(grantId: string): Promise<TaskExecutionGrant | undefined>
+  listAll(): Promise<readonly TaskExecutionGrant[]>
+  save(grant: TaskExecutionGrant): Promise<void>
+}
+
+export interface WorkTaskRepository {
+  get(taskId: string): Promise<WorkTask | undefined>
+  listByTopic(topicId: TopicId): Promise<readonly WorkTask[]>
+  /** Durable recovery/import scans; user reads must still filter by topic. */
+  listAll(): Promise<readonly WorkTask[]>
+  save(task: WorkTask): Promise<void>
+}
+
+export interface ProposalTaskLinkRepository {
+  listByProposal(proposalId: string): Promise<readonly ProposalTaskLink[]>
+  listByTask(taskId: string): Promise<readonly ProposalTaskLink[]>
+  saveLink(link: ProposalTaskLink): Promise<void>
 }
 
 export interface ConversationBindingRepository {

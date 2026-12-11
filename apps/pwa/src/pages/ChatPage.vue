@@ -4,7 +4,9 @@ import type {
   AgentDiagnosticsView,
   AgentInstanceView,
   AgentSessionView,
+  AnyApprovalView,
   ArtifactListItem,
+  GatewayApprovalEvent,
   GatewayHealth,
   GatewayServerEvent,
   SessionMessageView,
@@ -22,12 +24,14 @@ import {
   loadTaskArtifacts,
   loadTopic,
   replySessionInteraction,
+  resolveApproval,
   submitTaskToTarget,
   updateTopic,
   subscribeGatewayEvents,
 } from '../api'
 import { extractAgentReportText, pickPreferredAgentSession, renderIntentText } from '../chat'
 import { formatBytes, relativeTime } from '../format'
+import PermissionApprovalCard from '../components/PermissionApprovalCard.vue'
 import AgentModelSelector from '../components/AgentModelSelector.vue'
 
 const props = defineProps<{
@@ -41,13 +45,14 @@ const props = defineProps<{
 const emit = defineEmits<{
   openSetup: []
   openAgents: []
+  openApprovals: []
   topicChanged: [topicId: string]
   sessionChanged: [sessionId: string | undefined]
 }>()
 
 interface ChatMessage {
   readonly id: string
-  readonly role: 'user' | 'assistant' | 'system' | 'tool' | 'interaction'
+  readonly role: 'user' | 'assistant' | 'system' | 'tool' | 'interaction' | 'approval'
   text: string
   readonly at: number
   taskId?: string
@@ -61,6 +66,8 @@ interface ChatMessage {
   }
   answers?: Record<string, string>
   replyBusy?: boolean
+  approval?: AnyApprovalView
+  approvalBusy?: boolean
 }
 
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
@@ -216,6 +223,9 @@ async function loadTranscript(sessionId: string): Promise<void> {
       }
       if (message.interaction !== undefined) {
         mapped.interaction = { ...message.interaction }
+      }
+      if (message.approval !== undefined) {
+        mapped.approval = message.approval as AnyApprovalView
       }
       return mapped
     })
@@ -458,7 +468,37 @@ async function finalizeTask(task: string): Promise<void> {
   }
 }
 
+function handleApprovalGatewayEvent(event: GatewayApprovalEvent): void {
+  const existing = messages.value.find(message => message.approval?.request.approvalId === event.approvalId)
+  if (existing !== undefined) {
+    existing.approval = event.approval as AnyApprovalView
+    existing.text = event.approval.request.summary
+    existing.status = event.approval.status === 'approved'
+      ? 'completed'
+      : event.approval.status === 'pending'
+        ? 'running'
+        : 'failed'
+    return
+  }
+  if (event.taskId !== undefined) {
+    const mappedSessionId = taskSessionIds.get(event.taskId)
+    if (mappedSessionId !== undefined && selectedSessionId.value !== '' && mappedSessionId !== selectedSessionId.value) {
+      markUnread(mappedSessionId)
+      return
+    }
+  }
+  append('approval', event.approval.request.summary, {
+    ...(event.taskId === undefined ? {} : { taskId: event.taskId }),
+    status: event.approval.status === 'pending' ? 'running' : event.approval.status === 'approved' ? 'completed' : 'failed',
+    approval: event.approval as AnyApprovalView,
+  })
+}
+
 function handleGatewayEvent(event: GatewayServerEvent): void {
+  if (event.type === 'approval') {
+    handleApprovalGatewayEvent(event.event)
+    return
+  }
   if (event.type === 'render') {
     const key = `render:${event.render.renderId}:${String(event.render.sequence)}`
     if (seenEvents.has(key)) return
@@ -563,6 +603,24 @@ async function replyInteraction(message: ChatMessage): Promise<void> {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     message.replyBusy = false
+  }
+}
+
+async function decideApproval(
+  message: ChatMessage,
+  input: { readonly decision: 'approve' | 'reject'; readonly optionId: string },
+): Promise<void> {
+  const approval = message.approval
+  if (approval === undefined || approval.status !== 'pending' || message.approvalBusy === true) return
+  message.approvalBusy = true
+  error.value = ''
+  try {
+    message.approval = await resolveApproval(approval.request.approvalId, input)
+    message.status = message.approval.status === 'approved' ? 'completed' : 'failed'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    message.approvalBusy = false
   }
 }
 
@@ -822,6 +880,21 @@ onBeforeUnmount(() => eventAbortController?.abort())
           <span>{{ message.role }}</span>
           <div>
             <p>{{ message.text }}</p>
+            <div v-if="message.role === 'approval' && message.approval" class="chat-approval">
+              <PermissionApprovalCard
+                v-if="message.approval.request.kind === 'permission'"
+                :approval="message.approval"
+                :busy="message.approvalBusy === true"
+                @decide="decideApproval(message, $event)"
+              />
+              <div v-else class="chat-approval-head">
+                <strong>任务执行审批</strong>
+                <span class="pill">{{ message.approval.status }}</span>
+                <span class="pill">{{ message.approval.request.risk }}</span>
+                <p class="muted small-note">{{ message.approval.request.summary }}</p>
+              </div>
+              <button class="secondary" @click="$emit('openApprovals')">打开 Approvals 处理</button>
+            </div>
             <div v-if="message.role === 'interaction' && message.interaction" class="chat-interaction">
               <p v-if="message.interaction.body" class="muted small-note">{{ message.interaction.body }}</p>
               <label v-for="field in message.interaction.fields" :key="field.key" class="chat-interaction-field">

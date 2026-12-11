@@ -85,7 +85,7 @@ export interface AgentPromptRequest {
   readonly extensions?: ExtensionBag
 }
 
-export type AgentEventKind = 'text-delta' | 'reasoning-delta' | 'tool-call' | 'interaction-request' | 'usage' | 'task-report' | 'turn-end' | 'error'
+export type AgentEventKind = 'text-delta' | 'reasoning-delta' | 'tool-call' | 'interaction-request' | 'permission-request' | 'usage' | 'task-report' | 'turn-end' | 'error'
 
 export interface AgentTextDeltaEvent {
   readonly kind: 'text-delta'
@@ -131,6 +131,50 @@ export interface AgentInteractionRequestEvent {
 
 export type AgentInteractionAnswer = Readonly<Record<string, string | readonly string[]>>
 
+export type AgentPermissionOptionEffect = 'approve' | 'reject' | 'cancel' | 'unknown'
+export type AgentPermissionOptionScope = 'once' | 'session'
+
+export interface AgentPermissionOption {
+  readonly optionId: string
+  readonly effect: AgentPermissionOptionEffect
+  readonly scope: AgentPermissionOptionScope
+  readonly label: string
+}
+
+export type AgentPermissionActionKind =
+  | 'shell'
+  | 'file-read'
+  | 'file-write'
+  | 'network'
+  | 'mcp-tool'
+  | 'unknown'
+
+export interface AgentPermissionAction {
+  readonly kind: AgentPermissionActionKind
+  readonly toolName: string
+  readonly command?: string
+  readonly path?: string
+  readonly hosts?: readonly string[]
+  readonly detail?: string
+}
+
+/**
+ * Adapter-originated structured tool-permission request. Control-plane adds
+ * task/topic/team/agent/session context; adapters must not send a generic
+ * interaction-request for permission decisions.
+ */
+export interface AgentPermissionRequestEvent {
+  readonly kind: 'permission-request'
+  /** Stable upstream permission request id used for runtime reply. */
+  readonly requestId: string
+  readonly toolName: string
+  readonly toolKind?: string
+  readonly runtimeId?: string
+  readonly action?: AgentPermissionAction
+  readonly options: readonly AgentPermissionOption[]
+  readonly rawInputDigest?: string
+}
+
 /** Adapter-originated intermediate task report for the owning secretary. */
 export interface AgentTaskReportEvent {
   readonly kind: 'task-report'
@@ -163,6 +207,7 @@ export type AgentEvent =
   | AgentReasoningDeltaEvent
   | AgentToolCallEvent
   | AgentInteractionRequestEvent
+  | AgentPermissionRequestEvent
   | AgentUsageEvent
   | AgentTaskReportEvent
   | AgentTurnEndEvent

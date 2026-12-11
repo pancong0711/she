@@ -1,5 +1,6 @@
 /** Contracts for SHE Team MCP tools exposed to agent runtimes. */
 
+import type { AnyApprovalView } from './approval.js'
 import type {
   CommunicationMessageDetailView,
   CommunicationMessageView,
@@ -25,6 +26,8 @@ export type TeamToolName =
   | 'team_backup_status'
   | 'team_backup_list'
   | 'team_restore_request'
+  | 'team_list_pending_approvals'
+  | 'team_decide_permission'
 
 export type TeamToolRole = 'secretary' | 'worker'
 
@@ -220,3 +223,28 @@ export interface TeamToolRestoreRequestInput {
 }
 
 export type TeamToolRestoreRequestResult = GroupRestoreView
+
+export interface TeamToolListPendingApprovalsInput {
+  readonly teamId: string
+  readonly limit?: number
+}
+
+export interface TeamToolListPendingApprovalsResult {
+  readonly teamId: string
+  readonly approvals: readonly AnyApprovalView[]
+}
+
+export interface TeamToolDecidePermissionInput {
+  readonly teamId: string
+  readonly approvalId: string
+  readonly decision: 'approve' | 'reject'
+  readonly optionId?: string
+  readonly reason?: string
+  /** Optional explicit ApprovalGrant id; otherwise the first active matching grant is used. */
+  readonly grantId?: string
+}
+
+export interface TeamToolDecidePermissionResult {
+  readonly teamId: string
+  readonly approval: AnyApprovalView
+}
