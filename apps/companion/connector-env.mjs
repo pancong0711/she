@@ -1,9 +1,9 @@
 /** PWA-managed Feishu/DingTalk connector environment files and safe defaults. */
 
 import { randomUUID } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 export const FEISHU_CONNECTOR_BASE_ID = 'feishu-owner'
 export const DINGTALK_CONNECTOR_BASE_ID = 'dingtalk-owner'
@@ -66,7 +66,8 @@ function safeConnectorId(value, fallback = FEISHU_CONNECTOR_BASE_ID) {
 function isWithin(root, candidate) {
   const base = resolve(root)
   const target = resolve(candidate)
-  return target === base || target.startsWith(`${base}/`)
+  const rel = relative(base, target)
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
 export function connectorChannel(value) {
@@ -286,11 +287,12 @@ export async function readManagedConnectorEnv(path, envRoot) {
   const target = assertManagedConnectorEnvPath(path, envRoot)
   let info
   try {
-    info = await stat(target)
+    info = await lstat(target)
   } catch (error) {
     if (error?.code === 'ENOENT') return { path: target, exists: false, permissionsOk: false, channel: null }
     throw error
   }
+  if (info.isSymbolicLink()) throw new Error('connector envFile must not be a symlink')
   if (!info.isFile()) throw new Error('connector envFile is not a regular file')
   const text = await readFile(target, 'utf8')
   const env = parseEnvText(text)

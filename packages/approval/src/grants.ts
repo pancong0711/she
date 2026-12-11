@@ -74,6 +74,20 @@ function riskAllowed(risk: ApprovalRisk, maxRisk: 'low' | 'medium'): boolean {
   return risk === 'medium' && maxRisk === 'medium'
 }
 
+const NETWORK_SHELL_TOOLS = new Set([
+  'curl', 'wget', 'nc', 'ncat', 'netcat', 'ssh', 'scp', 'sftp', 'ftp', 'telnet', 'rsync',
+])
+
+function shellUsesNetwork(command: string | undefined): boolean {
+  if (command === undefined || command.trim() === '') return false
+  const normalized = command.toLowerCase()
+  if (/(?:https?:\/\/|ftp:\/\/)/.test(normalized)) return true
+  const firstToken = normalized.trim().split(/\s+/)[0]?.split(/[\\/]/).at(-1) ?? ''
+  if (NETWORK_SHELL_TOOLS.has(firstToken)) return true
+  if (/\bgit\s+(?:clone|fetch|pull|push)\b/.test(normalized)) return true
+  return false
+}
+
 /**
  * Checks whether a leader may resolve a worker's permission approval under a
  * user-created ApprovalGrant. It does not grant any Task execution authority.
@@ -129,7 +143,9 @@ export function checkLeaderApprovalGrant(context: LeaderApprovalGrantContext): A
     }
   }
 
-  const usesNetwork = actionKind === 'network' || (request.payload.action.hosts?.length ?? 0) > 0
+  const usesNetwork = actionKind === 'network'
+    || (request.payload.action.hosts?.length ?? 0) > 0
+    || (actionKind === 'shell' && shellUsesNetwork(request.payload.action.command))
   if (usesNetwork && grant.scope.allowNetwork !== true) {
     return { allowed: false, code: 'network_not_allowed', reason: 'Grant does not allow network access.' }
   }

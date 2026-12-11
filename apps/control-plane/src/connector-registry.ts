@@ -1,7 +1,7 @@
 /** File-backed connector instance registry. Platform secrets never enter this file. */
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ConnectorInstanceView, ConnectorRegistryView } from '@she/protocol'
 
@@ -79,7 +79,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
     }
     const version = optionalText(row.version, `connectors[${String(index)}].version`, 120)
     const envFile = optionalText(row.envFile, `connectors[${String(index)}].envFile`, 2_000)
-    if (envFile !== undefined && !envFile.startsWith('/')) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
+    if (envFile !== undefined && !isAbsolute(envFile)) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
     if (envFile !== undefined) {
       if (seenEnvFiles.has(envFile)) throw new Error(`duplicate connector envFile: ${envFile}`)
       seenEnvFiles.add(envFile)

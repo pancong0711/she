@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -137,5 +137,16 @@ describe('PWA-managed connector env', () => {
     const root = await tempRoot()
     expect(() => assertManagedConnectorEnvPath(join(root, 'elsewhere.env'), join(root, 'feishu4dsh'))).toThrow(/directly under/)
     expect(() => assertManagedConnectorEnvPath('/tmp/connector.env', join(root, 'feishu4dsh'))).toThrow(/directly under/)
+  })
+
+  it('rejects symlinked env files instead of following them', async () => {
+    const root = await tempRoot()
+    const envRoot = join(root, 'feishu4dsh')
+    await mkdir(envRoot, { recursive: true })
+    const outside = join(root, 'outside.env')
+    await writeFile(outside, 'FEISHU_APP_ID=cli_evil\nFEISHU_APP_SECRET=secret\n', { mode: 0o600 })
+    const link = join(envRoot, 'linked.env')
+    await symlink(outside, link)
+    await expect(readManagedConnectorEnv(link, envRoot)).rejects.toThrow(/symlink/)
   })
 })

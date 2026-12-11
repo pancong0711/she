@@ -1,12 +1,18 @@
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
 import { join } from 'node:path'
 import { readBackupManifest } from './manifest.js'
 import type { VerifySnapshotResult } from './types.js'
 
 async function hashFile(path: string): Promise<string> {
-  const content = await readFile(path)
-  return createHash('sha256').update(content).digest('hex')
+  const hash = createHash('sha256')
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(path)
+    stream.on('data', chunk => hash.update(chunk))
+    stream.once('error', reject)
+    stream.once('end', resolve)
+  })
+  return hash.digest('hex')
 }
 
 export async function verifyBackupSnapshot(stagingRoot: string): Promise<VerifySnapshotResult> {

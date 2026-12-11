@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SheClient } from '@she/client'
 import { InMemoryEventStore } from '@she/control'
+import { verifyApprovalActorAssertion } from '@she/approval'
 import { ControlPlaneServer } from '@she/control-plane'
 import type { GroupBackupRouteHandlers } from '../src/routes/group-backups.js'
 
@@ -84,6 +85,27 @@ describe('group restore approval identity', () => {
     await expect(client.approveGroupRestore('group-1', 'restore-1')).resolves.toMatchObject({ id: 'restore-1' })
     await expect(client.rejectGroupRestore('group-1', 'restore-1')).resolves.toMatchObject({ id: 'restore-1', state: 'rejected' })
     expect(calls).toEqual(['approve:restore-1:user-1', 'reject:restore-1:user-1'])
+  })
+
+  it('signs restore approval requests when actorAuth is provided', async () => {
+    const secret = 'restore-secret'
+    const client = await setup(stubHandlers({
+      resolveRestoreActor: request => {
+        const principal = verifyApprovalActorAssertion({
+          secret,
+          headers: request.headers,
+          method: request.method ?? 'POST',
+          pathname: new URL(request.url ?? '/', 'http://localhost').pathname,
+        })
+        if (principal?.kind !== 'user') throw new Error('missing signed user actor')
+        return { kind: 'user', id: principal.id, channel: 'api' }
+      },
+      approveRestore: async () => ({ id: 'restore-signed', schema: 1, groupId: 'group-1', snapshotId: 'snapshot-1', requestedBy: { kind: 'user', id: 'user-1', channel: 'pwa' }, mode: 'restore-to-new-path', state: 'approved', createdAt: 1, updatedAt: 1 }),
+    }))
+    await expect(client.approveGroupRestore('group-1', 'restore-1', {
+      secret,
+      actor: { kind: 'user', id: 'user-1' },
+    })).resolves.toMatchObject({ id: 'restore-signed' })
   })
 
   it('rejects when actor resolution fails', async () => {

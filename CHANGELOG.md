@@ -1,3 +1,15 @@
+## 0.8.17-dev.4 (2026-12-11)
+
+**继续全项目审核收口**
+
+- Group Restore signed actor 能力补齐到 `@she/client`，approve/reject 可发送 HMAC actor headers；
+- Leader ApprovalGrant 增加 shell 网络命令的 allowNetwork 检查，避免 curl/wget/ssh/git fetch 绕过网络范围；
+- Backup snapshot 校验改为流式 SHA-256，避免大对象读入内存；
+- Connector envFile 绝对路径和包含关系改为跨平台 `path.isAbsolute`/`relative`，读取时拒绝 symlink；
+- 增加 signed restore actor、shell network scope 回归测试；
+- feishu4dsh connector 0.27.2 复核记录保持：当前 tarball 缺少 `lib/`，暂不 pin；
+- 本地门禁：tsc ✓，vitest 161 files / 782 tests ✓，vue-tsc ✓，vite build ✓。
+
 ## 0.8.17-dev.3 (2026-12-11)
 
 **集中测试风险收口**

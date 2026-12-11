@@ -2,6 +2,7 @@
 
 import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { createServer } from 'node:net'
 import { readConnectorRegistry } from './connectors.mjs'
 
@@ -18,7 +19,7 @@ export function resolveConnectorLaunch(connector) {
   if (connector.envFile === undefined || connector.envFile === '') {
     throw new Error(`connector ${connector.id} requires envFile for companion-managed mode`)
   }
-  if (!connector.envFile.startsWith('/')) throw new Error(`connector ${connector.id} envFile must be an absolute path`)
+  if (!isAbsolute(connector.envFile)) throw new Error(`connector ${connector.id} envFile must be an absolute path`)
   return { command, args: ['--env-file', connector.envFile], envFile: connector.envFile }
 }
 

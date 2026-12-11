@@ -101,4 +101,16 @@ describe('checkLeaderApprovalGrant', () => {
       request: permissionRequest({ kind: 'file-write', toolName: 'Write', path: '/workspace/a.ts' }, 'low'),
     }))).toMatchObject({ allowed: false, code: 'tool_not_allowed' })
   })
+
+  it('treats obvious network commands in shell actions as network scope', () => {
+    const curl = permissionRequest({ kind: 'shell', toolName: 'Bash', command: 'curl https://example.com' })
+    expect(checkLeaderApprovalGrant(context({ request: curl }))).toMatchObject({ allowed: false, code: 'network_not_allowed' })
+    expect(checkLeaderApprovalGrant(context({
+      request: curl,
+      grant: grant({ scope: { toolKinds: ['shell'], maxRisk: 'medium', allowNetwork: true } }),
+    }))).toEqual({ allowed: true, grantId: 'grant-1' })
+    expect(checkLeaderApprovalGrant(context({
+      request: permissionRequest({ kind: 'shell', toolName: 'Bash', command: 'git fetch origin' }),
+    }))).toMatchObject({ allowed: false, code: 'network_not_allowed' })
+  })
 })

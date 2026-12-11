@@ -81,7 +81,41 @@
 - Group Restore approve/reject 增加 `resolveRestoreActor` 回调；
 - control-plane 复用 approval principal resolver 和 signed actor HMAC；
 - 未配置身份、身份解析失败或非 user principal 时 fail closed；
-- 增加 HTTP 路由负例与用户身份正例测试。
+- `@she/client` 的 approve/reject 支持可选 signed actor headers；
+- 增加 HTTP 路由负例与签名用户身份正例测试。
+
+### MEDIUM：Leader Grant 的网络范围可通过 shell 命令绕过
+
+旧授权检查只把 `action.kind === network` 或显式 hosts 视为网络访问。
+Leader 持有 `allowNetwork: false` 的 shell Grant 时，仍可能批准 `curl`、
+`wget`、`ssh`、`git fetch` 等命令。
+
+修复：
+
+- 对 shell 命令识别明显网络工具、URL 和 git 网络子命令；
+- 命中时执行 `network_not_allowed` 检查；
+- 增加 allowNetwork=false/true 的对照测试。
+
+### LOW：Backup verify 将整个对象读入内存
+
+旧 `verifyBackupSnapshot` 使用 `readFile` 计算 SHA-256，大文件会造成额外内存压力。
+
+修复：
+
+- 改为 `createReadStream` 流式计算 SHA-256；
+- 不改变 manifest/object 验证语义。
+
+### LOW：Connector env 路径在 Windows 与 symlink 边界不完整
+
+- `isWithin` 使用 POSIX `/` 拼接，Windows 合法路径会被误判；
+- envFile 绝对路径检查只接受 `/` 开头；
+- 读取 env 时使用 `stat` 会跟随 symlink。
+
+修复：
+
+- 统一使用 `path.relative`/`path.isAbsolute` 判断；
+- 读取前使用 `lstat` 并拒绝 symlink；
+- 增加 symlink env 负例测试。
 
 ## 3. 结构与安全属性
 
@@ -117,7 +151,7 @@ UDS `0600` 已限制同用户访问；若未来增加 TCP/TLS，应改为 timing
 
 ```text
 tsc -b                  ✓
-vitest run              ✓ 161 files / 780 tests
+vitest run              ✓ 161 files / 783 tests
 apps/pwa vue-tsc        ✓
 apps/pwa vite build     ✓
 core bundle smoke       ✓

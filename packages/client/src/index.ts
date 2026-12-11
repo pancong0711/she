@@ -861,13 +861,35 @@ export class SheClient {
     return unwrapResult<GroupRestoreView>(response, 'group restore request failed')
   }
 
-  async approveGroupRestore(groupId: string, restoreId: string): Promise<GroupRestoreView> {
-    const response = await this.requestJson<unknown>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}/approve`, {})
+  async approveGroupRestore(
+    groupId: string,
+    restoreId: string,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<GroupRestoreView> {
+    const path = `/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}/approve`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      {},
+      undefined,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
     return unwrapResult<GroupRestoreView>(response, 'group restore approval failed')
   }
 
-  async rejectGroupRestore(groupId: string, restoreId: string): Promise<GroupRestoreView> {
-    const response = await this.requestJson<unknown>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}/reject`, {})
+  async rejectGroupRestore(
+    groupId: string,
+    restoreId: string,
+    actorAuth?: SheApprovalActorAuth,
+  ): Promise<GroupRestoreView> {
+    const path = `/v1/agent-groups/${encodeURIComponent(groupId)}/restores/${encodeURIComponent(restoreId)}/reject`
+    const response = await this.requestJson<unknown>(
+      'POST',
+      path,
+      {},
+      undefined,
+      actorAuth === undefined ? undefined : approvalActorHeaders(actorAuth, 'POST', path),
+    )
     return unwrapResult<GroupRestoreView>(response, 'group restore rejection failed')
   }
 
