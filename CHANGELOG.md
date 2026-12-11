@@ -1,3 +1,13 @@
+## 0.8.17-dev.6 (2026-12-11)
+
+**ApprovalGrant shell 网络范围加固**
+
+- `shellUsesNetwork` 从只看首 token 改为扫描整个命令的 token；
+- 覆盖 `env nc`、显式路径工具等绕过首 token 判断的形式；
+- 增加 shell 网络范围回归断言；
+- connector 0.27.3 pin 与 client/protocol 双版本校验保持；
+- 本地门禁：tsc ✓，vitest 161 files / 784 tests ✓，vue-tsc ✓，vite build ✓。
+
 ## 0.8.17-dev.5 (2026-12-11)
 
 **feishu4dsh connector 0.27.3 接入**

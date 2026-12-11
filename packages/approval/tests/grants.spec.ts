@@ -112,5 +112,8 @@ describe('checkLeaderApprovalGrant', () => {
     expect(checkLeaderApprovalGrant(context({
       request: permissionRequest({ kind: 'shell', toolName: 'Bash', command: 'git fetch origin' }),
     }))).toMatchObject({ allowed: false, code: 'network_not_allowed' })
+    expect(checkLeaderApprovalGrant(context({
+      request: permissionRequest({ kind: 'shell', toolName: 'Bash', command: 'env nc example.com 80' }),
+    }))).toMatchObject({ allowed: false, code: 'network_not_allowed' })
   })
 })

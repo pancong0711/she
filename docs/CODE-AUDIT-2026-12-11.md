@@ -92,7 +92,7 @@ Leader 持有 `allowNetwork: false` 的 shell Grant 时，仍可能批准 `curl`
 
 修复：
 
-- 对 shell 命令识别明显网络工具、URL 和 git 网络子命令；
+- 扫描整条 shell 命令的 token、URL 和 git 网络子命令，避免 `env nc` 等首 token 绕过；
 - 命中时执行 `network_not_allowed` 检查；
 - 增加 allowNetwork=false/true 的对照测试。
 

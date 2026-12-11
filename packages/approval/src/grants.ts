@@ -82,8 +82,9 @@ function shellUsesNetwork(command: string | undefined): boolean {
   if (command === undefined || command.trim() === '') return false
   const normalized = command.toLowerCase()
   if (/(?:https?:\/\/|ftp:\/\/)/.test(normalized)) return true
-  const firstToken = normalized.trim().split(/\s+/)[0]?.split(/[\\/]/).at(-1) ?? ''
-  if (NETWORK_SHELL_TOOLS.has(firstToken)) return true
+  const tokens = normalized.split(/\s+/)
+    .map(token => token.split(/[\\/]/).at(-1) ?? '')
+  if (tokens.some(token => NETWORK_SHELL_TOOLS.has(token))) return true
   if (/\bgit\s+(?:clone|fetch|pull|push)\b/.test(normalized)) return true
   return false
 }
