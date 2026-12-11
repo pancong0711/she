@@ -1,5 +1,6 @@
 /** Group-scoped Baidu backup connection, preview, job and catalog routes. */
 
+import type { IncomingMessage } from 'node:http'
 import { sheError } from '@she/protocol'
 import type {
   CompleteGroupBackupAuthorizationRequest,
@@ -39,6 +40,11 @@ export interface GroupBackupRouteHandlers {
   rejectRestore(groupId: string, restoreId: string, rejectedBy: string): Promise<GroupRestoreView> | GroupRestoreView
   listRestores(groupId: string): Promise<readonly GroupRestoreView[]> | readonly GroupRestoreView[]
   getRestore(groupId: string, restoreId: string): Promise<GroupRestoreView | undefined> | GroupRestoreView | undefined
+  /**
+   * Resolve the authenticated user for restore approval. Implementations must
+   * fail closed when no explicit local principal or signed actor is configured.
+   */
+  resolveRestoreActor?: (request: IncomingMessage) => Promise<GroupBackupActorInput> | GroupBackupActorInput
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -126,6 +132,29 @@ function actorOf(context: RouteContext): GroupBackupActorInput {
     id: typeof rawActor === 'string' && rawActor.trim() !== '' ? rawActor.trim() : 'local-user',
     channel,
   }
+}
+
+async function resolveRestoreActorOrReject(
+  context: RouteContext,
+  handlers: GroupBackupRouteHandlers,
+  response: RouteContext['response'],
+): Promise<GroupBackupActorInput | undefined> {
+  if (handlers.resolveRestoreActor === undefined) {
+    jsonWrite(response, 403, resultErr(sheError('forbidden', 'group restore approval identity is not configured')))
+    return undefined
+  }
+  let actor: GroupBackupActorInput
+  try {
+    actor = await handlers.resolveRestoreActor(context.request)
+  } catch (error) {
+    jsonWrite(response, 403, resultErr(sheError('forbidden', error instanceof Error ? error.message : String(error))))
+    return undefined
+  }
+  if (actor.kind !== 'user') {
+    jsonWrite(response, 403, resultErr(sheError('forbidden', 'only an authenticated user can approve or reject a group restore')))
+    return undefined
+  }
+  return actor
 }
 
 export async function handleGroupBackupRoutes(context: RouteContext, handlers: GroupBackupRouteHandlers | undefined): Promise<boolean> {
@@ -237,21 +266,15 @@ export async function handleGroupBackupRoutes(context: RouteContext, handlers: G
     }
     const restoreApproveMatch = /^restores\/([^/]+)\/approve$/.exec(path)
     if (request.method === 'POST' && restoreApproveMatch !== null) {
-      const actor = actorOf(context)
-      if (actor.kind !== 'user') {
-        jsonWrite(response, 403, resultErr(sheError('forbidden', 'only a user can approve a group restore')))
-        return true
-      }
+      const actor = await resolveRestoreActorOrReject(context, handlers, response)
+      if (actor === undefined) return true
       jsonWrite(response, 200, resultOk(await handlers.approveRestore(groupId, decodeURIComponent(restoreApproveMatch[1] ?? ''), actor.id)))
       return true
     }
     const restoreRejectMatch = /^restores\/([^/]+)\/reject$/.exec(path)
     if (request.method === 'POST' && restoreRejectMatch !== null) {
-      const actor = actorOf(context)
-      if (actor.kind !== 'user') {
-        jsonWrite(response, 403, resultErr(sheError('forbidden', 'only a user can reject a group restore')))
-        return true
-      }
+      const actor = await resolveRestoreActorOrReject(context, handlers, response)
+      if (actor === undefined) return true
       jsonWrite(response, 200, resultOk(await handlers.rejectRestore(groupId, decodeURIComponent(restoreRejectMatch[1] ?? ''), actor.id)))
       return true
     }

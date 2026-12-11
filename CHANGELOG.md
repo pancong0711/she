@@ -1,3 +1,13 @@
+## 0.8.17-dev.3 (2026-12-11)
+
+**集中测试风险收口**
+
+- 新增 WorkTask 执行幂等服务：并发首次执行共享幂等键，`needs_attention` 重跑使用独立重试键，活跃 Agent Task 存在时拒绝重复提交；
+- 修复 Group Restore approve/reject 的本地 header 身份信任问题，统一复用 approval principal resolver 和 signed actor HMAC，未配置或非 user principal 时 fail closed；
+- 增加 WorkTask 幂等/活跃执行负例和 Group Restore 路由身份负例测试；
+- 复核 feishu4dsh connector 0.27.2 release：发现 tarball 缺少 `lib/` 入口且 checksum 文件引用临时绝对路径，暂不纳入 pinned allowlist；
+- 本地门禁：tsc ✓，vitest 161 files / 780 tests ✓，vue-tsc ✓，vite build ✓。
+
 ## 0.8.17-dev.2 (2026-12-11)
 
 **全项目审核修复与集中测试基线**

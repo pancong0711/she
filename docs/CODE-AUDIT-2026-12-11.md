@@ -59,6 +59,30 @@
 - `TaskRunner` 记录实际持久化的 `task.agent_event` ID；
 - 测试验证 AgentRun 的输入/输出 ID 都能在 EventStore 中查到。
 
+### MEDIUM：WorkTask execute 缺少默认幂等
+
+重复或并发调用 `POST /v1/work-tasks/:id/execute` 可能创建多个 Agent Task。
+
+修复：
+
+- 新增 `WorkTaskExecutionService`；
+- 首次执行默认使用 `work-task-execute:<workTaskId>:initial` 幂等键；
+- `needs_attention` 重跑使用上一次 `executionTaskId` 派生新幂等键；
+- 若当前关联 Agent Task 仍处于非终态，直接拒绝再次执行；
+- 并发首次执行共享同一幂等键，由 TaskService 去重。
+
+### MEDIUM：Group Restore 审批人身份仍依赖本地 header
+
+旧实现通过 `x-she-backup-channel` / `x-she-actor-id` 推断审批人，
+本地 socket 之外的请求可以伪造用户身份。
+
+修复：
+
+- Group Restore approve/reject 增加 `resolveRestoreActor` 回调；
+- control-plane 复用 approval principal resolver 和 signed actor HMAC；
+- 未配置身份、身份解析失败或非 user principal 时 fail closed；
+- 增加 HTTP 路由负例与用户身份正例测试。
+
 ## 3. 结构与安全属性
 
 | 属性 | 审核结果 |
@@ -72,23 +96,14 @@
 | connector secret 只存在 connector env 文件 | ✓ |
 | model provider secret 不进入 sandbox | ✓ |
 | Approval signed actor 使用 HMAC + timing-safe compare | ✓ |
+| Group Restore approve/reject 要求显式 user principal | ✓ |
+| WorkTask execute 默认幂等并阻止活跃执行重复提交 | ✓ |
 | Baidu remote root 归一化和边界校验 | ✓ |
 | Backup AES-256-GCM + manifest/object 校验 | ✓ |
 | Restore 只写隔离 staging 且目标必须为空 | ✓ |
 | 仓库内未发现明文生产 secret/私钥 | ✓ |
 
 ## 4. 剩余风险与建议
-
-### MEDIUM：WorkTask execute 缺少默认幂等
-
-并发或重复调用 `POST /v1/work-tasks/:id/execute` 可能创建多个 Agent Task。
-建议默认幂等键 `work-task-execute:<taskId>`，或在持久层对 `executionTaskId` 做 CAS。
-本轮未改，因为需要同时定义 `needs_attention` 重跑语义。
-
-### MEDIUM：Group Restore 的审批身份仍是本地信任
-
-Approval 已有 signed actor HMAC；Group Restore 的 actor header 目前依赖本地 UDS
-和 companion 代理边界。仅在 local-first / 单用户模型下可接受；开放远程访问前必须统一。
 
 ### LOW：静态 bearer token 使用普通字符串比较
 
@@ -102,7 +117,7 @@ UDS `0600` 已限制同用户访问；若未来增加 TCP/TLS，应改为 timing
 
 ```text
 tsc -b                  ✓
-vitest run              ✓ 159 files / 773 tests
+vitest run              ✓ 161 files / 780 tests
 apps/pwa vue-tsc        ✓
 apps/pwa vite build     ✓
 core bundle smoke       ✓

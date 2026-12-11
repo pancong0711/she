@@ -68,6 +68,7 @@ import { resolveRequestApprovalPrincipal } from './approval-principal.js'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { createGroupBackupRuntime } from './group-backup-runtime.js'
+import { WorkTaskExecutionService } from './work-task-execution-service.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
 import { DeferredCommunicationWorker } from './deferred-communication-worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
@@ -416,6 +417,16 @@ async function main(): Promise<void> {
   const approvalActorSecret = config.approvalActorSecretFile === undefined
     ? undefined
     : await readRequiredSecretFile(config.approvalActorSecretFile)
+  const currentApprovalPrincipal = (request: IncomingMessage) => resolveRequestApprovalPrincipal({
+    headers: request.headers,
+    method: request.method ?? 'GET',
+    pathname: new URL(request.url ?? '/', 'http://localhost').pathname,
+  }, {
+    ...(config.approvalPrincipalId === undefined ? {} : { approvalPrincipalId: config.approvalPrincipalId }),
+    ...(approvalActorSecret === undefined ? {} : { actorSecret: approvalActorSecret }),
+    actorMaxSkewMs: config.approvalActorMaxSkewMs,
+    now: clock.now(),
+  })
   const approvalEventSink = createApprovalEventSink({
     events: store.events,
     ids,
@@ -485,6 +496,13 @@ async function main(): Promise<void> {
     listAgentRuns: async taskId => await store.agentRuns.listByTask(taskId),
   })
   let taskSubmissionForWorkTask: TaskSubmissionService | undefined
+  const workTaskExecutionService = new WorkTaskExecutionService({
+    workTasks: store.workTasks,
+    tasks: store.tasks,
+    proposalTaskLinks: store.proposalTaskLinks,
+    workTaskService,
+    getSubmission: () => taskSubmissionForWorkTask,
+  })
   const workTaskHandlers = {
     listWorkTaskResults: async (query: {
       readonly topicId: string
@@ -504,28 +522,8 @@ async function main(): Promise<void> {
       const task = await workTaskService.recordResult(taskId, input)
       return workTaskView(task, await store.proposalTaskLinks.listByTask(taskId))
     },
-    execute: async (taskId: string, input: import('@she/protocol').ExecuteWorkTaskRequest) => {
-      const workTask = await store.workTasks.get(taskId)
-      if (workTask === undefined) throw new TopicManagementError('not_found', `WorkTask not found: ${taskId}`)
-      if (workTask.status !== 'approved' && workTask.status !== 'queued' && workTask.status !== 'needs_attention') {
-        throw new TopicManagementError('conflict', `WorkTask ${taskId} cannot execute from status ${workTask.status}`)
-      }
-      const submissionService = taskSubmissionForWorkTask
-      if (submissionService === undefined) throw new TopicManagementError('conflict', 'task submission is not configured')
-      const execution = await submissionService.submit({
-        topicId: workTask.topicId,
-        request: input.request?.trim() || `Execute approved WorkTask: ${workTask.title}`,
-        workTaskId: workTask.taskId,
-        ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
-        ...(input.sessionMode === undefined ? {} : { sessionMode: input.sessionMode }),
-        ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
-      })
-      const updated = await workTaskService.markExecutionSubmitted(workTask.taskId, execution.task.taskId)
-      return {
-        task: workTaskView(updated, await store.proposalTaskLinks.listByTask(workTask.taskId)),
-        execution,
-      }
-    },
+    execute: async (taskId: string, input: import('@she/protocol').ExecuteWorkTaskRequest) =>
+      await workTaskExecutionService.execute(taskId, input),
   }
   const materializationReconciler = new WorkTaskMaterializationReconciler({
     proposals: proposalRepository,
@@ -852,6 +850,13 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     listSandboxes: () => brokerClient.list(),
     groupExists: groupId => store.agentGroups.get(groupId).then(group => group !== undefined),
+    resolveRestoreActor: request => {
+      const principal = currentApprovalPrincipal(request)
+      if (principal.kind !== 'user') {
+        throw new TopicManagementError('forbidden', 'group restore approval requires an authenticated user principal')
+      }
+      return { kind: 'user', id: principal.id, channel: 'api' }
+    },
   })
   const topicQuery = new TopicQueryService({
     topics: store.topics,
@@ -1416,16 +1421,6 @@ async function main(): Promise<void> {
     },
   })
   const localActorId = 'pwa:local-user'
-  const currentApprovalPrincipal = (request: IncomingMessage) => resolveRequestApprovalPrincipal({
-    headers: request.headers,
-    method: request.method ?? 'GET',
-    pathname: new URL(request.url ?? '/', 'http://localhost').pathname,
-  }, {
-    ...(config.approvalPrincipalId === undefined ? {} : { approvalPrincipalId: config.approvalPrincipalId }),
-    ...(approvalActorSecret === undefined ? {} : { actorSecret: approvalActorSecret }),
-    actorMaxSkewMs: config.approvalActorMaxSkewMs,
-    now: clock.now(),
-  })
   const proposalHandlers = {
     resolvePrincipal: currentApprovalPrincipal,
     listProposals: async (query: { readonly topicId?: string; readonly query?: string; readonly statuses?: readonly string[] }) => {

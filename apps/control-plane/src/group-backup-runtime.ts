@@ -1,5 +1,6 @@
 /** Composition root for the group backup control-plane feature. */
 
+import type { IncomingMessage } from 'node:http'
 import type { AgentGroupMember, Task } from '@she/core'
 import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, SandboxView, StartGroupBackupRequest } from '@she/protocol'
 import { BaiduOAuthClient } from '@she/baidu-pcs'
@@ -22,6 +23,8 @@ export interface GroupBackupRuntimeDeps {
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly listSandboxes: () => Promise<readonly SandboxView[]>
   readonly groupExists: (groupId: string) => Promise<boolean>
+  /** Resolve the user who may approve/reject a staged restore. */
+  readonly resolveRestoreActor: (request: IncomingMessage) => Promise<GroupBackupActorInput> | GroupBackupActorInput
 }
 
 export interface GroupBackupHoldController {
@@ -126,6 +129,7 @@ export function createGroupBackupRuntime(deps: GroupBackupRuntimeDeps): GroupBac
       const restore = restores.get(restoreId)
       return restore?.groupId === groupId ? restore : undefined
     },
+    resolveRestoreActor: deps.resolveRestoreActor,
   }
   return {
     handlers,
