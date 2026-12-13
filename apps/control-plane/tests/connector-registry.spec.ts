@@ -58,10 +58,10 @@ describe('connector registry', () => {
       ownerPlatformUserId: 'ou_owner',
       allowUserAccess: true,
     })
-    expect(() => parseConnectorRegistry({
+    expect(parseConnectorRegistry({
       schema: 1,
-      connectors: [{ id: 'bad', channel: 'feishu', label: 'A', allowUserAccess: true, capabilities: [] }],
-    })).toThrow(/requires ownerPlatformUserId/)
+      connectors: [{ id: 'user-only', channel: 'feishu', label: 'A', allowUserAccess: true, capabilities: [] }],
+    }).connectors[0]).toMatchObject({ allowUserAccess: true })
     expect(() => parseConnectorRegistry({
       schema: 1,
       connectors: [

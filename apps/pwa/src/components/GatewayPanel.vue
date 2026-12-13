@@ -455,9 +455,6 @@ function normalizedDrafts(): EditableConnector[] {
     if (agentId === '') {
       throw new Error(`Connector ${row.id} 尚未绑定 Entry Agent。请先选择一个已注册的 sandbox Agent。`)
     }
-    if (row.allowUserAccess && row.ownerPlatformUserId.trim() === '') {
-      throw new Error(`Connector ${row.id} 开放 user access 时必须填写 Owner platform user ID。`)
-    }
     if (usedAgents.has(agentId)) {
       throw new Error(`Agent ${agentId} 已被另一个 Connector 绑定；一个 Agent 只能服务一个 Bot；direct-only Agent 也可作为独立入口。`)
     }
@@ -772,6 +769,12 @@ onBeforeUnmount(() => {
               <span :class="['pill', connector.agentId.trim() ? 'succeeded' : 'failed']">
                 agent {{ connector.agentId.trim() ? 'bound' : 'missing' }}
               </span>
+              <span v-if="connector.ownerPlatformUserId.trim() === '' && !connector.allowUserAccess" class="pill warn">
+                access unconfigured
+              </span>
+              <span v-else-if="connector.ownerPlatformUserId.trim() === ''" class="pill pill-muted">
+                user-only bot
+              </span>
               <span :class="['pill', connectorStatusFor(connector.id)?.process?.running ? 'succeeded' : 'pill-muted']">
                 process {{ connectorStatusFor(connector.id)?.process?.running ? 'running' : 'stopped' }}
               </span>
@@ -811,9 +814,9 @@ onBeforeUnmount(() => {
               </small>
             </label>
             <label>
-              Owner platform user ID
-              <input v-model="connector.ownerPlatformUserId" placeholder="例如飞书 open_id / 钉钉 staff id" />
-              <small class="muted small-note">Bot 是渠道，不是 Owner；只有这个平台用户 ID 会被识别为 owner。</small>
+              Owner platform user ID（可选）
+              <input v-model="connector.ownerPlatformUserId" placeholder="例如飞书 open_id / 钉钉 staff id；留空表示 user-only bot" />
+              <small class="muted small-note">Bot 是渠道，不是 Owner；填写时只有这个平台用户 ID 会被识别为 owner。留空时该 Connector 只能按 UserAgentGrant 服务 user。</small>
             </label>
             <label class="check-field">
               <input v-model="connector.allowUserAccess" type="checkbox" />

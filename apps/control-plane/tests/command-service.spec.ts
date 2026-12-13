@@ -9,6 +9,7 @@ import {
   SystemClock,
   TaskService,
 } from '@she/control'
+import type { Task, Topic } from '@she/core'
 import type { GatewayCommandInvocation, GatewayMessageEvent } from '@she/protocol'
 import { SheCommandService, resolveControlPlaneConfig, type SheCommandServiceDeps } from '@she/control-plane'
 
@@ -36,16 +37,17 @@ function createService(overrides: Partial<Pick<SheCommandServiceDeps, 'resolveTe
   const clock = new SystemClock()
   const events = new InMemoryEventStore()
   const tasks = new InMemoryTaskRepository()
+  const topics = new InMemoryTopicRepository()
   const commands = new TaskService({
     clock,
     ids: new SequentialIdGenerator(),
-    topics: new InMemoryTopicRepository(),
+    topics,
     tasks,
     artifacts: new InMemoryArtifactRepository(),
     requests: new InMemoryTaskRequestStore(),
     events,
   })
-  return { service: new SheCommandService({ commands, tasks, events, clock, ...overrides }), tasks }
+  return { service: new SheCommandService({ commands, tasks, events, clock, ...overrides }), tasks, topics }
 }
 
 describe('SheCommandService', () => {
@@ -92,6 +94,82 @@ describe('SheCommandService', () => {
   })
 
 
+
+
+  it('scopes user task visibility and denies model switching', async () => {
+    const { service, tasks, topics } = createService({
+      resolveCommandRoute: () => ({
+        agentId: 'agent-a',
+        access: {
+          kind: 'user',
+          principalId: 'user-1',
+          connectorId: 'feishu-owner',
+          boundAgentId: 'agent-a',
+          grantId: 'grant-1',
+        },
+      }),
+      resolveModelCatalog: async () => ({ models: [], supportsLiveSwitch: false }),
+    })
+    const task = (id: string, agentId: string): Task => ({
+      id,
+      topicId: 'topic-1',
+      seq: id === 'task-a' ? 1 : 2,
+      status: 'queued',
+      priority: 'normal',
+      risk: 'low',
+      requestHash: `hash-${id}`,
+      requestExcerpt: id,
+      idempotencyKey: null,
+      attachments: [],
+      originMessageId: null,
+      lastReportMessageId: null,
+      agentSessionId: null,
+      sandboxName: null,
+      agentId,
+      reportArtifactId: null,
+      error: null,
+      createdAt: 1,
+      updatedAt: 1,
+      startedAt: null,
+      finishedAt: null,
+    })
+    const topic: Topic = {
+      id: 'topic-1',
+      conversationKey: 'chat-1',
+      displayNo: '1',
+      title: 'chat',
+      workspaceKey: 'default',
+      status: 'active',
+      activeTaskId: null,
+      createdAt: 1,
+      updatedAt: 1,
+      lastActiveAt: 1,
+    }
+    await topics.save(topic)
+    await tasks.save(task('task-a', 'agent-a'))
+    await tasks.save(task('task-b', 'agent-b'))
+
+    const list = await service.command(createCommand('/list'))
+    const listCard = list.commandResult?.renderIntents[0]
+    if (listCard?.kind !== 'card') throw new Error('task list card expected')
+    const listBlock = listCard.blocks.find(block => block.type === 'list')
+    if (listBlock?.type !== 'list') throw new Error('task list block expected')
+    expect(listBlock.items.map(item => item.id)).toEqual(['task-a'])
+
+    const crossAgent = await service.command(createCommand('/status task-b'))
+    expect(crossAgent.accepted).toBe(false)
+    expect(crossAgent.commandResult?.renderIntents[0]).toMatchObject({
+      kind: 'text',
+      text: expect.stringMatching(/只能查看自己绑定 Agent/),
+    })
+
+    const deniedModel = await service.command(createCommand('/model'))
+    expect(deniedModel.accepted).toBe(false)
+    expect(deniedModel.commandResult?.renderIntents[0]).toMatchObject({
+      kind: 'text',
+      text: expect.stringMatching(/不能切换模型/),
+    })
+  })
 
   it('allows owner /connect target selection and denies user principals', async () => {
     const selected: string[] = []

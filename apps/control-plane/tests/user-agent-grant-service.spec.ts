@@ -61,6 +61,25 @@ describe('UserAgentGrantService', () => {
     }, 'owner')).rejects.toMatchObject({ code: 'forbidden' })
   })
 
+
+  it('prevents two users from exclusively binding the same Agent on one connector', async () => {
+    const { service } = setup()
+    await service.create({
+      principalId: 'user-a',
+      agentId: 'direct',
+      connectorId: 'feishu-owner',
+      allowedModes: ['direct'],
+      expiresAt: 10_000,
+    }, 'owner')
+    await expect(service.create({
+      principalId: 'user-b',
+      agentId: 'direct',
+      connectorId: 'feishu-owner',
+      allowedModes: ['direct'],
+      expiresAt: 10_000,
+    }, 'owner')).rejects.toMatchObject({ code: 'conflict' })
+  })
+
   it('rejects coordinator-capable Agents for external user bindings', async () => {
     const { service } = setup()
     await expect(service.create({

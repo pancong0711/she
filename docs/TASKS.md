@@ -160,11 +160,11 @@
 | T9.10 | Gateway 用户访问配置归并到 Connector 卡片；移除独立 ConversationRoutes 顶级卡，保留 owner 只读提示 | T9.4/T9.5 | [ ] | 每个 Connector 内管理 user route/grant；无 owner/user 角色选择器；PWA 管理面 owner-only |
 | T9.11 | Connector access config：ownerPlatformUserId / allowUserAccess / owner default entry Agent | T9.10 | [x] | 同 bot owner/user 可解析；未知 actor fail-closed；bot 凭据不替代身份 |
 | T9.12 | GatewayPrincipalResolver：统一解析 owner/user principal、UserAgentGrant 和 connector scope | T9.11/T9.5 | [x] | 不散落角色判断；owner/user access context 测试 |
-| T9.13 | Gateway command authorization：owner/user 命令权限矩阵，user 不能切换 Agent/看团队/分发任务 | T9.12/T9.4 | [~] | 命令正负例；owner gateway 不获得 PWA admin API |
+| T9.13 | Gateway command authorization：owner/user 命令权限矩阵，user 不能切换 Agent/看团队/分发任务 | T9.12/T9.4 | [x] | 命令正负例；owner gateway 不获得 PWA admin API |
 | T9.14 | Owner gateway target selection：owner 可连任意非 exclusive Agent，切换需新 Topic/Session | T9.12/T9.4 | [x] | 不热切旧 session；route/selection 审计 |
 | T9.15 | User exclusive Agent binding：每 user+connector 一个 active entry Agent，owner 不可直接复用 | T9.12/T9.5 | [x] | 跨重启持久化；冲突拒绝；Team/Task 管理不受影响 |
 | T9.16 | Connector 卡片 UI 整合：owner ID、allowUserAccess、route/grant 全部归入 Connector，移除独立路由卡 | T9.11/T9.10 | [x] | 无 owner/user 角色选择器；bot != owner 文案；owner-only 提示 |
-| T9.17 | Connector 迁移兼容：旧 connector 无 owner ID 的 warning/补全流程 | T9.11 | [~] | 旧 fixed-agent 不回归；未补全不开放 user access |
+| T9.17 | Connector 迁移兼容：旧 connector 无 owner ID 的 warning/补全流程 | T9.11 | [x] | 旧 fixed-agent 不回归；未补全不开放 user access |
 | T9.18 | 同 bot owner/user 端到端测试：grant 撤销、exclusive 冲突、PWA owner-only、审计 | T9.11-T9.16 | [~] | 12 项验收用例通过 |
 | T9.19 | PWA 信息架构整合：Authorizations 合并 Grants/Run Grants；Team 卡保留团队摘要；旧深链兼容 | T9.16/T6.3 | [x] | 单导航入口、3 个授权 tab、旧 hash 重定向、PWA 类型检查 |
 | T9.20 | Help/CLI 文档：PWA/CLI/API 边界、页面职责矩阵、she help 与文档深链 | T9.19/T6.3 | [x] | HelpPanel 更新、CLI help、信息架构文档 |
@@ -381,3 +381,4 @@
 - 2026-12-13：第二阶段继续：新增 UserAgentGrant 数据/API/PWA 管理；显式 ConversationRoute 创建与 gateway 解析均校验 principal+agent+connector+mode；普通 user 默认只有 direct mode；SQLite migration v23；全量 Vitest 155 files / 737 tests、control-plane tsc、PWA vue-tsc 通过。
 - 2026-12-13：完成 Connector owner/user 接入切片：Connector 增加 ownerPlatformUserId/allowUserAccess；新增 GatewayPrincipalResolver；同一 bot 按 actor.id 识别 owner/user；user 仅 direct 且必须绑定 non-coordinator Agent；owner 不可直接使用 exclusive user Agent；Gateway user 不能执行 /agent、/model agent；Connector 卡片内整合 route/UserAgentGrant 并移除独立卡。全量 Vitest 156 files / 745 tests、control-plane tsc、PWA vue-tsc 通过。
 - 2026-12-13：完成 PWA IA 与 owner gateway 路由：新增 Authorizations 单入口（工具代批/任务推进/共享执行池）、旧 grants 深链重定向；新增 owner-only `/connect` 目标选择；更新 HelpPanel 的 PWA/CLI/API 边界、Owner/User/Connector 说明和页面职责表；新增 CLI `she help`；新增 `docs/20261213-说明-PWA信息架构与CLI-API边界.md`。
+- 2026-12-13：完成 user gateway 命令权限收紧：/model、/agent、/model agent、/connect 对 user 拒绝；/list、/stop、/status、/cancel 按 boundAgentId 过滤/校验；新增 agent exclusive 唯一绑定冲突测试；Connector 支持 user-only bot（owner ID 可空）并显示 access 配置状态；全量 Vitest 156 files / 747 tests、control-plane tsc、PWA vue-tsc 通过。

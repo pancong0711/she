@@ -98,8 +98,8 @@ Connector owner != platform actor owner
 
 ```ts
 interface ConnectorAccessConfig {
-  /** Owner 在该平台上的用户 ID；必填。 */
-  readonly ownerPlatformUserId: string
+  /** Owner 在该平台上的用户 ID；owner-capable bot 必填，user-only bot 可留空。 */
+  readonly ownerPlatformUserId?: string
   /** 是否允许 owner 之外的 user 使用该 Bot。 */
   readonly allowUserAccess: boolean
 }
@@ -127,7 +127,7 @@ ConversationRoute:
 1. 根据 connectorId 找到 Connector
 2. 校验 Connector enabled
 3. 读取 inbound actor.id
-4. 如果 actor.id == connector.ownerPlatformUserId:
+4. 如果 connector.ownerPlatformUserId 存在且 actor.id == ownerPlatformUserId:
      principal = owner gateway principal
 5. 否则如果 connector.allowUserAccess == true:
      grant = find active UserAgentGrant(actor.id, connectorId)
@@ -428,7 +428,7 @@ interface CommandAuthorization {
   - coordinator-capable user target 拒绝；
   - command user denial；
   - connector owner config parser；
-  - 全量 Vitest 156 files / 745 tests；
+  - 全量 Vitest 156 files / 747 tests；
   - control-plane `tsc -b` 与 PWA `vue-tsc` 通过。
 
 未完成：
@@ -452,4 +452,18 @@ interface CommandAuthorization {
 - HelpPanel 增加 PWA/CLI/API 边界、Owner/User/Connector、页面职责表；
 - 新增 `docs/20261213-说明-PWA信息架构与CLI-API边界.md`；
 - 验证：Vitest 156 files / 745 tests，control-plane tsc，PWA vue-tsc。
+
+### 2026-12-13：User 命令权限与 user-only Connector
+
+- user gateway principal 现在：
+  - 不能 `/model`；
+  - 不能 `/agent` / `/model agent`；
+  - 不能 `/connect`；
+  - `/list`、`/stop`、`/status`、`/cancel` 只允许访问自己 boundAgentId 的任务；
+- UserAgentGrant 增加同一 Agent 的 exclusive 冲突校验，防止两个 user 共用一个 worker Agent；
+- Connector 支持 user-only bot：
+  - `ownerPlatformUserId` 可留空；
+  - `allowUserAccess=true` 时只走 UserAgentGrant 路径；
+  - PWA 显示 `user-only bot` / `access unconfigured` 状态；
+- 测试：156 files / 747 tests。
 

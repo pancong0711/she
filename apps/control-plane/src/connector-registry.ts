@@ -70,9 +70,6 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       throw new Error(`connectors[${String(index)}].allowUserAccess must be a boolean`)
     }
     const allowUserAccess = row.allowUserAccess === true
-    if (allowUserAccess && ownerPlatformUserId === undefined) {
-      throw new Error(`connectors[${String(index)}].allowUserAccess requires ownerPlatformUserId`)
-    }
     if (!Array.isArray(row.capabilities) || row.capabilities.some(capability => typeof capability !== 'string')) {
       throw new Error(`connectors[${String(index)}].capabilities must be a string array`)
     }

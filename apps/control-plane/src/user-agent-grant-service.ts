@@ -102,6 +102,9 @@ export class UserAgentGrantService {
     if ((input.exclusive ?? true) && activeGrants.some(grant => grant.exclusive !== false)) {
       throw new TopicManagementError('conflict', 'this user already has an active exclusive Agent binding for the connector')
     }
+    if ((input.exclusive ?? true) && await this.isAgentExclusive(agentId, connectorId)) {
+      throw new TopicManagementError('conflict', `agent is already exclusively bound to an external user: ${agentId}`)
+    }
     const now = this.deps.clock.now()
     const grant: UserAgentGrant = {
       id: this.deps.ids.next('user-agent-grant'),

@@ -271,11 +271,11 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
     }
     if (args === '' || args === 'help' || args === '?') return this.help(command.requestId, renderId)
-    if (args === 'list') return this.list(command, renderId)
-    if (args === 'stop') return this.stopLatest(command, renderId)
-    if (args.startsWith('status ')) return this.status(command.requestId, renderId, args.slice('status '.length).trim())
+    if (args === 'list') return this.list(command, renderId, access)
+    if (args === 'stop') return this.stopLatest(command, renderId, access)
+    if (args.startsWith('status ')) return this.status(command.requestId, renderId, args.slice('status '.length).trim(), access)
     if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length), route)
-    if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim())
+    if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim(), access)
     if (args === 'agent' || args === 'model agent') {
       if (access?.kind === 'user') {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能查看整个 TeamGroup 或切换 Agent。')
@@ -287,7 +287,12 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args.startsWith('session use ')) return this.sessionCommand(command, renderId, 'use', args.slice('session use '.length).trim())
     if (args.startsWith('session resume ')) return this.sessionCommand(command, renderId, 'resume', args.slice('session resume '.length).trim())
     if (args.startsWith('session ')) return this.invalid(command.requestId, renderId, '/session [list|new|use <session-id>|resume <session-id>]')
-    if (args === 'model' || args.startsWith('model ')) return this.model(command, renderId, args.slice('model'.length).trim())
+    if (args === 'model' || args.startsWith('model ')) {
+      if (access?.kind === 'user') {
+        return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能切换模型；请联系 owner。')
+      }
+      return this.model(command, renderId, args.slice('model'.length).trim())
+    }
     if (args === 'connect') return this.ownerConnect(command, renderId, '', access)
     if (args.startsWith('connect ')) return this.ownerConnect(command, renderId, args.slice('connect '.length).trim(), access)
     return {
@@ -526,8 +531,9 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private async list(command: GatewayCommandInvocation, renderId: string): Promise<GatewayCommandResult> {
-    const tasks = await this.deps.commands.listTasks(command.conversation.id)
+  private async list(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined): Promise<GatewayCommandResult> {
+    const tasks = (await this.deps.commands.listTasks(command.conversation.id))
+      .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
     const card: CardRenderIntent = {
       kind: 'card',
       renderId,
@@ -543,10 +549,13 @@ export class SheCommandService implements ControlPlaneHandlers {
     return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
   }
 
-  private async status(requestId: string, renderId: string, taskId: string): Promise<GatewayCommandResult> {
+  private async status(requestId: string, renderId: string, taskId: string, access: GatewayAccessContext | undefined): Promise<GatewayCommandResult> {
     if (taskId === '') return this.invalid(requestId, renderId, '/status <task-id>')
     const task = await this.deps.commands.getTask(taskId)
     if (task === undefined) return this.notFound(requestId, renderId, taskId)
+    if (access?.kind === 'user' && task.agentId !== access.boundAgentId) {
+      return this.error(requestId, renderId, 'forbidden', '普通 user 只能查看自己绑定 Agent 的任务。')
+    }
     const error = taskErrorOf(task)
     const card: CardRenderIntent = {
       kind: 'card',
@@ -571,8 +580,9 @@ export class SheCommandService implements ControlPlaneHandlers {
     return { accepted: true, requestId, commandResult: { renderIntents: [card] } }
   }
 
-  private async stopLatest(command: GatewayCommandInvocation, renderId: string): Promise<GatewayCommandResult> {
-    const tasks = await this.deps.commands.listTasks(command.conversation.id)
+  private async stopLatest(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined): Promise<GatewayCommandResult> {
+    const tasks = (await this.deps.commands.listTasks(command.conversation.id))
+      .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
     const active = [...tasks]
       .sort((left, right) => right.seq - left.seq)
       .find(task => task.status === 'queued' || task.status === 'submitted' || task.status === 'running')
@@ -634,9 +644,14 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private async cancel(requestId: string, renderId: string, taskId: string): Promise<GatewayCommandResult> {
+  private async cancel(requestId: string, renderId: string, taskId: string, access: GatewayAccessContext | undefined): Promise<GatewayCommandResult> {
     if (taskId === '') return this.invalid(requestId, renderId, '/cancel <task-id>')
     try {
+      const task = await this.deps.commands.getTask(taskId)
+      if (task === undefined) return this.notFound(requestId, renderId, taskId)
+      if (access?.kind === 'user' && task.agentId !== access.boundAgentId) {
+        return this.error(requestId, renderId, 'forbidden', '普通 user 只能取消自己绑定 Agent 的任务。')
+      }
       const result = await this.deps.commands.cancelTask(taskId, 'gateway request')
       return {
         accepted: true,
