@@ -586,6 +586,22 @@ export interface TaskRoutingView {
   readonly selectedAt: number
 }
 
+/** Read-only aggregation of all grants relevant to one TeamGroup. */
+export interface TeamAuthorizationSummaryView {
+  readonly schema: 1
+  readonly teamGroupId: string
+  readonly topicId?: string
+  readonly approvalGrants: readonly import('./approval-grant.js').ApprovalGrantView[]
+  readonly taskExecutionGrants: readonly import('./task-execution-grant.js').TaskExecutionGrantView[]
+  readonly workerGrants: readonly WorkerGrantView[]
+  readonly relatedWorkerGroups: readonly {
+    readonly groupId: string
+    readonly name: string
+    readonly capabilities: readonly string[]
+  }[]
+  readonly generatedAt: number
+}
+
 export interface WorkerDataLeaseView {
   readonly id: string
   readonly schema: 1

@@ -429,3 +429,16 @@ Team 工作台是 owner 的自然操作中心，应该把“成员、能力、�
 - Workspace grant 在 Team 授权面板提供跳转/摘要；
 - 统一审计投影和 grant 失效原因展示。
 
+### 2026-12-13：TeamAuthorizationSummary 聚合
+
+- 新增 `GET /v1/agent-groups/:id/authorization-summary`；
+- 返回：
+  - team-scoped ApprovalGrant；
+  - 关联 Topic 的 TaskExecutionGrant；
+  - 与本团队成员相关的 shared WorkerGroup；
+  - 对应 WorkerGrant；
+- TeamAuthorizationPanel 改为单次聚合请求；
+- 底层 grant 仍由独立 repository/service 管理；
+- 新增 `team-authorization-query-service.spec.ts`；
+- 全量 Vitest 157 files / 749 tests。
+

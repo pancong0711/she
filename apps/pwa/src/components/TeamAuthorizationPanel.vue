@@ -12,11 +12,7 @@ import {
   createApprovalGrant,
   createTaskExecutionGrant,
   createWorkerGrant,
-  loadAgentGroupMembers,
-  loadAgentGroups,
-  loadApprovalGrants,
-  loadTaskExecutionGrants,
-  loadWorkerGrants,
+  loadTeamAuthorizationSummary,
   revokeApprovalGrant,
   revokeTaskExecutionGrant,
   revokeWorkerGrant,
@@ -31,7 +27,7 @@ const props = defineProps<{
 const approvalGrants = ref<readonly ApprovalGrantView[]>([])
 const executionGrants = ref<readonly TaskExecutionGrantView[]>([])
 const workerGrants = ref<readonly WorkerGrantView[]>([])
-const relatedWorkerGroups = ref<readonly AgentGroupView[]>([])
+const relatedWorkerGroups = ref<readonly { readonly id: string; readonly name: string; readonly capabilities: readonly string[] }[]>([])
 const loading = ref(false)
 const busy = ref('')
 const error = ref('')
@@ -67,7 +63,6 @@ watch(() => props.team.id, () => {
   void refresh()
 }, { immediate: true })
 
-watch(() => props.team.topicId, () => { void refreshExecutionGrants() })
 
 function agentLabel(agentId: string): string {
   return props.agents.find(agent => agent.id === agentId)?.displayName ?? agentId
@@ -83,26 +78,17 @@ async function refresh(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [approvals, groups] = await Promise.all([
-      loadApprovalGrants({ teamGroupId: props.team.id }),
-      loadAgentGroups(),
-      refreshExecutionGrants(),
-    ])
-    approvalGrants.value = approvals
-    const teamAgentIds = new Set(props.members.map(member => member.agentId))
-    const workerGroups = groups.filter(group => group.kind === 'worker' && group.scope.kind === 'shared')
-    const related: AgentGroupView[] = []
-    const grants: WorkerGrantView[] = []
-    for (const group of workerGroups) {
-      const groupMembers = await loadAgentGroupMembers(group.id)
-      if (!groupMembers.some(member => teamAgentIds.has(member.agentId))) continue
-      related.push(group)
-      grants.push(...await loadWorkerGrants(group.id))
-    }
-    relatedWorkerGroups.value = related
-    workerGrants.value = grants
-    if (!related.some(group => group.id === workerGrantGroupId.value)) {
-      workerGrantGroupId.value = related[0]?.id ?? ''
+    const summary = await loadTeamAuthorizationSummary(props.team.id)
+    approvalGrants.value = summary.approvalGrants
+    executionGrants.value = summary.taskExecutionGrants
+    workerGrants.value = summary.workerGrants
+    relatedWorkerGroups.value = summary.relatedWorkerGroups.map(group => ({
+      id: group.groupId,
+      name: group.name,
+      capabilities: group.capabilities,
+    }))
+    if (!relatedWorkerGroups.value.some(group => group.id === workerGrantGroupId.value)) {
+      workerGrantGroupId.value = relatedWorkerGroups.value[0]?.id ?? ''
     }
     if (workerGrantTenantId.value === '' && props.team.scope.kind === 'tenant') workerGrantTenantId.value = props.team.scope.tenantId
   } catch (cause) {
@@ -110,14 +96,6 @@ async function refresh(): Promise<void> {
   } finally {
     loading.value = false
   }
-}
-
-async function refreshExecutionGrants(): Promise<void> {
-  if (props.team.topicId === undefined) {
-    executionGrants.value = []
-    return
-  }
-  executionGrants.value = await loadTaskExecutionGrants({ topicId: props.team.topicId })
 }
 
 async function createApproval(): Promise<void> {
@@ -157,7 +135,7 @@ async function createExecution(): Promise<void> {
       expiresAt: futureTimestamp(executionExpiresHours.value),
     })
     notice.value = '任务推进授权已创建。'
-    await refreshExecutionGrants()
+    await refresh()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -185,7 +163,7 @@ async function revokeExecution(grant: TaskExecutionGrantView): Promise<void> {
   error.value = ''
   try {
     await revokeTaskExecutionGrant(grant.grantId, { reason: 'PWA Team authorization panel revoke' })
-    await refreshExecutionGrants()
+    await refresh()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {

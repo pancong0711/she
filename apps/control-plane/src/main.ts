@@ -44,6 +44,7 @@ import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } 
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
 import { AgentGroupService } from './agent-group-service.js'
 import { ConversationRouteService } from './conversation-route-service.js'
+import { TeamAuthorizationQueryService } from './team-authorization-query-service.js'
 import { UserAgentGrantService } from './user-agent-grant-service.js'
 import { GatewayPrincipalResolver } from './gateway-principal-resolver.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
@@ -1497,6 +1498,13 @@ async function main(): Promise<void> {
       return topic === undefined ? undefined : { id: topic.id, status: topic.status }
     },
   })
+  const teamAuthorizationQueryService = new TeamAuthorizationQueryService({
+    groups: store.agentGroups,
+    approvals: approvalGrantStore,
+    taskExecutionGrants: store.taskExecutionGrants,
+    listWorkerGrants: () => agentGroupService.listWorkerGrants(),
+    clock,
+  })
   const localActorId = 'pwa:local-user'
   const currentApprovalPrincipal = (request: IncomingMessage) => resolveRequestApprovalPrincipal({
     headers: request.headers,
@@ -1684,6 +1692,7 @@ async function main(): Promise<void> {
     archiveGroup: (groupId: string, input: Parameters<AgentGroupService['archiveGroup']>[1]) => agentGroupService.archiveGroup(groupId, input, localActorId),
     restoreGroup: (groupId: string) => agentGroupService.restoreGroup(groupId, localActorId),
     listAudit: (groupId: string, limit: number) => agentGroupService.listAudit(groupId, limit),
+    authorizationSummary: (groupId: string) => teamAuthorizationQueryService.get(groupId),
     listMembers: (groupId: string) => agentGroupService.listMembers(groupId),
     addMember: (groupId: string, input: Parameters<AgentGroupService['addMember']>[1]) => agentGroupService.addMember(groupId, input, localActorId),
     removeMember: (groupId: string, agentId: string) => agentGroupService.removeMember(groupId, agentId, localActorId),

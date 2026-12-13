@@ -31,6 +31,7 @@ export * from './api/task-execution-grants.js'
 export * from './api/worker-grants.js'
 export * from './api/conversation-routes.js'
 export * from './api/user-agent-grants.js'
+export * from './api/team-authorizations.js'
 export * from './api/proposals.js'
 
 export type {
@@ -88,6 +89,7 @@ export type {
   UpdateUserAgentGrantRequest,
   RevokeUserAgentGrantRequest,
   UserAgentAccessModeView,
+  TeamAuthorizationSummaryView,
   CreateConversationRouteRequest,
   UpdateConversationRouteRequest,
   CreateWorkerGrantRequest,
