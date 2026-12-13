@@ -68,3 +68,19 @@ git diff --check                  ✓
 - 浏览器级 PWA E2E（Entry Route、UserAgentGrant、Grant 工作台、旧深链）待补；
 - 百度网盘 OAuth / 上传 / 恢复仍需部署机账户与网络环境复验；
 - ExecutionSlot/ResourcePool/per-session 并发仍为后续阶段。
+
+## 产物校验值
+
+```text
+sha256 core:      55af578dffcc98585235ed55ee5a6b00323df361eff2d84b3881145cc2e36ffb
+bytes core:       352691
+
+sha256 companion: f2f4953b1138546d7807462930ffb672c38f993e5e1e7fdf54acc8e99fceed41
+bytes companion:  1736907
+
+sha256 launcher:  ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef
+bytes launcher:   36006
+
+buildId:          20261213231203
+source commit:    cdb4377facd9d110152a698717e39d8102951f4b
+```
