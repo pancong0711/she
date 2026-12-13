@@ -191,6 +191,14 @@ export class DshWebSandboxDriver implements SandboxAgentRuntimeDriver {
       label: health.ok ? (httpMode ? 'dsh-web-service is reachable' : 'dsh CLI is available') : (httpMode ? 'dsh-web-service is unavailable' : 'dsh CLI is unavailable'),
       ...(health.detail === undefined ? {} : { detail: health.detail }),
     })
+    checks.push({
+      id: 'team-tools',
+      status: 'warn',
+      label: 'host-mediated Team MCP tools are not available for this dsh runtime',
+      detail: httpMode
+        ? 'SHE injects read-only TeamGroup context into prompts. Team messaging/delegation requires the planned dsh-web Team tool bridge.'
+        : 'Use a runtime with Team MCP support for team messaging/delegation. Read-only TeamGroup context is still injected into prompts.',
+    })
     return {
       credentialAvailable,
       checks,
@@ -201,6 +209,7 @@ export class DshWebSandboxDriver implements SandboxAgentRuntimeDriver {
         adapter: 'dsh',
         runtime: httpMode ? 'http' : 'command',
         sessionResume: httpMode,
+        teamTools: 'prompt-context-only',
         modelProxyMode: 'managed-profile-patch',
         ...(agentConfig === undefined ? {} : {
           profilePatchStatus: agentConfig.status,

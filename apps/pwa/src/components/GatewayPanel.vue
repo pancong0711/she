@@ -26,6 +26,7 @@ import {
   type GatewayHealth,
   type JobEvent,
 } from '../api'
+import ConversationRoutesPanel from './ConversationRoutesPanel.vue'
 import {
   normalizeConnectorDrafts,
   type ConnectorChannel,
@@ -41,6 +42,8 @@ interface EditableConnector {
   channel: ConnectorChannel
   label: string
   agentId: string
+  ownerPlatformUserId: string
+  allowUserAccess: boolean
   statusEndpoint: string
   processMode: 'companion-managed' | 'external'
   envFile: string
@@ -93,10 +96,12 @@ const controlCapabilities = computed(() => controlPlaneHealth.value?.capabilitie
 
 const healthyAgents = computed(() => agentRegistry.value.filter(agent => agent.enabled))
 const connectorAgentOptions = computed(() => {
-  const secretaryAgents = healthyAgents.value.filter(agent =>
-    agent.agentRole === undefined || agent.agentRole === 'secretary',
+  const entryAgents = healthyAgents.value.filter(agent =>
+    agent.capabilityProfile === undefined
+      ? agent.agentRole === undefined || agent.agentRole === 'secretary'
+      : agent.capabilityProfile.canBeEntry,
   )
-  const byId = new Map(secretaryAgents.map(agent => [agent.id, agent]))
+  const byId = new Map(entryAgents.map(agent => [agent.id, agent]))
   for (const connector of editableConnectors.value) {
     const agentId = connector.agentId.trim()
     if (agentId === '' || byId.has(agentId)) continue
@@ -165,6 +170,8 @@ function editableFromView(connector: ConnectorInstanceView): EditableConnector {
     channel,
     label: connector.label,
     agentId: connector.agentId ?? '',
+    ownerPlatformUserId: connector.ownerPlatformUserId ?? '',
+    allowUserAccess: connector.allowUserAccess === true,
     statusEndpoint: connector.statusEndpoint ?? '',
     processMode: connector.processMode ?? 'external',
     envFile: connector.envFile ?? '',
@@ -366,6 +373,8 @@ function defaultDraft(channel: ConnectorChannel, defaults: ConnectorSetupDefault
     channel,
     label: defaults.label,
     agentId: '',
+    ownerPlatformUserId: '',
+    allowUserAccess: false,
     statusEndpoint: defaults.statusEndpoint,
     processMode: defaults.processMode,
     envFile: defaults.envFile,
@@ -444,10 +453,13 @@ function normalizedDrafts(): EditableConnector[] {
   for (const row of rows) {
     const agentId = row.agentId.trim()
     if (agentId === '') {
-      throw new Error(`Connector ${row.id} 尚未绑定 Secretary Agent。请先选择一个已注册的 sandbox Agent。`)
+      throw new Error(`Connector ${row.id} 尚未绑定 Entry Agent。请先选择一个已注册的 sandbox Agent。`)
+    }
+    if (row.allowUserAccess && row.ownerPlatformUserId.trim() === '') {
+      throw new Error(`Connector ${row.id} 开放 user access 时必须填写 Owner platform user ID。`)
     }
     if (usedAgents.has(agentId)) {
-      throw new Error(`Agent ${agentId} 已被另一个 Connector 绑定；一个 Agent 只能服务一个 Bot。`)
+      throw new Error(`Agent ${agentId} 已被另一个 Connector 绑定；一个 Agent 只能服务一个 Bot；direct-only Agent 也可作为独立入口。`)
     }
     usedAgents.add(agentId)
   }
@@ -463,6 +475,8 @@ function registryFromDrafts(rows: readonly EditableConnector[]): ConnectorRegist
       channel: connector.channel.trim(),
       label: connector.label.trim() || connector.id.trim(),
       agentId: connector.agentId.trim(),
+      ...(connector.ownerPlatformUserId.trim() === '' ? {} : { ownerPlatformUserId: connector.ownerPlatformUserId.trim() }),
+      ...(connector.allowUserAccess ? { allowUserAccess: true } : {}),
       ...(connector.statusEndpoint.trim() === '' ? {} : { statusEndpoint: connector.statusEndpoint.trim() }),
       processMode: connector.processMode,
       ...(connector.envFile.trim() === '' ? {} : { envFile: connector.envFile.trim() }),
@@ -580,7 +594,7 @@ async function saveAndStart(index: number): Promise<void> {
     const rows = normalizedDrafts()
     const row = rows[index]
     if (row === undefined) throw new Error('connector row no longer exists')
-    if (row.agentId.trim() === '') throw new Error(`Connector ${row.id} 尚未绑定 Secretary Agent，已取消启动。`)
+    if (row.agentId.trim() === '') throw new Error(`Connector ${row.id} 尚未绑定 Entry Agent，已取消启动。`)
     await persistRegistry(rows)
     await writeEnvIfNeeded(index)
     const writtenEnv = await loadConnectorEnv(row.id)
@@ -607,7 +621,7 @@ async function startConnectorProcess(id: string): Promise<void> {
   try {
     const current = connectors.value.find(connector => connector.id === id)
     if (current?.agentId === undefined || current.agentId.trim() === '') {
-      throw new Error(`Connector ${id} 尚未绑定 Secretary Agent，无法启动。请先在 Connector 表单中选择 Agent。`)
+      throw new Error(`Connector ${id} 尚未绑定 Entry Agent，无法启动。请先在 Connector 表单中选择 Agent。`)
     }
     await startConnector(id)
     connectorsMessage.value = `Connector ${id} 已启动。`
@@ -628,7 +642,7 @@ async function restartConnectorProcess(id: string): Promise<void> {
   try {
     const current = connectors.value.find(connector => connector.id === id)
     if (current?.agentId === undefined || current.agentId.trim() === '') {
-      throw new Error(`Connector ${id} 尚未绑定 Secretary Agent，无法重启。`)
+      throw new Error(`Connector ${id} 尚未绑定 Entry Agent，无法重启。`)
     }
     const env = await loadConnectorEnv(id)
     if (!env.exists || env.credentialsConfigured !== true) {
@@ -678,9 +692,9 @@ onBeforeUnmount(() => {
       <div class="section-head">
         <div>
           <p class="eyebrow">GATEWAY / CONNECTIONS</p>
-          <h2>飞书 / 钉钉连接与 Secretary Agent</h2>
+          <h2>飞书 / 钉钉连接与 Entry Agent</h2>
           <p class="muted">
-            每个 Connector（飞书 App 或钉钉机器人）必须绑定一个专用的 Secretary Agent。推荐关系：一个 Bot ↔ 一个用户 ↔ 一个 Agent。
+            每个 Connector（飞书 App 或钉钉机器人）必须绑定一个专用的 Entry Agent。推荐关系：一个 Bot ↔ 一个用户 ↔ 一个 Agent。
             配置完成后，平台消息由该 Agent 执行，SHE 不把平台用户身份传给 Agent。
           </p>
         </div>
@@ -701,7 +715,7 @@ onBeforeUnmount(() => {
         <div class="section-head">
           <div>
             <h2>Connector 实例</h2>
-            <p class="muted">一个飞书 App 或钉钉机器人对应一个 Connector 进程，并必须绑定一个专用 Secretary Agent。一个 Agent 不能同时绑定多个 Bot。</p>
+            <p class="muted">一个飞书 App 或钉钉机器人对应一个 Connector 进程，并必须绑定一个专用 Entry Agent。一个 Agent 不能同时绑定多个 Bot。</p>
           </div>
           <div class="job-actions">
             <span class="pill pill-muted">{{ connectors.length }} registered</span>
@@ -779,22 +793,31 @@ onBeforeUnmount(() => {
               <input v-model="connector.label" :placeholder="connector.channel === 'dingtalk' ? '钉钉 Connector' : '飞书 Connector'" />
             </label>
             <label>
-              Secretary Agent
+              Entry Agent
               <select v-model="connector.agentId" :disabled="connectorAgentLocked(connector.id)">
-                <option value="" disabled>选择已注册的 sandbox Secretary Agent</option>
+                <option value="" disabled>选择已注册的 sandbox Entry Agent</option>
                 <option
                   v-for="agent in connectorAgentOptions"
                   :key="agent.id"
                   :value="agent.id"
                   :disabled="connectorAgentUsedByAnotherConnector(agent.id, index)"
                 >
-                  {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }}
+                  {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }} · entry{{ agent.capabilityProfile?.canCoordinate ? ' / coordinator' : ' / direct only' }}
                   {{ connectorAgentUsedByAnotherConnector(agent.id, index) ? '（已绑定其他 Bot）' : '' }}
                 </option>
               </select>
               <small v-if="connectorAgentLocked(connector.id)" class="muted small-note">
                 Agent 在 Connector 创建时固定；暂不支持普通编辑切换 Agent。
               </small>
+            </label>
+            <label>
+              Owner platform user ID
+              <input v-model="connector.ownerPlatformUserId" placeholder="例如飞书 open_id / 钉钉 staff id" />
+              <small class="muted small-note">Bot 是渠道，不是 Owner；只有这个平台用户 ID 会被识别为 owner。</small>
+            </label>
+            <label class="check-field">
+              <input v-model="connector.allowUserAccess" type="checkbox" />
+              允许其他 user 通过 UserAgentGrant 使用此 Bot
             </label>
             <template v-if="connector.channel === 'feishu'">
               <label>
@@ -899,7 +922,7 @@ onBeforeUnmount(() => {
           </details>
 
           <div class="health-grid compact-health">
-            <div><span>Secretary Agent</span><b :class="connector.agentId.trim() ? '' : 'error-text'">{{ connectorAgentLabel(connector.agentId) }}</b></div>
+            <div><span>Entry Agent</span><b :class="connector.agentId.trim() ? '' : 'error-text'">{{ connectorAgentLabel(connector.agentId) }}</b></div>
             <div><span>status endpoint</span><b class="path-text">{{ connector.statusEndpoint || '-' }}</b></div>
             <div><span>env file</span><b class="path-text">{{ connector.envFile || '-' }}</b></div>
             <div><span>pid</span><b>{{ connectorStatusFor(connector.id)?.process?.pid ?? '-' }}</b></div>
@@ -926,6 +949,8 @@ onBeforeUnmount(() => {
               <pre class="job-log">{{ (connectorStatusFor(connector.id)?.process?.logs ?? []).map(line => `[${line.stream}] ${line.text}`).join('\n') || '暂无日志' }}</pre>
             </details>
           </div>
+
+          <ConversationRoutesPanel :connector-id="connector.id" :connector-label="connector.label" />
         </article>
       </article>
 
@@ -950,6 +975,7 @@ onBeforeUnmount(() => {
         </p>
       </article>
     </div>
+
 
     <article class="card">
       <h2>Secret boundary</h2>

@@ -41,7 +41,13 @@ export async function resolveConnectorAgentRoute(
   if (!agent.enabled) {
     throw new TopicManagementError('conflict', `connector ${id} is bound to an unavailable Agent: ${agentId}。请检查 sandbox/Agent 健康状态后再试。`)
   }
-  if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
+  // Capability profile is authoritative once present. The old secretary-role
+  // gate remains as a compatibility fallback for unprofiled/legacy Agents.
+  if (agent.capabilityProfile !== undefined) {
+    if (!agent.capabilityProfile.canBeEntry) {
+      throw new TopicManagementError('conflict', `connector ${id} target Agent cannot be a conversation entry: ${agentId}`)
+    }
+  } else if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
     throw new TopicManagementError('conflict', `connector ${id} must be bound to a Secretary Agent, not ${agent.agentRole}: ${agentId}`)
   }
   return { agentId, connectorId: id, routeId: `connector:${id}` }

@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, Topic, TopicAgentSessionPreference, TopicId, WorkerDataLease, WorkerGrant } from './domain.js'
+import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, ConversationRoute, Schedule, UserAgentGrant, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, Topic, TopicAgentSessionPreference, TopicId, WorkerDataLease, WorkerGrant } from './domain.js'
 import type { AgentRun, ProposalTaskLink, TaskExecutionGrant, TaskProposal, WorkTask } from './proposal.js'
 import type { TaskLease } from './lease.js'
 
@@ -66,6 +66,23 @@ export interface ConversationBindingRepository {
   findActiveByConversation(conversationKey: string): Promise<ConversationBinding | undefined>
   listByTopic(topicId: TopicId): Promise<readonly ConversationBinding[]>
   save(binding: ConversationBinding): Promise<void>
+}
+
+export interface ConversationRouteRepository {
+  get(id: string): Promise<ConversationRoute | undefined>
+  find(connectorId: string, platformUserId: string, conversationId: string): Promise<ConversationRoute | undefined>
+  listAll(): Promise<readonly ConversationRoute[]>
+  listByConnector(connectorId: string): Promise<readonly ConversationRoute[]>
+  save(route: ConversationRoute): Promise<void>
+  delete(id: string): Promise<boolean>
+}
+
+export interface UserAgentGrantRepository {
+  get(id: string): Promise<UserAgentGrant | undefined>
+  listAll(): Promise<readonly UserAgentGrant[]>
+  listByPrincipal(principalId: string): Promise<readonly UserAgentGrant[]>
+  listByAgent(agentId: string): Promise<readonly UserAgentGrant[]>
+  save(grant: UserAgentGrant): Promise<void>
 }
 
 export interface AgentRegistrationRepository {

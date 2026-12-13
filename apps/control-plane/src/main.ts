@@ -39,10 +39,13 @@ import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentS
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
-import { SheCommandService } from './command-service.js'
+import { SheCommandService, type GatewayAgentSessionList, type GatewayAgentSessionView, type GatewayTeamAgentGroupView } from './command-service.js'
 import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } from './topic-query-service.js'
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
 import { AgentGroupService } from './agent-group-service.js'
+import { ConversationRouteService } from './conversation-route-service.js'
+import { UserAgentGrantService } from './user-agent-grant-service.js'
+import { GatewayPrincipalResolver } from './gateway-principal-resolver.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
 import { CoordinationService } from './coordination-service.js'
@@ -689,6 +692,7 @@ async function main(): Promise<void> {
         concurrency: config.workerConcurrency,
         cancellations: taskCancellations,
         runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn),
+        promptContextForTask,
         onPermissionRequest: async ({ task, agentId, agent, session, event }) => {
           if (task.agentSessionId === null || task.agentSessionId === '') {
             throw new Error('permission request task has no SHE agent session')
@@ -849,10 +853,65 @@ async function main(): Promise<void> {
 
   const secretaryRouter = await loadSecretaryRouter(config.secretaryRoutesPath)
   let connectorRegistry = await loadConnectorRegistry(config.connectorsPath)
-  const resolveBoundConnectorRoute = async (event: { readonly connectorId?: string }) => {
+  const resolveBoundConnectorRoute = async (event: {
+    readonly connectorId?: string
+    readonly actor?: { readonly id: string }
+    readonly conversation?: { readonly id: string }
+  }) => {
     const connectorId = event.connectorId?.trim()
     if (connectorId === undefined || connectorId === '') return undefined
-    return await resolveConnectorAgentRoute(connectorRegistry, connectorId, agentId => agentRuntime.get(agentId))
+    const actorId = event.actor?.id?.trim() ?? ''
+    const conversationId = event.conversation?.id?.trim() ?? ''
+    if (actorId === '' || conversationId === '') {
+      return await resolveConnectorAgentRoute(connectorRegistry, connectorId, agentId => agentRuntime.get(agentId))
+    }
+    const access = await gatewayPrincipalResolver.resolve({ connectorId, actorId })
+    const route = await conversationRouteService.find(connectorId, actorId, conversationId)
+    let agentId: string | undefined
+    if (access.kind === 'user') {
+      if (route !== undefined) {
+        if (route.mode !== 'direct') {
+          throw new TopicManagementError('conflict', 'external user conversation route must be direct')
+        }
+        if (route.entryAgentId !== access.boundAgentId) {
+          throw new TopicManagementError('conflict', 'conversation route does not match the user exclusive Agent binding')
+        }
+      }
+      agentId = access.boundAgentId
+    } else {
+      agentId = route?.entryAgentId
+      if (agentId === undefined) {
+        const connector = connectorRegistry.connectors.find(item => item.id === connectorId)
+        agentId = connector?.agentId?.trim()
+      }
+      if (agentId === undefined || agentId === '') {
+        throw new TopicManagementError('conflict', `owner connector ${connectorId} has no default entry Agent and no conversation route`)
+      }
+      if (await userAgentGrantService.isAgentExclusive(agentId, connectorId)) {
+        throw new TopicManagementError('conflict', `owner cannot directly use Agent exclusively bound to an external user: ${agentId}`)
+      }
+    }
+    if (agentId === undefined || agentId === '') {
+      throw new TopicManagementError('conflict', 'conversation route has no entry Agent')
+    }
+    const agent = await agentRuntime.get(agentId)
+    if (agent === undefined || !agent.enabled) {
+      throw new TopicManagementError('conflict', `conversation route entry Agent is unavailable: ${agentId}`)
+    }
+    if (agent.capabilityProfile !== undefined) {
+      if (!agent.capabilityProfile.canBeEntry) {
+        throw new TopicManagementError('conflict', `conversation route entry Agent is no longer entry-capable: ${agentId}`)
+      }
+      if (access.kind === 'owner' && route?.mode === 'team-coordinator' && !agent.capabilityProfile.canCoordinate) {
+        throw new TopicManagementError('conflict', `conversation route Agent is no longer coordinator-capable: ${agentId}`)
+      }
+    }
+    return {
+      agentId,
+      connectorId,
+      routeId: route === undefined ? `connector:${connectorId}` : `conversation-route:${route.id}`,
+      access,
+    }
   }
   const validateConnectorRegistryBindings = async (registry: import('@she/protocol').ConnectorRegistryView) => {
     for (const connector of registry.connectors) {
@@ -870,7 +929,11 @@ async function main(): Promise<void> {
       if (!agent.enabled) {
         throw new TopicManagementError('conflict', `connector ${connector.id} references an unavailable Agent: ${agentId}。请检查 sandbox/Agent 健康状态。`)
       }
-      if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
+      if (agent.capabilityProfile !== undefined) {
+        if (!agent.capabilityProfile.canBeEntry) {
+          throw new TopicManagementError('conflict', `connector ${connector.id} target Agent cannot be a conversation entry: ${agentId}`)
+        }
+      } else if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
         throw new TopicManagementError('conflict', `connector ${connector.id} must bind a Secretary Agent, not ${agent.agentRole}: ${agentId}`)
       }
     }
@@ -904,6 +967,183 @@ async function main(): Promise<void> {
           },
     }
   }
+  const resolveTeamAgentGroupsForCommand = async (
+    command: import('@she/protocol').GatewayCommandInvocation,
+  ): Promise<readonly GatewayTeamAgentGroupView[]> => {
+    const bound = await resolveBoundConnectorRoute(command)
+    const agentId = bound?.agentId?.trim()
+    if (agentId === undefined || agentId === '') return []
+    const groups = (await store.agentGroups.listGroupsForAgent(agentId))
+      .filter(group => group.kind === 'team' && group.enabled)
+      .sort((left, right) => left.name.localeCompare(right.name))
+    const result: GatewayTeamAgentGroupView[] = []
+    for (const group of groups) {
+      const memberships = await store.agentGroups.listMembers(group.id)
+      const members = await Promise.all(memberships.map(async membership => {
+        const agent = await agentRuntime.get(membership.agentId)
+        return {
+          agentId: membership.agentId,
+          displayName: agent?.displayName ?? membership.agentId,
+          ...(agent?.agentRole === undefined ? {} : { role: agent.agentRole }),
+          enabled: membership.enabled && agent?.enabled === true,
+          ...(agent?.model === undefined ? {} : { model: agent.model }),
+        }
+      }))
+      result.push({
+        groupId: group.id,
+        name: group.name,
+        ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
+        members: members.sort((left, right) =>
+          (left.role === 'secretary' ? 0 : 1) - (right.role === 'secretary' ? 0 : 1)
+          || left.displayName.localeCompare(right.displayName)),
+      })
+    }
+    return result
+  }
+  async function promptContextForTask(task: import('@she/core').Task, agentId: string): Promise<string | undefined> {
+    const groups = (await store.agentGroups.listGroupsForAgent(agentId))
+      .filter(group => group.kind === 'team' && group.enabled)
+      .sort((left, right) => left.name.localeCompare(right.name))
+    if (groups.length === 0) return undefined
+    const lines = [
+      '[SHE host Team context]',
+      'This TeamGroup membership comes from the SHE control plane and is authoritative.',
+    ]
+    for (const group of groups) {
+      lines.push('', `TeamGroup: ${group.name} (${group.id})${group.topicId === undefined ? '' : ` · topic ${group.topicId}`}`)
+      const memberships = await store.agentGroups.listMembers(group.id)
+      if (memberships.length === 0) {
+        lines.push('- no members')
+        continue
+      }
+      for (const membership of memberships) {
+        const agent = await agentRuntime.get(membership.agentId)
+        const role = agent?.agentRole === undefined ? 'agent' : agent.agentRole
+        const model = agent?.model === undefined
+          ? 'model not configured'
+          : `model ${agent.model.providerId}/${agent.model.modelId}${agent.model.effort === undefined ? '' : ` · effort ${agent.model.effort}`}`
+        lines.push(`- ${agent?.displayName ?? membership.agentId} | ${membership.agentId} | ${role} | ${model} | ${membership.enabled && agent?.enabled === true ? 'enabled' : 'disabled'}`)
+      }
+    }
+    lines.push('', 'Use this context when asked who is in the group. Team messaging, delegation and approvals still require the available team_* MCP tools and their normal permissions.')
+    lines.push(`Current task: ${task.id}`)
+    lines.push('[/SHE host Team context]')
+    return lines.join('\n')
+  }
+  const sessionTargetForCommand = async (
+    command: import('@she/protocol').GatewayCommandInvocation,
+  ): Promise<{ readonly agentId?: string; readonly topicId?: string }> => {
+    const bound = await resolveBoundConnectorRoute(command)
+    const agentId = bound?.agentId?.trim()
+    const topic = await store.topics.findActiveByConversation(command.conversation.id)
+    return {
+      ...(agentId === undefined || agentId === '' ? {} : { agentId }),
+      ...(topic === undefined ? {} : { topicId: topic.id }),
+    }
+  }
+  const requireSessionTarget = async (command: import('@she/protocol').GatewayCommandInvocation) => {
+    const target = await sessionTargetForCommand(command)
+    if (target.topicId === undefined) {
+      throw new TopicManagementError('conflict', 'No active Topic for this conversation. Send a normal message first.')
+    }
+    if (target.agentId === undefined) {
+      throw new TopicManagementError('conflict', 'This connector is not bound to a Secretary Agent.')
+    }
+    const topic = await store.topics.get(target.topicId)
+    if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${target.topicId}`)
+    const agent = await agentRuntime.get(target.agentId)
+    if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${target.agentId}`)
+    if (!agent.enabled) throw new TopicManagementError('conflict', `agent is not available: ${agent.displayName}`)
+    return { topic, agent }
+  }
+  const sessionView = (
+    session: import('@she/core').AgentSession,
+    preferredSessionId: string | undefined,
+  ): GatewayAgentSessionView => ({
+    sessionId: session.id,
+    topicId: session.topicId,
+    agentId: session.agentId,
+    state: session.state,
+    updatedAt: session.updatedAt,
+    preferred: session.id === preferredSessionId,
+  })
+  const sessionCommands = {
+    list: async (command: import('@she/protocol').GatewayCommandInvocation): Promise<GatewayAgentSessionList> => {
+      const target = await sessionTargetForCommand(command)
+      if (target.topicId === undefined || target.agentId === undefined) {
+        return {
+          ...(target.topicId === undefined ? {} : { topicId: target.topicId }),
+          ...(target.agentId === undefined ? {} : { agentId: target.agentId }),
+          sessions: [],
+        }
+      }
+      const preference = await store.topicSessionPreferences.get(target.topicId, target.agentId)
+      const sessions = (await store.agentSessions.listByTopic(target.topicId))
+        .filter(session => session.agentId === target.agentId)
+        .sort((left, right) => right.updatedAt - left.updatedAt)
+      return {
+        topicId: target.topicId,
+        agentId: target.agentId,
+        ...(preference === undefined ? {} : { preferredSessionId: preference.sessionId }),
+        sessions: sessions.map(session => sessionView(session, preference?.sessionId)),
+      }
+    },
+    create: async (command: import('@she/protocol').GatewayCommandInvocation): Promise<GatewayAgentSessionView> => {
+      const { topic, agent } = await requireSessionTarget(command)
+      const session = await topicManagement.createSession(topic.id, {
+        agentId: agent.id,
+        adapterId: agent.adapterId,
+        ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
+        workspaceKey: agent.workspaceKey ?? topic.workspaceKey,
+        state: 'starting',
+      })
+      await store.topicSessionPreferences.save({
+        topicId: topic.id,
+        agentId: agent.id,
+        sessionId: session.id,
+        updatedAt: clock.now(),
+      })
+      return sessionView(session, session.id)
+    },
+    use: async (
+      command: import('@she/protocol').GatewayCommandInvocation,
+      sessionId: string,
+    ): Promise<GatewayAgentSessionView> => {
+      const { topic, agent } = await requireSessionTarget(command)
+      const session = await store.agentSessions.get(sessionId)
+      if (session === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)
+      if (session.topicId !== topic.id) throw new TopicManagementError('conflict', 'agent session belongs to another Topic')
+      if (session.agentId !== agent.id) throw new TopicManagementError('conflict', 'agent session belongs to another Agent')
+      if (session.state === 'closed') {
+        throw new TopicManagementError('conflict', 'agent session is closed; use /session resume <session-id>')
+      }
+      await store.topicSessionPreferences.save({
+        topicId: topic.id,
+        agentId: agent.id,
+        sessionId: session.id,
+        updatedAt: clock.now(),
+      })
+      return sessionView(session, session.id)
+    },
+    resume: async (
+      command: import('@she/protocol').GatewayCommandInvocation,
+      sessionId: string,
+    ): Promise<GatewayAgentSessionView> => {
+      const { topic, agent } = await requireSessionTarget(command)
+      const existing = await store.agentSessions.get(sessionId)
+      if (existing === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)
+      if (existing.topicId !== topic.id) throw new TopicManagementError('conflict', 'agent session belongs to another Topic')
+      if (existing.agentId !== agent.id) throw new TopicManagementError('conflict', 'agent session belongs to another Agent')
+      const session = await topicManagement.resumeSession(existing.id)
+      await store.topicSessionPreferences.save({
+        topicId: topic.id,
+        agentId: agent.id,
+        sessionId: session.id,
+        updatedAt: clock.now(),
+      })
+      return sessionView(session, session.id)
+    },
+  }
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -927,6 +1167,8 @@ async function main(): Promise<void> {
         supportsLiveSwitch: diagnostics?.info?.adapter === 'dsh' && diagnostics?.info?.runtime === 'http',
       }
     },
+    resolveTeamAgentGroups: resolveTeamAgentGroupsForCommand,
+    agentSessions: sessionCommands,
     selectModel: async (command, model) => {
       const context = await modelContextForCommand(command)
       if (context === undefined) return undefined
@@ -960,6 +1202,18 @@ async function main(): Promise<void> {
         sessionMode: 'reuse',
         ...(message.attachments === undefined || message.attachments.length === 0 ? {} : { attachments: message.attachments }),
         ...(message.idempotencyKey === undefined ? {} : { idempotencyKey: message.idempotencyKey }),
+      })
+      return { taskId: submitted.task.taskId, topicId: submitted.topicId }
+    },
+    submitCommand: async (command, route, request) => {
+      const submitted = await taskSubmission.submit({
+        conversationKey: command.conversation.id,
+        workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
+        request,
+        ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+        sessionMode: 'reuse',
+        ...(command.attachments === undefined || command.attachments.length === 0 ? {} : { attachments: command.attachments }),
+        ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
       })
       return { taskId: submitted.task.taskId, topicId: submitted.topicId }
     },
@@ -1170,6 +1424,34 @@ async function main(): Promise<void> {
     workerGrants: store.workerGrants,
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
+    getTopic: async topicId => {
+      const topic = await store.topics.get(topicId)
+      return topic === undefined ? undefined : { id: topic.id, status: topic.status }
+    },
+  })
+  const userAgentGrantService = new UserAgentGrantService({
+    grants: store.userAgentGrants,
+    clock,
+    ids,
+    getAgent: agentId => agentRuntime.get(agentId),
+  })
+  const gatewayPrincipalResolver = new GatewayPrincipalResolver({
+    getConnector: connectorId => connectorRegistry.connectors.find(connector => connector.id === connectorId),
+    grants: userAgentGrantService,
+    getAgent: agentId => agentRuntime.get(agentId),
+  })
+  const isOwnerPrincipal = (connectorId: string, principalId: string): boolean =>
+    connectorRegistry.connectors.find(connector => connector.id === connectorId)?.ownerPlatformUserId === principalId
+  const conversationRouteService = new ConversationRouteService({
+    routes: store.conversationRoutes,
+    clock,
+    ids,
+    getAgent: agentId => agentRuntime.get(agentId),
+    isOwnerPrincipal,
+    isAgentExclusive: (agentId, connectorId) => userAgentGrantService.isAgentExclusive(agentId, connectorId),
+    authorizeUserAgent: async input => isOwnerPrincipal(input.connectorId, input.principalId)
+      ? { allowed: true, reason: 'owner connector principal' }
+      : await userAgentGrantService.authorize(input),
     getTopic: async topicId => {
       const topic = await store.topics.get(topicId)
       return topic === undefined ? undefined : { id: topic.id, status: topic.status }
@@ -1405,6 +1687,20 @@ async function main(): Promise<void> {
         connectorRegistry = await writeConnectorRegistry(config.connectorsPath, next)
         return connectorRegistry
       },
+    },
+    conversationRoutes: {
+      list: (connectorId?: string) => conversationRouteService.list(connectorId),
+      get: (routeId: string) => conversationRouteService.get(routeId),
+      upsert: (input: Parameters<ConversationRouteService['upsert']>[0]) => conversationRouteService.upsert(input),
+      update: (routeId: string, input: Parameters<ConversationRouteService['update']>[1]) => conversationRouteService.update(routeId, input),
+      remove: (routeId: string) => conversationRouteService.delete(routeId),
+    },
+    userAgentGrants: {
+      list: (query: { readonly principalId?: string; readonly agentId?: string }) => userAgentGrantService.list(query),
+      get: (grantId: string) => userAgentGrantService.get(grantId),
+      create: (input: Parameters<UserAgentGrantService['create']>[0]) => userAgentGrantService.create(input, localActorId),
+      update: (grantId: string, input: Parameters<UserAgentGrantService['update']>[1]) => userAgentGrantService.update(grantId, input),
+      revoke: (grantId: string, input: { readonly reason?: string }) => userAgentGrantService.revoke(grantId, localActorId, input.reason),
     },
     communications: {
       list: async query => {

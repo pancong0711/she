@@ -15,6 +15,8 @@ import type {
   ArtifactRepository,
   ConversationBinding,
   ConversationBindingRepository,
+  ConversationRouteRepository,
+  UserAgentGrantRepository,
   DomainAggregateType,
   EventPage,
   EventStore,
@@ -60,6 +62,8 @@ import {
   SqliteArtifactRepository,
   SqliteCommunicationRepository,
   SqliteConversationBindingRepository,
+  SqliteConversationRouteRepository,
+  SqliteUserAgentGrantRepository,
   SqliteEventStore,
   SqliteLeaseRepository,
   SqliteScheduleRepository,
@@ -120,6 +124,8 @@ function applyMigrations(db: DatabaseSync): void {
 export class SqliteStore implements UnitOfWork {
   readonly topics: TopicRepository
   readonly conversationBindings: ConversationBindingRepository
+  readonly conversationRoutes: ConversationRouteRepository
+  readonly userAgentGrants: UserAgentGrantRepository
   readonly agentGroups: AgentGroupRepository
   readonly workerGrants: WorkerGrantRepository
   readonly teamFederationLinks: TeamFederationLinkRepository
@@ -148,6 +154,8 @@ export class SqliteStore implements UnitOfWork {
     this.executor = new SqliteDatabaseExecutor(db, executorOptions)
     this.topics = new SqliteTopicRepository(this.executor)
     this.conversationBindings = new SqliteConversationBindingRepository(this.executor)
+    this.conversationRoutes = new SqliteConversationRouteRepository(this.executor)
+    this.userAgentGrants = new SqliteUserAgentGrantRepository(this.executor)
     this.agentGroups = new SqliteAgentGroupRepository(this.executor)
     this.workerGrants = new SqliteWorkerGrantRepository(this.executor)
     this.teamFederationLinks = new SqliteTeamFederationLinkRepository(this.executor)

@@ -178,6 +178,26 @@ export interface AgentRuntimeClassification {
   readonly detail?: string
 }
 
+/**
+ * Effective Team/task capabilities derived from the runtime recipe, live
+ * health/handshake data and deployment policy. This is deliberately separate
+ * from the low-level adapter capability strings above: an adapter may support
+ * prompts but still have no host-mediated Team MCP.
+ */
+export type AgentTeamToolCapabilityView = 'none' | 'readonly' | 'full'
+export type AgentCapabilitySourceView = 'recipe' | 'probe' | 'policy' | 'fallback'
+
+export interface AgentCapabilityProfileView {
+  readonly canExecute: boolean
+  readonly canBeEntry: boolean
+  readonly canCoordinate: boolean
+  readonly teamTools: AgentTeamToolCapabilityView
+  readonly source: AgentCapabilitySourceView
+  readonly checkedAt?: number
+  /** Human-readable explanation for the effective values. */
+  readonly reason?: string
+}
+
 export interface AgentInstanceView {
   readonly id: string
   readonly displayName: string
@@ -202,6 +222,8 @@ export interface AgentInstanceView {
   readonly model?: import('./agent.js').AgentModelRef
   /** Security/runtime classification. Optional for compatibility with older callers. */
   readonly classification?: AgentRuntimeClassification
+  /** Structured effective capability profile for Team/entry routing. */
+  readonly capabilityProfile?: AgentCapabilityProfileView
 }
 
 /** Submit a task to an explicit agent/session target. */
@@ -277,10 +299,17 @@ export interface ConnectorInstanceView {
   readonly channel: string
   readonly label: string
   /**
-   * Dedicated SHE Agent bound to this connector. New connectors must set it;
-   * legacy registries may omit it until migrated.
+   * Default owner entry Agent / fallback. User-specific targets come from
+   * UserAgentGrant + ConversationRoute, never from this field.
    */
   readonly agentId?: string
+  /**
+   * Platform user id that is recognized as the owner on this connector.
+   * Bot credentials prove connector control, not the inbound sender's role.
+   */
+  readonly ownerPlatformUserId?: string
+  /** Allow non-owner actors on this bot when a UserAgentGrant covers them. */
+  readonly allowUserAccess?: boolean
   /** Optional loopback connector status URL; secrets never belong here. */
   readonly statusEndpoint?: string
   readonly processMode?: 'companion-managed' | 'external'
@@ -299,6 +328,88 @@ export interface ConnectorInstanceView {
 export interface ConnectorRegistryView {
   readonly schema: 1
   readonly connectors: readonly ConnectorInstanceView[]
+}
+
+export type ConversationRouteModeView = 'direct' | 'team-coordinator'
+
+/** SHE-owned mapping from an external conversation to its entry Agent. */
+export interface ConversationRouteView {
+  readonly id: string
+  readonly schema: 1
+  readonly connectorId: string
+  readonly platformUserId: string
+  readonly conversationId: string
+  readonly entryAgentId: string
+  readonly mode: ConversationRouteModeView
+  readonly topicId?: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface CreateConversationRouteRequest {
+  readonly connectorId: string
+  readonly platformUserId: string
+  readonly conversationId: string
+  readonly entryAgentId: string
+  readonly mode?: ConversationRouteModeView
+  readonly topicId?: string
+}
+
+export interface UpdateConversationRouteRequest {
+  readonly entryAgentId?: string
+  readonly mode?: ConversationRouteModeView
+  readonly topicId?: string | null
+}
+
+export type UserAgentAccessModeView = 'direct' | 'team-coordinator'
+
+/** Owner-managed grant allowing one external principal to use one entry Agent. */
+export interface UserAgentGrantView {
+  readonly id: string
+  readonly schema: 1
+  readonly principalId: string
+  readonly agentId: string
+  /** Optional connector restriction; absent means any connector. */
+  readonly connectorId?: string
+  readonly allowedModes: readonly UserAgentAccessModeView[]
+  /** User binding occupies this Agent for direct chat; owner must not reuse it. */
+  readonly exclusive?: boolean
+  /** Optional TeamGroup scope for future team-scoped user access. */
+  readonly teamGroupId?: string
+  readonly maxConcurrentTasks?: number
+  readonly expiresAt?: number
+  readonly enabled: boolean
+  readonly createdBy: string
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly revokedAt?: number
+  readonly revokedBy?: string
+  readonly revokeReason?: string
+}
+
+export interface CreateUserAgentGrantRequest {
+  readonly principalId: string
+  readonly agentId: string
+  readonly connectorId?: string
+  readonly allowedModes?: readonly UserAgentAccessModeView[]
+  readonly exclusive?: boolean
+  readonly teamGroupId?: string
+  readonly maxConcurrentTasks?: number
+  readonly expiresAt?: number
+}
+
+export interface UpdateUserAgentGrantRequest {
+  readonly connectorId?: string | null
+  readonly allowedModes?: readonly UserAgentAccessModeView[]
+  readonly exclusive?: boolean
+  readonly teamGroupId?: string | null
+  readonly maxConcurrentTasks?: number | null
+  readonly expiresAt?: number | null
+  readonly enabled?: boolean
+}
+
+export interface RevokeUserAgentGrantRequest {
+  readonly reason?: string
 }
 
 export type AgentGroupKindView = 'secretary' | 'worker' | 'team'

@@ -40,6 +40,37 @@ describe('connector registry', () => {
     }
   })
 
+
+  it('parses owner identity and enforces shared-bot access constraints', () => {
+    const parsed = parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'feishu-owner',
+        channel: 'feishu',
+        label: 'Owner bot',
+        agentId: 'sandbox:owner:dsh',
+        ownerPlatformUserId: 'ou_owner',
+        allowUserAccess: true,
+        capabilities: [],
+      }],
+    })
+    expect(parsed.connectors[0]).toMatchObject({
+      ownerPlatformUserId: 'ou_owner',
+      allowUserAccess: true,
+    })
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{ id: 'bad', channel: 'feishu', label: 'A', allowUserAccess: true, capabilities: [] }],
+    })).toThrow(/requires ownerPlatformUserId/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [
+        { id: 'one', channel: 'feishu', label: 'A', ownerPlatformUserId: 'ou_owner', capabilities: [] },
+        { id: 'two', channel: 'dingtalk', label: 'B', ownerPlatformUserId: 'staff_owner', capabilities: [] },
+      ],
+    })).toThrow(/only one connector/)
+  })
+
   it('rejects duplicate ids, non-loopback status endpoints and arbitrary process modes', () => {
     expect(() => parseConnectorRegistry({
       schema: 1,

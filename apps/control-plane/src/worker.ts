@@ -22,6 +22,8 @@ export interface TaskWorkerOptions {
   readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
   /** Durable terminal-task hook used by worker data lifecycle. */
   readonly onTaskTerminal?: (task: Task) => Promise<void>
+  /** Optional host-authored context prepended to the agent prompt. */
+  readonly promptContextForTask?: import('@she/control').TaskRunnerDeps['promptContextForTask']
   /** Structured permission event handler owned by control-plane approval wiring. */
   readonly onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest']
 }
@@ -51,6 +53,7 @@ export class TaskWorker {
         ...(options.cancellations === undefined ? {} : { signalForTask: taskId => options.cancellations!.begin(taskId) }),
         ...(options.runAgentTurn === undefined ? {} : { runAgentTurn: options.runAgentTurn }),
         ...(options.onTaskTerminal === undefined ? {} : { onTaskTerminal: options.onTaskTerminal }),
+        ...(options.promptContextForTask === undefined ? {} : { promptContextForTask: options.promptContextForTask }),
         ...(options.onPermissionRequest === undefined ? {} : { onPermissionRequest: options.onPermissionRequest }),
       },
       options.leaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.leaseTtlMs },

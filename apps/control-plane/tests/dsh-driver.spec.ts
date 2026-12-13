@@ -66,6 +66,7 @@ describe('dsh sandbox driver diagnostics', () => {
       expect.objectContaining({ id: 'profile-patch', status: 'ok' }),
       expect.objectContaining({ id: 'credential', status: 'ok' }),
       expect.objectContaining({ id: 'runtime', status: 'ok' }),
+      expect.objectContaining({ id: 'team-tools', status: 'warn' }),
     ]))
     expect(result).toMatchObject({
       modelDiscovery: false,
@@ -143,7 +144,7 @@ describe('dsh sandbox driver HTTP mode', () => {
         modelDiscovery: true,
         supportsModelOverride: true,
         models: [{ providerId: 'she-proxy', modelId: 'deepseek-test' }],
-        info: { adapter: 'dsh', runtime: 'http', sessionResume: true },
+        info: { adapter: 'dsh', runtime: 'http', sessionResume: true, teamTools: 'prompt-context-only' },
       })
       expect(diagnostics.checks).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: 'models', status: 'ok' }),

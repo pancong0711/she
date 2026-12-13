@@ -79,6 +79,34 @@ describe('connector agent routing', () => {
     ]))).not.toThrow()
   })
 
+
+  it('allows a profiled direct-only worker as a connector entry when canBeEntry is true', async () => {
+    const bound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-direct', capabilities: [], enabled: true, updatedAt: 1 }])
+    await expect(resolveConnectorAgentRoute(bound, 'feishu-owner', () => agent('agent-direct', {
+      agentRole: 'worker',
+      capabilityProfile: {
+        canExecute: true,
+        canBeEntry: true,
+        canCoordinate: false,
+        teamTools: 'none',
+        source: 'probe',
+      },
+    }))).resolves.toMatchObject({ agentId: 'agent-direct' })
+  })
+
+  it('rejects a profiled agent that is not entry-capable', async () => {
+    const bound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-command', capabilities: [], enabled: true, updatedAt: 1 }])
+    await expect(resolveConnectorAgentRoute(bound, 'feishu-owner', () => agent('agent-command', {
+      capabilityProfile: {
+        canExecute: true,
+        canBeEntry: false,
+        canCoordinate: false,
+        teamTools: 'none',
+        source: 'probe',
+      },
+    }))).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/entry/) })
+  })
+
   it('rejects non-secretary agents as connector bindings', async () => {
     const bound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-worker', capabilities: [], enabled: true, updatedAt: 1 }])
     await expect(resolveConnectorAgentRoute(bound, 'feishu-owner', () => agent('agent-worker', { agentRole: 'worker' })))

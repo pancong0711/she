@@ -76,6 +76,44 @@ export interface ConversationBinding {
   readonly lastSeenAt: number
 }
 
+/** Explicit SHE-owned route from an external conversation to an entry Agent. */
+export interface ConversationRoute {
+  readonly id: string
+  readonly schema: 1
+  readonly connectorId: string
+  /** Platform-scoped user identity resolved by the connector, never a secret. */
+  readonly platformUserId: string
+  /** Gateway conversation.id / conversation key. */
+  readonly conversationId: string
+  readonly entryAgentId: string
+  readonly mode: 'direct' | 'team-coordinator'
+  /** Optional Topic association once the route has been used for a task. */
+  readonly topicId?: TopicId
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+/** Owner-managed access grant from an external principal to an entry Agent. */
+export interface UserAgentGrant {
+  readonly id: string
+  readonly schema: 1
+  readonly principalId: string
+  readonly agentId: string
+  readonly connectorId?: string
+  readonly allowedModes: readonly ('direct' | 'team-coordinator')[]
+  readonly exclusive?: boolean
+  readonly teamGroupId?: string
+  readonly maxConcurrentTasks?: number
+  readonly expiresAt?: number
+  readonly enabled: boolean
+  readonly createdBy: string
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly revokedAt?: number
+  readonly revokedBy?: string
+  readonly revokeReason?: string
+}
+
 /** Persisted, routable host or sandbox agent instance. */
 export interface AgentRegistration {
   readonly id: string

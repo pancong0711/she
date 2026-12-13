@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { groupMessageThreads } from '../team-thread'
+import AgentCapabilityMatrix from '../components/AgentCapabilityMatrix.vue'
+import TeamAuthorizationPanel from '../components/TeamAuthorizationPanel.vue'
 import type {
   AgentGroupAuditEventView,
   AgentGroupMemberView,
@@ -607,6 +609,7 @@ onMounted(async () => {
                   <span class="pill pill-muted">{{ roleLabel(member.agentId) }}</span>
                 </div>
                 <code>{{ member.agentId }}</code>
+                <AgentCapabilityMatrix :profile="agents.find(agent => agent.id === member.agentId)?.capabilityProfile" compact />
                 <button class="secondary small" :disabled="memberBusy !== ''" @click="removeMember(member.agentId)">移出</button>
               </div>
             </div>
@@ -623,6 +626,8 @@ onMounted(async () => {
               </button>
             </div>
           </article>
+
+          <TeamAuthorizationPanel :team="selectedTeam" :members="members" :agents="agents" />
 
           <article class="card">
             <div class="team-head">

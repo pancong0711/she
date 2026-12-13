@@ -59,6 +59,11 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   /** Called after a terminal task report is durable; failures must not change task state. */
   readonly onTaskTerminal?: (task: Task) => Promise<void>
   /**
+   * Optional host-authored context prepended to the agent prompt. It is not
+   * written into the user message/transcript, so task requests stay unchanged.
+   */
+  readonly promptContextForTask?: (task: Task, agentId: string) => Promise<string | undefined>
+  /**
    * Called for adapter-originated permission events. The control-plane supplies
    * task/topic/session context, creates the approval and optionally replies to
    * the runtime. Failures fail the task closed.
@@ -143,6 +148,7 @@ export class TaskRunner {
     let heartbeatFailure: DomainError | undefined
     let executionAgentId: string | undefined
     let agentRun: AgentRun | undefined
+    let agentOutputMessageIds: readonly string[] = []
 
     try {
       const requestText = await this.deps.requests.get(claimed.task.id)
@@ -224,8 +230,15 @@ export class TaskRunner {
         timer.unref()
 
         try {
-          const outcome = await this.consumePrompt(running.task, agentTurnId, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal, runtime.model)
+          const promptContext = this.deps.promptContextForTask === undefined
+            ? undefined
+            : await this.deps.promptContextForTask(running.task, agentTurnId).catch(() => undefined)
+          const promptText = promptContext === undefined || promptContext.trim() === ''
+            ? requestText
+            : `${promptContext.trim()}\n\n${requestText}`
+          const outcome = await this.consumePrompt(running.task, agentTurnId, runtime.agent, agentSession, promptText, input.promptMetadata, taskSignal, runtime.model)
           agentEvents = outcome.events
+          agentOutputMessageIds = outcome.outputEventIds
           if (outcome.report !== undefined && outcome.report.reportKind !== 'progress') {
             const reported = await this.recordTaskReport(running.task, outcome.events, executionAgentId, {
               idempotencyKey: `task-report:${running.task.id}:${outcome.report.reportKind}:${outcome.report.reportId ?? this.deps.ids.next('event')}`,
@@ -306,7 +319,7 @@ export class TaskRunner {
       await this.deps.agentRuns.save({
         ...agentRun,
         status,
-        outputMessageIds: agentEvents.map(envelope => envelope.eventId),
+        outputMessageIds: agentOutputMessageIds,
         endedAt: this.deps.clock.now(),
       }).catch(() => undefined)
     }
@@ -606,11 +619,13 @@ export class TaskRunner {
     model: AgentModelRef | undefined,
   ): Promise<{
     readonly events: readonly AgentEventEnvelope[]
+    readonly outputEventIds: readonly string[]
     readonly failure: DomainError | undefined
     readonly turnEnd: AgentTurnEndEvent | undefined
     readonly report: AgentTaskReportEvent | undefined
   }> {
     const events: AgentEventEnvelope[] = []
+    const outputEventIds: string[] = []
     let failure: DomainError | undefined
     let turnEnd: AgentTurnEndEvent | undefined
     let report: AgentTaskReportEvent | undefined
@@ -643,8 +658,9 @@ export class TaskRunner {
           || envelope.event.kind === 'usage'
           || envelope.event.kind === 'task-report'
         ) {
+          const outputEventId = this.deps.ids.next('event')
           await this.deps.events.append([{
-            eventId: this.deps.ids.next('event'),
+            eventId: outputEventId,
             aggregateType: 'task',
             aggregateId: task.id,
             type: 'task.agent_event',
@@ -656,6 +672,7 @@ export class TaskRunner {
               event: envelope.event,
             },
           }])
+          outputEventIds.push(outputEventId)
         }
         if (envelope.event.kind === 'permission-request') {
           if (this.deps.onPermissionRequest === undefined) {
@@ -687,7 +704,7 @@ export class TaskRunner {
     } finally {
       signal?.removeEventListener('abort', onAbort)
     }
-    return { events, failure, turnEnd, report }
+    return { events, outputEventIds, failure, turnEnd, report }
   }
 
   private async settleFailure(

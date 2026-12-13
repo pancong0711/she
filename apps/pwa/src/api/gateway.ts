@@ -1,6 +1,14 @@
 /** PWA gateway command/event transport. */
 
-import type { GatewayCommandInvocation, GatewayCommandRequest, GatewayCommandResult, GatewayServerEvent } from '@she/protocol'
+import type {
+  ConnectorInstanceView,
+  ConnectorRegistryView,
+  GatewayCommandInvocation,
+  GatewayCommandRequest,
+  GatewayCommandResult,
+  GatewayServerEvent,
+} from '@she/protocol'
+export type { ConnectorInstanceView, ConnectorRegistryView } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION } from '@she/protocol'
 import { apiBase, getJson, getResult, localActionHeaders, mutateResult } from './http.js'
 import type { ConnectorSetupDefaults } from '../connector-setup.js'
@@ -60,27 +68,6 @@ export async function* subscribeGatewayEvents(signal?: AbortSignal): AsyncIterab
 }
 
 
-export interface ConnectorInstanceView {
-  readonly id: string
-  readonly channel: string
-  readonly label: string
-  /** Dedicated SHE Agent bound to this connector. */
-  readonly agentId?: string
-  readonly statusEndpoint?: string
-  readonly processMode?: 'companion-managed' | 'external'
-  readonly envFile?: string
-  readonly restartPolicy?: 'never' | 'on-failure'
-  readonly restartDelayMs?: number
-  readonly capabilities: readonly string[]
-  readonly enabled: boolean
-  readonly version?: string
-  readonly updatedAt: number
-}
-
-export interface ConnectorRegistryView {
-  readonly schema: 1
-  readonly connectors: readonly ConnectorInstanceView[]
-}
 
 
 export interface FeishuConnectorEnvInput {

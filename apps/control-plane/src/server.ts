@@ -97,6 +97,8 @@ import { handleWorkTaskRoutes, type WorkTaskRouteHandlers } from './routes/work-
 import { handleApprovalRoutes, type ApprovalRouteHandlers } from './routes/approvals.js'
 import { handleApprovalGrantRoutes, type ApprovalGrantRouteHandlers } from './routes/approval-grants.js'
 import { handleTaskExecutionGrantRoutes, type TaskExecutionGrantRouteHandlers } from './routes/task-execution-grants.js'
+import { handleConversationRouteRoutes, type ConversationRouteRouteHandlers } from './routes/conversation-routes.js'
+import { handleUserAgentGrantRoutes, type UserAgentGrantRouteHandlers } from './routes/user-agent-grants.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
 
@@ -179,6 +181,8 @@ export interface ControlPlaneServerOptions {
   readonly approvals?: ApprovalRouteHandlers
   readonly approvalGrants?: ApprovalGrantRouteHandlers
   readonly taskExecutionGrants?: TaskExecutionGrantRouteHandlers
+  readonly conversationRoutes?: ConversationRouteRouteHandlers
+  readonly userAgentGrants?: UserAgentGrantRouteHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
   readonly eventPollIntervalMs?: number
@@ -494,6 +498,8 @@ export class ControlPlaneServer {
   private readonly approvals: ApprovalRouteHandlers | undefined
   private readonly approvalGrants: ApprovalGrantRouteHandlers | undefined
   private readonly taskExecutionGrants: TaskExecutionGrantRouteHandlers | undefined
+  private readonly conversationRoutes: ConversationRouteRouteHandlers | undefined
+  private readonly userAgentGrants: UserAgentGrantRouteHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
   private readonly eventPollIntervalMs: number
@@ -542,6 +548,8 @@ export class ControlPlaneServer {
     this.approvals = options.approvals
     this.approvalGrants = options.approvalGrants
     this.taskExecutionGrants = options.taskExecutionGrants
+    this.conversationRoutes = options.conversationRoutes
+    this.userAgentGrants = options.userAgentGrants
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
@@ -640,6 +648,8 @@ export class ControlPlaneServer {
       if (await handleApprovalRoutes(routeContext, this.approvals)) return
       if (await handleApprovalGrantRoutes(routeContext, this.approvalGrants)) return
       if (await handleTaskExecutionGrantRoutes(routeContext, this.taskExecutionGrants)) return
+      if (await handleConversationRouteRoutes(routeContext, this.conversationRoutes)) return
+      if (await handleUserAgentGrantRoutes(routeContext, this.userAgentGrants)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
 
       if (request.method === 'GET' && url.pathname === '/v1/agents') {

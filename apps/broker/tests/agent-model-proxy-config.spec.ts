@@ -278,6 +278,10 @@ describe('agent model proxy config writers', () => {
     const webText = await readFile(webPath, 'utf8')
     expect(webText).toContain('provider: she-proxy')
     expect(webText).toContain('http://she-sbx-model-proxy:8080/v1')
+    const acpPath = join(root, '.dsh', 'profiles', 'acp', 'cordis.patch.yml')
+    const acpText = await readFile(acpPath, 'utf8')
+    expect(acpText).toContain('provider: she-proxy')
+    expect(acpText).toContain('http://she-sbx-model-proxy:8080/v1')
   })
 
   it('merges dsh providers without replacing user providers, comments or an existing default model', async () => {
