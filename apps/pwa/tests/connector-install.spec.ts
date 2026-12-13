@@ -26,6 +26,27 @@ describe('connector install status', () => {
     }, '0.26.0')).toBe(false)
   })
 
+  it('requires a reinstall when the connector resolves an older @she/protocol', () => {
+    expect(connectorInstallNeedsUpdate({
+      installed: true,
+      feishuVersion: '0.27.3',
+      dingtalkVersion: '0.27.3',
+      sheClientVersion: '0.1.4',
+      sheClientTargetVersion: '0.1.4',
+      sheProtocolVersion: '0.1.2',
+      sheProtocolTargetVersion: '0.1.3',
+    }, '0.27.3')).toBe(true)
+    expect(connectorInstallNeedsUpdate({
+      installed: true,
+      feishuVersion: '0.27.3',
+      dingtalkVersion: '0.27.3',
+      sheClientVersion: '0.1.4',
+      sheClientTargetVersion: '0.1.4',
+      sheProtocolVersion: '0.1.3',
+      sheProtocolTargetVersion: '0.1.3',
+    }, '0.27.3')).toBe(false)
+  })
+
   it('does not call an old installed version up to date just because upstream matches SHE verification', () => {
     expect(connectorInstallStatusLabel({
       state: { installed: true, feishuVersion: '0.24.2', dingtalkVersion: '0.24.2' },

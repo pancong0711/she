@@ -14,6 +14,11 @@ export const QODER_TEAM_TOOL_NAMES = [
   'team_read_result',
   'team_cancel_child_task',
   'team_send_federated_message',
+  'team_backup_preview',
+  'team_backup_run',
+  'team_backup_status',
+  'team_backup_list',
+  'team_restore_request',
 ] as const
 
 export type QoderTeamToolName = typeof QODER_TEAM_TOOL_NAMES[number]
@@ -116,6 +121,26 @@ export async function createQoderTeamToolServer(
       taskId: z.string(),
       reason: z.string().optional(),
     }, async input => await invoke('team_cancel_child_task', input)),
+    tool('team_backup_preview', 'Preview the backup scope for one TeamGroup.', {
+      teamId: z.string().optional(),
+    }, async input => await invoke('team_backup_preview', input)),
+    tool('team_backup_run', 'Start a previously previewed TeamGroup workspace backup.', {
+      teamId: z.string().optional(),
+      previewId: z.string(),
+      scopeDigest: z.string(),
+    }, async input => await invoke('team_backup_run', input)),
+    tool('team_backup_status', 'Read one TeamGroup backup job.', {
+      teamId: z.string().optional(),
+      jobId: z.string(),
+    }, async input => await invoke('team_backup_status', input)),
+    tool('team_backup_list', 'List backup jobs for one TeamGroup.', {
+      teamId: z.string().optional(),
+    }, async input => await invoke('team_backup_list', input)),
+    tool('team_restore_request', 'Create a user-approved restore request from a TeamGroup backup snapshot.', {
+      teamId: z.string().optional(),
+      snapshotId: z.string(),
+      mode: z.enum(['download-only', 'restore-to-new-path']).optional(),
+    }, async input => await invoke('team_restore_request', input)),
     tool('team_send_federated_message', 'Send a restricted Secretary-to-Secretary message to a federated TeamGroup.', {
       sourceTeamId: z.string(),
       targetTeamId: z.string(),

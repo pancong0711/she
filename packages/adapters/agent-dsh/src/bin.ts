@@ -22,6 +22,7 @@ async function main(): Promise<void> {
     ...(process.env.SHE_DSH_SIDECAR_TOKEN?.trim() ? { sidecarBearerToken: process.env.SHE_DSH_SIDECAR_TOKEN.trim() } : {}),
     promptTimeoutMs: numberEnv('SHE_DSH_PROMPT_TIMEOUT_MS', 30 * 60_000),
     toolRequestTimeoutMs: numberEnv('SHE_DSH_TOOL_REQUEST_TIMEOUT_MS', 60_000),
+    maxConcurrentPrompts: numberEnv('SHE_DSH_MAX_CONCURRENT_PROMPTS', 1),
     enableTeamTools: process.env.SHE_DSH_TEAM_TOOLS !== '0',
     sessionStatePath,
   })

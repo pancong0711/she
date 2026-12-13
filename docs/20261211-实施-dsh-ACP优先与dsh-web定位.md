@@ -21,6 +21,7 @@ OpenCode
 
 - OpenCode 已有成熟的 HTTP session/prompt/cancel/resume/model/Team MCP 能力；
 - dsh ACP sidecar 提供长驻 ACP session、流式 prompt、cancel/resume、模型发现、permission interaction 和 host-mediated Team MCP；
+- dsh ACP 已支持 session 级 MCP token 和跨 session prompt 并发（默认 2，可配置）；
 - Qwen Code 0 sidecar 已有 Team MCP、session resume 和 model-proxy；
 - dsh-web-service 的 REST/SSE 面没有 host-mediated tool 通道，无法让 Agent 自主调用 `team_*` 工具；
 - dsh ACP 通过 sidecar 封装后，UDS/HTTP runtime 协议对 control-plane 与 connector 完全透明。
@@ -58,7 +59,8 @@ PWA/Sandboxes 的 Agent recipe 下拉直接使用该 catalog，因此三项推�
   - launcher：`/usr/local/bin/she-dsh-acp-start`；
   - 端口：`4103`；
   - health：`/v1/health`；
-  - 环境：`SHE_DSH_SIDECAR_HOST=0.0.0.0`、`SHE_DSH_SIDECAR_PORT=4103`、`SHE_DSH_WORKSPACE=/workspace`。
+  - 环境：`SHE_DSH_SIDECAR_HOST=0.0.0.0`、`SHE_DSH_SIDECAR_PORT=4103`、`SHE_DSH_WORKSPACE=/workspace`；
+  - 并发：`SHE_DSH_MAX_CONCURRENT_PROMPTS=2`，设为 1 可回退串行。
 
 ### 2.3 model-proxy provider 配置
 

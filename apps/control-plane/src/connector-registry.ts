@@ -1,7 +1,7 @@
 /** File-backed connector instance registry. Platform secrets never enter this file. */
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ConnectorInstanceView, ConnectorRegistryView } from '@she/protocol'
 
@@ -45,20 +45,26 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
   if (record.schema !== 1) throw new Error('connector registry schema must be 1')
   if (!Array.isArray(record.connectors)) throw new Error('connector registry connectors must be an array')
   const seen = new Set<string>()
-  const seenAgentIds = new Set<string>()
+  const seenGroupIds = new Set<string>()
+  const seenOwnerConnectors: string[] = []
   const seenStatusEndpoints = new Set<string>()
   const seenEnvFiles = new Set<string>()
-  const seenOwnerConnectors: string[] = []
   const connectors = record.connectors.map((item, index) => {
     const row = asRecord(item, `connectors[${String(index)}]`)
     const id = text(row.id, `connectors[${String(index)}].id`, 160)
     if (seen.has(id)) throw new Error(`duplicate connector id: ${id}`)
     seen.add(id)
     const agentId = optionalText(row.agentId, `connectors[${String(index)}].agentId`, 300)
-    if (agentId !== undefined) {
-      if (seenAgentIds.has(agentId)) throw new Error(`duplicate connector agentId binding: ${agentId}`)
-      seenAgentIds.add(agentId)
+    const defaultAgentId = optionalText(row.defaultAgentId, `connectors[${String(index)}].defaultAgentId`, 300)
+    if (agentId !== undefined && defaultAgentId !== undefined && agentId !== defaultAgentId) {
+      throw new Error(`connectors[${String(index)}].agentId and defaultAgentId must match when both are set`)
     }
+    const groupId = optionalText(row.groupId, `connectors[${String(index)}].groupId`, 300)
+    if (groupId !== undefined) {
+      if (seenGroupIds.has(groupId)) throw new Error(`duplicate connector groupId binding: ${groupId}`)
+      seenGroupIds.add(groupId)
+    }
+    const ownerActorId = optionalText(row.ownerActorId, `connectors[${String(index)}].ownerActorId`, 300)
     const ownerPlatformUserId = optionalText(row.ownerPlatformUserId, `connectors[${String(index)}].ownerPlatformUserId`, 300)
     if (ownerPlatformUserId !== undefined) {
       seenOwnerConnectors.push(id)
@@ -85,7 +91,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
     }
     const version = optionalText(row.version, `connectors[${String(index)}].version`, 120)
     const envFile = optionalText(row.envFile, `connectors[${String(index)}].envFile`, 2_000)
-    if (envFile !== undefined && !envFile.startsWith('/')) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
+    if (envFile !== undefined && !isAbsolute(envFile)) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
     if (envFile !== undefined) {
       if (seenEnvFiles.has(envFile)) throw new Error(`duplicate connector envFile: ${envFile}`)
       seenEnvFiles.add(envFile)
@@ -103,7 +109,10 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       id,
       channel: text(row.channel, `connectors[${String(index)}].channel`, 80),
       label: text(row.label, `connectors[${String(index)}].label`, 200),
+      ...(groupId === undefined ? {} : { groupId }),
+      ...(defaultAgentId === undefined ? {} : { defaultAgentId }),
       ...(agentId === undefined ? {} : { agentId }),
+      ...(ownerActorId === undefined ? {} : { ownerActorId }),
       ...(ownerPlatformUserId === undefined ? {} : { ownerPlatformUserId }),
       ...(allowUserAccess ? { allowUserAccess: true } : {}),
       ...(statusEndpoint === undefined ? {} : { statusEndpoint }),

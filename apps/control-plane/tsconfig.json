@@ -15,6 +15,12 @@
       "path": "../../packages/protocol"
     },
     {
+      "path": "../../packages/baidu-pcs"
+    },
+    {
+      "path": "../../packages/backup"
+    },
+    {
       "path": "../../packages/core"
     },
     {

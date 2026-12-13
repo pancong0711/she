@@ -715,7 +715,7 @@ onMounted(() => {
 <style scoped>
 .model-access-page { display: grid; gap: 1rem; }
 .section-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
-.credential-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 0.9rem; }
+.credential-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0.9rem; }
 .credential-card { border: 1px solid var(--border, #2b3340); border-radius: 12px; padding: 1rem; background: color-mix(in srgb, var(--card, #151a22) 88%, transparent); }
 .credential-card header { display: flex; justify-content: space-between; gap: 0.8rem; align-items: flex-start; }
 .credential-card h3 { margin: 0; }

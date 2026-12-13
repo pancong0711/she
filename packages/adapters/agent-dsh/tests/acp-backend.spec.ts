@@ -147,6 +147,72 @@ function spawnFake(process: FakeAcpProcess): DshAcpSpawn {
   return () => process as unknown as ReturnType<DshAcpSpawn>
 }
 
+class ConcurrentAcpProcess extends EventEmitter {
+  readonly stdin = new PassThrough()
+  readonly stdout = new PassThrough()
+  readonly stderr = new PassThrough()
+  readonly received: Record<string, unknown>[] = []
+  readonly activePrompts = new Map<string, { readonly id: unknown; readonly sessionId: string }>()
+  maxConcurrentPrompts = 0
+  private sessionSequence = 0
+
+  constructor() {
+    super()
+    let buffer = ''
+    this.stdin.on('data', chunk => {
+      buffer += String(chunk)
+      while (true) {
+        const newline = buffer.indexOf('\n')
+        if (newline < 0) break
+        const line = buffer.slice(0, newline).trim()
+        buffer = buffer.slice(newline + 1)
+        if (line === '') continue
+        const message = JSON.parse(line) as Record<string, unknown>
+        this.received.push(message)
+        this.handle(message)
+      }
+    })
+  }
+
+  kill(): boolean {
+    queueMicrotask(() => this.emit('exit', 0, null))
+    return true
+  }
+
+  finishAll(): void {
+    for (const [sessionId, prompt] of this.activePrompts) {
+      this.send({ jsonrpc: '2.0', id: prompt.id, result: { stopReason: 'end_turn' } })
+      this.activePrompts.delete(sessionId)
+    }
+  }
+
+  private send(message: Record<string, unknown>): void {
+    this.stdout.write(`${JSON.stringify(message)}\n`)
+  }
+
+  private handle(message: Record<string, unknown>): void {
+    if (message.method === 'initialize') {
+      this.send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: 1, agentInfo: { name: 'dsh-test', version: '0.0.1' } } })
+      return
+    }
+    if (message.method === 'session/new') {
+      this.sessionSequence += 1
+      this.send({ jsonrpc: '2.0', id: message.id, result: { sessionId: `dsh-concurrent-${String(this.sessionSequence)}`, configOptions: [] } })
+      return
+    }
+    if (message.method === 'session/prompt') {
+      const params = message.params as Record<string, unknown>
+      const sessionId = String(params.sessionId)
+      this.activePrompts.set(sessionId, { id: message.id, sessionId })
+      this.maxConcurrentPrompts = Math.max(this.maxConcurrentPrompts, this.activePrompts.size)
+      return
+    }
+    if (message.method === 'session/close') {
+      this.send({ jsonrpc: '2.0', id: message.id, result: {} })
+    }
+  }
+}
+
 describe('dsh ACP runtime backend', () => {
   it('maps sessions, config options, prompt updates and permission replies', async () => {
     const child = new FakeAcpProcess({ withPermission: true })
@@ -167,7 +233,12 @@ describe('dsh ACP runtime backend', () => {
     const newSession = child.received.filter(item => item.method === 'session/new').at(-1)
     expect(newSession?.params).toMatchObject({
       cwd: '/workspace',
-      mcpServers: [{ name: 'she_team', type: 'http', url: 'http://127.0.0.1:1234/mcp', headers: [] }],
+      mcpServers: [{
+        name: 'she_team',
+        type: 'http',
+        url: 'http://127.0.0.1:1234/mcp',
+        headers: [{ name: 'Authorization', value: expect.stringMatching(/^Bearer /) }],
+      }],
     })
     expect(child.received.some(item => item.method === 'session/set_config_option')).toBe(true)
 
@@ -226,14 +297,19 @@ describe('dsh ACP runtime backend', () => {
     const sessionStatePath = join(dir, 'dsh-sessions.json')
     const firstChild = new FakeAcpProcess()
     const first = new DshAcpBackend({ spawnImpl: spawnFake(firstChild), sessionStatePath })
+    first.setTeamMcpServerUrl('http://127.0.0.1:1234/mcp')
     const created = await first.createSession({
       sessionKey: 'topic-restart',
       workspace: { key: 'workspace', path: '/workspace/custom' },
     })
+    const firstNew = firstChild.received.find(item => item.method === 'session/new')
+    const firstToken = ((firstNew?.params as { mcpServers?: readonly { headers?: readonly { name?: string; value?: string }[] }[] })?.mcpServers?.[0]?.headers?.find(header => header.name === 'Authorization')?.value)
+    expect(firstToken).toMatch(/^Bearer /)
     await first.close()
 
     const secondChild = new FakeAcpProcess()
     const second = new DshAcpBackend({ spawnImpl: spawnFake(secondChild), sessionStatePath })
+    second.setTeamMcpServerUrl('http://127.0.0.1:1234/mcp')
     try {
       const resumed = await second.resumeSession(created.sessionId)
       expect(resumed).toMatchObject({
@@ -243,6 +319,9 @@ describe('dsh ACP runtime backend', () => {
       })
       const resumeRequest = secondChild.received.find(item => item.method === 'session/resume')
       expect(resumeRequest?.params).toMatchObject({ sessionId: created.sessionId, cwd: '/workspace/custom' })
+      const resumedToken = (resumeRequest?.params as { mcpServers?: readonly { headers?: readonly { name?: string; value?: string }[] }[] })?.mcpServers?.[0]?.headers?.find(header => header.name === 'Authorization')?.value
+      expect(resumedToken).toMatch(/^Bearer /)
+      expect(resumedToken).not.toBe(firstToken)
     } finally {
       await second.close()
     }
@@ -268,4 +347,50 @@ describe('dsh ACP runtime backend', () => {
     expect(child.received.some(item => item.method === 'session/cancel')).toBe(true)
     await backend.close()
   })
+  it('runs different sessions concurrently and attributes Team tool calls by session token', async () => {
+    const child = new ConcurrentAcpProcess()
+    const backend = new DshAcpBackend({ spawnImpl: spawnFake(child), maxConcurrentPrompts: 2 })
+    backend.setTeamMcpServerUrl('http://127.0.0.1:1234/mcp')
+    try {
+      await backend.health()
+      expect(backend.capabilities().capabilities).toContain('prompt.concurrent')
+      const first = await backend.createSession({ sessionKey: 'topic-a', workspace: { key: 'workspace', path: '/workspace' } })
+      const second = await backend.createSession({ sessionKey: 'topic-b', workspace: { key: 'workspace', path: '/workspace' } })
+      const newSessions = child.received.filter(item => item.method === 'session/new')
+      const tokenOf = (index: number): string => {
+        const params = newSessions[index]?.params as { mcpServers?: readonly { headers?: readonly { name?: string; value?: string }[] }[] } | undefined
+        const authorization = params?.mcpServers?.[0]?.headers?.find(header => header.name === 'Authorization')?.value
+        if (authorization === undefined) throw new Error('session MCP token expected')
+        return authorization.slice('Bearer '.length)
+      }
+      const firstToken = tokenOf(0)
+      const secondToken = tokenOf(1)
+      expect(firstToken).not.toBe(secondToken)
+
+      const consume = (sessionId: string, label: string): Promise<void> => (async () => {
+        for await (const _event of backend.prompt(sessionId, { promptId: `prompt-${label}`, text: 'coordinate' }, {
+          signal: new AbortController().signal,
+          requestTool: async () => `tool:${label}`,
+        })) { /* consume */ }
+      })()
+      const firstRun = consume(first.sessionId, 'a')
+      const secondRun = consume(second.sessionId, 'b')
+      while (child.activePrompts.size < 2) await new Promise(resolve => setTimeout(resolve, 0))
+      expect(child.maxConcurrentPrompts).toBe(2)
+      const duplicate = backend.prompt(first.sessionId, { promptId: 'duplicate', text: 'duplicate' }, {
+        signal: new AbortController().signal,
+        requestTool: async () => undefined,
+      })
+      await expect(duplicate.next()).rejects.toMatchObject({ code: 'conflict' })
+      await expect(backend.callTeamTool(firstToken, 'team_context', {})).resolves.toBe('tool:a')
+      await expect(backend.callTeamTool(secondToken, 'team_context', {})).resolves.toBe('tool:b')
+      await expect(backend.callTeamTool('invalid-token', 'team_context', {})).rejects.toMatchObject({ code: 'forbidden' })
+      child.finishAll()
+      await Promise.all([firstRun, secondRun])
+      await expect(backend.callTeamTool(firstToken, 'team_context', {})).rejects.toMatchObject({ code: 'conflict' })
+    } finally {
+      await backend.close()
+    }
+  })
+
 })

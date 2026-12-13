@@ -1,9 +1,14 @@
 /** SQLite schema migrations for the SHE control-plane store. */
 
+import type { DatabaseSync } from 'node:sqlite'
+
 export interface SqliteMigration {
   readonly version: number
   readonly name: string
+  /** Plain SQL migration. May be empty when `apply` performs the work. */
   readonly sql: string
+  /** Optional TypeScript migration for conditional schema repair. */
+  readonly apply?: (db: DatabaseSync) => void
 }
 
 export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
@@ -623,6 +628,106 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
   },
   {
     version: 20,
+    name: 'conversation routes',
+    sql: `
+      CREATE TABLE IF NOT EXISTS conversation_routes (
+        connector_id TEXT NOT NULL DEFAULT '',
+        conversation_key TEXT NOT NULL,
+        topic_id TEXT NOT NULL,
+        active_agent_id TEXT NOT NULL,
+        active_agent_session_id TEXT,
+        selected_by_kind TEXT NOT NULL,
+        selected_by_id TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (connector_id, conversation_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_conversation_routes_topic
+        ON conversation_routes(topic_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_conversation_routes_agent
+        ON conversation_routes(active_agent_id, updated_at);
+
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_routes_topic_insert
+      BEFORE INSERT ON conversation_routes
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'conversation_routes.topic_id references missing topic'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_routes_topic_update
+      BEFORE UPDATE OF topic_id ON conversation_routes
+      WHEN NOT EXISTS (SELECT 1 FROM topics WHERE id = NEW.topic_id)
+      BEGIN SELECT RAISE(ABORT, 'conversation_routes.topic_id references missing topic'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_routes_session_insert
+      BEFORE INSERT ON conversation_routes
+      WHEN NEW.active_agent_session_id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM agent_sessions
+          WHERE id = NEW.active_agent_session_id
+            AND topic_id = NEW.topic_id
+            AND agent_id = NEW.active_agent_id
+        )
+      BEGIN SELECT RAISE(ABORT, 'conversation_routes.active_agent_session_id references invalid agent session'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_conversation_routes_session_update
+      BEFORE UPDATE OF active_agent_session_id, active_agent_id, topic_id ON conversation_routes
+      WHEN NEW.active_agent_session_id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM agent_sessions
+          WHERE id = NEW.active_agent_session_id
+            AND topic_id = NEW.topic_id
+            AND agent_id = NEW.active_agent_id
+        )
+      BEGIN SELECT RAISE(ABORT, 'conversation_routes.active_agent_session_id references invalid agent session'); END;
+    `,
+  },
+  {
+    version: 21,
+    name: 'team lead grants and task tree coordination',
+    sql: `
+      ALTER TABLE tasks ADD COLUMN root_task_id TEXT;
+      ALTER TABLE tasks ADD COLUMN coordinator_agent_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_tasks_root_task
+        ON tasks(root_task_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_tasks_coordinator
+        ON tasks(coordinator_agent_id, status);
+
+      CREATE TABLE IF NOT EXISTS team_lead_grants (
+        id TEXT PRIMARY KEY,
+        schema INTEGER NOT NULL,
+        scope_kind TEXT NOT NULL,
+        conversation_key TEXT,
+        team_group_id TEXT,
+        root_task_id TEXT,
+        leader_agent_id TEXT NOT NULL,
+        permissions_json TEXT NOT NULL,
+        max_delegation_depth INTEGER NOT NULL,
+        max_fanout INTEGER NOT NULL,
+        expires_at INTEGER,
+        created_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        revoked_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_team_lead_grants_team
+        ON team_lead_grants(team_group_id, leader_agent_id, revoked_at, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_team_lead_grants_task
+        ON team_lead_grants(root_task_id, leader_agent_id, revoked_at, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_team_lead_grants_conversation
+        ON team_lead_grants(conversation_key, leader_agent_id, revoked_at, expires_at);
+
+      CREATE TRIGGER IF NOT EXISTS trg_team_lead_grants_team_insert
+      BEFORE INSERT ON team_lead_grants
+      WHEN NEW.scope_kind = 'team'
+        AND NOT EXISTS (SELECT 1 FROM agent_groups WHERE id = NEW.team_group_id)
+      BEGIN SELECT RAISE(ABORT, 'team_lead_grants.team_group_id references missing agent group'); END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_team_lead_grants_task_insert
+      BEFORE INSERT ON team_lead_grants
+      WHEN NEW.scope_kind = 'task'
+        AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = NEW.root_task_id)
+      BEGIN SELECT RAISE(ABORT, 'team_lead_grants.root_task_id references missing task'); END;
+    `,
+  },
+  {
+    version: 22,
     name: 'task proposals work tasks and execution grants',
     sql: `
       CREATE TABLE IF NOT EXISTS task_proposals (
@@ -687,7 +792,7 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     `,
   },
   {
-    version: 21,
+    version: 23,
     name: 'agent runs',
     sql: `
       CREATE TABLE IF NOT EXISTS agent_runs (
@@ -707,47 +812,91 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     `,
   },
   {
-    version: 22,
-    name: 'she-owned conversation entry routes',
-    sql: `
-      CREATE TABLE IF NOT EXISTS conversation_routes (
-        id TEXT PRIMARY KEY,
-        connector_id TEXT NOT NULL,
-        platform_user_id TEXT NOT NULL,
-        conversation_id TEXT NOT NULL,
-        entry_agent_id TEXT NOT NULL,
-        mode TEXT NOT NULL,
-        topic_id TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        UNIQUE(connector_id, platform_user_id, conversation_id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_conversation_routes_connector
-        ON conversation_routes(connector_id, updated_at);
-      CREATE INDEX IF NOT EXISTS idx_conversation_routes_agent
-        ON conversation_routes(entry_agent_id, updated_at);
-    `,
-  },
-  {
-    version: 23,
-    name: 'owner-managed user agent access grants',
-    sql: `
-      CREATE TABLE IF NOT EXISTS user_agent_grants (
-        id TEXT PRIMARY KEY,
-        principal_id TEXT NOT NULL,
-        agent_id TEXT NOT NULL,
-        connector_id TEXT,
-        enabled INTEGER NOT NULL,
-        expires_at INTEGER,
-        revoked_at INTEGER,
-        data_json TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_user_agent_grants_principal
-        ON user_agent_grants(principal_id, enabled, updated_at);
-      CREATE INDEX IF NOT EXISTS idx_user_agent_grants_agent
-        ON user_agent_grants(agent_id, enabled, updated_at);
-    `,
+    version: 24,
+    name: 'repair entry routes and user agent grants after migration-version collision',
+    sql: '',
+    apply: (db) => {
+      // Installed dev builds from different integration lines have both used
+      // schema_migrations versions 22/23. Repair based on the actual table shape
+      // instead of trusting those version numbers.
+      const tableExists = (name: string) => db.prepare(
+        "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?",
+      ).get(name) !== undefined
+      const columns = (name: string) => new Set(
+        (db.prepare(`PRAGMA table_info(${name})`).all() as unknown as Array<{ name: string }>).map(row => row.name),
+      )
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS conversation_entry_routes (
+          id TEXT PRIMARY KEY,
+          connector_id TEXT NOT NULL,
+          platform_user_id TEXT NOT NULL,
+          conversation_id TEXT NOT NULL,
+          entry_agent_id TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          topic_id TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          UNIQUE(connector_id, platform_user_id, conversation_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_conversation_entry_routes_connector
+          ON conversation_entry_routes(connector_id, updated_at);
+        CREATE INDEX IF NOT EXISTS idx_conversation_entry_routes_agent
+          ON conversation_entry_routes(entry_agent_id, updated_at);
+        CREATE TABLE IF NOT EXISTS user_agent_grants (
+          id TEXT PRIMARY KEY,
+          principal_id TEXT NOT NULL,
+          agent_id TEXT NOT NULL,
+          connector_id TEXT,
+          enabled INTEGER NOT NULL,
+          expires_at INTEGER,
+          revoked_at INTEGER,
+          data_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_user_agent_grants_principal
+          ON user_agent_grants(principal_id, enabled, updated_at);
+        CREATE INDEX IF NOT EXISTS idx_user_agent_grants_agent
+          ON user_agent_grants(agent_id, enabled, updated_at);
+      `)
+
+      if (tableExists('conversation_routes')) {
+        const routeColumns = columns('conversation_routes')
+        if (routeColumns.has('platform_user_id') && routeColumns.has('entry_agent_id')) {
+          // A dev build from the approval line stored entry routes under the
+          // legacy table name. Preserve those rows, then restore the legacy
+          // table expected by ConversationRouteService.
+          db.exec(`
+            INSERT OR IGNORE INTO conversation_entry_routes (
+              id, connector_id, platform_user_id, conversation_id, entry_agent_id,
+              mode, topic_id, created_at, updated_at
+            )
+            SELECT id, connector_id, platform_user_id, conversation_id, entry_agent_id,
+                   mode, topic_id, created_at, updated_at
+            FROM conversation_routes;
+            DROP TABLE conversation_routes;
+          `)
+        }
+      }
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS conversation_routes (
+          connector_id TEXT NOT NULL DEFAULT '',
+          conversation_key TEXT NOT NULL,
+          topic_id TEXT NOT NULL,
+          active_agent_id TEXT NOT NULL,
+          active_agent_session_id TEXT,
+          selected_by_kind TEXT NOT NULL,
+          selected_by_id TEXT,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (connector_id, conversation_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_conversation_routes_topic
+          ON conversation_routes(topic_id, updated_at);
+        CREATE INDEX IF NOT EXISTS idx_conversation_routes_agent
+          ON conversation_routes(active_agent_id, updated_at);
+      `)
+    },
   },
 ]

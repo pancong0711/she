@@ -1,5 +1,7 @@
 # 实现：Connector 专属 Secretary Agent 绑定
 
+> 兼容说明（2026-12-09）：本文记录固定 Connector→Secretary 的旧实现。当前主线已改为 Connector→Group→ConversationRoute→active Agent；旧 Secretary 通过迁移成为 initial TeamLeadGrant。见 `docs/CONVERSATION-ROUTING.md`、`docs/FLAT-TEAM-COMPATIBILITY.md`。
+
 > 日期：2026-12-03
 > 状态：第一版已实现，待真机验证
 > 关联：`docs/20261203-需求-SHE-Connector与Secretary绑定模型.md`

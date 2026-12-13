@@ -1,5 +1,7 @@
 # Qoder bridge 边界与小型 A2A 团队 MVP
 
+> 兼容说明（2026-12-09）：MCP host-mediated 边界不变；角色授权已从全局 Secretary 迁移到 Task coordinator/TeamLeadGrant。见 `docs/FLAT-TEAM-DYNAMIC-COORDINATOR.md`。
+
 > 日期：2026-12-06 ｜ 状态：MVP-0 方案与首期实现记录
 > 范围：1 个 Secretary + 2~3 个 Worker 的 TeamGroup 内部通信
 > 关联：

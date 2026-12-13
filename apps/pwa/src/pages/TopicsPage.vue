@@ -395,7 +395,8 @@ watch(() => props.initialTopicId, topicId => {
       </div>
 
       <p v-if="topics.length === 0 && !createOpen" class="muted">还没有 Topic。点击右上角“新建 Topic”开始。</p>
-      <table v-else-if="topics.length > 0">
+      <div v-else-if="topics.length > 0" class="support-table-wrap">
+        <table>
         <thead><tr><th>Topic</th><th>Workspace</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
         <tbody>
           <tr v-for="topic in topics" :key="topic.id">
@@ -410,7 +411,8 @@ watch(() => props.initialTopicId, topicId => {
             <td>{{ relativeTime(topic.updatedAt) }}</td>
           </tr>
         </tbody>
-      </table>
+        </table>
+      </div>
 
       <p v-if="selectedError" class="error-text">{{ selectedError }}</p>
       <div v-if="selected" class="topic-detail">

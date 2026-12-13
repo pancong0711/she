@@ -105,6 +105,8 @@ export interface Feishu4dshConnectorStatus {
   readonly targetVersion: string
   readonly sheClientVersion?: string | null
   readonly sheClientTargetVersion?: string
+  readonly sheProtocolVersion?: string | null
+  readonly sheProtocolTargetVersion?: string
   readonly detail?: string
   readonly dingtalkInstalled?: boolean
   readonly dingtalkVersion?: string | null

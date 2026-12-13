@@ -49,7 +49,7 @@ describe('connector agent routing', () => {
   it('fails closed when a connector is unbound, disabled or points at an unavailable agent', async () => {
     const unbound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', capabilities: [], enabled: true, updatedAt: 1 }])
     await expect(resolveConnectorAgentRoute(unbound, 'feishu-owner', () => undefined))
-      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/not bound/) })
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/no default Agent/) })
 
     const disabled = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-a', capabilities: [], enabled: false, updatedAt: 1 }])
     await expect(resolveConnectorAgentRoute(disabled, 'feishu-owner', () => agent('agent-a')))
@@ -111,5 +111,24 @@ describe('connector agent routing', () => {
     const bound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-worker', capabilities: [], enabled: true, updatedAt: 1 }])
     await expect(resolveConnectorAgentRoute(bound, 'feishu-owner', () => agent('agent-worker', { agentRole: 'worker' })))
       .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/Secretary Agent/) })
+  })
+
+  it('accepts an enabled entry-capable Agent as the connector default and exposes the Group', async () => {
+    const bound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', groupId: 'team-owner', defaultAgentId: 'agent-worker', capabilities: [], enabled: true, updatedAt: 1 }])
+    await expect(resolveConnectorAgentRoute(bound, 'feishu-owner', () => agent('agent-worker', {
+      agentRole: 'worker',
+      capabilityProfile: {
+        canExecute: true,
+        canBeEntry: true,
+        canCoordinate: false,
+        teamTools: 'none',
+        source: 'probe',
+      },
+    }))).resolves.toEqual({
+      agentId: 'agent-worker',
+      connectorId: 'feishu-owner',
+      groupId: 'team-owner',
+      routeId: 'connector:feishu-owner',
+    })
   })
 })

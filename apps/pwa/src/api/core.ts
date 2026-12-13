@@ -3,12 +3,17 @@
 import type {
   AddAgentGroupMemberRequest,
   AgentDiagnosticsView,
+  AgentModelCatalogView,
+  AgentModelRef,
+  GroupAgentModelUpdateRequest,
+  GroupAgentModelUpdateResultView,
   AgentGroupAuditEventView,
   AgentGroupMemberView,
   AgentGroupView,
   ArchiveAgentGroupRequest,
   CreateAgentGroupRequest,
   AgentInstanceView,
+  AgentWorkView,
   AgentRuntimeStatus,
   AgentSessionView,
   ArtifactListItem,
@@ -20,6 +25,9 @@ import type {
   CreateScheduleRequest,
   CreateTopicRequest,
   CreateTeamFederationLinkRequest,
+  CreateTeamLeadGrantRequest,
+  TeamLeadGrantView,
+  RevokeTeamLeadGrantRequest,
   GatewayHealth,
   GatewaySnapshot,
   GatewayTaskSnapshot,
@@ -203,6 +211,22 @@ export async function loadAgentDiagnostics(agentId: string, signal?: AbortSignal
   return await getResult<AgentDiagnosticsView>(`/v1/agents/${encodeURIComponent(agentId)}/diagnostics`, signal)
 }
 
+export async function loadAgentModels(agentId: string, signal?: AbortSignal): Promise<AgentModelCatalogView> {
+  return await getResult<AgentModelCatalogView>(`/v1/agents/${encodeURIComponent(agentId)}/models`, signal)
+}
+
+export async function setAgentModel(agentId: string, model: AgentModelRef | null): Promise<AgentModelCatalogView> {
+  return await mutateResult<AgentModelCatalogView>('PATCH', `/v1/agents/${encodeURIComponent(agentId)}/model`, { model })
+}
+
+export async function loadGroupAgentModels(groupId: string, signal?: AbortSignal): Promise<readonly AgentModelCatalogView[]> {
+  return await getResult<readonly AgentModelCatalogView[]>(`/v1/agent-groups/${encodeURIComponent(groupId)}/agents/models`, signal)
+}
+
+export async function setGroupAgentModels(groupId: string, input: GroupAgentModelUpdateRequest): Promise<GroupAgentModelUpdateResultView> {
+  return await mutateResult<GroupAgentModelUpdateResultView>('PATCH', `/v1/agent-groups/${encodeURIComponent(groupId)}/agents/model`, input)
+}
+
 export async function loadSessionTranscript(sessionId: string, limit = 200, signal?: AbortSignal): Promise<SessionTranscriptView> {
   return await getResult<SessionTranscriptView>(`/v1/sessions/${encodeURIComponent(sessionId)}/messages?limit=${String(limit)}`, signal)
 }
@@ -288,6 +312,14 @@ export async function sendCoordination(input: SendCoordinationRequest): Promise<
   return await mutateResult<SendCoordinationResult>('POST', '/v1/coordinations', input)
 }
 
+export async function loadAgentWork(agentId: string, signal?: AbortSignal): Promise<AgentWorkView> {
+  return await getResult<AgentWorkView>(`/v1/agents/${encodeURIComponent(agentId)}/work`, signal)
+}
+
+export async function loadAgentTasks(agentId: string, limit = 200, signal?: AbortSignal): Promise<readonly GatewayTaskSnapshot[]> {
+  return await getResult<readonly GatewayTaskSnapshot[]>(`/v1/agents/${encodeURIComponent(agentId)}/tasks?limit=${String(limit)}`, signal)
+}
+
 export async function loadAgentGroups(signal?: AbortSignal): Promise<readonly AgentGroupView[]> {
   return await getResult<readonly AgentGroupView[]>('/v1/agent-groups', signal)
 }
@@ -333,6 +365,24 @@ export async function loadTeamFederationLinks(
   if (query.sourceGroupId !== undefined) params.set('sourceGroupId', query.sourceGroupId)
   if (query.targetGroupId !== undefined) params.set('targetGroupId', query.targetGroupId)
   return await getResult<readonly TeamFederationLinkView[]>(`/v1/team-federation-links${params.size === 0 ? '' : `?${params.toString()}`}`, signal)
+}
+
+export async function loadTeamLeadGrants(
+  query: { readonly teamGroupId?: string; readonly rootTaskId?: string } = {},
+  signal?: AbortSignal,
+): Promise<readonly TeamLeadGrantView[]> {
+  const params = new URLSearchParams()
+  if (query.teamGroupId !== undefined) params.set('teamGroupId', query.teamGroupId)
+  if (query.rootTaskId !== undefined) params.set('rootTaskId', query.rootTaskId)
+  return await getResult<readonly TeamLeadGrantView[]>(`/v1/team-lead-grants${params.size === 0 ? '' : `?${params.toString()}`}`, signal)
+}
+
+export async function createTeamLeadGrant(input: CreateTeamLeadGrantRequest): Promise<TeamLeadGrantView> {
+  return await mutateResult<TeamLeadGrantView>('POST', '/v1/team-lead-grants', input)
+}
+
+export async function revokeTeamLeadGrant(grantId: string, input: RevokeTeamLeadGrantRequest = {}): Promise<TeamLeadGrantView> {
+  return await mutateResult<TeamLeadGrantView>('POST', `/v1/team-lead-grants/${encodeURIComponent(grantId)}/revoke`, input)
 }
 
 export async function createTeamFederationLink(input: CreateTeamFederationLinkRequest): Promise<TeamFederationLinkView> {

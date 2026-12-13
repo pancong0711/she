@@ -7,6 +7,7 @@ import type {
   TaskDetailView,
 } from './management.js'
 import type { GatewayTaskSnapshot } from './gateway.js'
+import type { GroupBackupJobView, GroupBackupPreviewView, GroupRestoreView } from './backup.js'
 
 export type TeamToolName =
   | 'team_context'
@@ -20,6 +21,11 @@ export type TeamToolName =
   | 'team_read_result'
   | 'team_cancel_child_task'
   | 'team_send_federated_message'
+  | 'team_backup_preview'
+  | 'team_backup_run'
+  | 'team_backup_status'
+  | 'team_backup_list'
+  | 'team_restore_request'
   | 'team_list_pending_approvals'
   | 'team_decide_permission'
 
@@ -184,6 +190,39 @@ export interface TeamToolSendFederatedMessageResult {
   readonly message: CommunicationMessageView
 }
 
+
+export interface TeamToolBackupPreviewInput {
+  readonly teamId?: string
+}
+
+export interface TeamToolBackupRunInput {
+  readonly teamId?: string
+  readonly previewId: string
+  readonly scopeDigest: string
+}
+
+export interface TeamToolBackupJobInput {
+  readonly teamId?: string
+  readonly jobId: string
+}
+
+export interface TeamToolBackupListInput {
+  readonly teamId?: string
+}
+
+export type TeamToolBackupPreviewResult = GroupBackupPreviewView
+export type TeamToolBackupRunResult = GroupBackupJobView
+export type TeamToolBackupJobResult = GroupBackupJobView
+export type TeamToolBackupListResult = readonly GroupBackupJobView[]
+
+
+export interface TeamToolRestoreRequestInput {
+  readonly teamId?: string
+  readonly snapshotId: string
+  readonly mode?: 'download-only' | 'restore-to-new-path'
+}
+
+export type TeamToolRestoreRequestResult = GroupRestoreView
 
 export interface TeamToolListPendingApprovalsInput {
   readonly teamId: string

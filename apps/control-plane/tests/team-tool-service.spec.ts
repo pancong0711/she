@@ -11,19 +11,21 @@ import {
   InMemoryTaskRepository,
   InMemoryTaskRequestStore,
   InMemoryTeamFederationLinkRepository,
+  InMemoryTeamLeadGrantRepository,
   InMemoryTopicRepository,
   SequentialIdGenerator,
   TaskService,
   TopicManagementService,
   approvalRecordToView,
 } from '@she/control'
-import type { AgentInstanceView, TeamToolActorContext } from '@she/protocol'
+import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, TeamToolActorContext } from '@she/protocol'
 import { PERMISSION_APPROVAL_FIXTURE } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
 import { FederationService } from '../src/federation-service.js'
 import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
 import { TeamToolService } from '../src/team-tool-service.js'
+import { TeamLeadGrantService } from '../src/team-lead-grant-service.js'
 
 const secretary: AgentInstanceView = {
   id: 'secretary-a', displayName: 'Secretary A', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
@@ -60,11 +62,15 @@ function actor(
   }
 }
 
-async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly maxTextBytes?: number; readonly maxWorkers?: number }) {
+async function setup(
+  limits?: { readonly maxMessagesPerMinute?: number; readonly maxTextBytes?: number; readonly maxWorkers?: number },
+  groupBackup?: import('../src/team-tool-service.js').TeamToolGroupBackupHandlers,
+) {
   const groups = new InMemoryAgentGroupRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const communications = new InMemoryCommunicationRepository()
   const federationLinks = new InMemoryTeamFederationLinkRepository()
+  const teamLeadGrants = new InMemoryTeamLeadGrantRepository()
   const events = new InMemoryEventStore()
   const ids = new SequentialIdGenerator()
   const topics = new InMemoryTopicRepository()
@@ -102,6 +108,19 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     events,
     getAgent: async agentId => agents.get(agentId),
   })
+  const teamLeadGrantService = new TeamLeadGrantService({
+    grants: teamLeadGrants,
+    groups,
+    tasks,
+    getAgent: async agentId => agents.get(agentId),
+    clock: { now: () => now },
+    ids,
+    events,
+  })
+  await teamLeadGrantService.create({
+    scope: { kind: 'team', teamGroupId: 'team-alpha' },
+    leaderAgentId: secretary.id,
+  }, 'owner')
   const federation = new FederationService({
     clock: { now: () => now },
     ids,
@@ -111,6 +130,7 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     communications,
     events,
     getAgent: async agentId => agents.get(agentId),
+    teamLeadGrants: teamLeadGrantService,
   })
   const commands = new TaskService({ clock: { now: () => now }, ids, topics, tasks, artifacts, requests, events })
   const topicManagement = new TopicManagementService({
@@ -159,6 +179,7 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
     tasks,
     taskSubmission,
     taskLifecycle,
+    teamLeadGrants: teamLeadGrantService,
     events,
     getAgent: async agentId => agents.get(agentId),
     approvals,
@@ -178,9 +199,11 @@ async function setup(limits?: { readonly maxMessagesPerMinute?: number; readonly
       return approvalRecordToView(result.record)
     },
     ...(limits === undefined ? {} : { limits }),
+    ...(groupBackup === undefined ? {} : { groupBackup }),
   })
   return {
-    service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics, approvals, approvalGrants,
+    service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics,
+    teamLeadGrantService, approvals, approvalGrants,
     repliedPermission: () => repliedPermission,
     advance: (ms: number) => { now += ms },
   }
@@ -445,7 +468,7 @@ describe('TeamToolService', () => {
   })
 
   it('supports Secretary federation send and automatic federated reply routing', async () => {
-    const { service, groups, sessions, topics, federation } = await setup()
+    const { service, groups, sessions, topics, federation, teamLeadGrantService } = await setup()
     await topics.save({
       id: 'topic-beta', conversationKey: 'pwa:team-beta', displayNo: '2', title: 'Team Beta',
       workspaceKey: 'workspace', status: 'active', activeTaskId: null,
@@ -457,6 +480,10 @@ describe('TeamToolService', () => {
       createdBy: 'owner', createdAt: 2_000, updatedAt: 2_000,
     })
     await groups.saveMember({ groupId: 'team-beta', agentId: secretaryB.id, enabled: true, addedBy: 'owner', addedAt: 2_000 })
+    await teamLeadGrantService.create({
+      scope: { kind: 'team', teamGroupId: 'team-beta' },
+      leaderAgentId: secretaryB.id,
+    }, 'owner')
     await sessions.save({
       id: `session-${secretaryB.id}`, topicId: 'topic-beta', agentId: secretaryB.id, adapterId: 'fake',
       workspaceKey: 'workspace', externalSessionId: `external-${secretaryB.id}`, state: 'idle', createdAt: 2_000, updatedAt: 2_000,
@@ -498,6 +525,68 @@ describe('TeamToolService', () => {
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 
+  it('lets a task-tree coordinator delegate even when the Agent has no legacy secretary role', async () => {
+    const { service, tasks, taskSubmission } = await setup()
+    const root = await taskSubmission.submit({
+      request: 'worker-led root task',
+      topicId: 'topic-alpha',
+      agentId: workerA.id,
+      sessionMode: 'new',
+    })
+    const rootTask = await tasks.get(root.task.taskId)
+    await tasks.save({ ...rootTask!, teamGroupId: 'team-alpha' })
+    const saved = await tasks.get(root.task.taskId)
+    expect(saved).toMatchObject({
+      agentId: workerA.id,
+      coordinatorAgentId: workerA.id,
+      rootTaskId: root.task.taskId,
+      teamGroupId: 'team-alpha',
+    })
+    const delegated = await service.execute('team_delegate_task', actor(workerA.id, 'tool-dynamic-lead', {
+      taskId: root.task.taskId,
+      topicId: 'topic-alpha',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerB.id,
+      request: 'execute child task',
+    }) as { task: { taskId: string; agentId?: string; rootTaskId?: string; coordinatorAgentId?: string } }
+    expect(delegated.task).toMatchObject({
+      agentId: workerB.id,
+      rootTaskId: root.task.taskId,
+      coordinatorAgentId: workerA.id,
+    })
+  })
+
+  it('derives coordinator from legacy task.agentId when task-tree fields are absent', async () => {
+    const { service, tasks, taskSubmission } = await setup()
+    const root = await taskSubmission.submit({
+      request: 'legacy root task',
+      topicId: 'topic-alpha',
+      agentId: workerA.id,
+      sessionMode: 'new',
+    })
+    const legacy = await tasks.get(root.task.taskId)
+    await tasks.save({
+      ...legacy!,
+      teamGroupId: 'team-alpha',
+      rootTaskId: undefined,
+      coordinatorAgentId: undefined,
+    })
+    const delegated = await service.execute('team_delegate_task', actor(workerA.id, 'tool-legacy-coordinator', {
+      taskId: root.task.taskId,
+      topicId: 'topic-alpha',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerB.id,
+      request: 'legacy delegated child',
+    }) as { task: { agentId?: string; rootTaskId?: string; coordinatorAgentId?: string } }
+    expect(delegated.task).toMatchObject({
+      agentId: workerB.id,
+      rootTaskId: root.task.taskId,
+      coordinatorAgentId: workerA.id,
+    })
+  })
+
   it('audits successful and failed tool calls without message bodies', async () => {
     const { service, events } = await setup()
     await service.execute('team_context', actor(secretary.id, 'tool-audit-ok'), {})
@@ -507,6 +596,62 @@ describe('TeamToolService', () => {
     expect(rows.map(item => item.event.type)).toEqual(expect.arrayContaining(['team_tool.invoked', 'team_tool.failed']))
     expect(JSON.stringify(rows.map(item => item.event.payload))).not.toContain('Only for Worker B.')
   })
+  it('delegates group backup tools to the shared backup handlers', async () => {
+    const preview: GroupBackupPreviewView = {
+      previewId: 'preview-1', schema: 1, groupId: 'team-alpha', generatedAt: 1_000,
+      sources: [], fileCount: 0, totalBytes: 0, warnings: [], scopeDigest: 'a'.repeat(64),
+    }
+    const job: GroupBackupJobView = {
+      id: 'job-1', schema: 1, groupId: 'team-alpha',
+      requestedBy: { kind: 'agent', id: secretary.id, channel: 'agent' },
+      mode: 'full', state: 'queued',
+      progress: { filesTotal: 0, filesDone: 0, bytesTotal: 0, bytesUploaded: 0 },
+      createdAt: 1_000,
+    }
+    const calls: string[] = []
+    const { service } = await setup(undefined, {
+      async preview(groupId, actor) {
+        calls.push(`preview:${groupId}:${actor.id}`)
+        return preview
+      },
+      async start(groupId, input, actor) {
+        calls.push(`start:${groupId}:${input.previewId}:${actor.id}`)
+        return job
+      },
+      async list(groupId) {
+        calls.push(`list:${groupId}`)
+        return [job]
+      },
+      async get(groupId, jobId) {
+        calls.push(`get:${groupId}:${jobId}`)
+        return job
+      },
+      async requestRestore(groupId, input, actor) {
+        calls.push(`restore:${groupId}:${input.snapshotId}:${actor.id}`)
+        return {
+          id: 'restore-1', schema: 1, groupId, snapshotId: input.snapshotId,
+          requestedBy: { kind: 'agent', id: actor.id, channel: 'agent' },
+          mode: input.mode ?? 'restore-to-new-path', state: 'pending_approval', createdAt: 1_000, updatedAt: 1_000,
+        }
+      },
+    })
+    expect(await service.execute('team_backup_preview', actor(secretary.id, 'tool-backup-preview'), { teamId: 'team-alpha' })).toEqual(preview)
+    expect(await service.execute('team_backup_run', actor(secretary.id, 'tool-backup-run'), {
+      teamId: 'team-alpha', previewId: 'preview-1', scopeDigest: 'a'.repeat(64),
+    })).toEqual(job)
+    expect(await service.execute('team_backup_list', actor(secretary.id, 'tool-backup-list'), { teamId: 'team-alpha' })).toEqual([job])
+    expect(await service.execute('team_backup_status', actor(secretary.id, 'tool-backup-status'), { teamId: 'team-alpha', jobId: 'job-1' })).toEqual(job)
+    expect(await service.execute('team_restore_request', actor(secretary.id, 'tool-restore-request'), { teamId: 'team-alpha', snapshotId: 'snap-1' })).toMatchObject({ state: 'pending_approval', snapshotId: 'snap-1' })
+    expect(calls).toEqual([
+      `preview:team-alpha:${secretary.id}`,
+      `start:team-alpha:preview-1:${secretary.id}`,
+      'list:team-alpha',
+      'get:team-alpha:job-1',
+      `restore:team-alpha:snap-1:${secretary.id}`,
+    ])
+    await expect(service.execute('team_backup_preview', actor(workerA.id, 'tool-backup-worker'), { teamId: 'team-alpha' })).rejects.toThrow('only the current leader/secretary')
+  })
+
 })
 
 

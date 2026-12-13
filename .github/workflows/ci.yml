@@ -34,6 +34,12 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      - name: Release hygiene
+        run: pnpm security:check
+
+      - name: Version consistency
+        run: pnpm release:check-versions
+
       - name: Typecheck
         run: pnpm typecheck
 
@@ -73,6 +79,21 @@ jobs:
 
       - name: Build PWA
         run: pnpm pwa:build
+
+      - name: PWA layout smoke
+        run: pnpm e2e:pwa-layout
+        env:
+          SHE_PWA_MOCK_API: '1'
+          SHE_PWA_SCREENSHOT_DIR: ${{ runner.temp }}/she-pwa-screenshots
+
+      - name: Upload PWA layout screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pwa-layout-screenshots-node-${{ matrix.node }}
+          path: ${{ runner.temp }}/she-pwa-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Pack public packages
         run: pnpm pack:public

@@ -5,10 +5,13 @@ import {
   InMemoryCommunicationRepository,
   InMemoryEventStore,
   InMemoryTeamFederationLinkRepository,
+  InMemoryTeamLeadGrantRepository,
+  InMemoryTaskRepository,
   SequentialIdGenerator,
 } from '@she/control'
 import type { AgentInstanceView } from '@she/protocol'
 import { FederationService } from '../src/federation-service.js'
+import { TeamLeadGrantService } from '../src/team-lead-grant-service.js'
 
 const secretaryA: AgentInstanceView = {
   id: 'secretary-a', displayName: 'Secretary A', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
@@ -26,6 +29,7 @@ const workerA: AgentInstanceView = {
 async function setup() {
   const groups = new InMemoryAgentGroupRepository()
   const links = new InMemoryTeamFederationLinkRepository()
+  const teamLeadGrants = new InMemoryTeamLeadGrantRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const communications = new InMemoryCommunicationRepository()
   const events = new InMemoryEventStore()
@@ -54,6 +58,18 @@ async function setup() {
       })
     }
   }
+  const taskRepository = new InMemoryTaskRepository()
+  const teamLeadGrantService = new TeamLeadGrantService({
+    grants: teamLeadGrants,
+    groups,
+    tasks: taskRepository,
+    getAgent: async agentId => agents.get(agentId),
+    clock: { now: () => now },
+    ids,
+    events,
+  })
+  await teamLeadGrantService.create({ scope: { kind: 'team', teamGroupId: 'team-a' }, leaderAgentId: secretaryA.id }, 'owner')
+  await teamLeadGrantService.create({ scope: { kind: 'team', teamGroupId: 'team-b' }, leaderAgentId: secretaryB.id }, 'owner')
   const service = new FederationService({
     clock: { now: () => now },
     ids,
@@ -63,6 +79,7 @@ async function setup() {
     communications,
     events,
     getAgent: async agentId => agents.get(agentId),
+    teamLeadGrants: teamLeadGrantService,
   })
   return { service, groups, links, sessions, communications, events, advance: (ms: number) => { now += ms } }
 }

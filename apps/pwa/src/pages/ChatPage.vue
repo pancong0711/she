@@ -30,6 +30,8 @@ import {
   subscribeGatewayEvents,
 } from '../api'
 import { extractAgentReportText, pickPreferredAgentSession, renderIntentText } from '../chat'
+import { sessionStyle, type ChatMessage } from '../chat-message'
+import ChatMessageItem from '../components/ChatMessageItem.vue'
 import { formatBytes, relativeTime } from '../format'
 import PermissionApprovalCard from '../components/PermissionApprovalCard.vue'
 import AgentModelSelector from '../components/AgentModelSelector.vue'
@@ -49,26 +51,6 @@ const emit = defineEmits<{
   topicChanged: [topicId: string]
   sessionChanged: [sessionId: string | undefined]
 }>()
-
-interface ChatMessage {
-  readonly id: string
-  readonly role: 'user' | 'assistant' | 'system' | 'tool' | 'interaction' | 'approval'
-  text: string
-  readonly at: number
-  taskId?: string
-  status?: 'running' | 'completed' | 'failed' | 'interrupted'
-  interaction?: {
-    readonly interactionId: string
-    readonly title: string
-    readonly body?: string
-    readonly fields: readonly import('../api').AgentInteractionField[]
-    resolved?: boolean
-  }
-  answers?: Record<string, string>
-  replyBusy?: boolean
-  approval?: AnyApprovalView
-  approvalBusy?: boolean
-}
 
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const agentRegistryError = ref('')
@@ -156,16 +138,6 @@ function onMessagesScroll(): void {
   showJumpToLatest.value = distance >= 80
 }
 
-function sessionHue(sessionId: string): number {
-  let hash = 0
-  for (const character of sessionId) hash = (hash * 31 + character.charCodeAt(0)) % 360
-  return hash
-}
-
-function sessionStyle(sessionId: string): Record<string, string> {
-  return { '--session-hue': String(sessionHue(sessionId)) }
-}
-
 function sessionLabel(session: AgentSessionView): string {
   return `${session.agentId.split(':').slice(-1)[0] ?? session.agentId} · ${session.state}`
 }
@@ -219,7 +191,6 @@ async function loadTranscript(sessionId: string): Promise<void> {
         at: message.at,
         ...(message.taskId === undefined ? {} : { taskId: message.taskId }),
         ...(message.status === undefined ? {} : { status: message.status }),
-        ...(message.role === 'interaction' ? { answers: {} } : {}),
       }
       if (message.interaction !== undefined) {
         mapped.interaction = { ...message.interaction }
@@ -546,7 +517,6 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
           ...(taskEvent.body === undefined ? {} : { body: taskEvent.body }),
           fields: taskEvent.fields,
         },
-        answers: {},
       })
     }
     return
@@ -581,17 +551,8 @@ function handleGatewayEvent(event: GatewayServerEvent): void {
   }
 }
 
-async function replyInteraction(message: ChatMessage): Promise<void> {
+async function replyInteraction(message: ChatMessage, answer: Readonly<Record<string, string>>): Promise<void> {
   if (message.interaction === undefined || message.replyBusy === true || selectedSessionId.value === '') return
-  const answer: Record<string, string> = {}
-  for (const field of message.interaction.fields) {
-    const value = message.answers?.[field.key]?.trim() ?? ''
-    if (field.required === true && value === '') {
-      error.value = `请回答：${field.title}`
-      return
-    }
-    if (value !== '') answer[field.key] = value
-  }
   message.replyBusy = true
   error.value = ''
   try {
@@ -622,11 +583,6 @@ async function decideApproval(
   } finally {
     message.approvalBusy = false
   }
-}
-
-function interactionReady(message: ChatMessage): boolean {
-  if (message.interaction === undefined || message.answers === undefined) return false
-  return message.interaction.fields.every(field => field.required !== true || (message.answers?.[field.key]?.trim() ?? '') !== '')
 }
 
 async function submit(): Promise<void> {
@@ -871,62 +827,15 @@ onBeforeUnmount(() => eventAbortController?.abort())
         <p v-if="messages.length === 0" class="muted">
           先选择执行 Agent 和 AgentSession，再在下方输入任务。SHE 会写入 topic/task target，并按所选 sandbox agent 执行。
         </p>
-        <div
+        <ChatMessageItem
           v-for="message in messages"
           :key="message.id"
-          :class="['chat-message', message.role]"
-          :style="selectedSessionId ? sessionStyle(selectedSessionId) : undefined"
-        >
-          <span>{{ message.role }}</span>
-          <div>
-            <p>{{ message.text }}</p>
-            <div v-if="message.role === 'approval' && message.approval" class="chat-approval">
-              <PermissionApprovalCard
-                v-if="message.approval.request.kind === 'permission'"
-                :approval="message.approval"
-                :busy="message.approvalBusy === true"
-                @decide="decideApproval(message, $event)"
-              />
-              <div v-else class="chat-approval-head">
-                <strong>任务执行审批</strong>
-                <span class="pill">{{ message.approval.status }}</span>
-                <span class="pill">{{ message.approval.request.risk }}</span>
-                <p class="muted small-note">{{ message.approval.request.summary }}</p>
-              </div>
-              <button class="secondary" @click="$emit('openApprovals')">打开 Approvals 处理</button>
-            </div>
-            <div v-if="message.role === 'interaction' && message.interaction" class="chat-interaction">
-              <p v-if="message.interaction.body" class="muted small-note">{{ message.interaction.body }}</p>
-              <label v-for="field in message.interaction.fields" :key="field.key" class="chat-interaction-field">
-                <span>{{ field.title }}<template v-if="field.description"> · {{ field.description }}</template></span>
-                <select
-                  v-if="field.options && field.options.length > 0"
-                  v-model="message.answers![field.key]"
-                  :disabled="message.interaction.resolved === true || message.replyBusy === true"
-                >
-                  <option value="" disabled>请选择</option>
-                  <option v-for="option in field.options" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
-                <input
-                  v-else
-                  v-model="message.answers![field.key]"
-                  :disabled="message.interaction.resolved === true || message.replyBusy === true"
-                  placeholder="输入回答"
-                />
-              </label>
-              <div class="job-actions">
-                <button
-                  class="primary"
-                  :disabled="message.interaction.resolved === true || message.replyBusy === true || !interactionReady(message)"
-                  @click="replyInteraction(message)"
-                >
-                  {{ message.replyBusy ? '提交中…' : message.interaction.resolved ? '已回复' : '提交回答' }}
-                </button>
-                <span v-if="message.interaction.resolved" class="pill succeeded">resolved</span>
-              </div>
-            </div>
-          </div>
-        </div>
+          :message="message"
+          :selected-session-id="selectedSessionId"
+          @reply="replyInteraction"
+          @decide-approval="decideApproval"
+          @open-approvals="$emit('openApprovals')"
+        />
       </div>
       <button v-if="showJumpToLatest" class="secondary chat-jump-latest" @click="scrollToLatest(true)">↓ 跳到最新消息</button>
       <div v-if="artifacts.length > 0" class="chat-artifacts">

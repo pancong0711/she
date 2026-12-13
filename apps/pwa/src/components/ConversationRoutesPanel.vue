@@ -2,8 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import type {
   AgentInstanceView,
-  ConversationRouteModeView,
-  ConversationRouteView,
+  ConversationEntryRouteModeView,
+  ConversationEntryRouteView,
   UserAgentGrantView,
 } from '@she/protocol'
 import {
@@ -21,7 +21,7 @@ const props = defineProps<{
   readonly connectorLabel?: string
 }>()
 
-const routes = ref<readonly ConversationRouteView[]>([])
+const routes = ref<readonly ConversationEntryRouteView[]>([])
 const userGrants = ref<readonly UserAgentGrantView[]>([])
 const agents = ref<readonly AgentInstanceView[]>([])
 const loading = ref(false)
@@ -32,7 +32,7 @@ const notice = ref('')
 const platformUserId = ref('')
 const conversationId = ref('')
 const entryAgentId = ref('')
-const mode = ref<ConversationRouteModeView>('direct')
+const mode = ref<ConversationEntryRouteModeView>('direct')
 const grantPrincipalId = ref('')
 const grantAgentId = ref('')
 const grantExpiresHours = ref('24')
@@ -89,7 +89,7 @@ async function save(): Promise<void> {
   }
 }
 
-async function remove(route: ConversationRouteView): Promise<void> {
+async function remove(route: ConversationEntryRouteView): Promise<void> {
   if (!window.confirm(`删除 ${route.platformUserId} / ${route.conversationId} 的 entry route？`)) return
   busy.value = `delete:${route.id}`
   error.value = ''
@@ -212,7 +212,7 @@ watch(() => props.connectorId, () => { void refresh() })
         <span class="pill pill-muted">{{ userGrants.filter(grant => grant.enabled && grant.revokedAt === undefined).length }} active</span>
       </div>
       <div v-if="userGrants.length === 0" class="empty-routes">还没有 UserAgentGrant。</div>
-      <div v-else class="route-table-wrap">
+      <div v-else class="route-table-wrap support-table-wrap">
         <table class="support-table">
           <thead><tr><th>Principal</th><th>Agent</th><th>Modes</th><th>Expires</th><th>Actions</th></tr></thead>
           <tbody>
@@ -258,7 +258,7 @@ watch(() => props.connectorId, () => { void refresh() })
     </section>
 
     <div v-if="routes.length === 0" class="empty-routes">还没有显式 conversation route；所有会话使用 Connector 默认 Entry Agent。</div>
-    <div v-else class="route-table-wrap">
+    <div v-else class="route-table-wrap support-table-wrap">
       <table class="support-table">
         <thead><tr><th>User</th><th>Conversation</th><th>Entry Agent</th><th>Mode</th><th>Actions</th></tr></thead>
         <tbody>

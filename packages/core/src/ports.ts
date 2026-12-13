@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, ConversationRoute, Schedule, UserAgentGrant, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, Topic, TopicAgentSessionPreference, TopicId, WorkerDataLease, WorkerGrant } from './domain.js'
+import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, ConversationEntryRoute, ConversationRoute, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, TeamLeadGrant, Topic, TopicAgentSessionPreference, TopicId, UserAgentGrant, WorkerDataLease, WorkerGrant } from './domain.js'
 import type { AgentRun, ProposalTaskLink, TaskExecutionGrant, TaskProposal, WorkTask } from './proposal.js'
 import type { TaskLease } from './lease.js'
 
@@ -69,11 +69,18 @@ export interface ConversationBindingRepository {
 }
 
 export interface ConversationRouteRepository {
-  get(id: string): Promise<ConversationRoute | undefined>
-  find(connectorId: string, platformUserId: string, conversationId: string): Promise<ConversationRoute | undefined>
+  get(connectorId: string | undefined, conversationKey: string): Promise<ConversationRoute | undefined>
   listAll(): Promise<readonly ConversationRoute[]>
-  listByConnector(connectorId: string): Promise<readonly ConversationRoute[]>
+  listByTopic(topicId: TopicId): Promise<readonly ConversationRoute[]>
   save(route: ConversationRoute): Promise<void>
+}
+
+export interface ConversationEntryRouteRepository {
+  get(id: string): Promise<ConversationEntryRoute | undefined>
+  find(connectorId: string, platformUserId: string, conversationId: string): Promise<ConversationEntryRoute | undefined>
+  listAll(): Promise<readonly ConversationEntryRoute[]>
+  listByConnector(connectorId: string): Promise<readonly ConversationEntryRoute[]>
+  save(route: ConversationEntryRoute): Promise<void>
   delete(id: string): Promise<boolean>
 }
 
@@ -110,6 +117,14 @@ export interface TeamFederationLinkRepository {
   listAll(): Promise<readonly TeamFederationLink[]>
   listByGroup(groupId: AgentGroupId): Promise<readonly TeamFederationLink[]>
   save(link: TeamFederationLink): Promise<void>
+}
+
+export interface TeamLeadGrantRepository {
+  get(id: string): Promise<TeamLeadGrant | undefined>
+  listAll(): Promise<readonly TeamLeadGrant[]>
+  listByTeam(teamGroupId: AgentGroupId): Promise<readonly TeamLeadGrant[]>
+  listByRootTask(rootTaskId: TaskId): Promise<readonly TeamLeadGrant[]>
+  save(grant: TeamLeadGrant): Promise<void>
 }
 
 export interface WorkerGrantRepository {
@@ -179,6 +194,8 @@ export interface TaskRepository {
   listPage(query: TaskListQuery): Promise<readonly Task[]>
   summarizeByTopic(): Promise<readonly TopicTaskSummary[]>
   summarizeActiveByAgent(): Promise<readonly AgentTaskLoad[]>
+  /** Number of dispatching/submitted/running tasks for one Agent. */
+  countActiveByAgent(agentId: string): Promise<number>
   nextSeq(topicId: TopicId): Promise<number>
   save(task: Task): Promise<void>
 }

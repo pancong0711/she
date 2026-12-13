@@ -34,7 +34,7 @@ const runtimes = [
     image: process.env.SHE_QWEN_CODE0_WORKER_IMAGE?.trim() || 'she-qwen-code0-worker:0.1.0',
     builder: 'scripts/build-qwen-code0-worker-image.sh',
     port: 4102,
-    expectedEnv: ['SHE_QWEN_CODE0_SIDECAR_PORT'],
+    expectedEnv: ['SHE_QWEN_CODE0_BACKEND', 'SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS', 'SHE_QWEN_CODE0_SIDECAR_PORT'],
   },
   {
     id: 'dsh',

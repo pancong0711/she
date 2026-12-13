@@ -55,12 +55,17 @@ jobs:
           fs.writeFileSync('/tmp/she-bundle-url', manifest.bundle.fallbackUrl)
           fs.writeFileSync('/tmp/she-bundle-file', manifest.bundle.file)
           fs.writeFileSync('/tmp/she-bundle-sha', manifest.bundle.sha256)
+          fs.writeFileSync('/tmp/she-launcher-url', manifest.launcher.fallbackUrl)
           fs.writeFileSync('/tmp/she-launcher-sha', manifest.launcher.sha256)
           NODE
           BUNDLE_FILE="$(cat /tmp/she-bundle-file)"
           curl -fL --http1.1 --retry 5 --retry-all-errors --connect-timeout 20 --max-time 180             -o "apps/pwa/dist/$BUNDLE_FILE" "$(cat /tmp/she-bundle-url)"
           echo "$(cat /tmp/she-bundle-sha)  apps/pwa/dist/$BUNDLE_FILE" | sha256sum -c -
-          test -f apps/pwa/dist/she-launcher.mjs
+          # The root launcher is the immutable stable channel launcher. A dev
+          # build may contain launcher fixes that are not part of stable yet, so
+          # never publish the locally built launcher at the stable URL. The dev
+          # workflow stages its own checksum-verified launcher under /dev below.
+          curl -fL --http1.1 --retry 5 --retry-all-errors --connect-timeout 20 --max-time 180             -o "apps/pwa/dist/she-launcher.mjs" "$(cat /tmp/she-launcher-url)"
           echo "$(cat /tmp/she-launcher-sha)  apps/pwa/dist/she-launcher.mjs" | sha256sum -c -
           node - <<'NODE'
           const fs = require('node:fs')

@@ -66,7 +66,6 @@ export class WorkerGroupRouter {
     for (const member of members) {
       const agent = await this.deps.getAgent(member.agentId)
       if (agent === undefined || !agent.enabled) continue
-      if (agent.agentRole !== 'worker') continue
       if (!agent.capabilities.includes('agent.prompt')) continue
       if (required.some(capability => !agent.capabilities.includes(capability))) continue
       const load = loads.get(agent.id)

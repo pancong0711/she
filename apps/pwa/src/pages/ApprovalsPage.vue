@@ -363,7 +363,7 @@ onBeforeUnmount(() => {
 .approvals-page { display: grid; gap: 16px; }
 .approvals-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
 .approvals-toolbar label { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
-.approvals-layout { display: grid; grid-template-columns: minmax(260px, 0.8fr) minmax(360px, 1.4fr); gap: 16px; }
+.approvals-layout { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr); gap: 16px; }
 .approval-list { display: grid; gap: 8px; align-content: start; }
 .approval-list-item { display: grid; gap: 3px; text-align: left; border: 1px solid var(--border); background: transparent; border-radius: 10px; padding: 10px; cursor: pointer; }
 .approval-list-item.active { border-color: var(--accent); background: var(--surface-2); }
@@ -384,5 +384,5 @@ onBeforeUnmount(() => {
 .materialization-state { border-top: 1px dashed var(--border); margin-top: 12px; padding-top: 12px; }
 .approval-resolution { border-top: 1px solid var(--border); padding-top: 12px; display: flex; gap: 12px; flex-wrap: wrap; }
 .approval-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
-@media (max-width: 900px) { .approvals-layout { grid-template-columns: 1fr; } }
+@media (max-width: 1000px) { .approvals-layout { grid-template-columns: minmax(0, 1fr); } }
 </style>

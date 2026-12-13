@@ -30,6 +30,7 @@ if ! [[ "$BUILD_ID" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
+node "$ROOT/scripts/check-version-consistency.mjs"
 COMPANION_VERSION="$(node -e "process.stdout.write(require('$ROOT/apps/companion/package.json').version)")"
 CORE_VERSION="$(node -e "process.stdout.write(require('$ROOT/apps/control-plane/package.json').version)")"
 mkdir -p "$OUT_DIR/core" "$OUT_DIR/companion"
@@ -89,6 +90,14 @@ rm -f "$DEV_PUBLIC"/she-companion-*.tar.gz "$DEV_PUBLIC"/she-core-*.tar.gz "$DEV
 # Rebuild PWA once so the new dev channel manifests are included in dist for
 # local companion hosting. This does not alter the stable manifest backup.
 pnpm --filter @she/pwa build
+
+# Fail closed on accidental real credentials or developer-local absolute paths in
+# tracked release sources and generated bundle directories.
+node "$ROOT/scripts/check-release-hygiene.mjs" --root "$ROOT" --tracked \
+  "$OUT_DIR/core/she-core-$CORE_VERSION" \
+  "$OUT_DIR/companion/she-companion-$COMPANION_VERSION" \
+  "$DEV_PUBLIC"
+
 
 echo
 echo "Dev channel artifacts:"

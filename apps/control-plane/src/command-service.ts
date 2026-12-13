@@ -16,6 +16,10 @@ import type {
   SheError,
   AgentModelOptionView,
   AgentModelRef,
+  AgentModelCatalogView,
+  GroupBackupJobView,
+  GroupBackupPreviewView,
+  StartGroupBackupRequest,
 } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION, sheError } from '@she/protocol'
 import { TaskService, TaskServiceError, TopicManagementError } from '@she/control'
@@ -24,6 +28,7 @@ import type { GatewayAccessContext } from './gateway-principal-resolver.js'
 
 export interface GatewayMessageRoute {
   readonly agentId?: string
+  readonly agentSessionId?: string
   readonly workspaceKey?: string
   readonly routeId?: string
   /** Resolved owner/user principal for command and message authorization. */
@@ -33,6 +38,7 @@ export interface GatewayMessageRoute {
 export interface GatewayMessageSubmission {
   readonly taskId: string
   readonly topicId: string
+  readonly agentSessionId?: string
 }
 
 export interface GatewayModelCatalog {
@@ -122,12 +128,41 @@ export interface SheCommandServiceDeps {
   ) => Promise<GatewayMessageSubmission>
   readonly resolveModelCatalog?: (command: GatewayCommandInvocation) => Promise<GatewayModelCatalog | undefined>
   readonly selectModel?: (command: GatewayCommandInvocation, model: AgentModelRef) => Promise<GatewayModelSelectionResult | undefined>
-  /** TeamGroups for the connector-bound agent, used by /agent and /model agent. */
+  /** Resolve a model catalog for another Group Agent. */
+  readonly resolveAgentModelCatalog?: (
+    command: GatewayCommandInvocation,
+    agentId: string,
+  ) => Promise<AgentModelCatalogView | undefined>
+  /** Set the default model for another Group Agent with owner authorization. */
+  readonly selectAgentModel?: (
+    command: GatewayCommandInvocation,
+    agentId: string,
+    model: AgentModelRef,
+  ) => Promise<AgentModelCatalogView | undefined>
+  /** Switch the active Agent for this gateway conversation. */
+  readonly switchConversationAgent?: (
+    command: GatewayCommandInvocation,
+    input: { readonly agentId: string; readonly newSession: boolean },
+  ) => Promise<{ readonly agentId: string; readonly topicId: string; readonly sessionId?: string }>
+  /** Persist the resolved Agent/Topic after a write command creates a task. */
+  readonly rememberCommandTask?: (
+    command: GatewayCommandInvocation,
+    result: { readonly taskId: string; readonly topicId: string; readonly agentId?: string },
+  ) => Promise<void>
+  /** TeamGroups for the connector-bound Agent, used by /agent and /model agent listings. */
   readonly resolveTeamAgentGroups?: (command: GatewayCommandInvocation) => Promise<readonly GatewayTeamAgentGroupView[] | undefined>
   /** Session list/create/select/resume operations for the current connector conversation. */
   readonly agentSessions?: GatewayAgentSessionCommands
   /** Owner-only /connect target selection. */
   readonly agentRoutes?: GatewayAgentRouteCommands
+  readonly groupBackup?: GroupBackupCommandHandlers
+}
+
+export interface GroupBackupCommandHandlers {
+  preview(groupId: string, actor: { readonly kind: 'user' | 'agent'; readonly id: string; readonly channel: 'feishu' | 'dingtalk' | 'api' | 'pwa' | 'cli' | 'agent' }): Promise<GroupBackupPreviewView>
+  start(groupId: string, input: StartGroupBackupRequest, actor: { readonly kind: 'user' | 'agent'; readonly id: string; readonly channel: 'feishu' | 'dingtalk' | 'api' | 'pwa' | 'cli' | 'agent' }): Promise<GroupBackupJobView>
+  list(groupId: string): Promise<readonly GroupBackupJobView[]>
+  get(groupId: string, jobId: string): Promise<GroupBackupJobView | undefined>
 }
 
 function textRender(renderId: string, text: string, format: 'plain' | 'markdown' = 'markdown'): RenderIntent {
@@ -161,10 +196,19 @@ const HELP_SECTIONS: readonly HelpSection[] = [
     ],
   },
   {
+    title: 'Agents',
+    commands: [
+      { usage: '/agent', description: 'list agents in the current TeamGroup' },
+      { usage: '/agent <agent-id>', description: 'switch the active Agent for this conversation' },
+      { usage: '/agent new <agent-id>', description: 'switch Agent and create a new AgentSession' },
+    ],
+  },
+  {
     title: 'Models',
     commands: [
       { usage: '/model', description: 'show the current model and available models' },
       { usage: '/model agent', description: 'list TeamGroup agents and their current models' },
+      { usage: '/model agent <agent-id> [provider/model]', description: 'show or set another Group Agent default model' },
       { usage: '/model <provider>/<model>', description: 'switch this agent model' },
       { usage: '/model effort <level>', description: 'set reasoning effort for the current model' },
     ],
@@ -173,7 +217,7 @@ const HELP_SECTIONS: readonly HelpSection[] = [
     title: 'Sessions',
     commands: [
       { usage: '/session', description: 'list sessions for this conversation and Agent' },
-      { usage: '/session new', description: 'create a new session and make it preferred' },
+      { usage: '/session new', description: 'create a new session and make it active' },
       { usage: '/session use <session-id>', description: 'select an existing session' },
       { usage: '/session resume <session-id>', description: 'resume a closed session and select it' },
     ],
@@ -186,9 +230,17 @@ const HELP_SECTIONS: readonly HelpSection[] = [
     ],
   },
   {
+    title: 'Team backup',
+    commands: [
+      { usage: '/backup preview <groupId>', description: 'preview group workspace backup scope' },
+      { usage: '/backup run <groupId> <previewId> <scopeDigest>', description: 'start group workspace backup' },
+      { usage: '/backup status <groupId> <jobId>', description: 'show backup job status' },
+      { usage: '/backup list <groupId>', description: 'list group backup jobs' },
+    ],
+  },
+  {
     title: 'General',
     commands: [
-      { usage: '/agent', description: 'list agents in the current TeamGroup' },
       { usage: '/help', description: 'show this command list' },
       { usage: '/she <command>', description: 'legacy alias for any SHE command' },
     ],
@@ -228,6 +280,8 @@ function taskSnapshotOf(task: Task): GatewayTaskSnapshot {
     excerpt: task.requestExcerpt,
     ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
     ...(task.sandboxName === null ? {} : { sandboxName: task.sandboxName }),
+    ...(task.rootTaskId === undefined ? {} : { rootTaskId: task.rootTaskId }),
+    ...(task.coordinatorAgentId === undefined ? {} : { coordinatorAgentId: task.coordinatorAgentId }),
     ...(error === undefined ? {} : { error }),
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -282,6 +336,13 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
       return this.teamAgents(command, renderId, args === 'model agent')
     }
+    if (args === 'agent list') return this.teamAgents(command, renderId, false)
+    if (args.startsWith('agent ')) {
+      if (access?.kind === 'user') {
+        return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能切换 Agent。')
+      }
+      return this.agent(command, renderId, args.slice('agent'.length).trim())
+    }
     if (args === 'session' || args === 'sessions' || args === 'session list') return this.sessionCommand(command, renderId, 'list')
     if (args === 'session new' || args === 'new') return this.sessionCommand(command, renderId, 'create')
     if (args.startsWith('session use ')) return this.sessionCommand(command, renderId, 'use', args.slice('session use '.length).trim())
@@ -293,6 +354,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
       return this.model(command, renderId, args.slice('model'.length).trim())
     }
+    if (args === 'backup' || args.startsWith('backup ')) return this.backup(command, renderId, args.slice('backup'.length).trim())
     if (args === 'connect') return this.ownerConnect(command, renderId, '', access)
     if (args.startsWith('connect ')) return this.ownerConnect(command, renderId, args.slice('connect '.length).trim(), access)
     return {
@@ -485,7 +547,7 @@ export class SheCommandService implements ControlPlaneHandlers {
             fields: [
               { label: 'Topic', value: result.topicId },
               { label: 'Agent', value: result.agentId },
-              { label: 'Preferred session', value: result.preferredSessionId ?? 'none' },
+              { label: 'Active session', value: result.preferredSessionId ?? 'none' },
             ],
           },
           { type: 'text', text: '**Sessions**', format: 'markdown' },
@@ -520,11 +582,11 @@ export class SheCommandService implements ControlPlaneHandlers {
         accepted: true,
         requestId: command.requestId,
         commandResult: {
-          renderIntents: [textRender(renderId, `Session ${verb}: \`${session.sessionId}\` (${session.state}). This is now the preferred session for the conversation and Agent.`)],
+          renderIntents: [textRender(renderId, `Session ${verb}: \`${session.sessionId}\` (${session.state}). This is now the active session for the conversation and Agent.`)],
         },
       }
     } catch (error) {
-      if (error instanceof TopicManagementError) {
+      if (error instanceof TaskServiceError || error instanceof TopicManagementError) {
         return this.error(command.requestId, renderId, error.code, error.message)
       }
       throw error
@@ -624,6 +686,11 @@ export class SheCommandService implements ControlPlaneHandlers {
             topicId: result.topicId,
             seq: (await this.deps.tasks.get(result.taskId))?.seq,
           }))
+      await this.deps.rememberCommandTask?.(command, {
+        taskId: submitted.taskId,
+        topicId: submitted.topicId,
+        ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+      })
       return {
         accepted: true,
         requestId: command.requestId,
@@ -715,8 +782,44 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private async model(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
+  private async agent(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
+    if (this.deps.switchConversationAgent === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '会话 Agent 切换尚未配置。')] } }
+    }
+    const trimmed = body.trim()
+    if (trimmed === '') {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent <agent-id>` 或 `/agent new <agent-id>`。')] } }
+    }
+    const newSession = trimmed === 'new' || trimmed.startsWith('new ')
+    const agentId = (newSession ? trimmed.slice('new'.length) : trimmed).trim()
+    if (agentId === '') {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent <agent-id>` 或 `/agent new <agent-id>`。')] } }
+    }
+    try {
+      const switched = await this.deps.switchConversationAgent(command, { agentId, newSession })
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: {
+          renderIntents: [textRender(
+            renderId,
+            `当前会话已切换到 \`${switched.agentId}\`${switched.sessionId === undefined ? '' : `，session \`${switched.sessionId}\``}。`,
+          )],
+        },
+      }
+    } catch (error) {
+      if (error instanceof TaskServiceError || error instanceof TopicManagementError) {
+        return this.error(command.requestId, renderId, error.code, error.message)
+      }
+      throw error
+    }
+  }
 
+  private async model(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
+    if (body === 'agent') return await this.teamAgents(command, renderId, true)
+    if (body.startsWith('agent ')) {
+      return await this.agentModel(command, renderId, body.slice('agent '.length).trim())
+    }
     if (this.deps.resolveModelCatalog === undefined) {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '模型选择尚未配置。')] } }
     }
@@ -784,6 +887,116 @@ export class SheCommandService implements ControlPlaneHandlers {
     const selected = await this.deps.selectModel?.(command, model)
     if (selected === undefined) return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '模型切换失败。')] } }
     return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `${selected.live ? '模型已切换' : '已保存为下一 session 默认模型'}：${model.providerId}/${model.modelId}。`)] } }
+  }
+
+  private async agentModel(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
+    if (this.deps.resolveAgentModelCatalog === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '跨 Agent 模型控制尚未配置。')] } }
+    }
+    const match = /^(\S+)(?:\s+(\S+\/\S+))?$/.exec(body)
+    if (match === null) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model agent <agent-id>` 或 `/model agent <agent-id> <provider>/<model>`。')] } }
+    }
+    const agentId = match[1]!
+    const catalog = await this.deps.resolveAgentModelCatalog(command, agentId)
+    if (catalog === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `Agent 模型目录不可用：${agentId}`)] } }
+    }
+    if (match[2] === undefined) {
+      const card: CardRenderIntent = {
+        kind: 'card',
+        renderId,
+        sequence: 1,
+        title: `Agent model · ${agentId}`,
+        blocks: [
+          { type: 'fields', fields: [
+            { label: 'Current', value: catalog.current === undefined ? 'runtime default' : `${catalog.current.providerId}/${catalog.current.modelId}` },
+            { label: 'Models', value: String(catalog.models.length) },
+          ] },
+          { type: 'list', items: catalog.models.slice(0, 80).map(model => ({
+            id: `${model.providerId}/${model.modelId}`,
+            primary: `${model.providerId}/${model.modelId}${model.name === undefined ? '' : ` · ${model.name}`}`,
+          })) },
+        ],
+      }
+      return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
+    }
+    const separator = match[2].indexOf('/')
+    const providerId = match[2].slice(0, separator).trim()
+    const modelId = match[2].slice(separator + 1).trim()
+    const option = catalog.models.find(model => model.providerId === providerId && model.modelId === modelId)
+    if (option === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `模型不可用或未启用：${providerId}/${modelId}`)] } }
+    }
+    const selected = this.deps.selectAgentModel === undefined
+      ? undefined
+      : await this.deps.selectAgentModel(command, agentId, {
+          ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
+          providerId: option.providerId,
+          modelId: option.modelId,
+        })
+    if (selected === undefined) {
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, 'Agent 模型切换失败或当前用户无权限。')] } }
+    }
+    return {
+      accepted: true,
+      requestId: command.requestId,
+      commandResult: { renderIntents: [textRender(renderId, `Agent ${agentId} 默认模型已设置为 ${providerId}/${modelId}；新 session 生效。`)] },
+    }
+  }
+
+  private backupActor(command: GatewayCommandInvocation): { readonly kind: 'user' | 'agent'; readonly id: string; readonly channel: 'feishu' | 'dingtalk' | 'api' | 'pwa' | 'cli' | 'agent' } {
+    return {
+      kind: command.actor.kind === 'agent' ? 'agent' : 'user',
+      id: command.actor.id,
+      channel: 'api',
+    }
+  }
+
+  private async backup(command: GatewayCommandInvocation, renderId: string, args: string): Promise<GatewayCommandResult> {
+    if (this.deps.groupBackup === undefined) return this.notFound(command.requestId, renderId, 'group backup')
+    const parts = args.trim().split(/\s+/).filter(part => part !== '')
+    if (parts.length === 0 || parts[0] === 'help') {
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, 'Usage: /backup preview <groupId> | run <groupId> <previewId> <scopeDigest> | status <groupId> <jobId> | list <groupId>')] },
+      }
+    }
+    if (parts[0] === 'preview' && parts[1] !== undefined) {
+      const preview = await this.deps.groupBackup.preview(parts[1], this.backupActor(command))
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, `Backup preview ${preview.previewId}\nSources: ${String(preview.sources.length)}\nScope digest: \`${preview.scopeDigest}\`\n\nRun: /backup run ${parts[1]} ${preview.previewId} ${preview.scopeDigest}`)] },
+      }
+    }
+    if (parts[0] === 'run' && parts[1] !== undefined && parts[2] !== undefined && parts[3] !== undefined) {
+      const job = await this.deps.groupBackup.start(parts[1], { previewId: parts[2], scopeDigest: parts[3] }, this.backupActor(command))
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, `Backup job started: \`${job.id}\`\nState: ${job.state}`)] },
+      }
+    }
+    if (parts[0] === 'status' && parts[1] !== undefined && parts[2] !== undefined) {
+      const job = await this.deps.groupBackup.get(parts[1], parts[2])
+      if (job === undefined) return this.notFound(command.requestId, renderId, parts[2])
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, `Backup job \`${job.id}\`\nState: ${job.state}\nFiles: ${String(job.progress.filesDone)} / ${String(job.progress.filesTotal)}${job.error === undefined ? '' : `\nError: ${job.error}`}`)] },
+      }
+    }
+    if (parts[0] === 'list' && parts[1] !== undefined) {
+      const jobs = await this.deps.groupBackup.list(parts[1])
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, jobs.length === 0 ? 'No backup jobs.' : jobs.map(job => `${job.id} · ${job.state} · ${job.snapshotId ?? 'no snapshot'}`).join('\n'))] },
+      }
+    }
+    return this.invalid(command.requestId, renderId, '/backup preview <groupId> | run <groupId> <previewId> <scopeDigest> | status <groupId> <jobId> | list <groupId>')
   }
 
   private invalid(requestId: string, renderId: string, usage: string): GatewayCommandResult {

@@ -45,18 +45,37 @@ import type {
   TeamToolSendMessageResult,
   TeamToolTaskInput,
   TeamToolTaskResultView,
+  TeamToolBackupPreviewInput,
+  TeamToolBackupRunInput,
+  TeamToolBackupJobInput,
+  TeamToolBackupListInput,
+  TeamToolBackupPreviewResult,
+  TeamToolBackupRunResult,
+  TeamToolBackupJobResult,
+  TeamToolBackupListResult,
+  TeamToolRestoreRequestInput,
+  TeamToolRestoreRequestResult,
 } from '@she/protocol'
 import { communicationDetailView, communicationView } from './communication-view.js'
 import type { CoordinationService } from './coordination-service.js'
 import type { FederationService } from './federation-service.js'
 import type { TaskLifecycleService } from './task-lifecycle-service.js'
 import type { TaskSubmissionService } from './task-submission-service.js'
+import type { TeamLeadGrantService } from './team-lead-grant-service.js'
 import { topicTaskView } from './topic-query-service.js'
 
 export interface TeamToolLimits {
   readonly maxMessagesPerMinute?: number
   readonly maxTextBytes?: number
   readonly maxWorkers?: number
+}
+
+export interface TeamToolGroupBackupHandlers {
+  preview(groupId: string, actor: { readonly kind: 'agent'; readonly id: string; readonly channel: 'agent' }): Promise<TeamToolBackupPreviewResult>
+  start(groupId: string, input: { readonly previewId: string; readonly scopeDigest: string }, actor: { readonly kind: 'agent'; readonly id: string; readonly channel: 'agent' }): Promise<TeamToolBackupRunResult>
+  list(groupId: string): Promise<TeamToolBackupListResult>
+  get(groupId: string, jobId: string): Promise<TeamToolBackupJobResult | undefined>
+  requestRestore(groupId: string, input: { readonly snapshotId: string; readonly mode?: 'download-only' | 'restore-to-new-path' }, actor: { readonly kind: 'agent'; readonly id: string; readonly channel: 'agent' }): Promise<TeamToolRestoreRequestResult>
 }
 
 export interface TeamToolServiceDeps {
@@ -70,6 +89,7 @@ export interface TeamToolServiceDeps {
   readonly tasks?: TaskRepository
   readonly taskSubmission?: TaskSubmissionService
   readonly taskLifecycle?: TaskLifecycleService
+  readonly teamLeadGrants?: TeamLeadGrantService
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly approvals?: ApprovalService
@@ -83,6 +103,7 @@ export interface TeamToolServiceDeps {
     readonly principal: ApprovalPrincipal
   }) => Promise<import('@she/protocol').AnyApprovalView>
   readonly limits?: TeamToolLimits
+  readonly groupBackup?: TeamToolGroupBackupHandlers
 }
 
 interface TeamMembership {
@@ -91,14 +112,9 @@ interface TeamMembership {
   readonly actorRole: TeamToolRole
 }
 
-function actorRole(agent: AgentInstanceView): TeamToolRole {
-  if (agent.agentRole === 'secretary') return 'secretary'
-  if (agent.agentRole === 'worker') return 'worker'
-  throw new TopicManagementError('conflict', `agent ${agent.id} has no valid team role`)
-}
 
-function directionAllowed(senderRole: TeamToolRole, recipientRole: TeamToolRole): boolean {
-  return !(senderRole === 'worker' && recipientRole === 'worker')
+function coordinatorOfTask(task: Task): string | undefined {
+  return task.coordinatorAgentId ?? task.agentId ?? task.createdByAgentId
 }
 
 function text(value: unknown, field: string): string {
@@ -198,6 +214,11 @@ export class TeamToolService {
     if (name === 'team_read_result') return await this.readResult(actor, this.parseTaskInput(input))
     if (name === 'team_cancel_child_task') return await this.cancelChildTask(actor, this.parseCancelTask(input))
     if (name === 'team_send_federated_message') return await this.sendFederatedMessage(actor, this.parseFederatedSend(input))
+    if (name === 'team_backup_preview') return await this.previewBackup(actor, this.parseBackupPreview(input))
+    if (name === 'team_backup_run') return await this.runBackup(actor, this.parseBackupRun(input))
+    if (name === 'team_backup_status') return await this.getBackupJob(actor, this.parseBackupJob(input))
+    if (name === 'team_backup_list') return await this.listBackups(actor, this.parseBackupList(input))
+    if (name === 'team_restore_request') return await this.requestRestore(actor, this.parseRestoreRequest(input))
     if (name === 'team_list_pending_approvals') return await this.listPendingApprovals(actor, this.parseListPendingApprovals(input))
     if (name === 'team_decide_permission') return await this.decidePermission(actor, this.parseDecidePermission(input))
     throw new TopicManagementError('invalid_request', `unknown team tool: ${name}`)
@@ -314,6 +335,43 @@ export class TeamToolService {
     }
   }
 
+  private parseBackupPreview(input: unknown): TeamToolBackupPreviewInput {
+    const raw = input === undefined || input === null ? {} : record(input, 'input')
+    return { ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }) }
+  }
+
+  private parseBackupRun(input: unknown): TeamToolBackupRunInput {
+    const raw = record(input, 'input')
+    return {
+      ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }),
+      previewId: text(raw.previewId, 'previewId'),
+      scopeDigest: text(raw.scopeDigest, 'scopeDigest'),
+    }
+  }
+
+  private parseBackupJob(input: unknown): TeamToolBackupJobInput {
+    const raw = record(input, 'input')
+    return {
+      ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }),
+      jobId: text(raw.jobId, 'jobId'),
+    }
+  }
+
+  private parseBackupList(input: unknown): TeamToolBackupListInput {
+    const raw = input === undefined || input === null ? {} : record(input, 'input')
+    return { ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }) }
+  }
+
+  private parseRestoreRequest(input: unknown): TeamToolRestoreRequestInput {
+    const raw = record(input, 'input')
+    const mode = raw.mode === 'download-only' ? 'download-only' : raw.mode === 'restore-to-new-path' ? 'restore-to-new-path' : undefined
+    return {
+      ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }),
+      snapshotId: text(raw.snapshotId, 'snapshotId'),
+      ...(mode === undefined ? {} : { mode }),
+    }
+  }
+
   private parseTaskInput(input: unknown): TeamToolTaskInput {
     return { taskId: text(record(input, 'input').taskId, 'taskId') }
   }
@@ -328,23 +386,23 @@ export class TeamToolService {
 
   async context(actor: TeamToolActorContext): Promise<TeamToolContextView> {
     const agent = await this.requireActor(actor)
-    const role = actorRole(agent)
     const teams = (await this.deps.groups.listGroupsForAgent(actor.agentId))
       .filter(group => group.kind === 'team' && group.enabled)
     const result: Array<TeamToolContextView['teams'][number]> = []
+    let role: TeamToolRole = 'worker'
     for (const group of teams) {
       const membership = await this.membership(actor, group.id)
-      const members = await Promise.all(membership.members.map(async member => ({ member, agent: await this.deps.getAgent(member.agentId) })))
-      const secretary = members.find(item => item.agent?.agentRole === 'secretary')?.member.agentId
+      role = membership.actorRole
+      const coordinator = await this.coordinatorFor(group.id, actor.taskId)
       result.push({
         teamId: group.id,
         name: group.name,
         role: membership.actorRole,
-        ...(secretary === undefined ? {} : { secretaryAgentId: secretary }),
+        ...(coordinator === undefined ? {} : { secretaryAgentId: coordinator }),
         ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
         memberCount: membership.members.length,
         allowedActions: membership.actorRole === 'secretary'
-          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'list_pending_approvals', 'decide_permission']
+          ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list', 'restore_request', 'list_pending_approvals', 'decide_permission']
           : ['send_to_secretary', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
         federationPeers: this.deps.federation === undefined
           ? []
@@ -370,6 +428,7 @@ export class TeamToolService {
   async listMembers(actor: TeamToolActorContext, input: TeamToolListMembersInput = {}): Promise<TeamToolListMembersResult> {
     const teamId = await this.resolveTeamId(actor, input.teamId)
     const membership = await this.membership(actor, teamId)
+    const coordinator = await this.coordinatorFor(teamId, actor.taskId)
     const members: TeamToolMemberView[] = []
     for (const member of membership.members) {
       const agent = await this.deps.getAgent(member.agentId)
@@ -378,7 +437,9 @@ export class TeamToolService {
       members.push({
         agentId: agent.id,
         displayName: agent.displayName,
-        role: actorRole(agent),
+        role: coordinator === agent.id || (coordinator === undefined && membership.actorRole === 'secretary' && actor.agentId === agent.id)
+          ? 'secretary'
+          : 'worker',
         enabled: agent.enabled,
         online: agent.enabled && agent.health !== 'unhealthy',
         hasActiveSession: sessions.some(session => session.state !== 'closed'),
@@ -510,10 +571,7 @@ export class TeamToolService {
     if (member === undefined) throw new TopicManagementError('conflict', 'worker is not a member of the same team group')
     const worker = await this.deps.getAgent(input.workerAgentId)
     if (worker === undefined || !worker.enabled) throw new TopicManagementError('conflict', `worker agent is unavailable: ${input.workerAgentId}`)
-    if (worker.agentRole !== 'worker') throw new TopicManagementError('conflict', 'delegation target must be a worker')
-    if (!directionAllowed(membership.actorRole, actorRole(worker))) {
-      throw new TopicManagementError('conflict', 'worker-to-worker delegation is not allowed')
-    }
+    if (worker.id === actor.agentId) throw new TopicManagementError('conflict', 'cannot delegate a task to the same agent')
 
     let parentTask: Task | undefined
     let delegationDepth = 1
@@ -576,8 +634,8 @@ export class TeamToolService {
     if (membership.actorRole !== 'secretary') {
       throw new TopicManagementError('conflict', 'only a secretary can cancel a delegated child task')
     }
-    if (task.createdByAgentId !== actor.agentId) {
-      throw new TopicManagementError('conflict', 'only the delegating secretary can cancel this child task')
+    if (task.createdByAgentId !== actor.agentId && coordinatorOfTask(task) !== actor.agentId) {
+      throw new TopicManagementError('conflict', 'only the delegating coordinator can cancel this child task')
     }
     if (task.parentTaskId === undefined) {
       throw new TopicManagementError('conflict', 'only delegated child tasks can be cancelled by this tool')
@@ -609,10 +667,54 @@ export class TeamToolService {
     if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
     if (task.teamGroupId === undefined) throw new TopicManagementError('conflict', 'task is not owned by a TeamGroup')
     const membership = await this.membership(actor, task.teamGroupId)
-    if (membership.actorRole === 'worker' && task.agentId !== actor.agentId) {
+    const isCoordinator = coordinatorOfTask(task) === actor.agentId || membership.actorRole === 'secretary'
+    if (!isCoordinator && task.agentId !== actor.agentId) {
       throw new TopicManagementError('conflict', 'worker can only read its own delegated tasks')
     }
     return task
+  }
+
+  async previewBackup(actor: TeamToolActorContext, input: TeamToolBackupPreviewInput): Promise<TeamToolBackupPreviewResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    const membership = await this.membership(actor, teamId)
+    if (membership.actorRole !== 'secretary') throw new TopicManagementError('conflict', 'only the current leader/secretary can preview group backup')
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    return await this.deps.groupBackup.preview(teamId, { kind: 'agent', id: actor.agentId, channel: 'agent' })
+  }
+
+  async runBackup(actor: TeamToolActorContext, input: TeamToolBackupRunInput): Promise<TeamToolBackupRunResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    const membership = await this.membership(actor, teamId)
+    if (membership.actorRole !== 'secretary') throw new TopicManagementError('conflict', 'only the current leader/secretary can start group backup')
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    return await this.deps.groupBackup.start(teamId, { previewId: input.previewId, scopeDigest: input.scopeDigest }, { kind: 'agent', id: actor.agentId, channel: 'agent' })
+  }
+
+  async getBackupJob(actor: TeamToolActorContext, input: TeamToolBackupJobInput): Promise<TeamToolBackupJobResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    await this.membership(actor, teamId)
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    const job = await this.deps.groupBackup.get(teamId, input.jobId)
+    if (job === undefined) throw new TopicManagementError('not_found', `backup job not found: ${input.jobId}`)
+    return job
+  }
+
+  async listBackups(actor: TeamToolActorContext, input: TeamToolBackupListInput): Promise<TeamToolBackupListResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    await this.membership(actor, teamId)
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    return await this.deps.groupBackup.list(teamId)
+  }
+
+  async requestRestore(actor: TeamToolActorContext, input: TeamToolRestoreRequestInput): Promise<TeamToolRestoreRequestResult> {
+    const teamId = await this.resolveTeamId(actor, input.teamId)
+    const membership = await this.membership(actor, teamId)
+    if (membership.actorRole !== 'secretary') throw new TopicManagementError('conflict', 'only the current leader/secretary can request group restore')
+    if (this.deps.groupBackup === undefined) throw new TopicManagementError('conflict', 'group backup tools are not configured')
+    return await this.deps.groupBackup.requestRestore(teamId, {
+      snapshotId: input.snapshotId,
+      mode: input.mode ?? 'restore-to-new-path',
+    }, { kind: 'agent', id: actor.agentId, channel: 'agent' })
   }
 
   private async listPendingApprovals(
@@ -757,7 +859,6 @@ export class TeamToolService {
   private async requireActor(actor: TeamToolActorContext): Promise<AgentInstanceView> {
     const agent = await this.deps.getAgent(actor.agentId)
     if (agent === undefined || !agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${actor.agentId}`)
-    actorRole(agent)
     return agent
   }
 
@@ -774,7 +875,44 @@ export class TeamToolService {
     if (!members.some(member => member.agentId === actor.agentId)) {
       throw new TopicManagementError('conflict', `agent is not a member of team group ${teamId}`)
     }
-    return { group, members, actorRole: actorRole(agent) }
+    return { group, members, actorRole: await this.actorRoleFor(actor, group.id) }
+  }
+
+  private async actorRoleFor(actor: TeamToolActorContext, teamGroupId: string): Promise<TeamToolRole> {
+    if (await this.isTaskCoordinator(actor, teamGroupId)) return 'secretary'
+    if (this.deps.teamLeadGrants !== undefined) {
+      const grant = await this.deps.teamLeadGrants.activeTeamLead(teamGroupId)
+      if (grant?.leaderAgentId === actor.agentId) return 'secretary'
+      if (actor.taskId !== undefined) {
+        const task = this.deps.tasks === undefined ? undefined : await this.deps.tasks.get(actor.taskId)
+        const rootTaskId = task?.rootTaskId
+        if (rootTaskId !== undefined) {
+          const taskGrant = await this.deps.teamLeadGrants.activeTaskLead(rootTaskId)
+          if (taskGrant?.leaderAgentId === actor.agentId) return 'secretary'
+        }
+      }
+    }
+    return 'worker'
+  }
+
+  private async isTaskCoordinator(actor: TeamToolActorContext, teamGroupId: string): Promise<boolean> {
+    if (actor.taskId === undefined || this.deps.tasks === undefined) return false
+    const task = await this.deps.tasks.get(actor.taskId)
+    return task?.teamGroupId === teamGroupId && coordinatorOfTask(task) === actor.agentId
+  }
+
+  private async coordinatorFor(teamGroupId: string, taskId: string | undefined): Promise<string | undefined> {
+    if (taskId !== undefined && this.deps.tasks !== undefined) {
+      const task = await this.deps.tasks.get(taskId)
+      if (task?.teamGroupId === teamGroupId) {
+        const coordinator = coordinatorOfTask(task)
+        if (coordinator !== undefined) return coordinator
+      }
+    }
+    if (this.deps.teamLeadGrants !== undefined) {
+      return (await this.deps.teamLeadGrants.activeTeamLead(teamGroupId))?.leaderAgentId
+    }
+    return undefined
   }
 
   private async resolveTeamId(actor: TeamToolActorContext, requested: string | undefined): Promise<string> {
@@ -797,24 +935,27 @@ export class TeamToolService {
       if (member === undefined) throw new TopicManagementError('conflict', 'recipient is not a member of the same team group')
       const target = await this.deps.getAgent(recipient.agentId)
       if (target === undefined || !target.enabled) throw new TopicManagementError('conflict', `recipient agent is unavailable: ${recipient.agentId}`)
-      if (!directionAllowed(membership.actorRole, actorRole(target))) {
-        throw new TopicManagementError('conflict', 'worker-to-worker coordination is not allowed')
+      if (membership.actorRole === 'worker') {
+        const coordinator = await this.coordinatorFor(membership.group.id, undefined)
+        if (coordinator !== target.id) {
+          throw new TopicManagementError('conflict', 'worker-to-worker coordination is not allowed')
+        }
       }
       return [target]
     }
     if (membership.actorRole !== 'secretary') {
-      throw new TopicManagementError('conflict', 'only a secretary can send to all workers')
+      throw new TopicManagementError('conflict', 'only a coordinator can send to all team members')
     }
     const workers: AgentInstanceView[] = []
     for (const member of membership.members) {
+      if (member.agentId === actorAgentId) continue
       const target = await this.deps.getAgent(member.agentId)
       if (target === undefined || !target.enabled) continue
-      if (target.agentRole !== 'worker') continue
       workers.push(target)
     }
-    if (workers.length === 0) throw new TopicManagementError('conflict', 'team has no enabled workers')
+    if (workers.length === 0) throw new TopicManagementError('conflict', 'team has no enabled members')
     if (workers.length > this.maxWorkers) {
-      throw new TopicManagementError('conflict', `team has more than ${String(this.maxWorkers)} enabled workers`)
+      throw new TopicManagementError('conflict', `team has more than ${String(this.maxWorkers)} enabled members`)
     }
     return workers
   }

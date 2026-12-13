@@ -199,6 +199,8 @@ describe('TaskSubmissionService', () => {
     const childTask = await tasks.get(child.task.taskId)
     expect(childTask).toMatchObject({
       parentTaskId: parent.task.taskId,
+      rootTaskId: parent.task.taskId,
+      coordinatorAgentId: sandboxAgent.id,
       createdByAgentId: sandboxAgent.id,
       agentId: workerAgent.id,
     })
@@ -312,6 +314,8 @@ describe('TaskSubmissionService', () => {
       agentId: groupWorkerA.id,
       targetGroupId: 'wg-build',
       parentTaskId: parent.task.taskId,
+      rootTaskId: parent.task.taskId,
+      coordinatorAgentId: sandboxAgent.id,
       createdByAgentId: sandboxAgent.id,
     })
     const assignment = (await communications.list({ recipientAgentId: groupWorkerA.id, limit: 10 }))

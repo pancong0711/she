@@ -19,6 +19,8 @@ import type {
   ConversationBindingRepository,
   ConversationRoute,
   ConversationRouteRepository,
+  ConversationEntryRoute,
+  ConversationEntryRouteRepository,
   UserAgentGrant,
   UserAgentGrantRepository,
   EventPage,
@@ -45,6 +47,8 @@ import type {
   TaskRepository,
   TeamFederationLink,
   TeamFederationLinkRepository,
+  TeamLeadGrant,
+  TeamLeadGrantRepository,
   Topic,
   WorkerDataLease,
   WorkerDataLeaseRepository,
@@ -120,11 +124,37 @@ export class InMemoryConversationBindingRepository implements ConversationBindin
 export class InMemoryConversationRouteRepository implements ConversationRouteRepository {
   private readonly routes = new Map<string, ConversationRoute>()
 
-  async get(id: string): Promise<ConversationRoute | undefined> {
+  private key(connectorId: string | undefined, conversationKey: string): string {
+    return `${connectorId?.trim() ?? ''}\u0000${conversationKey}`
+  }
+
+  async get(connectorId: string | undefined, conversationKey: string): Promise<ConversationRoute | undefined> {
+    return this.routes.get(this.key(connectorId, conversationKey))
+  }
+
+  async listAll(): Promise<readonly ConversationRoute[]> {
+    return [...this.routes.values()].sort((left, right) => right.updatedAt - left.updatedAt)
+  }
+
+  async listByTopic(topicId: string): Promise<readonly ConversationRoute[]> {
+    return [...this.routes.values()]
+      .filter(route => route.topicId === topicId)
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+  }
+
+  async save(route: ConversationRoute): Promise<void> {
+    this.routes.set(this.key(route.connectorId, route.conversationKey), route)
+  }
+}
+
+export class InMemoryConversationEntryRouteRepository implements ConversationEntryRouteRepository {
+  private readonly routes = new Map<string, ConversationEntryRoute>()
+
+  async get(id: string): Promise<ConversationEntryRoute | undefined> {
     return this.routes.get(id)
   }
 
-  async find(connectorId: string, platformUserId: string, conversationId: string): Promise<ConversationRoute | undefined> {
+  async find(connectorId: string, platformUserId: string, conversationId: string): Promise<ConversationEntryRoute | undefined> {
     return [...this.routes.values()].find(route =>
       route.connectorId === connectorId
       && route.platformUserId === platformUserId
@@ -132,17 +162,17 @@ export class InMemoryConversationRouteRepository implements ConversationRouteRep
     )
   }
 
-  async listAll(): Promise<readonly ConversationRoute[]> {
+  async listAll(): Promise<readonly ConversationEntryRoute[]> {
     return [...this.routes.values()].sort((left, right) => right.updatedAt - left.updatedAt)
   }
 
-  async listByConnector(connectorId: string): Promise<readonly ConversationRoute[]> {
+  async listByConnector(connectorId: string): Promise<readonly ConversationEntryRoute[]> {
     return [...this.routes.values()]
       .filter(route => route.connectorId === connectorId)
       .sort((left, right) => right.updatedAt - left.updatedAt)
   }
 
-  async save(route: ConversationRoute): Promise<void> {
+  async save(route: ConversationEntryRoute): Promise<void> {
     this.routes.set(route.id, route)
   }
 
@@ -277,6 +307,34 @@ export class InMemoryTeamFederationLinkRepository implements TeamFederationLinkR
       && item.targetGroupId === link.targetGroupId)
     if (duplicate !== undefined) throw new Error('team federation link already exists')
     this.links.set(link.id, link)
+  }
+}
+
+export class InMemoryTeamLeadGrantRepository implements TeamLeadGrantRepository {
+  private readonly grants = new Map<string, TeamLeadGrant>()
+
+  async get(id: string): Promise<TeamLeadGrant | undefined> {
+    return this.grants.get(id)
+  }
+
+  async listAll(): Promise<readonly TeamLeadGrant[]> {
+    return [...this.grants.values()].sort((left, right) => right.createdAt - left.createdAt)
+  }
+
+  async listByTeam(teamGroupId: string): Promise<readonly TeamLeadGrant[]> {
+    return [...this.grants.values()]
+      .filter(grant => grant.scope.kind === 'team' && grant.scope.teamGroupId === teamGroupId)
+      .sort((left, right) => right.createdAt - left.createdAt)
+  }
+
+  async listByRootTask(rootTaskId: string): Promise<readonly TeamLeadGrant[]> {
+    return [...this.grants.values()]
+      .filter(grant => grant.scope.kind === 'task' && grant.scope.rootTaskId === rootTaskId)
+      .sort((left, right) => right.createdAt - left.createdAt)
+  }
+
+  async save(grant: TeamLeadGrant): Promise<void> {
+    this.grants.set(grant.id, grant)
   }
 }
 
@@ -546,6 +604,13 @@ export class InMemoryTaskRepository implements TaskRepository {
       grouped.set(task.agentId, item)
     }
     return [...grouped.entries()].map(([agentId, item]) => ({ agentId, ...item }))
+  }
+
+  async countActiveByAgent(agentId: string): Promise<number> {
+    return [...this.tasks.values()].filter(task =>
+      task.agentId === agentId
+      && (task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running'),
+    ).length
   }
 
   async nextSeq(topicId: string): Promise<number> {

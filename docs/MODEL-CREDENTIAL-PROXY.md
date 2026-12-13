@@ -24,7 +24,7 @@ SHE host model proxy
         │
         ▼
 provider API
-  Authorization: Bearer sk-real-provider-key
+  Authorization: Bearer [REDACTED_PROVIDER_KEY]
 ```
 
 provider 只看到真实 key；sandbox 永远看不到真实 key。

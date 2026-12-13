@@ -12,6 +12,11 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_read_result',
   'team_cancel_child_task',
   'team_send_federated_message',
+  'team_backup_preview',
+  'team_backup_run',
+  'team_backup_status',
+  'team_backup_list',
+  'team_restore_request',
   'team_list_pending_approvals',
   'team_decide_permission',
 ] as const
@@ -150,6 +155,50 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
       type: 'object',
       properties: { taskId: { type: 'string' }, reason: { type: 'string' } },
       required: ['taskId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_backup_preview',
+    description: 'Preview the backup scope for one TeamGroup; only the current secretary/leader may call this.',
+    inputSchema: { type: 'object', properties: { teamId: { type: 'string' } }, additionalProperties: false },
+  },
+  {
+    name: 'team_backup_run',
+    description: 'Start a previously previewed TeamGroup workspace backup; only the current secretary/leader may call this.',
+    inputSchema: {
+      type: 'object',
+      properties: { teamId: { type: 'string' }, previewId: { type: 'string' }, scopeDigest: { type: 'string' } },
+      required: ['previewId', 'scopeDigest'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_backup_status',
+    description: 'Read one TeamGroup backup job.',
+    inputSchema: {
+      type: 'object',
+      properties: { teamId: { type: 'string' }, jobId: { type: 'string' } },
+      required: ['jobId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_backup_list',
+    description: 'List backup jobs for one TeamGroup.',
+    inputSchema: { type: 'object', properties: { teamId: { type: 'string' } }, additionalProperties: false },
+  },
+  {
+    name: 'team_restore_request',
+    description: 'Create a user-approved restore request from a TeamGroup backup snapshot; never restores or overwrites live files directly.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        teamId: { type: 'string' },
+        snapshotId: { type: 'string' },
+        mode: { type: 'string', enum: ['download-only', 'restore-to-new-path'] },
+      },
+      required: ['snapshotId'],
       additionalProperties: false,
     },
   },

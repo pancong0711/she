@@ -11,6 +11,10 @@ const nodeBin = process.execPath
 const children = []
 let shuttingDown = false
 const bundleVersion = await readFile(resolve(here, 'VERSION'), 'utf8').then(value => value.trim()).catch(() => process.env.SHE_VERSION?.trim() || '0.0.0')
+// The companion only starts run-core on the local machine and binds its API to
+// loopback. That local launch boundary is an explicit authenticated principal;
+// connector callbacks still use signed actor assertions and take precedence.
+const localApprovalPrincipalId = process.env.SHE_APPROVAL_PRINCIPAL_ID?.trim() || 'pwa:local-user'
 
 async function findEntry(label, explicit, bundledName, devRelativePath) {
   const candidates = explicit
@@ -26,7 +30,11 @@ async function findEntry(label, explicit, bundledName, devRelativePath) {
 function start(label, entry) {
   const child = spawn(nodeBin, [entry], {
     cwd: here,
-    env: { ...process.env, SHE_VERSION: bundleVersion },
+    env: {
+      ...process.env,
+      SHE_VERSION: bundleVersion,
+      SHE_APPROVAL_PRINCIPAL_ID: localApprovalPrincipalId,
+    },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
   children.push({ label, child })

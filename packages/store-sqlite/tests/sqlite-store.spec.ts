@@ -59,7 +59,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(23)
+    expect(first.schemaVersion()).toBe(24)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -75,10 +75,47 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(23)
+    expect(second.schemaVersion()).toBe(24)
     second.close()
   })
 
+
+  it('persists conversation routes and rejects routes to missing topics', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    await first.topics.save({
+      id: 'topic-route', conversationKey: 'chat-route', displayNo: '1', title: 'Route',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+    })
+    await first.conversationRoutes.save({
+      connectorId: 'feishu-owner',
+      conversationKey: 'chat-route',
+      topicId: 'topic-route',
+      activeAgentId: 'agent-a',
+      selectedBy: { kind: 'user', id: 'owner' },
+      updatedAt: 1_001,
+    })
+    expect(await first.conversationRoutes.get('feishu-owner', 'chat-route')).toMatchObject({
+      activeAgentId: 'agent-a', topicId: 'topic-route', selectedBy: { kind: 'user', id: 'owner' },
+    })
+    await expect(first.conversationRoutes.save({
+      connectorId: 'feishu-owner',
+      conversationKey: 'missing-chat',
+      topicId: 'missing-topic',
+      activeAgentId: 'agent-a',
+      selectedBy: { kind: 'system' },
+      updatedAt: 1_002,
+    })).rejects.toThrow('conversation_routes.topic_id references missing topic')
+    first.close()
+
+    const second = SqliteStore.open(path)
+    expect(await second.conversationRoutes.get('feishu-owner', 'chat-route')).toMatchObject({
+      connectorId: 'feishu-owner', conversationKey: 'chat-route', activeAgentId: 'agent-a',
+    })
+    expect(await second.conversationRoutes.listByTopic('topic-route')).toHaveLength(1)
+    second.close()
+  })
 
   it('persists and prioritizes durable communication messages', async () => {
     const path = await databasePath()
@@ -130,7 +167,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(23)
+    expect(store.schemaVersion()).toBe(24)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -729,6 +766,42 @@ describe('SQLite store', () => {
     second.close()
   })
 
+  it('persists task tree coordination fields and scoped team lead grants', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    await first.topics.save({
+      id: 'topic-coordination', conversationKey: 'coordination', displayNo: '1', title: 'Coordination',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+    })
+    await first.agentGroups.save({
+      id: 'team-coordination', schema: 1, name: 'Coordination', kind: 'team', scope: { kind: 'owner' },
+      visibility: 'private', capabilities: [], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await first.tasks.save({
+      id: 'task-root', topicId: 'topic-coordination', seq: 1, status: 'queued', priority: 'interactive',
+      risk: 'workspace-write', requestHash: 'a'.repeat(64), requestExcerpt: 'root', idempotencyKey: null,
+      attachments: [], originMessageId: null, lastReportMessageId: null, agentSessionId: null, sandboxName: null,
+      agentId: 'agent-lead', rootTaskId: 'task-root', coordinatorAgentId: 'agent-lead', teamGroupId: 'team-coordination',
+      reportArtifactId: null, error: null, createdAt: 1_000, updatedAt: 1_000, startedAt: null, finishedAt: null,
+    })
+    await first.teamLeadGrants.save({
+      id: 'lead-1', schema: 1, scope: { kind: 'team', teamGroupId: 'team-coordination' },
+      leaderAgentId: 'agent-lead', permissions: ['team.delegate_task'], maxDelegationDepth: 2, maxFanout: 3,
+      createdBy: 'owner', createdAt: 1_000,
+    })
+    first.close()
+
+    const second = SqliteStore.open(path)
+    expect(await second.tasks.get('task-root')).toMatchObject({
+      rootTaskId: 'task-root', coordinatorAgentId: 'agent-lead', teamGroupId: 'team-coordination',
+    })
+    expect(await second.teamLeadGrants.listByTeam('team-coordination')).toMatchObject([{
+      id: 'lead-1', leaderAgentId: 'agent-lead', permissions: ['team.delegate_task'],
+    }])
+    second.close()
+  })
+
   it('persists proposals, work tasks, links and task execution grants across reopen', async () => {
     const path = await databasePath()
     const first = SqliteStore.open(path)
@@ -825,7 +898,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(23)
+    expect(reopened.schemaVersion()).toBe(24)
     reopened.close()
   })
 
@@ -845,7 +918,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(23)
+    expect(store.schemaVersion()).toBe(24)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -870,4 +943,83 @@ describe('SQLite store', () => {
     expect(result.removed[0]).toContain('she-a.db')
   })
 
+
+  it('repairs the migration-version collision that left user_agent_grants missing', async () => {
+    const path = await databasePath()
+    const legacy = new DatabaseSync(path)
+    legacy.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);')
+    for (const migration of SQLITE_STORE_MIGRATIONS.filter(item => item.version <= 23)) {
+      legacy.exec(migration.sql)
+      legacy.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)')
+        .run(migration.version, migration.name, 1_000)
+    }
+    legacy.close()
+
+    const store = SqliteStore.open(path)
+    expect(store.schemaVersion()).toBe(24)
+    expect(await store.userAgentGrants.listAll()).toEqual([])
+    expect(await store.conversationEntryRoutes.listAll()).toEqual([])
+    await store.topics.save({
+      id: 'topic-compat', conversationKey: 'chat-compat', displayNo: '1', title: 'Compat',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+    })
+    await store.conversationRoutes.save({
+      connectorId: 'feishu-owner',
+      conversationKey: 'chat-compat',
+      topicId: 'topic-compat',
+      activeAgentId: 'agent-compat',
+      selectedBy: { kind: 'user', id: 'feishu:owner' },
+      updatedAt: 2_000,
+    })
+    expect(await store.conversationRoutes.get('feishu-owner', 'chat-compat')).toMatchObject({
+      activeAgentId: 'agent-compat',
+    })
+    store.close()
+  })
+
+  it('migrates approval-line entry routes out of the legacy conversation_routes table', async () => {
+    const path = await databasePath()
+    const legacy = new DatabaseSync(path)
+    legacy.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);')
+    for (const migration of SQLITE_STORE_MIGRATIONS.filter(item => item.version <= 19)) {
+      legacy.exec(migration.sql)
+      legacy.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)')
+        .run(migration.version, migration.name, 1_000)
+    }
+    for (const version of [20, 21, 22, 23]) {
+      legacy.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)')
+        .run(version, `approval-line migration ${String(version)}`, 1_000)
+    }
+    legacy.exec(`
+      CREATE TABLE conversation_routes (
+        id TEXT PRIMARY KEY,
+        connector_id TEXT NOT NULL,
+        platform_user_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        entry_agent_id TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        topic_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(connector_id, platform_user_id, conversation_id)
+      );
+    `)
+    legacy.prepare(`
+      INSERT INTO conversation_routes (id, connector_id, platform_user_id, conversation_id, entry_agent_id, mode, topic_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('route-approval', 'feishu-owner', 'feishu:user', 'chat-1', 'agent-a', 'direct', null, 1_000, 2_000)
+    legacy.close()
+
+    const store = SqliteStore.open(path)
+    expect(store.schemaVersion()).toBe(24)
+    expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
+      connectorId: 'feishu-owner',
+      platformUserId: 'feishu:user',
+      conversationId: 'chat-1',
+      entryAgentId: 'agent-a',
+    })
+    expect(await store.userAgentGrants.listAll()).toEqual([])
+    store.close()
+  })
 })

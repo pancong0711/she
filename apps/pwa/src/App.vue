@@ -1,25 +1,32 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import HelpPanel from './components/HelpPanel.vue'
-import AgentMigrationPanel from './components/AgentMigrationPanel.vue'
-import WorkspaceAuthorizationPanel from './components/WorkspaceAuthorizationPanel.vue'
-import GatewayPanel from './components/GatewayPanel.vue'
-import SchedulePanel from './components/SchedulePanel.vue'
-import DashboardPage from './pages/DashboardPage.vue'
-import TopicsPage from './pages/TopicsPage.vue'
-import HistoryPage from './pages/HistoryPage.vue'
-import AgentsPage from './pages/AgentsPage.vue'
-import TeamsPage from './pages/TeamsPage.vue'
-import PackagesPage from './pages/PackagesPage.vue'
-import ChatPage from './pages/ChatPage.vue'
-import ApprovalsPage from './pages/ApprovalsPage.vue'
-import AuthorizationsPage from './pages/AuthorizationsPage.vue'
-import WorkTasksPage from './pages/WorkTasksPage.vue'
-import SandboxesPage from './pages/SandboxesPage.vue'
-import ModelAccessPage from './pages/ModelAccessPage.vue'
-import SetupPage from './pages/SetupPage.vue'
-import SettingsPage from './pages/SettingsPage.vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+
+// Route-level code splitting keeps the initial PWA shell small. Each page is
+// fetched only when its tab becomes active, then cached by the browser.
+const HelpPanel = defineAsyncComponent(() => import('./components/HelpPanel.vue'))
+const AgentMigrationPanel = defineAsyncComponent(() => import('./components/AgentMigrationPanel.vue'))
+const WorkspaceAuthorizationPanel = defineAsyncComponent(() => import('./components/WorkspaceAuthorizationPanel.vue'))
+const GatewayPanel = defineAsyncComponent(() => import('./components/GatewayPanel.vue'))
+const SchedulePanel = defineAsyncComponent(() => import('./components/SchedulePanel.vue'))
+const DashboardPage = defineAsyncComponent(() => import('./pages/DashboardPage.vue'))
+const TopicsPage = defineAsyncComponent(() => import('./pages/TopicsPage.vue'))
+const HistoryPage = defineAsyncComponent(() => import('./pages/HistoryPage.vue'))
+const AgentsPage = defineAsyncComponent(() => import('./pages/AgentsPage.vue'))
+const TeamsPage = defineAsyncComponent(() => import('./pages/TeamsPage.vue'))
+const PackagesPage = defineAsyncComponent(() => import('./pages/PackagesPage.vue'))
+const ChatPage = defineAsyncComponent(() => import('./pages/ChatPage.vue'))
+const GroupBackupsPage = defineAsyncComponent(() => import('./pages/GroupBackupsPage.vue'))
+const ApprovalsPage = defineAsyncComponent(() => import('./pages/ApprovalsPage.vue'))
+const AuthorizationsPage = defineAsyncComponent(() => import('./pages/AuthorizationsPage.vue'))
+const WorkTasksPage = defineAsyncComponent(() => import('./pages/WorkTasksPage.vue'))
+const ApprovalGrantsPage = defineAsyncComponent(() => import('./pages/ApprovalGrantsPage.vue'))
+const TaskExecutionGrantsPage = defineAsyncComponent(() => import('./pages/TaskExecutionGrantsPage.vue'))
+const SandboxesPage = defineAsyncComponent(() => import('./pages/SandboxesPage.vue'))
+const ModelAccessPage = defineAsyncComponent(() => import('./pages/ModelAccessPage.vue'))
+const SetupPage = defineAsyncComponent(() => import('./pages/SetupPage.vue'))
+const SettingsPage = defineAsyncComponent(() => import('./pages/SettingsPage.vue'))
 import { parseHashRoute as parseRouteHash, routeHash, type DeepLinkRoute } from './route'
+import { NAV_GROUPS, ROUTE_TABS, TAB_LABELS, type Tab } from './navigation'
 import type {
   AgentInstanceView,
   CoreStatus,
@@ -50,46 +57,6 @@ import {
   type JobEvent,
   type JobSummary,
 } from './api'
-
-type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'results' | 'agents' | 'teams' | 'approvals' | 'authorizations' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
-
-interface NavGroup {
-  readonly label: string
-  readonly tabs: readonly { readonly id: Tab; readonly label: string }[]
-}
-
-const navGroups: readonly NavGroup[] = [
-  { label: '工作台', tabs: [
-    { id: 'dashboard', label: 'Dashboard' },
-    { id: 'chat', label: 'Chat' },
-    { id: 'topics', label: 'Topics' },
-    { id: 'history', label: 'History' },
-    { id: 'schedules', label: 'Schedules' },
-  ] },
-  { label: '协作', tabs: [
-    { id: 'teams', label: 'Teams' },
-    { id: 'approvals', label: 'Approvals' },
-    { id: 'authorizations', label: 'Authorizations' },
-    { id: 'results', label: 'Results' },
-  ] },
-  { label: '运行面', tabs: [
-    { id: 'agents', label: 'Agents' },
-    { id: 'sandboxes', label: 'Sandboxes' },
-    { id: 'workspaces', label: 'Workspaces' },
-  ] },
-  { label: '接入', tabs: [
-    { id: 'model-access', label: 'Model Access' },
-    { id: 'gateway', label: 'Gateway' },
-  ] },
-  { label: '运维', tabs: [
-    { id: 'setup', label: 'Install & Doctor' },
-    { id: 'packages', label: 'Packages' },
-    { id: 'migrate', label: 'Agent Migration' },
-    { id: 'settings', label: 'Settings' },
-    { id: 'help', label: 'Help' },
-  ] },
-]
-const tabs: Array<{ id: Tab; label: string }> = navGroups.flatMap(group => [...group.tabs])
 
 const active = ref<Tab>('dashboard')
 const health = ref<GatewayHealth | null>(null)
@@ -131,6 +98,7 @@ const remoteConnectionIssue = computed(() => remoteMode && !companionOnline.valu
   : '')
 
 async function refreshLive(): Promise<void> {
+  if (loading.value) return
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
   const jobs: Promise<void>[] = [
     loadSnapshot().then(result => {
@@ -254,7 +222,7 @@ async function installCore(): Promise<void> {
 }
 
 function parseHashRoute(): DeepLinkRoute<Tab> | undefined {
-  return parseRouteHash(window.location.hash, tabs.map(tab => tab.id))
+  return parseRouteHash(window.location.hash, ROUTE_TABS.map(tab => tab.id))
 }
 
 function setRouteHash(tab: Tab, id?: string, replace = false): void {
@@ -268,11 +236,9 @@ function navigateTo(tab: Tab, id?: string): void {
   if (id === undefined) {
     if (tab !== 'topics') topicRouteId.value = ''
     if (tab !== 'tasks') taskRouteId.value = ''
-    if (tab === 'topics') topicRouteId.value = ''
-    if (tab === 'tasks') taskRouteId.value = ''
-    if (tab === 'schedules') scheduleRouteId.value = ''
-    if (tab === 'agents') agentRouteId.value = ''
-    if (tab === 'chat') chatTopicId.value = ''
+    if (tab !== 'schedules') scheduleRouteId.value = ''
+    if (tab !== 'agents') agentRouteId.value = ''
+    if (tab !== 'chat') chatTopicId.value = ''
   }
   active.value = tab
   setRouteHash(tab, id)
@@ -287,13 +253,6 @@ function handleHistoryNavigation(): void {
 }
 
 function applyHashRoute(): void {
-  // Backward-compatible aliases for pre-Authorizations deep links.
-  const legacyHash = window.location.hash
-  if (legacyHash === '#/grants' || legacyHash.startsWith('#/grants/')) {
-    history.replaceState(null, '', '#/authorizations')
-  } else if (legacyHash === '#/execution-grants' || legacyHash.startsWith('#/execution-grants/')) {
-    history.replaceState(null, '', '#/authorizations')
-  }
   const route = parseHashRoute()
   if (route === undefined) {
     setRouteHash(active.value, undefined, true)
@@ -406,7 +365,9 @@ async function resetCompanionConnection(): Promise<void> {
 }
 
 onMounted(() => {
-  void refresh().then(() => applyHashRoute())
+  // Deep links must select the target page before slow status panels load.
+  applyHashRoute()
+  void refresh()
   timer = setInterval(() => void refreshLive(), 5000)
   document.addEventListener('visibilitychange', handleVisibilityChange)
   window.addEventListener('popstate', handleHistoryNavigation)
@@ -433,7 +394,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <nav>
-        <div v-for="group in navGroups" :key="group.label" class="nav-group">
+        <div v-for="group in NAV_GROUPS" :key="group.label" class="nav-group">
           <span class="nav-group-label">{{ group.label }}</span>
           <button
             v-for="tab in group.tabs"
@@ -463,7 +424,7 @@ onBeforeUnmount(() => {
     <main>
       <header>
         <div>
-          <h1>{{ tabs.find(tab => tab.id === active)?.label }}</h1>
+          <h1>{{ TAB_LABELS[active] }}</h1>
           <p>
             {{ remoteMode ? 'GitHub Pages PWA' : 'Local companion' }} ·
             gateway.v1 · {{ health?.version ?? 'offline' }} ·
@@ -538,12 +499,24 @@ onBeforeUnmount(() => {
         <TeamsPage />
       </section>
 
+      <section v-else-if="active === 'backups'">
+        <GroupBackupsPage />
+      </section>
+
       <section v-else-if="active === 'approvals'">
         <ApprovalsPage />
       </section>
 
       <section v-else-if="active === 'authorizations'">
         <AuthorizationsPage />
+      </section>
+
+      <section v-else-if="active === 'grants'">
+        <ApprovalGrantsPage />
+      </section>
+
+      <section v-else-if="active === 'execution-grants'">
+        <TaskExecutionGrantsPage />
       </section>
 
       <section v-else-if="active === 'results'">
@@ -654,7 +627,7 @@ onBeforeUnmount(() => {
 
       <section v-else class="placeholder card">
         <div class="placeholder-icon">◌</div>
-        <h2>{{ tabs.find(tab => tab.id === active)?.label }} 页面待接入</h2>
+        <h2>{{ TAB_LABELS[active] }} 页面待接入</h2>
         <p>该模块已纳入 M6；后续将接入软件包目录、workspace 权限和 agent 对话。</p>
         <p class="muted">当前可使用 Install & Doctor 检查环境、安装依赖、构建并查看实时日志。</p>
       </section>

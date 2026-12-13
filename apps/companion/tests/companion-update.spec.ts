@@ -17,6 +17,11 @@ describe('companion update helpers', () => {
     expect(compareVersions('0.2.1', '0.3.0')).toBe(-1)
     expect(compareVersions('0.3.0', '0.3.0')).toBe(0)
     expect(compareVersions('0.10.0', '0.9.9')).toBe(1)
+    expect(compareVersions('0.8.13-dev.2', '0.8.13-dev.1')).toBe(1)
+    expect(compareVersions('0.8.13-dev.1', '0.8.13-dev.2')).toBe(-1)
+    expect(compareVersions('0.8.13-dev.10', '0.8.13-dev.2')).toBe(1)
+    expect(compareVersions('0.8.13', '0.8.13-dev.2')).toBe(1)
+    expect(compareVersions('0.8.13+build.2', '0.8.13')).toBe(0)
     expect(compareVersions('bad', '0.3.0')).toBeUndefined()
   })
 

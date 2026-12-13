@@ -27,8 +27,10 @@ import type {
   AgentDiagnosticsView,
   AgentInstanceView,
   AgentSessionView,
+  AgentWorkView,
   CancelTaskRequest,
   ConversationBindingView,
+  ConversationRouteView,
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
@@ -48,6 +50,7 @@ import type {
   IssueModelProxyCapabilityResult,
   RebindModelProxyCapabilityRequest,
   RotateModelProxyCapabilityResult,
+  PutConversationRouteRequest,
   RetryTaskRequest,
   SubmitTaskRequest,
   SubmitTaskResponse,
@@ -80,6 +83,7 @@ import { jsonWrite, resultErr, resultOk } from './http/respond.js'
 import { handleAdminRoutes } from './routes/admin.js'
 import { handleAgentRoutes } from './routes/agents.js'
 import { handleAgentGroupRoutes, type AgentGroupRouteHandlers } from './routes/agent-groups.js'
+import { handleGroupBackupRoutes, type GroupBackupRouteHandlers } from './routes/group-backups.js'
 import { handleWorkerDataRoutes, type WorkerDataRouteHandlers } from './routes/worker-data.js'
 import { handleArtifactRoutes } from './routes/artifacts.js'
 import { handleEventInspectorRoutes } from './routes/events.js'
@@ -92,12 +96,14 @@ import { handleCoordinationRoutes, type CoordinationRouteHandlers } from './rout
 import { handleFederationRoutes, type FederationRouteHandlers } from './routes/federation.js'
 import { handleTopicRoutes } from './routes/topics.js'
 import { handleTaskRoutes } from './routes/tasks.js'
+import { handleConversationRoutes, type ConversationRouteHandlers } from './routes/conversations.js'
+import { handleTeamLeadGrantRoutes, type TeamLeadGrantRouteHandlers } from './routes/team-lead-grants.js'
 import { handleProposalRoutes, type ProposalRouteHandlers } from './routes/proposals.js'
 import { handleWorkTaskRoutes, type WorkTaskRouteHandlers } from './routes/work-tasks.js'
 import { handleApprovalRoutes, type ApprovalRouteHandlers } from './routes/approvals.js'
 import { handleApprovalGrantRoutes, type ApprovalGrantRouteHandlers } from './routes/approval-grants.js'
 import { handleTaskExecutionGrantRoutes, type TaskExecutionGrantRouteHandlers } from './routes/task-execution-grants.js'
-import { handleConversationRouteRoutes, type ConversationRouteRouteHandlers } from './routes/conversation-routes.js'
+import { handleConversationEntryRouteRoutes, type ConversationEntryRouteRouteHandlers } from './routes/conversation-entry-routes.js'
 import { handleUserAgentGrantRoutes, type UserAgentGrantRouteHandlers } from './routes/user-agent-grants.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
@@ -131,6 +137,8 @@ export interface AgentTaskManagementHandlers {
   updateAgent(agentId: string, input: UpdateAgentRegistrationRequest): Promise<AgentInstanceView | undefined>
   refreshAgentHealth(agentId: string): Promise<AgentInstanceView | undefined>
   getAgentDiagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined>
+  getAgentWork?(agentId: string): Promise<AgentWorkView | undefined>
+  listAgentTasks?(agentId: string, query: { readonly limit?: number; readonly offset?: number }): Promise<readonly GatewayTaskSnapshot[]>
   listTasks(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly GatewayTaskSnapshot[]>
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
@@ -168,7 +176,10 @@ export interface ControlPlaneServerOptions {
   readonly handlers: ControlPlaneHandlers
   readonly topics?: TopicQueryHandlers
   readonly agentTasks?: AgentTaskManagementHandlers
+  readonly conversationRoutes?: ConversationRouteHandlers
+  readonly teamLeadGrants?: TeamLeadGrantRouteHandlers
   readonly agentGroups?: AgentGroupRouteHandlers
+  readonly groupBackups?: GroupBackupRouteHandlers
   readonly workerData?: WorkerDataRouteHandlers
   readonly secretaryRoutes?: SecretaryRouteHandlers
   readonly connectors?: ConnectorRouteHandlers
@@ -181,7 +192,7 @@ export interface ControlPlaneServerOptions {
   readonly approvals?: ApprovalRouteHandlers
   readonly approvalGrants?: ApprovalGrantRouteHandlers
   readonly taskExecutionGrants?: TaskExecutionGrantRouteHandlers
-  readonly conversationRoutes?: ConversationRouteRouteHandlers
+  readonly conversationEntryRoutes?: ConversationEntryRouteRouteHandlers
   readonly userAgentGrants?: UserAgentGrantRouteHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
@@ -485,7 +496,10 @@ export class ControlPlaneServer {
   private readonly handlers: ControlPlaneHandlers
   private readonly topics: TopicQueryHandlers | undefined
   private readonly agentTasks: AgentTaskManagementHandlers | undefined
+  private readonly conversationRoutes: ConversationRouteHandlers | undefined
+  private readonly teamLeadGrants: TeamLeadGrantRouteHandlers | undefined
   private readonly agentGroups: AgentGroupRouteHandlers | undefined
+  private readonly groupBackups: GroupBackupRouteHandlers | undefined
   private readonly workerData: WorkerDataRouteHandlers | undefined
   private readonly secretaryRoutes: SecretaryRouteHandlers | undefined
   private readonly connectors: ConnectorRouteHandlers | undefined
@@ -498,7 +512,7 @@ export class ControlPlaneServer {
   private readonly approvals: ApprovalRouteHandlers | undefined
   private readonly approvalGrants: ApprovalGrantRouteHandlers | undefined
   private readonly taskExecutionGrants: TaskExecutionGrantRouteHandlers | undefined
-  private readonly conversationRoutes: ConversationRouteRouteHandlers | undefined
+  private readonly conversationEntryRoutes: ConversationEntryRouteRouteHandlers | undefined
   private readonly userAgentGrants: UserAgentGrantRouteHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
@@ -535,7 +549,10 @@ export class ControlPlaneServer {
     this.handlers = options.handlers
     this.topics = options.topics
     this.agentTasks = options.agentTasks
+    this.conversationRoutes = options.conversationRoutes
+    this.teamLeadGrants = options.teamLeadGrants
     this.agentGroups = options.agentGroups
+    this.groupBackups = options.groupBackups
     this.workerData = options.workerData
     this.secretaryRoutes = options.secretaryRoutes
     this.connectors = options.connectors
@@ -548,7 +565,7 @@ export class ControlPlaneServer {
     this.approvals = options.approvals
     this.approvalGrants = options.approvalGrants
     this.taskExecutionGrants = options.taskExecutionGrants
-    this.conversationRoutes = options.conversationRoutes
+    this.conversationEntryRoutes = options.conversationEntryRoutes
     this.userAgentGrants = options.userAgentGrants
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
@@ -634,6 +651,7 @@ export class ControlPlaneServer {
         readJson: () => this.readJson(request),
       }
       if (await handleTopicRoutes(routeContext, this.topics)) return
+      if (await handleGroupBackupRoutes(routeContext, this.groupBackups)) return
       if (await handleAgentGroupRoutes(routeContext, this.agentGroups)) return
       if (await handleWorkerDataRoutes(routeContext, this.workerData)) return
       if (await handleSecretaryRouteRoutes(routeContext, this.secretaryRoutes)) return
@@ -641,6 +659,8 @@ export class ControlPlaneServer {
       if (await handleCommunicationRoutes(routeContext, this.communications)) return
       if (await handleCoordinationRoutes(routeContext, this.coordinations)) return
       if (await handleFederationRoutes(routeContext, this.federation)) return
+      if (await handleConversationRoutes(routeContext, this.conversationRoutes)) return
+      if (await handleTeamLeadGrantRoutes(routeContext, this.teamLeadGrants)) return
       if (await handleAgentRoutes(routeContext, this.agentTasks)) return
       if (await handleScheduleRoutes(routeContext, this.schedules)) return
       if (await handleProposalRoutes(routeContext, this.proposals)) return
@@ -648,7 +668,7 @@ export class ControlPlaneServer {
       if (await handleApprovalRoutes(routeContext, this.approvals)) return
       if (await handleApprovalGrantRoutes(routeContext, this.approvalGrants)) return
       if (await handleTaskExecutionGrantRoutes(routeContext, this.taskExecutionGrants)) return
-      if (await handleConversationRouteRoutes(routeContext, this.conversationRoutes)) return
+      if (await handleConversationEntryRouteRoutes(routeContext, this.conversationEntryRoutes)) return
       if (await handleUserAgentGrantRoutes(routeContext, this.userAgentGrants)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
 

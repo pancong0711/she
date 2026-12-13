@@ -28,6 +28,12 @@ export interface ClaimNextInput {
   readonly ownerId: string
   /** Optional override of the queue's default lease TTL. */
   readonly leaseTtlMs?: number
+  /** Return the effective per-Agent concurrency limit. */
+  readonly agentConcurrencyLimit?: (agentId: string) => Promise<number> | number
+  /** Reserve an Agent turn slot before the task is claimed. */
+  readonly reserveAgentSlot?: (task: Task) => Promise<boolean> | boolean
+  /** Release a reservation if claiming fails after it was acquired. */
+  readonly releaseAgentSlot?: (task: Task) => Promise<void> | void
 }
 
 export interface ClaimNextResult {
@@ -107,14 +113,24 @@ export class TopicQueue {
       const activeSessionIds = new Set(
         active.flatMap(task => task.agentSessionId === null ? [] : [task.agentSessionId]),
       )
-      const next = tasks
+      const candidates = tasks
         .filter(task => task.status === 'queued')
         .sort((left, right) => left.seq - right.seq)
-        .find(task => {
-          if (activeLanes.has(taskLane(topic, task))) return false
-          if (task.agentSessionId !== null && activeSessionIds.has(task.agentSessionId)) return false
-          return true
-        })
+      let next: Task | undefined
+      for (const task of candidates) {
+        if (activeLanes.has(taskLane(topic, task))) continue
+        if (task.agentSessionId !== null && activeSessionIds.has(task.agentSessionId)) continue
+        if (task.agentId !== undefined && task.agentId.trim() !== '' && input.agentConcurrencyLimit !== undefined) {
+          const limit = Math.max(1, Math.floor(await input.agentConcurrencyLimit(task.agentId)))
+          const activeForAgent = await this.deps.tasks.countActiveByAgent(task.agentId)
+          if (activeForAgent >= limit) continue
+        }
+        const existingLease = await this.deps.leases.findByTaskId(task.id)
+        if (existingLease !== undefined && !isLeaseExpired(existingLease, this.deps.clock.now())) continue
+        if (input.reserveAgentSlot !== undefined && !(await input.reserveAgentSlot(task))) continue
+        next = task
+        break
+      }
       if (next === undefined) {
         const activeTaskId = active[0]?.id ?? null
         if (topic.activeTaskId !== activeTaskId) {
@@ -124,11 +140,6 @@ export class TopicQueue {
             updatedAt: this.deps.clock.now(),
           })
         }
-        return undefined
-      }
-
-      const existingLease = await this.deps.leases.findByTaskId(next.id)
-      if (existingLease !== undefined && !isLeaseExpired(existingLease, this.deps.clock.now())) {
         return undefined
       }
 
@@ -143,16 +154,21 @@ export class TopicQueue {
         expiresAt: now + ttlMs,
         ttlMs,
       }
-      const transitioned = await this.taskService.transitionTask(next, 'dispatching', 'claimed')
-      const updatedTopic: Topic = {
-        ...transitioned.topic ?? topic,
-        activeTaskId: active[0]?.id ?? next.id,
-        updatedAt: now,
-        lastActiveAt: now,
+      try {
+        const transitioned = await this.taskService.transitionTask(next, 'dispatching', 'claimed')
+        const updatedTopic: Topic = {
+          ...transitioned.topic ?? topic,
+          activeTaskId: active[0]?.id ?? next.id,
+          updatedAt: now,
+          lastActiveAt: now,
+        }
+        await this.deps.topics.save(updatedTopic)
+        await this.deps.leases.save(lease)
+        return { task: transitioned.task, topic: updatedTopic, lease }
+      } catch (error) {
+        await input.releaseAgentSlot?.(next)
+        throw error
       }
-      await this.deps.topics.save(updatedTopic)
-      await this.deps.leases.save(lease)
-      return { task: transitioned.task, topic: updatedTopic, lease }
     }))
   }
 

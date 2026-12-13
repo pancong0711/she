@@ -1,31 +1,167 @@
-## 0.8.19-dev.1 (2026-12-13)
+## 0.8.20-dev.1 (2026-12-13)
 
-**小团队基础建设：能力矩阵、SHE 入口路由、Owner/User Gateway 与授权工作台**
+**全功能 dev 基线整合：能力矩阵、Entry Route、UserAgentGrant、Group 备份与 ACP runtime**
 
 ### Added
 
-- 新增 Agent 四项能力 profile：`canExecute`、`canBeEntry`、`canCoordinate`、`teamTools`，由 runtime recipe、health/handshake 和 policy 合成，PWA 只读展示；
-- dsh-web 明确为 direct entry / leaf worker，不能伪装 team coordinator；
-- 新增 SHE 持有的 `ConversationRoute`：connector + platform user + conversation 固定 entry Agent，显式 route 需要 UserAgentGrant 覆盖；
-- 新增 `UserAgentGrant`、exclusive user→worker binding、SQLite v23 持久化和 PWA 管理；
-- Connector 增加 `ownerPlatformUserId` / `allowUserAccess`，同一 bot 按 inbound actor.id 识别 owner/user；user-only bot 支持无 owner id；
-- 新增 `GatewayPrincipalResolver`，统一 owner/user 身份解析；
-- 新增 owner-only `/connect` / `/connect <agent-id>` 目标选择；
-- user gateway 命令权限收紧：不能切换 Agent/模型、不能看团队、不能分发任务；任务查询/取消限定 boundAgent；
-- Team 授权聚合 API：`GET /v1/agent-groups/:id/authorization-summary`；
-- PWA Authorizations 工作台合并 ApprovalGrant / TaskExecutionGrant / WorkerGrant；
-- Teams 页面改为 tab 工作台：概览 / 成员 / 能力 / 授权 / 任务 / 消息 / 审计；
-- 新增通用 Grant UI 组件：`GrantGroupSection`、`GrantSummaryCard`、`GrantExpiryBadge`；
-- HelpPanel 与 CLI `she help` 补充 PWA/CLI/control-plane 边界、Owner/User/Connector 和页面职责说明；
-- 新增小团队、Connector 身份与 PWA 信息架构设计/审核文档。
+- 合入 Approval/Task 线的 Agent 能力矩阵、Conversation Entry Route、Owner/User Gateway、UserAgentGrant 与 Authorizations 工作台；
+- 合入 Group Backup 线：百度网盘 PCS/OAuth、客户端加密、catalog、上传/下载、远端恢复、backup hold 与用户批准 restore；
+- 合入 ACP runtime 线：dsh/Qwen 并发 session、共享 Agent transport、Team MCP server 与 Work Scheduler；
+- 合入 PWA 路由级动态加载、Teams 组件拆分与布局压力门禁；
+- feishu4dsh 固定到已验证 `0.27.3`，`@she/client` 目标版本提升到 `0.1.4`。
 
-### Verification
+### Fixed
 
-```text
-Vitest                         157 files / 749 tests
-control-plane tsc -b           passed
-PWA vue-tsc                    passed
-```
+- 修复不同集成线重复使用 SQLite schema version 22/23 导致旧数据库升级后缺少 `user_agent_grants`、`conversation_routes` 结构不兼容的问题；新增条件修复迁移 v24；
+- 本地 companion/run-core 为 PWA 审批动作显式注入 `SHE_APPROVAL_PRINCIPAL_ID=pwa:local-user`；connector 签名 actor 断言仍优先且无效断言继续 fail-closed；
+- 移除 Teams 成员卡中与“能力”tab 重复的紧凑能力矩阵；成员页只保留成员关系与 Coordinator 操作；
+- PWA 内 Conversation Entry Routes / UserAgentGrant 读写与新协议类型对齐。
+
+## 0.8.18-dev.5 (2026-12-11)
+
+**共享 Agent transport、PWA 版式压力门禁与构建模板统一**
+
+- 提取共享 Team MCP server，统一 dsh / Qwen / OpenCode 的 JSON-RPC、鉴权、tool call 和 `_meta` 处理；
+- 提取共享 ACP transport、event queue、concurrency limiter、permission 与 session-update 映射；
+- PWA 页面改为路由级动态加载，`TeamsPage` 和 `ChatPage` 拆出消息渲染组件；
+- PWA 全局轮询与页面刷新增加 in-flight GET 去重，避免重复 API 请求；
+- layout smoke 默认使用 mock API 大文本/长 ID 数据，并增加 renderer exception 检查；
+- 修复 Teams 长错误、Workspace 授权卡、长 sandbox pill 在窄屏下的页面级横向溢出；
+- 统一 dsh/Qwen runtime-worker 独立构建脚本与 Companion canonical Dockerfile；
+- CI 上传 PWA layout screenshots artifact；
+- Qwen `daemon-http` 标记为兼容路径并输出 deprecated warning；
+- 新增多轮审核记录与 Qwen daemon-http 维护策略文档；
+- 本地门禁：tsc ✓，vitest 170 files / 824 tests ✓，vue-tsc ✓，PWA mock layout 120/120 ✓，release hygiene ✓。
+
+## 0.8.18-dev.4 (2026-12-11)
+
+**全项目审核、诊断去敏与发布卫生门禁**
+
+- 新增共享 `redactSensitiveText`，对诊断中的 Bearer、token、password、secret、URL userinfo 与已知 Session token 脱敏；
+- dsh ACP、Qwen ACP 和 Qwen HTTP backend 的进程 stderr / 错误消息在进入诊断前统一脱敏；
+- 新增 `scripts/check-release-hygiene.mjs`，扫描 tracked source、core/companion 解包目录和 dev manifests；
+- CI 增加 `pnpm security:check`，dev release 构建在打包后、上传前 fail closed；
+- 清理文档示例 provider key 与开发者绝对路径；
+- 重新生成 `THIRD_PARTY_NOTICES.md`（11 direct / 84 transitive / 9 sandbox components）；
+- 新增全项目审核记录 `docs/CODE-AUDIT-2026-12-11-FULL-PROJECT.md`；
+- 本地门禁：tsc ✓，vitest 163 files / 798 tests ✓，vue-tsc ✓，release hygiene ✓，notices check ✓。
+
+## 0.8.18-dev.3 (2026-12-11)
+
+**Qwen Code 0 ACP 多 Session 并行**
+
+- Qwen Code 0 生产 sidecar 切换为长驻 `qwen --acp`，保留 `SHE_QWEN_CODE0_BACKEND=daemon-http` 兼容路径；
+- 每个 ACP Session 生成独立 Team MCP token，并注入 `session/new` / `session/load` 的 `mcpServers.headers`；
+- Team MCP server 按 token 路由到绑定 Session 的 active prompt，非法/未绑定 token fail closed；
+- 移除 ACP sidecar 跨 Session 全局串行，改为 `SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS`（默认 2，设 1 回退串行）；
+- 同一 Session 继续只允许一个 active prompt；resume 轮换 token，dispose/close/进程退出撤销 token；
+- control-plane 增加 Qwen `prompt-concurrency` 诊断；
+- 新增真实 Docker E2E：Team MCP bridge、cancel、restart resume 与双 Session 并发；
+- 本地门禁：tsc ✓，vitest 162 files / 796 tests ✓，vue-tsc ✓，qwen sidecar asset build/check ✓。
+
+## 0.8.18-dev.2 (2026-12-11)
+
+**dsh ACP 多 Session 并行与 session-scoped Team MCP**
+
+- 每个 dsh ACP Session 使用独立随机 Bearer token，并在 `session/new` / `session/resume` 的 `mcpServers` 中注入；
+- Team MCP server 按 token 路由到绑定的 Session active prompt，初始化阶段支持 pending token；
+- 移除全局 dsh ACP prompt 串行锁，改为 `SHE_DSH_MAX_CONCURRENT_PROMPTS` 并发槽（默认 2，设 1 回退串行）；
+- 同一 Session 仍保持一次仅一个 active prompt；
+- 声明 `prompt.concurrent`，control-plane 新增 `prompt-concurrency` 诊断；
+- 新增并发 Session、token 路由、resume token 轮换与串行回退回归测试；
+- 本地门禁：tsc ✓，vitest 161 files / 790 tests ✓，vue-tsc ✓，dsh-acp sidecar asset build/check ✓。
+
+## 0.8.18-dev.1 (2026-12-11)
+
+**dsh ACP 优先、Team 命令与 Gateway Session 接口**
+
+- `/help` 改为按功能分类，并为每条命令生成独立文本块，修复钉钉文本降级吞换行；
+- 新增 `/agent` / `/model agent` 无参数 TeamGroup 成员与模型列表，同时保留原有 Agent 切换和跨 Agent 模型设置语义；
+- 新增 `/session`、`/session new`、`/new`、`/session use`、`/session resume`，通过 ConversationRouteService 更新当前会话 active session；
+- `/submit` 接入共享 TaskSubmissionService，与普通消息统一复用 session；
+- TaskRunner 支持只读 TeamGroup prompt context，不污染用户消息与 transcript；
+- dsh-web runtime 诊断显式标记 host-mediated Team MCP 不可用；
+- 新增 dsh ACP sidecar PWA recipe，推荐顺序调整为 OpenCode → dsh ACP → Qwen Code 0；
+- dsh model-proxy 配置增加 `acp` profile，真实 provider key 留在宿主；
+- 新增 dsh-acp runtime-worker sidecar 资产构建与 launcher；
+- 本地门禁：tsc ✓，vitest 161 files / 789 tests ✓，vue-tsc ✓。
+
+## 0.8.17-dev.6 (2026-12-11)
+
+**ApprovalGrant shell 网络范围加固**
+
+- `shellUsesNetwork` 从只看首 token 改为扫描整个命令的 token；
+- 覆盖 `env nc`、显式路径工具等绕过首 token 判断的形式；
+- 增加 shell 网络范围回归断言；
+- connector 0.27.3 pin 与 client/protocol 双版本校验保持；
+- 本地门禁：tsc ✓，vitest 161 files / 784 tests ✓，vue-tsc ✓，vite build ✓。
+
+## 0.8.17-dev.5 (2026-12-11)
+
+**feishu4dsh connector 0.27.3 接入**
+
+- 确认 `connector-v0.27.3` 发布物包含 `lib/`，gateway 入口可运行；
+- pin connector 0.27.3，SHA-256 `34060ccd...`；
+- pin `@she/client 0.1.4`、`@she/protocol 0.1.3`；
+- companion 同时校验 client/protocol 实际解析版本，并清理 connector 内旧的 nested client/protocol；
+- PWA Gateway 面板展示 @she/client 与 @she/protocol 实际版本/目标版本；
+- 完成 clean prefix npm 安装验证：两个 gateway 均输出 0.27.3；
+- 本地门禁：tsc ✓，vitest 161 files / 784 tests ✓，vue-tsc ✓，vite build ✓。
+
+## 0.8.17-dev.4 (2026-12-11)
+
+**继续全项目审核收口**
+
+- Group Restore signed actor 能力补齐到 `@she/client`，approve/reject 可发送 HMAC actor headers；
+- Leader ApprovalGrant 增加 shell 网络命令的 allowNetwork 检查，避免 curl/wget/ssh/git fetch 绕过网络范围；
+- Backup snapshot 校验改为流式 SHA-256，避免大对象读入内存；
+- Connector envFile 绝对路径和包含关系改为跨平台 `path.isAbsolute`/`relative`，读取时拒绝 symlink；
+- 增加 signed restore actor、shell network scope 回归测试；
+- feishu4dsh connector 0.27.2 复核记录保持：当前 tarball 缺少 `lib/`，暂不 pin；
+- 本地门禁：tsc ✓，vitest 161 files / 782 tests ✓，vue-tsc ✓，vite build ✓。
+
+## 0.8.17-dev.3 (2026-12-11)
+
+**集中测试风险收口**
+
+- 新增 WorkTask 执行幂等服务：并发首次执行共享幂等键，`needs_attention` 重跑使用独立重试键，活跃 Agent Task 存在时拒绝重复提交；
+- 修复 Group Restore approve/reject 的本地 header 身份信任问题，统一复用 approval principal resolver 和 signed actor HMAC，未配置或非 user principal 时 fail closed；
+- 增加 WorkTask 幂等/活跃执行负例和 Group Restore 路由身份负例测试；
+- 复核 feishu4dsh connector 0.27.2 release：发现 tarball 缺少 `lib/` 入口且 checksum 文件引用临时绝对路径，暂不纳入 pinned allowlist；
+- 本地门禁：tsc ✓，vitest 161 files / 780 tests ✓，vue-tsc ✓，vite build ✓。
+
+## 0.8.17-dev.2 (2026-12-11)
+
+**全项目审核修复与集中测试基线**
+
+- 修复 ApprovalGrant 多 Grant 场景下只尝试第一个候选、导致有效 Grant 被忽略的问题；
+- 修复并发审批可能突破 ApprovalGrant `maxUses` 的竞态；
+- 审批解析失败时按 approvalId 幂等释放预留的 Grant 使用次数；
+- AgentRun `outputMessageIds` 改为写入 EventStore 的真实持久事件 ID；
+- 增加 ApprovalGrant 并发/失败回滚/Grant 选择和 AgentRun 审计 ID 回归测试；
+- 本地门禁：tsc ✓，vitest 159 files / 773 tests ✓，vue-tsc ✓，vite build ✓。
+
+## 0.8.17-dev.1 (2026-12-11)
+
+**审批/任务线 + Group 备份线全功能整合**
+
+- 将 `integration/approval-task-phase1` 全部功能合并到最新 dev 基线；
+- 保留最新 dev 的 Agent model、conversation route、TeamLeadGrant、agent work scheduler 等能力；
+- 合并 Approval/Task 与 Group Backup 的 protocol、client、control-plane、PWA、CLI、Team tools 和 SQLite migrations；
+- SQLite migrations 统一为连续 v20-v23；
+- 本地门禁：tsc ✓，vitest 159 files / 770 tests ✓，vue-tsc ✓，vite build ✓；
+- core bundle smoke / companion bundle verify ✓。
+
+## 0.8.16-dev.1 (2026-12-10)
+
+**Group 工作区备份（百度网盘）Phase 1 收尾**
+
+- 合入独立 Group backup 线到最新 dev 基线；
+- 新增 Baidu PCS/OAuth、客户端加密、catalog、manifest、上传/下载和远端恢复；
+- 新增 control-plane API、CLI、PWA、Gateway 命令和 Leader Team tools；
+- 新增 WorkerDataLease backupHold 与用户批准 restore；
+- 修复下载大小校验、restore pathPrefix、SQLite reopen、restore actor 权限等问题；
+- 本地门禁：tsc ✓，vitest 111 files / 570 tests ✓，vue-tsc ✓，vite build ✓。
 
 # Changelog
 
@@ -35,12 +171,24 @@ All notable changes to SHE are documented here.
 
 ### Added
 
+- Qwen Code 0 sidecar is available from the PWA sandbox Runtime list on the 0.8.14 dev line; the latest runtime image manifest points at the rootless-home-compatible worker image.
+
+- Added ConversationRoute as the SHE-owned conversation-to-Agent/session routing layer, including SQLite v20 persistence, route audit events, Gateway `/agent <id>` and `/agent new <id>` commands, `/submit` route write-back, client/CLI APIs, and Connector Group/default-Agent ownership (`groupId`, `defaultAgentId`, `ownerActorId`) with legacy `agentId` compatibility.
+- Added dynamic Flat Team coordination: task-tree `rootTaskId`/`coordinatorAgentId`, scoped `TeamLeadGrant` authorization and revocation, task coordinator inheritance, Team MCP authorization by task/lead grant, generic AgentGroup membership, and Federation coordinator resolution without permanent global Secretary/Worker roles.
+- Added per-Agent work scheduling with configurable concurrency, reservation before claim, queued-task visibility, `agent.work.*` events, SQLite active-task counts for cross-process limits, `/v1/agents/:id/work` and `/v1/agents/:id/tasks`, plus PWA workload and concurrency controls.
+- Added unified model control for Agent defaults, AgentSession overrides, and AgentGroup batch updates through shared catalog-validated APIs, Gateway `/model agent`, CLI `agent models`/`session model`, and PWA Agents/Chat/Teams controls.
+- Added legacy Flat Team migration for TeamGroup Secretaries to initial TeamLeadGrants and compatibility fallbacks for historical tasks and Connectors.
+
 - Exposed Qwen Code 0 sidecar as a first-class PWA sandbox recipe (`qwen-code-0`) after the validated OpenCode/dsh recipes, with runtime-worker image build support, `/v1/health` endpoint discovery, model discovery, session resume, and Streamable HTTP Team MCP tools.
 - Added a companion runtime-worker image builder that packages the reviewed Qwen Code 0 daemon launcher and SHE runtime sidecar into `she-agent-qwen-code-0:<version>` with verifiable `she.agent.*` provenance labels.
 - Routed `qwen-code-0` through the reviewed Qwen 0.x model-proxy provider config writer and treated egress-proxy as a managed host-credential boundary.
 
 ### Fixed
 
+- Fixed the PWA update center so “检查全部更新” also populates the App Shell/Core install actions, and so an unsupervised Companion shows an explicit explanation instead of silently hiding the update action.
+- Released the update-detection repair as a new minor dev line (`0.8.15-dev.1` / `0.4.12-dev.1`) so older same-line dev clients whose `0.8.14-dev.N` comparator ignored prerelease suffixes can still see the numeric minor bump and upgrade.
+- Fixed same-line dev version upgrades: semver comparison now honors prerelease identifiers, so `0.8.13-dev.1 → 0.8.13-dev.2` and `0.4.11-dev.1 → 0.4.11-dev.2` are detected even when the running process has no `SHE_BUILD_ID`.
+- Fixed Qwen Code 0 prompt responses being dropped: real `qwen serve` nests ACP updates under `data.update`, while the sidecar only read `data`, so task turns completed with no text or report. The parser now accepts both the real nested envelope and the legacy direct shape, and Docker E2E asserts non-empty `text-delta` events.
 - Fixed runtime P0 findings found by real-Docker E2E: long prompt streams no longer inherit the 60-second control-request timeout; OpenCode Unix-socket transport streams NDJSON instead of buffering Team MCP round-trips; Qwen advertises host-mediated tools only after MCP registration succeeds; runtime model overrides are applied before each prompt turn; dsh persists non-secret session metadata and resumes after ACP/sidecar restarts; local Team MCP endpoints require per-sidecar bearer tokens.
 - Fixed runtime-worker sandboxes on rootless Docker: the Qwen Code 0 worker image no longer switches to UID 1000, because the broker's persistent `/home/agent` bind mount is visible as root-owned inside the container. The previous image exited after the Qwen daemon could not read `~/.qwen/settings.json`, which surfaced as `Qwen Code 0 sidecar is unavailable: fetch failed`.
 - Fixed the Agent diagnostics model selector falsely instructing every runtime to configure OpenCode provider/auth when model discovery is unavailable; the hint now reflects the runtime diagnosis.

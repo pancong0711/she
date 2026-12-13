@@ -144,32 +144,52 @@
 | T8.15 | model-proxy capability TTL 与自动续期 | T5.3/T8.13 | [x] | 默认 30 天；start/health/repair/chat resolve 自动 reissue；token 原子替换；过期告警视图 |
 | T7.9 | Core bundle ESM/CJS runtime smoke gate | T7.4 | [x] | build:core 启动 control-plane+broker 并做 socket health；捕获 dynamic require 回归 |
 
-## M9 人机小团队能力矩阵、SHE 入口路由与资源模型
+## M9 真正 Flat Team 与动态 Agent 管理
+
+> 规划：`docs/20261209-规划-真正FlatTeam与动态Agent管理.md`
+> 原则：每个 Slice 先实现最小闭环，再补 UI/E2E；旧 `agentRole` 兼容读取，不一次性删除。
 
 | ID | 任务 | 依赖 | 状态 | 验收 |
 |---|---|---|---|---|
-| T9.1 | Agent 四项能力 profile：execute/entry/coordinate/teamTools，由 recipe+health+policy 合成 | M8/T5.2 | [~] | protocol/view、runtime 探测、dsh-web 负例、降级状态测试 |
-| T9.2 | PWA 只读能力矩阵：选择 Agent/Team 成员时展示，不可普通用户编辑 | T9.1/T6.3 | [x] | checkbox 只读、reason/source 可见、无手工提升路径 |
-| T9.3 | Connector/coordinator 校验从静态 secretary 角色迁移到 canBeEntry/canCoordinate | T9.1/T8.12 | [~] | dsh-web 不可成为 team coordinator；旧 connector 兼容 |
-| T9.4 | Connector routingMode + ConversationRoute：SHE 持有入口路由，Topic 内 entry 固定 | T9.3/T1.5 | [~] | user-selectable、切换需新 Topic、旧 fixed-agent 回归 |
-| T9.5 | owner/user principal 平面与 user 访问授权；普通 user 默认无团队分发权 | T9.4/T8.6 | [~] | 管理 API/会话 API 权限负例；user 路由审计 |
-| T9.6 | Team 工作台 Grant 整合：授权 tab、WorkerGrant UI、汇总 view、共享组件 | T9.1/T6.3 | [~] | 四类授权可发现/筛选/撤销；底层表不合并 |
-| T9.7 | ExecutionSlot/ResourcePool/admission/idle 设计评审 | T9.4/M3 | [ ] | 创建时资源与任务级租约边界清楚；不按 CPU 数假并发 |
-| T9.8 | per-session lock/workspace 与多 session 并发可行性评审 | T9.7/T6.17 | [ ] | runtime 能力矩阵、workspace 隔离、任务归属测试计划 |
-| T9.9 | 动态 coordinator 任务模型：coordinatorAgentId/assigneeAgentId/依赖与调度边界 | T9.3/T9.7 | [ ] | coordinator 只做语义规划；Scheduler 选择执行槽 |
-| T9.10 | Gateway 用户访问配置归并到 Connector 卡片；移除独立 ConversationRoutes 顶级卡，保留 owner 只读提示 | T9.4/T9.5 | [ ] | 每个 Connector 内管理 user route/grant；无 owner/user 角色选择器；PWA 管理面 owner-only |
-| T9.11 | Connector access config：ownerPlatformUserId / allowUserAccess / owner default entry Agent | T9.10 | [x] | 同 bot owner/user 可解析；未知 actor fail-closed；bot 凭据不替代身份 |
-| T9.12 | GatewayPrincipalResolver：统一解析 owner/user principal、UserAgentGrant 和 connector scope | T9.11/T9.5 | [x] | 不散落角色判断；owner/user access context 测试 |
-| T9.13 | Gateway command authorization：owner/user 命令权限矩阵，user 不能切换 Agent/看团队/分发任务 | T9.12/T9.4 | [x] | 命令正负例；owner gateway 不获得 PWA admin API |
-| T9.14 | Owner gateway target selection：owner 可连任意非 exclusive Agent，切换需新 Topic/Session | T9.12/T9.4 | [x] | 不热切旧 session；route/selection 审计 |
-| T9.15 | User exclusive Agent binding：每 user+connector 一个 active entry Agent，owner 不可直接复用 | T9.12/T9.5 | [x] | 跨重启持久化；冲突拒绝；Team/Task 管理不受影响 |
-| T9.16 | Connector 卡片 UI 整合：owner ID、allowUserAccess、route/grant 全部归入 Connector，移除独立路由卡 | T9.11/T9.10 | [x] | 无 owner/user 角色选择器；bot != owner 文案；owner-only 提示 |
-| T9.17 | Connector 迁移兼容：旧 connector 无 owner ID 的 warning/补全流程 | T9.11 | [x] | 旧 fixed-agent 不回归；未补全不开放 user access |
-| T9.18 | 同 bot owner/user 端到端测试：grant 撤销、exclusive 冲突、PWA owner-only、审计 | T9.11-T9.16 | [~] | 12 项验收用例通过 |
-| T9.19 | PWA 信息架构整合：Authorizations 合并 Grants/Run Grants；Team 卡保留团队摘要；旧深链兼容 | T9.16/T6.3 | [x] | 单导航入口、3 个授权 tab、旧 hash 重定向、PWA 类型检查 |
-| T9.20 | Help/CLI 文档：PWA/CLI/API 边界、页面职责矩阵、she help 与文档深链 | T9.19/T6.3 | [x] | HelpPanel 更新、CLI help、信息架构文档 |
-| T9.21 | Teams 页面 tab 工作台：概览 / 成员 / 能力 / 授权 / 任务 / 消息 / 审计 | T9.19/T9.6 | [x] | 不再纵向堆叠全部卡片；能力 tab 复用矩阵；旧功能不丢失 |
-| T9.22 | 通用 Grant UI 组件：GrantGroupSection / GrantSummaryCard / GrantExpiryBadge | T9.6/T9.19 | [x] | Team 授权面板复用；状态/过期/撤销入口统一 |
+| FT0.1 | 评审并冻结 Flat Team 目标模型、术语和兼容策略 | — | [x] | 规划文档状态改为已确认 |
+| FT0.2 | 盘点 `agentRole`、Connector binding、TeamTool、WorkerGroupRouter 使用点 | — | [x] | 规划中的现状审计与影响清单 |
+| FT0.3 | 定义 ConversationRoute / TeamLeadGrant / Agent work queue 协议类型 | FT0.1 | [x] | ConversationRoute、TeamLeadGrant、Agent work/metrics、ModelControl 协议均已落地 |
+| FT0.4 | 确定 external actor → Group owner/permission 映射 | FT0.1 | [x] | Connector `ownerActorId` + Group enabled/member 校验；越权负例 |
+| FT0.5 | 定义 Group owner、Connector→Group、Topic→Group 归属约束 | FT0.1 | [x] | Connector groupId/defaultAgentId、Group enabled/member、1 Connector/Group 校验 |
+| FT1.1 | SQLite migration：ConversationRoute + 索引 + 兼容读取 | FT0.3 | [x] | 迁移/重启/缺 Topic 负例测试 |
+| FT1.2 | ConversationRoute service：get/put/switch/resolve/audit | FT1.1 | [x] | 正常、禁用 Agent、未知 Agent、跨 Topic/session 负例 |
+| FT1.3 | Gateway message/command 使用 active route，不再固定 connector.agentId | FT1.2 | [x] | 普通消息、`/agent`、`/submit` 均使用并回写 active route |
+| FT1.4 | PWA Chat 切换当前会话 Agent 并新建/复用 session | FT1.3 | [x] | Agent/Session 选择器；Gateway ConversationRoute API/CLI 已可用 |
+| FT1.5 | Gateway `/agent`、`/agent new` 命令和权限校验 | FT1.4 | [x] | 命令、session 切换、ownerActorId 越权与 Agent 不可用负例 |
+| FT1.6 | Connector 归属 Group，固定 Agent 改为默认/初始 Agent | FT1.3 | [x] | 新增 groupId/defaultAgentId/ownerActorId；旧 agentId alias；PWA Group/默认 Agent 表单 |
+| FT2.1 | SQLite migration：TeamLeadGrant、Group owner/connector、Task 树审计字段 | FT0.3 | [x] | v21 migration；Task root/coordinator；TeamLeadGrant 持久化测试 |
+| FT2.2 | TeamLeadGrant service：grant/revoke/validate/expiry | FT2.1 | [x] | scope、成员资格、过期、撤销负例 |
+| FT2.3 | TaskSubmissionService：写入 rootTaskId/coordinatorAgentId，任意 Agent 可成为 root coordinator | FT2.2 | [x] | TaskService 自动 root/inherit；根/子任务测试 |
+| FT2.4 | TeamToolService：按 lead grant + 任务树授权，不再按全局 secretary 角色 | FT2.3 | [x] | Task coordinator 动态委派、MCP 权限、worker 越权负例 |
+| FT2.5 | WorkerGroupRouter：去掉 agentRole worker 限制，按成员/capability/health/配额选人 | FT2.2 | [x] | 任意组内 enabled Agent 可被选中 |
+| FT2.6 | AgentGroupService：Group owner 权限、TeamGroup 成员通用化 | FT2.5 | [x] | 移除全局角色限制；local-owner/token 边界；legacy 兼容与负例 |
+| FT2.7 | Federation 权限从全局 Secretary 改为 lead grant | FT2.6 | [x] | activeTeamLead 解析双方；worker 与无 lead 拒绝 |
+| FT2.8 | PWA Teams：任务树 coordinator、lead、工作负载；移除固定角色标签 | FT2.4 | [x] | Coordinator/Member 标签与设置/撤销 UI；任务列表已有 agent/depth |
+| FT2.9 | MCP `team_context` 返回动态 role/grant 语义 | FT2.4 | [x] | task coordinator/team lead 动态 role；旧 wire role 兼容 |
+| FT3.1 | AgentWorkScheduler：per-agent FIFO、CPU 默认并发、可调上限、slot 获取/释放 | FT0.3 | [x] | 达上限 reservation=false；不同 Agent 并行 |
+| FT3.2 | TaskRunner 接入 scheduler，未获 slot 保持 queued；同 session 强制串行 | FT3.1 | [x] | TopicQueue claim 前 reservation；TaskRunner finally release；测试通过 |
+| FT3.3 | 持久化/恢复 queue 状态和 stale running 处理 | FT3.2 | [x] | SQLite active count 跨进程并发；queued/running 持久化；lease recovery |
+| FT3.4 | `GET /v1/agents/:id/work`、`GET /v1/agents/:id/tasks` | FT3.2 | [x] | client/server 契约测试 |
+| FT3.5 | `agent.work.*` 事件与 PWA per-Agent workload | FT3.4 | [x] | started/finished 事件；Agents 页并发与 queued 视图 |
+| FT3.6 | 与 Topic lane、CommunicationDeliveryWorker、cancel/retry 联调 | FT3.5 | [~] | AgentTurnCoordinator 限流已接入 task+inbox；跨进程/取消专项待补 |
+| FT4.1 | `GET /v1/agents/:id/models` 统一 model catalog | FT0.3 | [x] | AgentModelCatalogView；client/server 测试 |
+| FT4.2 | `PATCH /v1/agents/:id/model` 权限与校验统一 | FT4.1 | [x] | catalog 校验、null 清除、非法模型负例 |
+| FT4.3 | `PATCH /v1/sessions/:id/model` 统一 session override | FT4.1 | [x] | ModelControlService 统一校验/元数据/runtime live switch |
+| FT4.4 | CLI：`agent models`、`session model` 命令 | FT4.2/FT4.3 | [x] | 命令与 JSON 输出复用统一的 Agent/Session API |
+| FT4.5 | Gateway：`/model agent ...`、`/agent` 权限与审计 | FT4.2/FT1.5 | [x] | Group owner/ownerActorId/成员校验；模型列表与设置 |
+| FT4.6 | PWA Agents/Chat/Teams 统一模型控件与 Group 批量设置 | FT4.1 | [x] | Agents/Chat 统一 API；Teams 逐 Agent与批量应用、部分失败提示 |
+| FT5.1 | 旧 agentRole/Connector/TeamGroup/owner 数据迁移与 dry-run | Slice 1–2 | [x] | startup 自动迁移 legacy Team Secretary；旧 Task fallback；兼容测试 |
+| FT5.2 | 更新 GATEWAY、Flat Team、Team MCP、CHAT/TOPIC、CLI 文档 | Slice 1–4 | [x] | 新增 routing/coordinator/work-queue/model/compatibility 文档；旧设计加 superseded 注记 |
+| FT5.3 | 动态会话路由 E2E | Slice 1 | [~] | service/server tests 通过；真实飞书/钉钉真机待验 |
+| FT5.4 | 动态 lead delegation E2E | Slice 2 | [~] | task coordinator/TeamLeadGrant/worker delegation service tests；真实 runtime 待验 |
+| FT5.5 | per-Agent queue/concurrency E2E | Slice 3 | [~] | queue/coordinator/server tests；跨进程/真实 Docker 待验 |
+| FT5.6 | 模型控制 E2E（PWA/CLI/Gateway） | Slice 4 | [~] | service/server/Gateway/PWA type tests；真实 provider 待验 |
+| FT5.7 | release notes 与兼容矩阵 | 全部 | [x] | `docs/FLAT-TEAM-COMPATIBILITY.md` 与迁移/回滚边界 |
 
 ## 当前执行记录
 
@@ -376,15 +396,14 @@
 - 2026-12-02：完成 T6.17/T6.18/T6.19。Chat 改为 Topic 内多 AgentSession 模型：顶部列出同 Topic 不同 Agent 的 session 并以稳定色相区分，点击 session 加载独立 transcript，未读事件只标记不混入当前消息；Topic 页面 session 卡片可直接“进入会话”。新增 durable `task.user_message` 事件与 `GET /v1/sessions/:id/messages` transcript 投影；OpenCode adapter 增加 real-time form 轮询、`interaction-request` 事件和 `POST /v1/sessions/:id/interactions/:id/reply` 回复链路；修复复用 session 时 stale outcome 导致提前 turn-end 的竞态。Tasks/Events 合并为 History 双 tab，保留 #/tasks/:id 与 #/events 深链。新增 `docs/CHAT-TOPIC-SESSIONS.md`。
 - 2026-12-02：完成 T6.20。Chat transcript 增加 `historyClearedAt` 投影边界：`DELETE /v1/sessions/:id/messages` 与 `DELETE /v1/topics/:id/messages` 只清空 Chat 展示，不删除 Task/Event/Artifact 审计历史；Chat/Topics 增加二次确认清空按钮。Chat 消息窗口默认滚动到最新，用户上拉后停止自动跟随并显示“跳到最新消息”。新增 Topic/Session management service、transcript filtering、route/client 测试。
 - 2026-12-02：修复 Core `0.3.53`/`0.3.54` 无法从 `0.3.49` 升级的启动失败。根因是 dsh YAML 合并引入的 CJS `yaml` 包被 esbuild 打进 ESM bundle 后触发 `Dynamic require of "process" is not supported`，broker 启动即退出，companion health check 超时并回滚。Core bundle 构建增加 `createRequire` ESM banner，并新增 `scripts/smoke-core-bundle.mjs`：`build:core` 现在会实际启动 control-plane+broker，校验两个 UDS health 与版本。已实测 `0.3.49` 数据目录升级到 `0.3.55` 后 health 正常。
+- 2026-12-09：确认 M9 真正 Flat Team / 动态 Agent 管理规划；开始 Slice 0/1。已落地 protocol `ConversationRouteView`/`PutConversationRouteRequest`、core `ConversationRoute` repository、SQLite v20 migration + integrity checks、in-memory repository、ConversationRouteService、`/v1/conversations/:key/route` API，以及 Gateway 普通消息优先使用 active route 并在提交后持久化 route/session。新增 route service/server/store 定向测试；下一步补 PWA 切换、Gateway `/agent`、Connector→Group 默认路由迁移与命令路径。
+- 2026-12-09：完成 M9 Slice 1 后端主路径。Gateway 普通消息会按 `ConversationRoute` 选择 active Agent/session，并在 TaskSubmission 后回写 route；新增 `/agent <id>` 与 `/agent new <id>`，后者创建新 AgentSession 并写回 route。`@she/client` 增加 conversationRoute/putConversationRoute，CLI 增加 `conversation route` 读取与 `conversation route set`。修复 `requestJson` 不支持 PUT。定向 server/command/store/route service 测试通过，全量 Vitest 103 files / 521 tests 通过，tsc 与 PWA vue-tsc 通过。下一步：Group owner 权限映射、Connector→Group/defaultAgentId、PWA route UI，再进入 Slice 2。
+- 2026-12-09：完成 M9 Slice 0/1。Connector 新增 `groupId` / `defaultAgentId` / `ownerActorId`，旧 `agentId` 作为 default alias；control-plane 校验 Group enabled、默认 Agent 是 enabled 成员，并移除 Connector 默认 Agent 的全局 Secretary 角色要求。`/agent` 命令增加 ownerActorId 越权拒绝；`/submit` 成功后会回写 ConversationRoute。PWA Gateway 改为 Group + 默认 Agent 表单（不再锁死 Agent），PWA Chat 继续使用现有 Agent/Session 选择器。新增 `docs/CONVERSATION-ROUTING.md`，更新 `docs/GATEWAY.md`。全量 Vitest 103 files / 521 tests、tsc、PWA vue-tsc 通过。下一步进入 Slice 2：TeamLeadGrant / 动态 coordinator。
+- 2026-12-09：完成 M9 Slice 2 主路径。新增 SQLite v21：Task `root_task_id`/`coordinator_agent_id`、`team_lead_grants`；新增 TeamLeadGrant repository/service/API；TaskService 自动建立根任务 coordinator 并让子任务继承 root/coordinator；TeamToolService 改为按 task coordinator + active TeamLeadGrant 授权，不再读取全局 agentRole；WorkerGroupRouter、AgentGroupService 移除全局 Secretary/Worker 角色限制；Federation 双方协调者改由 active TeamLeadGrant 解析；PWA Teams 改为 Coordinator/Member 动态标签并支持设置/撤销 Team Coordinator。新增 `docs/FLAT-TEAM-DYNAMIC-COORDINATOR.md`。全量 Vitest 104 files / 526 tests、tsc、PWA vue-tsc 通过。下一步进入 Slice 3：Agent Work Queue 与 CPU 默认并发。
+- 2026-12-09：完成 M9 Slice 3 主路径。新增 AgentWorkScheduler：按 Agent `concurrencyLimit`/`SHE_AGENT_DEFAULT_CONCURRENCY`/CPU 默认限制并发，TopicQueue 在 claim 前 reservation，容量不足任务保持 queued；TaskRunner 在 finally 释放 slot；AgentTurnCoordinator 支持可配置并发并与 task/inbox delivery 共享限流。AgentInstanceView/UpdateAgentRegistrationRequest 增加 concurrencyLimit；新增 `/v1/agents/:id/work`、`/v1/agents/:id/tasks`、`agent.work.*` 事件、client API 和 PWA Agents workload/concurrency 控件。新增 `docs/AGENT-WORK-QUEUE.md`。全量 Vitest 105 files / 531 tests、tsc、PWA vue-tsc 通过。下一步进入 Slice 4：统一模型目录/默认模型/session override 与 Gateway 命令权限。
+- 2026-12-09：完成 M9 Slice 4 主路径。新增 ModelControlService 与统一 API：GET/PATCH Agent models、Session model override、AgentGroup 批量模型目录/设置；CLI 增加 `agent models` 与 `session model`，`agent model` 改走统一 API；Gateway `/model agent <agent-id> [provider/model]` 支持 Group Agent 模型列表/设置，并校验 ownerActorId、Connector Group 和成员资格；PWA Agents/Chat 改走统一模型 API，Teams 增加逐 Agent 模型设置与批量应用及部分失败提示。新增 `docs/UNIFIED-MODEL-CONTROL.md`。全量 Vitest 106 files / 535 tests、tsc、PWA vue-tsc 通过。下一步进入 Slice 5：迁移、文档收口与 dynamic route/lead/queue/model E2E。
+- 2026-12-09：完成 M9 Slice 5 兼容收口主路径。新增 legacy TeamGroup Secretary → initial TeamLeadGrant 启动迁移、旧 Task coordinator fallback、Connector/ConversationRoute 兼容说明；新增 `docs/FLAT-TEAM-COMPATIBILITY.md` 并给旧 Flat Team 设计文档增加 superseded 注记。服务层、server/client、PWA 类型测试与 SQLite v21 迁移均通过；真实飞书/钉钉、真实 Docker 多 Agent 切换和跨进程 work lease 仍标记为后续真机验收。全量 Vitest 107 files / 538 tests、tsc、PWA vue-tsc 通过。
+- 2026-12-09：补强 M9 Slice 3 跨进程并发。TaskRepository 新增 `countActiveByAgent`，TopicQueue 在 claim 事务内按 Agent 有效并发上限检查 dispatching/submitted/running 任务数，避免多 control-plane 共享 SQLite 时突破单 Agent 并发；新增跨 Topic 同 Agent 并发阻塞测试。AgentWorkScheduler 继续负责进程内事件/work view/AgentTurnCoordinator 限流。全量 Vitest 107 files / 539 tests、tsc、PWA vue-tsc 通过。
+- 2026-12-09：M9 分支完成一次非发布 core bundle 构建 smoke：输出到 `/tmp/she-flat-team-core-bundle`，control-plane/broker 均启动健康检查通过，tar.gz SHA-256 `2494be5697098e7b7cc006c54e3a91804aa7d448103bcc3170c0b5d2f29ec312`。未写入 artifacts、未发布。
 - 2026-12-09：将 Qwen Code 0 接入 PWA：Companion recipe 新增 `qwen-code-0`（opencode/dsh/dsh-web 之后），绑定 `she-qwen-code0-worker:0.1.0`、runtime kind `qwen-code-0`、HTTP port 4102、`/v1/health`、`she-qwen-code0-start`，并补齐 runtime-worker 镜像构建、sidecar/launcher 打包、`she.agent.*` 标签与 PWA 预装模式。修复 `qwen-code-0` 未复用 Qwen model-proxy config writer 以及 egress-proxy 未按 managed host-credential 分类的问题。真实 Docker E2E：Qwen Code 0 prompt、Team MCP、cancel、sidecar restart/resume 全部通过；Vitest 102 files / 515 tests。发布 companion `0.8.13-dev.1` / core `0.4.10-dev.1`。
 - 2026-12-09：修复 Qwen Code 0 sandbox 在 rootless Docker 下 `Qwen Code 0 sidecar is unavailable: fetch failed`。根因是 runtime-worker 镜像使用 UID 1000 `agent`，而 broker 持久 home bind mount 在 rootless 容器内显示为 root-owned，Qwen daemon 无法读取 `/home/agent/.qwen/settings.json`，启动脚本等待健康超时后退出。worker 镜像改为与通用预装镜像一致的容器内 root（仍保留 read-only rootfs、cap-drop、no-new-privileges），并新增 Dockerfile 回归断言。真实 Docker 验证空/宿主 home 挂载下 sidecar `/v1/health` 可达。发布 companion `0.8.13-dev.2` / core `0.4.10-dev.2`。
-- 2026-12-13：新增人机小团队设计基线：Agent 四项能力 profile、SHE ConversationRoute、owner/user 权限平面、task-scoped coordinator、ExecutionSlot/ResourcePool 后续方向；新增 PWA Grant 整合审核；M9 任务清单建立。文档：`docs/20261213-设计-人机小团队能力矩阵与SHE入口路由.md`、`docs/20261213-审核-PWA-Grant整合与Team工作台.md`。
-- 2026-12-13：完成小团队主线第一批实现：Agent 四项能力 profile、只读能力矩阵、Connector canBeEntry 校验、ConversationRoute 数据/服务/API/PWA 管理面板、Team 授权面板（WorkerGrant/ApprovalGrant/TaskExecutionGrant）。全量 Vitest 153 files / 733 tests 通过；control-plane tsc -b 与 PWA vue-tsc 通过。
-- 2026-12-13：第二阶段继续：新增 UserAgentGrant 数据/API/PWA 管理；显式 ConversationRoute 创建与 gateway 解析均校验 principal+agent+connector+mode；普通 user 默认只有 direct mode；SQLite migration v23；全量 Vitest 155 files / 737 tests、control-plane tsc、PWA vue-tsc 通过。
-- 2026-12-13：完成 Connector owner/user 接入切片：Connector 增加 ownerPlatformUserId/allowUserAccess；新增 GatewayPrincipalResolver；同一 bot 按 actor.id 识别 owner/user；user 仅 direct 且必须绑定 non-coordinator Agent；owner 不可直接使用 exclusive user Agent；Gateway user 不能执行 /agent、/model agent；Connector 卡片内整合 route/UserAgentGrant 并移除独立卡。全量 Vitest 156 files / 745 tests、control-plane tsc、PWA vue-tsc 通过。
-- 2026-12-13：完成 PWA IA 与 owner gateway 路由：新增 Authorizations 单入口（工具代批/任务推进/共享执行池）、旧 grants 深链重定向；新增 owner-only `/connect` 目标选择；更新 HelpPanel 的 PWA/CLI/API 边界、Owner/User/Connector 说明和页面职责表；新增 CLI `she help`；新增 `docs/20261213-说明-PWA信息架构与CLI-API边界.md`。
-- 2026-12-13：完成 user gateway 命令权限收紧：/model、/agent、/model agent、/connect 对 user 拒绝；/list、/stop、/status、/cancel 按 boundAgentId 过滤/校验；新增 agent exclusive 唯一绑定冲突测试；Connector 支持 user-only bot（owner ID 可空）并显示 access 配置状态；全量 Vitest 157 files / 749 tests、control-plane tsc、PWA vue-tsc 通过。
-- 2026-12-13：新增 TeamAuthorizationSummary 只读聚合：`GET /v1/agent-groups/:id/authorization-summary` 一次返回团队 ApprovalGrant、Topic TaskExecutionGrant、相关 shared WorkerGroup 与 WorkerGrant；TeamAuthorizationPanel 改用聚合接口，移除前端 N+1 和多次 grant 拉取；新增聚合服务测试。全量 Vitest 157 files / 749 tests、control-plane tsc、PWA vue-tsc 通过。
-- 2026-12-13：PWA UI 组件收敛：Teams 页面改为 tab 工作台（概览/成员/能力/授权/任务/消息/审计）；新增 GrantGroupSection、GrantSummaryCard、GrantExpiryBadge 并重构 TeamAuthorizationPanel；HelpPanel 与信息架构文档同步更新。PWA vue-tsc 通过，全量 Vitest 157 files / 749 tests 通过。
-- 2026-12-13：准备并构建 dev release `0.8.19-dev.1` / core `0.4.16-dev.1`：小团队能力矩阵、ConversationRoute、Owner/User Gateway、UserAgentGrant/exclusive binding、Authorizations 工作台、TeamAuthorizationSummary、Teams tab 与通用 Grant 组件。发布文档：`docs/DEV-RELEASE-0.8.19-dev.1.md`。验证：typecheck、157 files / 749 tests、PWA build、core smoke、companion verify、notices check。
-- 2026-12-13：发布 dev 通道 `0.8.19-dev.1` / core `0.4.16-dev.1` 到 GitHub Release `dev`；更新 Pages dev manifests 并通过在线 SHA-256 复核；PWA/companion 可从 dev 通道检查并更新。Pages run `49105387040` success。

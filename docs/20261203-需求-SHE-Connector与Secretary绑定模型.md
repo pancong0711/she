@@ -1,5 +1,7 @@
 # 需求确认：Connector 与 Secretary Agent 一对一绑定
 
+> 兼容说明（2026-12-09）：本文的“一个 Bot ↔ 一个专用 Secretary”是历史目标模型。当前主线支持动态 ConversationRoute 与 scoped TeamLeadGrant；见 `docs/CONVERSATION-ROUTING.md`、`docs/FLAT-TEAM-COMPATIBILITY.md`。
+
 > 日期：2026-12-03
 > 状态：已确认目标模型；SHE 侧第一版实现已落地（Connector.agentId + 唯一绑定 + fail-closed 路由）
 > 范围：Connector Registry、网关消息路由、PWA Gateway 配置、feishu4dsh 错误回传

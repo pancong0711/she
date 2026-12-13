@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+/**
+ * Build a runtime-worker image from the canonical Companion image recipe.
+ *
+ * The same helper that writes preinstalled-agent Dockerfiles in Companion is
+ * used here so standalone release scripts cannot drift from runtime recipes.
+ */
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import {
+  agentImageDockerfile,
+  agentImageInstallScript,
+  agentImageVerifyArgs,
+  runtimeWorkerSidecarAsset,
+  runtimeWorkerSpec,
+  runtimeWorkerSupportFiles,
+  validateAgentImageBuildInput,
+} from '../apps/companion/sandbox-agent-image-build.mjs'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const RUNTIME_ASSET_SCRIPTS = new Map([
+  ['qwen-code0-sidecar.mjs', {
+    script: 'scripts/build-qwen-code0-runtime-asset.sh',
+    env: 'SHE_QWEN_CODE0_SIDECAR_ASSET',
+  }],
+  ['dsh-acp-sidecar.mjs', {
+    script: 'scripts/build-dsh-acp-runtime-asset.sh',
+    env: 'SHE_DSH_ACP_SIDECAR_ASSET',
+  }],
+])
+
+function parseArgs(argv) {
+  const values = new Map()
+  for (let index = 0; index < argv.length; index += 1) {
+    const key = argv[index]
+    if (key === undefined || !key.startsWith('--')) throw new Error(`unexpected argument: ${String(key)}`)
+    const value = argv[index + 1]
+    if (value === undefined || value.startsWith('--')) throw new Error(`missing value for ${key}`)
+    values.set(key.slice(2), value)
+    index += 1
+  }
+  return values
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    cwd: options.cwd ?? ROOT,
+    env: { ...process.env, ...(options.env ?? {}) },
+    stdio: options.stdio ?? 'inherit',
+  })
+  if (result.error !== undefined) throw result.error
+  if (result.status !== 0) throw new Error(`${command} exited with status ${String(result.status)}`)
+}
+
+export async function writeRuntimeWorkerBuildContext({ agentId, version, baseImage, tag, npmRegistry, contextDir }) {
+  const input = validateAgentImageBuildInput({ agentId, version, baseImage, tag })
+  const spec = runtimeWorkerSpec(input.recipe)
+  if (spec === undefined || runtimeWorkerSidecarAsset(input.recipe) === undefined) {
+    throw new Error(`agent ${agentId} is not a runtime-worker recipe`)
+  }
+  await mkdir(contextDir, { recursive: true })
+  await writeFile(join(contextDir, 'she-agent-install.sh'), agentImageInstallScript(input.recipe), { mode: 0o755 })
+  for (const file of runtimeWorkerSupportFiles(input.recipe)) {
+    await writeFile(join(contextDir, file.name), file.content, { mode: Number.parseInt(file.mode, 8) })
+  }
+  const sidecarAsset = runtimeWorkerSidecarAsset(input.recipe)
+  if (sidecarAsset === undefined) throw new Error('runtime worker sidecar asset is missing')
+  let dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+  if (npmRegistry !== undefined && npmRegistry.trim() !== '') {
+    dockerfile = dockerfile.replace(
+      'ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/',
+      `ENV NPM_CONFIG_REGISTRY=${npmRegistry.trim()}`,
+    )
+  }
+  await writeFile(join(contextDir, 'Dockerfile'), dockerfile)
+  return { input, spec, sidecarAsset, contextDir }
+}
+
+function buildSidecarAsset(assetName, destination) {
+  const spec = RUNTIME_ASSET_SCRIPTS.get(assetName)
+  if (spec === undefined) throw new Error(`no runtime asset build script registered for ${assetName}`)
+  run('bash', [spec.script], { env: { [spec.env]: destination } })
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2))
+  const agentId = args.get('agent-id')?.trim() ?? ''
+  const version = args.get('version')?.trim() ?? ''
+  const baseImage = args.get('base-image')?.trim() ?? 'node:24-bookworm'
+  const tag = args.get('tag')?.trim() ?? args.get('image')?.trim() ?? ''
+  const npmRegistry = args.get('npm-registry')?.trim()
+  const smoke = args.get('smoke') === 'true'
+  if (agentId === '' || version === '' || tag === '') {
+    throw new Error('usage: build-runtime-worker-image.mjs --agent-id <id> --version <version> --tag <image> [--base-image <image>] [--npm-registry <url>] [--smoke true]')
+  }
+  const contextDir = await mkdtemp(join(tmpdir(), `she-${agentId}-worker.`))
+  try {
+    const context = await writeRuntimeWorkerBuildContext({ agentId, version, baseImage, tag, npmRegistry, contextDir })
+    const sidecarDestination = join(contextDir, context.sidecarAsset)
+    await mkdir(dirname(sidecarDestination), { recursive: true })
+    const generatedSidecar = join(contextDir, 'runtime-asset.mjs')
+    buildSidecarAsset(context.sidecarAsset, generatedSidecar)
+    await copyFile(generatedSidecar, sidecarDestination)
+    run('docker', ['build', '--pull=false', '-t', context.input.tag, contextDir])
+    if (smoke) {
+      run('docker', agentImageVerifyArgs(context.input.tag, context.input.recipe))
+    }
+    process.stdout.write(`Built ${context.input.tag}\n`)
+  } finally {
+    await rm(contextDir, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  main().catch(error => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+    process.exitCode = 1
+  })
+}

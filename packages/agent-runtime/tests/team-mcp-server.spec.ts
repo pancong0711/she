@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { PromptConcurrencyLimiter, TeamMcpServer } from '../src/index.js'
+
+const cleanup: (() => Promise<void>)[] = []
+afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
+
+async function startServer(options: ConstructorParameters<typeof TeamMcpServer>[0]): Promise<{ endpoint: string; server: TeamMcpServer }> {
+  const server = new TeamMcpServer(options)
+  const { endpoint } = await server.start('127.0.0.1', 0)
+  cleanup.push(() => server.close())
+  return { endpoint, server }
+}
+
+function rpc(endpoint: string, body: unknown, token?: string): Promise<Response> {
+  return fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    },
+    body: JSON.stringify(body),
+  })
+}
+
+describe('shared Team MCP server', () => {
+  it('accepts an optional query token and passes session-scoped context to tools', async () => {
+    const calls: Array<{ toolName: string; token: string | undefined; metadata: unknown }> = []
+    const { endpoint } = await startServer({
+      authenticate: context => context.sessionToken === 'session-token' ? { sessionToken: context.sessionToken } : undefined,
+      requireAuthentication: true,
+      allowQueryToken: true,
+      callTool: async (toolName, _input, context) => {
+        calls.push({ toolName, token: context.sessionToken, metadata: context.metadata })
+        return { ok: true }
+      },
+    })
+    const response = await fetch(`${endpoint}?token=session-token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: { name: 'team_context', arguments: {}, _meta: { source: 'test' } },
+      }),
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text' }] } })
+    expect(calls).toEqual([{ toolName: 'team_context', token: 'session-token', metadata: { source: 'test' } }])
+  })
+
+  it('rejects missing or invalid fixed bearer tokens', async () => {
+    const { endpoint } = await startServer({
+      authToken: 'fixed-token',
+      callTool: async () => ({ ok: true }),
+    })
+    const missing = await rpc(endpoint, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    expect(missing.status).toBe(401)
+    const invalid = await rpc(endpoint, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'invalid')
+    expect(invalid.status).toBe(401)
+    const valid = await rpc(endpoint, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, 'fixed-token')
+    expect(valid.status).toBe(200)
+  })
+
+  it('returns a JSON-RPC parse error instead of 500 for malformed JSON', async () => {
+    const { endpoint } = await startServer({ callTool: async () => ({ ok: true }) })
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: '{',
+    })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32700 } })
+  })
+
+  it('returns tool errors as MCP isError results', async () => {
+    const { endpoint } = await startServer({
+      callTool: async () => { throw new Error('tool exploded') },
+    })
+    const response = await rpc(endpoint, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'team_context', arguments: {} },
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      jsonrpc: '2.0',
+      id: 3,
+      result: { content: [{ type: 'text', text: 'tool exploded' }], isError: true },
+    })
+  })
+})
+
+describe('PromptConcurrencyLimiter', () => {
+  it('caps concurrency and releases queued work fairly', async () => {
+    const limiter = new PromptConcurrencyLimiter(2)
+    const order: number[] = []
+    const first = await limiter.acquire()
+    const second = await limiter.acquire()
+    const third = limiter.acquire().then(release => { order.push(3); return release })
+    const fourth = limiter.acquire().then(release => { order.push(4); return release })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(order).toEqual([])
+    first()
+    const thirdRelease = await third
+    expect(order).toEqual([3])
+    second()
+    const fourthRelease = await fourth
+    expect(order).toEqual([3, 4])
+    thirdRelease()
+    fourthRelease()
+  })
+})

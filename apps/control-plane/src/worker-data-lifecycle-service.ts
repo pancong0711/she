@@ -23,6 +23,8 @@ export interface WorkerDataLifecycleDeps {
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly scrubData: (sandboxName: string, policy: WorkerDataPolicy) => Promise<void>
+  /** Optional safety barrier such as an active group backup hold. */
+  readonly beforeScrub?: (lease: WorkerDataLease) => Promise<void>
   readonly pollIntervalMs?: number
   readonly retryDelayMs?: number
   readonly maxAttempts?: number
@@ -168,6 +170,7 @@ export class WorkerDataLifecycleService {
     const pending: WorkerDataLease = { ...lease, state: 'cleanup_pending', attempts: lease.attempts + 1 }
     await this.deps.leases.save(pending)
     try {
+      await this.deps.beforeScrub?.(lease)
       await this.deps.scrubData(lease.sandboxName, lease.policy)
       const cleanedAt = this.deps.clock.now()
       const cleaned: WorkerDataLease = {

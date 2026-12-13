@@ -1,6 +1,7 @@
 /** Read-only connector registry and loopback status aggregation for SHE companion. */
 
 import { readFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 
 export function validateConnectorStatusEndpoint(value) {
   const text = String(value ?? '').trim()
@@ -42,7 +43,7 @@ export function parseConnectorRegistry(value) {
       const envFile = item.envFile === undefined || item.envFile === null
         ? ''
         : String(item.envFile).trim()
-      if (envFile !== '' && !envFile.startsWith('/')) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
+      if (envFile !== '' && !isAbsolute(envFile)) throw new Error(`connectors[${String(index)}].envFile must be an absolute path`)
       if (envFile !== '') {
         if (envFiles.has(envFile)) throw new Error(`duplicate connector envFile: ${envFile}`)
         envFiles.add(envFile)

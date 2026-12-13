@@ -1,4 +1,4 @@
-# Gateway：飞书 / 钉钉 Connector 与 Secretary Agent
+# Gateway：飞书 / 钉钉 Connector 与 Agent Group
 
 > 状态：PWA 单一入口；legacy 内置 Feishu gateway 已移除
 > 入口：PWA → Gateway
@@ -14,12 +14,13 @@ feishu4dsh-gateway                     dingtalk4dsh-gateway
   └──────────────┬─────────────────────┘
                  ↕ gateway.v1 over SHE control Unix socket
           SHE control plane
-                 ↕ Connector → Secretary Agent 绑定
-          secretary agent
+                 ↕ Connector → Group
+                 ↕ ConversationRoute → active Agent / AgentSession
+          Group 内的 Agent(s)
 ```
 
 SHE 不再提供内置平台 gateway，也不再在 PWA 中配置单独的 adapter status URL。
-飞书/钉钉连接、状态聚合、进程生命周期和 Bot→Secretary Agent 绑定统一由 Connector Registry 管理。
+飞书/钉钉连接、状态聚合、进程生命周期、Group 归属和默认 Agent 由 Connector Registry 管理；逐会话 Agent 由 ConversationRoute 管理。
 平台 SDK、WebSocket/Stream 连接、消息格式和平台凭据全部留在 feishu4dsh connector 内。
 
 ## 1. PWA 操作闭环
@@ -28,7 +29,7 @@ SHE 不再提供内置平台 gateway，也不再在 PWA 中配置单独的 adapt
 
 1. Gateway → Connector 实例；
 2. 如果没有可执行文件，点击“安装 feishu4dsh Connector”；
-3. 点击“添加飞书 Connector”或“添加钉钉 Connector”，并选择一个**专用的 Secretary Agent**；
+3. 点击“添加飞书 Connector”或“添加钉钉 Connector”，选择所属 **Agent Group** 和一个**默认 Agent**；
 4. 页面自动生成：
    - 唯一 `connectorId`：
      - 飞书默认 `feishu-owner`，冲突时 `feishu-owner-2`；
@@ -43,14 +44,15 @@ SHE 不再提供内置平台 gateway，也不再在 PWA 中配置单独的 adapt
 5. 填写平台凭据：
    - 飞书：App ID、App Secret；
    - 钉钉：Client ID、Client Secret，可选 Robot Code；
-6. 确认 Secretary Agent 已选择（创建后固定）；
+6. 确认 Agent Group 和默认 Agent 已选择；
 7. 点击“保存并启动”；
 8. 查看同一卡片的 env / process / 平台 transport / SHE / ready / agent bound 状态；
 9. 在飞书或钉钉私聊/群聊 @ 机器人发消息验证。
 
-> 正式模型是 **一个 Bot / Connector ↔ 一个专用 Secretary Agent**。一个 Agent 不能绑定多个 Connector。
-> `agentId` 是 Connector 的必填字段；未绑定时不允许保存/启动，运行期也会 fail-closed，不会 fallback 到全局默认 Agent 或宿主 OpenCode。
-> Agent 绑定在 Connector 创建时固定，普通编辑不允许切换。PWA 不再提供 SecretaryRoute 编辑器；旧 `externalUserId/conversationKey` 路由仅保留后端兼容，不再维护。
+> 正式模型是 **Connector → Group → ConversationRoute → active Agent**。Connector 只提供 `defaultAgentId` 作为新会话的初始路由。
+> 实际会话由 SHE 的 ConversationRoute 动态决定，用户可在聊天中使用 `/agent <id>` 或 `/agent new <id>` 切换。
+> `defaultAgentId` 必须是 Group 内 enabled 成员；旧 `agentId` 作为兼容 alias 读取。PWA 不再提供 SecretaryRoute 编辑器。
+> 详细路由规则见 `docs/CONVERSATION-ROUTING.md`。
 
 ## 1.1 Connector 版本与安装策略
 
@@ -89,8 +91,9 @@ Connector Registry.id
   == FEISHU4DSH_CONNECTOR_ID / DINGTALK_CONNECTOR_ID
   == /status 的 connectorInfo.id
 
-Connector Registry.agentId
-  == 一个已注册、enabled 且未被其他 Connector 绑定的 Secretary Agent
+Connector Registry.defaultAgentId
+  == 一个已注册、enabled、具备 agent.prompt 的 Agent
+  == Connector 所属 Group 的 enabled 成员（Group 已配置时）
 ```
 
 一个飞书 App 只能有一个活跃连接进程。多 App 使用多个 Connector，每个 Connector 必须有：
@@ -130,7 +133,8 @@ http://127.0.0.1:9090/status
 因此：
 
 - `/help`、`/list` 有正常输出，说明飞书 → connector → SHE 的命令链路已经工作；
-- `/model` 可跨同一 Agent 绑定的多个 Provider Route 切换模型；
+- `/model` 可跨当前 active Agent 的多个 Provider Route 切换模型；
+- `/agent <id>` 切换当前 conversation 的 active Agent，`/agent new <id>` 创建新 session；
 - PWA 短时间显示 `not ready` 时先等待自动刷新，或查看 SHE state / last error；
 - 如果始终显示 `not ready`，以 `/status` 的 `ok`、`platform.connected`、
   `she.connected`、`she.state` 和 `startupFailure` 为准，而不是用聊天命令判断。
@@ -224,24 +228,24 @@ Connector 没有绑定 Agent、绑定的 Agent 不可用或 Agent 被其他 Conn
 - 运行期消息返回明确错误；
 - 不 fallback 到其他 Agent；
 - 平台侧应显示可操作的提示，例如：
-  - `connector feishu-owner is not bound to a Secretary Agent. 请在 SHE Gateway 中为这个机器人绑定一个 sandbox Agent 后再发送消息。`
-  - `connector dingtalk-owner is not bound to a Secretary Agent. 请在 SHE Gateway 中为这个机器人绑定一个 sandbox Agent 后再发送消息。`
+  - `connector feishu-owner has no default Agent. 请在 SHE Gateway 中为这个机器人配置 Group 和默认 Agent 后再发送消息。`
+  - `connector dingtalk-owner has no default Agent. 请在 SHE Gateway 中为这个机器人配置 Group 和默认 Agent 后再发送消息。`
   - `... bound to an unavailable Agent ... 请检查 sandbox/Agent 健康状态后再试。`
 
 ## 8. 真机验收
 
 - [ ] PWA 安装 connector 成功；
 - [ ] 新增 Connector 自动得到唯一 id、端口和 env 文件；
-- [ ] Connector 必须选择 Secretary Agent，未选择时不能保存/启动；
+- [x] Connector 必须配置默认 Agent；未配置时不能保存/启动；
 - [ ] 一个 Agent 不能绑定第二个 Connector；
 - [ ] Agent 绑定创建后不可通过普通编辑切换；
 - [ ] PWA 填写飞书 App ID/Secret 或钉钉 Client ID/Secret 后 env 文件为 0600；
 - [ ] 保存并启动后 `/status.ok=true`；
 - [ ] PWA 显示平台 connected、SHE connected、ready、agent bound；
-- [ ] PWA 不再显示 Secretary 路由编辑区；
+- [x] PWA 不再显示 Secretary 路由编辑区；
 - [ ] 重复点击安装同一 connector 版本时，日志显示已安装并跳过下载/npm install；
 - [ ] Gateway 能显示 feishu4dsh 上游最新版本，并区分已验证 / 未验证版本；
-- [ ] 飞书私聊或钉钉 Stream 文本消息收到该专用 Secretary Agent 的回复；
+- [ ] 飞书私聊或钉钉 Stream 文本消息收到默认/active Agent 的回复；
 - [ ] 删除/禁用绑定 Agent 后，Bot 消息返回明确配置错误且不 fallback；
 - [ ] 第二个 App 自动使用不同 connectorId/端口/env 和不同 Agent，消息不串线；
 - [ ] Agent prompt 和 sandbox 中不包含飞书/钉钉用户身份或平台 secret。

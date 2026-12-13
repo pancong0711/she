@@ -67,7 +67,6 @@ async function setup() {
   await groups.saveMember({ groupId: 'wg-builder', agentId: 'worker-a', enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_001 })
   await groups.saveMember({ groupId: 'wg-builder', agentId: 'worker-b', enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_002 })
   await groups.saveMember({ groupId: 'wg-builder', agentId: 'worker-c', enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_003 })
-  await groups.saveMember({ groupId: 'wg-builder', agentId: 'secretary-a', enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_004 })
   await groups.saveMember({ groupId: 'wg-builder', agentId: 'disabled-worker', enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_005 })
   const router = new WorkerGroupRouter({
     groups,

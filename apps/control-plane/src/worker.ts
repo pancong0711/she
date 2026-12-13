@@ -20,6 +20,9 @@ export interface TaskWorkerOptions {
   readonly cancellations?: TaskCancellationRegistry
   /** Shared per-agent turn lock with inbox delivery. */
   readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
+  readonly agentConcurrencyLimit?: (agentId: string) => Promise<number> | number
+  readonly reserveAgentSlot?: (task: Task) => Promise<boolean> | boolean
+  readonly releaseAgentSlot?: (task: Task) => Promise<void> | void
   /** Durable terminal-task hook used by worker data lifecycle. */
   readonly onTaskTerminal?: (task: Task) => Promise<void>
   /** Optional host-authored context prepended to the agent prompt. */
@@ -52,6 +55,9 @@ export class TaskWorker {
         ...(options.resolveAgent === undefined ? {} : { resolveAgent: options.resolveAgent }),
         ...(options.cancellations === undefined ? {} : { signalForTask: taskId => options.cancellations!.begin(taskId) }),
         ...(options.runAgentTurn === undefined ? {} : { runAgentTurn: options.runAgentTurn }),
+        ...(options.agentConcurrencyLimit === undefined ? {} : { agentConcurrencyLimit: options.agentConcurrencyLimit }),
+        ...(options.reserveAgentSlot === undefined ? {} : { reserveAgentSlot: options.reserveAgentSlot }),
+        ...(options.releaseAgentSlot === undefined ? {} : { releaseAgentSlot: options.releaseAgentSlot }),
         ...(options.onTaskTerminal === undefined ? {} : { onTaskTerminal: options.onTaskTerminal }),
         ...(options.promptContextForTask === undefined ? {} : { promptContextForTask: options.promptContextForTask }),
         ...(options.onPermissionRequest === undefined ? {} : { onPermissionRequest: options.onPermissionRequest }),

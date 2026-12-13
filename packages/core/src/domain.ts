@@ -76,8 +76,23 @@ export interface ConversationBinding {
   readonly lastSeenAt: number
 }
 
-/** Explicit SHE-owned route from an external conversation to an entry Agent. */
+/** SHE-owned active Agent route for one external conversation. */
 export interface ConversationRoute {
+  /** Stable connector instance ID; absent for local/legacy conversations. */
+  readonly connectorId?: string
+  readonly conversationKey: string
+  readonly topicId: TopicId
+  readonly activeAgentId: string
+  readonly activeAgentSessionId?: string
+  readonly selectedBy: {
+    readonly kind: 'user' | 'system' | 'policy'
+    readonly id?: string
+  }
+  readonly updatedAt: number
+}
+
+/** Explicit SHE-owned route from an external conversation to an entry Agent. */
+export interface ConversationEntryRoute {
   readonly id: string
   readonly schema: 1
   readonly connectorId: string
@@ -183,6 +198,32 @@ export interface WorkerDataLease {
 }
 
 /** Logical Agent grouping. It is routing/visibility metadata, not an executor. */
+export type TeamLeadPermission =
+  | 'team.delegate_task'
+  | 'team.cancel_child_task'
+  | 'team.message_workers'
+  | 'team.send_federated_message'
+
+export type TeamLeadGrantScope =
+  | { readonly kind: 'conversation'; readonly conversationKey: string }
+  | { readonly kind: 'team'; readonly teamGroupId: AgentGroupId }
+  | { readonly kind: 'task'; readonly rootTaskId: TaskId }
+
+/** Scoped, revocable coordination authority granted by a human owner. */
+export interface TeamLeadGrant {
+  readonly id: string
+  readonly schema: 1
+  readonly scope: TeamLeadGrantScope
+  readonly leaderAgentId: string
+  readonly permissions: readonly TeamLeadPermission[]
+  readonly maxDelegationDepth: number
+  readonly maxFanout: number
+  readonly expiresAt?: number
+  readonly createdBy: string
+  readonly createdAt: number
+  readonly revokedAt?: number
+}
+
 export interface AgentGroup {
   readonly id: AgentGroupId
   readonly schema: 1
@@ -381,6 +422,10 @@ export interface Task {
   readonly workTaskId?: string
   readonly scheduleId?: string
   readonly parentTaskId?: TaskId
+  /** Root task of this task tree; root tasks point at themselves. */
+  readonly rootTaskId?: TaskId
+  /** Agent coordinating this task tree. */
+  readonly coordinatorAgentId?: string
   readonly laneKey?: string
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
   readonly reportArtifactId: ArtifactId | null

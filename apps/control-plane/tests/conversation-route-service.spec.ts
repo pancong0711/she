@@ -1,124 +1,145 @@
 import { describe, expect, it } from 'vitest'
-import { InMemoryConversationRouteRepository } from '@she/control'
+import {
+  InMemoryAgentSessionRepository,
+  InMemoryConversationRouteRepository,
+  InMemoryEventStore,
+  InMemoryTopicRepository,
+  SequentialIdGenerator,
+} from '@she/control'
 import type { AgentInstanceView } from '@she/protocol'
 import { ConversationRouteService } from '../src/conversation-route-service.js'
 
-function agent(id: string, profile: AgentInstanceView['capabilityProfile'], role: AgentInstanceView['agentRole'] = 'worker'): AgentInstanceView {
+const NOW = 10_000
+
+function agent(id: string, overrides: Partial<AgentInstanceView> = {}): AgentInstanceView {
   return {
     id,
     displayName: id,
-    kind: 'dsh',
-    adapterId: 'dsh',
+    kind: 'opencode',
+    adapterId: 'opencode',
     runtime: 'sandbox',
     health: 'healthy',
     enabled: true,
-    agentRole: role,
-    capabilities: [],
-    ...(profile === undefined ? {} : { capabilityProfile: profile }),
+    capabilities: ['agent.prompt'],
+    ...overrides,
   }
 }
 
-function setup() {
+async function harness() {
+  const topics = new InMemoryTopicRepository()
+  const sessions = new InMemoryAgentSessionRepository()
   const routes = new InMemoryConversationRouteRepository()
+  const events = new InMemoryEventStore()
+  const ids = new SequentialIdGenerator()
   const agents = new Map<string, AgentInstanceView>([
-    ['direct', agent('direct', {
-      canExecute: true,
-      canBeEntry: true,
-      canCoordinate: false,
-      teamTools: 'none',
-      source: 'probe',
-    })],
-    ['coordinator', agent('coordinator', {
-      canExecute: true,
-      canBeEntry: true,
-      canCoordinate: true,
-      teamTools: 'full',
-      source: 'probe',
-    }, 'secretary')],
+    ['agent-a', agent('agent-a')],
+    ['agent-b', agent('agent-b')],
+    ['agent-offline', agent('agent-offline', { enabled: false })],
   ])
-  let now = 1_000
-  let seq = 0
   const service = new ConversationRouteService({
     routes,
-    clock: { now: () => now },
-    ids: { next: prefix => `${prefix}-${String(++seq)}` },
-    getAgent: async id => agents.get(id),
+    topics,
+    sessions,
+    getAgent: agentId => agents.get(agentId),
+    clock: { now: () => NOW },
+    ids,
+    events,
   })
-  return { service, routes, advance: (ms: number) => { now += ms } }
+  await topics.save({
+    id: 'topic-1',
+    conversationKey: 'chat-1',
+    displayNo: '1',
+    title: 'Topic',
+    workspaceKey: 'default',
+    status: 'active',
+    activeTaskId: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    lastActiveAt: NOW,
+  })
+  await sessions.save({
+    id: 'session-a',
+    topicId: 'topic-1',
+    agentId: 'agent-a',
+    adapterId: 'opencode',
+    workspaceKey: 'default',
+    state: 'ready',
+    createdAt: NOW,
+    updatedAt: NOW,
+  })
+  return { topics, sessions, routes, events, ids, agents, service }
 }
 
 describe('ConversationRouteService', () => {
-  it('creates an upsertable direct route and enforces profile capability', async () => {
-    const { service } = setup()
-    const route = await service.upsert({
-      connectorId: 'connector-a',
-      platformUserId: 'user-a',
-      conversationId: 'conversation-a',
-      entryAgentId: 'direct',
-      mode: 'direct',
+  it('switches the active Agent for one conversation and records an audit event', async () => {
+    const { service, routes, events } = await harness()
+    const route = await service.switch('feishu-owner', 'chat-1', {
+      topicId: 'topic-1',
+      agentId: 'agent-a',
+      agentSessionId: 'session-a',
     })
-    expect(route).toMatchObject({ entryAgentId: 'direct', mode: 'direct' })
-    const updated = await service.upsert({
-      connectorId: 'connector-a',
-      platformUserId: 'user-a',
-      conversationId: 'conversation-a',
-      entryAgentId: 'coordinator',
-      mode: 'team-coordinator',
+    expect(route).toMatchObject({
+      connectorId: 'feishu-owner',
+      conversationKey: 'chat-1',
+      topicId: 'topic-1',
+      activeAgentId: 'agent-a',
+      activeAgentSessionId: 'session-a',
+      selectedBy: { kind: 'user' },
     })
-    expect(updated.id).toBe(route.id)
-    expect(updated.entryAgentId).toBe('coordinator')
-    await expect(service.upsert({
-      connectorId: 'connector-a',
-      platformUserId: 'user-b',
-      conversationId: 'conversation-b',
-      entryAgentId: 'direct',
-      mode: 'team-coordinator',
-    })).rejects.toMatchObject({ code: 'conflict' })
+    expect(await routes.get('feishu-owner', 'chat-1')).toMatchObject({ activeAgentId: 'agent-a' })
+    expect((await events.readAfter(null)).events).toMatchObject([
+      { event: { aggregateType: 'conversation_route', type: 'conversation_route.changed' } },
+    ])
   })
 
-
-  it('rejects explicit routes when the owner-managed user grant does not cover them', async () => {
-    const routes = new InMemoryConversationRouteRepository()
-    const agentRow = agent('direct', {
-      canExecute: true,
-      canBeEntry: true,
-      canCoordinate: false,
-      teamTools: 'none',
-      source: 'probe',
+  it('clears the previous session when switching to another Agent', async () => {
+    const { service } = await harness()
+    await service.switch(undefined, 'chat-1', {
+      topicId: 'topic-1',
+      agentId: 'agent-a',
+      agentSessionId: 'session-a',
     })
-    const service = new ConversationRouteService({
-      routes,
-      clock: { now: () => 1_000 },
-      ids: { next: prefix => `${prefix}-1` },
-      getAgent: async () => agentRow,
-      authorizeUserAgent: async input => input.principalId === 'allowed'
-        ? { allowed: true, reason: 'grant' }
-        : { allowed: false, reason: 'missing grant' },
-    })
-    await expect(service.upsert({
-      connectorId: 'connector-a',
-      platformUserId: 'denied',
-      conversationId: 'conversation-a',
-      entryAgentId: 'direct',
-    })).rejects.toMatchObject({ code: 'forbidden' })
-    await expect(service.upsert({
-      connectorId: 'connector-a',
-      platformUserId: 'allowed',
-      conversationId: 'conversation-a',
-      entryAgentId: 'direct',
-    })).resolves.toMatchObject({ entryAgentId: 'direct' })
+    const switched = await service.switch(undefined, 'chat-1', { agentId: 'agent-b' })
+    expect(switched.activeAgentId).toBe('agent-b')
+    expect(switched.activeAgentSessionId).toBeUndefined()
   })
 
-  it('finds and deletes routes by stable route id', async () => {
-    const { service } = setup()
-    const created = await service.upsert({
-      connectorId: 'connector-a',
-      platformUserId: 'user-a',
-      conversationId: 'conversation-a',
-      entryAgentId: 'direct',
+  it('does not duplicate the audit event when the same route is remembered again', async () => {
+    const { service, events } = await harness()
+    const input = {
+      conversationKey: 'chat-1',
+      topicId: 'topic-1',
+      agentId: 'agent-a',
+      selectedBy: { kind: 'system' as const, id: 'gateway-message' },
+    }
+    await service.remember(input)
+    await service.remember(input)
+    expect((await events.readAfter(null)).events).toHaveLength(1)
+  })
+
+  it('fails closed when the routed Agent is disabled', async () => {
+    const { service } = await harness()
+    await service.remember({
+      conversationKey: 'chat-1',
+      topicId: 'topic-1',
+      agentId: 'agent-offline',
+      selectedBy: { kind: 'system' },
     })
-    await expect(service.find('connector-a', 'user-a', 'conversation-a')).resolves.toMatchObject({ id: created.id })
-    await expect(service.delete(created.id)).resolves.toBe(true)
-    await expect(service.find('connector-a', 'user-a', 'conversation-a')).resolves.toBeUndefined()
+    await expect(service.resolve(undefined, 'chat-1')).rejects.toMatchObject({
+      code: 'conflict',
+      message: expect.stringContaining('unavailable'),
+    })
+  })
+
+  it('rejects sessions that belong to another Agent', async () => {
+    const { service } = await harness()
+    await expect(service.switch(undefined, 'chat-1', {
+      topicId: 'topic-1',
+      agentId: 'agent-b',
+      agentSessionId: 'session-a',
+    })).rejects.toMatchObject({
+      code: 'conflict',
+      message: expect.stringContaining('belongs to agent-a'),
+    })
   })
 })

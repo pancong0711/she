@@ -71,6 +71,39 @@ function pinnedAsset(input) {
  * release asset. Both are verified against the same SHA-256 before use.
  */
 export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
+  '0.27.3': Object.freeze({
+    version: '0.27.3',
+    tag: 'connector-v0.27.3',
+    assets: Object.freeze([
+      pinnedAsset({
+        version: '0.27.3',
+        id: 'connector',
+        packageName: 'feishu4dsh',
+        fileName: 'feishu4dsh-0.27.3.tgz',
+        fallbackUrl: `${FEISHU4DSH_RELEASE_BASE}/connector-v0.27.3/feishu4dsh-0.27.3.tgz`,
+        sha256: '34060ccd6e133bafb1d11f6927dc6496f150ad766f1a928f57479d98178ea6cf',
+      }),
+      pinnedAsset({
+        version: '0.27.3',
+        id: 'she-client',
+        packageName: '@she/client',
+        fileName: 'she-client-0.1.4.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.4-packages.1/she-client-0.1.4.tgz`,
+        sha256: '79c1894ed2fe4fe139c796e768b73ee7c54241c36b24e7258cfbfeb9bbdf4dbf',
+      }),
+      pinnedAsset({
+        version: '0.27.3',
+        id: 'she-protocol',
+        packageName: '@she/protocol',
+        fileName: 'she-protocol-0.1.3.tgz',
+        fallbackUrl: `${SHE_RELEASE_BASE}/v0.1.4-packages.1/she-protocol-0.1.3.tgz`,
+        sha256: 'e5ab433c6e0212db07bfdba6fc4552e5cf1809625b54ab5f32e256e004509d0b',
+      }),
+    ]),
+    npmDependencies: Object.freeze([
+      Object.freeze({ name: 'dingtalk-stream', version: '2.1.6-beta.1' }),
+    ]),
+  }),
   '0.26.3': Object.freeze({
     version: '0.26.3',
     tag: 'connector-v0.26.3',
@@ -205,8 +238,9 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
   }),
 })
 
-export const SHE_CONNECTOR_CLIENT_VERSION = '0.1.3'
-export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.26.3'
+export const SHE_CONNECTOR_CLIENT_VERSION = '0.1.4'
+export const SHE_CONNECTOR_PROTOCOL_VERSION = '0.1.3'
+export const LATEST_FEISHU4DSH_CONNECTOR_VERSION = '0.27.3'
 export const DEFAULT_FEISHU4DSH_CONNECTOR_VERSION = LATEST_FEISHU4DSH_CONNECTOR_VERSION
 
 function compareConnectorVersions(left, right) {

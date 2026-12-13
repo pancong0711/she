@@ -1,5 +1,7 @@
 # 设计：同一 TeamGroup 内 Secretary 与 Worker 的通信
 
+> 兼容说明（2026-12-09）：TeamGroup 仍保留，但 Secretary/Worker 不再是 Agent 全局角色；授权改为 Task 树 coordinator + TeamLeadGrant。见 `docs/FLAT-TEAM-DYNAMIC-COORDINATOR.md`。
+
 > 日期：2026-12-04 ｜ 状态：需求已确认，设计 v0.1，按 Slice 实施
 > 范围：同一 Group 内 Secretary/Worker 的直接通信、组内通知和任务协作
 > 关联：

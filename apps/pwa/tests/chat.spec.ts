@@ -56,3 +56,24 @@ describe('pickPreferredAgentSession', () => {
     ])?.id).toBe('closed-new')
   })
 })
+
+import { interactionAnswersReady, sessionHue, sessionStyle } from '../src/chat-message'
+
+describe('chat message presentation helpers', () => {
+  it('requires all required interaction fields before enabling reply', () => {
+    const fields = [
+      { key: 'decision', title: 'Decision', type: 'text', required: true },
+      { key: 'note', title: 'Note', type: 'text' },
+    ] as const
+    expect(interactionAnswersReady(fields, {})).toBe(false)
+    expect(interactionAnswersReady(fields, { decision: '   ' })).toBe(false)
+    expect(interactionAnswersReady(fields, { decision: 'approve' })).toBe(true)
+  })
+
+  it('derives a stable session hue and CSS variable', () => {
+    expect(sessionHue('session-a')).toBe(sessionHue('session-a'))
+    expect(sessionHue('session-a')).toBeGreaterThanOrEqual(0)
+    expect(sessionHue('session-a')).toBeLessThan(360)
+    expect(sessionStyle('session-a')).toEqual({ '--session-hue': String(sessionHue('session-a')) })
+  })
+})

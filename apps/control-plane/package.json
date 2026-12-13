@@ -1,6 +1,6 @@
 {
   "name": "@she/control-plane",
-  "version": "0.4.16-dev.1",
+  "version": "0.4.17-dev.1",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -26,6 +26,8 @@
     "@she/agent-runtime": "workspace:*",
     "@she/agent-sdk": "workspace:*",
     "@she/approval": "workspace:*",
+    "@she/backup": "workspace:*",
+    "@she/baidu-pcs": "workspace:*",
     "@she/client": "workspace:*",
     "@she/control": "workspace:*",
     "@she/core": "workspace:*",

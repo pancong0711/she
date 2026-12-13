@@ -1,16 +1,47 @@
 /** Pure helpers for page-driven companion update checks. */
 
+function parseVersionIdentity(value) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(value ?? '').trim())
+  if (match === null) return undefined
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] === undefined ? [] : match[4].split('.'),
+  }
+}
+
 export function parseVersion(value) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(String(value ?? '').trim())
-  return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])]
+  return parseVersionIdentity(value)?.core
 }
 
 export function compareVersions(left, right) {
-  const a = parseVersion(left)
-  const b = parseVersion(right)
+  const a = parseVersionIdentity(left)
+  const b = parseVersionIdentity(right)
   if (a === undefined || b === undefined) return undefined
   for (let index = 0; index < 3; index += 1) {
-    if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1
+    if (a.core[index] !== b.core[index]) return a.core[index] < b.core[index] ? -1 : 1
+  }
+  // Semver prerelease precedence: a release sorts after its prereleases, and
+  // identifiers compare numerically when both are numeric. This matters for
+  // same-line dev releases such as 0.8.13-dev.1 -> 0.8.13-dev.2.
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0
+  if (a.prerelease.length === 0) return 1
+  if (b.prerelease.length === 0) return -1
+  const length = Math.max(a.prerelease.length, b.prerelease.length)
+  for (let index = 0; index < length; index += 1) {
+    const leftIdentifier = a.prerelease[index]
+    const rightIdentifier = b.prerelease[index]
+    if (leftIdentifier === undefined) return -1
+    if (rightIdentifier === undefined) return 1
+    const leftNumeric = /^\d+$/.test(leftIdentifier)
+    const rightNumeric = /^\d+$/.test(rightIdentifier)
+    if (leftNumeric && rightNumeric) {
+      const leftNumber = Number(leftIdentifier)
+      const rightNumber = Number(rightIdentifier)
+      if (leftNumber !== rightNumber) return leftNumber < rightNumber ? -1 : 1
+      continue
+    }
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1
+    if (leftIdentifier !== rightIdentifier) return leftIdentifier < rightIdentifier ? -1 : 1
   }
   return 0
 }

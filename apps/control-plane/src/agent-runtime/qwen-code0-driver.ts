@@ -160,12 +160,20 @@ export class QwenCode0SidecarSandboxDriver implements SandboxAgentRuntimeDriver 
       }
     }
     const teamToolsAvailable = capabilities.includes('tools.host-mediated')
+    const concurrentPrompts = capabilities.includes('prompt.concurrent')
     checks.push({
       id: 'team-tools',
       status: teamToolsAvailable ? 'ok' : 'warn',
       label: teamToolsAvailable
         ? 'host-mediated Team MCP tools are configured by the Qwen sidecar'
         : 'Qwen sidecar did not advertise host-mediated Team MCP tools',
+    })
+    checks.push({
+      id: 'prompt-concurrency',
+      status: concurrentPrompts ? 'ok' : 'warn',
+      label: concurrentPrompts
+        ? 'Qwen ACP sidecar supports concurrent prompts across sessions'
+        : 'Qwen sidecar is serialized to one active prompt (use ACP backend and set SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS > 1)',
     })
     return {
       credentialAvailable,

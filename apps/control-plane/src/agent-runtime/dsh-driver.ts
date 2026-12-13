@@ -160,6 +160,7 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
       }
     }
     const hostToolsAvailable = capabilities.includes('tools.host-mediated')
+    const concurrentPrompts = capabilities.includes('prompt.concurrent')
     let models: readonly AgentModelOptionView[] = []
     if (health.ok) {
       try {
@@ -179,6 +180,13 @@ export class DshSandboxDriver implements SandboxAgentRuntimeDriver {
       label: hostToolsAvailable
         ? 'host-mediated Team MCP tools are configured by the dsh sidecar'
         : 'dsh sidecar did not advertise host-mediated Team MCP tools',
+    })
+    checks.push({
+      id: 'prompt-concurrency',
+      status: concurrentPrompts ? 'ok' : 'warn',
+      label: concurrentPrompts
+        ? 'dsh sidecar supports concurrent prompts across sessions'
+        : 'dsh sidecar is serialized to one active prompt (set SHE_DSH_MAX_CONCURRENT_PROMPTS > 1 to enable concurrency)',
     })
     return {
       credentialAvailable,

@@ -59,7 +59,10 @@ const agent: AgentInstanceView = {
   capabilities: ['agent.prompt'],
 }
 
-async function setup(scrubImpl?: (sandboxName: string, policy: WorkerDataPolicy) => Promise<void>) {
+async function setup(
+  scrubImpl?: (sandboxName: string, policy: WorkerDataPolicy) => Promise<void>,
+  beforeScrub?: (lease: import('@she/core').WorkerDataLease) => Promise<void>,
+) {
   const groups = new InMemoryAgentGroupRepository()
   const leases = new InMemoryWorkerDataLeaseRepository()
   const tasks = new InMemoryTaskRepository()
@@ -81,6 +84,7 @@ async function setup(scrubImpl?: (sandboxName: string, policy: WorkerDataPolicy)
     events,
     getAgent: async agentId => agentId === agent.id ? agent : undefined,
     scrubData: scrubImpl ?? (async (sandboxName) => { scrubbed.push(sandboxName) }),
+    ...(beforeScrub === undefined ? {} : { beforeScrub }),
     pollIntervalMs: 1_000,
     retryDelayMs: 2_000,
     maxAttempts: 2,
@@ -134,4 +138,20 @@ describe('WorkerDataLifecycleService', () => {
     expect(lease?.expiresAt).toBeGreaterThan(1_001)
     expect((await events.readAfter(null)).events.some(item => item.event.type === 'worker_data.cleanup_failed')).toBe(true)
   })
+  it('defers cleanup while a group backup hold is active', async () => {
+    let held = true
+    const { service, leases, scrubbed, advance } = await setup(undefined, async () => {
+      if (held) throw new Error('group backup hold active: job-1')
+    })
+    await service.onTaskTerminal(task('task-1', 'succeeded'))
+    advance(1_001)
+    await expect(service.reapDue()).resolves.toMatchObject([{ state: 'sealed', attempts: 1, lastError: 'group backup hold active: job-1' }])
+    expect(scrubbed).toEqual([])
+    expect(await leases.getByTaskId('task-1')).toMatchObject({ state: 'sealed' })
+    held = false
+    advance(2_001)
+    await expect(service.reapDue()).resolves.toMatchObject([{ taskId: 'task-1', state: 'cleaned', attempts: 2 }])
+    expect(scrubbed).toEqual(['sbx-worker-a'])
+  })
+
 })
