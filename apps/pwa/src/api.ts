@@ -28,6 +28,10 @@ export * from './api/runtime.js'
 export * from './api/approvals.js'
 export * from './api/approval-grants.js'
 export * from './api/task-execution-grants.js'
+export * from './api/worker-grants.js'
+export * from './api/conversation-routes.js'
+export * from './api/user-agent-grants.js'
+export * from './api/team-authorizations.js'
 export * from './api/proposals.js'
 
 export type {
@@ -78,6 +82,18 @@ export type {
   TaskDetailView,
   TaskExecutionGrantListQuery,
   TaskExecutionGrantView,
+  WorkerGrantView,
+  ConversationRouteView,
+  UserAgentGrantView,
+  CreateUserAgentGrantRequest,
+  UpdateUserAgentGrantRequest,
+  RevokeUserAgentGrantRequest,
+  UserAgentAccessModeView,
+  TeamAuthorizationSummaryView,
+  CreateConversationRouteRequest,
+  UpdateConversationRouteRequest,
+  CreateWorkerGrantRequest,
+  UpdateWorkerGrantRequest,
   TaskProposalView,
   ProposalWorkTaskMaterializationView,
   ExecuteWorkTaskRequest,

@@ -48,6 +48,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
   const seenAgentIds = new Set<string>()
   const seenStatusEndpoints = new Set<string>()
   const seenEnvFiles = new Set<string>()
+  const seenOwnerConnectors: string[] = []
   const connectors = record.connectors.map((item, index) => {
     const row = asRecord(item, `connectors[${String(index)}]`)
     const id = text(row.id, `connectors[${String(index)}].id`, 160)
@@ -58,6 +59,17 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       if (seenAgentIds.has(agentId)) throw new Error(`duplicate connector agentId binding: ${agentId}`)
       seenAgentIds.add(agentId)
     }
+    const ownerPlatformUserId = optionalText(row.ownerPlatformUserId, `connectors[${String(index)}].ownerPlatformUserId`, 300)
+    if (ownerPlatformUserId !== undefined) {
+      seenOwnerConnectors.push(id)
+      if (seenOwnerConnectors.length > 1) {
+        throw new Error(`only one connector may declare ownerPlatformUserId: ${seenOwnerConnectors.join(', ')}`)
+      }
+    }
+    if (row.allowUserAccess !== undefined && typeof row.allowUserAccess !== 'boolean') {
+      throw new Error(`connectors[${String(index)}].allowUserAccess must be a boolean`)
+    }
+    const allowUserAccess = row.allowUserAccess === true
     if (!Array.isArray(row.capabilities) || row.capabilities.some(capability => typeof capability !== 'string')) {
       throw new Error(`connectors[${String(index)}].capabilities must be a string array`)
     }
@@ -92,6 +104,8 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       channel: text(row.channel, `connectors[${String(index)}].channel`, 80),
       label: text(row.label, `connectors[${String(index)}].label`, 200),
       ...(agentId === undefined ? {} : { agentId }),
+      ...(ownerPlatformUserId === undefined ? {} : { ownerPlatformUserId }),
+      ...(allowUserAccess ? { allowUserAccess: true } : {}),
       ...(statusEndpoint === undefined ? {} : { statusEndpoint }),
       ...(processMode === undefined ? {} : { processMode }),
       ...(envFile === undefined ? {} : { envFile }),

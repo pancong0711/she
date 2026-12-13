@@ -13,6 +13,8 @@ import type {
 } from '@she/protocol'
 import {
   TASK_TERMINAL_STATUSES,
+  type AgentRun,
+  type AgentRunRepository,
   type AgentSession,
   type AgentSessionRepository,
   type Artifact,
@@ -46,6 +48,8 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly resolveAgent?: (task: Task, topic: Topic) => Promise<ResolvedTaskAgent>
   /** Durable SHE sessions; when present, tasks reuse/resume adapter sessions. */
   readonly sessions?: AgentSessionRepository
+  /** Durable AgentRun records for proposal/result projections. */
+  readonly agentRuns?: AgentRunRepository
   /** Optional per-task abort signal, used by control-plane cancellation. */
   readonly signalForTask?: (taskId: string) => AbortSignal | undefined
   /** Durable Communication Log; task reports are appended here when present. */
@@ -54,6 +58,11 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
   /** Called after a terminal task report is durable; failures must not change task state. */
   readonly onTaskTerminal?: (task: Task) => Promise<void>
+  /**
+   * Optional host-authored context prepended to the agent prompt. It is not
+   * written into the user message/transcript, so task requests stay unchanged.
+   */
+  readonly promptContextForTask?: (task: Task, agentId: string) => Promise<string | undefined>
   /**
    * Called for adapter-originated permission events. The control-plane supplies
    * task/topic/session context, creates the approval and optionally replies to
@@ -138,6 +147,8 @@ export class TaskRunner {
     let final: { readonly task: Task; readonly topic: Topic } | undefined
     let heartbeatFailure: DomainError | undefined
     let executionAgentId: string | undefined
+    let agentRun: AgentRun | undefined
+    let agentOutputMessageIds: readonly string[] = []
 
     try {
       const requestText = await this.deps.requests.get(claimed.task.id)
@@ -177,12 +188,14 @@ export class TaskRunner {
           'running',
           'agent_prompt_started',
         )
+        const userEventId = this.deps.ids.next('event')
+        const runStartedAt = this.deps.clock.now()
         await this.deps.events.append([{
-          eventId: this.deps.ids.next('event'),
+          eventId: userEventId,
           aggregateType: 'task',
           aggregateId: running.task.id,
           type: 'task.user_message',
-          occurredAt: this.deps.clock.now(),
+          occurredAt: runStartedAt,
           payload: {
             taskId: running.task.id,
             topicId: running.task.topicId,
@@ -191,6 +204,20 @@ export class TaskRunner {
             text: requestText,
           },
         }])
+        if (this.deps.agentRuns !== undefined) {
+          agentRun = {
+            runId: this.deps.ids.next('agentrun'),
+            sessionId: prepared.sheSessionId ?? agentSession.sessionId,
+            agentId: agentTurnId,
+            agentSessionId: agentSession.sessionId,
+            taskId: running.task.id,
+            status: 'running',
+            inputMessageId: userEventId,
+            outputMessageIds: [],
+            startedAt: runStartedAt,
+          }
+          await this.deps.agentRuns.save(agentRun).catch(() => undefined)
+        }
 
         const heartbeatInterval = Math.max(10, Math.floor(claimed.lease.ttlMs / 2))
         const timer = setInterval(() => {
@@ -203,8 +230,15 @@ export class TaskRunner {
         timer.unref()
 
         try {
-          const outcome = await this.consumePrompt(running.task, agentTurnId, runtime.agent, agentSession, requestText, input.promptMetadata, taskSignal, runtime.model)
+          const promptContext = this.deps.promptContextForTask === undefined
+            ? undefined
+            : await this.deps.promptContextForTask(running.task, agentTurnId).catch(() => undefined)
+          const promptText = promptContext === undefined || promptContext.trim() === ''
+            ? requestText
+            : `${promptContext.trim()}\n\n${requestText}`
+          const outcome = await this.consumePrompt(running.task, agentTurnId, runtime.agent, agentSession, promptText, input.promptMetadata, taskSignal, runtime.model)
           agentEvents = outcome.events
+          agentOutputMessageIds = outcome.outputEventIds
           if (outcome.report !== undefined && outcome.report.reportKind !== 'progress') {
             const reported = await this.recordTaskReport(running.task, outcome.events, executionAgentId, {
               idempotencyKey: `task-report:${running.task.id}:${outcome.report.reportKind}:${outcome.report.reportId ?? this.deps.ids.next('event')}`,
@@ -274,6 +308,21 @@ export class TaskRunner {
     if (final === undefined) throw new Error(`task ${claimed.task.id} did not reach a terminal state`)
     await this.finalizeAgentSession(final.task).catch(() => undefined)
     const reportedTask = await this.recordTaskReport(final.task, agentEvents, executionAgentId)
+    if (agentRun !== undefined && this.deps.agentRuns !== undefined) {
+      const status: AgentRun['status'] = reportedTask.status === 'succeeded'
+        ? 'succeeded'
+        : reportedTask.status === 'interrupted'
+          ? 'interrupted'
+          : reportedTask.status === 'cancelled'
+            ? 'cancelled'
+            : 'failed'
+      await this.deps.agentRuns.save({
+        ...agentRun,
+        status,
+        outputMessageIds: agentOutputMessageIds,
+        endedAt: this.deps.clock.now(),
+      }).catch(() => undefined)
+    }
     await this.deps.onTaskTerminal?.(reportedTask).catch(() => undefined)
     return {
       task: reportedTask,
@@ -570,11 +619,13 @@ export class TaskRunner {
     model: AgentModelRef | undefined,
   ): Promise<{
     readonly events: readonly AgentEventEnvelope[]
+    readonly outputEventIds: readonly string[]
     readonly failure: DomainError | undefined
     readonly turnEnd: AgentTurnEndEvent | undefined
     readonly report: AgentTaskReportEvent | undefined
   }> {
     const events: AgentEventEnvelope[] = []
+    const outputEventIds: string[] = []
     let failure: DomainError | undefined
     let turnEnd: AgentTurnEndEvent | undefined
     let report: AgentTaskReportEvent | undefined
@@ -607,8 +658,9 @@ export class TaskRunner {
           || envelope.event.kind === 'usage'
           || envelope.event.kind === 'task-report'
         ) {
+          const outputEventId = this.deps.ids.next('event')
           await this.deps.events.append([{
-            eventId: this.deps.ids.next('event'),
+            eventId: outputEventId,
             aggregateType: 'task',
             aggregateId: task.id,
             type: 'task.agent_event',
@@ -620,6 +672,7 @@ export class TaskRunner {
               event: envelope.event,
             },
           }])
+          outputEventIds.push(outputEventId)
         }
         if (envelope.event.kind === 'permission-request') {
           if (this.deps.onPermissionRequest === undefined) {
@@ -651,7 +704,7 @@ export class TaskRunner {
     } finally {
       signal?.removeEventListener('abort', onAbort)
     }
-    return { events, failure, turnEnd, report }
+    return { events, outputEventIds, failure, turnEnd, report }
   }
 
   private async settleFailure(

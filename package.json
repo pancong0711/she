@@ -41,7 +41,7 @@
     "opencode:worker-image": "bash scripts/build-opencode-worker-image.sh",
     "e2e:runtime-sidecars": "node scripts/e2e-runtime-sidecars.mjs",
     "runtime:image-manifest": "node scripts/runtime-image-manifest.mjs",
-    "runtime:assets": "bash scripts/build-qwen-code0-runtime-asset.sh"
+    "runtime:assets": "bash scripts/build-qwen-code0-runtime-asset.sh && bash scripts/build-dsh-acp-runtime-asset.sh"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

@@ -145,4 +145,26 @@ describe('ApprovalDecisionAuthorizer', () => {
       action: 'resolve',
     })).resolves.toMatchObject({ allowed: false, code: 'use_limit_reached' })
   })
+
+  it('serializes concurrent grant charging so maxUses cannot be exceeded', async () => {
+    const { authorizer, grants } = await setup(grant({ maxUses: 1 }))
+    const first = permissionRecord({ kind: 'shell', toolName: 'Bash', command: 'npm test' })
+    const second = permissionRecord({ kind: 'shell', toolName: 'Bash', command: 'npm test' })
+    second.request.approvalId = 'approval-2'
+    const actor = { kind: 'leader' as const, id: 'leader-1', grantId: 'grant-1' }
+    const [firstAuthority, secondAuthority] = await Promise.all([
+      authorizer.authorize({ record: first, actor, action: 'resolve' }),
+      authorizer.authorize({ record: second, actor, action: 'resolve' }),
+    ])
+    if (!firstAuthority.allowed || firstAuthority.grant === undefined) throw new Error('expected first grant')
+    if (!secondAuthority.allowed || secondAuthority.grant === undefined) throw new Error('expected second grant')
+
+    const results = await Promise.allSettled([
+      authorizer.consumeGrantUse(firstAuthority.grant, first.request.approvalId),
+      authorizer.consumeGrantUse(secondAuthority.grant, second.request.approvalId),
+    ])
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results.filter(result => result.status === 'rejected')).toHaveLength(1)
+    await expect(grants.get('grant-1')).resolves.toMatchObject({ usedCount: 1 })
+  })
 })

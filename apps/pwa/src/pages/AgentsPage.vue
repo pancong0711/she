@@ -11,6 +11,7 @@ import {
 } from '../api'
 import { relativeTime } from '../format'
 import AgentModelSelector from '../components/AgentModelSelector.vue'
+import AgentCapabilityMatrix from '../components/AgentCapabilityMatrix.vue'
 
 const props = defineProps<{
   readonly initialAgentId?: string
@@ -177,11 +178,12 @@ watch(() => props.initialAgentId, agentId => {
         <p v-if="registryError" class="error-text">{{ registryError }}</p>
         <div class="support-table-wrap">
           <table class="support-table">
-            <thead><tr><th>ID</th><th>Runtime</th><th>Endpoint / Sandbox</th><th>Health</th><th>Version</th><th>Workspace</th><th>Actions</th></tr></thead>
+            <thead><tr><th>ID</th><th>Runtime</th><th>Capabilities</th><th>Endpoint / Sandbox</th><th>Health</th><th>Version</th><th>Workspace</th><th>Actions</th></tr></thead>
             <tbody>
               <tr v-for="agent in registry" :key="agent.id">
                 <td><code>{{ agent.id }}</code><br /><small>{{ agent.displayName }}</small><br /><small v-if="agent.detail" class="error-text">{{ agent.detail }}</small></td>
                 <td>{{ agent.runtime }}</td>
+                <td><AgentCapabilityMatrix :profile="agent.capabilityProfile" compact /></td>
                 <td><code>{{ agent.endpoint ?? '-' }}</code><br /><small>{{ agent.sandboxName ?? 'host' }}</small></td>
                 <td>
                   <span :class="['pill', agent.disabledByUser ? 'warn' : agent.health === 'healthy' ? 'succeeded' : 'failed']">

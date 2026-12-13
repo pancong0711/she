@@ -144,6 +144,33 @@
 | T8.15 | model-proxy capability TTL 与自动续期 | T5.3/T8.13 | [x] | 默认 30 天；start/health/repair/chat resolve 自动 reissue；token 原子替换；过期告警视图 |
 | T7.9 | Core bundle ESM/CJS runtime smoke gate | T7.4 | [x] | build:core 启动 control-plane+broker 并做 socket health；捕获 dynamic require 回归 |
 
+## M9 人机小团队能力矩阵、SHE 入口路由与资源模型
+
+| ID | 任务 | 依赖 | 状态 | 验收 |
+|---|---|---|---|---|
+| T9.1 | Agent 四项能力 profile：execute/entry/coordinate/teamTools，由 recipe+health+policy 合成 | M8/T5.2 | [~] | protocol/view、runtime 探测、dsh-web 负例、降级状态测试 |
+| T9.2 | PWA 只读能力矩阵：选择 Agent/Team 成员时展示，不可普通用户编辑 | T9.1/T6.3 | [x] | checkbox 只读、reason/source 可见、无手工提升路径 |
+| T9.3 | Connector/coordinator 校验从静态 secretary 角色迁移到 canBeEntry/canCoordinate | T9.1/T8.12 | [~] | dsh-web 不可成为 team coordinator；旧 connector 兼容 |
+| T9.4 | Connector routingMode + ConversationRoute：SHE 持有入口路由，Topic 内 entry 固定 | T9.3/T1.5 | [~] | user-selectable、切换需新 Topic、旧 fixed-agent 回归 |
+| T9.5 | owner/user principal 平面与 user 访问授权；普通 user 默认无团队分发权 | T9.4/T8.6 | [~] | 管理 API/会话 API 权限负例；user 路由审计 |
+| T9.6 | Team 工作台 Grant 整合：授权 tab、WorkerGrant UI、汇总 view、共享组件 | T9.1/T6.3 | [~] | 四类授权可发现/筛选/撤销；底层表不合并 |
+| T9.7 | ExecutionSlot/ResourcePool/admission/idle 设计评审 | T9.4/M3 | [ ] | 创建时资源与任务级租约边界清楚；不按 CPU 数假并发 |
+| T9.8 | per-session lock/workspace 与多 session 并发可行性评审 | T9.7/T6.17 | [ ] | runtime 能力矩阵、workspace 隔离、任务归属测试计划 |
+| T9.9 | 动态 coordinator 任务模型：coordinatorAgentId/assigneeAgentId/依赖与调度边界 | T9.3/T9.7 | [ ] | coordinator 只做语义规划；Scheduler 选择执行槽 |
+| T9.10 | Gateway 用户访问配置归并到 Connector 卡片；移除独立 ConversationRoutes 顶级卡，保留 owner 只读提示 | T9.4/T9.5 | [ ] | 每个 Connector 内管理 user route/grant；无 owner/user 角色选择器；PWA 管理面 owner-only |
+| T9.11 | Connector access config：ownerPlatformUserId / allowUserAccess / owner default entry Agent | T9.10 | [x] | 同 bot owner/user 可解析；未知 actor fail-closed；bot 凭据不替代身份 |
+| T9.12 | GatewayPrincipalResolver：统一解析 owner/user principal、UserAgentGrant 和 connector scope | T9.11/T9.5 | [x] | 不散落角色判断；owner/user access context 测试 |
+| T9.13 | Gateway command authorization：owner/user 命令权限矩阵，user 不能切换 Agent/看团队/分发任务 | T9.12/T9.4 | [x] | 命令正负例；owner gateway 不获得 PWA admin API |
+| T9.14 | Owner gateway target selection：owner 可连任意非 exclusive Agent，切换需新 Topic/Session | T9.12/T9.4 | [x] | 不热切旧 session；route/selection 审计 |
+| T9.15 | User exclusive Agent binding：每 user+connector 一个 active entry Agent，owner 不可直接复用 | T9.12/T9.5 | [x] | 跨重启持久化；冲突拒绝；Team/Task 管理不受影响 |
+| T9.16 | Connector 卡片 UI 整合：owner ID、allowUserAccess、route/grant 全部归入 Connector，移除独立路由卡 | T9.11/T9.10 | [x] | 无 owner/user 角色选择器；bot != owner 文案；owner-only 提示 |
+| T9.17 | Connector 迁移兼容：旧 connector 无 owner ID 的 warning/补全流程 | T9.11 | [x] | 旧 fixed-agent 不回归；未补全不开放 user access |
+| T9.18 | 同 bot owner/user 端到端测试：grant 撤销、exclusive 冲突、PWA owner-only、审计 | T9.11-T9.16 | [~] | 12 项验收用例通过 |
+| T9.19 | PWA 信息架构整合：Authorizations 合并 Grants/Run Grants；Team 卡保留团队摘要；旧深链兼容 | T9.16/T6.3 | [x] | 单导航入口、3 个授权 tab、旧 hash 重定向、PWA 类型检查 |
+| T9.20 | Help/CLI 文档：PWA/CLI/API 边界、页面职责矩阵、she help 与文档深链 | T9.19/T6.3 | [x] | HelpPanel 更新、CLI help、信息架构文档 |
+| T9.21 | Teams 页面 tab 工作台：概览 / 成员 / 能力 / 授权 / 任务 / 消息 / 审计 | T9.19/T9.6 | [x] | 不再纵向堆叠全部卡片；能力 tab 复用矩阵；旧功能不丢失 |
+| T9.22 | 通用 Grant UI 组件：GrantGroupSection / GrantSummaryCard / GrantExpiryBadge | T9.6/T9.19 | [x] | Team 授权面板复用；状态/过期/撤销入口统一 |
+
 ## 当前执行记录
 
 - 2026-11-25：完成 T0.1–T0.8，M0 基线完成。`pnpm typecheck` 通过，`pnpm test` 7/7 通过。
@@ -351,3 +378,12 @@
 - 2026-12-02：修复 Core `0.3.53`/`0.3.54` 无法从 `0.3.49` 升级的启动失败。根因是 dsh YAML 合并引入的 CJS `yaml` 包被 esbuild 打进 ESM bundle 后触发 `Dynamic require of "process" is not supported`，broker 启动即退出，companion health check 超时并回滚。Core bundle 构建增加 `createRequire` ESM banner，并新增 `scripts/smoke-core-bundle.mjs`：`build:core` 现在会实际启动 control-plane+broker，校验两个 UDS health 与版本。已实测 `0.3.49` 数据目录升级到 `0.3.55` 后 health 正常。
 - 2026-12-09：将 Qwen Code 0 接入 PWA：Companion recipe 新增 `qwen-code-0`（opencode/dsh/dsh-web 之后），绑定 `she-qwen-code0-worker:0.1.0`、runtime kind `qwen-code-0`、HTTP port 4102、`/v1/health`、`she-qwen-code0-start`，并补齐 runtime-worker 镜像构建、sidecar/launcher 打包、`she.agent.*` 标签与 PWA 预装模式。修复 `qwen-code-0` 未复用 Qwen model-proxy config writer 以及 egress-proxy 未按 managed host-credential 分类的问题。真实 Docker E2E：Qwen Code 0 prompt、Team MCP、cancel、sidecar restart/resume 全部通过；Vitest 102 files / 515 tests。发布 companion `0.8.13-dev.1` / core `0.4.10-dev.1`。
 - 2026-12-09：修复 Qwen Code 0 sandbox 在 rootless Docker 下 `Qwen Code 0 sidecar is unavailable: fetch failed`。根因是 runtime-worker 镜像使用 UID 1000 `agent`，而 broker 持久 home bind mount 在 rootless 容器内显示为 root-owned，Qwen daemon 无法读取 `/home/agent/.qwen/settings.json`，启动脚本等待健康超时后退出。worker 镜像改为与通用预装镜像一致的容器内 root（仍保留 read-only rootfs、cap-drop、no-new-privileges），并新增 Dockerfile 回归断言。真实 Docker 验证空/宿主 home 挂载下 sidecar `/v1/health` 可达。发布 companion `0.8.13-dev.2` / core `0.4.10-dev.2`。
+- 2026-12-13：新增人机小团队设计基线：Agent 四项能力 profile、SHE ConversationRoute、owner/user 权限平面、task-scoped coordinator、ExecutionSlot/ResourcePool 后续方向；新增 PWA Grant 整合审核；M9 任务清单建立。文档：`docs/20261213-设计-人机小团队能力矩阵与SHE入口路由.md`、`docs/20261213-审核-PWA-Grant整合与Team工作台.md`。
+- 2026-12-13：完成小团队主线第一批实现：Agent 四项能力 profile、只读能力矩阵、Connector canBeEntry 校验、ConversationRoute 数据/服务/API/PWA 管理面板、Team 授权面板（WorkerGrant/ApprovalGrant/TaskExecutionGrant）。全量 Vitest 153 files / 733 tests 通过；control-plane tsc -b 与 PWA vue-tsc 通过。
+- 2026-12-13：第二阶段继续：新增 UserAgentGrant 数据/API/PWA 管理；显式 ConversationRoute 创建与 gateway 解析均校验 principal+agent+connector+mode；普通 user 默认只有 direct mode；SQLite migration v23；全量 Vitest 155 files / 737 tests、control-plane tsc、PWA vue-tsc 通过。
+- 2026-12-13：完成 Connector owner/user 接入切片：Connector 增加 ownerPlatformUserId/allowUserAccess；新增 GatewayPrincipalResolver；同一 bot 按 actor.id 识别 owner/user；user 仅 direct 且必须绑定 non-coordinator Agent；owner 不可直接使用 exclusive user Agent；Gateway user 不能执行 /agent、/model agent；Connector 卡片内整合 route/UserAgentGrant 并移除独立卡。全量 Vitest 156 files / 745 tests、control-plane tsc、PWA vue-tsc 通过。
+- 2026-12-13：完成 PWA IA 与 owner gateway 路由：新增 Authorizations 单入口（工具代批/任务推进/共享执行池）、旧 grants 深链重定向；新增 owner-only `/connect` 目标选择；更新 HelpPanel 的 PWA/CLI/API 边界、Owner/User/Connector 说明和页面职责表；新增 CLI `she help`；新增 `docs/20261213-说明-PWA信息架构与CLI-API边界.md`。
+- 2026-12-13：完成 user gateway 命令权限收紧：/model、/agent、/model agent、/connect 对 user 拒绝；/list、/stop、/status、/cancel 按 boundAgentId 过滤/校验；新增 agent exclusive 唯一绑定冲突测试；Connector 支持 user-only bot（owner ID 可空）并显示 access 配置状态；全量 Vitest 157 files / 749 tests、control-plane tsc、PWA vue-tsc 通过。
+- 2026-12-13：新增 TeamAuthorizationSummary 只读聚合：`GET /v1/agent-groups/:id/authorization-summary` 一次返回团队 ApprovalGrant、Topic TaskExecutionGrant、相关 shared WorkerGroup 与 WorkerGrant；TeamAuthorizationPanel 改用聚合接口，移除前端 N+1 和多次 grant 拉取；新增聚合服务测试。全量 Vitest 157 files / 749 tests、control-plane tsc、PWA vue-tsc 通过。
+- 2026-12-13：PWA UI 组件收敛：Teams 页面改为 tab 工作台（概览/成员/能力/授权/任务/消息/审计）；新增 GrantGroupSection、GrantSummaryCard、GrantExpiryBadge 并重构 TeamAuthorizationPanel；HelpPanel 与信息架构文档同步更新。PWA vue-tsc 通过，全量 Vitest 157 files / 749 tests 通过。
+- 2026-12-13：准备并构建 dev release `0.8.19-dev.1` / core `0.4.16-dev.1`：小团队能力矩阵、ConversationRoute、Owner/User Gateway、UserAgentGrant/exclusive binding、Authorizations 工作台、TeamAuthorizationSummary、Teams tab 与通用 Grant 组件。发布文档：`docs/DEV-RELEASE-0.8.19-dev.1.md`。验证：typecheck、157 files / 749 tests、PWA build、core smoke、companion verify、notices check。

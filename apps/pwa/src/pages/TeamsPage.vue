@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { groupMessageThreads } from '../team-thread'
+import AgentCapabilityMatrix from '../components/AgentCapabilityMatrix.vue'
+import TeamAuthorizationPanel from '../components/TeamAuthorizationPanel.vue'
 import type {
   AgentGroupAuditEventView,
   AgentGroupMemberView,
@@ -38,6 +40,8 @@ import {
 } from '../api'
 
 type TeamRole = 'secretary' | 'worker'
+type TeamTab = 'overview' | 'members' | 'capabilities' | 'authorizations' | 'tasks' | 'messages' | 'audit'
+const teamTab = ref<TeamTab>('overview')
 const teams = ref<readonly AgentGroupView[]>([])
 const agents = ref<readonly AgentInstanceView[]>([])
 const topics = ref<readonly TopicSummaryView[]>([])
@@ -85,6 +89,7 @@ const selectedFederationLinks = computed(() => federationLinks.value
   .sort((left, right) => right.updatedAt - left.updatedAt))
 watch(selectedTeam, team => {
   editTopicId.value = team?.topicId ?? ''
+  teamTab.value = 'overview'
 }, { immediate: true })
 const memberAgentIds = computed(() => new Set(members.value.map(member => member.agentId)))
 const memberAgents = computed(() => members.value
@@ -524,7 +529,17 @@ onMounted(async () => {
         </div>
 
         <template v-if="selectedTeam">
-          <article class="card">
+          <nav class="team-tabs" aria-label="Team workspace sections">
+            <button :class="teamTab === 'overview' ? 'primary' : 'secondary'" @click="teamTab = 'overview'">概览</button>
+            <button :class="teamTab === 'members' ? 'primary' : 'secondary'" @click="teamTab = 'members'">成员</button>
+            <button :class="teamTab === 'capabilities' ? 'primary' : 'secondary'" @click="teamTab = 'capabilities'">能力</button>
+            <button :class="teamTab === 'authorizations' ? 'primary' : 'secondary'" @click="teamTab = 'authorizations'">授权</button>
+            <button :class="teamTab === 'tasks' ? 'primary' : 'secondary'" @click="teamTab = 'tasks'">任务</button>
+            <button :class="teamTab === 'messages' ? 'primary' : 'secondary'" @click="teamTab = 'messages'">消息</button>
+            <button :class="teamTab === 'audit' ? 'primary' : 'secondary'" @click="teamTab = 'audit'">审计</button>
+          </nav>
+
+          <article v-if="teamTab === 'overview'" class="card">
             <div class="team-head">
               <div>
                 <h2>{{ selectedTeam.name }}</h2>
@@ -599,6 +614,16 @@ onMounted(async () => {
               </ul>
             </div>
 
+            <div class="team-overview-grid">
+              <div><span>状态</span><b>{{ teamActive ? 'active' : 'disabled/archived' }}</b></div>
+              <div><span>成员</span><b>{{ members.length }}</b></div>
+              <div><span>Topic</span><b>{{ selectedTeam.topicId ?? '未关联' }}</b></div>
+              <div><span>Federation</span><b>{{ selectedFederationLinks.length }}</b></div>
+              <div><span>Team Tasks</span><b>{{ teamTasks.length }}</b></div>
+            </div>
+          </article>
+
+          <article v-if="teamTab === 'members'" class="card">
             <h3>成员</h3>
             <div class="member-grid">
               <div v-for="member in members" :key="member.agentId" class="member-card">
@@ -607,6 +632,7 @@ onMounted(async () => {
                   <span class="pill pill-muted">{{ roleLabel(member.agentId) }}</span>
                 </div>
                 <code>{{ member.agentId }}</code>
+                <AgentCapabilityMatrix :profile="agents.find(agent => agent.id === member.agentId)?.capabilityProfile" compact />
                 <button class="secondary small" :disabled="memberBusy !== ''" @click="removeMember(member.agentId)">移出</button>
               </div>
             </div>
@@ -624,7 +650,31 @@ onMounted(async () => {
             </div>
           </article>
 
-          <article class="card">
+          <TeamAuthorizationPanel v-if="teamTab === 'authorizations'" :team="selectedTeam" :members="members" :agents="agents" />
+
+          <article v-if="teamTab === 'capabilities'" class="card">
+            <div class="team-head">
+              <div>
+                <h3>成员能力矩阵</h3>
+                <p class="muted small-note">能力来自 runtime 探测，只读展示。dsh-web 不能成为 team coordinator。</p>
+              </div>
+              <button class="secondary" :disabled="loading" @click="refreshSelected">刷新能力</button>
+            </div>
+            <div class="capability-grid">
+              <div v-for="agent in memberAgents" :key="agent.id" class="capability-card">
+                <div class="team-head">
+                  <div>
+                    <strong>{{ agent.displayName }}</strong>
+                    <small class="muted">{{ agent.id }} · {{ agent.agentRole ?? 'legacy' }}</small>
+                  </div>
+                  <span :class="['pill', agent.health === 'healthy' ? 'succeeded' : 'failed']">{{ agent.health }}</span>
+                </div>
+                <AgentCapabilityMatrix :profile="agent.capabilityProfile" />
+              </div>
+            </div>
+          </article>
+
+          <article v-if="teamTab === 'tasks'" class="card">
             <div class="team-head">
               <div>
                 <h3>委派任务</h3>
@@ -649,7 +699,7 @@ onMounted(async () => {
             </ol>
           </article>
 
-          <article class="card">
+          <article v-if="teamTab === 'messages'" class="card">
             <h3>发送协作消息</h3>
             <p class="muted small-note">
               消息会落入接收 Agent 的持久 mailbox；接收方需要活跃 session，否则会被 skipped。
@@ -703,7 +753,7 @@ onMounted(async () => {
             </div>
           </article>
 
-          <article class="card">
+          <article v-if="teamTab === 'messages'" class="card">
             <div class="team-head">
               <div>
                 <h3>协作消息时间线</h3>
@@ -787,7 +837,7 @@ onMounted(async () => {
             </div>
           </article>
 
-          <article class="card">
+          <article v-if="teamTab === 'audit'" class="card">
             <div class="team-head">
               <div>
                 <h3>Group 审计</h3>
@@ -832,6 +882,12 @@ onMounted(async () => {
 .team-list-item span { color: #94a3b8; font-size: 12px; }
 .team-create { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid #334155; }
 .team-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.team-tabs { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px; border: 1px solid #334155; border-radius: 12px; background: #0f172a; position: sticky; top: 8px; z-index: 2; }
+.team-overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+.team-overview-grid > div { display: flex; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0b1220; }
+.team-overview-grid span { color: #94a3b8; font-size: 12px; }
+.capability-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 12px; }
+.capability-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid #334155; border-radius: 12px; background: #0b1220; }
 .deferred-status { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
 .member-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 10px 0; }
 .member-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }

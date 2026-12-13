@@ -51,6 +51,8 @@ interface SandboxCredential {
   readonly version?: string
 }
 
+import { deriveHostAgentCapabilityProfile, deriveSandboxAgentCapabilityProfile } from './agent-runtime/agent-capability-profile.js'
+
 export class AgentRuntimeManager {
   private readonly sandboxHealthCache = new Map<string, { readonly checkedAt: number; readonly view: AgentInstanceView }>()
   private readonly sandboxDrivers: ReadonlyMap<string, SandboxAgentRuntimeDriver>
@@ -369,6 +371,12 @@ export class AgentRuntimeManager {
       ...(health.version === undefined ? {} : { version: health.version }),
       ...(health.detail === undefined ? {} : { detail: health.detail }),
       capabilities: [...adapter.descriptor.capabilities.values],
+      capabilityProfile: deriveHostAgentCapabilityProfile({
+        kind: 'opencode',
+        healthy: health.ok,
+        teamToolsEnabled: this.hostToolHandler !== undefined,
+        checkedAt: health.checkedAt,
+      }),
       lastCheckedAt: health.checkedAt,
     }
   }
@@ -425,6 +433,13 @@ export class AgentRuntimeManager {
       ...(health.version === undefined ? {} : { version: health.version }),
       ...(health.detail === undefined ? {} : { detail: health.detail }),
       capabilities: [...(driver.capabilitiesForRuntime?.(sandbox) ?? driver.capabilities)],
+      capabilityProfile: deriveSandboxAgentCapabilityProfile({
+        kind: runtime.kind,
+        sandbox,
+        teamToolsEnabled: this.hostToolHandler !== undefined,
+        healthy: health.ok,
+        ...(health.checkedAt === undefined ? {} : { checkedAt: health.checkedAt }),
+      }),
       ...(health.checkedAt === undefined ? {} : { lastCheckedAt: health.checkedAt }),
     }
     this.sandboxHealthCache.set(id, { checkedAt: Date.now(), view })

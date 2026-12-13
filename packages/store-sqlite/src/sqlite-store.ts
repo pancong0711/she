@@ -7,6 +7,7 @@ import type {
   AgentGroupRepository,
   AgentRegistration,
   AgentRegistrationRepository,
+  AgentRunRepository,
   AgentSession,
   AgentSessionRepository,
   CommunicationRepository,
@@ -14,6 +15,8 @@ import type {
   ArtifactRepository,
   ConversationBinding,
   ConversationBindingRepository,
+  ConversationRouteRepository,
+  UserAgentGrantRepository,
   DomainAggregateType,
   EventPage,
   EventStore,
@@ -54,10 +57,13 @@ import { SqliteDatabaseExecutor, type SqliteDatabaseExecutorOptions } from './ex
 import {
   SqliteAgentGroupRepository,
   SqliteAgentRegistrationRepository,
+  SqliteAgentRunRepository,
   SqliteAgentSessionRepository,
   SqliteArtifactRepository,
   SqliteCommunicationRepository,
   SqliteConversationBindingRepository,
+  SqliteConversationRouteRepository,
+  SqliteUserAgentGrantRepository,
   SqliteEventStore,
   SqliteLeaseRepository,
   SqliteScheduleRepository,
@@ -118,12 +124,15 @@ function applyMigrations(db: DatabaseSync): void {
 export class SqliteStore implements UnitOfWork {
   readonly topics: TopicRepository
   readonly conversationBindings: ConversationBindingRepository
+  readonly conversationRoutes: ConversationRouteRepository
+  readonly userAgentGrants: UserAgentGrantRepository
   readonly agentGroups: AgentGroupRepository
   readonly workerGrants: WorkerGrantRepository
   readonly teamFederationLinks: TeamFederationLinkRepository
   readonly workerDataLeases: WorkerDataLeaseRepository
   readonly agentRegistrations: AgentRegistrationRepository
   readonly agentSessions: AgentSessionRepository
+  readonly agentRuns: AgentRunRepository
   readonly topicSessionPreferences: TopicAgentSessionPreferenceRepository
   readonly communications: CommunicationRepository
   readonly tasks: TaskRepository
@@ -145,12 +154,15 @@ export class SqliteStore implements UnitOfWork {
     this.executor = new SqliteDatabaseExecutor(db, executorOptions)
     this.topics = new SqliteTopicRepository(this.executor)
     this.conversationBindings = new SqliteConversationBindingRepository(this.executor)
+    this.conversationRoutes = new SqliteConversationRouteRepository(this.executor)
+    this.userAgentGrants = new SqliteUserAgentGrantRepository(this.executor)
     this.agentGroups = new SqliteAgentGroupRepository(this.executor)
     this.workerGrants = new SqliteWorkerGrantRepository(this.executor)
     this.teamFederationLinks = new SqliteTeamFederationLinkRepository(this.executor)
     this.workerDataLeases = new SqliteWorkerDataLeaseRepository(this.executor)
     this.agentRegistrations = new SqliteAgentRegistrationRepository(this.executor)
     this.agentSessions = new SqliteAgentSessionRepository(this.executor)
+    this.agentRuns = new SqliteAgentRunRepository(this.executor)
     this.topicSessionPreferences = new SqliteTopicAgentSessionPreferenceRepository(this.executor)
     this.communications = new SqliteCommunicationRepository(this.executor)
     this.tasks = new SqliteTaskRepository(this.executor)

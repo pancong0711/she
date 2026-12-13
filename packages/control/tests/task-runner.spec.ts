@@ -14,6 +14,7 @@ import type {
 } from '@she/protocol'
 import { makeCapabilitySet } from '@she/protocol'
 import {
+  InMemoryAgentRunRepository,
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
   InMemoryCommunicationRepository,
@@ -168,6 +169,7 @@ function createHarness(
   behavior: FakeBehavior = 'success',
   runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>,
   onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest'],
+  promptContextForTask?: import('@she/control').TaskRunnerDeps['promptContextForTask'],
 ) {
   const clock = new FixedClock(1_000)
   const ids = new SequentialIdGenerator()
@@ -178,7 +180,9 @@ function createHarness(
   const requests = new InMemoryTaskRequestStore()
   const leases = new InMemoryLeaseRepository()
   const communications = new InMemoryCommunicationRepository()
-  const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, communications }
+  const agentRuns = new InMemoryAgentRunRepository()
+  const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, communications, agentRuns }
+  const agent = new FakeAgent(clock, behavior)
   return {
     clock,
     topics,
@@ -188,20 +192,23 @@ function createHarness(
     events,
     artifacts,
     communications,
+    agentRuns,
+    agent,
     service: new TaskService(deps),
     runner: new TaskRunner({
       ...deps,
-      agent: new FakeAgent(clock, behavior),
+      agent,
       communications,
       ...(runAgentTurn === undefined ? {} : { runAgentTurn }),
       ...(onPermissionRequest === undefined ? {} : { onPermissionRequest }),
+      ...(promptContextForTask === undefined ? {} : { promptContextForTask }),
     }, { defaultLeaseTtlMs: 100 }),
   }
 }
 
 describe('TaskRunner', () => {
   it('runs a queued task through a fake agent to succeeded', async () => {
-    const { service, runner, tasks, requests, leases, events } = createHarness('success')
+    const { service, runner, tasks, requests, leases, events, agentRuns } = createHarness('success')
     const submitted = await service.submit({
       conversationKey: 'chat-1',
       workspaceKey: 'workspace-1',
@@ -218,6 +225,17 @@ describe('TaskRunner', () => {
     expect(await leases.findByTaskId(submitted.task.id)).toBeUndefined()
     const page = await events.readAfter(null)
     expect(page.events.some(item => item.event.type === 'task.agent_event')).toBe(true)
+    const runs = await agentRuns.listByTask(submitted.task.id)
+    expect(runs).toMatchObject([{
+      taskId: submitted.task.id,
+      status: 'succeeded',
+      inputMessageId: expect.any(String),
+      endedAt: expect.any(Number),
+    }])
+    const storedEventIds = new Set((await events.readAfter(null)).events.map(item => item.event.eventId))
+    expect(runs[0]?.outputMessageIds.length).toBeGreaterThan(0)
+    expect(runs[0]?.outputMessageIds.every(eventId => storedEventIds.has(eventId))).toBe(true)
+    expect(storedEventIds.has(runs[0]!.inputMessageId)).toBe(true)
   })
 
   it('persists structured permission-request events for control-plane handling', async () => {
@@ -362,6 +380,28 @@ describe('TaskRunner', () => {
     const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
     expect(result?.finalStatus).toBe('failed')
     expect(result?.task.error?.code).toBe('turn_end_missing')
+  })
+
+  it('prepends host-authored Team context only to the agent prompt', async () => {
+    const { service, runner, agent, events } = createHarness(
+      'success',
+      undefined,
+      undefined,
+      async () => '[SHE host Team context]\n- Secretary A | secretary-a | secretary\n[/SHE host Team context]',
+    )
+    const submitted = await service.submit({
+      conversationKey: 'chat-1',
+      workspaceKey: 'workspace-1',
+      request: 'who is in my team?',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(agent.prompts).toEqual([
+      '[SHE host Team context]\n- Secretary A | secretary-a | secretary\n[/SHE host Team context]\n\nwho is in my team?',
+    ])
+    const page = await events.readAfter(null)
+    const userMessage = page.events.find(item => item.event.type === 'task.user_message')
+    expect(userMessage?.event.payload).toMatchObject({ text: 'who is in my team?' })
   })
 
   it('creates one durable SHE session and resumes its adapter session on later tasks', async () => {

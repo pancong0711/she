@@ -12,6 +12,8 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_read_result',
   'team_cancel_child_task',
   'team_send_federated_message',
+  'team_list_pending_approvals',
+  'team_decide_permission',
 ] as const
 
 export type SheTeamToolName = typeof SHE_TEAM_TOOL_NAMES[number]
@@ -148,6 +150,33 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
       type: 'object',
       properties: { taskId: { type: 'string' }, reason: { type: 'string' } },
       required: ['taskId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_list_pending_approvals',
+    description: 'List pending permission approvals delegated to this Secretary for the TeamGroup.',
+    inputSchema: {
+      type: 'object',
+      properties: { teamId: { type: 'string' }, limit: { type: 'number', minimum: 1, maximum: 100 } },
+      required: ['teamId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_decide_permission',
+    description: 'Approve or reject one delegated permission approval under an active ApprovalGrant.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        teamId: { type: 'string' },
+        approvalId: { type: 'string' },
+        decision: { type: 'string', enum: ['approve', 'reject'] },
+        optionId: { type: 'string' },
+        reason: { type: 'string' },
+        grantId: { type: 'string' },
+      },
+      required: ['teamId', 'approvalId', 'decision'],
       additionalProperties: false,
     },
   },

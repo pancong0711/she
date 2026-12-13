@@ -27,6 +27,37 @@ defineProps<{
     </article>
 
     <article class="card">
+      <h2>PWA、CLI 与 API 的关系</h2>
+      <p>
+        PWA 不是 CLI 的界面壳。PWA 和 CLI 都是 SHE control-plane 的客户端：
+        PWA 通过本机 companion 的 HTTP API 访问 control-plane；CLI 通过 Unix socket 直接访问同一套 control-plane API。
+        两者共享同一份 Topic、Task、Team、Grant、Agent 和审计状态，不存在第二套业务实现。
+      </p>
+      <ul>
+        <li>PWA：owner 管理面，适合查看状态、配置、审批和团队工作台。</li>
+        <li>CLI：适合自动化、脚本和 AI 代理调用；支持 <code>--json</code> 机器可读输出。</li>
+        <li>Control-plane：唯一业务状态机、持久化、授权和审计 owner。</li>
+        <li>Companion：本机进程与 HTTP 代理，不替 PWA 做 Agent/Team 路由决策。</li>
+      </ul>
+    </article>
+
+    <article class="card">
+      <h2>Owner、User 与 Connector</h2>
+      <p>
+        Bot 是渠道，不是 Owner。Connector 的 App ID / Secret 只证明 Connector 由谁配置，
+        不证明当前消息发送者的身份。Owner 是 Connector 中配置的
+        <code>ownerPlatformUserId</code> 对应的平台用户。
+      </p>
+      <ul>
+        <li>Owner：PWA 管理面默认身份；也可通过 Gateway 与 Agent 对话，但不自动获得 PWA 管理 API 权限。</li>
+        <li>User：Connector 入站消息中的其他平台用户；必须存在有效 UserAgentGrant，默认只能 direct 连接一个 leaf worker Agent。</li>
+        <li>User 不能切换 Agent、不能查看整个 TeamGroup、不能向其他 Agent 分发任务。</li>
+        <li>Owner 通过 Gateway 可以使用 <code>/connect</code> 列出可选 Agent，并用 <code>/connect &lt;agent-id&gt;</code> 选择目标；新消息使用新的 AgentSession，旧会话保留。</li>
+        <li>Owner 与 User 的关联配置在对应 Connector 卡片内，不单独设 Owner/User 角色页。</li>
+      </ul>
+    </article>
+
+    <article class="card">
       <h2>两种使用模式</h2>
       <div class="help-grid">
         <div>
@@ -156,7 +187,7 @@ defineProps<{
         <li>broker 是唯一调用 Docker runtime 的组件，agent 不直接接触 Docker socket。</li>
         <li>每个 sandbox 有独立 scratch/inbox/outbox/home/cache/logs；scratch 不是用户项目 workspace。</li>
         <li>sandbox 默认是空容器：镜像决定使用什么 shell、Node/npm、git/curl 和 agent runtime。</li>
-        <li>可在创建时选择 Agent recipe（OpenCode、dsh、dsh + Web Service、Hermes、Pi、Kimi Code、Qwen Code、ZCode ACP bridge），或创建后在卡片中安装；安装写入可写的 /home/agent/.local。当前 OpenCode（HTTP）、Qwen Code（command/headless）、dsh（command/headless one-shot）和 dsh + Web Service（HTTP/SSE，secretary/worker 推荐）是可路由 Agent；其他 recipe 需要对应 AgentRuntimeDriver。</li>
+        <li>可在创建时选择 Agent recipe（OpenCode、dsh、dsh + Web Service、Hermes、Pi、Kimi Code、Qwen Code、ZCode ACP bridge），或创建后在卡片中安装；安装写入可写的 /home/agent/.local。当前 OpenCode（HTTP）、dsh ACP sidecar（HTTP/SSE + Team MCP，secretary/worker 推荐）、Qwen Code 0（sidecar + Team MCP）以及旧的 dsh command/dsh + Web Service 是可路由 Agent；其他 recipe 需要对应 AgentRuntimeDriver。</li>
         <li>长期项目要绑定 Workspaces 页面授权的目录；worker 可以只用 inbox/outbox，不必拥有项目 workspace。</li>
         <li>每个 sandbox 卡片有“执行命令”入口，由 broker 通过 docker exec 执行一次性命令，不是完整 PTY。</li>
         <li>CPUs 是 CPU 核数配额（1.5 = 1.5 核算力）；PIDs 是容器内最大进程/线程数。</li>
@@ -171,15 +202,23 @@ defineProps<{
       <table>
         <thead><tr><th>页面</th><th>当前能力</th></tr></thead>
         <tbody>
-          <tr><td>Dashboard</td><td>control plane health、task/sandbox 计数、最近任务。</td></tr>
-          <tr><td>Tasks</td><td>只读 task snapshot；Chat 提交后的任务也在这里显示。</td></tr>
-          <tr><td>Agents</td><td>OpenCode health、worker 状态、workspace 只读授权视图；凭据只显示文件路径。</td></tr>
+          <tr><td>Dashboard</td><td>control plane health、task/sandbox 计数、最近任务与 readiness 聚合。</td></tr>
+          <tr><td>Chat</td><td>面向 Topic/AgentSession 的对话与任务执行，实时显示 agent 事件、工具状态和完成/失败。</td></tr>
+          <tr><td>Topics</td><td>Topic、conversation binding、AgentSession 和默认 Agent 管理。</td></tr>
+          <tr><td>History</td><td>Tasks 与 Events 合并视图；Task 是操作记录，Event 是底层持久事件。</td></tr>
+          <tr><td>Schedules</td><td>cron/interval/once 任务调度、pause/resume/run-now 与运行历史。</td></tr>
+          <tr><td>Teams</td><td>TeamGroup tab 工作台：概览 / 成员 / 能力 / 授权 / 任务 / 消息 / 审计；授权摘要通过聚合 API 加载。</td></tr>
+          <tr><td>Approvals</td><td>permission / task_execution 审批列表、详情与决策；与长期 Grant 分离。</td></tr>
+          <tr><td>Authorizations</td><td>长期授权中心：工具代批 ApprovalGrant、任务推进 TaskExecutionGrant、共享执行池 WorkerGrant。</td></tr>
+          <tr><td>Results</td><td>已批准 Proposal 物化出的 WorkTask、执行进度与结果摘要。</td></tr>
+          <tr><td>Agents</td><td>Agent registry、health、能力矩阵、模型、诊断与 enable/disable。</td></tr>
+          <tr><td>Sandboxes</td><td>sandbox 创建、Agent recipe、资源、状态、执行命令、迁移与生命周期。</td></tr>
           <tr><td>Workspaces</td><td>叶子目录授权注册表；记录 read-only/read-write 意图，拒绝 root/home/系统路径；实际挂载由 broker 二次校验。</td></tr>
-          <tr><td>Chat</td><td>通过 `/she submit` 布置任务，实时显示 agent text delta、工具状态和完成/失败。</td></tr>
-          <tr><td>Agent Migration</td><td>发现本机 AI agent，dry-run 规划并迁移到 sandbox；只读凭据目录挂载，原进程不动。</td></tr>
-          <tr><td>Sandboxes</td><td>创建 sandbox、Agent recipe 预装、卡片内安装/验证/执行命令、broker 列表、状态与资源。</td></tr>
+          <tr><td>Model Access</td><td>宿主 API key、Provider Route、model-proxy capability 与模型目录。</td></tr>
+          <tr><td>Gateway</td><td>Connector 渠道配置、默认 Entry Agent、Owner platform user ID、user access、UserAgentGrant、ConversationRoute 与进程状态。</td></tr>
+          <tr><td>Install &amp; Doctor</td><td>companion/core/broker 状态、环境检查、安装、更新与回滚。</td></tr>
           <tr><td>Packages</td><td>Companion/Core/Node/pnpm/git/bash/curl/tar/SHA-256/Docker/OpenCode 依赖清单；显示用途、缺失影响、可复制安装方法和官方文档链接。</td></tr>
-          <tr><td>Gateway</td><td>飞书 / 钉钉 Connector 的唯一入口：PWA 可固定版本安装 feishu4dsh、自动分配 connectorId/端口/env 文件、填写凭据、绑定专用 Secretary Agent、启停进程并查看状态。</td></tr>
+          <tr><td>Agent Migration</td><td>发现本机 AI agent，dry-run 规划并迁移到 sandbox；只读凭据目录挂载，原进程不动。</td></tr>
           <tr><td>Settings</td><td>companion URL、服务状态、worker/OpenCode/workspace 配置（密码仅保存路径）。</td></tr>
           <tr><td>Help</td><td>本页：概念、边界、操作说明和故障排查。</td></tr>
         </tbody>
@@ -222,6 +261,8 @@ defineProps<{
       <p><a :href="`${REPO_URL}/blob/main/docs/SANDBOX-LIFECYCLE.md`" target="_blank" rel="noreferrer">Sandbox 生命周期、Agent 版本与 Workspace 关系</a></p>
       <p><a :href="`${REPO_URL}/blob/main/docs/GATEWAY.md`" target="_blank" rel="noreferrer">Gateway 与 feishu4dsh 安装/连接边界</a></p>
       <p><a :href="`${REPO_URL}/blob/main/docs/PLATFORM-SUPPORT.md`" target="_blank" rel="noreferrer">平台能力与支持矩阵</a></p>
+      <p><a :href="`${REPO_URL}/blob/main/docs/20261213-说明-PWA信息架构与CLI-API边界.md`" target="_blank" rel="noreferrer">PWA 信息架构与 CLI/API 边界</a></p>
+      <p><a :href="`${REPO_URL}/blob/main/docs/20261213-规划-Connector身份与OwnerUser网关权限.md`" target="_blank" rel="noreferrer">Connector 身份与 Owner/User 网关权限</a></p>
       <p><a :href="`${REPO_URL}/blob/main/docs/WORKSPACES.md`" target="_blank" rel="noreferrer">Workspace 授权与叶子目录策略</a></p>
       <p><a :href="`${REPO_URL}/blob/main/docs/ADR-0002-no-root-privilege-policy.md`" target="_blank" rel="noreferrer">无 root 权限策略</a></p>
     </article>

@@ -11,6 +11,7 @@ import type {
   CreateWorkerGrantRequest,
   UpdateAgentGroupRequest,
   UpdateWorkerGrantRequest,
+  TeamAuthorizationSummaryView,
   WorkerDataPolicyView,
   WorkerGrantView,
 } from '@she/protocol'
@@ -26,6 +27,7 @@ export interface AgentGroupRouteHandlers {
   archiveGroup(groupId: string, input: ArchiveAgentGroupRequest): Promise<AgentGroupView>
   restoreGroup(groupId: string): Promise<AgentGroupView>
   listAudit(groupId: string, limit: number): Promise<readonly AgentGroupAuditEventView[]> | readonly AgentGroupAuditEventView[]
+  authorizationSummary(groupId: string): Promise<TeamAuthorizationSummaryView>
   listMembers(groupId: string): Promise<readonly AgentGroupMemberView[]> | readonly AgentGroupMemberView[]
   addMember(groupId: string, input: AddAgentGroupMemberRequest): Promise<AgentGroupMemberView>
   removeMember(groupId: string, agentId: string): Promise<boolean>
@@ -269,6 +271,21 @@ export async function handleAgentGroupRoutes(
       }
       return true
     }
+  }
+
+  const authorizationSummaryMatch = /^\/v1\/agent-groups\/([^/]+)\/authorization-summary$/.exec(url.pathname)
+  if (authorizationSummaryMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    if (request.method !== 'GET') {
+      jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.authorizationSummary(decodeURIComponent(authorizationSummaryMatch[1] ?? ''))))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
   }
 
   const groupActionMatch = /^\/v1\/agent-groups\/([^/]+)\/(audit|archive|restore)$/.exec(url.pathname)

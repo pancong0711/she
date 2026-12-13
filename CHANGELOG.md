@@ -1,3 +1,32 @@
+## 0.8.19-dev.1 (2026-12-13)
+
+**小团队基础建设：能力矩阵、SHE 入口路由、Owner/User Gateway 与授权工作台**
+
+### Added
+
+- 新增 Agent 四项能力 profile：`canExecute`、`canBeEntry`、`canCoordinate`、`teamTools`，由 runtime recipe、health/handshake 和 policy 合成，PWA 只读展示；
+- dsh-web 明确为 direct entry / leaf worker，不能伪装 team coordinator；
+- 新增 SHE 持有的 `ConversationRoute`：connector + platform user + conversation 固定 entry Agent，显式 route 需要 UserAgentGrant 覆盖；
+- 新增 `UserAgentGrant`、exclusive user→worker binding、SQLite v23 持久化和 PWA 管理；
+- Connector 增加 `ownerPlatformUserId` / `allowUserAccess`，同一 bot 按 inbound actor.id 识别 owner/user；user-only bot 支持无 owner id；
+- 新增 `GatewayPrincipalResolver`，统一 owner/user 身份解析；
+- 新增 owner-only `/connect` / `/connect <agent-id>` 目标选择；
+- user gateway 命令权限收紧：不能切换 Agent/模型、不能看团队、不能分发任务；任务查询/取消限定 boundAgent；
+- Team 授权聚合 API：`GET /v1/agent-groups/:id/authorization-summary`；
+- PWA Authorizations 工作台合并 ApprovalGrant / TaskExecutionGrant / WorkerGrant；
+- Teams 页面改为 tab 工作台：概览 / 成员 / 能力 / 授权 / 任务 / 消息 / 审计；
+- 新增通用 Grant UI 组件：`GrantGroupSection`、`GrantSummaryCard`、`GrantExpiryBadge`；
+- HelpPanel 与 CLI `she help` 补充 PWA/CLI/control-plane 边界、Owner/User/Connector 和页面职责说明；
+- 新增小团队、Connector 身份与 PWA 信息架构设计/审核文档。
+
+### Verification
+
+```text
+Vitest                         157 files / 749 tests
+control-plane tsc -b           passed
+PWA vue-tsc                    passed
+```
+
 # Changelog
 
 All notable changes to SHE are documented here.

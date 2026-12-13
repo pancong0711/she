@@ -2,6 +2,8 @@
 
 import type {
   AgentGroup,
+  AgentRun,
+  AgentRunRepository,
   AgentGroupMember,
   AgentGroupRepository,
   AgentRegistration,
@@ -15,6 +17,10 @@ import type {
   CommunicationRepository,
   ConversationBinding,
   ConversationBindingRepository,
+  ConversationRoute,
+  ConversationRouteRepository,
+  UserAgentGrant,
+  UserAgentGrantRepository,
   EventPage,
   EventStore,
   EventStoreBounds,
@@ -108,6 +114,68 @@ export class InMemoryConversationBindingRepository implements ConversationBindin
 
   async save(binding: ConversationBinding): Promise<void> {
     this.bindings.set(binding.id, binding)
+  }
+}
+
+export class InMemoryConversationRouteRepository implements ConversationRouteRepository {
+  private readonly routes = new Map<string, ConversationRoute>()
+
+  async get(id: string): Promise<ConversationRoute | undefined> {
+    return this.routes.get(id)
+  }
+
+  async find(connectorId: string, platformUserId: string, conversationId: string): Promise<ConversationRoute | undefined> {
+    return [...this.routes.values()].find(route =>
+      route.connectorId === connectorId
+      && route.platformUserId === platformUserId
+      && route.conversationId === conversationId,
+    )
+  }
+
+  async listAll(): Promise<readonly ConversationRoute[]> {
+    return [...this.routes.values()].sort((left, right) => right.updatedAt - left.updatedAt)
+  }
+
+  async listByConnector(connectorId: string): Promise<readonly ConversationRoute[]> {
+    return [...this.routes.values()]
+      .filter(route => route.connectorId === connectorId)
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+  }
+
+  async save(route: ConversationRoute): Promise<void> {
+    this.routes.set(route.id, route)
+  }
+
+  async delete(id: string): Promise<boolean> {
+    return this.routes.delete(id)
+  }
+}
+
+export class InMemoryUserAgentGrantRepository implements UserAgentGrantRepository {
+  private readonly grants = new Map<string, UserAgentGrant>()
+
+  async get(id: string): Promise<UserAgentGrant | undefined> {
+    return this.grants.get(id)
+  }
+
+  async listAll(): Promise<readonly UserAgentGrant[]> {
+    return [...this.grants.values()].sort((left, right) => right.updatedAt - left.updatedAt)
+  }
+
+  async listByPrincipal(principalId: string): Promise<readonly UserAgentGrant[]> {
+    return [...this.grants.values()]
+      .filter(grant => grant.principalId === principalId)
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+  }
+
+  async listByAgent(agentId: string): Promise<readonly UserAgentGrant[]> {
+    return [...this.grants.values()]
+      .filter(grant => grant.agentId === agentId)
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+  }
+
+  async save(grant: UserAgentGrant): Promise<void> {
+    this.grants.set(grant.id, grant)
   }
 }
 
@@ -333,6 +401,30 @@ export class InMemoryTopicAgentSessionPreferenceRepository implements TopicAgent
 
   async delete(topicId: string, agentId: string): Promise<void> {
     this.preferences.delete(`${topicId}\u0000${agentId}`)
+  }
+}
+
+export class InMemoryAgentRunRepository implements AgentRunRepository {
+  private readonly runs = new Map<string, AgentRun>()
+
+  async get(runId: string): Promise<AgentRun | undefined> {
+    return this.runs.get(runId)
+  }
+
+  async listByTask(taskId: string): Promise<readonly AgentRun[]> {
+    return [...this.runs.values()]
+      .filter(run => run.taskId === taskId)
+      .sort((left, right) => left.startedAt - right.startedAt || left.runId.localeCompare(right.runId))
+  }
+
+  async listBySession(sessionId: string): Promise<readonly AgentRun[]> {
+    return [...this.runs.values()]
+      .filter(run => run.sessionId === sessionId)
+      .sort((left, right) => left.startedAt - right.startedAt || left.runId.localeCompare(right.runId))
+  }
+
+  async save(run: AgentRun): Promise<void> {
+    this.runs.set(run.runId, run)
   }
 }
 

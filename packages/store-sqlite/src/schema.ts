@@ -686,4 +686,68 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON task_execution_grants(topic_id, grantee_agent_id, expires_at);
     `,
   },
+  {
+    version: 21,
+    name: 'agent runs',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_runs (
+        run_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        task_id TEXT,
+        agent_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        data_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_runs_task_started
+        ON agent_runs(task_id, started_at);
+      CREATE INDEX IF NOT EXISTS idx_agent_runs_session_started
+        ON agent_runs(session_id, started_at);
+    `,
+  },
+  {
+    version: 22,
+    name: 'she-owned conversation entry routes',
+    sql: `
+      CREATE TABLE IF NOT EXISTS conversation_routes (
+        id TEXT PRIMARY KEY,
+        connector_id TEXT NOT NULL,
+        platform_user_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        entry_agent_id TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        topic_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(connector_id, platform_user_id, conversation_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_conversation_routes_connector
+        ON conversation_routes(connector_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_conversation_routes_agent
+        ON conversation_routes(entry_agent_id, updated_at);
+    `,
+  },
+  {
+    version: 23,
+    name: 'owner-managed user agent access grants',
+    sql: `
+      CREATE TABLE IF NOT EXISTS user_agent_grants (
+        id TEXT PRIMARY KEY,
+        principal_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        connector_id TEXT,
+        enabled INTEGER NOT NULL,
+        expires_at INTEGER,
+        revoked_at INTEGER,
+        data_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_agent_grants_principal
+        ON user_agent_grants(principal_id, enabled, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_user_agent_grants_agent
+        ON user_agent_grants(agent_id, enabled, updated_at);
+    `,
+  },
 ]

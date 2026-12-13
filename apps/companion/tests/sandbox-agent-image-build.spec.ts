@@ -55,6 +55,28 @@ describe('sandbox Agent image build contract', () => {
     expect(verify.at(-1)).toBe(shell)
   })
 
+  it('builds the dsh ACP runtime-worker image with sidecar launcher and model-proxy-safe environment', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'dsh-acp',
+      version: '0.2.2-rc.5',
+      baseImage: 'node:24-bookworm',
+    })
+    const dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+    expect(runtimeWorkerSidecarAsset(input.recipe)).toBe('dsh-acp-sidecar.mjs')
+    expect(runtimeWorkerSupportFiles(input.recipe)).toEqual([
+      expect.objectContaining({ name: 'she-dsh-acp-start', mode: '0755' }),
+    ])
+    expect(runtimeWorkerSpec(input.recipe)?.runtimeChecks).toContain('test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
+    expect(dockerfile).toContain('COPY dsh-acp-sidecar.mjs /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
+    expect(dockerfile).toContain('COPY she-dsh-acp-start /usr/local/bin/she-dsh-acp-start')
+    expect(dockerfile).toContain('ENV SHE_DSH_SIDECAR_PORT=4103')
+    expect(dockerfile).toContain('ENV SHE_DSH_WORKSPACE=/workspace')
+    expect(dockerfile).not.toContain('sk-')
+    const shell = agentImageSmokeShell(input.recipe)
+    expect(shell).toContain('test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
+    expect(shell).toContain('test -x /usr/local/bin/she-dsh-acp-start')
+  })
+
   it('keeps install-script execution reviewable and npm postinstall explicit', () => {
     const input = validateAgentImageBuildInput({
       agentId: 'kimi',
