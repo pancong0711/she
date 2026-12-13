@@ -34,7 +34,7 @@ Control-plane
 | Topics | Topic、conversation binding、AgentSession、默认 Agent | 任务详情、审批 |
 | History | Tasks + Events 统一历史视图 | WorkTask 结果、长期授权 |
 | Schedules | 定时/周期任务与运行历史 | 普通任务详情 |
-| Teams | TeamGroup 成员、能力矩阵、协调消息、child Task、Team 授权摘要、审计 | 全局授权中心、Connector 配置 |
+| Teams | TeamGroup tab 工作台：概览 / 成员 / 能力 / 授权 / 任务 / 消息 / 审计 | 全局授权中心、Connector 配置 |
 | Approvals | 待处理/已处理审批决策 | 长期 Grant 创建 |
 | Authorizations | ApprovalGrant / TaskExecutionGrant / WorkerGrant 长期授权管理 | 具体审批决策 |
 | Results | WorkTask 结果、执行进度、验收摘要 | 原始 Task/Event 历史 |
@@ -176,7 +176,15 @@ CLI 是同一 control-plane 的客户端，不复制业务逻辑。
 - Owner/User 身份由 Connector + actor.id 决定，不允许 AI 自行切换；
 - 授权/审批操作必须保留审计。
 
-## 6. 后续重构候选
+## 6. 本轮 UI 组件收敛
+
+- `TeamAuthorizationPanel` 使用 `GrantGroupSection`、`GrantSummaryCard`、`GrantExpiryBadge`；
+- Teams 页面改为 tab 工作台，避免所有卡片纵向堆叠；
+- Team 授权仍通过 `TeamAuthorizationSummary` 聚合 API 加载；
+- 旧 Grants / Run Grants 深链继续兼容；
+- 能力 tab 复用 `AgentCapabilityMatrix`。
+
+## 7. 后续重构候选
 
 1. 抽取通用 `PageHeader` / `SectionCard` 组件，减少页面标题和卡片重复；
 2. 抽取通用 Grant 列表/表单组件；

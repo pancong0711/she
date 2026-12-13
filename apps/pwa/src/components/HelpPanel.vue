@@ -207,7 +207,7 @@ defineProps<{
           <tr><td>Topics</td><td>Topic、conversation binding、AgentSession 和默认 Agent 管理。</td></tr>
           <tr><td>History</td><td>Tasks 与 Events 合并视图；Task 是操作记录，Event 是底层持久事件。</td></tr>
           <tr><td>Schedules</td><td>cron/interval/once 任务调度、pause/resume/run-now 与运行历史。</td></tr>
-          <tr><td>Teams</td><td>TeamGroup 成员、能力矩阵、协调消息、child Task、Team 授权摘要与审计。</td></tr>
+          <tr><td>Teams</td><td>TeamGroup tab 工作台：概览 / 成员 / 能力 / 授权 / 任务 / 消息 / 审计；授权摘要通过聚合 API 加载。</td></tr>
           <tr><td>Approvals</td><td>permission / task_execution 审批列表、详情与决策；与长期 Grant 分离。</td></tr>
           <tr><td>Authorizations</td><td>长期授权中心：工具代批 ApprovalGrant、任务推进 TaskExecutionGrant、共享执行池 WorkerGrant。</td></tr>
           <tr><td>Results</td><td>已批准 Proposal 物化出的 WorkTask、执行进度与结果摘要。</td></tr>

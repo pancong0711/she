@@ -8,6 +8,9 @@ import type {
   TaskExecutionGrantView,
   WorkerGrantView,
 } from '@she/protocol'
+import GrantExpiryBadge from './GrantExpiryBadge.vue'
+import GrantGroupSection from './GrantGroupSection.vue'
+import GrantSummaryCard from './GrantSummaryCard.vue'
 import {
   createApprovalGrant,
   createTaskExecutionGrant,
@@ -216,9 +219,6 @@ async function revokeWorkerPoolGrant(grant: WorkerGrantView): Promise<void> {
   }
 }
 
-function formatTime(value: number): string {
-  return new Date(value).toLocaleString()
-}
 </script>
 
 <template>
@@ -236,29 +236,33 @@ function formatTime(value: number): string {
     <p v-if="error" class="error-text">{{ error }}</p>
     <p v-if="notice" class="success-text">{{ notice }}</p>
 
-    <section class="grant-section">
-      <div class="team-head">
-        <div>
-          <h4>共享执行池授权</h4>
-          <p class="muted small-note">仅显示包含本团队成员的 shared WorkerGroup；WorkerGrant 底层仍属于 WorkerGroup。</p>
-        </div>
-        <span class="pill pill-muted">{{ activeWorkerGrants.length }} active</span>
-      </div>
-      <p v-if="relatedWorkerGroups.length === 0" class="muted">本团队没有关联的 shared WorkerGroup，因此没有可展示的 WorkerGrant。</p>
-      <template v-else>
-        <div v-if="activeWorkerGrants.length === 0" class="muted">当前没有有效的共享执行池授权。</div>
-        <ul v-else class="grant-list">
-          <li v-for="grant in activeWorkerGrants" :key="grant.id">
-            <div>
-              <strong>{{ relatedWorkerGroups.find(group => group.id === grant.groupId)?.name ?? grant.groupId }}</strong>
-              <span class="pill pill-muted">{{ grant.priority }}</span>
-              <small>{{ grant.principalId }} · {{ grant.allowedCapabilities.join(', ') || 'all capabilities' }}</small>
-            </div>
-            <small class="muted">concurrent {{ grant.maxConcurrentTasks }} · queue {{ grant.maxQueuedTasks }} · expires {{ grant.expiresAt === undefined ? '-' : formatTime(grant.expiresAt) }}</small>
+    <GrantGroupSection
+      title="共享执行池授权"
+      description="仅显示包含本团队成员的 shared WorkerGroup；WorkerGrant 底层仍属于 WorkerGroup。"
+      :count="activeWorkerGrants.length"
+      :empty-text="relatedWorkerGroups.length === 0 ? '本团队没有关联的 shared WorkerGroup，因此没有可展示的 WorkerGrant。' : '当前没有有效的共享执行池授权。'"
+    >
+      <ul class="grant-list">
+        <GrantSummaryCard
+          v-for="grant in activeWorkerGrants"
+          :key="grant.id"
+          :title="relatedWorkerGroups.find(group => group.id === grant.groupId)?.name ?? grant.groupId"
+          :subtitle="`${grant.principalId} · ${grant.allowedCapabilities.join(', ') || 'all capabilities'}`"
+        >
+          <template #badges>
+            <span class="pill pill-muted">{{ grant.priority }}</span>
+            <GrantExpiryBadge :expires-at="grant.expiresAt" :enabled="grant.enabled" />
+          </template>
+          <span>concurrent {{ grant.maxConcurrentTasks }}</span>
+          <span>queue {{ grant.maxQueuedTasks }}</span>
+          <span>tenant {{ grant.tenantId }}</span>
+          <template #actions>
             <button class="danger small" :disabled="busy !== ''" @click="revokeWorkerPoolGrant(grant)">撤销</button>
-          </li>
-        </ul>
-        <div class="grant-create-grid">
+          </template>
+        </GrantSummaryCard>
+      </ul>
+      <template #footer>
+        <div v-if="relatedWorkerGroups.length > 0" class="grant-create-grid">
           <label>
             WorkerGroup
             <select v-model="workerGrantGroupId">
@@ -302,82 +306,89 @@ function formatTime(value: number): string {
           </button>
         </div>
       </template>
-    </section>
+    </GrantGroupSection>
 
-    <section class="grant-section">
-      <div class="team-head">
-        <div>
-          <h4>工具代批授权</h4>
-          <p class="muted small-note">允许 coordinator 在限定工具/风险范围内代批 worker permission。</p>
-        </div>
-        <span class="pill pill-muted">{{ activeApprovalGrants.length }} active</span>
-      </div>
-      <div v-if="activeApprovalGrants.length === 0" class="muted">当前没有有效的工具代批授权。</div>
-      <ul v-else class="grant-list">
-        <li v-for="grant in activeApprovalGrants" :key="grant.grantId">
-          <div>
-            <strong>{{ agentLabel(grant.granteeAgentId) }}</strong>
-            <span class="pill pill-muted">{{ grant.scope.maxRisk }}</span>
-            <small>{{ grant.scope.toolKinds.join(', ') }}</small>
-          </div>
-          <small class="muted">used {{ grant.usedCount }}<template v-if="grant.maxUses !== undefined"> / {{ grant.maxUses }}</template> · expires {{ formatTime(grant.expiresAt) }}</small>
-          <button class="danger small" :disabled="busy !== ''" @click="revokeApproval(grant)">撤销</button>
-        </li>
+    <GrantGroupSection
+      title="工具代批授权"
+      description="允许 coordinator 在限定工具/风险范围内代批 worker permission。"
+      :count="activeApprovalGrants.length"
+      empty-text="当前没有有效的工具代批授权。"
+    >
+      <ul class="grant-list">
+        <GrantSummaryCard
+          v-for="grant in activeApprovalGrants"
+          :key="grant.grantId"
+          :title="agentLabel(grant.granteeAgentId)"
+          :subtitle="grant.scope.toolKinds.join(', ')"
+        >
+          <template #badges>
+            <span class="pill pill-muted">risk {{ grant.scope.maxRisk }}</span>
+            <GrantExpiryBadge :expires-at="grant.expiresAt" :revoked-at="grant.revokedAt" />
+          </template>
+          <span>used {{ grant.usedCount }}<template v-if="grant.maxUses !== undefined"> / {{ grant.maxUses }}</template></span>
+          <template #actions>
+            <button class="danger small" :disabled="busy !== ''" @click="revokeApproval(grant)">撤销</button>
+          </template>
+        </GrantSummaryCard>
       </ul>
-      <div class="grant-create-grid">
-        <label>
-          Grantee
-          <select v-model="approvalGranteeAgentId">
-            <option value="">选择 Agent</option>
-            <option v-for="agent in coordinatorCandidates" :key="agent.id" :value="agent.id">
-              {{ agent.displayName }} · {{ agent.agentRole }}
-            </option>
-          </select>
-        </label>
-        <label>
-          Tool kinds
-          <input v-model="approvalToolKinds" placeholder="bash, edit" />
-        </label>
-        <label>
-          Max risk
-          <select v-model="approvalMaxRisk">
-            <option value="low">low</option>
-            <option value="medium">medium</option>
-          </select>
-        </label>
-        <label>
-          有效期（小时）
-          <input v-model="approvalExpiresHours" inputmode="numeric" />
-        </label>
-        <button class="primary" :disabled="busy !== '' || approvalGranteeAgentId === ''" @click="createApproval">
-          {{ busy === 'create-approval' ? '创建中…' : '创建代批授权' }}
-        </button>
-      </div>
-    </section>
-
-    <section class="grant-section">
-      <div class="team-head">
-        <div>
-          <h4>任务推进授权</h4>
-          <p class="muted small-note">允许 coordinator 在关联 Topic 中按风险/预算自动推进任务。</p>
-        </div>
-        <span class="pill pill-muted">{{ activeExecutionGrants.length }} active</span>
-      </div>
-      <p v-if="team.topicId === undefined" class="muted">该 TeamGroup 尚未关联 Topic，暂无任务推进授权。</p>
-      <template v-else>
-        <div v-if="activeExecutionGrants.length === 0" class="muted">当前没有有效的任务推进授权。</div>
-        <ul v-else class="grant-list">
-          <li v-for="grant in activeExecutionGrants" :key="grant.grantId">
-            <div>
-              <strong>{{ agentLabel(grant.granteeAgentId) }}</strong>
-              <span class="pill pill-muted">{{ grant.allowedRisk }}</span>
-              <small>topic {{ grant.topicId }}</small>
-            </div>
-            <small class="muted">used {{ grant.usedCount }}<template v-if="grant.maxUses !== undefined"> / {{ grant.maxUses }}</template> · expires {{ formatTime(grant.expiresAt) }}</small>
-            <button class="danger small" :disabled="busy !== ''" @click="revokeExecution(grant)">撤销</button>
-          </li>
-        </ul>
+      <template #footer>
         <div class="grant-create-grid">
+          <label>
+            Grantee
+            <select v-model="approvalGranteeAgentId">
+              <option value="">选择 Agent</option>
+              <option v-for="agent in coordinatorCandidates" :key="agent.id" :value="agent.id">
+                {{ agent.displayName }} · {{ agent.agentRole }}
+              </option>
+            </select>
+          </label>
+          <label>
+            Tool kinds
+            <input v-model="approvalToolKinds" placeholder="bash, edit" />
+          </label>
+          <label>
+            Max risk
+            <select v-model="approvalMaxRisk">
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+            </select>
+          </label>
+          <label>
+            有效期（小时）
+            <input v-model="approvalExpiresHours" inputmode="numeric" />
+          </label>
+          <button class="primary" :disabled="busy !== '' || approvalGranteeAgentId === ''" @click="createApproval">
+            {{ busy === 'create-approval' ? '创建中…' : '创建代批授权' }}
+          </button>
+        </div>
+      </template>
+    </GrantGroupSection>
+
+    <GrantGroupSection
+      title="任务推进授权"
+      description="允许 coordinator 在关联 Topic 中按风险/预算自动推进任务。"
+      :count="activeExecutionGrants.length"
+      :empty-text="team.topicId === undefined ? '该 TeamGroup 尚未关联 Topic，暂无任务推进授权。' : '当前没有有效的任务推进授权。'"
+    >
+      <ul class="grant-list">
+        <GrantSummaryCard
+          v-for="grant in activeExecutionGrants"
+          :key="grant.grantId"
+          :title="agentLabel(grant.granteeAgentId)"
+          :subtitle="`topic ${grant.topicId}`"
+        >
+          <template #badges>
+            <span class="pill pill-muted">risk {{ grant.allowedRisk }}</span>
+            <GrantExpiryBadge :expires-at="grant.expiresAt" :revoked-at="grant.revokedAt" />
+          </template>
+          <span>used {{ grant.usedCount }}<template v-if="grant.maxUses !== undefined"> / {{ grant.maxUses }}</template></span>
+          <template #actions>
+            <button class="danger small" :disabled="busy !== ''" @click="revokeExecution(grant)">撤销</button>
+          </template>
+        </GrantSummaryCard>
+      </ul>
+      <template #footer>
+        <div v-if="team.topicId !== undefined" class="grant-create-grid">
           <label>
             Grantee
             <select v-model="executionGranteeAgentId">
@@ -403,17 +414,14 @@ function formatTime(value: number): string {
           </button>
         </div>
       </template>
-    </section>
+    </GrantGroupSection>
   </article>
 </template>
 
 <style scoped>
 .team-authorization-panel { display: flex; flex-direction: column; gap: 12px; }
-.grant-section { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid #334155; }
 .grant-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.grant-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px; border: 1px solid #334155; border-radius: 8px; }
-.grant-list li > div { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.grant-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .grant-create-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; align-items: end; }
 .grant-create-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-@media (max-width: 760px) { .grant-list li { grid-template-columns: 1fr; } }
 </style>

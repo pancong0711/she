@@ -168,6 +168,8 @@
 | T9.18 | 同 bot owner/user 端到端测试：grant 撤销、exclusive 冲突、PWA owner-only、审计 | T9.11-T9.16 | [~] | 12 项验收用例通过 |
 | T9.19 | PWA 信息架构整合：Authorizations 合并 Grants/Run Grants；Team 卡保留团队摘要；旧深链兼容 | T9.16/T6.3 | [x] | 单导航入口、3 个授权 tab、旧 hash 重定向、PWA 类型检查 |
 | T9.20 | Help/CLI 文档：PWA/CLI/API 边界、页面职责矩阵、she help 与文档深链 | T9.19/T6.3 | [x] | HelpPanel 更新、CLI help、信息架构文档 |
+| T9.21 | Teams 页面 tab 工作台：概览 / 成员 / 能力 / 授权 / 任务 / 消息 / 审计 | T9.19/T9.6 | [x] | 不再纵向堆叠全部卡片；能力 tab 复用矩阵；旧功能不丢失 |
+| T9.22 | 通用 Grant UI 组件：GrantGroupSection / GrantSummaryCard / GrantExpiryBadge | T9.6/T9.19 | [x] | Team 授权面板复用；状态/过期/撤销入口统一 |
 
 ## 当前执行记录
 
@@ -383,3 +385,4 @@
 - 2026-12-13：完成 PWA IA 与 owner gateway 路由：新增 Authorizations 单入口（工具代批/任务推进/共享执行池）、旧 grants 深链重定向；新增 owner-only `/connect` 目标选择；更新 HelpPanel 的 PWA/CLI/API 边界、Owner/User/Connector 说明和页面职责表；新增 CLI `she help`；新增 `docs/20261213-说明-PWA信息架构与CLI-API边界.md`。
 - 2026-12-13：完成 user gateway 命令权限收紧：/model、/agent、/model agent、/connect 对 user 拒绝；/list、/stop、/status、/cancel 按 boundAgentId 过滤/校验；新增 agent exclusive 唯一绑定冲突测试；Connector 支持 user-only bot（owner ID 可空）并显示 access 配置状态；全量 Vitest 157 files / 749 tests、control-plane tsc、PWA vue-tsc 通过。
 - 2026-12-13：新增 TeamAuthorizationSummary 只读聚合：`GET /v1/agent-groups/:id/authorization-summary` 一次返回团队 ApprovalGrant、Topic TaskExecutionGrant、相关 shared WorkerGroup 与 WorkerGrant；TeamAuthorizationPanel 改用聚合接口，移除前端 N+1 和多次 grant 拉取；新增聚合服务测试。全量 Vitest 157 files / 749 tests、control-plane tsc、PWA vue-tsc 通过。
+- 2026-12-13：PWA UI 组件收敛：Teams 页面改为 tab 工作台（概览/成员/能力/授权/任务/消息/审计）；新增 GrantGroupSection、GrantSummaryCard、GrantExpiryBadge 并重构 TeamAuthorizationPanel；HelpPanel 与信息架构文档同步更新。PWA vue-tsc 通过，全量 Vitest 157 files / 749 tests 通过。
