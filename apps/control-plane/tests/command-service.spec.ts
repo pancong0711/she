@@ -32,7 +32,7 @@ function createMessage(text: string, requestId = 'req-message', conversationId =
   }
 }
 
-function createService(overrides: Partial<Pick<SheCommandServiceDeps, 'resolveTeamAgentGroups' | 'submitCommand' | 'agentSessions' | 'resolveCommandRoute'>> = {}) {
+function createService(overrides: Partial<Pick<SheCommandServiceDeps, 'resolveTeamAgentGroups' | 'submitCommand' | 'agentSessions' | 'resolveCommandRoute' | 'agentRoutes'>> = {}) {
   const clock = new SystemClock()
   const events = new InMemoryEventStore()
   const tasks = new InMemoryTaskRepository()
@@ -74,6 +74,9 @@ describe('SheCommandService', () => {
       '`/session new` — create a new session and make it preferred',
       '`/session use <session-id>` — select an existing session',
       '`/session resume <session-id>` — resume a closed session and select it',
+      '**Owner routing**',
+      '`/connect` — list Agents the owner may route this conversation to',
+      '`/connect <agent-id>` — select the entry Agent for this owner conversation',
       '**General**',
       '`/agent` — list agents in the current TeamGroup',
       '`/help` — show this command list',
@@ -88,6 +91,47 @@ describe('SheCommandService', () => {
     expect(unknown.commandResult?.renderIntents[0]).toMatchObject({ kind: 'text' })
   })
 
+
+
+  it('allows owner /connect target selection and denies user principals', async () => {
+    const selected: string[] = []
+    const { service } = createService({
+      resolveCommandRoute: command => ({
+        agentId: 'agent-a',
+        access: command.actor.id === 'owner-1'
+          ? { kind: 'owner', principalId: 'owner-1', connectorId: 'feishu-owner' }
+          : { kind: 'user', principalId: 'user-1', connectorId: 'feishu-owner', boundAgentId: 'agent-a', grantId: 'grant-1' },
+      }),
+      agentRoutes: {
+        list: async () => [
+          { agentId: 'agent-a', displayName: 'Agent A', canCoordinate: false },
+          { agentId: 'agent-b', displayName: 'Agent B', canCoordinate: true },
+        ],
+        select: async (_command, agentId) => {
+          selected.push(agentId)
+          return { agentId, routeId: 'route-1' }
+        },
+      },
+    })
+    const owner = createCommand('/connect')
+    owner.actor.id = 'owner-1'
+    const listed = await service.command(owner)
+    const card = listed.commandResult?.renderIntents[0]
+    if (card?.kind !== 'card') throw new Error('owner routing card expected')
+    expect(card.title).toBe('SHE owner Agent routing')
+
+    const selectedResult = await service.command({ ...owner, requestId: 'req-connect', rawCommand: '/connect agent-b' })
+    expect(selectedResult.accepted).toBe(true)
+    expect(selected).toEqual(['agent-b'])
+
+    const user = createCommand('/connect agent-b', 'req-user-connect')
+    const denied = await service.command(user)
+    expect(denied.accepted).toBe(false)
+    expect(denied.commandResult?.renderIntents[0]).toMatchObject({
+      kind: 'text',
+      text: expect.stringMatching(/只有 owner/),
+    })
+  })
 
   it('denies user principals access to whole-team discovery commands', async () => {
     const { service } = createService({

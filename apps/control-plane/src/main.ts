@@ -1169,6 +1169,46 @@ async function main(): Promise<void> {
     },
     resolveTeamAgentGroups: resolveTeamAgentGroupsForCommand,
     agentSessions: sessionCommands,
+    agentRoutes: {
+      list: async command => {
+        const connectorId = command.connectorId?.trim() ?? ''
+        if (connectorId === '') throw new TopicManagementError('invalid_request', 'connectorId is required')
+        const access = await gatewayPrincipalResolver.resolve({ connectorId, actorId: command.actor.id })
+        if (access.kind !== 'owner') throw new TopicManagementError('forbidden', 'only owner can select a target Agent')
+        const agents = await agentRuntime.list()
+        const result: Array<{ agentId: string; displayName: string; canCoordinate: boolean }> = []
+        for (const agent of agents) {
+          if (!agent.enabled || agent.capabilityProfile?.canBeEntry !== true) continue
+          if (await userAgentGrantService.isAgentExclusive(agent.id, connectorId)) continue
+          result.push({
+            agentId: agent.id,
+            displayName: agent.displayName,
+            canCoordinate: agent.capabilityProfile.canCoordinate,
+          })
+        }
+        return result.sort((left, right) => left.displayName.localeCompare(right.displayName))
+      },
+      select: async (command, agentId) => {
+        const connectorId = command.connectorId?.trim() ?? ''
+        if (connectorId === '') throw new TopicManagementError('invalid_request', 'connectorId is required')
+        const access = await gatewayPrincipalResolver.resolve({ connectorId, actorId: command.actor.id })
+        if (access.kind !== 'owner') throw new TopicManagementError('forbidden', 'only owner can select a target Agent')
+        const agent = await agentRuntime.get(agentId)
+        if (agent === undefined || !agent.enabled) throw new TopicManagementError('not_found', `agent not found or unavailable: ${agentId}`)
+        if (agent.capabilityProfile !== undefined && !agent.capabilityProfile.canBeEntry) {
+          throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
+        }
+        const mode = agent.capabilityProfile?.canCoordinate === true ? 'team-coordinator' : 'direct'
+        const route = await conversationRouteService.upsert({
+          connectorId,
+          platformUserId: command.actor.id,
+          conversationId: command.conversation.id,
+          entryAgentId: agentId,
+          mode,
+        })
+        return { agentId: route.entryAgentId, routeId: route.id }
+      },
+    },
     selectModel: async (command, model) => {
       const context = await modelContextForCommand(command)
       if (context === undefined) return undefined

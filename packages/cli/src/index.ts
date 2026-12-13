@@ -419,8 +419,47 @@ async function credentialCommand(args: readonly string[], options: CliOptions): 
   }
 }
 
+/**
+ * Human/AI-readable CLI surface. The CLI is a client of the same control-plane
+ * APIs used by the PWA (Unix socket here; companion HTTP proxy there); it is
+ * not a separate orchestration implementation.
+ */
+function helpText(): string {
+  return [
+    'SHE CLI — control-plane client for humans and AI agents',
+    '',
+    'Global options:',
+    '  --json                  machine-readable envelope (schema she.cli.v1)',
+    '  --socket <path>         control-plane Unix socket',
+    '  --broker-socket <path>  broker Unix socket',
+    '  --token-file <path>     control-plane token file',
+    '',
+    'Commands:',
+    '  status',
+    '  credential list|set|remove',
+    '  store integrity|stats|backup',
+    '  topic list|get|create|update|archive|pause|resume|bind|unbind|bindings',
+    '  session list|create|resume|close',
+    '  agent list|status|health|diagnostics|enable|disable|model',
+    '  schedule list|get|create|update|pause|resume|run-now|runs',
+    '  proxy credentials|status|list|issue|rotate|revoke',
+    '  task submit|list|get|cancel|retry',
+    '  sandbox list|exec',
+    '  help',
+    '',
+    'Notes:',
+    '  - PWA and CLI are separate clients of the same control-plane services.',
+    '  - Connector owner/user identity is configured in the Gateway Connector card, not in CLI.',
+    '  - Team-scoped authorizations are managed in the PWA Team card or /v1 grant APIs.',
+  ].join('\n')
+}
+
 async function main(): Promise<void> {
   const { args, options } = parseArgs(process.argv.slice(2))
+  if (args[0] === 'help' || args[0] === '--help' || args[0] === '-h') {
+    process.stdout.write(`${helpText()}\n`)
+    return
+  }
   const defaults = defaultPaths()
   const socket = expandHome(options.socket ?? defaults.socket)
   const brokerSocket = expandHome(options.brokerSocket ?? defaults.brokerSocket)

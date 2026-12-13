@@ -85,6 +85,18 @@ export interface GatewayAgentSessionCommands {
   resume(command: GatewayCommandInvocation, sessionId: string): Promise<GatewayAgentSessionView>
 }
 
+export interface GatewayAgentTargetView {
+  readonly agentId: string
+  readonly displayName: string
+  readonly canCoordinate: boolean
+}
+
+/** Owner-only gateway target selection. Users never receive this capability. */
+export interface GatewayAgentRouteCommands {
+  list(command: GatewayCommandInvocation): Promise<readonly GatewayAgentTargetView[]>
+  select(command: GatewayCommandInvocation, agentId: string): Promise<{ readonly agentId: string; readonly routeId: string }>
+}
+
 export interface SheCommandServiceDeps {
   readonly commands: TaskService
   readonly tasks: TaskRepository
@@ -114,6 +126,8 @@ export interface SheCommandServiceDeps {
   readonly resolveTeamAgentGroups?: (command: GatewayCommandInvocation) => Promise<readonly GatewayTeamAgentGroupView[] | undefined>
   /** Session list/create/select/resume operations for the current connector conversation. */
   readonly agentSessions?: GatewayAgentSessionCommands
+  /** Owner-only /connect target selection. */
+  readonly agentRoutes?: GatewayAgentRouteCommands
 }
 
 function textRender(renderId: string, text: string, format: 'plain' | 'markdown' = 'markdown'): RenderIntent {
@@ -162,6 +176,13 @@ const HELP_SECTIONS: readonly HelpSection[] = [
       { usage: '/session new', description: 'create a new session and make it preferred' },
       { usage: '/session use <session-id>', description: 'select an existing session' },
       { usage: '/session resume <session-id>', description: 'resume a closed session and select it' },
+    ],
+  },
+  {
+    title: 'Owner routing',
+    commands: [
+      { usage: '/connect', description: 'list Agents the owner may route this conversation to' },
+      { usage: '/connect <agent-id>', description: 'select the entry Agent for this owner conversation' },
     ],
   },
   {
@@ -267,6 +288,8 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args.startsWith('session resume ')) return this.sessionCommand(command, renderId, 'resume', args.slice('session resume '.length).trim())
     if (args.startsWith('session ')) return this.invalid(command.requestId, renderId, '/session [list|new|use <session-id>|resume <session-id>]')
     if (args === 'model' || args.startsWith('model ')) return this.model(command, renderId, args.slice('model'.length).trim())
+    if (args === 'connect') return this.ownerConnect(command, renderId, '', access)
+    if (args.startsWith('connect ')) return this.ownerConnect(command, renderId, args.slice('connect '.length).trim(), access)
     return {
       accepted: false,
       requestId: command.requestId,
@@ -628,7 +651,57 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
+  private async ownerConnect(
+    command: GatewayCommandInvocation,
+    renderId: string,
+    agentId: string,
+    access: GatewayAccessContext | undefined,
+  ): Promise<GatewayCommandResult> {
+    if (access?.kind !== 'owner') {
+      return this.error(command.requestId, renderId, 'forbidden', '只有 owner gateway principal 可以切换目标 Agent。')
+    }
+    if (this.deps.agentRoutes === undefined) {
+      return this.error(command.requestId, renderId, 'unavailable', 'owner Agent routing is not configured')
+    }
+    try {
+      if (agentId === '') {
+        const targets = await this.deps.agentRoutes.list(command)
+        const card: CardRenderIntent = {
+          kind: 'card',
+          renderId,
+          sequence: 1,
+          title: 'SHE owner Agent routing',
+          blocks: targets.length === 0
+            ? [{ type: 'text', text: '当前没有可路由的 entry Agent。', format: 'plain' }]
+            : [{ type: 'list', items: targets.map(target => ({
+                id: target.agentId,
+                primary: `${target.displayName} · ${target.agentId}`,
+                secondary: target.canCoordinate ? 'coordinator-capable' : 'direct-only',
+              })) }],
+        }
+        return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
+      }
+      const selected = await this.deps.agentRoutes.select(command, agentId)
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: {
+          renderIntents: [textRender(
+            renderId,
+            `Owner entry Agent 已切换为 \`${selected.agentId}\`。后续消息会使用新的 AgentSession；旧会话仍保留。`,
+          )],
+        },
+      }
+    } catch (error) {
+      if (error instanceof TaskServiceError || error instanceof TopicManagementError) {
+        return this.error(command.requestId, renderId, error.code, error.message)
+      }
+      throw error
+    }
+  }
+
   private async model(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
+
     if (this.deps.resolveModelCatalog === undefined) {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '模型选择尚未配置。')] } }
     }

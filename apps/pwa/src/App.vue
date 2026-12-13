@@ -13,9 +13,8 @@ import TeamsPage from './pages/TeamsPage.vue'
 import PackagesPage from './pages/PackagesPage.vue'
 import ChatPage from './pages/ChatPage.vue'
 import ApprovalsPage from './pages/ApprovalsPage.vue'
+import AuthorizationsPage from './pages/AuthorizationsPage.vue'
 import WorkTasksPage from './pages/WorkTasksPage.vue'
-import ApprovalGrantsPage from './pages/ApprovalGrantsPage.vue'
-import TaskExecutionGrantsPage from './pages/TaskExecutionGrantsPage.vue'
 import SandboxesPage from './pages/SandboxesPage.vue'
 import ModelAccessPage from './pages/ModelAccessPage.vue'
 import SetupPage from './pages/SetupPage.vue'
@@ -52,7 +51,7 @@ import {
   type JobSummary,
 } from './api'
 
-type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'results' | 'agents' | 'teams' | 'approvals' | 'grants' | 'execution-grants' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
+type Tab = 'dashboard' | 'topics' | 'history' | 'tasks' | 'results' | 'agents' | 'teams' | 'approvals' | 'authorizations' | 'schedules' | 'workspaces' | 'sandboxes' | 'model-access' | 'chat' | 'migrate' | 'setup' | 'packages' | 'gateway' | 'events' | 'settings' | 'help'
 
 interface NavGroup {
   readonly label: string
@@ -70,8 +69,7 @@ const navGroups: readonly NavGroup[] = [
   { label: '协作', tabs: [
     { id: 'teams', label: 'Teams' },
     { id: 'approvals', label: 'Approvals' },
-    { id: 'grants', label: 'Grants' },
-    { id: 'execution-grants', label: 'Run Grants' },
+    { id: 'authorizations', label: 'Authorizations' },
     { id: 'results', label: 'Results' },
   ] },
   { label: '运行面', tabs: [
@@ -289,6 +287,13 @@ function handleHistoryNavigation(): void {
 }
 
 function applyHashRoute(): void {
+  // Backward-compatible aliases for pre-Authorizations deep links.
+  const legacyHash = window.location.hash
+  if (legacyHash === '#/grants' || legacyHash.startsWith('#/grants/')) {
+    history.replaceState(null, '', '#/authorizations')
+  } else if (legacyHash === '#/execution-grants' || legacyHash.startsWith('#/execution-grants/')) {
+    history.replaceState(null, '', '#/authorizations')
+  }
   const route = parseHashRoute()
   if (route === undefined) {
     setRouteHash(active.value, undefined, true)
@@ -537,12 +542,8 @@ onBeforeUnmount(() => {
         <ApprovalsPage />
       </section>
 
-      <section v-else-if="active === 'grants'">
-        <ApprovalGrantsPage />
-      </section>
-
-      <section v-else-if="active === 'execution-grants'">
-        <TaskExecutionGrantsPage />
+      <section v-else-if="active === 'authorizations'">
+        <AuthorizationsPage />
       </section>
 
       <section v-else-if="active === 'results'">

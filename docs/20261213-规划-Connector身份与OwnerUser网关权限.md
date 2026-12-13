@@ -428,7 +428,7 @@ interface CommandAuthorization {
   - coordinator-capable user target 拒绝；
   - command user denial；
   - connector owner config parser；
-  - 全量 Vitest 156 files / 744 tests；
+  - 全量 Vitest 156 files / 745 tests；
   - control-plane `tsc -b` 与 PWA `vue-tsc` 通过。
 
 未完成：
@@ -438,4 +438,18 @@ interface CommandAuthorization {
 - 旧 Connector 无 owner id 的 UI warning/补全引导；
 - 多 Connector 同 owner 的 canonical owner principal 映射；
 - 真正端到端 Docker/Gateway E2E。
+
+### 2026-12-13：PWA IA 与 owner gateway routing
+
+- 新增 `AuthorizationsPage`，合并 ApprovalGrant / TaskExecutionGrant / WorkerGrant 三类长期授权入口；
+- 旧 `#/grants`、`#/execution-grants` 深链重定向到 `#/authorizations`；
+- Team 卡继续保留团队作用域授权摘要，不复制全局授权中心；
+- 新增 owner-only `/connect` 与 `/connect <agent-id>`：
+  - owner 列出可路由的非 exclusive entry Agent；
+  - 选择后写入 ConversationRoute；
+  - user principal 被明确拒绝；
+- 新增 CLI `she help`，说明 CLI/PWA 都是 control-plane 客户端；
+- HelpPanel 增加 PWA/CLI/API 边界、Owner/User/Connector、页面职责表；
+- 新增 `docs/20261213-说明-PWA信息架构与CLI-API边界.md`；
+- 验证：Vitest 156 files / 745 tests，control-plane tsc，PWA vue-tsc。
 
