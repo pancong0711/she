@@ -62,3 +62,19 @@ release hygiene                   ✓
 - 旧 Connector 可保持 legacy-grant，或在 Gateway 中显式迁移；
 - 升级 Core 后 user 会话 key 会变化，旧 user 共享 Topic 不会自动迁移；如需保留历史，请在实机验证时人工确认；
 - owner Bot 默认不向 user 开放。
+
+## 产物校验值
+
+```text
+sha256 core:      24e4689960e74dd1bc7a4eaaf5719e4882270dc1e32870293c7244f977057095
+bytes core:       354034
+
+sha256 companion: c22f335e840f963b83d46bd09a524077115c7d039159303946da721fe79e9b6c
+bytes companion:  1738243
+
+sha256 launcher:  ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef
+bytes launcher:   36006
+
+buildId:          20261214130329
+source commit:    7a5c4e0f5b3938f2aeaa973fa9e419fb35614d63
+```
