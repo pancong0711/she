@@ -49,13 +49,13 @@ defineProps<{
         <code>ownerPlatformUserId</code> 对应的平台用户。
       </p>
       <ul>
-        <li>Owner Connector：只服务一个 owner，默认绑定 Coordinator Agent；其他平台用户会被拒绝。</li>
+        <li>Owner Connector：只服务一个 owner，绑定该 bot 的 Entry Agent（入口 Agent）；入口 Agent 只要求 canBeEntry，不自动成为 Team Coordinator。其他平台用户会被拒绝。</li>
         <li>User Connector：服务固定访问名单或显式 open 的 user，默认绑定无 Team 工具的 Direct Worker Agent。</li>
-        <li>Owner 与 user 不应混在同一个 Bot 上；如果必须保留旧版共享模式，可在 Connector 高级项中看到 UserAgentGrant 兼容提示。</li>
+        <li>一个 bot/app 对应一个 Connector；Owner 与 user 不应混在同一个 Bot 上。旧版共享模式只保留已有配置兼容，不再允许新建。</li>
         <li>User Connector 的 Direct Worker 可以启用 worker Team 工具：回复 Coordinator、读取自己的消息和任务，但不能联系其他 Worker。</li>
         <li>User 不能切换 Agent、不能查看整个 Team、不能切换模型、不能向其他 Agent 分发任务。</li>
         <li>User-origin 的升级请求通过 <code>team_escalate_to_coordinator</code> 生成 <code>user.escalation</code>，在 Team 消息与审计中标记为需要 Owner 关注。</li>
-        <li>Owner 通过 Gateway 可以使用 <code>/connect</code> 选择目标；新消息使用新的 AgentSession，旧会话保留。</li>
+        <li><b>Team Coordinator</b> 是 TeamGroup 级唯一授权，只能在 Teams 页面设置，要求成员具备 <code>canCoordinate</code> 和完整 Team 工具；Gateway 只读展示。Owner 通过 Gateway 使用 <code>/connect</code> 切换当前会话的 Entry Agent，不会修改 Team Coordinator。</li>
         <li>普通小团队无需手工创建会话路由；只有需要按具体平台会话固定 Agent 时才使用“高级：会话入口路由”。</li>
       </ul>
     </article>
@@ -219,7 +219,7 @@ defineProps<{
           <tr><td>Sandboxes</td><td>sandbox 创建、Agent recipe、资源、状态、执行命令、迁移与生命周期。</td></tr>
           <tr><td>Workspaces</td><td>叶子目录授权注册表；记录 read-only/read-write 意图，拒绝 root/home/系统路径；实际挂载由 broker 二次校验。</td></tr>
           <tr><td>Model Access</td><td>宿主 API key、Provider Route、model-proxy capability 与模型目录。</td></tr>
-          <tr><td>Gateway</td><td>Connector 渠道配置、Owner/User Connector 类型、访问名单、默认 Coordinator/Worker Agent、高级会话入口路由与进程状态。</td></tr>
+          <tr><td>Gateway</td><td>Connector 渠道配置、Owner/User Connector 类型、访问名单、Entry Agent、Direct Worker Agent、Team Coordinator 只读摘要、高级会话入口路由与进程状态。</td></tr>
           <tr><td>Install &amp; Doctor</td><td>companion/core/broker 状态、环境检查、安装、更新与回滚。</td></tr>
           <tr><td>Packages</td><td>Companion/Core/Node/pnpm/git/bash/curl/tar/SHA-256/Docker/OpenCode 依赖清单；显示用途、缺失影响、可复制安装方法和官方文档链接。</td></tr>
           <tr><td>Agent Migration</td><td>发现本机 AI agent，dry-run 规划并迁移到 sandbox；只读凭据目录挂载，原进程不动。</td></tr>

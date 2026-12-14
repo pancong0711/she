@@ -9,6 +9,8 @@ import {
   loadConnectors,
   loadFeishu4dshConnectorStatus,
   loadGatewayHealth,
+  loadTeamLeadGrants,
+  loadUserAgentGrants,
   checkFeishu4dshConnectorLatest,
   installFeishu4dshConnector,
   restartConnector,
@@ -27,6 +29,8 @@ import {
   type Feishu4dshConnectorStatus,
   type GatewayHealth,
   type JobEvent,
+  type TeamLeadGrantView,
+  type UserAgentGrantView,
 } from '../api'
 import ConversationRoutesPanel from './ConversationRoutesPanel.vue'
 import {
@@ -85,6 +89,8 @@ const controlPlaneReachable = ref(false)
 const controlPlaneError = ref('')
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const agentGroups = ref<readonly AgentGroupView[]>([])
+const teamLeadGrants = ref<readonly TeamLeadGrantView[]>([])
+const userAgentGrants = ref<readonly UserAgentGrantView[]>([])
 const connectors = ref<readonly ConnectorInstanceView[]>([])
 const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
 const feishu4dshConnector = ref<Feishu4dshConnectorStatus | null>(null)
@@ -106,6 +112,14 @@ let liveRefreshTimer: ReturnType<typeof setInterval> | undefined
 const controlCapabilities = computed(() => controlPlaneHealth.value?.capabilities.values ?? [])
 
 const healthyAgents = computed(() => agentRegistry.value.filter(agent => agent.enabled))
+const exclusiveAgentIds = computed(() => new Set(
+  userAgentGrants.value
+    .filter(grant => grant.enabled
+      && grant.revokedAt === undefined
+      && grant.exclusive !== false
+      && (grant.expiresAt === undefined || grant.expiresAt > Date.now()))
+    .map(grant => grant.agentId),
+))
 const entryAgentOptions = computed(() => {
   const entryAgents = healthyAgents.value.filter(agent =>
     agent.capabilityProfile === undefined
@@ -125,17 +139,30 @@ const entryAgentOptions = computed(() => {
 function connectorAgentOptionsFor(connector: EditableConnector): readonly AgentInstanceView[] {
   if (connector.accessMode === 'legacy-grant') return entryAgentOptions.value
   if (connector.accessRole === 'owner') {
-    return entryAgentOptions.value.filter(agent =>
-      agent.capabilityProfile === undefined
-        ? agent.agentRole === undefined || agent.agentRole === 'secretary'
-        : agent.capabilityProfile.canCoordinate,
-    )
+    // The owner connector only selects the bot's conversation entry Agent.
+    // Team coordination authorization is owned by TeamLeadGrant in Teams.
+    return entryAgentOptions.value.filter(agent => !exclusiveAgentIds.value.has(agent.id))
   }
   return entryAgentOptions.value.filter(agent =>
     agent.capabilityProfile === undefined
       ? agent.agentRole === undefined || agent.agentRole === 'worker'
       : !agent.capabilityProfile.canCoordinate && agent.capabilityProfile.teamTools !== 'full',
   )
+}
+
+function activeTeamCoordinator(connector: EditableConnector): TeamLeadGrantView | undefined {
+  if (connector.groupId.trim() === '') return undefined
+  return teamLeadGrants.value.find(grant =>
+    grant.scope.kind === 'team'
+    && grant.scope.teamGroupId === connector.groupId
+    && grant.revokedAt === undefined
+    && (grant.expiresAt === undefined || grant.expiresAt > Date.now()),
+  )
+}
+
+function connectorEntryIsTeamCoordinator(connector: EditableConnector): boolean {
+  const coordinator = activeTeamCoordinator(connector)
+  return coordinator !== undefined && coordinator.leaderAgentId === connector.agentId.trim()
 }
 
 function accessSummary(connector: EditableConnector): string {
@@ -282,10 +309,12 @@ async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<R
 
 async function refresh(): Promise<void> {
   loading.value = true
-  const [gatewayResult, agentsResult, groupsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
+  const [gatewayResult, agentsResult, groupsResult, teamLeadGrantsResult, userAgentGrantsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
     loadGatewayHealth(),
     loadAgentRegistry(),
     loadAgentGroups(),
+    loadTeamLeadGrants(),
+    loadUserAgentGrants(),
     loadConnectors(),
     loadConnectorStatuses(),
     loadFeishu4dshConnectorStatus(),
@@ -302,6 +331,8 @@ async function refresh(): Promise<void> {
   }
   agentRegistry.value = agentsResult.status === 'fulfilled' ? agentsResult.value : []
   agentGroups.value = groupsResult.status === 'fulfilled' ? groupsResult.value.filter(group => group.enabled) : []
+  teamLeadGrants.value = teamLeadGrantsResult.status === 'fulfilled' ? teamLeadGrantsResult.value : []
+  userAgentGrants.value = userAgentGrantsResult.status === 'fulfilled' ? userAgentGrantsResult.value : []
   connectors.value = connectorsResult.status === 'fulfilled' ? connectorsResult.value.connectors : []
   connectorStatuses.value = connectorStatusesResult.status === 'fulfilled' ? connectorStatusesResult.value.connectors : []
   feishu4dshConnector.value = feishu4dshConnectorResult.status === 'fulfilled' ? feishu4dshConnectorResult.value : null
@@ -506,6 +537,9 @@ function normalizedDrafts(): EditableConnector[] {
       throw new Error(`Connector ${row.id} 尚未配置 Entry/默认 Agent。请选择一个已注册的 sandbox Agent。`)
     }
     if (row.accessMode === 'legacy-grant') {
+      if (!connectorPersisted(row.id)) {
+        throw new Error('旧版共享模式仅用于兼容已有 Connector，不能新建。请创建独立的 Owner Connector 和 User Connector。')
+      }
       if (row.ownerPlatformUserId.trim() === '') {
         throw new Error(`Connector ${row.id} 的旧版共享模式需要 Owner 平台用户 ID。`)
       }
@@ -516,8 +550,11 @@ function normalizedDrafts(): EditableConnector[] {
         throw new Error(`Owner Connector ${row.id} 必须填写 Owner 平台用户 ID。`)
       }
       const agent = agentRegistry.value.find(item => item.id === row.agentId.trim())
-      if (agent?.capabilityProfile !== undefined && !agent.capabilityProfile.canCoordinate) {
-        throw new Error(`Owner Connector ${row.id} 必须绑定 Coordinator Agent。`)
+      if (agent?.capabilityProfile !== undefined && !agent.capabilityProfile.canBeEntry) {
+        throw new Error(`Owner Connector ${row.id} 必须绑定入口 Agent（canBeEntry）。`)
+      }
+      if (exclusiveAgentIds.value.has(row.agentId.trim())) {
+        throw new Error(`Agent ${row.agentId.trim()} 已被 user 独占绑定，不能再作为 Owner Connector 的入口 Agent。`)
       }
       continue
     }
@@ -529,7 +566,9 @@ function normalizedDrafts(): EditableConnector[] {
     }
     const agent = agentRegistry.value.find(item => item.id === row.agentId.trim())
     if (agent?.capabilityProfile !== undefined
-      && (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools === 'full')) {
+      && (agent.capabilityProfile.canCoordinate
+        || agent.capabilityProfile.teamTools === 'full'
+        || agent.capabilityProfile.teamToolsPolicy === 'coordinator')) {
       throw new Error(`User Connector ${row.id} 必须绑定不能协调或委派的 Worker Agent；worker Team 工具策略允许回复 Coordinator。`)
     }
   }
@@ -889,14 +928,14 @@ onBeforeUnmount(() => {
                 <option value="user">User Connector（访问名单/open）</option>
               </select>
               <small class="muted small-note">
-                Owner Connector 固定 coordinator；User Connector 固定 direct Worker。不要用同一个 Bot 混合 Owner 和 user。
+                Owner Connector 只服务 owner；User Connector 只服务访问名单/open user。一个 bot/app 对应一个 Connector，不要新建混合模式。
               </small>
             </label>
             <label v-if="connector.accessRole === 'owner'">
               Owner 访问模式
               <select v-model="connector.accessMode">
                 <option value="owner-only">仅 Owner（推荐）</option>
-                <option value="legacy-grant">旧版共享模式（UserAgentGrant 兼容）</option>
+                <option v-if="connector.accessMode === 'legacy-grant'" value="legacy-grant">旧版共享模式（已有 Connector 兼容）</option>
               </select>
             </label>
             <label v-else>
@@ -916,21 +955,29 @@ onBeforeUnmount(() => {
               </select>
             </label>
             <label>
-              {{ connector.accessRole === 'owner' ? 'Coordinator Agent' : 'Direct Worker Agent' }}
+              {{ connector.accessRole === 'owner' ? 'Entry Agent（入口 Agent）' : 'Direct Worker Agent' }}
               <select v-model="connector.agentId">
                 <option value="" disabled>选择已注册的 sandbox Agent</option>
                 <option v-for="agent in connectorAgentOptionsFor(connector)" :key="agent.id" :value="agent.id">
-                  {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }} · entry{{ agent.capabilityProfile?.canCoordinate ? ' / coordinator' : ' / direct only' }}
+                  {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }} · entry{{ agent.capabilityProfile?.canCoordinate ? ' / coordinator-capable' : ' / direct only' }}
                 </option>
               </select>
               <small class="muted small-note">
-                Owner Connector 只能绑定可协调的 Coordinator Agent；User Connector 只能绑定无 Team 工具的 direct Worker Agent。
+                Owner Connector 只选择此 bot 的消息入口 Agent，不在这里设置 Team Coordinator；入口 Agent 只需 canBeEntry。User Connector 仍只能绑定不能协调/委派的 Worker Agent。
               </small>
             </label>
+            <p v-if="connector.groupId.trim() !== ''" class="muted small-note">
+              Team Coordinator（只读，在 Teams 页面调整）：
+              <b v-if="activeTeamCoordinator(connector)">{{ connectorAgentLabel(activeTeamCoordinator(connector)?.leaderAgentId ?? '') }}</b>
+              <b v-else>未设置</b>
+              <template v-if="activeTeamCoordinator(connector)">
+                · 当前 Connector 入口{{ connectorEntryIsTeamCoordinator(connector) ? '就是该 Coordinator' : '不是该 Coordinator，仅作为 direct 入口' }}
+              </template>
+            </p>
             <label v-if="connector.accessRole === 'owner' || connector.accessMode === 'legacy-grant'">
               Owner 平台用户 ID
               <input v-model="connector.ownerPlatformUserId" placeholder="例如飞书 open_id ou_xxx / 钉钉 staff id" />
-              <small class="muted small-note">必须与入站消息 actor.id 完全一致。owner 只对应这个 Connector 的 Coordinator Agent。</small>
+              <small class="muted small-note">必须与入站消息 actor.id 完全一致。Owner 身份与 Team Coordinator 分开：这里只决定谁可以通过该 bot 进入 owner 会话。</small>
             </label>
             <label v-if="connector.accessRole === 'user' && connector.accessMode === 'allowlist'">
               用户访问名单
@@ -1045,7 +1092,7 @@ onBeforeUnmount(() => {
           <div class="health-grid compact-health">
             <div><span>Team</span><b>{{ connector.groupId.trim() || 'legacy' }}</b></div>
             <div><span>访问策略</span><b>{{ accessSummary(connector) }}</b></div>
-            <div><span>{{ connector.accessRole === 'owner' ? 'Coordinator Agent' : 'Direct Worker Agent' }}</span><b :class="connector.agentId.trim() ? '' : 'error-text'">{{ connectorAgentLabel(connector.agentId) }}</b></div>
+            <div><span>{{ connector.accessRole === 'owner' ? 'Entry Agent' : 'Direct Worker Agent' }}</span><b :class="connector.agentId.trim() ? '' : 'error-text'">{{ connectorAgentLabel(connector.agentId) }}</b></div>
             <div><span>status endpoint</span><b class="path-text">{{ connector.statusEndpoint || '-' }}</b></div>
             <div><span>env file</span><b class="path-text">{{ connector.envFile || '-' }}</b></div>
             <div><span>pid</span><b>{{ connectorStatusFor(connector.id)?.process?.pid ?? '-' }}</b></div>

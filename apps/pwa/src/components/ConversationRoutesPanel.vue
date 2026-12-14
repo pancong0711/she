@@ -67,7 +67,7 @@ async function save(): Promise<void> {
     if (entryAgentId.value.trim() === '') throw new Error('请选择 entry Agent')
     const routeMode: ConversationEntryRouteModeView = props.accessRole === 'user' ? 'direct' : mode.value
     if (routeMode === 'team-coordinator' && !canChooseCoordinator.value) {
-      throw new Error('该 Agent 不是 Coordinator Agent，不能建立 team-coordinator route')
+      throw new Error('该 Agent 不是 coordinator-capable，不能建立 team-coordinator route')
     }
     await upsertConversationRoute({
       connectorId: props.connectorId,
@@ -115,8 +115,8 @@ watch(() => props.connectorId, () => { void refresh() })
       <div>
         <h2>Conversation Entry Route</h2>
         <p class="muted">
-          普通场景不需要填写：Owner Connector 默认使用 Coordinator Agent，User Connector 默认使用 Direct Worker Agent。
-          只有需要按“平台用户 + 具体会话”固定入口 Agent 时才使用这里。
+          普通场景不需要填写：Owner Connector 默认使用其 Entry Agent，User Connector 默认使用其 Direct Worker Agent。
+          只有需要按“平台用户 + 具体会话”固定入口 Agent 时才使用这里。team-coordinator 模式必须指向 Teams 中当前生效的 Team Coordinator。
         </p>
       </div>
       <button class="secondary" :disabled="loading" @click="refresh">{{ loading ? '加载中…' : '刷新' }}</button>
@@ -144,7 +144,7 @@ watch(() => props.connectorId, () => { void refresh() })
         <select v-model="entryAgentId">
           <option value="">选择 Agent</option>
           <option v-for="agent in entryAgents" :key="agent.id" :value="agent.id">
-            {{ agent.displayName }} · {{ agent.capabilityProfile?.canCoordinate ? 'Coordinator Agent' : 'Direct Worker Agent' }}
+            {{ agent.displayName }} · {{ agent.capabilityProfile?.canCoordinate ? 'coordinator-capable entry' : 'direct entry' }}
           </option>
         </select>
       </label>

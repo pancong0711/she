@@ -22,6 +22,8 @@ export interface ConversationEntryRouteServiceDeps {
   }) => Promise<{ readonly allowed: boolean; readonly reason: string }> | { readonly allowed: boolean; readonly reason: string }
   /** Optional Topic existence/status validation when a route already has a Topic. */
   readonly getTopic?: (topicId: string) => Promise<{ readonly id: string; readonly status: string } | undefined> | { readonly id: string; readonly status: string } | undefined
+  /** TeamCoordinator mode is only valid when the target is the connector Team's active coordinator. */
+  readonly assertTeamCoordinator?: (connectorId: string, agentId: string) => Promise<void> | void
 }
 
 function requiredText(value: string | undefined, field: string, max = 300): string {
@@ -85,6 +87,7 @@ export class ConversationEntryRouteService {
     const entryAgentId = requiredText(input.entryAgentId, 'entryAgentId')
     const mode = input.mode ?? 'direct'
     await this.validateTarget(entryAgentId, mode)
+    if (mode === 'team-coordinator') await this.deps.assertTeamCoordinator?.(connectorId, entryAgentId)
     await this.authorize(connectorId, platformUserId, entryAgentId, mode)
     await this.assertNotExclusiveOwnerTarget(connectorId, platformUserId, entryAgentId)
     if (input.topicId !== undefined) await this.validateTopic(input.topicId)
@@ -127,6 +130,7 @@ export class ConversationEntryRouteService {
     const entryAgentId = input.entryAgentId === undefined ? current.entryAgentId : requiredText(input.entryAgentId, 'entryAgentId')
     const mode = input.mode ?? current.mode
     await this.validateTarget(entryAgentId, mode)
+    if (mode === 'team-coordinator') await this.deps.assertTeamCoordinator?.(current.connectorId, entryAgentId)
     await this.authorize(current.connectorId, current.platformUserId, entryAgentId, mode)
     await this.assertNotExclusiveOwnerTarget(current.connectorId, current.platformUserId, entryAgentId)
     if (input.topicId !== undefined && input.topicId !== null) await this.validateTopic(input.topicId)

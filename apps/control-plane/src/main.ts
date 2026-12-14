@@ -1052,9 +1052,6 @@ async function main(): Promise<void> {
         if (!agent.capabilityProfile.canBeEntry) {
           throw new TopicManagementError('conflict', `connector ${connector.id} target Agent cannot be a conversation entry: ${agentId}`)
         }
-        if (connector.accessRole === 'owner' && !agent.capabilityProfile.canCoordinate) {
-          throw new TopicManagementError('conflict', `owner connector ${connector.id} requires a Coordinator Agent: ${agentId}`)
-        }
         if (connector.accessRole === 'user'
           && (agent.capabilityProfile.canCoordinate
             || agent.capabilityProfile.teamTools === 'full'
@@ -1062,9 +1059,8 @@ async function main(): Promise<void> {
           throw new TopicManagementError('conflict', `user connector ${connector.id} requires a Worker Agent that cannot coordinate or delegate: ${agentId}`)
         }
       } else if (connector.accessRole === 'owner') {
-        if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
-          throw new TopicManagementError('conflict', `owner connector ${connector.id} must bind a Coordinator Agent, not ${agent.agentRole}: ${agentId}`)
-        }
+        // Owner connector selects the bot entry Agent only. Coordination authority
+        // is a TeamLeadGrant concern and is configured on the Teams page.
       } else if (connector.accessRole === 'user') {
         if (agent.agentRole !== undefined && agent.agentRole !== 'worker') {
           throw new TopicManagementError('conflict', `user connector ${connector.id} must bind a Worker Agent, not ${agent.agentRole}: ${agentId}`)
@@ -1074,6 +1070,9 @@ async function main(): Promise<void> {
       }
       if (!agent.capabilities.includes('agent.prompt')) {
         throw new TopicManagementError('conflict', `connector ${connector.id} default Agent lacks agent.prompt: ${agentId}`)
+      }
+      if (connector.accessRole === 'owner' && await userAgentGrantService.isAgentExclusive(agentId, connector.id)) {
+        throw new TopicManagementError('conflict', `owner connector ${connector.id} cannot use an Agent exclusively bound to a user: ${agentId}`)
       }
       if (connector.accessRole === 'owner' && (connector.ownerPlatformUserId?.trim() ?? '') === '') {
         throw new TopicManagementError('conflict', `owner connector ${connector.id} requires ownerPlatformUserId`)
@@ -1368,12 +1367,15 @@ async function main(): Promise<void> {
         const agents = await agentRuntime.list()
         const result: Array<{ agentId: string; displayName: string; canCoordinate: boolean }> = []
         for (const agent of agents) {
-          if (!agent.enabled || agent.capabilityProfile?.canBeEntry !== true) continue
+          const entryCapable = agent.capabilityProfile !== undefined
+            ? agent.capabilityProfile.canBeEntry
+            : agent.agentRole === undefined || agent.agentRole === 'secretary'
+          if (!agent.enabled || !entryCapable) continue
           if (await userAgentGrantService.isAgentExclusive(agent.id, connectorId)) continue
           result.push({
             agentId: agent.id,
             displayName: agent.displayName,
-            canCoordinate: agent.capabilityProfile.canCoordinate,
+            canCoordinate: agent.capabilityProfile?.canCoordinate === true,
           })
         }
         return result.sort((left, right) => left.displayName.localeCompare(right.displayName))
@@ -1388,7 +1390,22 @@ async function main(): Promise<void> {
         if (agent.capabilityProfile !== undefined && !agent.capabilityProfile.canBeEntry) {
           throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
         }
-        const mode = agent.capabilityProfile?.canCoordinate === true ? 'team-coordinator' : 'direct'
+        if (agent.capabilityProfile === undefined
+          && agent.agentRole !== undefined
+          && agent.agentRole !== 'secretary') {
+          throw new TopicManagementError('conflict', `legacy agent is not entry-capable: ${agentId}`)
+        }
+        if (await userAgentGrantService.isAgentExclusive(agentId, connectorId)) {
+          throw new TopicManagementError('conflict', `agent is exclusively bound to a user: ${agentId}`)
+        }
+        const connector = connectorRegistry.connectors.find(item => item.id === connectorId)
+        const teamGroupId = connector?.groupId?.trim() ?? ''
+        const activeCoordinator = teamGroupId === ''
+          ? undefined
+          : await teamLeadGrantService.activeTeamLead(teamGroupId)
+        const mode = activeCoordinator?.leaderAgentId === agentId && agent.capabilityProfile?.canCoordinate === true
+          ? 'team-coordinator'
+          : 'direct'
         const route = await conversationEntryRouteService.upsert({
           connectorId,
           platformUserId: command.actor.id,
@@ -1789,6 +1806,17 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     isOwnerPrincipal,
     isAgentExclusive: (agentId, connectorId) => userAgentGrantService.isAgentExclusive(agentId, connectorId),
+    assertTeamCoordinator: async (connectorId, agentId) => {
+      const connector = connectorRegistry.connectors.find(item => item.id === connectorId)
+      const groupId = connector?.groupId?.trim() ?? ''
+      if (groupId === '') {
+        throw new TopicManagementError('conflict', 'connector is not bound to a TeamGroup; team-coordinator route requires an active Team Coordinator')
+      }
+      const coordinator = await teamLeadGrantService.activeTeamLead(groupId)
+      if (coordinator?.leaderAgentId !== agentId) {
+        throw new TopicManagementError('conflict', `team-coordinator route must target the active Team Coordinator for ${groupId}`)
+      }
+    },
     authorizeUserAgent: async input => {
       const connector = connectorRegistry.connectors.find(item => item.id === input.connectorId)
       if (connector === undefined) return { allowed: false, reason: 'connector not found' }

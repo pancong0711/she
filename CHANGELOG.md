@@ -1,3 +1,28 @@
+## 0.8.24-dev.1 (2026-12-15)
+
+**Connector 入口与 Team Coordinator 职责拆分**
+
+### Changed
+
+- Team Coordinator 收敛为 TeamGroup 级唯一权威：`TeamLeadGrant` 创建时要求 `canCoordinate=true` 且 `teamTools=full`，并拒绝同一 Team 的第二个 active Coordinator；
+- Teams 成员页只允许具备协调能力的成员被设为 Coordinator，页面文案明确它不是 Connector 的消息入口；
+- Gateway owner connector 的 Agent 选择改为 **Entry Agent（入口 Agent）**，只要求 `canBeEntry`，不再强制 `canCoordinate`；
+- Gateway 只读展示 Connector 所绑定 Team 的当前 Coordinator，编辑入口保留在 Teams；
+- `team-coordinator` Conversation Entry Route 必须指向当前 Team Coordinator，否则后端拒绝；
+- `/connect` 成为 owner 切换当前会话入口 Agent 的标准命令；`/agent <id>` 保留兼容别名但不再直接修改另一套路由，`/agent new <id>` 作为新建 AgentSession 的高级路径；
+- 旧版 owner/user 混合 Connector 仅保留已有配置兼容，PWA 不再允许新建；
+- Owner Connector 保存时排除被 user 独占绑定的 Agent，并校验 `canBeEntry`；
+- 新增任务记录 `docs/20261215-修复-Connector入口与Team-Coordinator职责拆分.md`。
+
+### Verification
+
+```text
+pnpm typecheck                    ✓
+pnpm test                         ✓ 179 files / 863 tests
+notices:check                     ✓
+release hygiene                   ✓
+```
+
 ## 0.8.23-dev.1 (2026-12-15)
 
 **修复旧 Worker Agent 的 Team 工具兼容策略**

@@ -85,6 +85,11 @@ defaultAgent: Direct Worker Agent
 - 本轮不实现完整 per-session workspace 隔离；
 - 本轮不实现自动扫描历史会话生成 Entry Route。
 
+> **2026-12-15 修正**：Owner Connector 的 `defaultAgent` 只是该 bot 的入口
+> Agent，要求 `canBeEntry`，不要求 `canCoordinate`；Team Coordinator 的唯一
+> 权威是 TeamGroup 的 active TeamLeadGrant，只在 Teams 页面设置，Gateway 只读
+> 展示。详见 `docs/20261215-修复-Connector入口与Team-Coordinator职责拆分.md`。
+
 ## 5. 后续建议
 
 1. 真实飞书群里验证 owner-only 拒绝回复；

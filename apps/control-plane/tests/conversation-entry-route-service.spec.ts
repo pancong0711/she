@@ -77,6 +77,33 @@ describe('ConversationEntryRouteService', () => {
   })
 
 
+  it('requires the active Team Coordinator for team-coordinator routes', async () => {
+    const routes = new InMemoryConversationEntryRouteRepository()
+    const coordinator = agent('coordinator', {
+      canExecute: true,
+      canBeEntry: true,
+      canCoordinate: true,
+      teamTools: 'full',
+      source: 'probe',
+    }, 'secretary')
+    const service = new ConversationEntryRouteService({
+      routes,
+      clock: { now: () => 1_000 },
+      ids: { next: prefix => `${prefix}-1` },
+      getAgent: async () => coordinator,
+      assertTeamCoordinator: async (_connectorId, agentId) => {
+        if (agentId !== 'active-coordinator') throw Object.assign(new Error('not the active Team Coordinator'), { code: 'conflict' })
+      },
+    })
+    await expect(service.upsert({
+      connectorId: 'connector-a',
+      platformUserId: 'owner-a',
+      conversationId: 'conversation-a',
+      entryAgentId: 'coordinator',
+      mode: 'team-coordinator',
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
   it('rejects explicit routes when the owner-managed user grant does not cover them', async () => {
     const routes = new InMemoryConversationEntryRouteRepository()
     const agentRow = agent('direct', {

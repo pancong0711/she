@@ -126,6 +126,14 @@ const activeTeamLead = computed(() => teamLeadGrants.value.find(grant =>
   && (grant.expiresAt === undefined || grant.expiresAt > Date.now()),
 ))
 const senderIsCoordinator = computed(() => activeTeamLead.value?.leaderAgentId === senderAgentId.value)
+function coordinatorEligible(agent: AgentInstanceView): boolean {
+  if (agent.capabilityProfile !== undefined) {
+    return agent.capabilityProfile.canCoordinate && agent.capabilityProfile.teamTools === 'full'
+  }
+  // Compatibility for pre-profile Agents: only legacy secretary role may coordinate.
+  return agent.agentRole === undefined || agent.agentRole === 'secretary'
+}
+const coordinatorEligibleIds = computed(() => new Set(memberAgents.value.filter(coordinatorEligible).map(agent => agent.id)))
 const targetAgents = computed(() => memberAgents.value.filter(agent => {
   if (agent.id === senderAgentId.value) return false
   return senderIsCoordinator.value || agent.id === activeTeamLead.value?.leaderAgentId
@@ -715,6 +723,13 @@ onMounted(async () => {
 
           <article v-if="teamTab === 'members'" class="card">
             <h3>成员</h3>
+            <p class="muted small-note">
+              Team Coordinator 是团队级唯一授权，只决定谁可以协调团队成员；它不等同于某个 Gateway Connector 的消息入口 Agent。
+              Gateway 只配置 bot 的入口 Agent，并只读展示这里的 Coordinator。
+            </p>
+            <p v-if="activeTeamLead && !coordinatorEligibleIds.has(activeTeamLead.leaderAgentId)" class="error-text">
+              当前 Coordinator 的能力已不满足 canCoordinate + teamTools=full，请撤销后重新选择。
+            </p>
             <div class="member-grid">
               <div v-for="member in members" :key="member.agentId" class="member-card">
                 <div>
@@ -724,10 +739,10 @@ onMounted(async () => {
                 <code>{{ member.agentId }}</code>
                 <button
                   class="secondary small"
-                  :disabled="memberBusy !== '' || leadBusy !== '' || activeTeamLead?.leaderAgentId === member.agentId"
+                  :disabled="memberBusy !== '' || leadBusy !== '' || activeTeamLead?.leaderAgentId === member.agentId || !coordinatorEligibleIds.has(member.agentId)"
                   @click="setCoordinator(member.agentId)"
                 >
-                  {{ activeTeamLead?.leaderAgentId === member.agentId ? '当前 Coordinator' : '设为 Coordinator' }}
+                  {{ activeTeamLead?.leaderAgentId === member.agentId ? '当前 Coordinator' : coordinatorEligibleIds.has(member.agentId) ? '设为 Coordinator' : '无协调能力' }}
                 </button>
                 <button class="secondary small" :disabled="memberBusy !== ''" @click="removeMember(member.agentId)">移出</button>
               </div>

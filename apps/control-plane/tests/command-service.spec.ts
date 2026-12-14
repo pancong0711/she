@@ -194,7 +194,54 @@ describe('SheCommandService', () => {
     }])
   })
 
-  it('switches the active Agent and optionally creates a new session through /agent', async () => {
+  it('switches the entry Agent through /connect and /agent compatibility alias', async () => {
+    const clock = new SystemClock()
+    const events = new InMemoryEventStore()
+    const tasks = new InMemoryTaskRepository()
+    const commands = new TaskService({
+      clock,
+      ids: new SequentialIdGenerator(),
+      topics: new InMemoryTopicRepository(),
+      tasks,
+      artifacts: new InMemoryArtifactRepository(),
+      requests: new InMemoryTaskRequestStore(),
+      events,
+    })
+    const selected: string[] = []
+    const service = new SheCommandService({
+      commands,
+      tasks,
+      events,
+      clock,
+      resolveCommandRoute: () => ({
+        access: { kind: 'owner', principalId: 'owner-1', connectorId: 'connector-a' },
+      }),
+      agentRoutes: {
+        list: async () => [
+          { agentId: 'entry-a', displayName: 'Entry A', canCoordinate: true },
+          { agentId: 'entry-b', displayName: 'Entry B', canCoordinate: false },
+        ],
+        select: async (_command, agentId) => {
+          selected.push(agentId)
+          return { agentId, routeId: 'route-entry' }
+        },
+      },
+    })
+    const listed = await service.command(createCommand('/connect', 'req-connect-list'))
+    expect(listed.accepted).toBe(true)
+    expect(listed.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'SHE owner entry Agent routing' })
+    const connected = await service.command(createCommand('/connect entry-b', 'req-connect-select'))
+    expect(connected.accepted).toBe(true)
+    expect(connected.commandResult?.renderIntents[0]).toMatchObject({
+      kind: 'text',
+      text: expect.stringContaining('不会修改 Teams 中的 Team Coordinator'),
+    })
+    const alias = await service.command(createCommand('/agent entry-a', 'req-agent-alias'))
+    expect(alias.accepted).toBe(true)
+    expect(selected).toEqual(['entry-b', 'entry-a'])
+  })
+
+  it('switches the active Agent and optionally creates a new session through /agent new', async () => {
     const clock = new SystemClock()
     const events = new InMemoryEventStore()
     const tasks = new InMemoryTaskRepository()
@@ -222,9 +269,9 @@ describe('SheCommandService', () => {
         }
       },
     })
-    const switched = await service.command(createCommand('/agent sandbox:b:opencode', 'req-agent'))
+    const switched = await service.command(createCommand('/agent new sandbox:b:opencode', 'req-agent'))
     expect(switched.accepted).toBe(true)
-    expect(calls.at(-1)).toEqual({ agentId: 'sandbox:b:opencode', newSession: false })
+    expect(calls.at(-1)).toEqual({ agentId: 'sandbox:b:opencode', newSession: true })
     const fresh = await service.command(createCommand('/agent new sandbox:c:opencode', 'req-agent-new'))
     expect(fresh.accepted).toBe(true)
     expect(calls.at(-1)).toEqual({ agentId: 'sandbox:c:opencode', newSession: true })
@@ -239,7 +286,7 @@ describe('SheCommandService', () => {
       clock,
       switchConversationAgent: async () => { throw new TopicManagementError('conflict', 'agent unavailable') },
     })
-    const failed = await rejecting.command(createCommand('/agent missing', 'req-agent-fail'))
+    const failed = await rejecting.command(createCommand('/agent new missing', 'req-agent-fail'))
     expect(failed.accepted).toBe(false)
     expect(failed.commandResult?.renderIntents[0]).toMatchObject({
       kind: 'text',

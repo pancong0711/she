@@ -201,8 +201,7 @@ const HELP_SECTIONS: readonly HelpSection[] = [
     title: 'Agents',
     commands: [
       { usage: '/agent', description: 'list agents in the current TeamGroup' },
-      { usage: '/agent <agent-id>', description: 'switch the active Agent for this conversation' },
-      { usage: '/agent new <agent-id>', description: 'switch Agent and create a new AgentSession' },
+      { usage: '/agent new <agent-id>', description: 'advanced: switch entry Agent and create a new AgentSession' },
     ],
   },
   {
@@ -228,7 +227,7 @@ const HELP_SECTIONS: readonly HelpSection[] = [
     title: 'Owner routing',
     commands: [
       { usage: '/connect', description: 'list Agents the owner may route this conversation to' },
-      { usage: '/connect <agent-id>', description: 'select the entry Agent for this owner conversation' },
+      { usage: '/connect <agent-id>', description: 'select the entry Agent for this owner conversation; does not change the Team Coordinator' },
     ],
   },
   {
@@ -340,11 +339,19 @@ export class SheCommandService implements ControlPlaneHandlers {
       return this.teamAgents(command, renderId, args === 'model agent')
     }
     if (args === 'agent list') return this.teamAgents(command, renderId, false)
-    if (args.startsWith('agent ')) {
+    if (args.startsWith('agent new ')) {
       if (access?.kind === 'user') {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能切换 Agent。')
       }
       return this.agent(command, renderId, args.slice('agent'.length).trim())
+    }
+    if (args.startsWith('agent ')) {
+      if (access?.kind === 'user') {
+        return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能切换 Agent。')
+      }
+      // Canonical entry-switch path. Kept as a compatibility alias for older
+      // clients that still send /agent <id>; /connect is the documented form.
+      return this.ownerConnect(command, renderId, args.slice('agent'.length).trim(), access)
     }
     if (args === 'session' || args === 'sessions' || args === 'session list') return this.sessionCommand(command, renderId, 'list')
     if (args === 'session new' || args === 'new') return this.sessionCommand(command, renderId, 'create')
@@ -755,13 +762,13 @@ export class SheCommandService implements ControlPlaneHandlers {
           kind: 'card',
           renderId,
           sequence: 1,
-          title: 'SHE owner Agent routing',
+          title: 'SHE owner entry Agent routing',
           blocks: targets.length === 0
             ? [{ type: 'text', text: '当前没有可路由的 entry Agent。', format: 'plain' }]
             : [{ type: 'list', items: targets.map(target => ({
                 id: target.agentId,
                 primary: `${target.displayName} · ${target.agentId}`,
-                secondary: target.canCoordinate ? 'coordinator-capable' : 'direct-only',
+                secondary: target.canCoordinate ? 'coordinator-capable entry' : 'direct-only entry',
               })) }],
         }
         return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
@@ -773,7 +780,7 @@ export class SheCommandService implements ControlPlaneHandlers {
         commandResult: {
           renderIntents: [textRender(
             renderId,
-            `Owner entry Agent 已切换为 \`${selected.agentId}\`。后续消息会使用新的 AgentSession；旧会话仍保留。`,
+            `Owner entry Agent 已切换为 \`${selected.agentId}\`。这只改变本会话的入口 Agent，不会修改 Teams 中的 Team Coordinator；后续消息会使用新的 AgentSession，旧会话仍保留。`,
           )],
         },
       }
@@ -791,12 +798,12 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     const trimmed = body.trim()
     if (trimmed === '') {
-      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent <agent-id>` 或 `/agent new <agent-id>`。')] } }
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent new <agent-id>`。普通入口 Agent 切换请使用 `/connect <agent-id>`。')] } }
     }
     const newSession = trimmed === 'new' || trimmed.startsWith('new ')
     const agentId = (newSession ? trimmed.slice('new'.length) : trimmed).trim()
     if (agentId === '') {
-      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent <agent-id>` 或 `/agent new <agent-id>`。')] } }
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent new <agent-id>`。普通入口 Agent 切换请使用 `/connect <agent-id>`。')] } }
     }
     try {
       const switched = await this.deps.switchConversationAgent(command, { agentId, newSession })

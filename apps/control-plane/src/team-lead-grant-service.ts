@@ -51,6 +51,23 @@ export function teamLeadGrantView(grant: TeamLeadGrant): TeamLeadGrantView {
   }
 }
 
+function assertCoordinatorCapable(agent: AgentInstanceView, agentId: string): void {
+  if (agent.capabilityProfile !== undefined) {
+    if (!agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools !== 'full') {
+      throw new TopicManagementError(
+        'conflict',
+        `agent ${agentId} is not coordinator-capable (requires canCoordinate=true and teamTools=full)`,
+      )
+    }
+    return
+  }
+  // Compatibility for pre-profile registries: only the legacy secretary role
+  // may act as coordinator. New sandbox Agents always carry a capability profile.
+  if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
+    throw new TopicManagementError('conflict', `legacy agent ${agentId} must have role secretary to coordinate`)
+  }
+}
+
 export class TeamLeadGrantService {
   constructor(private readonly deps: TeamLeadGrantServiceDeps) {}
 
@@ -69,6 +86,7 @@ export class TeamLeadGrantService {
     const agent = await this.deps.getAgent(leaderAgentId)
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${leaderAgentId}`)
     if (!agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${leaderAgentId}`)
+    assertCoordinatorCapable(agent, leaderAgentId)
 
     const scope = this.normalizeScope(input.scope)
     if (scope.kind === 'team') {
@@ -79,6 +97,13 @@ export class TeamLeadGrantService {
       const members = await this.deps.groups.listMembers(scope.teamGroupId)
       if (!members.some(member => member.enabled && member.agentId === leaderAgentId)) {
         throw new TopicManagementError('conflict', `agent ${leaderAgentId} is not an enabled member of team ${scope.teamGroupId}`)
+      }
+      const current = await this.activeTeamLead(scope.teamGroupId)
+      if (current !== undefined) {
+        throw new TopicManagementError(
+          'conflict',
+          `team ${scope.teamGroupId} already has an active coordinator: ${current.leaderAgentId}. Revoke it before assigning another.`,
+        )
       }
     } else if (scope.kind === 'task') {
       const task = await this.deps.tasks.get(scope.rootTaskId)
