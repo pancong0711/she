@@ -48,3 +48,19 @@ pnpm test                         ✓ 179 files / 860 tests
 notices:check                     ✓
 release hygiene                   ✓
 ```
+
+## 产物校验值
+
+```text
+sha256 core:      44ffecc887f557edccf4d25dd5f3098e68ec7e1b5a9770f8a322390620cd2f7c
+bytes core:       355070
+
+sha256 companion: 5f9f109a46f9858f81dbaa47e202ad6ae1561ee379f24ee26f286cce5e224280
+bytes companion:  1738124
+
+sha256 launcher:  ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef
+bytes launcher:   36006
+
+buildId:          20261214171257
+source commit:    1f712755fb43644770ab8960b05c9f6cf02fca75
+```
