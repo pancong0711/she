@@ -72,3 +72,19 @@ release hygiene                   ✓
 - User Connector 可直接绑定 worker 策略 Agent；
 - 若 Worker 需要 shell/bash 审批，Coordinator 仍需具备有效 ApprovalGrant 和 Team 审批工具；
 - Owner 推送目前先落在 Team 消息/审计，跨 Connector OwnerNotice 推送为后续增强。
+
+## 产物校验值
+
+```text
+sha256 core:      cb655c4d598a3684f98dc0a2391dcd8426a7f0737da441d66712c6b2cba100c8
+bytes core:       355029
+
+sha256 companion: 0094eb9a7a1b5369b99f84d9d9790a7d2d1f8bd784b384ae95d6c771696d73ce
+bytes companion:  1738590
+
+sha256 launcher:  ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef
+bytes launcher:   36006
+
+buildId:          20261214145641
+source commit:    37ff277bb48a453b6794efed06c19e8a8ebc6aa0
+```
