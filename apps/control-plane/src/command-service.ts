@@ -31,6 +31,8 @@ export interface GatewayMessageRoute {
   readonly agentSessionId?: string
   readonly workspaceKey?: string
   readonly routeId?: string
+  /** Principal-scoped Topic/conversation key. Absent means the platform id. */
+  readonly conversationKey?: string
   /** Resolved owner/user principal for command and message authorization. */
   readonly access?: GatewayAccessContext
 }
@@ -316,6 +318,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       ? {}
       : await this.deps.resolveCommandRoute(command)
     const access = route.access
+    const conversationKey = route.conversationKey ?? command.conversation.id
     const args = parseSheCommand(command.rawCommand)
     if (args === undefined) {
       return {
@@ -325,8 +328,8 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
     }
     if (args === '' || args === 'help' || args === '?') return this.help(command.requestId, renderId)
-    if (args === 'list') return this.list(command, renderId, access)
-    if (args === 'stop') return this.stopLatest(command, renderId, access)
+    if (args === 'list') return this.list(command, renderId, access, conversationKey)
+    if (args === 'stop') return this.stopLatest(command, renderId, access, conversationKey)
     if (args.startsWith('status ')) return this.status(command.requestId, renderId, args.slice('status '.length).trim(), access)
     if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length), route)
     if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim(), access)
@@ -389,7 +392,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
     }
     const result = await this.deps.commands.submit({
-      conversationKey: message.conversation.id,
+      conversationKey: route.conversationKey ?? message.conversation.id,
       workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
       request: message.text,
       ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
@@ -593,8 +596,8 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private async list(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined): Promise<GatewayCommandResult> {
-    const tasks = (await this.deps.commands.listTasks(command.conversation.id))
+  private async list(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, conversationKey: string): Promise<GatewayCommandResult> {
+    const tasks = (await this.deps.commands.listTasks(conversationKey))
       .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
     const card: CardRenderIntent = {
       kind: 'card',
@@ -642,8 +645,8 @@ export class SheCommandService implements ControlPlaneHandlers {
     return { accepted: true, requestId, commandResult: { renderIntents: [card] } }
   }
 
-  private async stopLatest(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined): Promise<GatewayCommandResult> {
-    const tasks = (await this.deps.commands.listTasks(command.conversation.id))
+  private async stopLatest(command: GatewayCommandInvocation, renderId: string, access: GatewayAccessContext | undefined, conversationKey: string): Promise<GatewayCommandResult> {
+    const tasks = (await this.deps.commands.listTasks(conversationKey))
       .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
     const active = [...tasks]
       .sort((left, right) => right.seq - left.seq)
@@ -675,7 +678,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     try {
       const submitted = this.deps.submitCommand === undefined
         ? await this.deps.commands.submit({
-            conversationKey: command.conversation.id,
+            conversationKey: route.conversationKey ?? command.conversation.id,
             workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
             request: requestText,
             ...(route.agentId === undefined ? {} : { agentId: route.agentId }),

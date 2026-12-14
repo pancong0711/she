@@ -46,7 +46,6 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
   if (!Array.isArray(record.connectors)) throw new Error('connector registry connectors must be an array')
   const seen = new Set<string>()
   const seenGroupIds = new Set<string>()
-  const seenOwnerConnectors: string[] = []
   const seenStatusEndpoints = new Set<string>()
   const seenEnvFiles = new Set<string>()
   const connectors = record.connectors.map((item, index) => {
@@ -66,16 +65,55 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
     }
     const ownerActorId = optionalText(row.ownerActorId, `connectors[${String(index)}].ownerActorId`, 300)
     const ownerPlatformUserId = optionalText(row.ownerPlatformUserId, `connectors[${String(index)}].ownerPlatformUserId`, 300)
-    if (ownerPlatformUserId !== undefined) {
-      seenOwnerConnectors.push(id)
-      if (seenOwnerConnectors.length > 1) {
-        throw new Error(`only one connector may declare ownerPlatformUserId: ${seenOwnerConnectors.join(', ')}`)
-      }
-    }
+    const accessRole: ConnectorInstanceView['accessRole'] = row.accessRole === undefined
+      ? undefined
+      : row.accessRole === 'owner' || row.accessRole === 'user'
+        ? row.accessRole
+        : (() => { throw new Error(`connectors[${String(index)}].accessRole is invalid`) })()
+    const accessMode: ConnectorInstanceView['accessMode'] = row.accessMode === undefined
+      ? undefined
+      : row.accessMode === 'owner-only' || row.accessMode === 'allowlist' || row.accessMode === 'open' || row.accessMode === 'legacy-grant'
+        ? row.accessMode
+        : (() => { throw new Error(`connectors[${String(index)}].accessMode is invalid`) })()
     if (row.allowUserAccess !== undefined && typeof row.allowUserAccess !== 'boolean') {
       throw new Error(`connectors[${String(index)}].allowUserAccess must be a boolean`)
     }
     const allowUserAccess = row.allowUserAccess === true
+    if (row.allowedPlatformUserIds !== undefined && !Array.isArray(row.allowedPlatformUserIds)) {
+      throw new Error(`connectors[${String(index)}].allowedPlatformUserIds must be a string array`)
+    }
+    const allowedPlatformUserIds = [...new Set((row.allowedPlatformUserIds ?? []).map(value =>
+      text(value, `connectors[${String(index)}].allowedPlatformUserIds[]`, 300),
+    ))]
+    if (allowedPlatformUserIds.length > 100) {
+      throw new Error(`connectors[${String(index)}].allowedPlatformUserIds has too many entries`)
+    }
+    if (accessRole === 'owner') {
+      if (ownerPlatformUserId === undefined) {
+        throw new Error(`connectors[${String(index)}].ownerPlatformUserId is required for owner connectors`)
+      }
+      if (accessMode !== undefined && accessMode !== 'owner-only') {
+        throw new Error(`connectors[${String(index)}].owner connectors only support accessMode owner-only`)
+      }
+      if (allowedPlatformUserIds.length > 0) {
+        throw new Error(`connectors[${String(index)}].owner connectors must not define allowedPlatformUserIds`)
+      }
+    } else if (accessRole === 'user') {
+      if (ownerPlatformUserId !== undefined) {
+        throw new Error(`connectors[${String(index)}].user connectors must not define ownerPlatformUserId`)
+      }
+      if (accessMode !== 'allowlist' && accessMode !== 'open') {
+        throw new Error(`connectors[${String(index)}].user connectors require accessMode allowlist or open`)
+      }
+      if (accessMode === 'allowlist' && allowedPlatformUserIds.length === 0) {
+        throw new Error(`connectors[${String(index)}].allowedPlatformUserIds is required for allowlist mode`)
+      }
+      if (accessMode === 'open' && allowedPlatformUserIds.length > 0) {
+        throw new Error(`connectors[${String(index)}].open mode must not define allowedPlatformUserIds`)
+      }
+    } else if (accessMode !== undefined && accessMode !== 'legacy-grant') {
+      throw new Error(`connectors[${String(index)}].accessMode requires accessRole unless it is legacy-grant`)
+    }
     if (!Array.isArray(row.capabilities) || row.capabilities.some(capability => typeof capability !== 'string')) {
       throw new Error(`connectors[${String(index)}].capabilities must be a string array`)
     }
@@ -114,6 +152,9 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       ...(agentId === undefined ? {} : { agentId }),
       ...(ownerActorId === undefined ? {} : { ownerActorId }),
       ...(ownerPlatformUserId === undefined ? {} : { ownerPlatformUserId }),
+      ...(accessRole === undefined ? {} : { accessRole }),
+      ...(accessMode === undefined ? {} : { accessMode }),
+      ...(allowedPlatformUserIds.length === 0 ? {} : { allowedPlatformUserIds }),
       ...(allowUserAccess ? { allowUserAccess: true } : {}),
       ...(statusEndpoint === undefined ? {} : { statusEndpoint }),
       ...(processMode === undefined ? {} : { processMode }),

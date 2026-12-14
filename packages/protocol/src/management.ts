@@ -322,6 +322,9 @@ export interface CommunicationMessageDetailView extends CommunicationMessageView
   readonly payload: CommunicationPayloadView
 }
 
+export type ConnectorAccessRoleView = 'owner' | 'user'
+export type ConnectorAccessModeView = 'owner-only' | 'allowlist' | 'open' | 'legacy-grant'
+
 export interface ConnectorInstanceView {
   readonly id: string
   readonly channel: string
@@ -340,7 +343,17 @@ export interface ConnectorInstanceView {
    * Bot credentials prove connector control, not the inbound sender's role.
    */
   readonly ownerPlatformUserId?: string
-  /** Allow non-owner actors on this bot when a UserAgentGrant covers them. */
+  /**
+   * Simplified connector profile. Owner connectors are owner-only and route to
+   * a coordinator Agent; user connectors route allowlisted/open users to a
+   * direct leaf Agent.
+   */
+  readonly accessRole?: ConnectorAccessRoleView
+  /** Access policy for user connectors. `legacy-grant` is read-only compatibility. */
+  readonly accessMode?: ConnectorAccessModeView
+  /** Platform user IDs allowed when accessMode is `allowlist`. */
+  readonly allowedPlatformUserIds?: readonly string[]
+  /** Legacy shared-bot switch used only by accessMode `legacy-grant`. */
   readonly allowUserAccess?: boolean
   /** Optional external actor allowed to manage this connector's group. */
   readonly ownerActorId?: string

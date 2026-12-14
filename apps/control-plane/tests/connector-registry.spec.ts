@@ -45,34 +45,75 @@ describe('connector registry', () => {
   })
 
 
-  it('parses owner identity and enforces shared-bot access constraints', () => {
+  it('parses simplified owner/user connector profiles without a global owner limit', () => {
     const parsed = parseConnectorRegistry({
       schema: 1,
       connectors: [{
         id: 'feishu-owner',
         channel: 'feishu',
         label: 'Owner bot',
-        agentId: 'sandbox:owner:dsh',
+        defaultAgentId: 'sandbox:owner:dsh',
         ownerPlatformUserId: 'ou_owner',
-        allowUserAccess: true,
+        accessRole: 'owner',
+        accessMode: 'owner-only',
         capabilities: [],
       }],
     })
     expect(parsed.connectors[0]).toMatchObject({
       ownerPlatformUserId: 'ou_owner',
-      allowUserAccess: true,
+      accessRole: 'owner',
+      accessMode: 'owner-only',
     })
     expect(parseConnectorRegistry({
-      schema: 1,
-      connectors: [{ id: 'user-only', channel: 'feishu', label: 'A', allowUserAccess: true, capabilities: [] }],
-    }).connectors[0]).toMatchObject({ allowUserAccess: true })
-    expect(() => parseConnectorRegistry({
       schema: 1,
       connectors: [
         { id: 'one', channel: 'feishu', label: 'A', ownerPlatformUserId: 'ou_owner', capabilities: [] },
         { id: 'two', channel: 'dingtalk', label: 'B', ownerPlatformUserId: 'staff_owner', capabilities: [] },
       ],
-    })).toThrow(/only one connector/)
+    }).connectors).toHaveLength(2)
+    expect(parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'feishu-users',
+        channel: 'feishu',
+        label: 'Users',
+        accessRole: 'user',
+        accessMode: 'allowlist',
+        allowedPlatformUserIds: ['ou_a', 'ou_b', 'ou_a'],
+        capabilities: [],
+      }],
+    }).connectors[0]).toMatchObject({
+      accessRole: 'user',
+      accessMode: 'allowlist',
+      allowedPlatformUserIds: ['ou_a', 'ou_b'],
+    })
+    expect(parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'legacy',
+        channel: 'feishu',
+        label: 'Legacy',
+        ownerPlatformUserId: 'ou_owner',
+        allowUserAccess: true,
+        accessMode: 'legacy-grant',
+        capabilities: [],
+      }],
+    }).connectors[0]).toMatchObject({ allowUserAccess: true, accessMode: 'legacy-grant' })
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{ id: 'user', channel: 'feishu', label: 'A', accessRole: 'user', accessMode: 'allowlist', capabilities: [] }],
+    })).toThrow(/allowedPlatformUserIds/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{ id: 'owner', channel: 'feishu', label: 'A', accessRole: 'owner', capabilities: [] }],
+    })).toThrow(/ownerPlatformUserId/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'user', channel: 'feishu', label: 'A', accessRole: 'user', accessMode: 'open',
+        ownerPlatformUserId: 'ou_owner', capabilities: [],
+      }],
+    })).toThrow(/must not define ownerPlatformUserId/)
   })
 
   it('rejects duplicate ids, non-loopback status endpoints and arbitrary process modes', () => {

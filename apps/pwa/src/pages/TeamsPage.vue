@@ -787,7 +787,7 @@ onMounted(async () => {
           <article v-if="teamTab === 'capabilities'" class="card">
             <div class="team-head">
               <div>
-                <h3>成员能力矩阵</h3>
+                <h3>Team 能力矩阵</h3>
                 <p class="muted small-note">能力来自 runtime 探测，只读展示。dsh-web 不能成为 team coordinator。</p>
               </div>
               <button class="secondary" :disabled="loading" @click="refreshSelected">刷新能力</button>

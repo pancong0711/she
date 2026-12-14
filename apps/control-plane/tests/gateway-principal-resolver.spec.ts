@@ -88,4 +88,59 @@ describe('GatewayPrincipalResolver', () => {
     await expect(resolver.resolve({ connectorId: 'feishu-owner', actorId: 'user-open-id' }))
       .rejects.toMatchObject({ code: 'conflict' })
   })
+
+  it('rejects non-owner users on a strict owner connector even if a legacy grant exists', async () => {
+    const resolver = setup({
+      connector: connector({ accessRole: 'owner', accessMode: 'owner-only', allowUserAccess: true }),
+      userGrant: { agentId: 'agent-worker', grantId: 'grant-1' },
+    })
+    await expect(resolver.resolve({ connectorId: 'feishu-owner', actorId: 'user-open-id' }))
+      .rejects.toMatchObject({ code: 'forbidden', message: expect.stringMatching(/仅允许 owner/) })
+  })
+
+  it('allows an allowlisted user connector without a UserAgentGrant', async () => {
+    const resolver = setup({
+      connector: connector({
+        accessRole: 'user',
+        accessMode: 'allowlist',
+        allowedPlatformUserIds: ['user-open-id'],
+        ownerPlatformUserId: undefined,
+        allowUserAccess: undefined,
+      }),
+    })
+    await expect(resolver.resolve({ connectorId: 'feishu-owner', actorId: 'user-open-id' })).resolves.toEqual({
+      kind: 'user',
+      principalId: 'user-open-id',
+      connectorId: 'feishu-owner',
+      boundAgentId: 'agent-worker',
+    })
+    await expect(resolver.resolve({ connectorId: 'feishu-owner', actorId: 'stranger' }))
+      .rejects.toMatchObject({ code: 'forbidden', message: expect.stringMatching(/访问名单/) })
+  })
+
+  it('allows explicit open user connectors and rejects coordinator agents', async () => {
+    const resolver = setup({
+      connector: connector({
+        accessRole: 'user',
+        accessMode: 'open',
+        ownerPlatformUserId: undefined,
+        allowUserAccess: undefined,
+      }),
+    })
+    await expect(resolver.resolve({ connectorId: 'feishu-owner', actorId: 'any-user' })).resolves.toMatchObject({
+      kind: 'user',
+      boundAgentId: 'agent-worker',
+    })
+    const bad = setup({
+      connector: connector({
+        accessRole: 'user',
+        accessMode: 'open',
+        defaultAgentId: 'agent-coordinator',
+        ownerPlatformUserId: undefined,
+        allowUserAccess: undefined,
+      }),
+    })
+    await expect(bad.resolve({ connectorId: 'feishu-owner', actorId: 'any-user' }))
+      .rejects.toMatchObject({ code: 'conflict' })
+  })
 })

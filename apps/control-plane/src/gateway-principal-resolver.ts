@@ -33,12 +33,51 @@ export class GatewayPrincipalResolver {
     if (connector === undefined) throw new TopicManagementError('not_found', `connector not found: ${connectorId}`)
     if (!connector.enabled) throw new TopicManagementError('conflict', `connector is disabled: ${connectorId}`)
 
-    // Bot credentials do not establish a human role. The explicitly configured
-    // owner platform id is the only path to owner gateway privileges.
+    // Simplified connector profiles are explicit and fail closed. Bot
+    // credentials prove channel control, not the inbound sender's role.
+    if (connector.accessRole === 'owner') {
+      if (connector.ownerPlatformUserId === undefined || connector.ownerPlatformUserId.trim() === '') {
+        throw new TopicManagementError('conflict', `owner connector ${connectorId} has no ownerPlatformUserId`)
+      }
+      if (connector.ownerPlatformUserId === actorId) {
+        return { kind: 'owner', principalId: actorId, connectorId }
+      }
+      throw new TopicManagementError(
+        'forbidden',
+        `当前平台用户 ${actorId} 不是 Connector ${connectorId} 的 owner；此 Connector 仅允许 owner 使用。`,
+      )
+    }
+
+    if (connector.accessRole === 'user') {
+      if (connector.accessMode === 'allowlist') {
+        const allowed = connector.allowedPlatformUserIds ?? []
+        if (!allowed.includes(actorId)) {
+          throw new TopicManagementError(
+            'forbidden',
+            `当前平台用户 ${actorId} 不在 Connector ${connectorId} 的用户访问名单中。`,
+          )
+        }
+      } else if (connector.accessMode !== 'open') {
+        throw new TopicManagementError('conflict', `user connector ${connectorId} has no valid accessMode`)
+      }
+      const agentId = connector.defaultAgentId?.trim() || connector.agentId?.trim() || ''
+      if (agentId === '') {
+        throw new TopicManagementError('conflict', `user connector ${connectorId} has no default Agent`)
+      }
+      await this.assertUserAgent(agentId)
+      return {
+        kind: 'user',
+        principalId: actorId,
+        connectorId,
+        boundAgentId: agentId,
+      }
+    }
+
+    // Legacy shared-bot compatibility: owner id plus UserAgentGrant for other
+    // actors. New UI writes accessRole/accessMode instead.
     if (connector.ownerPlatformUserId !== undefined && connector.ownerPlatformUserId === actorId) {
       return { kind: 'owner', principalId: actorId, connectorId }
     }
-
     if (connector.allowUserAccess !== true) {
       throw new TopicManagementError('forbidden', `actor ${actorId} is not the owner of connector ${connectorId} and user access is disabled`)
     }
@@ -46,24 +85,32 @@ export class GatewayPrincipalResolver {
     if (grant === undefined) {
       throw new TopicManagementError('forbidden', `no active UserAgentGrant for actor ${actorId} on connector ${connectorId}`)
     }
-    const agent = await this.deps.getAgent(grant.agentId)
-    if (agent === undefined || !agent.enabled) {
-      throw new TopicManagementError('conflict', `user-bound Agent is unavailable: ${grant.agentId}`)
-    }
-    if (agent.capabilityProfile !== undefined) {
-      if (!agent.capabilityProfile.canBeEntry) {
-        throw new TopicManagementError('conflict', `user-bound Agent is not entry-capable: ${grant.agentId}`)
-      }
-      if (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools !== 'none') {
-        throw new TopicManagementError('conflict', `user-bound Agent has team coordination capability: ${grant.agentId}`)
-      }
-    }
+    await this.assertUserAgent(grant.agentId)
     return {
       kind: 'user',
       principalId: actorId,
       connectorId,
       boundAgentId: grant.agentId,
       grantId: grant.grantId,
+    }
+  }
+
+  private async assertUserAgent(agentId: string): Promise<void> {
+    const agent = await this.deps.getAgent(agentId)
+    if (agent === undefined || !agent.enabled) {
+      throw new TopicManagementError('conflict', `user-bound Agent is unavailable: ${agentId}`)
+    }
+    if (agent.capabilityProfile !== undefined) {
+      if (!agent.capabilityProfile.canBeEntry) {
+        throw new TopicManagementError('conflict', `user-bound Agent is not entry-capable: ${agentId}`)
+      }
+      if (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools !== 'none') {
+        throw new TopicManagementError('conflict', `user-bound Agent has team coordination capability: ${agentId}`)
+      }
+      return
+    }
+    if (agent.agentRole !== undefined && agent.agentRole !== 'worker') {
+      throw new TopicManagementError('conflict', `user-bound Agent must be a Worker Agent: ${agentId}`)
     }
   }
 }

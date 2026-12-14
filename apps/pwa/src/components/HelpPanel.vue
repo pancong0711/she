@@ -49,11 +49,12 @@ defineProps<{
         <code>ownerPlatformUserId</code> 对应的平台用户。
       </p>
       <ul>
-        <li>Owner：PWA 管理面默认身份；也可通过 Gateway 与 Agent 对话，但不自动获得 PWA 管理 API 权限。</li>
-        <li>User：Connector 入站消息中的其他平台用户；必须存在有效 UserAgentGrant，默认只能 direct 连接一个 leaf worker Agent。</li>
-        <li>User 不能切换 Agent、不能查看整个 TeamGroup、不能向其他 Agent 分发任务。</li>
-        <li>Owner 通过 Gateway 可以使用 <code>/connect</code> 列出可选 Agent，并用 <code>/connect &lt;agent-id&gt;</code> 选择目标；新消息使用新的 AgentSession，旧会话保留。</li>
-        <li>Owner 与 User 的关联配置在对应 Connector 卡片内，不单独设 Owner/User 角色页。</li>
+        <li>Owner Connector：只服务一个 owner，默认绑定 Coordinator Agent；其他平台用户会被拒绝。</li>
+        <li>User Connector：服务固定访问名单或显式 open 的 user，默认绑定无 Team 工具的 Direct Worker Agent。</li>
+        <li>Owner 与 user 不应混在同一个 Bot 上；如果必须保留旧版共享模式，可在 Connector 高级项中看到 UserAgentGrant 兼容提示。</li>
+        <li>User 不能切换 Agent、不能查看整个 Team、不能切换模型、不能向其他 Agent 分发任务。</li>
+        <li>Owner 通过 Gateway 可以使用 <code>/connect</code> 选择目标；新消息使用新的 AgentSession，旧会话保留。</li>
+        <li>普通小团队无需手工创建会话路由；只有需要按具体平台会话固定 Agent 时才使用“高级：会话入口路由”。</li>
       </ul>
     </article>
 
@@ -216,7 +217,7 @@ defineProps<{
           <tr><td>Sandboxes</td><td>sandbox 创建、Agent recipe、资源、状态、执行命令、迁移与生命周期。</td></tr>
           <tr><td>Workspaces</td><td>叶子目录授权注册表；记录 read-only/read-write 意图，拒绝 root/home/系统路径；实际挂载由 broker 二次校验。</td></tr>
           <tr><td>Model Access</td><td>宿主 API key、Provider Route、model-proxy capability 与模型目录。</td></tr>
-          <tr><td>Gateway</td><td>Connector 渠道配置、默认 Entry Agent、Owner platform user ID、user access、UserAgentGrant、ConversationRoute 与进程状态。</td></tr>
+          <tr><td>Gateway</td><td>Connector 渠道配置、Owner/User Connector 类型、访问名单、默认 Coordinator/Worker Agent、高级会话入口路由与进程状态。</td></tr>
           <tr><td>Install &amp; Doctor</td><td>companion/core/broker 状态、环境检查、安装、更新与回滚。</td></tr>
           <tr><td>Packages</td><td>Companion/Core/Node/pnpm/git/bash/curl/tar/SHA-256/Docker/OpenCode 依赖清单；显示用途、缺失影响、可复制安装方法和官方文档链接。</td></tr>
           <tr><td>Agent Migration</td><td>发现本机 AI agent，dry-run 规划并迁移到 sandbox；只读凭据目录挂载，原进程不动。</td></tr>

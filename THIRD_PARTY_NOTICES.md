@@ -9,7 +9,7 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 - 为发布、镜像构建和再分发提供可追溯的许可证与来源清单。
 
 > 本文件由 `scripts/generate-third-party-notices.mjs` 基于本地 `package.json`、`pnpm-lock.yaml` 和已安装包元数据生成。
-> 生成日期：2026-12-13。
+> 生成日期：2026-12-14。
 > 作者字段优先使用包元数据中的 `author` / `maintainers`；两者都缺失时回退到源码仓库 owner，并明确标注。
 > 这是工程归因清单，不构成法律意见。发布前仍应对许可证义务做最终法务确认。
 

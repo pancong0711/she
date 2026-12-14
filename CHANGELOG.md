@@ -1,3 +1,29 @@
+## 0.8.21-dev.1 (2026-12-14)
+
+**Connector 访问模型简化、Owner/User 分层与术语统一**
+
+### Changed
+
+- Connector 增加 `accessRole` / `accessMode` / `allowedPlatformUserIds`：
+  - Owner Connector：`owner-only`，固定绑定 Coordinator Agent；
+  - User Connector：`allowlist` 或显式 `open`，固定绑定无 Team 工具的 Direct Worker Agent；
+  - 旧版 `ownerPlatformUserId + allowUserAccess` 保留 `legacy-grant` 兼容路径。
+- PWA Gateway 普通界面移除 UserAgentGrant 创建入口，改为 Connector 类型、访问名单和默认 Agent 配置；
+- Conversation Entry Route 降级为“高级：会话入口路由（可选）”，普通场景不再要求填写 conversationId；
+- user 会话 Topic/Session key 加入 `connector + platform user + conversation`，避免多个 user 共用同一平台会话时上下文串台；
+- 用户可见术语统一为 Team / Owner / User / Coordinator Agent / Worker Agent；
+- 移除“全局只能有一个 Connector 声明 ownerPlatformUserId”的限制，允许同一 owner 使用多个项目 Bot；
+- 新增任务单 `docs/20261214-任务-Connector访问模型简化与术语统一.md`。
+
+### Verification
+
+```text
+pnpm typecheck                    ✓
+pnpm test                         ✓ 179 files / 855 tests
+notices:check                     ✓
+release hygiene                   ✓
+```
+
 ## 0.8.20-dev.1 (2026-12-13)
 
 **全功能 dev 基线整合：能力矩阵、Entry Route、UserAgentGrant、Group 备份与 ACP runtime**

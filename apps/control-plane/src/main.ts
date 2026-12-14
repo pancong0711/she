@@ -48,6 +48,7 @@ import { ConversationEntryRouteService } from './conversation-entry-route-servic
 import { TeamAuthorizationQueryService } from './team-authorization-query-service.js'
 import { UserAgentGrantService } from './user-agent-grant-service.js'
 import { GatewayPrincipalResolver } from './gateway-principal-resolver.js'
+import { connectorConversationKey } from './connector-access.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
 import { CoordinationService } from './coordination-service.js'
@@ -1013,9 +1014,12 @@ async function main(): Promise<void> {
         throw new TopicManagementError('conflict', `conversation entry Agent is no longer coordinator-capable: ${agentId}`)
       }
     }
-    // The legacy active-route table still tracks the preferred AgentSession per
-    // conversation. Reuse it only when it agrees with the entry Agent.
-    const activeRoute = await conversationRouteService.get(connectorId, conversationId)
+    // Legacy active routes are owner-scoped. User connectors get a fresh
+    // principal-scoped Topic so two humans sharing a platform chat cannot leak
+    // context into each other.
+    const activeRoute = access.kind === 'owner'
+      ? await conversationRouteService.get(connectorId, conversationId)
+      : undefined
     const agentSessionId = activeRoute !== undefined && activeRoute.activeAgentId === agentId
       ? activeRoute.activeAgentSessionId
       : undefined
@@ -1023,6 +1027,7 @@ async function main(): Promise<void> {
       agentId,
       connectorId,
       ...(agentSessionId === undefined ? {} : { agentSessionId }),
+      conversationKey: connectorConversationKey({ connectorId, conversationId, access }),
       routeId: entryRoute === undefined ? `connector:${connectorId}` : `conversation-entry-route:${entryRoute.id}`,
       access,
     }
@@ -1047,11 +1052,32 @@ async function main(): Promise<void> {
         if (!agent.capabilityProfile.canBeEntry) {
           throw new TopicManagementError('conflict', `connector ${connector.id} target Agent cannot be a conversation entry: ${agentId}`)
         }
+        if (connector.accessRole === 'owner' && !agent.capabilityProfile.canCoordinate) {
+          throw new TopicManagementError('conflict', `owner connector ${connector.id} requires a Coordinator Agent: ${agentId}`)
+        }
+        if (connector.accessRole === 'user'
+          && (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools !== 'none')) {
+          throw new TopicManagementError('conflict', `user connector ${connector.id} requires a direct Worker Agent without Team tools: ${agentId}`)
+        }
+      } else if (connector.accessRole === 'owner') {
+        if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
+          throw new TopicManagementError('conflict', `owner connector ${connector.id} must bind a Coordinator Agent, not ${agent.agentRole}: ${agentId}`)
+        }
+      } else if (connector.accessRole === 'user') {
+        if (agent.agentRole !== undefined && agent.agentRole !== 'worker') {
+          throw new TopicManagementError('conflict', `user connector ${connector.id} must bind a Worker Agent, not ${agent.agentRole}: ${agentId}`)
+        }
       } else if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
-        throw new TopicManagementError('conflict', `connector ${connector.id} must bind a Secretary Agent, not ${agent.agentRole}: ${agentId}`)
+        throw new TopicManagementError('conflict', `legacy connector ${connector.id} must bind a Secretary Agent, not ${agent.agentRole}: ${agentId}`)
       }
       if (!agent.capabilities.includes('agent.prompt')) {
         throw new TopicManagementError('conflict', `connector ${connector.id} default Agent lacks agent.prompt: ${agentId}`)
+      }
+      if (connector.accessRole === 'owner' && (connector.ownerPlatformUserId?.trim() ?? '') === '') {
+        throw new TopicManagementError('conflict', `owner connector ${connector.id} requires ownerPlatformUserId`)
+      }
+      if (connector.accessRole === 'user' && connector.ownerPlatformUserId !== undefined) {
+        throw new TopicManagementError('conflict', `user connector ${connector.id} must not define ownerPlatformUserId`)
       }
       if (connector.groupId !== undefined && connector.groupId.trim() !== '') {
         const groupId = connector.groupId.trim()
@@ -1464,6 +1490,8 @@ async function main(): Promise<void> {
     },
     rememberCommandTask: async (command, result) => {
       if (result.agentId === undefined || result.agentId.trim() === '') return
+      const bound = await resolveBoundConnectorRoute(command)
+      if (bound !== undefined && 'access' in bound && bound.access.kind === 'user') return
       const connectorId = command.connectorId?.trim() || undefined
       const previous = await conversationRouteService.get(connectorId, command.conversation.id)
       await conversationRouteService.remember({
@@ -1479,7 +1507,7 @@ async function main(): Promise<void> {
     },
     submitMessage: async (message, route) => {
       const submitted = await taskSubmission.submit({
-        conversationKey: message.conversation.id,
+        conversationKey: route.conversationKey ?? message.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
         request: message.text,
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
@@ -1488,7 +1516,7 @@ async function main(): Promise<void> {
         ...(message.attachments === undefined || message.attachments.length === 0 ? {} : { attachments: message.attachments }),
         ...(message.idempotencyKey === undefined ? {} : { idempotencyKey: message.idempotencyKey }),
       })
-      if (route.agentId !== undefined && route.agentId.trim() !== '') {
+      if (route.agentId !== undefined && route.agentId.trim() !== '' && (!('access' in route) || route.access?.kind !== 'user')) {
         await conversationRouteService.remember({
           ...(message.connectorId === undefined || message.connectorId.trim() === ''
             ? {}
@@ -1508,7 +1536,7 @@ async function main(): Promise<void> {
     },
     submitCommand: async (command, route, request) => {
       const submitted = await taskSubmission.submit({
-        conversationKey: command.conversation.id,
+        conversationKey: route.conversationKey ?? command.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
         request,
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
@@ -1759,9 +1787,28 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     isOwnerPrincipal,
     isAgentExclusive: (agentId, connectorId) => userAgentGrantService.isAgentExclusive(agentId, connectorId),
-    authorizeUserAgent: async input => isOwnerPrincipal(input.connectorId, input.principalId)
-      ? { allowed: true, reason: 'owner connector principal' }
-      : await userAgentGrantService.authorize(input),
+    authorizeUserAgent: async input => {
+      const connector = connectorRegistry.connectors.find(item => item.id === input.connectorId)
+      if (connector === undefined) return { allowed: false, reason: 'connector not found' }
+      if (connector.accessRole === 'owner') {
+        return connector.ownerPlatformUserId === input.principalId
+          ? { allowed: true, reason: 'owner connector principal' }
+          : { allowed: false, reason: 'owner connector only accepts the configured owner principal' }
+      }
+      if (connector.accessRole === 'user') {
+        if (input.mode !== 'direct') return { allowed: false, reason: 'user connector routes must be direct' }
+        const agentId = connector.defaultAgentId?.trim() || connector.agentId?.trim() || ''
+        if (input.agentId !== agentId) return { allowed: false, reason: 'user connector route must target its default Direct Worker Agent' }
+        if (connector.accessMode === 'open') return { allowed: true, reason: 'open user connector' }
+        if (connector.accessMode === 'allowlist' && (connector.allowedPlatformUserIds ?? []).includes(input.principalId)) {
+          return { allowed: true, reason: 'platform user is in the connector access list' }
+        }
+        return { allowed: false, reason: 'platform user is not allowed by this user connector' }
+      }
+      return isOwnerPrincipal(input.connectorId, input.principalId)
+        ? { allowed: true, reason: 'owner connector principal' }
+        : await userAgentGrantService.authorize(input)
+    },
     getTopic: async topicId => {
       const topic = await store.topics.get(topicId)
       return topic === undefined ? undefined : { id: topic.id, status: topic.status }

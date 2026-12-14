@@ -144,6 +144,8 @@
 | T8.15 | model-proxy capability TTL 与自动续期 | T5.3/T8.13 | [x] | 默认 30 天；start/health/repair/chat resolve 自动 reissue；token 原子替换；过期告警视图 |
 | T7.9 | Core bundle ESM/CJS runtime smoke gate | T7.4 | [x] | build:core 启动 control-plane+broker 并做 socket health；捕获 dynamic require 回归 |
 
+- 2026-12-14：实施 Connector 访问模型简化：Owner Connector（owner-only + Coordinator Agent）与 User Connector（allowlist/open + Direct Worker Agent）；普通 UI 移除 UserAgentGrant 创建入口，保留 legacy-grant 兼容；user 会话 key 加入 principal 隔离；新增任务单 `docs/20261214-任务-Connector访问模型简化与术语统一.md`。
+
 ## M9 真正 Flat Team 与动态 Agent 管理
 
 > 规划：`docs/20261209-规划-真正FlatTeam与动态Agent管理.md`
