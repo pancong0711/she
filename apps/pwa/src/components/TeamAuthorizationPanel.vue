@@ -8,6 +8,7 @@ import type {
   TaskExecutionGrantView,
   WorkerGrantView,
 } from '@she/protocol'
+import { hasEffectiveCoordinatorCapability } from '@she/protocol'
 import GrantExpiryBadge from './GrantExpiryBadge.vue'
 import GrantGroupSection from './GrantGroupSection.vue'
 import GrantSummaryCard from './GrantSummaryCard.vue'
@@ -55,7 +56,7 @@ const workerGrantExpiresHours = ref('24')
 const memberAgents = computed(() => props.members
   .map(member => props.agents.find(agent => agent.id === member.agentId))
   .filter((agent): agent is AgentInstanceView => agent !== undefined))
-const coordinatorCandidates = computed(() => memberAgents.value.filter(agent => agent.capabilityProfile?.canCoordinate === true))
+const coordinatorCandidates = computed(() => memberAgents.value.filter(agent => hasEffectiveCoordinatorCapability(agent.capabilityProfile)))
 const activeApprovalGrants = computed(() => approvalGrants.value.filter(grant => grant.revokedAt === undefined && grant.expiresAt > Date.now()))
 const activeExecutionGrants = computed(() => executionGrants.value.filter(grant => grant.revokedAt === undefined && grant.expiresAt > Date.now()))
 const activeWorkerGrants = computed(() => workerGrants.value.filter(grant => grant.enabled && (grant.expiresAt === undefined || grant.expiresAt > Date.now())))

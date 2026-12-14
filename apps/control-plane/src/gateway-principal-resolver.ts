@@ -1,9 +1,8 @@
 /** Resolve owner/user gateway principals from connector + platform actor identity. */
 
-import type { AgentInstanceView, ConnectorInstanceView } from '@she/protocol'
+import { hasEffectiveCoordinatorCapability, type AgentInstanceView, type ConnectorInstanceView } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
 import type { UserAgentGrantService } from './user-agent-grant-service.js'
-import { hasEffectiveCoordinatorCapability } from './agent-runtime/agent-capability-profile.js'
 
 export type GatewayPrincipalKind = 'owner' | 'user'
 

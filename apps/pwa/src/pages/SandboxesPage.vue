@@ -1489,7 +1489,7 @@ onBeforeUnmount(() => {
               <div class="sandbox-head">
                 <div>
                   <strong>{{ sandbox.name }}</strong>
-                  <small>{{ sandbox.agentId }} · {{ sandbox.agentRole ?? 'unassigned' }} · {{ sandbox.networkMode }} · team tools {{ sandbox.agentRuntime?.teamToolsPolicy ?? 'legacy coordinator' }}</small>
+                  <small>{{ sandbox.agentId }} · {{ sandbox.agentRole ?? 'unassigned' }} · {{ sandbox.networkMode }} · team policy {{ sandbox.agentRuntime?.teamToolsPolicy ?? 'legacy auto' }}（策略字段；有效能力见 Agent 矩阵）</small>
                   <small v-if="sandbox.agentRuntime" class="muted"><code>sandbox:{{ sandbox.name }}:{{ sandbox.agentRuntime.kind }}</code></small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>

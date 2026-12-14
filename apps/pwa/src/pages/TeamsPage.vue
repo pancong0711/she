@@ -17,6 +17,7 @@ import type {
   TeamLeadGrantView,
   TopicSummaryView,
 } from '@she/protocol'
+import { hasEffectiveCoordinatorCapability } from '@she/protocol'
 import {
   addAgentGroupMember,
   archiveAgentGroup,
@@ -128,7 +129,7 @@ const activeTeamLead = computed(() => teamLeadGrants.value.find(grant =>
 const senderIsCoordinator = computed(() => activeTeamLead.value?.leaderAgentId === senderAgentId.value)
 function coordinatorEligible(agent: AgentInstanceView): boolean {
   if (agent.capabilityProfile !== undefined) {
-    return agent.capabilityProfile.canCoordinate && agent.capabilityProfile.teamTools === 'full'
+    return hasEffectiveCoordinatorCapability(agent.capabilityProfile)
   }
   // Compatibility for pre-profile Agents: only legacy secretary role may coordinate.
   return agent.agentRole === undefined || agent.agentRole === 'secretary'

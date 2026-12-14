@@ -97,3 +97,30 @@ pnpm test                         ✓ 179 files / 865 tests
 **不是 dsh-web-service 不能作为 Worker。** 它可以作为 User Connector 的
 Direct Worker；它只是不能成为 Team Coordinator。此次修复纠正的是校验把
 “部署策略字段”误当成“有效协调能力”的问题。
+
+## 7. 第二轮审核补充
+
+继续检查所有使用 `canCoordinate` / `teamToolsPolicy` 的路径后，补充修正：
+
+1. 将 `hasEffectiveCoordinatorCapability()` 提升到 `@she/protocol`，
+   control-plane 与 PWA 共用同一个判断，避免前后端再次漂移；
+2. `ConversationEntryRouteService` 的 `team-coordinator` 校验也改为有效能力判断；
+3. owner entry route 的运行时复验同样使用有效能力；
+4. Teams / Conversation Route / TeamAuthorization 的 Coordinator 候选统一使用有效判断；
+5. Gateway User Connector 下拉现在直接显示：
+
+```text
+team tools none / direct only
+team tools readonly / direct only
+team tools full / coordinator-capable
+```
+
+6. Sandbox 卡片把原始 `teamToolsPolicy` 标记为“策略字段”，并提示有效能力以 Agent 矩阵为准，
+   避免把旧 dsh-web 的 legacy coordinator policy 误读成实际协调能力；
+7. 修正残留文案：
+
+- Owner Connector 不绑定 Coordinator Agent，而是绑定 Entry Agent；
+- User Connector 的 Worker 可以使用 none / worker readonly Team 工具；
+- `teamToolsPolicy=coordinator` 是部署意图字段，不等于有效协调能力。
+
+8. PWA 保存校验增加 legacy 无 profile Agent 的 `worker` 角色校验，与后端保持一致。

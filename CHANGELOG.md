@@ -1,3 +1,27 @@
+## 0.8.26-dev.1 (2026-12-15)
+
+**复核 User Connector 与 Coordinator 能力判断**
+
+### Changed
+
+- 将 `hasEffectiveCoordinatorCapability()` 提升到 `@she/protocol`，control-plane 与 PWA 共用；
+- Workspace 内剩余 `canCoordinate` / `teamToolsPolicy` 校验统一改为有效能力判断；
+- Conversation Entry Route 的 `team-coordinator` 模式与 owner entry route 运行时复验同步收敛；
+- Teams / Conversation Route / TeamAuthorization 的 Coordinator 候选统一使用有效能力；
+- Gateway User Connector 下拉显示 effective team tools 与 direct/coordinator 判定；
+- Sandbox 卡片将原始 `teamToolsPolicy` 明确标记为策略字段，避免误读为有效 Team 能力；
+- 修正残留的 Owner/Coordinator、User Worker Team 工具文案；
+- 增加 legacy Agent worker 角色校验，保持 PWA 与后端一致。
+
+### Verification
+
+```text
+pnpm typecheck                    ✓
+pnpm test                         ✓ 179 files / 865 tests
+notices:check                     ✓
+release hygiene                   ✓
+```
+
 ## 0.8.25-dev.1 (2026-12-15)
 
 **修复 User Connector 将 dsh-web 误判为 Coordinator**

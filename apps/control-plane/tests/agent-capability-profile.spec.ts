@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { SandboxView } from '@she/protocol'
+import { hasEffectiveCoordinatorCapability, type SandboxView } from '@she/protocol'
 import {
   deriveHostAgentCapabilityProfile,
   deriveSandboxAgentCapabilityProfile,
-  hasEffectiveCoordinatorCapability,
   isDshSidecarRuntime,
 } from '../src/agent-runtime/agent-capability-profile.js'
 

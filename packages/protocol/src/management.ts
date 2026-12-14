@@ -227,6 +227,17 @@ export interface AgentCapabilityProfileView {
   readonly reason?: string
 }
 
+/**
+ * Effective coordination gate shared by control-plane and PWA. A deployment
+ * policy of `coordinator` is only intent; runtimes without host-mediated Team
+ * MCP can still have `teamTools=none` and `canCoordinate=false`.
+ */
+export function hasEffectiveCoordinatorCapability(
+  profile: Pick<AgentCapabilityProfileView, 'canCoordinate' | 'teamTools'> | undefined,
+): boolean {
+  return profile !== undefined && (profile.canCoordinate || profile.teamTools === 'full')
+}
+
 export interface AgentInstanceView {
   readonly id: string
   readonly displayName: string

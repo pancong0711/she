@@ -5,6 +5,7 @@ import type {
   ConversationEntryRouteModeView,
   ConversationEntryRouteView,
 } from '@she/protocol'
+import { hasEffectiveCoordinatorCapability } from '@she/protocol'
 import {
   deleteConversationRoute,
   loadAgentRegistry,
@@ -33,12 +34,12 @@ const mode = ref<ConversationEntryRouteModeView>('direct')
 const entryAgents = computed(() => agents.value.filter(agent => {
   if (!agent.enabled || agent.capabilityProfile?.canBeEntry !== true) return false
   if (props.accessRole === 'user') {
-    return !agent.capabilityProfile.canCoordinate && agent.capabilityProfile.teamTools !== 'full'
+    return !hasEffectiveCoordinatorCapability(agent.capabilityProfile)
   }
   return true
 }))
 const selectedEntryAgent = computed(() => entryAgents.value.find(agent => agent.id === entryAgentId.value))
-const canChooseCoordinator = computed(() => props.accessRole !== 'user' && selectedEntryAgent.value?.capabilityProfile?.canCoordinate === true)
+const canChooseCoordinator = computed(() => props.accessRole !== 'user' && hasEffectiveCoordinatorCapability(selectedEntryAgent.value?.capabilityProfile))
 
 async function refresh(): Promise<void> {
   loading.value = true

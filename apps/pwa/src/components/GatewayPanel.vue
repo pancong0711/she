@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { hasEffectiveCoordinatorCapability } from '@she/protocol'
 import {
   loadAgentGroups,
   loadAgentRegistry,
@@ -146,7 +147,7 @@ function connectorAgentOptionsFor(connector: EditableConnector): readonly AgentI
   return entryAgentOptions.value.filter(agent =>
     agent.capabilityProfile === undefined
       ? agent.agentRole === undefined || agent.agentRole === 'worker'
-      : !agent.capabilityProfile.canCoordinate && agent.capabilityProfile.teamTools !== 'full',
+      : !hasEffectiveCoordinatorCapability(agent.capabilityProfile),
   )
 }
 
@@ -565,9 +566,13 @@ function normalizedDrafts(): EditableConnector[] {
       throw new Error(`User Connector ${row.id} 的访问名单不能为空；如需允许任意用户，请显式选择 open。`)
     }
     const agent = agentRegistry.value.find(item => item.id === row.agentId.trim())
-    if (agent?.capabilityProfile !== undefined
-      && (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools === 'full')) {
-      throw new Error(`User Connector ${row.id} 必须绑定不能协调或委派的 Worker Agent；worker Team 工具策略允许回复 Coordinator。`)
+    if (agent?.capabilityProfile !== undefined && hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
+      throw new Error(`User Connector ${row.id} 绑定的 Agent ${agent.id} 当前具备协调能力（canCoordinate=true / teamTools=full），不能作为 Direct Worker。`)
+    }
+    if (agent?.capabilityProfile === undefined
+      && agent?.agentRole !== undefined
+      && agent.agentRole !== 'worker') {
+      throw new Error(`User Connector ${row.id} 的 legacy Agent 必须是 Worker 角色。`)
     }
   }
   editableConnectors.value = rows
@@ -817,7 +822,7 @@ onBeforeUnmount(() => {
           <p class="eyebrow">GATEWAY / CONNECTIONS</p>
           <h2>飞书 / 钉钉连接、Owner/User Connector 与 Team</h2>
           <p class="muted">
-            Connector 分为 Owner Connector 和 User Connector：Owner 只路由给 Coordinator Agent；User Connector 通过访问名单或显式 open 路由给 direct Worker Agent。
+            Connector 分为 Owner Connector 和 User Connector：Owner Connector 只路由给它配置的 Entry Agent；User Connector 通过访问名单或显式 open 路由给 Direct Worker Agent。Team Coordinator 在 Teams 页面设置，Gateway 只读展示。
             平台消息先经过身份与访问检查，再进入 Topic/Task。
           </p>
         </div>
@@ -957,7 +962,7 @@ onBeforeUnmount(() => {
               <select v-model="connector.agentId">
                 <option value="" disabled>选择已注册的 sandbox Agent</option>
                 <option v-for="agent in connectorAgentOptionsFor(connector)" :key="agent.id" :value="agent.id">
-                  {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }} · entry{{ agent.capabilityProfile?.canCoordinate ? ' / coordinator-capable' : ' / direct only' }}
+                  {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }} · {{ agent.capabilityProfile === undefined ? 'legacy profile' : `team tools ${agent.capabilityProfile.teamTools} / ${hasEffectiveCoordinatorCapability(agent.capabilityProfile) ? 'coordinator-capable' : 'direct only'}` }}
                 </option>
               </select>
               <small class="muted small-note">

@@ -35,7 +35,7 @@ import {
   workTaskView,
 } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import type { AgentModelRef, AgentRuntimeStatus, CancelTaskRequest, CreateAgentSessionRequest, CreateConversationBindingRequest, CreateScheduleRequest, CreateTopicRequest, GatewayWorkerHealth, ModelProxyStatusView, RetryTaskRequest, ScheduleDetailView, ScheduleRunView, ScheduleView, SubmitTaskRequest, SubmitTaskResponse, UpdateAgentRegistrationRequest, UpdateScheduleRequest, UpdateTopicRequest, WorkspaceAccessView } from '@she/protocol'
+import { hasEffectiveCoordinatorCapability, type AgentModelRef, type AgentRuntimeStatus, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
@@ -48,7 +48,6 @@ import { ConversationEntryRouteService } from './conversation-entry-route-servic
 import { TeamAuthorizationQueryService } from './team-authorization-query-service.js'
 import { UserAgentGrantService } from './user-agent-grant-service.js'
 import { GatewayPrincipalResolver } from './gateway-principal-resolver.js'
-import { hasEffectiveCoordinatorCapability } from './agent-runtime/agent-capability-profile.js'
 import { connectorConversationKey } from './connector-access.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
@@ -1011,7 +1010,7 @@ async function main(): Promise<void> {
       if (!agent.capabilityProfile.canBeEntry) {
         throw new TopicManagementError('conflict', `conversation entry Agent is no longer entry-capable: ${agentId}`)
       }
-      if (access.kind === 'owner' && entryRoute?.mode === 'team-coordinator' && !agent.capabilityProfile.canCoordinate) {
+      if (access.kind === 'owner' && entryRoute?.mode === 'team-coordinator' && !hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
         throw new TopicManagementError('conflict', `conversation entry Agent is no longer coordinator-capable: ${agentId}`)
       }
     }
@@ -1401,7 +1400,7 @@ async function main(): Promise<void> {
         const activeCoordinator = teamGroupId === ''
           ? undefined
           : await teamLeadGrantService.activeTeamLead(teamGroupId)
-        const mode = activeCoordinator?.leaderAgentId === agentId && agent.capabilityProfile?.canCoordinate === true
+        const mode = activeCoordinator?.leaderAgentId === agentId && hasEffectiveCoordinatorCapability(agent.capabilityProfile)
           ? 'team-coordinator'
           : 'direct'
         const route = await conversationEntryRouteService.upsert({

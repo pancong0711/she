@@ -1,6 +1,6 @@
 /** SHE-owned conversation entry routing across connectors and agents. */
 
-import type { AgentInstanceView, ConversationEntryRouteModeView, ConversationEntryRouteView } from '@she/protocol'
+import { hasEffectiveCoordinatorCapability, type AgentInstanceView, type ConversationEntryRouteModeView, type ConversationEntryRouteView } from '@she/protocol'
 import type { Clock, ConversationEntryRoute, ConversationEntryRouteRepository, IdGenerator } from '@she/core'
 import { TopicManagementError } from '@she/control'
 
@@ -174,7 +174,7 @@ export class ConversationEntryRouteService {
       if (!agent.capabilityProfile.canBeEntry) {
         throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
       }
-      if (mode === 'team-coordinator' && !agent.capabilityProfile.canCoordinate) {
+      if (mode === 'team-coordinator' && !hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
         throw new TopicManagementError('conflict', `agent is not coordinator-capable: ${agentId}`)
       }
       return

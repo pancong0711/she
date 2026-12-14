@@ -1,15 +1,15 @@
 /** Owner-managed access grants from external principals to entry Agents. */
 
-import type {
-  AgentInstanceView,
-  CreateUserAgentGrantRequest,
-  UpdateUserAgentGrantRequest,
-  UserAgentAccessModeView,
-  UserAgentGrantView,
+import {
+  hasEffectiveCoordinatorCapability,
+  type AgentInstanceView,
+  type CreateUserAgentGrantRequest,
+  type UpdateUserAgentGrantRequest,
+  type UserAgentAccessModeView,
+  type UserAgentGrantView,
 } from '@she/protocol'
 import type { Clock, IdGenerator, UserAgentGrant, UserAgentGrantRepository } from '@she/core'
 import { TopicManagementError } from '@she/control'
-import { hasEffectiveCoordinatorCapability } from './agent-runtime/agent-capability-profile.js'
 
 export interface UserAgentGrantServiceDeps {
   readonly grants: UserAgentGrantRepository
