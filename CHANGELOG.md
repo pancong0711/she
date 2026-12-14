@@ -1,3 +1,24 @@
+## 0.8.23-dev.1 (2026-12-15)
+
+**修复旧 Worker Agent 的 Team 工具兼容策略**
+
+### Fixed
+
+- 无显式 `teamToolsPolicy` 的旧 Sandbox 现在按 `agentRole` 兼容推导：
+  - `worker` → `teamToolsPolicy=worker`（`teamTools=readonly`，`canCoordinate=false`）；
+  - `secretary` / `custom` → `teamToolsPolicy=coordinator`（保持旧行为）；
+- 修复已有 Worker Agent 在 User Connector 的 Agent 下拉中仍被当成 Coordinator 而不可选的问题；
+- 新增 AgentRuntimeManager 回归测试，覆盖旧 worker sandbox 无策略字段的升级场景。
+
+### Verification
+
+```text
+pnpm typecheck                    ✓
+pnpm test                         ✓ 179 files / 860 tests
+notices:check                     ✓
+release hygiene                   ✓
+```
+
 ## 0.8.22-dev.1 (2026-12-15)
 
 **Team 工具分级与 Worker→Coordinator 协作**

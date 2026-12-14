@@ -30,7 +30,11 @@ export const HOST_OPENCODE_AGENT_ID = 'host:opencode-default'
 type SandboxTeamToolsPolicy = 'none' | 'worker' | 'coordinator'
 
 function sandboxTeamToolsPolicy(sandbox: SandboxView): SandboxTeamToolsPolicy {
-  return sandbox.agentRuntime?.teamToolsPolicy ?? 'coordinator'
+  if (sandbox.agentRuntime?.teamToolsPolicy !== undefined) return sandbox.agentRuntime.teamToolsPolicy
+  // Backward-compatible role fallback: legacy worker sandboxes keep
+  // worker-scoped Team tools so they can reply to a coordinator. Legacy
+  // secretary/custom sandboxes retain the previous coordinator behavior.
+  return sandbox.agentRole === 'worker' ? 'worker' : 'coordinator'
 }
 
 export interface HostAgentRuntimeConfig {

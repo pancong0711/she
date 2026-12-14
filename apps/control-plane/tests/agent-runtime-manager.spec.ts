@@ -410,4 +410,36 @@ describe('AgentRuntimeManager', () => {
     expect(listCalls).toBe(0)
   })
 
+
+  it('derives worker-scoped Team tools for legacy worker sandboxes without an explicit policy', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-agent-legacy-worker-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const sandbox: SandboxView = {
+      name: 'sbx-legacy-worker',
+      role: 'worker',
+      agentRole: 'worker',
+      agentId: 'opencode',
+      status: 'running',
+      image: 'she-sandbox-node:24.04',
+      createdAt: 1,
+      health: 'ok',
+      // Legacy spec: no teamToolsPolicy.
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info', state: 'running' },
+    }
+    const broker = { list: async () => [sandbox], inspect: async () => sandbox } as unknown as SandboxBrokerClient
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1', username: 'opencode', credentialFile, workspacePath: dir,
+    }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
+    manager.setTeamToolHandler(async () => ({ ok: true }))
+    expect(await manager.list()).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'sandbox:sbx-legacy-worker:opencode',
+        capabilityProfile: expect.objectContaining({
+          teamToolsPolicy: 'worker', teamTools: 'readonly', canCoordinate: false,
+        }),
+      }),
+    ]))
+  })
 })
