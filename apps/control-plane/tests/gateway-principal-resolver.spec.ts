@@ -143,4 +143,32 @@ describe('GatewayPrincipalResolver', () => {
     await expect(bad.resolve({ connectorId: 'feishu-owner', actorId: 'any-user' }))
       .rejects.toMatchObject({ code: 'conflict' })
   })
+
+  it('allows a user connector worker to keep coordinator-only Team tools', async () => {
+    const worker = {
+      ...agent('agent-worker'),
+      capabilityProfile: {
+        canExecute: true,
+        canBeEntry: true,
+        canCoordinate: false,
+        teamTools: 'readonly' as const,
+        teamToolsPolicy: 'worker' as const,
+        source: 'probe' as const,
+      },
+    }
+    const resolver = setup({
+      connector: connector({
+        accessRole: 'user',
+        accessMode: 'allowlist',
+        allowedPlatformUserIds: ['user-open-id'],
+        ownerPlatformUserId: undefined,
+        allowUserAccess: undefined,
+      }),
+      userAgent: worker,
+    })
+    await expect(resolver.resolve({ connectorId: 'feishu-owner', actorId: 'user-open-id' })).resolves.toMatchObject({
+      kind: 'user',
+      boundAgentId: 'agent-worker',
+    })
+  })
 })

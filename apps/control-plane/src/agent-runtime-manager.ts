@@ -27,6 +27,12 @@ import {
 
 export const HOST_OPENCODE_AGENT_ID = 'host:opencode-default'
 
+type SandboxTeamToolsPolicy = 'none' | 'worker' | 'coordinator'
+
+function sandboxTeamToolsPolicy(sandbox: SandboxView): SandboxTeamToolsPolicy {
+  return sandbox.agentRuntime?.teamToolsPolicy ?? 'coordinator'
+}
+
 export interface HostAgentRuntimeConfig {
   readonly endpoint: string
   readonly username: string
@@ -390,6 +396,7 @@ export class AgentRuntimeManager {
         kind: 'opencode',
         healthy: health.ok,
         teamToolsEnabled: this.hostToolHandler !== undefined,
+        teamToolsPolicy: 'coordinator',
         checkedAt: health.checkedAt,
       }),
       lastCheckedAt: health.checkedAt,
@@ -423,12 +430,13 @@ export class AgentRuntimeManager {
       return view
     }
     const model = await this.configuredModel(id)
+    const teamToolsPolicy = sandboxTeamToolsPolicy(sandbox)
     const context = {
       sandbox,
       broker: this.broker,
       agentId: id,
       ...(model === undefined ? {} : { model }),
-      ...(this.hostToolHandler === undefined ? {} : { hostTools: this.hostToolHandler }),
+      ...(this.hostToolHandler === undefined || teamToolsPolicy === 'none' ? {} : { hostTools: this.hostToolHandler }),
     }
     const health = sandbox.status === 'running'
       ? await driver.health(context)
@@ -452,6 +460,7 @@ export class AgentRuntimeManager {
         kind: runtime.kind,
         sandbox,
         teamToolsEnabled: this.hostToolHandler !== undefined,
+        teamToolsPolicy: sandboxTeamToolsPolicy(sandbox),
         healthy: health.ok,
         ...(health.checkedAt === undefined ? {} : { checkedAt: health.checkedAt }),
       }),
@@ -479,13 +488,14 @@ export class AgentRuntimeManager {
       await this.broker.modelProxyHealth(sandboxName).catch(() => undefined)
     }
     const model = await this.configuredModel(agentId)
+    const teamToolsPolicy = sandboxTeamToolsPolicy(sandbox)
     const agent = await driver.createAdapter({
       sandbox,
       broker: this.broker,
       agentId,
       ...(model === undefined ? {} : { model }),
-      ...(this.hostToolHandler === undefined ? {} : { hostTools: this.hostToolHandler }),
-      ...(this.teamToolHandler === undefined ? {} : { teamTools: { handle: this.teamToolHandler } }),
+      ...(this.hostToolHandler === undefined || teamToolsPolicy === 'none' ? {} : { hostTools: this.hostToolHandler }),
+      ...(this.teamToolHandler === undefined || teamToolsPolicy === 'none' ? {} : { teamTools: { handle: this.teamToolHandler } }),
     })
     return {
       agentId,

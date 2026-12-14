@@ -64,7 +64,7 @@ export class CoordinationService {
     if (text === '') throw new TopicManagementError('invalid_request', 'coordination text is required')
     const maxBytes = this.deps.maxTextBytes ?? 64 * 1024
     if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new TopicManagementError('invalid_request', 'coordination text is too large')
-    if (input.kind !== 'coordination.request' && input.kind !== 'coordination.response' && input.kind !== 'coordination.notice') {
+    if (input.kind !== 'coordination.request' && input.kind !== 'coordination.response' && input.kind !== 'coordination.notice' && input.kind !== 'user.escalation') {
       throw new TopicManagementError('invalid_request', 'invalid coordination kind')
     }
     const priority = input.priority ?? 'normal'

@@ -73,4 +73,33 @@ describe('agent capability profile', () => {
       teamTools: 'full',
     })
   })
+
+  it('keeps worker-policy Team tools coordinator-only without granting coordination', () => {
+    const profile = deriveSandboxAgentCapabilityProfile({
+      kind: 'dsh',
+      sandbox: sandbox('http', '/v1/health', 4103),
+      teamToolsEnabled: true,
+      teamToolsPolicy: 'worker',
+      healthy: true,
+    })
+    expect(profile).toMatchObject({
+      canExecute: true,
+      canBeEntry: true,
+      canCoordinate: false,
+      teamTools: 'readonly',
+      teamToolsPolicy: 'worker',
+    })
+    expect(profile.reason).toContain('reply to its coordinator')
+  })
+
+  it('honors an explicit none policy even when the runtime supports Team MCP', () => {
+    const profile = deriveSandboxAgentCapabilityProfile({
+      kind: 'opencode',
+      sandbox: { ...sandbox('http', '/api/info', 4096), agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info', teamToolsPolicy: 'none' } } as unknown as SandboxView,
+      teamToolsEnabled: true,
+      teamToolsPolicy: 'none',
+      healthy: true,
+    })
+    expect(profile).toMatchObject({ canCoordinate: false, teamTools: 'none', teamToolsPolicy: 'none' })
+  })
 })

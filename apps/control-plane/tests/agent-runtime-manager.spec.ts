@@ -38,7 +38,7 @@ describe('AgentRuntimeManager', () => {
       image: 'she-sandbox-node:24.04',
       createdAt: 1,
       health: 'ok',
-      agentRuntime: { kind: 'opencode', containerPort: 4096, healthPath: '/api/info', endpoint, state: 'running' },
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info', teamToolsPolicy: 'worker', endpoint, state: 'running' },
     }
     const broker = {
       list: async () => [sandbox],
@@ -55,11 +55,15 @@ describe('AgentRuntimeManager', () => {
       credentialFile,
       workspacePath: dir,
     }, broker, registrations, () => 1_700_000_000_000)
+    manager.setTeamToolHandler(async () => ({ ok: true }))
 
     const agents = await manager.list()
     expect(agents.map(agent => agent.id)).toEqual([HOST_OPENCODE_AGENT_ID, 'sandbox:sbx-research:opencode'])
     expect(agents[1]).toMatchObject({
       runtime: 'sandbox', sandboxName: 'sbx-research', health: 'healthy', version: '2.4.2', endpoint,
+      capabilityProfile: {
+        teamToolsPolicy: 'worker', teamTools: 'readonly', canCoordinate: false, canBeEntry: true,
+      },
     })
     const resolved = await manager.resolve('sandbox:sbx-research:opencode')
     expect(resolved).toMatchObject({ agentId: 'sandbox:sbx-research:opencode', workspacePath: '/workspace', sandboxName: 'sbx-research' })
@@ -219,7 +223,7 @@ describe('AgentRuntimeManager', () => {
     let sandboxes: readonly SandboxView[] = [{
       name: 'sbx-deleted', role: 'worker', agentId: 'opencode', status: 'running',
       image: 'she-sandbox-node:24.04', createdAt: 1, health: 'ok',
-      agentRuntime: { kind: 'opencode', containerPort: 4096, healthPath: '/api/info', endpoint, state: 'running' },
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info', teamToolsPolicy: 'worker', endpoint, state: 'running' },
     }]
     let brokerUnavailable = false
     const broker = {
@@ -248,7 +252,7 @@ describe('AgentRuntimeManager', () => {
     sandboxes = [{
       name: 'sbx-offline', role: 'worker', agentId: 'opencode', status: 'running',
       image: 'she-sandbox-node:24.04', createdAt: 1, health: 'ok',
-      agentRuntime: { kind: 'opencode', containerPort: 4096, healthPath: '/api/info', endpoint, state: 'running' },
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info', teamToolsPolicy: 'worker', endpoint, state: 'running' },
     }]
     expect((await manager.list()).some(agent => agent.id === 'sandbox:sbx-offline:opencode')).toBe(true)
     brokerUnavailable = true
@@ -383,7 +387,7 @@ describe('AgentRuntimeManager', () => {
     const sandbox: SandboxView = {
       name: 'sbx-target', role: 'secretary', agentId: 'opencode', status: 'running',
       image: 'she-sandbox-node:24.04', createdAt: 1, health: 'ok',
-      agentRuntime: { kind: 'opencode', containerPort: 4096, healthPath: '/api/info', endpoint, state: 'running' },
+      agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info', teamToolsPolicy: 'worker', endpoint, state: 'running' },
     }
     let listCalls = 0
     let inspectCalls = 0

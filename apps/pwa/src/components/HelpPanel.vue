@@ -52,7 +52,9 @@ defineProps<{
         <li>Owner Connector：只服务一个 owner，默认绑定 Coordinator Agent；其他平台用户会被拒绝。</li>
         <li>User Connector：服务固定访问名单或显式 open 的 user，默认绑定无 Team 工具的 Direct Worker Agent。</li>
         <li>Owner 与 user 不应混在同一个 Bot 上；如果必须保留旧版共享模式，可在 Connector 高级项中看到 UserAgentGrant 兼容提示。</li>
+        <li>User Connector 的 Direct Worker 可以启用 worker Team 工具：回复 Coordinator、读取自己的消息和任务，但不能联系其他 Worker。</li>
         <li>User 不能切换 Agent、不能查看整个 Team、不能切换模型、不能向其他 Agent 分发任务。</li>
+        <li>User-origin 的升级请求通过 <code>team_escalate_to_coordinator</code> 生成 <code>user.escalation</code>，在 Team 消息与审计中标记为需要 Owner 关注。</li>
         <li>Owner 通过 Gateway 可以使用 <code>/connect</code> 选择目标；新消息使用新的 AgentSession，旧会话保留。</li>
         <li>普通小团队无需手工创建会话路由；只有需要按具体平台会话固定 Agent 时才使用“高级：会话入口路由”。</li>
       </ul>

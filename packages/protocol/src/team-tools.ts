@@ -28,6 +28,7 @@ export type TeamToolName =
   | 'team_restore_request'
   | 'team_list_pending_approvals'
   | 'team_decide_permission'
+  | 'team_escalate_to_coordinator'
 
 export type TeamToolRole = 'secretary' | 'worker'
 
@@ -161,6 +162,19 @@ export interface TeamToolDelegateTaskInput {
 export interface TeamToolDelegateTaskResult {
   readonly task: GatewayTaskSnapshot
   readonly delegationDepth: number
+}
+
+export interface TeamToolEscalateToCoordinatorInput {
+  readonly teamId: string
+  readonly summary: string
+  readonly text: string
+  readonly needsOwner?: boolean
+}
+
+export interface TeamToolEscalateToCoordinatorResult {
+  readonly message: CommunicationMessageView
+  readonly coordinatorAgentId: string
+  readonly needsOwner: boolean
 }
 
 export interface TeamToolTaskInput {

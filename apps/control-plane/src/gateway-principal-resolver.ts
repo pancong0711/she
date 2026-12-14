@@ -104,8 +104,10 @@ export class GatewayPrincipalResolver {
       if (!agent.capabilityProfile.canBeEntry) {
         throw new TopicManagementError('conflict', `user-bound Agent is not entry-capable: ${agentId}`)
       }
-      if (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools !== 'none') {
-        throw new TopicManagementError('conflict', `user-bound Agent has team coordination capability: ${agentId}`)
+      if (agent.capabilityProfile.canCoordinate
+        || agent.capabilityProfile.teamTools === 'full'
+        || agent.capabilityProfile.teamToolsPolicy === 'coordinator') {
+        throw new TopicManagementError('conflict', `user-bound Agent has coordinator capability: ${agentId}`)
       }
       return
     }

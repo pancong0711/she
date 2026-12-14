@@ -1036,6 +1036,12 @@ export class SandboxBrokerService implements SandboxProvider {
       if (spec.agentRuntime.kind.trim() === '') throw new BrokerError('invalid_request', 'agentRuntime.kind must not be empty')
       const mode = spec.agentRuntime.mode ?? 'http'
       if (mode !== 'http' && mode !== 'command') throw new BrokerError('invalid_request', 'agentRuntime.mode must be http or command')
+      if (spec.agentRuntime.teamToolsPolicy !== undefined
+        && spec.agentRuntime.teamToolsPolicy !== 'none'
+        && spec.agentRuntime.teamToolsPolicy !== 'worker'
+        && spec.agentRuntime.teamToolsPolicy !== 'coordinator') {
+        throw new BrokerError('invalid_request', 'agentRuntime.teamToolsPolicy must be none, worker or coordinator')
+      }
       if (mode === 'http') {
         const port = spec.agentRuntime.containerPort
         if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
@@ -2817,6 +2823,7 @@ export class SandboxBrokerService implements SandboxProvider {
             ...(usesUnixTunnel ? { transport: 'unix' as const } : hostPort === undefined ? {} : { transport: 'tcp' as const }),
             ...(record.spec.agentRuntime.containerPort === undefined ? {} : { containerPort: record.spec.agentRuntime.containerPort }),
             ...(record.spec.agentRuntime.healthPath === undefined ? {} : { healthPath: record.spec.agentRuntime.healthPath }),
+            ...(record.spec.agentRuntime.teamToolsPolicy === undefined ? {} : { teamToolsPolicy: record.spec.agentRuntime.teamToolsPolicy }),
             ...(endpoint === undefined ? {} : { endpoint }),
             ...(agentSocketPath === undefined ? {} : { socketPath: agentSocketPath }),
             state: inspect.state === 'running'

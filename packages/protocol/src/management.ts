@@ -211,6 +211,7 @@ export interface AgentRuntimeClassification {
  * prompts but still have no host-mediated Team MCP.
  */
 export type AgentTeamToolCapabilityView = 'none' | 'readonly' | 'full'
+export type AgentTeamToolsPolicyView = 'none' | 'worker' | 'coordinator'
 export type AgentCapabilitySourceView = 'recipe' | 'probe' | 'policy' | 'fallback'
 
 export interface AgentCapabilityProfileView {
@@ -218,6 +219,8 @@ export interface AgentCapabilityProfileView {
   readonly canBeEntry: boolean
   readonly canCoordinate: boolean
   readonly teamTools: AgentTeamToolCapabilityView
+  /** Explicit deployment policy; `worker` can reply to its coordinator only. */
+  readonly teamToolsPolicy?: AgentTeamToolsPolicyView
   readonly source: AgentCapabilitySourceView
   readonly checkedAt?: number
   /** Human-readable explanation for the effective values. */
@@ -720,7 +723,7 @@ export interface SandboxDataScrubResult {
   readonly cleanedAt: number
 }
 
-export type CoordinationKindView = 'coordination.request' | 'coordination.response' | 'coordination.notice'
+export type CoordinationKindView = 'coordination.request' | 'coordination.response' | 'coordination.notice' | 'user.escalation'
 
 export type CoordinationTargetView =
   | { readonly kind: 'agent'; readonly agentId: string; readonly sessionId?: string }

@@ -134,7 +134,7 @@ function connectorAgentOptionsFor(connector: EditableConnector): readonly AgentI
   return entryAgentOptions.value.filter(agent =>
     agent.capabilityProfile === undefined
       ? agent.agentRole === undefined || agent.agentRole === 'worker'
-      : !agent.capabilityProfile.canCoordinate && agent.capabilityProfile.teamTools === 'none',
+      : !agent.capabilityProfile.canCoordinate && agent.capabilityProfile.teamTools !== 'full',
   )
 }
 
@@ -529,8 +529,8 @@ function normalizedDrafts(): EditableConnector[] {
     }
     const agent = agentRegistry.value.find(item => item.id === row.agentId.trim())
     if (agent?.capabilityProfile !== undefined
-      && (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools !== 'none')) {
-      throw new Error(`User Connector ${row.id} 必须绑定无 Team 工具的 direct Worker Agent。`)
+      && (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools === 'full')) {
+      throw new Error(`User Connector ${row.id} 必须绑定不能协调或委派的 Worker Agent；worker Team 工具策略允许回复 Coordinator。`)
     }
   }
   editableConnectors.value = rows

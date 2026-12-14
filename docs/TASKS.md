@@ -146,6 +146,8 @@
 
 - 2026-12-14：实施 Connector 访问模型简化：Owner Connector（owner-only + Coordinator Agent）与 User Connector（allowlist/open + Direct Worker Agent）；普通 UI 移除 UserAgentGrant 创建入口，保留 legacy-grant 兼容；user 会话 key 加入 principal 隔离；新增任务单 `docs/20261214-任务-Connector访问模型简化与术语统一.md`。
 
+- 2026-12-15：实施 Team 工具三级策略（none/worker/coordinator）与 Worker→Coordinator 协作；User Connector 允许 worker 工具策略；新增 `team_escalate_to_coordinator` / `user.escalation`；任务单：`docs/20261215-任务-Team工具分级与Worker-Coordinator协作.md`。
+
 ## M9 真正 Flat Team 与动态 Agent 管理
 
 > 规划：`docs/20261209-规划-真正FlatTeam与动态Agent管理.md`

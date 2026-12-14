@@ -19,6 +19,7 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_restore_request',
   'team_list_pending_approvals',
   'team_decide_permission',
+  'team_escalate_to_coordinator',
 ] as const
 
 export type SheTeamToolName = typeof SHE_TEAM_TOOL_NAMES[number]
@@ -242,6 +243,21 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
         replyToMessageId: { type: 'string' },
       },
       required: ['sourceTeamId', 'targetTeamId', 'kind', 'text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_escalate_to_coordinator',
+    description: 'Escalate a user-origin request to the current Coordinator. Workers can use this only for Coordinator communication; owner notification is represented by needsOwner.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        teamId: { type: 'string' },
+        summary: { type: 'string' },
+        text: { type: 'string' },
+        needsOwner: { type: 'boolean' },
+      },
+      required: ['teamId', 'summary', 'text'],
       additionalProperties: false,
     },
   },

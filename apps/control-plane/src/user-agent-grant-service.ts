@@ -238,10 +238,12 @@ export class UserAgentGrantService {
     }
     if (agent.capabilityProfile !== undefined) {
       if (!agent.capabilityProfile.canBeEntry) throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
-      // A user-facing leaf worker must not retain coordinator/Team-tool power,
-      // otherwise the user could ask the Agent to delegate around the gateway.
-      if (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools !== 'none') {
-        throw new TopicManagementError('conflict', `agent has team coordination capability and cannot be bound to an external user: ${agentId}`)
+      // A user-facing worker may reply to its coordinator, but must not retain
+      // coordinator/delegation power that could bypass the gateway.
+      if (agent.capabilityProfile.canCoordinate
+        || agent.capabilityProfile.teamTools === 'full'
+        || agent.capabilityProfile.teamToolsPolicy === 'coordinator') {
+        throw new TopicManagementError('conflict', `agent has coordinator capability and cannot be bound to an external user: ${agentId}`)
       }
       return
     }

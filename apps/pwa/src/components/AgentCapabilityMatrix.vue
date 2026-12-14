@@ -9,8 +9,8 @@ const props = defineProps<{
 
 const teamToolsLabel = computed(() => {
   const value = props.profile?.teamTools
-  if (value === 'full') return '完整 Team MCP'
-  if (value === 'readonly') return '只读'
+  if (value === 'full') return 'Coordinator（完整 Team MCP）'
+  if (value === 'readonly') return 'Worker（仅回复 Coordinator / 自己的任务）'
   return '无 Team MCP'
 })
 
@@ -18,7 +18,7 @@ const rows = computed(() => [
   { key: 'execute', label: '可执行任务', checked: props.profile?.canExecute === true },
   { key: 'entry', label: '可作会话入口', checked: props.profile?.canBeEntry === true },
   { key: 'coordinate', label: '可协调团队', checked: props.profile?.canCoordinate === true },
-  { key: 'teamTools', label: `Team 工具：${teamToolsLabel.value}`, checked: props.profile?.teamTools === 'full' },
+  { key: 'teamTools', label: `Team 工具：${teamToolsLabel.value}`, checked: props.profile?.teamTools !== 'none' && props.profile?.teamTools !== undefined },
 ])
 </script>
 

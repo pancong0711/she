@@ -325,6 +325,7 @@ export type CommunicationKind =
   | 'coordination.request'
   | 'coordination.response'
   | 'coordination.notice'
+  | 'user.escalation'
   | 'system.notice'
 
 export type CommunicationDeliveryClass = 'task' | 'inbox' | 'system'

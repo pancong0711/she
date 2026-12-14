@@ -1056,8 +1056,10 @@ async function main(): Promise<void> {
           throw new TopicManagementError('conflict', `owner connector ${connector.id} requires a Coordinator Agent: ${agentId}`)
         }
         if (connector.accessRole === 'user'
-          && (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools !== 'none')) {
-          throw new TopicManagementError('conflict', `user connector ${connector.id} requires a direct Worker Agent without Team tools: ${agentId}`)
+          && (agent.capabilityProfile.canCoordinate
+            || agent.capabilityProfile.teamTools === 'full'
+            || agent.capabilityProfile.teamToolsPolicy === 'coordinator')) {
+          throw new TopicManagementError('conflict', `user connector ${connector.id} requires a Worker Agent that cannot coordinate or delegate: ${agentId}`)
         }
       } else if (connector.accessRole === 'owner') {
         if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {

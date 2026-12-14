@@ -19,6 +19,7 @@ export const QODER_TEAM_TOOL_NAMES = [
   'team_backup_status',
   'team_backup_list',
   'team_restore_request',
+  'team_escalate_to_coordinator',
 ] as const
 
 export type QoderTeamToolName = typeof QODER_TEAM_TOOL_NAMES[number]
@@ -111,6 +112,12 @@ export async function createQoderTeamToolServer(
       request: z.string(),
       title: z.string().optional(),
     }, async input => await invoke('team_delegate_task', input)),
+    tool('team_escalate_to_coordinator', 'Escalate a user-origin request to the current Coordinator.', {
+      teamId: z.string(),
+      summary: z.string(),
+      text: z.string(),
+      needsOwner: z.boolean().optional(),
+    }, async input => await invoke('team_escalate_to_coordinator', input)),
     tool('team_get_task', 'Read a TeamGroup delegated task visible to this agent.', {
       taskId: z.string(),
     }, async input => await invoke('team_get_task', input)),

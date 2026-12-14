@@ -184,6 +184,11 @@ export interface SandboxAgentRuntimeSpec {
   readonly containerPort?: number
   /** Health endpoint path for `http` mode, defaults to `/api/info`. */
   readonly healthPath?: string
+  /**
+   * Host-mediated Team MCP policy. `worker` allows coordinator-only replies and
+   * task/message reads; `coordinator` enables the full coordinator tool set.
+   */
+  readonly teamToolsPolicy?: 'none' | 'worker' | 'coordinator'
 }
 
 export interface SandboxAgentRuntimeView {
@@ -191,6 +196,7 @@ export interface SandboxAgentRuntimeView {
   readonly mode: 'http' | 'command'
   readonly containerPort?: number
   readonly healthPath?: string
+  readonly teamToolsPolicy?: 'none' | 'worker' | 'coordinator'
   /**
    * `tcp` uses a loopback-published port; `unix` uses a host Unix socket
    * forwarded by the trusted per-sandbox sidecar on internal networks.

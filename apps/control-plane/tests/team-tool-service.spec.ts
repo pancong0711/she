@@ -357,6 +357,34 @@ describe('TeamToolService', () => {
     })).resolves.toBeDefined()
   })
 
+  it('lets a worker escalate a user-origin request to the coordinator and denies member listing', async () => {
+    const { service, communications } = await setup()
+    await expect(service.execute('team_list_members', actor(workerA.id, 'tool-worker-members'), { teamId: 'team-alpha' }))
+      .rejects.toMatchObject({ code: 'conflict' })
+    const result = await service.execute('team_escalate_to_coordinator', actor(workerA.id, 'tool-escalate'), {
+      teamId: 'team-alpha',
+      summary: 'User needs a project file and shell approval',
+      text: 'Please provide the report template and approve the shell command.',
+      needsOwner: true,
+    }) as { message: { id: string; recipientAgentId: string; kind: string }; coordinatorAgentId: string; needsOwner: boolean }
+    expect(result).toMatchObject({
+      coordinatorAgentId: secretary.id,
+      needsOwner: true,
+      message: { recipientAgentId: secretary.id, kind: 'user.escalation' },
+    })
+    const stored = await communications.get(result.message.id)
+    expect(stored?.payload).toMatchObject({ type: 'text' })
+    if (stored?.payload.type === 'text') {
+      expect(stored.payload.text).toContain('[SHE USER ESCALATION]')
+      expect(stored.payload.text).toContain('needsOwner: true')
+    }
+    await expect(service.execute('team_escalate_to_coordinator', actor(secretary.id, 'tool-coordinator-escalate'), {
+      teamId: 'team-alpha',
+      summary: 'not allowed',
+      text: 'coordinator cannot escalate to itself',
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
   it('delegates a child task from Secretary to a Team Worker with depth and ownership audit', async () => {
     const { service, tasks, communications, events } = await setup()
     const result = await service.execute('team_delegate_task', actor(secretary.id, 'tool-delegate'), {

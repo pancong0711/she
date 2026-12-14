@@ -3,6 +3,7 @@
 import type {
   AgentCapabilityProfileView,
   AgentTeamToolCapabilityView,
+  AgentTeamToolsPolicyView,
   SandboxView,
 } from '@she/protocol'
 
@@ -11,6 +12,8 @@ export interface SandboxCapabilityProfileInput {
   readonly sandbox: SandboxView
   /** Host-mediated Team MCP handler is wired and enabled. */
   readonly teamToolsEnabled: boolean
+  /** Per-agent policy; legacy agents default to coordinator. */
+  readonly teamToolsPolicy?: AgentTeamToolsPolicyView
   /** Runtime health probe succeeded. */
   readonly healthy: boolean
   readonly checkedAt?: number
@@ -40,9 +43,15 @@ export function supportsHostMediatedTeamTools(kind: string, sandbox: SandboxView
   return false
 }
 
+function teamToolsPolicy(input: SandboxCapabilityProfileInput): AgentTeamToolsPolicyView {
+  return input.teamToolsPolicy ?? 'coordinator'
+}
+
 function teamToolsFor(input: SandboxCapabilityProfileInput): AgentTeamToolCapabilityView {
-  if (!input.teamToolsEnabled) return 'none'
-  return supportsHostMediatedTeamTools(input.kind, input.sandbox) ? 'full' : 'none'
+  const policy = teamToolsPolicy(input)
+  if (policy === 'none' || !input.teamToolsEnabled) return 'none'
+  if (!supportsHostMediatedTeamTools(input.kind, input.sandbox)) return 'none'
+  return policy === 'worker' ? 'readonly' : 'full'
 }
 
 export function deriveSandboxAgentCapabilityProfile(
@@ -54,7 +63,7 @@ export function deriveSandboxAgentCapabilityProfile(
   // Command one-shot runtimes can execute a task but are not suitable as a
   // long-lived user conversation entry. HTTP/runtime sidecars can be entries.
   const canBeEntry = input.healthy && mode === 'http'
-  const canCoordinate = canExecute && teamTools === 'full'
+  const canCoordinate = canExecute && teamTools === 'full' && teamToolsPolicy(input) === 'coordinator'
   const dshWeb = input.kind === 'dsh' && !isDshSidecarRuntime(input.sandbox)
 
   let reason: string
@@ -68,8 +77,12 @@ export function deriveSandboxAgentCapabilityProfile(
     reason = 'runtime health check is not passing'
   } else if (!canBeEntry) {
     reason = 'runtime supports task execution but not a persistent entry session'
+  } else if (teamToolsPolicy(input) === 'none') {
+    reason = 'Team MCP is disabled by the sandbox policy'
+  } else if (teamToolsPolicy(input) === 'worker') {
+    reason = 'runtime can reply to its coordinator and read its own team messages/tasks; worker-to-worker tools are denied'
   } else {
-    reason = 'runtime supports prompt execution and host-mediated Team MCP'
+    reason = 'runtime supports prompt execution and the coordinator Team MCP tool set'
   }
 
   return {
@@ -77,6 +90,7 @@ export function deriveSandboxAgentCapabilityProfile(
     canBeEntry,
     canCoordinate,
     teamTools,
+    teamToolsPolicy: teamToolsPolicy(input),
     source: 'probe',
     ...(input.checkedAt === undefined ? {} : { checkedAt: input.checkedAt }),
     reason,
@@ -87,18 +101,25 @@ export interface HostCapabilityProfileInput {
   readonly kind: string
   readonly healthy: boolean
   readonly teamToolsEnabled: boolean
+  readonly teamToolsPolicy?: AgentTeamToolsPolicyView
   readonly checkedAt?: number
 }
 
 export function deriveHostAgentCapabilityProfile(
   input: HostCapabilityProfileInput,
 ): AgentCapabilityProfileView {
-  const teamTools: AgentTeamToolCapabilityView = input.kind === 'opencode' && input.teamToolsEnabled ? 'full' : 'none'
+  const policy = input.teamToolsPolicy ?? 'coordinator'
+  const teamTools: AgentTeamToolCapabilityView = policy === 'none'
+    ? 'none'
+    : input.kind === 'opencode' && input.teamToolsEnabled
+      ? (policy === 'worker' ? 'readonly' : 'full')
+      : 'none'
   return {
     canExecute: input.healthy,
     canBeEntry: input.healthy,
-    canCoordinate: input.healthy && teamTools === 'full',
+    canCoordinate: input.healthy && teamTools === 'full' && policy === 'coordinator',
     teamTools,
+    teamToolsPolicy: policy,
     source: 'probe',
     ...(input.checkedAt === undefined ? {} : { checkedAt: input.checkedAt }),
     reason: teamTools === 'full'

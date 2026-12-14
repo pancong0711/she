@@ -125,6 +125,7 @@ let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
 const sandboxDraft = ref({
   name: `sbx-${crypto.randomUUID().slice(0, 8)}`,
   agentRole: 'worker',
+  teamToolsPolicy: 'worker' as 'none' | 'worker' | 'coordinator',
   agentId: 'opencode',
   image: 'node:24-bookworm',
   imageSource: 'official',
@@ -1001,6 +1002,7 @@ async function submitSandbox(): Promise<void> {
           mode: recipe.runtime.mode ?? 'http',
           ...(recipe.runtime.containerPort === undefined ? {} : { containerPort: recipe.runtime.containerPort }),
           ...(recipe.runtime.healthPath === undefined ? {} : { healthPath: recipe.runtime.healthPath }),
+          teamToolsPolicy: draft.teamToolsPolicy,
         },
       }),
     })
@@ -1259,10 +1261,18 @@ onBeforeUnmount(() => {
               <label>名称<input v-model="sandboxDraft.name" placeholder="sbx-main" /></label>
               <label>Agent 角色（SHE）
                 <select v-model="sandboxDraft.agentRole">
-                  <option value="secretary">secretary</option>
-                  <option value="worker">worker</option>
-                  <option value="custom">custom</option>
+                  <option value="secretary">Coordinator Agent（兼容 secretary）</option>
+                  <option value="worker">Worker Agent</option>
+                  <option value="custom">Custom / 独立 Agent</option>
                 </select>
+              </label>
+              <label>Team 工具策略
+                <select v-model="sandboxDraft.teamToolsPolicy">
+                  <option value="none">none · 完全隔离</option>
+                  <option value="worker">worker · 只能回复 Coordinator / 读取自己的任务和消息</option>
+                  <option value="coordinator">coordinator · 完整 Team MCP 协调工具</option>
+                </select>
+                <small class="muted small-note">关闭时不会向 runtime 注入 team_*；worker 仍可被 Coordinator 分配任务，并可通过 SHE 回复 Coordinator。</small>
               </label>
               <label>
                 Agent ID
@@ -1479,7 +1489,7 @@ onBeforeUnmount(() => {
               <div class="sandbox-head">
                 <div>
                   <strong>{{ sandbox.name }}</strong>
-                  <small>{{ sandbox.agentId }} · {{ sandbox.agentRole ?? 'unassigned' }} · {{ sandbox.networkMode }}</small>
+                  <small>{{ sandbox.agentId }} · {{ sandbox.agentRole ?? 'unassigned' }} · {{ sandbox.networkMode }} · team tools {{ sandbox.agentRuntime?.teamToolsPolicy ?? 'legacy coordinator' }}</small>
                   <small v-if="sandbox.agentRuntime" class="muted"><code>sandbox:{{ sandbox.name }}:{{ sandbox.agentRuntime.kind }}</code></small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>

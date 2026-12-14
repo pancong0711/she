@@ -26,6 +26,8 @@ import type {
   TeamToolDelegateTaskResult,
   TeamToolDecidePermissionInput,
   TeamToolDecidePermissionResult,
+  TeamToolEscalateToCoordinatorInput,
+  TeamToolEscalateToCoordinatorResult,
   TeamToolListMembersInput,
   TeamToolListPendingApprovalsInput,
   TeamToolListPendingApprovalsResult,
@@ -221,6 +223,7 @@ export class TeamToolService {
     if (name === 'team_restore_request') return await this.requestRestore(actor, this.parseRestoreRequest(input))
     if (name === 'team_list_pending_approvals') return await this.listPendingApprovals(actor, this.parseListPendingApprovals(input))
     if (name === 'team_decide_permission') return await this.decidePermission(actor, this.parseDecidePermission(input))
+    if (name === 'team_escalate_to_coordinator') return await this.escalateToCoordinator(actor, this.parseEscalateToCoordinator(input))
     throw new TopicManagementError('invalid_request', `unknown team tool: ${name}`)
   }
 
@@ -279,6 +282,21 @@ export class TeamToolService {
       ...(optionalText(raw.state, 'state') === undefined ? {} : { state: optionalText(raw.state, 'state') as string }),
       ...(optionalText(raw.threadId, 'threadId') === undefined ? {} : { threadId: optionalText(raw.threadId, 'threadId') as string }),
       limit,
+    }
+  }
+
+  private parseEscalateToCoordinator(input: unknown): TeamToolEscalateToCoordinatorInput {
+    const raw = record(input, 'input')
+    const body = text(raw.text, 'text')
+    this.assertTextSize(body)
+    if (raw.needsOwner !== undefined && typeof raw.needsOwner !== 'boolean') {
+      throw new TopicManagementError('invalid_request', 'needsOwner must be a boolean')
+    }
+    return {
+      teamId: text(raw.teamId, 'teamId'),
+      summary: text(raw.summary, 'summary'),
+      text: body,
+      ...(raw.needsOwner === undefined ? {} : { needsOwner: raw.needsOwner }),
     }
   }
 
@@ -403,7 +421,7 @@ export class TeamToolService {
         memberCount: membership.members.length,
         allowedActions: membership.actorRole === 'secretary'
           ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list', 'restore_request', 'list_pending_approvals', 'decide_permission']
-          : ['send_to_secretary', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
+          : ['send_to_secretary', 'escalate_to_coordinator', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
         federationPeers: this.deps.federation === undefined
           ? []
           : (await this.deps.federation.listPeers(actor.agentId))
@@ -428,6 +446,9 @@ export class TeamToolService {
   async listMembers(actor: TeamToolActorContext, input: TeamToolListMembersInput = {}): Promise<TeamToolListMembersResult> {
     const teamId = await this.resolveTeamId(actor, input.teamId)
     const membership = await this.membership(actor, teamId)
+    if (membership.actorRole !== 'secretary') {
+      throw new TopicManagementError('conflict', 'only a coordinator can list all team members')
+    }
     const coordinator = await this.coordinatorFor(teamId, actor.taskId)
     const members: TeamToolMemberView[] = []
     for (const member of membership.members) {
@@ -608,6 +629,50 @@ export class TeamToolService {
       delegationDepth,
     })
     return { task: submitted.task, delegationDepth }
+  }
+
+  async escalateToCoordinator(
+    actor: TeamToolActorContext,
+    input: TeamToolEscalateToCoordinatorInput,
+  ): Promise<TeamToolEscalateToCoordinatorResult> {
+    const membership = await this.membership(actor, input.teamId)
+    if (membership.actorRole !== 'worker') {
+      throw new TopicManagementError('conflict', 'only a worker can escalate a user request to the coordinator')
+    }
+    const coordinatorAgentId = await this.coordinatorFor(membership.group.id, actor.taskId)
+    if (coordinatorAgentId === undefined || coordinatorAgentId === '') {
+      throw new TopicManagementError('conflict', 'team has no active coordinator for this escalation')
+    }
+    if (coordinatorAgentId === actor.agentId) {
+      throw new TopicManagementError('conflict', 'coordinator cannot escalate to itself')
+    }
+    this.assertRateLimit(actor.agentId)
+    this.assertTextSize(input.text)
+    const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
+    const senderSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
+    const needsOwner = input.needsOwner === true
+    const result = await this.deps.coordinations.send({
+      requestId: actor.requestId,
+      senderAgentId: actor.agentId,
+      ...(senderSessionId === undefined ? {} : { senderSessionId }),
+      groupId: membership.group.id,
+      target: { kind: 'agent', agentId: coordinatorAgentId },
+      kind: 'user.escalation',
+      text: [
+        '[SHE USER ESCALATION]',
+        `summary: ${input.summary}`,
+        `needsOwner: ${String(needsOwner)}`,
+        `sourceTaskId: ${actor.taskId ?? '-'}`,
+        '',
+        input.text,
+      ].join('\n'),
+      ...(membership.group.topicId === undefined ? {} : { topicId: membership.group.topicId }),
+    }, { allowAllSkipped: true, deferNoSession: true })
+    const message = result.messages[0]
+    if (message === undefined) {
+      throw new TopicManagementError('conflict', 'coordinator has no available session for the escalation')
+    }
+    return { message, coordinatorAgentId, needsOwner }
   }
 
   async getTask(actor: TeamToolActorContext, input: TeamToolTaskInput): Promise<ReturnType<typeof topicTaskView>> {

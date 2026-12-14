@@ -23,7 +23,7 @@ function sendRequest(value: unknown): SendCoordinationRequest | undefined {
   if (typeof input.senderAgentId !== 'string' || input.senderAgentId.trim() === '') return undefined
   if (input.senderSessionId !== undefined && typeof input.senderSessionId !== 'string') return undefined
   if (typeof input.groupId !== 'string' || input.groupId.trim() === '') return undefined
-  if (input.kind !== 'coordination.request' && input.kind !== 'coordination.response' && input.kind !== 'coordination.notice') return undefined
+  if (input.kind !== 'coordination.request' && input.kind !== 'coordination.response' && input.kind !== 'coordination.notice' && input.kind !== 'user.escalation') return undefined
   if (typeof input.text !== 'string' || input.text.trim() === '') return undefined
   if (input.priority !== undefined && input.priority !== 'normal' && input.priority !== 'high' && input.priority !== 'urgent') return undefined
   if (input.topicId !== undefined && typeof input.topicId !== 'string') return undefined

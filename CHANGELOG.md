@@ -1,3 +1,31 @@
+## 0.8.22-dev.1 (2026-12-15)
+
+**Team 工具分级与 Worker→Coordinator 协作**
+
+### Changed
+
+- Sandbox/Agent 新增 `teamToolsPolicy: none | worker | coordinator`；
+- `teamToolsPolicy` 与 `canCoordinate` 解耦：
+  - worker：可回复 Coordinator、读取自己的消息和任务，不能协调或委派；
+  - coordinator：完整 Team MCP；
+  - none：不注入 `team_*`；
+- User Connector 允许绑定 `teamToolsPolicy=worker` 的 Direct Worker Agent；
+- PWA Sandbox 创建表单增加 Team 工具策略，Agent 能力矩阵与 Sandbox 卡片显示策略；
+- Broker 持久化并校验 Team 工具策略，control-plane 按策略决定是否注入 hostTools/teamTools；
+- 新增 `team_escalate_to_coordinator` 与 `user.escalation` 消息，用于 User-origin 请求升级到 Coordinator；
+- Worker 仍然禁止 Worker→Worker、群发、委派、取消、联邦消息和审批决定；
+- 限制 `team_list_members` 仅 Coordinator 可用，避免 User Worker 泄露完整团队名单；
+- 新增任务单 `docs/20261215-任务-Team工具分级与Worker-Coordinator协作.md`。
+
+### Verification
+
+```text
+pnpm typecheck                    ✓
+pnpm test                         ✓ 179 files / 859 tests
+notices:check                     ✓
+release hygiene                   ✓
+```
+
 ## 0.8.21-dev.1 (2026-12-14)
 
 **Connector 访问模型简化、Owner/User 分层与术语统一**

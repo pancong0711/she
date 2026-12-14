@@ -33,7 +33,7 @@ const mode = ref<ConversationEntryRouteModeView>('direct')
 const entryAgents = computed(() => agents.value.filter(agent => {
   if (!agent.enabled || agent.capabilityProfile?.canBeEntry !== true) return false
   if (props.accessRole === 'user') {
-    return !agent.capabilityProfile.canCoordinate && agent.capabilityProfile.teamTools === 'none'
+    return !agent.capabilityProfile.canCoordinate && agent.capabilityProfile.teamTools !== 'full'
   }
   return true
 }))
