@@ -105,6 +105,22 @@ https://github.com/pancong0711/she/releases/tag/dev
 - 文档未包含真实平台 ID、App Secret、访问 token 或本机绝对路径；
 - 发布前复核 core / companion / launcher 的 SHA-256 与 manifest 一致。
 
+## 发布状态
+
+- GitHub fixed Release `dev` assets 已上传：
+  - `she-core-0.4.21-dev.1.tar.gz`
+  - `she-companion-0.8.24-dev.1.tar.gz`
+  - `she-launcher.mjs`
+  - core / companion release manifests
+  - `DEV-RELEASE-0.8.24-dev.1.md`
+- Pages dev 通道已更新：
+  - `https://pancong0711.github.io/she/dev/companion-release-manifest.json`
+  - `https://pancong0711.github.io/she/dev/core-release-manifest.json`
+- Pages workflow run：`49271886296`（success）；
+- CI workflow run：`49271886270`（success，Node 22 / Node 24）；
+- 已在线下载 core / companion bundle 并复核 SHA-256 与 manifest 一致；
+- 远端发布 commit：`647b871a0cfe3863a9addfde0b01c90fecd39f72`。
+
 ## Known limits
 
 - 真实飞书 / 钉钉群聊的 owner-only 与 user allowlist 行为仍需部署环境验证；
