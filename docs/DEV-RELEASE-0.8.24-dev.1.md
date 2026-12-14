@@ -43,7 +43,7 @@ pnpm typecheck                    ✓
 pnpm test                         ✓ 179 files / 863 tests
 pnpm notices:check                ✓
 pnpm security:check               ✓
-pnpm e2e:pwa-layout               skipped（本机无 Chrome/Chromium）
+pnpm e2e:pwa-layout               ✓ GitHub Actions Node 22 / Node 24
 ```
 
 重点测试：
@@ -119,10 +119,10 @@ https://github.com/pancong0711/she/releases/tag/dev
 - Pages workflow run：`49271886296`（success）；
 - CI workflow run：`49271886270`（success，Node 22 / Node 24）；
 - 已在线下载 core / companion bundle 并复核 SHA-256 与 manifest 一致；
-- 远端发布 commit：`647b871a0cfe3863a9addfde0b01c90fecd39f72`。
+- 远端 `main` 与 `dev` tag 已指向发布记录 commit。
 
 ## Known limits
 
 - 真实飞书 / 钉钉群聊的 owner-only 与 user allowlist 行为仍需部署环境验证；
 - Team Coordinator 暂不提供普通聊天命令修改，仍以 Teams 管理面显式操作为准；
-- PWA 浏览器布局 E2E 在无 Chrome/Chromium 环境下跳过，需在具备浏览器环境时补跑。
+- 本地环境无 Chrome/Chromium 时 PWA 布局 E2E 会跳过，本版已在 GitHub Actions Node 22 / Node 24 通过。
