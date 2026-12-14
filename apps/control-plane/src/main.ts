@@ -48,6 +48,7 @@ import { ConversationEntryRouteService } from './conversation-entry-route-servic
 import { TeamAuthorizationQueryService } from './team-authorization-query-service.js'
 import { UserAgentGrantService } from './user-agent-grant-service.js'
 import { GatewayPrincipalResolver } from './gateway-principal-resolver.js'
+import { hasEffectiveCoordinatorCapability } from './agent-runtime/agent-capability-profile.js'
 import { connectorConversationKey } from './connector-access.js'
 import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
@@ -1052,10 +1053,7 @@ async function main(): Promise<void> {
         if (!agent.capabilityProfile.canBeEntry) {
           throw new TopicManagementError('conflict', `connector ${connector.id} target Agent cannot be a conversation entry: ${agentId}`)
         }
-        if (connector.accessRole === 'user'
-          && (agent.capabilityProfile.canCoordinate
-            || agent.capabilityProfile.teamTools === 'full'
-            || agent.capabilityProfile.teamToolsPolicy === 'coordinator')) {
+        if (connector.accessRole === 'user' && hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
           throw new TopicManagementError('conflict', `user connector ${connector.id} requires a Worker Agent that cannot coordinate or delegate: ${agentId}`)
         }
       } else if (connector.accessRole === 'owner') {

@@ -3,6 +3,7 @@ import type { SandboxView } from '@she/protocol'
 import {
   deriveHostAgentCapabilityProfile,
   deriveSandboxAgentCapabilityProfile,
+  hasEffectiveCoordinatorCapability,
   isDshSidecarRuntime,
 } from '../src/agent-runtime/agent-capability-profile.js'
 
@@ -31,7 +32,11 @@ describe('agent capability profile', () => {
       canBeEntry: true,
       canCoordinate: false,
       teamTools: 'none',
+      // Legacy no-policy sandboxes default to coordinator intent. The effective
+      // gate must still be false because dsh-web has no host-mediated Team MCP.
+      teamToolsPolicy: 'coordinator',
     })
+    expect(hasEffectiveCoordinatorCapability(profile)).toBe(false)
     expect(profile.reason).toContain('dsh-web-service')
   })
 

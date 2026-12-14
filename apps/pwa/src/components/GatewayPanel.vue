@@ -566,9 +566,7 @@ function normalizedDrafts(): EditableConnector[] {
     }
     const agent = agentRegistry.value.find(item => item.id === row.agentId.trim())
     if (agent?.capabilityProfile !== undefined
-      && (agent.capabilityProfile.canCoordinate
-        || agent.capabilityProfile.teamTools === 'full'
-        || agent.capabilityProfile.teamToolsPolicy === 'coordinator')) {
+      && (agent.capabilityProfile.canCoordinate || agent.capabilityProfile.teamTools === 'full')) {
       throw new Error(`User Connector ${row.id} 必须绑定不能协调或委派的 Worker Agent；worker Team 工具策略允许回复 Coordinator。`)
     }
   }

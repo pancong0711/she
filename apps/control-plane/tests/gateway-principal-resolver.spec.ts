@@ -144,6 +144,34 @@ describe('GatewayPrincipalResolver', () => {
       .rejects.toMatchObject({ code: 'conflict' })
   })
 
+  it('allows legacy coordinator policy when effective Team tools are absent', async () => {
+    const dshWebWorker = {
+      ...agent('agent-worker'),
+      capabilityProfile: {
+        canExecute: true,
+        canBeEntry: true,
+        canCoordinate: false,
+        teamTools: 'none' as const,
+        teamToolsPolicy: 'coordinator' as const,
+        source: 'probe' as const,
+      },
+    }
+    const resolver = setup({
+      connector: connector({
+        accessRole: 'user',
+        accessMode: 'allowlist',
+        allowedPlatformUserIds: ['user-open-id'],
+        ownerPlatformUserId: undefined,
+        allowUserAccess: undefined,
+      }),
+      userAgent: dshWebWorker,
+    })
+    await expect(resolver.resolve({ connectorId: 'feishu-owner', actorId: 'user-open-id' })).resolves.toMatchObject({
+      kind: 'user',
+      boundAgentId: 'agent-worker',
+    })
+  })
+
   it('allows a user connector worker to keep coordinator-only Team tools', async () => {
     const worker = {
       ...agent('agent-worker'),

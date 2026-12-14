@@ -1,3 +1,28 @@
+## 0.8.25-dev.1 (2026-12-15)
+
+**修复 User Connector 将 dsh-web 误判为 Coordinator**
+
+### Fixed
+
+- User Connector / external user 绑定能力校验改为使用有效能力
+  `canCoordinate || teamTools=full`，不再把 `teamToolsPolicy=coordinator`
+  单独当成协调能力；
+- 修复旧 dsh-web Sandbox 因无显式 Team 策略、兼容回退为
+  `teamToolsPolicy=coordinator` 后无法保存为 User Connector Direct Worker 的问题；
+- Connector Registry、GatewayPrincipalResolver、UserAgentGrantService 与 PWA
+  保存校验统一使用同一有效能力判断；
+- 新增 `hasEffectiveCoordinatorCapability()` 与 dsh-web 回归测试；
+- 新增修复记录 `docs/20261215-修复-UserConnector能力校验误判.md`。
+
+### Verification
+
+```text
+pnpm typecheck                    ✓
+pnpm test                         ✓ 179 files / 865 tests
+notices:check                     ✓
+release hygiene                   ✓
+```
+
 ## 0.8.24-dev.1 (2026-12-15)
 
 **Connector 入口与 Team Coordinator 职责拆分**

@@ -29,6 +29,17 @@ function setup() {
   const agents = new Map<string, AgentInstanceView>([
     ['direct', agent('direct', false)],
     ['coordinator', agent('coordinator', true)],
+    ['dsh-web', {
+      ...agent('dsh-web', false),
+      capabilityProfile: {
+        canExecute: true,
+        canBeEntry: true,
+        canCoordinate: false,
+        teamTools: 'none' as const,
+        teamToolsPolicy: 'coordinator' as const,
+        source: 'probe' as const,
+      },
+    }],
   ])
   let now = 1_000
   let seq = 0
@@ -78,6 +89,21 @@ describe('UserAgentGrantService', () => {
       allowedModes: ['direct'],
       expiresAt: 10_000,
     }, 'owner')).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('allows a legacy coordinator policy when the effective Team tools are absent', async () => {
+    const { service } = setup()
+    await expect(service.create({
+      principalId: 'user-a',
+      agentId: 'dsh-web',
+      connectorId: 'dingtalk-owner',
+      allowedModes: ['direct'],
+      expiresAt: 10_000,
+    }, 'owner')).resolves.toMatchObject({
+      principalId: 'user-a',
+      agentId: 'dsh-web',
+      allowedModes: ['direct'],
+    })
   })
 
   it('rejects coordinator-capable Agents for external user bindings', async () => {

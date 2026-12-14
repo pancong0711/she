@@ -7,6 +7,17 @@ import type {
   SandboxView,
 } from '@she/protocol'
 
+/**
+ * Effective coordination gate. `teamToolsPolicy` records deployment intent and
+ * may remain `coordinator` on legacy sandboxes; it must not be used as proof of
+ * coordination when the runtime has no host-mediated Team tools.
+ */
+export function hasEffectiveCoordinatorCapability(
+  profile: Pick<AgentCapabilityProfileView, 'canCoordinate' | 'teamTools'>,
+): boolean {
+  return profile.canCoordinate || profile.teamTools === 'full'
+}
+
 export interface SandboxCapabilityProfileInput {
   readonly kind: string
   readonly sandbox: SandboxView

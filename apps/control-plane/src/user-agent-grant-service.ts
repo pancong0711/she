@@ -9,6 +9,7 @@ import type {
 } from '@she/protocol'
 import type { Clock, IdGenerator, UserAgentGrant, UserAgentGrantRepository } from '@she/core'
 import { TopicManagementError } from '@she/control'
+import { hasEffectiveCoordinatorCapability } from './agent-runtime/agent-capability-profile.js'
 
 export interface UserAgentGrantServiceDeps {
   readonly grants: UserAgentGrantRepository
@@ -240,9 +241,7 @@ export class UserAgentGrantService {
       if (!agent.capabilityProfile.canBeEntry) throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
       // A user-facing worker may reply to its coordinator, but must not retain
       // coordinator/delegation power that could bypass the gateway.
-      if (agent.capabilityProfile.canCoordinate
-        || agent.capabilityProfile.teamTools === 'full'
-        || agent.capabilityProfile.teamToolsPolicy === 'coordinator') {
+      if (hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
         throw new TopicManagementError('conflict', `agent has coordinator capability and cannot be bound to an external user: ${agentId}`)
       }
       return

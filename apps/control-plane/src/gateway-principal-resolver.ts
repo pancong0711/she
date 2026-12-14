@@ -3,6 +3,7 @@
 import type { AgentInstanceView, ConnectorInstanceView } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
 import type { UserAgentGrantService } from './user-agent-grant-service.js'
+import { hasEffectiveCoordinatorCapability } from './agent-runtime/agent-capability-profile.js'
 
 export type GatewayPrincipalKind = 'owner' | 'user'
 
@@ -104,9 +105,7 @@ export class GatewayPrincipalResolver {
       if (!agent.capabilityProfile.canBeEntry) {
         throw new TopicManagementError('conflict', `user-bound Agent is not entry-capable: ${agentId}`)
       }
-      if (agent.capabilityProfile.canCoordinate
-        || agent.capabilityProfile.teamTools === 'full'
-        || agent.capabilityProfile.teamToolsPolicy === 'coordinator') {
+      if (hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
         throw new TopicManagementError('conflict', `user-bound Agent has coordinator capability: ${agentId}`)
       }
       return
