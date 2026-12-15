@@ -1,6 +1,6 @@
-## [Unreleased] (2026-12-15)
+## 0.8.27-dev.1 (2026-12-15)
 
-**dsh 0.3.0-rc.2 升级与 dsh-web 下线**
+**dsh 0.3.0-rc.2 升级、dsh-web 下线与 acp-minimal 模式**
 
 ### Changed
 
