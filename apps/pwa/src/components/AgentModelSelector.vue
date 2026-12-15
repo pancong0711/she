@@ -112,7 +112,7 @@ async function clear(): Promise<void> {
     <div v-if="diagnostics.models.length === 0" class="alert">
       <strong>没有可用模型</strong>
       <p>{{ noModelHint }}</p>
-      <p class="muted small-note">Qwen Code command runtime 不支持模型发现，会使用 sandbox 内默认模型；Qwen Code 0 sidecar、OpenCode 和 dsh-web 会通过 runtime 接口返回模型。</p>
+      <p class="muted small-note">Qwen Code command runtime 不支持模型发现，会使用 sandbox 内默认模型；Qwen Code 0 sidecar、OpenCode 和 dsh ACP sidecar 会通过 runtime 接口返回模型。</p>
     </div>
     <div class="settings-grid">
       <label>模型

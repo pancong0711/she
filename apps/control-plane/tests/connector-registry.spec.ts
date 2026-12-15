@@ -17,6 +17,7 @@ describe('connector registry', () => {
           label: 'Owner Feishu',
           groupId: 'team-owner',
           defaultAgentId: 'sandbox:sbx-secretary:dsh',
+          agentPreset: 'minimal',
           ownerActorId: 'feishu:user-owner',
           statusEndpoint: 'http://127.0.0.1:9090/status',
           processMode: 'external',
@@ -31,6 +32,7 @@ describe('connector registry', () => {
         channel: 'feishu',
         groupId: 'team-owner',
         defaultAgentId: 'sandbox:sbx-secretary:dsh',
+        agentPreset: 'minimal',
         ownerActorId: 'feishu:user-owner',
         capabilities: ['text.inbound', 'text.outbound'],
       })
@@ -160,5 +162,12 @@ describe('connector registry', () => {
         agentId: 'agent-a', defaultAgentId: 'agent-b', capabilities: [],
       }],
     })).toThrow(/must match/)
+    expect(() => parseConnectorRegistry({
+      schema: 1,
+      connectors: [{
+        id: 'bad-mode', channel: 'feishu', label: 'A',
+        defaultAgentId: 'agent-a', agentPreset: 'turbo', capabilities: [],
+      }],
+    })).toThrow(/agentPreset must be standard or minimal/)
   })
 })

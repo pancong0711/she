@@ -29,8 +29,8 @@ function setup() {
   const agents = new Map<string, AgentInstanceView>([
     ['direct', agent('direct', false)],
     ['coordinator', agent('coordinator', true)],
-    ['dsh-web', {
-      ...agent('dsh-web', false),
+    ['dsh-command', {
+      ...agent('dsh-command', false),
       capabilityProfile: {
         canExecute: true,
         canBeEntry: true,
@@ -95,13 +95,13 @@ describe('UserAgentGrantService', () => {
     const { service } = setup()
     await expect(service.create({
       principalId: 'user-a',
-      agentId: 'dsh-web',
+      agentId: 'dsh-command',
       connectorId: 'dingtalk-owner',
       allowedModes: ['direct'],
       expiresAt: 10_000,
     }, 'owner')).resolves.toMatchObject({
       principalId: 'user-a',
-      agentId: 'dsh-web',
+      agentId: 'dsh-command',
       allowedModes: ['direct'],
     })
   })

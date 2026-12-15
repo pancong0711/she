@@ -66,6 +66,8 @@ describe('SheCommandService', () => {
       '**Tasks**',
       '`/agent` — list agents in the current TeamGroup',
       '`/model agent` — list TeamGroup agents and their current models',
+      '**Agent mode**',
+      '`/mode` — show the active session mode and new-session defaults',
       '**Sessions**',
       '`/session` — list sessions for this conversation and Agent',
       '`/session new` — create a new session and make it active',
@@ -420,6 +422,56 @@ describe('SheCommandService', () => {
       '`secretary-a` · Secretary A · secretary · model `proxy-openai/gpt-5.1 · high`',
       '`worker-a` · Worker A · worker · model not configured',
     ])
+  })
+
+  it('shows and updates the dsh Agent mode through /mode', async () => {
+    const calls: Array<'standard' | 'minimal' | null> = []
+    const { service } = createService(undefined, {
+      agentModes: {
+        show: async () => ({
+          connectorId: 'feishu-owner',
+          agentId: 'sandbox:sbx:dsh',
+          sessionId: 'session-1',
+          sessionPreset: 'minimal',
+          connectorPreset: 'standard',
+          agentPreset: 'minimal',
+        }),
+        setConnectorPreset: async (_command, preset) => {
+          calls.push(preset)
+          return {
+            connectorId: 'feishu-owner',
+            agentId: 'sandbox:sbx:dsh',
+            ...(preset === null ? {} : { connectorPreset: preset }),
+          }
+        },
+      },
+    })
+    const command = (text: string, requestId: string) => ({
+      ...createCommand(text, requestId),
+      connectorId: 'feishu-owner',
+    })
+    const shown = await service.command(command('/mode', 'req-mode-show'))
+    const shownIntent = shown.commandResult?.renderIntents[0]
+    if (shownIntent?.kind !== 'card') throw new Error('mode card expected')
+    expect(shownIntent.title).toBe('SHE dsh Agent mode')
+    expect(shownIntent.blocks).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: 'fields',
+        fields: expect.arrayContaining([
+          { label: 'Current session', value: 'session-1 · minimal' },
+          { label: 'Next new session', value: 'standard' },
+        ]),
+      }),
+    ]))
+
+    const changed = await service.command(command('/mode minimal', 'req-mode-minimal'))
+    expect(changed.accepted).toBe(true)
+    expect(calls).toEqual(['minimal'])
+    const cleared = await service.command(command('/mode default', 'req-mode-default'))
+    expect(cleared.accepted).toBe(true)
+    expect(calls).toEqual(['minimal', null])
+    const invalid = await service.command(command('/mode turbo', 'req-mode-invalid'))
+    expect(invalid.accepted).toBe(false)
   })
 
   it('lists, creates, selects and resumes gateway sessions', async () => {

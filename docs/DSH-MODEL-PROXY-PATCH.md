@@ -1,7 +1,7 @@
 # dsh headless model-proxy profile patch
 
-> Status: implemented; real-Docker dsh `0.2.2-rc.5` headless smoke covered by
-> `pnpm e2e:dsh-model-proxy`.
+> Status: implemented; dsh `0.3.0-rc.2` headless smoke covered by
+> `pnpm e2e:dsh-model-proxy`; ACP sidecar is the recommended dsh runtime.
 > Related: `docs/SANDBOX-AGENT-CONFIG.md`, `docs/AGENT-RUNTIME-RECIPES.md`,
 > `docs/ADR-0008-model-proxy-sidecar-network.md`.
 
@@ -14,9 +14,13 @@ environment variable:
 $DSH_HOME/profiles/<profile>/cordis.patch.yml
 ```
 
-For the one-shot command runtime the profile is `headless`. A model-proxy
-sandbox must route dsh's `llm-pi-ai` provider through the per-sandbox sidecar
-endpoint and a non-secret placeholder credential reference.
+For the one-shot command runtime the profile is `headless`; for the ACP
+sidecar it is `acp`. The minimal-face ACP variant is the same `acp` profile
+plus the `acp-minimal` `--patch` overlay, so it reads the same profile
+patch. SHE writes the same managed provider patch to both profiles. The retired `dsh-web` runtime's `web` profile is intentionally no
+longer managed. A model-proxy sandbox must route dsh's `llm-pi-ai` provider
+through the per-sandbox sidecar endpoint and a non-secret placeholder
+credential reference.
 
 The dsh overlay format is an ordered YAML list. A later entry with the same
 plugin `id` replaces the earlier entry's complete config, so SHE cannot safely
@@ -83,8 +87,9 @@ It never contains the provider API key or the opaque capability token. The
 sidecar owns the capability token file and injects the real provider
 Authorization header on the host side.
 
-The DSH adapter still does not support SHE model discovery or per-agent model
-override. The managed profile selects the first allowed model as the dsh
+The legacy dsh headless command adapter still does not support SHE model
+discovery or per-agent model override. The dsh ACP sidecar can discover models
+through ACP. The managed profiles select the first allowed model as the dsh
 default; changing the model list on a new sandbox/reconfiguration updates that
 default.
 
@@ -116,7 +121,7 @@ model-proxy sidecar keeps its smaller `noexec` `/tmp`.
 pnpm build
 bash scripts/build-model-proxy-sidecar.sh
 SHE_E2E_AGENT_IDS=dsh \
-SHE_E2E_AGENT_BASE_IMAGE=docker.1panel.live/library/node:24-bookworm \
+SHE_E2E_AGENT_BASE_IMAGE=node:24-bookworm \
 SHE_E2E_KEEP=1 node scripts/e2e-agent-images.mjs
 SHE_E2E_DSH_IMAGE=she-agent-dsh:e2e-latest pnpm e2e:dsh-model-proxy
 ```

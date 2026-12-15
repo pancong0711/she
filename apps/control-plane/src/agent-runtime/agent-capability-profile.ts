@@ -21,8 +21,8 @@ export interface SandboxCapabilityProfileInput {
 
 /**
  * Sidecar detection mirrors AgentRuntimeManager.driverFor(). It is kept here
- * rather than in a driver because dsh ACP and dsh-web share kind='dsh' while
- * exposing very different Team tool capabilities.
+ * rather than in a driver because dsh ACP and the legacy headless command
+ * runtime share kind='dsh' while exposing very different Team tool capabilities.
  */
 export function isDshSidecarRuntime(sandbox: SandboxView): boolean {
   const runtime = sandbox.agentRuntime
@@ -38,7 +38,8 @@ export function supportsHostMediatedTeamTools(kind: string, sandbox: SandboxView
   if (kind === 'opencode') return true
   if (kind === 'qwen-code-0') return true
   if (kind === 'qoder') return true
-  // dsh-web shares kind='dsh' with the ACP sidecar, but has no tool callback.
+  // The legacy dsh headless command runtime shares kind='dsh' with the ACP
+  // sidecar, but has no host tool callback.
   if (kind === 'dsh') return isDshSidecarRuntime(sandbox)
   return false
 }
@@ -64,12 +65,12 @@ export function deriveSandboxAgentCapabilityProfile(
   // long-lived user conversation entry. HTTP/runtime sidecars can be entries.
   const canBeEntry = input.healthy && mode === 'http'
   const canCoordinate = canExecute && teamTools === 'full' && teamToolsPolicy(input) === 'coordinator'
-  const dshWeb = input.kind === 'dsh' && !isDshSidecarRuntime(input.sandbox)
+  const dshCommand = input.kind === 'dsh' && !isDshSidecarRuntime(input.sandbox)
 
   let reason: string
   if (!supportsHostMediatedTeamTools(input.kind, input.sandbox)) {
-    reason = dshWeb
-      ? 'dsh-web-service has no host-mediated Team MCP; prompt context is read-only'
+    reason = dshCommand
+      ? 'dsh headless command runtime has no host-mediated Team MCP; prompt context is read-only'
       : 'runtime does not expose host-mediated Team MCP tools'
   } else if (!input.teamToolsEnabled) {
     reason = 'host-mediated Team MCP handler is not configured'

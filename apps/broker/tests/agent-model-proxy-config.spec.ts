@@ -275,9 +275,7 @@ describe('agent model proxy config writers', () => {
     expect(text).not.toContain('sk-')
     expect(text).not.toContain('she-cap-')
     const webPath = join(root, '.dsh', 'profiles', 'web', 'cordis.patch.yml')
-    const webText = await readFile(webPath, 'utf8')
-    expect(webText).toContain('provider: she-proxy')
-    expect(webText).toContain('http://she-sbx-model-proxy:8080/v1')
+    await expect(readFile(webPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     const acpPath = join(root, '.dsh', 'profiles', 'acp', 'cordis.patch.yml')
     const acpText = await readFile(acpPath, 'utf8')
     expect(acpText).toContain('provider: she-proxy')
@@ -340,10 +338,12 @@ describe('agent model proxy config writers', () => {
     expect(secondText.match(/id: llm-pi-ai/g)).toHaveLength(1)
     expect(secondText.match(/id: agent-default-model/g)).toHaveLength(1)
     expect(secondText).toContain('http://proxy/v3')
-    const webPath = join(root, '.dsh', 'profiles', 'web', 'cordis.patch.yml')
-    const webText = await readFile(webPath, 'utf8')
-    expect(webText).toContain('http://proxy/v3')
-    expect(webText.match(/id: llm-pi-ai/g)).toHaveLength(1)
+    const acpPath = join(root, '.dsh', 'profiles', 'acp', 'cordis.patch.yml')
+    const acpText = await readFile(acpPath, 'utf8')
+    expect(acpText).toContain('http://proxy/v3')
+    expect(acpText.match(/id: llm-pi-ai/g)).toHaveLength(1)
+    await expect(readFile(join(root, '.dsh', 'profiles', 'web', 'cordis.patch.yml'), 'utf8'))
+      .rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('updates an existing she-proxy dsh default model and preserves malformed YAML', async () => {
@@ -431,7 +431,7 @@ describe('agent model proxy config writers', () => {
       ],
     })
     expect(result).toMatchObject({ status: 'configured', agentKind: 'dsh' })
-    const parsed = parseYaml(await readFile(join(root, '.dsh', 'profiles', 'web', 'cordis.patch.yml'), 'utf8')) as any[]
+    const parsed = parseYaml(await readFile(join(root, '.dsh', 'profiles', 'acp', 'cordis.patch.yml'), 'utf8')) as any[]
     const llm = parsed.find(entry => entry.id === 'llm-pi-ai')
     expect(Object.keys(llm.config.providers)).toEqual(expect.arrayContaining(['she-proxy-openai-main', 'she-proxy-deepseek-main']))
     expect(llm.config.providers['she-proxy-openai-main'].models).toEqual([

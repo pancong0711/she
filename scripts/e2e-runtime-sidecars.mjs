@@ -17,6 +17,7 @@ const promptProbe = process.env.SHE_E2E_PROMPT === '1'
 const restartProbe = process.env.SHE_E2E_RESTART === '1'
 const runtimeFilter = new Set((process.env.SHE_E2E_RUNTIME ?? '').split(',').map(item => item.trim()).filter(item => item !== ''))
 const concurrencyProbeEnabled = process.env.SHE_E2E_CONCURRENCY === '1'
+const dshModesProbe = process.env.SHE_E2E_DSH_MODES === '1'
 const results = []
 
 const RUNTIMES = [
@@ -46,10 +47,19 @@ const RUNTIMES = [
   },
   {
     id: 'dsh',
-    image: process.env.SHE_DSH_WORKER_IMAGE?.trim() || 'she-dsh-worker:0.1.0',
+    image: process.env.SHE_DSH_WORKER_IMAGE?.trim() || 'she-dsh-acp-worker:0.1.0',
     port: 4103,
-    command: ['she-dsh-start'],
-    sidecarCommand: `node /opt/she/dsh/dsh-sidecar.mjs`,
+    command: ['she-dsh-acp-start'],
+    sidecarCommand: 'node /opt/she/dsh-acp/dsh-acp-sidecar.mjs',
+    mockKind: 'dsh',
+    mockModel: { providerId: 'she-proxy', modelId: 'mock-model' },
+  },
+  {
+    id: 'dsh-acp-minimal',
+    image: process.env.SHE_DSH_MINIMAL_WORKER_IMAGE?.trim() || 'she-dsh-acp-minimal-worker:0.1.0',
+    port: 4103,
+    command: ['she-dsh-acp-minimal-start'],
+    sidecarCommand: 'node /opt/she/dsh-acp/dsh-acp-sidecar.mjs',
     mockKind: 'dsh',
     mockModel: { providerId: 'she-proxy', modelId: 'mock-model' },
   },
@@ -287,6 +297,87 @@ async function startMockRuntime(name, runtime, runtimeToken) {
   await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export ${runtimeToken}; exec ${runtime.command.join(' ')}`])
 }
 
+async function mockNativeToolsFor(name, marker) {
+  const raw = (await docker(['exec', name, 'sh', '-lc', 'cat /tmp/she-e2e-mock-requests.jsonl'], 30_000)).stdout
+  const requests = raw.split('\n').map(line => line.trim()).filter(line => line !== '').map(line => JSON.parse(line))
+  const match = requests.find(item => JSON.stringify(item.messages ?? []).includes(marker))
+  if (match === undefined) throw new Error(`mock provider saw no request for ${marker}`)
+  const names = Array.isArray(match.toolNames) ? match.toolNames.map(String) : []
+  return names.filter(item => !item.startsWith('mcp__')
+    && item !== 'list_mcp_resource_templates'
+    && item !== 'list_mcp_resources'
+    && item !== 'read_mcp_resource')
+}
+
+function assertDshModeTools(minimalTools, standardTools, label) {
+  if (minimalTools.join(',') !== 'bash') {
+    throw new Error(`${label} minimal session exposed unexpected native tools: ${JSON.stringify(minimalTools)}`)
+  }
+  if (!standardTools.includes('read') || !standardTools.includes('write') || standardTools.length <= minimalTools.length) {
+    throw new Error(`${label} standard session did not expose the full tool face: ${JSON.stringify(standardTools)}`)
+  }
+}
+
+async function promptDshModeSession(baseUrl, runtime, sessionId, label, marker) {
+  await ndjsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/prompt`, {
+    promptId: `${runtime.id}-${label}-${randomUUID()}`,
+    text: `Reply with OK. ${marker}`,
+  })
+}
+
+async function deleteDshModeSessions(baseUrl, modes) {
+  await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(modes.minimalSessionId)}`, { method: 'DELETE' })
+  await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(modes.standardSessionId)}`, { method: 'DELETE' })
+}
+
+async function runDshModesProbe(name, baseUrl, runtime) {
+  const minimalMarker = `DSH_MODE_MINIMAL_${randomUUID()}`
+  const standardMarker = `DSH_MODE_STANDARD_${randomUUID()}`
+  const createModeSession = async (preset, key) => await jsonRequest(`${baseUrl}/v1/sessions`, {
+    method: 'POST',
+    body: JSON.stringify({
+      sessionKey: `${runtime.id}-${key}-${randomUUID()}`,
+      workspace: { key: 'workspace', path: '/workspace' },
+      ...(runtime.mockModel === undefined ? {} : { model: runtime.mockModel }),
+      agentPreset: preset,
+    }),
+  })
+  const minimal = await createModeSession('minimal', 'mode-minimal')
+  const standard = await createModeSession('standard', 'mode-standard')
+  if (minimal.agentPreset !== 'minimal') throw new Error(`minimal session reported preset ${String(minimal.agentPreset)}`)
+  if (standard.agentPreset !== 'standard') throw new Error(`standard session reported preset ${String(standard.agentPreset)}`)
+  await promptDshModeSession(baseUrl, runtime, minimal.sessionId, 'mode-minimal', minimalMarker)
+  await promptDshModeSession(baseUrl, runtime, standard.sessionId, 'mode-standard', standardMarker)
+  const minimalTools = await mockNativeToolsFor(name, minimalMarker)
+  const standardTools = await mockNativeToolsFor(name, standardMarker)
+  assertDshModeTools(minimalTools, standardTools, 'pre-restart')
+  return {
+    minimalSessionId: minimal.sessionId,
+    standardSessionId: standard.sessionId,
+    minimalTools,
+    standardTools,
+  }
+}
+
+async function runDshModeRecoveryProbe(name, baseUrl, runtime, modes) {
+  const minimalMarker = `DSH_MODE_RECOVERY_MINIMAL_${randomUUID()}`
+  const standardMarker = `DSH_MODE_RECOVERY_STANDARD_${randomUUID()}`
+  const recoveredMinimal = await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(modes.minimalSessionId)}`, { method: 'GET' })
+  const recoveredStandard = await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(modes.standardSessionId)}`, { method: 'GET' })
+  if (recoveredMinimal.agentPreset !== 'minimal') {
+    throw new Error(`minimal session lost its preset across restart: ${String(recoveredMinimal.agentPreset)}`)
+  }
+  if (recoveredStandard.agentPreset !== 'standard') {
+    throw new Error(`standard session lost its preset across restart: ${String(recoveredStandard.agentPreset)}`)
+  }
+  await promptDshModeSession(baseUrl, runtime, modes.minimalSessionId, 'recovery-minimal', minimalMarker)
+  await promptDshModeSession(baseUrl, runtime, modes.standardSessionId, 'recovery-standard', standardMarker)
+  const minimalTools = await mockNativeToolsFor(name, minimalMarker)
+  const standardTools = await mockNativeToolsFor(name, standardMarker)
+  assertDshModeTools(minimalTools, standardTools, 'post-restart')
+  return { minimalTools, standardTools }
+}
+
 async function runCancelProbe(baseUrl, sessionId) {
   const events = []
   const sendCancel = setTimeout(() => {
@@ -482,7 +573,7 @@ async function restartRuntimeSidecar(name, runtime) {
     ? '/opt/she/opencode/opencode-sidecar.mjs'
     : runtime.id === 'qwen-code-0'
       ? '/opt/she/qwen-code0/qwen-code0-sidecar.mjs'
-      : '/opt/she/dsh/dsh-sidecar.mjs'
+      : '/opt/she/dsh-acp/dsh-acp-sidecar.mjs'
   const pattern = `^node ${target}$`
   await docker(['exec', name, 'sh', '-lc', `pkill -f '${pattern}' || true`])
   await waitFor(async () => {
@@ -555,6 +646,9 @@ async function exercise(runtime) {
         concurrency = await runConcurrencyProbe(baseUrl, runtime.id)
       }
     }
+    const dshModes = promptProbe && dshModesProbe && runtime.mockKind === 'dsh'
+      ? await runDshModesProbe(name, baseUrl, runtime)
+      : undefined
     let restartResumed = false
     let teamToolBridgedAfterRestart = false
     if (restartProbe) {
@@ -584,6 +678,13 @@ async function exercise(runtime) {
       await runTeamToolProbe(baseUrl, postRestartSession.sessionId)
       teamToolBridgedAfterRestart = true
       await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(postRestartSession.sessionId)}`, { method: 'DELETE' })
+      if (dshModes !== undefined) {
+        const recovered = await runDshModeRecoveryProbe(name, baseUrl, runtime, dshModes)
+        dshModes.afterRestart = recovered
+        await deleteDshModeSessions(baseUrl, dshModes)
+      }
+    } else if (dshModes !== undefined) {
+      await deleteDshModeSessions(baseUrl, dshModes)
     }
     await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}`, { method: 'DELETE' })
     return {
@@ -601,6 +702,7 @@ async function exercise(runtime) {
       restartResumed,
       teamToolBridgedAfterRestart,
       ...(concurrency === undefined ? {} : { concurrency }),
+      ...(dshModes === undefined ? {} : { dshModes }),
     }
   } catch (error) {
     let logs = ''

@@ -11,9 +11,8 @@ function shellQuote(value) {
 }
 
 function installScript(recipe) {
-  const auxiliaryPackages = recipe.auxiliaryPackages ?? []
-  const dshPlugins = recipe.dshPlugins ?? []
   const allowScripts = recipe.allowScripts ?? [recipe.packageName]
+  const npmEngineStrict = recipe.engineStrict === true ? 'NPM_CONFIG_ENGINE_STRICT=true ' : ''
   return [
     'export HOME=/home/agent',
     'export PATH="/home/agent/.local/bin:$PATH"',
@@ -27,15 +26,10 @@ function installScript(recipe) {
     'if npm install --help 2>/dev/null | grep -q -- "--allow-scripts"; then',
     `  ALLOW_SCRIPTS_ARG="--allow-scripts=${allowScripts.join(',')}"`,
     'fi',
-    `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
-    ...auxiliaryPackages.map(item => `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn ${item.packageName}@${item.version}`),
+    `${npmEngineStrict}npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
     `ln -sfn "$PREFIX/bin/${recipe.binary}" /home/agent/.local/bin/${recipe.binary}`,
     `ln -sfn "$PREFIX" /home/agent/.agents/${recipe.id}/current`,
     'export PATH="$PREFIX/bin:$PATH"',
-    ...dshPlugins.flatMap(plugin => [
-      `mkdir -p /home/agent/.dsh`,
-      `dsh plugin --profile ${plugin.profile ?? 'web'} add ${plugin.packageName}@${plugin.version}`,
-    ]),
     `command -v ${recipe.binary}`,
   ]
 }
@@ -102,9 +96,8 @@ function recipe(input) {
     imageBuildMode: input.imageBuildMode ?? 'package',
     ...(input.imageBuildBaseImage === undefined ? {} : { imageBuildBaseImage: input.imageBuildBaseImage }),
     exampleCommand: input.exampleCommand,
-    ...(input.auxiliaryPackages === undefined ? {} : { auxiliaryPackages: input.auxiliaryPackages }),
-    ...(input.dshPlugins === undefined ? {} : { dshPlugins: input.dshPlugins }),
     ...(input.allowScripts === undefined ? {} : { allowScripts: input.allowScripts }),
+    ...(input.engineStrict === undefined ? {} : { engineStrict: input.engineStrict }),
   }
 }
 
@@ -139,23 +132,26 @@ export const SANDBOX_AGENT_RECIPES = [
     label: 'dsh ACP sidecar（Secretary/Worker 推荐）',
     description: 'DeepSeek Harness + SHE ACP runtime sidecar：长驻 session、流式 prompt、cancel/resume、模型发现、Team MCP 和宿主 model-proxy。',
     packageName: '@deepseek-ai/dsh',
-    version: '0.2.2-rc.5',
+    version: '0.3.0-rc.2',
     binary: 'dsh',
     image: 'she-dsh-acp-worker:0.1.0',
     networkMode: 'egress',
-    requirements: ['Node.js >= 24.9', '可用 npm registry（构建 worker 镜像时）', 'model-proxy 模式需使用预装 ACP sidecar 的 worker 镜像'],
+    requirements: ['Node.js ^24.22.3 || >=26.13.1', '可用 npm registry（构建 worker 镜像时）', 'model-proxy 模式需使用预装 ACP sidecar 的 worker 镜像'],
     recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
     allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
+    engineStrict: true,
     notes: [
-      '这是 SHE runtime sidecar，不是 dsh-web-service；SHE 通过 UDS/HTTP runtime 协议驱动 dsh ACP。',
+      'SHE 通过 UDS/HTTP runtime 协议驱动 dsh ACP；这是推荐的 dsh runtime。',
       '长驻 dsh --profile acp 支持 session create/resume/close、prompt stream、cancel、permission、model discovery 和 Team MCP。',
+      '镜像内置 SHE acp-minimal overlay（/opt/she/dsh-acp/acp-minimal.cordis.patch.yml）；如需最小工具面请直接选择 dsh-acp-minimal recipe，或设 SHE_DSH_PROFILE=acp-minimal（launcher 映射到 acp profile + overlay）。',
       'Team MCP 工具包括 team_context、team_list_members、team_send_message、team_delegate_task 等。',
-      'model-proxy 模式会写入 headless/web/acp profile 的非 secret she-proxy provider，真实 API key 留在宿主。',
+      'model-proxy 模式会写入 headless/acp profile 的非 secret she-proxy provider（minimal 变体复用 acp profile），真实 API key 留在宿主。',
       '默认允许同一 sidecar 内 2 个不同 AgentSession 并行 prompt；可通过 SHE_DSH_MAX_CONCURRENT_PROMPTS 调整，设为 1 可回退串行。',
+      'dsh 0.3.0 要求 Node.js ^24.22.3 || >=26.13.1；构建镜像时 Node 不满足会因 engine-strict 直接失败。',
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
-    knownVersions: ['0.2.2-rc.5'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Merges dsh headless/web/acp cordis.patch.yml with provider she-proxy; the sandbox contains only the model-proxy placeholder, not the provider key.' },
+    knownVersions: ['0.3.0-rc.2', '0.2.2-rc.5'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Merges dsh headless/acp cordis.patch.yml with provider she-proxy; the sandbox contains only the model-proxy placeholder, not the provider key.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'dsh',
@@ -171,22 +167,60 @@ export const SANDBOX_AGENT_RECIPES = [
     exampleCommand: 'dsh --version',
   }),
   recipe({
+    id: 'dsh-acp-minimal',
+    label: 'dsh ACP minimal sidecar（精简工具面）',
+    description: 'DeepSeek Harness + SHE acp-minimal overlay：模型可见原生工具收敛为持久 shell，保留宿主自动压缩与 SHE Team MCP。',
+    packageName: '@deepseek-ai/dsh',
+    version: '0.3.0-rc.2',
+    binary: 'dsh',
+    image: 'she-dsh-acp-minimal-worker:0.1.0',
+    networkMode: 'egress',
+    requirements: ['Node.js ^24.22.3 || >=26.13.1', '可用 npm registry（构建 worker 镜像时）', 'model-proxy 模式需使用预装 minimal ACP sidecar 的 worker 镜像'],
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
+    allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
+    engineStrict: true,
+    notes: [
+      '与 dsh-acp 同源同协议，启动命令 she-dsh-acp-minimal-start：sidecar 默认以 minimal overlay 路由会话（dsh --profile acp --patch /opt/she/dsh-acp/acp-minimal.cordis.patch.yml），并支持显式 standard 会话。',
+      '模型可见原生工具仅持久 bash（Windows 为 pwsh）；自动压缩保留；subagent/plan/todo/web/plugin-manager 等宿主模型面工具已关闭。',
+      'Team MCP 仍由 sidecar 按 session token 注入，协作走 SHE TeamGroup；如要完全无注入可设 SHE_DSH_TEAM_TOOLS=0。',
+      'model-proxy / 审批 / session resume / 并发能力与 dsh-acp 相同；镜像与 dsh-acp 共用 /opt/she/dsh-acp 运行时目录但独立镜像标签。',
+    ],
+    capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
+    knownVersions: ['0.3.0-rc.2', '0.2.2-rc.5'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Same dsh model-proxy writer as dsh-acp (profiles/acp/cordis.patch.yml); the minimal overlay does not alter llm-pi-ai or provider configuration.' },
+    smokeArgs: ['--version'],
+    runtime: {
+      kind: 'dsh',
+      mode: 'http',
+      containerPort: 4103,
+      healthPath: '/v1/health',
+      command: ['she-dsh-acp-minimal-start'],
+    },
+    imageBuildMode: 'runtime-worker',
+    imageBuildBaseImage: 'node:24-bookworm',
+    imageBuildNetwork: ['npm registry'],
+    timeoutMs: 900_000,
+    exampleCommand: 'dsh --version',
+  }),
+  recipe({
     id: 'dsh',
     label: 'dsh（headless command 兼容）',
     description: 'DeepSeek Harness CLI headless one-shot；仅保留给旧的 command runtime 兼容。',
     packageName: '@deepseek-ai/dsh',
-    version: '0.2.2-rc.5',
+    version: '0.3.0-rc.2',
     binary: 'dsh',
-    requirements: ['Node.js >= 24.9', '可用 npm registry', 'headless profile 首次使用自动初始化'],
+    requirements: ['Node.js ^24.22.3 || >=26.13.1', '可用 npm registry', 'headless profile 首次使用自动初始化'],
     recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
     allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
+    engineStrict: true,
     notes: [
       'dsh 是 profile/plugin CLI；headless profile 首次使用会自动初始化。',
       'SHE model-proxy 模式会以 YAML merge 方式只追加 llm-pi-ai.providers.she-proxy 和缺失的 agent-default-model，保留用户其他 provider。',
       'SHE 使用 `dsh --profile headless "<job>"` 作为 command runtime；这是 one-shot session，当前不提供原生会话续接。',
-      '当前 recipe 使用 node:24-bookworm，若镜像内 Node 低于 24.9 会在安装时失败。',
+      'dsh 0.3.0 要求 Node.js ^24.22.3 || >=26.13.1；若镜像内 Node 不满足，安装会因 engine-strict 失败。',
     ],
     capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: false },
+    knownVersions: ['0.3.0-rc.2', '0.2.2-rc.5'],
     modelProxySupport: { mode: 'managed-config', detail: 'Merges ~/.dsh/profiles/headless/cordis.patch.yml: adds llm-pi-ai.providers.she-proxy and a missing agent-default-model while preserving user providers and comments.' },
     smokeArgs: ['--version'],
     runtime: {
@@ -194,41 +228,6 @@ export const SANDBOX_AGENT_RECIPES = [
       mode: 'command',
       command: ['sleep', 'infinity'],
     },
-    exampleCommand: 'dsh --version',
-  }),
-  recipe({
-    id: 'dsh-web',
-    label: 'dsh + Web Service（外部 Web API 兼容）',
-    description: 'DeepSeek Harness CLI 与 dsh-web-service 同装：sandbox 创建时安装 dsh、pnpm 和 dsh-web-service，并启动 dsh web + /api/v1 REST/SSE 服务。',
-    packageName: '@deepseek-ai/dsh',
-    version: '0.2.2-rc.5',
-    binary: 'dsh',
-    requirements: ['Node.js >= 24.9', '可用 npm registry（egress 创建时）', 'model-proxy 模式需使用预装 dsh-web-service 的镜像'],
-    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
-    allowScripts: ['@deepseek-ai/dsh', '@deepseek-ai/dsh-subprocess-local', 'koffi', 'node-pty', 'protobufjs'],
-    notes: [
-      '保留用于需要 dsh-web-service REST/OpenAI 兼容面或外部客户端的场景。',
-      'SHE Agent runtime 推荐使用 dsh ACP sidecar；dsh-web 当前没有 host-mediated Team MCP。',
-      '安装时会同时安装 pnpm@11.22.0，并执行 dsh plugin --profile web add dsh-web-service@0.8.1。',
-      'dsh-web-service 是社区插件；固定版本便于审计和回滚。',
-      'SHE model-proxy 模式会同时写 headless 和 web profile 的 cordis.patch.yml；真实 API key 不进入 sandbox。',
-      '主服务固定监听 4096，健康检查为 /api/v1/system/status；broker 在 model-proxy 模式通过 UDS tunnel 暴露。',
-    ],
-    knownVersions: ['0.2.2-rc.5'],
-    capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
-    modelProxySupport: { mode: 'managed-config', detail: 'Merges dsh headless and web cordis.patch.yml with provider she-proxy; dsh-web-service keeps the model key outside the sandbox.' },
-    smokeArgs: ['--version'],
-    auxiliaryPackages: [{ packageName: 'pnpm', version: '11.22.0' }],
-    dshPlugins: [{ packageName: 'dsh-web-service', version: '0.8.1', profile: 'web' }],
-    runtime: {
-      kind: 'dsh',
-      mode: 'http',
-      containerPort: 4096,
-      healthPath: '/api/v1/system/status',
-      command: ['sh', '-lc', 'export HOME=/home/agent; export PATH="/usr/local/bin:/home/agent/.local/bin:$PATH"; if [ ! -d "$HOME/.dsh/profiles/web" ] && [ -d /opt/she/agents/dsh-web/current/dsh-home/profiles/web ]; then mkdir -p "$HOME/.dsh"; cp -a /opt/she/agents/dsh-web/current/dsh-home/. "$HOME/.dsh/"; fi; cd /workspace; HOST_IP="$(hostname -i | cut -d\" \" -f1)"; test -n "$HOST_IP"; exec dsh web --host "$HOST_IP" --port 4096 --no-open'],
-    },
-    imageBuildNetwork: ['npm registry'],
-    timeoutMs: 900_000,
     exampleCommand: 'dsh --version',
   }),
   recipe({
@@ -365,7 +364,7 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
 ]
 
-const RECOMMENDED_AGENT_ORDER = ['opencode', 'dsh-acp', 'qwen-code-0']
+const RECOMMENDED_AGENT_ORDER = ['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0']
 
 export function sandboxAgentRecipeCatalog() {
   const rank = new Map(RECOMMENDED_AGENT_ORDER.map((id, index) => [id, index]))

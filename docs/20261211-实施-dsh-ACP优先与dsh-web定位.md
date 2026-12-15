@@ -1,5 +1,8 @@
 # 实施说明：dsh ACP 优先与 dsh-web 定位
 
+> **已废弃/历史文档（2026-12-15）**：`dsh-web` / `dsh-web-service` recipe 已从 SHE 下线，相关 adapter、HTTP runtime 分支和文档入口已移除。后续 dsh runtime 统一以 `dsh-acp` sidecar 为主，`dsh` headless 仅保留为 legacy command runtime。本文仅保留历史记录。
+
+
 > 日期：2026-12-11
 > 关联：
 > - `docs/AGENT-RUNTIME-RECIPES.md`

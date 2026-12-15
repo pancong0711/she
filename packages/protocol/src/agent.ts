@@ -49,6 +49,12 @@ export interface AgentSessionSpec {
   readonly sessionKey: string
   readonly workspace: WorkspaceRef
   readonly model?: AgentModelRef
+  /**
+   * Agent composition preset selected at session creation (e.g. `standard` or
+   * `minimal` for dsh ACP). Fixed for the lifetime of the session; runtime
+   * resume restores the recorded composition.
+   */
+  readonly agentPreset?: string
   readonly metadata?: Readonly<Record<string, string>>
   readonly extensions?: ExtensionBag
 }

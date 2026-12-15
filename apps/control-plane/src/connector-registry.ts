@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ConnectorInstanceView, ConnectorRegistryView } from '@she/protocol'
+import { normalizeDshAgentPreset } from './agent-preset.js'
 
 export const CONNECTOR_REGISTRY_SCHEMA = 1
 
@@ -57,6 +58,11 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
     const defaultAgentId = optionalText(row.defaultAgentId, `connectors[${String(index)}].defaultAgentId`, 300)
     if (agentId !== undefined && defaultAgentId !== undefined && agentId !== defaultAgentId) {
       throw new Error(`connectors[${String(index)}].agentId and defaultAgentId must match when both are set`)
+    }
+    const rawAgentPreset = optionalText(row.agentPreset, `connectors[${String(index)}].agentPreset`, 40)
+    const agentPreset = rawAgentPreset === undefined ? undefined : normalizeDshAgentPreset(rawAgentPreset)
+    if (rawAgentPreset !== undefined && agentPreset === undefined) {
+      throw new Error(`connectors[${String(index)}].agentPreset must be standard or minimal`)
     }
     const groupId = optionalText(row.groupId, `connectors[${String(index)}].groupId`, 300)
     if (groupId !== undefined) {
@@ -149,6 +155,7 @@ export function parseConnectorRegistry(value: unknown): ConnectorRegistryView {
       label: text(row.label, `connectors[${String(index)}].label`, 200),
       ...(groupId === undefined ? {} : { groupId }),
       ...(defaultAgentId === undefined ? {} : { defaultAgentId }),
+      ...(agentPreset === undefined ? {} : { agentPreset }),
       ...(agentId === undefined ? {} : { agentId }),
       ...(ownerActorId === undefined ? {} : { ownerActorId }),
       ...(ownerPlatformUserId === undefined ? {} : { ownerPlatformUserId }),

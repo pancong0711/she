@@ -24,7 +24,7 @@ function walkPackageManifests() {
   const result = []
   const walk = current => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
-      if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.worktrees') continue
+      if (entry.name === 'node_modules' || entry.name === 'artifacts' || entry.name.startsWith('.')) continue
       const full = join(current, entry.name)
       if (entry.isDirectory()) {
         walk(full)
@@ -221,9 +221,7 @@ const transitiveRows = [...installed.entries()].sort(([a], [b]) => a.localeCompa
 
 const sandboxComponents = [
   ['@opencode/cli', '2.4.2', 'MIT', 'thdxr / OpenCode contributors', 'https://github.com/anomalyco/opencode', '可选 OpenCode sandbox recipe'],
-  ['@deepseek-ai/dsh', '0.2.2-rc.5', 'MIT', 'DeepSeek AI；npm maintainers: imccyu、tianyicui-deepseek', 'https://github.com/deepseek-ai/deepseek-harness', 'dsh command / dsh-web recipe'],
-  ['pnpm', '11.22.0', 'MIT', 'zkochan、pnpm contributors', 'https://github.com/pnpm/pnpm', 'dsh-web recipe 安装 dsh-web-service 时使用'],
-  ['dsh-web-service', '0.8.1', 'BSD-3-Clause', 'toddpan（潘祖继）', 'https://github.com/toddpan/dsh-webapi', 'dsh-web recipe 的 HTTP/SSE 服务；社区插件'],
+  ['@deepseek-ai/dsh', '0.3.0-rc.2', 'MIT', 'DeepSeek AI；npm maintainers: imccyu、tianyicui-deepseek', 'https://github.com/deepseek-ai/deepseek-harness', 'dsh headless / dsh ACP recipe'],
   ['hermes-agent', '0.23.4', 'MIT', 'wyrtensi', 'https://github.com/wyrtensi/hermes-agent-npm', '可选 Hermes sandbox recipe'],
   ['@mariozechner/pi-coding-agent', '0.73.1', 'MIT', 'Mario Zechner 等 Pi contributors', 'https://github.com/badlogic/pi-mono', '可选 Pi sandbox recipe'],
   ['@moonshot-ai/kimi-code', '2.8.1', 'MIT', 'Moonshot AI；npm maintainers: chante、yangruizeng、bigeagle', 'https://github.com/MoonshotAI/kimi-code', '可选 Kimi Code sandbox recipe'],
@@ -273,7 +271,6 @@ ${table(
 
 ## 4. 特别说明
 
-- \`dsh-web-service\` 使用 BSD-3-Clause：允许商业使用和修改，但要求保留版权/许可证文本，并禁止用作者名义为衍生产品背书。SHE 将其作为可选社区插件集成，不代表 DeepSeek 或 dsh-web-service 作者对 SHE 的官方认可。
 - \`@qwen-code/qwen-code\` 的 npm 元数据未声明 \`license\` 字段；本文件按其上游仓库的 Apache-2.0 许可证记录。实际发布前应再次核对对应版本。
 - \`@deepseek-ai/dsh\`、\`@opencode/cli\`、Hermes、Pi、Kimi Code、Qwen Code、ZCode 等是各自作者/组织的独立项目。SHE 只是提供可选 runtime recipe 和适配器。
 - 原始模型 Provider key 不应进入 sandbox 镜像、构建参数、环境变量或第三方日志；SHE 通过宿主 credential store / model-proxy 注入模型请求。

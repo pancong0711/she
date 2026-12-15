@@ -100,10 +100,10 @@ Sandbox 表单可选择以下固定版本 recipe：
 | Agent | npm 包 | 固定版本 | binary | SHE 能力 |
 |---|---|---|---|---|
 | OpenCode | `@opencode/cli` | `2.4.2` | `opencode` | Chat/Task routable + model discovery + session resume + Team MCP |
-| **dsh ACP sidecar（Secretary/Worker 推荐）** | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（ACP runtime sidecar；HTTP/UDS + SSE；cancel/resume/model discovery；Team MCP；session 级 MCP token；默认 2 路 session prompt 并发；model-proxy） |
+| **dsh ACP sidecar（Secretary/Worker 推荐）** | `@deepseek-ai/dsh` | `0.3.0-rc.2` | `dsh` | Chat/Task routable（ACP runtime sidecar；HTTP/UDS + SSE；cancel/resume/model discovery；Team MCP；session 级 MCP token；默认 2 路 session prompt 并发；model-proxy） |
+| **dsh ACP minimal sidecar（精简工具面）** | `@deepseek-ai/dsh` | `0.3.0-rc.2` | `dsh` | Chat/Task routable；与 dsh ACP 同协议同能力，但启动时附加 `acp-minimal` overlay：模型可见原生工具仅持久 bash + 自动压缩 + Team MCP，适合降低工具/上下文干扰 |
 | **Qwen Code 0（ACP sidecar / Team MCP）** | `@qwen-code/qwen-code` | `0.29.5` | `qwen` | Chat/Task routable（长驻 `qwen --acp` + runtime sidecar；model discovery/session resume/cancel；session 级 MCP token；默认 2 路 session prompt 并发；model-proxy） |
-| dsh headless command | `@deepseek-ai/dsh` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（one-shot；无原生 session resume；无 host Team MCP） |
-| dsh + Web Service（外部 API 兼容） | `@deepseek-ai/dsh` + `dsh-web-service@0.8.1` | `0.2.2-rc.5` | `dsh` | Chat/Task routable（REST/SSE；cancel/resume/model discovery；当前无 host-mediated Team MCP） |
+| dsh headless command（legacy） | `@deepseek-ai/dsh` | `0.3.0-rc.2` | `dsh` | Chat/Task routable（one-shot；无原生 session resume；无 host Team MCP） |
 | Hermes Agent | `hermes-agent` | `0.23.4` | `hermes` | install-only |
 | Pi coding agent | `@mariozechner/pi-coding-agent` | `0.73.1` | `pi` | install-only |
 | Kimi Code | `@moonshot-ai/kimi-code` | `2.8.1` | `kimi` | install-only |
@@ -111,7 +111,9 @@ Sandbox 表单可选择以下固定版本 recipe：
 | ZCode ACP bridge | `zcode-acp-server` | `0.98.0` | `zcode-acp` | bridge-only；需要官方 ZCode runtime |
 
 > `install-only` 表示只完成 npm 安装与二进制验证，**不等于**进入 SHE Agent Registry。
-> SHE 推荐的 runtime 顺序是 **OpenCode → dsh ACP sidecar → Qwen Code 0**。三者都使用 Host-mediated Team MCP；dsh ACP 通过长驻 `dsh --profile acp` + SHE runtime sidecar 提供 session/prompt/cancel/resume/model discovery，并通过 model-proxy 把真实 API key 留在宿主。dsh ACP 为每个 ACP session 分配独立 MCP token，因此不同 AgentSession 可以并行；默认 `SHE_DSH_MAX_CONCURRENT_PROMPTS=2`，设为 1 回退串行。Qwen Code 0 sidecar 同样改为长驻 `qwen --acp`，在 `session/new` / `session/load` 中注入 session-scoped Team MCP token，默认 `SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS=2`，设为 1 回退串行。SHE 侧还需 Agent concurrencyLimit >= 2 和 per-session Topic policy 才能形成端到端并行。旧 dsh command、dsh-web-service 与 Qwen daemon-http sidecar（`SHE_QWEN_CODE0_BACKEND=daemon-http`）继续保留用于兼容/外部 API 场景。Qwen Code 1.0 preview 尚未接入。
+> SHE 推荐的 runtime 顺序是 **OpenCode → dsh ACP sidecar（含 minimal 变体） → Qwen Code 0**。三者都使用 Host-mediated Team MCP；dsh ACP 通过长驻 `dsh --profile acp` + SHE runtime sidecar 提供 session/prompt/cancel/resume/model discovery，并通过 model-proxy 把真实 API key 留在宿主。dsh ACP 为每个 ACP session 分配独立 MCP token，因此不同 AgentSession 可以并行；默认 `SHE_DSH_MAX_CONCURRENT_PROMPTS=2`，设为 1 回退串行。Qwen Code 0 sidecar 同样改为长驻 `qwen --acp`，在 `session/new` / `session/load` 中注入 session-scoped Team MCP token，默认 `SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS=2`，设为 1 回退串行。SHE 侧还需 Agent concurrencyLimit >= 2 和 per-session Topic policy 才能形成端到端并行。旧 dsh headless command 与 Qwen daemon-http sidecar（`SHE_QWEN_CODE0_BACKEND=daemon-http`）继续保留用于兼容场景。**dsh ACP minimal**：PWA 可直接选择 `dsh-acp-minimal` recipe（与 `dsh-acp` 同源同协议，独立 image 标签与 `she-dsh-acp-minimal-start` launcher）；两个 dsh ACP 镜像都内置 overlay（`/opt/she/dsh-acp/acp-minimal.cordis.patch.yml`）与双后端路由（`SHE_DSH_DEFAULT_MODE` + `SHE_DSH_MINIMAL_PATCH_PATH`），同一 sidecar 可按 `agentPreset` 为新建会话选择 standard/minimal（已有会话按创建模式恢复）：优先级为 Session 显式覆盖 > Connector 默认 > Agent 默认 > 运行时默认。PWA Agents 诊断面板可设 Agent 默认、Chat 新建 Session 可逐次覆盖、Gateway 面板可设 Connector 默认，Connector 会话内也可用 `/mode [standard|minimal|default]` 查看/设置默认值。minimal 组合会禁用宿主面工具行（fs/search/skills/goal/plan/subagent/workflow/todo/web/plugin-manager 等），仅保留持久 bash（Windows 为 pwsh）+ 宿主自动压缩 + 固定 persona，Team MCP 仍按 session token 注入。注意 dsh 不会为自定义 profile 名自动套用 acp 模板（只会从 `dsh-base` 起步、不挂 ACP server），所以 minimal 以 overlay 而非独立 profile 目录实现；she-proxy provider 仍写在 `profiles/acp/cordis.patch.yml`。设计背景见 `docs/20261216-设计-acp-minimal-profile.md`。**dsh-web / dsh-web-service recipe 已于 2026-12-15 下线**，不再作为 SHE 管理的 runtime。Qwen Code 1.0 preview 尚未接入。
+>
+> dsh 0.3.0-rc.2 要求 Node.js `^24.22.3 || >=26.13.1`。安装 dsh recipe 时会启用 npm `engine-strict`，Node 不满足要求会直接安装失败。
 
 安装命令只在容器内执行，并写入可写 bind mount：
 
@@ -251,7 +253,10 @@ apps/control-plane/src/agent-runtime/qwen-code-driver.ts
   Qwen Code command runtime + broker exec diagnostics
 
 apps/control-plane/src/agent-runtime/dsh-driver.ts
-  dsh headless command runtime + dsh-web-service HTTP/SSE runtime
+  dsh ACP sidecar runtime
+
+apps/control-plane/src/agent-runtime/dsh-command-driver.ts
+  legacy dsh headless command runtime
 ```
 
 新增 agent 时应新增 driver 与 recipe，而不是继续在 manager 中增加大段 `if (kind === ...)`。
@@ -259,7 +264,7 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 ## 8. 验收
 
 - [x] Node full / Ubuntu / slim / Alpine 的 shell/工具差异有文档；
-- [x] 八种 agent/bridge recipe 与 sandbox exec；
+- [x] 九种 agent/bridge recipe 与 sandbox exec；
 - [x] recipe capability 标签：chat-routable / install-only / bridge-only；
 - [x] 安装到 `/home/agent/.local`，不写只读 rootfs；
 - [x] PWA 创建时选择 recipe、卡片内安装/验证/执行命令；
@@ -267,11 +272,12 @@ apps/control-plane/src/agent-runtime/dsh-driver.ts
 - [x] Qwen Code command-mode AgentRuntimeDriver（headless stream-json / --session-id / --resume）；
 - [ ] Qwen Code model discovery 和 auth 配置向导；
 - [x] dsh command-mode AgentRuntimeDriver（headless one-shot）；
-- [x] dsh-web-service HTTP/SSE runtime（Sandbox 创建时同装 dsh + pnpm + dsh-web-service；外部 Web API 兼容）；
-- [x] sandbox 内 dsh web + UDS tunnel + model-proxy 的假 upstream E2E 闭环；
+- [x] dsh-web-service HTTP/SSE runtime 已下线（2026-12-15 移除 recipe、web adapter 与 HTTP driver 分支）；
 - [x] dsh ACP sidecar runtime（长驻 stdio ACP、session/resume/cancel/model discovery、Team MCP、UDS tunnel）;
-- [x] broker 为 dsh `headless/web/acp` 三个 profile 写入 model-proxy provider；
+- [x] broker 为 dsh `headless/acp` 两个 profile 写入 model-proxy provider（acp-minimal 复用 acp profile + overlay）；
 - [x] PWA recipe：dsh ACP sidecar runtime-worker 镜像与 sidecar 资产构建；
+- [x] PWA recipe：`dsh-acp-minimal` 变体（minimal launcher + overlay 镜像内固化）与真实 Docker E2E（prompt/Team MCP/cancel/restart-resume，工具面仅 bash + MCP）；
+- [x] 同一 dsh ACP sidecar 内 standard/minimal 双后端按 `agentPreset` 路由；PWA Agents 页可设置 Agent 默认模式、Chat 新会话可覆盖、Connector 可设默认并以 `/mode` 管理；真实 Docker E2E mixed-mode 与重启恢复验证（minimal=['bash'] / standard=23 tools）；
 - [x] Qwen Code 0 ACP sidecar：session-scoped Team MCP token、默认 2 路 session 并发、串行回退；
 - [ ] DingTalk/Feishu → dsh ACP Secretary → `team_delegate_task` 的真实端到端验收；
 - [ ] dsh ACP 更多交互类型（当前 permission interaction）；

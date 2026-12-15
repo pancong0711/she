@@ -255,7 +255,7 @@ Max requests 指模型 HTTP 请求次数（不是 bash/tool 次数），长任�
 
 ## 6.2 dsh headless command runtime
 
-dsh 使用 `@deepseek-ai/dsh@0.2.2-rc.5`，recipe 安装到：
+dsh 使用 `@deepseek-ai/dsh@0.3.0-rc.2`，recipe 安装到：
 
 ```text
 /home/agent/.local/bin/dsh
@@ -274,6 +274,10 @@ dsh --profile headless "<job>"
 - SHE AgentSession 只作为逻辑分组，后续 task 不会恢复 dsh 原生上下文；
 - model-proxy 模式下 broker 自动写入 headless profile 的 managed `she-proxy` provider；用户其他 provider 保留；
 - egress 模式仍需自行完成 dsh provider/auth/profile 配置；
+- dsh 0.3.0 要求 Node.js `^24.22.3 || >=26.13.1`；dsh headless 为 legacy 兼容 runtime，长驻 Chat/Task/Team 场景优先使用 dsh ACP sidecar；
+- `dsh-web` / `dsh-web-service` recipe 已于 2026-12-15 下线；旧 dsh-web sandbox 不再受支持，需重建为 dsh ACP sidecar；
+- 需要最小工具面（模型可见原生工具仅持久 shell + 宿主自动压缩 + Team MCP）时，在 PWA 创建 sandbox 时选择 `dsh-acp-minimal` recipe；协议/审批/model-proxy 与 `dsh-acp` 相同，设计见 `docs/20261216-设计-acp-minimal-profile.md`；
+- 两个 dsh ACP 镜像均支持同一 sidecar 内按 `agentPreset`（`standard` / `minimal`）路由会话：`dsh-acp` 默认 standard，`dsh-acp-minimal` 默认 minimal；模式在 Session 创建时固定，优先级为 Session 显式 > Connector 默认 > Agent 默认 > 运行时默认。PWA Agents 可设 Agent 默认、Chat 新建 Session 可覆盖、Gateway 面板与 `/mode` 可管理 Connector 默认；已有 Session 按原模式恢复。
 - 模型发现与 SHE model override 尚未实现；
 - 取消仍受 broker exec 非流式限制。
 

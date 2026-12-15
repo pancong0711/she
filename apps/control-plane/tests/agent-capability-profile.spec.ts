@@ -19,24 +19,24 @@ function sandbox(mode: 'http' | 'command', healthPath?: string, containerPort?: 
 }
 
 describe('agent capability profile', () => {
-  it('marks dsh-web as direct-entry/executor but not a coordinator', () => {
+  it('marks the legacy dsh command runtime as executor-only and not a coordinator', () => {
     const profile = deriveSandboxAgentCapabilityProfile({
       kind: 'dsh',
-      sandbox: sandbox('http', '/api/v1/system/status', 4096),
+      sandbox: sandbox('command'),
       teamToolsEnabled: true,
       healthy: true,
     })
     expect(profile).toMatchObject({
       canExecute: true,
-      canBeEntry: true,
+      canBeEntry: false,
       canCoordinate: false,
       teamTools: 'none',
       // Legacy no-policy sandboxes default to coordinator intent. The effective
-      // gate must still be false because dsh-web has no host-mediated Team MCP.
+      // gate must still be false because the command runtime has no host-mediated Team MCP.
       teamToolsPolicy: 'coordinator',
     })
     expect(hasEffectiveCoordinatorCapability(profile)).toBe(false)
-    expect(profile.reason).toContain('dsh-web-service')
+    expect(profile.reason).toContain('dsh headless command runtime')
   })
 
   it('marks dsh ACP sidecar as coordinator-capable when host tools are wired', () => {

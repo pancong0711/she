@@ -162,7 +162,7 @@ try {
   const patch = await readFile(patchPath, 'utf8')
   if (!patch.includes('provider: she-proxy')
     || !patch.includes('apiKeyEnv: SHE_MODEL_PROXY_API_KEY')
-    || !patch.includes(`http://she-${sandboxName}-model-proxy:8080/v1`)) {
+    || !patch.includes(`http://she-${sandboxName}-model-proxy:8080/__she/routes/default/v1`)) {
     throw new Error('generated dsh profile patch is missing the managed model-proxy provider')
   }
   if (patch.includes('sk-e2e-dsh-provider-key') || patch.includes('she-cap-')) {

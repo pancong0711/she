@@ -39,9 +39,10 @@ import { hasEffectiveCoordinatorCapability, type AgentModelRef, type AgentRuntim
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
-import { SheCommandService, type GatewayAgentSessionList, type GatewayAgentSessionView, type GatewayTeamAgentGroupView } from './command-service.js'
+import { SheCommandService, type GatewayAgentModeView, type GatewayAgentSessionList, type GatewayAgentSessionView, type GatewayTeamAgentGroupView } from './command-service.js'
 import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } from './topic-query-service.js'
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
+import { isDshAcpAgent, normalizeDshAgentPreset, resolveNewSessionAgentPreset } from './agent-preset.js'
 import { AgentGroupService } from './agent-group-service.js'
 import { ConversationRouteService } from './conversation-route-service.js'
 import { ConversationEntryRouteService } from './conversation-entry-route-service.js'
@@ -1027,6 +1028,7 @@ async function main(): Promise<void> {
       agentId,
       connectorId,
       ...(agentSessionId === undefined ? {} : { agentSessionId }),
+      ...(connector.agentPreset === undefined ? {} : { agentPreset: connector.agentPreset }),
       conversationKey: connectorConversationKey({ connectorId, conversationId, access }),
       routeId: entryRoute === undefined ? `connector:${connectorId}` : `conversation-entry-route:${entryRoute.id}`,
       access,
@@ -1067,6 +1069,9 @@ async function main(): Promise<void> {
       }
       if (!agent.capabilities.includes('agent.prompt')) {
         throw new TopicManagementError('conflict', `connector ${connector.id} default Agent lacks agent.prompt: ${agentId}`)
+      }
+      if (connector.agentPreset !== undefined && !isDshAcpAgent(agent)) {
+        throw new TopicManagementError('conflict', `connector ${connector.id} agentPreset requires a long-lived dsh ACP Agent: ${agentId}`)
       }
       if (connector.accessRole === 'owner' && await userAgentGrantService.isAgentExclusive(agentId, connector.id)) {
         throw new TopicManagementError('conflict', `owner connector ${connector.id} cannot use an Agent exclusively bound to a user: ${agentId}`)
@@ -1188,6 +1193,7 @@ async function main(): Promise<void> {
     topicId: session.topicId,
     agentId: session.agentId,
     state: session.state,
+    ...(session.metadata?.agentPreset?.trim() ? { agentPreset: session.metadata.agentPreset.trim() } : {}),
     updatedAt: session.updatedAt,
     preferred: session.id === preferredSessionId,
   })
@@ -1215,12 +1221,22 @@ async function main(): Promise<void> {
     create: async (command: import('@she/protocol').GatewayCommandInvocation): Promise<GatewayAgentSessionView> => {
       const target = await requireSessionTarget(command)
       await authorizeConnectorOwner(target.connectorId, command.actor.id)
+      const connector = target.connectorId === undefined
+        ? undefined
+        : connectorRegistry.connectors.find(item => item.id === target.connectorId)
+      const agentPreset = isDshAcpAgent(target.agent)
+        ? resolveNewSessionAgentPreset({
+            ...(connector?.agentPreset === undefined ? {} : { connector: connector.agentPreset }),
+            ...(target.agent.agentPreset === undefined ? {} : { agent: target.agent.agentPreset }),
+          })
+        : undefined
       const session = await topicManagement.createSession(target.topic.id, {
         agentId: target.agent.id,
         adapterId: target.agent.adapterId,
         ...(target.agent.sandboxName === undefined ? {} : { sandboxName: target.agent.sandboxName }),
         workspaceKey: target.agent.workspaceKey ?? target.topic.workspaceKey,
         state: 'starting',
+        ...(agentPreset === undefined ? {} : { agentPreset }),
       })
       await conversationRouteService.switch(target.connectorId, command.conversation.id, {
         topicId: target.topic.id,
@@ -1330,6 +1346,63 @@ async function main(): Promise<void> {
           },
     }
   }
+  const agentModeViewForCommand = async (
+    command: import('@she/protocol').GatewayCommandInvocation,
+  ): Promise<GatewayAgentModeView> => {
+    const connectorId = command.connectorId?.trim() || undefined
+    const target = await sessionTargetForCommand(command)
+    const connector = connectorId === undefined
+      ? undefined
+      : connectorRegistry.connectors.find(item => item.id === connectorId)
+    const agent = target.agentId === undefined ? undefined : await agentRuntime.get(target.agentId)
+    const session = target.sessionId === undefined ? undefined : await store.agentSessions.get(target.sessionId)
+    const sessionPreset = normalizeDshAgentPreset(session?.metadata?.agentPreset)
+    const connectorPreset = normalizeDshAgentPreset(connector?.agentPreset)
+    const agentPreset = normalizeDshAgentPreset(agent?.agentPreset)
+    return {
+      ...(connectorId === undefined ? {} : { connectorId }),
+      ...(target.agentId === undefined ? {} : { agentId: target.agentId }),
+      ...(target.sessionId === undefined ? {} : { sessionId: target.sessionId }),
+      ...(sessionPreset === undefined ? {} : { sessionPreset }),
+      ...(connectorPreset === undefined ? {} : { connectorPreset }),
+      ...(agentPreset === undefined ? {} : { agentPreset }),
+    }
+  }
+  const agentModes = {
+    show: agentModeViewForCommand,
+    setConnectorPreset: async (
+      command: import('@she/protocol').GatewayCommandInvocation,
+      preset: 'standard' | 'minimal' | null,
+    ): Promise<GatewayAgentModeView> => {
+      const connectorId = command.connectorId?.trim() ?? ''
+      if (connectorId === '') {
+        throw new TopicManagementError('invalid_request', '/mode 修改默认值需要在 Connector 会话中使用。')
+      }
+      const access = await gatewayPrincipalResolver.resolve({ connectorId, actorId: command.actor.id })
+      if (access.kind !== 'owner') {
+        throw new TopicManagementError('forbidden', '只有 owner 可以修改 Connector 默认 Agent 模式。')
+      }
+      const current = connectorRegistry.connectors.find(item => item.id === connectorId)
+      if (current === undefined) throw new TopicManagementError('not_found', `connector not found: ${connectorId}`)
+      if (preset !== null) {
+        const targetAgentId = current.defaultAgentId?.trim() || current.agentId?.trim() || ''
+        const targetAgent = targetAgentId === '' ? undefined : await agentRuntime.get(targetAgentId)
+        if (targetAgent === undefined || !isDshAcpAgent(targetAgent)) {
+          throw new TopicManagementError('conflict', '当前 Connector 绑定的 Agent 不支持 dsh Agent 模式（需要 long-lived dsh ACP Agent）。')
+        }
+      }
+      const updatedAt = clock.now()
+      const connectors = connectorRegistry.connectors.map(connector => {
+        if (connector.id !== connectorId) return connector
+        const next = { ...connector, updatedAt }
+        if (preset === null) delete next.agentPreset
+        else next.agentPreset = preset
+        return next
+      })
+      connectorRegistry = await writeConnectorRegistry(config.connectorsPath, { schema: 1, connectors })
+      return await agentModeViewForCommand(command)
+    },
+  }
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -1345,6 +1418,7 @@ async function main(): Promise<void> {
     },
     resolveTeamAgentGroups: resolveTeamAgentGroupsForCommand,
     agentSessions: sessionCommands,
+    agentModes,
     resolveModelCatalog: async command => {
       const context = await modelContextForCommand(command)
       if (context === undefined) return undefined
@@ -1531,7 +1605,7 @@ async function main(): Promise<void> {
         sessionMode: 'reuse',
         ...(message.attachments === undefined || message.attachments.length === 0 ? {} : { attachments: message.attachments }),
         ...(message.idempotencyKey === undefined ? {} : { idempotencyKey: message.idempotencyKey }),
-      })
+      }, route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset })
       if (route.agentId !== undefined && route.agentId.trim() !== '' && (!('access' in route) || route.access?.kind !== 'user')) {
         await conversationRouteService.remember({
           ...(message.connectorId === undefined || message.connectorId.trim() === ''
@@ -1560,7 +1634,7 @@ async function main(): Promise<void> {
         sessionMode: 'reuse',
         ...(command.attachments === undefined || command.attachments.length === 0 ? {} : { attachments: command.attachments }),
         ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
-      })
+      }, route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset })
       return {
         taskId: submitted.task.taskId,
         topicId: submitted.topicId,
@@ -1679,8 +1753,21 @@ async function main(): Promise<void> {
     createBinding: async (topicId: string, input: CreateConversationBindingRequest) =>
       topicBindingView(await topicManagement.createBinding(topicId, input)),
     unbind: async (bindingId: string) => topicBindingView(await topicManagement.unbind(bindingId)),
-    createSession: async (topicId: string, input: CreateAgentSessionRequest) =>
-      topicSessionView(await topicManagement.createSession(topicId, input)),
+    createSession: async (topicId: string, input: CreateAgentSessionRequest) => {
+      let normalized = input
+      if (input.agentPreset !== undefined) {
+        const preset = normalizeDshAgentPreset(input.agentPreset)
+        if (preset === undefined) {
+          throw new TopicManagementError('invalid_request', 'agentPreset must be standard or minimal')
+        }
+        const agent = await agentRuntime.get(input.agentId)
+        if (agent === undefined || !isDshAcpAgent(agent)) {
+          throw new TopicManagementError('invalid_request', 'agentPreset is only supported for long-lived dsh ACP agents')
+        }
+        normalized = { ...input, agentPreset: preset }
+      }
+      return topicSessionView(await topicManagement.createSession(topicId, normalized))
+    },
     resumeSession: async (sessionId: string) => topicSessionView(await topicManagement.resumeSession(sessionId)),
     closeSession: async (sessionId: string) => topicSessionView(await topicManagement.closeSession(sessionId)),
     selectSessionModel: async (sessionId: string, model: import('@she/protocol').AgentModelRef) =>

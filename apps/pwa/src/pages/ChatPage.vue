@@ -59,6 +59,8 @@ const activeTopicId = ref(props.initialTopicId ?? '')
 const sessions = ref<readonly AgentSessionView[]>([])
 const selectedSessionId = ref('')
 const sessionMode = ref<'new' | 'reuse' | 'resume'>('new')
+/** Per-new-session mode override; ignored once an existing session is selected. */
+const sessionAgentPreset = ref<'' | 'standard' | 'minimal'>('')
 const sessionsLoading = ref(false)
 const registryLoading = ref(false)
 
@@ -94,6 +96,13 @@ let lastAppliedPrompt = ''
 const selectedAgent = computed(() => agentRegistry.value.find(agent => agent.id === selectedAgentId.value))
 const selectedSession = computed(() => sessions.value.find(session => session.id === selectedSessionId.value))
 const configuredModel = computed(() => selectedAgent.value?.model)
+const canOverrideAgentPreset = computed(() => {
+  const agent = selectedAgent.value
+  return agent !== undefined
+    && agent.kind === 'dsh'
+    && agent.capabilities.includes('agent.session.resume')
+})
+const agentDefaultPresetLabel = computed(() => selectedAgent.value?.agentPreset ?? '运行时默认')
 
 function append(role: ChatMessage['role'], text: string, extra: Partial<ChatMessage> = {}): string {
   const id = crypto.randomUUID()
@@ -139,7 +148,7 @@ function onMessagesScroll(): void {
 }
 
 function sessionLabel(session: AgentSessionView): string {
-  return `${session.agentId.split(':').slice(-1)[0] ?? session.agentId} · ${session.state}`
+  return `${session.agentId.split(':').slice(-1)[0] ?? session.agentId} · ${session.state}${session.agentPreset === undefined ? '' : ` · ${session.agentPreset}`}`
 }
 
 function markUnread(sessionId: string): void {
@@ -168,6 +177,7 @@ async function refreshRegistry(selectAgentId?: string): Promise<void> {
       selectedAgentId.value = next.id
       selectedSessionId.value = ''
       sessionMode.value = 'new'
+      sessionAgentPreset.value = ''
     }
     if (next === undefined) selectedAgentId.value = ''
     await loadSessions()
@@ -271,6 +281,7 @@ async function selectSession(sessionId: string | undefined, reload = true): Prom
   if (session !== undefined) {
     selectedAgentId.value = session.agentId
     sessionMode.value = session.state === 'closed' || session.state === 'failed' ? 'resume' : 'reuse'
+    sessionAgentPreset.value = ''
     diagnostics.value = null
     diagnosticsError.value = ''
   } else {
@@ -347,6 +358,7 @@ function changeAgent(): void {
   autoSelectSession = false
   selectedSessionId.value = ''
   sessionMode.value = 'new'
+  sessionAgentPreset.value = ''
   diagnostics.value = null
   diagnosticsError.value = ''
   messages.value = []
@@ -362,6 +374,7 @@ function changeSession(): void {
 
 function startNewSession(): void {
   autoSelectSession = false
+  sessionAgentPreset.value = ''
   void selectSession(undefined)
 }
 
@@ -603,12 +616,16 @@ async function submit(): Promise<void> {
     if (selectedSessionId.value !== '' && selectedSession.value !== undefined && selectedSession.value.agentId !== selectedAgentId.value) {
       throw new Error('所选 AgentSession 属于另一个 Agent。请重新选择 session 或新建 session。')
     }
+    const perSessionPreset = selectedSessionId.value === '' && canOverrideAgentPreset.value
+      ? sessionAgentPreset.value
+      : ''
     const result = await submitTaskToTarget({
       request: text,
       ...(activeTopicId.value === '' ? { conversationKey: 'pwa:local' } : { topicId: activeTopicId.value }),
       workspaceKey: 'pwa',
       agentId: selectedAgentId.value,
       sessionMode: selectedSessionId.value === '' ? 'new' : sessionMode.value,
+      ...(perSessionPreset === '' ? {} : { agentPreset: perSessionPreset }),
       ...(selectedSessionId.value === '' ? {} : { agentSessionId: selectedSessionId.value }),
     })
     if (finalizedTaskId.value === null) taskId.value = result.task.taskId
@@ -620,6 +637,7 @@ async function submit(): Promise<void> {
       selectedSessionId.value = result.agentSessionId
       taskSessionIds.set(result.task.taskId, result.agentSessionId)
       sessionMode.value = 'reuse'
+      sessionAgentPreset.value = ''
       autoSelectSession = false
       const session = sessions.value.find(item => item.id === result.agentSessionId)
       if (session !== undefined) selectedAgentId.value = session.agentId
@@ -763,9 +781,18 @@ onBeforeUnmount(() => eventAbortController?.abort())
           <select v-model="selectedSessionId" @change="changeSession" :disabled="sessionsLoading || selectedAgentId === ''">
             <option value="">新建 session（sessionMode=new）</option>
             <option v-for="session in sessions" :key="session.id" :value="session.id">
-              {{ session.id }} · {{ session.state }} · {{ session.externalSessionId ?? 'not started' }}
+              {{ session.id }} · {{ session.state }}{{ session.agentPreset ? ` · ${session.agentPreset}` : '' }} · {{ session.externalSessionId ?? 'not started' }}
             </option>
           </select>
+        </label>
+        <label v-if="selectedSessionId === '' && canOverrideAgentPreset">
+          新会话 dsh 模式
+          <select v-model="sessionAgentPreset">
+            <option value="">跟随 Agent 默认（{{ agentDefaultPresetLabel }}）</option>
+            <option value="standard">standard · 完整工具面</option>
+            <option value="minimal">minimal · 仅持久 shell</option>
+          </select>
+          <small class="muted small-note">仅对这次新建的 Session 生效；创建后模式固定，已有 Session 按原模式恢复。</small>
         </label>
         <div class="chat-target-meta">
           <span :class="['pill', selectedAgent?.health === 'healthy' ? 'succeeded' : selectedAgent?.health === 'unknown' ? 'unknown' : 'failed']">

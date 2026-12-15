@@ -1,3 +1,56 @@
+## [Unreleased] (2026-12-15)
+
+**dsh 0.3.0-rc.2 升级与 dsh-web 下线**
+
+### Changed
+
+- `@deepseek-ai/dsh` recipe 默认版本从 `0.2.2-rc.5` 升级到 `0.3.0-rc.2`（`dsh-acp`、`dsh` headless）；
+- dsh recipe 要求 Node.js `^24.22.3 || >=26.13.1`，安装时启用 npm `engine-strict`；
+- ACP runtime-worker 镜像注入 `SHE_DSH_VERSION`；
+- fallback sandbox 镜像 Node 版本由 `v24.11.1` 升级到 `v24.22.3`；
+- dsh ACP sidecar 支持 `SHE_DSH_PROFILE` / `SHE_DSH_PATCH_FILES`，不再硬编码 `--profile acp`；`SHE_DSH_PROFILE=acp-minimal` 作为 launcher 别名映射到 `acp` + SHE minimal overlay（dsh 自定义 profile 不会自动继承 acp 模板）；
+- 修正 `e2e-runtime-sidecars.mjs` 的 dsh ACP worker 镜像名、启动命令和 sidecar 路径；
+- 修正 `e2e-dsh-model-proxy.mjs` 对当前 model-proxy route endpoint 的断言；
+- 第三方声明生成器跳过 `.tmp*` / `artifacts` 等本地目录，只统计 SHE workspace 直接依赖，并更新 dsh sandbox 组件版本。
+
+### Removed
+
+- 下线 `dsh-web` / `dsh-web-service` sandbox recipe；
+- 移除 `dsh-web-service`、pnpm 辅助安装和 `dshPlugins` / `auxiliaryPackages` recipe 生成逻辑；
+- 移除 `DshWebClient` / `DshWebAgentAdapter` 和 control-plane dsh HTTP runtime 分支；
+- 移除 PWA、当前文档和第三方声明中的 dsh-web 入口，历史文档增加废弃说明。
+
+### Added
+
+- `docs/20261215-任务-dsh-0.3.0升级与dsh-web下线.md`；
+- `docs/20261215-协同检查-feishu4dsh-dsh-0.3.0升级.md`；
+- dsh ACP `acp-minimal` overlay（`packages/adapters/agent-dsh/dsh-profile/acp-minimal.cordis.patch.yml`）：最小模型面（持久 shell + 宿主自动压缩 + SHE persona），worker 镜像内置，`SHE_DSH_PROFILE=acp-minimal` 启用；
+- PWA/Companion 新增 `dsh-acp-minimal` agent recipe 与 `scripts/build-dsh-acp-minimal-worker-image.sh`：独立 minimal worker 镜像与 `she-dsh-acp-minimal-start` launcher，推荐顺序 opencode → dsh-acp → dsh-acp-minimal → qwen-code-0；
+- dsh ACP sidecar 支持同一进程内 standard/minimal 双后端路由：`agentPreset` 随 Session 创建传递并在重启后按 session store 恢复；新增 `session.agent-preset` runtime capability；
+- SHE 协议/control-plane 新增 `agentPreset`：`AgentInstanceView` / `UpdateAgentRegistrationRequest` / `AgentSessionSpec` / runtime session，PWA Agents 诊断面板可设置 dsh Agent 的默认模式（仅影响新建会话）；
+- 新增逐会话与 Connector 级 dsh 模式入口：`SubmitTaskRequest.agentPreset` / `CreateAgentSessionRequest.agentPreset` 在新建 SHE AgentSession 时固定模式并写入 metadata，`TaskRunner` 首次创建 runtime session 时优先使用该值；复用/恢复已有 Session 不覆盖；
+- 新增 `ConnectorInstanceView.agentPreset` 默认模式（Gateway 面板可编辑，仅允许绑定 long-lived dsh ACP Agent 的 Connector），普通消息与 `/session new` 在新建 Session 时按 `Session 显式 > Connector 默认 > Agent 默认 > Runtime 默认` 生效；
+- Gateway 新增 `/mode` 命令：查看当前 Session / Connector / Agent 模式，owner 可用 `/mode standard|minimal|default` 设置或清除当前 Connector 的新会话默认模式；
+- PWA Chat 新建 Session 时显示 dsh 模式选择（跟随 Agent 默认 / standard / minimal），Session 选择器展示已固定模式；
+- `scripts/e2e-runtime-sidecars.mjs` 增加 sidecar 重启后的 mixed-mode 恢复探针，验证 minimal/standard 会话在重启后仍按原模式恢复并保持各自工具面；
+- dsh ACP 诊断新增 `agent-preset` 检查与 `info.agentPresets`，旧侧车未宣告 `session.agent-preset` 时明确 warn，避免模式设置被静默忽略；
+- 两个 dsh ACP worker 镜像均固化 `SHE_DSH_DEFAULT_MODE` 与 `SHE_DSH_MINIMAL_PATCH_PATH`（`dsh-acp` 默认 standard，`dsh-acp-minimal` 默认 minimal）；
+- `docs/20261216-设计-acp-minimal-profile.md`。
+
+### Verification
+
+```text
+pnpm build                                                   ✓
+pnpm typecheck                                               ✓
+vitest                                                        ✓ 181 files / 889 tests
+pnpm notices:check                                           ✓
+pnpm security:check                                          ✓
+dsh 0.3.0-rc.2 image build + smoke                           ✓ (Node 24.23.0)
+pnpm e2e:dsh-model-proxy                                     ✓
+dsh-acp worker build + real-Docker runtime-sidecars E2E      ✓
+  (prompt / Team MCP bridge / cancel / restart resume / mixed-mode restart recovery)
+```
+
 ## 0.8.26-dev.1 (2026-12-15)
 
 **复核 User Connector 与 Coordinator 能力判断**

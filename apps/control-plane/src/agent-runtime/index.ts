@@ -1,6 +1,6 @@
 export * from './driver.js'
 export { DshSandboxDriver } from './dsh-driver.js'
-export { DshWebSandboxDriver } from './dsh-web-driver.js'
+export { DshCommandSandboxDriver } from './dsh-command-driver.js'
 export * from './opencode-driver.js'
 export * from './qwen-code-driver.js'
 export * from './qwen-code0-driver.js'

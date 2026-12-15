@@ -38,10 +38,17 @@ const runtimes = [
   },
   {
     id: 'dsh',
-    image: process.env.SHE_DSH_WORKER_IMAGE?.trim() || 'she-dsh-worker:0.1.0',
+    image: process.env.SHE_DSH_WORKER_IMAGE?.trim() || 'she-dsh-acp-worker:0.1.0',
     builder: 'scripts/build-dsh-worker-image.sh',
     port: 4103,
-    expectedEnv: ['SHE_DSH_VERSION'],
+    expectedEnv: ['SHE_DSH_VERSION', 'SHE_DSH_DEFAULT_MODE', 'SHE_DSH_MINIMAL_PATCH_PATH'],
+  },
+  {
+    id: 'dsh-acp-minimal',
+    image: process.env.SHE_DSH_MINIMAL_WORKER_IMAGE?.trim() || 'she-dsh-acp-minimal-worker:0.1.0',
+    builder: 'scripts/build-dsh-acp-minimal-worker-image.sh',
+    port: 4103,
+    expectedEnv: ['SHE_DSH_VERSION', 'SHE_DSH_DEFAULT_MODE', 'SHE_DSH_MINIMAL_PATCH_PATH'],
   },
 ]
 

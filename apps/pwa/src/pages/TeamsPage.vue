@@ -804,7 +804,7 @@ onMounted(async () => {
             <div class="team-head">
               <div>
                 <h3>Team 能力矩阵</h3>
-                <p class="muted small-note">能力来自 runtime 探测，只读展示。dsh-web 不能成为 team coordinator。</p>
+                <p class="muted small-note">能力来自 runtime 探测，只读展示。没有 host-mediated Team MCP 的 runtime 不能成为 team coordinator。</p>
               </div>
               <button class="secondary" :disabled="loading" @click="refreshSelected">刷新能力</button>
             </div>

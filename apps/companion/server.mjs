@@ -1821,11 +1821,19 @@ async function executeAgentImageBuild(job) {
     if (sidecarAssetPath !== undefined && !existsSync(sidecarAssetPath)) {
       throw new Error(`runtime worker sidecar asset is missing: ${sidecarAssetPath}; run pnpm runtime:assets before building this image`)
     }
+    const extraAssets = runtimeWorkerSpecValue?.extraAssets ?? []
     await Promise.all([
       writeFile(join(contextDir, 'Dockerfile'), dockerfile, { mode: 0o600 }),
       writeFile(join(contextDir, 'she-agent-install.sh'), installScript, { mode: 0o600 }),
       ...supportFiles.map(file => writeFile(join(contextDir, file.name), file.content, { mode: Number.parseInt(file.mode, 8) })),
       ...(sidecarAssetPath === undefined ? [] : [copyFile(sidecarAssetPath, join(contextDir, sidecarAsset))]),
+      ...extraAssets.map(asset => {
+        const source = join(here, 'runtime-assets', asset.asset)
+        if (!existsSync(source)) {
+          throw new Error(`runtime worker extra asset is missing: ${source}; run pnpm runtime:assets before building this image`)
+        }
+        return copyFile(source, join(contextDir, asset.asset))
+      }),
     ])
     appendJobEvent(job, {
       type: 'system',

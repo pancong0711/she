@@ -38,6 +38,8 @@ export interface ResolvedTaskAgent {
   readonly workspacePath?: string
   readonly sandboxName?: string
   readonly model?: AgentModelRef
+  /** Default Agent composition preset for new runtime sessions. */
+  readonly agentPreset?: string
   readonly ignoreDefaultModel?: boolean
 }
 
@@ -481,6 +483,7 @@ export class TaskRunner {
           sessionKey: topic.id,
           workspace,
           ...(model === undefined ? {} : { model }),
+          ...(runtime.agentPreset === undefined ? {} : { agentPreset: runtime.agentPreset }),
           metadata,
         }),
       }
@@ -499,12 +502,17 @@ export class TaskRunner {
     }
 
     if (session !== undefined) {
+      // The SHE AgentSession captures the resolved mode at creation time.
+      // It takes precedence over the live Agent default while the runtime
+      // session does not yet exist; resumes never change the stored mode.
+      const sessionAgentPreset = session.metadata?.agentPreset?.trim() || runtime.agentPreset
       const ref = session.externalSessionId === undefined || session.externalSessionId === ''
         ? await runtime.agent.createSession({
             adapterId: runtime.agent.descriptor.adapterId,
             sessionKey: session.id,
             workspace: { key: session.workspaceKey, ...(workspacePath === undefined ? {} : { path: workspacePath }) },
             ...(model === undefined ? {} : { model }),
+            ...(sessionAgentPreset === undefined || sessionAgentPreset === '' ? {} : { agentPreset: sessionAgentPreset }),
             metadata: { ...metadata, agentSessionId: session.id },
           })
         : await runtime.agent.resumeSession(session.externalSessionId)
@@ -526,6 +534,7 @@ export class TaskRunner {
       sessionKey: sheSessionId,
       workspace,
       ...(model === undefined ? {} : { model }),
+      ...(runtime.agentPreset === undefined ? {} : { agentPreset: runtime.agentPreset }),
       metadata: { ...metadata, agentSessionId: sheSessionId },
     })
     const now = this.deps.clock.now()

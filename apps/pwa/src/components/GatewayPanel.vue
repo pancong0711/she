@@ -54,6 +54,8 @@ interface EditableConnector {
   groupId: string
   /** Initial/default Agent for conversations without an active route. */
   agentId: string
+  /** Default dsh ACP mode for new sessions created through this Connector. */
+  agentPreset: '' | 'standard' | 'minimal'
   accessRole: ConnectorAccessRole
   accessMode: ConnectorAccessMode
   allowedPlatformUserIds: string
@@ -178,6 +180,15 @@ function parsePlatformUserIds(value: string): string[] {
   return [...new Set(value.split(/[\n,]/).map(item => item.trim()).filter(Boolean))]
 }
 
+function agentSupportsDshMode(agentId: string): boolean {
+  const agent = agentRegistry.value.find(item => item.id === agentId.trim())
+  return agent !== undefined && agent.kind === 'dsh' && agent.capabilities.includes('agent.session.resume')
+}
+
+function onConnectorAgentChange(connector: EditableConnector): void {
+  if (!agentSupportsDshMode(connector.agentId)) connector.agentPreset = ''
+}
+
 function onAccessRoleChange(connector: EditableConnector): void {
   if (connector.accessRole === 'owner') {
     connector.accessMode = 'owner-only'
@@ -237,6 +248,7 @@ function editableFromView(connector: ConnectorInstanceView): EditableConnector {
     label: connector.label,
     groupId: connector.groupId ?? '',
     agentId: connector.defaultAgentId ?? connector.agentId ?? '',
+    agentPreset: connector.agentPreset === 'minimal' || connector.agentPreset === 'standard' ? connector.agentPreset : '',
     accessRole: connector.accessRole ?? (connector.ownerPlatformUserId === undefined ? 'user' : 'owner'),
     accessMode: connector.accessMode ?? (connector.allowUserAccess === true
       ? 'legacy-grant'
@@ -454,6 +466,7 @@ function defaultDraft(channel: ConnectorChannel, defaults: ConnectorSetupDefault
     label: defaults.label,
     groupId: '',
     agentId: '',
+    agentPreset: '',
     accessRole: 'owner',
     accessMode: 'owner-only',
     allowedPlatformUserIds: '',
@@ -537,6 +550,9 @@ function normalizedDrafts(): EditableConnector[] {
     if (row.agentId.trim() === '') {
       throw new Error(`Connector ${row.id} 尚未配置 Entry/默认 Agent。请选择一个已注册的 sandbox Agent。`)
     }
+    if (row.agentPreset !== '' && !agentSupportsDshMode(row.agentId)) {
+      throw new Error(`Connector ${row.id} 的 dsh 默认模式只能绑定 long-lived dsh ACP Agent。`)
+    }
     if (row.accessMode === 'legacy-grant') {
       if (!connectorPersisted(row.id)) {
         throw new Error('旧版共享模式仅用于兼容已有 Connector，不能新建。请创建独立的 Owner Connector 和 User Connector。')
@@ -589,6 +605,7 @@ function registryFromDrafts(rows: readonly EditableConnector[]): ConnectorRegist
       ...(connector.groupId.trim() === '' ? {} : { groupId: connector.groupId.trim() }),
       defaultAgentId: connector.agentId.trim(),
       agentId: connector.agentId.trim(),
+      ...(connector.agentPreset === '' ? {} : { agentPreset: connector.agentPreset }),
       ...(connector.accessMode === 'legacy-grant'
         ? {
             accessMode: 'legacy-grant' as const,
@@ -959,7 +976,7 @@ onBeforeUnmount(() => {
             </label>
             <label>
               {{ connector.accessRole === 'owner' ? 'Entry Agent（入口 Agent）' : 'Direct Worker Agent' }}
-              <select v-model="connector.agentId">
+              <select v-model="connector.agentId" @change="onConnectorAgentChange(connector)">
                 <option value="" disabled>选择已注册的 sandbox Agent</option>
                 <option v-for="agent in connectorAgentOptionsFor(connector)" :key="agent.id" :value="agent.id">
                   {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }} · {{ agent.capabilityProfile === undefined ? 'legacy profile' : `team tools ${agent.capabilityProfile.teamTools} / ${hasEffectiveCoordinatorCapability(agent.capabilityProfile) ? 'coordinator-capable' : 'direct only'}` }}
@@ -967,6 +984,20 @@ onBeforeUnmount(() => {
               </select>
               <small class="muted small-note">
                 Owner Connector 只选择此 bot 的消息入口 Agent，不在这里设置 Team Coordinator；入口 Agent 只需 canBeEntry。User Connector 仍只能绑定不能协调/委派的 Worker Agent。
+              </small>
+            </label>
+            <label>
+              dsh 新会话默认模式
+              <select v-model="connector.agentPreset" :disabled="!agentSupportsDshMode(connector.agentId)">
+                <option value="">跟随 Agent 默认</option>
+                <option value="standard">standard · 完整工具面</option>
+                <option value="minimal">minimal · 仅持久 shell</option>
+              </select>
+              <small class="muted small-note">
+                <template v-if="agentSupportsDshMode(connector.agentId)">
+                  仅影响该 Connector 之后新建的 dsh ACP Session；优先级：Session 显式模式 &gt; Connector 默认 &gt; Agent 默认 &gt; 运行时默认。已有 Session 不切换，会话内可用 <code>/mode</code> 调整默认值。
+                </template>
+                <template v-else>当前绑定的 Agent 不是 long-lived dsh ACP，无法设置该模式。</template>
               </small>
             </label>
             <p v-if="connector.groupId.trim() !== ''" class="muted small-note">

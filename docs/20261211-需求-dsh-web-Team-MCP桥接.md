@@ -1,5 +1,8 @@
 # 需求：dsh-web Team MCP 工具桥接
 
+> **已废弃/历史文档（2026-12-15）**：`dsh-web` / `dsh-web-service` recipe 已从 SHE 下线，相关 adapter、HTTP runtime 分支和文档入口已移除。后续 dsh runtime 统一以 `dsh-acp` sidecar 为主，`dsh` headless 仅保留为 legacy command runtime。本文仅保留历史记录。
+
+
 > 日期：2026-12-11
 > 状态：需求/方案草案
 > 关联：`docs/20261211-说明-AgentGroup命令与聊天会话语义.md`

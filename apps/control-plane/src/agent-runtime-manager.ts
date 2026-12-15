@@ -15,7 +15,7 @@ import type {
 import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
 import {
   DshSandboxDriver,
-  DshWebSandboxDriver,
+  DshCommandSandboxDriver,
   OpenCodeSandboxDriver,
   QoderLegacySandboxDriver,
   QoderSandboxDriver,
@@ -52,6 +52,8 @@ export interface ResolvedAgentRuntime {
   readonly workspacePath: string
   readonly sandboxName?: string
   readonly model?: AgentModelRef
+  /** Default Agent composition preset for new runtime sessions. */
+  readonly agentPreset?: string
   /** Sandbox agents use their in-container agent config instead of host model. */
   readonly ignoreDefaultModel?: boolean
 }
@@ -62,11 +64,12 @@ interface SandboxCredential {
 }
 
 import { deriveHostAgentCapabilityProfile, deriveSandboxAgentCapabilityProfile } from './agent-runtime/agent-capability-profile.js'
+import { isDshAcpAgent, normalizeDshAgentPreset } from './agent-preset.js'
 
 export class AgentRuntimeManager {
   private readonly sandboxHealthCache = new Map<string, { readonly checkedAt: number; readonly view: AgentInstanceView }>()
   private readonly sandboxDrivers: ReadonlyMap<string, SandboxAgentRuntimeDriver>
-  private readonly dshWebDriver = new DshWebSandboxDriver()
+  private readonly dshCommandDriver = new DshCommandSandboxDriver()
   private readonly qoderLegacyDriver = new QoderLegacySandboxDriver()
   private teamToolHandler: SandboxTeamToolHandler | undefined
   private hostToolHandler: AgentHostToolHandler | undefined
@@ -113,7 +116,12 @@ export class AgentRuntimeManager {
     const runtime = sandbox?.agentRuntime
     const sidecar = runtime?.healthPath === '/v1/health' || runtime?.containerPort === 4100
       || runtime?.containerPort === 4101 || runtime?.containerPort === 4102 || runtime?.containerPort === 4103
-    if (kind === 'dsh' && sandbox !== undefined && !sidecar) return this.dshWebDriver
+    if (kind === 'dsh' && sandbox !== undefined && !sidecar) {
+      // Legacy dsh headless command runtime. A persisted dsh-web HTTP sandbox
+      // is no longer supported because the dsh-web recipe was retired.
+      if (runtime?.mode === 'http') return undefined
+      return this.dshCommandDriver
+    }
     if (kind === 'qoder' && sandbox !== undefined && !sidecar) return this.qoderLegacyDriver
     return this.sandboxDrivers.get(kind)
   }
@@ -132,6 +140,11 @@ export class AgentRuntimeManager {
     }
   }
 
+  private async configuredAgentPreset(agentId: string): Promise<string | undefined> {
+    const raw = (await this.registrations?.get(agentId))?.metadata?.agentPreset?.trim()
+    return raw === undefined || raw === '' ? undefined : raw
+  }
+
   private async mergedView(view: AgentInstanceView, existing?: AgentRegistration): Promise<AgentInstanceView> {
     if (this.registrations === undefined) return view
     const registration = existing ?? await this.registrations.get(view.id)
@@ -140,12 +153,14 @@ export class AgentRuntimeManager {
     const concurrencyRaw = registration?.metadata?.agentConcurrencyLimit?.trim()
     const concurrencyLimit = concurrencyRaw === undefined ? undefined : Number(concurrencyRaw)
     const model = await this.configuredModel(view.id, view.model)
+    const agentPreset = await this.configuredAgentPreset(view.id)
     const next: AgentInstanceView = {
       ...view,
       ...(displayName === undefined || displayName === '' ? {} : { displayName }),
       enabled: userDisabled ? false : view.enabled,
       ...(userDisabled ? { disabledByUser: true } : {}),
       ...(model === undefined ? {} : { model }),
+      ...(agentPreset === undefined ? {} : { agentPreset }),
       ...(concurrencyLimit === undefined || !Number.isInteger(concurrencyLimit) || concurrencyLimit < 1
         ? {}
         : { concurrencyLimit }),
@@ -171,6 +186,7 @@ export class AgentRuntimeManager {
       detail: existing.detail ?? 'agent runtime is not currently discovered',
       capabilities: existing.capabilities,
       ...(existing.lastCheckedAt === undefined ? {} : { lastCheckedAt: existing.lastCheckedAt }),
+      ...(existing.metadata?.agentPreset?.trim() ? { agentPreset: existing.metadata.agentPreset.trim() } : {}),
       ...(() => {
         const providerId = existing.metadata?.modelProvider?.trim()
         const modelId = existing.metadata?.modelId?.trim()
@@ -264,6 +280,21 @@ export class AgentRuntimeManager {
           throw new Error('agent concurrencyLimit must be an integer between 1 and 64')
         }
         metadata.agentConcurrencyLimit = String(input.concurrencyLimit)
+      }
+    }
+    if (input.agentPreset !== undefined) {
+      const value = input.agentPreset?.trim() ?? ''
+      if (value === '') {
+        delete metadata.agentPreset
+      } else {
+        if (!isDshAcpAgent(current)) {
+          throw new Error('agentPreset is only supported for long-lived dsh ACP agents')
+        }
+        const normalized = normalizeDshAgentPreset(value)
+        if (normalized === undefined) {
+          throw new Error('dsh agentPreset must be standard or minimal')
+        }
+        metadata.agentPreset = normalized
       }
     }
     if (input.model !== undefined) {
@@ -492,6 +523,7 @@ export class AgentRuntimeManager {
       await this.broker.modelProxyHealth(sandboxName).catch(() => undefined)
     }
     const model = await this.configuredModel(agentId)
+    const agentPreset = await this.configuredAgentPreset(agentId)
     const teamToolsPolicy = sandboxTeamToolsPolicy(sandbox)
     const agent = await driver.createAdapter({
       sandbox,
@@ -508,6 +540,7 @@ export class AgentRuntimeManager {
       workspacePath: '/workspace',
       sandboxName,
       ...(model === undefined ? {} : { model }),
+      ...(agentPreset === undefined ? {} : { agentPreset }),
     }
   }
 

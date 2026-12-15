@@ -29,6 +29,8 @@ import type { GatewayAccessContext } from './gateway-principal-resolver.js'
 export interface GatewayMessageRoute {
   readonly agentId?: string
   readonly agentSessionId?: string
+  /** Connector-level default preset for newly-created sessions. */
+  readonly agentPreset?: string
   readonly workspaceKey?: string
   readonly routeId?: string
   /** Principal-scoped Topic/conversation key. Absent means the platform id. */
@@ -75,6 +77,8 @@ export interface GatewayAgentSessionView {
   readonly topicId: string
   readonly agentId: string
   readonly state: string
+  /** Fixed composition preset captured when the session was created. */
+  readonly agentPreset?: string
   readonly updatedAt: number
   readonly preferred: boolean
 }
@@ -97,6 +101,27 @@ export interface GatewayAgentTargetView {
   readonly agentId: string
   readonly displayName: string
   readonly canCoordinate: boolean
+}
+
+export interface GatewayAgentModeView {
+  readonly connectorId?: string
+  readonly agentId?: string
+  readonly sessionId?: string
+  /** Mode fixed on the active session at creation time. */
+  readonly sessionPreset?: string
+  /** Connector-level default for new sessions. */
+  readonly connectorPreset?: string
+  /** Agent-level default for new sessions. */
+  readonly agentPreset?: string
+}
+
+export interface GatewayAgentModeCommands {
+  show(command: GatewayCommandInvocation): Promise<GatewayAgentModeView>
+  /** Set or clear (`null`) the Connector default for future new sessions. */
+  setConnectorPreset(
+    command: GatewayCommandInvocation,
+    preset: 'standard' | 'minimal' | null,
+  ): Promise<GatewayAgentModeView>
 }
 
 /** Owner-only gateway target selection. Users never receive this capability. */
@@ -155,6 +180,8 @@ export interface SheCommandServiceDeps {
   readonly resolveTeamAgentGroups?: (command: GatewayCommandInvocation) => Promise<readonly GatewayTeamAgentGroupView[] | undefined>
   /** Session list/create/select/resume operations for the current connector conversation. */
   readonly agentSessions?: GatewayAgentSessionCommands
+  /** Read/update the dsh Agent composition mode for this conversation. */
+  readonly agentModes?: GatewayAgentModeCommands
   /** Owner-only /connect target selection. */
   readonly agentRoutes?: GatewayAgentRouteCommands
   readonly groupBackup?: GroupBackupCommandHandlers
@@ -202,6 +229,13 @@ const HELP_SECTIONS: readonly HelpSection[] = [
     commands: [
       { usage: '/agent', description: 'list agents in the current TeamGroup' },
       { usage: '/agent new <agent-id>', description: 'advanced: switch entry Agent and create a new AgentSession' },
+    ],
+  },
+  {
+    title: 'Agent mode',
+    commands: [
+      { usage: '/mode', description: 'show the active session mode and new-session defaults' },
+      { usage: '/mode standard|minimal|default', description: 'set the Connector default dsh mode for new sessions (owner only)' },
     ],
   },
   {
@@ -337,6 +371,9 @@ export class SheCommandService implements ControlPlaneHandlers {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能查看整个 TeamGroup 或切换 Agent。')
       }
       return this.teamAgents(command, renderId, args === 'model agent')
+    }
+    if (args === 'mode' || args.startsWith('mode ')) {
+      return await this.agentMode(command, renderId, args.slice('mode'.length).trim())
     }
     if (args === 'agent list') return this.teamAgents(command, renderId, false)
     if (args.startsWith('agent new ')) {
@@ -518,6 +555,76 @@ export class SheCommandService implements ControlPlaneHandlers {
     return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
   }
 
+  private async agentMode(
+    command: GatewayCommandInvocation,
+    renderId: string,
+    body: string,
+  ): Promise<GatewayCommandResult> {
+    if (this.deps.agentModes === undefined) {
+      return {
+        accepted: false,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, 'Agent mode management is not configured.')] },
+      }
+    }
+    const action = body.trim().toLowerCase()
+    if (action !== '' && action !== 'standard' && action !== 'minimal' && action !== 'default' && action !== 'clear' && action !== 'auto') {
+      return this.invalid(command.requestId, renderId, '/mode [standard|minimal|default]')
+    }
+    try {
+      if (action === '') {
+        const view = await this.deps.agentModes.show(command)
+        const nextDefault = view.connectorPreset ?? view.agentPreset ?? '运行时默认'
+        const activeSession = view.sessionId === undefined
+          ? '无活跃 Session'
+          : `${view.sessionId} · ${view.sessionPreset ?? '运行时默认'}`
+        const card: CardRenderIntent = {
+          kind: 'card',
+          renderId,
+          sequence: 1,
+          title: 'SHE dsh Agent mode',
+          blocks: [
+            {
+              type: 'fields',
+              fields: [
+                { label: 'Current session', value: activeSession },
+                { label: 'Next new session', value: nextDefault },
+                { label: 'Connector default', value: view.connectorPreset ?? '未设置（跟随 Agent）' },
+                { label: 'Agent default', value: view.agentPreset ?? '未设置（运行时默认）' },
+              ],
+            },
+            {
+              type: 'text',
+              text: '优先级：Session 创建时显式模式 > Connector 默认 > Agent 默认 > 运行时默认。已有 Session 不会切换模式。',
+              format: 'plain',
+            },
+          ],
+        }
+        return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
+      }
+      const preset = action === 'standard' || action === 'minimal' ? action : null
+      const view = await this.deps.agentModes.setConnectorPreset(command, preset)
+      const summary = preset === null
+        ? 'Connector 默认 Agent 模式已清除；之后新建的会话将跟随 Agent 默认或运行时默认。'
+        : `Connector 默认 Agent 模式已设为 \`${preset}\`；仅影响之后新建的会话。可用 \`/session new\` 立即新建。`
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: {
+          renderIntents: [textRender(
+            renderId,
+            `${summary} 当前 Connector 默认：\`${view.connectorPreset ?? '未设置'}\`。已有 Session 模式不变。`,
+          )],
+        },
+      }
+    } catch (error) {
+      if (error instanceof TaskServiceError || error instanceof TopicManagementError) {
+        return this.error(command.requestId, renderId, error.code, error.message)
+      }
+      throw error
+    }
+  }
+
   private async sessionCommand(
     command: GatewayCommandInvocation,
     renderId: string,
@@ -568,7 +675,7 @@ export class SheCommandService implements ControlPlaneHandlers {
           for (const session of result.sessions) {
             blocks.push({
               type: 'text',
-              text: `${session.preferred ? '✓' : '•'} \`${session.sessionId}\` · ${session.state} · ${new Date(session.updatedAt).toISOString()}`,
+              text: `${session.preferred ? '✓' : '•'} \`${session.sessionId}\` · ${session.state}${session.agentPreset === undefined ? '' : ` · ${session.agentPreset}`} · ${new Date(session.updatedAt).toISOString()}`,
               format: 'markdown',
             })
           }

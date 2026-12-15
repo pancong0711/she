@@ -29,6 +29,8 @@ export type RuntimeCapability =
   | 'models.list'
   | 'models.prompt-override'
   | 'workspace.attachments'
+  /** Runtime supports per-session Agent composition presets (e.g. standard/minimal). */
+  | 'session.agent-preset'
 
 export interface RuntimeCapabilities {
   readonly protocolVersion: typeof SHE_AGENT_RUNTIME_PROTOCOL_VERSION
@@ -51,6 +53,8 @@ export interface RuntimeSessionCreateRequest {
   readonly sessionKey: string
   readonly workspace: WorkspaceRef
   readonly model?: AgentModelRef
+  /** Agent composition preset for the new session (runtime-specific). */
+  readonly agentPreset?: string
   readonly metadata?: Readonly<Record<string, string>>
   readonly title?: string
 }
@@ -64,6 +68,8 @@ export interface RuntimeSessionView {
   readonly lastActivityAt?: number
   readonly detail?: string
   readonly model?: AgentModelRef
+  /** Effective Agent composition preset for this session, when applicable. */
+  readonly agentPreset?: string
 }
 
 export interface RuntimePromptRequest {

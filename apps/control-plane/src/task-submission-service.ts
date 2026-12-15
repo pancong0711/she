@@ -4,6 +4,7 @@ import type { AgentSessionRepository, CommunicationMessage, CommunicationReposit
 import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
 import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse, TaskRoutingView } from '@she/protocol'
 import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
+import { isDshAcpAgent, normalizeDshAgentPreset, resolveNewSessionAgentPreset } from './agent-preset.js'
 import type { WorkerGroupRouter } from './worker-group-router.js'
 import { topicTaskView } from './topic-query-service.js'
 
@@ -34,6 +35,8 @@ export interface InternalTaskSubmissionOptions {
   readonly createdByAgentSessionId?: string
   readonly teamGroupId?: string
   readonly delegationDepth?: number
+  /** Connector-level default mode from host routing; applies only to new sessions. */
+  readonly connectorAgentPreset?: string
 }
 
 export class TaskSubmissionService {
@@ -132,6 +135,20 @@ export class TaskSubmissionService {
     if (!agent.capabilities.includes('agent.prompt')) {
       throw new TopicManagementError('conflict', `agent ${agent.id} does not declare the agent.prompt capability`)
     }
+    const requestedAgentPresetRaw = input.agentPreset?.trim() ?? ''
+    const requestedAgentPreset = normalizeDshAgentPreset(requestedAgentPresetRaw)
+    if (requestedAgentPresetRaw !== '' && requestedAgentPreset === undefined) {
+      throw new TopicManagementError('invalid_request', 'agentPreset must be standard or minimal')
+    }
+    const connectorPresetRaw = internal.connectorAgentPreset?.trim() ?? ''
+    const connectorPreset = normalizeDshAgentPreset(connectorPresetRaw)
+    if (connectorPresetRaw !== '' && connectorPreset === undefined) {
+      throw new TopicManagementError('invalid_request', 'connector agentPreset must be standard or minimal')
+    }
+    if ((requestedAgentPreset !== undefined || connectorPreset !== undefined) && !isDshAcpAgent(agent)) {
+      throw new TopicManagementError('invalid_request', 'agentPreset is only supported for long-lived dsh ACP agents')
+    }
+    const agentDefaultPreset = isDshAcpAgent(agent) ? normalizeDshAgentPreset(agent.agentPreset) : undefined
 
     const requestedParentTaskId = input.parentTaskId?.trim() || undefined
     let createdByAgentId = internal.createdByAgentId?.trim() || undefined
@@ -205,12 +222,20 @@ export class TaskSubmissionService {
       }
     }
     if (session === undefined) {
+      // Session-level explicit preset > Connector default > Agent default >
+      // runtime default. Reused sessions keep their captured metadata preset.
+      const sessionPreset = resolveNewSessionAgentPreset({
+        ...(requestedAgentPreset === undefined ? {} : { explicit: requestedAgentPreset }),
+        ...(connectorPreset === undefined ? {} : { connector: connectorPreset }),
+        ...(agentDefaultPreset === undefined ? {} : { agent: agentDefaultPreset }),
+      })
       session = await this.deps.topicManagement.createSession(topic.id, {
         agentId: agent.id,
         adapterId: agent.adapterId,
         ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
         workspaceKey: agent.workspaceKey ?? topic.workspaceKey,
         state: 'starting',
+        ...(sessionPreset === undefined ? {} : { agentPreset: sessionPreset }),
       })
     }
     await this.deps.preferences?.save({

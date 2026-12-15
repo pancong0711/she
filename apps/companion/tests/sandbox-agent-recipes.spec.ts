@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 // @ts-expect-error dependency-free companion ESM helper
-import { SANDBOX_AGENT_RECIPES, sandboxAgentRecipeCatalog } from '../sandbox-agent-recipes.mjs'
+import { SANDBOX_AGENT_RECIPES, sandboxAgentRecipeCatalog, sandboxAgentRecipeWithVersion } from '../sandbox-agent-recipes.mjs'
 
 describe('sandbox agent recipes', () => {
   it('provides pinned recipes for the supported agents', () => {
-    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'dsh-acp', 'dsh-web', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'qwen-code-0', 'zcode'])
+    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'dsh-acp', 'dsh-acp-minimal', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'qwen-code-0', 'zcode'])
     for (const item of SANDBOX_AGENT_RECIPES) {
       expect(item.packageName).not.toContain('latest')
       expect(item.version).toMatch(/^\d+\.\d+\.\d+/)
@@ -33,31 +33,42 @@ describe('sandbox agent recipes', () => {
       expect(SANDBOX_AGENT_RECIPES.find(item => item.id === id)?.capabilities.chatRoutable).toBe(false)
     }
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh')).toMatchObject({
+      version: '0.3.0-rc.2',
+      knownVersions: ['0.3.0-rc.2', '0.2.2-rc.5'],
       capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: false },
       runtime: { kind: 'dsh', mode: 'command' },
       modelProxySupport: { mode: 'managed-config' },
     })
-    expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-acp')).toMatchObject({
+    const dshAcp = SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-acp')
+    expect(dshAcp).toMatchObject({
+      version: '0.3.0-rc.2',
+      knownVersions: ['0.3.0-rc.2', '0.2.2-rc.5'],
       capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
       runtime: { kind: 'dsh', mode: 'http', containerPort: 4103, healthPath: '/v1/health', command: ['she-dsh-acp-start'] },
       imageBuildMode: 'runtime-worker',
       imageBuildBaseImage: 'node:24-bookworm',
       modelProxySupport: { mode: 'managed-config' },
     })
-    expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-web')).toMatchObject({
+    expect(dshAcp?.install.command[2]).toContain('--allow-scripts=@deepseek-ai/dsh,@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs')
+    expect(dshAcp?.install.command[2]).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
+    expect(dshAcp?.install.command[2]).toContain('@deepseek-ai/dsh@0.3.0-rc.2')
+    const dshAcpRollback = sandboxAgentRecipeWithVersion('dsh-acp', '0.2.2-rc.5')
+    expect(dshAcpRollback.install.command[2]).toContain('@deepseek-ai/dsh@0.2.2-rc.5')
+    expect(dshAcpRollback.install.command[2]).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
+    const dshAcpMinimal = SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-acp-minimal')
+    expect(dshAcpMinimal).toMatchObject({
+      version: '0.3.0-rc.2',
+      knownVersions: ['0.3.0-rc.2', '0.2.2-rc.5'],
       capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
-      runtime: { kind: 'dsh', mode: 'http', containerPort: 4096, healthPath: '/api/v1/system/status' },
+      runtime: { kind: 'dsh', mode: 'http', containerPort: 4103, healthPath: '/v1/health', command: ['she-dsh-acp-minimal-start'] },
+      image: 'she-dsh-acp-minimal-worker:0.1.0',
+      imageBuildMode: 'runtime-worker',
+      imageBuildBaseImage: 'node:24-bookworm',
       modelProxySupport: { mode: 'managed-config' },
-      auxiliaryPackages: [{ packageName: 'pnpm', version: '11.22.0' }],
-      dshPlugins: [{ packageName: 'dsh-web-service', version: '0.8.1', profile: 'web' }],
     })
-    const dshWeb = SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh-web')
-    expect(dshWeb?.recommendedResources).toEqual({ cpus: 2, memoryMb: 4096, pids: 1024 })
-    expect(dshWeb?.install.command[2]).toContain('--allow-scripts=@deepseek-ai/dsh,@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs')
-    expect(dshWeb?.install.command[2]).toContain('dsh plugin --profile web add dsh-web-service@0.8.1')
-    expect(dshWeb?.bootstrap.command[2]).toContain('exec \'sh\' \'-lc\'')
-    expect(dshWeb?.bootstrap.command[2]).toContain('exec dsh web --host \"$HOST_IP\" --port 4096 --no-open')
-    expect(dshWeb?.bootstrap.command[2]).toContain('cd /workspace;')
+    expect(dshAcpMinimal?.notes.join(' ')).toContain('acp-minimal.cordis.patch.yml')
+    expect(dshAcpMinimal?.notes.join(' ')).toContain('持久 bash')
+    expect(SANDBOX_AGENT_RECIPES.some(item => item.id === 'dsh-web')).toBe(false)
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'qwen')).toMatchObject({
       capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: true },
       runtime: { kind: 'qwen-code', mode: 'command' },
@@ -70,7 +81,7 @@ describe('sandbox agent recipes', () => {
       modelProxySupport: { mode: 'managed-config' },
     })
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'zcode')?.runtimeStatus).toBe('bridge-only')
-    expect(sandboxAgentRecipeCatalog().slice(0, 3).map(item => item.id)).toEqual(['opencode', 'dsh-acp', 'qwen-code-0'])
+    expect(sandboxAgentRecipeCatalog().slice(0, 4).map(item => item.id)).toEqual(['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0'])
   })
 
   it('only exposes immutable catalog data', () => {

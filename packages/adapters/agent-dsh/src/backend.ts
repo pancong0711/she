@@ -81,7 +81,16 @@ interface PersistedDshSession {
 
 export interface DshAcpBackendOptions {
   readonly binaryPath?: string
+  /**
+   * Explicit dsh launcher arguments. When absent they are derived from
+   * `profile` (default `acp`) plus `patchPaths`, so a deployment can switch to
+   * e.g. the SHE `acp-minimal` composition without hard-coding argv.
+   */
   readonly args?: readonly string[]
+  /** dsh profile selected for the long-lived ACP process (default `acp`). */
+  readonly profile?: string
+  /** Extra `--patch` overlay files applied after the profile layers. */
+  readonly patchPaths?: readonly string[]
   readonly cwd?: string
   readonly env?: NodeJS.ProcessEnv
   readonly defaultWorkspacePath?: string
@@ -151,6 +160,17 @@ function modelConfigValues(configOptions: readonly unknown[]): readonly SessionC
   return values
 }
 
+/** Build the dsh launcher argv for a profile plus optional patch overlays. */
+export function dshAcpArgs(
+  profile: string | undefined,
+  patchPaths: readonly string[] | undefined,
+): readonly string[] {
+  const trimmed = profile?.trim() ?? ''
+  const name = trimmed !== '' ? trimmed : 'acp'
+  const patches = (patchPaths ?? []).map(item => item.trim()).filter(item => item !== '')
+  return ['--profile', name, ...patches.flatMap(patch => ['--patch', patch])]
+}
+
 /** Long-lived dsh ACP profile backend over JSON-RPC/NDJSON stdio. */
 export class DshAcpBackend implements RuntimeBackend {
   private readonly options: DshAcpBackendOptions
@@ -182,7 +202,7 @@ export class DshAcpBackend implements RuntimeBackend {
     this.transport = new AcpProcessTransport({
       label: 'dsh ACP',
       binaryPath: options.binaryPath ?? 'dsh',
-      args: options.args ?? ['--profile', 'acp'],
+      args: options.args ?? dshAcpArgs(options.profile, options.patchPaths),
       cwd: options.cwd ?? options.defaultWorkspacePath ?? '/workspace',
       ...(options.env === undefined ? {} : { env: options.env }),
       controlTimeoutMs: this.controlTimeoutMs,
@@ -316,6 +336,7 @@ export class DshAcpBackend implements RuntimeBackend {
       state: 'ready',
       createdAt: this.now(),
       ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.agentPreset === undefined ? {} : { agentPreset: input.agentPreset }),
     }
     this.sessions.set(sessionId, {
       view,
@@ -374,6 +395,7 @@ export class DshAcpBackend implements RuntimeBackend {
       createdAt: priorView?.createdAt ?? now,
       lastActivityAt: now,
       ...(priorView?.model === undefined ? {} : { model: priorView.model }),
+      ...(priorView?.agentPreset === undefined ? {} : { agentPreset: priorView.agentPreset }),
     }
     const configOptions = Array.isArray(record?.configOptions) ? record.configOptions : priorConfigOptions
     if (pendingToolToken !== undefined) this.toolTokens.set(pendingToolToken, view.sessionId)

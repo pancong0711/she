@@ -166,6 +166,32 @@ async function configureConcurrency(): Promise<void> {
   }
 }
 
+async function configureAgentPreset(): Promise<void> {
+  const agent = diagnostics.value?.agent
+  if (agent === undefined) return
+  const value = window.prompt(
+    `设置 ${agent.displayName} 的 dsh Agent 模式（standard / minimal；留空恢复运行时默认）`,
+    agent.agentPreset ?? '',
+  )
+  if (value === null) return
+  const trimmed = value.trim().toLowerCase()
+  if (trimmed !== '' && trimmed !== 'standard' && trimmed !== 'minimal') {
+    diagnosticsError.value = 'dsh Agent 模式只能是 standard 或 minimal，留空恢复运行时默认。'
+    return
+  }
+  busy.value = `preset:${agent.id}`
+  try {
+    const updated = await updateAgentRegistration(agent.id, { agentPreset: trimmed === '' ? null : trimmed })
+    registry.value = registry.value.map(item => item.id === updated.id ? updated : item)
+    diagnostics.value = await loadAgentDiagnostics(agent.id)
+    diagnosticsError.value = ''
+  } catch (cause) {
+    diagnosticsError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = ''
+  }
+}
+
 function handleModelUpdated(agent: AgentInstanceView, refreshed: AgentDiagnosticsView): void {
   registry.value = registry.value.map(item => item.id === agent.id ? agent : item)
   diagnostics.value = refreshed
@@ -301,6 +327,20 @@ watch(() => props.initialAgentId, agentId => {
               </ol>
             </div>
             <p v-else-if="agentWork" class="muted small-note">当前没有排队任务。</p>
+          </div>
+          <div v-if="diagnostics.agent.kind === 'dsh' && diagnostics.agent.capabilities.includes('agent.session.resume')" class="model-config-card">
+            <div class="section-head">
+              <div>
+                <h4>dsh Agent 模式</h4>
+                <p class="muted small-note">
+                  控制该 Agent 新建的 dsh ACP 会话：standard = 完整工具面；minimal = 持久 shell + 自动压缩 + Team MCP。
+                  已有会话按创建时的模式恢复，不会被静默改模式。
+                </p>
+              </div>
+              <button class="secondary" :disabled="busy !== ''" @click="configureAgentPreset">
+                {{ diagnostics.agent.agentPreset ?? '运行时默认' }} · 调整
+              </button>
+            </div>
           </div>
           <AgentModelSelector :diagnostics="diagnostics" @updated="handleModelUpdated" />
           <div v-if="diagnostics.models.length > 0">

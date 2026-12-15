@@ -281,6 +281,8 @@ bash scripts/install-core-bundle.sh "artifacts/core/$(node -e "process.stdout.wr
 - [feishu4dsh 接入 SHE：设计与版本依赖说明](docs/feishu4dsh-integration.md)
 - [需求基线](docs/REQUIREMENTS.md)
 - [任务执行单](docs/TASKS.md)
+- [任务单：dsh 0.3.0-rc.2 升级与 dsh-web 下线](docs/20261215-任务-dsh-0.3.0升级与dsh-web下线.md)
+- [协同检查：feishu4dsh（dsh 0.3.0 升级与 dsh-web 下线）](docs/20261215-协同检查-feishu4dsh-dsh-0.3.0升级.md)
 - [已确认决策](docs/DECISIONS.md)
 - [产品愿景与形态](docs/PRODUCT-VISION.md)
 - [对 feishu4dsh 评审的回复](docs/20261125-feishu4dsh-review-response.md)

@@ -363,6 +363,11 @@ export class TopicManagementService {
     const now = this.deps.clock.now()
     const sandboxName = optionalText(input.sandboxName)
     const externalSessionId = optionalText(input.externalSessionId)
+    const agentPreset = optionalText(input.agentPreset)
+    const metadata = {
+      ...(input.metadata ?? {}),
+      ...(agentPreset === undefined ? {} : { agentPreset }),
+    }
     const session: AgentSession = {
       id: this.deps.ids.next('session'),
       topicId: topic.id,
@@ -374,7 +379,7 @@ export class TopicManagementService {
       state,
       createdAt: now,
       updatedAt: now,
-      ...(input.metadata === undefined || Object.keys(input.metadata).length === 0 ? {} : { metadata: input.metadata }),
+      ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
     }
     await this.deps.sessions.save(session)
     await this.deps.events.append([{

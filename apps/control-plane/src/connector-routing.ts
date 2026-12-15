@@ -8,6 +8,8 @@ export interface ConnectorAgentRoute {
   readonly connectorId: string
   readonly groupId?: string
   readonly routeId: string
+  /** Connector-level default preset for new sessions. */
+  readonly agentPreset?: string
 }
 
 export type ConnectorAgentLookup = (agentId: string) => Promise<AgentInstanceView | undefined> | AgentInstanceView | undefined
@@ -51,6 +53,7 @@ export async function resolveConnectorAgentRoute(
     agentId,
     connectorId: id,
     ...(connector.groupId === undefined ? {} : { groupId: connector.groupId }),
+    ...(connector.agentPreset === undefined ? {} : { agentPreset: connector.agentPreset }),
     routeId: `connector:${id}`,
   }
 }

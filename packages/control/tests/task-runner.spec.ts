@@ -49,6 +49,7 @@ class FakeAgent implements AgentAdapter {
   }
 
   readonly createdSessions: string[] = []
+  readonly createdSpecs: AgentSessionSpec[] = []
   readonly resumedSessions: string[] = []
   readonly prompts: string[] = []
 
@@ -63,6 +64,7 @@ class FakeAgent implements AgentAdapter {
 
   async createSession(spec: AgentSessionSpec): Promise<AgentSessionRef> {
     this.createdSessions.push(spec.sessionKey)
+    this.createdSpecs.push(spec)
     return {
       adapterId: 'fake',
       sessionId: `session-${spec.sessionKey}`,
@@ -402,6 +404,102 @@ describe('TaskRunner', () => {
     const page = await events.readAfter(null)
     const userMessage = page.events.find(item => item.event.type === 'task.user_message')
     expect(userMessage?.event.payload).toMatchObject({ text: 'who is in my team?' })
+  })
+
+  it('forwards the resolved agentPreset only when creating a runtime session', async () => {
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const events = new InMemoryEventStore()
+    const topics = new InMemoryTopicRepository()
+    const tasks = new InMemoryTaskRepository()
+    const artifacts = new InMemoryArtifactRepository()
+    const requests = new InMemoryTaskRequestStore()
+    const leases = new InMemoryLeaseRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const agent = new FakeAgent(clock, 'success')
+    const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, sessions }
+    const service = new TaskService(deps)
+    const runner = new TaskRunner({
+      ...deps,
+      resolveAgent: async () => ({ agent, agentPreset: 'minimal' }),
+    }, { defaultLeaseTtlMs: 100 })
+
+    const first = await service.submit({
+      conversationKey: 'chat-1', workspaceKey: 'workspace-1', request: 'first task', agentId: 'fake',
+    })
+    const firstRun = await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1', workspacePath: '/workspace' })
+    expect(agent.createdSpecs[0]?.agentPreset).toBe('minimal')
+    const sessionId = firstRun?.task.agentSessionId
+    expect(sessionId).toBeTruthy()
+
+    const second = await service.submit({
+      topicId: first.topic.id,
+      request: 'second task',
+      agentId: 'fake',
+      agentSessionId: sessionId!,
+      sessionMode: 'reuse',
+    })
+    await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1', workspacePath: '/workspace' })
+    // A resumed runtime session keeps its original composition; no new preset
+    // is applied at resume time.
+    expect(agent.createdSpecs).toHaveLength(1)
+    expect(agent.createdSessions).toHaveLength(1)
+    expect(agent.resumedSessions).toEqual([`session-${sessionId}`])
+    expect((await tasks.get(second.task.id))?.agentSessionId).toBe(sessionId)
+  })
+
+  it('uses the SHE session creation-time preset over the live Agent default', async () => {
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const events = new InMemoryEventStore()
+    const topics = new InMemoryTopicRepository()
+    const tasks = new InMemoryTaskRepository()
+    const artifacts = new InMemoryArtifactRepository()
+    const requests = new InMemoryTaskRequestStore()
+    const leases = new InMemoryLeaseRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const agent = new FakeAgent(clock, 'success')
+    const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, sessions }
+    const service = new TaskService(deps)
+    const runner = new TaskRunner({
+      ...deps,
+      resolveAgent: async () => ({ agent, agentPreset: 'standard' }),
+    }, { defaultLeaseTtlMs: 100 })
+
+    await topics.save({
+      id: 'topic-preset',
+      conversationKey: 'chat-preset',
+      displayNo: '1',
+      title: 'Preset topic',
+      workspaceKey: 'workspace-1',
+      status: 'active',
+      activeTaskId: null,
+      createdAt: 1_000,
+      updatedAt: 1_000,
+      lastActiveAt: 1_000,
+    })
+    await sessions.save({
+      id: 'session-preset',
+      topicId: 'topic-preset',
+      agentId: 'fake',
+      adapterId: 'fake',
+      workspaceKey: 'workspace-1',
+      state: 'idle',
+      createdAt: 1_000,
+      updatedAt: 1_000,
+      metadata: { agentPreset: 'minimal' },
+    })
+    await service.submit({
+      topicId: 'topic-preset',
+      workspaceKey: 'workspace-1',
+      request: 'use fixed mode',
+      agentId: 'fake',
+      agentSessionId: 'session-preset',
+      sessionMode: 'reuse',
+    })
+    await runner.runNext({ topicId: 'topic-preset', ownerId: 'worker-1', workspacePath: '/workspace' })
+    expect(agent.createdSpecs).toHaveLength(1)
+    expect(agent.createdSpecs[0]?.agentPreset).toBe('minimal')
   })
 
   it('creates one durable SHE session and resumes its adapter session on later tasks', async () => {

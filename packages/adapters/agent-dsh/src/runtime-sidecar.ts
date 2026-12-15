@@ -2,6 +2,7 @@
 
 import { RuntimeSidecarServer } from '@she/agent-runtime/sidecar'
 import { DshAcpBackend, type DshAcpBackendOptions } from './backend.js'
+import { DshAcpModeBackend, dshMinimalSessionStatePath, type DshAcpMode, type DshTeamToolBackend } from './mode-backend.js'
 import { DshTeamMcpServer } from './mcp-server.js'
 
 export interface DshRuntimeSidecarOptions extends DshAcpBackendOptions {
@@ -9,21 +10,59 @@ export interface DshRuntimeSidecarOptions extends DshAcpBackendOptions {
   readonly maxBodyBytes?: number
   readonly toolRequestTimeoutMs?: number
   readonly enableTeamTools?: boolean
+  /** Default composition when a session does not specify one (default `standard`). */
+  readonly defaultMode?: DshAcpMode
+  /**
+   * Overlay patch paths that turn an `acp` dsh process into the minimal
+   * composition. When non-empty, the sidecar runs two dsh ACP backends
+   * (standard + minimal) and routes each Session by its `agentPreset`.
+   */
+  readonly minimalPatchPaths?: readonly string[]
 }
 
 export class DshRuntimeSidecar {
-  readonly backend: DshAcpBackend
+  readonly backend: DshTeamToolBackend
   private readonly server: RuntimeSidecarServer
   private readonly teamToolsEnabled: boolean
   private mcpServer: DshTeamMcpServer | undefined
 
   constructor(options: DshRuntimeSidecarOptions) {
+    const {
+      sidecarBearerToken: _sidecarBearerToken,
+      maxBodyBytes: _maxBodyBytes,
+      toolRequestTimeoutMs: _toolRequestTimeoutMs,
+      enableTeamTools: _enableTeamTools,
+      defaultMode: _defaultMode,
+      minimalPatchPaths: _minimalPatchPaths,
+      ...backendConfig
+    } = options
     const backendOptions: DshAcpBackendOptions = {
-      ...options,
+      ...backendConfig,
       enableTeamTools: options.enableTeamTools !== false,
     }
+    const minimalPatchPaths = (options.minimalPatchPaths ?? [])
+      .map(item => item.trim())
+      .filter(item => item !== '')
     this.teamToolsEnabled = options.enableTeamTools !== false
-    this.backend = new DshAcpBackend(backendOptions)
+    if (minimalPatchPaths.length === 0) {
+      this.backend = new DshAcpBackend(backendOptions)
+    } else {
+      const standard = new DshAcpBackend({
+        ...backendOptions,
+        patchPaths: backendOptions.patchPaths ?? [],
+      })
+      const minimalStatePath = dshMinimalSessionStatePath(backendOptions.sessionStatePath)
+      const minimal = new DshAcpBackend({
+        ...backendOptions,
+        patchPaths: [...(backendOptions.patchPaths ?? []), ...minimalPatchPaths],
+        ...(minimalStatePath === undefined ? {} : { sessionStatePath: minimalStatePath }),
+      })
+      this.backend = new DshAcpModeBackend({
+        standard,
+        minimal,
+        ...(options.defaultMode === undefined ? {} : { defaultMode: options.defaultMode }),
+      })
+    }
     this.server = new RuntimeSidecarServer({
       backend: this.backend,
       ...(options.sidecarBearerToken === undefined ? {} : { bearerToken: options.sidecarBearerToken }),

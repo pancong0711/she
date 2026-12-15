@@ -1,5 +1,8 @@
 # 测试方案：在 sandbox 内运行 dsh-web-service，并在 sandbox 外验证
 
+> **已废弃/历史文档（2026-12-15）**：`dsh-web` / `dsh-web-service` recipe 已从 SHE 下线，相关 adapter、HTTP runtime 分支和文档入口已移除。后续 dsh runtime 统一以 `dsh-acp` sidecar 为主，`dsh` headless 仅保留为 legacy command runtime。本文仅保留历史记录。
+
+
 > 日期：2026-12-03
 > 工作树：`.worktrees/dsh-long-session`
 > 状态：测试方案 + 初步 sandbox smoke 已完成；dsh + dsh-web-service 创建时同装与 HTTP driver 已开始落地

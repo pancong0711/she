@@ -93,6 +93,7 @@ export function isSubmitTaskRequest(value: unknown): value is SubmitTaskRequest 
     && (value.agentId === undefined || typeof value.agentId === 'string')
     && (value.agentSessionId === undefined || typeof value.agentSessionId === 'string')
     && (value.sessionMode === undefined || value.sessionMode === 'new' || value.sessionMode === 'reuse' || value.sessionMode === 'resume')
+    && (value.agentPreset === undefined || typeof value.agentPreset === 'string')
     && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
     && (value.idempotencyKey === undefined || typeof value.idempotencyKey === 'string')
     && (value.scheduleId === undefined || typeof value.scheduleId === 'string')
@@ -162,6 +163,7 @@ export function isUpdateAgentRequest(value: unknown): value is UpdateAgentRegist
     && (value.concurrencyLimit === undefined || value.concurrencyLimit === null
       || (typeof value.concurrencyLimit === 'number' && Number.isInteger(value.concurrencyLimit)
         && value.concurrencyLimit >= 1 && value.concurrencyLimit <= 64))
+    && (value.agentPreset === undefined || value.agentPreset === null || typeof value.agentPreset === 'string')
 }
 
 export function isCancelTaskRequest(value: unknown): value is CancelTaskRequest {
@@ -191,6 +193,7 @@ export function isCreateSessionRequest(value: unknown): value is CreateAgentSess
     && (value.sandboxName === undefined || typeof value.sandboxName === 'string')
     && (value.workspaceKey === undefined || typeof value.workspaceKey === 'string')
     && (value.externalSessionId === undefined || typeof value.externalSessionId === 'string')
+    && (value.agentPreset === undefined || typeof value.agentPreset === 'string')
     && (value.state === undefined || (typeof value.state === 'string' && states.includes(value.state)))
 }
 

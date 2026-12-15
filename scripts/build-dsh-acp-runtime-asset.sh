@@ -13,4 +13,9 @@ cd "$ROOT"
   --target=node22 \
   --outfile="$OUT" >/dev/null
 
+# The reviewed acp-minimal overlay ships next to the sidecar in the worker
+# image; the adapter package keeps the single canonical copy.
+OVERLAY_OUT="$(dirname "$OUT")/acp-minimal.cordis.patch.yml"
+cp "$ROOT/packages/adapters/agent-dsh/dsh-profile/acp-minimal.cordis.patch.yml" "$OVERLAY_OUT"
+
 printf '%s\n' "$OUT"

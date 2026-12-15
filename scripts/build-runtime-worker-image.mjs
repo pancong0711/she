@@ -5,6 +5,7 @@
  * The same helper that writes preinstalled-agent Dockerfiles in Companion is
  * used here so standalone release scripts cannot drift from runtime recipes.
  */
+import { existsSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -67,6 +68,19 @@ export async function writeRuntimeWorkerBuildContext({ agentId, version, baseIma
   }
   const sidecarAsset = runtimeWorkerSidecarAsset(input.recipe)
   if (sidecarAsset === undefined) throw new Error('runtime worker sidecar asset is missing')
+  for (const asset of spec.extraAssets ?? []) {
+    // Prefer the generated Companion runtime asset (what packaged builds
+    // ship), but fall back to the adapter package's canonical source so the
+    // standalone worker build script works without running `pnpm build` first.
+    const source = [
+      resolve(ROOT, 'apps/companion/runtime-assets', asset.asset),
+      resolve(ROOT, 'packages/adapters/agent-dsh/dsh-profile', asset.asset),
+    ].find(candidate => existsSync(candidate))
+    if (source === undefined) {
+      throw new Error(`runtime worker extra asset is missing: ${asset.asset}; run pnpm runtime:assets before building this image`)
+    }
+    await copyFile(source, join(contextDir, asset.asset))
+  }
   let dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
   if (npmRegistry !== undefined && npmRegistry.trim() !== '') {
     dockerfile = dockerfile.replace(

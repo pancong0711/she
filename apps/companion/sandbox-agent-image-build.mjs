@@ -11,10 +11,34 @@ export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
 exec node /opt/she/qwen-code0/qwen-code0-sidecar.mjs
 `
 
+// SHE_DSH_PROFILE selects the SHE variant. `acp-minimal` is a launcher alias
+// for the shipped `acp` profile whose default session composition is minimal:
+// dsh does not auto-initialize arbitrary profile names from the acp template
+// (they would start from dsh-base only and mount no ACP server), so the
+// minimal face is an overlay patch routed per session by the sidecar.
 const DSH_ACP_START_SCRIPT = `#!/bin/sh
 set -eu
 export HOME="\${HOME:-/home/agent}"
 export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
+export SHE_DSH_PROFILE="\${SHE_DSH_PROFILE:-acp}"
+if [ "$SHE_DSH_PROFILE" = "acp-minimal" ]; then
+  export SHE_DSH_PROFILE=acp
+  export SHE_DSH_DEFAULT_MODE="\${SHE_DSH_DEFAULT_MODE:-minimal}"
+  export SHE_DSH_MINIMAL_PATCH_PATH="\${SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml}"
+fi
+exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs
+`
+
+// Dedicated entrypoint for the `dsh-acp-minimal` recipe. It selects the
+// shipped `acp` profile and defaults new sessions to the minimal overlay while
+// the sidecar still supports per-session standard/minimal routing.
+const DSH_ACP_MINIMAL_START_SCRIPT = `#!/bin/sh
+set -eu
+export HOME="\${HOME:-/home/agent}"
+export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
+export SHE_DSH_PROFILE=acp
+export SHE_DSH_DEFAULT_MODE="\${SHE_DSH_DEFAULT_MODE:-minimal}"
+export SHE_DSH_MINIMAL_PATCH_PATH="\${SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml}"
 exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs
 `
 
@@ -46,24 +70,53 @@ export function runtimeWorkerSpec(recipe) {
       ],
     }
   }
-  if (recipe.id === 'dsh-acp') {
+  if (recipe.id === 'dsh-acp' || recipe.id === 'dsh-acp-minimal') {
+    const minimal = recipe.id === 'dsh-acp-minimal'
+    const supportFiles = [
+      {
+        name: 'she-dsh-acp-start',
+        destination: '/usr/local/bin/she-dsh-acp-start',
+        content: DSH_ACP_START_SCRIPT,
+        mode: '0755',
+      },
+      {
+        name: 'she-dsh-acp-minimal-start',
+        destination: '/usr/local/bin/she-dsh-acp-minimal-start',
+        content: DSH_ACP_MINIMAL_START_SCRIPT,
+        mode: '0755',
+      },
+    ]
     return {
       runtimeDir: '/opt/she/dsh-acp',
       sidecarAsset: 'dsh-acp-sidecar.mjs',
       sidecarDestination: '/opt/she/dsh-acp/dsh-acp-sidecar.mjs',
-      startScriptName: 'she-dsh-acp-start',
-      startScriptDestination: '/usr/local/bin/she-dsh-acp-start',
-      startScript: DSH_ACP_START_SCRIPT,
+      startScriptName: minimal ? 'she-dsh-acp-minimal-start' : 'she-dsh-acp-start',
+      startScriptDestination: minimal
+        ? '/usr/local/bin/she-dsh-acp-minimal-start'
+        : '/usr/local/bin/she-dsh-acp-start',
+      startScript: minimal ? DSH_ACP_MINIMAL_START_SCRIPT : DSH_ACP_START_SCRIPT,
+      supportFiles,
+      extraAssets: [{ asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' }],
       runtimeEnvironment: [
         'ENV HOME=/home/agent',
+        `ENV SHE_DSH_VERSION=${recipe.version}`,
         'ENV SHE_DSH_SIDECAR_HOST=0.0.0.0',
         'ENV SHE_DSH_SIDECAR_PORT=4103',
         'ENV SHE_DSH_WORKSPACE=/workspace',
         'ENV SHE_DSH_MAX_CONCURRENT_PROMPTS=2',
+        'ENV SHE_DSH_PROFILE=acp',
+        // Both images ship the overlay and enable per-session routing. The
+        // default mode differs: standard for dsh-acp, minimal for
+        // dsh-acp-minimal. Persisting these in image ENV keeps a directly
+        // restarted sidecar on the intended default as well.
+        `ENV SHE_DSH_DEFAULT_MODE=${minimal ? 'minimal' : 'standard'}`,
+        'ENV SHE_DSH_MINIMAL_PATCH_PATH=/opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
       ],
       runtimeChecks: [
         'test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs',
         'test -x /usr/local/bin/she-dsh-acp-start',
+        'test -x /usr/local/bin/she-dsh-acp-minimal-start',
+        'test -f /opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
       ],
     }
   }
@@ -115,9 +168,8 @@ export function agentImageInstallScript(recipe) {
     throw new Error('agent recipe install metadata is invalid')
   }
   const prefix = `/opt/she/agents/${recipe.id}/${recipe.version}`
-  const auxiliaryPackages = recipe.auxiliaryPackages ?? []
-  const dshPlugins = recipe.dshPlugins ?? []
   const allowScripts = recipe.allowScripts ?? [recipe.packageName]
+  const npmEngineStrict = recipe.engineStrict === true ? 'NPM_CONFIG_ENGINE_STRICT=true ' : ''
   return [
     'set -eu',
     'export HOME=/root',
@@ -131,18 +183,10 @@ export function agentImageInstallScript(recipe) {
     'if npm install --help 2>/dev/null | grep -q -- "--allow-scripts"; then',
     `  ALLOW_SCRIPTS_ARG="--allow-scripts=${allowScripts.join(',')}"`,
     'fi',
-    `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
-    ...auxiliaryPackages.map(item => `npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn ${item.packageName}@${item.version}`),
+    `${npmEngineStrict}npm install --global --prefix "$PREFIX" --no-fund --no-audit --loglevel=warn $ALLOW_SCRIPTS_ARG ${recipe.packageName}@${recipe.version}`,
     `ln -sfn "$PREFIX/bin/${recipe.binary}" "/usr/local/bin/${recipe.binary}"`,
     `ln -sfn "$PREFIX" "/opt/she/agents/${recipe.id}/current"`,
     'export PATH="$PREFIX/bin:$PATH"',
-    ...(dshPlugins.length === 0 ? [] : [
-      `export DSH_HOME="$PREFIX/dsh-home"`,
-      'export HOME="$PREFIX/home"',
-      'mkdir -p "$DSH_HOME" "$HOME"',
-      ...dshPlugins.map(plugin => `dsh plugin --profile ${plugin.profile ?? 'web'} add ${plugin.packageName}@${plugin.version}`),
-      'export HOME=/root',
-    ]),
     `test -x "/usr/local/bin/${recipe.binary}"`,
     `command -v ${recipe.binary}`,
     '',
@@ -169,6 +213,7 @@ function agentImageLabelLines(recipe, baseImage) {
 export function runtimeWorkerSupportFiles(recipe) {
   const spec = runtimeWorkerSpec(recipe)
   if (spec === undefined) return []
+  if (Array.isArray(spec.supportFiles)) return spec.supportFiles
   return [{ name: spec.startScriptName, content: spec.startScript, mode: '0755' }]
 }
 
@@ -194,8 +239,9 @@ function runtimeWorkerDockerfile(recipe, baseImage) {
     'COPY she-agent-install.sh /tmp/she-agent-install.sh',
     'RUN sh /tmp/she-agent-install.sh && rm -f /tmp/she-agent-install.sh',
     `COPY ${spec.sidecarAsset} ${spec.sidecarDestination}`,
-    `COPY ${spec.startScriptName} ${spec.startScriptDestination}`,
-    `RUN chmod 0755 ${spec.sidecarDestination} ${spec.startScriptDestination}`,
+    ...(spec.extraAssets ?? []).map(asset => `COPY ${asset.asset} ${asset.destination}`),
+    ...runtimeWorkerSupportFiles(recipe).map(file => `COPY ${file.name} ${file.destination ?? `/usr/local/bin/${file.name}`}`),
+    `RUN chmod 0755 ${spec.sidecarDestination} ${runtimeWorkerSupportFiles(recipe).map(file => file.destination ?? `/usr/local/bin/${file.name}`).join(' ')}`,
     ...spec.runtimeEnvironment,
     'WORKDIR /workspace',
     ...agentImageLabelLines(recipe, baseImage),

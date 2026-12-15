@@ -397,6 +397,7 @@ export class RuntimeHttpAdapter implements AgentAdapter {
       sessionKey: spec.sessionKey,
       workspace: spec.workspace,
       ...(spec.model === undefined ? {} : { model: spec.model }),
+      ...(spec.agentPreset === undefined ? {} : { agentPreset: spec.agentPreset }),
       ...(spec.metadata === undefined ? {} : { metadata: spec.metadata }),
     })
     return {

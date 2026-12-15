@@ -21,5 +21,8 @@
     "@she/protocol": "workspace:*",
     "@she/agent-sdk": "workspace:*",
     "@she/agent-runtime": "workspace:*"
+  },
+  "devDependencies": {
+    "yaml": "2.8.1"
   }
 }

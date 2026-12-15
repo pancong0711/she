@@ -58,24 +58,82 @@ describe('sandbox Agent image build contract', () => {
   it('builds the dsh ACP runtime-worker image with sidecar launcher and model-proxy-safe environment', () => {
     const input = validateAgentImageBuildInput({
       agentId: 'dsh-acp',
-      version: '0.2.2-rc.5',
+      version: '0.3.0-rc.2',
       baseImage: 'node:24-bookworm',
     })
     const dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
     expect(runtimeWorkerSidecarAsset(input.recipe)).toBe('dsh-acp-sidecar.mjs')
     expect(runtimeWorkerSupportFiles(input.recipe)).toEqual([
       expect.objectContaining({ name: 'she-dsh-acp-start', mode: '0755' }),
+      expect.objectContaining({ name: 'she-dsh-acp-minimal-start', mode: '0755' }),
     ])
     expect(runtimeWorkerSpec(input.recipe)?.runtimeChecks).toContain('test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(dockerfile).toContain('COPY dsh-acp-sidecar.mjs /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(dockerfile).toContain('COPY she-dsh-acp-start /usr/local/bin/she-dsh-acp-start')
+    expect(dockerfile).toContain('COPY she-dsh-acp-minimal-start /usr/local/bin/she-dsh-acp-minimal-start')
+    expect(dockerfile).toContain('ENV SHE_DSH_VERSION=0.3.0-rc.2')
     expect(dockerfile).toContain('ENV SHE_DSH_SIDECAR_PORT=4103')
     expect(dockerfile).toContain('ENV SHE_DSH_WORKSPACE=/workspace')
     expect(dockerfile).toContain('ENV SHE_DSH_MAX_CONCURRENT_PROMPTS=2')
+    expect(dockerfile).toContain('ENV SHE_DSH_PROFILE=acp')
+    expect(dockerfile).toContain('ENV SHE_DSH_DEFAULT_MODE=standard')
+    expect(dockerfile).toContain('ENV SHE_DSH_MINIMAL_PATCH_PATH=/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(dockerfile).not.toContain('ENV SHE_DSH_PATCH_FILES=')
+    expect(dockerfile).toContain('COPY acp-minimal.cordis.patch.yml /opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(runtimeWorkerSpec(input.recipe)?.extraAssets).toEqual([
+      { asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' },
+    ])
     expect(dockerfile).not.toContain('sk-')
     const shell = agentImageSmokeShell(input.recipe)
     expect(shell).toContain('test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(shell).toContain('test -x /usr/local/bin/she-dsh-acp-start')
+    expect(shell).toContain('test -x /usr/local/bin/she-dsh-acp-minimal-start')
+    expect(shell).toContain('test -f /opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    const launcher = runtimeWorkerSupportFiles(input.recipe)[0]?.content ?? ''
+    expect(launcher).toContain('SHE_DSH_PROFILE:-acp')
+    expect(launcher).toContain('"$SHE_DSH_PROFILE" = "acp-minimal"')
+    expect(launcher).toContain('export SHE_DSH_PROFILE=acp')
+    expect(launcher).toContain('SHE_DSH_DEFAULT_MODE:-minimal')
+    expect(launcher).toContain('SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    const minimalLauncher = runtimeWorkerSupportFiles(input.recipe)[1]?.content ?? ''
+    expect(minimalLauncher).toContain('export SHE_DSH_PROFILE=acp')
+    expect(minimalLauncher).toContain('SHE_DSH_DEFAULT_MODE:-minimal')
+    expect(minimalLauncher).toContain('SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+  })
+
+  it('builds a dedicated dsh-acp-minimal worker image that always selects the minimal overlay', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'dsh-acp-minimal',
+      version: '0.3.0-rc.2',
+      baseImage: 'node:24-bookworm',
+    })
+    const spec = runtimeWorkerSpec(input.recipe)
+    const dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+    expect(spec).toMatchObject({
+      sidecarAsset: 'dsh-acp-sidecar.mjs',
+      startScriptName: 'she-dsh-acp-minimal-start',
+      extraAssets: [{ asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' }],
+    })
+    expect(spec?.runtimeChecks).toEqual(expect.arrayContaining([
+      'test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs',
+      'test -x /usr/local/bin/she-dsh-acp-minimal-start',
+      'test -f /opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
+    ]))
+    expect(dockerfile).toContain('COPY dsh-acp-sidecar.mjs /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
+    expect(dockerfile).toContain('COPY acp-minimal.cordis.patch.yml /opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(dockerfile).toContain('COPY she-dsh-acp-minimal-start /usr/local/bin/she-dsh-acp-minimal-start')
+    expect(dockerfile).toContain('ENV SHE_DSH_VERSION=0.3.0-rc.2')
+    expect(dockerfile).toContain('ENV SHE_DSH_PROFILE=acp')
+    expect(dockerfile).toContain('ENV SHE_DSH_DEFAULT_MODE=minimal')
+    expect(dockerfile).toContain('ENV SHE_DSH_MINIMAL_PATCH_PATH=/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(dockerfile).not.toContain('ENV SHE_DSH_PATCH_FILES=')
+    const minimalLauncher = runtimeWorkerSupportFiles(input.recipe)
+      .find(file => file.name === 'she-dsh-acp-minimal-start')?.content ?? ''
+    expect(minimalLauncher).toContain('export SHE_DSH_PROFILE=acp')
+    expect(minimalLauncher).toContain('SHE_DSH_DEFAULT_MODE:-minimal')
+    expect(minimalLauncher).toContain('SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(minimalLauncher).toContain('exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
+    expect(agentImageInstallScript(input.recipe)).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
   })
 
   it('keeps install-script execution reviewable and npm postinstall explicit', () => {
@@ -149,16 +207,17 @@ describe('sandbox Agent image build contract', () => {
     expect(() => validateAgentImageBuildInput({ agentId: 'opencode', version: '2.4.2', baseImage: 'node:24', tag: 'bad tag' })).toThrow('tag')
   })
 })
-  it('installs dsh-web-service into a seeded web profile for dsh-web images', () => {
+
+describe('dsh install script engine guard', () => {
+  it('enables npm engine-strict for dsh 0.3.0 recipes', () => {
     const input = validateAgentImageBuildInput({
-      agentId: 'dsh-web',
-      version: '0.2.2-rc.5',
+      agentId: 'dsh-acp',
+      version: '0.3.0-rc.2',
       baseImage: 'node:24-bookworm',
     })
     const script = agentImageInstallScript(input.recipe)
-    expect(script).toContain('pnpm@11.22.0')
-    expect(script).toContain('dsh plugin --profile web add dsh-web-service@0.8.1')
-    expect(script).toContain('--allow-scripts=@deepseek-ai/dsh,@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs')
-    expect(script).toContain('DSH_HOME="$PREFIX/dsh-home"')
-    expect(script).toContain('@deepseek-ai/dsh@0.2.2-rc.5')
+    expect(script).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
+    expect(script).toContain('@deepseek-ai/dsh@0.3.0-rc.2')
+    expect(script).not.toContain('dsh-web-service')
   })
+})

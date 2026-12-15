@@ -1,0 +1,162 @@
+# SHE acp-minimal overlay for `dsh --profile acp`.
+#
+# Purpose: shrink the model-facing tool surface of the long-lived ACP runtime
+# to a persistent shell + compaction, so the driven model stays focused on the
+# task instead of ~26 host-plane tools it rarely needs (SHE design doc:
+# docs/20261216-设计-acp-minimal-profile.md). The SHE dsh sidecar routes
+# minimal sessions to a dedicated `dsh --profile acp --patch <this file>`
+# process (SHE_DSH_MINIMAL_PATCH_PATH). It is NOT shipped inside the upstream
+# dsh tarball, so it must only reference rows that exist in the installed
+# dsh-base composition.
+#
+# Semantics reminder (dsh patch layers): a later entry with the same `id`
+# REPLACES the earlier entry's complete config; `disabled: true` retires a row
+# wholesale. Patch targeting is static and id-keyed — do not add `!!js`
+# generation gates here. A disable whose target row
+# does not exist logs one `patch: entry "..." not found` warning and is inert;
+# keep such entries documented below rather than silently dropping them.
+#
+# What stays ON (host plane, intentionally untouched): llm adapters incl.
+# llm-pi-ai (SHE she-proxy provider lands here via broker merge), credentials,
+# session persistence/projections, sandbox policy, approval/user-approval seam,
+# permission presets, jobs registry, skill registry, subagent service +
+# in-process backends, terminal service (`dsh-terminal`) and PTY bash backend
+# (`dsh-terminal-bash`) — the persistent shell tool builds on these — mcp
+# manager (SHE Team MCP rides ACP mcpServers through it), working-directory,
+# token meter, agent-preset-registry stays disabled: each dsh process composes
+# one flat minimal face, while the SHE sidecar routes per-session
+# standard/minimal modes to two separate processes using this same overlay.
+
+# ── model-face rows retired from the host plane ─────────────────────────────
+
+# One-shot shells: replaced by the persistent PTY-backed bash/pwsh below.
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+
+# Background-job controls (the `jobs` service itself stays mounted).
+- id: tool-jobs
+  disabled: true
+
+# Filesystem text tools (read/write/edit/apply_patch/read_image) and search:
+# the minimal contract is shell-only; the model edits files through bash.
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+
+# Skill discovery/catalog injection and the skill tool.
+- id: skill-filesystem
+  disabled: true
+- id: tool-skill
+  disabled: true
+
+# Goal loop and plan mode belong to interactive surfaces, not SHE tasks.
+- id: command-goal
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: plan-mode
+  disabled: true
+
+# Delegation must stay invisible-free: dsh-internal subagents/workflows would
+# bypass SHE Task/Topic accounting. Coordination goes through SHE Team MCP.
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+- id: tool-workflow
+  disabled: true
+# dsh 0.2.x does not ship this row (team creation moved to subagent tools);
+# the static disable then logs one inert `patch: entry "tool-agent-team" not
+# found` warning — expected and harmless; keep the static disable so the
+# overlay remains version-forward compatible.
+- id: tool-agent-team
+  disabled: true
+
+# Durable AGENTS.md injection: replaced by the fixed persona below.
+- id: agent-instructions
+  disabled: true
+
+# Remaining model-facing extras we do not want in the minimal face.
+- id: tool-todo
+  disabled: true
+- id: tool-web
+  disabled: true
+# Runtime self-modification: breaks "image == auditable runtime" (see design
+# doc §3.2). Must never be reachable from an unattended sandbox agent.
+- id: tool-plugin-manager
+  disabled: true
+
+# ── minimal face: persistent shell + fixed persona ──────────────────────────
+#
+# NOTE on compaction: dsh-base already mounts `compaction-basic` on the host
+# plane, and this overlay deliberately leaves it active (unlike feishu4dsh's
+# minimal preset, which omits compaction because the Feishu channel supplies
+# /compact). ACP has no slash-command surface, so long-lived worker sessions
+# rely on this host-side auto-compaction (design §3.3). Do NOT insert a second
+# compaction-basic row: two instances would double-compact the same session.
+
+# Persona mirrors the dsh `minimal` preset ("helpful software engineer
+# assistant") plus the SHE collaboration note. {{model}} is a registered prompt
+# variable registered by the dsh system-prompt route; unregistered variables
+# throw before the first model request.
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      You are a helpful software engineer assistant powered by the {{model}}
+      model. You work as part of a SHE team: coordinate with teammates only
+      through the injected she_team tools, and perform file and command work
+      through your persistent bash shell.
+
+# Persistent shell (owner-isolated PTY). dsh-base does not mount the terminal
+# service itself (the web/sdk presets mount it inside their preset group), so
+# an ACP flat composition must insert the terminal service + bash backend next
+# to the persistent-shell tool. Without these rows the tool cannot activate.
+- insert:
+    - id: minimal-terminal
+      name: '@deepseek-ai/dsh-terminal'
+    - id: minimal-terminal-bash
+      name: '@deepseek-ai/dsh-terminal-bash'
+      disabled: !!js process.platform === 'win32'
+      config:
+        timeoutMs: 300000
+    - id: minimal-persistent-bash
+      name: '@deepseek-ai/dsh-tool-bash-persistent'
+      disabled: !!js process.platform === 'win32'
+      config:
+        timeoutMs: 300000
+        description: |-
+          Run commands in a bash shell
+          * When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
+          * Network access depends on the task environment. Prefer configured mirrors/proxies when they are available.
+          * State is persistent across command calls and discussions with the user.
+          * To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.
+          * Please avoid commands that may produce a very large amount of output.
+          * Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background.
+    # Windows counterpart stays available when running the sidecar outside
+    # Linux sandboxes (mirrors the shipped minimal preset platform split).
+    - id: minimal-terminal-pwsh
+      name: '@deepseek-ai/dsh-terminal-bash'
+      disabled: !!js process.platform !== 'win32'
+      config:
+        shellDialect: pwsh
+        timeoutMs: 300000
+    - id: minimal-persistent-pwsh
+      name: '@deepseek-ai/dsh-tool-pwsh-persistent'
+      disabled: !!js process.platform !== 'win32'
+      config:
+        timeoutMs: 300000
+        description: |-
+          Run commands in a PowerShell shell
+          * When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
+          * You don't have access to the internet via this tool.
+          * State is persistent across command calls and discussions with the user.
+          * Use native Windows paths (C:\...) and $env:NAME variables; this is PowerShell, not bash.
+          * Please avoid commands that may produce a very large amount of output.
+          * Please run long lived commands in the background, e.g. 'Start-Job' or start a server with Start-Process.

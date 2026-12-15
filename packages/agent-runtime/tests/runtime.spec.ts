@@ -17,6 +17,7 @@ class FakeBackend implements RuntimeBackend {
   lastInteraction: { readonly sessionId: string; readonly interactionId: string; readonly answer: AgentInteractionAnswer } | undefined
   cancelReason: string | undefined
   lastPromptInput: RuntimePromptRequest | undefined
+  lastCreateInput: RuntimeSessionCreateRequest | undefined
   private sequence = 0
 
   capabilities() {
@@ -41,6 +42,7 @@ class FakeBackend implements RuntimeBackend {
   }
 
   async createSession(input: RuntimeSessionCreateRequest): Promise<RuntimeSessionView> {
+    this.lastCreateInput = input
     this.sequence += 1
     const session: RuntimeSessionView = {
       sessionId: `session-${String(this.sequence)}`,
@@ -49,6 +51,7 @@ class FakeBackend implements RuntimeBackend {
       state: 'idle',
       createdAt: 1,
       ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.agentPreset === undefined ? {} : { agentPreset: input.agentPreset }),
     }
     this.sessions.set(session.sessionId, session)
     return session
@@ -207,7 +210,10 @@ describe('SHE Agent Runtime protocol v1', () => {
         },
       })
       const session = await adapter.createSession({
-        adapterId: 'fake', sessionKey: 'topic-adapter', workspace: { key: 'workspace', path: '/workspace' },
+        adapterId: 'fake',
+        sessionKey: 'topic-adapter',
+        workspace: { key: 'workspace', path: '/workspace' },
+        agentPreset: 'minimal',
       })
       const events: AgentEvent[] = []
       for await (const envelope of adapter.prompt({
@@ -218,6 +224,7 @@ describe('SHE Agent Runtime protocol v1', () => {
         metadata: { taskId: 'task-1', topicId: 'topic-1', agentSessionId: 'she-session-1', tool: 'team_context' },
       })) events.push(envelope.event)
       expect(toolResult).toEqual({})
+      expect(backend.lastCreateInput?.agentPreset).toBe('minimal')
       expect(backend.lastPromptInput?.model).toEqual({ providerId: 'fake', modelId: 'fake-model' })
       expect(events.some(event => event.kind === 'text-delta' && event.text.includes('ok'))).toBe(true)
       await adapter.replyInteraction(session.sessionId, 'interaction-1', { decision: 'allow' })

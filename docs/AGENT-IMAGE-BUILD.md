@@ -119,7 +119,7 @@ builder falls back to normal npm behavior instead of failing the build.
 | Recipe | Install source | Smoke | Model-proxy status |
 |---|---|---|---|
 | OpenCode | `@opencode/cli@2.4.2` | `opencode --version` | managed OpenCode provider config |
-| dsh | `@deepseek-ai/dsh@0.2.2-rc.5` | `dsh --version` | managed YAML merge of `llm-pi-ai.providers.she-proxy` in the headless profile; real headless smoke |
+| dsh headless / dsh ACP / dsh ACP minimal | `@deepseek-ai/dsh@0.3.0-rc.2` | `dsh --version` | Node.js `^24.22.3 \|\| >=26.13.1`; managed YAML merge of `llm-pi-ai.providers.she-proxy` in headless/acp profiles; `dsh-acp-minimal` ships the acp-minimal overlay + dedicated launcher; dsh-web recipe removed |
 | Hermes | `hermes-agent@0.23.4` | `hermes --version` | not managed; build needs GitHub/uv/upstream network |
 | Pi | `@mariozechner/pi-coding-agent@0.73.1` | `pi --version` | managed `~/.pi/agent/models.json` |
 | Kimi Code | `@moonshot-ai/kimi-code@2.8.1` | `kimi --version` | managed new `~/.kimi-code/config.toml` |
@@ -231,7 +231,7 @@ Build a Dockerfile from the exact production module:
 
 ```sh
 SHE_E2E_AGENT_IDS=opencode \
-SHE_E2E_AGENT_BASE_IMAGE=docker.1panel.live/library/node:24-bookworm \
+SHE_E2E_AGENT_BASE_IMAGE=node:24-bookworm \
 node scripts/e2e-agent-images.mjs
 ```
 
@@ -239,7 +239,7 @@ Multiple recipes:
 
 ```sh
 SHE_E2E_AGENT_IDS=opencode,dsh,pi,kimi,qwen,zcode \
-SHE_E2E_AGENT_BASE_IMAGE=docker.1panel.live/library/node:24-bookworm \
+SHE_E2E_AGENT_BASE_IMAGE=node:24-bookworm \
 node scripts/e2e-agent-images.mjs
 ```
 

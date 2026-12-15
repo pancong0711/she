@@ -34,6 +34,21 @@ describe('connector agent routing', () => {
     })
   })
 
+  it('exposes the Connector default dsh mode for new sessions', async () => {
+    await expect(resolveConnectorAgentRoute(
+      registry([{
+        id: 'feishu-owner', channel: 'feishu', label: 'Owner',
+        agentId: 'sandbox:sbx-owner:dsh', agentPreset: 'minimal',
+        capabilities: [], enabled: true, updatedAt: 1,
+      }]),
+      'feishu-owner',
+      id => id === 'sandbox:sbx-owner:dsh' ? agent(id) : undefined,
+    )).resolves.toMatchObject({
+      agentId: 'sandbox:sbx-owner:dsh',
+      agentPreset: 'minimal',
+    })
+  })
+
   it('resolves a dedicated agent for a DingTalk connector without channel-specific branching', async () => {
     await expect(resolveConnectorAgentRoute(
       registry([{ id: 'dingtalk-owner', channel: 'dingtalk', label: 'DingTalk Owner', agentId: 'sandbox:sbx-dingtalk:dsh', capabilities: ['text.inbound', 'text.outbound'], enabled: true, updatedAt: 1 }]),

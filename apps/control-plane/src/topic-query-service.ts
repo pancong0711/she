@@ -99,6 +99,7 @@ export function topicSessionView(session: AgentSession): AgentSessionView {
       const clearedAt = Number(session.metadata?.historyClearedAt)
       return Number.isSafeInteger(clearedAt) && clearedAt > 0 ? { historyClearedAt: clearedAt } : {}
     })(),
+    ...(session.metadata?.agentPreset?.trim() ? { agentPreset: session.metadata.agentPreset.trim() } : {}),
     ...(session.metadata === undefined ? {} : { metadata: session.metadata }),
   }
 }

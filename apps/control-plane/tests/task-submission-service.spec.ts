@@ -69,6 +69,23 @@ const groupWorkerB: AgentInstanceView = {
   lastCheckedAt: 1_000,
 }
 
+const dshAcpAgent: AgentInstanceView = {
+  id: 'sandbox:sbx-dsh-acp:dsh',
+  displayName: 'sbx-dsh-acp · dsh (ACP)',
+  kind: 'dsh',
+  adapterId: 'dsh',
+  runtime: 'sandbox',
+  endpoint: 'http://127.0.0.1:4103',
+  sandboxName: 'sbx-dsh-acp',
+  workspaceKey: 'workspace',
+  health: 'healthy',
+  enabled: true,
+  capabilities: ['agent.prompt', 'agent.session.resume'],
+  agentRole: 'secretary',
+  agentPreset: 'standard',
+  lastCheckedAt: 1_000,
+}
+
 const sandboxAgent: AgentInstanceView = {
   id: 'sandbox:sbx-research:opencode',
   displayName: 'sbx-research · OpenCode',
@@ -100,7 +117,7 @@ function harness() {
   const communications = new InMemoryCommunicationRepository()
   const groups = new InMemoryAgentGroupRepository()
   const workerGrants = new InMemoryWorkerGrantRepository()
-  const getAgent = async (agentId: string) => [sandboxAgent, workerAgent, groupWorkerA, groupWorkerB].find(agent => agent.id === agentId)
+  const getAgent = async (agentId: string) => [sandboxAgent, workerAgent, groupWorkerA, groupWorkerB, dshAcpAgent].find(agent => agent.id === agentId)
   const workerGroupRouter = new WorkerGroupRouter({ groups, tasks, workerGrants, getAgent, now: () => clock.now() })
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
   const topicManagement = new TopicManagementService({ clock, ids, topics, tasks, bindings, sessions, events })
@@ -250,6 +267,76 @@ describe('TaskSubmissionService', () => {
     })
     expect(reused.agentSessionId).toBe(first.agentSessionId)
     expect(await sessions.listByTopic(first.topicId)).toHaveLength(2)
+  })
+
+  it('captures an explicit dsh preset on a new session and keeps it fixed on reuse', async () => {
+    const { service, sessions } = harness()
+    const first = await service.submit({
+      request: 'minimal turn',
+      conversationKey: 'pwa:dsh-mode',
+      agentId: dshAcpAgent.id,
+      sessionMode: 'new',
+      agentPreset: 'minimal',
+    })
+    const session = await sessions.get(first.agentSessionId!)
+    expect(session?.metadata?.agentPreset).toBe('minimal')
+
+    const reused = await service.submit({
+      request: 'follow-up',
+      topicId: first.topicId,
+      agentId: dshAcpAgent.id,
+      agentSessionId: first.agentSessionId,
+      sessionMode: 'reuse',
+      agentPreset: 'standard',
+    })
+    expect(reused.agentSessionId).toBe(first.agentSessionId)
+    expect((await sessions.get(first.agentSessionId!))?.metadata?.agentPreset).toBe('minimal')
+
+    const defaulted = await service.submit({
+      request: 'agent default turn',
+      topicId: first.topicId,
+      agentId: dshAcpAgent.id,
+      sessionMode: 'new',
+    })
+    expect((await sessions.get(defaulted.agentSessionId!))?.metadata?.agentPreset).toBe('standard')
+  })
+
+  it('applies explicit > Connector > Agent priority when creating a session', async () => {
+    const { service, sessions } = harness()
+    const connectorDefault = await service.submit({
+      request: 'connector mode',
+      conversationKey: 'pwa:dsh-connector',
+      agentId: dshAcpAgent.id,
+      sessionMode: 'new',
+    }, { connectorAgentPreset: 'minimal' })
+    expect((await sessions.get(connectorDefault.agentSessionId!))?.metadata?.agentPreset).toBe('minimal')
+
+    const explicitWins = await service.submit({
+      request: 'explicit mode',
+      topicId: connectorDefault.topicId,
+      agentId: dshAcpAgent.id,
+      sessionMode: 'new',
+      agentPreset: 'standard',
+    }, { connectorAgentPreset: 'minimal' })
+    expect((await sessions.get(explicitWins.agentSessionId!))?.metadata?.agentPreset).toBe('standard')
+  })
+
+  it('rejects invalid or non-dsh agentPreset submissions', async () => {
+    const { service } = harness()
+    await expect(service.submit({
+      request: 'bad mode',
+      conversationKey: 'pwa:dsh-bad',
+      agentId: dshAcpAgent.id,
+      sessionMode: 'new',
+      agentPreset: 'turbo',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.submit({
+      request: 'wrong agent',
+      conversationKey: 'pwa:dsh-wrong',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+      agentPreset: 'minimal',
+    })).rejects.toMatchObject({ code: 'invalid_request', message: expect.stringMatching(/long-lived dsh ACP/) })
   })
 
   it('rejects unavailable sandbox agents before enqueueing a task', async () => {

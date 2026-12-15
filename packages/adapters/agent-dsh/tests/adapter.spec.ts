@@ -23,11 +23,11 @@ describe('dsh adapter', () => {
         requests.push(request)
         if (request.command.some(value => value.includes('cat >'))) return result()
         if (request.command[2] === 'rm -f "$1"') return result()
-        if (request.command.some(value => value.includes('--version'))) return result({ stdout: '0.2.2-rc.5\n' })
+        if (request.command.some(value => value.includes('--version'))) return result({ stdout: '0.3.0-rc.2\n' })
         return result({ stdout: '\u001b[32mfinal answer\u001b[0m\n' })
       },
     })
-    expect(await adapter.health()).toMatchObject({ ok: true, version: '0.2.2-rc.5' })
+    expect(await adapter.health()).toMatchObject({ ok: true, version: '0.3.0-rc.2' })
     const session = await adapter.createSession({ adapterId: 'dsh', sessionKey: 'topic-1', workspace: { key: 'workspace', path: '/workspace' } })
     const events = []
     for await (const event of adapter.prompt({ promptId: 'p1', sessionId: session.sessionId, text: 'run tests' })) events.push(event.event)

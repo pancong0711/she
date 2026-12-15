@@ -127,6 +127,10 @@ importers:
       '@she/protocol':
         specifier: workspace:*
         version: link:../../protocol
+    devDependencies:
+      yaml:
+        specifier: 2.8.1
+        version: 2.8.1
 
   packages/adapters/agent-opencode:
     dependencies:

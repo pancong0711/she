@@ -145,7 +145,7 @@ describe('GatewayPrincipalResolver', () => {
   })
 
   it('allows legacy coordinator policy when effective Team tools are absent', async () => {
-    const dshWebWorker = {
+    const dshCommandWorker = {
       ...agent('agent-worker'),
       capabilityProfile: {
         canExecute: true,
@@ -164,7 +164,7 @@ describe('GatewayPrincipalResolver', () => {
         ownerPlatformUserId: undefined,
         allowUserAccess: undefined,
       }),
-      userAgent: dshWebWorker,
+      userAgent: dshCommandWorker,
     })
     await expect(resolver.resolve({ connectorId: 'feishu-owner', actorId: 'user-open-id' })).resolves.toMatchObject({
       kind: 'user',

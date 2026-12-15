@@ -219,9 +219,9 @@ describe('dsh ACP runtime backend', () => {
     const backend = new DshAcpBackend({
       spawnImpl: spawnFake(child),
       defaultWorkspacePath: '/workspace',
-      runtimeVersion: '0.2.2-rc.5',
+      runtimeVersion: '0.3.0-rc.2',
     })
-    await expect(backend.health()).resolves.toMatchObject({ ok: true, version: '0.2.2-rc.5' })
+    await expect(backend.health()).resolves.toMatchObject({ ok: true, version: '0.3.0-rc.2' })
     backend.setTeamMcpServerUrl('http://127.0.0.1:1234/mcp')
     await expect(backend.listModels()).resolves.toEqual([{ providerId: 'provider-a', modelId: 'model-a', name: 'model-a', variants: [] }])
     const session = await backend.createSession({
@@ -393,4 +393,59 @@ describe('dsh ACP runtime backend', () => {
     }
   })
 
+})
+
+describe('dsh ACP launcher argv (profile + overlay patches)', () => {
+  it('defaults to the acp profile with no patch overlays', async () => {
+    const child = new FakeAcpProcess()
+    const spawned: { command?: string; args?: readonly string[] } = {}
+    const backend = new DshAcpBackend({
+      spawnImpl: ((command, args) => {
+        spawned.command = command
+        spawned.args = args
+        return child as unknown as ReturnType<DshAcpSpawn>
+      }) as DshAcpSpawn,
+    })
+    await backend.health()
+    expect(spawned.command).toBe('dsh')
+    expect(spawned.args).toEqual(['--profile', 'acp'])
+    await backend.close()
+  })
+
+  it('selects a custom profile and appends repeatable --patch overlays', async () => {
+    const child = new FakeAcpProcess()
+    let spawnedArgs: readonly string[] = []
+    const backend = new DshAcpBackend({
+      profile: 'acp-minimal',
+      patchPaths: ['/opt/she/dsh-acp/acp-minimal.cordis.patch.yml', ' ', '/extra/other.yml'],
+      spawnImpl: ((_command, args) => {
+        spawnedArgs = args
+        return child as unknown as ReturnType<DshAcpSpawn>
+      }) as DshAcpSpawn,
+    })
+    await backend.health()
+    expect(spawnedArgs).toEqual([
+      '--profile', 'acp-minimal',
+      '--patch', '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
+      '--patch', '/extra/other.yml',
+    ])
+    await backend.close()
+  })
+
+  it('keeps an explicit args override authoritative', async () => {
+    const child = new FakeAcpProcess()
+    let spawnedArgs: readonly string[] = []
+    const backend = new DshAcpBackend({
+      args: ['--profile', 'acp', '--patch', '/manual.yml'],
+      profile: 'acp-minimal',
+      patchPaths: ['/ignored.yml'],
+      spawnImpl: ((_command, args) => {
+        spawnedArgs = args
+        return child as unknown as ReturnType<DshAcpSpawn>
+      }) as DshAcpSpawn,
+    })
+    await backend.health()
+    expect(spawnedArgs).toEqual(['--profile', 'acp', '--patch', '/manual.yml'])
+    await backend.close()
+  })
 })

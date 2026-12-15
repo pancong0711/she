@@ -81,6 +81,8 @@ export interface AgentSessionView {
   readonly updatedAt: number
   /** Chat transcript projection hides messages at or before this epoch ms. */
   readonly historyClearedAt?: number
+  /** Fixed Agent composition preset selected when this session was created. */
+  readonly agentPreset?: string
   readonly metadata?: Readonly<Record<string, string>>
 }
 
@@ -176,6 +178,8 @@ export interface CreateAgentSessionRequest {
   readonly workspaceKey?: string
   readonly externalSessionId?: string
   readonly state?: AgentSessionStateView
+  /** Fixed Agent composition preset for this session (e.g. dsh standard/minimal). */
+  readonly agentPreset?: string
   readonly metadata?: Readonly<Record<string, string>>
 }
 
@@ -260,6 +264,8 @@ export interface AgentInstanceView {
   readonly lastCheckedAt?: number
   /** Per-agent model selected in SHE; sandbox sessions use this for new sessions. */
   readonly model?: import('./agent.js').AgentModelRef
+  /** Default Agent composition preset for new sessions (e.g. dsh `standard` / `minimal`). */
+  readonly agentPreset?: string
   /** User-configured concurrent Agent turns; effective value is bounded by runtime safety. */
   readonly concurrencyLimit?: number
   /** Security/runtime classification. Optional for compatibility with older callers. */
@@ -347,6 +353,11 @@ export interface ConnectorInstanceView {
   readonly groupId?: string
   /** Initial Agent used when a conversation has no active ConversationRoute yet. */
   readonly defaultAgentId?: string
+  /**
+   * Default dsh ACP composition preset for new sessions created through this
+   * Connector. Session-level explicit presets and existing sessions win.
+   */
+  readonly agentPreset?: string
   /**
    * Legacy alias for `defaultAgentId`. It is still read for old registries but
    * new configuration should use `defaultAgentId`.
@@ -776,6 +787,12 @@ export interface SubmitTaskRequest {
   readonly agentId?: string
   readonly agentSessionId?: string
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
+  /**
+   * Composition preset for a newly created session (e.g. dsh
+   * `standard`/`minimal`). Existing/reused sessions keep their creation-time
+   * preset and ignore this field.
+   */
+  readonly agentPreset?: string
   readonly sandboxName?: string
   readonly idempotencyKey?: string
   /** Set by the scheduler so the generated task remains traceable to its schedule. */
@@ -835,6 +852,8 @@ export interface UpdateAgentRegistrationRequest {
   readonly model?: import('./agent.js').AgentModelRef | null
   /** `null` restores the default CPU-derived concurrency. */
   readonly concurrencyLimit?: number | null
+  /** `null` clears the per-agent default so the runtime chooses its own default. */
+  readonly agentPreset?: string | null
 }
 
 export interface AgentWorkItemView {

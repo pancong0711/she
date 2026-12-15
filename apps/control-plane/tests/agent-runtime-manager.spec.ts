@@ -337,7 +337,7 @@ describe('AgentRuntimeManager', () => {
       exec: async (_name: string, request: { command: readonly string[] }) => {
         const command = request.command.join(' ')
         if (command.includes('--version')) {
-          return { exitCode: 0, stdout: '0.2.2-rc.5\n', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
+          return { exitCode: 0, stdout: '0.3.0-rc.2\n', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
         }
         if (command.includes('/home/agent/.dsh')) {
           return { exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }
@@ -355,7 +355,7 @@ describe('AgentRuntimeManager', () => {
     const dsh = (await manager.list()).find(agent => agent.id === 'sandbox:sbx-dsh:dsh')
     expect(dsh).toMatchObject({
       kind: 'dsh', runtime: 'sandbox', sandboxName: 'sbx-dsh',
-      health: 'healthy', version: '0.2.2-rc.5', enabled: true,
+      health: 'healthy', version: '0.3.0-rc.2', enabled: true,
     })
     const resolved = await manager.resolve('sandbox:sbx-dsh:dsh')
     expect(resolved.agent.descriptor.adapterId).toBe('dsh')
@@ -363,11 +363,62 @@ describe('AgentRuntimeManager', () => {
     expect(diagnostics).toMatchObject({
       credentialAvailable: true,
       models: [],
-      info: { adapter: 'dsh', runtime: 'command', sessionResume: false, teamTools: 'prompt-context-only', version: '0.2.2-rc.5' },
+      info: { adapter: 'dsh', runtime: 'command', sessionResume: false, teamTools: 'prompt-context-only', version: '0.3.0-rc.2' },
     })
     expect(diagnostics?.checks.map(check => [check.id, check.status])).toEqual([
       ['credential', 'ok'], ['enabled', 'ok'], ['runtime', 'ok'], ['team-tools', 'warn'], ['models', 'warn'], ['configured_model', 'warn'],
     ])
+  })
+
+  it('persists a dsh ACP agentPreset and passes it to runtime session resolution', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-dsh-acp-preset-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const agentId = 'sandbox:sbx-dsh-acp:dsh'
+    const sandbox: SandboxView = {
+      name: 'sbx-dsh-acp',
+      role: 'worker',
+      agentId: 'dsh-acp',
+      status: 'running',
+      image: 'she-dsh-acp-worker:0.1.0',
+      createdAt: 1,
+      health: 'ok',
+      networkMode: 'none',
+      agentRuntime: {
+        kind: 'dsh',
+        mode: 'http',
+        containerPort: 4103,
+        healthPath: '/v1/health',
+        teamToolsPolicy: 'none',
+        endpoint: 'http://127.0.0.1:1',
+        state: 'running',
+      },
+    }
+    const broker = {
+      list: async () => [sandbox],
+      inspect: async () => sandbox,
+      exec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2 }),
+    } as unknown as SandboxBrokerClient
+    const registrations = new InMemoryAgentRegistrationRepository()
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1',
+      username: 'opencode',
+      credentialFile,
+      workspacePath: dir,
+    }, broker, registrations, () => 1_700_000_000_000)
+
+    const listed = (await manager.list()).find(agent => agent.id === agentId)
+    expect(listed?.capabilities).toContain('agent.session.resume')
+
+    const updated = await manager.update(agentId, { agentPreset: 'minimal' })
+    expect(updated).toMatchObject({ id: agentId, agentPreset: 'minimal' })
+    const resolved = await manager.resolve(agentId)
+    expect(resolved).toMatchObject({ agentId, sandboxName: 'sbx-dsh-acp', agentPreset: 'minimal' })
+
+    await expect(manager.update(agentId, { agentPreset: 'turbo' })).rejects.toThrow('standard or minimal')
+    const cleared = await manager.update(agentId, { agentPreset: null })
+    expect(cleared?.agentPreset).toBeUndefined()
   })
 
   it('resolves one sandbox agent without listing every sandbox on the connector hot path', async () => {
