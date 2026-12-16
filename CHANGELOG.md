@@ -1,3 +1,46 @@
+## 0.8.28-dev.1 (2026-12-16)
+
+**AgentRole 收敛与 Team Coordinator 权限统一（第一阶段）**
+
+### Changed
+
+- Agent 静态 `agentRole` 不再参与权限判定；新建 Sandbox 旧字段仅保留协议兼容；
+- `teamToolsPolicy` 收敛为唯一 Team 能力配置；新 Sandbox 未显式配置时 broker 默认固化为 `worker`；
+- `hasEffectiveCoordinatorCapability()` 收紧为 `canCoordinate && teamTools === 'full'`；
+- Team Coordinator 身份统一为 `AgentGroup.coordinatorAgentId`（SQLite v25），替换原先由 team-scoped `TeamLeadGrant` 隐式承担身份的做法；
+- `CoordinationService`、`TeamToolService`、`FederationService`、Group Backup、Gateway 命令视图、入口路由与 Task prompt context 统一使用同一 Coordinator 解析结果；
+- Task 根任务不再默认把执行者写入 `coordinatorAgentId`；Task 级 coordinator 仅作审计，不再授权；
+- TeamLeadGrant 的 `permissions`、`maxDelegationDepth`、`maxFanout` 进入实际执行路径；授权过期时动作 fail-closed；
+- PWA Sandboxes 移除 `agentRole` 表单与展示；Teams 页改为读取/切换 `coordinatorAgentId`；Gateway 页只读展示当前 Coordinator。
+
+### Added
+
+- 新增 `AgentGroup.coordinatorAgentId`、`AgentGroupView.coordinatorAgentId`、`TeamCoordinatorView`、`SetAgentGroupCoordinatorRequest`；
+- 新增 `PUT/DELETE /v1/agent-groups/:groupId/coordinator`；
+- 首个 coordinator-capable 成员加入 Team 后自动成为 Coordinator；存在活跃委派子任务时阻止切换/清除；
+- 新增 `buildTaskTeamPromptContext()`：Worker 只注入自身、当前 Coordinator 与当前任务，完整成员列表仅给 Coordinator；
+- `team_context` 对 Worker 隐藏成员数量与 Federation peers；
+- 新增任务单 `docs/20261216-任务-AgentRole收敛与Team协调权限统一.md` 与后续路线 `docs/20261216-规划-人机小团队后续阶段与发布边界.md`；
+- 新增 M10 后续阶段任务表与审核 4.2/4.4 处理记录。
+
+### Fixed
+
+- 修复 `agentRole=worker` + `teamToolsPolicy=coordinator` 组合在 Teams、Coordination、TeamTool 之间角色不一致；
+- 修复 Owner 直派 Worker 任务被 task-scoped coordinator 规则误授予协调权；
+- 修复 Worker prompt 上下文泄露完整成员名单与模型配置；
+- 修复 group backup / Federation / Gateway 命令视图仍按旧 `agentRole=secretary` 查找 leader；
+- 修复 TeamLeadGrant 深度、fanout 与 permission 仅持久化不执行的问题。
+
+### Verification
+
+```text
+pnpm typecheck               ✓
+pnpm test                    ✓ 182 files / 897 tests
+pnpm pwa:build               ✓
+pnpm security:check          ✓
+pnpm release:check-versions  ✓
+```
+
 ## 0.8.27-dev.1 (2026-12-15)
 
 **dsh 0.3.0-rc.2 升级、dsh-web 下线与 acp-minimal 模式**
