@@ -82,6 +82,16 @@ Team MCP 工具不再读取 `Agent.agentRole`，而按以下事实判断：
 - Worker→Worker 直接通信仍默认禁止；
 - 所有通信仍然经 SHE Communication Log 与 audit。
 
+## 4.1 Coordinator 切换与会话轮换
+
+- 每次 Coordinator 切换/清除都会递增 `AgentGroup.coordinatorEpoch`；
+- 切换前检查活跃 Team 任务、活跃 Agent turn 与 busy session，存在则拒绝；
+- 切换后该 Team Topic 下现有成员协作 AgentSession 被标记 `teamRoleStale:<teamId>=true`；
+- 旧会话保留用于 transcript/审计，但下一次任务或 mailbox 投递不会复用，而是懒创建新 AgentSession；
+- 新 AgentSession 与每次 prompt context 都会注入当前 Coordinator 与当前 Agent 的 Team 角色；
+- `team_send_message` 支持 `recipient: { kind: 'coordinator' }`，服务端实时解析当前 Coordinator；
+- 旧 Coordinator 消息线程回复会 fail-closed，提示使用当前 Coordinator 重新发送。
+
 ## 5. API
 
 ```http

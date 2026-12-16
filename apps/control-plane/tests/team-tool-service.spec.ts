@@ -868,4 +868,43 @@ describe('TeamToolService delegated permission approvals', () => {
       teamId: 'team-alpha', approvalId: 'approval-team-permission-2', decision: 'approve',
     })).rejects.toMatchObject({ code: 'conflict' })
   })
+
+  it('resolves recipient.kind=coordinator at call time after a Coordinator switch', async () => {
+    const { service, teamLeadGrantService, communications } = await setup()
+    await teamLeadGrantService.setTeamCoordinator('team-alpha', workerA.id, 'owner')
+    const sent = await service.execute('team_send_message', actor(workerB.id, 'tool-send-coordinator-kind'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'coordinator' },
+      kind: 'coordination.notice',
+      text: 'hello current coordinator',
+    }) as { messages: readonly { id: string; recipientAgentId: string }[] }
+    expect(sent.messages).toMatchObject([{ recipientAgentId: workerA.id }])
+    expect((await communications.get(sent.messages[0]!.id))?.recipient.agentId).toBe(workerA.id)
+
+    // A Coordinator cannot address itself through the coordinator alias.
+    await expect(service.execute('team_send_message', actor(workerA.id, 'tool-self-coordinator'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'coordinator' },
+      kind: 'coordination.notice',
+      text: 'self',
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('rejects replies to an old Coordinator thread after a Coordinator switch', async () => {
+    const { service, teamLeadGrantService } = await setup()
+    const request = await service.execute('team_send_message', actor(secretary.id, 'tool-old-coordinator-request'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerB.id },
+      kind: 'coordination.request',
+      text: 'old coordinator request',
+    }) as { messages: readonly { id: string }[] }
+    await teamLeadGrantService.setTeamCoordinator('team-alpha', workerA.id, 'owner')
+    await expect(service.execute('team_reply_message', actor(workerB.id, 'tool-reply-old-coordinator'), {
+      messageId: request.messages[0]!.id,
+      text: 'reply after switch',
+    })).rejects.toMatchObject({
+      code: 'conflict',
+      message: expect.stringMatching(/Coordinator changed since message/),
+    })
+  })
 })

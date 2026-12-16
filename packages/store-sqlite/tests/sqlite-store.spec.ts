@@ -59,7 +59,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(25)
+    expect(first.schemaVersion()).toBe(26)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -75,7 +75,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(25)
+    expect(second.schemaVersion()).toBe(26)
     second.close()
   })
 
@@ -167,7 +167,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(25)
+    expect(store.schemaVersion()).toBe(26)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -719,7 +719,7 @@ describe('SQLite store', () => {
     await first.agentGroups.save({
       id: 'team-topic', schema: 1, name: 'Topic Team', kind: 'team',
       scope: { kind: 'owner' }, visibility: 'private', capabilities: ['coordination.notice'],
-      enabled: true, topicId: 'topic-team', coordinatorAgentId: 'team-lead-a',
+      enabled: true, topicId: 'topic-team', coordinatorAgentId: 'team-lead-a', coordinatorEpoch: 3,
       createdBy: 'owner', createdAt: 1_004, updatedAt: 1_004,
     })
     await first.teamFederationLinks.save({
@@ -746,7 +746,7 @@ describe('SQLite store', () => {
       dataPolicy: { mode: 'ephemeral', retentionMs: 60_000, scrubScopes: ['scratch', 'cache'], restartAfterScrub: true, allowFollowUpWithinTtl: true },
     })
     expect(await second.agentGroups.get('team-topic')).toMatchObject({
-      kind: 'team', topicId: 'topic-team', coordinatorAgentId: 'team-lead-a',
+      kind: 'team', topicId: 'topic-team', coordinatorAgentId: 'team-lead-a', coordinatorEpoch: 3,
     })
     expect(await second.teamFederationLinks.get('fed-link-a')).toMatchObject({
       sourceGroupId: 'group-workers',
@@ -899,7 +899,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(25)
+    expect(reopened.schemaVersion()).toBe(26)
     reopened.close()
   })
 
@@ -919,7 +919,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(25)
+    expect(store.schemaVersion()).toBe(26)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -957,7 +957,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(25)
+    expect(store.schemaVersion()).toBe(26)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1013,7 +1013,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(25)
+    expect(store.schemaVersion()).toBe(26)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

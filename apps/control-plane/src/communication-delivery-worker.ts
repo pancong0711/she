@@ -2,6 +2,7 @@
 
 import type { AgentAdapter } from '@she/agent-sdk'
 import type {
+  AgentSession,
   AgentSessionRepository,
   Clock,
   CommunicationMessage,
@@ -16,6 +17,7 @@ export interface CommunicationDeliveryResolvedAgent {
   readonly agent: AgentAdapter
   readonly workspacePath?: string
   readonly sandboxName?: string
+  readonly agentPreset?: string
 }
 
 export interface CommunicationDeliveryWorkerOptions {
@@ -29,6 +31,16 @@ export interface CommunicationDeliveryWorkerOptions {
   readonly runAgentTurn: (agentId: string, fn: () => Promise<void>) => Promise<void>
   readonly pollIntervalMs: number
   readonly claimTimeoutMs?: number
+  /** Lazily rotate a stale Team collaboration session before delivery. */
+  readonly resolveDeliverySession?: (input: {
+    readonly message: CommunicationMessage
+    readonly session: AgentSession
+  }) => Promise<AgentSession | undefined> | AgentSession | undefined
+  /** Fresh role/Coordinator context prepended to each mailbox prompt. */
+  readonly promptContextForMessage?: (input: {
+    readonly message: CommunicationMessage
+    readonly session: AgentSession
+  }) => Promise<string | undefined> | string | undefined
 }
 
 function communicationPrompt(message: CommunicationMessage): string {
@@ -125,22 +137,19 @@ export class CommunicationDeliveryWorker {
   }
 
   private async deliverOne(recipientAgentId: string, message: CommunicationMessage): Promise<void> {
-    const sessionId = message.recipient.sessionId
+    let activeMessage = message
+    let sessionId = activeMessage.recipient.sessionId
     if (sessionId === undefined || sessionId === '') {
-      await this.options.service.fail(message.id, { error: 'recipient session is missing', retryable: false })
+      await this.options.service.fail(activeMessage.id, { error: 'recipient session is missing', retryable: false })
       return
     }
-    const session = await this.options.sessions.get(sessionId)
+    let session = await this.options.sessions.get(sessionId)
     if (session === undefined) {
-      await this.options.service.fail(message.id, { error: `recipient session not found: ${sessionId}`, retryable: false })
+      await this.options.service.fail(activeMessage.id, { error: `recipient session not found: ${sessionId}`, retryable: false })
       return
     }
     if (session.agentId !== recipientAgentId) {
-      await this.options.service.fail(message.id, { error: `session ${sessionId} belongs to ${session.agentId}, not ${recipientAgentId}`, retryable: false })
-      return
-    }
-    if (session.externalSessionId === undefined || session.externalSessionId === '') {
-      await this.options.service.fail(message.id, { error: `session ${sessionId} has no external session id`, retryable: false })
+      await this.options.service.fail(activeMessage.id, { error: `session ${sessionId} belongs to ${session.agentId}, not ${recipientAgentId}`, retryable: false })
       return
     }
 
@@ -148,42 +157,73 @@ export class CommunicationDeliveryWorker {
     try {
       runtime = await this.options.resolveAgent(recipientAgentId)
     } catch (error) {
-      await this.options.service.fail(message.id, { error: error instanceof Error ? error.message : String(error), retryable: true })
+      await this.options.service.fail(activeMessage.id, { error: error instanceof Error ? error.message : String(error), retryable: true })
       return
     }
 
+    if (this.options.resolveDeliverySession !== undefined) {
+      const rotated = await this.options.resolveDeliverySession({ message: activeMessage, session })
+      if (rotated !== undefined && rotated.id !== session.id) {
+        session = rotated
+        sessionId = rotated.id
+        activeMessage = { ...activeMessage, recipient: { ...activeMessage.recipient, sessionId: rotated.id } }
+        await this.options.communications.save(activeMessage)
+      }
+    }
+
     const now = this.options.clock.now()
-    await this.options.sessions.save({ ...session, state: 'busy', lastActivityAt: now, updatedAt: now })
     try {
-      const adapterSession = await runtime.agent.resumeSession(session.externalSessionId)
-      await this.options.service.deliver(message.id)
+      let runtimeSessionId = session.externalSessionId?.trim()
+      if (runtimeSessionId === undefined || runtimeSessionId === '') {
+        const created = await runtime.agent.createSession({
+          adapterId: session.adapterId,
+          sessionKey: session.id,
+          workspace: {
+            key: session.workspaceKey,
+            ...(runtime.workspacePath === undefined ? {} : { path: runtime.workspacePath }),
+          },
+          ...(runtime.agentPreset === undefined || runtime.agentPreset === '' ? {} : { agentPreset: runtime.agentPreset }),
+          metadata: { agentSessionId: session.id },
+        })
+        runtimeSessionId = created.sessionId
+        session = { ...session, externalSessionId: runtimeSessionId }
+      } else {
+        const resumed = await runtime.agent.resumeSession(runtimeSessionId)
+        runtimeSessionId = resumed.sessionId
+      }
+      await this.options.sessions.save({ ...session, state: 'busy', lastActivityAt: now, updatedAt: now })
+      await this.options.service.deliver(activeMessage.id)
+      const promptContext = await this.options.promptContextForMessage?.({ message: activeMessage, session })
+      const promptText = promptContext === undefined || promptContext.trim() === ''
+        ? communicationPrompt(activeMessage)
+        : `${promptContext.trim()}\n\n${communicationPrompt(activeMessage)}`
       let failure: string | undefined
       let completed = false
       const envelopes: AgentEventEnvelope[] = []
       for await (const envelope of runtime.agent.prompt({
-        promptId: `communication:${message.id}`,
-        sessionId: adapterSession.sessionId,
-        text: communicationPrompt(message),
-        idempotencyKey: message.idempotencyKey,
+        promptId: `communication:${activeMessage.id}`,
+        sessionId: runtimeSessionId,
+        text: promptText,
+        idempotencyKey: activeMessage.idempotencyKey,
         metadata: {
           source: 'mailbox',
-          communicationId: message.id,
+          communicationId: activeMessage.id,
           agentSessionId: session.id,
-          ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
-          ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
+          ...(activeMessage.correlation.taskId === undefined ? {} : { taskId: activeMessage.correlation.taskId }),
+          ...(activeMessage.correlation.topicId === undefined ? {} : { topicId: activeMessage.correlation.topicId }),
         },
       })) {
         envelopes.push(envelope)
         await this.options.events.append([{
           eventId: this.options.ids.next('event'),
           aggregateType: 'communication',
-          aggregateId: message.id,
+          aggregateId: activeMessage.id,
           type: 'communication.agent_event',
           occurredAt: this.options.clock.now(),
           payload: {
-            communicationId: message.id,
+            communicationId: activeMessage.id,
             agentId: recipientAgentId,
-            sessionId,
+            sessionId: session.id,
             event: envelope.event,
           },
         }])
@@ -199,15 +239,15 @@ export class CommunicationDeliveryWorker {
       }
       const finishedAt = this.options.clock.now()
       if (failure !== undefined || !completed) {
-        await this.options.service.fail(message.id, { error: failure ?? 'communication turn ended without completion', retryable: true })
+        await this.options.service.fail(activeMessage.id, { error: failure ?? 'communication turn ended without completion', retryable: true })
         await this.options.sessions.save({ ...session, state: 'failed', lastActivityAt: finishedAt, updatedAt: finishedAt })
         return
       }
-      await this.options.service.ack(message.id)
+      await this.options.service.ack(activeMessage.id)
       await this.options.sessions.save({ ...session, state: 'idle', lastActivityAt: finishedAt, updatedAt: finishedAt })
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
-      await this.options.service.fail(message.id, { error: detail, retryable: true }).catch(() => undefined)
+      await this.options.service.fail(activeMessage.id, { error: detail, retryable: true }).catch(() => undefined)
       const failedAt = this.options.clock.now()
       await this.options.sessions.save({ ...session, state: 'failed', lastActivityAt: failedAt, updatedAt: failedAt }).catch(() => undefined)
       this.lastError = detail

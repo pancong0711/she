@@ -1,6 +1,6 @@
 /** Submit tasks to explicit agent/sandbox targets and bind them to durable sessions. */
 
-import type { AgentSessionRepository, CommunicationMessage, CommunicationRepository, EventStore, IdGenerator, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
+import type { AgentSession, AgentSessionRepository, CommunicationMessage, CommunicationRepository, EventStore, IdGenerator, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
 import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
 import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse, TaskRoutingView } from '@she/protocol'
 import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
@@ -22,6 +22,11 @@ export interface TaskSubmissionDeps {
   readonly ids?: IdGenerator
   readonly events?: EventStore
   readonly unitOfWork?: UnitOfWork
+  /** False when a cached AgentSession belongs to a stale Team Coordinator epoch. */
+  readonly isSessionReusable?: (session: AgentSession) => Promise<boolean> | boolean
+  /** Role-epoch metadata stamped onto newly created Team collaboration sessions. */
+  readonly teamSessionMetadata?: (input: { readonly topicId: string; readonly agentId: string }) =>
+    Promise<Readonly<Record<string, string>> | undefined> | Readonly<Record<string, string>> | undefined
 }
 
 function commentExcerpt(value: string): string {
@@ -46,6 +51,10 @@ export class TaskSubmissionService {
 
   private async atomic<T>(fn: () => Promise<T>): Promise<T> {
     return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
+  }
+
+  private async canReuseSession(session: AgentSession): Promise<boolean> {
+    return this.deps.isSessionReusable === undefined ? true : await this.deps.isSessionReusable(session)
   }
 
   async submit(
@@ -185,7 +194,7 @@ export class TaskSubmissionService {
     if (routing?.workerGrantId !== undefined && input.agentSessionId !== undefined) {
       throw new TopicManagementError('conflict', 'public worker pool tasks must use a fresh session and cannot resume an existing agent session')
     }
-    const sessionMode = routing?.workerGrantId === undefined ? requestedSessionMode : 'new'
+    let sessionMode = routing?.workerGrantId === undefined ? requestedSessionMode : 'new'
     let session = input.agentSessionId?.trim()
       ? await this.deps.sessions.get(input.agentSessionId.trim())
       : undefined
@@ -202,6 +211,12 @@ export class TaskSubmissionService {
       if (sessionMode === 'new') {
         throw new TopicManagementError('invalid_request', 'sessionMode=new cannot be combined with agentSessionId')
       }
+      // A Coordinator switch invalidates old collaboration sessions. Rotate
+      // lazily instead of resuming stale role/Coordinator context.
+      if (!(await this.canReuseSession(session))) {
+        session = undefined
+        sessionMode = 'new'
+      }
     } else if (sessionMode === 'reuse' || sessionMode === 'resume') {
       const preferred = await this.deps.preferences?.get(topic.id, agent.id)
       if (preferred !== undefined) {
@@ -211,6 +226,7 @@ export class TaskSubmissionService {
           && candidate.topicId === topic.id
           && candidate.agentId === agent.id
           && (sessionMode === 'resume' || candidate.state !== 'closed')
+          && await this.canReuseSession(candidate)
         ) {
           session = candidate
         }
@@ -220,7 +236,12 @@ export class TaskSubmissionService {
           .filter(item => item.agentId === agent!.id)
           .filter(item => sessionMode === 'resume' ? true : item.state !== 'closed')
           .sort((left, right) => right.updatedAt - left.updatedAt)
-        session = candidates[0]
+        for (const candidate of candidates) {
+          if (await this.canReuseSession(candidate)) {
+            session = candidate
+            break
+          }
+        }
       }
     }
     if (session === undefined) {
@@ -231,6 +252,7 @@ export class TaskSubmissionService {
         ...(connectorPreset === undefined ? {} : { connector: connectorPreset }),
         ...(agentDefaultPreset === undefined ? {} : { agent: agentDefaultPreset }),
       })
+      const teamMetadata = await this.deps.teamSessionMetadata?.({ topicId: topic.id, agentId: agent.id })
       session = await this.deps.topicManagement.createSession(topic.id, {
         agentId: agent.id,
         adapterId: agent.adapterId,
@@ -238,6 +260,7 @@ export class TaskSubmissionService {
         workspaceKey: agent.workspaceKey ?? topic.workspaceKey,
         state: 'starting',
         ...(sessionPreset === undefined ? {} : { agentPreset: sessionPreset }),
+        ...(teamMetadata === undefined || Object.keys(teamMetadata).length === 0 ? {} : { metadata: teamMetadata }),
       })
     }
     await this.deps.preferences?.save({

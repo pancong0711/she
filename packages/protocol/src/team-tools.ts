@@ -93,6 +93,7 @@ export interface TeamToolListMembersResult {
 
 export type TeamToolRecipient =
   | { readonly kind: 'agent'; readonly agentId: string }
+  | { readonly kind: 'coordinator' }
   | { readonly kind: 'workers' }
 
 export interface TeamToolSendMessageInput {

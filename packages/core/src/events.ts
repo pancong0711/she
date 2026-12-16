@@ -202,6 +202,7 @@ export interface AgentGroupChangedPayload {
   /** Present when changedFields includes coordinatorAgentId. */
   readonly coordinatorAgentId?: string
   readonly previousCoordinatorAgentId?: string
+  readonly coordinatorEpoch?: number
 }
 
 export interface AgentGroupMemberChangedPayload {

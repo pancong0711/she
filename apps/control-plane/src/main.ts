@@ -63,7 +63,8 @@ import { SessionTranscriptService } from './session-transcript-service.js'
 import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-routing.js'
 import { loadConnectorRegistry, parseConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
 import { assertConnectorOwnerAllowed, resolveConnectorAgentRoute } from './connector-routing.js'
-import { TeamLeadGrantService } from './team-lead-grant-service.js'
+import { TeamLeadGrantService, type TeamCoordinatorChangeInfo } from './team-lead-grant-service.js'
+import { isSessionStaleForTeam, markSessionStaleForTeam, teamSessionEpochMetadata } from './team-session-rotation.js'
 import { AgentWorkScheduler } from './agent-work-scheduler.js'
 import { ModelControlService } from './model-control-service.js'
 import { migrateLegacyTeamLeadGrants } from './legacy-flat-team-migration.js'
@@ -664,6 +665,65 @@ async function main(): Promise<void> {
       agentRuntime.selectSessionModel(agentId, externalSessionId, model),
     clock,
   })
+  const topicManagement = new TopicManagementService({
+    clock,
+    ids,
+    topics: store.topics,
+    tasks: store.tasks,
+    bindings: store.conversationBindings,
+    sessions: store.agentSessions,
+    topicSessionPreferences: store.topicSessionPreferences,
+    events: store.events,
+    schedules: store.schedules,
+    unitOfWork: store,
+  })
+  const teamSessionGroupsFor = async (session: import('@she/core').AgentSession): Promise<readonly import('@she/core').AgentGroup[]> => {
+    const groups = await store.agentGroups.listGroupsForAgent(session.agentId)
+    return groups.filter(group => group.kind === 'team' && group.topicId === session.topicId)
+  }
+  const isTeamSessionReusable = async (session: import('@she/core').AgentSession): Promise<boolean> => {
+    const groups = await teamSessionGroupsFor(session)
+    return groups.every(group => !isSessionStaleForTeam(session, group))
+  }
+  const teamSessionMetadataFor = async (input: { readonly topicId: string; readonly agentId: string }): Promise<Readonly<Record<string, string>>> => {
+    const groups = (await store.agentGroups.listGroupsForAgent(input.agentId))
+      .filter(group => group.kind === 'team' && group.topicId === input.topicId)
+    return teamSessionEpochMetadata(groups)
+  }
+  const markTeamSessionsStale = async (info: TeamCoordinatorChangeInfo): Promise<void> => {
+    if (info.topicId === undefined) return
+    const memberAgentIds = new Set(info.memberAgentIds)
+    const now = clock.now()
+    for (const session of await store.agentSessions.listByTopic(info.topicId)) {
+      if (!memberAgentIds.has(session.agentId) || session.state === 'closed') continue
+      const marked = markSessionStaleForTeam(session, info.teamGroupId, now)
+      if (marked !== session) await store.agentSessions.save(marked)
+    }
+  }
+  const hasActiveTeamWork = async (input: {
+    readonly teamGroupId: string
+    readonly topicId?: string
+    readonly memberAgentIds: readonly string[]
+  }): Promise<{ readonly active: boolean; readonly detail?: string }> => {
+    const memberAgentIds = new Set(input.memberAgentIds)
+    const activeTurnAgentId = agentTurnCoordinator.activeAgentIds().find(agentId => memberAgentIds.has(agentId))
+    if (activeTurnAgentId !== undefined) {
+      return { active: true, detail: `active turn for agent ${activeTurnAgentId}` }
+    }
+    if (input.topicId !== undefined) {
+      const sessions = await store.agentSessions.listByTopic(input.topicId)
+      const activeSession = sessions.find(session =>
+        memberAgentIds.has(session.agentId) && (session.state === 'busy' || session.state === 'starting'))
+      if (activeSession !== undefined) {
+        return { active: true, detail: `active session ${activeSession.id} for agent ${activeSession.agentId}` }
+      }
+      const activeTask = (await store.tasks.listAll()).find(task =>
+        task.topicId === input.topicId
+        && (task.status === 'queued' || task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running'))
+      if (activeTask !== undefined) return { active: true, detail: `active task ${activeTask.id}` }
+    }
+    return { active: false }
+  }
   const agentWorkScheduler = new AgentWorkScheduler({
     tasks: store.tasks,
     getAgent: agentId => agentRuntime.get(agentId),
@@ -680,6 +740,8 @@ async function main(): Promise<void> {
     clock,
     ids,
     events: store.events,
+    onCoordinatorChanged: markTeamSessionsStale,
+    hasActiveWork: hasActiveTeamWork,
   })
   const coordinationService = new CoordinationService({
     clock,
@@ -813,9 +875,31 @@ async function main(): Promise<void> {
             agent: resolved.agent,
             ...(resolved.workspacePath === undefined ? {} : { workspacePath: resolved.workspacePath }),
             ...(resolved.sandboxName === undefined ? {} : { sandboxName: resolved.sandboxName }),
+            ...(resolved.agentPreset === undefined ? {} : { agentPreset: resolved.agentPreset }),
           }
         },
         runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId)),
+        resolveDeliverySession: async ({ session }) => {
+          if (await isTeamSessionReusable(session)) return undefined
+          const topic = await store.topics.get(session.topicId)
+          if (topic === undefined) return undefined
+          const metadata = await teamSessionMetadataFor({ topicId: session.topicId, agentId: session.agentId })
+          const agentPreset = session.metadata?.agentPreset?.trim()
+          return await topicManagement.createSession(session.topicId, {
+            agentId: session.agentId,
+            adapterId: session.adapterId,
+            ...(session.sandboxName === undefined ? {} : { sandboxName: session.sandboxName }),
+            workspaceKey: session.workspaceKey,
+            state: 'starting',
+            ...(agentPreset === undefined || agentPreset === '' ? {} : { agentPreset }),
+            ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
+          })
+        },
+        promptContextForMessage: async ({ message }) => {
+          const recipientAgentId = message.recipient.agentId
+          if (recipientAgentId === undefined || recipientAgentId === '') return undefined
+          return await promptContextForAgent(recipientAgentId, message.correlation.taskId)
+        },
         pollIntervalMs: config.workerPollIntervalMs,
       })
       communicationWorker.start()
@@ -892,18 +976,6 @@ async function main(): Promise<void> {
       listByTask: async taskId => await approvalService.list({ taskId }),
     },
   })
-  const topicManagement = new TopicManagementService({
-    clock,
-    ids,
-    topics: store.topics,
-    tasks: store.tasks,
-    bindings: store.conversationBindings,
-    sessions: store.agentSessions,
-    topicSessionPreferences: store.topicSessionPreferences,
-    events: store.events,
-    schedules: store.schedules,
-    unitOfWork: store,
-  })
   const workerGroupRouter = new WorkerGroupRouter({
     groups: store.agentGroups,
     tasks: store.tasks,
@@ -925,6 +997,8 @@ async function main(): Promise<void> {
     ids,
     events: store.events,
     unitOfWork: store,
+    isSessionReusable: session => isTeamSessionReusable(session),
+    teamSessionMetadata: input => teamSessionMetadataFor(input),
   })
   taskSubmissionForWorkTask = taskSubmission
 
@@ -1286,16 +1360,19 @@ async function main(): Promise<void> {
       return sessionView(session, session.id)
     },
   }
-  async function promptContextForTask(task: import('@she/core').Task, agentId: string): Promise<string | undefined> {
+  async function promptContextForAgent(actorAgentId: string, taskId?: string): Promise<string | undefined> {
     return await buildTaskTeamPromptContext({
-      taskId: task.id,
-      actorAgentId: task.agentId ?? agentId,
+      actorAgentId,
+      ...(taskId === undefined || taskId === '' ? {} : { taskId }),
     }, {
       listGroupsForAgent: agent => store.agentGroups.listGroupsForAgent(agent),
       listMembers: groupId => store.agentGroups.listMembers(groupId),
       getAgent: agentId => agentRuntime.get(agentId),
       resolveCoordinator: groupId => teamLeadGrantService.coordinatorAgentId(groupId),
     })
+  }
+  async function promptContextForTask(task: import('@she/core').Task, agentId: string): Promise<string | undefined> {
+    return await promptContextForAgent(task.agentId ?? agentId, task.id)
   }
   const modelContextForCommand = async (command: import('@she/protocol').GatewayCommandInvocation) => {
     const bound = await resolveBoundConnectorRoute(command)

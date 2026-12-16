@@ -713,6 +713,7 @@ onMounted(async () => {
             <p class="muted small-note">
               Team Coordinator 是团队级唯一授权，只决定谁可以协调团队成员；它不等同于某个 Gateway Connector 的消息入口 Agent。
               Gateway 只配置 bot 的入口 Agent，并只读展示这里的 Coordinator。
+              切换后会立即更新权限并标记旧 Team 协作会话失效，下一次任务或消息投递自动开启新会话；存在活跃任务或 turn 时阻止切换。
             </p>
             <p v-if="activeCoordinatorId && !coordinatorEligibleIds.has(activeCoordinatorId)" class="error-text">
               当前 Coordinator 的能力已不满足 canCoordinate + teamTools=full，请切换或撤销。

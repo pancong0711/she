@@ -85,6 +85,7 @@ export async function createQoderTeamToolServer(
       teamId: z.string(),
       recipient: z.union([
         z.object({ kind: z.literal('agent'), agentId: z.string() }),
+        z.object({ kind: z.literal('coordinator') }),
         z.object({ kind: z.literal('workers') }),
       ]),
       kind: z.enum(['coordination.request', 'coordination.response', 'coordination.notice']),

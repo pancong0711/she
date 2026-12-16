@@ -27,7 +27,7 @@ function agent(id: string, capability: 'coordinator' | 'worker' | 'degraded', le
   }
 }
 
-async function buildFor(actorId: string, coordinatorId: string | undefined): Promise<string | undefined> {
+async function buildFor(actorId: string, coordinatorId: string | undefined, taskId: string | null = 'task-1'): Promise<string | undefined> {
   const agents = new Map([
     ['coord', agent('coord', 'coordinator', 'secretary')],
     // Coordinator-capable but not the current Coordinator, with legacy role
@@ -56,7 +56,10 @@ async function buildFor(actorId: string, coordinatorId: string | undefined): Pro
     addedBy: 'owner',
     addedAt: index + 1,
   }))
-  return await buildTaskTeamPromptContext({ taskId: 'task-1', actorAgentId: actorId }, {
+  return await buildTaskTeamPromptContext({
+    actorAgentId: actorId,
+    ...(taskId === null ? {} : { taskId }),
+  }, {
     listGroupsForAgent: async () => [group],
     listMembers: async () => members,
     getAgent: async agentId => agents.get(agentId),
@@ -79,6 +82,14 @@ describe('task Team prompt context', () => {
     expect(context).not.toContain('worker-capable')
     expect(context).not.toContain('Members (Coordinator-only visibility)')
     expect(context).not.toContain('model ')
+    expect(context).toContain('recipient {"kind":"coordinator"}')
+    expect(context).toContain('Current task: task-1')
+  })
+
+  it('omits the task line for mailbox-only delivery context', async () => {
+    const context = await buildFor('worker', 'coord', null)
+    expect(context).toContain('Current Coordinator: Display coord | coord')
+    expect(context).not.toContain('Current task:')
   })
 
   it('treats a coordinator-capable non-active member as a Worker for context', async () => {

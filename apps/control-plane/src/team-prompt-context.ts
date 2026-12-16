@@ -20,7 +20,7 @@ export interface TeamPromptContextDeps {
  * current task — never other workers or model metadata.
  */
 export async function buildTaskTeamPromptContext(
-  input: { readonly taskId: string; readonly actorAgentId: string },
+  input: { readonly taskId?: string; readonly actorAgentId: string },
   deps: TeamPromptContextDeps,
 ): Promise<string | undefined> {
   const groups = (await deps.listGroupsForAgent(input.actorAgentId))
@@ -42,6 +42,7 @@ export async function buildTaskTeamPromptContext(
       && isAgentCoordinatorCapable(actorAgent)
     const memberships = await deps.listMembers(group.id)
     if (isCoordinator) {
+      lines.push('- You are the current Team Coordinator.')
       if (memberships.length === 0) {
         lines.push('- no members')
       } else {
@@ -61,11 +62,12 @@ export async function buildTaskTeamPromptContext(
       } else {
         const coordinator = await deps.getAgent(coordinatorAgentId)
         lines.push(`- Current Coordinator: ${coordinator?.displayName ?? coordinatorAgentId} | ${coordinatorAgentId}`)
+        lines.push('- To contact the current Coordinator, use team_send_message with recipient {"kind":"coordinator"} or team_escalate_to_coordinator. Do not reuse an old coordinator agent id from previous turns.')
       }
     }
   }
   lines.push('', 'Use this context when asked who you are or who the current Coordinator is. Team messaging, delegation and approvals still require the available team_* MCP tools and their normal permissions.')
-  lines.push(`Current task: ${input.taskId}`)
+  if (input.taskId !== undefined && input.taskId !== '') lines.push(`Current task: ${input.taskId}`)
   lines.push('[/SHE host Team context]')
   return lines.join('\n')
 }

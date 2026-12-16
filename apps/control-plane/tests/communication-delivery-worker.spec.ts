@@ -21,9 +21,11 @@ class FakeAgent implements AgentAdapter {
   }
   readonly prompts: AgentPromptRequest[] = []
   readonly resumed: string[] = []
+  readonly created: AgentSessionSpec[] = []
 
   async health(): Promise<AgentHealth> { return { adapterId: 'fake', ok: true, checkedAt: 1 } }
   async createSession(spec: AgentSessionSpec): Promise<AgentSessionRef> {
+    this.created.push(spec)
     return { adapterId: 'fake', sessionId: 'session-new', sessionKey: spec.sessionKey, workspace: spec.workspace, createdAt: 1 }
   }
   async resumeSession(sessionId: string): Promise<AgentSessionRef> {
@@ -127,6 +129,55 @@ describe('CommunicationDeliveryWorker', () => {
       await waitFor(async () => {
         const rows = await communications.list({ recipientAgentId: 'secretary-1', limit: 10 })
         expect(rows[0]).toMatchObject({ id: 'comm-missing', state: 'dead-letter' })
+      })
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('rotates a stale team session and prepends fresh Coordinator context before mailbox delivery', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+      metadata: { teamRoleStale: 'true' },
+    })
+    await sessions.save({
+      id: 'she-session-fresh', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', state: 'starting', createdAt: 2, updatedAt: 2,
+    })
+    await communications.save(message('comm-rotate'))
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent, workspacePath: '/workspace', agentPreset: 'minimal' }),
+      runAgentTurn: async (_agentId, fn) => await fn(),
+      resolveDeliverySession: async ({ session }) => session.id === 'she-session-1'
+        ? await sessions.get('she-session-fresh')
+        : undefined,
+      promptContextForMessage: async () => '[SHE host Team context]\n- Current Coordinator: new-coordinator',
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        const rows = await communications.list({ recipientAgentId: 'secretary-1', limit: 10 })
+        expect(rows[0]).toMatchObject({ id: 'comm-rotate', state: 'acked' })
+      })
+      const delivered = (await communications.list({ recipientAgentId: 'secretary-1', limit: 10 }))[0]
+      expect(delivered?.recipient.sessionId).toBe('she-session-fresh')
+      expect(agent.resumed).toEqual([])
+      expect(agent.created[0]).toMatchObject({ sessionKey: 'she-session-fresh', agentPreset: 'minimal' })
+      expect(agent.prompts[0]?.sessionId).toBe('session-new')
+      expect(agent.prompts[0]?.text).toMatch(/^\[SHE host Team context\][\s\S]*\[SHE mailbox delivery\]/)
+      expect(await sessions.get('she-session-fresh')).toMatchObject({
+        externalSessionId: 'session-new',
+        state: 'idle',
       })
     } finally {
       await worker.stop()

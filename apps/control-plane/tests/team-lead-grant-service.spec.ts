@@ -54,6 +54,8 @@ async function setup() {
   })
   await groups.saveMember({ groupId: 'team-a', agentId: 'agent-a', enabled: true, addedBy: 'owner', addedAt: 1_000 })
   await groups.saveMember({ groupId: 'team-a', agentId: 'agent-legacy', enabled: true, addedBy: 'owner', addedAt: 1_000 })
+  const coordinatorChanges: import('../src/team-lead-grant-service.js').TeamCoordinatorChangeInfo[] = []
+  const activeWorkProbe: { active: boolean; detail?: string } = { active: false }
   const service = new TeamLeadGrantService({
     grants,
     groups,
@@ -62,8 +64,13 @@ async function setup() {
     clock: { now: () => now },
     ids,
     events,
+    onCoordinatorChanged: info => { coordinatorChanges.push(info) },
+    hasActiveWork: async () => activeWorkProbe,
   })
-  return { service, groups, events, tasks, agents, advance: (ms: number) => { now += ms } }
+  return {
+    service, groups, events, tasks, agents, coordinatorChanges, activeWorkProbe,
+    advance: (ms: number) => { now += ms },
+  }
 }
 
 describe('TeamLeadGrantService', () => {
@@ -169,9 +176,53 @@ describe('TeamLeadGrantService', () => {
       createdAt: 20_000, updatedAt: 20_000, startedAt: 20_000, finishedAt: null,
     })
     await expect(service.setTeamCoordinator('team-a', 'agent-legacy', 'owner'))
-      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/active delegated task child-active/) })
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/active team task child-active/) })
     await expect(service.clearTeamCoordinator('team-a', 'owner'))
-      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/active delegated task child-active/) })
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/active team task child-active/) })
+    expect((await groups.get('team-a'))?.coordinatorAgentId).toBe('agent-a')
+  })
+
+  it('increments the coordinator epoch and informs rotation hooks on assign/switch/clear', async () => {
+    const { service, groups, agents, coordinatorChanges } = await setup()
+    agents.set('agent-c', agent('agent-c'))
+    await groups.saveMember({ groupId: 'team-a', agentId: 'agent-c', enabled: true, addedBy: 'owner', addedAt: 1_002 })
+    expect(await service.autoAssignCoordinator('team-a', 'owner')).toBe('agent-a')
+    expect((await groups.get('team-a'))?.coordinatorEpoch).toBe(1)
+    expect(coordinatorChanges.at(-1)).toMatchObject({
+      teamGroupId: 'team-a',
+      coordinatorAgentId: 'agent-a',
+      coordinatorEpoch: 1,
+      memberAgentIds: expect.arrayContaining(['agent-a', 'agent-c']),
+    })
+
+    await service.setTeamCoordinator('team-a', 'agent-c', 'owner')
+    expect((await groups.get('team-a'))?.coordinatorEpoch).toBe(2)
+    expect(coordinatorChanges.at(-1)).toMatchObject({
+      previousAgentId: 'agent-a',
+      coordinatorAgentId: 'agent-c',
+      coordinatorEpoch: 2,
+    })
+
+    await service.clearTeamCoordinator('team-a', 'owner')
+    expect((await groups.get('team-a'))?.coordinatorEpoch).toBe(3)
+    expect((await groups.get('team-a'))?.coordinatorAgentId).toBeUndefined()
+    expect(coordinatorChanges.at(-1)).toMatchObject({
+      previousAgentId: 'agent-c',
+      coordinatorEpoch: 3,
+    })
+  })
+
+  it('blocks coordinator changes while a member has an active turn', async () => {
+    const { service, groups, agents, activeWorkProbe } = await setup()
+    agents.set('agent-c', agent('agent-c'))
+    await groups.saveMember({ groupId: 'team-a', agentId: 'agent-c', enabled: true, addedBy: 'owner', addedAt: 1_002 })
+    await service.autoAssignCoordinator('team-a', 'owner')
+    activeWorkProbe.active = true
+    activeWorkProbe.detail = 'active turn for agent agent-a'
+    await expect(service.setTeamCoordinator('team-a', 'agent-c', 'owner'))
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/active turn for agent agent-a/) })
+    await expect(service.clearTeamCoordinator('team-a', 'owner'))
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/active turn for agent agent-a/) })
     expect((await groups.get('team-a'))?.coordinatorAgentId).toBe('agent-a')
   })
 })

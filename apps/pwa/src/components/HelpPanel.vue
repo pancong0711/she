@@ -56,7 +56,7 @@ defineProps<{
         <li>Sandbox 创建不再选择静态 <code>agentRole</code>；<code>teamToolsPolicy</code>（none / worker / coordinator）是唯一的 Team 能力配置。当前 Coordinator 由每个 TeamGroup 的单一 <code>coordinatorAgentId</code> 决定，其他成员一律按 Worker 处理。</li>
         <li>User 不能切换 Agent、不能查看整个 Team、不能切换模型、不能向其他 Agent 分发任务。</li>
         <li>User-origin 的升级请求通过 <code>team_escalate_to_coordinator</code> 生成 <code>user.escalation</code>，在 Team 消息与审计中标记为需要 Owner 关注。</li>
-        <li><b>Team Coordinator</b> 是 TeamGroup 级唯一授权，只能在 Teams 页面设置，要求成员具备 <code>canCoordinate</code> 和完整 Team 工具；Gateway 只读展示。Owner 通过 Gateway 使用 <code>/connect</code> 切换当前会话的 Entry Agent，不会修改 Team Coordinator。</li>
+        <li><b>Team Coordinator</b> 是 TeamGroup 级唯一授权，只能在 Teams 页面设置，要求成员具备 <code>canCoordinate</code> 和完整 Team 工具；Gateway 只读展示。切换 Coordinator 会立即更新服务端权限，并让旧 Team 协作会话在下一次任务/消息投递时自动轮换为新会话；存在活跃任务或 turn 时阻止切换。Owner 通过 Gateway 使用 <code>/connect</code> 切换当前会话的 Entry Agent，不会修改 Team Coordinator。</li>
         <li>普通小团队无需手工创建会话路由；只有需要按具体平台会话固定 Agent 时才使用“高级：会话入口路由”。</li>
       </ul>
     </article>

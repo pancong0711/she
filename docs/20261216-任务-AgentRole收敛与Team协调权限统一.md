@@ -110,7 +110,7 @@ pnpm security:check
 
 ```text
 pnpm typecheck             ✓
-pnpm test                  ✓ 182 files / 897 tests
+pnpm test                  ✓ 183 files / 907 tests
 pnpm pwa:build             ✓ (vue-tsc + vite build)
 pnpm security:check        ✓
 pnpm release:check-versions ✓

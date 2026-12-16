@@ -552,6 +552,8 @@ export interface AgentGroupView {
   readonly topicId?: string
   /** TeamGroup only: the single current Coordinator. Identity lives here, not in TeamLeadGrant. */
   readonly coordinatorAgentId?: string
+  /** Monotonic epoch incremented on every Coordinator switch/clear. */
+  readonly coordinatorEpoch?: number
   /** Present for worker groups; ignored for secretary groups. */
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView
   /** Data retention policy for worker groups. */

@@ -23,6 +23,17 @@ export class AgentTurnCoordinator {
     }
   }
 
+  /** Agent ids with at least one in-flight turn (used by Coordinator-switch guards). */
+  activeAgentIds(): readonly string[] {
+    return [...this.states.entries()]
+      .filter(([, state]) => state.running > 0)
+      .map(([agentId]) => agentId)
+  }
+
+  activeCount(agentId: string): number {
+    return this.states.get(agentId.trim())?.running ?? 0
+  }
+
   private async acquire(
     agentId: string,
     limitInput: number | (() => Promise<number>),

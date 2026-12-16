@@ -908,4 +908,11 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON agent_groups(coordinator_agent_id);
     `,
   },
+  {
+    version: 26,
+    name: 'team coordinator epoch',
+    sql: `
+      ALTER TABLE agent_groups ADD COLUMN coordinator_epoch INTEGER;
+    `,
+  },
 ]

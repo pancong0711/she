@@ -180,6 +180,7 @@ function groupView(group: AgentGroup): AgentGroupView {
     enabled: group.enabled,
     ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
     ...(group.coordinatorAgentId === undefined ? {} : { coordinatorAgentId: group.coordinatorAgentId }),
+    ...(group.coordinatorEpoch === undefined ? {} : { coordinatorEpoch: group.coordinatorEpoch }),
     ...(group.schedulingPolicy === undefined ? {} : { schedulingPolicy: group.schedulingPolicy }),
     ...(group.dataPolicy === undefined ? {} : { dataPolicy: group.dataPolicy }),
     ...(group.archivedAt === undefined ? {} : { archivedAt: group.archivedAt }),

@@ -103,7 +103,9 @@ const sandboxAgent: AgentInstanceView = {
   lastCheckedAt: 1_000,
 }
 
-function harness() {
+type TaskSubmissionOverrides = Partial<ConstructorParameters<typeof TaskSubmissionService>[0]>
+
+function harness(overrides: TaskSubmissionOverrides = {}) {
   const clock = new SystemClock()
   const ids = new SequentialIdGenerator()
   const topics = new InMemoryTopicRepository()
@@ -134,6 +136,7 @@ function harness() {
     communications,
     ids,
     events,
+    ...overrides,
   })
   return { service, topics, tasks, sessions, bindings, preferences, topicManagement, communications, events, groups, workerGrants }
 }
@@ -482,4 +485,34 @@ describe('TaskSubmissionService', () => {
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 
+
+  it('rotates a stale Team collaboration session into a fresh session on reuse', async () => {
+    let stale = false
+    const { service, sessions, preferences } = harness({
+      isSessionReusable: () => !stale,
+      teamSessionMetadata: async () => ({ 'teamRoleEpoch:team-a': '2' }),
+    })
+    const first = await service.submit({
+      request: 'first team turn',
+      conversationKey: 'pwa:team-rotation',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    })
+    expect((await sessions.get(first.agentSessionId!))?.metadata).toMatchObject({ 'teamRoleEpoch:team-a': '2' })
+
+    // Simulate a Coordinator switch marking the old collaboration session stale.
+    stale = true
+    const rotated = await service.submit({
+      request: 'after coordinator switch',
+      topicId: first.topicId,
+      agentId: sandboxAgent.id,
+      agentSessionId: first.agentSessionId,
+      sessionMode: 'reuse',
+    })
+    expect(rotated.agentSessionId).toBeTruthy()
+    expect(rotated.agentSessionId).not.toBe(first.agentSessionId)
+    expect(rotated.sessionMode).toBe('new')
+    expect(await sessions.listByTopic(first.topicId)).toHaveLength(2)
+    expect((await preferences.get(first.topicId, sandboxAgent.id))?.sessionId).toBe(rotated.agentSessionId)
+  })
 })

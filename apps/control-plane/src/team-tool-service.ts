@@ -144,8 +144,9 @@ function recipientOf(value: unknown): TeamToolRecipient {
   if (input.kind === 'agent') {
     return { kind: 'agent', agentId: text(input.agentId, 'recipient.agentId') }
   }
+  if (input.kind === 'coordinator') return { kind: 'coordinator' }
   if (input.kind === 'workers') return { kind: 'workers' }
-  throw new TopicManagementError('invalid_request', 'recipient.kind must be agent or workers')
+  throw new TopicManagementError('invalid_request', 'recipient.kind must be agent, coordinator or workers')
 }
 
 function messageSummary(message: CommunicationMessage): string {
@@ -508,6 +509,13 @@ export class TeamToolService {
     if (teamId === undefined) throw new TopicManagementError('conflict', 'coordination message has no TeamGroup scope')
     const senderAgentId = parent.sender.agentId
     if (senderAgentId === undefined) throw new TopicManagementError('conflict', 'coordination parent has no sender agent')
+    const currentMembership = await this.membership(actor, teamId)
+    if (currentMembership.actorRole === 'worker' && senderAgentId !== currentMembership.coordinatorAgentId) {
+      throw new TopicManagementError(
+        'conflict',
+        `Coordinator changed since message ${parent.id} was sent; ${senderAgentId} is no longer the current Coordinator. Send a new message with recipient kind coordinator or use team_escalate_to_coordinator.`,
+      )
+    }
     const kind = input.kind ?? (parent.kind === 'coordination.request' ? 'coordination.response' : 'coordination.notice')
     if (parent.sender.groupId !== undefined && parent.sender.groupId !== teamId) {
       if (this.deps.federation === undefined) {
@@ -1012,6 +1020,20 @@ export class TeamToolService {
   }
 
   private async resolveRecipients(membership: TeamMembership, actorAgentId: string, recipient: TeamToolRecipient): Promise<readonly AgentInstanceView[]> {
+    if (recipient.kind === 'coordinator') {
+      const coordinatorAgentId = membership.coordinatorAgentId
+      if (coordinatorAgentId === undefined || coordinatorAgentId === '') {
+        throw new TopicManagementError('conflict', 'team has no active coordinator')
+      }
+      if (coordinatorAgentId === actorAgentId) {
+        throw new TopicManagementError('conflict', 'coordinator cannot send coordination to itself')
+      }
+      const coordinator = await this.deps.getAgent(coordinatorAgentId)
+      if (coordinator === undefined || !coordinator.enabled) {
+        throw new TopicManagementError('conflict', `current coordinator is unavailable: ${coordinatorAgentId}`)
+      }
+      return [coordinator]
+    }
     if (recipient.kind === 'agent') {
       if (recipient.agentId === actorAgentId) {
         throw new TopicManagementError('conflict', 'cannot send coordination to self')
@@ -1021,8 +1043,14 @@ export class TeamToolService {
       const target = await this.deps.getAgent(recipient.agentId)
       if (target === undefined || !target.enabled) throw new TopicManagementError('conflict', `recipient agent is unavailable: ${recipient.agentId}`)
       if (membership.actorRole === 'worker') {
+        if (membership.coordinatorAgentId === undefined) {
+          throw new TopicManagementError('conflict', 'team has no active coordinator')
+        }
         if (membership.coordinatorAgentId !== target.id) {
-          throw new TopicManagementError('conflict', 'worker-to-worker coordination is not allowed')
+          throw new TopicManagementError(
+            'conflict',
+            'worker can only message the current Coordinator; use recipient {"kind":"coordinator"} instead of a stale agent id',
+          )
         }
       }
       return [target]

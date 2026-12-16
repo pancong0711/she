@@ -238,6 +238,8 @@ export interface AgentGroup {
   readonly topicId?: TopicId
   /** TeamGroup only: the unique current Coordinator authorized by the Owner. */
   readonly coordinatorAgentId?: string
+  /** Monotonic epoch incremented on every Coordinator switch/clear for session rotation. */
+  readonly coordinatorEpoch?: number
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicy
   readonly dataPolicy?: WorkerDataPolicy
   /** Set when a group is archived; archived groups are disabled and cannot accept new work. */

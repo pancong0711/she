@@ -60,6 +60,12 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
             },
             {
               type: 'object',
+              properties: { kind: { const: 'coordinator' } },
+              required: ['kind'],
+              additionalProperties: false,
+            },
+            {
+              type: 'object',
               properties: { kind: { const: 'workers' } },
               required: ['kind'],
               additionalProperties: false,
