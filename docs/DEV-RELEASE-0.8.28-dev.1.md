@@ -123,4 +123,12 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 发布后补充 GitHub Release、Pages、CI run 与在线 SHA-256 复核结果。
+- GitHub fixed Release `dev` assets 已上传并覆盖最新 manifests、core/companion bundle、
+  launcher 与 `DEV-RELEASE-0.8.28-dev.1.md`；Release 标题与正文已更新；
+- Pages dev 通道部署成功；
+- Pages workflow run：`49804878657`（success，publish commit `fc59aae`）；
+- CI workflow run：`49804878547`（success，Node 22 / Node 24）；
+- 已在线下载 core / companion / launcher 并复核 SHA-256 与 manifests 一致：
+  - `https://pancong0711.github.io/she/dev/companion-release-manifest.json`
+  - `https://pancong0711.github.io/she/dev/core-release-manifest.json`
+- 远端 `main` 与 `dev` tag 将指向最终发布验证 commit。
