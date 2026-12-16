@@ -134,6 +134,8 @@ http://127.0.0.1:8787
 
 SHE companion 只监听 `127.0.0.1:8787`。远程服务器推荐先建立 SSH 隧道，再在本地浏览器打开 PWA。
 
+完整的服务器部署步骤（创建专用普通用户、Node.js、rootless Docker、systemd 常驻、SSH 隧道和排查）见 [docs/SERVER-LAN-DEPLOYMENT.md](docs/SERVER-LAN-DEPLOYMENT.md)。
+
 每台客户端各自转发（推荐，不需要额外配置 CORS）：
 
 ```sh
@@ -343,6 +345,7 @@ bash scripts/install-core-bundle.sh "artifacts/core/$(node -e "process.stdout.wr
 - [AI Agent 本机发现与容器化迁移](docs/AGENT-MIGRATION.md)
 - [软件包、运行时与依赖目录](docs/PACKAGES.md)
 - [Docker 安装方法](docs/DOCKER-INSTALL.md)
+- [局域网服务器安装 SHE 并通过 SSH 打开 PWA](docs/SERVER-LAN-DEPLOYMENT.md)
 - [无登录/远程部署的后台常驻与环境检查](docs/HEADLESS-PERSISTENCE.md)
 - [平台能力与支持矩阵](docs/PLATFORM-SUPPORT.md)
 - [Workspace 授权与叶子目录策略](docs/WORKSPACES.md)

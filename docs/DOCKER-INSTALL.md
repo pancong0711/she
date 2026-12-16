@@ -3,6 +3,7 @@
 > 状态：v2（rootless-first）
 > 代码：`apps/companion/docker-install.mjs`
 > 原则：SHE 不执行 sudo、不请求 root、不自动安装 Docker。
+> 服务器从创建普通用户、安装 Node.js/rootless Docker 到通过 SSH 打开 PWA 的完整流程见 [SERVER-LAN-DEPLOYMENT.md](SERVER-LAN-DEPLOYMENT.md)。
 
 ## 1. 结论
 
