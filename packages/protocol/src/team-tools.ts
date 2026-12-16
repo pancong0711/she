@@ -50,7 +50,8 @@ export interface TeamToolTeamContextView {
   readonly role: TeamToolRole
   readonly secretaryAgentId?: string
   readonly topicId?: string
-  readonly memberCount: number
+  /** Present only for coordinator callers; omitted from worker-scoped context. */
+  readonly memberCount?: number
   readonly allowedActions: readonly string[]
   readonly federationPeers: readonly {
     readonly linkId: string

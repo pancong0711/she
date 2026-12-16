@@ -12,9 +12,11 @@ import type {
   IdGenerator,
   Task,
   TaskRepository,
+  TeamLeadPermission,
 } from '@she/core'
 import { TopicManagementError, approvalRecordToView } from '@she/control'
 import type { ApprovalDecisionAuthorizer, ApprovalGrantRepository, ApprovalService, ApprovalPrincipal } from '@she/approval'
+import { isAgentCoordinatorCapable } from '@she/protocol'
 import type {
   AgentInstanceView,
   CommunicationMessageDetailView,
@@ -112,12 +114,10 @@ interface TeamMembership {
   readonly group: AgentGroup
   readonly members: readonly AgentGroupMember[]
   readonly actorRole: TeamToolRole
+  readonly coordinatorAgentId?: string
 }
 
 
-function coordinatorOfTask(task: Task): string | undefined {
-  return task.coordinatorAgentId ?? task.agentId ?? task.createdByAgentId
-}
 
 function text(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim() === '') {
@@ -411,18 +411,20 @@ export class TeamToolService {
     for (const group of teams) {
       const membership = await this.membership(actor, group.id)
       role = membership.actorRole
-      const coordinator = await this.coordinatorFor(group.id, actor.taskId)
+      const coordinator = membership.coordinatorAgentId
       result.push({
         teamId: group.id,
         name: group.name,
         role: membership.actorRole,
         ...(coordinator === undefined ? {} : { secretaryAgentId: coordinator }),
         ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
-        memberCount: membership.members.length,
+        ...(membership.actorRole === 'secretary' ? { memberCount: membership.members.length } : {}),
         allowedActions: membership.actorRole === 'secretary'
           ? ['send_to_agent', 'send_to_workers', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list', 'restore_request', 'list_pending_approvals', 'decide_permission']
           : ['send_to_secretary', 'escalate_to_coordinator', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
-        federationPeers: this.deps.federation === undefined
+        // Federation peers expose other Team ids; workers must not discover
+        // peers or members beyond their own identity and current coordinator.
+        federationPeers: membership.actorRole !== 'secretary' || this.deps.federation === undefined
           ? []
           : (await this.deps.federation.listPeers(actor.agentId))
             .filter(peer => peer.sourceGroupId === group.id)
@@ -449,7 +451,7 @@ export class TeamToolService {
     if (membership.actorRole !== 'secretary') {
       throw new TopicManagementError('conflict', 'only a coordinator can list all team members')
     }
-    const coordinator = await this.coordinatorFor(teamId, actor.taskId)
+    const coordinator = membership.coordinatorAgentId
     const members: TeamToolMemberView[] = []
     for (const member of membership.members) {
       const agent = await this.deps.getAgent(member.agentId)
@@ -458,9 +460,7 @@ export class TeamToolService {
       members.push({
         agentId: agent.id,
         displayName: agent.displayName,
-        role: coordinator === agent.id || (coordinator === undefined && membership.actorRole === 'secretary' && actor.agentId === agent.id)
-          ? 'secretary'
-          : 'worker',
+        role: coordinator === agent.id && isAgentCoordinatorCapable(agent) ? 'secretary' : 'worker',
         enabled: agent.enabled,
         online: agent.enabled && agent.health !== 'unhealthy',
         hasActiveSession: sessions.some(session => session.state !== 'closed'),
@@ -471,6 +471,9 @@ export class TeamToolService {
 
   async sendMessage(actor: TeamToolActorContext, input: TeamToolSendMessageInput): Promise<TeamToolSendMessageResult> {
     const membership = await this.membership(actor, input.teamId)
+    if (membership.actorRole === 'secretary') {
+      await this.assertCoordinatorPermission(membership.group.id, 'team.message_workers')
+    }
     const targets = await this.resolveRecipients(membership, actor.agentId, input.recipient)
     this.assertRateLimit(actor.agentId)
     const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
@@ -576,13 +579,14 @@ export class TeamToolService {
     const taskServices = this.requireTaskServices()
     const membership = await this.membership(actor, input.teamId)
     if (membership.actorRole !== 'secretary') {
-      throw new TopicManagementError('conflict', 'only a secretary can delegate team tasks')
+      throw new TopicManagementError('conflict', 'only the current Team Coordinator can delegate team tasks')
     }
+    const policy = await this.requireCoordinatorPolicy(membership.group.id, 'team.delegate_task')
     const actorAgent = await this.requireActor(actor)
-    if (actorAgent.capabilityProfile !== undefined && !actorAgent.capabilityProfile.canCoordinate) {
+    if (!isAgentCoordinatorCapable(actorAgent)) {
       throw new TopicManagementError(
         'conflict',
-        `agent ${actor.agentId} is not coordinator-capable: ${actorAgent.capabilityProfile.reason ?? actorAgent.capabilityProfile.teamTools}`,
+        `agent ${actor.agentId} is not coordinator-capable: ${actorAgent.capabilityProfile?.reason ?? 'team tools unavailable'}`,
       )
     }
     if (membership.group.topicId === undefined) {
@@ -609,10 +613,28 @@ export class TeamToolService {
         throw new TopicManagementError('conflict', 'parent task belongs to another TeamGroup')
       }
       delegationDepth = (parentTask.delegationDepth ?? 0) + 1
-      if (delegationDepth > 1) {
-        throw new TopicManagementError('conflict', 'delegation depth exceeds the MVP limit of 1')
-      }
     }
+    if (delegationDepth > policy.maxDelegationDepth) {
+      throw new TopicManagementError(
+        'conflict',
+        `delegation depth ${String(delegationDepth)} exceeds team policy limit ${String(policy.maxDelegationDepth)}`,
+      )
+    }
+
+    const allTasks = await taskServices.tasks.listAll()
+    const existingFanout = parentTask === undefined
+      ? allTasks.filter(task =>
+          task.teamGroupId === membership.group.id
+          && task.createdByAgentId === actor.agentId
+          && task.status !== 'cancelled').length
+      : allTasks.filter(task => task.parentTaskId === parentTask!.id && task.status !== 'cancelled').length
+    if (existingFanout >= policy.maxFanout) {
+      throw new TopicManagementError(
+        'conflict',
+        `delegation fanout ${String(existingFanout + 1)} exceeds team policy limit ${String(policy.maxFanout)}`,
+      )
+    }
+
     const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
     const createdByAgentSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
     const submitted = await taskServices.taskSubmission.submit({
@@ -627,6 +649,7 @@ export class TeamToolService {
       ...(createdByAgentSessionId === undefined ? {} : { createdByAgentSessionId }),
       teamGroupId: membership.group.id,
       delegationDepth,
+      coordinatorAgentId: policy.agentId,
     })
     return { task: submitted.task, delegationDepth }
   }
@@ -639,7 +662,7 @@ export class TeamToolService {
     if (membership.actorRole !== 'worker') {
       throw new TopicManagementError('conflict', 'only a worker can escalate a user request to the coordinator')
     }
-    const coordinatorAgentId = await this.coordinatorFor(membership.group.id, actor.taskId)
+    const coordinatorAgentId = membership.coordinatorAgentId
     if (coordinatorAgentId === undefined || coordinatorAgentId === '') {
       throw new TopicManagementError('conflict', 'team has no active coordinator for this escalation')
     }
@@ -697,11 +720,9 @@ export class TeamToolService {
     const task = await this.requireTaskForActor(actor, input.taskId)
     const membership = await this.membership(actor, task.teamGroupId!)
     if (membership.actorRole !== 'secretary') {
-      throw new TopicManagementError('conflict', 'only a secretary can cancel a delegated child task')
+      throw new TopicManagementError('conflict', 'only the current Team Coordinator can cancel a delegated child task')
     }
-    if (task.createdByAgentId !== actor.agentId && coordinatorOfTask(task) !== actor.agentId) {
-      throw new TopicManagementError('conflict', 'only the delegating coordinator can cancel this child task')
-    }
+    await this.assertCoordinatorPermission(membership.group.id, 'team.cancel_child_task')
     if (task.parentTaskId === undefined) {
       throw new TopicManagementError('conflict', 'only delegated child tasks can be cancelled by this tool')
     }
@@ -732,7 +753,7 @@ export class TeamToolService {
     if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
     if (task.teamGroupId === undefined) throw new TopicManagementError('conflict', 'task is not owned by a TeamGroup')
     const membership = await this.membership(actor, task.teamGroupId)
-    const isCoordinator = coordinatorOfTask(task) === actor.agentId || membership.actorRole === 'secretary'
+    const isCoordinator = membership.actorRole === 'secretary'
     if (!isCoordinator && task.agentId !== actor.agentId) {
       throw new TopicManagementError('conflict', 'worker can only read its own delegated tasks')
     }
@@ -904,7 +925,11 @@ export class TeamToolService {
     actor: TeamToolActorContext,
     input: TeamToolSendFederatedMessageInput,
   ): Promise<TeamToolSendFederatedMessageResult> {
-    await this.membership(actor, input.sourceTeamId)
+    const membership = await this.membership(actor, input.sourceTeamId)
+    if (membership.actorRole !== 'secretary') {
+      throw new TopicManagementError('conflict', 'only the current Team Coordinator can send federated messages')
+    }
+    await this.assertCoordinatorPermission(input.sourceTeamId, 'team.send_federated_message')
     if (this.deps.federation === undefined) {
       throw new TopicManagementError('conflict', 'team federation is not configured')
     }
@@ -940,44 +965,39 @@ export class TeamToolService {
     if (!members.some(member => member.agentId === actor.agentId)) {
       throw new TopicManagementError('conflict', `agent is not a member of team group ${teamId}`)
     }
-    return { group, members, actorRole: await this.actorRoleFor(actor, group.id) }
+    // Resolve through TeamLeadGrantService so Coordinator expiry/revocation has
+    // one authoritative answer everywhere. Fallback keeps isolated unit tests
+    // without the grant service consistent with the persisted group field.
+    const coordinatorAgentId = this.deps.teamLeadGrants === undefined
+      ? group.coordinatorAgentId
+      : await this.deps.teamLeadGrants.coordinatorAgentId(group.id)
+    const actorRole: TeamToolRole = coordinatorAgentId === actor.agentId && isAgentCoordinatorCapable(agent)
+      ? 'secretary'
+      : 'worker'
+    return {
+      group,
+      members,
+      actorRole,
+      ...(coordinatorAgentId === undefined || coordinatorAgentId === '' ? {} : { coordinatorAgentId }),
+    }
   }
 
-  private async actorRoleFor(actor: TeamToolActorContext, teamGroupId: string): Promise<TeamToolRole> {
-    if (await this.isTaskCoordinator(actor, teamGroupId)) return 'secretary'
-    if (this.deps.teamLeadGrants !== undefined) {
-      const grant = await this.deps.teamLeadGrants.activeTeamLead(teamGroupId)
-      if (grant?.leaderAgentId === actor.agentId) return 'secretary'
-      if (actor.taskId !== undefined) {
-        const task = this.deps.tasks === undefined ? undefined : await this.deps.tasks.get(actor.taskId)
-        const rootTaskId = task?.rootTaskId
-        if (rootTaskId !== undefined) {
-          const taskGrant = await this.deps.teamLeadGrants.activeTaskLead(rootTaskId)
-          if (taskGrant?.leaderAgentId === actor.agentId) return 'secretary'
-        }
-      }
+  private async requireCoordinatorPolicy(teamGroupId: string, permission: TeamLeadPermission) {
+    if (this.deps.teamLeadGrants === undefined) {
+      throw new TopicManagementError('conflict', 'team coordinator policy is not configured')
     }
-    return 'worker'
+    const policy = await this.deps.teamLeadGrants.coordinatorPolicy(teamGroupId)
+    if (policy === undefined) {
+      throw new TopicManagementError('conflict', `team ${teamGroupId} has no active coordinator`)
+    }
+    if (!policy.permissions.includes(permission)) {
+      throw new TopicManagementError('conflict', `coordinator lacks required permission: ${permission}`)
+    }
+    return policy
   }
 
-  private async isTaskCoordinator(actor: TeamToolActorContext, teamGroupId: string): Promise<boolean> {
-    if (actor.taskId === undefined || this.deps.tasks === undefined) return false
-    const task = await this.deps.tasks.get(actor.taskId)
-    return task?.teamGroupId === teamGroupId && coordinatorOfTask(task) === actor.agentId
-  }
-
-  private async coordinatorFor(teamGroupId: string, taskId: string | undefined): Promise<string | undefined> {
-    if (taskId !== undefined && this.deps.tasks !== undefined) {
-      const task = await this.deps.tasks.get(taskId)
-      if (task?.teamGroupId === teamGroupId) {
-        const coordinator = coordinatorOfTask(task)
-        if (coordinator !== undefined) return coordinator
-      }
-    }
-    if (this.deps.teamLeadGrants !== undefined) {
-      return (await this.deps.teamLeadGrants.activeTeamLead(teamGroupId))?.leaderAgentId
-    }
-    return undefined
+  private async assertCoordinatorPermission(teamGroupId: string, permission: TeamLeadPermission): Promise<void> {
+    await this.requireCoordinatorPolicy(teamGroupId, permission)
   }
 
   private async resolveTeamId(actor: TeamToolActorContext, requested: string | undefined): Promise<string> {
@@ -1001,8 +1021,7 @@ export class TeamToolService {
       const target = await this.deps.getAgent(recipient.agentId)
       if (target === undefined || !target.enabled) throw new TopicManagementError('conflict', `recipient agent is unavailable: ${recipient.agentId}`)
       if (membership.actorRole === 'worker') {
-        const coordinator = await this.coordinatorFor(membership.group.id, undefined)
-        if (coordinator !== target.id) {
+        if (membership.coordinatorAgentId !== target.id) {
           throw new TopicManagementError('conflict', 'worker-to-worker coordination is not allowed')
         }
       }

@@ -152,6 +152,7 @@
 
 > 规划：`docs/20261209-规划-真正FlatTeam与动态Agent管理.md`
 > 原则：每个 Slice 先实现最小闭环，再补 UI/E2E；旧 `agentRole` 兼容读取，不一次性删除。
+> 2026-12-16 更新：Team Coordinator 身份权威统一为 `AgentGroup.coordinatorAgentId`；Task 级 `coordinatorAgentId` 仅作审计，不再授权。见 `docs/20261216-任务-AgentRole收敛与Team协调权限统一.md`。
 
 | ID | 任务 | 依赖 | 状态 | 验收 |
 |---|---|---|---|---|
@@ -194,6 +195,25 @@
 | FT5.5 | per-Agent queue/concurrency E2E | Slice 3 | [~] | queue/coordinator/server tests；跨进程/真实 Docker 待验 |
 | FT5.6 | 模型控制 E2E（PWA/CLI/Gateway） | Slice 4 | [~] | service/server/Gateway/PWA type tests；真实 provider 待验 |
 | FT5.7 | release notes 与兼容矩阵 | 全部 | [x] | `docs/FLAT-TEAM-COMPATIBILITY.md` 与迁移/回滚边界 |
+
+## M10 人机小团队后续阶段
+
+> 规划：`docs/20261216-规划-人机小团队后续阶段与发布边界.md`
+> 前提：第一阶段 AgentRole/Team Coordinator 收敛已完成（`0.8.28-dev.1` / core `0.4.25-dev.1`）。
+
+| ID | 任务 | 依赖 | 状态 | 验收 |
+|---|---|---|---|---|
+| MX1.1 | TaskRunner 强制注入 `taskId/topicId/agentSessionId` 元数据（审核 4.1 P0） | — | [ ] | Team MCP actor context 三字段完整；子任务树字段正确 |
+| MX1.2 | TaskWorker→Runtime→Team MCP→Task report 集成测试 | MX1.1 | [ ] | 子任务 parent/root/coordinator/session 与报告投递断言通过 |
+| MX2.1 | Coordinator-first 审批路由与 Owner 强制升级 | MX1.1 | [ ] | grant 范围外/critical/task_execution 强制进 Owner 队列 |
+| MX2.2 | Owner Digest、分页/筛选、审批卡片与命令兜底 | MX2.1 | [ ] | 摘要→同意查看→勾选批准/拒绝；TTL 到期 fail-closed |
+| MX3.1 | 统一 Agent 状态模型与全局 Fleet 视图 | — | [ ] | Task turn / mailbox turn / queue / lease 统一可见 |
+| MX3.2 | 统一取消、pause、sandbox stop 结算与 lease 自动恢复 | MX3.1 | [ ] | 取消幂等、终态不可覆盖、stop 后任务转 interrupted/needs_attention |
+| MX4.1 | Capability profile 与 sidecar `/v1/capabilities` 握手取交集（审核 4.3） | — | [ ] | 握手失败 degraded 且禁止 Coordinator 路由/Grant |
+| MX4.2 | TaskWorker 与宿主 OpenCode 凭据解耦（审核 4.5） | — | [ ] | 纯沙箱部署无宿主机 OpenCode 也可执行任务 |
+| MX4.3 | User escalation 频道回写或显式非目标（审核 4.6） | MX1.1 | [ ] | 持久任务/回写或明确 waiting/expired 展示 |
+| MX4.4 | 安全加固：mount denylist、Companion nonce、审批 payload 脱敏 | — | [ ] | 负例测试与安全审查通过 |
+| MX4.5 | notices/CI 可复现性与 nightly real-Docker E2E | — | [ ] | ci/nightly 绿灯；dev→stable 晋级清单明确 |
 
 ## 当前执行记录
 
@@ -411,3 +431,5 @@
 - 2026-12-09：M9 分支完成一次非发布 core bundle 构建 smoke：输出到 `/tmp/she-flat-team-core-bundle`，control-plane/broker 均启动健康检查通过，tar.gz SHA-256 `2494be5697098e7b7cc006c54e3a91804aa7d448103bcc3170c0b5d2f29ec312`。未写入 artifacts、未发布。
 - 2026-12-09：将 Qwen Code 0 接入 PWA：Companion recipe 新增 `qwen-code-0`（opencode/dsh/dsh-web 之后），绑定 `she-qwen-code0-worker:0.1.0`、runtime kind `qwen-code-0`、HTTP port 4102、`/v1/health`、`she-qwen-code0-start`，并补齐 runtime-worker 镜像构建、sidecar/launcher 打包、`she.agent.*` 标签与 PWA 预装模式。修复 `qwen-code-0` 未复用 Qwen model-proxy config writer 以及 egress-proxy 未按 managed host-credential 分类的问题。真实 Docker E2E：Qwen Code 0 prompt、Team MCP、cancel、sidecar restart/resume 全部通过；Vitest 102 files / 515 tests。发布 companion `0.8.13-dev.1` / core `0.4.10-dev.1`。
 - 2026-12-09：修复 Qwen Code 0 sandbox 在 rootless Docker 下 `Qwen Code 0 sidecar is unavailable: fetch failed`。根因是 runtime-worker 镜像使用 UID 1000 `agent`，而 broker 持久 home bind mount 在 rootless 容器内显示为 root-owned，Qwen daemon 无法读取 `/home/agent/.qwen/settings.json`，启动脚本等待健康超时后退出。worker 镜像改为与通用预装镜像一致的容器内 root（仍保留 read-only rootfs、cap-drop、no-new-privileges），并新增 Dockerfile 回归断言。真实 Docker 验证空/宿主 home 挂载下 sidecar `/v1/health` 可达。发布 companion `0.8.13-dev.2` / core `0.4.10-dev.2`。
+
+- 2026-12-16：完成第一阶段 AgentRole 收敛与 Team 协调权限统一：新增 `AgentGroup.coordinatorAgentId`（SQLite v25）、Team Coordinator 显式切换/清除/自动首任与活跃委派任务阻断；统一 `CoordinationService` / `TeamToolService` / Federation / backup / Gateway 命令视图的 Coordinator 解析；Task 级 coordinator 不再作为授权来源；执行 LeadGrant permission/depth/fanout；Worker prompt context 最小化；PWA 移除 Sandbox `agentRole` 表单并改用 Coordinator API。新增任务单 `docs/20261216-任务-AgentRole收敛与Team协调权限统一.md`。`pnpm typecheck`、`pnpm test`（182 files / 897 tests）、`pnpm pwa:build` 通过。审核 4.1 P0 等执行链路/安全项与审批流仍待后续阶段。

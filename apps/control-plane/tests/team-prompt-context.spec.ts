@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentGroup, AgentGroupMember } from '@she/core'
+import type { AgentInstanceView } from '@she/protocol'
+import { buildTaskTeamPromptContext } from '../src/team-prompt-context.js'
+
+function agent(id: string, capability: 'coordinator' | 'worker' | 'degraded', legacyRole?: AgentInstanceView['agentRole']): AgentInstanceView {
+  return {
+    id,
+    displayName: `Display ${id}`,
+    kind: 'opencode',
+    adapterId: 'opencode',
+    runtime: 'sandbox',
+    health: 'healthy',
+    enabled: true,
+    ...(legacyRole === undefined ? {} : { agentRole: legacyRole }),
+    capabilities: ['agent.prompt'],
+    capabilityProfile: capability === 'degraded'
+      ? { canExecute: true, canBeEntry: true, canCoordinate: false, teamTools: 'readonly', teamToolsPolicy: 'worker', source: 'probe' }
+      : {
+          canExecute: true,
+          canBeEntry: true,
+          canCoordinate: capability === 'coordinator',
+          teamTools: capability === 'coordinator' ? 'full' : 'readonly',
+          teamToolsPolicy: capability === 'coordinator' ? 'coordinator' : 'worker',
+          source: 'probe',
+        },
+  }
+}
+
+async function buildFor(actorId: string, coordinatorId: string | undefined): Promise<string | undefined> {
+  const agents = new Map([
+    ['coord', agent('coord', 'coordinator', 'secretary')],
+    // Coordinator-capable but not the current Coordinator, with legacy role
+    // metadata that would previously have leaked into authorization.
+    ['worker-capable', agent('worker-capable', 'coordinator', 'worker')],
+    ['worker', agent('worker', 'worker', 'worker')],
+  ])
+  const group: AgentGroup = {
+    id: 'team-a',
+    schema: 1,
+    name: 'Team A',
+    kind: 'team',
+    scope: { kind: 'owner' },
+    visibility: 'private',
+    capabilities: [],
+    enabled: true,
+    ...(coordinatorId === undefined ? {} : { coordinatorAgentId: coordinatorId }),
+    createdBy: 'owner',
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  const members: AgentGroupMember[] = [...agents.keys()].map((agentId, index) => ({
+    groupId: 'team-a',
+    agentId,
+    enabled: true,
+    addedBy: 'owner',
+    addedAt: index + 1,
+  }))
+  return await buildTaskTeamPromptContext({ taskId: 'task-1', actorAgentId: actorId }, {
+    listGroupsForAgent: async () => [group],
+    listMembers: async () => members,
+    getAgent: async agentId => agents.get(agentId),
+  })
+}
+
+describe('task Team prompt context', () => {
+  it('gives the current Coordinator the full member list', async () => {
+    const context = await buildFor('coord', 'coord')
+    expect(context).toContain('Members (Coordinator-only visibility)')
+    expect(context).toContain('Display coord | coord | coordinator')
+    expect(context).toContain('Display worker-capable | worker-capable | worker')
+    expect(context).toContain('Display worker | worker | worker')
+  })
+
+  it('gives a Worker only its own identity and the current Coordinator', async () => {
+    const context = await buildFor('worker', 'coord')
+    expect(context).toContain('You are: Display worker | worker | worker')
+    expect(context).toContain('Current Coordinator: Display coord | coord')
+    expect(context).not.toContain('worker-capable')
+    expect(context).not.toContain('Members (Coordinator-only visibility)')
+    expect(context).not.toContain('model ')
+  })
+
+  it('treats a coordinator-capable non-active member as a Worker for context', async () => {
+    const context = await buildFor('worker-capable', 'coord')
+    expect(context).toContain('You are: Display worker-capable | worker-capable | worker')
+    expect(context).not.toContain('Members (Coordinator-only visibility)')
+    expect(context).not.toContain('Display worker |')
+  })
+
+  it('does not expose the member list when the Coordinator capability is degraded', async () => {
+    const agents = new Map<string, AgentInstanceView>([
+      ['coord', agent('coord', 'degraded', 'secretary')],
+      ['worker', agent('worker', 'worker', 'worker')],
+    ])
+    const group: AgentGroup = {
+      id: 'team-a', schema: 1, name: 'Team A', kind: 'team', scope: { kind: 'owner' },
+      visibility: 'private', capabilities: [], enabled: true, coordinatorAgentId: 'coord',
+      createdBy: 'owner', createdAt: 1, updatedAt: 1,
+    }
+    const members: AgentGroupMember[] = [
+      { groupId: 'team-a', agentId: 'coord', enabled: true, addedBy: 'owner', addedAt: 1 },
+      { groupId: 'team-a', agentId: 'worker', enabled: true, addedBy: 'owner', addedAt: 2 },
+    ]
+    const context = await buildTaskTeamPromptContext({ taskId: 'task-1', actorAgentId: 'coord' }, {
+      listGroupsForAgent: async () => [group],
+      listMembers: async () => members,
+      getAgent: async agentId => agents.get(agentId),
+    })
+    expect(context).not.toContain('Members (Coordinator-only visibility)')
+    expect(context).toContain('Current Coordinator: Display coord | coord')
+  })
+})

@@ -1,6 +1,6 @@
 /** Resolve owner/user gateway principals from connector + platform actor identity. */
 
-import { hasEffectiveCoordinatorCapability, type AgentInstanceView, type ConnectorInstanceView } from '@she/protocol'
+import { isAgentWorkerOnly, type AgentInstanceView, type ConnectorInstanceView } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
 import type { UserAgentGrantService } from './user-agent-grant-service.js'
 
@@ -100,17 +100,11 @@ export class GatewayPrincipalResolver {
     if (agent === undefined || !agent.enabled) {
       throw new TopicManagementError('conflict', `user-bound Agent is unavailable: ${agentId}`)
     }
-    if (agent.capabilityProfile !== undefined) {
-      if (!agent.capabilityProfile.canBeEntry) {
-        throw new TopicManagementError('conflict', `user-bound Agent is not entry-capable: ${agentId}`)
-      }
-      if (hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
-        throw new TopicManagementError('conflict', `user-bound Agent has coordinator capability: ${agentId}`)
-      }
-      return
+    if (agent.capabilityProfile !== undefined && !agent.capabilityProfile.canBeEntry) {
+      throw new TopicManagementError('conflict', `user-bound Agent is not entry-capable: ${agentId}`)
     }
-    if (agent.agentRole !== undefined && agent.agentRole !== 'worker') {
-      throw new TopicManagementError('conflict', `user-bound Agent must be a Worker Agent: ${agentId}`)
+    if (!isAgentWorkerOnly(agent)) {
+      throw new TopicManagementError('conflict', `user-bound Agent has coordinator capability: ${agentId}`)
     }
   }
 }

@@ -1,7 +1,7 @@
 /** Connector-scoped Agent binding resolution for gateway.v1 inbound events. */
 
 import { TopicManagementError } from '@she/control'
-import type { AgentInstanceView, ConnectorInstanceView, ConnectorRegistryView } from '@she/protocol'
+import { isAgentEntryCapable, type AgentInstanceView, type ConnectorInstanceView, type ConnectorRegistryView } from '@she/protocol'
 
 export interface ConnectorAgentRoute {
   readonly agentId: string
@@ -40,14 +40,8 @@ export async function resolveConnectorAgentRoute(
   const agent = await getAgent(agentId)
   if (agent === undefined) throw new TopicManagementError('not_found', `connector ${id} is bound to an unknown Agent: ${agentId}。请重新绑定一个已注册的 sandbox Agent。`)
   if (!agent.enabled) throw new TopicManagementError('conflict', `connector ${id} is bound to an unavailable Agent: ${agentId}。请检查 sandbox/Agent 健康状态后再试。`)
-  // Capability profile is authoritative once present. The old secretary-role
-  // gate remains as a compatibility fallback for unprofiled/legacy Agents.
-  if (agent.capabilityProfile !== undefined) {
-    if (!agent.capabilityProfile.canBeEntry) {
-      throw new TopicManagementError('conflict', `connector ${id} target Agent cannot be a conversation entry: ${agentId}`)
-    }
-  } else if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
-    throw new TopicManagementError('conflict', `connector ${id} must be bound to a Secretary Agent, not ${agent.agentRole}: ${agentId}`)
+  if (!isAgentEntryCapable(agent)) {
+    throw new TopicManagementError('conflict', `connector ${id} target Agent cannot be a conversation entry: ${agentId}`)
   }
   return {
     agentId,

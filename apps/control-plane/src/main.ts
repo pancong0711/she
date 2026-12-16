@@ -35,7 +35,7 @@ import {
   workTaskView,
 } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import { hasEffectiveCoordinatorCapability, type AgentModelRef, type AgentRuntimeStatus, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
+import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
 import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
@@ -76,6 +76,7 @@ import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { createGroupBackupRuntime } from './group-backup-runtime.js'
 import { WorkTaskExecutionService } from './work-task-execution-service.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
+import { buildTaskTeamPromptContext } from './team-prompt-context.js'
 import { DeferredCommunicationWorker } from './deferred-communication-worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
@@ -671,6 +672,15 @@ async function main(): Promise<void> {
     events: store.events,
     defaultConcurrency: config.agentDefaultConcurrency,
   })
+  const teamLeadGrantService = new TeamLeadGrantService({
+    grants: store.teamLeadGrants,
+    groups: store.agentGroups,
+    tasks: store.tasks,
+    getAgent: agentId => agentRuntime.get(agentId),
+    clock,
+    ids,
+    events: store.events,
+  })
   const coordinationService = new CoordinationService({
     clock,
     ids,
@@ -679,6 +689,7 @@ async function main(): Promise<void> {
     communications: store.communications,
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
+    resolveCoordinator: groupId => teamLeadGrantService.coordinatorAgentId(groupId),
   })
   const workerDataLifecycle = new WorkerDataLifecycleService({
     clock,
@@ -856,6 +867,7 @@ async function main(): Promise<void> {
     listTasks: () => store.tasks.listAll(),
     getAgent: agentId => agentRuntime.get(agentId),
     listSandboxes: () => brokerClient.list(),
+    resolveCoordinator: groupId => teamLeadGrantService.coordinatorAgentId(groupId),
     groupExists: groupId => store.agentGroups.get(groupId).then(group => group !== undefined),
     resolveRestoreActor: request => {
       const principal = currentApprovalPrincipal(request)
@@ -920,15 +932,6 @@ async function main(): Promise<void> {
     routes: store.conversationRoutes,
     topics: store.topics,
     sessions: store.agentSessions,
-    getAgent: agentId => agentRuntime.get(agentId),
-    clock,
-    ids,
-    events: store.events,
-  })
-  const teamLeadGrantService = new TeamLeadGrantService({
-    grants: store.teamLeadGrants,
-    groups: store.agentGroups,
-    tasks: store.tasks,
     getAgent: agentId => agentRuntime.get(agentId),
     clock,
     ids,
@@ -1011,7 +1014,7 @@ async function main(): Promise<void> {
       if (!agent.capabilityProfile.canBeEntry) {
         throw new TopicManagementError('conflict', `conversation entry Agent is no longer entry-capable: ${agentId}`)
       }
-      if (access.kind === 'owner' && entryRoute?.mode === 'team-coordinator' && !hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
+      if (access.kind === 'owner' && entryRoute?.mode === 'team-coordinator' && !isAgentCoordinatorCapable(agent)) {
         throw new TopicManagementError('conflict', `conversation entry Agent is no longer coordinator-capable: ${agentId}`)
       }
     }
@@ -1050,23 +1053,15 @@ async function main(): Promise<void> {
       if (!agent.enabled) {
         throw new TopicManagementError('conflict', `connector ${connector.id} references an unavailable Agent: ${agentId}。请检查 sandbox/Agent 健康状态。`)
       }
-      if (agent.capabilityProfile !== undefined) {
-        if (!agent.capabilityProfile.canBeEntry) {
-          throw new TopicManagementError('conflict', `connector ${connector.id} target Agent cannot be a conversation entry: ${agentId}`)
-        }
-        if (connector.accessRole === 'user' && hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
-          throw new TopicManagementError('conflict', `user connector ${connector.id} requires a Worker Agent that cannot coordinate or delegate: ${agentId}`)
-        }
-      } else if (connector.accessRole === 'owner') {
-        // Owner connector selects the bot entry Agent only. Coordination authority
-        // is a TeamLeadGrant concern and is configured on the Teams page.
-      } else if (connector.accessRole === 'user') {
-        if (agent.agentRole !== undefined && agent.agentRole !== 'worker') {
-          throw new TopicManagementError('conflict', `user connector ${connector.id} must bind a Worker Agent, not ${agent.agentRole}: ${agentId}`)
-        }
-      } else if (agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
-        throw new TopicManagementError('conflict', `legacy connector ${connector.id} must bind a Secretary Agent, not ${agent.agentRole}: ${agentId}`)
+      if (!isAgentEntryCapable(agent)) {
+        throw new TopicManagementError('conflict', `connector ${connector.id} target Agent cannot be a conversation entry: ${agentId}`)
       }
+      if (connector.accessRole === 'user' && !isAgentWorkerOnly(agent)) {
+        throw new TopicManagementError('conflict', `user connector ${connector.id} requires a Worker Agent that cannot coordinate or delegate: ${agentId}`)
+      }
+      // Owner connectors only choose the bot entry Agent. Team coordination
+      // authority lives on AgentGroup.coordinatorAgentId and is configured on
+      // the Teams page, never inferred from a connector binding.
       if (!agent.capabilities.includes('agent.prompt')) {
         throw new TopicManagementError('conflict', `connector ${connector.id} default Agent lacks agent.prompt: ${agentId}`)
       }
@@ -1129,12 +1124,16 @@ async function main(): Promise<void> {
     const result: GatewayTeamAgentGroupView[] = []
     for (const group of groups) {
       const memberships = await store.agentGroups.listMembers(group.id)
+      const coordinatorAgentId = await teamLeadGrantService.coordinatorAgentId(group.id)
       const members = await Promise.all(memberships.map(async membership => {
         const agent = await agentRuntime.get(membership.agentId)
+        const role = coordinatorAgentId === membership.agentId && agent !== undefined && isAgentCoordinatorCapable(agent)
+          ? 'coordinator'
+          : 'worker'
         return {
           agentId: membership.agentId,
           displayName: agent?.displayName ?? membership.agentId,
-          ...(agent?.agentRole === undefined ? {} : { role: agent.agentRole }),
+          role,
           enabled: membership.enabled && agent?.enabled === true,
           ...(agent?.model === undefined ? {} : { model: agent.model }),
         }
@@ -1144,7 +1143,7 @@ async function main(): Promise<void> {
         name: group.name,
         ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
         members: members.sort((left, right) =>
-          (left.role === 'secretary' ? 0 : 1) - (right.role === 'secretary' ? 0 : 1)
+          (left.role === 'coordinator' ? 0 : 1) - (right.role === 'coordinator' ? 0 : 1)
           || left.displayName.localeCompare(right.displayName)),
       })
     }
@@ -1288,34 +1287,15 @@ async function main(): Promise<void> {
     },
   }
   async function promptContextForTask(task: import('@she/core').Task, agentId: string): Promise<string | undefined> {
-    const groups = (await store.agentGroups.listGroupsForAgent(task.agentId ?? agentId))
-      .filter(group => group.kind === 'team' && group.enabled)
-      .sort((left, right) => left.name.localeCompare(right.name))
-    if (groups.length === 0) return undefined
-    const lines = [
-      '[SHE host Team context]',
-      'This TeamGroup membership comes from the SHE control plane and is authoritative.',
-    ]
-    for (const group of groups) {
-      lines.push('', `TeamGroup: ${group.name} (${group.id})${group.topicId === undefined ? '' : ` · topic ${group.topicId}`}`)
-      const memberships = await store.agentGroups.listMembers(group.id)
-      if (memberships.length === 0) {
-        lines.push('- no members')
-        continue
-      }
-      for (const membership of memberships) {
-        const agent = await agentRuntime.get(membership.agentId)
-        const role = agent?.agentRole === undefined ? 'agent' : agent.agentRole
-        const model = agent?.model === undefined
-          ? 'model not configured'
-          : `model ${agent.model.providerId}/${agent.model.modelId}${agent.model.effort === undefined ? '' : ` · effort ${agent.model.effort}`}`
-        lines.push(`- ${agent?.displayName ?? membership.agentId} | ${membership.agentId} | ${role} | ${model} | ${membership.enabled && agent?.enabled === true ? 'enabled' : 'disabled'}`)
-      }
-    }
-    lines.push('', 'Use this context when asked who is in the group. Team messaging, delegation and approvals still require the available team_* MCP tools and their normal permissions.')
-    lines.push(`Current task: ${task.id}`)
-    lines.push('[/SHE host Team context]')
-    return lines.join('\n')
+    return await buildTaskTeamPromptContext({
+      taskId: task.id,
+      actorAgentId: task.agentId ?? agentId,
+    }, {
+      listGroupsForAgent: agent => store.agentGroups.listGroupsForAgent(agent),
+      listMembers: groupId => store.agentGroups.listMembers(groupId),
+      getAgent: agentId => agentRuntime.get(agentId),
+      resolveCoordinator: groupId => teamLeadGrantService.coordinatorAgentId(groupId),
+    })
   }
   const modelContextForCommand = async (command: import('@she/protocol').GatewayCommandInvocation) => {
     const bound = await resolveBoundConnectorRoute(command)
@@ -1438,10 +1418,7 @@ async function main(): Promise<void> {
         const agents = await agentRuntime.list()
         const result: Array<{ agentId: string; displayName: string; canCoordinate: boolean }> = []
         for (const agent of agents) {
-          const entryCapable = agent.capabilityProfile !== undefined
-            ? agent.capabilityProfile.canBeEntry
-            : agent.agentRole === undefined || agent.agentRole === 'secretary'
-          if (!agent.enabled || !entryCapable) continue
+          if (!agent.enabled || !isAgentEntryCapable(agent)) continue
           if (await userAgentGrantService.isAgentExclusive(agent.id, connectorId)) continue
           result.push({
             agentId: agent.id,
@@ -1458,23 +1435,18 @@ async function main(): Promise<void> {
         if (access.kind !== 'owner') throw new TopicManagementError('forbidden', 'only owner can select a target Agent')
         const agent = await agentRuntime.get(agentId)
         if (agent === undefined || !agent.enabled) throw new TopicManagementError('not_found', `agent not found or unavailable: ${agentId}`)
-        if (agent.capabilityProfile !== undefined && !agent.capabilityProfile.canBeEntry) {
+        if (!isAgentEntryCapable(agent)) {
           throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
-        }
-        if (agent.capabilityProfile === undefined
-          && agent.agentRole !== undefined
-          && agent.agentRole !== 'secretary') {
-          throw new TopicManagementError('conflict', `legacy agent is not entry-capable: ${agentId}`)
         }
         if (await userAgentGrantService.isAgentExclusive(agentId, connectorId)) {
           throw new TopicManagementError('conflict', `agent is exclusively bound to a user: ${agentId}`)
         }
         const connector = connectorRegistry.connectors.find(item => item.id === connectorId)
         const teamGroupId = connector?.groupId?.trim() ?? ''
-        const activeCoordinator = teamGroupId === ''
+        const activeCoordinatorAgentId = teamGroupId === ''
           ? undefined
-          : await teamLeadGrantService.activeTeamLead(teamGroupId)
-        const mode = activeCoordinator?.leaderAgentId === agentId && hasEffectiveCoordinatorCapability(agent.capabilityProfile)
+          : await teamLeadGrantService.coordinatorAgentId(teamGroupId)
+        const mode = activeCoordinatorAgentId === agentId && isAgentCoordinatorCapable(agent)
           ? 'team-coordinator'
           : 'direct'
         const route = await conversationEntryRouteService.upsert({
@@ -1896,8 +1868,8 @@ async function main(): Promise<void> {
       if (groupId === '') {
         throw new TopicManagementError('conflict', 'connector is not bound to a TeamGroup; team-coordinator route requires an active Team Coordinator')
       }
-      const coordinator = await teamLeadGrantService.activeTeamLead(groupId)
-      if (coordinator?.leaderAgentId !== agentId) {
+      const coordinatorAgentId = await teamLeadGrantService.coordinatorAgentId(groupId)
+      if (coordinatorAgentId !== agentId) {
         throw new TopicManagementError('conflict', `team-coordinator route must target the active Team Coordinator for ${groupId}`)
       }
     },
@@ -2114,8 +2086,35 @@ async function main(): Promise<void> {
     listAudit: (groupId: string, limit: number) => agentGroupService.listAudit(groupId, limit),
     authorizationSummary: (groupId: string) => teamAuthorizationQueryService.get(groupId),
     listMembers: (groupId: string) => agentGroupService.listMembers(groupId),
-    addMember: (groupId: string, input: Parameters<AgentGroupService['addMember']>[1]) => agentGroupService.addMember(groupId, input, localActorId),
-    removeMember: (groupId: string, agentId: string) => agentGroupService.removeMember(groupId, agentId, localActorId),
+    addMember: async (groupId: string, input: Parameters<AgentGroupService['addMember']>[1]) => {
+      const member = await agentGroupService.addMember(groupId, input, localActorId)
+      // First coordinator-capable member becomes the default Coordinator.
+      await teamLeadGrantService.autoAssignCoordinator(groupId, localActorId)
+      return member
+    },
+    removeMember: async (groupId: string, agentId: string) => {
+      const group = await store.agentGroups.get(groupId)
+      if (group?.kind === 'team' && await teamLeadGrantService.coordinatorAgentId(groupId) === agentId) {
+        // Reject before mutation when an active delegated tree still depends
+        // on the outgoing Coordinator.
+        const activeChild = (await store.tasks.listAll()).find(task =>
+          task.teamGroupId === groupId
+          && task.parentTaskId !== undefined
+          && (task.status === 'queued' || task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running'))
+        if (activeChild !== undefined) {
+          throw new TopicManagementError(
+            'conflict',
+            `team ${groupId} has active delegated task ${activeChild.id}; finish or cancel it before removing coordinator ${agentId}`,
+          )
+        }
+      }
+      const removed = await agentGroupService.removeMember(groupId, agentId, localActorId)
+      if (removed) await teamLeadGrantService.reconcileCoordinator(groupId, localActorId)
+      return removed
+    },
+    setCoordinator: (groupId: string, input: import('@she/protocol').SetAgentGroupCoordinatorRequest) =>
+      teamLeadGrantService.setTeamCoordinator(groupId, input.agentId, localActorId),
+    clearCoordinator: (groupId: string) => teamLeadGrantService.clearTeamCoordinator(groupId, localActorId),
     listWorkerGrants: (groupId?: string) => agentGroupService.listWorkerGrants(groupId),
     createWorkerGrant: (input: Parameters<AgentGroupService['createWorkerGrant']>[0]) => agentGroupService.createWorkerGrant(input, localActorId),
     updateWorkerGrant: (grantId: string, input: Parameters<AgentGroupService['updateWorkerGrant']>[1]) => agentGroupService.updateWorkerGrant(grantId, input),

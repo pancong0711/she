@@ -235,11 +235,14 @@ export interface AgentCapabilityProfileView {
  * Effective coordination gate shared by control-plane and PWA. A deployment
  * policy of `coordinator` is only intent; runtimes without host-mediated Team
  * MCP can still have `teamTools=none` and `canCoordinate=false`.
+ *
+ * Both facts are required: a runtime that only exposes a partial tool surface
+ * must never be treated as eligible merely because one flag happens to be true.
  */
 export function hasEffectiveCoordinatorCapability(
   profile: Pick<AgentCapabilityProfileView, 'canCoordinate' | 'teamTools'> | undefined,
 ): boolean {
-  return profile !== undefined && (profile.canCoordinate || profile.teamTools === 'full')
+  return profile !== undefined && profile.canCoordinate && profile.teamTools === 'full'
 }
 
 export interface AgentInstanceView {
@@ -254,7 +257,11 @@ export interface AgentInstanceView {
   readonly health: AgentRuntimeHealthView
   /** Effective routing state. False can mean user-disabled or unhealthy. */
   readonly enabled: boolean
-  /** SHE-level role; absent for legacy host/sandbox registrations. */
+  /**
+   * @deprecated Legacy registration metadata only. Never used for new role or
+   * permission decisions; Team membership role is derived from the Team's
+   * unique `coordinatorAgentId` and this Agent's effective capability profile.
+   */
   readonly agentRole?: 'secretary' | 'worker' | 'custom'
   /** True only when the user explicitly disabled this Agent registration. */
   readonly disabledByUser?: boolean
@@ -543,6 +550,8 @@ export interface AgentGroupView {
   readonly enabled: boolean
   /** Optional Topic context for TeamGroup coordination. */
   readonly topicId?: string
+  /** TeamGroup only: the single current Coordinator. Identity lives here, not in TeamLeadGrant. */
+  readonly coordinatorAgentId?: string
   /** Present for worker groups; ignored for secretary groups. */
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicyView
   /** Data retention policy for worker groups. */
@@ -554,6 +563,51 @@ export interface AgentGroupView {
   readonly createdBy: string
   readonly createdAt: number
   readonly updatedAt: number
+}
+
+/**
+ * Compatibility helper for old Agent views that predate capability profiles.
+ * New runtime views always carry `capabilityProfile`; the legacy `agentRole`
+ * branch exists only so existing on-disk registrations keep working during
+ * migration.
+ */
+export function isAgentCoordinatorCapable(
+  agent: Pick<AgentInstanceView, 'capabilityProfile' | 'agentRole'>,
+): boolean {
+  if (agent.capabilityProfile !== undefined) return hasEffectiveCoordinatorCapability(agent.capabilityProfile)
+  return agent.agentRole === undefined || agent.agentRole === 'secretary'
+}
+
+/**
+ * Compatibility helper for User Connector / Direct Worker binding checks.
+ * With a capability profile this is purely capability-derived; without one it
+ * falls back to legacy registration metadata.
+ */
+export function isAgentWorkerOnly(
+  agent: Pick<AgentInstanceView, 'capabilityProfile' | 'agentRole'>,
+): boolean {
+  if (agent.capabilityProfile !== undefined) return !hasEffectiveCoordinatorCapability(agent.capabilityProfile)
+  return agent.agentRole === undefined || agent.agentRole === 'worker'
+}
+
+/** Entry-capability gate shared by Connector and Conversation Entry Route checks. */
+export function isAgentEntryCapable(
+  agent: Pick<AgentInstanceView, 'capabilityProfile' | 'agentRole'>,
+): boolean {
+  if (agent.capabilityProfile !== undefined) return agent.capabilityProfile.canBeEntry
+  // Legacy unprofiled registrations used secretary/undefined as entry-capable.
+  return agent.agentRole === undefined || agent.agentRole === 'secretary'
+}
+
+/** Set or switch the unique Coordinator of one TeamGroup. */
+export interface SetAgentGroupCoordinatorRequest {
+  readonly agentId: string
+}
+
+/** Result of setting/clearing a TeamGroup's unique Coordinator. */
+export interface TeamCoordinatorView {
+  readonly teamGroupId: string
+  readonly coordinatorAgentId?: string
 }
 
 /** Immutable management audit item for one AgentGroup. */

@@ -14,8 +14,9 @@ import type {
   TeamFederationLinkRepository,
 } from '@she/core'
 import { TopicManagementError } from '@she/control'
-import type {
-  AgentInstanceView,
+import {
+  isAgentCoordinatorCapable,
+  type AgentInstanceView,
   CommunicationMessageView,
   CreateTeamFederationLinkRequest,
   SendFederatedCoordinationRequest,
@@ -23,7 +24,7 @@ import type {
   TeamFederationKindView,
   TeamFederationLinkView,
   TeamFederationPeerView,
-  UpdateTeamFederationLinkRequest,
+  type UpdateTeamFederationLinkRequest,
 } from '@she/protocol'
 import { communicationView } from './communication-view.js'
 import { DEFAULT_DEFERRED_MESSAGE_TTL_MS } from './deferred-delivery.js'
@@ -44,6 +45,7 @@ export interface FederationServiceDeps {
   readonly communications: CommunicationRepository
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  /** @deprecated Coordinator identity now comes from AgentGroup.coordinatorAgentId. */
   readonly teamLeadGrants?: TeamLeadGrantService
   readonly deferredTtlMs?: number
 }
@@ -289,18 +291,29 @@ export class FederationService {
     const group = await this.requireTeam(teamId, 'teamId')
     const members = (await this.deps.groups.listMembers(teamId)).filter(member => member.enabled)
     if (!members.some(member => member.agentId === agentId)) throw new TopicManagementError('conflict', `agent is not a member of team group ${teamId}`)
-    await this.requireAgent(agentId)
-    const lead = await this.deps.teamLeadGrants?.activeTeamLead(teamId)
-    return { group, members, role: lead?.leaderAgentId === agentId ? 'secretary' : 'worker' }
+    const agent = await this.requireAgent(agentId)
+    const coordinatorAgentId = await this.coordinatorOf(teamId, group)
+    return {
+      group,
+      members,
+      role: coordinatorAgentId === agentId && isAgentCoordinatorCapable(agent) ? 'secretary' : 'worker',
+    }
+  }
+
+  private async coordinatorOf(teamId: string, group: AgentGroup): Promise<string | undefined> {
+    return this.deps.teamLeadGrants === undefined
+      ? group.coordinatorAgentId
+      : await this.deps.teamLeadGrants.coordinatorAgentId(teamId)
   }
 
   private async secretaryOf(teamId: string): Promise<AgentInstanceView | undefined> {
-    const grant = await this.deps.teamLeadGrants?.activeTeamLead(teamId)
-    if (grant === undefined) return undefined
+    const group = await this.requireTeam(teamId, 'teamId')
+    const coordinatorAgentId = await this.coordinatorOf(teamId, group)
+    if (coordinatorAgentId === undefined) return undefined
     const members = (await this.deps.groups.listMembers(teamId)).filter(member => member.enabled)
-    if (!members.some(member => member.agentId === grant.leaderAgentId)) return undefined
-    const agent = await this.deps.getAgent(grant.leaderAgentId)
-    return agent?.enabled === true ? agent : undefined
+    if (!members.some(member => member.agentId === coordinatorAgentId)) return undefined
+    const agent = await this.deps.getAgent(coordinatorAgentId)
+    return agent?.enabled === true && isAgentCoordinatorCapable(agent) ? agent : undefined
   }
 
   private async appendLinkEvent(link: TeamFederationLink, type: 'team_federation.changed' | 'team_federation.revoked', actorId: string): Promise<void> {

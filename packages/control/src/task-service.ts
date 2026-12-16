@@ -208,10 +208,10 @@ export class TaskService {
       || parentTask?.rootTaskId
       || parentTask?.id
       || taskId
+    // coordinatorAgentId is audit/ownership metadata only. A root task must
+    // not implicitly turn its executing Agent into a Team Coordinator.
     const resolvedCoordinatorAgentId = input.coordinatorAgentId?.trim()
       || parentTask?.coordinatorAgentId
-      || parentTask?.agentId
-      || resolvedAgentId
     const resolvedLaneKey = input.laneKey?.trim() || resolveTaskLane(topic, {
       taskId,
       ...(resolvedAgentId === undefined || resolvedAgentId === '' ? {} : { agentId: resolvedAgentId }),

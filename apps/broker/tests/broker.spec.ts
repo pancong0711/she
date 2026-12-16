@@ -1244,6 +1244,11 @@ describe('sandbox broker service', () => {
       endpoint: 'http://127.0.0.1:49152', state: 'running',
     })
     expect(docker.containers.get('she-sbx-agent')?.publishedPorts).toEqual([4096])
+    const defaulted = await service.create(sandboxSpec('sbx-agent-default', {
+      networkMode: 'egress',
+      agentRuntime: { kind: 'opencode', containerPort: 4096, healthPath: '/api/info' },
+    }))
+    expect(defaulted.agentRuntime?.teamToolsPolicy).toBe('worker')
     await expect(service.create(sandboxSpec('sbx-offline', {
       agentRuntime: { kind: 'opencode', containerPort: 4096 },
     }))).rejects.toMatchObject({ code: 'invalid_request' })

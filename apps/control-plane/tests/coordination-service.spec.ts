@@ -16,6 +16,10 @@ const secretary: AgentInstanceView = {
 const workerA: AgentInstanceView = {
   id: 'worker-a', displayName: 'Worker A', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
   sandboxName: 'sbx-worker-a', health: 'healthy', enabled: true, agentRole: 'worker', capabilities: ['agent.prompt'],
+  capabilityProfile: {
+    canExecute: true, canBeEntry: true, canCoordinate: true, teamTools: 'full',
+    teamToolsPolicy: 'coordinator', source: 'probe',
+  },
 }
 const workerB: AgentInstanceView = {
   id: 'worker-b', displayName: 'Worker B', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
@@ -36,7 +40,8 @@ async function setup() {
   const agents = new Map([secretary, workerA, workerB, outsider].map(agent => [agent.id, agent]))
   await groups.save({
     id: 'team-alpha', schema: 1, name: 'Team Alpha', kind: 'team', scope: { kind: 'owner' },
-    visibility: 'private', capabilities: [], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    visibility: 'private', capabilities: [], enabled: true, coordinatorAgentId: secretary.id,
+    createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
   })
   for (const [index, agentId] of ['secretary-a', 'worker-a', 'worker-b'].entries()) {
     await groups.saveMember({ groupId: 'team-alpha', agentId, enabled: true, addedBy: 'owner', addedAt: 1_001 + index })
@@ -275,5 +280,33 @@ describe('CoordinationService', () => {
     const second = await service.send(input)
     expect(second.messages[0]?.id).toBe(first.messages[0]?.id)
     expect(await communications.list({ recipientAgentId: workerA.id, limit: 10 })).toHaveLength(1)
+  })
+
+  it('uses TeamGroup.coordinatorAgentId as the only role authority, not legacy agentRole', async () => {
+    const { service, groups } = await setup()
+    const group = await groups.get('team-alpha')
+    // workerA still has legacy agentRole='worker', but is the unique current
+    // Team Coordinator in the authoritative TeamGroup field.
+    await groups.save({ ...group!, coordinatorAgentId: workerA.id })
+    const result = await service.send({
+      requestId: 'req-authoritative-coordinator',
+      senderAgentId: workerA.id,
+      groupId: 'team-alpha',
+      target: { kind: 'group', groupId: 'team-alpha' },
+      kind: 'coordination.notice',
+      text: 'coordinator broadcast',
+    })
+    expect(result.messages.length).toBeGreaterThan(0)
+    expect(result.messages.every(message => message.senderAgentId === workerA.id)).toBe(true)
+    // The former coordinator is now a worker and the current coordinator is
+    // the only recipient it may directly address.
+    await expect(service.send({
+      requestId: 'req-former-coordinator-to-worker',
+      senderAgentId: secretary.id,
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerB.id },
+      kind: 'coordination.notice',
+      text: 'not allowed',
+    })).rejects.toMatchObject({ code: 'conflict' })
   })
 })

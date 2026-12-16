@@ -217,10 +217,12 @@ describe('TaskSubmissionService', () => {
     expect(childTask).toMatchObject({
       parentTaskId: parent.task.taskId,
       rootTaskId: parent.task.taskId,
-      coordinatorAgentId: sandboxAgent.id,
       createdByAgentId: sandboxAgent.id,
       agentId: workerAgent.id,
     })
+    // coordinatorAgentId is explicit audit attribution, never inferred from
+    // the executing parent/root agent.
+    expect(childTask?.coordinatorAgentId).toBeUndefined()
     const assignment = (await communications.list({ recipientAgentId: workerAgent.id, limit: 10 }))
       .find(message => message.correlation.taskId === child.task.taskId)
     expect(assignment).toMatchObject({
@@ -402,9 +404,9 @@ describe('TaskSubmissionService', () => {
       targetGroupId: 'wg-build',
       parentTaskId: parent.task.taskId,
       rootTaskId: parent.task.taskId,
-      coordinatorAgentId: sandboxAgent.id,
       createdByAgentId: sandboxAgent.id,
     })
+    expect(task?.coordinatorAgentId).toBeUndefined()
     const assignment = (await communications.list({ recipientAgentId: groupWorkerA.id, limit: 10 }))
       .find(message => message.correlation.taskId === result.task.taskId)
     expect(assignment).toMatchObject({ kind: 'task.assignment', recipient: { role: 'worker', agentId: groupWorkerA.id } })

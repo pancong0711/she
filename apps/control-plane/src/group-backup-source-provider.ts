@@ -9,6 +9,8 @@ export interface GroupBackupSourceProviderDeps {
   readonly listMembers: (groupId: string) => Promise<readonly AgentGroupMember[]>
   readonly listTasks: () => Promise<readonly Task[]>
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  /** TeamGroup.coordinatorAgentId resolver; never derived from legacy agentRole. */
+  readonly resolveCoordinator?: (groupId: string) => Promise<string | undefined> | string | undefined
   readonly listSandboxes: () => Promise<readonly SandboxView[]>
   readonly sandboxRoot: string
   readonly hostWorkspacePath: string
@@ -22,8 +24,10 @@ export class ControlPlaneGroupBackupSourceProvider implements GroupBackupSourceP
     const memberAgents = (await Promise.all(members.map(member => this.deps.getAgent(member.agentId))))
       .filter((agent): agent is AgentInstanceView => agent !== undefined)
     const enabledAgentIds = new Set(memberAgents.filter(agent => agent.enabled).map(agent => agent.id))
-    const leader = memberAgents.find(agent => agent.agentRole === 'secretary' && agent.enabled)
-    const leaderAgentId = leader?.id
+    const resolvedLeader = await this.deps.resolveCoordinator?.(groupId)
+    const leaderAgentId = resolvedLeader !== undefined && enabledAgentIds.has(resolvedLeader)
+      ? resolvedLeader
+      : undefined
     const tasks = (await this.deps.listTasks()).filter(task => task.teamGroupId === groupId)
     const taskBySandbox = new Map<string, Task>()
     for (const task of tasks) {

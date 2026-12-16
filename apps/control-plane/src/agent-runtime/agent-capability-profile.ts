@@ -12,7 +12,7 @@ export interface SandboxCapabilityProfileInput {
   readonly sandbox: SandboxView
   /** Host-mediated Team MCP handler is wired and enabled. */
   readonly teamToolsEnabled: boolean
-  /** Per-agent policy; legacy agents default to coordinator. */
+  /** Per-agent Team tool policy; omitted legacy input is treated as worker-only. */
   readonly teamToolsPolicy?: AgentTeamToolsPolicyView
   /** Runtime health probe succeeded. */
   readonly healthy: boolean
@@ -45,7 +45,9 @@ export function supportsHostMediatedTeamTools(kind: string, sandbox: SandboxView
 }
 
 function teamToolsPolicy(input: SandboxCapabilityProfileInput): AgentTeamToolsPolicyView {
-  return input.teamToolsPolicy ?? 'coordinator'
+  // Safe default for new/unconfigured Sandboxes: worker-only. Host OpenCode
+  // intentionally keeps its own explicit coordinator default below.
+  return input.teamToolsPolicy ?? 'worker'
 }
 
 function teamToolsFor(input: SandboxCapabilityProfileInput): AgentTeamToolCapabilityView {

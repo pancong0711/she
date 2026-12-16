@@ -21,6 +21,7 @@ export interface GroupBackupRuntimeDeps {
   readonly listMembers: (groupId: string) => Promise<readonly AgentGroupMember[]>
   readonly listTasks: () => Promise<readonly Task[]>
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  readonly resolveCoordinator?: (groupId: string) => Promise<string | undefined> | string | undefined
   readonly listSandboxes: () => Promise<readonly SandboxView[]>
   readonly groupExists: (groupId: string) => Promise<boolean>
   /** Resolve the user who may approve/reject a staged restore. */
@@ -60,6 +61,7 @@ export function createGroupBackupRuntime(deps: GroupBackupRuntimeDeps): GroupBac
     listMembers: deps.listMembers,
     listTasks: deps.listTasks,
     getAgent: deps.getAgent,
+    ...(deps.resolveCoordinator === undefined ? {} : { resolveCoordinator: deps.resolveCoordinator }),
     listSandboxes: deps.listSandboxes,
     sandboxRoot: deps.sandboxRoot,
     hostWorkspacePath: deps.hostWorkspacePath,

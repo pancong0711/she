@@ -59,6 +59,7 @@ describe('ControlPlaneGroupBackupSourceProvider', () => {
       listMembers: async () => members,
       listTasks: async () => tasks,
       getAgent: async agentId => agents.get(agentId),
+      resolveCoordinator: async () => 'leader-1',
       listSandboxes: async () => [
         sandbox('sbx-leader', 'leader-1', leaderPath),
         sandbox('sbx-worker', 'worker-1', workerPath),

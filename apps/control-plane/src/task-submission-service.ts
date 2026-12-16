@@ -35,6 +35,8 @@ export interface InternalTaskSubmissionOptions {
   readonly createdByAgentSessionId?: string
   readonly teamGroupId?: string
   readonly delegationDepth?: number
+  /** Audit-only coordinator attribution supplied by trusted Team tool paths. */
+  readonly coordinatorAgentId?: string
   /** Connector-level default mode from host routing; applies only to new sessions. */
   readonly connectorAgentPreset?: string
 }
@@ -260,6 +262,7 @@ export class TaskSubmissionService {
       ...(requestedParentTaskId === undefined ? {} : { parentTaskId: requestedParentTaskId }),
       ...(internal.teamGroupId === undefined ? {} : { teamGroupId: internal.teamGroupId }),
       ...(internal.delegationDepth === undefined ? {} : { delegationDepth: internal.delegationDepth }),
+      ...(internal.coordinatorAgentId === undefined ? {} : { coordinatorAgentId: internal.coordinatorAgentId }),
       ...(originMessageId === undefined ? {} : { originMessageId }),
       ...(createdByAgentId === undefined ? {} : { createdByAgentId }),
       ...(createdByAgentSessionId === undefined ? {} : { createdByAgentSessionId }),

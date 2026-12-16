@@ -1,7 +1,7 @@
 /** Owner-managed access grants from external principals to entry Agents. */
 
 import {
-  hasEffectiveCoordinatorCapability,
+  isAgentWorkerOnly,
   type AgentInstanceView,
   type CreateUserAgentGrantRequest,
   type UpdateUserAgentGrantRequest,
@@ -237,17 +237,13 @@ export class UserAgentGrantService {
     if (modes.includes('team-coordinator')) {
       throw new TopicManagementError('forbidden', 'external users cannot receive team-coordinator access')
     }
-    if (agent.capabilityProfile !== undefined) {
-      if (!agent.capabilityProfile.canBeEntry) throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
-      // A user-facing worker may reply to its coordinator, but must not retain
-      // coordinator/delegation power that could bypass the gateway.
-      if (hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
-        throw new TopicManagementError('conflict', `agent has coordinator capability and cannot be bound to an external user: ${agentId}`)
-      }
-      return
+    if (agent.capabilityProfile !== undefined && !agent.capabilityProfile.canBeEntry) {
+      throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
     }
-    if (agent.agentRole !== undefined && agent.agentRole !== 'worker') {
-      throw new TopicManagementError('conflict', `external user target must be a worker Agent: ${agentId}`)
+    // A user-facing worker may reply to its coordinator, but must not retain
+    // coordinator/delegation power that could bypass the gateway.
+    if (!isAgentWorkerOnly(agent)) {
+      throw new TopicManagementError('conflict', `agent has coordinator capability and cannot be bound to an external user: ${agentId}`)
     }
   }
 }

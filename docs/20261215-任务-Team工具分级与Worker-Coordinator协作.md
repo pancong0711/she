@@ -2,6 +2,8 @@
 
 > 日期：2026-12-15
 > 状态：已实施，待 dev 实机验证
+>
+> 2026-12-16 后续收敛：静态 `agentRole` 不再用于角色判定；`teamToolsPolicy` 只表达 Agent 的能力上限（none / worker / coordinator-capable）；Team 当前 Coordinator 由唯一的 `AgentGroup.coordinatorAgentId` 决定。详见 `docs/20261216-任务-AgentRole收敛与Team协调权限统一.md`。
 
 ## 1. 目标
 

@@ -36,7 +36,20 @@ export async function migrateLegacyTeamLeadGrants(
     const active = (await deps.teamLeadGrants.listByTeam(group.id))
       .filter(grant => grant.revokedAt === undefined)
       .filter(grant => grant.expiresAt === undefined || grant.expiresAt > deps.clock.now())
+    if (group.coordinatorAgentId !== undefined) {
+      skipped += 1
+      continue
+    }
     if (active.length > 0) {
+      // Backfill the new authoritative TeamGroup field from the legacy
+      // active grant without creating another grant.
+      const coordinatorAgentId = active
+        .sort((left, right) => right.createdAt - left.createdAt)[0]!.leaderAgentId
+      await deps.groups.save({
+        ...group,
+        coordinatorAgentId,
+        updatedAt: deps.clock.now(),
+      })
       skipped += 1
       continue
     }
@@ -68,6 +81,11 @@ export async function migrateLegacyTeamLeadGrants(
       createdAt: now,
     }
     await deps.teamLeadGrants.save(grant)
+    await deps.groups.save({
+      ...group,
+      coordinatorAgentId: leader.id,
+      updatedAt: now,
+    })
     await deps.events?.append([{
       eventId: deps.ids.next('event'),
       aggregateType: 'team_lead_grant',

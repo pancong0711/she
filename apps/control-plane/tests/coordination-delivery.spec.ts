@@ -77,7 +77,8 @@ describe('TeamGroup coordination delivery', () => {
     const agents = new Map<string, AgentInstanceView>([[secretary.id, secretary], [worker.id, worker]])
     await groups.save({
       id: 'team-a', schema: 1, name: 'Team A', kind: 'team', scope: { kind: 'owner' },
-      visibility: 'private', capabilities: [], enabled: true, createdBy: 'owner', createdAt: 1, updatedAt: 1,
+      visibility: 'private', capabilities: [], enabled: true, coordinatorAgentId: secretary.id,
+      createdBy: 'owner', createdAt: 1, updatedAt: 1,
     })
     for (const agentId of [secretary.id, worker.id]) {
       await groups.saveMember({ groupId: 'team-a', agentId, enabled: true, addedBy: 'owner', addedAt: 1 })

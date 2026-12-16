@@ -899,4 +899,13 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       `)
     },
   },
+  {
+    version: 25,
+    name: 'team group unique coordinator',
+    sql: `
+      ALTER TABLE agent_groups ADD COLUMN coordinator_agent_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_agent_groups_coordinator
+        ON agent_groups(coordinator_agent_id);
+    `,
+  },
 ]

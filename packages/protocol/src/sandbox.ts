@@ -185,8 +185,11 @@ export interface SandboxAgentRuntimeSpec {
   /** Health endpoint path for `http` mode, defaults to `/api/info`. */
   readonly healthPath?: string
   /**
-   * Host-mediated Team MCP policy. `worker` allows coordinator-only replies and
-   * task/message reads; `coordinator` enables the full coordinator tool set.
+   * Host-mediated Team MCP policy — the single Team capability input on a
+   * Sandbox. `none` disables Team MCP, `worker` exposes the readonly worker
+   * surface, and `coordinator` exposes the full surface and makes the Agent
+   * eligible to be selected as a Team's current Coordinator. It does not make
+   * the Agent an active Coordinator by itself.
    */
   readonly teamToolsPolicy?: 'none' | 'worker' | 'coordinator'
 }
@@ -213,7 +216,12 @@ export interface SandboxSpec {
   readonly name: string
   /** @deprecated Legacy protocol v1 compatibility field; defaults to `utility` in SHE-managed clients. */
   readonly role: SandboxRole
-  /** SHE-level agent role; sandbox role remains deprecated execution metadata. */
+    /**
+   * @deprecated Legacy metadata only; new clients must omit it. Team roles are
+   * derived from TeamGroup.coordinatorAgentId and the effective capability
+   * profile, never from this field.
+   */
+  /** @deprecated Legacy metadata; omit on new Sandboxes. */
   readonly agentRole?: SandboxAgentRole
   readonly agentId: string
   readonly image: string
@@ -287,7 +295,12 @@ export interface SandboxView {
   readonly name: string
   /** @deprecated Legacy metadata retained for registry compatibility; not shown in the PWA. */
   readonly role: SandboxRole
-  /** SHE-level agent role; sandbox role remains deprecated execution metadata. */
+    /**
+   * @deprecated Legacy metadata only; new clients must omit it. Team roles are
+   * derived from TeamGroup.coordinatorAgentId and the effective capability
+   * profile, never from this field.
+   */
+  /** @deprecated Legacy metadata; omit on new Sandboxes. */
   readonly agentRole?: SandboxAgentRole
   readonly agentId: string
   readonly status: SandboxStatus

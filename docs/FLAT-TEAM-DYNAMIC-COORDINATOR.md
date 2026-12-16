@@ -1,7 +1,8 @@
 # 动态 Team Coordinator（Flat Team）
 
 > 日期：2026-12-09
-> 状态：Slice 2 后端与 PWA 主路径已实现
+> 状态：Slice 2 主路径已实现；2026-12-16 第一阶段模型更新
+> 更新说明：Team Coordinator 身份已收敛为 `AgentGroup.coordinatorAgentId`；Task 级 `coordinatorAgentId` 仅作审计，不再作为授权来源。最新口径见 `docs/20261216-任务-AgentRole收敛与Team协调权限统一.md`。
 > 关联：`docs/20261209-规划-真正FlatTeam与动态Agent管理.md`、`docs/20261204-设计-同组Secretary与Worker通信.md`
 
 ## 1. 目标
@@ -10,9 +11,10 @@ Flat Team 不再把 `secretary / worker / custom` 作为 sandbox Agent 的永久
 Agent 是通用执行体；协调权是 SHE 在明确作用域内授予、可撤销的权限。
 
 ```text
-Agent           通用 sandbox runtime
-Task.coordinatorAgentId  当前任务树的协调者
-TeamLeadGrant   人类 owner 授予的 scoped 协调权限
+Agent                         通用 sandbox runtime
+AgentGroup.coordinatorAgentId Team 当前唯一 Coordinator（身份权威）
+TeamLeadGrant                 人类 owner 授予的 Coordinator 权限/深度/fanout 上限
+Task.coordinatorAgentId       任务树审计归属（不参与授权）
 ```
 
 ## 2. Task 树字段
@@ -21,7 +23,7 @@ TeamLeadGrant   人类 owner 授予的 scoped 协调权限
 interface Task {
   parentTaskId?: string
   rootTaskId?: string           // 根任务指向自身
-  coordinatorAgentId?: string  // 根任务默认等于执行 Agent；子任务继承
+  coordinatorAgentId?: string  // 仅审计归属；不再默认等于执行 Agent，也不授权
   createdByAgentId?: string    // 实际发起委派的 Agent
   teamGroupId?: string
   delegationDepth?: number
@@ -30,10 +32,10 @@ interface Task {
 
 规则：
 
-- 根 Task 的 `coordinatorAgentId` 默认等于当前执行 Agent；
-- child Task 从 parent 继承 `rootTaskId` 和 `coordinatorAgentId`；
+- 根 Task 的 `coordinatorAgentId` 不再默认等于执行 Agent；
+- Coordinator 通过 `team_delegate_task` 委派时显式写入当前 Team Coordinator 作为审计归属；child Task 继承 `rootTaskId` 与 parent 的 `coordinatorAgentId`；
 - `createdByAgentId` 保留实际委派者；
-- 历史 Task 缺字段时通过 `parentTaskId + createdByAgentId + agentId` 兼容推导。
+- 历史 Task 的 task 级 coordinator 字段只用于审计/展示推导，不再作为授权来源。
 
 ## 3. TeamLeadGrant
 
@@ -62,22 +64,21 @@ interface TeamLeadGrant {
 }
 ```
 
-同一作用域同一时刻使用最新的 active grant。撤销或过期后立即失效。
+Team Coordinator 身份以 `AgentGroup.coordinatorAgentId` 为准；Team-scoped TeamLeadGrant 只提供权限与上限。权限 grant 过期/撤销后动作 fail-closed，但不会自动把权限恢复为全量默认值。
 
 ## 4. 权限判定
 
-Team MCP 工具不再读取 `Agent.agentRole`，而按以下顺序判断：
+Team MCP 工具不再读取 `Agent.agentRole`，而按以下事实判断：
 
-1. 当前调用是否来自某个 Task turn；
-2. 该 Task 的 `coordinatorAgentId` 是否等于 actor；
-3. actor 是否持有 active TeamLeadGrant；
-4. 目标 Agent 是否属于同一 TeamGroup 且 enabled；
-5. 是否满足 delegation depth / fanout / allowed action。
+1. actor 是否为当前 `TeamGroup.coordinatorAgentId` 且具备 `canCoordinate=true + teamTools=full` 的有效能力 profile；
+2. 目标 Agent 是否属于同一 TeamGroup 且 enabled；
+3. 是否满足 LeadGrant permissions / delegation depth / fanout / allowed action。
 
 因此：
 
-- 同一个 Agent 可以在任务 A 中协调、在任务 B 中执行；
-- 任意 enabled Agent 都可以成为 Coordinator；
+- 只有 Owner 显式选定的当前 Team Coordinator 可以协调；其余成员一律按 Worker 处理；
+- 任意 `coordinator-capable` 且 enabled 的成员都可被 Owner 选为 Coordinator，切换后权限立即生效；
+- Task 级 `coordinatorAgentId` 不会让执行该任务的 Worker 自动获得协调权；
 - Worker→Worker 直接通信仍默认禁止；
 - 所有通信仍然经 SHE Communication Log 与 audit。
 
@@ -88,9 +89,13 @@ GET  /v1/team-lead-grants?teamGroupId=team-alpha
 GET  /v1/team-lead-grants?rootTaskId=task-root
 POST /v1/team-lead-grants
 POST /v1/team-lead-grants/:id/revoke
+PUT  /v1/agent-groups/:groupId/coordinator
+DELETE /v1/agent-groups/:groupId/coordinator
 ```
 
-创建 Team 级 Coordinator：
+切换/清除 Team Coordinator 使用 `PUT/DELETE /v1/agent-groups/:groupId/coordinator`；存在活跃委派子任务时会拒绝切换。TeamLeadGrant 创建接口保留兼容，但新 PWA 不再用它表达 Team Coordinator 身份。
+
+历史兼容示例：
 
 ```json
 {
@@ -107,13 +112,13 @@ POST /v1/team-lead-grants/:id/revoke
 Teams 页面：
 
 - 成员不再按全局 Secretary/Worker 标签展示；
-- 当前 active grant 的 Agent 显示为 `Coordinator`，其余为 `Member`；
-- 任一成员可“设为 Coordinator”；
-- 可撤销当前 Coordinator；
-- 任务列表显示 child Task 的 `coordinatorAgentId` / `rootTaskId`（后续可继续增强视图）。
+- `AgentGroup.coordinatorAgentId` 指向的成员显示为 `Coordinator`，其余按能力显示 `Worker（可晋升）` 或 `Worker-only`；
+- 只有 `canCoordinate=true + teamTools=full` 的成员可被“设为 Coordinator”；
+- 可切换或撤销当前 Coordinator；活跃委派任务进行中会提示/阻止；
+- 任务列表显示 child Task 的 `coordinatorAgentId` / `rootTaskId`（仅审计/展示）。
 
 ## 7. 兼容边界
 
-- `AgentInstanceView.agentRole` 保留为 deprecated 字段，供旧数据和旧 UI 读取；
-- 新授权、TeamGroup 成员资格、WorkerGroup 路由、Federation 不再依赖该字段；
+- `AgentInstanceView.agentRole` 保留为 deprecated 字段，仅作无 capability profile 旧数据兼容；新 Sandbox 创建不再提供该选择；
+- 新授权、TeamGroup 成员资格、WorkerGroup 路由、Federation、Coordination 与 Team MCP 均不再依赖该字段；
 - 旧 TeamGroup 的历史通信/任务语义不改写。

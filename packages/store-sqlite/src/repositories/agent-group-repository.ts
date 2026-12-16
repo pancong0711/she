@@ -25,6 +25,7 @@ interface AgentGroupRow {
   capabilities_json: string
   enabled: number
   topic_id: string | null
+  coordinator_agent_id: string | null
   scheduling_policy_json: string | null
   data_policy_json: string | null
   archived_at: number | null
@@ -79,6 +80,7 @@ function groupOf(row: AgentGroupRow): AgentGroup {
     capabilities,
     enabled: row.enabled === 1,
     ...(row.topic_id === null ? {} : { topicId: row.topic_id }),
+    ...(row.coordinator_agent_id === null ? {} : { coordinatorAgentId: row.coordinator_agent_id }),
     ...(row.scheduling_policy_json === null
       ? {}
       : { schedulingPolicy: parseJson(row.scheduling_policy_json) as WorkerGroupSchedulingPolicy }),
@@ -175,9 +177,10 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
       this.db.prepare(`
         INSERT INTO agent_groups (
           id, schema, name, description, kind, scope_kind, tenant_id, visibility,
-          capabilities_json, enabled, topic_id, scheduling_policy_json, data_policy_json,
+          capabilities_json, enabled, topic_id, coordinator_agent_id,
+          scheduling_policy_json, data_policy_json,
           archived_at, archived_by, archive_reason, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           description = excluded.description,
@@ -188,6 +191,7 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
           capabilities_json = excluded.capabilities_json,
           enabled = excluded.enabled,
           topic_id = excluded.topic_id,
+          coordinator_agent_id = excluded.coordinator_agent_id,
           scheduling_policy_json = excluded.scheduling_policy_json,
           data_policy_json = excluded.data_policy_json,
           archived_at = excluded.archived_at,
@@ -206,6 +210,7 @@ export class SqliteAgentGroupRepository implements AgentGroupRepository {
         JSON.stringify(group.capabilities),
         group.enabled ? 1 : 0,
         group.topicId ?? null,
+        group.coordinatorAgentId ?? null,
         group.schedulingPolicy === undefined ? null : JSON.stringify(group.schedulingPolicy),
         group.dataPolicy === undefined ? null : JSON.stringify(group.dataPolicy),
         group.archivedAt ?? null,

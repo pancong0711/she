@@ -236,6 +236,8 @@ export interface AgentGroup {
   readonly enabled: boolean
   /** Optional Topic context for TeamGroup coordination and session preference resolution. */
   readonly topicId?: TopicId
+  /** TeamGroup only: the unique current Coordinator authorized by the Owner. */
+  readonly coordinatorAgentId?: string
   readonly schedulingPolicy?: WorkerGroupSchedulingPolicy
   readonly dataPolicy?: WorkerDataPolicy
   /** Set when a group is archived; archived groups are disabled and cannot accept new work. */

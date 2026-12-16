@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { hasEffectiveCoordinatorCapability } from '@she/protocol'
+import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly } from '@she/protocol'
 import {
   loadAgentGroups,
   loadAgentRegistry,
@@ -10,7 +10,6 @@ import {
   loadConnectors,
   loadFeishu4dshConnectorStatus,
   loadGatewayHealth,
-  loadTeamLeadGrants,
   loadUserAgentGrants,
   checkFeishu4dshConnectorLatest,
   installFeishu4dshConnector,
@@ -30,7 +29,6 @@ import {
   type Feishu4dshConnectorStatus,
   type GatewayHealth,
   type JobEvent,
-  type TeamLeadGrantView,
   type UserAgentGrantView,
 } from '../api'
 import ConversationRoutesPanel from './ConversationRoutesPanel.vue'
@@ -92,7 +90,6 @@ const controlPlaneReachable = ref(false)
 const controlPlaneError = ref('')
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const agentGroups = ref<readonly AgentGroupView[]>([])
-const teamLeadGrants = ref<readonly TeamLeadGrantView[]>([])
 const userAgentGrants = ref<readonly UserAgentGrantView[]>([])
 const connectors = ref<readonly ConnectorInstanceView[]>([])
 const connectorStatuses = ref<readonly ConnectorStatusView[]>([])
@@ -124,11 +121,7 @@ const exclusiveAgentIds = computed(() => new Set(
     .map(grant => grant.agentId),
 ))
 const entryAgentOptions = computed(() => {
-  const entryAgents = healthyAgents.value.filter(agent =>
-    agent.capabilityProfile === undefined
-      ? agent.agentRole === undefined || agent.agentRole === 'secretary'
-      : agent.capabilityProfile.canBeEntry,
-  )
+  const entryAgents = healthyAgents.value.filter(agent => isAgentEntryCapable(agent))
   const byId = new Map(entryAgents.map(agent => [agent.id, agent]))
   for (const connector of editableConnectors.value) {
     const agentId = connector.agentId.trim()
@@ -143,29 +136,19 @@ function connectorAgentOptionsFor(connector: EditableConnector): readonly AgentI
   if (connector.accessMode === 'legacy-grant') return entryAgentOptions.value
   if (connector.accessRole === 'owner') {
     // The owner connector only selects the bot's conversation entry Agent.
-    // Team coordination authorization is owned by TeamLeadGrant in Teams.
+    // Team coordination authority is owned by AgentGroup.coordinatorAgentId.
     return entryAgentOptions.value.filter(agent => !exclusiveAgentIds.value.has(agent.id))
   }
-  return entryAgentOptions.value.filter(agent =>
-    agent.capabilityProfile === undefined
-      ? agent.agentRole === undefined || agent.agentRole === 'worker'
-      : !hasEffectiveCoordinatorCapability(agent.capabilityProfile),
-  )
+  return entryAgentOptions.value.filter(agent => isAgentWorkerOnly(agent))
 }
 
-function activeTeamCoordinator(connector: EditableConnector): TeamLeadGrantView | undefined {
+function activeTeamCoordinator(connector: EditableConnector): string | undefined {
   if (connector.groupId.trim() === '') return undefined
-  return teamLeadGrants.value.find(grant =>
-    grant.scope.kind === 'team'
-    && grant.scope.teamGroupId === connector.groupId
-    && grant.revokedAt === undefined
-    && (grant.expiresAt === undefined || grant.expiresAt > Date.now()),
-  )
+  return agentGroups.value.find(group => group.id === connector.groupId.trim())?.coordinatorAgentId
 }
 
 function connectorEntryIsTeamCoordinator(connector: EditableConnector): boolean {
-  const coordinator = activeTeamCoordinator(connector)
-  return coordinator !== undefined && coordinator.leaderAgentId === connector.agentId.trim()
+  return activeTeamCoordinator(connector) === connector.agentId.trim()
 }
 
 function accessSummary(connector: EditableConnector): string {
@@ -322,11 +305,10 @@ async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<R
 
 async function refresh(): Promise<void> {
   loading.value = true
-  const [gatewayResult, agentsResult, groupsResult, teamLeadGrantsResult, userAgentGrantsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
+  const [gatewayResult, agentsResult, groupsResult, userAgentGrantsResult, connectorsResult, connectorStatusesResult, feishu4dshConnectorResult, defaultsResult] = await Promise.allSettled([
     loadGatewayHealth(),
     loadAgentRegistry(),
     loadAgentGroups(),
-    loadTeamLeadGrants(),
     loadUserAgentGrants(),
     loadConnectors(),
     loadConnectorStatuses(),
@@ -344,7 +326,6 @@ async function refresh(): Promise<void> {
   }
   agentRegistry.value = agentsResult.status === 'fulfilled' ? agentsResult.value : []
   agentGroups.value = groupsResult.status === 'fulfilled' ? groupsResult.value.filter(group => group.enabled) : []
-  teamLeadGrants.value = teamLeadGrantsResult.status === 'fulfilled' ? teamLeadGrantsResult.value : []
   userAgentGrants.value = userAgentGrantsResult.status === 'fulfilled' ? userAgentGrantsResult.value : []
   connectors.value = connectorsResult.status === 'fulfilled' ? connectorsResult.value.connectors : []
   connectorStatuses.value = connectorStatusesResult.status === 'fulfilled' ? connectorStatusesResult.value.connectors : []
@@ -582,13 +563,8 @@ function normalizedDrafts(): EditableConnector[] {
       throw new Error(`User Connector ${row.id} 的访问名单不能为空；如需允许任意用户，请显式选择 open。`)
     }
     const agent = agentRegistry.value.find(item => item.id === row.agentId.trim())
-    if (agent?.capabilityProfile !== undefined && hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
+    if (agent !== undefined && !isAgentWorkerOnly(agent)) {
       throw new Error(`User Connector ${row.id} 绑定的 Agent ${agent.id} 当前具备协调能力（canCoordinate=true / teamTools=full），不能作为 Direct Worker。`)
-    }
-    if (agent?.capabilityProfile === undefined
-      && agent?.agentRole !== undefined
-      && agent.agentRole !== 'worker') {
-      throw new Error(`User Connector ${row.id} 的 legacy Agent 必须是 Worker 角色。`)
     }
   }
   editableConnectors.value = rows
@@ -979,7 +955,7 @@ onBeforeUnmount(() => {
               <select v-model="connector.agentId" @change="onConnectorAgentChange(connector)">
                 <option value="" disabled>选择已注册的 sandbox Agent</option>
                 <option v-for="agent in connectorAgentOptionsFor(connector)" :key="agent.id" :value="agent.id">
-                  {{ agent.displayName }} · {{ agent.agentRole ?? 'legacy' }} · {{ agent.runtime }} · {{ agent.health }} · {{ agent.capabilityProfile === undefined ? 'legacy profile' : `team tools ${agent.capabilityProfile.teamTools} / ${hasEffectiveCoordinatorCapability(agent.capabilityProfile) ? 'coordinator-capable' : 'direct only'}` }}
+                  {{ agent.displayName }} · {{ agent.runtime }} · {{ agent.health }} · {{ agent.capabilityProfile === undefined ? 'legacy profile' : `team tools ${agent.capabilityProfile.teamTools} / ${isAgentCoordinatorCapable(agent) ? 'coordinator-capable' : 'direct only'}` }}
                 </option>
               </select>
               <small class="muted small-note">
@@ -1002,7 +978,7 @@ onBeforeUnmount(() => {
             </label>
             <p v-if="connector.groupId.trim() !== ''" class="muted small-note">
               Team Coordinator（只读，在 Teams 页面调整）：
-              <b v-if="activeTeamCoordinator(connector)">{{ connectorAgentLabel(activeTeamCoordinator(connector)?.leaderAgentId ?? '') }}</b>
+              <b v-if="activeTeamCoordinator(connector)">{{ connectorAgentLabel(activeTeamCoordinator(connector) ?? '') }}</b>
               <b v-else>未设置</b>
               <template v-if="activeTeamCoordinator(connector)">
                 · 当前 Connector 入口{{ connectorEntryIsTeamCoordinator(connector) ? '就是该 Coordinator' : '不是该 Coordinator，仅作为 direct 入口' }}

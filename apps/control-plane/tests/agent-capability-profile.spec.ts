@@ -31,9 +31,8 @@ describe('agent capability profile', () => {
       canBeEntry: false,
       canCoordinate: false,
       teamTools: 'none',
-      // Legacy no-policy sandboxes default to coordinator intent. The effective
-      // gate must still be false because the command runtime has no host-mediated Team MCP.
-      teamToolsPolicy: 'coordinator',
+      // Safe default: no explicit policy means worker-only intent.
+      teamToolsPolicy: 'worker',
     })
     expect(hasEffectiveCoordinatorCapability(profile)).toBe(false)
     expect(profile.reason).toContain('dsh headless command runtime')
@@ -46,6 +45,7 @@ describe('agent capability profile', () => {
       kind: 'dsh',
       sandbox: host,
       teamToolsEnabled: true,
+      teamToolsPolicy: 'coordinator',
       healthy: true,
     })
     expect(profile).toMatchObject({

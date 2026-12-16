@@ -14,16 +14,15 @@ import type {
   DeferredCommunicationStatusView,
   GatewayTaskSnapshot,
   TeamFederationLinkView,
-  TeamLeadGrantView,
   TopicSummaryView,
 } from '@she/protocol'
-import { hasEffectiveCoordinatorCapability } from '@she/protocol'
+import { isAgentCoordinatorCapable } from '@she/protocol'
 import {
   addAgentGroupMember,
   archiveAgentGroup,
+  clearAgentGroupCoordinator,
   createAgentGroup,
   createTeamFederationLink,
-  createTeamLeadGrant,
   loadAgentGroupAudit,
   loadAgentGroupMembers,
   loadAgentGroups,
@@ -33,13 +32,12 @@ import {
   loadTasks,
   loadTeamFederationLinks,
   loadGroupAgentModels,
-  loadTeamLeadGrants,
   loadTopics,
   removeAgentGroupMember,
   restoreAgentGroup,
   revokeTeamFederationLink,
-  revokeTeamLeadGrant,
   sendCoordination,
+  setAgentGroupCoordinator,
   setGroupAgentModels,
   updateAgentGroup,
 } from '../api'
@@ -55,7 +53,6 @@ const messages = ref<readonly CommunicationMessageView[]>([])
 const audit = ref<readonly AgentGroupAuditEventView[]>([])
 const teamTasks = ref<readonly GatewayTaskSnapshot[]>([])
 const federationLinks = ref<readonly TeamFederationLinkView[]>([])
-const teamLeadGrants = ref<readonly TeamLeadGrantView[]>([])
 const groupModelCatalogs = ref<readonly AgentModelCatalogView[]>([])
 const groupModelSelection = ref('')
 const groupModelBusy = ref('')
@@ -120,24 +117,17 @@ const memberAgents = computed(() => members.value
 const availableAgents = computed(() => agents.value.filter(agent =>
   agent.enabled && !memberAgentIds.value.has(agent.id),
 ))
-const activeTeamLead = computed(() => teamLeadGrants.value.find(grant =>
-  grant.scope.kind === 'team'
-  && grant.scope.teamGroupId === selectedId.value
-  && grant.revokedAt === undefined
-  && (grant.expiresAt === undefined || grant.expiresAt > Date.now()),
-))
-const senderIsCoordinator = computed(() => activeTeamLead.value?.leaderAgentId === senderAgentId.value)
+const activeCoordinatorId = computed(() => selectedTeam.value?.kind === 'team'
+  ? selectedTeam.value.coordinatorAgentId
+  : undefined)
+const senderIsCoordinator = computed(() => activeCoordinatorId.value === senderAgentId.value)
 function coordinatorEligible(agent: AgentInstanceView): boolean {
-  if (agent.capabilityProfile !== undefined) {
-    return hasEffectiveCoordinatorCapability(agent.capabilityProfile)
-  }
-  // Compatibility for pre-profile Agents: only legacy secretary role may coordinate.
-  return agent.agentRole === undefined || agent.agentRole === 'secretary'
+  return isAgentCoordinatorCapable(agent)
 }
 const coordinatorEligibleIds = computed(() => new Set(memberAgents.value.filter(coordinatorEligible).map(agent => agent.id)))
 const targetAgents = computed(() => memberAgents.value.filter(agent => {
   if (agent.id === senderAgentId.value) return false
-  return senderIsCoordinator.value || agent.id === activeTeamLead.value?.leaderAgentId
+  return senderIsCoordinator.value || agent.id === activeCoordinatorId.value
 }))
 const canSend = computed(() =>
   selectedId.value !== ''
@@ -159,7 +149,9 @@ function agentLabel(agentId: string | undefined): string {
 }
 
 function roleLabel(agentId: string): string {
-  return activeTeamLead.value?.leaderAgentId === agentId ? 'Coordinator' : 'Member'
+  if (activeCoordinatorId.value === agentId) return 'Coordinator'
+  const agent = agents.value.find(item => item.id === agentId)
+  return agent !== undefined && coordinatorEligible(agent) ? 'Worker（可晋升）' : 'Worker-only'
 }
 
 function topicLabel(topicId: string | undefined): string {
@@ -196,6 +188,7 @@ function auditLabel(event: AgentGroupAuditEventView): string {
   if (event.type === 'agent_group.member_added') return `成员加入：${agentLabel(event.agentId)}`
   if (event.type === 'agent_group.member_removed') return `成员移出：${agentLabel(event.agentId)}`
   const fields = event.changedFields?.join(', ') ?? ''
+  if (event.changedFields?.includes('coordinatorAgentId')) return 'Team Coordinator 已变更'
   if (event.changedFields?.includes('archived')) return `TeamGroup 已归档${event.reason ? `：${event.reason}` : ''}`
   if (event.changedFields?.includes('restored')) return 'TeamGroup 已恢复'
   if (event.changedFields?.includes('created')) return 'TeamGroup 已创建'
@@ -235,7 +228,6 @@ async function refreshSelected(): Promise<void> {
     messages.value = []
     audit.value = []
     teamTasks.value = []
-    teamLeadGrants.value = []
     groupModelCatalogs.value = []
     return
   }
@@ -243,7 +235,7 @@ async function refreshSelected(): Promise<void> {
   error.value = ''
   try {
     const team = teams.value.find(item => item.id === selectedId.value)
-    const [memberRows, messageRows, auditRows, taskRows, leadRows, modelRows] = await Promise.all([
+    const [memberRows, messageRows, auditRows, taskRows, modelRows] = await Promise.all([
       loadAgentGroupMembers(selectedId.value),
       loadCommunications({
         recipientGroupId: selectedId.value,
@@ -252,11 +244,9 @@ async function refreshSelected(): Promise<void> {
       }),
       loadAgentGroupAudit(selectedId.value, 100),
       team?.topicId === undefined ? Promise.resolve([]) : loadTasks({ topicId: team.topicId, limit: 200 }),
-      loadTeamLeadGrants({ teamGroupId: selectedId.value }),
       loadGroupAgentModels(selectedId.value),
     ])
     members.value = memberRows
-    teamLeadGrants.value = leadRows
     groupModelCatalogs.value = modelRows
     if (groupModelSelection.value === '' && groupModelOptions.value.length > 0) {
       groupModelSelection.value = groupModelOptions.value[0]!.key
@@ -307,14 +297,9 @@ async function setCoordinator(agentId: string): Promise<void> {
   error.value = ''
   notice.value = ''
   try {
-    const existing = activeTeamLead.value
-    if (existing !== undefined) await revokeTeamLeadGrant(existing.id, { reason: 'replace coordinator' })
-    await createTeamLeadGrant({
-      scope: { kind: 'team', teamGroupId: selectedId.value },
-      leaderAgentId: agentId,
-      permissions: ['team.delegate_task', 'team.cancel_child_task', 'team.message_workers', 'team.send_federated_message'],
-    })
+    await setAgentGroupCoordinator(selectedId.value, { agentId })
     notice.value = `${agentLabel(agentId)} 已成为当前 TeamGroup Coordinator。`
+    await refreshTeams()
     await refreshSelected()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -324,14 +309,14 @@ async function setCoordinator(agentId: string): Promise<void> {
 }
 
 async function clearCoordinator(): Promise<void> {
-  const existing = activeTeamLead.value
-  if (existing === undefined || leadBusy.value !== '') return
-  leadBusy.value = `revoke-${existing.id}`
+  if (activeCoordinatorId.value === undefined || leadBusy.value !== '') return
+  leadBusy.value = 'clear'
   error.value = ''
   notice.value = ''
   try {
-    await revokeTeamLeadGrant(existing.id, { reason: 'cleared from Teams page' })
+    await clearAgentGroupCoordinator(selectedId.value)
     notice.value = 'TeamGroup Coordinator 已撤销。'
+    await refreshTeams()
     await refreshSelected()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -716,6 +701,7 @@ onMounted(async () => {
             <div class="team-overview-grid">
               <div><span>状态</span><b>{{ teamActive ? 'active' : 'disabled/archived' }}</b></div>
               <div><span>成员</span><b>{{ members.length }}</b></div>
+              <div><span>Coordinator</span><b>{{ activeCoordinatorId === undefined ? '未设置' : agentLabel(activeCoordinatorId) }}</b></div>
               <div><span>Topic</span><b>{{ selectedTeam.topicId ?? '未关联' }}</b></div>
               <div><span>Federation</span><b>{{ selectedFederationLinks.length }}</b></div>
               <div><span>Team Tasks</span><b>{{ teamTasks.length }}</b></div>
@@ -728,8 +714,8 @@ onMounted(async () => {
               Team Coordinator 是团队级唯一授权，只决定谁可以协调团队成员；它不等同于某个 Gateway Connector 的消息入口 Agent。
               Gateway 只配置 bot 的入口 Agent，并只读展示这里的 Coordinator。
             </p>
-            <p v-if="activeTeamLead && !coordinatorEligibleIds.has(activeTeamLead.leaderAgentId)" class="error-text">
-              当前 Coordinator 的能力已不满足 canCoordinate + teamTools=full，请撤销后重新选择。
+            <p v-if="activeCoordinatorId && !coordinatorEligibleIds.has(activeCoordinatorId)" class="error-text">
+              当前 Coordinator 的能力已不满足 canCoordinate + teamTools=full，请切换或撤销。
             </p>
             <div class="member-grid">
               <div v-for="member in members" :key="member.agentId" class="member-card">
@@ -740,10 +726,10 @@ onMounted(async () => {
                 <code>{{ member.agentId }}</code>
                 <button
                   class="secondary small"
-                  :disabled="memberBusy !== '' || leadBusy !== '' || activeTeamLead?.leaderAgentId === member.agentId || !coordinatorEligibleIds.has(member.agentId)"
+                  :disabled="memberBusy !== '' || leadBusy !== '' || activeCoordinatorId === member.agentId || !coordinatorEligibleIds.has(member.agentId)"
                   @click="setCoordinator(member.agentId)"
                 >
-                  {{ activeTeamLead?.leaderAgentId === member.agentId ? '当前 Coordinator' : coordinatorEligibleIds.has(member.agentId) ? '设为 Coordinator' : '无协调能力' }}
+                  {{ activeCoordinatorId === member.agentId ? '当前 Coordinator' : coordinatorEligibleIds.has(member.agentId) ? '设为 Coordinator' : '无协调能力' }}
                 </button>
                 <button class="secondary small" :disabled="memberBusy !== ''" @click="removeMember(member.agentId)">移出</button>
               </div>
@@ -759,7 +745,7 @@ onMounted(async () => {
               <button class="secondary" :disabled="memberAgentId === '' || memberBusy !== ''" @click="addMember">
                 加入 TeamGroup
               </button>
-              <button v-if="activeTeamLead" class="secondary danger" :disabled="leadBusy !== ''" @click="clearCoordinator">
+              <button v-if="activeCoordinatorId" class="secondary danger" :disabled="leadBusy !== ''" @click="clearCoordinator">
                 撤销 Coordinator
               </button>
             </div>
@@ -813,7 +799,7 @@ onMounted(async () => {
                 <div class="team-head">
                   <div>
                     <strong>{{ agent.displayName }}</strong>
-                    <small class="muted">{{ agent.id }} · {{ agent.agentRole ?? 'legacy' }}</small>
+                    <small class="muted">{{ agent.id }} · {{ agent.capabilityProfile?.teamTools ?? 'no-profile' }} · {{ coordinatorEligible(agent) ? 'coordinator-capable' : 'worker-only' }}</small>
                   </div>
                   <span :class="['pill', agent.health === 'healthy' ? 'succeeded' : 'failed']">{{ agent.health }}</span>
                 </div>

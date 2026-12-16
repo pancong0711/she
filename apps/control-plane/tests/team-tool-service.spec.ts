@@ -35,9 +35,16 @@ const secretaryB: AgentInstanceView = {
   id: 'secretary-b', displayName: 'Secretary B', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
   sandboxName: 'sbx-secretary-b', health: 'healthy', enabled: true, agentRole: 'secretary', capabilities: ['agent.prompt'],
 }
+// Coordinator-capable deployment, but not the current Team Coordinator.
+// This deliberately keeps legacy agentRole='worker' to prove permission no
+// longer derives from static role metadata.
 const workerA: AgentInstanceView = {
   id: 'worker-a', displayName: 'Worker A', kind: 'qoder', adapterId: 'qoder', runtime: 'sandbox',
   sandboxName: 'sbx-worker-a', health: 'healthy', enabled: true, agentRole: 'worker', capabilities: ['agent.prompt'],
+  capabilityProfile: {
+    canExecute: true, canBeEntry: true, canCoordinate: true, teamTools: 'full',
+    teamToolsPolicy: 'coordinator', source: 'probe',
+  },
 }
 const workerB: AgentInstanceView = {
   id: 'worker-b', displayName: 'Worker B', kind: 'qoder', adapterId: 'qoder', runtime: 'sandbox',
@@ -214,17 +221,19 @@ describe('TeamToolService', () => {
     const { service } = await setup()
     const context = await service.execute('team_context', actor(workerA.id, 'tool-context'), {}) as {
       self: { role: string }
-      teams: readonly { teamId: string; role: string; memberCount: number; allowedActions: readonly string[] }[]
+      teams: readonly { teamId: string; role: string; memberCount?: number; allowedActions: readonly string[]; federationPeers: readonly unknown[] }[]
     }
     expect(context).toMatchObject({
       self: { role: 'worker' },
       teams: [{
         teamId: 'team-alpha',
         role: 'worker',
-        memberCount: 4,
         allowedActions: expect.arrayContaining(['send_to_secretary', 'reply_message']),
       }],
     })
+    // Worker context must not disclose member count or federation peers.
+    expect(context.teams[0]?.memberCount).toBeUndefined()
+    expect(context.teams[0]?.federationPeers).toEqual([])
     const members = await service.execute('team_list_members', actor(secretary.id, 'tool-members'), { teamId: 'team-alpha' }) as {
       members: readonly { agentId: string; role: string; hasActiveSession: boolean }[]
     }
@@ -553,66 +562,119 @@ describe('TeamToolService', () => {
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 
-  it('lets a task-tree coordinator delegate even when the Agent has no legacy secretary role', async () => {
+  it('does not let a Worker gain coordinator authority from task.coordinatorAgentId or task.agentId', async () => {
     const { service, tasks, taskSubmission } = await setup()
     const root = await taskSubmission.submit({
-      request: 'worker-led root task',
+      request: 'worker-owned root task',
       topicId: 'topic-alpha',
       agentId: workerA.id,
       sessionMode: 'new',
     })
     const rootTask = await tasks.get(root.task.taskId)
-    await tasks.save({ ...rootTask!, teamGroupId: 'team-alpha' })
-    const saved = await tasks.get(root.task.taskId)
-    expect(saved).toMatchObject({
-      agentId: workerA.id,
-      coordinatorAgentId: workerA.id,
-      rootTaskId: root.task.taskId,
+    await tasks.save({
+      ...rootTask!,
       teamGroupId: 'team-alpha',
+      coordinatorAgentId: workerA.id,
     })
-    const delegated = await service.execute('team_delegate_task', actor(workerA.id, 'tool-dynamic-lead', {
+    await expect(service.execute('team_delegate_task', actor(workerA.id, 'tool-worker-task-lead', {
       taskId: root.task.taskId,
       topicId: 'topic-alpha',
     }), {
       teamId: 'team-alpha',
       workerAgentId: workerB.id,
-      request: 'execute child task',
-    }) as { task: { taskId: string; agentId?: string; rootTaskId?: string; coordinatorAgentId?: string } }
+      request: 'worker must not delegate',
+    })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/current Team Coordinator/) })
+
+    // The current Team Coordinator can still delegate, and audit metadata uses
+    // the real Team Coordinator rather than the task's executor.
+    const delegated = await service.execute('team_delegate_task', actor(secretary.id, 'tool-current-coordinator-delegate'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'coordinator delegated work',
+    }) as { task: { agentId?: string; coordinatorAgentId?: string } }
     expect(delegated.task).toMatchObject({
-      agentId: workerB.id,
-      rootTaskId: root.task.taskId,
-      coordinatorAgentId: workerA.id,
+      agentId: workerA.id,
+      coordinatorAgentId: secretary.id,
     })
   })
 
-  it('derives coordinator from legacy task.agentId when task-tree fields are absent', async () => {
-    const { service, tasks, taskSubmission } = await setup()
-    const root = await taskSubmission.submit({
-      request: 'legacy root task',
+  it('switches Team Coordinator authority immediately without changing Agent registrations', async () => {
+    const { service, groups, teamLeadGrantService } = await setup()
+    await service.execute('team_list_members', actor(secretary.id, 'tool-members-before'), { teamId: 'team-alpha' })
+    await teamLeadGrantService.setTeamCoordinator('team-alpha', workerA.id, 'owner')
+    const group = await groups.get('team-alpha')
+    expect(group?.coordinatorAgentId).toBe(workerA.id)
+    await expect(service.execute('team_delegate_task', actor(secretary.id, 'tool-old-coordinator-delegate'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerB.id,
+      request: 'old coordinator must lose authority',
+    })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/current Team Coordinator/) })
+    await expect(service.execute('team_list_members', actor(workerA.id, 'tool-new-coordinator-members'), {
+      teamId: 'team-alpha',
+    })).resolves.toBeDefined()
+  })
+
+  it('enforces TeamLeadGrant permissions and delegation fanout/depth limits', async () => {
+    const { service, groups, teamLeadGrantService, tasks, taskSubmission } = await setup()
+    const group = await groups.get('team-alpha')
+    // Replace the default all-permission grant with a restrictive one.
+    const active = await teamLeadGrantService.activeTeamLead('team-alpha')
+    expect(active).toBeDefined()
+    await teamLeadGrantService.revoke(active!.id, 'owner')
+    await groups.save({ ...group!, coordinatorAgentId: secretary.id })
+    await teamLeadGrantService.create({
+      scope: { kind: 'team', teamGroupId: 'team-alpha' },
+      leaderAgentId: secretary.id,
+      permissions: ['team.message_workers'],
+      maxDelegationDepth: 1,
+      maxFanout: 1,
+    }, 'owner')
+    await expect(service.execute('team_delegate_task', actor(secretary.id, 'tool-no-delegate-permission'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'must fail because delegate permission was not granted',
+    })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/team.delegate_task/) })
+
+    // Restore delegate permission and check maxFanout=1.
+    const restrictive = await teamLeadGrantService.activeTeamLead('team-alpha')
+    await teamLeadGrantService.revoke(restrictive!.id, 'owner')
+    await groups.save({ ...group!, coordinatorAgentId: secretary.id })
+    await teamLeadGrantService.create({
+      scope: { kind: 'team', teamGroupId: 'team-alpha' },
+      leaderAgentId: secretary.id,
+      permissions: ['team.delegate_task'],
+      maxDelegationDepth: 1,
+      maxFanout: 1,
+    }, 'owner')
+    const first = await service.execute('team_delegate_task', actor(secretary.id, 'tool-fanout-1'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'first child',
+    }) as { task: { taskId: string } }
+    await expect(service.execute('team_delegate_task', actor(secretary.id, 'tool-fanout-2'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerB.id,
+      request: 'second child exceeds fanout',
+    })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/fanout/) })
+
+    // A parent task at depth 1 must not produce a depth-2 child under maxDepth=1.
+    const parent = await taskSubmission.submit({
+      request: 'parent task',
       topicId: 'topic-alpha',
-      agentId: workerA.id,
+      agentId: secretary.id,
       sessionMode: 'new',
     })
-    const legacy = await tasks.get(root.task.taskId)
-    await tasks.save({
-      ...legacy!,
-      teamGroupId: 'team-alpha',
-      rootTaskId: undefined,
-      coordinatorAgentId: undefined,
-    })
-    const delegated = await service.execute('team_delegate_task', actor(workerA.id, 'tool-legacy-coordinator', {
-      taskId: root.task.taskId,
+    const parentTask = await tasks.get(parent.task.taskId)
+    await tasks.save({ ...parentTask!, teamGroupId: 'team-alpha', delegationDepth: 1 })
+    await expect(service.execute('team_delegate_task', actor(secretary.id, 'tool-depth-2', {
+      taskId: parent.task.taskId,
       topicId: 'topic-alpha',
     }), {
       teamId: 'team-alpha',
       workerAgentId: workerB.id,
-      request: 'legacy delegated child',
-    }) as { task: { agentId?: string; rootTaskId?: string; coordinatorAgentId?: string } }
-    expect(delegated.task).toMatchObject({
-      agentId: workerB.id,
-      rootTaskId: root.task.taskId,
-      coordinatorAgentId: workerA.id,
-    })
+      request: 'depth 2 should fail',
+    })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/delegation depth/) })
+    expect(first.task.taskId).toBeTypeOf('string')
   })
 
   it('audits successful and failed tool calls without message bodies', async () => {

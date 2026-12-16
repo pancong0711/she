@@ -8,7 +8,7 @@ import type {
   TaskExecutionGrantView,
   WorkerGrantView,
 } from '@she/protocol'
-import { hasEffectiveCoordinatorCapability } from '@she/protocol'
+import { isAgentCoordinatorCapable } from '@she/protocol'
 import GrantExpiryBadge from './GrantExpiryBadge.vue'
 import GrantGroupSection from './GrantGroupSection.vue'
 import GrantSummaryCard from './GrantSummaryCard.vue'
@@ -56,7 +56,7 @@ const workerGrantExpiresHours = ref('24')
 const memberAgents = computed(() => props.members
   .map(member => props.agents.find(agent => agent.id === member.agentId))
   .filter((agent): agent is AgentInstanceView => agent !== undefined))
-const coordinatorCandidates = computed(() => memberAgents.value.filter(agent => hasEffectiveCoordinatorCapability(agent.capabilityProfile)))
+const coordinatorCandidates = computed(() => memberAgents.value.filter(agent => isAgentCoordinatorCapable(agent)))
 const activeApprovalGrants = computed(() => approvalGrants.value.filter(grant => grant.revokedAt === undefined && grant.expiresAt > Date.now()))
 const activeExecutionGrants = computed(() => executionGrants.value.filter(grant => grant.revokedAt === undefined && grant.expiresAt > Date.now()))
 const activeWorkerGrants = computed(() => workerGrants.value.filter(grant => grant.enabled && (grant.expiresAt === undefined || grant.expiresAt > Date.now())))
@@ -339,7 +339,7 @@ async function revokeWorkerPoolGrant(grant: WorkerGrantView): Promise<void> {
             <select v-model="approvalGranteeAgentId">
               <option value="">选择 Agent</option>
               <option v-for="agent in coordinatorCandidates" :key="agent.id" :value="agent.id">
-                {{ agent.displayName }} · {{ agent.agentRole }}
+                {{ agent.displayName }} · {{ agent.capabilityProfile?.teamTools ?? 'legacy' }}
               </option>
             </select>
           </label>
@@ -395,7 +395,7 @@ async function revokeWorkerPoolGrant(grant: WorkerGrantView): Promise<void> {
             <select v-model="executionGranteeAgentId">
               <option value="">选择 Agent</option>
               <option v-for="agent in coordinatorCandidates" :key="agent.id" :value="agent.id">
-                {{ agent.displayName }} · {{ agent.agentRole }}
+                {{ agent.displayName }} · {{ agent.capabilityProfile?.teamTools ?? 'legacy' }}
               </option>
             </select>
           </label>

@@ -37,6 +37,8 @@ import type {
   ScheduleView,
   SendCoordinationRequest,
   SendCoordinationResult,
+  SetAgentGroupCoordinatorRequest,
+  TeamCoordinatorView,
   ReplySessionInteractionRequest,
   SessionTranscriptView,
   SubmitTaskRequest,
@@ -354,6 +356,14 @@ export async function addAgentGroupMember(groupId: string, input: AddAgentGroupM
 
 export async function removeAgentGroupMember(groupId: string, agentId: string): Promise<{ readonly removed: true }> {
   return await mutateResult<{ readonly removed: true }>('DELETE', `/v1/agent-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(agentId)}`)
+}
+
+export async function setAgentGroupCoordinator(groupId: string, input: SetAgentGroupCoordinatorRequest): Promise<TeamCoordinatorView> {
+  return await mutateResult<TeamCoordinatorView>('PUT', `/v1/agent-groups/${encodeURIComponent(groupId)}/coordinator`, input)
+}
+
+export async function clearAgentGroupCoordinator(groupId: string): Promise<TeamCoordinatorView> {
+  return await mutateResult<TeamCoordinatorView>('DELETE', `/v1/agent-groups/${encodeURIComponent(groupId)}/coordinator`)
 }
 
 

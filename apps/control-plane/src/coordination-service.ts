@@ -15,6 +15,7 @@ import type {
   SendCoordinationRequest,
   SendCoordinationResult,
 } from '@she/protocol'
+import { isAgentCoordinatorCapable } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
 import { communicationView } from './communication-view.js'
 import { DEFAULT_DEFERRED_MESSAGE_TTL_MS } from './deferred-delivery.js'
@@ -27,6 +28,8 @@ export interface CoordinationServiceDeps {
   readonly communications: CommunicationRepository
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  /** Single authority for the Team's current Coordinator (defaults to group field in isolated tests). */
+  readonly resolveCoordinator?: (teamGroupId: string) => Promise<string | undefined> | string | undefined
   readonly maxTextBytes?: number
   readonly deferredTtlMs?: number
 }
@@ -36,10 +39,15 @@ interface ResolvedRecipient {
   readonly sessionId?: string
 }
 
-function actorRole(agent: AgentInstanceView): 'secretary' | 'worker' {
-  if (agent.agentRole === 'secretary') return 'secretary'
-  if (agent.agentRole === 'worker') return 'worker'
-  throw new TopicManagementError('conflict', `agent ${agent.id} has no valid team role`)
+function actorRole(agent: AgentInstanceView, coordinatorAgentId: string | undefined): 'secretary' | 'worker' {
+  // TeamGroup.coordinatorAgentId is the only role fact, and the Agent must
+  // still have an effective coordinator capability. Every other member is a
+  // worker regardless of deprecated agentRole metadata.
+  return coordinatorAgentId !== undefined
+    && coordinatorAgentId === agent.id
+    && isAgentCoordinatorCapable(agent)
+    ? 'secretary'
+    : 'worker'
 }
 
 function directionAllowed(senderRole: 'secretary' | 'worker', recipientRole: 'secretary' | 'worker'): boolean {
@@ -86,7 +94,11 @@ export class CoordinationService {
     if (senderMember === undefined) throw new TopicManagementError('conflict', `sender is not a member of team group ${groupId}`)
     const sender = await this.deps.getAgent(senderAgentId)
     if (sender === undefined || !sender.enabled) throw new TopicManagementError('conflict', `sender agent is unavailable: ${senderAgentId}`)
-    const senderRole = actorRole(sender)
+    const resolvedCoordinator = this.deps.resolveCoordinator === undefined
+      ? group.coordinatorAgentId
+      : await this.deps.resolveCoordinator(group.id)
+    const coordinatorAgentId = resolvedCoordinator?.trim() || undefined
+    const senderRole = actorRole(sender, coordinatorAgentId)
     if (input.senderSessionId !== undefined && input.senderSessionId.trim() !== '') {
       const senderSession = await this.deps.sessions.get(input.senderSessionId.trim())
       if (senderSession === undefined || senderSession.agentId !== senderAgentId) {
@@ -122,7 +134,7 @@ export class CoordinationService {
     const threadId = parent === undefined
       ? (requestedThreadId ?? `coordination:${requestId}`)
       : (parent.correlation.threadId ?? requestedThreadId ?? `coordination:${parent.id}`)
-    const targets = await this.resolveTargets(input, members, sender, senderRole, effectiveTopicId)
+    const targets = await this.resolveTargets(input, members, sender, senderRole, coordinatorAgentId, effectiveTopicId)
     if (targets.length === 0) throw new TopicManagementError('conflict', 'no eligible recipient for coordination')
     const messages: CommunicationMessage[] = []
     const skipped: CoordinationSkippedRecipientView[] = []
@@ -132,7 +144,7 @@ export class CoordinationService {
         skipped.push({ agentId: target.agent.id, reason: 'no active session' })
         continue
       }
-      const recipientRole = actorRole(target.agent)
+      const recipientRole = actorRole(target.agent, coordinatorAgentId)
       const idempotencyKey = `coordination:${requestId}:${target.agent.id}`
       const existing = await this.deps.communications.findByIdempotencyKey(idempotencyKey)
       if (existing !== undefined) {
@@ -202,6 +214,7 @@ export class CoordinationService {
     members: readonly { readonly agentId: string }[],
     sender: AgentInstanceView,
     senderRole: 'secretary' | 'worker',
+    coordinatorAgentId: string | undefined,
     topicId: string | undefined,
   ): Promise<readonly ResolvedRecipient[]> {
     const recipients: ResolvedRecipient[] = []
@@ -213,7 +226,7 @@ export class CoordinationService {
       if (targetAgentId === sender.id) throw new TopicManagementError('conflict', 'cannot send coordination to self')
       const target = await this.deps.getAgent(targetAgentId)
       if (target === undefined || !target.enabled) throw new TopicManagementError('conflict', `target agent is unavailable: ${targetAgentId}`)
-      const targetRole = actorRole(target)
+      const targetRole = actorRole(target, coordinatorAgentId)
       if (!directionAllowed(senderRole, targetRole)) {
         throw new TopicManagementError('conflict', 'worker-to-worker coordination is not allowed')
       }
@@ -225,8 +238,8 @@ export class CoordinationService {
       if (member.agentId === sender.id) continue
       const target = await this.deps.getAgent(member.agentId)
       if (target === undefined || !target.enabled) continue
-      const targetRole = target.agentRole === 'secretary' || target.agentRole === 'worker' ? target.agentRole : undefined
-      if (targetRole === undefined || !directionAllowed(senderRole, targetRole)) continue
+      const targetRole = actorRole(target, coordinatorAgentId)
+      if (!directionAllowed(senderRole, targetRole)) continue
       const sessionId = await this.resolveSession(target.id, input, topicId)
       recipients.push({ agent: target, ...(sessionId === undefined ? {} : { sessionId }) })
     }

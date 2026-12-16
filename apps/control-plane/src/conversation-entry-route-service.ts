@@ -1,6 +1,6 @@
 /** SHE-owned conversation entry routing across connectors and agents. */
 
-import { hasEffectiveCoordinatorCapability, type AgentInstanceView, type ConversationEntryRouteModeView, type ConversationEntryRouteView } from '@she/protocol'
+import { isAgentCoordinatorCapable, type AgentInstanceView, type ConversationEntryRouteModeView, type ConversationEntryRouteView } from '@she/protocol'
 import type { Clock, ConversationEntryRoute, ConversationEntryRouteRepository, IdGenerator } from '@she/core'
 import { TopicManagementError } from '@she/control'
 
@@ -170,18 +170,11 @@ export class ConversationEntryRouteService {
     const agent = await this.deps.getAgent(agentId)
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)
     if (!agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${agentId}`)
-    if (agent.capabilityProfile !== undefined) {
-      if (!agent.capabilityProfile.canBeEntry) {
-        throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
-      }
-      if (mode === 'team-coordinator' && !hasEffectiveCoordinatorCapability(agent.capabilityProfile)) {
-        throw new TopicManagementError('conflict', `agent is not coordinator-capable: ${agentId}`)
-      }
-      return
+    if (agent.capabilityProfile !== undefined && !agent.capabilityProfile.canBeEntry) {
+      throw new TopicManagementError('conflict', `agent is not entry-capable: ${agentId}`)
     }
-    // Legacy fallback: only unprofiled secretary Agents may coordinate.
-    if (mode === 'team-coordinator' && agent.agentRole !== undefined && agent.agentRole !== 'secretary') {
-      throw new TopicManagementError('conflict', `agent cannot be a team coordinator: ${agentId}`)
+    if (mode === 'team-coordinator' && !isAgentCoordinatorCapable(agent)) {
+      throw new TopicManagementError('conflict', `agent is not coordinator-capable: ${agentId}`)
     }
   }
 

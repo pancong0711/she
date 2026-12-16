@@ -63,7 +63,7 @@ async function setup() {
     ids,
     events,
   })
-  return { service, groups, events, advance: (ms: number) => { now += ms } }
+  return { service, groups, events, tasks, agents, advance: (ms: number) => { now += ms } }
 }
 
 describe('TeamLeadGrantService', () => {
@@ -132,5 +132,46 @@ describe('TeamLeadGrantService', () => {
     const revoked = await service.revoke(revocable.id, 'owner')
     expect(revoked.revokedAt).toBeTypeOf('number')
     expect(await service.activeTeamLead('team-a')).toBeUndefined()
+  })
+
+  it('auto-assigns the first coordinator-capable member and switches/clears the unique coordinator', async () => {
+    const { service, groups, agents } = await setup()
+    agents.set('agent-c', agent('agent-c'))
+    await groups.saveMember({ groupId: 'team-a', agentId: 'agent-c', enabled: true, addedBy: 'owner', addedAt: 1_002 })
+    expect(await service.autoAssignCoordinator('team-a', 'owner')).toBe('agent-a')
+    expect((await groups.get('team-a'))?.coordinatorAgentId).toBe('agent-a')
+
+    const switched = await service.setTeamCoordinator('team-a', 'agent-c', 'owner')
+    expect(switched).toEqual({ teamGroupId: 'team-a', coordinatorAgentId: 'agent-c' })
+    expect((await groups.get('team-a'))?.coordinatorAgentId).toBe('agent-c')
+    expect(await service.coordinatorPolicy('team-a')).toMatchObject({
+      agentId: 'agent-c',
+      maxDelegationDepth: 1,
+      maxFanout: 3,
+    })
+    expect(await service.hasPermission('agent-a', 'team.delegate_task', { teamGroupId: 'team-a' })).toBe(false)
+    expect(await service.hasPermission('agent-c', 'team.delegate_task', { teamGroupId: 'team-a' })).toBe(true)
+
+    await service.clearTeamCoordinator('team-a', 'owner')
+    expect((await groups.get('team-a'))?.coordinatorAgentId).toBeUndefined()
+    expect(await service.coordinatorPolicy('team-a')).toBeUndefined()
+  })
+
+  it('blocks switching or clearing a coordinator while delegated child tasks are active', async () => {
+    const { service, groups, tasks } = await setup()
+    await service.setTeamCoordinator('team-a', 'agent-a', 'owner')
+    await tasks.save({
+      id: 'child-active', topicId: 'topic-a', seq: 1, status: 'running', priority: 'interactive',
+      risk: 'workspace-write', requestHash: 'a'.repeat(64), requestExcerpt: 'child', idempotencyKey: null,
+      attachments: [], originMessageId: null, lastReportMessageId: null, agentSessionId: null, sandboxName: null,
+      agentId: 'agent-legacy', teamGroupId: 'team-a', parentTaskId: 'root-task', rootTaskId: 'root-task',
+      delegationDepth: 1, reportArtifactId: null, error: null,
+      createdAt: 20_000, updatedAt: 20_000, startedAt: 20_000, finishedAt: null,
+    })
+    await expect(service.setTeamCoordinator('team-a', 'agent-legacy', 'owner'))
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/active delegated task child-active/) })
+    await expect(service.clearTeamCoordinator('team-a', 'owner'))
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/active delegated task child-active/) })
+    expect((await groups.get('team-a'))?.coordinatorAgentId).toBe('agent-a')
   })
 })

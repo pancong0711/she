@@ -124,7 +124,6 @@ let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
 
 const sandboxDraft = ref({
   name: `sbx-${crypto.randomUUID().slice(0, 8)}`,
-  agentRole: 'worker',
   teamToolsPolicy: 'worker' as 'none' | 'worker' | 'coordinator',
   agentId: 'opencode',
   image: 'node:24-bookworm',
@@ -975,9 +974,9 @@ async function submitSandbox(): Promise<void> {
     sandboxPullStage.value = '创建 sandbox 容器…'
     await createSandbox({
       name: draft.name,
-      // Kept only for sandbox protocol v1 compatibility; role is deprecated metadata and is not user-configurable.
+      // Sandbox protocol v1 execution metadata; AgentRole is no longer a
+      // user-selectable Team permission field.
       role: 'utility',
-      agentRole: draft.agentRole as 'secretary' | 'worker' | 'custom',
       agentId: recipe?.id ?? (draft.agentId.trim() || 'agent'),
       image: resolvedImage,
       networkMode: effectiveNetworkMode,
@@ -1259,20 +1258,13 @@ onBeforeUnmount(() => {
                 </datalist>
               </label>
               <label>名称<input v-model="sandboxDraft.name" placeholder="sbx-main" /></label>
-              <label>Agent 角色（SHE）
-                <select v-model="sandboxDraft.agentRole">
-                  <option value="secretary">Coordinator Agent（兼容 secretary）</option>
-                  <option value="worker">Worker Agent</option>
-                  <option value="custom">Custom / 独立 Agent</option>
-                </select>
-              </label>
-              <label>Team 工具策略
+              <label>Team 能力（唯一 Team 权限配置）
                 <select v-model="sandboxDraft.teamToolsPolicy">
-                  <option value="none">none · 完全隔离</option>
-                  <option value="worker">worker · 只能回复 Coordinator / 读取自己的任务和消息</option>
-                  <option value="coordinator">coordinator · 完整 Team MCP 协调工具</option>
+                  <option value="none">none · 不注入 Team MCP</option>
+                  <option value="worker">worker · 仅回复 Coordinator / 读取自己的任务和消息</option>
+                  <option value="coordinator">coordinator · 完整 Team MCP，可被 Owner 选为 Coordinator</option>
                 </select>
-                <small class="muted small-note">关闭时不会向 runtime 注入 team_*；worker 仍可被 Coordinator 分配任务，并可通过 SHE 回复 Coordinator。</small>
+                <small class="muted small-note">该字段只决定 Agent 的 Team 能力上限。当前是否担任 Coordinator 由 Teams 页面的 Team Coordinator 唯一设置决定，不在这里选择静态“角色”。</small>
               </label>
               <label>
                 Agent ID
@@ -1489,7 +1481,7 @@ onBeforeUnmount(() => {
               <div class="sandbox-head">
                 <div>
                   <strong>{{ sandbox.name }}</strong>
-                  <small>{{ sandbox.agentId }} · {{ sandbox.agentRole ?? 'unassigned' }} · {{ sandbox.networkMode }} · team policy {{ sandbox.agentRuntime?.teamToolsPolicy ?? 'legacy auto' }}（策略字段；有效能力见 Agent 矩阵）</small>
+                  <small>{{ sandbox.agentId }} · {{ sandbox.networkMode }} · team ability {{ sandbox.agentRuntime?.teamToolsPolicy ?? 'legacy auto' }}（实际角色由 Team Coordinator 设置决定）</small>
                   <small v-if="sandbox.agentRuntime" class="muted"><code>sandbox:{{ sandbox.name }}:{{ sandbox.agentRuntime.kind }}</code></small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>

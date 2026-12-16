@@ -1078,7 +1078,20 @@ export class SandboxBrokerService implements SandboxProvider {
     }
 
     const agentImagePin = normalizeAgentImagePin(spec.agentImage)
-    const normalizedSpec: SandboxSpec = agentImagePin === undefined ? spec : { ...spec, agentImage: agentImagePin }
+    const normalizedSpec: SandboxSpec = {
+      ...spec,
+      ...(spec.agentRuntime === undefined
+        ? {}
+        : {
+            agentRuntime: {
+              ...spec.agentRuntime,
+              // New Sandboxes default to worker-only Team tools. Coordinator
+              // eligibility must be an explicit deployment choice.
+              teamToolsPolicy: spec.agentRuntime.teamToolsPolicy ?? 'worker',
+            },
+          }),
+      ...(agentImagePin === undefined ? {} : { agentImage: agentImagePin }),
+    }
     const inspectedImage = await this.options.docker.inspectImage(spec.image)
     if (agentImagePin !== undefined && inspectedImage === undefined) {
       throw new BrokerError('invalid_request', `image is not available locally for identity pinning: ${spec.image}`)

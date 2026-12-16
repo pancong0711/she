@@ -52,7 +52,8 @@ defineProps<{
         <li>Owner Connector：只服务一个 owner，绑定该 bot 的 Entry Agent（入口 Agent）；入口 Agent 只要求 canBeEntry，不自动成为 Team Coordinator。其他平台用户会被拒绝。</li>
         <li>User Connector：服务固定访问名单或显式 open 的 user，固定绑定 Direct Worker Agent；有效能力必须 `canCoordinate=false`，Team 工具可以是 none 或 worker readonly。</li>
         <li>一个 bot/app 对应一个 Connector；Owner 与 user 不应混在同一个 Bot 上。旧版共享模式只保留已有配置兼容，不再允许新建。</li>
-        <li>User Connector 的 Direct Worker 可以启用 worker Team 工具：回复 Coordinator、读取自己的消息和任务，但不能联系其他 Worker；`teamToolsPolicy=coordinator` 只是旧配置字段，不等于有效协调能力。</li>
+        <li>User Connector 的 Direct Worker 可以启用 worker Team 工具：回复 Coordinator、读取自己的消息和任务，但不能联系其他 Worker；`teamToolsPolicy=coordinator` 只表示具备“可被选为 Coordinator”的能力上限，不等于当前角色，且 User Connector 仍拒绝绑定具备协调能力的 Agent。</li>
+        <li>Sandbox 创建不再选择静态 <code>agentRole</code>；<code>teamToolsPolicy</code>（none / worker / coordinator）是唯一的 Team 能力配置。当前 Coordinator 由每个 TeamGroup 的单一 <code>coordinatorAgentId</code> 决定，其他成员一律按 Worker 处理。</li>
         <li>User 不能切换 Agent、不能查看整个 Team、不能切换模型、不能向其他 Agent 分发任务。</li>
         <li>User-origin 的升级请求通过 <code>team_escalate_to_coordinator</code> 生成 <code>user.escalation</code>，在 Team 消息与审计中标记为需要 Owner 关注。</li>
         <li><b>Team Coordinator</b> 是 TeamGroup 级唯一授权，只能在 Teams 页面设置，要求成员具备 <code>canCoordinate</code> 和完整 Team 工具；Gateway 只读展示。Owner 通过 Gateway 使用 <code>/connect</code> 切换当前会话的 Entry Agent，不会修改 Team Coordinator。</li>

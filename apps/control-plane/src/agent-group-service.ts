@@ -29,6 +29,7 @@ import type {
 export interface AgentGroupAgentLookupView {
   readonly id: string
   readonly enabled: boolean
+  /** @deprecated Legacy metadata; Team role comes from AgentGroup.coordinatorAgentId. */
   readonly agentRole?: 'secretary' | 'worker' | 'custom'
 }
 
@@ -178,6 +179,7 @@ function groupView(group: AgentGroup): AgentGroupView {
     capabilities: group.capabilities,
     enabled: group.enabled,
     ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
+    ...(group.coordinatorAgentId === undefined ? {} : { coordinatorAgentId: group.coordinatorAgentId }),
     ...(group.schedulingPolicy === undefined ? {} : { schedulingPolicy: group.schedulingPolicy }),
     ...(group.dataPolicy === undefined ? {} : { dataPolicy: group.dataPolicy }),
     ...(group.archivedAt === undefined ? {} : { archivedAt: group.archivedAt }),

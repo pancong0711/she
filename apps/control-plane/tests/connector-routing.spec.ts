@@ -122,10 +122,10 @@ describe('connector agent routing', () => {
     }))).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/entry/) })
   })
 
-  it('rejects non-secretary agents as connector bindings', async () => {
+  it('rejects legacy non-entry agents as connector bindings unless a capability profile allows entry', async () => {
     const bound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-worker', capabilities: [], enabled: true, updatedAt: 1 }])
     await expect(resolveConnectorAgentRoute(bound, 'feishu-owner', () => agent('agent-worker', { agentRole: 'worker' })))
-      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/Secretary Agent/) })
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/conversation entry/) })
   })
 
   it('accepts an enabled entry-capable Agent as the connector default and exposes the Group', async () => {

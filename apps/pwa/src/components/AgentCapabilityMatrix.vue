@@ -17,7 +17,11 @@ const teamToolsLabel = computed(() => {
 const rows = computed(() => [
   { key: 'execute', label: '可执行任务', checked: props.profile?.canExecute === true },
   { key: 'entry', label: '可作会话入口', checked: props.profile?.canBeEntry === true },
-  { key: 'coordinate', label: '可协调团队', checked: props.profile?.canCoordinate === true },
+  {
+    key: 'coordinate',
+    label: '可被选为 Team Coordinator（实际角色由 Team 设置决定）',
+    checked: props.profile?.canCoordinate === true && props.profile?.teamTools === 'full',
+  },
   { key: 'teamTools', label: `Team 工具：${teamToolsLabel.value}`, checked: props.profile?.teamTools !== 'none' && props.profile?.teamTools !== undefined },
 ])
 </script>

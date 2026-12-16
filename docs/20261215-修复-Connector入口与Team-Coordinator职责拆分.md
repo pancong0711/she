@@ -3,6 +3,8 @@
 > 日期：2026-12-15
 > 状态：已实施
 > 版本：Companion `0.8.24-dev.1` / Core `0.4.21-dev.1`
+>
+> 2026-12-16 后续收敛：Team Coordinator 的唯一权威字段已收敛为 `AgentGroup.coordinatorAgentId`；Team-scoped `TeamLeadGrant` 只保留权限/深度/fanout 策略，`CoordinationService`、Federation、backup 与 Gateway 视图均改为使用该字段。详见 `docs/20261216-任务-AgentRole收敛与Team协调权限统一.md`。
 
 ## 1. 问题
 

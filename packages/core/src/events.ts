@@ -199,6 +199,9 @@ export interface AgentGroupChangedPayload {
   readonly actorId?: string
   readonly enabled?: boolean
   readonly reason?: string
+  /** Present when changedFields includes coordinatorAgentId. */
+  readonly coordinatorAgentId?: string
+  readonly previousCoordinatorAgentId?: string
 }
 
 export interface AgentGroupMemberChangedPayload {

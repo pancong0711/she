@@ -14,7 +14,9 @@ import type {
   GroupAgentModelUpdateResultView,
   UpdateAgentGroupRequest,
   UpdateWorkerGrantRequest,
+  SetAgentGroupCoordinatorRequest,
   TeamAuthorizationSummaryView,
+  TeamCoordinatorView,
   WorkerDataPolicyView,
   WorkerGrantView,
 } from '@she/protocol'
@@ -35,6 +37,8 @@ export interface AgentGroupRouteHandlers {
   listMembers(groupId: string): Promise<readonly AgentGroupMemberView[]> | readonly AgentGroupMemberView[]
   addMember(groupId: string, input: AddAgentGroupMemberRequest): Promise<AgentGroupMemberView>
   removeMember(groupId: string, agentId: string): Promise<boolean>
+  setCoordinator?(groupId: string, input: SetAgentGroupCoordinatorRequest): Promise<TeamCoordinatorView>
+  clearCoordinator?(groupId: string): Promise<TeamCoordinatorView>
   listWorkerGrants(groupId?: string): Promise<readonly WorkerGrantView[]> | readonly WorkerGrantView[]
   createWorkerGrant(input: CreateWorkerGrantRequest): Promise<WorkerGrantView>
   updateWorkerGrant(grantId: string, input: UpdateWorkerGrantRequest): Promise<WorkerGrantView>
@@ -307,6 +311,34 @@ export async function handleAgentGroupRoutes(
       }
       return true
     }
+  }
+
+  const coordinatorMatch = /^\/v1\/agent-groups\/([^/]+)\/coordinator$/.exec(url.pathname)
+  if (coordinatorMatch !== null) {
+    if (handlers === undefined) { notConfigured(); return true }
+    const groupId = decodeURIComponent(coordinatorMatch[1] ?? '')
+    try {
+      if (request.method === 'PUT') {
+        if (handlers.setCoordinator === undefined) { notConfigured(); return true }
+        const raw = record(await readJson())
+        const agentId = raw === undefined ? undefined : text(raw.agentId)
+        if (agentId === undefined) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'agentId is required')))
+          return true
+        }
+        jsonWrite(response, 200, resultOk(await handlers.setCoordinator(groupId, { agentId })))
+        return true
+      }
+      if (request.method === 'DELETE') {
+        if (handlers.clearCoordinator === undefined) { notConfigured(); return true }
+        jsonWrite(response, 200, resultOk(await handlers.clearCoordinator(groupId)))
+        return true
+      }
+      jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
   }
 
   const authorizationSummaryMatch = /^\/v1\/agent-groups\/([^/]+)\/authorization-summary$/.exec(url.pathname)
