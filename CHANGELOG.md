@@ -1,3 +1,43 @@
+## 0.8.29-dev.1 (2026-12-16)
+
+**Coordinator 切换刷新、协作会话轮换与服务器安装文档**
+
+### Changed
+
+- Coordinator 切换/清除时递增 `AgentGroup.coordinatorEpoch`（SQLite v26），并记录审计事件；
+- 切换前同时检查活跃 Team 任务、活跃 Agent turn 与 busy AgentSession，存在则拒绝；
+- 旧 Team 协作会话不再被复用：切换时标记 stale，下一次任务或 mailbox 投递自动创建新 AgentSession；
+- 旧会话 transcript 保留用于历史和审计，不删除、不重建 Sandbox；
+- `team_send_message` 支持 `recipient: { kind: 'coordinator' }`，服务端实时解析当前 Coordinator；
+- 旧 Coordinator 消息线程回复 fail-closed，返回明确的 Coordinator changed 错误；
+- Task 与 mailbox prompt 统一注入当前 Team 角色、当前 Coordinator 与动态联系提示；
+- 更新 Teams/Help 文案说明切换 Coordinator 后的会话轮换与活跃 turn 阻断；
+- 整理服务器安装文档：`README` / `DOCKER-INSTALL` 增加服务器 LAN 部署与 SSH PWA 指南入口。
+
+### Added
+
+- 新增 `docs/20261216-任务-Coordinator切换与会话轮换.md`；
+- 新增 `docs/SERVER-LAN-DEPLOYMENT.md`：专用普通用户、Node.js、rootless Docker、systemd 常驻、SSH 隧道与排查；
+- `buildTaskTeamPromptContext()` 支持 mailbox 无 task 场景，并提示 Worker 使用 `recipient: {"kind":"coordinator"}`；
+- 新增 coordinator epoch / session rotation / mailbox rotation / coordinator recipient 回归测试。
+
+### Fixed
+
+- 修复 Coordinator 切换后 Worker 仍向旧 Coordinator ID 发送消息的问题；
+- 修复旧 Coordinator 线程回复、旧工作会话继续沿用历史角色上下文的问题；
+- 修复 mailbox 投递不会在 stale session 上自动建立新 SHE/runtime session 的问题；
+- 修复 Coordinator 切换仅检查委派子任务、未检查活跃 turn/session 的竞态。
+
+### Verification
+
+```text
+pnpm typecheck               ✓
+pnpm test                    ✓ 183 files / 907 tests
+pnpm pwa:build               ✓
+pnpm security:check          ✓
+pnpm release:check-versions  ✓
+```
+
 ## 0.8.28-dev.1 (2026-12-16)
 
 **AgentRole 收敛与 Team Coordinator 权限统一（第一阶段）**
