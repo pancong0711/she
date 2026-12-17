@@ -1,0 +1,35 @@
+{
+  "name": "@she/agent-config",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./config-io": {
+      "types": "./dist/config-io.d.ts",
+      "import": "./dist/config-io.js"
+    },
+    "./kimi-tools-policy": {
+      "types": "./dist/kimi-tools-policy.d.ts",
+      "import": "./dist/kimi-tools-policy.js"
+    },
+    "./mcode-delegation-policy": {
+      "types": "./dist/mcode-delegation-policy.d.ts",
+      "import": "./dist/mcode-delegation-policy.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "yaml": "2.8.1"
+  }
+}

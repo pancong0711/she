@@ -26,7 +26,7 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 | @she/pwa | vue | ^3.5.46 | 3.5.46 | MIT | Evan You | https://github.com/vuejs/core |
 | @she/pwa | vue-tsc | ^3.3.14 | 3.3.14 | MIT | vuejs/language-tools（仓库 owner；包元数据未声明作者） | https://github.com/vuejs/language-tools |
 | @she/agent-opencode | ws | ^8.23.0 | 8.23.1 | MIT | Einar Otto Stangvik | https://github.com/websockets/ws |
-| @she/broker<br>@she/agent-dsh | yaml | 2.8.1 | 2.8.1 | ISC | Eemeli Aro | https://github.com/eemeli/yaml |
+| @she/broker<br>@she/agent-dsh<br>@she/agent-mcode<br>@she/agent-config | yaml | 2.8.1 | 2.8.1 | ISC | Eemeli Aro | https://github.com/eemeli/yaml |
 | @she/agent-qoder | zod | ^4.6.7 | 4.6.7 | MIT | Colin McDonnell | https://github.com/colinhacks/zod |
 
 ## 2. Sandbox recipe 安装的第三方 Agent / 服务

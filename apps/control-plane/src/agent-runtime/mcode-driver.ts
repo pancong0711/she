@@ -16,7 +16,7 @@ export class McodeSandboxDriver extends SidecarSandboxDriver {
       credentialPaths: ['/home/agent/.minimax', '/home/agent/.config/minimax'],
       credentialAvailableLabel: 'MiniMax Code data directory is present',
       credentialMissingLabel: 'MiniMax Code config is not initialized yet',
-      credentialMissingDetail: 'Use the mcode-acp recipe with model-proxy mode, or initialize MCode inside the sandbox.',
+      credentialMissingDetail: 'Use the mcode-acp or mcode-acp-no-subagent recipe with model-proxy mode, or initialize MCode inside the sandbox.',
       runtimeUnavailableLabel: 'MCode ACP sidecar is unavailable',
       concurrencyHint: 'set SHE_MCODE_MAX_CONCURRENT_PROMPTS > 1 to enable concurrency',
       classify: (context): AgentRuntimeClassification => {
@@ -46,21 +46,18 @@ export class McodeSandboxDriver extends SidecarSandboxDriver {
         missingDetail: 'Recreate the sandbox with model-proxy auto-config, or configure ~/.minimax/config.yaml manually.',
       },
       extraDiagnostics: ({ sandbox }) => {
-        const verifiedNoSubagent = sandbox.agentId === 'mcode-acp-no-subagent'
+        const noSubagent = sandbox.agentId === 'mcode-acp-no-subagent'
         return {
           checks: [{
             id: 'agent-preset',
-            status: verifiedNoSubagent ? 'ok' : 'warn',
-            label: verifiedNoSubagent
-              ? 'MCode experimental no-subagent policy is enabled after ACP verification'
-              : 'MiniMax Code ACP runs official standard; no-subagent delegation policy is not yet verified',
-            ...(verifiedNoSubagent ? {} : {
-              detail: 'agents.default.features.delegation:false requires a real mcode acp probe before SHE enables mcode-acp-no-subagent.',
-            }),
+            status: 'ok',
+            label: noSubagent
+              ? 'MCode worker uses verified agents.default.features.delegation:false; ACP modes remain official'
+              : 'MiniMax Code ACP runs official standard; no SHE preset is injected',
           }],
           info: {
             agentPresets: 'official-acp-modes',
-            workerSubagentPolicy: verifiedNoSubagent ? 'experimental no-subagent' : 'standard',
+            workerSubagentPolicy: noSubagent ? 'disabled (agents.default.features.delegation)' : 'standard',
           },
         }
       },

@@ -395,6 +395,18 @@ describe('Qwen Code 0 ACP runtime backend', () => {
     expect(valid.status).toBe(200)
     expect(seenTokens).toEqual(['valid-token'])
   })
+  it('keeps session/close disabled because qwen --acp 0.29.5 stdio ACP does not implement it', async () => {
+    const child = new FakeAcpProcess()
+    const backend = new QwenCode0AcpBackend({ spawnImpl: spawnFake(child) })
+    try {
+      const session = await backend.createSession({ sessionKey: 'topic-no-close', workspace: { key: 'workspace', path: '/workspace' } })
+      await backend.disposeSession(session.sessionId)
+      expect(child.received.some(item => item.method === 'session/close')).toBe(false)
+    } finally {
+      await backend.close()
+    }
+  })
+
   it('deduplicates concurrent model catalog discovery', async () => {
     const child = new FakeAcpProcess()
     const backend = new QwenCode0AcpBackend({ spawnImpl: () => child as unknown as ReturnType<QwenCode0AcpSpawn> })

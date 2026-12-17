@@ -13,6 +13,9 @@
     },
     {
       "path": "../../packages/sandbox-sdk"
+    },
+    {
+      "path": "../../packages/agent-config"
     }
   ]
 }

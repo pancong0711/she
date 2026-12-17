@@ -4,9 +4,19 @@
 import { join } from 'node:path'
 import { booleanEnv, numberEnv, trimmedEnv } from '@she/agent-runtime'
 import { McodeRuntimeSidecar } from './runtime-sidecar.js'
+import { applyMcodeWorkerPolicy } from './worker-policy.js'
 
 async function main(): Promise<void> {
   const home = process.env.HOME?.trim() || '/home/agent'
+  const policy = await applyMcodeWorkerPolicy(process.env)
+  if (policy !== undefined) {
+    process.stderr.write(JSON.stringify({
+      event: 'mcode_worker_policy_applied',
+      policy: 'no-subagent',
+      path: policy.path,
+      status: policy.status,
+    }) + '\n')
+  }
   const sessionStatePath = trimmedEnv('SHE_MCODE_SESSION_STATE')
     ?? join(home, '.local', 'state', 'she', 'mcode-sessions.json')
   const sidecarToken = trimmedEnv('SHE_MCODE_SIDECAR_TOKEN')
@@ -30,6 +40,7 @@ async function main(): Promise<void> {
     event: 'mcode_runtime_sidecar_started',
     endpoint: started.endpoint,
     protocolVersion: 'she-agent-runtime.v1',
+    workerPolicy: policy === undefined ? 'standard' : 'no-subagent',
   })}\n`)
 
   let closing = false

@@ -19,6 +19,7 @@ const restartProbe = process.env.SHE_E2E_RESTART === '1'
 const runtimeFilter = new Set((process.env.SHE_E2E_RUNTIME ?? '').split(',').map(item => item.trim()).filter(item => item !== ''))
 const concurrencyProbeEnabled = process.env.SHE_E2E_CONCURRENCY === '1'
 const dshModesProbe = process.env.SHE_E2E_DSH_MODES === '1'
+const NATIVE_TOOL_SCHEMA_MARKER = '[SHE_E2E_SCHEMA_PROBE]'
 const results = []
 
 const staticRuntimes = [
@@ -48,6 +49,7 @@ const registryRuntimes = RUNTIME_WORKER_REGISTRY.map(entry => ({
   ...(entry.mockModel === undefined ? {} : { mockModel: entry.mockModel }),
   ...(entry.skipTeamToolProbe === true ? { skipTeamToolProbe: true } : {}),
   ...(entry.skipConcurrencyProbe === true ? { skipConcurrencyProbe: true } : {}),
+  ...(entry.nativeToolSchema === undefined ? {} : { nativeToolSchema: entry.nativeToolSchema }),
 }))
 const RUNTIMES = [...staticRuntimes, ...registryRuntimes]
 
@@ -145,9 +147,20 @@ function mockProviderScript() {
     "  try { payload = JSON.parse(body) } catch {}",
     "  const messages = Array.isArray(payload.messages) ? payload.messages : []",
     "  const serializedMessages = JSON.stringify(messages)",
-    "  const toolProbe = serializedMessages.includes('[SHE_E2E_TOOL_PROBE]')",
-    "  const slowProbe = serializedMessages.includes('[SHE_E2E_SLOW_PROBE]')",
-    "  const concurrencyProbe = serializedMessages.includes('[SHE_E2E_CONCURRENCY_PROBE]')",
+    "  const promptText = message => {",
+    "    const content = message?.content",
+    "    const raw = typeof content === 'string'",
+    "      ? content",
+    "      : Array.isArray(content)",
+    "        ? content.map(part => part?.type === 'text' && typeof part.text === 'string' ? part.text : '').join('\\n')",
+    "        : ''",
+    "    return raw.replace(/<system-reminder>[\\s\\S]*?<\\/system-reminder>/g, '').trim()",
+    "  }",
+    "  const currentPromptMessage = [...messages].reverse().find(message => message?.role === 'user' && promptText(message) !== '')",
+    "  const serializedPrompt = promptText(currentPromptMessage)",
+    "  const toolProbe = serializedPrompt.includes('[SHE_E2E_TOOL_PROBE]')",
+    "  const slowProbe = serializedPrompt.includes('[SHE_E2E_SLOW_PROBE]')",
+    "  const concurrencyProbe = serializedPrompt.includes('[SHE_E2E_CONCURRENCY_PROBE]')",
     "  const sawToolResult = messages.some(message => message?.role === 'tool')",
     "  const toolNames = Array.isArray(payload.tools) ? payload.tools.map(tool => tool?.function?.name ?? tool?.name).filter(Boolean) : []",
     "  const teamToolName = toolNames.find(name => String(name).includes('team_context'))",
@@ -326,7 +339,7 @@ YAML
 }
 
 async function startMockRuntime(name, runtime, runtimeToken) {
-  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export ${runtimeToken}; exec ${runtime.command.join(' ')}`])
+  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export ${runtimeToken}; exec ${runtime.command.join(' ')} >> /tmp/she-sidecar.log 2>&1`])
 }
 
 async function mockNativeToolsFor(name, marker) {
@@ -339,6 +352,16 @@ async function mockNativeToolsFor(name, marker) {
     && item !== 'list_mcp_resource_templates'
     && item !== 'list_mcp_resources'
     && item !== 'read_mcp_resource')
+}
+
+function assertNativeToolSchema(tools, expected, label) {
+  const names = new Set(tools)
+  for (const name of expected.absent ?? []) {
+    if (names.has(name)) throw new Error(`${label} native tool schema unexpectedly exposed ${name}: ${JSON.stringify(tools)}`)
+  }
+  for (const name of expected.present ?? []) {
+    if (!names.has(name)) throw new Error(`${label} native tool schema is missing ${name}: ${JSON.stringify(tools)}`)
+  }
 }
 
 function assertDshModeTools(minimalTools, standardTools, label) {
@@ -557,7 +580,7 @@ async function runConcurrencyProbe(baseUrl, runtimeId) {
   return { baselineMs: baseline.elapsedMs, concurrentMs: elapsedMs, ratio: Number(ratio.toFixed(2)) }
 }
 
-async function runTeamToolProbe(baseUrl, sessionId) {
+async function runTeamToolProbe(baseUrl, sessionId, label = 'team-tool') {
   const response = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/prompt`, {
     method: 'POST',
     headers: { accept: 'application/x-ndjson', 'content-type': 'application/json' },
@@ -612,7 +635,7 @@ async function runTeamToolProbe(baseUrl, sessionId) {
   if (buffer.trim() !== '') await handleLine(buffer)
   const error = events.find(event => event.kind === 'error')
   if (error !== undefined) throw new Error(`team-tool prompt error: ${JSON.stringify(error)}`)
-  if (!toolRequests.includes('team_context')) throw new Error(`team_context was not bridged to the host: ${JSON.stringify(toolRequests)}`)
+  if (!toolRequests.includes('team_context')) throw new Error(`${label}: team_context was not bridged to the host: ${JSON.stringify(toolRequests)}`)
   const terminal = events.find(event => event.kind === 'turn-end')
   if (terminal?.reason !== 'completed') throw new Error(`team-tool prompt did not complete: ${JSON.stringify(terminal)}`)
   return { toolRequests, terminal }
@@ -635,7 +658,7 @@ async function restartRuntimeSidecar(name, runtime) {
       return undefined
     }
   }, `${runtime.id} sidecar shutdown`, 80)
-  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export SHE_MODEL_PROXY_API_KEY=she-e2e; exec ${runtime.sidecarCommand}`])
+  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export SHE_MODEL_PROXY_API_KEY=she-e2e; exec ${runtime.sidecarCommand} >> /tmp/she-sidecar.log 2>&1`])
 }
 
 async function exercise(runtime) {
@@ -677,10 +700,16 @@ async function exercise(runtime) {
     await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/resume`, { method: 'POST', body: '{}' })
     let prompted = false
     let concurrency
+    let nativeTools
     if (promptProbe) {
       const lines = await ndjsonRequest(
         `${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/prompt`,
-        { promptId: `${runtime.id}-e2e-prompt`, text: 'Reply with OK. Do not use tools.' },
+        {
+          promptId: `${runtime.id}-e2e-prompt`,
+          text: useMock
+            ? `Reply with OK. Do not use tools. ${NATIVE_TOOL_SCHEMA_MARKER}`
+            : 'Reply with OK. Do not use tools.',
+        },
       )
       const events = lines.flatMap(line => line.type === 'event' ? [line.event] : [])
       const error = events.find(event => event.kind === 'error')
@@ -690,7 +719,11 @@ async function exercise(runtime) {
       if (!events.some(event => event.kind === 'text-delta' && typeof event.text === 'string' && event.text.trim() !== '')) {
         throw new Error(`prompt completed without agent text: ${JSON.stringify(events)}`)
       }
-      if (runtime.skipTeamToolProbe !== true) await runTeamToolProbe(baseUrl, session.sessionId)
+      if (useMock && runtime.nativeToolSchema !== undefined) {
+        nativeTools = await mockNativeToolsFor(name, NATIVE_TOOL_SCHEMA_MARKER)
+        assertNativeToolSchema(nativeTools, runtime.nativeToolSchema, runtime.id)
+      }
+      if (runtime.skipTeamToolProbe !== true) await runTeamToolProbe(baseUrl, session.sessionId, 'pre-restart')
       await runCancelProbe(baseUrl, session.sessionId)
       prompted = true
       if (concurrencyProbeEnabled && runtime.skipConcurrencyProbe !== true && (runtime.id === 'qwen-code-0' || runtime.mockKind === 'kimi' || runtime.mockKind === 'mcode')) {
@@ -727,7 +760,17 @@ async function exercise(runtime) {
         }),
       })
       if (runtime.skipTeamToolProbe !== true) {
-        await runTeamToolProbe(baseUrl, postRestartSession.sessionId)
+        // Qwen 0.29.5 ACP connects MCP servers asynchronously after session/new.
+        // Mirror the initial-session flow with one warmup turn before probing
+        // Team MCP so the post-restart probe does not race MCP discovery.
+        const warmupLines = await ndjsonRequest(
+          `${baseUrl}/v1/sessions/${encodeURIComponent(postRestartSession.sessionId)}/prompt`,
+          { promptId: `${runtime.id}-e2e-after-restart-warmup`, text: 'Reply with OK. Do not use tools.' },
+        )
+        const warmupEvents = warmupLines.flatMap(line => line.type === 'event' ? [line.event] : [])
+        if (warmupEvents.find(event => event.kind === 'error') !== undefined) throw new Error('post-restart warmup prompt returned an error')
+        if (warmupEvents.find(event => event.kind === 'turn-end')?.reason !== 'completed') throw new Error('post-restart warmup prompt did not complete')
+        await runTeamToolProbe(baseUrl, postRestartSession.sessionId, 'post-restart')
         teamToolBridgedAfterRestart = true
       }
       await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(postRestartSession.sessionId)}`, { method: 'DELETE' })
@@ -755,11 +798,18 @@ async function exercise(runtime) {
       restartResumed,
       teamToolBridgedAfterRestart,
       ...(concurrency === undefined ? {} : { concurrency }),
+      ...(nativeTools === undefined ? {} : { nativeTools }),
       ...(dshModes === undefined ? {} : { dshModes }),
     }
   } catch (error) {
     let logs = ''
-    if (started) logs = await docker(['logs', name]).then(output => `${output.stdout}\n${output.stderr}`).catch(() => '')
+    if (started) {
+      const containerLogs = await docker(['logs', name]).then(output => `${output.stdout}\n${output.stderr}`).catch(() => '')
+      const sidecarLogs = await docker(['exec', name, 'sh', '-lc', 'tail -c 6000 /tmp/she-sidecar.log 2>/dev/null || true'], 10_000)
+        .then(output => output.stdout)
+        .catch(() => '')
+      logs = [containerLogs, sidecarLogs].filter(item => item.trim() !== '').join('\n--- sidecar log ---\n')
+    }
     return {
       id: runtime.id,
       image: runtime.image,

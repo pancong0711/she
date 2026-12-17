@@ -377,6 +377,44 @@ export const SANDBOX_AGENT_RECIPES = [
     exampleCommand: 'mcode --version',
   }),
   recipe({
+    id: 'mcode-acp-no-subagent',
+    label: 'MiniMax Code ACP sidecar（无委派 worker）',
+    description: 'MiniMax Code（mcode）官方 ACP + 已探针验证的 agents.default.features.delegation:false 策略：保留 PTC、Team MCP、模型目录、压缩与重启 resume。',
+    packageName: '@minimax-ai/code',
+    version: '0.8.8',
+    binary: 'mcode',
+    image: 'she-mcode-acp-no-subagent-worker:0.1.0',
+    networkMode: 'egress',
+    requirements: ['Node.js >=22.19 <23 || >=24 <27', '可用 npm registry（构建 worker 镜像时）', 'model-proxy 模式需使用预装 MCode no-subagent ACP sidecar 的 worker 镜像'],
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
+    allowScripts: ['@minimax-ai/code', 'better-sqlite3'],
+    engineStrict: true,
+    notes: [
+      'SHE 直接启动官方 mcode acp（stdio ACP），不在运行期使用 @minimax-ai/code-acp 自引导下载。',
+      'worker 禁委派仅通过 MCode 官方 config.yaml 的 agents.default.features.delegation:false；sidecar 启动时按 SHE_MCODE_WORKER_POLICY=no-subagent 幂等合并并保留用户其它配置。',
+      '真实 0.8.8 探针已确认 task/task_append 消失，run_code、tool_search、skill、Team MCP、model catalog 与 restart resume 保留。',
+      'MCode 0.8.8 无官方 minimal 工具面；此 recipe 是唯一已验证的 worker no-subagent 模式，版本升级前必须重新探针。',
+      'model-proxy 模式仍由 broker 写入 ~/.minimax/config.yaml 的 custom_provider（apiKey 使用 ${SHE_MODEL_PROXY_API_KEY} 环境引用，真实 key 留在宿主）。',
+      'Node.js 23 不受支持；请使用 Node 22.19+ 或 Node 24/25/26。默认 2 路跨 session 并发。',
+    ],
+    capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
+    knownVersions: ['0.8.8'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Same MCode custom_provider writer as mcode-acp plus verified agents.default.features.delegation:false worker policy merged at sidecar startup.' },
+    smokeArgs: ['--version'],
+    runtime: {
+      kind: 'mcode',
+      mode: 'http',
+      containerPort: 4105,
+      healthPath: '/v1/health',
+      command: ['she-mcode-no-subagent-sidecar-start'],
+    },
+    imageBuildMode: 'runtime-worker',
+    imageBuildBaseImage: 'node:24-bookworm',
+    imageBuildNetwork: ['npm registry'],
+    timeoutMs: 900_000,
+    exampleCommand: 'mcode --version',
+  }),
+  recipe({
     id: 'qwen',
     label: 'Qwen Code',
     description: 'QwenLM Qwen Code CLI；支持交互 TUI、headless -p、模型 provider 配置和 session 管理。',
@@ -423,7 +461,7 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
 ]
 
-const RECOMMENDED_AGENT_ORDER = ['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0', 'kimi-acp-no-subagent', 'mcode-acp']
+const RECOMMENDED_AGENT_ORDER = ['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0', 'kimi-acp-no-subagent', 'mcode-acp', 'mcode-acp-no-subagent']
 
 export function sandboxAgentRecipeCatalog() {
   const rank = new Map(RECOMMENDED_AGENT_ORDER.map((id, index) => [id, index]))

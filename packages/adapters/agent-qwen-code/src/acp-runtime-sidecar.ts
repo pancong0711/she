@@ -10,30 +10,18 @@ export interface QwenCode0AcpRuntimeSidecarOptions extends QwenCode0AcpBackendOp
   readonly enableTeamTools?: boolean
 }
 
-export class QwenCode0AcpRuntimeSidecar {
-  readonly backend: QwenCode0AcpBackend
-  private readonly host: AcpRuntimeSidecar<QwenCode0AcpBackend>
-
+export class QwenCode0AcpRuntimeSidecar extends AcpRuntimeSidecar<QwenCode0AcpBackend> {
   constructor(options: QwenCode0AcpRuntimeSidecarOptions) {
-    this.backend = new QwenCode0AcpBackend({
-      ...options,
-      enableTeamTools: options.enableTeamTools !== false,
-    })
-    this.host = new AcpRuntimeSidecar({
-      backend: this.backend,
+    super({
+      backend: new QwenCode0AcpBackend({
+        ...options,
+        enableTeamTools: options.enableTeamTools !== false,
+      }),
       ...(options.sidecarBearerToken === undefined ? {} : { sidecarBearerToken: options.sidecarBearerToken }),
       ...(options.maxBodyBytes === undefined ? {} : { maxBodyBytes: options.maxBodyBytes }),
       ...(options.toolRequestTimeoutMs === undefined ? {} : { toolRequestTimeoutMs: options.toolRequestTimeoutMs }),
       enableTeamTools: options.enableTeamTools !== false,
       teamMcpLabel: 'Qwen',
     })
-  }
-
-  async start(host = '127.0.0.1', port = 0): Promise<{ readonly host: string; readonly port: number; readonly endpoint: string }> {
-    return await this.host.start(host, port)
-  }
-
-  async close(): Promise<void> {
-    await this.host.close()
   }
 }

@@ -135,7 +135,7 @@ describe('Kimi / MCode sidecar drivers', () => {
     }
   })
 
-  it('reports MCode ACP health/models and keeps standard until no-subagent probe', async () => {
+  it('reports MCode ACP health/models and the verified standard/no-subagent worker policies', async () => {
     const fake = await startFakeSidecar('mcode', [{ providerId: 'custom_provider:she-model-proxy', modelId: 'mock-model', name: 'mock-model', variants: [] }])
     try {
       const driver = new McodeSandboxDriver()
@@ -145,7 +145,7 @@ describe('Kimi / MCode sidecar drivers', () => {
         expect.objectContaining({ id: 'runtime', status: 'ok' }),
         expect.objectContaining({ id: 'team-tools', status: 'ok' }),
         expect.objectContaining({ id: 'prompt-concurrency', status: 'ok' }),
-        expect.objectContaining({ id: 'agent-preset', status: 'warn' }),
+        expect.objectContaining({ id: 'agent-preset', status: 'ok' }),
       ]))
       expect(result).toMatchObject({
         modelDiscovery: true,
@@ -155,6 +155,21 @@ describe('Kimi / MCode sidecar drivers', () => {
           runtime: 'she-runtime-sidecar',
           agentPresets: 'official-acp-modes',
           workerSubagentPolicy: 'standard',
+        },
+      })
+      const noSubagent = await driver.diagnostics({
+        sandbox: { ...sandboxFor('mcode', fake.endpoint), agentId: 'mcode-acp-no-subagent' },
+        broker,
+        agent: agentFor('mcode'),
+      })
+      expect(noSubagent.checks).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'agent-preset', status: 'ok' }),
+      ]))
+      expect(noSubagent).toMatchObject({
+        info: {
+          adapter: 'mcode',
+          agentPresets: 'official-acp-modes',
+          workerSubagentPolicy: 'disabled (agents.default.features.delegation)',
         },
       })
     } finally {

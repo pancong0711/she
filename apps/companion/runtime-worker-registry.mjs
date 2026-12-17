@@ -38,12 +38,18 @@ export SHE_KIMI_WORKER_POLICY="\${SHE_KIMI_WORKER_POLICY:-no-subagent}"
 exec node /opt/she/kimi-acp/kimi-acp-sidecar.mjs
 `
 
-const MCODE_ACP_START_SCRIPT = `#!/bin/sh
+function mcodeStartScript(defaultPolicy) {
+  return `#!/bin/sh
 set -eu
 export HOME="\${HOME:-/home/agent}"
 export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
+export SHE_MCODE_WORKER_POLICY="\${SHE_MCODE_WORKER_POLICY:-${defaultPolicy}}"
 exec node /opt/she/mcode-acp/mcode-acp-sidecar.mjs
 `
+}
+
+const MCODE_ACP_START_SCRIPT = mcodeStartScript('standard')
+const MCODE_ACP_NO_SUBAGENT_START_SCRIPT = mcodeStartScript('no-subagent')
 
 function startFile(name, content) {
   return { name, destination: `/usr/local/bin/${name}`, content, mode: '0755' }
@@ -82,6 +88,7 @@ function entry(input) {
     ...(input.mockModel === undefined ? {} : { mockModel: input.mockModel }),
     ...(input.skipTeamToolProbe === true ? { skipTeamToolProbe: true } : {}),
     ...(input.skipConcurrencyProbe === true ? { skipConcurrencyProbe: true } : {}),
+    ...(input.nativeToolSchema === undefined ? {} : { nativeToolSchema: input.nativeToolSchema }),
     sidecarAsset: input.sidecarAsset,
     assetBuildScript: input.assetBuildScript,
     assetEnv: input.assetEnv,
@@ -209,6 +216,7 @@ export const RUNTIME_WORKER_REGISTRY = [
     expectedEnv: ['SHE_KIMI_VERSION', 'SHE_KIMI_WORKER_POLICY', 'SHE_KIMI_SIDECAR_PORT'],
     mockKind: 'kimi',
     mockModel: { providerId: 'she-proxy', modelId: 'mock-model' },
+    nativeToolSchema: { absent: ['Agent', 'AgentSwarm'], present: ['Bash', 'TaskList'] },
     runtimeDir: '/opt/she/kimi-acp',
     sidecarAsset: 'kimi-acp-sidecar.mjs',
     sidecarDestination: '/opt/she/kimi-acp/kimi-acp-sidecar.mjs',
@@ -236,9 +244,10 @@ export const RUNTIME_WORKER_REGISTRY = [
     image: 'she-mcode-acp-worker:0.1.0',
     builderScript: 'scripts/build-mcode-worker-image.sh',
     port: 4105,
-    expectedEnv: ['SHE_MCODE_VERSION', 'SHE_MCODE_SIDECAR_PORT'],
+    expectedEnv: ['SHE_MCODE_VERSION', 'SHE_MCODE_WORKER_POLICY', 'SHE_MCODE_SIDECAR_PORT'],
     mockKind: 'mcode',
     mockModel: { providerId: 'custom_provider:she-model-proxy', modelId: 'mock-model' },
+    nativeToolSchema: { present: ['task', 'task_append', 'run_code', 'tool_search', 'skill'] },
     runtimeDir: '/opt/she/mcode-acp',
     sidecarAsset: 'mcode-acp-sidecar.mjs',
     sidecarDestination: '/opt/she/mcode-acp/mcode-acp-sidecar.mjs',
@@ -252,10 +261,42 @@ export const RUNTIME_WORKER_REGISTRY = [
       'ENV SHE_MCODE_SIDECAR_PORT=4105',
       'ENV SHE_MCODE_WORKSPACE=/workspace',
       'ENV SHE_MCODE_MAX_CONCURRENT_PROMPTS=2',
+      'ENV SHE_MCODE_WORKER_POLICY=standard',
     ],
     runtimeChecks: [
       'test -f /opt/she/mcode-acp/mcode-acp-sidecar.mjs',
       'test -x /usr/local/bin/she-mcode-sidecar-start',
+    ],
+  }),
+  entry({
+    recipeId: 'mcode-acp-no-subagent',
+    runtimeId: 'mcode-no-subagent',
+    imageEnvVar: 'SHE_MCODE_NO_SUBAGENT_WORKER_IMAGE',
+    image: 'she-mcode-acp-no-subagent-worker:0.1.0',
+    builderScript: 'scripts/build-mcode-no-subagent-worker-image.sh',
+    port: 4105,
+    expectedEnv: ['SHE_MCODE_VERSION', 'SHE_MCODE_WORKER_POLICY', 'SHE_MCODE_SIDECAR_PORT'],
+    mockKind: 'mcode',
+    mockModel: { providerId: 'custom_provider:she-model-proxy', modelId: 'mock-model' },
+    nativeToolSchema: { absent: ['task', 'task_append'], present: ['run_code', 'tool_search', 'skill'] },
+    runtimeDir: '/opt/she/mcode-acp',
+    sidecarAsset: 'mcode-acp-sidecar.mjs',
+    sidecarDestination: '/opt/she/mcode-acp/mcode-acp-sidecar.mjs',
+    assetBuildScript: 'scripts/build-mcode-runtime-asset.sh',
+    assetEnv: 'SHE_MCODE_ACP_SIDECAR_ASSET',
+    startScriptName: 'she-mcode-no-subagent-sidecar-start',
+    startScript: MCODE_ACP_NO_SUBAGENT_START_SCRIPT,
+    versionEnvName: 'SHE_MCODE_VERSION',
+    runtimeEnvironment: [
+      'ENV SHE_MCODE_SIDECAR_HOST=0.0.0.0',
+      'ENV SHE_MCODE_SIDECAR_PORT=4105',
+      'ENV SHE_MCODE_WORKSPACE=/workspace',
+      'ENV SHE_MCODE_MAX_CONCURRENT_PROMPTS=2',
+      'ENV SHE_MCODE_WORKER_POLICY=no-subagent',
+    ],
+    runtimeChecks: [
+      'test -f /opt/she/mcode-acp/mcode-acp-sidecar.mjs',
+      'test -x /usr/local/bin/she-mcode-no-subagent-sidecar-start',
     ],
   }),
 ]

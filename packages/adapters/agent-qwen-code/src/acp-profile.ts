@@ -49,7 +49,9 @@ export const QWEN_CODE0_ACP_PROFILE: AcpHarnessProfile = {
   },
   session: {
     resumeMethod: 'session/load',
-    // 0.29.5 session/close support is tracked by QW-1; preserve current behavior until verified.
+    // A real `qwen --acp` 0.29.5 stdio ACP probe returns -32601 for
+    // session/close (the qwen serve HTTP dispatcher has a different method
+    // surface). Keep close disabled until upstream stdio ACP implements it.
     closeOnDispose: false,
     closeCatalogSession: false,
   },

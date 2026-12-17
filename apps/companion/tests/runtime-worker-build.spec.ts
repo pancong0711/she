@@ -69,6 +69,17 @@ describe('standalone runtime-worker build helper', () => {
     expect(dockerfile).not.toContain('USER agent')
   })
 
+  it('builds the MCode no-subagent runtime-worker context with its dedicated launcher', async () => {
+    const dir = await createContext('mcode-acp-no-subagent', '0.8.8')
+    const dockerfile = await readFile(join(dir, 'Dockerfile'), 'utf8')
+    const launcher = await readFile(join(dir, 'she-mcode-no-subagent-sidecar-start'), 'utf8')
+    expect(dockerfile).toContain('COPY mcode-acp-sidecar.mjs /opt/she/mcode-acp/mcode-acp-sidecar.mjs')
+    expect(dockerfile).toContain('ENV SHE_MCODE_WORKER_POLICY=no-subagent')
+    expect(dockerfile).toContain('ENV SHE_MCODE_VERSION=0.8.8')
+    expect(launcher).toContain('SHE_MCODE_WORKER_POLICY:-no-subagent')
+    expect(launcher).toContain('exec node /opt/she/mcode-acp/mcode-acp-sidecar.mjs')
+  })
+
   it('rejects non runtime-worker recipes and supports registry override', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-opencode-test-worker.'))
     cleanup.push(dir)

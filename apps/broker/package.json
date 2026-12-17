@@ -19,6 +19,7 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@she/agent-config": "workspace:*",
     "@she/protocol": "workspace:*",
     "@she/sandbox-sdk": "workspace:*",
     "yaml": "2.8.1"

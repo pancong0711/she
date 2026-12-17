@@ -237,7 +237,41 @@ describe('sandbox Agent image build contract', () => {
     expect(dockerfile).toContain('ENV SHE_MCODE_VERSION=0.8.8')
     expect(dockerfile).toContain('ENV SHE_MCODE_SIDECAR_PORT=4105')
     expect(dockerfile).toContain('ENV SHE_MCODE_MAX_CONCURRENT_PROMPTS=2')
+    expect(dockerfile).toContain('ENV SHE_MCODE_WORKER_POLICY=standard')
     expect(dockerfile).not.toContain('USER agent')
+    const launcher = runtimeWorkerSupportFiles(input.recipe)
+      .find(file => file.name === 'she-mcode-sidecar-start')?.content ?? ''
+    expect(launcher).toContain('SHE_MCODE_WORKER_POLICY:-standard')
+    expect(launcher).toContain('exec node /opt/she/mcode-acp/mcode-acp-sidecar.mjs')
+    expect(dockerfile).not.toContain('SHE_MCODE_AGENT_PRESET')
+  })
+
+  it('builds the verified MCode no-subagent worker image with delegation policy wiring', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'mcode-acp-no-subagent',
+      version: '0.8.8',
+      baseImage: 'node:24-bookworm',
+    })
+    expect(runtimeWorkerSidecarAsset(input.recipe)).toBe('mcode-acp-sidecar.mjs')
+    expect(runtimeWorkerSpec(input.recipe)?.runtimeChecks).toEqual(expect.arrayContaining([
+      'test -f /opt/she/mcode-acp/mcode-acp-sidecar.mjs',
+      'test -x /usr/local/bin/she-mcode-no-subagent-sidecar-start',
+    ]))
+    const dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+    expect(dockerfile).toContain('COPY mcode-acp-sidecar.mjs /opt/she/mcode-acp/mcode-acp-sidecar.mjs')
+    expect(dockerfile).toContain('COPY she-mcode-no-subagent-sidecar-start /usr/local/bin/she-mcode-no-subagent-sidecar-start')
+    expect(dockerfile).toContain('ENV SHE_MCODE_VERSION=0.8.8')
+    expect(dockerfile).toContain('ENV SHE_MCODE_SIDECAR_PORT=4105')
+    expect(dockerfile).toContain('ENV SHE_MCODE_MAX_CONCURRENT_PROMPTS=2')
+    expect(dockerfile).toContain('ENV SHE_MCODE_WORKER_POLICY=no-subagent')
+    expect(dockerfile).not.toContain('USER agent')
+    const launcher = runtimeWorkerSupportFiles(input.recipe)
+      .find(file => file.name === 'she-mcode-no-subagent-sidecar-start')?.content ?? ''
+    expect(launcher).toContain('SHE_MCODE_WORKER_POLICY:-no-subagent')
+    expect(launcher).toContain('exec node /opt/she/mcode-acp/mcode-acp-sidecar.mjs')
+    const script = agentImageInstallScript(input.recipe)
+    expect(script).toContain('--allow-scripts=@minimax-ai/code,better-sqlite3')
+    expect(script).toContain('@minimax-ai/code@0.8.8')
   })
 
   it('declares network and model-proxy limitations for Hermes and ZCode', () => {

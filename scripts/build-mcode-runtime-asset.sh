@@ -11,6 +11,7 @@ cd "$ROOT"
   --platform=node \
   --format=esm \
   --target=node22 \
+  --banner:js='import { createRequire as __sheCreateRequire } from "node:module"; const require = __sheCreateRequire(import.meta.url);' \
   --outfile="$OUT" >/dev/null
 
 printf '%s\n' "$OUT"

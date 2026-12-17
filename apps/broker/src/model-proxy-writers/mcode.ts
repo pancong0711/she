@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
 import { isMap, parseDocument } from 'yaml'
 import { readConfigText, writeConfigText } from './config-io.js'
+export { mergeMcodeDelegationDisabledText } from '@she/agent-config/mcode-delegation-policy'
 import type { JsonRecord, ModelProxyWriterContext, ResolvedAgentModelRoute } from './types.js'
 
 function mcodeProviderKey(route: ResolvedAgentModelRoute, single: boolean): string {
@@ -111,24 +112,4 @@ export async function configureMcode(context: ModelProxyWriterContext): Promise<
       detail: `${error instanceof Error ? error.message : String(error)}; existing config was not modified`,
     }
   }
-}
-
-/**
- * Reserved helper for the future `mcode-acp-no-subagent` recipe (KM-6).
- * Writes `agents.default.features.delegation: false` into MCode config.yaml.
- * Not called by default until a real `mcode acp` probe verifies the behavior.
- */
-export function mergeMcodeDelegationDisabledText(source: string): string {
-  const doc: any = parseDocument(source.trim() === '' ? '{}\n' : source)
-  if (doc.errors.length > 0) throw new Error(doc.errors[0]?.message ?? 'invalid YAML')
-  let root: any = doc.contents
-  if (root === null || root === undefined) {
-    doc.contents = doc.createNode({})
-    root = doc.contents
-  }
-  if (!isMap(root)) throw new Error('MCode config.yaml root must be a YAML mapping')
-  doc.setIn(['agents', 'default', 'features', 'delegation'], false)
-  const text = doc.toString()
-  if (parseDocument(text).errors.length > 0) throw new Error('generated MCode delegation config failed YAML verification')
-  return text
 }

@@ -72,6 +72,9 @@
     },
     {
       "path": "packages/adapters/agent-mcode"
+    },
+    {
+      "path": "packages/agent-config"
     }
   ]
 }
