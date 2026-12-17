@@ -1,6 +1,6 @@
 /** MiniMax Code (MCode) config.yaml delegation policy merge. */
 
-import { isMap, parseDocument } from 'yaml'
+import { isMap, isScalar, parseDocument } from 'yaml'
 
 /**
  * Merge `agents.default.features.delegation: false` into MCode config.yaml.
@@ -23,7 +23,7 @@ export function mergeMcodeDelegationDisabledText(source: string): string {
     for (let index = 0; index < path.length; index += 1) {
       const partial = path.slice(0, index + 1)
       const current = doc.getIn(partial, true)
-      if (current === undefined || current === null) {
+      if (current === undefined || current === null || (isScalar(current) && current.value === null)) {
         doc.setIn(partial, doc.createNode({}))
       } else if (!isMap(current)) {
         throw new Error(`MCode config.yaml ${partial.join('.')} must be a YAML mapping`)

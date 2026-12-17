@@ -1,5 +1,6 @@
 /** Shared safe readers/writers for agent configuration files. */
 
+import { randomUUID } from 'node:crypto'
 import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -27,7 +28,7 @@ export async function writeConfigText(path: string, text: string): Promise<void>
   const directory = dirname(path)
   await mkdir(directory, { recursive: true, mode: 0o700 })
   await chmod(directory, 0o700).catch(() => undefined)
-  const temporary = `${path}.she.${String(process.pid)}.${Date.now()}.tmp`
+  const temporary = `${path}.she.${String(process.pid)}.${randomUUID()}.tmp`
   try {
     await writeFile(temporary, text, { mode: 0o600, flag: 'wx' })
     await rename(temporary, path)

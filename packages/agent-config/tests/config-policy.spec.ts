@@ -25,6 +25,14 @@ describe('shared agent config policies', () => {
     expect(mergeKimiToolsDisabledText(merged)).toBe(merged)
   })
 
+  it('replaces empty YAML mapping headers while still rejecting non-mapping values', () => {
+    const fromEmptyAgents = parseYaml(mergeMcodeDelegationDisabledText('agents:\n')) as Record<string, any>
+    expect(fromEmptyAgents.agents.default.features.delegation).toBe(false)
+    const fromEmptyDefault = parseYaml(mergeMcodeDelegationDisabledText('agents:\n  default:\n')) as Record<string, any>
+    expect(fromEmptyDefault.agents.default.features.delegation).toBe(false)
+    expect(() => mergeMcodeDelegationDisabledText('agents: [bad]\n')).toThrow('must be a YAML mapping')
+  })
+
   it('merges MCode delegation policy idempotently while preserving user YAML', () => {
     const source = [
       '# user config',
