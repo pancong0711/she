@@ -1,3 +1,45 @@
+## 0.8.33-dev.1 (2026-12-17)
+
+**Team 托管 Sandbox Agent 快捷创建、显式 Coordinator 权限与单 Team 归属收敛**
+
+### Added
+
+- Teams 页新增受控 **快速创建 Sandbox Agent** 面板：仅暴露 `dsh-acp`、`dsh-acp-minimal`、`kimi-acp-no-subagent`、`mcode-acp`、`mcode-acp-no-subagent`、`qwen-code-0`、`opencode`；支持名称、Model Access Provider Route、Coordinator-capable / Worker-only 能力上限与首 Agent 默认 Coordinator；
+- 新增控制面编排服务 `TeamAgentProvisioningService` 与 `POST /v1/agent-groups/:groupId/agents`：创建带 `she.team.groupId` / `she.team.managed` label 的 sandbox、刷新探测健康、加入 Team、可选设置 Coordinator，失败时回滚成员与 sandbox；
+- 新增 `TeamMutationLock`，按 TeamGroup 串行化 Coordinator 切换/清除/自动分配/清理与 `TeamToolService.delegateTask`，收紧同进程内切换与委派竞态；
+- 首次 Coordinator 分配会物化显式默认 `TeamLeadGrant`（全权限、depth=1、fanout=3）；首次显式 scoped grant 创建可替换默认 grant，非默认 grant 仍禁止静默覆盖；
+- 新增 `AddAgentGroupMemberRequest.makeCoordinator`、`CreateTeamAgentRequest`、`TeamAgentCreateResultView` 协议契约；
+- Agents 页显示 Agent 所属 Team 及 Coordinator / Worker 角色；Sandboxes 页显示 team-managed 归属；
+- 新增 Team Agent 编排、TeamMutationLock、受控 recipe/镜像计划/沙箱 spec 与 Coordinator fail-closed 回归测试；测试总数 1000。
+
+### Changed
+
+- Team 首个 Coordinator-capable Agent 默认成为 active Coordinator；`reconcileCoordinator` 清理失效 Coordinator 后不再静默晋升，后续添加也不会绕过显式选择；
+- TeamGroup 成员加入强制一个 Agent 最多属于一个 TeamGroup；仍允许同时属于一个 WorkerGroup 调度池，阻断跨 Team 工具上下文 confused-deputy；
+- Team-scope `TeamLeadGrantService.create()` 与 `revoke()` 统一复用 Coordinator 变更/清理路径，确保活跃任务检查、epoch 递增、旧 grant 撤销与会话轮换不可绕过；
+- 无 `capabilityProfile` 的 legacy Agent 仅在显式 `agentRole='secretary'` 时保留 Coordinator 资格；无 `teamToolsPolicy` 的 legacy sandbox 默认收敛为 worker-scoped Team 工具；
+- PWA 删除 team-managed sandbox 后自动尝试移除 Team 成员关系；若存在活跃委派任务导致清理失败则保留告警并继续 fail-closed；
+- Teams 页无 Coordinator / Coordinator 不可用 / 能力失效时显示阻塞提示与创建/指定 CTA。
+
+### Fixed
+
+- 修复 sandbox 已创建但 sidecar 尚未健康时直接 `addMember` 失败的问题，由后端编排统一等待健康并失败回滚；
+- 修复显式清除 Coordinator 后再次添加成员被静默重新晋升的问题；
+- 修复同一 Agent 可同时作为多个 TeamGroup 成员并跨 Team 调用 Team 工具的风险；
+- 修复无角色/无 profile 的 legacy Agent 被默认视为 coordinator-capable 的 fail-open 问题；
+- 修复 team-managed sandbox 删除后 Team 成员关系残留的问题。
+
+### Verification
+
+```text
+pnpm typecheck               ✓
+pnpm test                    ✓ 200 files / 1000 tests
+pnpm pwa:build               ✓
+pnpm notices:check           ✓
+pnpm security:check          ✓
+pnpm release:check-versions  ✓ companion=0.8.33-dev.1 core=0.4.30-dev.1
+```
+
 ## 0.8.32-dev.1 (2026-12-17)
 
 **Kimi/MCode ACP 收口：MCode no-subagent、共享配置策略与 Qwen close 实测**
