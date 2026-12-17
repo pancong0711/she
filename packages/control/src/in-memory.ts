@@ -83,6 +83,12 @@ export class InMemoryTopicRepository implements TopicRepository {
     return [...this.topics.values()].sort((left, right) => left.createdAt - right.createdAt)
   }
 
+  async listActive(): Promise<readonly Topic[]> {
+    return [...this.topics.values()]
+      .filter(topic => topic.status === 'active')
+      .sort((left, right) => right.lastActiveAt - left.lastActiveAt)
+  }
+
   async nextDisplayNo(conversationKey: string): Promise<string> {
     const topics = await this.listByConversation(conversationKey)
     const max = topics.reduce((current, topic) => {
@@ -613,6 +619,48 @@ export class InMemoryTaskRepository implements TaskRepository {
     ).length
   }
 
+  async countByTargetGroup(groupId: string, statuses: readonly Task['status'][]): Promise<number> {
+    const wanted = new Set(statuses)
+    return [...this.tasks.values()].filter(task => task.targetGroupId === groupId && wanted.has(task.status)).length
+  }
+
+  async countByWorkerGrant(workerGrantId: string, statuses: readonly Task['status'][]): Promise<number> {
+    const wanted = new Set(statuses)
+    return [...this.tasks.values()].filter(task => task.workerGrantId === workerGrantId && wanted.has(task.status)).length
+  }
+
+  async listByAgent(agentId: string, query: { readonly limit?: number; readonly offset?: number } = {}): Promise<readonly Task[]> {
+    const tasks = [...this.tasks.values()]
+      .filter(task => task.agentId === agentId)
+      .sort((left, right) => right.createdAt - left.createdAt || right.seq - left.seq)
+    const offset = query.offset ?? 0
+    return query.limit === undefined ? tasks.slice(offset) : tasks.slice(offset, offset + query.limit)
+  }
+
+  async listActiveByTopic(topicId: string): Promise<readonly Task[]> {
+    const active = new Set<Task['status']>(['queued', 'dispatching', 'submitted', 'running'])
+    return [...this.tasks.values()]
+      .filter(task => task.topicId === topicId && active.has(task.status))
+      .sort((left, right) => left.seq - right.seq)
+  }
+
+  async findActiveByTeamGroup(groupId: string, options: { readonly parentOnly?: boolean } = {}): Promise<Task | undefined> {
+    const active = new Set<Task['status']>(['queued', 'dispatching', 'submitted', 'running'])
+    return [...this.tasks.values()]
+      .filter(task => task.teamGroupId === groupId && active.has(task.status))
+      .filter(task => options.parentOnly !== true || task.parentTaskId !== undefined)
+      .sort((left, right) => left.createdAt - right.createdAt)[0]
+  }
+
+  async countNonCancelledByGroupCreator(groupId: string, creatorAgentId: string): Promise<number> {
+    return [...this.tasks.values()].filter(task =>
+      task.teamGroupId === groupId && task.createdByAgentId === creatorAgentId && task.status !== 'cancelled').length
+  }
+
+  async countNonCancelledByParent(parentTaskId: string): Promise<number> {
+    return [...this.tasks.values()].filter(task => task.parentTaskId === parentTaskId && task.status !== 'cancelled').length
+  }
+
   async nextSeq(topicId: string): Promise<number> {
     const tasks = await this.listByTopic(topicId)
     return tasks.reduce((max, task) => Math.max(max, task.seq), 0) + 1
@@ -635,14 +683,16 @@ export class InMemoryCommunicationRepository implements CommunicationRepository 
   }
 
   async list(query: CommunicationListQuery): Promise<readonly CommunicationMessage[]> {
+    const offset = query.offset ?? 0
     return [...this.messages.values()]
       .filter(message => query.recipientAgentId === undefined || message.recipient.agentId === query.recipientAgentId)
       .filter(message => query.recipientGroupId === undefined || message.recipient.groupId === query.recipientGroupId)
       .filter(message => query.taskId === undefined || message.correlation.taskId === query.taskId)
       .filter(message => query.topicId === undefined || message.correlation.topicId === query.topicId)
       .filter(message => query.state === undefined || message.state === query.state)
-      .sort((left, right) => right.createdAt - left.createdAt)
-      .slice(0, query.limit)
+      .filter(message => query.deliveryClass === undefined || message.deliveryClass === query.deliveryClass)
+      .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))
+      .slice(offset, offset + query.limit)
   }
 
   async claimQueued(recipientAgentId: string, limit: number, _at: number, deliveryClass?: CommunicationMessage['deliveryClass']): Promise<readonly CommunicationMessage[]> {
@@ -659,6 +709,13 @@ export class InMemoryCommunicationRepository implements CommunicationRepository 
       updated.push(next)
     }
     return updated
+  }
+
+  async heartbeatClaim(messageId: string, at: number): Promise<boolean> {
+    const message = this.messages.get(messageId)
+    if (message === undefined || message.state !== 'claimed') return false
+    this.messages.set(messageId, { ...message, claimedAt: at })
+    return true
   }
 
   async requeueStaleClaims(olderThan: number, _at: number): Promise<readonly CommunicationMessage[]> {
@@ -744,6 +801,30 @@ export class InMemoryEventStore implements EventStore {
       .slice(0, limit)
   }
 
+  async listLatestByAggregate(aggregateType: string, aggregateId: string, limit = 200): Promise<readonly StoredEvent<SheDomainEvent>[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
+    return this.ordered
+      .filter(item => item.event.aggregateType === aggregateType && item.event.aggregateId === aggregateId)
+      .slice(-limit)
+  }
+
+  async listByAggregatePage(
+    aggregateType: string,
+    aggregateId: string,
+    cursor: string | null,
+    limit = 200,
+  ): Promise<EventPage> {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
+    const after = cursor === null ? 0 : parseEventCursor(cursor)
+    const rows = this.ordered.filter(item =>
+      item.event.aggregateType === aggregateType
+      && item.event.aggregateId === aggregateId
+      && item.sequence > after)
+    const page = rows.slice(0, limit)
+    const last = page.at(-1)
+    return { events: page, nextCursor: last?.cursor ?? cursor, hasMore: rows.length > limit }
+  }
+
   async bounds(): Promise<EventStoreBounds> {
     const first = this.ordered[0]
     const last = this.ordered.at(-1)
@@ -763,6 +844,19 @@ export class InMemoryEventStore implements EventStore {
         this.byId.delete(item.event.eventId)
         removed += 1
       }
+    }
+    return removed
+  }
+
+  async pruneOlderThan(occurredAt: number): Promise<number> {
+    let removed = 0
+    for (const item of [...this.ordered]) {
+      if (item.event.occurredAt >= occurredAt) continue
+      this.byId.delete(item.event.eventId)
+      removed += 1
+    }
+    for (let index = this.ordered.length - 1; index >= 0; index -= 1) {
+      if ((this.ordered[index]?.event.occurredAt ?? 0) < occurredAt) this.ordered.splice(index, 1)
     }
     return removed
   }

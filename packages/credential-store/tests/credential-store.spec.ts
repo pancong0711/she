@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -88,6 +88,24 @@ describe('FileCredentialStore', () => {
     expect(await store.list()).toEqual([updated])
     expect(JSON.stringify(await store.list())).not.toContain('sk-provider-secret')
     expect((await store.get('opencode-go-main'))?.secret).toBe('sk-provider-secret')
+  })
+
+
+  it('encrypts secrets at rest when an encryption key is configured', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-credentials-encrypted-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const store = new FileCredentialStore(root, { encryptionKey: 'unit-test-key' })
+    await store.set({ id: 'openai-main', provider: 'openai', secret: 'sk-encrypted-secret' })
+    const raw = await readFile(join(root, 'openai-main.json'), 'utf8')
+    expect(raw).toContain('enc:v1:')
+    expect(raw).not.toContain('sk-encrypted-secret')
+    expect((await store.get('openai-main'))?.secret).toBe('sk-encrypted-secret')
+    await store.updateMetadata('openai-main', { label: 'Updated' })
+    const rawAfterUpdate = await readFile(join(root, 'openai-main.json'), 'utf8')
+    expect(rawAfterUpdate).not.toContain('sk-encrypted-secret')
+    expect((await store.get('openai-main'))?.secret).toBe('sk-encrypted-secret')
+    const wrongKey = new FileCredentialStore(root, { encryptionKey: 'wrong-key' })
+    await expect(wrongKey.get('openai-main')).rejects.toThrow(/decryption failed/)
   })
 
 })

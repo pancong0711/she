@@ -145,6 +145,11 @@ export class AgentRuntimeManager {
     return raw === undefined || raw === '' ? undefined : raw
   }
 
+  private registrationContent(registration: AgentRegistration): string {
+    const { createdAt: _createdAt, updatedAt: _updatedAt, lastSeenAt: _lastSeenAt, ...stable } = registration
+    return JSON.stringify(stable)
+  }
+
   private async mergedView(view: AgentInstanceView, existing?: AgentRegistration): Promise<AgentInstanceView> {
     if (this.registrations === undefined) return view
     const registration = existing ?? await this.registrations.get(view.id)
@@ -165,7 +170,13 @@ export class AgentRuntimeManager {
         ? {}
         : { concurrencyLimit }),
     }
-    await this.registrations.save(this.registrationOf(next, registration))
+    const nextRegistration = this.registrationOf(next, registration)
+    // Read paths (PWA polling, task submit) call list()/get() frequently. Only
+    // persist when the registration content actually changed so reads do not
+    // turn into unconditional SQLite writes.
+    if (registration === undefined || this.registrationContent(registration) !== this.registrationContent(nextRegistration)) {
+      await this.registrations.save(nextRegistration)
+    }
     return next
   }
 
@@ -497,6 +508,7 @@ export class AgentRuntimeManager {
         teamToolsEnabled: this.hostToolHandler !== undefined,
         teamToolsPolicy: sandboxTeamToolsPolicy(sandbox),
         healthy: health.ok,
+        ...(health.runtimeCapabilities === undefined ? {} : { runtimeCapabilities: health.runtimeCapabilities }),
         ...(health.checkedAt === undefined ? {} : { checkedAt: health.checkedAt }),
       }),
       ...(health.checkedAt === undefined ? {} : { lastCheckedAt: health.checkedAt }),

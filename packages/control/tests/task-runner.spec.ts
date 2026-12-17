@@ -52,6 +52,7 @@ class FakeAgent implements AgentAdapter {
   readonly createdSpecs: AgentSessionSpec[] = []
   readonly resumedSessions: string[] = []
   readonly prompts: string[] = []
+  readonly promptRequests: AgentPromptRequest[] = []
 
   constructor(
     private readonly clock: FixedClock,
@@ -87,6 +88,7 @@ class FakeAgent implements AgentAdapter {
 
   async *prompt(_input: AgentPromptRequest): AsyncIterable<AgentEventEnvelope> {
     this.prompts.push(_input.text)
+    this.promptRequests.push(_input)
     if (this.behavior === 'throw') throw new Error('fake agent exploded')
     yield {
       eventId: 'event-1',
@@ -614,4 +616,33 @@ describe('TaskRunner', () => {
     const { runner } = createHarness()
     expect(await runner.runNext({ topicId: 'missing', ownerId: 'worker-1' })).toBeUndefined()
   })
+
+  it('always injects task, topic and SHE session metadata for Team MCP', async () => {
+    const { service, runner, agent } = createHarness('success')
+    const submitted = await service.submit({
+      conversationKey: 'chat-metadata',
+      workspaceKey: 'workspace-1',
+      request: 'delegate this',
+      agentId: 'fake',
+    })
+    const result = await runner.runNext({
+      topicId: submitted.topic.id,
+      ownerId: 'worker-1',
+      promptMetadata: {
+        taskId: 'spoofed-task',
+        topicId: 'spoofed-topic',
+        agentSessionId: 'spoofed-session',
+        teamRole: 'coordinator',
+      },
+    })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(agent.promptRequests).toHaveLength(1)
+    expect(agent.promptRequests[0]?.metadata).toEqual({
+      taskId: submitted.task.id,
+      topicId: submitted.topic.id,
+      agentSessionId: result?.task.agentSessionId,
+      teamRole: 'coordinator',
+    })
+  })
+
 })

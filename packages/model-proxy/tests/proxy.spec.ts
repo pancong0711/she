@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { request as httpRequest } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FileCredentialStore } from '@she/credential-store'
-import { DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS, HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '../src/index.js'
+import { DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS, HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable, assertModelProxyUpstreamResolvable } from '../src/index.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -549,4 +549,14 @@ describe('HostModelProxy', () => {
       method: 'POST', headers: { authorization: `Bearer ${scoped.token}`, 'content-type': 'application/json' }, body: '{}',
     })).status).toBe(401)
   })
+
+  it('blocks metadata/private upstream hosts, including DNS-resolved loopback', async () => {
+    await expect(assertModelProxyUpstreamResolvable('http://169.254.169.254/latest', { allowPrivateHosts: true }))
+      .rejects.toThrow(/blocked/)
+    await expect(assertModelProxyUpstreamResolvable('http://localhost:8080/v1', { allowPrivateHosts: false }))
+      .rejects.toThrow(/private or loopback/)
+    await expect(assertModelProxyUpstreamResolvable('https://1.1.1.1/v1', { allowPrivateHosts: false }))
+      .resolves.toBeUndefined()
+  })
+
 })

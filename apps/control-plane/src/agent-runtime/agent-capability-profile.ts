@@ -16,6 +16,8 @@ export interface SandboxCapabilityProfileInput {
   readonly teamToolsPolicy?: AgentTeamToolsPolicyView
   /** Runtime health probe succeeded. */
   readonly healthy: boolean
+  /** Capabilities returned by the sidecar /v1/capabilities handshake. */
+  readonly runtimeCapabilities?: readonly string[]
   readonly checkedAt?: number
 }
 
@@ -50,10 +52,19 @@ function teamToolsPolicy(input: SandboxCapabilityProfileInput): AgentTeamToolsPo
   return input.teamToolsPolicy ?? 'worker'
 }
 
+function runtimeAdvertisesCapability(
+  input: SandboxCapabilityProfileInput,
+  capability: string,
+): boolean | undefined {
+  if (input.runtimeCapabilities === undefined) return undefined
+  return input.runtimeCapabilities.includes(capability)
+}
+
 function teamToolsFor(input: SandboxCapabilityProfileInput): AgentTeamToolCapabilityView {
   const policy = teamToolsPolicy(input)
   if (policy === 'none' || !input.teamToolsEnabled) return 'none'
   if (!supportsHostMediatedTeamTools(input.kind, input.sandbox)) return 'none'
+  if (runtimeAdvertisesCapability(input, 'tools.host-mediated') === false) return 'none'
   return policy === 'worker' ? 'readonly' : 'full'
 }
 
@@ -62,20 +73,25 @@ export function deriveSandboxAgentCapabilityProfile(
 ): AgentCapabilityProfileView {
   const mode = input.sandbox.agentRuntime?.mode
   const teamTools = teamToolsFor(input)
-  const canExecute = input.healthy
+  const runtimeSupportsPrompt = runtimeAdvertisesCapability(input, 'prompt.stream') !== false
+  const canExecute = input.healthy && runtimeSupportsPrompt
   // Command one-shot runtimes can execute a task but are not suitable as a
   // long-lived user conversation entry. HTTP/runtime sidecars can be entries.
-  const canBeEntry = input.healthy && mode === 'http'
+  const canBeEntry = canExecute && mode === 'http'
   const canCoordinate = canExecute && teamTools === 'full' && teamToolsPolicy(input) === 'coordinator'
   const dshCommand = input.kind === 'dsh' && !isDshSidecarRuntime(input.sandbox)
 
   let reason: string
-  if (!supportsHostMediatedTeamTools(input.kind, input.sandbox)) {
+  if (input.healthy && !runtimeSupportsPrompt) {
+    reason = 'runtime capability handshake did not advertise prompt.stream'
+  } else if (!supportsHostMediatedTeamTools(input.kind, input.sandbox)) {
     reason = dshCommand
       ? 'dsh headless command runtime has no host-mediated Team MCP; prompt context is read-only'
       : 'runtime does not expose host-mediated Team MCP tools'
   } else if (!input.teamToolsEnabled) {
     reason = 'host-mediated Team MCP handler is not configured'
+  } else if (runtimeAdvertisesCapability(input, 'tools.host-mediated') === false) {
+    reason = 'runtime capability handshake did not advertise tools.host-mediated'
   } else if (!input.healthy) {
     reason = 'runtime health check is not passing'
   } else if (!canBeEntry) {

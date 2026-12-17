@@ -1,9 +1,11 @@
 /** Shared browser HTTP transport for PWA API domains. */
 
+import { QueryCoordinator } from './query-coordinator.js'
 import { RequestDeduper } from './request-deduper.js'
 
 const COMPANION_KEY = 'she.companionUrl'
 const getRequestDeduper = new RequestDeduper()
+const queryCoordinator = new QueryCoordinator()
 
 export const DEFAULT_COMPANION_URL = 'http://127.0.0.1:8787'
 
@@ -62,7 +64,24 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T>
   // Signals are caller-specific, so they bypass shared in-flight requests.
   if (signal !== undefined) return await fetchJson<T>(path, signal)
   const base = apiBase()
-  return await getRequestDeduper.run(`${base}${path}`, async () => await fetchJson<T>(path))
+  const key = `${base}${path}`
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await queryCoordinator.waitForMutations()
+    const cached = queryCoordinator.get<T>(key)
+    if (cached !== undefined) return cached
+    const generation = queryCoordinator.version
+    try {
+      const value = await getRequestDeduper.runAbortable(key, async requestSignal => await fetchJson<T>(path, requestSignal))
+      queryCoordinator.set(key, value)
+      return value
+    } catch (error) {
+      // A mutation invalidated/aborted this read. Wait for the mutation
+      // barrier and retry once so callers receive post-mutation state.
+      if (attempt === 0 && queryCoordinator.version !== generation) continue
+      throw error
+    }
+  }
+  throw new Error('SHE request was invalidated repeatedly by concurrent mutations')
 }
 
 export async function getResult<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -73,31 +92,66 @@ export async function getResult<T>(path: string, signal?: AbortSignal): Promise<
 
 export async function mutateResult<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
   getRequestDeduper.clear()
-  let response: Response
+  const endMutation = queryCoordinator.beginMutation()
   try {
-    response = await fetch(`${apiBase()}${path}`, {
-      method,
-      headers: {
-        accept: 'application/json',
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      },
-      cache: 'no-store',
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
-  } catch (cause) {
-    throw companionNetworkError(cause)
+    let response: Response
+    try {
+      response = await fetch(`${apiBase()}${path}`, {
+        method,
+        headers: {
+          ...localActionHeaders(),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        cache: 'no-store',
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+    } catch (cause) {
+      throw companionNetworkError(cause)
+    }
+    let payload: { ok?: boolean; value?: T; error?: { message?: string } }
+    try {
+      payload = await response.json() as typeof payload
+    } catch {
+      throw new Error(`HTTP ${response.status}: invalid JSON response`)
+    }
+    if (!response.ok || !payload.ok) throw new Error(payload.error?.message ?? `HTTP ${response.status}: request failed`)
+    // Only successful mutations invalidate the cache; the barrier still keeps
+    // concurrent readers from observing intermediate pre/post state.
+    queryCoordinator.invalidateAll()
+    return payload.value as T
+  } finally {
+    endMutation()
   }
-  let payload: { ok?: boolean; value?: T; error?: { message?: string } }
+}
+
+const PAIRING_TOKEN_KEY = 'she.pairingToken'
+
+export function getPairingToken(): string | undefined {
   try {
-    payload = await response.json() as typeof payload
+    const value = localStorage.getItem(PAIRING_TOKEN_KEY)?.trim()
+    return value === undefined || value === '' ? undefined : value
   } catch {
-    throw new Error(`HTTP ${response.status}: invalid JSON response`)
+    return undefined
   }
-  if (!response.ok || !payload.ok) throw new Error(payload.error?.message ?? `HTTP ${response.status}: request failed`)
-  return payload.value as T
+}
+
+export function setPairingToken(value: string | null | undefined): void {
+  try {
+    const normalized = value?.trim() ?? ''
+    if (normalized === '') localStorage.removeItem(PAIRING_TOKEN_KEY)
+    else localStorage.setItem(PAIRING_TOKEN_KEY, normalized)
+  } catch {
+    // localStorage can be unavailable in hardened browser contexts.
+  }
 }
 
 /** Headers required by companion local-action endpoints. */
 export function localActionHeaders(): Record<string, string> {
-  return { accept: 'application/json', 'content-type': 'application/json', 'x-she-local-action': '1' }
+  const pairingToken = getPairingToken()
+  return {
+    accept: 'application/json',
+    'content-type': 'application/json',
+    'x-she-local-action': '1',
+    ...(pairingToken === undefined ? {} : { 'x-she-pairing-token': pairingToken }),
+  }
 }

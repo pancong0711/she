@@ -1,7 +1,16 @@
 /** Local companion API domain: host health, preferences and platform state. */
 
-import { apiBase, getJson, localActionHeaders } from './http.js'
+import { apiBase, getJson, isLocalOrigin, localActionHeaders } from './http.js'
 import { startJob, type JobSummary } from './jobs.js'
+
+/** Read the installation pairing token only from a loopback PWA origin. */
+export async function loadPairingToken(): Promise<string | undefined> {
+  if (!isLocalOrigin()) return undefined
+  const payload = await getJson<{ ok: boolean; value?: { token?: string }; error?: { message?: string } }>('/api/pairing/token')
+  if (!payload.ok) throw new Error(payload.error?.message ?? 'pairing token unavailable')
+  const token = payload.value?.token?.trim()
+  return token === undefined || token === '' ? undefined : token
+}
 
 export interface CompanionHealth {
   readonly status: 'ok'

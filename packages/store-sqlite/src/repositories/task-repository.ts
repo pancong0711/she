@@ -171,6 +171,85 @@ export class SqliteTaskRepository implements TaskRepository {
     })
   }
 
+  async countByTargetGroup(groupId: string, statuses: readonly Task['status'][]): Promise<number> {
+    if (statuses.length === 0) return 0
+    return await this.executor.read(async () => {
+      const placeholders = statuses.map(() => '?').join(', ')
+      const row = this.db.prepare(`
+        SELECT COUNT(*) AS count FROM tasks
+        WHERE target_group_id = ? AND status IN (${placeholders})
+      `).get(groupId, ...statuses) as { count: number }
+      return row.count
+    })
+  }
+
+  async countByWorkerGrant(workerGrantId: string, statuses: readonly Task['status'][]): Promise<number> {
+    if (statuses.length === 0) return 0
+    return await this.executor.read(async () => {
+      const placeholders = statuses.map(() => '?').join(', ')
+      const row = this.db.prepare(`
+        SELECT COUNT(*) AS count FROM tasks
+        WHERE worker_grant_id = ? AND status IN (${placeholders})
+      `).get(workerGrantId, ...statuses) as { count: number }
+      return row.count
+    })
+  }
+
+  async listByAgent(agentId: string, query: { readonly limit?: number; readonly offset?: number } = {}): Promise<readonly Task[]> {
+    return await this.executor.read(async () => {
+      const offset = query.offset ?? 0
+      const rows = query.limit === undefined
+        ? this.db.prepare('SELECT * FROM tasks WHERE agent_id = ? ORDER BY created_at DESC, seq DESC LIMIT -1 OFFSET ?')
+          .all(agentId, offset)
+        : this.db.prepare('SELECT * FROM tasks WHERE agent_id = ? ORDER BY created_at DESC, seq DESC LIMIT ? OFFSET ?')
+          .all(agentId, query.limit, offset)
+      return (rows as unknown as TaskRow[]).map(taskOf)
+    })
+  }
+
+  async listActiveByTopic(topicId: string): Promise<readonly Task[]> {
+    return await this.executor.read(async () => {
+      const rows = this.db.prepare(`
+        SELECT * FROM tasks
+        WHERE topic_id = ? AND status IN ('queued', 'dispatching', 'submitted', 'running')
+        ORDER BY seq ASC
+      `).all(topicId) as unknown as TaskRow[]
+      return rows.map(taskOf)
+    })
+  }
+
+  async findActiveByTeamGroup(groupId: string, options: { readonly parentOnly?: boolean } = {}): Promise<Task | undefined> {
+    return await this.executor.read(async () => {
+      const parentClause = options.parentOnly === true ? ' AND parent_task_id IS NOT NULL' : ''
+      const row = this.db.prepare(`
+        SELECT * FROM tasks
+        WHERE team_group_id = ? AND status IN ('queued', 'dispatching', 'submitted', 'running')${parentClause}
+        ORDER BY created_at ASC, seq ASC LIMIT 1
+      `).get(groupId) as TaskRow | undefined
+      return row === undefined ? undefined : taskOf(row)
+    })
+  }
+
+  async countNonCancelledByGroupCreator(groupId: string, creatorAgentId: string): Promise<number> {
+    return await this.executor.read(async () => {
+      const row = this.db.prepare(`
+        SELECT COUNT(*) AS count FROM tasks
+        WHERE team_group_id = ? AND created_by_agent_id = ? AND status <> 'cancelled'
+      `).get(groupId, creatorAgentId) as { count: number }
+      return row.count
+    })
+  }
+
+  async countNonCancelledByParent(parentTaskId: string): Promise<number> {
+    return await this.executor.read(async () => {
+      const row = this.db.prepare(`
+        SELECT COUNT(*) AS count FROM tasks
+        WHERE parent_task_id = ? AND status <> 'cancelled'
+      `).get(parentTaskId) as { count: number }
+      return row.count
+    })
+  }
+
   async nextSeq(topicId: string): Promise<number> {
     return await this.executor.read(async () => {
     const row = this.db.prepare(

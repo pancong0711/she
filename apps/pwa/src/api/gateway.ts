@@ -27,7 +27,7 @@ export async function sendTaskToShe(text: string): Promise<GatewayCommandResult>
   const body: GatewayCommandRequest = { protocolVersion: GATEWAY_PROTOCOL_VERSION, command }
   const response = await fetch(`${apiBase()}/v1/commands`, {
     method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    headers: localActionHeaders(),
     body: JSON.stringify(body),
   })
   const payload = await response.json() as { ok: boolean; value?: GatewayCommandResult; error?: { message?: string } }
@@ -37,33 +37,95 @@ export async function sendTaskToShe(text: string): Promise<GatewayCommandResult>
   return payload.value
 }
 
-export async function* subscribeGatewayEvents(signal?: AbortSignal): AsyncIterable<GatewayServerEvent> {
-  const response = await fetch(`${apiBase()}/v1/events`, {
-    headers: { accept: 'application/x-ndjson' },
-    ...(signal === undefined ? {} : { signal }),
-  })
-  if (!response.ok) throw new Error(`event stream HTTP ${response.status}: ${await response.text()}`)
-  if (response.body === null) return
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
+const EVENT_CURSOR_KEY = 'she.gateway.events.cursor'
+
+function readEventCursor(): string | undefined {
   try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let newline = buffer.indexOf('\n')
-      while (newline >= 0) {
-        const line = buffer.slice(0, newline).trim()
-        buffer = buffer.slice(newline + 1)
-        if (line !== '') yield JSON.parse(line) as GatewayServerEvent
-        newline = buffer.indexOf('\n')
+    const value = localStorage.getItem(EVENT_CURSOR_KEY)?.trim()
+    return value === undefined || value === '' ? undefined : value
+  } catch {
+    return undefined
+  }
+}
+
+function writeEventCursor(cursor: string): void {
+  try {
+    localStorage.setItem(EVENT_CURSOR_KEY, cursor)
+  } catch {
+    // Private browsing/storage failures must not break live events.
+  }
+}
+
+function clearEventCursor(): void {
+  try {
+    localStorage.removeItem(EVENT_CURSOR_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+export interface GatewayEventSubscriptionOptions {
+  readonly cursor?: string
+  /** Used when no cursor has been persisted yet. */
+  readonly tail?: 'latest' | 'earliest'
+}
+
+export async function* subscribeGatewayEvents(
+  signal?: AbortSignal,
+  options: GatewayEventSubscriptionOptions = {},
+): AsyncIterable<GatewayServerEvent> {
+  let cursor = options.cursor ?? readEventCursor()
+  let retriedExpiredCursor = false
+  while (true) {
+    const query = new URLSearchParams()
+    if (cursor !== undefined) query.set('cursor', cursor)
+    else query.set('tail', options.tail ?? 'latest')
+    const response = await fetch(`${apiBase()}/v1/events?${query.toString()}`, {
+      headers: { accept: 'application/x-ndjson' },
+      ...(signal === undefined ? {} : { signal }),
+    })
+    if (!response.ok) {
+      const detail = await response.text()
+      if (response.status === 409 && cursor !== undefined && !retriedExpiredCursor) {
+        // The replay window moved while the PWA was closed: drop the stale
+        // cursor and rejoin at the live tail instead of replaying stale deltas.
+        clearEventCursor()
+        cursor = undefined
+        retriedExpiredCursor = true
+        continue
       }
+      throw new Error(`event stream HTTP ${response.status}: ${detail}`)
     }
-    const tail = buffer.trim()
-    if (tail !== '') yield JSON.parse(tail) as GatewayServerEvent
-  } finally {
-    reader.releaseLock()
+    if (response.body === null) return
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let newline = buffer.indexOf('\n')
+        while (newline >= 0) {
+          const line = buffer.slice(0, newline).trim()
+          buffer = buffer.slice(newline + 1)
+          if (line !== '') {
+            const event = JSON.parse(line) as GatewayServerEvent
+            if (event.type === 'task' || event.type === 'approval') {
+              cursor = event.event.cursor
+              writeEventCursor(event.event.cursor)
+            }
+            yield event
+          }
+          newline = buffer.indexOf('\n')
+        }
+      }
+      const tailLine = buffer.trim()
+      if (tailLine !== '') yield JSON.parse(tailLine) as GatewayServerEvent
+    } finally {
+      reader.releaseLock()
+    }
+    return
   }
 }
 
@@ -208,7 +270,7 @@ export async function saveConnectors(input: ConnectorRegistryView): Promise<Conn
 export async function startConnector(id: string): Promise<ConnectorProcessView> {
   const response = await fetch(`${apiBase()}/api/connectors/${encodeURIComponent(id)}/start`, {
     method: 'POST',
-    headers: { accept: 'application/json', 'x-she-local-action': '1' },
+    headers: localActionHeaders(),
   })
   const payload = await response.json() as { ok: boolean; value?: ConnectorProcessView; error?: { message?: string } }
   if (!response.ok || !payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? `connector start failed: HTTP ${response.status}`)
@@ -218,7 +280,7 @@ export async function startConnector(id: string): Promise<ConnectorProcessView> 
 export async function restartConnector(id: string): Promise<ConnectorProcessView> {
   const response = await fetch(`${apiBase()}/api/connectors/${encodeURIComponent(id)}/restart`, {
     method: 'POST',
-    headers: { accept: 'application/json', 'x-she-local-action': '1' },
+    headers: localActionHeaders(),
   })
   const payload = await response.json() as { ok: boolean; value?: ConnectorProcessView; error?: { message?: string } }
   if (!response.ok || !payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? `connector restart failed: HTTP ${response.status}`)
@@ -228,7 +290,7 @@ export async function restartConnector(id: string): Promise<ConnectorProcessView
 export async function stopConnector(id: string): Promise<ConnectorProcessView> {
   const response = await fetch(`${apiBase()}/api/connectors/${encodeURIComponent(id)}/stop`, {
     method: 'POST',
-    headers: { accept: 'application/json', 'x-she-local-action': '1' },
+    headers: localActionHeaders(),
   })
   const payload = await response.json() as { ok: boolean; value?: ConnectorProcessView; error?: { message?: string } }
   if (!response.ok || !payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? `connector stop failed: HTTP ${response.status}`)

@@ -13,6 +13,7 @@ import type {
   StoreTransactionStatsView,
 } from '@she/protocol'
 import { sheError } from '@she/protocol'
+import { domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
 
@@ -69,7 +70,8 @@ export async function handleAdminRoutes(context: RouteContext, handlers: AdminRo
     try {
       jsonWrite(response, 200, resultOk(await handlers.backupStore()))
     } catch (error) {
-      jsonWrite(response, 500, resultErr(sheError('internal', error instanceof Error ? error.message : String(error))))
+      const mapped = domainErrorToHttp(error)
+      jsonWrite(response, mapped.status, resultErr(mapped.error))
     }
     return true
   }
@@ -82,7 +84,8 @@ export async function handleAdminRoutes(context: RouteContext, handlers: AdminRo
     try {
       jsonWrite(response, 200, resultOk(await handlers.modelCredentials()))
     } catch (error) {
-      jsonWrite(response, 500, resultErr(sheError('internal', error instanceof Error ? error.message : String(error))))
+      const mapped = domainErrorToHttp(error)
+      jsonWrite(response, mapped.status, resultErr(mapped.error))
     }
     return true
   }

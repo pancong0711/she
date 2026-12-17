@@ -18,7 +18,16 @@ const requireFromBroker = createRequire(join(ROOT, 'apps', 'broker', 'package.js
 const { parse: parseYaml } = requireFromBroker('yaml')
 const OUTPUT = join(ROOT, 'THIRD_PARTY_NOTICES.md')
 const CHECK = process.argv.includes('--check')
-const generatedAt = new Date().toISOString().slice(0, 10)
+function deterministicGeneratedAt() {
+  const epoch = process.env.SOURCE_DATE_EPOCH?.trim()
+  if (epoch !== undefined && /^[0-9]+$/.test(epoch)) {
+    return new Date(Number(epoch) * 1_000).toISOString().slice(0, 10)
+  }
+  // No wall-clock date by default: the package/lockfile snapshot is already
+  // captured in the table, and a runtime date made --check fail every day.
+  return undefined
+}
+const generatedAt = deterministicGeneratedAt()
 
 function walkPackageManifests() {
   const result = []
@@ -240,7 +249,7 @@ SHE 本身使用 MIT License，见 [LICENSE](LICENSE)。
 - 为发布、镜像构建和再分发提供可追溯的许可证与来源清单。
 
 > 本文件由 \`scripts/generate-third-party-notices.mjs\` 基于本地 \`package.json\`、\`pnpm-lock.yaml\` 和已安装包元数据生成。
-> 生成日期：${generatedAt}。
+> 生成日期：${generatedAt ?? '由 lockfile/包元数据快照确定（省略运行时日期以避免抖动）'}。
 > 作者字段优先使用包元数据中的 \`author\` / \`maintainers\`；两者都缺失时回退到源码仓库 owner，并明确标注。
 > 这是工程归因清单，不构成法律意见。发布前仍应对许可证义务做最终法务确认。
 

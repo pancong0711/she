@@ -429,10 +429,11 @@ export class TeamLeadGrantService {
   }
 
   private async activeWorkDetail(group: AgentGroup, memberAgentIds: readonly string[]): Promise<string | undefined> {
-    const tasks = await this.deps.tasks.listAll()
-    const activeTask = tasks.find(task =>
-      task.teamGroupId === group.id
-      && ACTIVE_TEAM_TASK_STATUSES.has(task.status))
+    const activeTask = this.deps.tasks.findActiveByTeamGroup !== undefined
+      ? await this.deps.tasks.findActiveByTeamGroup(group.id)
+      : (await this.deps.tasks.listAll()).find(task =>
+          task.teamGroupId === group.id
+          && ACTIVE_TEAM_TASK_STATUSES.has(task.status))
     if (activeTask !== undefined) return `active team task ${activeTask.id}`
     if (this.deps.hasActiveWork === undefined) return undefined
     const result = await this.deps.hasActiveWork({

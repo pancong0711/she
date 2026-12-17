@@ -183,4 +183,39 @@ describe('CommunicationDeliveryWorker', () => {
       await worker.stop()
     }
   })
+
+  it('consumes task-class audit messages without delivering them as mailbox prompts', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await communications.save({
+      ...message('assignment-1'),
+      kind: 'task.assignment',
+      deliveryClass: 'task',
+      sender: { role: 'user' },
+      recipient: { role: 'worker', agentId: 'worker-1' },
+      correlation: { topicId: 'topic-1', taskId: 'task-1' },
+      payload: { type: 'text', text: 'do the work' },
+    })
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => await fn(),
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        expect(await communications.get('assignment-1')).toMatchObject({ state: 'acked' })
+      })
+      expect(agent.prompts).toHaveLength(0)
+    } finally {
+      await worker.stop()
+    }
+  })
+
 })

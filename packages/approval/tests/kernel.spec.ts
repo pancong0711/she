@@ -175,4 +175,42 @@ describe('ApprovalKernel', () => {
       resolvedBy: { kind: 'user', id: 'owner' },
     })).rejects.toMatchObject({ code: 'invalid_decision' })
   })
+
+  it('serializes concurrent approve/reject decisions for the same approval', async () => {
+    const { kernel, events } = setup()
+    await kernel.create(request())
+    const outcomes = await Promise.allSettled([
+      kernel.resolve('approval-1', {
+        decision: 'approve',
+        optionId: 'allow-once',
+        resolvedBy: { kind: 'user', id: 'owner-a' },
+      }),
+      kernel.resolve('approval-1', {
+        decision: 'reject',
+        optionId: 'reject-once',
+        resolvedBy: { kind: 'user', id: 'owner-b' },
+      }),
+    ])
+    expect(outcomes.filter(item => item.status === 'fulfilled')).toHaveLength(1)
+    const rejected = outcomes.find(item => item.status === 'rejected')
+    expect(rejected?.status).toBe('rejected')
+    if (rejected?.status === 'rejected') expect(rejected.reason).toMatchObject({ code: 'conflict' })
+    expect((await kernel.get('approval-1'))?.status).toMatch(/^(approved|denied)$/)
+    expect(events.filter(event => event.type === 'approval.resolved')).toHaveLength(1)
+  })
+
+
+  it('uses atomic createIfAbsent across independent kernel instances', async () => {
+    const store = new InMemoryApprovalStore()
+    const first = new ApprovalKernel({ clock: () => 1_000, store })
+    const second = new ApprovalKernel({ clock: () => 1_000, store })
+    const outcomes = await Promise.allSettled([
+      first.create(request()),
+      second.create(request()),
+    ])
+    expect(outcomes.filter(item => item.status === 'fulfilled')).toHaveLength(1)
+    expect(outcomes.filter(item => item.status === 'rejected')).toHaveLength(1)
+    expect(await store.list()).toHaveLength(1)
+  })
+
 })

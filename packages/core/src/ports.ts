@@ -22,6 +22,8 @@ export interface TopicRepository {
   findActiveByConversation(conversationKey: string): Promise<Topic | undefined>
   listByConversation(conversationKey: string): Promise<readonly Topic[]>
   listAll(): Promise<readonly Topic[]>
+  /** Optional active-only scan used by worker loops and schedulers. */
+  listActive?(): Promise<readonly Topic[]>
   nextDisplayNo(conversationKey: string): Promise<string>
   save(topic: Topic): Promise<void>
 }
@@ -45,6 +47,8 @@ export interface TaskExecutionGrantRepository {
   get(grantId: string): Promise<TaskExecutionGrant | undefined>
   listAll(): Promise<readonly TaskExecutionGrant[]>
   save(grant: TaskExecutionGrant): Promise<void>
+  /** Optimistic CAS used to keep grant consumption atomic across processes. */
+  compareAndSave?(expected: TaskExecutionGrant, next: TaskExecutionGrant): Promise<boolean>
 }
 
 export interface WorkTaskRepository {
@@ -196,6 +200,18 @@ export interface TaskRepository {
   summarizeActiveByAgent(): Promise<readonly AgentTaskLoad[]>
   /** Number of dispatching/submitted/running tasks for one Agent. */
   countActiveByAgent(agentId: string): Promise<number>
+  /** Optional SQL aggregate for WorkerGroup scheduling limits. */
+  countByTargetGroup?(groupId: AgentGroupId, statuses: readonly Task['status'][]): Promise<number>
+  /** Optional SQL aggregate for public WorkerGrant concurrency limits. */
+  countByWorkerGrant?(workerGrantId: string, statuses: readonly Task['status'][]): Promise<number>
+  /** Optional agent-scoped task listing, newest first. */
+  listByAgent?(agentId: string, query?: { readonly limit?: number; readonly offset?: number }): Promise<readonly Task[]>
+  /** Queued + active tasks for one Topic. */
+  listActiveByTopic?(topicId: TopicId): Promise<readonly Task[]>
+  /** First queued/active task for a TeamGroup, optionally only child tasks. */
+  findActiveByTeamGroup?(groupId: AgentGroupId, options?: { readonly parentOnly?: boolean }): Promise<Task | undefined>
+  countNonCancelledByGroupCreator?(groupId: AgentGroupId, creatorAgentId: string): Promise<number>
+  countNonCancelledByParent?(parentTaskId: TaskId): Promise<number>
   nextSeq(topicId: TopicId): Promise<number>
   save(task: Task): Promise<void>
 }
@@ -206,7 +222,9 @@ export interface CommunicationListQuery {
   readonly taskId?: TaskId
   readonly topicId?: TopicId
   readonly state?: CommunicationMessage['state']
+  readonly deliveryClass?: CommunicationMessage['deliveryClass']
   readonly limit: number
+  readonly offset?: number
 }
 
 export interface CommunicationRepository {
@@ -217,6 +235,8 @@ export interface CommunicationRepository {
   claimQueued(recipientAgentId: string, limit: number, at: number, deliveryClass?: CommunicationDeliveryClass): Promise<readonly CommunicationMessage[]>
   /** Requeue claims that have been owned by a dead/stalled worker. */
   requeueStaleClaims(olderThan: number, at: number): Promise<readonly CommunicationMessage[]>
+  /** Renew a claimed message lease (updates claimedAt) while delivery is active. */
+  heartbeatClaim?(messageId: CommunicationId, at: number): Promise<boolean>
   save(message: CommunicationMessage): Promise<void>
 }
 

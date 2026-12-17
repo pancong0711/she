@@ -1,5 +1,6 @@
 /** HTTP/JSON-over-Unix-socket server for the SHE sandbox broker. */
 
+import { timingSafeEqual } from 'node:crypto'
 import { chmod, mkdir, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -119,9 +120,17 @@ export class BrokerServer {
     await unlink(this.socketPath).catch(() => undefined)
   }
 
+  private authorized(request: IncomingMessage): boolean {
+    const header = request.headers.authorization
+    if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false
+    const presented = Buffer.from(header.slice('Bearer '.length), 'utf8')
+    const expected = Buffer.from(this.token ?? '', 'utf8')
+    return presented.byteLength === expected.byteLength && timingSafeEqual(presented, expected)
+  }
+
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     try {
-      if (this.token !== undefined && this.token !== '' && request.headers.authorization !== `Bearer ${this.token}`) {
+      if (this.token !== undefined && this.token !== '' && !this.authorized(request)) {
         jsonWrite(response, 401, resultErr('missing or invalid bearer token', 'forbidden', 401).body)
         return
       }

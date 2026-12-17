@@ -22,7 +22,11 @@ import {
   coreAction,
   loadCoreStatus,
   getCompanionUrl,
+  getPairingToken,
+  isLocalOrigin,
   loadAutostart,
+  loadPairingToken,
+  setPairingToken,
   loadCompanionHealth,
   loadHomeStatus,
   loadHostCredentials,
@@ -61,6 +65,9 @@ const emit = defineEmits<{
 }>()
 
 const companionUrl = ref(getCompanionUrl())
+const pairingToken = ref(getPairingToken() ?? '')
+const pairingMessage = ref('')
+const pairingError = ref('')
 const connectMessage = ref('')
 const connectError = ref('')
 const companionActionRunning = ref('')
@@ -113,6 +120,27 @@ async function connect(): Promise<void> {
   connectError.value = ''
   emit('companionUrlChanged', companionUrl.value)
   emit('refresh')
+}
+
+function savePairingTokenFromPage(): void {
+  pairingMessage.value = ''
+  pairingError.value = ''
+  const value = pairingToken.value.trim()
+  setPairingToken(value)
+  pairingMessage.value = value === '' ? '已清除本机配对令牌。' : '配对令牌已保存在当前浏览器。'
+}
+
+async function loadLocalPairingToken(): Promise<void> {
+  if (!isLocalOrigin() || pairingToken.value.trim() !== '') return
+  try {
+    const token = await loadPairingToken()
+    if (token === undefined) return
+    pairingToken.value = token
+    setPairingToken(token)
+    pairingMessage.value = '已从本机 companion 获取配对令牌。'
+  } catch (cause) {
+    pairingError.value = cause instanceof Error ? cause.message : String(cause)
+  }
 }
 
 async function waitForCompanion(timeoutMs = 30_000): Promise<CompanionHealth> {
@@ -451,6 +479,7 @@ async function removeHostCredential(id: string): Promise<void> {
 }
 
 onMounted(() => {
+  void loadLocalPairingToken()
   void refreshHomeStatus()
   void reloadAutostart()
   void reloadWorkerConfig()
@@ -468,6 +497,13 @@ onMounted(() => {
           <input id="companion" v-model="companionUrl" placeholder="http://127.0.0.1:8787" />
           <button class="primary" :disabled="loading" @click="connect">保存并测试</button>
         </div>
+        <label for="pairing-token">安装配对令牌（GitHub Pages 变更请求需要）</label>
+        <div class="connect-row">
+          <input id="pairing-token" v-model="pairingToken" type="password" autocomplete="off" placeholder="从本机 companion pairing-token 文件或本机 PWA 获取" />
+          <button class="secondary" @click="savePairingTokenFromPage">保存令牌</button>
+        </div>
+        <p v-if="pairingMessage" class="muted small-note">{{ pairingMessage }}</p>
+        <p v-if="pairingError" class="error-text">{{ pairingError }}</p>
         <div class="status-box">
           <span :class="['dot', companionOnline ? 'ok' : 'bad']"></span>
           <span>companion {{ companionOnline ? '已连接' : '未连接' }}</span>

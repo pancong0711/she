@@ -11,8 +11,10 @@ export {
   apiBase,
   brokerBase,
   getCompanionUrl,
+  getPairingToken,
   isLocalOrigin,
   setCompanionUrl,
+  setPairingToken,
 } from './api/http.js'
 export * from './api/constants.js'
 export * from './api/companion.js'

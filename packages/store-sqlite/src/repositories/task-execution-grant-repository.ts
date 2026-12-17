@@ -33,6 +33,29 @@ export class SqliteTaskExecutionGrantRepository implements TaskExecutionGrantRep
     })
   }
 
+  async compareAndSave(expected: TaskExecutionGrant, next: TaskExecutionGrant): Promise<boolean> {
+    return await this.executor.write(async () => {
+      const result = this.db.prepare(`
+        UPDATE task_execution_grants SET
+          topic_id = ?,
+          grantee_agent_id = ?,
+          expires_at = ?,
+          revoked_at = ?,
+          data_json = ?
+        WHERE grant_id = ? AND data_json = ?
+      `).run(
+        next.topicId,
+        next.granteeAgentId,
+        next.expiresAt,
+        next.revokedAt ?? null,
+        JSON.stringify(next),
+        expected.grantId,
+        JSON.stringify(expected),
+      )
+      return Number(result.changes) === 1
+    })
+  }
+
   async save(grant: TaskExecutionGrant): Promise<void> {
     await this.executor.write(async () => {
       this.db.prepare(`

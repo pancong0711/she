@@ -1,6 +1,6 @@
 /** Submit tasks to explicit agent/sandbox targets and bind them to durable sessions. */
 
-import type { AgentSession, AgentSessionRepository, CommunicationMessage, CommunicationRepository, EventStore, IdGenerator, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
+import type { AgentSession, AgentSessionRepository, CommunicationMessage, CommunicationRepository, EventStore, IdGenerator, Task, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
 import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
 import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse, TaskRoutingView } from '@she/protocol'
 import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
@@ -44,6 +44,11 @@ export interface InternalTaskSubmissionOptions {
   readonly coordinatorAgentId?: string
   /** Connector-level default mode from host routing; applies only to new sessions. */
   readonly connectorAgentPreset?: string
+  /** Per-user task quota re-checked inside the submission transaction. */
+  readonly userConcurrencyQuota?: {
+    readonly conversationKeyPrefix: string
+    readonly maxConcurrentTasks: number
+  }
 }
 
 export class TaskSubmissionService {
@@ -57,95 +62,113 @@ export class TaskSubmissionService {
     return this.deps.isSessionReusable === undefined ? true : await this.deps.isSessionReusable(session)
   }
 
+  private deduplicatedResponse(
+    existing: import('@she/core').Task,
+    input: SubmitTaskRequest,
+  ): SubmitTaskResponse {
+    return {
+      task: topicTaskView(existing),
+      topicId: existing.topicId,
+      ...(existing.agentSessionId === null ? {} : { agentSessionId: existing.agentSessionId }),
+      sessionMode: existing.sessionMode ?? input.sessionMode ?? 'new',
+      deduplicated: true,
+      ...(existing.agentId === undefined ? {} : {
+        routing: {
+          requestedTarget: existing.targetGroupId === undefined
+            ? { kind: 'agent', agentId: existing.agentId }
+            : { kind: 'worker_group', groupId: existing.targetGroupId, selection: 'one' },
+          selectedAgentId: existing.agentId,
+          ...(existing.targetGroupId === undefined ? {} : { selectedGroupId: existing.targetGroupId }),
+          ...(existing.workerGrantId === undefined ? {} : { workerGrantId: existing.workerGrantId }),
+          selectionReason: 'deduplicated',
+          selectedAt: existing.createdAt,
+        } satisfies TaskRoutingView,
+      }),
+    }
+  }
+
+  private async assertUserConcurrencyQuota(quota: NonNullable<InternalTaskSubmissionOptions['userConcurrencyQuota']>): Promise<void> {
+    const topics = (await this.deps.topics.listAll())
+      .filter(topic => topic.conversationKey.startsWith(quota.conversationKeyPrefix))
+    let active = 0
+    for (const topic of topics) {
+      const topicTasks = await this.deps.tasks.listByTopic(topic.id)
+      active += topicTasks.filter(task =>
+        task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running').length
+    }
+    if (active >= quota.maxConcurrentTasks) {
+      throw new TopicManagementError(
+        'conflict',
+        `当前用户并发任务已达上限 ${String(quota.maxConcurrentTasks)}；请等待已有任务完成。`,
+      )
+    }
+  }
+
   async submit(
     input: SubmitTaskRequest,
     internal: InternalTaskSubmissionOptions = {},
   ): Promise<SubmitTaskResponse> {
-    return await this.atomic(async () => {
     const request = input.request.trim()
     if (request === '') throw new TopicManagementError('invalid_request', 'request must not be empty')
     const idempotencyKey = input.idempotencyKey?.trim() || undefined
     if (idempotencyKey !== undefined) {
       const existing = await this.deps.tasks.findByIdempotencyKey(idempotencyKey)
-      if (existing !== undefined) {
-        return {
-          task: topicTaskView(existing),
-          topicId: existing.topicId,
-          ...(existing.agentSessionId === null ? {} : { agentSessionId: existing.agentSessionId }),
-          sessionMode: existing.sessionMode ?? input.sessionMode ?? 'new',
-          deduplicated: true,
-          ...(existing.agentId === undefined ? {} : {
-            routing: {
-              requestedTarget: existing.targetGroupId === undefined
-                ? { kind: 'agent', agentId: existing.agentId }
-                : { kind: 'worker_group', groupId: existing.targetGroupId, selection: 'one' },
-              selectedAgentId: existing.agentId,
-              ...(existing.targetGroupId === undefined ? {} : { selectedGroupId: existing.targetGroupId }),
-              ...(existing.workerGrantId === undefined ? {} : { workerGrantId: existing.workerGrantId }),
-              selectionReason: 'deduplicated',
-              selectedAt: existing.createdAt,
-            } satisfies TaskRoutingView,
-          }),
-        }
-      }
+      if (existing !== undefined) return this.deduplicatedResponse(existing, input)
     }
     const explicitTopicId = input.topicId?.trim() || undefined
     const conversationKey = input.conversationKey?.trim() || undefined
     if (explicitTopicId === undefined && conversationKey === undefined) {
       throw new TopicManagementError('invalid_request', 'topicId or conversationKey is required')
     }
-
-    let topic: Topic | undefined = explicitTopicId === undefined
+    const initialTopic: Topic | undefined = explicitTopicId === undefined
       ? (conversationKey === undefined ? undefined : await this.deps.topics.findActiveByConversation(conversationKey))
       : await this.deps.topics.get(explicitTopicId)
-    if (explicitTopicId !== undefined && topic === undefined) {
+    if (explicitTopicId !== undefined && initialTopic === undefined) {
       throw new TopicManagementError('not_found', `topic not found: ${explicitTopicId}`)
     }
-    if (topic !== undefined && topic.status !== 'active') {
-      throw new TopicManagementError('conflict', `topic ${topic.id} is ${topic.status}; only active topics accept new tasks`)
+    if (initialTopic !== undefined && initialTopic.status !== 'active') {
+      throw new TopicManagementError('conflict', `topic ${initialTopic.id} is ${initialTopic.status}; only active topics accept new tasks`)
     }
-
     if (input.target !== undefined && input.agentId !== undefined) {
       throw new TopicManagementError('invalid_request', 'agentId and target are mutually exclusive')
     }
-    let targetGroupId: string | undefined
-    let routing: TaskRoutingView | undefined
+
+    // Resolve runtime/route facts before opening the write transaction.
+    // broker inspect + sidecar health are network calls and must never hold
+    // SQLite's write lock.
+    let preflightRouting: Awaited<ReturnType<WorkerGroupRouter['route']>> | undefined
     let requestedAgentId: string
     if (input.target?.kind === 'worker_group') {
       if (this.deps.workerGroupRouter === undefined) {
         throw new TopicManagementError('conflict', 'worker group routing is not configured')
       }
-      const routed = await this.deps.workerGroupRouter.route({
+      preflightRouting = await this.deps.workerGroupRouter.route({
         groupId: input.target.groupId,
         ...(input.requiredCapabilities === undefined ? {} : { requiredCapabilities: input.requiredCapabilities }),
         ...(input.target.grantId === undefined ? {} : { grantId: input.target.grantId }),
         ...(input.target.publicWorkerOptIn === undefined ? {} : { publicWorkerOptIn: input.target.publicWorkerOptIn }),
       })
-      requestedAgentId = routed.agent.id
-      targetGroupId = routed.routing.selectedGroupId
-      routing = routed.routing
+      requestedAgentId = preflightRouting.agent.id
     } else if (input.target?.kind === 'agent') {
       requestedAgentId = input.target.agentId.trim()
       if (requestedAgentId === '') throw new TopicManagementError('invalid_request', 'target.agentId must not be empty')
-      routing = {
-        requestedTarget: input.target,
-        selectedAgentId: requestedAgentId,
-        selectionReason: 'explicit-agent',
-        selectedAt: this.deps.now(),
-      }
+    } else if (input.target !== undefined) {
+      throw new TopicManagementError('invalid_request', 'invalid task worker target')
     } else {
-      if (input.target !== undefined) throw new TopicManagementError('invalid_request', 'invalid task worker target')
-      requestedAgentId = input.agentId?.trim() || topic?.defaultAgentId || HOST_OPENCODE_AGENT_ID
+      requestedAgentId = input.agentId?.trim() || initialTopic?.defaultAgentId || HOST_OPENCODE_AGENT_ID
     }
-    let agent = await this.deps.getAgent(requestedAgentId)
-    if (agent === undefined && input.agentId === undefined && input.target === undefined) agent = await this.deps.getAgent(HOST_OPENCODE_AGENT_ID)
-    if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${requestedAgentId}`)
-    if (!agent.enabled) {
-      throw new TopicManagementError('conflict', `agent is not available: ${agent.displayName}${agent.detail === undefined ? '' : ` (${agent.detail})`}`)
+    let preflightAgent = preflightRouting?.agent ?? await this.deps.getAgent(requestedAgentId)
+    if (preflightAgent === undefined && input.agentId === undefined && input.target === undefined) {
+      preflightAgent = await this.deps.getAgent(HOST_OPENCODE_AGENT_ID)
     }
-    if (!agent.capabilities.includes('agent.prompt')) {
-      throw new TopicManagementError('conflict', `agent ${agent.id} does not declare the agent.prompt capability`)
+    if (preflightAgent === undefined) throw new TopicManagementError('not_found', `agent not found: ${requestedAgentId}`)
+    if (!preflightAgent.enabled) {
+      throw new TopicManagementError('conflict', `agent is not available: ${preflightAgent.displayName}${preflightAgent.detail === undefined ? '' : ` (${preflightAgent.detail})`}`)
     }
+    if (!preflightAgent.capabilities.includes('agent.prompt')) {
+      throw new TopicManagementError('conflict', `agent ${preflightAgent.id} does not declare the agent.prompt capability`)
+    }
+    const agent = preflightAgent
     const requestedAgentPresetRaw = input.agentPreset?.trim() ?? ''
     const requestedAgentPreset = normalizeDshAgentPreset(requestedAgentPresetRaw)
     if (requestedAgentPresetRaw !== '' && requestedAgentPreset === undefined) {
@@ -160,6 +183,43 @@ export class TaskSubmissionService {
       throw new TopicManagementError('invalid_request', 'agentPreset is only supported for long-lived dsh ACP agents')
     }
     const agentDefaultPreset = isDshAcpAgent(agent) ? normalizeDshAgentPreset(agent.agentPreset) : undefined
+
+    return await this.atomic(async () => {
+      // Re-check idempotency inside the transaction to close the race between
+      // the preflight read and concurrent submissions.
+      if (idempotencyKey !== undefined) {
+        const existing = await this.deps.tasks.findByIdempotencyKey(idempotencyKey)
+        if (existing !== undefined) return this.deduplicatedResponse(existing, input)
+      }
+      let topic: Topic | undefined = initialTopic
+      let targetGroupId: string | undefined = preflightRouting?.routing.selectedGroupId
+      let routing: TaskRoutingView | undefined = preflightRouting?.routing
+      let priorityHint: Task['priority'] | undefined = preflightRouting?.priorityHint
+      if (input.target?.kind === 'agent') {
+        routing = {
+          requestedTarget: input.target,
+          selectedAgentId: agent.id,
+          selectionReason: 'explicit-agent',
+          selectedAt: this.deps.now(),
+        }
+      }
+      const requestedSessionMode = input.sessionMode ?? (input.agentSessionId === undefined ? 'new' : 'reuse')
+      if (routing?.workerGrantId !== undefined && input.agentSessionId !== undefined) {
+        throw new TopicManagementError('conflict', 'public worker pool tasks must use a fresh session and cannot resume an existing agent session')
+      }
+      let sessionMode = routing?.workerGrantId === undefined ? requestedSessionMode : 'new'
+
+      // Re-check durable quotas inside the write transaction so concurrent
+      // submissions cannot both pass an out-of-transaction preflight.
+      if (internal.userConcurrencyQuota !== undefined) {
+        await this.assertUserConcurrencyQuota(internal.userConcurrencyQuota)
+      }
+      if (input.target?.kind === 'worker_group' && this.deps.workerGroupRouter !== undefined) {
+        await this.deps.workerGroupRouter.assertCapacity({
+          groupId: input.target.groupId,
+          ...(routing?.workerGrantId === undefined ? {} : { grantId: routing.workerGrantId }),
+        })
+      }
 
     const requestedParentTaskId = input.parentTaskId?.trim() || undefined
     let createdByAgentId = internal.createdByAgentId?.trim() || undefined
@@ -180,6 +240,13 @@ export class TaskSubmissionService {
       ? this.deps.ids.next('communication')
       : undefined
 
+    if (topic === undefined && conversationKey !== undefined) {
+      // The preflight lookup ran outside the write transaction. Re-check here
+      // so two concurrent first messages reuse one Topic instead of racing to
+      // create duplicate bindings.
+      const concurrentTopic = await this.deps.topics.findActiveByConversation(conversationKey)
+      if (concurrentTopic !== undefined && concurrentTopic.status === 'active') topic = concurrentTopic
+    }
     if (topic === undefined) {
       if (conversationKey === undefined) throw new TopicManagementError('invalid_request', 'conversationKey is required for a new topic')
       topic = await this.deps.topicManagement.createTopic({
@@ -190,11 +257,6 @@ export class TaskSubmissionService {
       })
     }
 
-    const requestedSessionMode = input.sessionMode ?? (input.agentSessionId === undefined ? 'new' : 'reuse')
-    if (routing?.workerGrantId !== undefined && input.agentSessionId !== undefined) {
-      throw new TopicManagementError('conflict', 'public worker pool tasks must use a fresh session and cannot resume an existing agent session')
-    }
-    let sessionMode = routing?.workerGrantId === undefined ? requestedSessionMode : 'new'
     let session = input.agentSessionId?.trim()
       ? await this.deps.sessions.get(input.agentSessionId.trim())
       : undefined
@@ -282,6 +344,10 @@ export class TaskSubmissionService {
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       ...(input.scheduleId === undefined ? {} : { scheduleId: input.scheduleId }),
+      ...(input.priority === undefined
+        ? (priorityHint === undefined ? {} : { priority: priorityHint })
+        : { priority: input.priority }),
+      ...(input.risk === undefined ? {} : { risk: input.risk }),
       ...(requestedParentTaskId === undefined ? {} : { parentTaskId: requestedParentTaskId }),
       ...(internal.teamGroupId === undefined ? {} : { teamGroupId: internal.teamGroupId }),
       ...(internal.delegationDepth === undefined ? {} : { delegationDepth: internal.delegationDepth }),

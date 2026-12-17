@@ -1,0 +1,57 @@
+name: Nightly Docker E2E
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker-e2e:
+    name: Runtime sidecars and model proxy
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.22.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Build sandbox and runtime images
+        run: |
+          pnpm sandbox:fallback-image
+          pnpm model-proxy:sidecar-image
+          pnpm opencode:worker-image
+          pnpm qwen0:worker-image
+          pnpm dsh:worker-image
+          pnpm qoder:worker-image
+
+      - name: Runtime sidecar Docker smoke
+        run: pnpm e2e:runtime-sidecars
+        env:
+          SHE_E2E_REQUIRE_ALL: '1'
+          SHE_E2E_PROMPT: '1'
+          SHE_E2E_RESTART: '1'
+
+      - name: Model-proxy Docker smoke
+        run: pnpm e2e:model-proxy
+        env:
+          SHE_E2E_SANDBOX_IMAGE: she-sandbox-node:24.04
+          SHE_E2E_SIDECAR_IMAGE: she-model-proxy-sidecar:0.3.0

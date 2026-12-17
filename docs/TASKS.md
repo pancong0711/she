@@ -203,8 +203,8 @@
 
 | ID | 任务 | 依赖 | 状态 | 验收 |
 |---|---|---|---|---|
-| MX1.1 | TaskRunner 强制注入 `taskId/topicId/agentSessionId` 元数据（审核 4.1 P0） | — | [ ] | Team MCP actor context 三字段完整；子任务树字段正确 |
-| MX1.2 | TaskWorker→Runtime→Team MCP→Task report 集成测试 | MX1.1 | [ ] | 子任务 parent/root/coordinator/session 与报告投递断言通过 |
+| MX1.1 | TaskRunner 强制注入 `taskId/topicId/agentSessionId` 元数据（审核 4.1 P0） | — | [x] | Team MCP actor context 三字段完整；子任务树字段正确 |
+| MX1.2 | TaskWorker→Runtime→Team MCP→Task report 集成测试 | MX1.1 | [x] | 子任务 parent/root/coordinator/session 与报告投递断言通过 |
 | MX2.1 | Coordinator-first 审批路由与 Owner 强制升级 | MX1.1 | [ ] | grant 范围外/critical/task_execution 强制进 Owner 队列 |
 | MX2.2 | Owner Digest、分页/筛选、审批卡片与命令兜底 | MX2.1 | [ ] | 摘要→同意查看→勾选批准/拒绝；TTL 到期 fail-closed |
 | MX3.1 | 统一 Agent 状态模型与全局 Fleet 视图 | — | [ ] | Task turn / mailbox turn / queue / lease 统一可见 |

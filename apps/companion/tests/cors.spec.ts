@@ -16,6 +16,7 @@ describe('companion CORS headers', () => {
     expect((headers as Record<string, string>)['access-control-allow-methods']).toContain('PATCH')
     expect(CORS_ALLOWED_REQUEST_HEADERS).toContain('cache-control')
     expect(CORS_ALLOWED_REQUEST_HEADERS).toContain('x-she-local-action')
+    expect(CORS_ALLOWED_REQUEST_HEADERS).toContain('x-she-pairing-token')
     expect(CORS_ALLOWED_REQUEST_HEADERS).toContain('content-type')
     expect(CORS_EXPOSED_RESPONSE_HEADERS).toContain('content-disposition')
   })

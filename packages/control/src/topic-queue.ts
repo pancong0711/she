@@ -17,6 +17,11 @@ import { TaskService, TaskServiceError, type TaskServiceDeps } from './task-serv
 import { taskLane } from './lane.js'
 
 const ACTIVE_TASK_STATUSES = new Set<Task['status']>(['dispatching', 'submitted', 'running'])
+const PRIORITY_RANK: Readonly<Record<Task['priority'], number>> = {
+  interactive: 0,
+  background: 1,
+  batch: 2,
+}
 
 export interface TopicQueueOptions {
   /** Default lease duration for claims and heartbeats. Defaults to 5 minutes. */
@@ -103,73 +108,105 @@ export class TopicQueue {
       throw new TaskServiceError('invalid_request', 'leaseTtlMs must be positive')
     }
 
-    return this.runExclusive(topicId, async () => await this.atomic(async () => {
-      const topic = await this.deps.topics.get(topicId)
-      if (topic === undefined || topic.status !== 'active') return undefined
+    return this.runExclusive(topicId, async () => {
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const topic = await this.deps.topics.get(topicId)
+        if (topic === undefined || topic.status !== 'active') return undefined
 
-      const tasks = await this.deps.tasks.listByTopic(topicId)
-      const active = tasks.filter(task => ACTIVE_TASK_STATUSES.has(task.status))
-      const activeLanes = new Set(active.map(task => taskLane(topic, task)))
-      const activeSessionIds = new Set(
-        active.flatMap(task => task.agentSessionId === null ? [] : [task.agentSessionId]),
-      )
-      const candidates = tasks
-        .filter(task => task.status === 'queued')
-        .sort((left, right) => left.seq - right.seq)
-      let next: Task | undefined
-      for (const task of candidates) {
-        if (activeLanes.has(taskLane(topic, task))) continue
-        if (task.agentSessionId !== null && activeSessionIds.has(task.agentSessionId)) continue
-        if (task.agentId !== undefined && task.agentId.trim() !== '' && input.agentConcurrencyLimit !== undefined) {
-          const limit = Math.max(1, Math.floor(await input.agentConcurrencyLimit(task.agentId)))
-          const activeForAgent = await this.deps.tasks.countActiveByAgent(task.agentId)
-          if (activeForAgent >= limit) continue
+        const tasks = await this.deps.tasks.listByTopic(topicId)
+        const active = tasks.filter(task => ACTIVE_TASK_STATUSES.has(task.status))
+        const activeLanes = new Set(active.map(task => taskLane(topic, task)))
+        const activeSessionIds = new Set(
+          active.flatMap(task => task.agentSessionId === null ? [] : [task.agentSessionId]),
+        )
+        const candidates = tasks
+          .filter(task => task.status === 'queued')
+          .sort((left, right) => PRIORITY_RANK[left.priority] - PRIORITY_RANK[right.priority] || left.seq - right.seq)
+
+        // Probe agent runtimes and reserve an in-memory slot BEFORE opening
+        // the write transaction. Only pure DB reads/writes happen inside.
+        let selected: { readonly task: Task; readonly agentLimit?: number } | undefined
+        for (const task of candidates) {
+          if (activeLanes.has(taskLane(topic, task))) continue
+          if (task.agentSessionId !== null && activeSessionIds.has(task.agentSessionId)) continue
+          let agentLimit: number | undefined
+          if (task.agentId !== undefined && task.agentId.trim() !== '' && input.agentConcurrencyLimit !== undefined) {
+            agentLimit = Math.max(1, Math.floor(await input.agentConcurrencyLimit(task.agentId)))
+            const activeForAgent = await this.deps.tasks.countActiveByAgent(task.agentId)
+            if (activeForAgent >= agentLimit) continue
+          }
+          const existingLease = await this.deps.leases.findByTaskId(task.id)
+          if (existingLease !== undefined && !isLeaseExpired(existingLease, this.deps.clock.now())) continue
+          if (input.reserveAgentSlot !== undefined && !(await input.reserveAgentSlot(task))) continue
+          selected = { task, ...(agentLimit === undefined ? {} : { agentLimit }) }
+          break
         }
-        const existingLease = await this.deps.leases.findByTaskId(task.id)
-        if (existingLease !== undefined && !isLeaseExpired(existingLease, this.deps.clock.now())) continue
-        if (input.reserveAgentSlot !== undefined && !(await input.reserveAgentSlot(task))) continue
-        next = task
-        break
-      }
-      if (next === undefined) {
-        const activeTaskId = active[0]?.id ?? null
-        if (topic.activeTaskId !== activeTaskId) {
-          await this.deps.topics.save({
-            ...topic,
-            activeTaskId,
-            updatedAt: this.deps.clock.now(),
+
+        if (selected === undefined) {
+          const activeTaskId = active[0]?.id ?? null
+          if (topic.activeTaskId !== activeTaskId) {
+            await this.atomic(async () => {
+              const current = await this.deps.topics.get(topicId)
+              if (current === undefined || current.status !== 'active') return
+              if (current.activeTaskId === activeTaskId) return
+              await this.deps.topics.save({
+                ...current,
+                activeTaskId,
+                updatedAt: this.deps.clock.now(),
+              })
+            })
+          }
+          return undefined
+        }
+
+        try {
+          const result = await this.atomic(async (): Promise<ClaimNextResult | undefined> => {
+            const currentTopic = await this.deps.topics.get(topicId)
+            if (currentTopic === undefined || currentTopic.status !== 'active') return undefined
+            const currentTasks = await this.deps.tasks.listByTopic(topicId)
+            const currentActive = currentTasks.filter(task => ACTIVE_TASK_STATUSES.has(task.status))
+            const currentTask = currentTasks.find(task => task.id === selected.task.id)
+            if (currentTask === undefined || currentTask.status !== 'queued') return undefined
+            if (currentActive.some(task => taskLane(currentTopic, task) === taskLane(currentTopic, currentTask))) return undefined
+            if (currentTask.agentSessionId !== null
+              && currentActive.some(task => task.agentSessionId === currentTask.agentSessionId)) return undefined
+            if (selected.agentLimit !== undefined && currentTask.agentId !== undefined && currentTask.agentId.trim() !== '') {
+              if (await this.deps.tasks.countActiveByAgent(currentTask.agentId) >= selected.agentLimit) return undefined
+            }
+            const existingLease = await this.deps.leases.findByTaskId(currentTask.id)
+            if (existingLease !== undefined && !isLeaseExpired(existingLease, this.deps.clock.now())) return undefined
+
+            const now = this.deps.clock.now()
+            const lease: TaskLease = {
+              id: this.deps.ids.next('lease'),
+              taskId: currentTask.id,
+              topicId,
+              ownerId,
+              acquiredAt: now,
+              heartbeatAt: now,
+              expiresAt: now + ttlMs,
+              ttlMs,
+            }
+            const transitioned = await this.taskService.transitionTask(currentTask, 'dispatching', 'claimed')
+            const updatedTopic: Topic = {
+              ...transitioned.topic ?? currentTopic,
+              activeTaskId: currentActive[0]?.id ?? currentTask.id,
+              updatedAt: now,
+              lastActiveAt: now,
+            }
+            await this.deps.topics.save(updatedTopic)
+            await this.deps.leases.save(lease)
+            return { task: transitioned.task, topic: updatedTopic, lease }
           })
+          if (result !== undefined) return result
+          await input.releaseAgentSlot?.(selected.task)
+        } catch (error) {
+          await input.releaseAgentSlot?.(selected.task)
+          throw error
         }
-        return undefined
       }
-
-      const now = this.deps.clock.now()
-      const lease: TaskLease = {
-        id: this.deps.ids.next('lease'),
-        taskId: next.id,
-        topicId,
-        ownerId,
-        acquiredAt: now,
-        heartbeatAt: now,
-        expiresAt: now + ttlMs,
-        ttlMs,
-      }
-      try {
-        const transitioned = await this.taskService.transitionTask(next, 'dispatching', 'claimed')
-        const updatedTopic: Topic = {
-          ...transitioned.topic ?? topic,
-          activeTaskId: active[0]?.id ?? next.id,
-          updatedAt: now,
-          lastActiveAt: now,
-        }
-        await this.deps.topics.save(updatedTopic)
-        await this.deps.leases.save(lease)
-        return { task: transitioned.task, topic: updatedTopic, lease }
-      } catch (error) {
-        await input.releaseAgentSlot?.(next)
-        throw error
-      }
-    }))
+      return undefined
+    })
   }
 
   /**

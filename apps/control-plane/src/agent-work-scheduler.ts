@@ -81,7 +81,9 @@ export class AgentWorkScheduler {
   async work(agentId: string): Promise<AgentWorkView> {
     const id = agentId.trim()
     const configured = await this.configuredConcurrency(id)
-    const tasks = (await this.deps.tasks.listAll()).filter(task => task.agentId === id)
+    const tasks = this.deps.tasks.listByAgent !== undefined
+      ? await this.deps.tasks.listByAgent(id)
+      : (await this.deps.tasks.listAll()).filter(task => task.agentId === id)
     const reserved = this.active.get(id) ?? new Set<string>()
     const running = tasks
       .filter(task => ACTIVE_STATUSES.has(task.status) || reserved.has(task.id))

@@ -15,8 +15,8 @@
  * key-route screenshots for visual review/baseline updates.
  *
  * Set SHE_CHROME_BIN to a Chrome/Chromium binary. If no browser is available,
- * the script exits successfully with status=skipped so lightweight CI hosts do
- * not fail without a browser.
+ * the script exits with status=skipped by default; set SHE_REQUIRE_PWA_LAYOUT=1
+ * (as CI does) to fail instead.
  */
 import { spawn } from 'node:child_process'
 import { createServer as createNetServer } from 'node:net'
@@ -132,8 +132,14 @@ async function serveDist(port) {
 
 const chromePath = findChrome()
 if (chromePath === undefined) {
-  process.stdout.write(JSON.stringify({ ok: true, status: 'skipped', reason: 'no Chrome/Chromium binary; set SHE_CHROME_BIN' }) + '\n')
-  process.exit(0)
+  const required = process.env.SHE_REQUIRE_PWA_LAYOUT === '1'
+  process.stdout.write(JSON.stringify({
+    ok: !required,
+    status: 'skipped',
+    required,
+    reason: 'no Chrome/Chromium binary; set SHE_CHROME_BIN',
+  }) + '\n')
+  process.exit(required ? 1 : 0)
 }
 try {
   await stat(join(DIST, 'index.html'))

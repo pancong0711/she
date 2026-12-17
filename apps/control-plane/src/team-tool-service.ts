@@ -629,13 +629,17 @@ export class TeamToolService {
       )
     }
 
-    const allTasks = await taskServices.tasks.listAll()
     const existingFanout = parentTask === undefined
-      ? allTasks.filter(task =>
-          task.teamGroupId === membership.group.id
-          && task.createdByAgentId === actor.agentId
-          && task.status !== 'cancelled').length
-      : allTasks.filter(task => task.parentTaskId === parentTask!.id && task.status !== 'cancelled').length
+      ? (taskServices.tasks.countNonCancelledByGroupCreator !== undefined
+          ? await taskServices.tasks.countNonCancelledByGroupCreator(membership.group.id, actor.agentId)
+          : (await taskServices.tasks.listAll()).filter(task =>
+              task.teamGroupId === membership.group.id
+              && task.createdByAgentId === actor.agentId
+              && task.status !== 'cancelled').length)
+      : (taskServices.tasks.countNonCancelledByParent !== undefined
+          ? await taskServices.tasks.countNonCancelledByParent(parentTask.id)
+          : (await taskServices.tasks.listAll()).filter(task =>
+              task.parentTaskId === parentTask!.id && task.status !== 'cancelled').length)
     if (existingFanout >= policy.maxFanout) {
       throw new TopicManagementError(
         'conflict',

@@ -27,14 +27,24 @@ export interface GroupBackupSourceProvider {
   resolve(groupId: string): Promise<GroupBackupSourceResolution>
 }
 
+export interface GroupBackupRecoveryContext {
+  /** Frozen source scope captured at start; required to safely requeue a crash. */
+  readonly sources: readonly BackupSourceInput[]
+}
+
 export interface GroupBackupJobStore {
   save(job: GroupBackupJobView): Promise<void> | void
   get(jobId: string): Promise<GroupBackupJobView | undefined> | GroupBackupJobView | undefined
   listByGroup(groupId: string): Promise<readonly GroupBackupJobView[]> | readonly GroupBackupJobView[]
+  /** Used on startup to recover jobs left non-terminal by a crash. */
+  listAll?(): Promise<readonly GroupBackupJobView[]> | readonly GroupBackupJobView[]
+  saveRecoveryContext?(jobId: string, context: GroupBackupRecoveryContext): Promise<void> | void
+  getRecoveryContext?(jobId: string): Promise<GroupBackupRecoveryContext | undefined> | GroupBackupRecoveryContext | undefined
 }
 
 export class InMemoryGroupBackupJobStore implements GroupBackupJobStore {
   private readonly jobs = new Map<string, GroupBackupJobView>()
+  private readonly recovery = new Map<string, GroupBackupRecoveryContext>()
 
   save(job: GroupBackupJobView): void {
     this.jobs.set(job.id, job)
@@ -46,6 +56,18 @@ export class InMemoryGroupBackupJobStore implements GroupBackupJobStore {
 
   listByGroup(groupId: string): readonly GroupBackupJobView[] {
     return [...this.jobs.values()].filter(job => job.groupId === groupId).sort((left, right) => right.createdAt - left.createdAt)
+  }
+
+  listAll(): readonly GroupBackupJobView[] {
+    return [...this.jobs.values()].sort((left, right) => right.createdAt - left.createdAt)
+  }
+
+  saveRecoveryContext(jobId: string, context: GroupBackupRecoveryContext): void {
+    this.recovery.set(jobId, context)
+  }
+
+  getRecoveryContext(jobId: string): GroupBackupRecoveryContext | undefined {
+    return this.recovery.get(jobId)
   }
 }
 
@@ -141,6 +163,7 @@ export class GroupBackupService {
       createdAt: now,
     }
     await this.options.jobs.save(job)
+    await this.options.jobs.saveRecoveryContext?.(job.id, { sources: resolved.sources })
     return { groupId, sources: resolved.sources, job }
   }
 
@@ -168,6 +191,8 @@ export class GroupBackupService {
     const jobRoot = join(this.options.workRoot, job.id)
     const stagingRoot = join(jobRoot, 'staging')
     const encryptedRoot = join(jobRoot, 'encrypted')
+    // Remove any partial staging left by a crashed attempt before resuming.
+    await rm(jobRoot, { recursive: true, force: true })
     await mkdir(jobRoot, { recursive: true, mode: 0o700 })
     try {
       await update({ state: 'capturing', startedAt: this.now() })
@@ -235,6 +260,45 @@ export class GroupBackupService {
 
   async listJobs(groupId: string): Promise<readonly GroupBackupJobView[]> {
     return await this.options.jobs.listByGroup(groupId)
+  }
+
+  /**
+   * Mark jobs interrupted by a process restart as failed and release their
+   * workspace holds. The source set is intentionally not persisted, so a
+   * silent re-run could back up a different scope; surfacing a terminal error
+   * is safer than leaving jobs stuck in capturing/uploading forever.
+   */
+  async recoverInterrupted(): Promise<number> {
+    if (this.options.jobs.listAll === undefined) return 0
+    const jobs = await this.options.jobs.listAll()
+    let recovered = 0
+    for (const job of jobs) {
+      if (isTerminalGroupBackupState(job.state)) continue
+      const context = await this.options.jobs.getRecoveryContext?.(job.id)
+      if (context !== undefined && context.sources.length > 0) {
+        // The frozen source scope is durable, so a process restart can safely
+        // requeue and resume the job without silently changing backup scope.
+        const queued: GroupBackupJobView = {
+          ...job,
+          state: 'queued',
+          progress: { filesTotal: 0, filesDone: 0, bytesTotal: 0, bytesUploaded: 0 },
+        }
+        await this.options.jobs.save(queued)
+        void this.execute(queued, queued.groupId, context.sources).catch(() => undefined)
+        recovered += 1
+        continue
+      }
+      const failed: GroupBackupJobView = {
+        ...job,
+        state: 'failed',
+        error: 'backup interrupted before completion (process restarted and no durable source scope exists); create a new preview and retry',
+        finishedAt: this.now(),
+      }
+      await this.options.jobs.save(failed)
+      await Promise.resolve(this.options.onJobFinished?.(failed)).catch(() => undefined)
+      recovered += 1
+    }
+    return recovered
   }
 }
 

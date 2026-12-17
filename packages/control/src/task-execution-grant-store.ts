@@ -47,6 +47,13 @@ export class InMemoryTaskExecutionGrantStore implements TaskExecutionGrantReposi
   async save(grant: TaskExecutionGrant): Promise<void> {
     this.grants.set(grant.grantId, grant)
   }
+
+  async compareAndSave(expected: TaskExecutionGrant, next: TaskExecutionGrant): Promise<boolean> {
+    const current = this.grants.get(expected.grantId)
+    if (current === undefined || JSON.stringify(current) !== JSON.stringify(expected)) return false
+    this.grants.set(next.grantId, next)
+    return true
+  }
 }
 
 export class FileTaskExecutionGrantStore implements TaskExecutionGrantRepository {
@@ -126,5 +133,14 @@ export class FileTaskExecutionGrantStore implements TaskExecutionGrantRepository
   async save(grant: TaskExecutionGrant): Promise<void> {
     this.load().set(grant.grantId, grant)
     this.flush()
+  }
+
+  async compareAndSave(expected: TaskExecutionGrant, next: TaskExecutionGrant): Promise<boolean> {
+    const grants = this.load()
+    const current = grants.get(expected.grantId)
+    if (current === undefined || JSON.stringify(current) !== JSON.stringify(expected)) return false
+    grants.set(next.grantId, next)
+    this.flush()
+    return true
   }
 }

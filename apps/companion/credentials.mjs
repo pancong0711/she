@@ -1,11 +1,44 @@
 /** Host-side credential store used by companion APIs and the local PWA. Never returns secret values. */
 
-import { createHash, randomUUID } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const MAX_SECRET_BYTES = 16 * 1024
+const ENCRYPTED_SECRET_PREFIX = 'enc:v1:'
+
+function credentialEncryptionKey() {
+  const material = process.env.SHE_CREDENTIAL_ENCRYPTION_KEY?.trim()
+  if (material === undefined || material === '') return undefined
+  return createHash('sha256').update(material, 'utf8').digest()
+}
+
+function encryptCredentialSecret(secret) {
+  const key = credentialEncryptionKey()
+  if (key === undefined || secret.startsWith(ENCRYPTED_SECRET_PREFIX)) return secret
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const ciphertext = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()])
+  const tag = cipher.getAuthTag()
+  return `${ENCRYPTED_SECRET_PREFIX}${iv.toString('base64url')}:${tag.toString('base64url')}:${ciphertext.toString('base64url')}`
+}
+
+function decryptCredentialSecret(value) {
+  if (!value.startsWith(ENCRYPTED_SECRET_PREFIX)) return value
+  const key = credentialEncryptionKey()
+  if (key === undefined) throw new Error('credential is encrypted; configure SHE_CREDENTIAL_ENCRYPTION_KEY to decrypt it')
+  const parts = value.slice(ENCRYPTED_SECRET_PREFIX.length).split(':')
+  if (parts.length !== 3) throw new Error('invalid encrypted credential payload')
+  const [ivRaw, tagRaw, ciphertextRaw] = parts
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivRaw, 'base64url'))
+    decipher.setAuthTag(Buffer.from(tagRaw, 'base64url'))
+    return Buffer.concat([decipher.update(Buffer.from(ciphertextRaw, 'base64url')), decipher.final()]).toString('utf8')
+  } catch {
+    throw new Error('credential decryption failed: wrong SHE_CREDENTIAL_ENCRYPTION_KEY or corrupted file')
+  }
+}
 
 export function defaultCredentialRoot(configRoot, env = process.env) {
   const explicit = env.SHE_CREDENTIAL_ROOT?.trim()
@@ -157,7 +190,11 @@ async function readCredentialFile(root, id) {
   }
   const { modelRoute: rawModelRoute, ...rest } = parsed
   const modelRoute = normalizeCredentialModelRoute(rawModelRoute, id)
-  return { ...rest, ...(modelRoute === undefined ? {} : { modelRoute }) }
+  return {
+    ...rest,
+    secret: decryptCredentialSecret(rest.secret),
+    ...(modelRoute === undefined ? {} : { modelRoute }),
+  }
 }
 
 export async function listCredentials(root) {
@@ -204,7 +241,7 @@ export async function setCredential(root, input) {
     provider,
     ...(label === '' ? {} : { label }),
     backend: 'file',
-    secret,
+    secret: encryptCredentialSecret(secret),
     ...(modelRoute === undefined ? {} : { modelRoute }),
     createdAt: previous?.createdAt ?? now,
     updatedAt: now,
@@ -242,7 +279,7 @@ export async function updateCredentialMetadata(root, id, input) {
     provider,
     ...(label === undefined || label === '' ? {} : { label }),
     backend: 'file',
-    secret: credential.secret,
+    secret: encryptCredentialSecret(credential.secret),
     ...(modelRoute === undefined ? {} : { modelRoute }),
     createdAt: credential.createdAt,
     updatedAt: now,

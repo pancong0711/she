@@ -11,7 +11,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { access, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest } from 'node:http'
 import { spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,7 +29,7 @@ import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
 import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, SHE_CONNECTOR_PROTOCOL_VERSION, evaluateFeishu4dshLatestRelease, npmResolvedPackageJsonCandidates, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
-import { defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
+import { assertManagedConnectorEnvPath, defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
 import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, runtimeWorkerSidecarAsset, runtimeWorkerSupportFiles, runtimeWorkerSpec, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
@@ -79,6 +79,8 @@ const connectorsPath = process.env.SHE_CONNECTORS_FILE?.trim() || join(paths.con
 const connectorProcesses = new ConnectorProcessManager({ registryPath: connectorsPath, env: childEnv })
 const connectorEnvRoot = defaultConnectorEnvRoot(process.env)
 const connectorCursorRoot = join(paths.stateRoot, 'feishu4dsh')
+const connectorTokenRoot = join(paths.configRoot, 'connector-tokens')
+const connectorTokenRegistryPath = process.env.SHE_CONNECTOR_TOKENS_FILE?.trim() || join(paths.configRoot, 'connector-tokens.json')
 const sandboxPreferencesPath = process.env.SHE_SANDBOX_PREFERENCES_FILE?.trim() || join(paths.configRoot, 'sandbox.json')
 const agentVersionRegistryPath = process.env.SHE_AGENT_VERSION_REGISTRY?.trim() || join(paths.configRoot, 'agent-versions.json')
 const companionSupervised = process.env.SHE_COMPANION_SUPERVISED === '1'
@@ -100,6 +102,7 @@ const controlSocketPath = process.env.SHE_CONTROL_SOCKET?.trim() || join(paths.r
 const controlTokenFile = process.env.SHE_TOKEN_FILE?.trim() || join(paths.configRoot, 'token')
 const brokerSocketPath = process.env.SHE_BROKER_SOCKET?.trim() || join(paths.runtimeRoot, 'broker.sock')
 const brokerTokenFile = process.env.SHE_BROKER_TOKEN_FILE?.trim() || join(paths.configRoot, 'broker-token')
+const pairingTokenFile = process.env.SHE_PAIRING_TOKEN_FILE?.trim() || join(paths.configRoot, 'pairing-token')
 const allowedOrigins = new Set(
   (process.env.SHE_ALLOWED_ORIGINS
     ?? 'https://pancong0711.github.io,http://127.0.0.1:8787,http://localhost:8787,http://127.0.0.1:5173,http://localhost:5173')
@@ -128,6 +131,136 @@ async function readToken(path) {
   } catch {
     return undefined
   }
+}
+
+function timingSafeEqualText(left, right) {
+  const leftBuffer = Buffer.from(String(left), 'utf8')
+  const rightBuffer = Buffer.from(String(right), 'utf8')
+  return leftBuffer.byteLength === rightBuffer.byteLength && timingSafeEqual(leftBuffer, rightBuffer)
+}
+
+async function expectedPairingToken() {
+  const fromEnv = process.env.SHE_PAIRING_TOKEN?.trim()
+  if (fromEnv !== undefined && fromEnv !== '') return fromEnv
+  return await readToken(pairingTokenFile)
+}
+
+async function ensureInstallationPairingToken() {
+  const fromEnv = process.env.SHE_PAIRING_TOKEN?.trim()
+  if (fromEnv !== undefined && fromEnv !== '') return fromEnv
+  let token = await readToken(pairingTokenFile)
+  if (token === undefined) {
+    await mkdir(dirname(pairingTokenFile), { recursive: true, mode: 0o700 })
+    token = randomBytes(32).toString('hex')
+    await writeFile(pairingTokenFile, `${token}\n`, { mode: 0o600, flag: 'wx' }).catch(async error => {
+      if (error?.code !== 'EEXIST') throw error
+      token = await readToken(pairingTokenFile)
+    })
+    await chmod(pairingTokenFile, 0o600).catch(() => undefined)
+  }
+  if (token === undefined) throw new Error(`failed to initialize installation pairing token: ${pairingTokenFile}`)
+  return token
+}
+
+function isLoopbackOrigin(origin) {
+  if (origin === undefined || origin === null || origin === '') return true
+  try {
+    const url = new URL(String(origin))
+    return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Every state-changing companion API and control/broker proxy request must
+ * carry the local-action header. Requests from a non-loopback browser origin
+ * (for example GitHub Pages) additionally require the installation pairing
+ * token, so a compromised remote page cannot drive local mutations even
+ * though CORS allows the x-she-local-action header.
+ */
+async function localActionFailure(request) {
+  if (request.headers['x-she-local-action'] !== '1') {
+    return { status: 400, message: 'missing local action header' }
+  }
+  if (isLoopbackOrigin(request.headers.origin)) return undefined
+  const expected = await expectedPairingToken()
+  if (expected === undefined) return { status: 403, message: 'installation pairing token is not configured' }
+  const provided = request.headers['x-she-pairing-token']
+  if (typeof provided !== 'string' || !timingSafeEqualText(provided, expected)) {
+    return { status: 403, message: 'invalid or missing installation pairing token' }
+  }
+  return undefined
+}
+
+async function ensureConnectorScopedToken(connectorId) {
+  const safeId = connectorId.replace(/[^A-Za-z0-9._-]/g, '_')
+  const tokenFile = join(connectorTokenRoot, `${safeId}.token`)
+  await mkdir(connectorTokenRoot, { recursive: true, mode: 0o700 })
+  await chmod(connectorTokenRoot, 0o700).catch(() => undefined)
+  let token = await readToken(tokenFile)
+  if (token === undefined) {
+    token = randomBytes(32).toString('hex')
+    await writeFile(tokenFile, `${token}\n`, { mode: 0o600, flag: 'wx' }).catch(async error => {
+      if (error?.code !== 'EEXIST') throw error
+      token = await readToken(tokenFile)
+    })
+    if (token === undefined) throw new Error(`failed to create connector token: ${tokenFile}`)
+    await chmod(tokenFile, 0o600).catch(() => undefined)
+  }
+  const tokenHash = createHash('sha256').update(token, 'utf8').digest('hex')
+  let registry = { schema: 1, tokens: [] }
+  try {
+    const parsed = JSON.parse(await readFile(connectorTokenRegistryPath, 'utf8'))
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.tokens)) registry = parsed
+  } catch {
+    // First connector token or unreadable registry starts clean.
+  }
+  const tokens = registry.tokens.filter(item => item && item.connectorId !== connectorId)
+  tokens.push({ connectorId, tokenHash })
+  const next = { schema: 1, tokens }
+  const temporary = `${connectorTokenRegistryPath}.${String(process.pid)}.${randomUUID()}.tmp`
+  await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
+  await rename(temporary, connectorTokenRegistryPath)
+  await chmod(connectorTokenRegistryPath, 0o600).catch(() => undefined)
+  return tokenFile
+}
+
+/**
+ * Upgrade pre-scoped Connector env files that still point at the full control
+ * token. The scope token file is minted once and only the env reference is
+ * rewritten; unrelated connector secrets remain untouched.
+ */
+async function migrateLegacyConnectorTokens() {
+  let registry
+  try {
+    registry = await readConnectorRegistry(connectorsPath)
+  } catch {
+    return 0
+  }
+  let migrated = 0
+  for (const connector of registry.connectors ?? []) {
+    if (typeof connector.envFile !== 'string' || connector.envFile.trim() === '') continue
+    let envPath
+    try {
+      envPath = assertManagedConnectorEnvPath(connector.envFile, connectorEnvRoot)
+    } catch {
+      continue
+    }
+    let content
+    try {
+      content = await readFile(envPath, 'utf8')
+    } catch {
+      continue
+    }
+    const match = /^SHE_TOKEN_FILE=(.*)$/m.exec(content)
+    if (match === null || match[1].trim() !== controlTokenFile) continue
+    const scopedTokenFile = await ensureConnectorScopedToken(connector.id)
+    const next = content.replace(/^SHE_TOKEN_FILE=.*$/m, `SHE_TOKEN_FILE=${scopedTokenFile}`)
+    await writeManagedConnectorEnv(envPath, next, connectorEnvRoot)
+    migrated += 1
+  }
+  return migrated
 }
 
 function securityHeaders(response, contentType) {
@@ -998,6 +1131,7 @@ async function saveConnectorEnv(id, input) {
   if (connector.envFile === undefined || connector.envFile === '') throw new Error(`connector ${id} does not declare an envFile`)
   if (connector.statusEndpoint === undefined) throw new Error(`connector ${id} does not declare a statusEndpoint`)
   const healthPort = healthPortOf(connector.statusEndpoint)
+  const connectorTokenFile = await ensureConnectorScopedToken(connector.id)
   const content = serializeConnectorEnv({
     ...input,
     channel: connector.channel,
@@ -1005,7 +1139,7 @@ async function saveConnectorEnv(id, input) {
     instanceLabel: connector.label,
     healthPort,
     socketPath: controlSocketPath,
-    tokenFile: controlTokenFile,
+    tokenFile: connectorTokenFile,
     cursorFile: join(connectorCursorRoot, `${connector.id}-events.cursor`),
     taskStateDir: join(connectorCursorRoot, `${connector.id}-tasks`),
   })
@@ -2309,7 +2443,36 @@ async function handleCompanionApi(request, response) {
     response.end()
     return
   }
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    const denied = await localActionFailure(request)
+    if (denied !== undefined) {
+      sendJsonWithCors(request, response, denied.status, {
+        ok: false,
+        error: { code: denied.status === 403 ? 'forbidden' : 'invalid_request', message: denied.message, retryable: false },
+      })
+      return
+    }
+  }
   const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+  if (request.method === 'GET' && url.pathname === '/api/pairing/token') {
+    if (!isLoopbackOrigin(request.headers.origin)) {
+      sendJsonWithCors(request, response, 403, {
+        ok: false,
+        error: { code: 'forbidden', message: 'pairing token is only readable from a loopback Origin', retryable: false },
+      })
+      return
+    }
+    try {
+      const token = await ensureInstallationPairingToken()
+      sendJsonWithCors(request, response, 200, { ok: true, value: { token } })
+    } catch (error) {
+      sendJsonWithCors(request, response, 500, {
+        ok: false,
+        error: { code: 'internal', message: error instanceof Error ? error.message : String(error), retryable: false },
+      })
+    }
+    return
+  }
   if (request.method === 'GET' && url.pathname === '/api/health') {
     sendJsonWithCors(request, response, 200, {
       ok: true,
@@ -3039,6 +3202,17 @@ async function proxyApi(request, response, target) {
     response.end()
     return
   }
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    const denied = await localActionFailure(request)
+    if (denied !== undefined) {
+      response.writeHead(denied.status, { ...cors, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      response.end(JSON.stringify({
+        ok: false,
+        error: { code: denied.status === 403 ? 'forbidden' : 'invalid_request', message: denied.message, retryable: false },
+      }))
+      return
+    }
+  }
   const token = await readToken(target.tokenFile)
   const headers = { ...request.headers }
   if (token !== undefined) headers.authorization = `Bearer ${token}`
@@ -3136,6 +3310,18 @@ const brokerTarget = {
   socketPath: brokerSocketPath,
   tokenFile: brokerTokenFile,
   rewritePath: path => path.startsWith('/broker') ? path.slice('/broker'.length) || '/' : path,
+}
+
+const pairingTokenReady = await ensureInstallationPairingToken().catch(error => {
+  process.stderr.write(`companion pairing token initialization failed: ${error instanceof Error ? error.message : String(error)}\n`)
+  return undefined
+})
+if (pairingTokenReady !== undefined) {
+  process.stdout.write(`installation pairing token file: ${pairingTokenFile}\n`)
+}
+const migratedConnectorTokens = await migrateLegacyConnectorTokens().catch(() => 0)
+if (migratedConnectorTokens > 0) {
+  process.stdout.write(`migrated ${String(migratedConnectorTokens)} connector env file(s) to scoped gateway tokens\n`)
 }
 
 const server = createServer((request, response) => {

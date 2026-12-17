@@ -69,4 +69,26 @@ describe('DeferredCommunicationWorker', () => {
     expect(worker.status()).toMatchObject({ activatedTotal: 0, expiredTotal: 1, lastExpiredId: 'comm-expired' })
     expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.expired')
   })
+
+  it('scans every deferred page instead of only the newest 200', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    const clock = new SystemClock()
+    const service = new CommunicationService({ communications, sessions, events, ids, clock })
+    await sessions.save({
+      id: 'session-worker-a', topicId: 'topic-a', agentId: 'worker-a', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-worker-a', state: 'idle', createdAt: 2, updatedAt: 2,
+    })
+    for (let index = 0; index < 205; index += 1) {
+      await communications.save({ ...deferredMessage(`comm-page-${String(index).padStart(3, '0')}`), createdAt: index + 1 })
+    }
+    const worker = new DeferredCommunicationWorker({
+      communications, sessions, service, clock, pollIntervalMs: 10, limit: 50,
+    })
+    const result = await worker.runOnce()
+    expect(result).toEqual({ activated: 205, expired: 0, waiting: 0 })
+  })
+
 })

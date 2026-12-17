@@ -376,6 +376,54 @@ describe('group backup service', () => {
     expect((await service.listJobs('team-a')).map(item => item.id)).toEqual(['backup-job-1'])
   })
 
+  it('requeues a crashed backup using the durable frozen source scope', async () => {
+    const root = await tempRoot('group-service-recover')
+    const source = join(root, 'workspace')
+    await mkdir(source, { recursive: true })
+    await writeFile(join(source, 'notes.txt'), 'recover-me')
+    const remote = new Map<string, Buffer>()
+    const remoteStore: RemoteBlobStore = {
+      async stat(remotePath: string): Promise<RemoteObjectView | undefined> {
+        const content = remote.get(remotePath)
+        return content === undefined ? undefined : { path: remotePath, size: content.byteLength }
+      },
+      async putFile(localPath: string, remotePath: string): Promise<RemoteObjectView> {
+        const { readFile } = await import('node:fs/promises')
+        const content = await readFile(localPath)
+        remote.set(remotePath, content)
+        return { path: remotePath, size: content.byteLength }
+      },
+      async getFile(): Promise<void> { throw new Error('unused') },
+    }
+    const jobs = new InMemoryGroupBackupJobStore()
+    const sources = [{ id: 'leader-workspace', kind: 'leader-sandbox-workspace' as const, rootPath: source, logicalRoot: 'agents/leader/workspace', agentId: 'leader-1' }]
+    jobs.save({
+      id: 'backup-job-recover', schema: 1, groupId: 'team-a',
+      requestedBy: { kind: 'user', id: 'user-1', channel: 'cli' },
+      mode: 'full', state: 'uploading', progress: { filesTotal: 0, filesDone: 0, bytesTotal: 0, bytesUploaded: 0 }, createdAt: 900,
+    })
+    jobs.saveRecoveryContext('backup-job-recover', { sources })
+    const service = new GroupBackupService({
+      sourceProvider: { async resolve() { return { sources } } },
+      jobs,
+      workRoot: join(root, 'work'),
+      encryptionKeyForGroup: () => 'group-key',
+      remoteRootForGroup: () => '/apps/RemoteSync/team-a',
+      remoteStoreForGroup: () => remoteStore,
+      now: () => 1_000,
+      idFactory: () => 'snapshot-recovered',
+    })
+    expect(await service.recoverInterrupted()).toBe(1)
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (jobs.get('backup-job-recover')?.state === 'succeeded') break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    expect(jobs.get('backup-job-recover')).toMatchObject({
+      state: 'succeeded',
+      snapshotId: 'snapshot-recovered',
+    })
+  })
+
   it('rejects a run when the workspace scope changed after preview', async () => {
     const root = await tempRoot('group-service-stale')
     const source = join(root, 'workspace')
@@ -433,6 +481,10 @@ describe('group backup sqlite store', () => {
       })
       expect(store.get('job-1')).toMatchObject({ state: 'succeeded', snapshotId: 'snap-1', requestedBy: { channel: 'cli' } })
       expect(store.listByGroup('team-a').map(job => job.id)).toEqual(['job-1'])
+      store.saveRecoveryContext('job-1', { sources: [{ id: 's1', kind: 'agent-workspace', rootPath: '/tmp/workspace', logicalRoot: 'agents/a/workspace' }] })
+      expect(store.getRecoveryContext('job-1')).toMatchObject({
+        sources: [{ id: 's1', kind: 'agent-workspace', rootPath: '/tmp/workspace', logicalRoot: 'agents/a/workspace' }],
+      })
       store.saveHolds('job-1', 'team-a', [{ taskId: 'task-1', sandboxName: 'sbx-a' }], 20)
       expect(store.findActiveHold({ sandboxName: 'sbx-a' })).toEqual({ jobId: 'job-1', groupId: 'team-a' })
       expect(store.findActiveHold({ groupId: 'team-a', taskId: 'task-1' })).toEqual({ jobId: 'job-1', groupId: 'team-a' })

@@ -843,6 +843,8 @@ export interface SubmitTaskRequest {
   readonly agentId?: string
   readonly agentSessionId?: string
   readonly sessionMode?: 'new' | 'reuse' | 'resume'
+  readonly priority?: 'interactive' | 'background' | 'batch'
+  readonly risk?: 'read-only' | 'workspace-write' | 'network'
   /**
    * Composition preset for a newly created session (e.g. dsh
    * `standard`/`minimal`). Existing/reused sessions keep their creation-time

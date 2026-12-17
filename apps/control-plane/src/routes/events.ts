@@ -19,8 +19,14 @@ export async function handleEventInspectorRoutes(context: RouteContext, eventSto
     return true
   }
   if (aggregateType !== undefined && aggregateId !== undefined) {
-    const stored = await eventStore.listByAggregate(aggregateType, aggregateId, limit)
-    const events = stored.map(item => ({
+    const page = eventStore.listByAggregatePage !== undefined
+      ? await eventStore.listByAggregatePage(aggregateType, aggregateId, cursor, limit)
+      : await eventStore.listByAggregate(aggregateType, aggregateId, limit).then(stored => ({
+          events: stored,
+          nextCursor: stored.at(-1)?.cursor ?? cursor,
+          hasMore: false,
+        }))
+    const events = page.events.map(item => ({
       eventId: item.event.eventId,
       cursor: item.cursor,
       sequence: item.sequence,
@@ -30,8 +36,8 @@ export async function handleEventInspectorRoutes(context: RouteContext, eventSto
       occurredAt: item.event.occurredAt,
       payload: item.event.payload,
     }))
-    const page: EventInspectorPageView = { events, nextCursor: events.at(-1)?.cursor ?? cursor, hasMore: false }
-    jsonWrite(response, 200, resultOk(page))
+    const result: EventInspectorPageView = { events, nextCursor: page.nextCursor, hasMore: page.hasMore }
+    jsonWrite(response, 200, resultOk(result))
     return true
   }
   const page = await eventStore.readAfter(cursor, limit)

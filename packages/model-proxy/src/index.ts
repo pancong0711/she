@@ -3,6 +3,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { dirname } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -208,12 +210,26 @@ interface ModelProxyCapabilitySnapshot {
   readonly records: readonly CapabilityRecord[]
 }
 
+export interface ModelProxyUpstreamPolicy {
+  /**
+   * Allow loopback/private/link-local upstream targets. Defaults to true for
+   * embedded/test servers; production control-plane sets false.
+   */
+  readonly allowPrivateHosts?: boolean
+  /** Optional exact host allowlist (entries may start with `*.`). */
+  readonly allowedHosts?: readonly string[]
+}
+
 export interface ModelProxyCapabilityManagerOptions {
   readonly now?: () => number
   /** Optional 0600 JSON file. Only SHA-256 token hashes are persisted. */
   readonly filePath?: string
   /** Optional price table used for estimated-cost accounting and budgets. */
   readonly priceTable?: ModelProxyPriceTable
+  /** SSRF policy applied when issuing or rebinding capabilities. */
+  readonly upstreamPolicy?: ModelProxyUpstreamPolicy
+  /** Delay usage-counter persistence to avoid a synchronous file write per request. */
+  readonly usagePersistDelayMs?: number
 }
 
 /**
@@ -251,10 +267,94 @@ function assertPositiveCost(value: number | undefined, field: string): void {
   }
 }
 
+const BLOCKED_UPSTREAM_HOSTS = new Set([
+  '169.254.169.254',
+  'metadata.google.internal',
+  'metadata',
+  '0.0.0.0',
+  '::',
+])
+
+function isPrivateUpstreamHost(hostname: string): boolean {
+  let host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (host.startsWith('::ffff:')) host = host.slice('::ffff:'.length)
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true
+  const family = isIP(host)
+  if (family === 4) {
+    const octets = host.split('.').map(Number)
+    if (octets.length !== 4) return true
+    const [a, b] = octets as [number, number, number, number]
+    return a === 10
+      || a === 127
+      || a === 0
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168)
+      || (a === 100 && b >= 64 && b <= 127)
+  }
+  if (family === 6) {
+    return host === '::1'
+      || host.startsWith('fc')
+      || host.startsWith('fd')
+      || host.startsWith('fe8')
+      || host.startsWith('fe9')
+      || host.startsWith('fea')
+      || host.startsWith('feb')
+  }
+  return false
+}
+
+function validateUpstreamPolicy(upstream: URL, policy: ModelProxyUpstreamPolicy | undefined): void {
+  const host = upstream.hostname.toLowerCase()
+  if (BLOCKED_UPSTREAM_HOSTS.has(host)) {
+    throw new Error(`upstreamBaseUrl host is blocked: ${upstream.hostname}`)
+  }
+  if (policy?.allowedHosts !== undefined && policy.allowedHosts.length > 0) {
+    const allowed = policy.allowedHosts.some(entry => {
+      const normalized = entry.trim().toLowerCase()
+      if (normalized === '') return false
+      if (normalized.startsWith('*.')) return host.endsWith(normalized.slice(1))
+      return host === normalized
+    })
+    if (!allowed) throw new Error(`upstreamBaseUrl host is not in the allowlist: ${upstream.hostname}`)
+  }
+  if (policy?.allowPrivateHosts === false && isPrivateUpstreamHost(host)) {
+    throw new Error(`upstreamBaseUrl must not target a private or loopback host: ${upstream.hostname}`)
+  }
+}
+
 function hasUnsafePathEncoding(value: string): boolean {
   return value.includes('\\')
     || /[\u0000-\u001f]/.test(value)
     || /%2e|%2f|%5c/i.test(value)
+}
+
+/**
+ * Validate an upstream URL including DNS resolution for production callers.
+ * The synchronous manager cannot resolve hostnames safely; admin entry points
+ * await this helper before issuing or rebinding a capability.
+ */
+export async function assertModelProxyUpstreamResolvable(
+  upstreamBaseUrl: string,
+  policy: ModelProxyUpstreamPolicy | undefined,
+): Promise<void> {
+  let upstream: URL
+  try {
+    upstream = new URL(upstreamBaseUrl)
+  } catch {
+    throw new Error('upstreamBaseUrl must be an absolute http(s) URL')
+  }
+  if (upstream.protocol !== 'https:' && upstream.protocol !== 'http:') throw new Error('upstreamBaseUrl must be http(s)')
+  if (upstream.username !== '' || upstream.password !== '') throw new Error('upstreamBaseUrl must not contain userinfo')
+  if (upstream.search !== '' || upstream.hash !== '') throw new Error('upstreamBaseUrl must not contain query or fragment')
+  validateUpstreamPolicy(upstream, policy)
+  if (policy?.allowPrivateHosts !== false) return
+  const host = upstream.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (isIP(host) !== 0) return
+  const addresses = await lookup(host, { all: true, verbatim: true })
+  if (addresses.some(item => isPrivateUpstreamHost(item.address))) {
+    throw new Error(`upstreamBaseUrl resolved to a private or loopback address: ${upstream.hostname}`)
+  }
 }
 
 function defaultPathPrefixForUpstream(upstream: URL): string {
@@ -479,12 +579,20 @@ export class ModelProxyCapabilityManager {
   private readonly now: () => number
   private readonly store: FileModelProxyCapabilityStore | undefined
   private readonly priceTable: ModelProxyPriceTable | undefined
+  private readonly upstreamPolicy: ModelProxyUpstreamPolicy | undefined
+  private readonly usagePersistDelayMs: number
   private readonly records = new Map<string, CapabilityRecord>()
+  private usagePersistTimer: NodeJS.Timeout | undefined
+  private usagePersistDirty = false
 
   constructor(options: ModelProxyCapabilityManagerOptions = {}) {
     this.now = options.now ?? Date.now
     this.store = options.filePath === undefined ? undefined : new FileModelProxyCapabilityStore(options.filePath)
     this.priceTable = options.priceTable
+    this.upstreamPolicy = options.upstreamPolicy
+    this.usagePersistDelayMs = options.usagePersistDelayMs !== undefined && Number.isFinite(options.usagePersistDelayMs)
+      ? Math.max(0, Math.trunc(options.usagePersistDelayMs))
+      : 0
     for (const record of this.store?.load() ?? []) this.records.set(record.tokenHash, record)
     this.cleanupExpired()
   }
@@ -509,6 +617,8 @@ export class ModelProxyCapabilityManager {
     if (upstream.username !== '' || upstream.password !== '') throw new Error('upstreamBaseUrl must not contain userinfo')
     if (upstream.search !== '' || upstream.hash !== '') throw new Error('upstreamBaseUrl must not contain query or fragment')
     if (upstream.toString().length > 2_048) throw new Error('upstreamBaseUrl is too long')
+    validateUpstreamPolicy(upstream, this.upstreamPolicy)
+    validateUpstreamPolicy(upstream, this.upstreamPolicy)
     const ttlMs = input.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000) throw new Error('ttlMs must be at least 1000')
     assertPositiveInteger(input.maxRequests, 'maxRequests', 1, 1_000_000)
@@ -590,7 +700,7 @@ export class ModelProxyCapabilityManager {
       lastUsedAt: this.now(),
     }
     this.records.set(record.tokenHash, updated)
-    this.persist()
+    this.scheduleUsagePersist()
     return statusOf(updated)
   }
 
@@ -617,13 +727,50 @@ export class ModelProxyCapabilityManager {
       lastUsageAt: this.now(),
     }
     this.records.set(record.tokenHash, updated)
-    try {
-      this.persist()
-    } catch (error) {
-      this.records.set(record.tokenHash, record)
-      throw error
+    if (this.usagePersistDelayMs === 0) {
+      try {
+        this.persist()
+      } catch (error) {
+        this.records.set(record.tokenHash, record)
+        throw error
+      }
+    } else {
+      this.scheduleUsagePersist()
     }
     return statusOf(updated)
+  }
+
+  /** Flush any debounced usage counters (call on graceful shutdown). */
+  flush(): void {
+    if (this.usagePersistTimer !== undefined) {
+      clearTimeout(this.usagePersistTimer)
+      this.usagePersistTimer = undefined
+    }
+    if (!this.usagePersistDirty) return
+    this.usagePersistDirty = false
+    this.persist()
+  }
+
+  private scheduleUsagePersist(): void {
+    if (this.usagePersistDelayMs === 0) {
+      this.persist()
+      return
+    }
+    this.usagePersistDirty = true
+    if (this.usagePersistTimer !== undefined) return
+    this.usagePersistTimer = setTimeout(() => {
+      this.usagePersistTimer = undefined
+      if (!this.usagePersistDirty) return
+      this.usagePersistDirty = false
+      try {
+        this.persist()
+      } catch {
+        // Leave dirty state for the next flush/retry; request accounting is
+        // still correct in memory.
+        this.usagePersistDirty = true
+      }
+    }, this.usagePersistDelayMs)
+    this.usagePersistTimer.unref()
   }
 
   /**

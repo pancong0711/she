@@ -94,6 +94,27 @@ describe('shared Team MCP server', () => {
 })
 
 describe('PromptConcurrencyLimiter', () => {
+  it('releaseAll does not over-admit queued waiters or resurrect stale releases', async () => {
+    const limiter = new PromptConcurrencyLimiter(1)
+    const first = await limiter.acquire()
+    const pendingSecond = limiter.acquire()
+    limiter.releaseAll()
+    const second = await pendingSecond
+    // The revoked first slot must not decrement the slot transferred to the
+    // waiter when its old release callback fires late.
+    first()
+    let extraAcquired = false
+    const pendingExtra = limiter.acquire().then(release => {
+      extraAcquired = true
+      return release
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(extraAcquired).toBe(false)
+    second()
+    const extra = await pendingExtra
+    extra()
+  })
+
   it('caps concurrency and releases queued work fairly', async () => {
     const limiter = new PromptConcurrencyLimiter(2)
     const order: number[] = []

@@ -11,11 +11,25 @@ import type {
   RenderTarget,
 } from '@she/protocol'
 import type { GatewayAdapter, GatewayInboundSink } from './index.js'
+import { FileGatewayEventCursorStore, type GatewayEventCursorStore } from './cursor-store.js'
 
 export interface SheGatewayBridgeOptions {
   readonly client: SheClient
   readonly adapter: GatewayAdapter
+  /** Persist the last delivered event cursor across restarts. */
+  readonly cursorStore?: GatewayEventCursorStore
+  /** Convenience 0600 file-backed cursor store when cursorStore is omitted. */
+  readonly cursorFile?: string
+  /** Explicit first-connect replay policy when no cursor is available. */
+  readonly tail?: 'latest' | 'earliest'
+  /** Exponential reconnect backoff for a dropped event stream. */
+  readonly reconnect?: {
+    readonly initialDelayMs?: number
+    readonly maxDelayMs?: number
+  }
 }
+
+export type GatewayEventPumpState = 'stopped' | 'connecting' | 'connected' | 'reconnecting' | 'error'
 
 /**
  * Connects a channel adapter (feishu4dsh first) to SHE:
@@ -32,13 +46,30 @@ export class SheGatewayBridge implements GatewayInboundSink {
   private abortController: AbortController | undefined
   private pumpPromise: Promise<void> | undefined
   private started = false
+  private lastCursor: string | undefined
+  private pumpState: GatewayEventPumpState = 'stopped'
+  private lastPumpError: string | undefined
+  private readonly cursorStore: GatewayEventCursorStore | undefined
 
-  constructor(private readonly options: SheGatewayBridgeOptions) {}
+  constructor(private readonly options: SheGatewayBridgeOptions) {
+    this.cursorStore = options.cursorStore
+      ?? (options.cursorFile === undefined ? undefined : new FileGatewayEventCursorStore(options.cursorFile))
+  }
+
+  /** Observable event-pump lifecycle for diagnostics and tests. */
+  get eventPumpState(): GatewayEventPumpState {
+    return this.pumpState
+  }
+
+  get eventPumpError(): string | undefined {
+    return this.lastPumpError
+  }
 
   /** Start the channel adapter and event-stream pump. */
   async start(): Promise<void> {
     if (this.started) return
     this.started = true
+    this.lastCursor = await this.cursorStore?.load()
     await this.options.adapter.start(this)
     this.abortController = new AbortController()
     this.pumpPromise = this.pumpEvents(this.abortController.signal)
@@ -53,6 +84,7 @@ export class SheGatewayBridge implements GatewayInboundSink {
     await this.options.adapter.stop()
     this.abortController = undefined
     this.pumpPromise = undefined
+    this.pumpState = 'stopped'
   }
 
   async onInbound(event: GatewayInboundEvent): Promise<void> {
@@ -87,16 +119,57 @@ export class SheGatewayBridge implements GatewayInboundSink {
   }
 
   private async pumpEvents(signal: AbortSignal): Promise<void> {
-    try {
-      for await (const event of this.options.client.events({ signal })) {
-        await this.handleServerEvent(event)
+    const initialDelayMs = Math.max(25, this.options.reconnect?.initialDelayMs ?? 250)
+    const maxDelayMs = Math.max(initialDelayMs, this.options.reconnect?.maxDelayMs ?? 10_000)
+    let delayMs = initialDelayMs
+    let reconnecting = false
+    while (!signal.aborted) {
+      this.pumpState = reconnecting ? 'reconnecting' : 'connecting'
+      try {
+        const cursor = this.lastCursor ?? await this.cursorStore?.load()
+        for await (const event of this.options.client.events({
+          ...(cursor === undefined ? {} : { cursor }),
+          ...(cursor === undefined && this.options.tail !== undefined ? { tail: this.options.tail } : {}),
+          signal,
+        })) {
+          this.pumpState = 'connected'
+          this.lastPumpError = undefined
+          delayMs = initialDelayMs
+          if (event.type === 'task' || event.type === 'approval') {
+            this.lastCursor = event.event.cursor
+            await this.cursorStore?.save(event.event.cursor)
+          }
+          await this.handleServerEvent(event)
+        }
+        if (signal.aborted) return
+        this.pumpState = 'reconnecting'
+        this.lastPumpError = 'event stream closed by server'
+      } catch (error) {
+        if (signal.aborted) return
+        this.pumpState = 'reconnecting'
+        this.lastPumpError = error instanceof Error ? error.message : String(error)
       }
-    } catch (error) {
-      if (signal.aborted) return
-      // Reconnect/backoff is a gateway responsibility; expose the failure in
-      // logs without creating a second state source.
-      throw error
+      reconnecting = true
+      await this.sleep(delayMs, signal)
+      delayMs = Math.min(maxDelayMs, delayMs * 2)
     }
+    this.pumpState = 'stopped'
+  }
+
+  private async sleep(ms: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, ms)
+      timer.unref()
+      const onAbort = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
   }
 
   private async handleServerEvent(event: GatewayServerEvent): Promise<void> {

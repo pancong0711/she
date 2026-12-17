@@ -7,6 +7,7 @@ export const CORS_ALLOWED_REQUEST_HEADERS = [
   'cache-control',
   'pragma',
   'x-she-local-action',
+  'x-she-pairing-token',
 ].join(', ')
 
 export const CORS_EXPOSED_RESPONSE_HEADERS = [

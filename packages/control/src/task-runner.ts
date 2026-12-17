@@ -249,7 +249,17 @@ export class TaskRunner {
           const promptText = promptContext === undefined || promptContext.trim() === ''
             ? requestText
             : `${promptContext.trim()}\n\n${requestText}`
-          const outcome = await this.consumePrompt(running.task, agentTurnId, runtime.agent, agentSession, promptText, input.promptMetadata, taskSignal, runtime.model)
+          const outcome = await this.consumePrompt(
+            running.task,
+            agentTurnId,
+            runtime.agent,
+            agentSession,
+            prepared.sheSessionId ?? agentSession.sessionId,
+            promptText,
+            input.promptMetadata,
+            taskSignal,
+            runtime.model,
+          )
           agentEvents = outcome.events
           agentOutputMessageIds = outcome.outputEventIds
           if (outcome.report !== undefined && outcome.report.reportKind !== 'progress') {
@@ -634,6 +644,7 @@ export class TaskRunner {
     agentId: string,
     agent: AgentAdapter,
     session: AgentSessionRef,
+    sheSessionId: string,
     requestText: string,
     promptMetadata: Readonly<Record<string, string>> | undefined,
     signal: AbortSignal | undefined,
@@ -659,6 +670,15 @@ export class TaskRunner {
     const onAbort = (): void => { requestCancel('task cancelled') }
     if (signal?.aborted === true) onAbort()
     else signal?.addEventListener('abort', onAbort, { once: true })
+    // Team MCP tools derive authorization and task-tree context exclusively
+    // from prompt metadata. TaskRunner owns these identity fields so callers
+    // cannot accidentally omit or spoof them.
+    const metadata: Record<string, string> = {
+      ...(promptMetadata ?? {}),
+      taskId: task.id,
+      topicId: task.topicId,
+      agentSessionId: sheSessionId,
+    }
     try {
       for await (const envelope of agent.prompt({
         promptId: task.id,
@@ -667,7 +687,7 @@ export class TaskRunner {
         idempotencyKey: task.id,
         ...(model === undefined ? {} : { model }),
         ...(signal === undefined ? {} : { signal }),
-        ...(promptMetadata === undefined ? {} : { metadata: promptMetadata }),
+        metadata,
       })) {
         events.push(envelope)
         if (

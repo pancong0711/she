@@ -41,49 +41,16 @@ import {
   connectorInstallNeedsUpdate,
   connectorInstallStatusLabel,
 } from '../connector-install'
+import {
+  connectorRegistryFromDrafts,
+  defaultConnectorDraft,
+  editableFromView as editableConnectorFromView,
+  parsePlatformUserIds,
+  withEnvStatus as withConnectorEnvStatus,
+  type EditableConnector,
+} from '../connector-form'
 
-type ConnectorAccessRole = 'owner' | 'user'
-type ConnectorAccessMode = 'owner-only' | 'allowlist' | 'open' | 'legacy-grant'
 
-interface EditableConnector {
-  id: string
-  channel: ConnectorChannel
-  label: string
-  groupId: string
-  /** Initial/default Agent for conversations without an active route. */
-  agentId: string
-  /** Default dsh ACP mode for new sessions created through this Connector. */
-  agentPreset: '' | 'standard' | 'minimal'
-  accessRole: ConnectorAccessRole
-  accessMode: ConnectorAccessMode
-  allowedPlatformUserIds: string
-  ownerPlatformUserId: string
-  allowUserAccess: boolean
-  statusEndpoint: string
-  processMode: 'companion-managed' | 'external'
-  envFile: string
-  restartPolicy: 'never' | 'on-failure'
-  restartDelayMs: string
-  capabilities: string
-  enabled: boolean
-  /** Feishu credential fields. */
-  appId: string
-  appSecret: string
-  domain: 'feishu' | 'lark'
-  allowedOpenIds: string
-  allowedChatIds: string
-  /** DingTalk credential fields. */
-  clientId: string
-  clientSecret: string
-  robotCode: string
-  allowedSenderIds: string
-  allowedConversationIds: string
-  /** Fields shared by both channels. */
-  requireMention: boolean
-  envConfigured: boolean
-  envSecretConfigured: boolean
-  envError: string
-}
 
 const controlPlaneHealth = ref<GatewayHealth | null>(null)
 const controlPlaneReachable = ref(false)
@@ -159,10 +126,6 @@ function accessSummary(connector: EditableConnector): string {
   return `访问名单 ${String(count)} 人（direct）`
 }
 
-function parsePlatformUserIds(value: string): string[] {
-  return [...new Set(value.split(/[\n,]/).map(item => item.trim()).filter(Boolean))]
-}
-
 function agentSupportsDshMode(agentId: string): boolean {
   const agent = agentRegistry.value.find(item => item.id === agentId.trim())
   return agent !== undefined && agent.kind === 'dsh' && agent.capabilities.includes('agent.session.resume')
@@ -222,74 +185,6 @@ function connectorIssue(status: ConnectorStatusView | undefined): string {
   return 'Connector 尚未完全就绪：需要 transport 已连接、未处于重连、SHE runtime ready，且必需能力齐全'
 }
 
-function editableFromView(connector: ConnectorInstanceView): EditableConnector {
-  const env = connectorEnvStatuses.value[connector.id]
-  const channel: ConnectorChannel = connector.channel === 'dingtalk' ? 'dingtalk' : 'feishu'
-  return {
-    id: connector.id,
-    channel,
-    label: connector.label,
-    groupId: connector.groupId ?? '',
-    agentId: connector.defaultAgentId ?? connector.agentId ?? '',
-    agentPreset: connector.agentPreset === 'minimal' || connector.agentPreset === 'standard' ? connector.agentPreset : '',
-    accessRole: connector.accessRole ?? (connector.ownerPlatformUserId === undefined ? 'user' : 'owner'),
-    accessMode: connector.accessMode ?? (connector.allowUserAccess === true
-      ? 'legacy-grant'
-      : connector.ownerPlatformUserId === undefined ? 'allowlist' : 'owner-only'),
-    allowedPlatformUserIds: (connector.allowedPlatformUserIds ?? []).join('\n'),
-    ownerPlatformUserId: connector.ownerPlatformUserId ?? '',
-    allowUserAccess: connector.allowUserAccess === true,
-    statusEndpoint: connector.statusEndpoint ?? '',
-    processMode: connector.processMode ?? 'external',
-    envFile: connector.envFile ?? '',
-    restartPolicy: connector.restartPolicy ?? 'never',
-    restartDelayMs: connector.restartDelayMs === undefined ? '2000' : String(connector.restartDelayMs),
-    capabilities: connector.capabilities.join(', '),
-    enabled: connector.enabled,
-    appId: env?.appIdConfigured === true ? (env.appId ?? '') : '',
-    appSecret: '',
-    domain: env?.domain ?? 'feishu',
-    allowedOpenIds: env?.allowedOpenIds ?? '',
-    allowedChatIds: env?.allowedChatIds ?? '',
-    clientId: env?.clientIdConfigured === true ? (env.clientId ?? '') : '',
-    clientSecret: '',
-    robotCode: env?.robotCode ?? '',
-    allowedSenderIds: env?.allowedSenderIds ?? '',
-    allowedConversationIds: env?.allowedConversationIds ?? '',
-    requireMention: env?.requireMention ?? true,
-    envConfigured: env?.credentialsConfigured === true,
-    envSecretConfigured: channel === 'dingtalk' ? env?.clientSecretConfigured === true : env?.appSecretConfigured === true,
-    envError: '',
-  }
-}
-
-function withEnvStatus(row: EditableConnector, env: ConnectorEnvStatus | undefined): EditableConnector {
-  if (env === undefined) {
-    return { ...row, envConfigured: false, envSecretConfigured: false }
-  }
-  if (row.channel === 'dingtalk') {
-    return {
-      ...row,
-      clientId: env.clientIdConfigured === true ? (env.clientId ?? '') : row.clientId,
-      robotCode: env.robotCode ?? row.robotCode,
-      allowedSenderIds: env.allowedSenderIds ?? row.allowedSenderIds,
-      allowedConversationIds: env.allowedConversationIds ?? row.allowedConversationIds,
-      requireMention: env.requireMention ?? row.requireMention,
-      envConfigured: env.credentialsConfigured === true,
-      envSecretConfigured: env.clientSecretConfigured === true,
-    }
-  }
-  return {
-    ...row,
-    appId: env.appIdConfigured === true ? (env.appId ?? '') : row.appId,
-    domain: env.domain ?? 'feishu',
-    allowedOpenIds: env.allowedOpenIds ?? row.allowedOpenIds,
-    allowedChatIds: env.allowedChatIds ?? row.allowedChatIds,
-    requireMention: env.requireMention ?? row.requireMention,
-    envConfigured: env.credentialsConfigured === true,
-    envSecretConfigured: env.appSecretConfigured === true,
-  }
-}
 
 async function hydrateEnvStatuses(rows: readonly EditableConnector[]): Promise<Record<string, ConnectorEnvStatus>> {
   const entries = await Promise.all(rows.map(async row => {
@@ -331,9 +226,9 @@ async function refresh(): Promise<void> {
   connectorStatuses.value = connectorStatusesResult.status === 'fulfilled' ? connectorStatusesResult.value.connectors : []
   feishu4dshConnector.value = feishu4dshConnectorResult.status === 'fulfilled' ? feishu4dshConnectorResult.value : null
   connectorDefaults.value = defaultsResult.status === 'fulfilled' ? defaultsResult.value : null
-  connectorEnvStatuses.value = await hydrateEnvStatuses(connectors.value.map(editableFromView))
-  const envStatuses = connectorEnvStatuses.value
-  editableConnectors.value = connectors.value.map(connector => withEnvStatus(editableFromView(connector), envStatuses[connector.id]))
+  const initialRows = connectors.value.map(connector => editableConnectorFromView(connector, undefined))
+  connectorEnvStatuses.value = await hydrateEnvStatuses(initialRows)
+  editableConnectors.value = initialRows.map(row => withConnectorEnvStatus(row, connectorEnvStatuses.value[row.id]))
   loading.value = false
 }
 
@@ -345,7 +240,7 @@ async function refreshLiveStatuses(): Promise<void> {
   ])
   if (statusesResult !== undefined) connectorStatuses.value = statusesResult.connectors
   connectorEnvStatuses.value = envStatuses
-  editableConnectors.value = editableConnectors.value.map(row => withEnvStatus(row, envStatuses[row.id]))
+  editableConnectors.value = editableConnectors.value.map(row => withConnectorEnvStatus(row, envStatuses[row.id]))
 }
 
 function feishu4dshBinaryState() {
@@ -440,42 +335,6 @@ function feishu4dshInstallLog(): string {
   }).filter(Boolean).join('\n')
 }
 
-function defaultDraft(channel: ConnectorChannel, defaults: ConnectorSetupDefaults): EditableConnector {
-  return {
-    id: defaults.connectorId,
-    channel,
-    label: defaults.label,
-    groupId: '',
-    agentId: '',
-    agentPreset: '',
-    accessRole: 'owner',
-    accessMode: 'owner-only',
-    allowedPlatformUserIds: '',
-    ownerPlatformUserId: '',
-    allowUserAccess: false,
-    statusEndpoint: defaults.statusEndpoint,
-    processMode: defaults.processMode,
-    envFile: defaults.envFile,
-    restartPolicy: defaults.restartPolicy,
-    restartDelayMs: String(defaults.restartDelayMs),
-    capabilities: defaults.capabilities.join(', '),
-    enabled: defaults.enabled,
-    appId: '',
-    appSecret: '',
-    domain: 'feishu',
-    allowedOpenIds: '',
-    allowedChatIds: '',
-    clientId: '',
-    clientSecret: '',
-    robotCode: '',
-    allowedSenderIds: '',
-    allowedConversationIds: '',
-    requireMention: true,
-    envConfigured: false,
-    envSecretConfigured: false,
-    envError: '',
-  }
-}
 
 async function addConnector(channel: ConnectorChannel = 'feishu'): Promise<void> {
   connectorsError.value = ''
@@ -490,7 +349,7 @@ async function addConnector(channel: ConnectorChannel = 'feishu'): Promise<void>
     }
   }
   const envRoot = defaults.envRoot
-  const next = defaultDraft(channel, defaults)
+  const next = defaultConnectorDraft(channel, defaults)
   const rows = normalizeConnectorDrafts([...editableConnectors.value, next], { envRoot })
   editableConnectors.value = rows
   connectorsMessage.value = channel === 'dingtalk'
@@ -571,47 +430,9 @@ function normalizedDrafts(): EditableConnector[] {
   return rows
 }
 
-function registryFromDrafts(rows: readonly EditableConnector[]): ConnectorRegistryView {
-  return {
-    schema: 1,
-    connectors: rows.map(connector => ({
-      id: connector.id.trim(),
-      channel: connector.channel.trim(),
-      label: connector.label.trim() || connector.id.trim(),
-      ...(connector.groupId.trim() === '' ? {} : { groupId: connector.groupId.trim() }),
-      defaultAgentId: connector.agentId.trim(),
-      agentId: connector.agentId.trim(),
-      ...(connector.agentPreset === '' ? {} : { agentPreset: connector.agentPreset }),
-      ...(connector.accessMode === 'legacy-grant'
-        ? {
-            accessMode: 'legacy-grant' as const,
-            ...(connector.ownerPlatformUserId.trim() === '' ? {} : { ownerPlatformUserId: connector.ownerPlatformUserId.trim() }),
-            allowUserAccess: true,
-          }
-        : {
-            accessRole: connector.accessRole,
-            accessMode: connector.accessMode,
-            ...(connector.accessRole === 'owner'
-              ? { ownerPlatformUserId: connector.ownerPlatformUserId.trim() }
-              : {}),
-            ...(connector.accessRole === 'user' && connector.accessMode === 'allowlist'
-              ? { allowedPlatformUserIds: parsePlatformUserIds(connector.allowedPlatformUserIds) }
-              : {}),
-          }),
-      ...(connector.statusEndpoint.trim() === '' ? {} : { statusEndpoint: connector.statusEndpoint.trim() }),
-      processMode: connector.processMode,
-      ...(connector.envFile.trim() === '' ? {} : { envFile: connector.envFile.trim() }),
-      restartPolicy: connector.restartPolicy,
-      ...(connector.restartDelayMs.trim() === '' ? {} : { restartDelayMs: Number(connector.restartDelayMs) }),
-      capabilities: connector.capabilities.split(',').map(item => item.trim()).filter(Boolean),
-      enabled: connector.enabled,
-      updatedAt: Date.now(),
-    })),
-  }
-}
 
 async function persistRegistry(rows: readonly EditableConnector[]): Promise<ConnectorRegistryView> {
-  const saved = await saveConnectors(registryFromDrafts(rows))
+  const saved = await saveConnectors(connectorRegistryFromDrafts(rows))
   connectors.value = saved.connectors
   return saved
 }
@@ -626,7 +447,7 @@ async function saveConnectorRegistry(): Promise<void> {
     await persistRegistry(rows)
     connectorsMessage.value = 'Connector Registry 已保存。'
     connectorEnvStatuses.value = await hydrateEnvStatuses(rows)
-    editableConnectors.value = rows.map(row => withEnvStatus(row, connectorEnvStatuses.value[row.id]))
+    editableConnectors.value = rows.map(row => withConnectorEnvStatus(row, connectorEnvStatuses.value[row.id]))
   } catch (cause) {
     connectorsError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {

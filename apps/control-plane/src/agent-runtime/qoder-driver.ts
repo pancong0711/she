@@ -82,10 +82,21 @@ export class QoderSandboxDriver implements SandboxAgentRuntimeDriver {
           checkedAt: Date.now(),
         }
       }
+      let runtimeCapabilities: readonly string[]
+      try {
+        runtimeCapabilities = (await client.capabilities()).capabilities
+      } catch (error) {
+        return {
+          ok: false,
+          detail: `capability handshake failed: ${error instanceof Error ? error.message : String(error)}`,
+          checkedAt: Date.now(),
+        }
+      }
       return {
         ok: true,
         ...(health.version === undefined ? {} : { version: health.version }),
         ...(health.detail === undefined ? {} : { detail: health.detail }),
+        runtimeCapabilities,
         checkedAt: Date.now(),
       }
     } catch (error) {

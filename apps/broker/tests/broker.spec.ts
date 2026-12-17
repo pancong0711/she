@@ -1417,6 +1417,12 @@ describe('sandbox broker service', () => {
     await expect(service.create(sandboxSpec('sbx-writable-credentials', {
       hostMounts: [{ source: credentials, target: { kind: 'home', path: '.config/she-test' }, readOnly: false }],
     }))).rejects.toMatchObject({ code: 'invalid_request' })
+
+    const ssh = join(homeDir, '.ssh')
+    await mkdir(ssh, { recursive: true })
+    await expect(service.create(sandboxSpec('sbx-ssh-mount', {
+      hostMounts: [{ source: ssh, target: { kind: 'home', path: '.ssh' } }],
+    }))).rejects.toMatchObject({ code: 'forbidden' })
   })
 
   it('serves the broker over a Unix socket via SandboxBrokerClient', async () => {

@@ -13,6 +13,8 @@ export interface GatewayAccessContext {
   /** Present for external user principals. */
   readonly boundAgentId?: string
   readonly grantId?: string
+  /** Optional per-user in-flight task limit from a UserAgentGrant. */
+  readonly maxConcurrentTasks?: number
 }
 
 export interface GatewayPrincipalResolverDeps {
@@ -92,6 +94,7 @@ export class GatewayPrincipalResolver {
       connectorId,
       boundAgentId: grant.agentId,
       grantId: grant.grantId,
+      ...(grant.maxConcurrentTasks === undefined ? {} : { maxConcurrentTasks: grant.maxConcurrentTasks }),
     }
   }
 

@@ -302,6 +302,10 @@ export interface GatewayTaskEventBase {
   readonly emittedAt: number
   readonly taskId: string
   readonly topicId: string
+  /** Delivery scope metadata, when the host can resolve it. */
+  readonly connectorId?: string
+  readonly principalId?: string
+  readonly conversationKey?: string
   /** SHE AgentSession that owns this task when known. */
   readonly agentSessionId?: string
   readonly extensions?: ExtensionBag
@@ -418,6 +422,10 @@ export interface GatewayApprovalEventBase {
   readonly taskId?: string
   readonly topicId?: string
   readonly teamGroupId?: string
+  /** Delivery scope metadata, when the host can resolve it. */
+  readonly connectorId?: string
+  readonly principalId?: string
+  readonly conversationKey?: string
 }
 
 export type GatewayApprovalEvent =

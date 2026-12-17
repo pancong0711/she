@@ -1,4 +1,5 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -99,4 +100,26 @@ describe('SqliteApprovalStore approval grants', () => {
     await expect(second.listGrants()).resolves.toMatchObject([{ grantId: 'grant-sqlite-1' }])
     second.close()
   })
+
+  it('encrypts approval payloads at rest when an encryption key is configured', async () => {
+    const path = await tempDb()
+    const store = SqliteApprovalStore.open(path, { encryptionKey: 'approval-test-key' })
+    const kernel = new ApprovalKernel({ clock: () => 2_000, store })
+    await kernel.create(request({ payload: { action: 'sensitive-action', token: 'secret-token-value' } }))
+    store.close()
+    const raw = new DatabaseSync(path)
+    const row = raw.prepare('SELECT record_json FROM approvals WHERE approval_id = ?').get('approval-1') as { record_json: string }
+    raw.close()
+    expect(row.record_json.startsWith('enc:v1:')).toBe(true)
+    expect(row.record_json).not.toContain('secret-token-value')
+    const reopened = SqliteApprovalStore.open(path, { encryptionKey: 'approval-test-key' })
+    expect(await reopened.get('approval-1')).toMatchObject({
+      request: { payload: { action: 'sensitive-action', token: 'secret-token-value' } },
+    })
+    reopened.close()
+    const wrongKey = SqliteApprovalStore.open(path, { encryptionKey: 'wrong-key' })
+    await expect(wrongKey.get('approval-1')).rejects.toThrow(/decryption failed/)
+    wrongKey.close()
+  })
+
 })

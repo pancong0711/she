@@ -1,6 +1,6 @@
 /** Sandbox-side HTTP/NDJSON sidecar implementing the SHE Agent Runtime protocol. */
 
-import { randomUUID } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import {
@@ -211,7 +211,11 @@ export class RuntimeSidecarServer {
 
   private authorized(request: IncomingMessage): boolean {
     if (this.bearerToken === undefined || this.bearerToken === '') return true
-    return request.headers.authorization === `Bearer ${this.bearerToken}`
+    const header = request.headers.authorization
+    if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false
+    const presented = Buffer.from(header.slice('Bearer '.length), 'utf8')
+    const expected = Buffer.from(this.bearerToken, 'utf8')
+    return presented.byteLength === expected.byteLength && timingSafeEqual(presented, expected)
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -413,14 +417,21 @@ export class RuntimeSidecarServer {
       input,
       expiresAt: this.now() + this.toolRequestTimeoutMs,
     }
-    send({ type: 'tool-request', request })
     return await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingToolRequests.delete(requestId)
         reject(Object.assign(new Error(`tool request timed out: ${toolName}`), { code: 'timeout' }))
       }, this.toolRequestTimeoutMs)
+      // Register before writing so a fast tool reply cannot arrive before the
+      // pending entry exists.
       this.pendingToolRequests.set(requestId, { sessionId, resolve, reject, timer })
-      void sessionId
+      try {
+        send({ type: 'tool-request', request })
+      } catch (error) {
+        clearTimeout(timer)
+        this.pendingToolRequests.delete(requestId)
+        reject(error)
+      }
     })
   }
 

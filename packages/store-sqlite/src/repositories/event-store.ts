@@ -112,6 +112,34 @@ export class SqliteEventStore implements EventStore {
   
     })}
 
+  async listLatestByAggregate(aggregateType: string, aggregateId: string, limit = 200): Promise<readonly StoredEvent<SheDomainEvent>[]> {
+    return await this.executor.read(async () => {
+      if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
+      const rows = this.db.prepare(
+        'SELECT * FROM events WHERE aggregate_type = ? AND aggregate_id = ? ORDER BY sequence DESC LIMIT ?',
+      ).all(aggregateType, aggregateId, limit) as unknown as EventRow[]
+      return rows.reverse().map(eventOf)
+    })
+  }
+
+  async listByAggregatePage(
+    aggregateType: string,
+    aggregateId: string,
+    cursor: string | null,
+    limit = 200,
+  ): Promise<EventPage> {
+    return await this.executor.read(async () => {
+      if (!Number.isSafeInteger(limit) || limit < 1) throw new Error(`invalid event limit: ${limit}`)
+      const after = cursor === null ? 0 : parseEventCursor(cursor)
+      const rows = this.db.prepare(
+        'SELECT * FROM events WHERE aggregate_type = ? AND aggregate_id = ? AND sequence > ? ORDER BY sequence ASC LIMIT ?',
+      ).all(aggregateType, aggregateId, after, limit + 1) as unknown as EventRow[]
+      const page = rows.slice(0, limit).map(eventOf)
+      const last = page.at(-1)
+      return { events: page, nextCursor: last?.cursor ?? cursor, hasMore: rows.length > limit }
+    })
+  }
+
   async bounds(): Promise<EventStoreBounds> {
     return await this.executor.read(async () => {
     const row = this.db.prepare(`
@@ -137,4 +165,11 @@ export class SqliteEventStore implements EventStore {
     return Number(result.changes)
   
     })}
+
+  async pruneOlderThan(occurredAt: number): Promise<number> {
+    return await this.executor.write(async () => {
+      const result = this.db.prepare('DELETE FROM events WHERE occurred_at < ?').run(occurredAt)
+      return Number(result.changes)
+    })
+  }
 }

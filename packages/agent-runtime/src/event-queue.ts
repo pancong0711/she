@@ -40,7 +40,8 @@ export class AgentEventQueue<T> implements AsyncIterable<T> {
  */
 export class PromptConcurrencyLimiter {
   private active = 0
-  private readonly waiters: Array<() => void> = []
+  private epoch = 0
+  private readonly waiters: Array<(release: () => void) => void> = []
   private readonly limit: number
 
   constructor(maxConcurrentPrompts: number) {
@@ -50,27 +51,40 @@ export class PromptConcurrencyLimiter {
   async acquire(): Promise<() => void> {
     if (this.active < this.limit) {
       this.active += 1
-      return this.releaseSlot()
+      return this.releaseSlot(this.epoch)
     }
-    await new Promise<void>(resolve => { this.waiters.push(resolve) })
-    return this.releaseSlot()
+    // The releaser transfers its slot to the waiter, so `active` remains
+    // unchanged. `releaseAll()` also pre-accounts every waiter it wakes.
+    return await new Promise<() => void>(resolve => {
+      this.waiters.push(resolve)
+    })
   }
 
-  /** Release every active and queued slot, e.g. after the child process exits. */
+  /**
+   * Revoke every currently active slot, e.g. after a child process exits, and
+   * transfer up to `limit` released slots to queued waiters. Remaining waiters
+   * stay queued, so concurrency can never exceed the configured limit.
+   */
   releaseAll(): void {
-    const waiters = this.waiters.splice(0)
+    // Invalidate all release closures from the previous generation so a late
+    // release from a revoked prompt cannot decrement a newly granted slot.
+    this.epoch += 1
     this.active = 0
-    for (const waiter of waiters) waiter()
+    const wake = Math.min(this.limit, this.waiters.length)
+    const waiters = this.waiters.splice(0, wake)
+    this.active = waiters.length
+    for (const waiter of waiters) waiter(this.releaseSlot(this.epoch))
   }
 
-  private releaseSlot(): () => void {
+  private releaseSlot(epoch: number): () => void {
     let released = false
     return () => {
-      if (released) return
+      if (released || epoch !== this.epoch) return
       released = true
       const next = this.waiters.shift()
       if (next !== undefined) {
-        next()
+        // Transfer this slot directly to the next waiter; active stays stable.
+        next(this.releaseSlot(epoch))
         return
       }
       this.active = Math.max(0, this.active - 1)

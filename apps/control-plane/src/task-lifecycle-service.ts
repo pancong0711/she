@@ -72,7 +72,9 @@ export class TaskLifecycleService {
       task.agentSessionId === null ? Promise.resolve(undefined) : this.deps.sessions.get(task.agentSessionId),
       this.deps.leases.findByTaskId(task.id),
       this.deps.artifacts.listByTask(task.id),
-      this.deps.events.listByAggregate('task', task.id, 500),
+      this.deps.events.listLatestByAggregate === undefined
+        ? this.deps.events.listByAggregate('task', task.id, 500)
+        : this.deps.events.listLatestByAggregate('task', task.id, 500),
     ])
     const artifactViews: ArtifactListItem[] = artifacts.map(artifact => ({
       id: artifact.id,

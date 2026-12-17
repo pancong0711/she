@@ -1,7 +1,7 @@
 /** Local host-side credential store. Secret values never cross the public list API. */
 
 import { chmod, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { createHash, randomUUID } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -66,6 +66,50 @@ interface CredentialFile {
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const MAX_SECRET_BYTES = 16 * 1024
+const ENCRYPTED_SECRET_PREFIX = 'enc:v1:'
+
+export interface FileCredentialStoreOptions {
+  /**
+   * Optional symmetric encryption key. When omitted, SHE_CREDENTIAL_ENCRYPTION_KEY
+   * is used; if neither is set, files remain in the legacy plaintext format.
+   */
+  readonly encryptionKey?: string
+}
+
+function credentialEncryptionKey(explicit?: string): Buffer | undefined {
+  const material = explicit?.trim() || process.env.SHE_CREDENTIAL_ENCRYPTION_KEY?.trim()
+  if (material === undefined || material === '') return undefined
+  return createHash('sha256').update(material, 'utf8').digest()
+}
+
+function encryptCredentialSecret(secret: string, key: Buffer | undefined): string {
+  if (key === undefined || secret.startsWith(ENCRYPTED_SECRET_PREFIX)) return secret
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const ciphertext = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()])
+  const tag = cipher.getAuthTag()
+  return `${ENCRYPTED_SECRET_PREFIX}${iv.toString('base64url')}:${tag.toString('base64url')}:${ciphertext.toString('base64url')}`
+}
+
+function decryptCredentialSecret(value: string, key: Buffer | undefined): string {
+  if (!value.startsWith(ENCRYPTED_SECRET_PREFIX)) return value
+  if (key === undefined) {
+    throw new Error('credential is encrypted; configure SHE_CREDENTIAL_ENCRYPTION_KEY to decrypt it')
+  }
+  const parts = value.slice(ENCRYPTED_SECRET_PREFIX.length).split(':')
+  if (parts.length !== 3) throw new Error('invalid encrypted credential payload')
+  const [ivRaw, tagRaw, ciphertextRaw] = parts as [string, string, string]
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivRaw, 'base64url'))
+    decipher.setAuthTag(Buffer.from(tagRaw, 'base64url'))
+    return Buffer.concat([
+      decipher.update(Buffer.from(ciphertextRaw, 'base64url')),
+      decipher.final(),
+    ]).toString('utf8')
+  } catch {
+    throw new Error('credential decryption failed: wrong SHE_CREDENTIAL_ENCRYPTION_KEY or corrupted file')
+  }
+}
 
 function credentialId(value: string): string {
   const id = value.trim()
@@ -205,10 +249,12 @@ export function defaultCredentialRoot(env: NodeJS.ProcessEnv = process.env, home
  */
 export class FileCredentialStore {
   readonly root: string
+  private readonly encryptionKey: Buffer | undefined
 
-  constructor(root: string) {
+  constructor(root: string, options: FileCredentialStoreOptions = {}) {
     if (root.trim() === '') throw new Error('credential root must not be empty')
     this.root = resolve(root)
+    this.encryptionKey = credentialEncryptionKey(options.encryptionKey)
   }
 
   private pathOf(id: string): string {
@@ -244,7 +290,7 @@ export class FileCredentialStore {
       provider,
       ...(label === undefined || label === '' ? {} : { label }),
       backend: 'file',
-      secret,
+      secret: encryptCredentialSecret(secret, this.encryptionKey),
       ...(modelRoute === undefined ? {} : { modelRoute }),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
@@ -280,7 +326,7 @@ export class FileCredentialStore {
       provider,
       ...(label === undefined || label === '' ? {} : { label }),
       backend: 'file',
-      secret: current.secret,
+      secret: encryptCredentialSecret(current.secret, this.encryptionKey),
       ...(modelRoute === undefined ? {} : { modelRoute }),
       createdAt: current.createdAt,
       updatedAt: now,
@@ -357,6 +403,10 @@ export class FileCredentialStore {
       throw new Error('invalid credential file')
     }
     const modelRoute = normalizeModelRoute(parsed.modelRoute, id)
-    return { ...parsed as CredentialFile, ...(modelRoute === undefined ? {} : { modelRoute }) }
+    return {
+      ...parsed as CredentialFile,
+      secret: decryptCredentialSecret(parsed.secret, this.encryptionKey),
+      ...(modelRoute === undefined ? {} : { modelRoute }),
+    }
   }
 }

@@ -915,4 +915,32 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
       ALTER TABLE agent_groups ADD COLUMN coordinator_epoch INTEGER;
     `,
   },
+  {
+    version: 27,
+    name: 'event aggregate and task scheduling indexes',
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_events_aggregate_sequence
+        ON events(aggregate_type, aggregate_id, sequence);
+      CREATE INDEX IF NOT EXISTS idx_tasks_agent_status_created
+        ON tasks(agent_id, status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_tasks_target_group_status_created
+        ON tasks(target_group_id, status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_tasks_worker_grant_status_created
+        ON tasks(worker_grant_id, status, created_at);
+    `,
+  },
+  {
+    version: 28,
+    name: 'task agent and team delegation indexes',
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_tasks_agent_created
+        ON tasks(agent_id, created_at DESC, seq DESC);
+      CREATE INDEX IF NOT EXISTS idx_tasks_topic_status_seq
+        ON tasks(topic_id, status, seq);
+      CREATE INDEX IF NOT EXISTS idx_tasks_team_group_status_created
+        ON tasks(team_group_id, status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_tasks_parent_status
+        ON tasks(parent_task_id, status);
+    `,
+  },
 ]

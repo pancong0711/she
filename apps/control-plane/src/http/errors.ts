@@ -15,19 +15,60 @@ export class ControlPlaneHttpError extends Error {
   }
 }
 
+function domainErrorCode(error: unknown): string | undefined {
+  return typeof (error as { readonly code?: unknown } | null)?.code === 'string'
+    ? (error as { readonly code: string }).code
+    : undefined
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+const CODE_STATUS: Readonly<Record<string, { readonly status: number; readonly sheCode: SheError['code']; readonly retryable?: boolean }>> = {
+  invalid_request: { status: 400, sheCode: 'invalid_request' },
+  not_found: { status: 404, sheCode: 'not_found' },
+  conflict: { status: 409, sheCode: 'conflict' },
+  forbidden: { status: 403, sheCode: 'forbidden' },
+  unauthorized: { status: 401, sheCode: 'unauthorized' },
+  invalid_transition: { status: 409, sheCode: 'conflict' },
+  expired: { status: 409, sheCode: 'conflict' },
+  invalid_decision: { status: 400, sheCode: 'invalid_request' },
+  policy_unenforceable: { status: 409, sheCode: 'conflict' },
+  lease_expired: { status: 409, sheCode: 'conflict' },
+  materialization_failed: { status: 409, sheCode: 'conflict' },
+  unavailable: { status: 503, sheCode: 'unavailable', retryable: true },
+  timeout: { status: 504, sheCode: 'timeout', retryable: true },
+  cancelled: { status: 409, sheCode: 'cancelled' },
+  cursor_expired: { status: 409, sheCode: 'cursor_expired' },
+}
+
 export function asSheError(error: unknown): SheError {
   if (error instanceof ControlPlaneHttpError) return error.error
-  return sheError('internal', error instanceof Error ? error.message : String(error), { retryable: false })
+  const mapped = domainErrorCode(error) === undefined ? undefined : CODE_STATUS[domainErrorCode(error)!]
+  if (mapped !== undefined) {
+    return sheError(mapped.sheCode, errorMessage(error), {
+      retryable: mapped.retryable ?? false,
+    })
+  }
+  return sheError('internal', errorMessage(error), { retryable: false })
 }
 
 /** Map domain service errors with a `code` property to HTTP status + gateway error. */
 export function domainErrorToHttp(error: unknown): { status: number; error: SheError } {
-  const code = (error as { readonly code?: unknown } | null)?.code
-  const message = error instanceof Error ? error.message : String(error)
-  if (code === 'invalid_request') return { status: 400, error: sheError('invalid_request', message) }
-  if (code === 'not_found') return { status: 404, error: sheError('not_found', message) }
-  if (code === 'conflict') return { status: 409, error: sheError('conflict', message) }
-  if (code === 'forbidden') return { status: 403, error: sheError('forbidden', message) }
-  if (code === 'invalid_transition') return { status: 409, error: sheError('conflict', message) }
+  if (error instanceof ControlPlaneHttpError) {
+    return { status: error.status, error: error.error }
+  }
+  const code = domainErrorCode(error)
+  const mapped = code === undefined ? undefined : CODE_STATUS[code]
+  if (mapped !== undefined) {
+    return {
+      status: mapped.status,
+      error: sheError(mapped.sheCode, errorMessage(error), {
+        retryable: mapped.retryable ?? false,
+        ...(code === undefined || code === mapped.sheCode ? {} : { details: { domainCode: code } }),
+      }),
+    }
+  }
   return { status: 500, error: asSheError(error) }
 }

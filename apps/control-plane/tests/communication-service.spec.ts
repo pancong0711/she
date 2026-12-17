@@ -66,6 +66,22 @@ describe('CommunicationService', () => {
   })
 
 
+  it('renews a claimed message lease so long prompts are not requeued', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    let now = 10_000
+    const service = new CommunicationService({ communications, events, ids, clock: { now: () => now } })
+    await communications.save(message('comm-lease'))
+    await service.claim('secretary-1', 1)
+    now = 14_000
+    const renewed = await service.heartbeat('comm-lease')
+    expect(renewed).toMatchObject({ id: 'comm-lease', state: 'claimed', claimedAt: 14_000 })
+    expect(await service.requeueStaleClaims(5_000)).toHaveLength(0)
+    now = 20_000
+    expect(await service.requeueStaleClaims(5_000)).toHaveLength(1)
+  })
+
   it('reads full message detail and manually retries a terminal dead-letter', async () => {
     const communications = new InMemoryCommunicationRepository()
     const events = new InMemoryEventStore()

@@ -121,6 +121,8 @@ export interface SheClientOptions {
 
 export interface SubscribeOptions {
   readonly cursor?: string
+  /** Explicit replay behavior when no cursor is supplied. */
+  readonly tail?: 'latest' | 'earliest'
   readonly signal?: AbortSignal
 }
 
@@ -978,6 +980,7 @@ export class SheClient {
     this.assertOpen()
     const query = new URLSearchParams({ protocolVersion: GATEWAY_PROTOCOL_VERSION })
     if (options.cursor !== undefined) query.set('cursor', options.cursor)
+    if (options.tail !== undefined) query.set('tail', options.tail)
     const response = await this.openRequest(
       'GET',
       `/v1/events?${query.toString()}`,

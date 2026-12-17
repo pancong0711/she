@@ -35,7 +35,7 @@ function createMessage(text: string, requestId = 'req-message', conversationId =
 
 function createService(
   groupBackup?: import('../src/command-service.js').GroupBackupCommandHandlers,
-  overrides: Partial<Pick<SheCommandServiceDeps, 'resolveTeamAgentGroups' | 'submitCommand' | 'agentSessions'>> = {},
+  overrides: Partial<Pick<SheCommandServiceDeps, 'resolveTeamAgentGroups' | 'submitCommand' | 'agentSessions' | 'resolveCommandRoute'>> = {},
 ) {
   const clock = new SystemClock()
   const events = new InMemoryEventStore()
@@ -49,7 +49,7 @@ function createService(
     requests: new InMemoryTaskRequestStore(),
     events,
   })
-  return { service: new SheCommandService({ commands, tasks, events, clock, ...(groupBackup === undefined ? {} : { groupBackup }), ...overrides }), tasks }
+  return { service: new SheCommandService({ commands, tasks, events, clock, ...(groupBackup === undefined ? {} : { groupBackup }), ...overrides }), tasks, commands }
 }
 
 describe('SheCommandService', () => {
@@ -679,6 +679,49 @@ describe('resolveControlPlaneConfig', () => {
       'list:team-a',
       'get:team-a:job-1',
     ])
+  })
+
+
+  it('prevents an external user from reading or cancelling another principal-scoped task', async () => {
+    const aliceKey = 'connector:feishu-1:user:alice:conversation:chat-1'
+    const bobKey = 'connector:feishu-1:user:bob:conversation:chat-1'
+    const { commands, tasks, service } = createService(undefined, {
+      resolveCommandRoute: () => ({
+        conversationKey: bobKey,
+        access: { kind: 'user', principalId: 'bob', connectorId: 'feishu-1', boundAgentId: 'worker-1' },
+      }),
+    })
+    const submitted = await commands.submit({
+      conversationKey: aliceKey,
+      workspaceKey: 'workspace-1',
+      request: 'alice private task',
+      agentId: 'worker-1',
+    })
+    const status = await service.command(createCommand(`/status ${submitted.task.id}`, 'req-status-forbidden'))
+    expect(status.accepted).toBe(false)
+    expect(JSON.stringify(status.commandResult)).toContain('forbidden')
+    const cancel = await service.command(createCommand(`/cancel ${submitted.task.id}`, 'req-cancel-forbidden'))
+    expect(cancel.accepted).toBe(false)
+    expect(JSON.stringify(cancel.commandResult)).toContain('forbidden')
+    expect((await tasks.get(submitted.task.id))?.status).toBe('queued')
+  })
+
+  it('denies team backup commands to external users', async () => {
+    const calls: string[] = []
+    const { service } = createService({
+      async preview(groupId) { calls.push(groupId); throw new Error('must not run') },
+      async start() { calls.push('start'); throw new Error('must not run') },
+      async list() { calls.push('list'); return [] },
+      async get() { calls.push('get'); return undefined },
+    }, {
+      resolveCommandRoute: () => ({
+        conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+        access: { kind: 'user', principalId: 'alice', connectorId: 'feishu-1', boundAgentId: 'worker-1' },
+      }),
+    })
+    const result = await service.command(createCommand('/backup preview team-a', 'req-backup-user'))
+    expect(result.accepted).toBe(false)
+    expect(calls).toEqual([])
   })
 
 })

@@ -35,6 +35,10 @@ export interface GroupBackupHoldController {
 export interface GroupBackupRuntime {
   readonly handlers: GroupBackupRouteHandlers
   readonly holds: GroupBackupHoldController
+  /** Recover durable jobs/restores left behind by a previous process. */
+  recover(): Promise<{ readonly backups: number; readonly restores: number }>
+  /** Consistent backup of group-backups.db for the admin backup bundle. */
+  backupTo(path: string): { readonly path: string; readonly bytes: number; readonly createdAt: number }
   close(): void
 }
 
@@ -136,6 +140,12 @@ export function createGroupBackupRuntime(deps: GroupBackupRuntimeDeps): GroupBac
   return {
     handlers,
     holds: { findActive: query => db.findActiveHold(query) },
+    recover: async () => {
+      const backups = await service.recoverInterrupted()
+      const recoveredRestores = restores.recoverInterrupted()
+      return { backups, restores: recoveredRestores }
+    },
+    backupTo: path => db.backupTo(path),
     close: () => db.close(),
   }
 }

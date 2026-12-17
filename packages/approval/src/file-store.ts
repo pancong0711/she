@@ -106,6 +106,23 @@ export class FileApprovalStore implements ApprovalStore {
     this.flush()
   }
 
+  async createIfAbsent(record: ApprovalRecord): Promise<boolean> {
+    const records = this.load()
+    if (records.has(record.request.approvalId)) return false
+    records.set(record.request.approvalId, record)
+    this.flush()
+    return true
+  }
+
+  async compareAndSave(expected: ApprovalRecord, next: ApprovalRecord): Promise<boolean> {
+    const records = this.load()
+    const current = records.get(expected.request.approvalId)
+    if (current === undefined || JSON.stringify(current) !== JSON.stringify(expected)) return false
+    records.set(next.request.approvalId, next)
+    this.flush()
+    return true
+  }
+
   async list(): Promise<readonly ApprovalRecord[]> {
     return [...this.load().values()]
   }

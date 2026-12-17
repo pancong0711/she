@@ -38,6 +38,8 @@ export interface ApprovalGrantServiceOptions {
   readonly clock: { now(): number }
   readonly ids: ApprovalGrantIdGenerator
   readonly onAudit?: (input: ApprovalGrantAuditInput) => Promise<void> | void
+  /** Optional host-level entity/membership validation before persistence. */
+  readonly validateGrant?: (input: CreateApprovalGrantInput) => Promise<void> | void
 }
 
 function requiredText(value: string | undefined, field: string): string {
@@ -96,6 +98,7 @@ export class ApprovalGrantService {
     if (input.maxUses !== undefined && (!Number.isSafeInteger(input.maxUses) || input.maxUses < 1)) {
       throw new ApprovalError('invalid_request', 'maxUses must be a positive integer when provided')
     }
+    await this.options.validateGrant?.(input)
     const grant: ApprovalGrant = {
       grantId: this.options.ids.next('approval-grant'),
       teamGroupId: requiredText(input.teamGroupId, 'teamGroupId'),

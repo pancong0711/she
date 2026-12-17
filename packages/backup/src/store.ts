@@ -1,6 +1,6 @@
 /** Isolated SQLite persistence for group backup connections, OAuth states and jobs. */
 
-import { chmodSync, mkdirSync } from 'node:fs'
+import { chmodSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { GroupBackupConnectionView, GroupBackupJobView, GroupRestoreView } from '@she/protocol'
@@ -150,6 +150,10 @@ export class GroupBackupDb implements GroupBackupJobStore {
     if (!restoreColumns.some(column => column.name === 'path_prefix')) {
       this.db.exec('ALTER TABLE group_restore_requests ADD COLUMN path_prefix TEXT')
     }
+    const jobColumns = this.db.prepare('PRAGMA table_info(group_backup_jobs)').all() as Array<{ readonly name?: string }>
+    if (!jobColumns.some(column => column.name === 'sources_json')) {
+      this.db.exec('ALTER TABLE group_backup_jobs ADD COLUMN sources_json TEXT')
+    }
   }
 
   close(): void {
@@ -257,6 +261,35 @@ export class GroupBackupDb implements GroupBackupJobStore {
     return (this.db.prepare('SELECT * FROM group_backup_jobs WHERE group_id = ? ORDER BY created_at DESC').all(groupId) as Record<string, unknown>[]).map(rowToJob)
   }
 
+  listAll(): readonly GroupBackupJobView[] {
+    return (this.db.prepare('SELECT * FROM group_backup_jobs ORDER BY created_at DESC').all() as Record<string, unknown>[]).map(rowToJob)
+  }
+
+  saveRecoveryContext(jobId: string, context: { readonly sources: readonly unknown[] }): void {
+    this.db.prepare('UPDATE group_backup_jobs SET sources_json = ? WHERE id = ?')
+      .run(JSON.stringify(context), jobId)
+  }
+
+  getRecoveryContext(jobId: string): { readonly sources: readonly import('./types.js').BackupSourceInput[] } | undefined {
+    const row = this.db.prepare('SELECT sources_json FROM group_backup_jobs WHERE id = ?')
+      .get(jobId) as { readonly sources_json?: string | null } | undefined
+    if (row?.sources_json === undefined || row.sources_json === null || row.sources_json === '') return undefined
+    try {
+      const parsed = JSON.parse(row.sources_json) as { readonly sources?: readonly import('./types.js').BackupSourceInput[] }
+      return Array.isArray(parsed.sources) ? { sources: parsed.sources } : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Consistent SQLite backup for the admin backup bundle. */
+  backupTo(path: string): { readonly path: string; readonly bytes: number; readonly createdAt: number } {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    this.db.prepare('VACUUM INTO ?').run(path)
+    chmodSync(path, 0o600)
+    return { path, bytes: statSync(path).size, createdAt: Date.now() }
+  }
+
   saveHolds(jobId: string, groupId: string, holds: readonly { readonly taskId?: string; readonly sandboxName?: string }[], now: number): void {
     const insert = this.db.prepare('INSERT INTO group_backup_holds(job_id, group_id, task_id, sandbox_name, created_at) VALUES (?, ?, ?, ?, ?)')
     this.db.exec('BEGIN IMMEDIATE')
@@ -333,5 +366,9 @@ export class GroupBackupDb implements GroupBackupJobStore {
 
   listRestoresByGroup(groupId: string): readonly GroupRestoreView[] {
     return (this.db.prepare('SELECT * FROM group_restore_requests WHERE group_id = ? ORDER BY created_at DESC').all(groupId) as Record<string, unknown>[]).map(rowToRestore)
+  }
+
+  listAllRestores(): readonly GroupRestoreView[] {
+    return (this.db.prepare('SELECT * FROM group_restore_requests ORDER BY created_at DESC').all() as Record<string, unknown>[]).map(rowToRestore)
   }
 }

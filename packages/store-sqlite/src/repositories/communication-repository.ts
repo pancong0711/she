@@ -120,9 +120,10 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
       if (query.taskId !== undefined) { clauses.push('task_id = ?'); params.push(query.taskId) }
       if (query.topicId !== undefined) { clauses.push('topic_id = ?'); params.push(query.topicId) }
       if (query.state !== undefined) { clauses.push('state = ?'); params.push(query.state) }
+      if (query.deliveryClass !== undefined) { clauses.push('delivery_class = ?'); params.push(query.deliveryClass) }
       const where = clauses.length === 0 ? '' : `WHERE ${clauses.join(' AND ')}`
-      const rows = this.db.prepare(`SELECT * FROM communication_messages ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
-        .all(...params, query.limit) as unknown as CommunicationRow[]
+      const rows = this.db.prepare(`SELECT * FROM communication_messages ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+        .all(...params, query.limit, query.offset ?? 0) as unknown as CommunicationRow[]
       return rows.map(messageOf)
     })
   }
@@ -143,6 +144,16 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
         .run(at, ...ids)
       const updated = this.db.prepare(`SELECT * FROM communication_messages WHERE id IN (${placeholders})`).all(...ids) as unknown as CommunicationRow[]
       return updated.map(messageOf)
+    })
+  }
+
+  async heartbeatClaim(messageId: string, at: number): Promise<boolean> {
+    return await this.executor.write(async () => {
+      const result = this.db.prepare(`
+        UPDATE communication_messages SET claimed_at = ?
+        WHERE id = ? AND state = 'claimed'
+      `).run(at, messageId)
+      return Number(result.changes) === 1
     })
   }
 

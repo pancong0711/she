@@ -73,6 +73,14 @@ export class SqliteTopicRepository implements TopicRepository {
   
     })}
 
+  async listActive(): Promise<readonly Topic[]> {
+    return await this.executor.read(async () => {
+      const rows = this.db.prepare("SELECT * FROM topics WHERE status = 'active' ORDER BY last_active_at DESC, id ASC")
+        .all() as unknown as TopicRow[]
+      return rows.map(topicOf)
+    })
+  }
+
   async listAll(): Promise<readonly Topic[]> {
     return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM topics ORDER BY created_at ASC').all() as unknown as TopicRow[]

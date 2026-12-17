@@ -82,6 +82,18 @@ export class GroupRestoreService {
     return this.options.db.listRestoresByGroup(groupId)
   }
 
+  /** Resume approved/downloading restores that were interrupted by a restart. */
+  recoverInterrupted(): number {
+    const recoverable = this.options.db.listAllRestores()
+      .filter(restore => restore.state === 'approved' || restore.state === 'downloading')
+    for (const restore of recoverable) {
+      const resumed: GroupRestoreView = { ...restore, state: 'approved', updatedAt: this.now() }
+      this.options.db.saveRestore(resumed)
+      void this.execute(resumed).catch(() => undefined)
+    }
+    return recoverable.length
+  }
+
   private async execute(initial: GroupRestoreView): Promise<void> {
     let restore = initial
     const update = (patch: Partial<GroupRestoreView>): void => {

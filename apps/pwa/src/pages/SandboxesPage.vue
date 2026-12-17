@@ -57,6 +57,14 @@ import {
 import { formatBytes, relativeTime } from '../format'
 import { MODEL_PROXY_CREDENTIAL_PRESETS, MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider } from '../model-proxy-presets'
 import SandboxToolsPanel from '../components/SandboxToolsPanel.vue'
+import {
+  appendModelProxyHeader,
+  buildConvertModelProxySpec as buildConvertModelProxySpecValue,
+  buildCreateModelProxySpec,
+  buildModelProxyRoutes,
+  ensureOpenCodeSessionHeader,
+  removeModelProxyHeader,
+} from '../sandbox-model-proxy'
 
 const emit = defineEmits<{
   openChatAgent: [agentId: string]
@@ -174,27 +182,23 @@ const selectedSandboxConvertCredentials = computed(() =>
     .filter((item): item is NonNullable<typeof item> => item !== undefined))
 
 function ensureOpenCodeGoSessionHeader(): void {
-  const headers = [...sandboxDraft.value.modelProxyHeaders]
-  const existing = headers.find(header => header.name.trim().toLowerCase() === 'x-opencode-session' && header.value.trim() !== '')
-  if (existing !== undefined) return
-  const empty = headers.find(header => header.name.trim() === '' && header.value.trim() === '')
-  const next = { name: 'x-opencode-session', value: crypto.randomUUID() }
-  if (empty === undefined) headers.push(next)
-  else Object.assign(empty, next)
-  sandboxDraft.value = { ...sandboxDraft.value, modelProxyHeaders: headers }
+  sandboxDraft.value = {
+    ...sandboxDraft.value,
+    modelProxyHeaders: [...ensureOpenCodeSessionHeader(sandboxDraft.value.modelProxyHeaders)],
+  }
 }
 
 function addModelProxyHeader(): void {
   sandboxDraft.value = {
     ...sandboxDraft.value,
-    modelProxyHeaders: [...sandboxDraft.value.modelProxyHeaders, { name: '', value: '' }],
+    modelProxyHeaders: [...appendModelProxyHeader(sandboxDraft.value.modelProxyHeaders)],
   }
 }
 
-function removeModelProxyHeader(index: number): void {
+function removeModelProxyHeaderAt(index: number): void {
   sandboxDraft.value = {
     ...sandboxDraft.value,
-    modelProxyHeaders: sandboxDraft.value.modelProxyHeaders.filter((_header, itemIndex) => itemIndex !== index),
+    modelProxyHeaders: [...removeModelProxyHeader(sandboxDraft.value.modelProxyHeaders, index)],
   }
 }
 
@@ -223,14 +227,10 @@ function markModelProxyUpstreamCustom(): void {
 }
 
 function ensureConvertOpenCodeGoSessionHeader(): void {
-  const headers = [...sandboxConvertDraft.value.headers]
-  const existing = headers.find(header => header.name.trim().toLowerCase() === 'x-opencode-session' && header.value.trim() !== '')
-  if (existing !== undefined) return
-  const empty = headers.find(header => header.name.trim() === '' && header.value.trim() === '')
-  const next = { name: 'x-opencode-session', value: crypto.randomUUID() }
-  if (empty === undefined) headers.push(next)
-  else Object.assign(empty, next)
-  sandboxConvertDraft.value = { ...sandboxConvertDraft.value, headers }
+  sandboxConvertDraft.value = {
+    ...sandboxConvertDraft.value,
+    headers: [...ensureOpenCodeSessionHeader(sandboxConvertDraft.value.headers)],
+  }
 }
 
 function applyConvertModelProxyCredentialPreset(): void {
@@ -256,14 +256,14 @@ function applyConvertModelProxyUpstreamPreset(): void {
 function addConvertModelProxyHeader(): void {
   sandboxConvertDraft.value = {
     ...sandboxConvertDraft.value,
-    headers: [...sandboxConvertDraft.value.headers, { name: '', value: '' }],
+    headers: [...appendModelProxyHeader(sandboxConvertDraft.value.headers)],
   }
 }
 
-function removeConvertModelProxyHeader(index: number): void {
+function removeConvertModelProxyHeaderAt(index: number): void {
   sandboxConvertDraft.value = {
     ...sandboxConvertDraft.value,
-    headers: sandboxConvertDraft.value.headers.filter((_header, itemIndex) => itemIndex !== index),
+    headers: [...removeModelProxyHeader(sandboxConvertDraft.value.headers, index)],
   }
 }
 
@@ -292,55 +292,17 @@ function openSandboxConvert(sandbox: SandboxView): void {
 
 function buildConvertModelProxySpec(): NonNullable<SandboxSpec['modelProxy']> {
   const form = sandboxConvertDraft.value
-  const credentials = [...selectedSandboxConvertCredentials.value]
-  if (credentials.length === 0 && form.credentialId !== '') {
-    const legacy = sandboxHostCredentials.value.find(item => item.id === form.credentialId)
-    if (legacy !== undefined) credentials.push(legacy)
-  }
-  if (credentials.length === 0) throw new Error('转换必须选择至少一个 Model Access Provider Route。')
-  const maxRequests = Number(form.maxRequests)
-  if (!Number.isSafeInteger(maxRequests) || maxRequests < 0) throw new Error('model-proxy max requests 必须是非负整数（0 表示不限制）。')
-  const maxTotalTokens = Number(form.maxTotalTokens)
-  if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
-  const maxEstimatedCostUsd = Number(form.maxEstimatedCostUsd)
-  if (!Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd < 0) throw new Error('model-proxy max estimated cost USD 必须是非负数。')
-  const routes = credentials.map(credential => {
-    const routeMetadata = credential.modelRoute
-    const upstream = (routeMetadata?.baseUrl ?? form.upstream).trim()
-    if (!/^https?:\/\//.test(upstream)) throw new Error(`Provider Route “${credential.id}” 的 Base URL 必须是 http(s) URL。`)
-    const routeModels = routeMetadata?.allowedModels?.length
-      ? [...routeMetadata.allowedModels]
-      : (routeMetadata?.models ?? []).map(model => model.id)
-    const models = routeModels.length > 0
-      ? routeModels
-      : form.models.split(',').map(value => value.trim()).filter(value => value !== '')
-    if (models.length === 0) throw new Error(`Provider Route “${credential.id}” 没有可用模型。`)
-    return {
-      id: credential.id,
-      provider: credential.provider,
-      credentialId: credential.id,
-      upstreamBaseUrl: upstream,
-      allowedModels: models,
-      ...((routeMetadata?.models?.length ?? 0) === 0 ? {} : { models: routeMetadata!.models!.filter(model => models.includes(model.id)) }),
-      ...(routeMetadata?.upstreamHeaders === undefined ? {} : { upstreamHeaders: routeMetadata.upstreamHeaders }),
-      ...(maxRequests === 0 ? {} : { maxRequests }),
-      ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
-      ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
-    }
-  })
-  const first = routes[0]!
-  return {
-    provider: first.provider,
-    credentialId: first.credentialId,
-    upstreamBaseUrl: first.upstreamBaseUrl,
-    routes,
-    defaultRouteId: first.id,
-    defaultModelId: first.allowedModels[0]!,
-    ...(maxRequests === 0 ? {} : { maxRequests }),
-    ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
-    ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
+  return buildConvertModelProxySpecValue({
+    credentials: selectedSandboxConvertCredentials.value,
+    legacyCredentialId: form.credentialId,
+    hostCredentials: sandboxHostCredentials.value,
+    upstream: form.upstream,
+    models: form.models,
+    maxRequests: form.maxRequests,
+    maxTotalTokens: form.maxTotalTokens,
+    maxEstimatedCostUsd: form.maxEstimatedCostUsd,
     autoConfigureAgent: form.autoConfigureAgent,
-  }
+  })
 }
 
 async function confirmSandboxConvert(sandbox: SandboxView): Promise<void> {
@@ -586,39 +548,14 @@ function toggleConvertModelProxyCredential(id: string, checked: boolean): void {
 }
 
 function sandboxModelProxyRoutes() {
-  const credentials = [...selectedSandboxModelProxyCredentials.value]
-  if (credentials.length === 0 && sandboxDraft.value.modelProxyCredentialId !== '') {
-    const legacy = sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId)
-    if (legacy !== undefined) credentials.push(legacy)
-  }
-  if (credentials.length === 0) throw new Error('model-proxy 模式必须选择至少一个 Model Access Provider Route。')
-  const maxRequests = Number(sandboxDraft.value.modelProxyMaxRequests)
-  const maxTotalTokens = Number(sandboxDraft.value.modelProxyMaxTotalTokens)
-  const maxEstimatedCostUsd = Number(sandboxDraft.value.modelProxyMaxEstimatedCostUsd)
-  return credentials.map(credential => {
-    const route = credential.modelRoute
-    if (route?.baseUrl === undefined || route.baseUrl === '') {
-      throw new Error(`Provider Route “${credential.id}” 还没有 Base URL。请先到 Model Access 配置并刷新模型。`)
-    }
-    const catalog = route.models ?? []
-    const allowedModels = route.allowedModels === undefined || route.allowedModels.length === 0
-      ? catalog.map(model => model.id)
-      : [...route.allowedModels]
-    if (allowedModels.length === 0) {
-      throw new Error(`Provider Route “${credential.id}” 没有可用模型。请刷新模型列表或在 Model Access 手工添加。`)
-    }
-    return {
-      id: credential.id,
-      provider: credential.provider,
-      credentialId: credential.id,
-      upstreamBaseUrl: route.baseUrl,
-      allowedModels,
-      ...(catalog.length === 0 ? {} : { models: catalog.filter(model => allowedModels.includes(model.id)) }),
-      ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
-      ...(maxRequests === 0 ? {} : { maxRequests }),
-      ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
-      ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
-    }
+  const form = sandboxDraft.value
+  return buildModelProxyRoutes({
+    credentials: selectedSandboxModelProxyCredentials.value,
+    legacyCredentialId: form.modelProxyCredentialId,
+    hostCredentials: sandboxHostCredentials.value,
+    maxRequests: form.modelProxyMaxRequests,
+    maxTotalTokens: form.modelProxyMaxTotalTokens,
+    maxEstimatedCostUsd: form.modelProxyMaxEstimatedCostUsd,
   })
 }
 
@@ -950,26 +887,15 @@ async function submitSandbox(): Promise<void> {
     if (draft.command.trim() === SANDBOX_RECIPE_PLACEHOLDER) sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
     let modelProxySpec: SandboxSpec['modelProxy']
     if (effectiveNetworkMode === 'model-proxy' || effectiveNetworkMode === 'egress-proxy') {
-      const routes = sandboxModelProxyRoutes()
-      const maxRequests = Number(draft.modelProxyMaxRequests)
-      if (!Number.isSafeInteger(maxRequests) || maxRequests < 0) throw new Error('model-proxy max requests 必须是非负整数（0 表示不限制）。')
-      const maxTotalTokens = Number(draft.modelProxyMaxTotalTokens)
-      if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('model-proxy max total tokens 必须是非负整数。')
-      const maxEstimatedCostUsd = Number(draft.modelProxyMaxEstimatedCostUsd)
-      if (!Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd < 0) throw new Error('model-proxy max estimated cost USD 必须是非负数。')
-      const first = routes[0]!
-      modelProxySpec = {
-        provider: first.provider,
-        credentialId: first.credentialId,
-        upstreamBaseUrl: first.upstreamBaseUrl,
-        routes,
-        defaultRouteId: first.id,
-        ...(first.allowedModels?.[0] === undefined ? {} : { defaultModelId: first.allowedModels[0] }),
-        ...(maxRequests === 0 ? {} : { maxRequests }),
-        ...(maxTotalTokens === 0 ? {} : { maxTotalTokens }),
-        ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
+      modelProxySpec = buildCreateModelProxySpec({
+        credentials: selectedSandboxModelProxyCredentials.value,
+        legacyCredentialId: draft.modelProxyCredentialId,
+        hostCredentials: sandboxHostCredentials.value,
+        maxRequests: draft.modelProxyMaxRequests,
+        maxTotalTokens: draft.modelProxyMaxTotalTokens,
+        maxEstimatedCostUsd: draft.modelProxyMaxEstimatedCostUsd,
         autoConfigureAgent: draft.modelProxyAutoConfigureAgent,
-      }
+      })
     }
     sandboxPullStage.value = '创建 sandbox 容器…'
     await createSandbox({

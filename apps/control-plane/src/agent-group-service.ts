@@ -377,9 +377,10 @@ export class AgentGroupService {
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
       throw new TopicManagementError('invalid_request', 'audit limit must be between 1 and 500')
     }
-    const events = await this.deps.events.listByAggregate('agent_group', id, 500)
-    return events
-      .slice(-limit)
+    const events = this.deps.events.listLatestByAggregate === undefined
+      ? (await this.deps.events.listByAggregate('agent_group', id, 500)).slice(-limit)
+      : await this.deps.events.listLatestByAggregate('agent_group', id, limit)
+    return [...events]
       .reverse()
       .map(item => {
         const event = item.event

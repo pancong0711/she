@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:net'
@@ -39,6 +39,7 @@ describe('companion cross-origin API', () => {
         ...process.env,
         SHE_HOME: sheHome,
         SHE_PWA_PORT: String(port),
+        SHE_PAIRING_TOKEN: 'companion-test-pairing-token',
         SHE_CONTROL_SOCKET: '/tmp/she-test-missing-control.sock',
         SHE_BROKER_SOCKET: '/tmp/she-test-missing-broker.sock',
       },
@@ -82,6 +83,34 @@ describe('companion cross-origin API', () => {
       expect(proxyError.headers.get('access-control-allow-origin')).toBe('https://pancong0711.github.io')
     }
 
+    const blockedProxyWrite = await fetch(`http://127.0.0.1:${port}/v1/commands`, {
+      method: 'POST',
+      headers: { origin: 'https://pancong0711.github.io', 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(blockedProxyWrite.status).toBe(400)
+    const unpairedProxyWrite = await fetch(`http://127.0.0.1:${port}/v1/commands`, {
+      method: 'POST',
+      headers: {
+        origin: 'https://pancong0711.github.io',
+        'content-type': 'application/json',
+        'x-she-local-action': '1',
+      },
+      body: '{}',
+    })
+    expect(unpairedProxyWrite.status).toBe(403)
+    const allowedProxyWrite = await fetch(`http://127.0.0.1:${port}/v1/commands`, {
+      method: 'POST',
+      headers: {
+        origin: 'https://pancong0711.github.io',
+        'content-type': 'application/json',
+        'x-she-local-action': '1',
+        'x-she-pairing-token': 'companion-test-pairing-token',
+      },
+      body: '{}',
+    })
+    expect(allowedProxyWrite.status).toBe(503)
+
     const operational = await fetch(`http://127.0.0.1:${port}/api/operational-health`, {
       headers: { origin: 'https://pancong0711.github.io', accept: 'application/json' },
     })
@@ -111,4 +140,71 @@ describe('companion cross-origin API', () => {
     expect(payload.value.checks.every(item => item.remediation.length > 0)).toBe(true)
     await rm(sheHome, { recursive: true, force: true })
   })
+
+  it('migrates legacy connector env files to scoped gateway tokens at startup', async () => {
+    const port = await freePort()
+    const root = await mkdtemp(join(tmpdir(), 'she-connector-token-migration-'))
+    const sheHome = join(root, 'she')
+    const xdgConfig = join(root, 'xdg-config')
+    const configRoot = join(sheHome, 'config')
+    const envRoot = join(xdgConfig, 'feishu4dsh')
+    const envFile = join(envRoot, '20261216-feishu-owner.env')
+    const controlTokenFile = join(configRoot, 'token')
+    await mkdir(configRoot, { recursive: true })
+    await mkdir(envRoot, { recursive: true })
+    await writeFile(controlTokenFile, 'full-control-token\n', { mode: 0o600 })
+    await writeFile(envFile, [
+      'FEISHU4DSH_BACKEND=she',
+      'FEISHU4DSH_CONNECTOR_ID=feishu-owner',
+      'SHE_TOKEN_FILE=' + controlTokenFile,
+      '',
+    ].join('\n'), { mode: 0o600 })
+    await writeFile(join(configRoot, 'connectors.json'), JSON.stringify({
+      schema: 1,
+      connectors: [{
+        id: 'feishu-owner', channel: 'feishu', label: 'Owner', envFile,
+        statusEndpoint: 'http://127.0.0.1:9090/status', capabilities: ['text.inbound'], enabled: true,
+      }],
+    }), { mode: 0o600 })
+    const child = spawn(process.execPath, ['apps/companion/server.mjs'], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        SHE_HOME: sheHome,
+        XDG_CONFIG_HOME: xdgConfig,
+        SHE_TOKEN_FILE: controlTokenFile,
+        SHE_PWA_PORT: String(port),
+        SHE_CONTROL_SOCKET: join(root, 'missing-control.sock'),
+        SHE_BROKER_SOCKET: join(root, 'missing-broker.sock'),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    children.push(child)
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      const lines = createInterface({ input: child.stdout! })
+      const timer = setTimeout(() => rejectPromise(new Error('companion did not start')), 10_000)
+      lines.on('line', line => {
+        if (line.includes('she-pwa listening')) {
+          clearTimeout(timer)
+          resolvePromise()
+        }
+      })
+      child.once('exit', code => {
+        clearTimeout(timer)
+        rejectPromise(new Error(`companion exited before startup: ${String(code)}`))
+      })
+    })
+    const envText = await readFile(envFile, 'utf8')
+    const scopedTokenFile = join(configRoot, 'connector-tokens', 'feishu-owner.token')
+    expect(envText).toContain(`SHE_TOKEN_FILE=${scopedTokenFile}`)
+    expect((await stat(scopedTokenFile)).mode & 0o777).toBe(0o600)
+    const registry = JSON.parse(await readFile(join(configRoot, 'connector-tokens.json'), 'utf8')) as {
+      tokens: { connectorId: string; tokenHash: string }[]
+    }
+    expect(registry.tokens).toEqual([
+      expect.objectContaining({ connectorId: 'feishu-owner', tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/) }),
+    ])
+    await rm(root, { recursive: true, force: true })
+  })
+
 })

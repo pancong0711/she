@@ -384,9 +384,15 @@ export interface EventStore {
   readAfter(cursor: string | null, limit?: number): Promise<EventPage>
   /** Read events for one aggregate in sequence order. */
   listByAggregate(aggregateType: string, aggregateId: string, limit?: number): Promise<readonly StoredEvent<SheDomainEvent>[]>
+  /** Read the newest N events for one aggregate, returned in sequence order. */
+  listLatestByAggregate?(aggregateType: string, aggregateId: string, limit?: number): Promise<readonly StoredEvent<SheDomainEvent>[]>
+  /** Keyset pagination for one aggregate, in sequence order. */
+  listByAggregatePage?(aggregateType: string, aggregateId: string, cursor: string | null, limit?: number): Promise<EventPage>
   bounds(): Promise<EventStoreBounds>
   /** Remove events with sequence below the given sequence. Returns deleted count. */
   pruneBefore(sequence: number): Promise<number>
+  /** Optional retention sweep by event timestamp. Returns deleted count. */
+  pruneOlderThan?(occurredAt: number): Promise<number>
 }
 
 export function eventCursor(sequence: number): string {

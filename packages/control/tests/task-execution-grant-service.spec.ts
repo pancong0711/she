@@ -171,4 +171,48 @@ describe('TaskExecutionGrant authorizer and service', () => {
       leader: { kind: 'leader', id: 'leader-1', grantId: 'x' },
     })).resolves.toMatchObject({ allowed: false, code: 'grant_denied' })
   })
+
+  it('serializes concurrent grant consumption and never exceeds maxUses', async () => {
+    const clock = new FixedClock(1_000)
+    const grants = new InMemoryTaskExecutionGrantStore()
+    const proposals = new InMemoryTaskProposalRepository()
+    const service = new TaskExecutionGrantService({ grants, proposals, clock, ids: new SequentialIdGenerator() })
+    const created = await service.create({
+      granteeAgentId: 'leader-1',
+      topicId: 'topic-1',
+      allowedRisk: 'medium',
+      maxUses: 1,
+      expiresAt: 10_000,
+    }, { kind: 'user', id: 'user-1' })
+    const outcomes = await Promise.allSettled([
+      service.consume(created, 'proposal-a'),
+      service.consume(created, 'proposal-b'),
+    ])
+    expect(outcomes.filter(item => item.status === 'fulfilled')).toHaveLength(1)
+    expect(outcomes.filter(item => item.status === 'rejected')).toHaveLength(1)
+    expect(await grants.get(created.grantId)).toMatchObject({
+      usedCount: 1,
+      usedProposalIds: [outcomes[0]?.status === 'fulfilled' ? 'proposal-a' : 'proposal-b'],
+    })
+  })
+
+
+  it('uses repository CAS so two service instances cannot exceed maxUses', async () => {
+    const clock = new FixedClock(1_000)
+    const grants = new InMemoryTaskExecutionGrantStore()
+    const proposals = new InMemoryTaskProposalRepository()
+    const first = new TaskExecutionGrantService({ grants, proposals, clock, ids: new SequentialIdGenerator() })
+    const second = new TaskExecutionGrantService({ grants, proposals, clock, ids: new SequentialIdGenerator() })
+    const created = await first.create({
+      granteeAgentId: 'leader-1', topicId: 'topic-1', allowedRisk: 'medium', maxUses: 1, expiresAt: 10_000,
+    }, { kind: 'user', id: 'user-1' })
+    const outcomes = await Promise.allSettled([
+      first.consume(created, 'proposal-a'),
+      second.consume(created, 'proposal-b'),
+    ])
+    expect(outcomes.filter(item => item.status === 'fulfilled')).toHaveLength(1)
+    expect(outcomes.filter(item => item.status === 'rejected')).toHaveLength(1)
+    expect(await grants.get(created.grantId)).toMatchObject({ usedCount: 1 })
+  })
+
 })

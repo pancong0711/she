@@ -54,6 +54,10 @@ export function conversationRouteView(route: ConversationRoute): ConversationRou
 export class ConversationRouteService {
   constructor(private readonly deps: ConversationRouteServiceDeps) {}
 
+  async listAll(): Promise<readonly ConversationRoute[]> {
+    return await this.deps.routes.listAll()
+  }
+
   async get(connectorId: string | undefined, conversationKey: string): Promise<ConversationRoute | undefined> {
     const key = conversationKey.trim()
     if (key === '') throw new TopicManagementError('invalid_request', 'conversationKey must not be empty')

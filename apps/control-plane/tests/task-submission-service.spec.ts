@@ -515,4 +515,42 @@ describe('TaskSubmissionService', () => {
     expect(await sessions.listByTopic(first.topicId)).toHaveLength(2)
     expect((await preferences.get(first.topicId, sandboxAgent.id))?.sessionId).toBe(rotated.agentSessionId)
   })
+
+  it('preserves caller priority and risk on submitted tasks', async () => {
+    const { service, tasks } = harness()
+    const result = await service.submit({
+      request: 'low priority job',
+      conversationKey: 'pwa:local',
+      agentId: sandboxAgent.id,
+      priority: 'background',
+      risk: 'read-only',
+      sessionMode: 'new',
+    })
+    expect(await tasks.get(result.task.taskId)).toMatchObject({
+      priority: 'background',
+      risk: 'read-only',
+    })
+  })
+
+
+  it('re-checks per-user concurrency quota inside the submission transaction', async () => {
+    const { service, tasks } = harness()
+    const quota = { conversationKeyPrefix: 'connector:feishu-1:user:alice:conversation:', maxConcurrentTasks: 1 }
+    const first = await service.submit({
+      request: 'first user task',
+      conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    }, { userConcurrencyQuota: quota })
+    const stored = await tasks.get(first.task.taskId)
+    expect(stored).toBeDefined()
+    await tasks.save({ ...stored!, status: 'running' })
+    await expect(service.submit({
+      request: 'second user task',
+      conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    }, { userConcurrencyQuota: quota })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
 })

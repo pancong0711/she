@@ -179,7 +179,11 @@ export class UserAgentGrantService {
   }
 
   /** Resolve the single active exclusive Agent binding for a user on a connector. */
-  async resolveUserAccess(principalId: string, connectorId: string): Promise<{ readonly agentId: string; readonly grantId: string } | undefined> {
+  async resolveUserAccess(principalId: string, connectorId: string): Promise<{
+    readonly agentId: string
+    readonly grantId: string
+    readonly maxConcurrentTasks?: number
+  } | undefined> {
     const now = this.deps.clock.now()
     const grants = (await this.deps.grants.listByPrincipal(requiredText(principalId, 'principalId')))
       .filter(grant =>
@@ -193,7 +197,12 @@ export class UserAgentGrantService {
     if (grants.length > 1) {
       throw new TopicManagementError('conflict', 'multiple active exclusive user Agent bindings exist for this connector')
     }
-    return { agentId: grants[0]!.agentId, grantId: grants[0]!.id }
+    const grant = grants[0]!
+    return {
+      agentId: grant.agentId,
+      grantId: grant.id,
+      ...(grant.maxConcurrentTasks === undefined ? {} : { maxConcurrentTasks: grant.maxConcurrentTasks }),
+    }
   }
 
   /** Whether an Agent is exclusively bound to any active external user. */

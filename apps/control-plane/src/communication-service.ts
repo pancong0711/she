@@ -17,7 +17,9 @@ export interface CommunicationListInput {
   readonly taskId?: string
   readonly topicId?: string
   readonly state?: CommunicationMessage['state']
+  readonly deliveryClass?: CommunicationMessage['deliveryClass']
   readonly limit: number
+  readonly offset?: number
 }
 
 export interface CommunicationFailInput {
@@ -100,12 +102,46 @@ export class CommunicationService {
     return next
   }
 
+  /** Renew the delivery claim lease while a long mailbox prompt is running. */
+  async heartbeat(id: CommunicationId): Promise<CommunicationMessage | undefined> {
+    const now = this.deps.clock.now()
+    if (this.deps.communications.heartbeatClaim !== undefined) {
+      const updated = await this.deps.communications.heartbeatClaim(id, now)
+      return updated ? await this.deps.communications.get(id) : undefined
+    }
+    const message = await this.deps.communications.get(id)
+    if (message === undefined || message.state !== 'claimed') return undefined
+    const next: CommunicationMessage = { ...message, claimedAt: now }
+    await this.deps.communications.save(next)
+    return next
+  }
+
   async requeueStaleClaims(olderThanMs: number): Promise<readonly CommunicationMessage[]> {
     if (!Number.isFinite(olderThanMs) || olderThanMs < 1) throw sheError('invalid_request', 'olderThanMs must be positive')
     const now = this.deps.clock.now()
     const messages = await this.deps.communications.requeueStaleClaims(now - olderThanMs, now)
     for (const message of messages) await this.appendEvent(message, 'communication.requeued')
     return messages
+  }
+
+  /**
+   * Task-class records (task.assignment / task.clarification) are consumed by
+   * the task scheduler rather than the mailbox. Once their Task exists they
+   * are acknowledged here so they do not remain queued forever.
+   */
+  async consumeTaskClass(limit = 200): Promise<number> {
+    const messages = await this.deps.communications.list({ state: 'queued', deliveryClass: 'task', limit })
+    let consumed = 0
+    for (const message of messages) {
+      try {
+        await this.deliver(message.id)
+        await this.ack(message.id)
+        consumed += 1
+      } catch {
+        // A concurrently cancelled/dead task message stays for operator review.
+      }
+    }
+    return consumed
   }
 
   async claim(recipientAgentId: string, limit: number): Promise<readonly CommunicationMessage[]> {

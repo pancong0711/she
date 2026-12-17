@@ -110,4 +110,25 @@ describe('companion credential store', () => {
     expect(JSON.stringify(refreshed)).not.toContain('sk-hidden')
   })
 
+
+  it('encrypts secrets at rest when SHE_CREDENTIAL_ENCRYPTION_KEY is configured', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-companion-creds-encrypted-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const previous = process.env.SHE_CREDENTIAL_ENCRYPTION_KEY
+    process.env.SHE_CREDENTIAL_ENCRYPTION_KEY = 'companion-test-key'
+    try {
+      const storeRoot = join(root, 'credentials')
+      await setCredential(storeRoot, { id: 'openai-main', provider: 'openai', secret: 'sk-companion-encrypted' })
+      const raw = await readFile(join(storeRoot, 'openai-main.json'), 'utf8')
+      expect(raw).toContain('enc:v1:')
+      expect(raw).not.toContain('sk-companion-encrypted')
+      await updateCredentialMetadata(storeRoot, 'openai-main', { label: 'Updated' })
+      expect(await readFile(join(storeRoot, 'openai-main.json'), 'utf8')).not.toContain('sk-companion-encrypted')
+      expect(JSON.stringify(await listCredentials(storeRoot))).not.toContain('sk-companion-encrypted')
+    } finally {
+      if (previous === undefined) delete process.env.SHE_CREDENTIAL_ENCRYPTION_KEY
+      else process.env.SHE_CREDENTIAL_ENCRYPTION_KEY = previous
+    }
+  })
+
 })

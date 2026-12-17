@@ -23,6 +23,8 @@ export interface TaskExecutionGrantServiceOptions {
   readonly clock: { now(): number }
   readonly ids: { next(prefix: string): string }
   readonly onAudit?: (input: TaskExecutionGrantAuditInput) => Promise<void> | void
+  /** Optional host-level entity/membership validation before persistence. */
+  readonly validateGrant?: (input: CreateTaskExecutionGrantInput) => Promise<void> | void
 }
 
 export interface CreateTaskExecutionGrantInput {
@@ -67,7 +69,22 @@ function optionalPositiveInteger(value: number | undefined, field: string): numb
 }
 
 export class TaskExecutionGrantService {
+  private grantMutationTail: Promise<void> = Promise.resolve()
+
   constructor(private readonly options: TaskExecutionGrantServiceOptions) {}
+
+  /** Serialize read-modify-write grant consumption inside this process. */
+  private async withGrantMutation<T>(fn: () => Promise<T>): Promise<T> {
+    const previous = this.grantMutationTail
+    let release!: () => void
+    this.grantMutationTail = new Promise(resolve => { release = resolve })
+    await previous
+    try {
+      return await fn()
+    } finally {
+      release()
+    }
+  }
 
   async list(input: ListTaskExecutionGrantsInput = {}): Promise<readonly TaskExecutionGrant[]> {
     const topicId = input.topicId?.trim()
@@ -92,6 +109,7 @@ export class TaskExecutionGrantService {
     if (input.allowedRisk !== 'low' && input.allowedRisk !== 'medium') {
       throw Object.assign(new Error('allowedRisk must be low or medium'), { code: 'invalid_request' })
     }
+    await this.options.validateGrant?.(input)
     const grant: TaskExecutionGrant = {
       grantId: this.options.ids.next('task-execution-grant'),
       granteeAgentId: requiredText(input.granteeAgentId, 'granteeAgentId'),
@@ -160,19 +178,68 @@ export class TaskExecutionGrantService {
     return { allowed: false, code: 'grant_denied', reason: lastReason }
   }
 
-  /** Charge one successful auto-approval idempotently per proposal revision. */
+  /**
+   * Charge one successful auto-approval idempotently per proposal revision.
+   *
+   * The durable grant is re-read under a process mutex before incrementing so
+   * concurrent auto-approvals cannot both spend the final maxUses slot from a
+   * stale caller snapshot.
+   */
   async consume(grant: TaskExecutionGrant, proposalId: string): Promise<TaskExecutionGrant> {
-    const used = grant.usedProposalIds ?? []
-    if (used.includes(proposalId)) return grant
-    if (grant.maxUses !== undefined && (grant.usedCount ?? 0) >= grant.maxUses) {
-      throw Object.assign(new Error('TaskExecutionGrant use limit reached'), { code: 'conflict' })
-    }
-    const next: TaskExecutionGrant = {
-      ...grant,
-      usedCount: (grant.usedCount ?? used.length) + 1,
-      usedProposalIds: [...used, proposalId],
-    }
-    await this.options.grants.save(next)
-    return next
+    const id = requiredText(proposalId, 'proposalId')
+    return await this.withGrantMutation(async () => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const current = await this.options.grants.get(grant.grantId) ?? grant
+        if (current.revokedAt !== undefined) {
+          throw Object.assign(new Error('TaskExecutionGrant has been revoked'), { code: 'conflict' })
+        }
+        if (current.expiresAt <= this.options.clock.now()) {
+          throw Object.assign(new Error('TaskExecutionGrant has expired'), { code: 'conflict' })
+        }
+        const used = current.usedProposalIds ?? []
+        if (used.includes(id)) return current
+        const usedCount = Math.max(current.usedCount ?? 0, used.length)
+        if (current.maxUses !== undefined && usedCount >= current.maxUses) {
+          throw Object.assign(new Error('TaskExecutionGrant use limit reached'), { code: 'conflict' })
+        }
+        const next: TaskExecutionGrant = {
+          ...current,
+          usedCount: usedCount + 1,
+          usedProposalIds: [...used, id],
+        }
+        if (this.options.grants.compareAndSave !== undefined) {
+          if (await this.options.grants.compareAndSave(current, next)) return next
+          continue
+        }
+        await this.options.grants.save(next)
+        return next
+      }
+      throw Object.assign(new Error('TaskExecutionGrant changed concurrently; retry'), { code: 'conflict' })
+    })
+  }
+
+  /** Undo a consumption reservation when approval persistence failed. */
+  async releaseConsumption(grantId: string, proposalId: string): Promise<TaskExecutionGrant | undefined> {
+    const id = requiredText(proposalId, 'proposalId')
+    return await this.withGrantMutation(async () => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const current = await this.options.grants.get(grantId)
+        if (current === undefined) return undefined
+        const used = current.usedProposalIds ?? []
+        if (!used.includes(id)) return current
+        const next: TaskExecutionGrant = {
+          ...current,
+          usedCount: Math.max(0, Math.max(current.usedCount ?? 0, used.length) - 1),
+          usedProposalIds: used.filter(item => item !== id),
+        }
+        if (this.options.grants.compareAndSave !== undefined) {
+          if (await this.options.grants.compareAndSave(current, next)) return next
+          continue
+        }
+        await this.options.grants.save(next)
+        return next
+      }
+      return undefined
+    })
   }
 }

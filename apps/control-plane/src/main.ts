@@ -3,8 +3,8 @@
 
 import { constants as fsConstants, existsSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
-import { availableParallelism, homedir, hostname } from 'node:os'
-import { dirname, join, parse } from 'node:path'
+import { homedir, hostname } from 'node:os'
+import { join, parse } from 'node:path'
 import { access, mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { ApprovalDecisionAuthorizer, ApprovalError, ApprovalGrantService, ApprovalKernel, ApprovalService, FileApprovalGrantStore, SqliteApprovalStore, PermissionPolicy, callbackPermissionApprovalRuntime } from '@she/approval'
 import {
@@ -36,7 +36,6 @@ import {
 } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
 import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
-import { OpenCodeAgentAdapter } from '@she/agent-opencode'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
 import { SheCommandService, type GatewayAgentModeView, type GatewayAgentSessionList, type GatewayAgentSessionView, type GatewayTeamAgentGroupView } from './command-service.js'
@@ -80,179 +79,13 @@ import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
 import { buildTaskTeamPromptContext } from './team-prompt-context.js'
 import { DeferredCommunicationWorker } from './deferred-communication-worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
-import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable } from '@she/model-proxy'
+import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable, assertModelProxyUpstreamResolvable } from '@she/model-proxy'
+import { expandHome, resolveControlPlaneConfig, resolveSheHome, type ControlPlaneConfig } from './config.js'
+import { createFullStateBackup, loadScopedConnectorTokens, migrateLegacyTaskStores } from './state-maintenance.js'
+import { createEventStreamAccess } from './event-access.js'
 
-export interface ControlPlaneConfig {
-  readonly socketPath: string
-  readonly databasePath: string
-  readonly tokenFile: string
-  readonly serverVersion: string
-  readonly workerEnabled: boolean
-  readonly opencodeUrl: string
-  readonly opencodeUsername: string
-  readonly opencodePasswordFile: string
-  readonly brokerSocketPath: string
-  readonly brokerTokenFile: string
-  readonly workspacePath: string
-  readonly sandboxRoot: string
-  readonly groupBackupDatabasePath: string
-  readonly groupBackupWorkRoot: string
-  readonly secretaryRoutesPath: string
-  readonly connectorsPath: string
-  readonly approvalDatabasePath: string
-  readonly approvalPrincipalId?: string
-  /** Optional shared secret file used to authenticate connector actor assertions. */
-  readonly approvalActorSecretFile?: string
-  readonly approvalActorMaxSkewMs: number
-  readonly approvalExpiryPollMs: number
-  readonly approvalGrantsPath: string
-  readonly taskExecutionGrantsPath: string
-  readonly proposalStorePath: string
-  readonly workTaskStorePath: string
-  readonly materializationReconcileMs: number
-  readonly materializationMaxAttempts: number
-  readonly materializationRetryDelayMs: number
-  readonly materializationPendingStaleMs: number
-  readonly workerPollIntervalMs: number
-  readonly workerLeaseTtlMs: number
-  readonly workerConcurrency: number
-  readonly agentDefaultConcurrency: number
-  readonly schedulerEnabled: boolean
-  readonly schedulerPollIntervalMs: number
-  readonly schedulerLeaseTtlMs: number
-  readonly slowTransactionMs: number
-  readonly backupRetention: number
-  readonly modelProxyEnabled: boolean
-  readonly modelProxySocketPath: string
-  readonly modelProxyCapabilitiesPath: string
-  readonly modelProxyAuditPath: string
-  readonly modelProxyPriceTablePath: string
-  readonly model?: AgentModelRef
-}
+export { resolveControlPlaneConfig, resolveSheHome, type ControlPlaneConfig } from './config.js'
 
-function expandHome(path: string): string {
-  if (path === '~') return homedir()
-  return path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
-}
-
-const UNIX_SOCKET_PATH_MAX_BYTES = 100
-
-function runtimeDirectoryFits(directory: string): boolean {
-  return [
-    join(directory, 'control.sock'),
-    join(directory, 'broker.sock'),
-    join(directory, 'model-proxy.sock'),
-    join(directory, 'agent-sockets', `${'x'.repeat(20)}.sock`),
-  ].every(path => Buffer.byteLength(path, 'utf8') <= UNIX_SOCKET_PATH_MAX_BYTES)
-}
-
-function chooseRuntimeDirectory(candidate: string): string {
-  if (process.platform === 'win32' || runtimeDirectoryFits(candidate)) return candidate
-  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
-  const fallbacks = [
-    uid === undefined ? undefined : join(`/run/user/${uid}`, 'she'),
-    join(homedir(), '.she-runtime'),
-  ].filter((value): value is string => value !== undefined)
-  for (const fallback of fallbacks) {
-    if (runtimeDirectoryFits(fallback) && (existsSync(fallback) || existsSync(dirname(fallback)))) return fallback
-  }
-  return candidate
-}
-
-/** Resolve the canonical SHE_HOME without importing app-shell code into core. */
-export function resolveSheHome(env: NodeJS.ProcessEnv = process.env): string {
-  const explicit = env.SHE_HOME?.trim()
-  if (explicit !== undefined && explicit !== '') return expandHome(explicit)
-  if (process.platform === 'win32') {
-    const localAppData = env.LOCALAPPDATA?.trim() || expandHome('~/AppData/Local')
-    return join(localAppData, 'SHE')
-  }
-  const dataHome = env.XDG_DATA_HOME?.trim() || expandHome('~/.local/share')
-  return join(dataHome, 'she')
-}
-
-export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env): ControlPlaneConfig {
-  const sheHome = resolveSheHome(env)
-  const runtimeDir = chooseRuntimeDirectory(env.SHE_RUNTIME_DIR?.trim()
-    || (env.XDG_RUNTIME_DIR?.trim() ? join(env.XDG_RUNTIME_DIR.trim(), 'she') : join(sheHome, 'run')))
-  const stateHome = env.SHE_STATE_HOME?.trim() || join(sheHome, 'state')
-  const configHome = env.SHE_CONFIG_HOME?.trim() || join(sheHome, 'config')
-  const tokenFile = env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token')
-  const approvalActorMaxSkewMs = Number(env.SHE_APPROVAL_ACTOR_MAX_SKEW_MS ?? 5 * 60_000)
-  const approvalExpiryPollMs = Number(env.SHE_APPROVAL_EXPIRY_POLL_MS ?? 5_000)
-  const materializationReconcileMs = Number(env.SHE_MATERIALIZATION_RECONCILE_MS ?? 30_000)
-  const materializationMaxAttempts = Number(env.SHE_MATERIALIZATION_MAX_ATTEMPTS ?? 5)
-  const materializationRetryDelayMs = Number(env.SHE_MATERIALIZATION_RETRY_DELAY_MS ?? 5_000)
-  const materializationPendingStaleMs = Number(env.SHE_MATERIALIZATION_PENDING_STALE_MS ?? 60_000)
-  const workerPollIntervalMs = Number(env.SHE_WORKER_POLL_MS ?? 1_000)
-  const workerLeaseTtlMs = Number(env.SHE_WORKER_LEASE_TTL_MS ?? 5 * 60_000)
-  const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
-  const agentDefaultConcurrency = Number(env.SHE_AGENT_DEFAULT_CONCURRENCY ?? availableParallelism())
-  const schedulerPollIntervalMs = Number(env.SHE_SCHEDULER_POLL_MS ?? 5_000)
-  const schedulerLeaseTtlMs = Number(env.SHE_SCHEDULER_LEASE_TTL_MS ?? 30_000)
-  const slowTransactionMs = Number(env.SHE_SLOW_TRANSACTION_MS ?? 1_000)
-  const backupRetention = Number(env.SHE_BACKUP_RETENTION ?? 10)
-  const providerId = env.SHE_AGENT_MODEL_PROVIDER?.trim()
-  const modelId = env.SHE_AGENT_MODEL_ID?.trim()
-  const variant = env.SHE_AGENT_MODEL_VARIANT?.trim()
-  const effort = env.SHE_AGENT_MODEL_EFFORT?.trim()
-  return {
-    socketPath: env.SHE_CONTROL_SOCKET?.trim() || join(runtimeDir, 'control.sock'),
-    databasePath: env.SHE_DB_PATH?.trim() || join(stateHome, 'she.db'),
-    tokenFile,
-    serverVersion: env.SHE_VERSION?.trim() || '0.1.0',
-    workerEnabled: env.SHE_WORKER_ENABLED === '1',
-    opencodeUrl: env.SHE_OPENCODE_URL?.trim() || 'http://127.0.0.1:49375',
-    opencodeUsername: env.SHE_OPENCODE_USERNAME?.trim() || 'opencode',
-    opencodePasswordFile: env.SHE_OPENCODE_PASSWORD_FILE?.trim() || join(configHome, 'opencode', 'service.json'),
-    brokerSocketPath: env.SHE_BROKER_SOCKET?.trim() || join(runtimeDir, 'broker.sock'),
-    brokerTokenFile: env.SHE_BROKER_TOKEN_FILE?.trim() || join(configHome, 'broker-token'),
-    workspacePath: env.SHE_WORKSPACE_PATH?.trim()
-      || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
-    sandboxRoot: env.SHE_SANDBOX_ROOT?.trim() || join(sheHome, 'sandboxes'),
-    groupBackupDatabasePath: env.SHE_GROUP_BACKUP_DB_PATH?.trim() || join(stateHome, 'group-backups.db'),
-    groupBackupWorkRoot: env.SHE_GROUP_BACKUP_WORK_ROOT?.trim() || join(stateHome, 'group-backup-staging'),
-    secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),
-    connectorsPath: env.SHE_CONNECTORS_FILE?.trim() || join(configHome, 'connectors.json'),
-    approvalDatabasePath: env.SHE_APPROVAL_DB_PATH?.trim() || join(stateHome, 'approvals.db'),
-    ...(env.SHE_APPROVAL_PRINCIPAL_ID?.trim() ? { approvalPrincipalId: env.SHE_APPROVAL_PRINCIPAL_ID.trim() } : {}),
-    ...(env.SHE_APPROVAL_ACTOR_SECRET_FILE?.trim() ? { approvalActorSecretFile: expandHome(env.SHE_APPROVAL_ACTOR_SECRET_FILE.trim()) } : {}),
-    approvalActorMaxSkewMs: Number.isInteger(approvalActorMaxSkewMs) && approvalActorMaxSkewMs >= 0 ? approvalActorMaxSkewMs : 5 * 60_000,
-    approvalExpiryPollMs: Number.isInteger(approvalExpiryPollMs) && approvalExpiryPollMs >= 0 ? approvalExpiryPollMs : 5_000,
-    approvalGrantsPath: env.SHE_APPROVAL_GRANTS_FILE?.trim() || join(stateHome, 'approval-grants.json'),
-    taskExecutionGrantsPath: env.SHE_TASK_EXECUTION_GRANTS_FILE?.trim() || join(stateHome, 'task-execution-grants.json'),
-    proposalStorePath: env.SHE_PROPOSAL_STORE_FILE?.trim() || join(stateHome, 'proposals.json'),
-    workTaskStorePath: env.SHE_WORK_TASK_STORE_FILE?.trim() || join(stateHome, 'work-tasks.json'),
-    materializationReconcileMs: Number.isInteger(materializationReconcileMs) && materializationReconcileMs >= 0 ? materializationReconcileMs : 30_000,
-    materializationMaxAttempts: Number.isInteger(materializationMaxAttempts) && materializationMaxAttempts > 0 ? materializationMaxAttempts : 5,
-    materializationRetryDelayMs: Number.isInteger(materializationRetryDelayMs) && materializationRetryDelayMs >= 0 ? materializationRetryDelayMs : 5_000,
-    materializationPendingStaleMs: Number.isInteger(materializationPendingStaleMs) && materializationPendingStaleMs >= 0 ? materializationPendingStaleMs : 60_000,
-    workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
-    workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
-    workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
-    agentDefaultConcurrency: Number.isInteger(agentDefaultConcurrency) && agentDefaultConcurrency > 0
-      ? Math.min(agentDefaultConcurrency, 64)
-      : Math.min(availableParallelism(), 64),
-    schedulerEnabled: env.SHE_SCHEDULER_ENABLED !== '0',
-    schedulerPollIntervalMs: Number.isInteger(schedulerPollIntervalMs) && schedulerPollIntervalMs > 0 ? schedulerPollIntervalMs : 5_000,
-    schedulerLeaseTtlMs: Number.isInteger(schedulerLeaseTtlMs) && schedulerLeaseTtlMs >= 1_000 ? schedulerLeaseTtlMs : 30_000,
-    slowTransactionMs: Number.isInteger(slowTransactionMs) && slowTransactionMs >= 0 ? slowTransactionMs : 1_000,
-    backupRetention: Number.isInteger(backupRetention) && backupRetention >= 1 ? backupRetention : 10,
-    modelProxyEnabled: env.SHE_MODEL_PROXY_ENABLED !== '0',
-    modelProxySocketPath: env.SHE_MODEL_PROXY_SOCKET?.trim() || join(runtimeDir, 'model-proxy.sock'),
-    modelProxyCapabilitiesPath: env.SHE_MODEL_PROXY_CAPABILITIES?.trim() || join(stateHome, 'model-proxy', 'capabilities.json'),
-    modelProxyAuditPath: env.SHE_MODEL_PROXY_AUDIT?.trim() || join(stateHome, 'model-proxy', 'audit.jsonl'),
-    modelProxyPriceTablePath: env.SHE_MODEL_PROXY_PRICES?.trim() || join(stateHome, 'model-proxy', 'prices.json'),
-    ...(providerId !== undefined && providerId !== '' && modelId !== undefined && modelId !== ''
-      ? { model: {
-          providerId,
-          modelId,
-          ...(variant === undefined || variant === '' ? {} : { variant }),
-          ...(effort === undefined || effort === '' ? {} : { effort }),
-        } }
-      : {}),
-  }
-}
 
 async function readOptionalToken(path: string): Promise<string | undefined> {
   try {
@@ -277,15 +110,6 @@ async function readRequiredSecretFile(path: string): Promise<string> {
   }
   if (value === '') throw new Error(`approval actor secret file is empty: ${path}`)
   return value
-}
-
-async function readOpenCodeCredential(path: string): Promise<string> {
-  const text = await readFile(path, 'utf8')
-  const parsed = JSON.parse(text) as { password?: unknown }
-  if (typeof parsed.password !== 'string' || parsed.password === '') {
-    throw new Error(`OpenCode credential file has no password: ${path}`)
-  }
-  return parsed.password
 }
 
 async function inspectWorkspace(path: string): Promise<WorkspaceAccessView> {
@@ -333,38 +157,7 @@ async function inspectWorkspace(path: string): Promise<WorkspaceAccessView> {
   }
 }
 
-async function migrateLegacyTaskStores(store: SqliteStore, config: ControlPlaneConfig, now: () => number): Promise<number> {
-  let imported = 0
-  if ((await store.proposals.listAll()).length === 0 && existsSync(config.proposalStorePath)) {
-    const file = new FileTaskProposalRepository(config.proposalStorePath, { now })
-    for (const proposal of await file.listAll()) {
-      await store.proposals.save(proposal)
-      imported += 1
-    }
-  }
-  if ((await store.workTasks.listAll()).length === 0 && existsSync(config.workTaskStorePath)) {
-    const file = new FileWorkTaskStore(config.workTaskStorePath, { now })
-    const tasks = await file.listAll()
-    for (const task of tasks) {
-      await store.workTasks.save(task)
-      imported += 1
-    }
-    for (const task of tasks) {
-      for (const link of await file.listByTask(task.taskId)) {
-        await store.proposalTaskLinks.saveLink(link)
-        imported += 1
-      }
-    }
-  }
-  if ((await store.taskExecutionGrants.listAll()).length === 0 && existsSync(config.taskExecutionGrantsPath)) {
-    const file = new FileTaskExecutionGrantStore(config.taskExecutionGrantsPath, { now })
-    for (const grant of await file.listAll()) {
-      await store.taskExecutionGrants.save(grant)
-      imported += 1
-    }
-  }
-  return imported
-}
+
 
 async function main(): Promise<void> {
   const config = resolveControlPlaneConfig()
@@ -404,6 +197,15 @@ async function main(): Promise<void> {
         payload: { grantId: grant.grantId, grant },
       }])
     },
+    validateGrant: async input => {
+      const group = await store.agentGroups.get(input.teamGroupId)
+      if (group === undefined) throw new ApprovalError('not_found', `team group not found: ${input.teamGroupId}`)
+      const member = (await store.agentGroups.listMembers(group.id)).find(item => item.agentId === input.granteeAgentId && item.enabled)
+      if (member === undefined) throw new ApprovalError('invalid_request', `grantee is not an enabled member of team group ${group.id}`)
+      const agent = await agentRuntime.get(input.granteeAgentId)
+      if (agent === undefined || !agent.enabled) throw new ApprovalError('conflict', `grantee agent is unavailable: ${input.granteeAgentId}`)
+      if (!isAgentCoordinatorCapable(agent)) throw new ApprovalError('conflict', `grantee agent is not coordinator-capable: ${input.granteeAgentId}`)
+    },
   })
   const taskExecutionGrantService = new TaskExecutionGrantService({
     grants: store.taskExecutionGrants,
@@ -420,6 +222,13 @@ async function main(): Promise<void> {
         idempotencyKey: `task-execution-grant:${grant.grantId}:${type}`,
         payload: { grantId: grant.grantId, grant },
       }])
+    },
+    validateGrant: async input => {
+      const topic = await store.topics.get(input.topicId)
+      if (topic === undefined) throw Object.assign(new Error(`topic not found: ${input.topicId}`), { code: 'not_found' })
+      const agent = await agentRuntime.get(input.granteeAgentId)
+      if (agent === undefined || !agent.enabled) throw Object.assign(new Error(`grantee agent is unavailable: ${input.granteeAgentId}`), { code: 'conflict' })
+      if (!isAgentCoordinatorCapable(agent)) throw Object.assign(new Error(`grantee agent is not coordinator-capable: ${input.granteeAgentId}`), { code: 'conflict' })
     },
   })
   const approvalActorSecret = config.approvalActorSecretFile === undefined
@@ -480,6 +289,7 @@ async function main(): Promise<void> {
         grantId: decision.grant.grantId,
         reason: decision.grant.grantId,
         consume: async () => { await taskExecutionGrantService.consume(decision.grant, proposal.proposalId) },
+        release: async () => { await taskExecutionGrantService.releaseConsumption(decision.grant.grantId, proposal.proposalId) },
       }
     },
   })
@@ -582,7 +392,6 @@ async function main(): Promise<void> {
   const agentTurnCoordinator = new AgentTurnCoordinator()
   let worker: TaskWorker | undefined
   let communicationWorker: CommunicationDeliveryWorker | undefined
-  let agent: OpenCodeAgentAdapter | undefined
   let workerDisabledError: string | undefined
   const workspacePath = join(expandHome(config.workspacePath))
   const brokerToken = await readOptionalToken(join(expandHome(config.brokerTokenFile)))
@@ -602,9 +411,19 @@ async function main(): Promise<void> {
       process.stderr.write(`she-control-plane model proxy price table ignored: ${modelProxyPriceTableError}\n`)
     }
   }
+  const allowedModelProxyHosts = (process.env.SHE_MODEL_PROXY_ALLOWED_HOSTS ?? '')
+    .split(',')
+    .map(value => value.trim())
+    .filter(Boolean)
+  const modelProxyUpstreamPolicy = {
+    allowPrivateHosts: process.env.SHE_MODEL_PROXY_ALLOW_PRIVATE_UPSTREAMS === '1',
+    ...(allowedModelProxyHosts.length === 0 ? {} : { allowedHosts: allowedModelProxyHosts }),
+  }
   const modelProxyCapabilities = new ModelProxyCapabilityManager({
     filePath: config.modelProxyCapabilitiesPath,
     priceTable: modelProxyPriceTable,
+    usagePersistDelayMs: 250,
+    upstreamPolicy: modelProxyUpstreamPolicy,
   })
   const modelProxyAudit = new JsonlModelProxyAuditLog(config.modelProxyAuditPath)
   let modelProxy: HostModelProxy | undefined
@@ -717,9 +536,11 @@ async function main(): Promise<void> {
       if (activeSession !== undefined) {
         return { active: true, detail: `active session ${activeSession.id} for agent ${activeSession.agentId}` }
       }
-      const activeTask = (await store.tasks.listAll()).find(task =>
-        task.topicId === input.topicId
-        && (task.status === 'queued' || task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running'))
+      const activeTask = store.tasks.listActiveByTopic !== undefined
+        ? (await store.tasks.listActiveByTopic(input.topicId))[0]
+        : (await store.tasks.listAll()).find(task =>
+            task.topicId === input.topicId
+            && (task.status === 'queued' || task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running'))
       if (activeTask !== undefined) return { active: true, detail: `active task ${activeTask.id}` }
     }
     return { active: false }
@@ -778,13 +599,10 @@ async function main(): Promise<void> {
   })
   if (config.workerEnabled) {
     try {
-      const credential = await readOpenCodeCredential(join(expandHome(config.opencodePasswordFile)))
+      // Task workers can execute pure sandbox tasks without any host OpenCode
+      // credential. Resolve host credentials lazily only when a task or health
+      // probe actually targets host:opencode-default.
       await mkdir(workspacePath, { recursive: true, mode: 0o700 })
-      agent = new OpenCodeAgentAdapter({
-        baseUrl: config.opencodeUrl,
-        username: config.opencodeUsername,
-        credential,
-      })
       worker = new TaskWorker({
         deps: {
           clock,
@@ -862,6 +680,14 @@ async function main(): Promise<void> {
         ...(config.model === undefined ? {} : { model: config.model }),
       })
       worker.start()
+      process.stdout.write(`she-control-plane worker enabled -> ${config.opencodeUrl}\n`)
+    } catch (error) {
+      workerDisabledError = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`she-control-plane task worker disabled: ${workerDisabledError}\n`)
+    }
+    // Mailbox delivery is independent of host OpenCode credentials and of the
+    // task worker's startup state.
+    try {
       communicationWorker = new CommunicationDeliveryWorker({
         communications: store.communications,
         sessions: store.agentSessions,
@@ -903,10 +729,9 @@ async function main(): Promise<void> {
         pollIntervalMs: config.workerPollIntervalMs,
       })
       communicationWorker.start()
-      process.stdout.write(`she-control-plane worker enabled -> ${config.opencodeUrl}\n`)
     } catch (error) {
-      workerDisabledError = error instanceof Error ? error.message : String(error)
-      process.stderr.write(`she-control-plane worker disabled: ${workerDisabledError}\n`)
+      const detail = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`she-control-plane communication worker disabled: ${detail}\n`)
     }
   } else {
     process.stdout.write('she-control-plane worker disabled (SHE_WORKER_ENABLED != 1)\n')
@@ -918,16 +743,27 @@ async function main(): Promise<void> {
     updatedAt: Date.now(),
   }
   const agentStatus = async (): Promise<AgentRuntimeStatus> => {
-    const health = agent === undefined
-      ? {
+    let health: import('@she/protocol').AgentHealth
+    if (!config.workerEnabled) {
+      health = {
+        adapterId: 'opencode',
+        ok: false,
+        detail: workerDisabledError ?? 'worker disabled (SHE_WORKER_ENABLED != 1)',
+        checkedAt: Date.now(),
+      }
+    } else {
+      try {
+        const resolved = await agentRuntime.resolve(HOST_OPENCODE_AGENT_ID)
+        health = await resolved.agent.health()
+      } catch (error) {
+        health = {
           adapterId: 'opencode',
           ok: false,
-          detail: config.workerEnabled
-            ? (workerDisabledError ?? 'OpenCode adapter is not configured')
-            : 'worker disabled (SHE_WORKER_ENABLED != 1)',
+          detail: workerDisabledError ?? (error instanceof Error ? error.message : String(error)),
           checkedAt: Date.now(),
         }
-      : await agent.health()
+      }
+    }
     return {
       configured: config.workerEnabled,
       adapterId: 'opencode',
@@ -961,6 +797,10 @@ async function main(): Promise<void> {
       return { kind: 'user', id: principal.id, channel: 'api' }
     },
   })
+  const groupBackupRecovery = await groupBackupRuntime.recover()
+  if (groupBackupRecovery.backups > 0 || groupBackupRecovery.restores > 0) {
+    process.stdout.write(`she-control-plane recovered interrupted group work: backups=${groupBackupRecovery.backups} restores=${groupBackupRecovery.restores}\n`)
+  }
   const topicQuery = new TopicQueryService({
     topics: store.topics,
     tasks: store.tasks,
@@ -1460,6 +1300,24 @@ async function main(): Promise<void> {
       return await agentModeViewForCommand(command)
     },
   }
+  const userConcurrencyQuotaFor = (
+    route: { readonly access?: import('./gateway-principal-resolver.js').GatewayAccessContext },
+  ): { readonly conversationKeyPrefix: string; readonly maxConcurrentTasks: number } | undefined => {
+    const access = route.access
+    if (access?.kind !== 'user' || access.grantId === undefined || access.maxConcurrentTasks === undefined) return undefined
+    return {
+      conversationKeyPrefix: [
+        'connector',
+        encodeURIComponent(access.connectorId),
+        'user',
+        encodeURIComponent(access.principalId),
+        'conversation',
+        '',
+      ].join(':'),
+      maxConcurrentTasks: access.maxConcurrentTasks,
+    }
+  }
+
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -1645,6 +1503,7 @@ async function main(): Promise<void> {
       })
     },
     submitMessage: async (message, route) => {
+      const userQuota = userConcurrencyQuotaFor(route)
       const submitted = await taskSubmission.submit({
         conversationKey: route.conversationKey ?? message.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
@@ -1654,7 +1513,10 @@ async function main(): Promise<void> {
         sessionMode: 'reuse',
         ...(message.attachments === undefined || message.attachments.length === 0 ? {} : { attachments: message.attachments }),
         ...(message.idempotencyKey === undefined ? {} : { idempotencyKey: message.idempotencyKey }),
-      }, route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset })
+      }, {
+        ...(route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset }),
+        ...(userQuota === undefined ? {} : { userConcurrencyQuota: userQuota }),
+      })
       if (route.agentId !== undefined && route.agentId.trim() !== '' && (!('access' in route) || route.access?.kind !== 'user')) {
         await conversationRouteService.remember({
           ...(message.connectorId === undefined || message.connectorId.trim() === ''
@@ -1674,6 +1536,7 @@ async function main(): Promise<void> {
       }
     },
     submitCommand: async (command, route, request) => {
+      const userQuota = userConcurrencyQuotaFor(route)
       const submitted = await taskSubmission.submit({
         conversationKey: route.conversationKey ?? command.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
@@ -1683,7 +1546,10 @@ async function main(): Promise<void> {
         sessionMode: 'reuse',
         ...(command.attachments === undefined || command.attachments.length === 0 ? {} : { attachments: command.attachments }),
         ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
-      }, route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset })
+      }, {
+        ...(route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset }),
+        ...(userQuota === undefined ? {} : { userConcurrencyQuota: userQuota }),
+      })
       return {
         taskId: submitted.task.taskId,
         topicId: submitted.topicId,
@@ -1845,11 +1711,13 @@ async function main(): Promise<void> {
     listAgentTasks: async (agentId: string, query: { readonly limit?: number; readonly offset?: number }) => {
       const limit = query.limit ?? 200
       const offset = query.offset ?? 0
-      return (await store.tasks.listAll())
-        .filter(task => task.agentId === agentId)
-        .sort((left, right) => right.createdAt - left.createdAt || right.seq - left.seq)
-        .slice(offset, offset + limit)
-        .map(topicTaskView)
+      const tasks = store.tasks.listByAgent !== undefined
+        ? await store.tasks.listByAgent(agentId, { limit, offset })
+        : (await store.tasks.listAll())
+            .filter(task => task.agentId === agentId)
+            .sort((left, right) => right.createdAt - left.createdAt || right.seq - left.seq)
+            .slice(offset, offset + limit)
+      return tasks.map(topicTaskView)
     },
     listTasks: (query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }) => taskLifecycle.list(query),
     getTask: (taskId: string) => taskLifecycle.get(taskId),
@@ -2101,30 +1969,44 @@ async function main(): Promise<void> {
       if (authority !== undefined && !authority.allowed) {
         throw new ApprovalError('forbidden', `approval decision denied (${authority.code}): ${authority.reason}`)
       }
+      let consumedGrantId: string | undefined
       if (authority?.allowed === true && authority.grant !== undefined) {
-        // Charge before committing the decision. A rare later conflict may
-        // consume one use, which is safer than allowing unlimited retries past
-        // maxUses. usedApprovalIds keeps successful retries idempotent.
+        // Reserve before committing the decision, then release on any later
+        // failure. usedApprovalIds keeps successful retries idempotent.
         await approvalDecisionAuthorizer.consumeGrantUse(authority.grant, approvalId)
+        consumedGrantId = authority.grant.grantId
       }
-      if (record.request.kind === 'task_execution') {
-        const result = await taskProposalApprovalService.resolveExecution(approvalId, {
+      try {
+        if (record.request.kind === 'task_execution') {
+          const result = await taskProposalApprovalService.resolveExecution(approvalId, {
+            decision: input.decision,
+            resolvedBy: principal,
+            ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
+            ...(input.reason === undefined ? {} : { reason: input.reason }),
+          })
+          return approvalRecordToView(result.approval)
+        }
+        const result = await approvalService.resolveWithReply(approvalId, {
           decision: input.decision,
           resolvedBy: principal,
           ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
-        })
-        return approvalRecordToView(result.approval)
+          expectedSubjectVersion: record.request.subject.version,
+          ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
+        }, replyPermission)
+        return approvalRecordToView(result.record)
+      } catch (error) {
+        if (consumedGrantId !== undefined) {
+          // Only release a reservation that did not result in a committed
+          // approval. If a concurrent request won the decision, its use of the
+          // shared approvalId must remain charged.
+          const latest = await approvalService.get(approvalId).catch(() => undefined)
+          if (latest === undefined || latest.status === 'pending' || latest.status === 'expired' || latest.status === 'cancelled') {
+            await approvalDecisionAuthorizer.releaseGrantUse(consumedGrantId, approvalId).catch(() => undefined)
+          }
+        }
+        throw error
       }
-      const result = await approvalService.resolveWithReply(approvalId, {
-        decision: input.decision,
-        resolvedBy: principal,
-        ...(input.optionId === undefined ? {} : { optionId: input.optionId }),
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-        expectedSubjectVersion: record.request.subject.version,
-        ...(record.request.subject.digest === undefined ? {} : { expectedSubjectDigest: record.request.subject.digest }),
-      }, replyPermission)
-      return approvalRecordToView(result.record)
     },
     cancelApproval: async (approvalId: string, input: import('@she/protocol').CancelApprovalApiRequest, principal: import('@she/approval').ApprovalPrincipal) => {
       const record = await approvalService.get(approvalId)
@@ -2135,22 +2017,34 @@ async function main(): Promise<void> {
       if (authority !== undefined && !authority.allowed) {
         throw new ApprovalError('forbidden', `approval cancellation denied (${authority.code}): ${authority.reason}`)
       }
+      let consumedGrantId: string | undefined
       if (authority?.allowed === true && authority.grant !== undefined) {
         await approvalDecisionAuthorizer.consumeGrantUse(authority.grant, approvalId)
+        consumedGrantId = authority.grant.grantId
       }
-      if (record.request.kind === 'task_execution') {
-        const result = await taskProposalApprovalService.cancelExecution(
-          approvalId,
-          principal,
-          input.reason,
-        )
-        return approvalRecordToView(result.approval)
+      try {
+        if (record.request.kind === 'task_execution') {
+          const result = await taskProposalApprovalService.cancelExecution(
+            approvalId,
+            principal,
+            input.reason,
+          )
+          return approvalRecordToView(result.approval)
+        }
+        const result = await approvalService.rejectWithReply(approvalId, {
+          by: principal,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        }, replyPermission)
+        return approvalRecordToView(result.record)
+      } catch (error) {
+        if (consumedGrantId !== undefined) {
+          const latest = await approvalService.get(approvalId).catch(() => undefined)
+          if (latest === undefined || latest.status === 'pending' || latest.status === 'expired' || latest.status === 'cancelled') {
+            await approvalDecisionAuthorizer.releaseGrantUse(consumedGrantId, approvalId).catch(() => undefined)
+          }
+        }
+        throw error
       }
-      const result = await approvalService.rejectWithReply(approvalId, {
-        by: principal,
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-      }, replyPermission)
-      return approvalRecordToView(result.record)
     },
   }
   const agentGroupHandlers = {
@@ -2174,10 +2068,12 @@ async function main(): Promise<void> {
       if (group?.kind === 'team' && await teamLeadGrantService.coordinatorAgentId(groupId) === agentId) {
         // Reject before mutation when an active delegated tree still depends
         // on the outgoing Coordinator.
-        const activeChild = (await store.tasks.listAll()).find(task =>
-          task.teamGroupId === groupId
-          && task.parentTaskId !== undefined
-          && (task.status === 'queued' || task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running'))
+        const activeChild = store.tasks.findActiveByTeamGroup !== undefined
+          ? await store.tasks.findActiveByTeamGroup(groupId, { parentOnly: true })
+          : (await store.tasks.listAll()).find(task =>
+              task.teamGroupId === groupId
+              && task.parentTaskId !== undefined
+              && (task.status === 'queued' || task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running'))
         if (activeChild !== undefined) {
           throw new TopicManagementError(
             'conflict',
@@ -2212,6 +2108,11 @@ async function main(): Promise<void> {
     runScheduleNow: (scheduleId: string): Promise<ScheduleDetailView> => scheduleService.runNow(scheduleId),
     listScheduleRuns: (scheduleId: string): Promise<readonly ScheduleRunView[]> => scheduleService.listRuns(scheduleId),
   }
+  const eventAccess = createEventStreamAccess({
+    topics: store.topics,
+    entryRoutes: store.conversationEntryRoutes,
+    routes: conversationRouteService,
+  })
   const server = new ControlPlaneServer({
     teamLeadGrants: {
       list: query => teamLeadGrantService.list(query),
@@ -2237,6 +2138,11 @@ async function main(): Promise<void> {
     socketPath: config.socketPath,
     ...(await readOptionalToken(join(expandHome(config.tokenFile))).then(token => token === undefined ? {} : { token })),
     serverVersion: config.serverVersion,
+    eventStreamDefaultTail: 'latest',
+    scopedTokens: () => loadScopedConnectorTokens(config.connectorTokensPath),
+    eventScopeFor: eventAccess.eventScopeFor,
+    eventTopicAuthorization: eventAccess.eventTopicAuthorization,
+    eventScopeMetadata: eventAccess.eventScopeMetadata,
     handlers: service,
     topics: topicHandlers,
     secretaryRoutes: {
@@ -2340,16 +2246,12 @@ async function main(): Promise<void> {
     },
     storeIntegrity: () => store.integrityReport(),
     storeStats: () => store.transactionStats(),
-    backupStore: async () => {
-      const backupDir = join(dirname(config.databasePath), 'backups')
-      const result = await store.backupTo(join(backupDir, `she-${new Date().toISOString().replace(/[:.]/g, '-')}.db`))
-      await pruneBackups(backupDir, config.backupRetention)
-      return result
-    },
+    backupStore: () => createFullStateBackup({ config, store, approvalStore, groupBackupRuntime, credentialStore }),
     modelCredentials: async () => await credentialStore.list(),
     modelProxyStatus,
     modelProxyCapabilities: () => modelProxyCapabilities.list(),
-    issueModelProxyCapability: (input) => {
+    issueModelProxyCapability: async (input) => {
+      await assertModelProxyUpstreamResolvable(input.upstreamBaseUrl, modelProxyUpstreamPolicy)
       const issued = modelProxyCapabilities.issue(input)
       return { capability: issued.capability, token: issued.token }
     },
@@ -2359,16 +2261,33 @@ async function main(): Promise<void> {
       const issued = modelProxyCapabilities.rotate(capabilityId)
       return { capability: issued.capability, token: issued.token }
     },
-    rebindModelProxyCapability: (capabilityId, input) => {
+    rebindModelProxyCapability: async (capabilityId, input) => {
       if (modelProxyCapabilities.get(capabilityId) === undefined) return undefined
+      await assertModelProxyUpstreamResolvable(input.upstreamBaseUrl, modelProxyUpstreamPolicy)
       return modelProxyCapabilities.rebind(capabilityId, input)
     },
   })
-  if (config.approvalPrincipalId === undefined && approvalActorSecret === undefined) {
-    process.stderr.write('she-control-plane approval actions disabled: set SHE_APPROVAL_PRINCIPAL_ID or SHE_APPROVAL_ACTOR_SECRET_FILE\n')
-  } else if (approvalActorSecret !== undefined) {
-    process.stdout.write('she-control-plane signed connector approval actors enabled\n')
+  const sweepEventRetention = async (): Promise<void> => {
+    try {
+      if (store.events.pruneOlderThan !== undefined) {
+        await store.events.pruneOlderThan(clock.now() - config.eventRetentionMs)
+      }
+      if (config.eventMaxCount > 0) {
+        const bounds = await store.events.bounds()
+        if (bounds.count > config.eventMaxCount && bounds.newestSequence !== null) {
+          // Keep the newest N observations. Sequence gaps are harmless: this
+          // remains a lower bound on the retained window.
+          const cutoff = Math.max(1, bounds.newestSequence - config.eventMaxCount + 1)
+          await store.events.pruneBefore(cutoff)
+        }
+      }
+    } catch (error) {
+      process.stderr.write(`she-control-plane event retention sweep failed: ${error instanceof Error ? error.message : String(error)}\n`)
+    }
   }
+  await sweepEventRetention()
+  const eventRetentionTimer = setInterval(() => { void sweepEventRetention() }, config.eventRetentionSweepMs)
+  eventRetentionTimer.unref()
   await server.start()
   if (config.approvalExpiryPollMs > 0) {
     approvalExpiryWorker.start()
@@ -2396,19 +2315,38 @@ async function main(): Promise<void> {
 
   const shutdown = async (signal: string) => {
     process.stdout.write(`she-control-plane shutting down (${signal})\n`)
-    approvalExpiryWorker.stop()
-    if (materializationReconcileTimer !== undefined) clearInterval(materializationReconcileTimer)
-    await scheduler?.stop()
-    await communicationWorker?.stop()
-    await deferredCommunicationWorker.stop()
-    await worker?.stop()
-    await workerDataLifecycle.stop()
-    await modelProxy?.close()
-    groupBackupRuntime.close()
-    await server.close()
-    approvalStore.close()
-    store.close()
-    process.exit(0)
+    const timeoutMs = Number.isInteger(config.shutdownTimeoutMs) && config.shutdownTimeoutMs > 0
+      ? config.shutdownTimeoutMs
+      : 30_000
+    const forceExit = setTimeout(() => {
+      process.stderr.write(`she-control-plane shutdown exceeded ${String(timeoutMs)}ms; forcing exit\n`)
+      process.exit(1)
+    }, timeoutMs)
+    forceExit.unref()
+    try {
+      approvalExpiryWorker.stop()
+      clearInterval(eventRetentionTimer)
+      if (materializationReconcileTimer !== undefined) clearInterval(materializationReconcileTimer)
+      await scheduler?.stop()
+      await Promise.allSettled([
+        communicationWorker?.stop(),
+        deferredCommunicationWorker.stop(),
+        worker?.stop(),
+      ])
+      await workerDataLifecycle.stop()
+      await modelProxy?.close()
+      modelProxyCapabilities.flush()
+      groupBackupRuntime.close()
+      await server.close()
+      approvalStore.close()
+      store.close()
+      clearTimeout(forceExit)
+      process.exit(0)
+    } catch (error) {
+      process.stderr.write(`she-control-plane shutdown error: ${error instanceof Error ? error.message : String(error)}\n`)
+      clearTimeout(forceExit)
+      process.exit(1)
+    }
   }
   process.once('SIGINT', () => void shutdown('SIGINT'))
   process.once('SIGTERM', () => void shutdown('SIGTERM'))

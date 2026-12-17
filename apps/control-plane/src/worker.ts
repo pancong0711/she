@@ -29,6 +29,8 @@ export interface TaskWorkerOptions {
   readonly promptContextForTask?: import('@she/control').TaskRunnerDeps['promptContextForTask']
   /** Structured permission event handler owned by control-plane approval wiring. */
   readonly onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest']
+  /** Bound graceful-stop waiting time; the caller still owns process exit. */
+  readonly stopTimeoutMs?: number
 }
 
 export class TaskWorker {
@@ -37,6 +39,7 @@ export class TaskWorker {
   private readonly concurrency: number
   private readonly activeTaskIds = new Set<string>()
   private loopPromises: Promise<void>[] = []
+  private topicCursor = 0
   private state: GatewayWorkerHealth['state'] = 'idle'
   private lastTaskId: string | undefined
   private lastError: string | undefined
@@ -74,10 +77,20 @@ export class TaskWorker {
   }
 
   async stop(): Promise<void> {
+    // Abort the loops and in-flight prompts first; waiting for a 30-minute
+    // prompt before cancelling it would make upgrades and shutdowns hang.
     this.controller.abort()
-    await Promise.all(this.loopPromises.map(promise => promise.catch(() => undefined)))
+    this.options.cancellations?.cancelAll('worker stopping')
+    const loops = this.loopPromises
     this.loopPromises = []
-    this.options.cancellations?.cancelAll()
+    const timeoutMs = this.options.stopTimeoutMs ?? 10_000
+    await Promise.race([
+      Promise.all(loops.map(promise => promise.catch(() => undefined))),
+      new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, timeoutMs)
+        timer.unref()
+      }),
+    ])
     this.activeTaskIds.clear()
     this.state = 'stopped'
     this.updatedAt = Date.now()
@@ -98,9 +111,14 @@ export class TaskWorker {
     while (!this.controller.signal.aborted) {
       let worked = false
       try {
-        const topics = await this.options.deps.topics.listAll()
-        for (const topic of topics) {
+        const topics = this.options.deps.topics.listActive !== undefined
+          ? await this.options.deps.topics.listActive()
+          : (await this.options.deps.topics.listAll()).filter(topic => topic.status === 'active')
+        const start = topics.length === 0 ? 0 : this.topicCursor % topics.length
+        for (let offset = 0; offset < topics.length; offset += 1) {
           if (this.controller.signal.aborted) break
+          const topicIndex = (start + offset) % topics.length
+          const topic = topics[topicIndex]!
           if (topic.status !== 'active') continue
           const result = await this.runner.runNext({
             topicId: topic.id,
@@ -118,6 +136,7 @@ export class TaskWorker {
           })
           if (result !== undefined) {
             worked = true
+            this.topicCursor = topics.length === 0 ? 0 : (topicIndex + 1) % topics.length
             this.options.cancellations?.finish(result.task.id)
             this.activeTaskIds.delete(result.task.id)
             this.lastTaskId = result.task.id

@@ -1,5 +1,6 @@
 /** HTTP/JSON-over-Unix-socket gateway.v1 server for the SHE control plane. */
 
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { chmod, mkdir, readFile, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -78,7 +79,7 @@ import {
   makeCapabilitySet,
   sheError,
 } from '@she/protocol'
-import { ControlPlaneHttpError, asSheError, domainErrorToHttp as topicHandlerError } from './http/errors.js'
+import { ControlPlaneHttpError, domainErrorToHttp } from './http/errors.js'
 import { jsonWrite, resultErr, resultOk } from './http/respond.js'
 import { handleAdminRoutes } from './routes/admin.js'
 import { handleAgentRoutes } from './routes/agents.js'
@@ -168,6 +169,30 @@ export interface ScheduleManagementHandlers {
 
 export type GatewayEventMapper = (stored: StoredEvent<SheDomainEvent>) => GatewayServerEvent | undefined
 
+/** Hashed connector-scoped bearer token registered by the local companion. */
+export interface ControlPlaneScopedToken {
+  readonly tokenHash: string
+  readonly connectorId: string
+  readonly principalId?: string
+}
+
+export interface ControlPlaneAuthContext {
+  readonly kind: 'owner' | 'connector'
+  readonly connectorId?: string
+  readonly principalId?: string
+}
+
+export interface EventStreamScope {
+  readonly topicIds?: ReadonlySet<string>
+  readonly taskIds?: ReadonlySet<string>
+  /** Omit user-authored text while keeping task ids/status available. */
+  readonly redactUserMessageText?: boolean
+}
+
+interface EventStreamSubscriber {
+  deliver(item: StoredEvent<SheDomainEvent>): Promise<void> | void
+}
+
 export interface ControlPlaneServerOptions {
   readonly socketPath: string
   readonly token?: string
@@ -196,6 +221,32 @@ export interface ControlPlaneServerOptions {
   readonly userAgentGrants?: UserAgentGrantRouteHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
+  /** Default `/v1/events` behavior when neither cursor nor tail is present. */
+  readonly eventStreamDefaultTail?: 'latest' | 'earliest'
+  /** Optional hashed connector tokens, reloaded on demand for rotation. */
+  readonly scopedTokens?: () => Promise<readonly ControlPlaneScopedToken[]> | readonly ControlPlaneScopedToken[]
+  /** Derive an event subscription scope from the authenticated principal. */
+  readonly eventScopeFor?: (
+    auth: ControlPlaneAuthContext,
+    url: URL,
+    request: IncomingMessage,
+  ) => Promise<EventStreamScope | undefined> | EventStreamScope | undefined
+  /** Optional scope metadata stamped onto delivered task/approval events. */
+  readonly eventScopeMetadata?: (
+    auth: ControlPlaneAuthContext,
+    topicId: string | undefined,
+  ) => Promise<{ readonly connectorId?: string; readonly principalId?: string; readonly conversationKey?: string } | undefined>
+    | { readonly connectorId?: string; readonly principalId?: string; readonly conversationKey?: string }
+    | undefined
+  /**
+   * Dynamic per-event topic authorization. Unlike a connection-time topic id
+   * snapshot, this covers topics/routes created while the stream is open.
+   */
+  readonly eventTopicAuthorization?: (
+    auth: ControlPlaneAuthContext,
+    topicId: string | undefined,
+    taskId: string | undefined,
+  ) => Promise<boolean> | boolean
   readonly eventPollIntervalMs?: number
   readonly heartbeatIntervalMs?: number
   readonly eventBatchSize?: number
@@ -226,6 +277,66 @@ function wait(ms: number): Promise<void> {
     const timer = setTimeout(resolve, ms)
     timer.unref()
   })
+}
+
+function timingSafeEqualText(left: string, right: string): boolean {
+  const leftBuffer = Buffer.from(left, 'utf8')
+  const rightBuffer = Buffer.from(right, 'utf8')
+  return leftBuffer.byteLength === rightBuffer.byteLength && timingSafeEqual(leftBuffer, rightBuffer)
+}
+
+function cursorSequence(cursor: string | null): number | null {
+  if (cursor === null) return null
+  const match = /^evt:([1-9][0-9]*)$/.exec(cursor)
+  if (match === null) return null
+  const sequence = Number(match[1])
+  return Number.isSafeInteger(sequence) ? sequence : null
+}
+
+function isConnectorGatewayEndpoint(method: string | undefined, pathname: string): boolean {
+  if (method === 'GET' && pathname === '/v1/events') return true
+  if (method === 'GET' && (pathname === '/v1/health' || pathname === '/v1/snapshot')) return true
+  if (method === 'POST' && ['/v1/hello', '/v1/messages', '/v1/commands', '/v1/interactions'].includes(pathname)) return true
+  return false
+}
+
+function eventTopicId(event: GatewayServerEvent): string | undefined {
+  return event.type === 'task' || event.type === 'approval' ? event.event.topicId : undefined
+}
+
+function eventTaskId(event: GatewayServerEvent): string | undefined {
+  return event.type === 'task' || event.type === 'approval' ? event.event.taskId : undefined
+}
+
+function eventMatchesScope(event: GatewayServerEvent, scope: EventStreamScope | undefined): boolean {
+  if (scope === undefined) return true
+  if (event.type !== 'task' && event.type !== 'approval') return false
+  const topicId = event.event.topicId
+  const taskId = event.event.taskId
+  if (scope.topicIds !== undefined && (topicId === undefined || !scope.topicIds.has(topicId))) return false
+  if (scope.taskIds !== undefined && (taskId === undefined || !scope.taskIds.has(taskId))) return false
+  return true
+}
+
+function applyEventScopeMetadata(
+  event: GatewayServerEvent,
+  metadata: { readonly connectorId?: string; readonly principalId?: string; readonly conversationKey?: string },
+): GatewayServerEvent {
+  if (event.type === 'task') {
+    return { ...event, event: { ...event.event, ...metadata } }
+  }
+  if (event.type === 'approval') {
+    return { ...event, event: { ...event.event, ...metadata } }
+  }
+  return event
+}
+
+function eventForScope(event: GatewayServerEvent, scope: EventStreamScope | undefined): GatewayServerEvent {
+  if (scope?.redactUserMessageText !== true) return event
+  if (event.type === 'task' && event.event.type === 'user.message') {
+    return { ...event, event: { ...event.event, text: '' } }
+  }
+  return event
 }
 
 /**
@@ -516,6 +627,11 @@ export class ControlPlaneServer {
   private readonly userAgentGrants: UserAgentGrantRouteHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
+  private readonly eventStreamDefaultTail: 'latest' | 'earliest'
+  private readonly scopedTokens: (() => Promise<readonly ControlPlaneScopedToken[]> | readonly ControlPlaneScopedToken[]) | undefined
+  private readonly eventScopeFor: ControlPlaneServerOptions['eventScopeFor']
+  private readonly eventTopicAuthorization: ControlPlaneServerOptions['eventTopicAuthorization']
+  private readonly eventScopeMetadata: ControlPlaneServerOptions['eventScopeMetadata']
   private readonly eventPollIntervalMs: number
   private readonly heartbeatIntervalMs: number
   private readonly eventBatchSize: number
@@ -539,6 +655,10 @@ export class ControlPlaneServer {
   private readonly rebindModelProxyCapability: ((capabilityId: string, input: RebindModelProxyCapabilityRequest) => ModelProxyCapabilityView | undefined | Promise<ModelProxyCapabilityView | undefined>) | undefined
   private httpServer: Server | undefined
   private readonly streams = new Set<ServerResponse>()
+  private readonly eventSubscribers = new Set<EventStreamSubscriber>()
+  private eventPollTimer: NodeJS.Timeout | undefined
+  private eventBroadcastCursor: string | null = null
+  private eventBroadcastPolling = false
 
   constructor(options: ControlPlaneServerOptions) {
     if (options.socketPath.trim() === '') throw new Error('socketPath must not be empty')
@@ -569,6 +689,11 @@ export class ControlPlaneServer {
     this.userAgentGrants = options.userAgentGrants
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
+    this.eventStreamDefaultTail = options.eventStreamDefaultTail ?? 'earliest'
+    this.scopedTokens = options.scopedTokens
+    this.eventScopeFor = options.eventScopeFor
+    this.eventTopicAuthorization = options.eventTopicAuthorization
+    this.eventScopeMetadata = options.eventScopeMetadata
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000
     this.eventBatchSize = options.eventBatchSize ?? 100
@@ -623,11 +748,16 @@ export class ControlPlaneServer {
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     try {
-      if (!this.authorized(request)) {
+      const auth = await this.authenticate(request)
+      if (auth === undefined) {
         jsonWrite(response, 401, resultErr(sheError('unauthorized', 'missing or invalid bearer token')))
         return
       }
       const url = new URL(request.url ?? '/', 'http://localhost')
+      if (auth.kind === 'connector' && !isConnectorGatewayEndpoint(request.method, url.pathname)) {
+        jsonWrite(response, 403, resultErr(sheError('forbidden', 'connector token is limited to gateway endpoints')))
+        return
+      }
       if (request.method === 'GET' && url.pathname === '/v1/health') {
         const worker = this.workerStatus === undefined ? undefined : await this.workerStatus()
         const scheduler = this.schedulerStatus === undefined ? undefined : await this.schedulerStatus()
@@ -644,11 +774,27 @@ export class ControlPlaneServer {
         jsonWrite(response, 200, health)
         return
       }
+      let cachedBody: Promise<unknown> | undefined
+      const readJson = (): Promise<unknown> => (cachedBody ??= this.readJson(request))
+      if (auth.kind === 'connector'
+        && request.method === 'POST'
+        && (url.pathname === '/v1/commands' || url.pathname === '/v1/messages')) {
+        const body = await readJson()
+        const record = typeof body === 'object' && body !== null ? body as Record<string, unknown> : {}
+        const payload = url.pathname === '/v1/commands' ? record.command : record.message
+        const supplied = typeof payload === 'object' && payload !== null
+          ? (payload as { readonly connectorId?: unknown }).connectorId
+          : undefined
+        if (supplied !== auth.connectorId) {
+          jsonWrite(response, 403, resultErr(sheError('forbidden', 'connector token cannot act for another connector')))
+          return
+        }
+      }
       const routeContext = {
         request,
         response,
         url,
-        readJson: () => this.readJson(request),
+        readJson,
       }
       if (await handleTopicRoutes(routeContext, this.topics)) return
       if (await handleGroupBackupRoutes(routeContext, this.groupBackups)) return
@@ -695,43 +841,95 @@ export class ControlPlaneServer {
         ...(this.rotateModelProxyCapability === undefined ? {} : { rotateModelProxyCapability: this.rotateModelProxyCapability }),
         ...(this.rebindModelProxyCapability === undefined ? {} : { rebindModelProxyCapability: this.rebindModelProxyCapability }),
       })) return
+      if (auth.kind === 'connector' && request.method === 'GET' && url.pathname === '/v1/snapshot') {
+        const snapshot = await this.handlers.snapshot()
+        const allowedTasks: GatewaySnapshot['tasks'][number][] = []
+        for (const task of snapshot.tasks) {
+          const allowed = this.eventTopicAuthorization === undefined
+            ? false
+            : await this.eventTopicAuthorization(auth, task.topicId, task.taskId)
+          if (allowed) allowedTasks.push(task)
+        }
+        jsonWrite(response, 200, resultOk({ ...snapshot, tasks: allowedTasks }))
+        return
+      }
       if (await handleGatewayRoutes(routeContext, this.handlers, {
         serverVersion: this.serverVersion,
         capabilities: this.capabilities,
       })) return
 
       if (request.method === 'GET' && url.pathname === '/v1/events') {
-        await this.handleEvents(url, request, response)
+        await this.handleEvents(url, request, response, auth)
         return
       }
       jsonWrite(response, 404, resultErr(sheError('not_found', `unknown endpoint: ${request.method ?? '?'} ${url.pathname}`)))
     } catch (error) {
-      if (!response.headersSent) jsonWrite(response, 500, resultErr(asSheError(error)))
-      else response.destroy()
+      if (!response.headersSent) {
+        const mapped = domainErrorToHttp(error)
+        jsonWrite(response, mapped.status, resultErr(mapped.error))
+      } else {
+        response.destroy()
+      }
     }
   }
 
-  private async handleEvents(url: URL, request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const cursor = url.searchParams.get('cursor')
-    if (cursor !== null) {
-      let sequence: number
+  private async handleEvents(
+    url: URL,
+    request: IncomingMessage,
+    response: ServerResponse,
+    auth: ControlPlaneAuthContext,
+  ): Promise<void> {
+    const requestedCursor = url.searchParams.get('cursor')
+    let sequence: number | undefined
+    if (requestedCursor !== null) {
       try {
-        sequence = Number(/^evt:([1-9][0-9]*)$/.exec(cursor)?.[1])
+        sequence = Number(/^evt:([1-9][0-9]*)$/.exec(requestedCursor)?.[1])
       } catch {
-        sequence = NaN
+        sequence = undefined
       }
       if (!Number.isSafeInteger(sequence)) {
-        jsonWrite(response, 400, resultErr(sheError('invalid_request', `invalid cursor: ${cursor}`)))
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', `invalid cursor: ${requestedCursor}`)))
         return
       }
       const bounds = await this.eventStore.bounds()
-      if (bounds.oldestSequence !== null && sequence < bounds.oldestSequence - 1) {
+      if (bounds.oldestSequence !== null && sequence! < bounds.oldestSequence - 1) {
         jsonWrite(response, 409, resultErr(sheError('cursor_expired', 'event cursor is older than the replay window', {
           retryable: false,
-          details: { cursor, oldestSequence: bounds.oldestSequence, newestSequence: bounds.newestSequence },
+          details: { cursor: requestedCursor, oldestSequence: bounds.oldestSequence, newestSequence: bounds.newestSequence },
         })))
         return
       }
+    }
+
+    const tail = url.searchParams.get('tail')?.trim().toLowerCase()
+    let currentCursor = requestedCursor
+    if (currentCursor === null) {
+      const latest = tail === 'latest' || (tail === undefined && this.eventStreamDefaultTail === 'latest')
+      if (latest) {
+        const bounds = await this.eventStore.bounds()
+        currentCursor = bounds.newestSequence === null ? null : `evt:${String(bounds.newestSequence)}`
+      }
+    }
+
+    let scope: EventStreamScope | undefined
+    if (this.eventScopeFor !== undefined) {
+      scope = await this.eventScopeFor(auth, url, request)
+    } else {
+      const topicIds = url.searchParams.getAll('topicId').map(value => value.trim()).filter(Boolean)
+      const taskIds = url.searchParams.getAll('taskId').map(value => value.trim()).filter(Boolean)
+      if (topicIds.length > 0 || taskIds.length > 0) {
+        scope = {
+          ...(topicIds.length === 0 ? {} : { topicIds: new Set(topicIds) }),
+          ...(taskIds.length === 0 ? {} : { taskIds: new Set(taskIds) }),
+        }
+      } else if (auth.kind === 'connector') {
+        // Fail closed: a scoped connector token must never receive the global
+        // stream when the host has not configured a scope resolver.
+        scope = { topicIds: new Set(), redactUserMessageText: true }
+      }
+    }
+    if (auth.kind === 'connector' && scope === undefined) {
+      scope = { topicIds: new Set(), redactUserMessageText: true }
     }
 
     response.writeHead(200, {
@@ -741,39 +939,146 @@ export class ControlPlaneServer {
     })
     this.streams.add(response)
     let closed = false
-    request.on('close', () => {
+    let resolveClosed!: () => void
+    const closedPromise = new Promise<void>(resolve => { resolveClosed = resolve })
+    const sentSequences = new Set<number>()
+    let lastSentSequence = cursorSequence(currentCursor) ?? 0
+    let replaying = true
+    const pending = new Map<number, StoredEvent<SheDomainEvent>>()
+    let deliveryTail: Promise<void> = Promise.resolve()
+    const writeItem = async (item: StoredEvent<SheDomainEvent>): Promise<void> => {
+      if (closed || sentSequences.has(item.sequence)) return
+      sentSequences.add(item.sequence)
+      lastSentSequence = Math.max(lastSentSequence, item.sequence)
+      const mapped = this.eventMapper(item)
+      if (mapped === undefined || !eventMatchesScope(mapped, scope)) return
+      if (this.eventTopicAuthorization !== undefined) {
+        const allowed = await this.eventTopicAuthorization(auth, eventTopicId(mapped), eventTaskId(mapped))
+        if (!allowed || closed) return
+      }
+      let scoped = eventForScope(mapped, scope)
+      if (this.eventScopeMetadata !== undefined && (scoped.type === 'task' || scoped.type === 'approval')) {
+        const metadata = await this.eventScopeMetadata(auth, eventTopicId(scoped))
+        if (metadata !== undefined) scoped = applyEventScopeMetadata(scoped, metadata)
+      }
+      response.write(`${JSON.stringify(scoped)}\n`)
+    }
+    const subscriber: EventStreamSubscriber = {
+      deliver: item => {
+        if (replaying) {
+          pending.set(item.sequence, item)
+          return
+        }
+        deliveryTail = deliveryTail.then(() => writeItem(item)).catch(() => undefined)
+        return deliveryTail
+      },
+    }
+    this.eventSubscribers.add(subscriber)
+    const heartbeat = setInterval(() => {
+      if (closed) return
+      const event: GatewayServerEvent = { type: 'heartbeat', at: this.clock.now() }
+      response.write(`${JSON.stringify(event)}\n`)
+    }, this.heartbeatIntervalMs)
+    heartbeat.unref()
+    const cleanup = (): void => {
+      if (closed) return
       closed = true
+      clearInterval(heartbeat)
+      this.eventSubscribers.delete(subscriber)
       this.streams.delete(response)
-    })
-    let currentCursor = cursor
-    let lastWriteAt = this.clock.now()
+      if (this.eventSubscribers.size === 0) this.stopEventPoller()
+      resolveClosed()
+    }
+    request.on('close', cleanup)
     try {
-      while (!closed && this.httpServer !== undefined) {
+      if (this.eventSubscribers.size === 1) await this.startEventPoller()
+      while (!closed) {
         const page = await this.eventStore.readAfter(currentCursor, this.eventBatchSize)
         for (const item of page.events) {
           currentCursor = item.cursor
-          const mapped = this.eventMapper(item)
-          if (mapped === undefined) continue
-          response.write(`${JSON.stringify(mapped)}\n`)
-          lastWriteAt = this.clock.now()
+          await writeItem(item)
         }
-        if (page.hasMore) continue
-        if (this.clock.now() - lastWriteAt >= this.heartbeatIntervalMs) {
-          const heartbeat: GatewayServerEvent = { type: 'heartbeat', at: this.clock.now() }
-          response.write(`${JSON.stringify(heartbeat)}\n`)
-          lastWriteAt = this.clock.now()
-        }
-        await wait(this.eventPollIntervalMs)
+        if (!page.hasMore) break
       }
+      replaying = false
+      for (const sequence of [...pending.keys()].sort((left, right) => left - right)) {
+        if (sequence <= lastSentSequence) continue
+        const item = pending.get(sequence)
+        if (item !== undefined) await writeItem(item)
+      }
+      pending.clear()
+      await closedPromise
     } finally {
-      this.streams.delete(response)
-      response.end()
+      cleanup()
+      if (!response.writableEnded) response.end()
     }
   }
 
-  private authorized(request: IncomingMessage): boolean {
-    if (this.token === undefined || this.token === '') return true
-    return request.headers.authorization === `Bearer ${this.token}`
+  /** Start a single shared SQLite event poller for all active streams. */
+  private async startEventPoller(): Promise<void> {
+    if (this.eventBroadcastPolling) return
+    this.eventBroadcastPolling = true
+    const bounds = await this.eventStore.bounds()
+    if (!this.eventBroadcastPolling || this.eventSubscribers.size === 0) {
+      this.eventBroadcastPolling = false
+      return
+    }
+    this.eventBroadcastCursor = bounds.newestSequence === null ? null : `evt:${String(bounds.newestSequence)}`
+    this.scheduleEventPoll(0)
+  }
+
+  private stopEventPoller(): void {
+    this.eventBroadcastPolling = false
+    if (this.eventPollTimer !== undefined) {
+      clearTimeout(this.eventPollTimer)
+      this.eventPollTimer = undefined
+    }
+    this.eventBroadcastCursor = null
+  }
+
+  private scheduleEventPoll(delayMs: number): void {
+    if (!this.eventBroadcastPolling || this.eventSubscribers.size === 0) return
+    if (this.eventPollTimer !== undefined) return
+    this.eventPollTimer = setTimeout(() => {
+      this.eventPollTimer = undefined
+      void this.pollBroadcastEvents()
+    }, delayMs)
+    this.eventPollTimer.unref()
+  }
+
+  private async pollBroadcastEvents(): Promise<void> {
+    if (!this.eventBroadcastPolling || this.eventSubscribers.size === 0) return
+    try {
+      while (this.eventSubscribers.size > 0) {
+        const page = await this.eventStore.readAfter(this.eventBroadcastCursor, this.eventBatchSize)
+        for (const item of page.events) {
+          this.eventBroadcastCursor = item.cursor
+          for (const subscriber of [...this.eventSubscribers]) await subscriber.deliver(item)
+        }
+        if (!page.hasMore) break
+      }
+    } finally {
+      this.scheduleEventPoll(this.eventPollIntervalMs)
+    }
+  }
+
+  /** Constant-time bearer authentication with optional connector scoping. */
+  private async authenticate(request: IncomingMessage): Promise<ControlPlaneAuthContext | undefined> {
+    if (this.token === undefined || this.token === '') return { kind: 'owner' }
+    const header = request.headers.authorization
+    if (typeof header !== 'string' || !header.startsWith('Bearer ')) return undefined
+    const presented = header.slice('Bearer '.length)
+    if (timingSafeEqualText(presented, this.token)) return { kind: 'owner' }
+    if (this.scopedTokens === undefined) return undefined
+    const digest = createHash('sha256').update(presented, 'utf8').digest('hex')
+    const tokens = typeof this.scopedTokens === 'function' ? await this.scopedTokens() : await this.scopedTokens
+    const match = tokens.find(item => timingSafeEqualText(digest, item.tokenHash))
+    if (match === undefined) return undefined
+    return {
+      kind: 'connector',
+      connectorId: match.connectorId,
+      ...(match.principalId === undefined ? {} : { principalId: match.principalId }),
+    }
   }
 
   private async readJson(request: IncomingMessage): Promise<unknown> {

@@ -22,8 +22,10 @@ export interface TaskExecutionAutoApprovalDecision {
   readonly allowed: boolean
   readonly reason?: string
   readonly grantId?: string
-  /** Idempotently charge the grant after the approval is persisted. */
+  /** Idempotently reserve the grant before the approval is persisted. */
   readonly consume?: () => Promise<void>
+  /** Release the reservation if approval persistence fails. */
+  readonly release?: () => Promise<void>
 }
 
 export interface TaskProposalApprovalServiceOptions {
@@ -108,7 +110,29 @@ function materializationFailureMessage(cause: unknown): string {
  * by the shared Approval Service/Kernel.
  */
 export class TaskProposalApprovalService {
+  private readonly requestLocks = new Map<string, Promise<void>>()
+
   constructor(private readonly options: TaskProposalApprovalServiceOptions) {}
+
+  /**
+   * Serialize requestExecution per proposal so concurrent requests observe
+   * the pending approval created by the first caller instead of creating
+   * duplicate approvals.
+   */
+  private async withProposalLock<T>(proposalId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.requestLocks.get(proposalId) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>(resolve => { release = resolve })
+    const tail = previous.then(() => current)
+    this.requestLocks.set(proposalId, tail)
+    await previous
+    try {
+      return await fn()
+    } finally {
+      release()
+      if (this.requestLocks.get(proposalId) === tail) this.requestLocks.delete(proposalId)
+    }
+  }
 
   private async requireProposal(proposalId: string): Promise<TaskProposal> {
     const id = requireText(proposalId, 'proposalId')
@@ -120,6 +144,11 @@ export class TaskProposalApprovalService {
   }
 
   async requestExecution(proposalId: string, input: RequestTaskExecutionInput): Promise<TaskProposalApprovalResult> {
+    const id = requireText(proposalId, 'proposalId')
+    return await this.withProposalLock(id, async () => await this.requestExecutionLocked(id, input))
+  }
+
+  private async requestExecutionLocked(proposalId: string, input: RequestTaskExecutionInput): Promise<TaskProposalApprovalResult> {
     const proposal = await this.requireProposal(proposalId)
     if (!isRequestableProposalStatus(proposal.status)) {
       throw new TaskProposalApprovalError('conflict', `proposal ${proposal.proposalId} cannot request execution from status ${proposal.status}`)
@@ -146,7 +175,21 @@ export class TaskProposalApprovalService {
     if (existing !== undefined) {
       return { proposal, approval: existing }
     }
-    const approval = await this.options.approvals.create(request)
+    let approval: ApprovalRecord
+    try {
+      approval = await this.options.approvals.create(request)
+    } catch (error) {
+      // A concurrent process may have inserted the same pending subject. Use
+      // the durable pending approval instead of surfacing a retryable conflict.
+      if ((error as { readonly code?: unknown }).code !== 'conflict') throw error
+      const concurrent = (await this.options.approvals.list({
+        kind: 'task_execution',
+        status: 'pending',
+        topicId: proposal.topicId,
+      })).find(record => sameApprovalSubject(record.request.subject, request.subject))
+      if (concurrent === undefined) throw error
+      return { proposal, approval: concurrent }
+    }
     const next: TaskProposal = {
       ...withoutMaterialization(proposal),
       planDigest: computeProposalPlanDigest(proposal),
@@ -162,15 +205,27 @@ export class TaskProposalApprovalService {
         ...(input.workTaskIds === undefined ? {} : { workTaskIds: input.workTaskIds }),
       })
       if (decision.allowed) {
-        const approved = await this.resolveExecution(approval.request.approvalId, {
-          decision: 'approve',
-          resolvedBy: input.requestedBy,
-          reason: decision.grantId === undefined
-            ? decision.reason ?? 'auto-approved by TaskExecutionGrant'
-            : `auto-approved by TaskExecutionGrant ${decision.grantId}`,
-        })
+        // Reserve the grant use atomically before committing approval state,
+        // and release it if persistence fails.
         await decision.consume?.()
-        return approved
+        try {
+          return await this.resolveExecution(approval.request.approvalId, {
+            decision: 'approve',
+            resolvedBy: input.requestedBy,
+            reason: decision.grantId === undefined
+              ? decision.reason ?? 'auto-approved by TaskExecutionGrant'
+              : `auto-approved by TaskExecutionGrant ${decision.grantId}`,
+          })
+        } catch (error) {
+          // Release only when the approval itself did not commit. A
+          // materialization failure happens after approval persistence and
+          // must keep the grant use charged.
+          const latest = await this.options.approvals.get(approval.request.approvalId).catch(() => undefined)
+          if (latest === undefined || latest.status === 'pending') {
+            await decision.release?.().catch(() => undefined)
+          }
+          throw error
+        }
       }
     }
     return { proposal: next, approval }

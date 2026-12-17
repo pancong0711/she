@@ -278,4 +278,45 @@ describe('TaskProposalApprovalService', () => {
       requestedBy: { kind: 'user', id: 'owner-1' },
     })).rejects.toBeInstanceOf(TaskProposalApprovalError)
   })
+
+  it('deduplicates concurrent execution requests for the same proposal', async () => {
+    const clock = new FixedClock(100)
+    const kernel = new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() })
+    const approvals = new ApprovalService({ kernel })
+    const proposals = new InMemoryTaskProposalRepository()
+    const service = new TaskProposalApprovalService({
+      approvals,
+      proposals,
+      clock,
+      ids: new SequentialIdGenerator(),
+    })
+    const input = proposal()
+    await proposals.save(input)
+    const [left, right] = await Promise.all([
+      service.requestExecution(input.proposalId, { requestedBy: { kind: 'user', id: 'owner-1' }, workTaskIds: ['w1'] }),
+      service.requestExecution(input.proposalId, { requestedBy: { kind: 'user', id: 'owner-1' }, workTaskIds: ['w1'] }),
+    ])
+    expect(left.approval.request.approvalId).toBe(right.approval.request.approvalId)
+    expect(await approvals.list({ kind: 'task_execution', status: 'pending' })).toHaveLength(1)
+  })
+
+
+  it('deduplicates execution requests from independent service instances via durable approval conflict recovery', async () => {
+    const clock = new FixedClock(100)
+    const kernel = new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() })
+    const approvals = new ApprovalService({ kernel })
+    const proposals = new InMemoryTaskProposalRepository()
+    const makeService = () => new TaskProposalApprovalService({
+      approvals, proposals, clock, ids: new SequentialIdGenerator(),
+    })
+    const input = proposal()
+    await proposals.save(input)
+    const [left, right] = await Promise.all([
+      makeService().requestExecution(input.proposalId, { requestedBy: { kind: 'user', id: 'owner-1' }, workTaskIds: ['w1'] }),
+      makeService().requestExecution(input.proposalId, { requestedBy: { kind: 'user', id: 'owner-1' }, workTaskIds: ['w1'] }),
+    ])
+    expect(left.approval.request.approvalId).toBe(right.approval.request.approvalId)
+    expect(await approvals.list({ kind: 'task_execution', status: 'pending' })).toHaveLength(1)
+  })
+
 })

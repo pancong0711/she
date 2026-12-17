@@ -65,7 +65,15 @@ export class DeferredCommunicationWorker {
 
   /** One activation/expiry pass, exposed for deterministic tests and manual wake-up. */
   async runOnce(): Promise<DeferredCommunicationRunResult> {
-    const messages = await this.options.communications.list({ state: 'deferred', limit: this.options.limit ?? 200 })
+    const pageSize = this.options.limit ?? 200
+    const messages: import('@she/core').CommunicationMessage[] = []
+    let offset = 0
+    while (!this.controller.signal.aborted) {
+      const page = await this.options.communications.list({ state: 'deferred', limit: pageSize, offset })
+      messages.push(...page)
+      if (page.length < pageSize) break
+      offset += page.length
+    }
     let activated = 0
     let expired = 0
     const now = this.options.clock.now()

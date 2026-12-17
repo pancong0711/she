@@ -39,4 +39,5 @@ export interface GatewayAdapter {
   stop(): Promise<void>
 }
 export * from './bridge.js'
+export * from './cursor-store.js'
 export * from './text.js'

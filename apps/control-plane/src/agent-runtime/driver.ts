@@ -44,6 +44,11 @@ export interface SandboxDriverHealth {
   readonly version?: string
   readonly detail?: string
   readonly checkedAt: number
+  /**
+   * Capabilities advertised by the live sidecar during the health handshake.
+   * Presence means the profile must intersect recipe intent with these facts.
+   */
+  readonly runtimeCapabilities?: readonly string[]
 }
 
 export interface SandboxDriverDiagnostics {

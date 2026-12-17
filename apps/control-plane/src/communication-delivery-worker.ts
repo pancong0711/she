@@ -41,6 +41,8 @@ export interface CommunicationDeliveryWorkerOptions {
     readonly message: CommunicationMessage
     readonly session: AgentSession
   }) => Promise<string | undefined> | string | undefined
+  /** Bound graceful-stop waiting time for an in-flight mailbox prompt. */
+  readonly stopTimeoutMs?: number
 }
 
 function communicationPrompt(message: CommunicationMessage): string {
@@ -88,8 +90,16 @@ export class CommunicationDeliveryWorker {
 
   async stop(): Promise<void> {
     this.controller.abort()
-    await this.loopPromise?.catch(() => undefined)
+    const loop = this.loopPromise
     this.loopPromise = undefined
+    const timeoutMs = this.options.stopTimeoutMs ?? 10_000
+    await Promise.race([
+      loop?.catch(() => undefined),
+      new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, timeoutMs)
+        timer.unref()
+      }),
+    ])
     this.state = 'stopped'
   }
 
@@ -106,8 +116,8 @@ export class CommunicationDeliveryWorker {
       let worked = false
       try {
         await this.options.service.requeueStaleClaims(this.options.claimTimeoutMs ?? 60_000)
-        const queued = (await this.options.communications.list({ state: 'queued', limit: 200 }))
-          .filter(message => message.deliveryClass === 'inbox')
+        await this.options.service.consumeTaskClass(200)
+        const queued = await this.options.communications.list({ state: 'queued', deliveryClass: 'inbox', limit: 200 })
         const recipients = [...new Set(queued.flatMap(message => message.recipient.agentId === undefined ? [] : [message.recipient.agentId]))]
         for (const recipientAgentId of recipients) {
           if (this.controller.signal.aborted) break
@@ -192,7 +202,6 @@ export class CommunicationDeliveryWorker {
         runtimeSessionId = resumed.sessionId
       }
       await this.options.sessions.save({ ...session, state: 'busy', lastActivityAt: now, updatedAt: now })
-      await this.options.service.deliver(activeMessage.id)
       const promptContext = await this.options.promptContextForMessage?.({ message: activeMessage, session })
       const promptText = promptContext === undefined || promptContext.trim() === ''
         ? communicationPrompt(activeMessage)
@@ -200,11 +209,18 @@ export class CommunicationDeliveryWorker {
       let failure: string | undefined
       let completed = false
       const envelopes: AgentEventEnvelope[] = []
+      const leaseMs = this.options.claimTimeoutMs ?? 60_000
+      const heartbeat = setInterval(() => {
+        void this.options.service.heartbeat(activeMessage.id).catch(() => undefined)
+      }, Math.max(10, Math.floor(leaseMs / 2)))
+      heartbeat.unref()
+      try {
       for await (const envelope of runtime.agent.prompt({
         promptId: `communication:${activeMessage.id}`,
         sessionId: runtimeSessionId,
         text: promptText,
         idempotencyKey: activeMessage.idempotencyKey,
+        signal: this.controller.signal,
         metadata: {
           source: 'mailbox',
           communicationId: activeMessage.id,
@@ -237,12 +253,16 @@ export class CommunicationDeliveryWorker {
           break
         }
       }
+      } finally {
+        clearInterval(heartbeat)
+      }
       const finishedAt = this.options.clock.now()
       if (failure !== undefined || !completed) {
         await this.options.service.fail(activeMessage.id, { error: failure ?? 'communication turn ended without completion', retryable: true })
         await this.options.sessions.save({ ...session, state: 'failed', lastActivityAt: finishedAt, updatedAt: finishedAt })
         return
       }
+      await this.options.service.deliver(activeMessage.id)
       await this.options.service.ack(activeMessage.id)
       await this.options.sessions.save({ ...session, state: 'idle', lastActivityAt: finishedAt, updatedAt: finishedAt })
     } catch (error) {

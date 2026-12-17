@@ -152,4 +152,32 @@ describe('WorkerGroupRouter', () => {
     await expect(router.route({ groupId: 'wg-builder', requiredCapabilities: ['workspace.write'] }))
       .rejects.toMatchObject({ code: 'conflict' })
   })
+
+  it('enforces worker-group and WorkerGrant concurrency and queue limits', async () => {
+    const { groups, tasks, workerGrants, router } = await setup()
+    await groups.save({
+      ...(await groups.get('wg-builder'))!,
+      schedulingPolicy: { strategy: 'least-queue', maxConcurrentTasks: 1 },
+    })
+    await tasks.save({ ...task('task-running', 'worker-a', 'running', 1_100), targetGroupId: 'wg-builder' })
+    await expect(router.route({ groupId: 'wg-builder' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(router.assertCapacity({ groupId: 'wg-builder' })).rejects.toMatchObject({ code: 'conflict' })
+
+    await groups.save({
+      id: 'wg-public', schema: 1, name: 'Public', kind: 'worker', scope: { kind: 'shared' },
+      visibility: 'public', capabilities: ['agent.prompt'], enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await groups.saveMember({ groupId: 'wg-public', agentId: 'worker-c', enabled: true, weight: 1, addedBy: 'owner', addedAt: 1_001 })
+    await workerGrants.save({
+      id: 'grant-public', schema: 1, groupId: 'wg-public', principalId: 'user-a', tenantId: 'tenant-a',
+      allowedCapabilities: ['agent.prompt'], maxConcurrentTasks: 1, maxQueuedTasks: 1, priority: 'normal',
+      enabled: true, createdBy: 'owner', createdAt: 1_000, updatedAt: 1_000,
+    })
+    const queued = { ...task('task-queued', 'worker-c', 'queued', 1_200), targetGroupId: 'wg-public', workerGrantId: 'grant-public' }
+    await tasks.save(queued)
+    await expect(router.route({
+      groupId: 'wg-public', publicWorkerOptIn: true, grantId: 'grant-public',
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
 })
