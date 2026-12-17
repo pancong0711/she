@@ -606,6 +606,55 @@ describe('agent model proxy config writers', () => {
     expect(JSON.stringify(parsed)).not.toContain('reasoning')
   })
 
+  it('writes a Claude Code settings.json env for one Anthropic Messages route and removes inline API keys', async () => {
+    const root = await home()
+    await mkdir(join(root, '.claude'), { recursive: true })
+    await writeFile(join(root, '.claude', 'settings.json'), JSON.stringify({
+      model: 'user-model',
+      env: { KEEP_ME: '1', ANTHROPIC_API_KEY: 'real-secret-that-must-not-leak' },
+      permissions: { allow: ['Read'] },
+    }), 'utf8')
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'claude-code',
+      endpoint: 'http://she-proxy:8080/__she/routes/main/api/anthropic',
+      allowedModels: ['glm-5.4'],
+    })
+    expect(result).toMatchObject({ status: 'merged', agentKind: 'claude-code', path: join(root, '.claude', 'settings.json') })
+    const parsed = JSON.parse(await readFile(join(root, '.claude', 'settings.json'), 'utf8')) as Record<string, any>
+    expect(parsed.model).toBe('user-model')
+    expect(parsed.permissions).toEqual({ allow: ['Read'] })
+    expect(parsed.env.KEEP_ME).toBe('1')
+    expect(parsed.env.ANTHROPIC_BASE_URL).toBe('http://she-proxy:8080/__she/routes/main/api/anthropic')
+    expect(parsed.env.ANTHROPIC_AUTH_TOKEN).toBe('she-sidecar-managed')
+    expect(parsed.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('glm-5.4')
+    expect(parsed.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('glm-5.4')
+    expect(parsed.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('glm-5.4')
+    expect(parsed.env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('glm-5.4')
+    expect(parsed.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
+    expect(parsed.env.ANTHROPIC_API_KEY).toBeUndefined()
+    expect(JSON.stringify(parsed)).not.toContain('real-secret-that-must-not-leak')
+  })
+
+  it('preserves Claude Code settings when multiple Anthropic routes cannot share one base URL', async () => {
+    const root = await home()
+    await mkdir(join(root, '.claude'), { recursive: true })
+    const file = join(root, '.claude', 'settings.json')
+    const original = JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://keep.example' } })
+    await writeFile(file, original, 'utf8')
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'claude',
+      endpoint: 'http://unused/v1',
+      routes: [
+        { id: 'a', provider: 'zhipu', endpoint: 'http://proxy/a/api/anthropic', allowedModels: ['glm-5.4'] },
+        { id: 'b', provider: 'anthropic', endpoint: 'http://proxy/b/api/anthropic', allowedModels: ['claude-sonnet'] },
+      ],
+    })
+    expect(result).toMatchObject({ status: 'preserved', agentKind: 'claude-code' })
+    expect(await readFile(file, 'utf8')).toBe(original)
+  })
+
   it('writes all Pi model-proxy routes as separate providers', async () => {
     const root = await home()
     const result = await configureAgentForModelProxy({

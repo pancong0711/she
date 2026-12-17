@@ -301,7 +301,7 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
   recipe({
     id: 'kimi-acp-no-subagent',
-    label: 'Kimi Code ACP sidecar（无委派 worker）',
+    label: 'Kimi Code ACP sidecar（no-subagent）',
     description: 'Moonshot AI Kimi Code CLI 长驻 ACP sidecar：官方 kimi acp + 官方 config.toml [tools] 禁用 Agent/AgentSwarm，保留官方其它工具、提示词、压缩、modes 与 Team MCP。',
     packageName: '@moonshot-ai/kimi-code',
     version: '2.10.1',
@@ -314,7 +314,7 @@ export const SANDBOX_AGENT_RECIPES = [
     engineStrict: true,
     notes: [
       'SHE 直接启动官方 `kimi acp`（stdio ACP），不实现或反向工程 Kimi 内部引擎。',
-      'worker 禁委派仅通过官方 `config.toml [tools] disabled = ["Agent", "AgentSwarm"]`；不改 system prompt、不隐藏其它官方工具、不裁剪 compaction/modes。',
+      'no-subagent 仅通过官方 `config.toml [tools] disabled = ["Agent", "AgentSwarm"]` 禁用 harness 内置 subagent 派发；不影响 SHE Team MCP 的团队协作，也不改 system prompt、其它官方工具、compaction 或 modes。',
       'sidecar 启动时按 `SHE_KIMI_WORKER_POLICY=no-subagent` 幂等合并 config.toml；保留用户已有 `[tools] enabled/disabled` 与其它配置。',
       'Team MCP 通过 session/new 的 HTTP mcpServers 注入 she_team，按 session token 路由到宿主。',
       'model-proxy 模式写入 ~/.kimi-code/config.toml 的 providers.she-proxy（api_key_env=SHE_MODEL_PROXY_API_KEY），真实 key 留在宿主。',
@@ -339,7 +339,7 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
   recipe({
     id: 'mcode-acp',
-    label: 'MiniMax Code ACP sidecar',
+    label: 'MiniMax Code ACP sidecar（standard）',
     description: 'MiniMax Code（mcode）长驻 ACP sidecar：官方 mcode acp 会话、模型目录、cancel/resume、HTTP Team MCP 和宿主 model-proxy。',
     packageName: '@minimax-ai/code',
     version: '0.8.8',
@@ -378,7 +378,7 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
   recipe({
     id: 'mcode-acp-no-subagent',
-    label: 'MiniMax Code ACP sidecar（无委派 worker）',
+    label: 'MiniMax Code ACP sidecar（no-subagent）',
     description: 'MiniMax Code（mcode）官方 ACP + 已探针验证的 agents.default.features.delegation:false 策略：保留 PTC、Team MCP、模型目录、压缩与重启 resume。',
     packageName: '@minimax-ai/code',
     version: '0.8.8',
@@ -391,7 +391,7 @@ export const SANDBOX_AGENT_RECIPES = [
     engineStrict: true,
     notes: [
       'SHE 直接启动官方 mcode acp（stdio ACP），不在运行期使用 @minimax-ai/code-acp 自引导下载。',
-      'worker 禁委派仅通过 MCode 官方 config.yaml 的 agents.default.features.delegation:false；sidecar 启动时按 SHE_MCODE_WORKER_POLICY=no-subagent 幂等合并并保留用户其它配置。',
+      'no-subagent 仅通过 MCode 官方 config.yaml 的 agents.default.features.delegation:false 禁用 harness 内置 subagent 派发；不影响 SHE Team MCP 的团队协作，sidecar 启动时按 SHE_MCODE_WORKER_POLICY=no-subagent 幂等合并并保留用户其它配置。',
       '真实 0.8.8 探针已确认 task/task_append 消失，run_code、tool_search、skill、Team MCP、model catalog 与 restart resume 保留。',
       'MCode 0.8.8 无官方 minimal 工具面；此 recipe 是唯一已验证的 worker no-subagent 模式，版本升级前必须重新探针。',
       'model-proxy 模式仍由 broker 写入 ~/.minimax/config.yaml 的 custom_provider（apiKey 使用 ${SHE_MODEL_PROXY_API_KEY} 环境引用，真实 key 留在宿主）。',
@@ -413,6 +413,44 @@ export const SANDBOX_AGENT_RECIPES = [
     imageBuildNetwork: ['npm registry'],
     timeoutMs: 900_000,
     exampleCommand: 'mcode --version',
+  }),
+  recipe({
+    id: 'claude-code-acp',
+    label: 'Claude Code ACP sidecar',
+    description: 'Claude Code ACP adapter（Claude Agent SDK）：支持 ACP session/resume/close、configOptions/model、permission、HTTP Team MCP；可经 GLM Anthropic Messages 端点接入。',
+    packageName: '@agentclientprotocol/claude-agent-acp',
+    version: '0.118.1',
+    binary: 'claude-agent-acp',
+    image: 'she-claude-code-acp-worker:0.1.0',
+    networkMode: 'egress',
+    requirements: ['Node.js >=22', '可用 npm registry（构建 worker 镜像时）', 'model-proxy 模式需使用预装 Claude Code ACP sidecar 的 worker 镜像'],
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
+    engineStrict: true,
+    notes: [
+      'SHE 启动 @agentclientprotocol/claude-agent-acp@0.118.1（ACP adapter，基于 Anthropic 官方 Claude Agent SDK/Claude Code 工具；不是 Anthropic 官方 ACP 入口）。',
+      '支持 session/new、session/resume、session/close、session/set_config_option(model)、cancel、permission 与重启 resume；真实 Docker E2E 验证中。',
+      'Team MCP 通过 session/new HTTP mcpServers 注入 she_team；Claude Code 的 ToolSearch 可发现并调用 mcp__she_team__*。',
+      'GLM Coding Plan 官方支持 Claude Code：通过 ANTHROPIC_BASE_URL 指向 Anthropic Messages 端点（如 https://open.bigmodel.cn/api/anthropic）并使用 ANTHROPIC_AUTH_TOKEN。',
+      'model-proxy 模式写入 ~/.claude/settings.json 的 env.ANTHROPIC_BASE_URL、ANTHROPIC_DEFAULT_*_MODEL 与非 secret ANTHROPIC_AUTH_TOKEN 占位；真实 provider key 留在宿主。',
+      '标准 recipe 保留 Claude Code 官方工具面（含 Agent subagent）；no-subagent 策略需通过 adapter _meta.claudeCode.options.disallowedTools 单独锁定与验证。',
+      '镜像会安装 Claude Agent SDK 自带的 native Claude CLI，体积明显大于纯 Node CLI。',
+    ],
+    capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
+    knownVersions: ['0.118.1'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Merges Anthropic Messages env (ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_*_MODEL, non-secret ANTHROPIC_AUTH_TOKEN placeholder) into ~/.claude/settings.json for a single route; multiple routes are preserved with warning.' },
+    smokeArgs: ['--version'],
+    runtime: {
+      kind: 'claude-code',
+      mode: 'http',
+      containerPort: 4106,
+      healthPath: '/v1/health',
+      command: ['she-claude-code-sidecar-start'],
+    },
+    imageBuildMode: 'runtime-worker',
+    imageBuildBaseImage: 'node:24-bookworm',
+    imageBuildNetwork: ['npm registry'],
+    timeoutMs: 900_000,
+    exampleCommand: 'claude-agent-acp --version',
   }),
   recipe({
     id: 'qwen',
@@ -461,7 +499,7 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
 ]
 
-const RECOMMENDED_AGENT_ORDER = ['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0', 'kimi-acp-no-subagent', 'mcode-acp', 'mcode-acp-no-subagent']
+const RECOMMENDED_AGENT_ORDER = ['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0', 'kimi-acp-no-subagent', 'mcode-acp', 'mcode-acp-no-subagent', 'claude-code-acp']
 
 export function sandboxAgentRecipeCatalog() {
   const rank = new Map(RECOMMENDED_AGENT_ORDER.map((id, index) => [id, index]))

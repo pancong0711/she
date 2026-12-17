@@ -44,10 +44,11 @@
     "e2e:runtime-sidecars": "node scripts/e2e-runtime-sidecars.mjs",
     "e2e:pwa-layout": "node scripts/e2e-pwa-layout.mjs",
     "runtime:image-manifest": "node scripts/runtime-image-manifest.mjs",
-    "runtime:assets": "bash scripts/build-qwen-code0-runtime-asset.sh && bash scripts/build-dsh-acp-runtime-asset.sh && bash scripts/build-kimi-runtime-asset.sh && bash scripts/build-mcode-runtime-asset.sh",
+    "runtime:assets": "bash scripts/build-qwen-code0-runtime-asset.sh && bash scripts/build-dsh-acp-runtime-asset.sh && bash scripts/build-kimi-runtime-asset.sh && bash scripts/build-mcode-runtime-asset.sh && bash scripts/build-claude-code-runtime-asset.sh",
     "kimi:worker-image": "bash scripts/build-kimi-worker-image.sh",
     "mcode:worker-image": "bash scripts/build-mcode-worker-image.sh",
-    "mcode:worker-image:no-subagent": "bash scripts/build-mcode-no-subagent-worker-image.sh"
+    "mcode:worker-image:no-subagent": "bash scripts/build-mcode-no-subagent-worker-image.sh",
+    "claude-code:worker-image": "bash scripts/build-claude-code-worker-image.sh"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

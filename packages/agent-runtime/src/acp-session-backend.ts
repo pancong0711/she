@@ -97,6 +97,8 @@ export interface AcpRuntimeBackendOptions {
   readonly maxConcurrentPrompts?: number
   /** Non-secret sidecar session metadata used to recover after a restart. */
   readonly sessionStatePath?: string
+  /** Optional ACP session `_meta` forwarded to session/new and session/resume. */
+  readonly acpSessionMeta?: Readonly<Record<string, unknown>>
 }
 
 export interface AcpSessionBackendConfig {
@@ -267,6 +269,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     const result = await this.request('session/new', {
       cwd: this.options.defaultWorkspacePath ?? '/workspace',
       mcpServers: [],
+      ...(this.options.acpSessionMeta === undefined ? {} : { _meta: this.options.acpSessionMeta }),
     })
     const record = objectValue(result)
     const sessionId = stringValue(record?.sessionId)
@@ -300,6 +303,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       result = await this.request('session/new', {
         cwd,
         mcpServers: this.mcpServers(pendingToolToken),
+        ...(this.options.acpSessionMeta === undefined ? {} : { _meta: this.options.acpSessionMeta }),
       })
     } catch (error) {
       if (pendingToolToken !== undefined) this.toolTokens.delete(pendingToolToken)
@@ -383,6 +387,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
         sessionId,
         cwd,
         mcpServers: this.mcpServers(pendingToolToken),
+        ...(this.options.acpSessionMeta === undefined ? {} : { _meta: this.options.acpSessionMeta }),
       })
     } catch (error) {
       if (pendingToolToken !== undefined) this.toolTokens.delete(pendingToolToken)

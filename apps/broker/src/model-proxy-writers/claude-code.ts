@@ -1,0 +1,62 @@
+/** Claude Code settings.json writer for Anthropic Messages model-proxy routes. */
+
+import { join } from 'node:path'
+import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
+import { readJsonConfig, writeJsonConfig } from './config-io.js'
+import { record, type JsonRecord, type ModelProxyWriterContext } from './types.js'
+
+const MANAGED_ENV_KEYS = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_FABLE_MODEL',
+  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+] as const
+
+export async function configureClaudeCode(context: ModelProxyWriterContext): Promise<SandboxModelProxyAgentConfigView> {
+  const path = join(context.input.homeRoot, '.claude', 'settings.json')
+  let current: { readonly exists: boolean; readonly value?: JsonRecord }
+  try {
+    current = await readJsonConfig(path)
+  } catch (error) {
+    return {
+      status: 'preserved',
+      agentKind: 'claude-code',
+      path,
+      detail: `${error instanceof Error ? error.message : String(error)}; existing config was not modified`,
+    }
+  }
+  if (context.routes.length !== 1) {
+    return {
+      status: 'preserved',
+      agentKind: 'claude-code',
+      path,
+      detail: 'Claude Code settings.json supports one ANTHROPIC_BASE_URL; multiple model-proxy routes require separate sandboxes; existing config was not modified',
+    }
+  }
+  const route = context.routes[0]!
+  const model = route.models[0]!
+  const existingEnv = record(current.value?.env)
+  const nextEnv: JsonRecord = { ...existingEnv }
+  for (const key of MANAGED_ENV_KEYS) delete nextEnv[key]
+  nextEnv.ANTHROPIC_BASE_URL = route.endpoint
+  nextEnv.ANTHROPIC_AUTH_TOKEN = 'she-sidecar-managed'
+  nextEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL = model
+  nextEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = model
+  nextEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = model
+  nextEnv.ANTHROPIC_DEFAULT_FABLE_MODEL = model
+  nextEnv.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
+  const next: JsonRecord = { ...current.value, env: nextEnv }
+  await writeJsonConfig(path, next)
+  return {
+    status: current.exists ? 'merged' : 'configured',
+    agentKind: 'claude-code',
+    path,
+    detail: current.exists
+      ? `Anthropic Messages model-proxy env merged for ${route.providerKey}; other Claude Code settings preserved`
+      : `generated Claude Code settings.json env for ${route.providerKey}`,
+  }
+}

@@ -229,6 +229,8 @@ const transitiveRows = [...installed.entries()].sort(([a], [b]) => a.localeCompa
 ])
 
 const sandboxComponents = [
+  ['@agentclientprotocol/claude-agent-acp', '0.118.1', 'Apache-2.0', 'Zed Industries / Agent Client Protocol contributors', 'https://github.com/agentclientprotocol/claude-agent-acp', 'Claude Code ACP adapter runtime-worker recipe'],
+  ['@anthropic-ai/claude-agent-sdk', '0.3.347', 'SEE LICENSE IN README.md (Anthropic Legal Agreements)', 'Anthropic PBC', 'https://github.com/anthropics/claude-agent-sdk-typescript', 'Claude Code ACP adapter 内置 Claude Agent SDK / native Claude CLI；再分发须遵守 Anthropic 条款'],
   ['@opencode/cli', '2.4.2', 'MIT', 'thdxr / OpenCode contributors', 'https://github.com/anomalyco/opencode', '可选 OpenCode sandbox recipe'],
   ['@deepseek-ai/dsh', '0.3.0-rc.2', 'MIT', 'DeepSeek AI；npm maintainers: imccyu、tianyicui-deepseek', 'https://github.com/deepseek-ai/deepseek-harness', 'dsh headless / dsh ACP recipe'],
   ['hermes-agent', '0.23.4', 'MIT', 'wyrtensi', 'https://github.com/wyrtensi/hermes-agent-npm', '可选 Hermes sandbox recipe'],

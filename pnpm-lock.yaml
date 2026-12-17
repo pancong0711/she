@@ -119,6 +119,15 @@ importers:
         specifier: ^3.3.14
         version: 3.3.14(typescript@5.9.2)
 
+  packages/adapters/agent-claude-code:
+    dependencies:
+      '@she/agent-runtime':
+        specifier: workspace:*
+        version: link:../../agent-runtime
+      '@she/protocol':
+        specifier: workspace:*
+        version: link:../../protocol
+
   packages/adapters/agent-dsh:
     dependencies:
       '@she/agent-runtime':

@@ -14,6 +14,7 @@ import { configureKimi } from './model-proxy-writers/kimi.js'
 import { configureMcode } from './model-proxy-writers/mcode.js'
 import { configurePi } from './model-proxy-writers/pi.js'
 import { configureDsh } from './model-proxy-writers/dsh.js'
+import { configureClaudeCode } from './model-proxy-writers/claude-code.js'
 
 export type { AgentModelProxyConfigInput, AgentModelProxyRouteInput }
 
@@ -45,7 +46,9 @@ function normalizeAgentKind(agentKind: string): string {
         ? 'mcode'
         : agentKind === 'zcode-acp' || agentKind === 'zcode'
           ? 'zcode'
-          : agentKind
+          : agentKind === 'claude' || agentKind === 'claude-code' || agentKind === 'claude-code-acp' || agentKind === 'claude-agent-acp'
+            ? 'claude-code'
+            : agentKind
 }
 
 /** Writes a provider config when SHE knows the agent's native config format. */
@@ -73,6 +76,7 @@ export async function configureAgentForModelProxy(input: AgentModelProxyConfigIn
     if (normalized === 'mcode') return await configureMcode(context)
     if (normalized === 'pi') return await configurePi(context)
     if (normalized === 'dsh') return await configureDsh(context)
+    if (normalized === 'claude-code') return await configureClaudeCode(context)
     if (normalized === 'hermes') {
       return {
         status: 'unsupported', agentKind: normalized,

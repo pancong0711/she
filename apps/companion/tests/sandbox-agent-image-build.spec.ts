@@ -274,6 +274,35 @@ describe('sandbox Agent image build contract', () => {
     expect(script).toContain('@minimax-ai/code@0.8.8')
   })
 
+  it('builds the Claude Code ACP runtime-worker image with Anthropic Messages nonessential-traffic guards', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'claude-code-acp',
+      version: '0.118.1',
+      baseImage: 'node:24-bookworm',
+    })
+    expect(runtimeWorkerSidecarAsset(input.recipe)).toBe('claude-code-sidecar.mjs')
+    expect(runtimeWorkerSpec(input.recipe)?.runtimeChecks).toEqual(expect.arrayContaining([
+      'test -f /opt/she/claude-code/claude-code-sidecar.mjs',
+      'test -x /usr/local/bin/she-claude-code-sidecar-start',
+    ]))
+    const dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+    expect(dockerfile).toContain('COPY claude-code-sidecar.mjs /opt/she/claude-code/claude-code-sidecar.mjs')
+    expect(dockerfile).toContain('COPY she-claude-code-sidecar-start /usr/local/bin/she-claude-code-sidecar-start')
+    expect(dockerfile).toContain('ENV SHE_CLAUDE_CODE_VERSION=0.118.1')
+    expect(dockerfile).toContain('ENV SHE_CLAUDE_CODE_SIDECAR_PORT=4106')
+    expect(dockerfile).toContain('ENV SHE_CLAUDE_CODE_MAX_CONCURRENT_PROMPTS=2')
+    expect(dockerfile).toContain('ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1')
+    expect(dockerfile).toContain('ENV DISABLE_AUTOUPDATER=1')
+    expect(dockerfile).not.toContain('USER agent')
+    const launcher = runtimeWorkerSupportFiles(input.recipe)
+      .find(file => file.name === 'she-claude-code-sidecar-start')?.content ?? ''
+    expect(launcher).toContain('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1')
+    expect(launcher).toContain('exec node /opt/she/claude-code/claude-code-sidecar.mjs')
+    const script = agentImageInstallScript(input.recipe)
+    expect(script).toContain('@agentclientprotocol/claude-agent-acp@0.118.1')
+    expect(script).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
+  })
+
   it('declares network and model-proxy limitations for Hermes and ZCode', () => {
     const catalog = sandboxAgentRecipeCatalog()
     const hermes = catalog.find((item: { id: string }) => item.id === 'hermes')

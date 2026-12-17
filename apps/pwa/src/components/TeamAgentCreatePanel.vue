@@ -281,8 +281,8 @@ onMounted(() => { void loadContext() })
         <label>
           能力上限
           <select v-model="capability" :disabled="busy">
-            <option value="coordinator">Coordinator-capable（可协调全队）</option>
-            <option value="worker">Worker-only（只回复 Coordinator）</option>
+            <option value="coordinator">Team coordinator-capable（可协调全队）</option>
+            <option value="worker">Team worker（只回复 Coordinator）</option>
           </select>
         </label>
         <label>
@@ -314,7 +314,7 @@ onMounted(() => { void loadContext() })
         模型请求将通过宿主 model-proxy 转发，Provider key 不会写入 sandbox；镜像缺失时会先构建预装镜像。
       </p>
       <p v-if="capability === 'worker'" class="muted small-note">
-        Worker-only Agent 不会成为 Coordinator；若 Team 尚无 Coordinator，创建后页面会提示继续创建或指定一个 Coordinator-capable Agent。
+        Team worker Agent 不会成为 Coordinator；若 Team 尚无 Coordinator，创建后页面会提示继续创建或指定一个 Team coordinator-capable Agent。
       </p>
 
       <p v-if="error" class="error-text">{{ error }}</p>

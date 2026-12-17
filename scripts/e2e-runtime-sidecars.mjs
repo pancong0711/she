@@ -163,6 +163,8 @@ function mockProviderScript() {
     "  const concurrencyProbe = serializedPrompt.includes('[SHE_E2E_CONCURRENCY_PROBE]')",
     "  const sawToolResult = messages.some(message => message?.role === 'tool')",
     "  const toolNames = Array.isArray(payload.tools) ? payload.tools.map(tool => tool?.function?.name ?? tool?.name).filter(Boolean) : []",
+    "  const isAnthropicRequest = typeof request.url === 'string' && request.url.includes('/v1/messages')",
+    "  const anthropicToolResultCount = messages.reduce((count, message) => count + (message?.role === 'user' && Array.isArray(message.content) ? message.content.filter(part => part?.type === 'tool_result').length : 0), 0)",
     "  const teamToolName = toolNames.find(name => String(name).includes('team_context'))",
     "  const toolSearchName = toolNames.find(name => name === 'tool_search')",
     "  const toolCallBridgeName = toolNames.find(name => name === 'tool_call')",
@@ -170,7 +172,44 @@ function mockProviderScript() {
     "  const ptcTeamToolName = /(mcp__she_team__team_context)/.exec(serializedMessages)?.[1]",
     "  const classifierToolName = toolNames.find(name => name === 'respond_in_schema')",
     "  const toolResults = messages.filter(message => message?.role === 'tool').length",
-    "  appendFileSync('/tmp/she-e2e-mock-requests.jsonl', JSON.stringify({ model: payload.model, stream: payload.stream, toolProbe, sawToolResult, toolNames, toolResults, tools: payload.tools, messages }) + '\\n')",
+    "  appendFileSync('/tmp/she-e2e-mock-requests.jsonl', JSON.stringify({ model: payload.model, stream: payload.stream, url: request.url, toolProbe, sawToolResult, toolNames, toolResults, anthropicToolResultCount, tools: payload.tools, messages }) + '\\n')",
+    "  if (isAnthropicRequest) {",
+    "    if (typeof request.url === 'string' && request.url.includes('/v1/messages/count_tokens')) {",
+    "      response.writeHead(200, { 'content-type': 'application/json' })",
+    "      response.end(JSON.stringify({ input_tokens: 10 }))",
+    "      return",
+    "    }",
+    "    if (toolNames.length > 0) {",
+    "      if (slowProbe) await new Promise(resolve => setTimeout(resolve, 5000))",
+    "      if (concurrencyProbe) await new Promise(resolve => setTimeout(resolve, 2000))",
+    "    }",
+    "    if (response.destroyed) return",
+    "    let anthropicToolName",
+    "    if (toolProbe && anthropicToolResultCount === 0 && toolNames.includes('ToolSearch')) {",
+    "      anthropicToolName = 'ToolSearch'",
+    "    } else if (toolProbe && anthropicToolResultCount === 1) {",
+    "      anthropicToolName = toolNames.find(name => String(name).includes('team_context'))",
+    "    }",
+    "    const anthropicModel = typeof payload.model === 'string' ? payload.model : 'mock-model'",
+    "    const anthropicWrite = (event, data) => response.write('event: ' + event + '\\ndata: ' + JSON.stringify(data) + '\\n\\n')",
+    "    response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })",
+    "    anthropicWrite('message_start', { type: 'message_start', message: { id: 'msg_she_e2e', type: 'message', role: 'assistant', model: anthropicModel, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 } } })",
+    "    if (anthropicToolName !== undefined) {",
+    "      const toolInput = anthropicToolName === 'ToolSearch' ? { query: 'team_context', max_results: 5 } : {}",
+    "      anthropicWrite('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_she_' + String(anthropicToolResultCount + 1), name: anthropicToolName, input: {} } })",
+    "      anthropicWrite('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(toolInput) } })",
+    "      anthropicWrite('content_block_stop', { type: 'content_block_stop', index: 0 })",
+    "      anthropicWrite('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } })",
+    "    } else {",
+    "      anthropicWrite('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })",
+    "      anthropicWrite('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: toolProbe && toolNames.length > 0 && anthropicToolResultCount < 2 ? 'missing team_context bridge' : 'ok' } })",
+    "      anthropicWrite('content_block_stop', { type: 'content_block_stop', index: 0 })",
+    "      anthropicWrite('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } })",
+    "    }",
+    "    anthropicWrite('message_stop', { type: 'message_stop' })",
+    "    response.end()",
+    "    return",
+    "  }",
     "  let selectedToolName",
     "  let selectedToolArguments = '{}'",
     "  if (classifierToolName !== undefined) {",
@@ -241,7 +280,7 @@ function mockProviderScript() {
 
 async function configureMockAgent(name, kind) {
   const runtimeToken = `SHE_MODEL_PROXY_API_KEY=she-e2e`
-  await docker(['exec', name, 'sh', '-lc', `mkdir -p /home/agent/.qwen /home/agent/.config/opencode /home/agent/.dsh/profiles/acp /home/agent/.kimi-code /home/agent/.minimax
+  await docker(['exec', name, 'sh', '-lc', `mkdir -p /home/agent/.qwen /home/agent/.config/opencode /home/agent/.dsh/profiles/acp /home/agent/.kimi-code /home/agent/.minimax /home/agent/.claude
 cat > /tmp/she-e2e-mock-provider.mjs <<'JS'
 ${mockProviderScript()}
 JS
@@ -334,6 +373,22 @@ custom_provider:
           default_value: "true"
 YAML
 `])
+  } else if (kind === 'claude') {
+    await docker(['exec', name, 'sh', '-lc', `cat > /home/agent/.claude/settings.json <<'JSON'
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:9999",
+    "ANTHROPIC_AUTH_TOKEN": "she-e2e",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "mock-model",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "mock-model",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "mock-model",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL": "mock-model",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_AUTOUPDATER": "1"
+  }
+}
+JSON
+`])
   }
   return runtimeToken
 }
@@ -345,7 +400,8 @@ async function startMockRuntime(name, runtime, runtimeToken) {
 async function mockNativeToolsFor(name, marker) {
   const raw = (await docker(['exec', name, 'sh', '-lc', 'cat /tmp/she-e2e-mock-requests.jsonl'], 30_000)).stdout
   const requests = raw.split('\n').map(line => line.trim()).filter(line => line !== '').map(line => JSON.parse(line))
-  const match = requests.find(item => JSON.stringify(item.messages ?? []).includes(marker))
+  const markerRequests = requests.filter(item => JSON.stringify(item.messages ?? []).includes(marker))
+  const match = markerRequests.find(item => Array.isArray(item.toolNames) && item.toolNames.length > 0) ?? markerRequests[0]
   if (match === undefined) throw new Error(`mock provider saw no request for ${marker}`)
   const names = Array.isArray(match.toolNames) ? match.toolNames.map(String) : []
   return names.filter(item => !item.startsWith('mcp__')
@@ -483,6 +539,12 @@ async function runCancelProbe(baseUrl, sessionId) {
   return terminal
 }
 
+function approvalOptionId(event) {
+  const options = Array.isArray(event?.fields?.[0]?.options) ? event.fields[0].options : []
+  const approved = options.find(option => /allow|approve/i.test(String(option?.value ?? '') + ' ' + String(option?.label ?? '')))
+  return approved?.value ?? options[0]?.value ?? 'approve_once'
+}
+
 async function runPromptProbe(baseUrl, sessionId, text) {
   const startedAt = Date.now()
   const response = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/prompt`, {
@@ -503,7 +565,7 @@ async function runPromptProbe(baseUrl, sessionId, text) {
     const lineValue = JSON.parse(textLine)
     if (lineValue.type === 'event') events.push(lineValue.event)
     if (lineValue.type === 'event' && lineValue.event?.kind === 'interaction-request') {
-      const optionId = lineValue.event.fields?.[0]?.options?.[0]?.value ?? 'approve_once'
+      const optionId = approvalOptionId(lineValue.event)
       const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(lineValue.event.interactionId)}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -602,7 +664,7 @@ async function runTeamToolProbe(baseUrl, sessionId, label = 'team-tool') {
     const lineValue = JSON.parse(textLine)
     if (lineValue.type === 'event') events.push(lineValue.event)
     if (lineValue.type === 'event' && lineValue.event?.kind === 'interaction-request') {
-      const optionId = lineValue.event.fields?.[0]?.options?.[0]?.value ?? 'approve_once'
+      const optionId = approvalOptionId(lineValue.event)
       const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(lineValue.event.interactionId)}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -726,7 +788,7 @@ async function exercise(runtime) {
       if (runtime.skipTeamToolProbe !== true) await runTeamToolProbe(baseUrl, session.sessionId, 'pre-restart')
       await runCancelProbe(baseUrl, session.sessionId)
       prompted = true
-      if (concurrencyProbeEnabled && runtime.skipConcurrencyProbe !== true && (runtime.id === 'qwen-code-0' || runtime.mockKind === 'kimi' || runtime.mockKind === 'mcode')) {
+      if (concurrencyProbeEnabled && runtime.skipConcurrencyProbe !== true && (runtime.id === 'qwen-code-0' || runtime.mockKind === 'kimi' || runtime.mockKind === 'mcode' || runtime.mockKind === 'claude')) {
         concurrency = await runConcurrencyProbe(baseUrl, runtime.id)
       }
     }

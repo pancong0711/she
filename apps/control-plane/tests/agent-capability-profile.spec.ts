@@ -68,15 +68,16 @@ describe('agent capability profile', () => {
     expect(profile.canCoordinate).toBe(false)
   })
 
-  it('treats Kimi and MCode sidecars as host-mediated Team MCP capable', () => {
-    for (const kind of ['kimi', 'mcode']) {
+  it('treats Kimi, MCode and Claude Code sidecars as host-mediated Team MCP capable', () => {
+    for (const kind of ['kimi', 'mcode', 'claude-code']) {
+      const port = kind === 'kimi' ? 4104 : kind === 'mcode' ? 4105 : 4106
       const host = {
         name: `sbx-${kind}`,
         agentRuntime: {
           kind,
           mode: 'http',
           healthPath: '/v1/health',
-          containerPort: kind === 'kimi' ? 4104 : 4105,
+          containerPort: port,
         },
       } as unknown as SandboxView
       const profile = deriveSandboxAgentCapabilityProfile({

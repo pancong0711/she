@@ -51,6 +51,15 @@ exec node /opt/she/mcode-acp/mcode-acp-sidecar.mjs
 const MCODE_ACP_START_SCRIPT = mcodeStartScript('standard')
 const MCODE_ACP_NO_SUBAGENT_START_SCRIPT = mcodeStartScript('no-subagent')
 
+const CLAUDE_CODE_START_SCRIPT = `#!/bin/sh
+set -eu
+export HOME="\${HOME:-/home/agent}"
+export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="\${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1}"
+export DISABLE_AUTOUPDATER="\${DISABLE_AUTOUPDATER:-1}"
+exec node /opt/she/claude-code/claude-code-sidecar.mjs
+`
+
 function startFile(name, content) {
   return { name, destination: `/usr/local/bin/${name}`, content, mode: '0755' }
 }
@@ -297,6 +306,37 @@ export const RUNTIME_WORKER_REGISTRY = [
     runtimeChecks: [
       'test -f /opt/she/mcode-acp/mcode-acp-sidecar.mjs',
       'test -x /usr/local/bin/she-mcode-no-subagent-sidecar-start',
+    ],
+  }),
+  entry({
+    recipeId: 'claude-code-acp',
+    runtimeId: 'claude-code',
+    imageEnvVar: 'SHE_CLAUDE_CODE_WORKER_IMAGE',
+    image: 'she-claude-code-acp-worker:0.1.0',
+    builderScript: 'scripts/build-claude-code-worker-image.sh',
+    port: 4106,
+    expectedEnv: ['SHE_CLAUDE_CODE_VERSION', 'SHE_CLAUDE_CODE_SIDECAR_PORT'],
+    mockKind: 'claude',
+    nativeToolSchema: { present: ['Bash', 'ToolSearch', 'Write'] },
+    runtimeDir: '/opt/she/claude-code',
+    sidecarAsset: 'claude-code-sidecar.mjs',
+    sidecarDestination: '/opt/she/claude-code/claude-code-sidecar.mjs',
+    assetBuildScript: 'scripts/build-claude-code-runtime-asset.sh',
+    assetEnv: 'SHE_CLAUDE_CODE_SIDECAR_ASSET',
+    startScriptName: 'she-claude-code-sidecar-start',
+    startScript: CLAUDE_CODE_START_SCRIPT,
+    versionEnvName: 'SHE_CLAUDE_CODE_VERSION',
+    runtimeEnvironment: [
+      'ENV SHE_CLAUDE_CODE_SIDECAR_HOST=0.0.0.0',
+      'ENV SHE_CLAUDE_CODE_SIDECAR_PORT=4106',
+      'ENV SHE_CLAUDE_CODE_WORKSPACE=/workspace',
+      'ENV SHE_CLAUDE_CODE_MAX_CONCURRENT_PROMPTS=2',
+      'ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
+      'ENV DISABLE_AUTOUPDATER=1',
+    ],
+    runtimeChecks: [
+      'test -f /opt/she/claude-code/claude-code-sidecar.mjs',
+      'test -x /usr/local/bin/she-claude-code-sidecar-start',
     ],
   }),
 ]

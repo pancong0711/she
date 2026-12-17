@@ -80,6 +80,19 @@ describe('standalone runtime-worker build helper', () => {
     expect(launcher).toContain('exec node /opt/she/mcode-acp/mcode-acp-sidecar.mjs')
   })
 
+  it('builds the Claude Code ACP runtime-worker context with its dedicated launcher', async () => {
+    const dir = await createContext('claude-code-acp', '0.118.1')
+    const dockerfile = await readFile(join(dir, 'Dockerfile'), 'utf8')
+    const launcher = await readFile(join(dir, 'she-claude-code-sidecar-start'), 'utf8')
+    expect(dockerfile).toContain('COPY claude-code-sidecar.mjs /opt/she/claude-code/claude-code-sidecar.mjs')
+    expect(dockerfile).toContain('ENV SHE_CLAUDE_CODE_VERSION=0.118.1')
+    expect(dockerfile).toContain('ENV SHE_CLAUDE_CODE_SIDECAR_PORT=4106')
+    expect(dockerfile).toContain('ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1')
+    expect(dockerfile).toContain('ENV DISABLE_AUTOUPDATER=1')
+    expect(launcher).toContain('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1')
+    expect(launcher).toContain('exec node /opt/she/claude-code/claude-code-sidecar.mjs')
+  })
+
   it('rejects non runtime-worker recipes and supports registry override', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-opencode-test-worker.'))
     cleanup.push(dir)

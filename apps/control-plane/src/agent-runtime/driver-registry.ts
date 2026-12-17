@@ -1,6 +1,7 @@
 /** Single registration point for sandbox AgentRuntime drivers. */
 
 import type { SandboxAgentRuntimeDriver } from './driver.js'
+import { ClaudeCodeSandboxDriver } from './claude-code-driver.js'
 import { DshSandboxDriver } from './dsh-driver.js'
 import { KimiSandboxDriver } from './kimi-driver.js'
 import { McodeSandboxDriver } from './mcode-driver.js'
@@ -15,6 +16,7 @@ export const HOST_MEDIATED_TEAM_TOOL_KINDS: ReadonlySet<string> = new Set([
   'qwen-code-0',
   'kimi',
   'mcode',
+  'claude-code',
   'qoder',
 ])
 
@@ -26,6 +28,7 @@ export function createSandboxRuntimeDrivers(): readonly SandboxAgentRuntimeDrive
     new DshSandboxDriver(),
     new KimiSandboxDriver(),
     new McodeSandboxDriver(),
+    new ClaudeCodeSandboxDriver(),
     new QoderSandboxDriver(),
   ]
 }

@@ -1200,8 +1200,8 @@ onBeforeUnmount(() => {
               <label>Team 能力（唯一 Team 权限配置）
                 <select v-model="sandboxDraft.teamToolsPolicy">
                   <option value="none">none · 不注入 Team MCP</option>
-                  <option value="worker">worker · 仅回复 Coordinator / 读取自己的任务和消息</option>
-                  <option value="coordinator">coordinator · 完整 Team MCP，可被 Owner 选为 Coordinator</option>
+                  <option value="worker">Team worker · 仅回复 Coordinator / 读取自己的任务和消息</option>
+                  <option value="coordinator">Team coordinator-capable · 完整 Team MCP，可被 Owner 选为 Coordinator</option>
                 </select>
                 <small class="muted small-note">该字段只决定 Agent 的 Team 能力上限。当前是否担任 Coordinator 由 Teams 页面的 Team Coordinator 唯一设置决定，不在这里选择静态“角色”。</small>
               </label>

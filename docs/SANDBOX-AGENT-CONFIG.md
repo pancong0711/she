@@ -390,6 +390,33 @@ start command: she-mcode-sidecar-start
   中 `task`/`task_append` 消失，`run_code`/`tool_search`/`skill`、model catalog 与 Team MCP
   保留。版本升级前必须重新探针；`mcode-acp` standard recipe 不写该策略。
 
+## 6.5 Claude Code ACP sidecar（GLM / Anthropic Messages）
+
+Claude Code 使用 `@agentclientprotocol/claude-agent-acp@0.118.1` ACP adapter（基于官方
+Claude Agent SDK / Claude Code 工具）：
+
+```text
+worker image: she-claude-code-acp-worker:0.1.0
+container port: 4106
+health path: /v1/health
+start command: she-claude-code-sidecar-start
+```
+
+- 支持 session/new、session/resume、session/close、`session/set_config_option(model)`、
+  cancel、permission 与重启 resume；复用共享 ACP backend/sidecar/driver。
+- Team MCP 通过 HTTP `mcpServers` 注入；Claude Code 把 MCP 工具放入 deferred tools，
+  模型通过 `ToolSearch` 发现 `mcp__she_team__team_context` 后调用。
+- GLM Coding Plan 官方支持 Claude Code：
+  - `ANTHROPIC_BASE_URL=https://open.bigmodel.cn/api/anthropic`（国内）
+  - 或 `https://api.z.ai/api/anthropic`（国际）
+  - `ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_DEFAULT_HAIKU/SONNET/OPUS/FABLE_MODEL`
+- `model-proxy` 模式：broker 在 `~/.claude/settings.json` 的 `env` 中写入单路由
+  `ANTHROPIC_BASE_URL`、模型映射与占位 `ANTHROPIC_AUTH_TOKEN`，并移除遗留
+  `ANTHROPIC_API_KEY`；真实 key 留在宿主。多路由因 Claude settings 只支持一个
+  base URL 而保持 `preserved` 告警，不静默截断。
+- 标准 recipe 保留官方工具面（含 `Agent`）；`SHE_CLAUDE_CODE_DISALLOWED_TOOLS`
+  可向 adapter 的 `_meta.claudeCode.options.disallowedTools` 透传，no-subagent recipe 待策略确认后暴露。
+
 ## 7. 目标安全边界：Provider 凭据移出 Sandbox
 
 当前把 provider auth 放在 sandbox 内 OpenCode 配置中是**过渡状态**。目标设计由宿主侧
