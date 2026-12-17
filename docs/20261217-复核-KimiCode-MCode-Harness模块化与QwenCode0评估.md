@@ -3,6 +3,7 @@
 > 日期：2026-12-17
 > 状态：复核结论 + 实施规格（待 kimi/mcode 线查看并实施；已吸收 2026-12-17 范围澄清：官方原味优先，worker 默认禁 subagent，不做 SHE 自造 minimal）
 > 审核基线：worktree `.worktrees/official-harness-sidecars`，分支 `feat/official-harness-sidecars`（HEAD `81d6773` + Kimi/MCode 未提交实现）
+> 收口更新：本文件为规划期复核记录；MCode `mcode-acp-no-subagent` recipe 与 Qwen 0.29.5 `session/close` 实测结果已落地，见 `docs/20261217-收口-KimiMCodeNoSubagent与QwenClose实测.md`。按收口口径，dsh 双模式与 Qwen daemon-http 等 harness 特有实现不强行模块化。
 > 关联文档：
 > - `docs/20261217-规划-KimiCode-ZCode-MCode-Sidecar-Bridge.md`
 > - `docs/20261217-实施-KimiCode-MCode-ACP-Sidecar.md`

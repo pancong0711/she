@@ -124,10 +124,11 @@ builder falls back to normal npm behavior instead of failing the build.
 | Pi | `@mariozechner/pi-coding-agent@0.73.1` | `pi --version` | managed `~/.pi/agent/models.json` |
 | Kimi Code ACP（no-subagent） | `@moonshot-ai/kimi-code@2.10.1` | `kimi --version` | Node.js `>=24.15.0`; runtime-worker `she-kimi-acp-worker:0.1.0`; managed merge of `~/.kimi-code/config.toml` (`providers.she-proxy*`, `api_key_env=SHE_MODEL_PROXY_API_KEY`, official `[tools] disabled=["Agent","AgentSwarm"]`) |
 | MiniMax Code (MCode) ACP | `@minimax-ai/code@0.8.8` | `mcode --version` | Node.js `>=22.19 <23 \|\| >=24 <27`; runtime-worker `she-mcode-acp-worker:0.1.0`; allow `@minimax-ai/code` + `better-sqlite3` install scripts; managed `~/.minimax/config.yaml` `custom_provider.she-model-proxy` with `${SHE_MODEL_PROXY_API_KEY}` |
+| MiniMax Code (MCode) ACP no-subagent | `@minimax-ai/code@0.8.8` | `mcode --version` | Node.js `>=22.19 <23 \|\| >=24 <27`; runtime-worker `she-mcode-acp-no-subagent-worker:0.1.0`; launcher `she-mcode-no-subagent-sidecar-start`; `SHE_MCODE_WORKER_POLICY=no-subagent` merges verified `agents.default.features.delegation:false`; same install-script allowlist / custom_provider writer |
 | Qwen Code | `@qwen-code/qwen-code@0.29.1` | `qwen --version` | managed `~/.qwen/settings.json` |
 | ZCode ACP bridge | `zcode-acp-server@0.98.0` | `zcode-acp --version` | bridge-only; external ZCode runtime required |
 
-> **2026-12-17 复核更新**：Kimi SHE 自造 minimal 已删除；`kimi-acp-no-subagent` 通过官方 `config.toml [tools] disabled` 禁 `Agent`/`AgentSwarm`，镜像 ENV 固化 `SHE_KIMI_WORKER_POLICY=no-subagent`。MCode `features.delegation:false` 探针已通过，但对外仍只暴露 standard 镜像，`mcode-acp-no-subagent` recipe 待后续接入并锁版本。Kimi/MCode/Qwen/dsh worker 镜像均已在真实 Docker 环境构建并通过 runtime sidecar E2E。
+> **2026-12-17 复核更新**：Kimi SHE 自造 minimal 已删除；`kimi-acp-no-subagent` 通过官方 `config.toml [tools] disabled` 禁 `Agent`/`AgentSwarm`，镜像 ENV 固化 `SHE_KIMI_WORKER_POLICY=no-subagent`。MCode `features.delegation:false` 探针已通过并落地为锁版本 0.8.8 的 `mcode-acp-no-subagent` recipe / `she-mcode-acp-no-subagent-worker:0.1.0` 镜像，sidecar 启动时幂等合并并保留用户配置。Kimi/MCode standard/MCode no-subagent/Qwen/dsh worker 镜像均已在真实 Docker 环境构建并通过 runtime sidecar E2E。
 
 ## 5. Hermes special case
 

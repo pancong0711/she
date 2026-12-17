@@ -1,6 +1,6 @@
 # 实施记录：Kimi Code / MiniMax Code（MCode）ACP Sidecar 接入
 
-> 日期：2026-12-17 ｜ 状态：R0–R4 已实施，R5 Docker E2E 已执行：Kimi 改为 `kimi-acp-no-subagent`（官方 `[tools]` 禁 `Agent`/`AgentSwarm`），共享 ACP backend/sidecar/driver registry/runtime-worker registry/model-proxy writers 已落地，975 项测试、本地真实 harness E2E 与 Kimi/MCode/Qwen/dsh 真实 Docker E2E 全部通过；剩余 MCode no-subagent recipe 暴露、Qwen close 实测与 ZCode gate
+> 日期：2026-12-17 ｜ 状态：R0–R5 与收口补丁已实施：Kimi `kimi-acp-no-subagent`、MCode `mcode-acp-no-subagent`（已验证 `features.delegation:false`）、共享 ACP backend/sidecar/driver registry/runtime-worker registry/model-proxy writers/`@she/agent-config` 已落地；Qwen 0.29.5 stdio ACP `session/close` 实测为 -32601，保持关闭；真实 Docker E2E 全矩阵通过。ZCode gate 保留，详见 `docs/20261217-收口-KimiMCodeNoSubagent与QwenClose实测.md`
 > 分支：`feat/official-harness-sidecars`（从代码优化线基线独立 worktree 开出，避免与优化线未提交改动冲突）
 > 关联：
 > - `docs/20261217-规划-KimiCode-ZCode-MCode-Sidecar-Bridge.md`
@@ -19,7 +19,7 @@
 | 包 | 内容 |
 |---|---|
 | `@she/agent-kimi` | `KimiAcpBackend`（共享 AcpSessionBackend 薄包装）、`KimiRuntimeSidecar`（共享 AcpRuntimeSidecar）、`KimiTeamMcpServer` 兼容别名、`tools-policy.ts`（官方 `[tools]` worker policy）、sidecar `bin.ts` |
-| `@she/agent-mcode` | `McodeAcpBackend`（共享 AcpSessionBackend 薄包装）、`McodeRuntimeSidecar`（共享 AcpRuntimeSidecar）、`McodeTeamMcpServer` 兼容别名、sidecar `bin.ts` |
+| `@she/agent-mcode` | `McodeAcpBackend`（共享 AcpSessionBackend 薄包装）、`McodeRuntimeSidecar`（继承共享 AcpRuntimeSidecar）、`McodeTeamMcpServer` 兼容别名、`worker-policy.ts`（已验证 `agents.default.features.delegation:false` worker policy）、sidecar `bin.ts` |
 
 两者现在通过共享 `AcpSessionBackend` / `AcpRuntimeSidecar` / `SessionTeamMcpHost` 复用 ACP 状态机、模型目录、Team token、sidecar 与 Team MCP，仅保留 harness profile、launch args 与官方配置差异。
 
@@ -30,7 +30,7 @@
 - `agent-capability-profile.ts` 将 `kimi` / `mcode` 纳入 host-mediated Team MCP 能力。
 - 诊断：
   - Kimi：展示官方 ACP modes + worker subagent policy（`disabled (official [tools])`），不再展示 fake `standard,minimal`；`SidecarSandboxDriver` 基类统一 credential/model-proxy/runtime/models/Team MCP/concurrency 检查。
-  - MCode：报告官方 standard；`features.delegation:false` 探针已通过，但对外仍只提供 `mcode-acp` standard，`mcode-acp-no-subagent` recipe 尚未暴露。
+  - MCode：报告官方 standard 或已验证的 no-subagent policy（`disabled (agents.default.features.delegation)`）；`mcode-acp-no-subagent` recipe 已暴露并锁版本。
 
 ### 1.3 Model-proxy 配置 writer
 
@@ -52,7 +52,8 @@
 
 - 最终 recipes：
   - `kimi-acp-no-subagent`（`@moonshot-ai/kimi-code@2.10.1`，`she-kimi-acp-worker:0.1.0`）：官方 `[tools] disabled=["Agent","AgentSwarm"]` worker 策略；Kimi 自造 minimal profile / `kimi-acp-minimal` 已删除。
-  - `mcode-acp`（`@minimax-ai/code@0.8.8`，`she-mcode-acp-worker:0.1.0`）：官方 standard；`features.delegation:false` 探针已通过，`mcode-acp-no-subagent` recipe 待后续接入。
+  - `mcode-acp`（`@minimax-ai/code@0.8.8`，`she-mcode-acp-worker:0.1.0`）：官方 standard；`features.delegation:false` 探针已通过。
+  - `mcode-acp-no-subagent`（`@minimax-ai/code@0.8.8`，`she-mcode-acp-no-subagent-worker:0.1.0`）：sidecar 启动时按 `SHE_MCODE_WORKER_POLICY=no-subagent` 幂等合并 `agents.default.features.delegation:false`，保留用户配置；真实 tool schema 中 `task`/`task_append` 消失，PTC/Team MCP/model catalog/restart resume 保留。
 - 推荐顺序在原有四项之后追加：`kimi-acp-no-subagent`、`mcode-acp`。
 - `runtime-worker-registry.mjs` 作为镜像/launcher/ENV/checks/manifest/E2E 的单一事实源，image-build/manifest/e2e/build-runtime-worker-image 均改为消费 registry。
 - 镜像构建：
@@ -64,6 +65,8 @@
   - `scripts/build-mcode-runtime-asset.sh`
   - `scripts/build-kimi-worker-image.sh`
   - `scripts/build-mcode-worker-image.sh`
+  - `scripts/build-mcode-no-subagent-worker-image.sh`
+  - `packages/agent-config/`（共享 config IO 与 Kimi/MCode 配置策略纯函数）
 - 更新 `scripts/build-runtime-worker-image.mjs`、`scripts/runtime-image-manifest.mjs`、`scripts/e2e-runtime-sidecars.mjs`、根 `package.json` `runtime:assets` 脚本。
 
 ### 1.5 文档与 notices
@@ -77,7 +80,7 @@
 
 - `pnpm build`（`tsc -b` + runtime assets，含 Kimi/MCode sidecar bundle）：通过。
 - `pnpm typecheck`（server + PWA `vue-tsc`）：通过。
-- `vitest run`：195 files / 975 tests 全部通过。
+- `vitest run`：197 files / 984 tests 全部通过（收口补丁后）。
 - `pnpm notices:check`：通过。
 - `node scripts/check-release-hygiene.mjs --tracked`：通过（1185 files scanned）。
 
@@ -101,7 +104,7 @@
 | Kimi 跨 session 并发 | `providerMaxActive=2`，`SHE_KIMI_MAX_CONCURRENT_PROMPTS=2` 时两条 prompt 实际重叠（~1.3s vs 串行 ~2.4s） |
 | MCode `mcode acp` | health / models / session / prompt / usage / cancel / 重启 resume 全部通过；broker writer 生成的 `config.yaml`（空模型条目、`${SHE_MODEL_PROXY_API_KEY}` 引用）可直接启动真实 `mcode acp`；真实 key 不落盘 |
 | MCode 跨 session 并发 | `providerMaxActive=2`，`SHE_MCODE_MAX_CONCURRENT_PROMPTS=2` 下两条 prompt 实际重叠（~1.7s vs 串行 ~2.4s） |
-| MCode `features.delegation:false` 探针（0.8.8） | 用 `mergeMcodeDelegationDisabledText` 写入配置后，真实 `mcode acp` 的 tool schema 中 `task` / `task_append` 消失；`run_code` / `tool_search` / `skill` / 其它官方工具保留，prompt / 重启 resume 正常。可作为后续 `mcode-acp-no-subagent` recipe 的依据（本次尚未暴露该 recipe） |
+| MCode `mcode-acp-no-subagent`（0.8.8） | sidecar 启动时幂等合并 `agents.default.features.delegation:false`；真实 `mcode acp` tool schema 中 `task` / `task_append` 消失，`run_code` / `tool_search` / `skill` / PTC Team MCP / model catalog / prompt / 重启 resume 正常 |
 
 ### 2.3 真实 Docker E2E（2026-12-17，已通过）
 
@@ -111,7 +114,8 @@
 | Runtime | 结果 |
 |---|---|
 | Kimi `kimi-acp-no-subagent` (`2.10.1`) | health / session / prompt / Team MCP / cancel / restart-resume / 跨 session 并发全部通过，`ratio=1.00`；mock provider 抓到的工具列表确认 `Agent`、`AgentSwarm` 不存在，`TaskList`/`TaskOutput`/`TaskStop`、其它官方工具与 `mcp__she_team__*` 保留 |
-| MCode `mcode-acp` (`0.8.8`) | health / session / prompt / Team MCP（PTC `run_code` 直调 `mcp__she_team__team_context`）/ cancel / restart-resume / 跨 session 并发全部通过，`ratio=1.03`；移除了先前的 `skipTeamToolProbe` / `skipConcurrencyProbe` |
+| MCode `mcode-acp` (`0.8.8`) | health / session / prompt / Team MCP（PTC `run_code` 直调 `mcp__she_team__team_context`）/ cancel / restart-resume / 跨 session 并发全部通过，`ratio=1.02`；native tool schema 中 `task`/`task_append` 保留 |
+| MCode `mcode-acp-no-subagent` (`0.8.8`) | 同上全部通过，`ratio=1.02`；native tool schema 中 `task`/`task_append` 消失，`run_code`/`tool_search`/`skill` 保留 |
 | Qwen Code 0 (`0.29.5`) | health / session / prompt / Team MCP / cancel / restart-resume / 跨 session 并发全部通过，`ratio=1.02` |
 | dsh ACP (`0.3.0-rc.2`) | health / session / prompt / Team MCP / cancel / restart-resume / standard-minimal 双模式（含重启恢复）全部通过；minimal 仅暴露 `bash`，standard 保留完整官方工具面 |
 
@@ -123,8 +127,7 @@
 
 ### 2.4 尚未在本环境验证
 
-- MCode `mcode-acp-no-subagent` recipe/配置策略尚未暴露（真实 `mcode acp` 0.8.8 的 `features.delegation:false` 探针已通过，待后续接入并锁版本）。
-- Qwen 0.29.5 `session/close` 支持实测（QW-1/QW-4）；当前 `closeOnDispose` / `closeCatalogSession` 仍为 `false`。
+- MCode `mcode-acp-no-subagent` 与 Qwen `session/close` 已于收口轮完成：MCode recipe/策略已落地并锁 0.8.8；真实 `qwen --acp` 0.29.5 stdio ACP 的 `session/close` 返回 `-32601 Method not found`，`closeOnDispose` / `closeCatalogSession` 保持 `false`，QW-1/QW-4 等待上游 ACP 支持（见 `docs/20261217-收口-KimiMCodeNoSubagent与QwenClose实测.md`）。
 - Kimi 项目级 `agent.md` 无法绕过官方 `[tools].disabled` 的隔离验证（当前 Docker E2E 已确认官方工具面与 no-subagent 结果）。
 - model-proxy 多路由已完成单测与本地真实配置启动验证；尚未把 broker writer 生成的多路由配置纳入 Docker E2E 全链路。
 - ZCode 未开始；等待官方 runtime 分发与认证边界确认。
@@ -134,17 +137,17 @@
 1. **Kimi 官方 no-subagent 策略**：SHE 自造 `minimal-profile.ts`、`SHE_KIMI_AGENT_PRESET`、`kimi-acp-minimal` 已全部删除。`kimi-acp-no-subagent` 通过官方 `config.toml [tools] disabled=["Agent","AgentSwarm"]` 禁委派，由 worker image ENV `SHE_KIMI_WORKER_POLICY=no-subagent` 触发，sidecar 启动幂等合并并保留用户 `[tools] enabled/disabled`；不改官方 prompt/其它工具/压缩/modes。
 2. **Kimi/MCode 官方原味边界**：不修改官方 system prompt、普通工具、压缩或权限模式；worker no-subagent 通过官方配置面实现，不进入共享 ACP backend。调用方 `agentPreset` 在无官方 preset 声明时必须拒绝/忽略且不得写入 Session view（KM-1，R0 修复）。Kimi `[tools]` 合并必须保留用户既有 `enabled/disabled` 且不产生重复 TOML 表（KM-7，R4 整理）。
 3. **MCode `custom_provider` 无 `apiKeyEnv` 字段**：采用官方运行时支持的 `${ENV}` 引用写法；真实 key 仅由 model-proxy capability token/SHE_MODEL_PROXY_API_KEY 占位。不要把真实 key 写入 config.yaml。
-4. **MCode 官方标准模式 + delegation 探针**：不提供 SHE minimal，不把 `--mode lightweight` 当作编码 minimal；先在真实 `mcode acp` 验证 `agents.default.features.delegation:false` 是否能移除 `task`/delegation 且 PTC/Team MCP/compaction/restart resume 正常，通过并锁版本后才提供 `mcode-acp-no-subagent`；否则保持 official standard（KM-6）。
+4. **MCode 官方标准模式 + delegation 策略**：不提供 SHE minimal，不把 `--mode lightweight` 当作编码 minimal；真实 `mcode acp` 0.8.8 已验证 `agents.default.features.delegation:false` 移除 `task`/`task_append` 且 PTC/Team MCP/compaction/restart resume 正常，因此只对 `mcode-acp-no-subagent` recipe 启用，并锁版本到 0.8.8；升级必须重新探针（KM-6）。
 5. **Kimi/MCode 并发默认 2**：已用本地真实 harness 与真实 Docker E2E 验证跨 session 并行；`SHE_*_MAX_CONCURRENT_PROMPTS=1` 可回退串行。SHE 侧仍需 Agent `concurrencyLimit >= 2` 与 per-session Topic policy 才能端到端并行。
 6. **Kimi MCP 工具可能触发 permission interaction**：`kimi acp` 在 default mode 下对 MCP 工具会有 `session/request_permission`；这是预期的 SHE approval 通路。真实 Docker E2E 的 `runPromptProbe` / `runTeamToolProbe` 已补充自动应答 interaction，以便验证桥接。
 7. **与代码优化线隔离**：本次全部在独立 worktree / 分支完成；后续合并前需 rebase 到优化线最终基线，重点检查 `agent-runtime-manager.ts` 与共享控制面文件的冲突。
 
 ## 4. 后续任务
 
-> 复核整合结论：R0–R4 已执行完成，R5 的 Docker E2E 矩阵与 MCode PTC mock 已补齐（Kimi/MCode/Qwen/dsh 全部通过）。下一步收尾 MCode no-subagent recipe、Qwen close 实测与 ZCode gate。
+> 收口结论：R0–R5、MCode no-subagent recipe 与 Qwen close 实测均已闭环；剩余 model-proxy 多路由 Docker E2E、官方原味逐项 diff 与 ZCode gate。
 
-- 基于已通过的 MCode delegation 探针，接入 `mcode-acp-no-subagent` recipe / 配置策略并锁版本。
-- Qwen 0.29.5 ACP `session/close` 支持实测；通过后把 profile 的 `closeOnDispose` / `closeCatalogSession` 打开并清理辅助 session（QW-1/QW-4）。
+- [x] 基于已通过的 MCode delegation 探针，接入 `mcode-acp-no-subagent` recipe / 配置策略并锁版本。
+- [x] Qwen 0.29.5 ACP `session/close` 实测：stdio ACP 不支持 `-32601`，保持关闭并加回归测试（QW-1/QW-4 等待上游）。
 - 补充 Kimi 项目级 `agent.md` 隔离与 model-proxy 多路由全链路 Docker E2E。
 - ZCode 专项：官方 runtime 可分发性、第三方 `zcode-acp-server` 供应链、host model-proxy 可行性；只写薄 profile。
 - 后续如 Kimi/MCode 官方提供正式 preset/minimal ACP 接口，再按“原样透传 + E2E”评估，不提前自造。

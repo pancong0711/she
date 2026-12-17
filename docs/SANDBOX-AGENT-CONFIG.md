@@ -324,6 +324,11 @@ start command: she-qwen-code0-start
 cancel 和 Streamable HTTP Team MCP tools。`model-proxy` / `egress-proxy` 下 broker 仍只写入
 非 secret Qwen provider 配置，真实 API key 保留在宿主 credential store。
 
+> **session/close 实测（2026-12-17，0.29.5）**：真实 `qwen --acp` stdio ACP 对
+> `session/close` 返回 `-32601 Method not found`（`session/close` 仅存在于 `qwen serve`
+> HTTP 分发器）。因此 ACP profile 的 `closeOnDispose` / `closeCatalogSession` 保持 `false`，
+> QW-1/QW-4 等待上游 stdio ACP 支持；daemon-http 兼容路径不扩展功能。
+
 ## 6.3 Kimi Code ACP sidecar
 
 
@@ -376,6 +381,14 @@ start command: she-mcode-sidecar-start
   scripts，否则 native SQLite 缺失会导致启动失败。
 - MCode 0.8.8 无官方 minimal 工具面；`--mode lightweight` 是无工具对话模式，
   ACP 固定 standard。SHE 诊断显式报告 `minimalPreset: unsupported`。
+- worker no-subagent：`mcode-acp-no-subagent` recipe 使用独立镜像
+  `she-mcode-acp-no-subagent-worker:0.1.0` 与 launcher
+  `she-mcode-no-subagent-sidecar-start`，ENV 固化
+  `SHE_MCODE_WORKER_POLICY=no-subagent`。sidecar 启动时在
+  `${MINIMAX_DATA_DIR:-~/.minimax}/config.yaml` 幂等合并
+  `agents.default.features.delegation: false`，保留用户其它配置；真实 0.8.8 tool schema
+  中 `task`/`task_append` 消失，`run_code`/`tool_search`/`skill`、model catalog 与 Team MCP
+  保留。版本升级前必须重新探针；`mcode-acp` standard recipe 不写该策略。
 
 ## 7. 目标安全边界：Provider 凭据移出 Sandbox
 
