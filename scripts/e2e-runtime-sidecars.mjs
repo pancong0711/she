@@ -153,6 +153,8 @@ function mockProviderScript() {
     "  const teamToolName = toolNames.find(name => String(name).includes('team_context'))",
     "  const toolSearchName = toolNames.find(name => name === 'tool_search')",
     "  const toolCallBridgeName = toolNames.find(name => name === 'tool_call')",
+    "  const runCodeName = toolNames.find(name => name === 'run_code')",
+    "  const ptcTeamToolName = /(mcp__she_team__team_context)/.exec(serializedMessages)?.[1]",
     "  const classifierToolName = toolNames.find(name => name === 'respond_in_schema')",
     "  const toolResults = messages.filter(message => message?.role === 'tool').length",
     "  appendFileSync('/tmp/she-e2e-mock-requests.jsonl', JSON.stringify({ model: payload.model, stream: payload.stream, toolProbe, sawToolResult, toolNames, toolResults, tools: payload.tools, messages }) + '\\n')",
@@ -163,6 +165,9 @@ function mockProviderScript() {
     "    selectedToolArguments = JSON.stringify({ shouldBlock: false })",
     "  } else if (toolProbe && typeof teamToolName === 'string' && !sawToolResult) {",
     "    selectedToolName = teamToolName",
+    "  } else if (toolProbe && runCodeName !== undefined && ptcTeamToolName !== undefined && !sawToolResult) {",
+    "    selectedToolName = runCodeName",
+    "    selectedToolArguments = JSON.stringify({ code: `return await tools[\"${ptcTeamToolName}\"]({})`, description: 'Bridge team_context via PTC' })",
     "  } else if (toolProbe && toolSearchName !== undefined && toolResults === 0) {",
     "    selectedToolName = toolSearchName",
     "    selectedToolArguments = JSON.stringify({ query: 'team_context', max_results: 5 })",
@@ -172,6 +177,12 @@ function mockProviderScript() {
     "    const discovered = /(mcp__[A-Za-z0-9_-]*team_context[A-Za-z0-9_-]*)/.exec(resultText)?.[1] ?? 'mcp__she_team__team_context'",
     "    selectedToolName = toolCallBridgeName",
     "    selectedToolArguments = JSON.stringify({ name: discovered, arguments: {} })",
+    "  } else if (toolProbe && runCodeName !== undefined && ptcTeamToolName === undefined && toolResults === 1) {",
+    "    const firstToolResult = messages.find(message => message?.role === 'tool')",
+    "    const resultText = JSON.stringify(firstToolResult)",
+    "    const discovered = /(mcp__[A-Za-z0-9_-]*team_context[A-Za-z0-9_-]*)/.exec(resultText)?.[1] ?? 'mcp__she_team__team_context'",
+    "    selectedToolName = runCodeName",
+    "    selectedToolArguments = JSON.stringify({ code: `return await tools.${discovered}({})`, description: 'Bridge team_context via PTC' })",
     "  }",
     "  const toolCall = selectedToolName !== undefined",
     "  if (payload.stream === true) {",
@@ -196,7 +207,7 @@ function mockProviderScript() {
     "      response.write('data: ' + chunk({ tool_calls: [{ index: 0, id: 'call_she_tool', type: 'function', function: { name: selectedToolName, arguments: selectedToolArguments } }] }) + '\\n\\n')",
     "      response.write('data: ' + chunk({}, 'tool_calls') + '\\n\\n')",
     "    } else {",
-    "      response.write('data: ' + chunk({ content: toolProbe && toolResults < 2 ? 'missing team_context bridge' : 'ok' }) + '\\n\\n')",
+    "      response.write('data: ' + chunk({ content: toolProbe && toolResults < 1 ? 'missing team_context bridge' : 'ok' }) + '\\n\\n')",
     "      response.write('data: ' + chunk({}, 'stop') + '\\n\\n')",
     "    }",
     "    response.write('data: [DONE]\\n\\n')",
@@ -207,7 +218,7 @@ function mockProviderScript() {
     "  response.end(JSON.stringify({",
     "    id: 'chatcmpl-mock',",
     "    object: 'chat.completion',",
-    "    choices: [toolCall ? { index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_she_tool', type: 'function', function: { name: selectedToolName, arguments: selectedToolArguments } }] }, finish_reason: 'tool_calls' } : { index: 0, message: { role: 'assistant', content: toolProbe && toolResults < 2 ? 'missing team_context bridge' : 'ok' }, finish_reason: 'stop' }],",
+    "    choices: [toolCall ? { index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_she_tool', type: 'function', function: { name: selectedToolName, arguments: selectedToolArguments } }] }, finish_reason: 'tool_calls' } : { index: 0, message: { role: 'assistant', content: toolProbe && toolResults < 1 ? 'missing team_context bridge' : 'ok' }, finish_reason: 'stop' }],",
     "    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },",
     "  }))",
     "}).listen(9999, '127.0.0.1')",
@@ -299,7 +310,7 @@ custom_provider:
     enabled: true
     api: openai-completions
     options:
-      apiKey: "${SHE_MODEL_PROXY_API_KEY}"
+      apiKey: "\${SHE_MODEL_PROXY_API_KEY}"
       baseURL: http://127.0.0.1:9999/v1
       authMode: api-key
     models:
@@ -614,10 +625,14 @@ async function restartRuntimeSidecar(name, runtime) {
   await docker(['exec', name, 'sh', '-lc', `pkill -f '${pattern}' || true`])
   await waitFor(async () => {
     try {
-      const result = await docker(['exec', name, 'sh', '-lc', `pgrep -f '${pattern}' >/dev/null`], 5_000)
-      return result.stdout.trim() === '' ? true : undefined
+      const result = await docker([
+        'exec', name, 'sh', '-lc',
+        `if pgrep -f '${pattern}' >/dev/null; then echo running; else echo stopped; fi`,
+      ], 5_000)
+      return result.stdout.trim() === 'stopped' ? true : undefined
     } catch {
-      return true
+      // Container stopped or exec failed; keep waiting until the sidecar is gone.
+      return undefined
     }
   }, `${runtime.id} sidecar shutdown`, 80)
   await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export SHE_MODEL_PROXY_API_KEY=she-e2e; exec ${runtime.sidecarCommand}`])
@@ -678,7 +693,7 @@ async function exercise(runtime) {
       if (runtime.skipTeamToolProbe !== true) await runTeamToolProbe(baseUrl, session.sessionId)
       await runCancelProbe(baseUrl, session.sessionId)
       prompted = true
-      if (concurrencyProbeEnabled && runtime.skipConcurrencyProbe !== true && (runtime.id === 'qwen-code-0' || runtime.mockKind === 'kimi')) {
+      if (concurrencyProbeEnabled && runtime.skipConcurrencyProbe !== true && (runtime.id === 'qwen-code-0' || runtime.mockKind === 'kimi' || runtime.mockKind === 'mcode')) {
         concurrency = await runConcurrencyProbe(baseUrl, runtime.id)
       }
     }

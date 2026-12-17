@@ -127,7 +127,7 @@ builder falls back to normal npm behavior instead of failing the build.
 | Qwen Code | `@qwen-code/qwen-code@0.29.1` | `qwen --version` | managed `~/.qwen/settings.json` |
 | ZCode ACP bridge | `zcode-acp-server@0.98.0` | `zcode-acp --version` | bridge-only; external ZCode runtime required |
 
-> **2026-12-17 复核更新**：Kimi SHE 自造 minimal 已删除；`kimi-acp-no-subagent` 通过官方 `config.toml [tools] disabled` 禁 `Agent`/`AgentSwarm`，镜像 ENV 固化 `SHE_KIMI_WORKER_POLICY=no-subagent`。MCode `mcode-acp-no-subagent` 需先完成 `features.delegation:false` 探针，当前只构建 standard 镜像。
+> **2026-12-17 复核更新**：Kimi SHE 自造 minimal 已删除；`kimi-acp-no-subagent` 通过官方 `config.toml [tools] disabled` 禁 `Agent`/`AgentSwarm`，镜像 ENV 固化 `SHE_KIMI_WORKER_POLICY=no-subagent`。MCode `features.delegation:false` 探针已通过，但对外仍只暴露 standard 镜像，`mcode-acp-no-subagent` recipe 待后续接入并锁版本。Kimi/MCode/Qwen/dsh worker 镜像均已在真实 Docker 环境构建并通过 runtime sidecar E2E。
 
 ## 5. Hermes special case
 

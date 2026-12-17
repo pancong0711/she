@@ -1,6 +1,6 @@
 # 规划：KimiCode / ZCode / MCode 官方 Harness 的 Sidecar / Bridge 接入
 
-> 日期：2026-12-17 ｜ 状态：结构重构已实施（R0–R4 完成：Kimi no-subagent 官方配置策略、共享 AcpSessionBackend / Sidecar / Driver registry / runtime-worker registry / model-proxy writers 拆分；R5 Docker E2E、MCode delegation 探针、Qwen close 实测与 ZCode gate 待执行） ｜ 范围：SHE 仓库
+> 日期：2026-12-17 ｜ 状态：结构重构与 R5 Docker E2E 已实施（Kimi/MCode/Qwen/dsh 全矩阵通过；Kimi no-subagent 官方配置、共享 AcpSessionBackend / Sidecar / Driver registry / runtime-worker registry / model-proxy writers 已落地；MCode no-subagent recipe、Qwen close 实测与 ZCode gate 待执行） ｜ 范围：SHE 仓库
 > 目标：让 Kimi、GLM（ZCode）、MiniMax（MCode）模型运行在各自官方 harness/agent 上，
 > 并把它们作为 SHE 中的 coordinator / worker 使用，保留各模型在官方 harness 上的提示词、
 > 工具编排、压缩、session 与权限优化。
@@ -347,7 +347,7 @@ Kimi/MCode 等 harness 的 Team MCP 统一通过 `session/new` / `session/resume
 - [ ] 失败时不注册 Agent、不产生半成品 Task/Session；
 - [ ] 版本漂移测试：mock provider 抓取 tool schema 与 ACP 响应，升级版本时先红。
 
-## 6.5 2026-12-17 复核整合：官方原味优先 + Worker 自完成 + 先修复/复用再扩 harness（R0–R4 已实施）
+## 6.5 2026-12-17 复核整合：官方原味优先 + Worker 自完成 + 先修复/复用再扩 harness（R0–R4 已实施，R5 Docker E2E 已通过）
 
 更新后的独立复核（`docs/20261217-复核-KimiCode-MCode-Harness模块化与QwenCode0评估.md`）确认：
 

@@ -120,7 +120,7 @@ Sandbox 表单可选择以下固定版本 recipe：
 >
 > **Kimi Code ACP（`kimi-acp-no-subagent`）**：官方 `@moonshot-ai/kimi-code@2.10.1` 提供 `kimi acp`（stdio JSON-RPC/NDJSON）；SHE 启动 `she-kimi-sidecar-start`，在 `session/new` / `session/resume` 注入 session-scoped HTTP Team MCP，并支持 model discovery、`session/set_config_option(model)`、cancel、permission 与重启 resume。worker 禁委派仅通过官方 `config.toml [tools] disabled = ["Agent", "AgentSwarm"]`；sidecar 启动时按 `SHE_KIMI_WORKER_POLICY=no-subagent` 幂等合并，保留用户既有 `enabled/disabled` 与其它配置，不改 system prompt / 其它官方工具 / compaction / modes。Kimi 2.10.1 要求 Node.js `>=24.15.0`；recipe 启用 `engine-strict`，默认 2 路跨 session 并发。`model-proxy` 下 broker 合并 `[providers.she-proxy]`、模型别名与官方 `[tools]` 策略，使用 `api_key_env=SHE_MODEL_PROXY_API_KEY`，保留用户其它 provider/默认模型。
 >
-> **MiniMax Code（MCode）ACP（`mcode-acp`）**：官方 `@minimax-ai/code@0.8.8` 提供 `mcode acp`；worker 镜像必须允许 `@minimax-ai/code` 与 `better-sqlite3` 的 install scripts（native SQLite）。支持 session lazy/new、resume/close、prompt stream、cancel、permission、models catalog 与 `session/set_config_option(model)`；Team MCP 通过 HTTP `mcpServers` 注入，MCode 侧默认经 `tool_search`/PTC 工具面发现。`model-proxy` 下 broker 在 `~/.minimax/config.yaml` 写入 `custom_provider` 路由（`apiKey` 使用 `${SHE_MODEL_PROXY_API_KEY}` 引用并把 `defaultModel` 指向 managed provider），并支持多路由写入。`mcode-acp-no-subagent` 需先通过真实 `mcode acp` 的 `agents.default.features.delegation:false` 探针，未验证前只提供官方 standard。
+> **MiniMax Code（MCode）ACP（`mcode-acp`）**：官方 `@minimax-ai/code@0.8.8` 提供 `mcode acp`；worker 镜像必须允许 `@minimax-ai/code` 与 `better-sqlite3` 的 install scripts（native SQLite）。支持 session lazy/new、resume/close、prompt stream、cancel、permission、models catalog 与 `session/set_config_option(model)`；Team MCP 通过 HTTP `mcpServers` 注入；MCode 将 `mcp__she_team__*` 列入 PTC 可用工具，通过 `run_code` 调用并在需要时用 `tool_search` 发现参数。`model-proxy` 下 broker 在 `~/.minimax/config.yaml` 写入 `custom_provider` 路由（`apiKey` 使用 `${SHE_MODEL_PROXY_API_KEY}` 引用并把 `defaultModel` 指向 managed provider），并支持多路由写入。`mcode-acp-no-subagent` 需先通过真实 `mcode acp` 的 `agents.default.features.delegation:false` 探针，未验证前只提供官方 standard。
 >
 > 共享 runtime 结构已收敛：`AcpSessionBackend`（dsh/Qwen/Kimi/MCode）、`AcpRuntimeSidecar` + `SessionTeamMcpHost`、`SidecarSandboxDriver` + driver registry、`runtime-worker-registry.mjs` 与 broker `model-proxy-writers/*`。
 
@@ -297,8 +297,8 @@ apps/control-plane/src/agent-runtime/mcode-driver.ts
 - [ ] DingTalk/Feishu → dsh ACP Secretary → `team_delegate_task` 的真实端到端验收；
 - [ ] dsh ACP 更多交互类型（当前 permission interaction）；
 - [ ] Hermes ACP process transport；
-- [x] Kimi Code ACP AgentRuntimeDriver + 官方 `[tools]` no-subagent 策略 + 多路由 model-proxy writer（本地真实 `kimi acp` E2E 验证 Agent/AgentSwarm 消失、其它工具与 MCP 保留；Docker 镜像构建待环境验证）；
-- [x] MiniMax Code (MCode) ACP AgentRuntimeDriver + 多路由 custom_provider model-proxy writer（本地真实 `mcode acp` E2E 通过；`mcode-acp-no-subagent` 仍需 delegation 探针；Docker 镜像构建待环境验证）；
+- [x] Kimi Code ACP AgentRuntimeDriver + 官方 `[tools]` no-subagent 策略 + 多路由 model-proxy writer（本地真实 `kimi acp` 与 Docker E2E 验证 Agent/AgentSwarm 消失、其它工具与 MCP 保留；镜像构建、Team MCP、并发、cancel、restart-resume 全部通过）；
+- [x] MiniMax Code (MCode) ACP AgentRuntimeDriver + 多路由 custom_provider model-proxy writer（本地真实 `mcode acp` 与 Docker E2E 通过，含 PTC Team MCP、并发、cancel、restart-resume；delegation 探针已通过，`mcode-acp-no-subagent` recipe 待接入）；
 - [ ] ZCode AgentRuntimeDriver（等待官方 ZCode runtime 分发与认证边界确认）；
 - [ ] 新增 recipe 不需要修改 broker 核心逻辑；
 - [ ] 镜像必须可追溯到固定 digest；

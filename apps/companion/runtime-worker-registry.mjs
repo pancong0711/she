@@ -239,8 +239,6 @@ export const RUNTIME_WORKER_REGISTRY = [
     expectedEnv: ['SHE_MCODE_VERSION', 'SHE_MCODE_SIDECAR_PORT'],
     mockKind: 'mcode',
     mockModel: { providerId: 'custom_provider:she-model-proxy', modelId: 'mock-model' },
-    skipTeamToolProbe: true,
-    skipConcurrencyProbe: true,
     runtimeDir: '/opt/she/mcode-acp',
     sidecarAsset: 'mcode-acp-sidecar.mjs',
     sidecarDestination: '/opt/she/mcode-acp/mcode-acp-sidecar.mjs',
