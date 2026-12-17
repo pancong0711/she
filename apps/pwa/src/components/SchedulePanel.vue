@@ -9,6 +9,7 @@ import {
   resumeSchedule,
   runScheduleNow,
 } from '../api'
+import { agentReferenceForId } from '../agent-identity'
 
 const props = defineProps<{
   readonly topics: readonly TopicSummaryView[]
@@ -45,6 +46,10 @@ const draft = ref({
 })
 
 const availableAgents = computed(() => props.agents.filter(agent => agent.enabled))
+
+function scheduleAgentLabel(agentId: string | undefined): string {
+  return agentReferenceForId(agentId, props.agents, 'topic default')
+}
 const selectedTopic = computed(() => props.topics.find(topic => topic.id === draft.value.topicId))
 
 async function refresh(): Promise<void> {
@@ -247,7 +252,7 @@ watch(() => props.initialScheduleId, scheduleId => {
         <label>Agent
           <select v-model="draft.agentId">
             <option value="">Topic 默认 / host OpenCode</option>
-            <option v-for="agent in availableAgents" :key="agent.id" :value="agent.id">{{ agent.displayName }} · {{ agent.runtime }}</option>
+            <option v-for="agent in availableAgents" :key="agent.id" :value="agent.id">{{ agent.displayName }} ({{ agent.id }}) · {{ agent.runtime }}</option>
           </select>
         </label>
         <label>Session 模式
@@ -280,7 +285,7 @@ watch(() => props.initialScheduleId, scheduleId => {
               <td><span class="pill" :class="schedule.status">{{ schedule.status }}</span></td>
               <td>{{ triggerLabel(schedule) }}</td>
               <td>{{ fmt(schedule.nextRunAt) }}</td>
-              <td>{{ schedule.agentId ?? 'topic default' }}<br /><small class="muted">{{ schedule.sessionMode }}</small></td>
+              <td>{{ scheduleAgentLabel(schedule.agentId) }}<br /><small class="muted">{{ schedule.sessionMode }}</small></td>
               <td class="schedule-actions">
                 <button class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'run-now')">Run now</button>
                 <button v-if="schedule.status === 'active'" class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'pause')">Pause</button>
@@ -303,7 +308,7 @@ watch(() => props.initialScheduleId, scheduleId => {
       <div class="support-grid">
         <div><span>status</span><b>{{ selected.schedule.status }}</b></div>
         <div><span>topic</span><b>{{ selected.schedule.topicTitle ?? selected.schedule.topicId }}</b></div>
-        <div><span>agent</span><b>{{ selected.schedule.agentId ?? 'topic default' }}</b></div>
+        <div><span>agent</span><b>{{ scheduleAgentLabel(selected.schedule.agentId) }}</b></div>
         <div><span>session</span><b>{{ selected.schedule.agentSessionId ?? '-' }} · {{ selected.schedule.sessionMode }}</b></div>
         <div><span>next / last</span><b>{{ fmt(selected.schedule.nextRunAt) }} / {{ fmt(selected.schedule.lastRunAt) }}</b></div>
         <div><span>last task</span><b>{{ selected.schedule.lastTaskId ?? '-' }} · {{ selected.schedule.lastTaskStatus ?? '-' }}</b></div>

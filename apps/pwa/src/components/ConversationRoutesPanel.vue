@@ -145,7 +145,7 @@ watch(() => props.connectorId, () => { void refresh() })
         <select v-model="entryAgentId">
           <option value="">选择 Agent</option>
           <option v-for="agent in entryAgents" :key="agent.id" :value="agent.id">
-            {{ agent.displayName }} · {{ agent.capabilityProfile?.canCoordinate ? 'coordinator-capable entry' : 'direct entry' }}
+            {{ agent.displayName }} ({{ agent.id }}) · {{ agent.capabilityProfile?.canCoordinate ? 'coordinator-capable entry' : 'direct entry' }}
           </option>
         </select>
       </label>

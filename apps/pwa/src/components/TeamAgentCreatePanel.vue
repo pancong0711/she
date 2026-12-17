@@ -267,8 +267,9 @@ onMounted(() => { void loadContext() })
     <template v-else>
       <div class="team-agent-form">
         <label>
-          Agent 名称
-          <input v-model="displayName" :disabled="busy" placeholder="例如 Researcher / Coder" />
+          displayName（用户给 worker agent 起的名字）
+          <input v-model="displayName" :disabled="busy" placeholder="例如 Researcher / 研究员 / Coder" />
+          <small class="muted small-note">用于人类识别与展示，可中文、可随时在 Agents 页修改；不改变稳定 Agent ID。</small>
         </label>
         <label>
           Runtime 模板

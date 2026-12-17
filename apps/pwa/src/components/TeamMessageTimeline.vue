@@ -7,6 +7,7 @@ import type {
 } from '@she/protocol'
 import { loadCommunication, retryCommunication } from '../api'
 import { groupMessageThreads } from '../team-thread'
+import { agentReferenceForId } from '../agent-identity'
 
 const props = defineProps<{
   readonly messages: readonly CommunicationMessageView[]
@@ -29,8 +30,7 @@ const threads = computed(() => groupMessageThreads(props.messages))
 watch(stateFilter, () => { emit('refresh') })
 
 function agentLabel(agentId: string | undefined): string {
-  if (agentId === undefined || agentId === '') return 'unknown'
-  return props.agents.find(item => item.id === agentId)?.displayName ?? agentId
+  return agentReferenceForId(agentId, props.agents, 'unknown')
 }
 
 function formatTime(value: number): string {

@@ -1,6 +1,6 @@
 # 设计记录：Agent 命名显示与 no-subagent 文案
 
-> 日期：2026-12-17 ｜ 状态：UI 文案调整已实施；Agent ID / displayName 展示方案待确认后实施
+> 日期：2026-12-17 ｜ 状态：UI 文案、Agent ID / displayName 展示方案均已实施；不新增 slug/handle
 
 ## 1. 本轮已实施的 UI 文案调整
 
@@ -39,13 +39,22 @@ Team worker · 仅回复 Coordinator / 读取自己的任务和消息
 Team coordinator-capable · 完整 Team MCP，可被 Owner 选为 Coordinator
 ```
 
-### 1.2 本轮未改的部分
+### 1.2 Agent ID / displayName 展示调整（已实施）
 
-Agent ID / displayName 的展示与字段命名属于身份模型讨论，待确认后再实施：
-
-- 暂不把 Sandboxes 页的 `Agent ID` 字段改名；
-- 暂不调整 Agents / Teams / Gateway 中 displayName 与 agentId 的主次展示；
-- 暂不引入新的 slug / handle 字段。
+- Sandboxes 创建页：
+  - `名称` → `Sandbox 名（sbx-...，稳定标识）`，说明其会进入 `sandbox:<name>:<runtime>`；
+  - 原 `Agent ID` → `Agent Recipe ID（模板元数据）`，不再是可路由 ID 的暗示；
+  - recipe 有 runtime 时增加只读预览 `可路由 Agent ID：sandbox:<name>:<kind>`；
+  - Sandbox 卡片展示 `recipe <recipeId>` 与 `Agent ID sandbox:<name>:<kind>`。
+- Teams 快捷创建：
+  - `Agent 名称` → `displayName（用户给 worker agent 起的名字）`，说明可中文、可修改且不改变 Agent ID。
+- Agents 页：
+  - 第一列改为 displayName 主位 + `Agent ID` 次位；
+  - 操作按钮与 prompt 改为“修改 displayName”。
+- Teams / Gateway / Schedule / Chat / Conversation Route / Authorization 等选择项统一显示
+  `displayName (agentId)`，避免同名 Agent 选错；Teams 成员卡片增加明确的 `Agent ID` 标签。
+- 新增共享前端 helper `apps/pwa/src/agent-identity.ts`，统一输出 `displayName (agentId)`；
+- 未新增 slug / handle 字段，也未改变既有 Agent ID 格式与协议。
 
 ## 2. 当前命名字段关系
 
@@ -60,11 +69,11 @@ Teams 成员卡片目前大字显示 `displayName`，下面 `<code>` 是稳定 `
 是 sandbox name。Sandboxes 创建页的 `Agent ID` 实际是 recipe id，因此命名混淆主要来自
 这一处和 Agents 页“ID 主位、displayName 次位”的展示顺序。
 
-## 3. 对 ID / displayName 方案的建议（待确认）
+## 3. 最终方案（已实施）
 
-### 3.1 不新增 slug / handle
+### 3.1 不新增 slug / handle（已定稿）
 
-当前不需要第三个命名概念。理由：
+不增加第三个命名概念。理由：
 
 - `agentId` 必须是不可变机器身份，用于授权、路由和历史引用；
 - `displayName` 是可变的用户标签，不能作为身份；
@@ -73,15 +82,13 @@ Teams 成员卡片目前大字显示 `displayName`，下面 `<code>` 是稳定 `
 
 结论：保留 **稳定 `agentId` + 可变 `displayName`** 两个概念即可。
 
-### 3.2 UI 建议
-
-确认后可按以下方式调整：
+### 3.2 UI 调整（已实施）
 
 1. **Sandboxes 创建页**
-   - `名称` → `Sandbox 名（sbx-...，稳定标识，会进入 Agent ID）`
-   - `Agent ID` → `Agent Recipe / Runtime Profile ID（模板元数据）`
-   - 增加只读预览：`可路由 Agent ID：sandbox:<name>:<runtime>`
-   - 可选增加 `displayName（用户给 worker agent 起的名字）` 字段。
+   - `名称` → `Sandbox 名（sbx-...，稳定标识）`
+   - `Agent ID` → `Agent Recipe ID（模板元数据）`
+   - recipe runtime 下只读预览 `可路由 Agent ID：sandbox:<name>:<runtime>`
+   - Sandbox 卡片用 `recipe <id>` 与 `Agent ID sandbox:<name>:<kind>` 明确区分。
 
 2. **Teams 快捷创建**
    - `Agent 名称` → `displayName（用户给 worker agent 起的名字）`
@@ -89,13 +96,13 @@ Teams 成员卡片目前大字显示 `displayName`，下面 `<code>` 是稳定 `
    - 不增加 slug 输入框。
 
 3. **Agents 页**
-   - displayName 放主位，agentId 放次位并提供复制；
+   - displayName 放主位，Agent ID 放次位；
    - “重命名”明确为“修改 displayName”。
 
 4. **Teams 成员卡片 / 选择器**
-   - 卡片主标题显示 displayName，下面展示 agentId 与 sandbox；
-   - 选择器存在重复 displayName 风险时，使用 `displayName (agentId)` 格式；
-   - 不直接隐藏 agentId：CLI、命令、Gateway 和排障仍需稳定 ID。
+   - 卡片主标题显示 displayName，下面用明确标签展示 Agent ID 与 sandbox；
+   - 选择器统一使用 `displayName (agentId)`；
+   - 不隐藏 agentId：CLI、命令、Gateway 和排障仍需稳定 ID。
 
 5. **AI worker 上下文**
    - `team-prompt-context` 继续同时提供 `displayName | agentId | role`；
@@ -103,7 +110,7 @@ Teams 成员卡片目前大字显示 `displayName`，下面 `<code>` 是稳定 `
 
 ### 3.3 如果未来仍希望 ID 本身更易读
 
-不建议把可变 displayName 塞入 `agentId`，也不建议靠自动拼音生成身份。若确有需求，
+本轮不做；后续若确有需求，不建议把可变 displayName 塞入 `agentId`，也不建议靠自动拼音生成身份。
 只优化**创建时生成的 sandboxName**：
 
 - 由用户显式提供一个 ASCII `sandbox 标识`（可选）；
@@ -111,4 +118,4 @@ Teams 成员卡片目前大字显示 `displayName`，下面 `<code>` 是稳定 `
 - 追加短随机后缀防碰撞并截断长度；
 - 最终仍保持 `sandbox:<sandboxName>:<kind>` 的现有解析与不可变语义。
 
-这是可选增强，不是当前命名系统的必需项。
+这是可选增强，不是当前命名系统的必需项；本轮不引入。

@@ -18,6 +18,7 @@ import type {
   TopicSummaryView,
 } from '@she/protocol'
 import { isAgentCoordinatorCapable } from '@she/protocol'
+import { agentOptionLabel, agentReferenceForId } from '../agent-identity'
 import {
   addAgentGroupMember,
   archiveAgentGroup,
@@ -170,6 +171,10 @@ function agentLabel(agentId: string | undefined): string {
   if (agentId === undefined || agentId === '') return 'unknown'
   const agent = agents.value.find(item => item.id === agentId)
   return agent?.displayName ?? agentId
+}
+
+function agentReference(agentId: string | undefined): string {
+  return agentReferenceForId(agentId, agents.value)
 }
 
 function agentFor(agentId: string): AgentInstanceView | undefined {
@@ -756,7 +761,7 @@ onMounted(async () => {
             <div class="team-overview-grid">
               <div><span>状态</span><b>{{ teamActive ? 'active' : 'disabled/archived' }}</b></div>
               <div><span>成员</span><b>{{ members.length }}</b></div>
-              <div><span>Coordinator</span><b>{{ activeCoordinatorId === undefined ? '未设置（未就绪）' : agentLabel(activeCoordinatorId) }}</b></div>
+              <div><span>Coordinator</span><b>{{ activeCoordinatorId === undefined ? '未设置（未就绪）' : agentReference(activeCoordinatorId) }}</b></div>
               <div><span>Topic</span><b>{{ selectedTeam.topicId ?? '未关联' }}</b></div>
               <div><span>Federation</span><b>{{ selectedFederationLinks.length }}</b></div>
               <div><span>Team Tasks</span><b>{{ teamTasks.length }}</b></div>
@@ -803,7 +808,7 @@ onMounted(async () => {
                     {{ agentFor(member.agentId)?.health ?? 'missing' }}
                   </span>
                 </div>
-                <code>{{ member.agentId }}</code>
+                <small class="muted">Agent ID <code>{{ member.agentId }}</code></small>
                 <small v-if="agentFor(member.agentId)?.sandboxName" class="muted">sandbox {{ agentFor(member.agentId)?.sandboxName }}</small>
                 <button
                   class="secondary small"
@@ -825,7 +830,7 @@ onMounted(async () => {
                 <select v-model="memberAgentId" :disabled="memberBusy !== ''">
                   <option value="">选择 Agent</option>
                   <option v-for="agent in availableAgents" :key="agent.id" :value="agent.id">
-                    {{ agent.displayName }} · {{ agent.runtime }} · {{ agent.health }}
+                    {{ agentOptionLabel(agent) }} · {{ agent.runtime }} · {{ agent.health }}
                   </option>
                 </select>
                 <label v-if="activeCoordinatorId === undefined" class="check-row">
@@ -916,7 +921,7 @@ onMounted(async () => {
                   <span class="muted small-note">{{ formatTime(task.createdAt) }}</span>
                 </div>
                 <small class="muted">
-                  task {{ task.taskId }} · worker {{ agentLabel(task.agentId) }}
+                  task {{ task.taskId }} · worker {{ agentReference(task.agentId) }}
                   · depth {{ task.delegationDepth ?? 0 }}
                   <template v-if="task.parentTaskId"> · parent {{ task.parentTaskId }}</template>
                 </small>
@@ -935,7 +940,7 @@ onMounted(async () => {
                 Sender
                 <select v-model="senderAgentId">
                   <option v-for="agent in memberAgents" :key="agent.id" :value="agent.id">
-                    {{ agent.displayName }} · {{ roleLabel(agent.id) }}
+                    {{ agentOptionLabel(agent) }} · {{ roleLabel(agent.id) }}
                   </option>
                 </select>
               </label>
@@ -951,7 +956,7 @@ onMounted(async () => {
                 <select v-model="targetAgentId">
                   <option value="">选择成员</option>
                   <option v-for="agent in targetAgents" :key="agent.id" :value="agent.id">
-                    {{ agent.displayName }} · {{ roleLabel(agent.id) }}
+                    {{ agentOptionLabel(agent) }} · {{ roleLabel(agent.id) }}
                   </option>
                 </select>
               </label>

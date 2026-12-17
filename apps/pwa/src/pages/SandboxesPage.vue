@@ -169,6 +169,11 @@ const sandboxAgentVersion = ref('')
 const sandboxAgentVersionResolution = ref<SandboxAgentVersionResolution | null>(null)
 const sandboxAgentVersionChecking = ref(false)
 const selectedSandboxAgentRecipe = computed(() => sandboxAgentRecipes.value.find(item => item.id === sandboxAgentRecipeId.value))
+const routableAgentIdPreview = computed(() => {
+  const recipe = selectedSandboxAgentRecipe.value
+  if (recipe?.runtime === undefined) return undefined
+  return `sandbox:${sandboxDraft.value.name || '<name>'}:${recipe.runtime.kind}`
+})
 const selectedSandboxModelProxyCredential = computed(() =>
   sandboxHostCredentials.value.find(item => item.id === sandboxDraft.value.modelProxyCredentialId))
 const selectedSandboxModelProxyCredentials = computed(() =>
@@ -1196,7 +1201,11 @@ onBeforeUnmount(() => {
                   <option :value="selectedSandboxAgentRecipe.version">默认</option>
                 </datalist>
               </label>
-              <label>名称<input v-model="sandboxDraft.name" placeholder="sbx-main" /></label>
+              <label>
+                Sandbox 名（sbx-...，稳定标识）
+                <input v-model="sandboxDraft.name" placeholder="sbx-main" />
+                <small class="muted small-note">容器与持久数据键；会进入可路由 Agent ID：<code>sandbox:&lt;name&gt;:&lt;runtime&gt;</code>。</small>
+              </label>
               <label>Team 能力（唯一 Team 权限配置）
                 <select v-model="sandboxDraft.teamToolsPolicy">
                   <option value="none">none · 不注入 Team MCP</option>
@@ -1206,11 +1215,13 @@ onBeforeUnmount(() => {
                 <small class="muted small-note">该字段只决定 Agent 的 Team 能力上限。当前是否担任 Coordinator 由 Teams 页面的 Team Coordinator 唯一设置决定，不在这里选择静态“角色”。</small>
               </label>
               <label>
-                Agent ID
+                Agent Recipe ID（模板元数据）
                 <input v-model="sandboxDraft.agentId" :disabled="selectedSandboxAgentRecipe !== undefined" :placeholder="selectedSandboxAgentRecipe ? selectedSandboxAgentRecipe.id : 'opencode'" />
                 <small v-if="selectedSandboxAgentRecipe" class="muted small-note">
-                  由 Agent recipe 固定为 <code>{{ selectedSandboxAgentRecipe.id }}</code>。真实可路由 ID 创建后为 <code>sandbox:&lt;name&gt;:&lt;runtime&gt;</code>。
+                  由 Agent recipe 固定为 <code>{{ selectedSandboxAgentRecipe.id }}</code>；它不是可路由 Agent ID。
+                  <template v-if="routableAgentIdPreview">可路由 Agent ID 预览：<code>{{ routableAgentIdPreview }}</code>。</template>
                 </small>
+                <small v-else class="muted small-note">仅作为 Sandbox 元数据，不自动进入 Agent Registry，也不是可路由 Agent ID。</small>
               </label>
               <label class="wide-label">项目 Workspace（可选）
                 <select v-model="sandboxDraft.workspaceAuthorizationId">
@@ -1420,8 +1431,8 @@ onBeforeUnmount(() => {
               <div class="sandbox-head">
                 <div>
                   <strong>{{ sandbox.name }}</strong>
-                  <small>{{ sandbox.agentId }} · {{ sandbox.networkMode }} · team ability {{ sandbox.agentRuntime?.teamToolsPolicy ?? 'legacy auto' }}（实际角色由 Team Coordinator 设置决定）</small>
-                  <small v-if="sandbox.agentRuntime" class="muted"><code>sandbox:{{ sandbox.name }}:{{ sandbox.agentRuntime.kind }}</code></small>
+                  <small>recipe <code>{{ sandbox.agentId }}</code> · {{ sandbox.networkMode }} · team ability {{ sandbox.agentRuntime?.teamToolsPolicy ?? 'legacy auto' }}（实际角色由 Team Coordinator 设置决定）</small>
+                  <small v-if="sandbox.agentRuntime" class="muted">Agent ID <code>sandbox:{{ sandbox.name }}:{{ sandbox.agentRuntime.kind }}</code></small>
                   <small v-if="sandbox.labels?.['she.team.groupId']" class="muted">team <code>{{ sandbox.labels['she.team.groupId'] }}</code> · managed by Teams</small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>

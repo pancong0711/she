@@ -9,6 +9,7 @@ import type {
   WorkerGrantView,
 } from '@she/protocol'
 import { isAgentCoordinatorCapable } from '@she/protocol'
+import { agentOptionLabel, agentReferenceForId } from '../agent-identity'
 import GrantExpiryBadge from './GrantExpiryBadge.vue'
 import GrantGroupSection from './GrantGroupSection.vue'
 import GrantSummaryCard from './GrantSummaryCard.vue'
@@ -69,7 +70,7 @@ watch(() => props.team.id, () => {
 
 
 function agentLabel(agentId: string): string {
-  return props.agents.find(agent => agent.id === agentId)?.displayName ?? agentId
+  return agentReferenceForId(agentId, props.agents)
 }
 
 function futureTimestamp(hoursText: string): number {
@@ -339,7 +340,7 @@ async function revokeWorkerPoolGrant(grant: WorkerGrantView): Promise<void> {
             <select v-model="approvalGranteeAgentId">
               <option value="">选择 Agent</option>
               <option v-for="agent in coordinatorCandidates" :key="agent.id" :value="agent.id">
-                {{ agent.displayName }} · {{ agent.capabilityProfile?.teamTools ?? 'legacy' }}
+                {{ agentOptionLabel(agent) }} · {{ agent.capabilityProfile?.teamTools ?? 'legacy' }}
               </option>
             </select>
           </label>
@@ -395,7 +396,7 @@ async function revokeWorkerPoolGrant(grant: WorkerGrantView): Promise<void> {
             <select v-model="executionGranteeAgentId">
               <option value="">选择 Agent</option>
               <option v-for="agent in coordinatorCandidates" :key="agent.id" :value="agent.id">
-                {{ agent.displayName }} · {{ agent.capabilityProfile?.teamTools ?? 'legacy' }}
+                {{ agentOptionLabel(agent) }} · {{ agent.capabilityProfile?.teamTools ?? 'legacy' }}
               </option>
             </select>
           </label>

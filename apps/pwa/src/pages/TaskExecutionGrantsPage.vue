@@ -152,7 +152,7 @@ onMounted(async () => {
           <label>Leader / Grantee
             <select v-model="granteeAgentId">
               <option value="">选择 Agent</option>
-              <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.displayName }} · {{ agent.id }}</option>
+              <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.displayName }} ({{ agent.id }})</option>
             </select>
           </label>
           <label>最高风险

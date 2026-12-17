@@ -153,7 +153,7 @@ function connectorPersisted(connectorId: string): boolean {
 function connectorAgentLabel(agentId: string): string {
   if (agentId.trim() === '') return '未绑定'
   const agent = agentRegistry.value.find(item => item.id === agentId)
-  return agent === undefined ? agentId : `${agent.displayName} · ${agent.id}`
+  return agent === undefined ? agentId : `${agent.displayName} (${agent.id})`
 }
 
 const connectorEnvStatuses = ref<Record<string, ConnectorEnvStatus>>({})
@@ -776,7 +776,7 @@ onBeforeUnmount(() => {
               <select v-model="connector.agentId" @change="onConnectorAgentChange(connector)">
                 <option value="" disabled>选择已注册的 sandbox Agent</option>
                 <option v-for="agent in connectorAgentOptionsFor(connector)" :key="agent.id" :value="agent.id">
-                  {{ agent.displayName }} · {{ agent.runtime }} · {{ agent.health }} · {{ agent.capabilityProfile === undefined ? 'legacy profile' : `team tools ${agent.capabilityProfile.teamTools} / ${isAgentCoordinatorCapable(agent) ? 'coordinator-capable' : 'direct only'}` }}
+                  {{ agent.displayName }} ({{ agent.id }}) · {{ agent.runtime }} · {{ agent.health }} · {{ agent.capabilityProfile === undefined ? 'legacy profile' : `team tools ${agent.capabilityProfile.teamTools} / ${isAgentCoordinatorCapable(agent) ? 'coordinator-capable' : 'direct only'}` }}
                 </option>
               </select>
               <small class="muted small-note">

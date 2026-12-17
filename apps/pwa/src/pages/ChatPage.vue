@@ -773,7 +773,7 @@ onBeforeUnmount(() => eventAbortController?.abort())
           <select v-model="selectedAgentId" :disabled="registryLoading" @change="changeAgent">
             <option value="" disabled>选择 Agent</option>
             <option v-for="agent in agentRegistry" :key="agent.id" :value="agent.id" :disabled="!agent.enabled">
-              {{ agent.displayName }} · {{ agent.runtime }} · {{ agent.health }}
+              {{ agent.displayName }} ({{ agent.id }}) · {{ agent.runtime }} · {{ agent.health }}
             </option>
           </select>
         </label>

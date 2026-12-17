@@ -124,7 +124,7 @@ async function toggleEnabled(agent: AgentInstanceView): Promise<void> {
 }
 
 async function rename(agent: AgentInstanceView): Promise<void> {
-  const value = window.prompt(`设置 ${agent.id} 的显示名（留空恢复默认）`, agent.displayName)
+  const value = window.prompt(`设置 ${agent.id} 的 displayName（用户给 worker agent 起的名字；留空恢复默认；不改变 Agent ID）`, agent.displayName)
   if (value === null) return
   busy.value = `rename:${agent.id}`
   try {
@@ -278,10 +278,10 @@ watch(() => props.initialAgentId, agentId => {
         <p v-if="registryError" class="error-text">{{ registryError }}</p>
         <div class="support-table-wrap">
           <table class="support-table">
-            <thead><tr><th>ID</th><th>Runtime</th><th>Capabilities</th><th>Endpoint / Sandbox</th><th>Health</th><th>Version</th><th>Workspace</th><th>Actions</th></tr></thead>
+            <thead><tr><th>displayName / Agent ID</th><th>Runtime</th><th>Capabilities</th><th>Endpoint / Sandbox</th><th>Health</th><th>Version</th><th>Workspace</th><th>Actions</th></tr></thead>
             <tbody>
               <tr v-for="agent in registry" :key="agent.id">
-                <td><code>{{ agent.id }}</code><br /><small>{{ agent.displayName }}</small><br /><small v-if="agent.detail" class="error-text">{{ agent.detail }}</small></td>
+                <td><strong>{{ agent.displayName }}</strong><br /><small class="muted">Agent ID</small> <code>{{ agent.id }}</code><br /><small v-if="agent.detail" class="error-text">{{ agent.detail }}</small></td>
                 <td>{{ agent.runtime }}</td>
                 <td><AgentCapabilityMatrix :profile="agent.capabilityProfile" compact /></td>
                 <td>
@@ -305,7 +305,7 @@ watch(() => props.initialAgentId, agentId => {
                     <button class="secondary" :disabled="busy !== ''" @click="openDiagnostics(agent)">诊断</button>
                     <button class="secondary" :disabled="busy !== ''" @click="refreshHealth(agent)">测健康</button>
                     <button class="secondary" :disabled="busy !== ''" @click="toggleEnabled(agent)">{{ agent.disabledByUser ? '启用' : '禁用' }}</button>
-                    <button class="secondary" :disabled="busy !== ''" @click="rename(agent)">重命名</button>
+                    <button class="secondary" :disabled="busy !== ''" @click="rename(agent)">修改 displayName</button>
                   </div>
                 </td>
               </tr>
