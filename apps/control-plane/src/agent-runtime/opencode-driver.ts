@@ -51,7 +51,7 @@ export class OpenCodeSandboxDriver implements SandboxAgentRuntimeDriver {
   }
 
   private runtimeUsesSidecar(sandbox: SandboxView): boolean {
-    return sandbox.agentRuntime?.healthPath === '/v1/health' || sandbox.agentRuntime?.containerPort === 4101
+    return sandbox.agentRuntime?.healthPath === '/v1/health'
   }
 
   private transport(sandbox: SandboxView): { readonly baseUrl: string; readonly fetchImpl?: typeof fetch; readonly socketPath?: string } {

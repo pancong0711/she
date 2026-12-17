@@ -122,9 +122,12 @@ builder falls back to normal npm behavior instead of failing the build.
 | dsh headless / dsh ACP / dsh ACP minimal | `@deepseek-ai/dsh@0.3.0-rc.2` | `dsh --version` | Node.js `^24.22.3 \|\| >=26.13.1`; managed YAML merge of `llm-pi-ai.providers.she-proxy` in headless/acp profiles; `dsh-acp-minimal` ships the acp-minimal overlay + dedicated launcher; dsh-web recipe removed |
 | Hermes | `hermes-agent@0.23.4` | `hermes --version` | not managed; build needs GitHub/uv/upstream network |
 | Pi | `@mariozechner/pi-coding-agent@0.73.1` | `pi --version` | managed `~/.pi/agent/models.json` |
-| Kimi Code | `@moonshot-ai/kimi-code@2.8.1` | `kimi --version` | managed new `~/.kimi-code/config.toml` |
+| Kimi Code ACP（no-subagent） | `@moonshot-ai/kimi-code@2.10.1` | `kimi --version` | Node.js `>=24.15.0`; runtime-worker `she-kimi-acp-worker:0.1.0`; managed merge of `~/.kimi-code/config.toml` (`providers.she-proxy*`, `api_key_env=SHE_MODEL_PROXY_API_KEY`, official `[tools] disabled=["Agent","AgentSwarm"]`) |
+| MiniMax Code (MCode) ACP | `@minimax-ai/code@0.8.8` | `mcode --version` | Node.js `>=22.19 <23 \|\| >=24 <27`; runtime-worker `she-mcode-acp-worker:0.1.0`; allow `@minimax-ai/code` + `better-sqlite3` install scripts; managed `~/.minimax/config.yaml` `custom_provider.she-model-proxy` with `${SHE_MODEL_PROXY_API_KEY}` |
 | Qwen Code | `@qwen-code/qwen-code@0.29.1` | `qwen --version` | managed `~/.qwen/settings.json` |
 | ZCode ACP bridge | `zcode-acp-server@0.98.0` | `zcode-acp --version` | bridge-only; external ZCode runtime required |
+
+> **2026-12-17 复核更新**：Kimi SHE 自造 minimal 已删除；`kimi-acp-no-subagent` 通过官方 `config.toml [tools] disabled` 禁 `Agent`/`AgentSwarm`，镜像 ENV 固化 `SHE_KIMI_WORKER_POLICY=no-subagent`。MCode `mcode-acp-no-subagent` 需先完成 `features.delegation:false` 探针，当前只构建 standard 镜像。
 
 ## 5. Hermes special case
 
@@ -147,7 +150,10 @@ Hermes provider routing remains upstream-specific; SHE sets only non-secret
 `OPENAI_*`/`DEEPSEEK_*` proxy aliases and the model-proxy binding.
 
 ZCode ACP is likewise not a complete agent runtime. The npm package is only a
-bridge and requires an external ZCode runtime plus ZCode credentials.
+bridge and requires an external ZCode runtime plus ZCode credentials. Kimi Code
+and MCode in contrast ship official ACP stdio entrypoints (`kimi acp` /
+`mcode acp`), so their worker images bundle the SHE sidecar only and call the
+official binary directly.
 
 ## 5.1 Image identity, digest pinning and sandbox version binding
 
@@ -238,13 +244,25 @@ node scripts/e2e-agent-images.mjs
 Multiple recipes:
 
 ```sh
-SHE_E2E_AGENT_IDS=opencode,dsh,pi,kimi,qwen,zcode \
+SHE_E2E_AGENT_IDS=opencode,dsh,pi,mcode-acp,qwen,zcode \
 SHE_E2E_AGENT_BASE_IMAGE=node:24-bookworm \
 node scripts/e2e-agent-images.mjs
 ```
 
 The script verifies the built image via the same no-network smoke path as the
 companion builder and prints image IDs plus non-secret labels.
+
+Runtime-worker images have dedicated builders:
+
+```sh
+pnpm kimi:worker-image
+pnpm mcode:worker-image
+```
+
+Each builder invokes `scripts/build-runtime-worker-image.mjs` with the matching
+recipe and bundles `kimi-acp-sidecar.mjs` / `mcode-acp-sidecar.mjs` from the
+adapter packages. `pnpm runtime:assets` now regenerates both sidecar bundles
+alongside the Qwen/dsh assets.
 
 ## 7. Security invariants
 

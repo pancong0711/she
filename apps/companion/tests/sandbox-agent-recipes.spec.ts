@@ -5,7 +5,7 @@ import { SANDBOX_AGENT_RECIPES, sandboxAgentRecipeCatalog, sandboxAgentRecipeWit
 
 describe('sandbox agent recipes', () => {
   it('provides pinned recipes for the supported agents', () => {
-    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'dsh-acp', 'dsh-acp-minimal', 'hermes', 'kimi', 'opencode', 'pi', 'qwen', 'qwen-code-0', 'zcode'])
+    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['dsh', 'dsh-acp', 'dsh-acp-minimal', 'hermes', 'kimi-acp-no-subagent', 'mcode-acp', 'opencode', 'pi', 'qwen', 'qwen-code-0', 'zcode'])
     for (const item of SANDBOX_AGENT_RECIPES) {
       expect(item.packageName).not.toContain('latest')
       expect(item.version).toMatch(/^\d+\.\d+\.\d+/)
@@ -29,7 +29,7 @@ describe('sandbox agent recipes', () => {
     expect(opencode?.runtime?.command).toContain('serve')
     expect(opencode?.capabilities.chatRoutable).toBe(true)
     expect(opencode?.capabilities.modelDiscovery).toBe(true)
-    for (const id of ['hermes', 'pi', 'kimi']) {
+    for (const id of ['hermes', 'pi']) {
       expect(SANDBOX_AGENT_RECIPES.find(item => item.id === id)?.capabilities.chatRoutable).toBe(false)
     }
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'dsh')).toMatchObject({
@@ -80,13 +80,36 @@ describe('sandbox agent recipes', () => {
       imageBuildBaseImage: 'node:24-bookworm',
       modelProxySupport: { mode: 'managed-config' },
     })
+    const kimi = SANDBOX_AGENT_RECIPES.find(item => item.id === 'kimi-acp-no-subagent')
+    expect(kimi).toMatchObject({
+      version: '2.10.1',
+      knownVersions: ['2.10.1'],
+      capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
+      runtime: { kind: 'kimi', mode: 'http', containerPort: 4104, healthPath: '/v1/health', command: ['she-kimi-sidecar-start'] },
+      image: 'she-kimi-acp-worker:0.1.0',
+      imageBuildMode: 'runtime-worker',
+      modelProxySupport: { mode: 'managed-config' },
+    })
+    expect(kimi?.notes.join(' ')).toContain('[tools] disabled')
+    expect(kimi?.notes.join(' ')).toContain('AgentSwarm')
+    expect(SANDBOX_AGENT_RECIPES.some(item => item.id === 'kimi-acp-minimal')).toBe(false)
+    expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'mcode-acp')).toMatchObject({
+      version: '0.8.8',
+      knownVersions: ['0.8.8'],
+      capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
+      runtime: { kind: 'mcode', mode: 'http', containerPort: 4105, healthPath: '/v1/health', command: ['she-mcode-sidecar-start'] },
+      image: 'she-mcode-acp-worker:0.1.0',
+      imageBuildMode: 'runtime-worker',
+      modelProxySupport: { mode: 'managed-config' },
+    })
+    expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'mcode-acp')?.install.command[2]).toContain('--allow-scripts=@minimax-ai/code,better-sqlite3')
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'zcode')?.runtimeStatus).toBe('bridge-only')
     expect(sandboxAgentRecipeCatalog().slice(0, 4).map(item => item.id)).toEqual(['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0'])
   })
 
   it('only exposes immutable catalog data', () => {
     const catalog = sandboxAgentRecipeCatalog()
-    expect(catalog).toHaveLength(10)
+    expect(catalog).toHaveLength(11)
     expect(catalog.find(item => item.id === 'opencode')?.knownVersions).toContain('2.4.2')
     expect(JSON.stringify(catalog)).not.toContain('password')
   })

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Real-Docker smoke for the four SHE runtime-sidecar images.
+ * Real-Docker smoke for the SHE runtime-sidecar images.
  *
  * Each available image is started on its production entrypoint, then checked
  * through she-agent-runtime.v1 health + session create/dispose. Missing images
@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
+import { RUNTIME_WORKER_REGISTRY } from '../apps/companion/runtime-worker-registry.mjs'
 
 const execFileAsync = promisify(execFile)
 const keep = process.env.SHE_E2E_KEEP === '1'
@@ -20,7 +21,7 @@ const concurrencyProbeEnabled = process.env.SHE_E2E_CONCURRENCY === '1'
 const dshModesProbe = process.env.SHE_E2E_DSH_MODES === '1'
 const results = []
 
-const RUNTIMES = [
+const staticRuntimes = [
   {
     id: 'qoder',
     image: process.env.SHE_QODER_WORKER_IMAGE?.trim() || 'she-qoder-worker:0.1.0',
@@ -36,34 +37,19 @@ const RUNTIMES = [
     mockKind: 'opencode',
     mockModel: { providerId: 'she-proxy', modelId: 'mock-model' },
   },
-  {
-    id: 'qwen-code-0',
-    image: process.env.SHE_QWEN_CODE0_WORKER_IMAGE?.trim() || 'she-qwen-code0-worker:0.1.0',
-    port: 4102,
-    command: ['she-qwen-code0-start'],
-    sidecarCommand: 'node /opt/she/qwen-code0/qwen-code0-sidecar.mjs',
-    mockKind: 'qwen',
-    mockModel: { providerId: 'openai', modelId: 'mock' },
-  },
-  {
-    id: 'dsh',
-    image: process.env.SHE_DSH_WORKER_IMAGE?.trim() || 'she-dsh-acp-worker:0.1.0',
-    port: 4103,
-    command: ['she-dsh-acp-start'],
-    sidecarCommand: 'node /opt/she/dsh-acp/dsh-acp-sidecar.mjs',
-    mockKind: 'dsh',
-    mockModel: { providerId: 'she-proxy', modelId: 'mock-model' },
-  },
-  {
-    id: 'dsh-acp-minimal',
-    image: process.env.SHE_DSH_MINIMAL_WORKER_IMAGE?.trim() || 'she-dsh-acp-minimal-worker:0.1.0',
-    port: 4103,
-    command: ['she-dsh-acp-minimal-start'],
-    sidecarCommand: 'node /opt/she/dsh-acp/dsh-acp-sidecar.mjs',
-    mockKind: 'dsh',
-    mockModel: { providerId: 'she-proxy', modelId: 'mock-model' },
-  },
 ]
+const registryRuntimes = RUNTIME_WORKER_REGISTRY.map(entry => ({
+  id: entry.runtimeId,
+  image: process.env[entry.imageEnvVar]?.trim() || entry.image,
+  port: entry.port,
+  command: entry.command,
+  sidecarCommand: entry.sidecarCommand,
+  mockKind: entry.mockKind,
+  ...(entry.mockModel === undefined ? {} : { mockModel: entry.mockModel }),
+  ...(entry.skipTeamToolProbe === true ? { skipTeamToolProbe: true } : {}),
+  ...(entry.skipConcurrencyProbe === true ? { skipConcurrencyProbe: true } : {}),
+}))
+const RUNTIMES = [...staticRuntimes, ...registryRuntimes]
 
 async function run(command, args, timeout = 120_000) {
   try {
@@ -231,7 +217,7 @@ function mockProviderScript() {
 
 async function configureMockAgent(name, kind) {
   const runtimeToken = `SHE_MODEL_PROXY_API_KEY=she-e2e`
-  await docker(['exec', name, 'sh', '-lc', `mkdir -p /home/agent/.qwen /home/agent/.config/opencode /home/agent/.dsh/profiles/acp
+  await docker(['exec', name, 'sh', '-lc', `mkdir -p /home/agent/.qwen /home/agent/.config/opencode /home/agent/.dsh/profiles/acp /home/agent/.kimi-code /home/agent/.minimax
 cat > /tmp/she-e2e-mock-provider.mjs <<'JS'
 ${mockProviderScript()}
 JS
@@ -287,6 +273,41 @@ JSON
   config:
     provider: she-proxy
     model: mock-model
+YAML
+`])
+  } else if (kind === 'kimi') {
+    await docker(['exec', name, 'sh', '-lc', `cat > /home/agent/.kimi-code/config.toml <<'TOML'
+default_model = "she-proxy/mock-model"
+[providers.she-proxy]
+type = "openai"
+base_url = "http://127.0.0.1:9999/v1"
+api_key_env = "SHE_MODEL_PROXY_API_KEY"
+[models."she-proxy/mock-model"]
+provider = "she-proxy"
+model = "mock-model"
+max_context_size = 128000
+TOML
+`])
+  } else if (kind === 'mcode') {
+    await docker(['exec', name, 'sh', '-lc', `cat > /home/agent/.minimax/config.yaml <<'YAML'
+logLevel: info
+defaultModel: custom_provider:she-model-proxy/mock-model
+custom_provider:
+  she-model-proxy:
+    name: SHE Model Proxy
+    kind: custom
+    enabled: true
+    api: openai-completions
+    options:
+      apiKey: "${SHE_MODEL_PROXY_API_KEY}"
+      baseURL: http://127.0.0.1:9999/v1
+      authMode: api-key
+    models:
+      mock-model:
+        reasoning: true
+        thinking_config:
+          mode: switchable
+          default_value: "true"
 YAML
 `])
   }
@@ -447,6 +468,15 @@ async function runPromptProbe(baseUrl, sessionId, text) {
     if (textLine === '') return
     const lineValue = JSON.parse(textLine)
     if (lineValue.type === 'event') events.push(lineValue.event)
+    if (lineValue.type === 'event' && lineValue.event?.kind === 'interaction-request') {
+      const optionId = lineValue.event.fields?.[0]?.options?.[0]?.value ?? 'approve_once'
+      const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(lineValue.event.interactionId)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ answer: { optionId } }),
+      })
+      if (!reply.ok) throw new Error(`interaction reply HTTP ${String(reply.status)}`)
+    }
     if (lineValue.type === 'tool-request') {
       toolRequests.push(lineValue.request.toolName)
       const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/tool-requests/${encodeURIComponent(lineValue.request.requestId)}`, {
@@ -537,6 +567,15 @@ async function runTeamToolProbe(baseUrl, sessionId) {
     if (textLine === '') return
     const lineValue = JSON.parse(textLine)
     if (lineValue.type === 'event') events.push(lineValue.event)
+    if (lineValue.type === 'event' && lineValue.event?.kind === 'interaction-request') {
+      const optionId = lineValue.event.fields?.[0]?.options?.[0]?.value ?? 'approve_once'
+      const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(lineValue.event.interactionId)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ answer: { optionId } }),
+      })
+      if (!reply.ok) throw new Error(`interaction reply HTTP ${String(reply.status)}`)
+    }
     if (lineValue.type === 'tool-request') {
       toolRequests.push(lineValue.request.toolName)
       const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/tool-requests/${encodeURIComponent(lineValue.request.requestId)}`, {
@@ -569,11 +608,8 @@ async function runTeamToolProbe(baseUrl, sessionId) {
 }
 
 async function restartRuntimeSidecar(name, runtime) {
-  const target = runtime.id === 'opencode'
-    ? '/opt/she/opencode/opencode-sidecar.mjs'
-    : runtime.id === 'qwen-code-0'
-      ? '/opt/she/qwen-code0/qwen-code0-sidecar.mjs'
-      : '/opt/she/dsh-acp/dsh-acp-sidecar.mjs'
+  if (runtime.sidecarCommand === undefined) throw new Error(`${runtime.id} does not define a restarted sidecar command`)
+  const target = runtime.sidecarCommand.replace(/^node\s+/, '')
   const pattern = `^node ${target}$`
   await docker(['exec', name, 'sh', '-lc', `pkill -f '${pattern}' || true`])
   await waitFor(async () => {
@@ -639,10 +675,10 @@ async function exercise(runtime) {
       if (!events.some(event => event.kind === 'text-delta' && typeof event.text === 'string' && event.text.trim() !== '')) {
         throw new Error(`prompt completed without agent text: ${JSON.stringify(events)}`)
       }
-      await runTeamToolProbe(baseUrl, session.sessionId)
+      if (runtime.skipTeamToolProbe !== true) await runTeamToolProbe(baseUrl, session.sessionId)
       await runCancelProbe(baseUrl, session.sessionId)
       prompted = true
-      if (concurrencyProbeEnabled && runtime.id === 'qwen-code-0') {
+      if (concurrencyProbeEnabled && runtime.skipConcurrencyProbe !== true && (runtime.id === 'qwen-code-0' || runtime.mockKind === 'kimi')) {
         concurrency = await runConcurrencyProbe(baseUrl, runtime.id)
       }
     }
@@ -675,8 +711,10 @@ async function exercise(runtime) {
           ...(runtime.mockModel === undefined ? {} : { model: runtime.mockModel }),
         }),
       })
-      await runTeamToolProbe(baseUrl, postRestartSession.sessionId)
-      teamToolBridgedAfterRestart = true
+      if (runtime.skipTeamToolProbe !== true) {
+        await runTeamToolProbe(baseUrl, postRestartSession.sessionId)
+        teamToolBridgedAfterRestart = true
+      }
       await jsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(postRestartSession.sessionId)}`, { method: 'DELETE' })
       if (dshModes !== undefined) {
         const recovered = await runDshModeRecoveryProbe(name, baseUrl, runtime, dshModes)
@@ -697,7 +735,7 @@ async function exercise(runtime) {
       sessionCreated: true,
       sessionResumed: true,
       prompted,
-      teamToolBridged: prompted,
+      teamToolBridged: prompted && runtime.skipTeamToolProbe !== true,
       cancelProbe: prompted,
       restartResumed,
       teamToolBridgedAfterRestart,

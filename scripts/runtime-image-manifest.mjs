@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { RUNTIME_WORKER_REGISTRY } from '../apps/companion/runtime-worker-registry.mjs'
 
 const execFileAsync = promisify(execFile)
 const args = process.argv.slice(2).reduce((acc, item, index, list) => {
@@ -14,7 +15,7 @@ const root = resolve(args.root ?? process.cwd())
 const out = resolve(root, args.out ?? 'artifacts/runtime-images/runtime-image-manifest.json')
 const requireAll = args['require-all'] === 'true' || process.env.SHE_REQUIRE_RUNTIME_IMAGES === '1'
 
-const runtimes = [
+const staticRuntimes = [
   {
     id: 'qoder',
     image: process.env.SHE_QODER_WORKER_IMAGE?.trim() || 'she-qoder-worker:0.1.0',
@@ -29,28 +30,15 @@ const runtimes = [
     port: 4101,
     expectedEnv: ['SHE_OPENCODE_VERSION'],
   },
-  {
-    id: 'qwen-code-0',
-    image: process.env.SHE_QWEN_CODE0_WORKER_IMAGE?.trim() || 'she-qwen-code0-worker:0.1.0',
-    builder: 'scripts/build-qwen-code0-worker-image.sh',
-    port: 4102,
-    expectedEnv: ['SHE_QWEN_CODE0_BACKEND', 'SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS', 'SHE_QWEN_CODE0_SIDECAR_PORT'],
-  },
-  {
-    id: 'dsh',
-    image: process.env.SHE_DSH_WORKER_IMAGE?.trim() || 'she-dsh-acp-worker:0.1.0',
-    builder: 'scripts/build-dsh-worker-image.sh',
-    port: 4103,
-    expectedEnv: ['SHE_DSH_VERSION', 'SHE_DSH_DEFAULT_MODE', 'SHE_DSH_MINIMAL_PATCH_PATH'],
-  },
-  {
-    id: 'dsh-acp-minimal',
-    image: process.env.SHE_DSH_MINIMAL_WORKER_IMAGE?.trim() || 'she-dsh-acp-minimal-worker:0.1.0',
-    builder: 'scripts/build-dsh-acp-minimal-worker-image.sh',
-    port: 4103,
-    expectedEnv: ['SHE_DSH_VERSION', 'SHE_DSH_DEFAULT_MODE', 'SHE_DSH_MINIMAL_PATCH_PATH'],
-  },
 ]
+const registryRuntimes = RUNTIME_WORKER_REGISTRY.map(entry => ({
+  id: entry.runtimeId,
+  image: process.env[entry.imageEnvVar]?.trim() || entry.image,
+  builder: entry.builderScript,
+  port: entry.port,
+  expectedEnv: entry.expectedEnv,
+}))
+const runtimes = [...staticRuntimes, ...registryRuntimes]
 
 async function inspect(image) {
   try {

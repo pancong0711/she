@@ -10,6 +10,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { RUNTIME_WORKER_REGISTRY } from '../apps/companion/runtime-worker-registry.mjs'
 import {
   agentImageDockerfile,
   agentImageInstallScript,
@@ -21,17 +22,10 @@ import {
 } from '../apps/companion/sandbox-agent-image-build.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const RUNTIME_ASSET_SCRIPTS = new Map([
-  ['qwen-code0-sidecar.mjs', {
-    script: 'scripts/build-qwen-code0-runtime-asset.sh',
-    env: 'SHE_QWEN_CODE0_SIDECAR_ASSET',
-  }],
-  ['dsh-acp-sidecar.mjs', {
-    script: 'scripts/build-dsh-acp-runtime-asset.sh',
-    env: 'SHE_DSH_ACP_SIDECAR_ASSET',
-  }],
-])
-
+const RUNTIME_ASSET_SCRIPTS = new Map(RUNTIME_WORKER_REGISTRY.map(entry => [
+  entry.sidecarAsset,
+  { script: entry.assetBuildScript, env: entry.assetEnv },
+]))
 function parseArgs(argv) {
   const values = new Map()
   for (let index = 0; index < argv.length; index += 1) {

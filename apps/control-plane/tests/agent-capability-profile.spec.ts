@@ -68,6 +68,33 @@ describe('agent capability profile', () => {
     expect(profile.canCoordinate).toBe(false)
   })
 
+  it('treats Kimi and MCode sidecars as host-mediated Team MCP capable', () => {
+    for (const kind of ['kimi', 'mcode']) {
+      const host = {
+        name: `sbx-${kind}`,
+        agentRuntime: {
+          kind,
+          mode: 'http',
+          healthPath: '/v1/health',
+          containerPort: kind === 'kimi' ? 4104 : 4105,
+        },
+      } as unknown as SandboxView
+      const profile = deriveSandboxAgentCapabilityProfile({
+        kind,
+        sandbox: host,
+        teamToolsEnabled: true,
+        teamToolsPolicy: 'coordinator',
+        healthy: true,
+      })
+      expect(profile).toMatchObject({
+        canExecute: true,
+        canBeEntry: true,
+        canCoordinate: true,
+        teamTools: 'full',
+      })
+    }
+  })
+
   it('turns host OpenCode into a coordinator only when Team tools are configured', () => {
     expect(deriveHostAgentCapabilityProfile({ kind: 'opencode', healthy: true, teamToolsEnabled: false }).teamTools).toBe('none')
     expect(deriveHostAgentCapabilityProfile({ kind: 'opencode', healthy: true, teamToolsEnabled: true })).toMatchObject({

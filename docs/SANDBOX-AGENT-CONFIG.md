@@ -324,6 +324,59 @@ start command: she-qwen-code0-start
 cancel 和 Streamable HTTP Team MCP tools。`model-proxy` / `egress-proxy` 下 broker 仍只写入
 非 secret Qwen provider 配置，真实 API key 保留在宿主 credential store。
 
+## 6.3 Kimi Code ACP sidecar
+
+
+Kimi Code 使用官方 `@moonshot-ai/kimi-code@2.10.1` 的 `kimi acp` 作为长驻
+stdio ACP runtime，SHE sidecar 暴露与 dsh/Qwen 相同的 `she-agent-runtime.v1`
+HTTP/UDS 接口：
+
+```text
+worker image: she-kimi-acp-worker:0.1.0
+container port: 4104
+health path: /v1/health
+start command: she-kimi-sidecar-start
+```
+
+- `session/new` / `session/resume` 请求中注入 session-scoped `she_team` HTTP MCP；
+  sidecar 负责 token 绑定/撤销并转发 `team_*` 工具调用到宿主。
+- 支持 models discovery、`session/set_config_option(model)`、cancel、permission
+  与 sidecar 重启后的 session resume。
+- `model-proxy`：broker 合并 `~/.kimi-code/config.toml` 的
+  `[providers.she-proxy*]`、模型别名、`api_key_env = "SHE_MODEL_PROXY_API_KEY"`
+  与官方 `[tools] disabled = ["Agent", "AgentSwarm"]`，保留已有 provider、用户
+  `[tools] enabled/disabled` 和非 SHE 默认模型；支持多路由。
+- worker no-subagent：sidecar 启动时按 `SHE_KIMI_WORKER_POLICY=no-subagent`
+  幂等合并官方 `[tools]`，只禁 `Agent`/`AgentSwarm`，保留其它官方工具、system prompt、
+  compaction、modes 与 Team MCP；不再写 SHE 自造 `agents/agent.md` minimal。
+- Kimi 2.10.1 要求 Node.js `>=24.15.0`；镜像构建启用 `engine-strict`。
+
+## 6.4 MiniMax Code（MCode）ACP sidecar
+
+MiniMax Code 使用官方 `@minimax-ai/code@0.8.8` 的 `mcode acp`：
+
+```text
+worker image: she-mcode-acp-worker:0.1.0
+container port: 4105
+health path: /v1/health
+start command: she-mcode-sidecar-start
+```
+
+- ACP session/new 为 lazy 语义；sidecar 在 `session/new` / `session/resume`
+  注入 session-scoped `she_team` HTTP MCP。MCode 侧默认使用 `tool_search` /
+  PTC 工具面，模型通过其自身工具发现流程调用 MCP。
+- 支持 model catalog（`configOptions.model` / `models.availableModels`）、
+  `session/set_config_option(model)`、cancel、permission 与重启 resume。
+- `model-proxy`：broker 在 `~/.minimax/config.yaml` 合并
+  `custom_provider.she-model-proxy`，`apiKey` 写为
+  `"${SHE_MODEL_PROXY_API_KEY}"` 环境引用（MCode 运行时解析），并将
+  `defaultModel` 指向 `custom_provider:she-model-proxy/<model>`；真实 API key
+  与 capability token 不进入 sandbox。
+- worker 镜像必须显式允许 `@minimax-ai/code` 与 `better-sqlite3` 的 install
+  scripts，否则 native SQLite 缺失会导致启动失败。
+- MCode 0.8.8 无官方 minimal 工具面；`--mode lightweight` 是无工具对话模式，
+  ACP 固定 standard。SHE 诊断显式报告 `minimalPreset: unsupported`。
+
 ## 7. 目标安全边界：Provider 凭据移出 Sandbox
 
 当前把 provider auth 放在 sandbox 内 OpenCode 配置中是**过渡状态**。目标设计由宿主侧

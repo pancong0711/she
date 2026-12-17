@@ -117,10 +117,22 @@ export class AcpProcessTransport {
     this.pendingRequests.clear()
     if (child === undefined) return
     await new Promise<void>(resolve => {
-      const timer = setTimeout(resolve, this.options.closeTimeoutMs)
-      const done = (): void => { clearTimeout(timer); resolve() }
-      child.once?.('exit', done)
-      try { child.kill('SIGTERM') } catch { done() }
+      let settled = false
+      let killTimer: ReturnType<typeof setTimeout> | undefined
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(termTimer)
+        if (killTimer !== undefined) clearTimeout(killTimer)
+        resolve()
+      }
+      const termTimer = setTimeout(() => {
+        if (settled) return
+        try { child.kill('SIGKILL') } catch { finish(); return }
+        killTimer = setTimeout(finish, Math.min(1_000, Math.max(100, this.options.closeTimeoutMs)))
+      }, this.options.closeTimeoutMs)
+      child.once?.('exit', finish)
+      try { child.kill('SIGTERM') } catch { finish() }
     })
   }
 
@@ -243,8 +255,18 @@ export class AcpProcessTransport {
     clearTimeout(pending.timer)
     this.pendingRequests.delete(record.id)
     if (isRecord(record.error)) {
+      const rpcCode = record.error.code
+      const code = rpcCode === -32601
+        ? 'capability_missing'
+        : rpcCode === -32000
+          ? 'unauthorized'
+          : rpcCode === -32602
+            ? 'invalid_request'
+            : rpcCode === -32800
+              ? 'cancelled'
+              : 'unavailable'
       const error = Object.assign(new Error(stringValue(record.error.message) ?? `${this.options.label} ${pending.method} failed`), {
-        code: record.error.code === -32601 ? 'capability_missing' : 'unavailable',
+        code,
         data: record.error.data,
       })
       pending.reject(error)

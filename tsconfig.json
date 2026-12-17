@@ -66,6 +66,12 @@
     },
     {
       "path": "apps/broker"
+    },
+    {
+      "path": "packages/adapters/agent-kimi"
+    },
+    {
+      "path": "packages/adapters/agent-mcode"
     }
   ]
 }

@@ -1,0 +1,194 @@
+/** DeepSeek Harness (dsh) cordis.patch.yml writer for model-proxy routes. */
+
+import { join } from 'node:path'
+import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
+import { isMap, isSeq, parseDocument } from 'yaml'
+import { readConfigText, writeConfigText } from './config-io.js'
+import type { JsonRecord, ModelProxyWriterContext, ResolvedAgentModelRoute } from './types.js'
+
+interface DshPatchMerge {
+  readonly text: string
+  readonly addedDefaultModel: boolean
+  readonly preservedDefaultModel?: string
+}
+
+function dshProvider(endpoint: string, models: readonly string[], metadata?: readonly { readonly id: string; readonly name?: string; readonly efforts?: readonly string[] }[]): JsonRecord {
+  return {
+    displayName: 'SHE model proxy',
+    apiKeyEnv: 'SHE_MODEL_PROXY_API_KEY',
+    api: 'openai-completions',
+    baseURL: endpoint,
+    // Many OpenAI-compatible gateways reject the `developer` role and
+    // `max_completion_tokens`. These are safe defaults for the managed route;
+    // the upstream model proxy forwards the payload without rewriting it.
+    compat: {
+      supportsDeveloperRole: false,
+      maxTokensField: 'max_tokens',
+    },
+    models: models.map(model => {
+      const meta = metadata?.find(item => item.id === model)
+      return {
+        id: model,
+        name: meta?.name ?? model,
+        ...(meta?.efforts === undefined || meta.efforts.length === 0
+          ? {}
+          : { reasoningEfforts: Object.fromEntries(meta.efforts.map(effort => [effort, effort])) }),
+      }
+    }),
+  }
+}
+
+/**
+ * Merge SHE's dsh headless overlay into an existing `cordis.patch.yml`.
+ *
+ * The dsh patch format is an ordered YAML list of plugin configs. A top-level
+ * entry replaces the same plugin id from lower layers, so editing the user's
+ * file in place is the only safe way to add `llm-pi-ai.providers.she-proxy`
+ * without replacing their other providers. We touch exactly:
+ *
+ * - `llm-pi-ai.config.providers.she-proxy`;
+ * - a missing `agent-default-model` entry, or an existing entry that already
+ *   selects `she-proxy`.
+ *
+ * Every other plugin, provider, field and YAML comment is preserved. Malformed
+ * YAML or unexpected structures are left untouched and reported as preserved.
+ */
+function mergeDshPatch(source: string, routes: readonly ResolvedAgentModelRoute[]): DshPatchMerge {
+  // yaml's parsed-node generics are intentionally broader than the narrow
+  // subset we manipulate; keep the AST dynamic and verify the serialized
+  // output below.
+  const doc: any = parseDocument(source)
+  if (doc.errors.length > 0) throw new Error(doc.errors[0]?.message ?? 'invalid YAML')
+  let root: any = doc.contents
+  if (root === null) {
+    doc.contents = doc.createNode([])
+    root = doc.contents
+  }
+  if (!isSeq(root)) throw new Error('dsh patch root must be a YAML list')
+  const entries: any[] = root.items
+  const findEntries = (id: string): number[] => entries.flatMap((item: any, index: number) => (
+    isMap(item) && item.get('id') === id ? [index] : []
+  ))
+  const llmIndexes = findEntries('llm-pi-ai')
+  if (llmIndexes.length > 1) throw new Error('dsh patch contains duplicate llm-pi-ai entries')
+  let llmIndex = llmIndexes[0]
+  if (llmIndex === undefined) {
+    root.add(doc.createNode({
+      id: 'llm-pi-ai',
+      config: { providers: {} },
+    }))
+    llmIndex = entries.length - 1
+  } else {
+    const entry = entries[llmIndex]
+    if (!isMap(entry)) throw new Error('dsh llm-pi-ai entry must be a YAML mapping')
+    const config = entry.get('config', true)
+    if (config !== null && config !== undefined && !isMap(config)) {
+      throw new Error('dsh llm-pi-ai.config must be a YAML mapping')
+    }
+    const providers = isMap(config) ? config.get('providers', true) : undefined
+    if (providers !== null && providers !== undefined && !isMap(providers)) {
+      throw new Error('dsh llm-pi-ai.config.providers must be a YAML mapping')
+    }
+  }
+  // Remove stale SHE-managed providers before writing the current route set.
+  const existingProviders = doc.getIn([llmIndex, 'config', 'providers'], true)
+  if (isMap(existingProviders)) {
+    for (const pair of [...existingProviders.items]) {
+      const name = String(pair.key)
+      if ((name === 'she-proxy' || name.startsWith('she-proxy-')) && !routes.some(route => route.providerKey === name)) {
+        existingProviders.delete(pair.key)
+      }
+    }
+  }
+  for (const route of routes) {
+    doc.setIn([llmIndex, 'config', 'providers', route.providerKey], dshProvider(route.endpoint, route.models, route.modelMetadata))
+  }
+
+  const defaultIndexes = findEntries('agent-default-model')
+  if (defaultIndexes.length > 1) throw new Error('dsh patch contains duplicate agent-default-model entries')
+  let defaultIndex = defaultIndexes[0]
+  let addedDefaultModel = false
+  let preservedDefaultModel: string | undefined
+  if (defaultIndex === undefined) {
+    const first = routes[0]!
+    root.add(doc.createNode({
+      id: 'agent-default-model',
+      config: { provider: first.providerKey, model: first.models[0]! },
+    }))
+    addedDefaultModel = true
+  } else {
+    const entry = entries[defaultIndex]
+    if (!isMap(entry)) throw new Error('dsh agent-default-model entry must be a YAML mapping')
+    const config = entry.get('config', true)
+    if (config !== null && config !== undefined && !isMap(config)) {
+      throw new Error('dsh agent-default-model.config must be a YAML mapping')
+    }
+    const providerValue: unknown = isMap(config) ? config.get('provider') : undefined
+    const modelValue: unknown = isMap(config) ? config.get('model') : undefined
+    const first = routes[0]!
+    const managed = typeof providerValue === 'string' && (providerValue === 'she-proxy' || providerValue.startsWith('she-proxy-'))
+    if (typeof providerValue === 'string' && !managed) {
+      preservedDefaultModel = `${providerValue}/${String(modelValue ?? '?')}`
+    } else if (managed && (providerValue !== first.providerKey || modelValue !== first.models[0])) {
+      doc.setIn([defaultIndex, 'config', 'provider'], first.providerKey)
+      doc.setIn([defaultIndex, 'config', 'model'], first.models[0])
+    } else if (providerValue === undefined || providerValue === null) {
+      doc.setIn([defaultIndex, 'config', 'provider'], first.providerKey)
+      doc.setIn([defaultIndex, 'config', 'model'], first.models[0])
+    }
+  }
+  const text = doc.toString()
+  const verification = parseDocument(text)
+  if (verification.errors.length > 0) throw new Error('generated dsh patch failed YAML verification')
+  return {
+    text,
+    addedDefaultModel,
+    ...(preservedDefaultModel === undefined ? {} : { preservedDefaultModel }),
+  }
+}
+
+export async function configureDsh(context: ModelProxyWriterContext): Promise<SandboxModelProxyAgentConfigView> {
+  const input = context.input
+  // dsh one-shot uses the headless profile and the SHE ACP sidecar uses the
+  // acp profile (the minimal-face sidecar variant is the acp profile plus a
+  // --patch overlay, so it reads the same acp profile patch). Write the same
+  // managed provider patch to both so a sandbox can move between command and
+  // ACP runtimes without exposing provider secrets. The legacy dsh-web profile
+  // is intentionally no longer managed.
+  const profiles = ['headless', 'acp'] as const
+  const paths = profiles.map(profile => join(input.homeRoot, '.dsh', 'profiles', profile, 'cordis.patch.yml'))
+  const current: { readonly exists: boolean; readonly text?: string }[] = []
+  try {
+    for (const path of paths) current.push(await readConfigText(path))
+  } catch (error) {
+    return {
+      status: 'preserved', agentKind: 'dsh', path: paths[0]!,
+      detail: `${error instanceof Error ? error.message : String(error)}; existing patch was not modified`,
+    }
+  }
+  try {
+    const merged = current.map(item => mergeDshPatch(item.text ?? '', context.routes))
+    for (const [index, item] of merged.entries()) {
+      const header = current[index]!.exists
+        ? ''
+        : '# Managed by SHE. Only provider she-proxy is owned by SHE; other providers are preserved.\n'
+      await writeConfigText(paths[index]!, `${header}${item.text}`)
+    }
+    const preservedDefault = merged.find(item => item.preservedDefaultModel !== undefined)?.preservedDefaultModel
+    return {
+      status: current.some(item => item.exists) ? 'merged' : 'configured',
+      agentKind: 'dsh',
+      path: paths[0]!,
+      detail: preservedDefault === undefined
+        ? `managed llm-pi-ai provider she-proxy and default model are configured for profiles: ${profiles.join(', ')}`
+        : `managed llm-pi-ai provider she-proxy was merged for profiles: ${profiles.join(', ')}; existing default model ${preservedDefault} preserved`,
+    }
+  } catch (error) {
+    return {
+      status: 'preserved', agentKind: 'dsh', path: paths[0]!,
+      detail: `${error instanceof Error ? error.message : String(error)}; existing patch was not modified`,
+    }
+  }
+}
+
+/** Writes a provider config when SHE knows the agent's native config format. */

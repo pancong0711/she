@@ -14,13 +14,10 @@ import type {
 } from '@she/protocol'
 import type { AgentRegistration, AgentRegistrationRepository } from '@she/core'
 import {
-  DshSandboxDriver,
   DshCommandSandboxDriver,
-  OpenCodeSandboxDriver,
   QoderLegacySandboxDriver,
-  QoderSandboxDriver,
-  QwenCode0SidecarSandboxDriver,
-  QwenCodeSandboxDriver,
+  createSandboxRuntimeDrivers,
+  isSidecarAgentRuntime,
   type SandboxAgentRuntimeDriver,
   type SandboxTeamToolHandler,
 } from './agent-runtime/index.js'
@@ -80,14 +77,7 @@ export class AgentRuntimeManager {
     private readonly registrations?: AgentRegistrationRepository,
     private readonly now: () => number = Date.now,
   ) {
-    const drivers: readonly SandboxAgentRuntimeDriver[] = [
-      new OpenCodeSandboxDriver(),
-      new QwenCodeSandboxDriver(),
-      new QwenCode0SidecarSandboxDriver(),
-      new DshSandboxDriver(),
-      new QoderSandboxDriver(),
-    ]
-    this.sandboxDrivers = new Map(drivers.map(driver => [driver.kind, driver]))
+    this.sandboxDrivers = new Map(createSandboxRuntimeDrivers().map(driver => [driver.kind, driver]))
   }
 
   /** Wire host-mediated Team tools after control-plane services are constructed. */
@@ -113,13 +103,11 @@ export class AgentRuntimeManager {
   }
 
   private driverFor(kind: string, sandbox?: SandboxView): SandboxAgentRuntimeDriver | undefined {
-    const runtime = sandbox?.agentRuntime
-    const sidecar = runtime?.healthPath === '/v1/health' || runtime?.containerPort === 4100
-      || runtime?.containerPort === 4101 || runtime?.containerPort === 4102 || runtime?.containerPort === 4103
+    const sidecar = sandbox === undefined ? false : isSidecarAgentRuntime(sandbox)
     if (kind === 'dsh' && sandbox !== undefined && !sidecar) {
       // Legacy dsh headless command runtime. A persisted dsh-web HTTP sandbox
       // is no longer supported because the dsh-web recipe was retired.
-      if (runtime?.mode === 'http') return undefined
+      if (sandbox.agentRuntime?.mode === 'http') return undefined
       return this.dshCommandDriver
     }
     if (kind === 'qoder' && sandbox !== undefined && !sidecar) return this.qoderLegacyDriver

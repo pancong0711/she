@@ -233,7 +233,8 @@ const sandboxComponents = [
   ['@deepseek-ai/dsh', '0.3.0-rc.2', 'MIT', 'DeepSeek AI；npm maintainers: imccyu、tianyicui-deepseek', 'https://github.com/deepseek-ai/deepseek-harness', 'dsh headless / dsh ACP recipe'],
   ['hermes-agent', '0.23.4', 'MIT', 'wyrtensi', 'https://github.com/wyrtensi/hermes-agent-npm', '可选 Hermes sandbox recipe'],
   ['@mariozechner/pi-coding-agent', '0.73.1', 'MIT', 'Mario Zechner 等 Pi contributors', 'https://github.com/badlogic/pi-mono', '可选 Pi sandbox recipe'],
-  ['@moonshot-ai/kimi-code', '2.8.1', 'MIT', 'Moonshot AI；npm maintainers: chante、yangruizeng、bigeagle', 'https://github.com/MoonshotAI/kimi-code', '可选 Kimi Code sandbox recipe'],
+  ['@moonshot-ai/kimi-code', '2.10.1', 'MIT', 'Moonshot AI；npm maintainers: chante、yangruizeng、bigeagle', 'https://github.com/MoonshotAI/kimi-code', 'Kimi Code ACP runtime-worker recipe'],
+  ['@minimax-ai/code', '0.8.8', 'MIT', 'MiniMax AI / MiniMax Code contributors', 'https://github.com/MiniMax-AI/minimax-code', 'MiniMax Code (MCode) ACP runtime-worker recipe'],
   ['@qwen-code/qwen-code', '0.29.1', 'Apache-2.0', 'QwenLM / Qwen Code maintainers', 'https://github.com/QwenLM/qwen-code', '可选 Qwen Code sandbox recipe；npm 包元数据未声明 license，以仓库为准'],
   ['zcode-acp-server', '0.98.0', 'Apache-2.0', 'william0wang / ZCode ACP Server Contributors', 'https://github.com/william0wang/zcode-acp', '可选 ZCode ACP bridge recipe'],
 ]

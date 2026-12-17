@@ -1,0 +1,56 @@
+/** Shared types for model-proxy agent configuration writers. */
+
+export interface AgentModelProxyRouteInput {
+  readonly id: string
+  readonly provider: string
+  readonly endpoint: string
+  readonly allowedModels: readonly string[]
+  readonly models?: readonly {
+    readonly id: string
+    readonly name?: string
+    readonly efforts?: readonly string[]
+  }[]
+}
+
+export interface AgentModelProxyConfigInput {
+  readonly homeRoot: string
+  readonly agentKind: string
+  readonly endpoint: string
+  readonly allowedModels?: readonly string[]
+  /** Multiple credential routes. When present, supersedes the single endpoint/list fields. */
+  readonly routes?: readonly AgentModelProxyRouteInput[]
+}
+
+export type JsonRecord = Record<string, unknown>
+
+export function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function record(value: unknown): JsonRecord {
+  return isRecord(value) ? value : {}
+}
+
+export function uniqueModels(models: readonly string[] | undefined): readonly string[] {
+  return [...new Set((models ?? []).map(model => model.trim()).filter(model => model !== ''))]
+}
+
+export interface ResolvedAgentModelRoute {
+  readonly id: string
+  readonly provider: string
+  readonly endpoint: string
+  readonly models: readonly string[]
+  readonly modelMetadata?: readonly {
+    readonly id: string
+    readonly name?: string
+    readonly efforts?: readonly string[]
+  }[]
+  readonly providerKey: string
+}
+
+export interface ModelProxyWriterContext {
+  readonly input: AgentModelProxyConfigInput
+  readonly routes: readonly ResolvedAgentModelRoute[]
+  readonly primaryEndpoint: string
+  readonly primaryModels: readonly string[]
+}

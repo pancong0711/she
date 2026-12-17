@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configureAgentForModelProxy } from '@she/broker'
+import { mergeMcodeDelegationDisabledText } from '../src/model-proxy-writers/mcode.js'
 import { parse as parseYaml } from 'yaml'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -372,7 +373,7 @@ describe('agent model proxy config writers', () => {
     expect(await readFile(path, 'utf8')).toBe(malformed)
   })
 
-  it('writes a Kimi config.toml with an env-key provider and preserves an existing config', async () => {
+  it('writes and merges a Kimi config.toml with an env-key provider while preserving other providers', async () => {
     const root = await home()
     const first = await configureAgentForModelProxy({
       homeRoot: root, agentKind: 'kimi', endpoint: 'http://proxy/v1', allowedModels: ['kimi-test'],
@@ -384,13 +385,114 @@ describe('agent model proxy config writers', () => {
     expect(text).toContain('[providers.she-proxy]')
     expect(text).toContain('api_key_env = "SHE_MODEL_PROXY_API_KEY"')
     expect(text).toContain('base_url = "http://proxy/v1"')
+    expect(text).toContain('[tools]')
+    expect(text).toContain('disabled = ["Agent","AgentSwarm"]')
+    expect(text).not.toContain('max_context_size')
     expect(text).not.toContain('sk-')
-    await writeFile(path, 'custom = true\n', { mode: 0o600 })
+
+    const existing = [
+      'default_model = "custom/model"',
+      'custom_flag = true',
+      '',
+      '[tools]',
+      'enabled = ["Read"]',
+      'disabled = ["Bash"]',
+      '',
+      '[providers.custom]',
+      'type = "openai"',
+      'base_url = "https://custom/v1"',
+      'api_key = "sk-custom"',
+      '',
+    ].join('\n')
+    await writeFile(path, existing, { mode: 0o600 })
     const second = await configureAgentForModelProxy({
-      homeRoot: root, agentKind: 'kimi-code', endpoint: 'http://proxy/v2', allowedModels: ['kimi-test'],
+      homeRoot: root, agentKind: 'kimi-code', endpoint: 'http://proxy/v2', allowedModels: ['kimi-test', 'kimi-test-2'],
+    })
+    expect(second.status).toBe('merged')
+    const merged = await readFile(path, 'utf8')
+    expect(merged).toContain('custom_flag = true')
+    expect(merged).toContain('[providers.custom]')
+    expect(merged).toContain('base_url = "https://custom/v1"')
+    expect(merged).toContain('default_model = "custom/model"')
+    expect(merged).toContain('[providers.she-proxy]')
+    expect(merged).toContain('base_url = "http://proxy/v2"')
+    expect(merged).toContain('[models."she-proxy/kimi-test"]')
+    expect(merged).toContain('[models."she-proxy/kimi-test-2"]')
+    expect(merged).toContain('enabled = ["Read"]')
+    expect(merged).toContain('disabled = ["Bash","Agent","AgentSwarm"]')
+    expect(merged.match(/\[providers\.she-proxy\]/g)).toHaveLength(1)
+    expect(merged.match(/\[tools\]/g)).toHaveLength(1)
+
+    const third = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'kimi', endpoint: 'http://proxy/v3', allowedModels: ['kimi-test'],
+    })
+    expect(third.status).toBe('merged')
+    const idempotent = await readFile(path, 'utf8')
+    expect(idempotent.match(/\[providers\.she-proxy\]/g)).toHaveLength(1)
+    expect(idempotent).not.toContain('[models."she-proxy/kimi-test-2"]')
+  })
+
+  it('writes an MCode config.yaml custom_provider using an env reference', async () => {
+    const root = await home()
+    const path = join(root, '.minimax', 'config.yaml')
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, [
+      'logLevel: info',
+      'defaultModel: minimax/MiniMax-M3.1-Flash',
+      'custom_provider:',
+      '  other:',
+      '    name: Other',
+      '    enabled: true',
+      '',
+    ].join('\n'), { mode: 0o600 })
+    const result = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'mcode', endpoint: 'http://proxy/v1', allowedModels: ['mock-model', 'mock-model-2'],
+    })
+    expect(result).toMatchObject({ status: 'merged', agentKind: 'mcode', path })
+    const parsed = parseYaml(await readFile(path, 'utf8')) as Record<string, any>
+    expect(parsed.defaultModel).toBe('custom_provider:she-model-proxy/mock-model')
+    expect(parsed.custom_provider.other).toMatchObject({ name: 'Other', enabled: true })
+    expect(parsed.custom_provider['she-model-proxy']).toMatchObject({
+      name: 'SHE Model Proxy',
+      kind: 'custom',
+      enabled: true,
+      api: 'openai-completions',
+      options: {
+        apiKey: '${SHE_MODEL_PROXY_API_KEY}',
+        baseURL: 'http://proxy/v1',
+        authMode: 'api-key',
+      },
+    })
+    expect(Object.keys(parsed.custom_provider['she-model-proxy'].models)).toEqual(['mock-model', 'mock-model-2'])
+    expect(JSON.stringify(parsed)).not.toContain('sk-')
+
+    const malformed = 'custom_provider: [\n'
+    await writeFile(path, malformed, { mode: 0o600 })
+    const second = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'mcode', endpoint: 'http://proxy/v2', allowedModels: ['mock-model'],
     })
     expect(second.status).toBe('preserved')
-    expect(await readFile(path, 'utf8')).toBe('custom = true\n')
+    expect(await readFile(path, 'utf8')).toBe(malformed)
+  })
+
+  it('creates a fresh MCode config.yaml with managed custom provider and defaultModel', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root, agentKind: 'mcode', endpoint: 'http://proxy/v1', allowedModels: ['mock-model'],
+    })
+    expect(result).toMatchObject({
+      status: 'configured',
+      agentKind: 'mcode',
+      path: join(root, '.minimax', 'config.yaml'),
+    })
+    const parsed = parseYaml(await readFile(result.path!, 'utf8')) as Record<string, any>
+    expect(parsed.defaultModel).toBe('custom_provider:she-model-proxy/mock-model')
+    expect(parsed.custom_provider['she-model-proxy'].options).toEqual({
+      apiKey: '${SHE_MODEL_PROXY_API_KEY}',
+      baseURL: 'http://proxy/v1',
+      authMode: 'api-key',
+    })
+    expect(JSON.stringify(parsed)).not.toContain('sk-')
   })
 
   it('merges a Pi models.json provider without touching other providers', async () => {
@@ -461,4 +563,89 @@ describe('agent model proxy config writers', () => {
     expect(parsed.providers['she-proxy-deepseek-main'].models).toHaveProperty('deepseek-chat')
   })
 
+
+  it('writes all Kimi model-proxy routes without silently dropping later routes', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'kimi',
+      endpoint: 'http://unused/v1',
+      routes: [
+        { id: 'moonshot', provider: 'moonshot', endpoint: 'http://proxy/route-moonshot/v1', allowedModels: ['kimi-k2'] },
+        { id: 'openai', provider: 'openai', endpoint: 'http://proxy/route-openai/v1', allowedModels: ['gpt-5'] },
+      ],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'kimi' })
+    const text = await readFile(join(root, '.kimi-code', 'config.toml'), 'utf8')
+    expect(text).toContain('[providers.she-proxy-moonshot]')
+    expect(text).toContain('[providers.she-proxy-openai]')
+    expect(text).toContain('base_url = "http://proxy/route-openai/v1"')
+    expect(text).toContain('[models."she-proxy-openai/gpt-5"]')
+    expect(text).toContain('default_model = "she-proxy-moonshot/kimi-k2"')
+  })
+
+  it('writes all MCode model-proxy routes as custom_provider entries without hardcoded model internals', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'mcode',
+      endpoint: 'http://unused/v1',
+      routes: [
+        { id: 'a', provider: 'minimax', endpoint: 'http://proxy/a/v1', allowedModels: ['model-a'] },
+        { id: 'b', provider: 'custom', endpoint: 'http://proxy/b/v1', allowedModels: ['model-b'] },
+      ],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'mcode' })
+    const parsed = parseYaml(await readFile(join(root, '.minimax', 'config.yaml'), 'utf8')) as Record<string, any>
+    expect(parsed.defaultModel).toBe('custom_provider:she-model-proxy-a/model-a')
+    expect(Object.keys(parsed.custom_provider).sort()).toEqual(['she-model-proxy-a', 'she-model-proxy-b'])
+    expect(parsed.custom_provider['she-model-proxy-a'].options.baseURL).toBe('http://proxy/a/v1')
+    expect(parsed.custom_provider['she-model-proxy-b'].options.baseURL).toBe('http://proxy/b/v1')
+    expect(parsed.custom_provider['she-model-proxy-a'].models['model-a']).toEqual({})
+    expect(JSON.stringify(parsed)).not.toContain('thinking_config')
+    expect(JSON.stringify(parsed)).not.toContain('reasoning')
+  })
+
+  it('writes all Pi model-proxy routes as separate providers', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'pi',
+      endpoint: 'http://unused/v1',
+      routes: [
+        { id: 'a', provider: 'openai', endpoint: 'http://proxy/a/v1', allowedModels: ['gpt-a'] },
+        { id: 'b', provider: 'deepseek', endpoint: 'http://proxy/b/v1', allowedModels: ['deepseek-b'] },
+      ],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'pi' })
+    const parsed = JSON.parse(await readFile(join(root, '.pi', 'agent', 'models.json'), 'utf8')) as Record<string, any>
+    expect(Object.keys(parsed.providers).sort()).toEqual(['she-proxy-a', 'she-proxy-b'])
+    expect(parsed.providers['she-proxy-b'].baseUrl).toBe('http://proxy/b/v1')
+  })
+
+  it('writes all Qwen model-proxy routes with their own endpoint', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'qwen',
+      endpoint: 'http://unused/v1',
+      routes: [
+        { id: 'a', provider: 'openai', endpoint: 'http://proxy/a/v1', allowedModels: ['model-a'] },
+        { id: 'b', provider: 'deepseek', endpoint: 'http://proxy/b/v1', allowedModels: ['model-b'] },
+      ],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'qwen' })
+    const parsed = JSON.parse(await readFile(join(root, '.qwen', 'settings.json'), 'utf8')) as Record<string, any>
+    expect(parsed.modelProviders.openai).toEqual([
+      { id: 'model-a', name: 'model-a', envKey: 'SHE_MODEL_PROXY_API_KEY', baseUrl: 'http://proxy/a/v1' },
+      { id: 'model-b', name: 'model-b', envKey: 'SHE_MODEL_PROXY_API_KEY', baseUrl: 'http://proxy/b/v1' },
+    ])
+  })
+
+  it('reserves MCode delegation-disabled YAML merge without enabling it by default', () => {
+    const text = mergeMcodeDelegationDisabledText('defaultModel: minimax/MiniMax-M4\n')
+    const parsed = parseYaml(text) as Record<string, any>
+    expect(parsed.defaultModel).toBe('minimax/MiniMax-M4')
+    expect(parsed.agents.default.features.delegation).toBe(false)
+  })
 })

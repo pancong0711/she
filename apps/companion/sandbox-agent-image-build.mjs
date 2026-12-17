@@ -1,126 +1,16 @@
 /** Deterministic Dockerfile and verification command generation for preinstalled Agent images. */
 
 import { sandboxAgentRecipeWithVersion } from './sandbox-agent-recipes.mjs'
+import { runtimeWorkerSpecForRecipe } from './runtime-worker-registry.mjs'
 
 export const AGENT_IMAGE_BUILD_SCHEMA = 1
-
-const QWEN_CODE0_START_SCRIPT = `#!/bin/sh
-set -eu
-export HOME="\${HOME:-/home/agent}"
-export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
-exec node /opt/she/qwen-code0/qwen-code0-sidecar.mjs
-`
-
-// SHE_DSH_PROFILE selects the SHE variant. `acp-minimal` is a launcher alias
-// for the shipped `acp` profile whose default session composition is minimal:
-// dsh does not auto-initialize arbitrary profile names from the acp template
-// (they would start from dsh-base only and mount no ACP server), so the
-// minimal face is an overlay patch routed per session by the sidecar.
-const DSH_ACP_START_SCRIPT = `#!/bin/sh
-set -eu
-export HOME="\${HOME:-/home/agent}"
-export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
-export SHE_DSH_PROFILE="\${SHE_DSH_PROFILE:-acp}"
-if [ "$SHE_DSH_PROFILE" = "acp-minimal" ]; then
-  export SHE_DSH_PROFILE=acp
-  export SHE_DSH_DEFAULT_MODE="\${SHE_DSH_DEFAULT_MODE:-minimal}"
-  export SHE_DSH_MINIMAL_PATCH_PATH="\${SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml}"
-fi
-exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs
-`
-
-// Dedicated entrypoint for the `dsh-acp-minimal` recipe. It selects the
-// shipped `acp` profile and defaults new sessions to the minimal overlay while
-// the sidecar still supports per-session standard/minimal routing.
-const DSH_ACP_MINIMAL_START_SCRIPT = `#!/bin/sh
-set -eu
-export HOME="\${HOME:-/home/agent}"
-export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
-export SHE_DSH_PROFILE=acp
-export SHE_DSH_DEFAULT_MODE="\${SHE_DSH_DEFAULT_MODE:-minimal}"
-export SHE_DSH_MINIMAL_PATCH_PATH="\${SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml}"
-exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs
-`
 
 /**
  * Runtime-worker recipes are not plain npm package installs: the image must
  * contain the reviewed SHE runtime sidecar next to the upstream daemon.
  */
 export function runtimeWorkerSpec(recipe) {
-  if (recipe?.imageBuildMode !== 'runtime-worker') return undefined
-  if (recipe.id === 'qwen-code-0') {
-    return {
-      runtimeDir: '/opt/she/qwen-code0',
-      sidecarAsset: 'qwen-code0-sidecar.mjs',
-      sidecarDestination: '/opt/she/qwen-code0/qwen-code0-sidecar.mjs',
-      startScriptName: 'she-qwen-code0-start',
-      startScriptDestination: '/usr/local/bin/she-qwen-code0-start',
-      startScript: QWEN_CODE0_START_SCRIPT,
-      runtimeEnvironment: [
-        'ENV HOME=/home/agent',
-        'ENV SHE_QWEN_CODE0_BACKEND=acp',
-        'ENV SHE_QWEN_CODE0_WORKSPACE=/workspace',
-        'ENV SHE_QWEN_CODE0_MAX_CONCURRENT_PROMPTS=2',
-        'ENV SHE_QWEN_CODE0_SIDECAR_HOST=0.0.0.0',
-        'ENV SHE_QWEN_CODE0_SIDECAR_PORT=4102',
-      ],
-      runtimeChecks: [
-        'test -f /opt/she/qwen-code0/qwen-code0-sidecar.mjs',
-        'test -x /usr/local/bin/she-qwen-code0-start',
-      ],
-    }
-  }
-  if (recipe.id === 'dsh-acp' || recipe.id === 'dsh-acp-minimal') {
-    const minimal = recipe.id === 'dsh-acp-minimal'
-    const supportFiles = [
-      {
-        name: 'she-dsh-acp-start',
-        destination: '/usr/local/bin/she-dsh-acp-start',
-        content: DSH_ACP_START_SCRIPT,
-        mode: '0755',
-      },
-      {
-        name: 'she-dsh-acp-minimal-start',
-        destination: '/usr/local/bin/she-dsh-acp-minimal-start',
-        content: DSH_ACP_MINIMAL_START_SCRIPT,
-        mode: '0755',
-      },
-    ]
-    return {
-      runtimeDir: '/opt/she/dsh-acp',
-      sidecarAsset: 'dsh-acp-sidecar.mjs',
-      sidecarDestination: '/opt/she/dsh-acp/dsh-acp-sidecar.mjs',
-      startScriptName: minimal ? 'she-dsh-acp-minimal-start' : 'she-dsh-acp-start',
-      startScriptDestination: minimal
-        ? '/usr/local/bin/she-dsh-acp-minimal-start'
-        : '/usr/local/bin/she-dsh-acp-start',
-      startScript: minimal ? DSH_ACP_MINIMAL_START_SCRIPT : DSH_ACP_START_SCRIPT,
-      supportFiles,
-      extraAssets: [{ asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' }],
-      runtimeEnvironment: [
-        'ENV HOME=/home/agent',
-        `ENV SHE_DSH_VERSION=${recipe.version}`,
-        'ENV SHE_DSH_SIDECAR_HOST=0.0.0.0',
-        'ENV SHE_DSH_SIDECAR_PORT=4103',
-        'ENV SHE_DSH_WORKSPACE=/workspace',
-        'ENV SHE_DSH_MAX_CONCURRENT_PROMPTS=2',
-        'ENV SHE_DSH_PROFILE=acp',
-        // Both images ship the overlay and enable per-session routing. The
-        // default mode differs: standard for dsh-acp, minimal for
-        // dsh-acp-minimal. Persisting these in image ENV keeps a directly
-        // restarted sidecar on the intended default as well.
-        `ENV SHE_DSH_DEFAULT_MODE=${minimal ? 'minimal' : 'standard'}`,
-        'ENV SHE_DSH_MINIMAL_PATCH_PATH=/opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
-      ],
-      runtimeChecks: [
-        'test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs',
-        'test -x /usr/local/bin/she-dsh-acp-start',
-        'test -x /usr/local/bin/she-dsh-acp-minimal-start',
-        'test -f /opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
-      ],
-    }
-  }
-  throw new Error(`runtime-worker image builder is not defined for agent recipe: ${String(recipe.id)}`)
+  return runtimeWorkerSpecForRecipe(recipe)
 }
 
 function shellQuote(value) {

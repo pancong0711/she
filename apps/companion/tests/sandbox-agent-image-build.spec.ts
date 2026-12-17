@@ -138,18 +138,32 @@ describe('sandbox Agent image build contract', () => {
 
   it('keeps install-script execution reviewable and npm postinstall explicit', () => {
     const input = validateAgentImageBuildInput({
-      agentId: 'kimi',
-      version: '2.8.1',
+      agentId: 'kimi-acp-no-subagent',
+      version: '2.10.1',
       baseImage: 'node:24-bookworm',
     })
     const script = agentImageInstallScript(input.recipe)
     expect(script).toContain('npm install --help')
     expect(script).toContain('--allow-scripts=@moonshot-ai/kimi-code')
-    expect(script).toContain('@moonshot-ai/kimi-code@2.8.1')
-    expect(script).toContain('PREFIX="/opt/she/agents/kimi/2.8.1"')
+    expect(script).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
+    expect(script).toContain('@moonshot-ai/kimi-code@2.10.1')
+    expect(script).toContain('PREFIX="/opt/she/agents/kimi-acp-no-subagent/2.10.1"')
     expect(script).toContain('ln -sfn "$PREFIX/bin/kimi" "/usr/local/bin/kimi"')
     expect(script).not.toContain('PREFIX=/home/agent')
     expect(script).toContain('command -v kimi')
+
+    const mcode = validateAgentImageBuildInput({
+      agentId: 'mcode-acp',
+      version: '0.8.8',
+      baseImage: 'node:24-bookworm',
+    })
+    const mcodeScript = agentImageInstallScript(mcode.recipe)
+    expect(mcodeScript).toContain('--allow-scripts=@minimax-ai/code,better-sqlite3')
+    expect(mcodeScript).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
+    expect(mcodeScript).toContain('@minimax-ai/code@0.8.8')
+    expect(mcodeScript).toContain('PREFIX="/opt/she/agents/mcode-acp/0.8.8"')
+    expect(mcodeScript).toContain('ln -sfn "$PREFIX/bin/mcode" "/usr/local/bin/mcode"')
+    expect(mcodeScript).toContain('command -v mcode')
   })
 
   it('builds the Qwen Code 0 runtime-worker image with ACP sidecar launcher and provenance labels', () => {
@@ -182,6 +196,47 @@ describe('sandbox Agent image build contract', () => {
     expect(verify).toContain('type=tmpfs,destination=/home/agent,tmpfs-mode=1777,tmpfs-size=268435456')
     expect(verify).not.toContain('/home/agent:rw,exec,nosuid,size=256m')
     expect(dockerfile).toContain('WORKDIR /workspace')
+    expect(dockerfile).not.toContain('USER agent')
+  })
+
+  it('builds the Kimi no-subagent worker image with official tools policy wiring', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'kimi-acp-no-subagent',
+      version: '2.10.1',
+      baseImage: 'node:24-bookworm',
+    })
+    expect(runtimeWorkerSidecarAsset(input.recipe)).toBe('kimi-acp-sidecar.mjs')
+    expect(runtimeWorkerSpec(input.recipe)?.runtimeChecks).toContain('test -f /opt/she/kimi-acp/kimi-acp-sidecar.mjs')
+    const dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+    expect(dockerfile).toContain('COPY kimi-acp-sidecar.mjs /opt/she/kimi-acp/kimi-acp-sidecar.mjs')
+    expect(dockerfile).toContain('COPY she-kimi-sidecar-start /usr/local/bin/she-kimi-sidecar-start')
+    expect(dockerfile).not.toContain('she-kimi-sidecar-minimal-start')
+    expect(dockerfile).toContain('ENV SHE_KIMI_VERSION=2.10.1')
+    expect(dockerfile).toContain('ENV SHE_KIMI_SIDECAR_PORT=4104')
+    expect(dockerfile).toContain('ENV SHE_KIMI_MAX_CONCURRENT_PROMPTS=2')
+    expect(dockerfile).toContain('ENV SHE_KIMI_WORKER_POLICY=no-subagent')
+    expect(dockerfile).not.toContain('SHE_KIMI_AGENT_PRESET')
+    expect(dockerfile).not.toContain('USER agent')
+    const launcher = runtimeWorkerSupportFiles(input.recipe)
+      .find(file => file.name === 'she-kimi-sidecar-start')?.content ?? ''
+    expect(launcher).toContain('SHE_KIMI_WORKER_POLICY:-no-subagent')
+    expect(launcher).toContain('exec node /opt/she/kimi-acp/kimi-acp-sidecar.mjs')
+  })
+
+  it('builds an MCode ACP runtime-worker image with explicit native install-script approval', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'mcode-acp',
+      version: '0.8.8',
+      baseImage: 'node:24-bookworm',
+    })
+    expect(runtimeWorkerSidecarAsset(input.recipe)).toBe('mcode-acp-sidecar.mjs')
+    expect(runtimeWorkerSpec(input.recipe)?.runtimeChecks).toContain('test -f /opt/she/mcode-acp/mcode-acp-sidecar.mjs')
+    const dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+    expect(dockerfile).toContain('COPY mcode-acp-sidecar.mjs /opt/she/mcode-acp/mcode-acp-sidecar.mjs')
+    expect(dockerfile).toContain('COPY she-mcode-sidecar-start /usr/local/bin/she-mcode-sidecar-start')
+    expect(dockerfile).toContain('ENV SHE_MCODE_VERSION=0.8.8')
+    expect(dockerfile).toContain('ENV SHE_MCODE_SIDECAR_PORT=4105')
+    expect(dockerfile).toContain('ENV SHE_MCODE_MAX_CONCURRENT_PROMPTS=2')
     expect(dockerfile).not.toContain('USER agent')
   })
 

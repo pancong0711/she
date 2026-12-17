@@ -1,0 +1,149 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentEvent } from '@she/protocol'
+import {
+  AcpSessionBackend,
+  type AcpHarnessProfile,
+  type AcpSessionBackendConfig,
+} from '../src/acp-session-backend.js'
+import { FakeAcpProcess, fakeAcpSpawn } from '../src/testing/fake-acp-process.js'
+
+const TEST_PROFILE: AcpHarnessProfile = {
+  adapterId: 'fake-acp',
+  displayName: 'Fake ACP',
+  defaultBinary: 'fake-acp',
+  defaultArgs: ['acp'],
+  stopReasonLabel: 'Fake',
+  defaults: { maxConcurrentPrompts: 2, controlTimeoutMs: 1_000, closeTimeoutMs: 20 },
+  session: {
+    resumeMethod: 'session/resume',
+    closeOnDispose: true,
+    closeCatalogSession: true,
+  },
+  sensitiveEnvKeys: ['TEST_SECRET'],
+}
+
+function createBackend(child: FakeAcpProcess, options: AcpSessionBackendConfig['options'] = {}): AcpSessionBackend {
+  return new AcpSessionBackend({
+    profile: TEST_PROFILE,
+    options: {
+      spawnImpl: fakeAcpSpawn(child),
+      ...options,
+    },
+  })
+}
+
+describe('AcpSessionBackend shared contract', () => {
+  it('maps lifecycle, model catalog, Team MCP token, prompt events and permission replies', async () => {
+    const child = new FakeAcpProcess({ withPermission: true })
+    const backend = createBackend(child, { runtimeVersion: '1.0.0' })
+    await expect(backend.health()).resolves.toMatchObject({ ok: true, adapterId: 'fake-acp', version: '1.0.0' })
+    await expect(backend.listModels()).resolves.toEqual([
+      { providerId: 'provider-a', modelId: 'model-a', name: 'model-a', variants: [] },
+      { providerId: 'provider-b', modelId: 'model-b', name: 'model-b', variants: [] },
+    ])
+    backend.setTeamMcpServerUrl('http://127.0.0.1:1234/mcp')
+    const session = await backend.createSession({
+      sessionKey: 'topic-1',
+      workspace: { key: 'workspace', path: '/workspace' },
+      model: { providerId: 'provider-b', modelId: 'model-b' },
+    })
+    expect(session).toMatchObject({
+      sessionKey: 'topic-1',
+      model: { providerId: 'provider-b', modelId: 'model-b' },
+    })
+    const newSessionRequest = child.received.filter(item => item.method === 'session/new').at(-1)
+    expect(newSessionRequest?.params).toMatchObject({
+      cwd: '/workspace',
+      mcpServers: [{
+        name: 'she_team',
+        type: 'http',
+        url: 'http://127.0.0.1:1234/mcp',
+        headers: [{ name: 'Authorization', value: expect.stringMatching(/^Bearer /) }],
+      }],
+    })
+    expect(child.received.some(item => item.method === 'session/set_config_option')).toBe(true)
+
+    const events: AgentEvent[] = []
+    for await (const event of backend.prompt(session.sessionId, { promptId: 'p1', text: 'inspect' }, {
+      signal: new AbortController().signal,
+      requestTool: async () => ({ ok: true }),
+    })) {
+      events.push(event)
+      if (event.kind === 'interaction-request') {
+        await backend.replyInteraction(session.sessionId, event.interactionId, { optionId: 'allow-once' })
+      }
+    }
+    expect(events).toEqual([
+      { kind: 'text-delta', text: 'hello ' },
+      { kind: 'reasoning-delta', text: 'thinking' },
+      { kind: 'tool-call', toolName: 'Read', status: 'started' },
+      expect.objectContaining({ kind: 'interaction-request', interactionId: '77' }),
+      { kind: 'tool-call', toolName: 'Read', status: 'completed' },
+      { kind: 'text-delta', text: 'world' },
+      { kind: 'usage', totalTokens: 42 },
+      { kind: 'turn-end', reason: 'completed' },
+    ])
+    expect(child.received.find(item => item.id === 77 && item.result !== undefined)).toMatchObject({
+      result: { outcome: { outcome: 'selected', optionId: 'allow-once' } },
+    })
+    await backend.close()
+  })
+
+  it('rejects unsupported agentPreset instead of storing a fake effective value', async () => {
+    const child = new FakeAcpProcess()
+    const backend = createBackend(child)
+    await expect(backend.createSession({
+      sessionKey: 'topic-preset',
+      workspace: { key: 'workspace', path: '/workspace' },
+      agentPreset: 'minimal',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    expect(child.received.some(item => item.method === 'session/new')).toBe(false)
+    await backend.close()
+  })
+
+  it('cleans pending interactions safely when the child exits during a prompt', async () => {
+    const child = new FakeAcpProcess({ withPermission: true, holdPrompt: true })
+    const backend = createBackend(child)
+    const session = await backend.createSession({ sessionKey: 'topic-exit', workspace: { key: 'workspace', path: '/workspace' } })
+    const promptEvents: AgentEvent[] = []
+    const promptRun = (async () => {
+      for await (const event of backend.prompt(session.sessionId, { promptId: 'p-exit-2', text: 'work' }, {
+        signal: new AbortController().signal,
+        requestTool: async () => undefined,
+      })) promptEvents.push(event)
+    })()
+    while (!promptEvents.some(event => event.kind === 'interaction-request')) {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    child.activePrompts.clear()
+    child.emit('exit', 1, null)
+    await promptRun
+    expect(promptEvents.some(event => event.kind === 'error')).toBe(true)
+    expect(promptEvents.at(-1)).toMatchObject({ kind: 'turn-end', reason: 'error' })
+    await backend.close()
+  })
+
+  it('redacts configured sensitive env values from child-exit diagnostics', async () => {
+    const secret = 'super-secret-value-123'
+    const child = new FakeAcpProcess({ holdPrompt: true })
+    const backend = createBackend(child, {
+      env: { ...process.env, TEST_SECRET: secret },
+    })
+    const session = await backend.createSession({ sessionKey: 'topic-redact', workspace: { key: 'workspace', path: '/workspace' } })
+    const events: AgentEvent[] = []
+    const run = (async () => {
+      for await (const event of backend.prompt(session.sessionId, { promptId: 'p-redact', text: 'work' }, {
+        signal: new AbortController().signal,
+        requestTool: async () => undefined,
+      })) events.push(event)
+    })()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    child.stderr.write(`token ${secret} leaked`)
+    child.activePrompts.clear()
+    child.emit('exit', 2, null)
+    await run
+    expect(JSON.stringify(events)).not.toContain(secret)
+    expect(JSON.stringify(events)).toContain('[REDACTED]')
+    await backend.close()
+  })
+})

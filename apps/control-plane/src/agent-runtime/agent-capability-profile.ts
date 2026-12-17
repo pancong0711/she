@@ -6,6 +6,8 @@ import type {
   AgentTeamToolsPolicyView,
   SandboxView,
 } from '@she/protocol'
+import { HOST_MEDIATED_TEAM_TOOL_KINDS } from './driver-registry.js'
+import { isSidecarAgentRuntime } from './sidecar-runtime.js'
 
 export interface SandboxCapabilityProfileInput {
   readonly kind: string
@@ -27,23 +29,15 @@ export interface SandboxCapabilityProfileInput {
  * runtime share kind='dsh' while exposing very different Team tool capabilities.
  */
 export function isDshSidecarRuntime(sandbox: SandboxView): boolean {
-  const runtime = sandbox.agentRuntime
-  return runtime?.healthPath === '/v1/health'
-    || runtime?.containerPort === 4100
-    || runtime?.containerPort === 4101
-    || runtime?.containerPort === 4102
-    || runtime?.containerPort === 4103
+  return sandbox.agentRuntime?.kind === 'dsh' && isSidecarAgentRuntime(sandbox)
 }
 
 /** True when this runtime has a host-mediated tool channel that can expose team_*. */
 export function supportsHostMediatedTeamTools(kind: string, sandbox: SandboxView): boolean {
-  if (kind === 'opencode') return true
-  if (kind === 'qwen-code-0') return true
-  if (kind === 'qoder') return true
   // The legacy dsh headless command runtime shares kind='dsh' with the ACP
   // sidecar, but has no host tool callback.
   if (kind === 'dsh') return isDshSidecarRuntime(sandbox)
-  return false
+  return HOST_MEDIATED_TEAM_TOOL_KINDS.has(kind)
 }
 
 function teamToolsPolicy(input: SandboxCapabilityProfileInput): AgentTeamToolsPolicyView {

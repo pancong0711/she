@@ -15,6 +15,7 @@ export interface QwenCode0RuntimeSidecarOptions extends QwenCode0DaemonBackendOp
 export class QwenCode0RuntimeSidecar {
   readonly backend: QwenCode0DaemonBackend
   private readonly server: RuntimeSidecarServer
+  private readonly teamToolsEnabled: boolean
   private mcpServer: QwenTeamMcpServer | undefined
 
   constructor(options: QwenCode0RuntimeSidecarOptions) {
@@ -22,6 +23,7 @@ export class QwenCode0RuntimeSidecar {
       ...options,
       enableTeamTools: options.enableTeamTools !== false,
     }
+    this.teamToolsEnabled = options.enableTeamTools !== false
     this.backend = new QwenCode0DaemonBackend(backendOptions)
     this.server = new RuntimeSidecarServer({
       backend: this.backend,
@@ -32,7 +34,7 @@ export class QwenCode0RuntimeSidecar {
   }
 
   async start(host = '127.0.0.1', port = 0): Promise<{ readonly host: string; readonly port: number; readonly endpoint: string }> {
-    if (this.backend['options'].enableTeamTools !== false) {
+    if (this.teamToolsEnabled) {
       const authToken = randomUUID()
       this.mcpServer = new QwenTeamMcpServer({
         callTool: async (toolName, input) => await this.backend.callTeamTool(toolName, input),
