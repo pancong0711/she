@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "she",
-  "version": "0.4.28-dev.1",
+  "version": "0.4.29-dev.1",
   "channel": "dev",
   "buildId": 20261217142050,
   "commit": "a1c481cb91f98d119edfe02a82421cd9ffe79363",
@@ -18,9 +18,9 @@
     "args": []
   },
   "bundle": {
-    "file": "she-core-0.4.28-dev.1.tar.gz",
-    "url": "https://pancong0711.github.io/she/dev/she-core-0.4.28-dev.1.tar.gz",
-    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/dev/she-core-0.4.28-dev.1.tar.gz",
+    "file": "she-core-0.4.29-dev.1.tar.gz",
+    "url": "https://pancong0711.github.io/she/dev/she-core-0.4.29-dev.1.tar.gz",
+    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/dev/she-core-0.4.29-dev.1.tar.gz",
     "bytes": 378683,
     "sha256": "5b0745a4f10bb6f72d945d58a5272595958d48191c0958b8087407d0ac9c0f9c"
   }

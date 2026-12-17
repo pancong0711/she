@@ -1,3 +1,40 @@
+## 0.8.32-dev.1 (2026-12-17)
+
+**Kimi/MCode ACP 收口：MCode no-subagent、共享配置策略与 Qwen close 实测**
+
+### Added
+
+- 新增 MCode worker recipe `mcode-acp-no-subagent`（锁定 `@minimax-ai/code@0.8.8`）：独立镜像 `she-mcode-acp-no-subagent-worker:0.1.0`、launcher `she-mcode-no-subagent-sidecar-start`、builder 脚本与 runtime-worker registry 入口；
+- sidecar 启动时按 `SHE_MCODE_WORKER_POLICY=no-subagent` 幂等合并 `agents.default.features.delegation: false` 到 `${MINIMAX_DATA_DIR:-~/.minimax}/config.yaml`，保留用户 provider/defaultModel/注释，非法 YAML fail-closed；
+- 新增内部共享包 `@she/agent-config`：统一安全配置读写（symlink 拒绝、大小限制、0700/0600 原子替换）、Kimi `[tools]` TOML 合并与 MCode delegation YAML 合并，adapter sidecar 与 broker writer 不再重复实现；
+- 真实 Docker E2E 增加 Kimi/MCode native tool schema 断言：MCode no-subagent 下 `task` / `task_append` 消失，`run_code` / `tool_search` / `skill` 保留；MCode standard 与 Kimi 策略保持不变。
+
+### Changed
+
+- Kimi/MCode/Qwen ACP sidecar 包装类直接继承共享 `AcpRuntimeSidecar<TBackend>`，删除重复的 `backend/start/close` 转发；
+- MCode driver 诊断改为报告已验证的 `disabled (agents.default.features.delegation)` 或官方 `standard`；
+- E2E mock provider 的 probe 判定改为仅解析当前 user prompt，避免 Qwen 后台 memory/suggestion/security-classifier 子请求继承 probe 标记；post-restart 新会话增加 warmup turn 以避开 Qwen ACP MCP 异步发现竞态；
+- E2E 失败诊断纳入 sidecar exec 日志；共享配置 writer 使用随机临时文件名，避免同毫秒并发写入冲突；
+- 更新第三方 notices：YAML 依赖归属新增 `@she/agent-mcode` 与 `@she/agent-config`。
+
+### Fixed
+
+- 修复 MCode 仅有 official standard、缺少已验证 no-subagent recipe/镜像/启动策略的缺口；
+- 修复 MCode YAML 配置中空 `agents:` / `agents.default:` mapping header 无法安全收敛的问题（非 mapping 仍 fail-closed）；
+- 实测确认 Qwen Code 0.29.5 stdio ACP 不支持 `session/close`（-32601 Method not found），保持 `closeOnDispose` / `closeCatalogSession=false` 并新增回归测试；
+- 修复 Qwen Docker E2E 在 `session/new` 后立即探测 Team MCP 的偶发失败：根因是 Qwen 0.29.5 异步连接 MCP server，且旧 mock probe 被后台子请求继承。
+
+### Verification
+
+```text
+pnpm typecheck               ✓
+pnpm test                    ✓ 197 files / 985 tests
+pnpm notices:check           ✓
+pnpm security:check          ✓
+pnpm release:check-versions  ✓ companion=0.8.32-dev.1 core=0.4.29-dev.1
+Docker E2E kimi/mcode/mcode-no-subagent/qwen-code-0/dsh ✓
+```
+
 ## 0.8.31-dev.1 (2026-12-17)
 
 **Kimi Code / MiniMax Code ACP sidecar 接入、共享 ACP 底座与运行时模块化**
