@@ -1,3 +1,58 @@
+## 0.8.30-dev.1 (2026-12-17)
+
+**2026-12-16 全项目审计修复：多 Agent 闭环、越权收口、并发一致性、事件流与发布安全**
+
+### Added
+
+- Team MCP 上下文强制注入：`TaskRunner` 始终向 runtime 合并 `taskId/topicId/agentSessionId`，并新增 TaskWorker → Runtime → host-mediated Team MCP → 子任务树 → `task.report` 集成测试；
+- Connector scoped gateway token：Companion 为每个 Connector 生成独立 token 文件与哈希注册表，并自动迁移旧 env 文件；
+- 安装级配对令牌：Companion 启动自动生成 0600 `pairing-token`，非 loopback Origin 的变更请求强制校验 `x-she-pairing-token`；PWA 支持本机自动获取、Settings 手工配对和 `?pairingToken=`；
+- 事件流新增 `tail=latest`、Connector/Principal 动态 Topic 鉴权、事件作用域字段、单事件轮询器、时间+条数保留策略；
+- Gateway SDK 新增 `FileGatewayEventCursorStore` 与 `cursorFile`，支持断线重连与 cursor 持久化；
+- 新增 `QueryCoordinator` PWA 查询缓存与 mutation barrier；旧 GET 可中止并在 mutation 后重试；
+- 凭据存储支持 AES-256-GCM 加密落盘（`SHE_CREDENTIAL_ENCRYPTION_KEY`）；
+- Approval SQLite payload 支持 AES-256-GCM 加密落盘（`SHE_APPROVAL_ENCRYPTION_KEY`）；
+- 新增 Windows/macOS Platform Smoke workflow、Nightly Docker E2E workflow 与 `docs/RELEASE-PROMOTION-CHECKLIST.md`；
+- 新增完整本地状态备份 bundle（主库、approvals、group-backups、配置、workspace registry 与凭据目录）及启动恢复；
+- 新增 WorkerGroup/WorkerGrant/UserAgentGrant 并发与排队配额执行；新增 Group/Agent/Task 专用 Repository 查询与 schema v27/v28 复合索引。
+
+### Fixed
+
+- 修复用户命令越权：`/status`、`/cancel` 校验 Topic conversationKey 归属，`/backup` 禁止普通 user；
+- 修复 `/v1/events` 与 `/v1/snapshot` 跨 Connector 泄漏：按 Connector/Principal/Topic 过滤，非 principal 绑定流脱敏用户消息正文；
+- 修复 `ApprovalKernel` 并发 approve/reject 竞争：按 approvalId 串行化并支持存储层 CAS 与原子创建；
+- 修复审批失败仍扣减 Grant 次数；TaskExecutionGrant 消费改为互斥 + 重读 + CAS；
+- 修复并发提案审批重复创建；并发提交配额改为写事务内二次校验；
+- 修复 CommunicationDeliveryWorker 长 prompt 缺少 claim lease heartbeat、prompt 前过早标记 delivered；
+- 修复 TaskWorker/CommunicationDeliveryWorker 被宿主 OpenCode 凭据硬门控；
+- 修复 sidecar capabilities 未与能力矩阵取交集导致 Coordinator 假绿；
+- 修复 HTTP 错误映射缺失导致 400/413/409 落 500；
+- 修复 `listByAggregate` 只取最早 N 条、事件聚合查询无 cursor、缺复合索引；
+- 修复 Worker shutdown 顺序、总超时、Mailbox 取消信号与 `PromptConcurrencyLimiter.releaseAll` 超发；
+- 修复 AgentRuntimeManager 读路径写库、TaskSubmission/TopicQueue 事务内网络探测、Worker Topic 饥饿；
+- 修复 Broker home mount 缺少敏感目录 denylist；
+- 修复 Model Proxy 任意上游 SSRF 风险（DNS 解析后私网/loopback/metadata 拦截）；
+- 修复 task-class 消息无消费者、DeferredCommunicationWorker 固定 200 条截断、旧文件迁移非事务、Sidecar tool-request 竞态；
+- 修复 PWA 去重只清 map 不取消旧 GET、`notices` 生成日期抖动、PWA layout smoke 无浏览器仍成功。
+
+### Changed
+
+- SQLite schema 升至 v28（自动迁移）；新增事件/任务索引；
+- Companion 非 loopback 浏览器变更请求开始要求安装配对令牌；升级后请在本地 Settings 配对或使用 `?pairingToken=`；
+- 审批/凭据加密为 opt-in：未配置对应环境变量时保持兼容明文格式，配置后新写入自动加密；
+- 拆分 `main.ts`、`command-service.ts`、`broker/service.ts`、`SandboxesPage.vue`、`GatewayPanel.vue` 中的配置、备份、事件鉴权、命令格式、host-mount、模型代理表单与 Connector 表单逻辑。
+
+### Verification
+
+```text
+pnpm typecheck               ✓
+pnpm test                    ✓ 189 files / 943 tests
+pnpm pwa:build               ✓
+pnpm security:check          ✓
+pnpm notices:check           ✓
+pnpm release:check-versions  ✓
+```
+
 ## 0.8.29-dev.1 (2026-12-16)
 
 **Coordinator 切换刷新、协作会话轮换与服务器安装文档**
