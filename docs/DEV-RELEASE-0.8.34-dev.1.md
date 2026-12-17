@@ -154,6 +154,17 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 待上传 GitHub fixed Release `dev` assets、更新 Release 标题与正文；
-- 待推送提交并触发 Pages / CI / Platform Smoke workflow；
-- 待在线复核 bundle SHA-256、bytes、manifest 与 Pages dev 通道。
+- GitHub fixed Release `dev` assets 已上传并覆盖最新 manifests、core/companion bundle、
+  launcher、`runtime-image-manifest.json`、`DEV-RELEASE-0.8.34-dev.1.md` 与
+  `DEV-RELEASE.md`；Release 标题与正文已更新为 `SHE dev 0.8.34-dev.1`；
+- Pages dev 通道部署成功（workflow run `50080674817`，publish commit `e4805bf`）；
+- CI workflow run `50080674764`（success，Node 22 / Node 24）；
+- Platform Smoke workflow run `50080674755`：`windows-latest` success；
+  `macos-latest` 因 GitHub-hosted runner 长时间排队超时取消，已触发 rerun；
+- 已在线复核 Pages dev 的 manifests、core/companion bundle 与 launcher，以及 GitHub
+  Release assets 的 size/SHA-256 digest，均与本地构建产物一致：
+  - `https://pancong0711.github.io/she/dev/companion-release-manifest.json`
+  - `https://pancong0711.github.io/she/dev/core-release-manifest.json`
+  - `https://github.com/pancong0711/she/releases/download/dev/core-release-manifest.json`
+  - `https://github.com/pancong0711/she/releases/download/dev/companion-release-manifest.json`
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向最终发布验证 commit。
