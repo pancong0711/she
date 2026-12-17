@@ -436,3 +436,5 @@
 
 - 2026-12-16：整理服务器安装文档，新增 `docs/SERVER-LAN-DEPLOYMENT.md`（专用普通用户、Node.js、rootless Docker、systemd 常驻、SSH 隧道打开 PWA 与排查），并在 `README.md`、`docs/DOCKER-INSTALL.md` 增加入口。
 - 2026-12-16：完成 Coordinator 切换刷新与协作会话轮换：`AgentGroup.coordinatorEpoch`（SQLite v26）、切换前检查活跃任务/turn/busy session、旧 Team 协作会话 stale 标记与任务/mailbox 懒轮换、`team_send_message recipient.kind=coordinator`、旧线程回复 fail-closed、新 prompt 注入当前 Coordinator；新增任务单 `docs/20261216-任务-Coordinator切换与会话轮换.md`。`pnpm typecheck`、`pnpm test`（183 files / 907 tests）、`pnpm pwa:build` 通过。
+
+- 2026-12-17：Kimi Code / MCode ACP sidecar 接入与 ACP 运行时模块化：新增 `@she/agent-kimi` / `@she/agent-mcode`、共享 `AcpSessionBackend` / `AcpRuntimeSidecar` / `SessionTeamMcpHost` / `SidecarSandboxDriver` + registry、`runtime-worker-registry.mjs`、broker model-proxy writers 拆分与多路由；Kimi worker 默认 `kimi-acp-no-subagent`（官方 `config.toml [tools] disabled=["Agent","AgentSwarm"]`），MCode 保持官方 standard（`features.delegation:false` 探针通过，`mcode-acp-no-subagent` recipe 待接入）；修复 SH-1~SH-4/KM-1/KM-7 等缺陷。真实 Docker E2E：Kimi/MCode/Qwen/dsh 全矩阵通过（含 Team MCP、并发、cancel、restart-resume 与 dsh modes）。Vitest 195 files / 975 tests。发布 companion `0.8.31-dev.1` / core `0.4.28-dev.1`。

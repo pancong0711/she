@@ -1,3 +1,49 @@
+## 0.8.31-dev.1 (2026-12-17)
+
+**Kimi Code / MiniMax Code ACP sidecar 接入、共享 ACP 底座与运行时模块化**
+
+### Added
+
+- 新增 `@she/agent-kimi` 与 `@she/agent-mcode` ACP adapter：支持 `kimi acp` / `mcode acp` 长驻会话、prompt stream、cancel、permission、model catalog/override、重启 resume 与 session-scoped HTTP Team MCP；
+- 新增 Kimi worker 默认 recipe `kimi-acp-no-subagent`：仅通过官方 `config.toml [tools] disabled = ["Agent", "AgentSwarm"]` 禁委派，保留官方 prompt、其它工具、compaction、modes 与 Team MCP；删除首版 SHE 自造 Kimi minimal profile 与 `kimi-acp-minimal`；
+- 新增 MCode ACP recipe（官方 standard，`@minimax-ai/code@0.8.8`）与 `custom_provider` model-proxy writer，支持 `${SHE_MODEL_PROXY_API_KEY}` 占位、多路由和用户配置保留；
+- 新增共享 `AcpSessionBackend` / `AcpHarnessProfile` / `AcpModelCatalog`，dsh、Qwen、Kimi、MCode 四个 ACP backend 收敛到同一状态机；
+- 新增共享 `AcpRuntimeSidecar` + `SessionTeamMcpHost`：统一 session token 绑定/轮换/撤销、Team MCP 路由与 ACP 默认禁用 query token；
+- 新增 `SidecarSandboxDriver` + driver registry 与 `sidecar-runtime.ts`，control-plane 不再维护端口/kind 魔法数白名单；新增 Kimi/MCode driver 真实能力诊断；
+- 新增 `runtime-worker-registry.mjs` 作为镜像、launcher、ENV、manifest、E2E 与 runtime asset 构建的单一事实源；新增 Kimi/MCode runtime asset 与 worker image 构建脚本；
+- 拆分 broker model-proxy writers 到 `model-proxy-writers/*`，支持多路由写入、保留用户 provider/注释，并修复 Kimi `[tools]` 幂等合并、MCode YAML 配置合并及模型元数据硬编码；
+- 新增共享 ACP 测试夹具 `FakeAcpProcess`、ACP transport 契约测试与 Kimi/MCode driver 回归测试。
+
+### Fixed
+
+- 修复 ACP 子进程退出后对已死 transport 写入 pending permission 的清理路径（SH-1）；
+- 修复 ACP 子进程退出时并发槽释放语义，避免排队 prompt 越限并发（SH-2）；
+- 修复 ACP JSON-RPC 错误码全部折叠为 `unavailable`，补充 `-32000`/`-32602`/`-32601` 映射与关闭 SIGKILL 兜底（SH-3）；
+- 修复 ACP 诊断只脱敏 Team token、未覆盖 `SHE_MODEL_PROXY_API_KEY` 的问题（SH-4）；
+- 修复未支持的调用方 `agentPreset` 被写入 Session view 的虚假状态（KM-1）；
+- 修复 Kimi `[tools]` 合并可能覆盖用户配置或产生重复 TOML 表的问题（KM-7）；
+- 修复 `scripts/e2e-runtime-sidecars.mjs` 重启探针等待竞态、MCode mock 配置 `${ENV}` 转义错误与 PTC `run_code` Team MCP mock 缺失；
+- 修复 Qwen daemon-http 静态 token 泄漏到 ACP 路径的问题，ACP sidecar 默认关闭 query token。
+
+### Changed
+
+- Qwen ACP 与 dsh ACP sidecar 迁移到共享 ACP backend/sidecar/driver 底座；`daemon-http` 继续冻结为兼容逃生口，不再扩展功能；
+- Kimi/MCode driver 诊断改为报告真实官方 ACP modes/configOptions 与 worker subagent policy，不再展示虚假 `standard,minimal`；
+- Kimi worker 镜像默认固化 `SHE_KIMI_WORKER_POLICY=no-subagent`，MCode worker 镜像固化 4105 sidecar 端口与 `--allow-scripts=@minimax-ai/code,better-sqlite3`；
+- 推荐 runtime 顺序追加 `kimi-acp-no-subagent` 与 `mcode-acp`；ZCode 仍保持暂停；
+- 第三方 notices 更新 Kimi 至 `2.10.1` 并新增 `@minimax-ai/code@0.8.8`。
+
+### Verification
+
+```text
+pnpm typecheck               ✓
+pnpm test                    ✓ 195 files / 975 tests
+pnpm notices:check           ✓
+pnpm security:check          ✓
+Docker E2E kimi/mcode/qwen/dsh ✓ (prompt, Team MCP, cancel, restart-resume, concurrency, dsh modes)
+pnpm release:check-versions  ✓
+```
+
 ## 0.8.30-dev.1 (2026-12-17)
 
 **2026-12-16 全项目审计修复：多 Agent 闭环、越权收口、并发一致性、事件流与发布安全**
