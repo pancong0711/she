@@ -1,3 +1,41 @@
+## 0.8.34-dev.1 (2026-12-17)
+
+**Claude Code ACP 接入、GLM Anthropic Messages 支持与 Agent displayName 展示收口**
+
+### Added
+
+- 新增 `@she/agent-claude-code` ACP adapter 与 `claude-code-acp` recipe：锁定 `@agentclientprotocol/claude-agent-acp@0.118.1`，复用共享 `AcpSessionBackend` / `AcpRuntimeSidecar` / `SessionTeamMcpHost`，支持 `session/resume`、`session/close`、`session/set_config_option(model)`、cancel、permission 与 HTTP Team MCP；
+- 新增 `she-claude-code-acp-worker:0.1.0` runtime-worker 镜像、`she-claude-code-sidecar-start` launcher、端口 4106、runtime asset/builder 脚本与 runtime-worker registry 单点接入；control-plane 新增 `ClaudeCodeSandboxDriver`；
+- 共享 `AcpRuntimeBackendOptions` 新增 `acpSessionMeta`，向 ACP `session/new` / `session/resume` 透传 `_meta`，用于 Claude Code 官方 `disallowedTools` 等 adapter 配置面；
+- 新增 Claude Code model-proxy writer：向 `~/.claude/settings.json` 单路由写入 `ANTHROPIC_BASE_URL` / 非 secret `ANTHROPIC_AUTH_TOKEN` 占位 / `ANTHROPIC_DEFAULT_*_MODEL` / `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`，移除遗留 `ANTHROPIC_API_KEY`，多路由显式 preserved；
+- PWA Model Access 新增智谱 GLM / Z.AI 的 Anthropic Messages upstream preset；
+- E2E mock provider 支持 Anthropic Messages SSE、`ToolSearch` 发现 MCP 工具与 Claude Code 自动审批选项；完整 Docker E2E 矩阵纳入 `claude-code`；
+- 新增共享 PWA `agent-identity` 展示 helper，统一输出 `displayName (agentId)`。
+
+### Changed
+
+- UI 文案：Kimi/MCode recipe 从“无委派 worker”改为 `no-subagent` / `standard`；Team 能力策略改为 `Team worker` / `Team coordinator-capable`，明确 `no-subagent` 只禁用 harness 内置 subagent，不影响 SHE Team MCP 协作；
+- Agent 身份展示：Agents 页改为 displayName 主位 + Agent ID 次位；Sandboxes 创建页把原 `Agent ID` 改名为 `Agent Recipe ID（模板元数据）` 并增加可路由 ID 预览；Sandbox 卡片区分 `recipe` 与 `Agent ID`；Teams/Gateway/Schedule/Chat/Route/Authorization 等选择器统一显示 `displayName (agentId)`；
+- 不新增 slug/handle 字段，不修改既有 `sandbox:<name>:<kind>` Agent ID 格式和协议；
+- `claude-code-acp` 标准 recipe 保留官方工具面（含 `Agent`）；`SHE_CLAUDE_CODE_DISALLOWED_TOOLS` 透传已验证，no-subagent recipe 暂不暴露。
+
+### Fixed
+
+- 修复 E2E 自动审批盲取第一项的问题：Claude adapter permission options 以 reject 在前，现改为优先匹配 allow/approve；
+- 修复 Agent 选择器仅显示可重复 displayName 导致选错对象的风险；稳定 Agent ID 在选择项与卡片中明确可见；
+- 确认 GLM Coding Plan 官方支持 Claude Code 的 Anthropic Messages 端点与 env 配置，并记录真实 GLM 账号与多路由全链路尚未验收边界。
+
+### Verification
+
+```text
+pnpm typecheck               ✓
+pnpm test                    ✓ 203 files / 1010 tests
+pnpm notices:check           ✓
+pnpm security:check          ✓
+pnpm release:check-versions  ✓ companion=0.8.34-dev.1 core=0.4.31-dev.1
+Docker E2E kimi/mcode/mcode-no-subagent/qwen-code-0/dsh/claude-code ✓
+```
+
 ## 0.8.33-dev.1 (2026-12-17)
 
 **Team 托管 Sandbox Agent 快捷创建、显式 Coordinator 权限与单 Team 归属收敛**
