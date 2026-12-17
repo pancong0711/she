@@ -36,6 +36,7 @@ import {
   pullSandboxImage,
   recordSandboxAgentInstall,
   recreateSandbox,
+  removeAgentGroupMember,
   repairSandbox,
   resolveSandboxAgentVersion,
   resolveSandboxImage,
@@ -658,9 +659,21 @@ async function confirmSandboxDelete(sandbox: SandboxView): Promise<void> {
   sandboxError.value = ''
   try {
     await destroySandbox(sandbox.name, !purge)
+    let teamCleanupError = ''
+    const teamGroupId = sandbox.labels?.['she.team.groupId']
+    if (teamGroupId !== undefined && teamGroupId !== '' && sandbox.agentRuntime !== undefined) {
+      const agentId = `sandbox:${sandbox.name}:${sandbox.agentRuntime.kind}`
+      try {
+        await removeAgentGroupMember(teamGroupId, agentId)
+      } catch (cause) {
+        teamCleanupError = `sandbox 已删除，但 Team 成员关系清理失败：${cause instanceof Error ? cause.message : String(cause)}`
+      }
+    }
     sandboxDeleteTarget.value = ''
     sandboxDeletePurge.value = false
     await refresh()
+    if (teamCleanupError !== '') sandboxError.value = teamCleanupError
+    else sandboxError.value = ''
   } catch (cause) {
     sandboxError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -1409,6 +1422,7 @@ onBeforeUnmount(() => {
                   <strong>{{ sandbox.name }}</strong>
                   <small>{{ sandbox.agentId }} · {{ sandbox.networkMode }} · team ability {{ sandbox.agentRuntime?.teamToolsPolicy ?? 'legacy auto' }}（实际角色由 Team Coordinator 设置决定）</small>
                   <small v-if="sandbox.agentRuntime" class="muted"><code>sandbox:{{ sandbox.name }}:{{ sandbox.agentRuntime.kind }}</code></small>
+                  <small v-if="sandbox.labels?.['she.team.groupId']" class="muted">team <code>{{ sandbox.labels['she.team.groupId'] }}</code> · managed by Teams</small>
                 </div>
                 <span :class="['pill', sandbox.status]">{{ sandbox.status }}</span>
               </div>

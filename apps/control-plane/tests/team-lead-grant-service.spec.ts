@@ -90,7 +90,10 @@ describe('TeamLeadGrantService', () => {
     await expect(service.hasPermission('agent-a', 'team.delegate_task', { teamGroupId: 'team-a' })).resolves.toBe(true)
     await expect(service.hasPermission('agent-b', 'team.delegate_task', { teamGroupId: 'team-a' })).resolves.toBe(false)
     expect((await service.activeTeamLead('team-a'))?.leaderAgentId).toBe('agent-a')
-    expect((await events.readAfter(null)).events[0]?.event.type).toBe('team_lead_grant.changed')
+    expect((await events.readAfter(null)).events.map(item => item.event.type)).toEqual(expect.arrayContaining([
+      'agent_group.changed',
+      'team_lead_grant.changed',
+    ]))
   })
 
   it('requires coordinator capability and one active team coordinator', async () => {
@@ -114,6 +117,31 @@ describe('TeamLeadGrantService', () => {
       code: 'conflict',
       message: expect.stringMatching(/already has an active coordinator/),
     })
+  })
+
+  it('materializes an explicit default coordinator grant and replaces it with the first scoped grant', async () => {
+    const { service } = await setup()
+    await service.setTeamCoordinator('team-a', 'agent-a', 'owner')
+    const activeBefore = (await service.list({ teamGroupId: 'team-a' })).filter(grant => grant.revokedAt === undefined)
+    expect(activeBefore).toHaveLength(1)
+    expect(activeBefore[0]).toMatchObject({
+      leaderAgentId: 'agent-a',
+      permissions: ['team.delegate_task', 'team.cancel_child_task', 'team.message_workers', 'team.send_federated_message'],
+      maxDelegationDepth: 1,
+      maxFanout: 3,
+    })
+
+    const scoped = await service.create({
+      scope: { kind: 'team', teamGroupId: 'team-a' },
+      leaderAgentId: 'agent-a',
+      permissions: ['team.delegate_task'],
+      maxFanout: 2,
+    }, 'owner')
+    expect(scoped).toMatchObject({ permissions: ['team.delegate_task'], maxFanout: 2 })
+    const activeAfter = (await service.list({ teamGroupId: 'team-a' })).filter(grant => grant.revokedAt === undefined)
+    expect(activeAfter).toHaveLength(1)
+    expect(activeAfter[0]?.id).toBe(scoped.id)
+    expect(await service.hasPermission('agent-a', 'team.message_workers', { teamGroupId: 'team-a' })).toBe(false)
   })
 
   it('rejects non-members and expires or revokes grants', async () => {
@@ -210,6 +238,17 @@ describe('TeamLeadGrantService', () => {
       previousAgentId: 'agent-c',
       coordinatorEpoch: 3,
     })
+  })
+
+  it('reconcileCoordinator clears an invalid coordinator without silently promoting another member', async () => {
+    const { service, groups, agents } = await setup()
+    agents.set('agent-c', agent('agent-c'))
+    await groups.saveMember({ groupId: 'team-a', agentId: 'agent-c', enabled: true, addedBy: 'owner', addedAt: 1_002 })
+    await service.setTeamCoordinator('team-a', 'agent-a', 'owner')
+    await groups.deleteMember('team-a', 'agent-a')
+    expect(await service.reconcileCoordinator('team-a', 'owner')).toBeUndefined()
+    expect((await groups.get('team-a'))?.coordinatorAgentId).toBeUndefined()
+    expect((await groups.get('team-a'))?.coordinatorEpoch).toBe(2)
   })
 
   it('blocks coordinator changes while a member has an active turn', async () => {

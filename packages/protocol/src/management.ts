@@ -2,6 +2,7 @@
 
 import type { ApprovalView } from './approval.js'
 import type { ArtifactListItem, GatewayTaskSnapshot } from './gateway.js'
+import type { SandboxSpec, SandboxView } from './sandbox.js'
 
 export type TopicStatusView = 'active' | 'paused' | 'archived'
 export type TopicConcurrencyPolicyView = 'serial' | 'per-agent' | 'per-session' | 'parallel'
@@ -577,7 +578,10 @@ export function isAgentCoordinatorCapable(
   agent: Pick<AgentInstanceView, 'capabilityProfile' | 'agentRole'>,
 ): boolean {
   if (agent.capabilityProfile !== undefined) return hasEffectiveCoordinatorCapability(agent.capabilityProfile)
-  return agent.agentRole === undefined || agent.agentRole === 'secretary'
+  // Fail closed for pre-profile registrations: only an explicit legacy
+  // secretary marker is honored. A missing role or profile never grants
+  // coordinator capability implicitly.
+  return agent.agentRole === 'secretary'
 }
 
 /**
@@ -692,6 +696,31 @@ export interface UpdateAgentGroupRequest {
 export interface AddAgentGroupMemberRequest {
   readonly agentId: string
   readonly weight?: number
+  /**
+   * Explicitly make this Agent the Team's active Coordinator after adding it.
+   * Only valid for TeamGroups and coordinator-capable Agents. Omit/false to
+   * leave Coordinator assignment unchanged.
+   */
+  readonly makeCoordinator?: boolean
+}
+
+/** Create one team-managed sandbox Agent and add it to a TeamGroup atomically. */
+export interface CreateTeamAgentRequest {
+  /** Fully resolved sandbox spec, including the curated runtime recipe and teamToolsPolicy. */
+  readonly sandbox: SandboxSpec
+  /** Set the new Agent as the Team's active Coordinator after it becomes healthy. */
+  readonly makeCoordinator?: boolean
+  /** Optional display name override stored on the Agent registration. */
+  readonly displayName?: string
+}
+
+/** Result of provisioning one team-managed sandbox Agent. */
+export interface TeamAgentCreateResultView {
+  readonly groupId: string
+  readonly sandbox: SandboxView
+  readonly agent: AgentInstanceView
+  readonly member: AgentGroupMemberView
+  readonly coordinatorAgentId?: string
 }
 
 export interface WorkerGrantView {

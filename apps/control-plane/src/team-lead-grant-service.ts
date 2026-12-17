@@ -13,6 +13,7 @@ import type {
   TeamLeadPermission,
 } from '@she/core'
 import { TopicManagementError } from '@she/control'
+import type { TeamMutationLock } from './team-mutation-lock.js'
 import {
   isAgentCoordinatorCapable,
   type AgentInstanceView,
@@ -73,6 +74,8 @@ export interface TeamLeadGrantServiceDeps {
     readonly topicId?: string
     readonly memberAgentIds: readonly string[]
   }) => Promise<{ readonly active: boolean; readonly detail?: string }> | { readonly active: boolean; readonly detail?: string }
+  /** Optional shared per-Team lock shared with TeamToolService.delegateTask(). */
+  readonly teamLock?: TeamMutationLock
 }
 
 export function teamLeadGrantView(grant: TeamLeadGrant): TeamLeadGrantView {
@@ -101,6 +104,14 @@ function assertCoordinatorCapable(agent: AgentInstanceView, agentId: string): vo
       `agent ${agentId} is not coordinator-capable (requires canCoordinate=true and teamTools=full)`,
     )
   }
+}
+
+function isDefaultTeamGrant(grant: TeamLeadGrant): boolean {
+  if (grant.expiresAt !== undefined) return false
+  if (grant.maxDelegationDepth !== DEFAULT_MAX_DELEGATION_DEPTH) return false
+  if (grant.maxFanout !== DEFAULT_MAX_FANOUT) return false
+  if (grant.permissions.length !== ALL_PERMISSIONS.length) return false
+  return ALL_PERMISSIONS.every(permission => grant.permissions.includes(permission))
 }
 
 export class TeamLeadGrantService {
@@ -196,6 +207,23 @@ export class TeamLeadGrantService {
     teamGroupId: string,
     leaderAgentId: string,
     actorId: string,
+    options: { readonly materializeDefaultGrant?: boolean } = {},
+  ): Promise<TeamCoordinatorView> {
+    return await this.withTeamMutation(teamGroupId, async () =>
+      await this.setTeamCoordinatorUnlocked(teamGroupId, leaderAgentId, actorId, options))
+  }
+
+  private async withTeamMutation<T>(teamGroupId: string, action: () => Promise<T>): Promise<T> {
+    return this.deps.teamLock === undefined
+      ? await action()
+      : await this.deps.teamLock.runExclusive(teamGroupId, action)
+  }
+
+  private async setTeamCoordinatorUnlocked(
+    teamGroupId: string,
+    leaderAgentId: string,
+    actorId: string,
+    options: { readonly materializeDefaultGrant?: boolean },
   ): Promise<TeamCoordinatorView> {
     const group = await this.requireTeamGroup(teamGroupId)
     const agentId = leaderAgentId.trim()
@@ -238,15 +266,23 @@ export class TeamLeadGrantService {
       coordinatorEpoch,
       updatedAt: now,
     })
-    // Coordinator identity is independent from optional permission grants.
-    // The new Coordinator receives safe defaults until the Owner creates a
-    // scoped TeamLeadGrant for custom limits.
     await this.appendCoordinatorEvent(group, previous, agentId, coordinatorEpoch, actorId, now)
+    // Materialize an explicit default TeamLeadGrant so the new Coordinator's
+    // authority is auditable/revocable instead of existing only as an implicit
+    // fallback in coordinatorPolicy(). Explicit grant creation passes
+    // materializeDefaultGrant=false and writes its own scoped grant instead.
+    if (options.materializeDefaultGrant !== false) {
+      await this.materializeDefaultTeamGrant(group.id, agentId, actorId, now)
+    }
     return { teamGroupId: group.id, coordinatorAgentId: agentId }
   }
 
   /** Clear the current Team Coordinator after checking for active delegated work. */
   async clearTeamCoordinator(teamGroupId: string, actorId: string): Promise<TeamCoordinatorView> {
+    return await this.withTeamMutation(teamGroupId, async () => await this.clearTeamCoordinatorUnlocked(teamGroupId, actorId))
+  }
+
+  private async clearTeamCoordinatorUnlocked(teamGroupId: string, actorId: string): Promise<TeamCoordinatorView> {
     const group = await this.requireTeamGroup(teamGroupId)
     const current = group.coordinatorAgentId ?? await this.coordinatorAgentId(group.id)
     if (current === undefined) return { teamGroupId: group.id }
@@ -268,6 +304,10 @@ export class TeamLeadGrantService {
    * Called after member additions so a new Team works without an extra step.
    */
   async autoAssignCoordinator(teamGroupId: string, actorId: string): Promise<string | undefined> {
+    return await this.withTeamMutation(teamGroupId, async () => await this.autoAssignCoordinatorUnlocked(teamGroupId, actorId))
+  }
+
+  private async autoAssignCoordinatorUnlocked(teamGroupId: string, actorId: string): Promise<string | undefined> {
     const group = await this.deps.groups.get(teamGroupId)
     if (group === undefined || group.kind !== 'team' || !group.enabled) return undefined
     const current = await this.coordinatorAgentId(teamGroupId)
@@ -278,7 +318,7 @@ export class TeamLeadGrantService {
     for (const member of members) {
       const agent = await this.deps.getAgent(member.agentId)
       if (agent?.enabled === true && isAgentCoordinatorCapable(agent)) {
-        const result = await this.setTeamCoordinator(teamGroupId, member.agentId, actorId)
+        const result = await this.setTeamCoordinatorUnlocked(teamGroupId, member.agentId, actorId, {})
         return result.coordinatorAgentId
       }
     }
@@ -287,31 +327,37 @@ export class TeamLeadGrantService {
 
   /**
    * Reconcile after membership changes. If the current coordinator is no
-   * longer an enabled capable member, clear it and optionally promote the first
-   * eligible remaining member. Active delegated tasks block implicit clearing.
+   * longer an enabled capable member, clear it. Deliberately do NOT promote
+   * another member implicitly: after an explicit clear/removal the Owner must
+   * choose the next Coordinator, otherwise the UI could silently hand Team
+   * authority to a different Agent. Active delegated tasks still block the
+   * implicit clear because the outgoing task tree depends on it.
    */
   async reconcileCoordinator(teamGroupId: string, actorId: string): Promise<string | undefined> {
+    return await this.withTeamMutation(teamGroupId, async () => await this.reconcileCoordinatorUnlocked(teamGroupId, actorId))
+  }
+
+  private async reconcileCoordinatorUnlocked(teamGroupId: string, actorId: string): Promise<string | undefined> {
     const group = await this.deps.groups.get(teamGroupId)
     if (group === undefined || group.kind !== 'team' || !group.enabled) return undefined
     const current = await this.coordinatorAgentId(teamGroupId)
-    if (current !== undefined) {
-      const members = await this.deps.groups.listMembers(teamGroupId)
-      const agent = await this.deps.getAgent(current)
-      const stillValid = members.some(member => member.enabled && member.agentId === current)
-        && agent?.enabled === true
-        && isAgentCoordinatorCapable(agent)
-      if (stillValid) return current
-      const memberAgentIds = members.filter(member => member.enabled).map(member => member.agentId)
-      const activeWork = await this.activeWorkDetail(group, memberAgentIds)
-      if (activeWork !== undefined) {
-        throw new TopicManagementError(
-          'conflict',
-          `team ${teamGroupId} active coordinator ${current} is no longer eligible and ${activeWork}`,
-        )
-      }
-      await this.clearCoordinatorInternal(group, current, actorId, 'coordinator no longer eligible')
+    if (current === undefined) return undefined
+    const members = await this.deps.groups.listMembers(teamGroupId)
+    const agent = await this.deps.getAgent(current)
+    const stillValid = members.some(member => member.enabled && member.agentId === current)
+      && agent?.enabled === true
+      && isAgentCoordinatorCapable(agent)
+    if (stillValid) return current
+    const memberAgentIds = members.filter(member => member.enabled).map(member => member.agentId)
+    const activeWork = await this.activeWorkDetail(group, memberAgentIds)
+    if (activeWork !== undefined) {
+      throw new TopicManagementError(
+        'conflict',
+        `team ${teamGroupId} active coordinator ${current} is no longer eligible and ${activeWork}`,
+      )
     }
-    return await this.autoAssignCoordinator(teamGroupId, actorId)
+    await this.clearCoordinatorInternal(group, current, actorId, 'coordinator no longer eligible')
+    return undefined
   }
 
   async create(input: CreateTeamLeadGrantRequest, createdBy: string): Promise<TeamLeadGrantView> {
@@ -323,42 +369,19 @@ export class TeamLeadGrantService {
     assertCoordinatorCapable(agent, leaderAgentId)
 
     const scope = this.normalizeScope(input.scope)
+    let current: string | undefined
     if (scope.kind === 'team') {
-      const group = await this.requireTeamGroup(scope.teamGroupId)
+      await this.requireTeamGroup(scope.teamGroupId)
       const members = await this.deps.groups.listMembers(scope.teamGroupId)
       if (!members.some(member => member.enabled && member.agentId === leaderAgentId)) {
         throw new TopicManagementError('conflict', `agent ${leaderAgentId} is not an enabled member of team ${scope.teamGroupId}`)
       }
-      const current = await this.coordinatorAgentId(scope.teamGroupId)
+      current = await this.coordinatorAgentId(scope.teamGroupId)
       if (current !== undefined && current !== leaderAgentId) {
         throw new TopicManagementError(
           'conflict',
           `team ${scope.teamGroupId} already has an active coordinator: ${current}. Switch coordinator explicitly before changing grants.`,
         )
-      }
-      if (current === leaderAgentId) {
-        const existing = this.pickActive(await this.deps.grants.listByTeam(scope.teamGroupId), leaderAgentId)
-        if (existing !== undefined) {
-          throw new TopicManagementError(
-            'conflict',
-            `team ${scope.teamGroupId} already has an active coordinator grant: ${existing.id}`,
-          )
-        }
-      } else {
-        const coordinatorEpoch = (group.coordinatorEpoch ?? 0) + 1
-        await this.deps.groups.save({
-          ...group,
-          coordinatorAgentId: leaderAgentId,
-          coordinatorEpoch,
-          updatedAt: this.deps.clock.now(),
-        })
-        await this.deps.onCoordinatorChanged?.({
-          teamGroupId: group.id,
-          ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
-          coordinatorAgentId: leaderAgentId,
-          coordinatorEpoch,
-          memberAgentIds: members.filter(member => member.enabled).map(member => member.agentId),
-        })
       }
     } else if (scope.kind === 'task') {
       const task = await this.deps.tasks.get(scope.rootTaskId)
@@ -377,11 +400,33 @@ export class TeamLeadGrantService {
     if (!Number.isInteger(maxFanout) || maxFanout < 1 || maxFanout > 20) {
       throw new TopicManagementError('invalid_request', 'maxFanout must be between 1 and 20')
     }
-    if (input.expiresAt !== undefined && (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= this.deps.clock.now())) {
+    const now = this.deps.clock.now()
+    if (input.expiresAt !== undefined && (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= now)) {
       throw new TopicManagementError('invalid_request', 'expiresAt must be a future millisecond timestamp')
     }
 
-    const now = this.deps.clock.now()
+    if (scope.kind === 'team' && current !== leaderAgentId) {
+      // First assignment goes through the same coordinator mutation path as
+      // explicit switches. The caller supplies its own scoped grant below.
+      await this.setTeamCoordinator(scope.teamGroupId, leaderAgentId, createdBy, { materializeDefaultGrant: false })
+    } else if (scope.kind === 'team') {
+      const existing = this.pickActive(await this.deps.grants.listByTeam(scope.teamGroupId), leaderAgentId)
+      if (existing !== undefined) {
+        // A coordinator assignment materializes a default grant automatically.
+        // Replace that default when the Owner creates the first explicit scoped
+        // grant; reject replacing a non-default grant to avoid silent clobber.
+        if (!isDefaultTeamGrant(existing)) {
+          throw new TopicManagementError(
+            'conflict',
+            `team ${scope.teamGroupId} already has an active coordinator grant: ${existing.id}`,
+          )
+        }
+        const revokedDefault: TeamLeadGrant = { ...existing, revokedAt: now }
+        await this.deps.grants.save(revokedDefault)
+        await this.appendEvent(revokedDefault, true, createdBy, 'replaced by explicit coordinator grant')
+      }
+    }
+
     const grant: TeamLeadGrant = {
       id: this.deps.ids.next('lead'),
       schema: 1,
@@ -399,24 +444,48 @@ export class TeamLeadGrantService {
     return teamLeadGrantView(grant)
   }
 
-  async revoke(grantId: string, _actorId: string): Promise<TeamLeadGrantView> {
+  async revoke(grantId: string, actorId: string): Promise<TeamLeadGrantView> {
     const grant = await this.deps.grants.get(grantId)
     if (grant === undefined) throw new TopicManagementError('not_found', `team lead grant not found: ${grantId}`)
     if (grant.revokedAt !== undefined) return teamLeadGrantView(grant)
     const revoked: TeamLeadGrant = { ...grant, revokedAt: this.deps.clock.now() }
     await this.deps.grants.save(revoked)
     // Compatibility: old callers used team-scoped grant revocation as the way
-    // to remove a Coordinator. New callers should use clearTeamCoordinator().
+    // to remove a Coordinator. Keep the semantics but run the same epoch,
+    // session-rotation and audit path as clearTeamCoordinator().
     if (grant.scope.kind === 'team') {
       const group = await this.deps.groups.get(grant.scope.teamGroupId)
       if (group?.coordinatorAgentId === grant.leaderAgentId) {
-        const next: AgentGroup = { ...group, updatedAt: this.deps.clock.now() }
-        delete (next as { coordinatorAgentId?: string }).coordinatorAgentId
-        await this.deps.groups.save(next)
+        await this.withTeamMutation(group.id, async () => {
+          await this.clearCoordinatorInternal(group, grant.leaderAgentId, actorId, 'coordinator grant revoked')
+        })
       }
     }
     await this.appendEvent(revoked, true)
     return teamLeadGrantView(revoked)
+  }
+
+  private async materializeDefaultTeamGrant(
+    teamGroupId: string,
+    leaderAgentId: string,
+    actorId: string,
+    now: number,
+  ): Promise<void> {
+    const existing = this.pickActive(await this.deps.grants.listByTeam(teamGroupId), leaderAgentId)
+    if (existing !== undefined) return
+    const grant: TeamLeadGrant = {
+      id: this.deps.ids.next('lead'),
+      schema: 1,
+      scope: { kind: 'team', teamGroupId },
+      leaderAgentId,
+      permissions: [...ALL_PERMISSIONS],
+      maxDelegationDepth: DEFAULT_MAX_DELEGATION_DEPTH,
+      maxFanout: DEFAULT_MAX_FANOUT,
+      createdBy: actorId,
+      createdAt: now,
+    }
+    await this.deps.grants.save(grant)
+    await this.appendEvent(grant, false, actorId, 'default coordinator grant')
   }
 
   private async requireTeamGroup(teamGroupId: string): Promise<AgentGroup> {

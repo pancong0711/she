@@ -28,10 +28,10 @@ type SandboxTeamToolsPolicy = 'none' | 'worker' | 'coordinator'
 
 function sandboxTeamToolsPolicy(sandbox: SandboxView): SandboxTeamToolsPolicy {
   if (sandbox.agentRuntime?.teamToolsPolicy !== undefined) return sandbox.agentRuntime.teamToolsPolicy
-  // Backward-compatible role fallback: legacy worker sandboxes keep
-  // worker-scoped Team tools so they can reply to a coordinator. Legacy
-  // secretary/custom sandboxes retain the previous coordinator behavior.
-  return sandbox.agentRole === 'worker' ? 'worker' : 'coordinator'
+  // Fail closed for pre-policy sandboxes: only an explicit legacy secretary
+  // marker keeps coordinator eligibility. Worker, custom and unmarked legacy
+  // sandboxes default to the worker-scoped Team tool surface.
+  return sandbox.agentRole === 'secretary' ? 'coordinator' : 'worker'
 }
 
 export interface HostAgentRuntimeConfig {

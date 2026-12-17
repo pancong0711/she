@@ -14,6 +14,7 @@ import {
   missingCapabilities,
   ok,
   sheError,
+  isAgentCoordinatorCapable,
 } from '@she/protocol'
 
 describe('protocol common primitives', () => {
@@ -105,6 +106,32 @@ describe('protocol common primitives', () => {
       outcome: 'cancelled',
       terminal: true,
     })
+  })
+
+  it('fails closed when coordinator capability has neither a profile nor an explicit legacy role', () => {
+    expect(isAgentCoordinatorCapable({})).toBe(false)
+    expect(isAgentCoordinatorCapable({ agentRole: 'worker' })).toBe(false)
+    expect(isAgentCoordinatorCapable({ agentRole: 'secretary' })).toBe(true)
+    expect(isAgentCoordinatorCapable({
+      capabilityProfile: {
+        canExecute: true,
+        canBeEntry: true,
+        canCoordinate: false,
+        teamTools: 'readonly',
+        teamToolsPolicy: 'worker',
+        source: 'probe',
+      },
+    })).toBe(false)
+    expect(isAgentCoordinatorCapable({
+      capabilityProfile: {
+        canExecute: true,
+        canBeEntry: true,
+        canCoordinate: true,
+        teamTools: 'full',
+        teamToolsPolicy: 'coordinator',
+        source: 'probe',
+      },
+    })).toBe(true)
   })
 
   it('builds stable result and error values', () => {

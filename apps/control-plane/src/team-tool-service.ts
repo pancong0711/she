@@ -67,6 +67,7 @@ import type { TaskLifecycleService } from './task-lifecycle-service.js'
 import type { TaskSubmissionService } from './task-submission-service.js'
 import type { TeamLeadGrantService } from './team-lead-grant-service.js'
 import { topicTaskView } from './topic-query-service.js'
+import type { TeamMutationLock } from './team-mutation-lock.js'
 
 export interface TeamToolLimits {
   readonly maxMessagesPerMinute?: number
@@ -108,6 +109,8 @@ export interface TeamToolServiceDeps {
   }) => Promise<import('@she/protocol').AnyApprovalView>
   readonly limits?: TeamToolLimits
   readonly groupBackup?: TeamToolGroupBackupHandlers
+  /** Shared per-Team lock with TeamLeadGrantService coordinator mutations. */
+  readonly teamLock?: TeamMutationLock
 }
 
 interface TeamMembership {
@@ -584,6 +587,11 @@ export class TeamToolService {
   }
 
   async delegateTask(actor: TeamToolActorContext, input: TeamToolDelegateTaskInput): Promise<TeamToolDelegateTaskResult> {
+    if (this.deps.teamLock === undefined) return await this.delegateTaskUnlocked(actor, input)
+    return await this.deps.teamLock.runExclusive(input.teamId, async () => await this.delegateTaskUnlocked(actor, input))
+  }
+
+  private async delegateTaskUnlocked(actor: TeamToolActorContext, input: TeamToolDelegateTaskInput): Promise<TeamToolDelegateTaskResult> {
     const taskServices = this.requireTaskServices()
     const membership = await this.membership(actor, input.teamId)
     if (membership.actorRole !== 'secretary') {

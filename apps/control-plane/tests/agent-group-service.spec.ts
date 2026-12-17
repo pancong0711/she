@@ -14,10 +14,13 @@ function setup() {
   const agents = new Map<string, AgentGroupAgentLookupView>([
     ['secretary-a', { id: 'secretary-a', enabled: true, agentRole: 'secretary' }],
     ['secretary-b', { id: 'secretary-b', enabled: true, agentRole: 'secretary' }],
+    ['secretary-c', { id: 'secretary-c', enabled: true, agentRole: 'secretary' }],
     ['worker-a', { id: 'worker-a', enabled: true, agentRole: 'worker' }],
     ['worker-b', { id: 'worker-b', enabled: true, agentRole: 'worker' }],
     ['worker-c', { id: 'worker-c', enabled: true, agentRole: 'worker' }],
     ['worker-d', { id: 'worker-d', enabled: true, agentRole: 'worker' }],
+    ['worker-e', { id: 'worker-e', enabled: true, agentRole: 'worker' }],
+    ['worker-f', { id: 'worker-f', enabled: true, agentRole: 'worker' }],
     ['worker-disabled', { id: 'worker-disabled', enabled: false, agentRole: 'worker' }],
   ])
   const service = new AgentGroupService({
@@ -167,17 +170,35 @@ describe('AgentGroupService', () => {
     const capped = await service.createGroup({
       name: 'Capped Team', kind: 'team', scope: { kind: 'owner' },
     }, 'owner')
-    await service.addMember(capped.id, { agentId: 'secretary-a' }, 'owner')
-    await service.addMember(capped.id, { agentId: 'worker-a' }, 'owner')
-    await service.addMember(capped.id, { agentId: 'worker-b' }, 'owner')
+    await service.addMember(capped.id, { agentId: 'secretary-c' }, 'owner')
     await service.addMember(capped.id, { agentId: 'worker-c' }, 'owner')
-    await expect(service.addMember(capped.id, { agentId: 'worker-d' }, 'owner')).resolves.toMatchObject({
-      groupId: capped.id, agentId: 'worker-d',
+    await service.addMember(capped.id, { agentId: 'worker-d' }, 'owner')
+    await service.addMember(capped.id, { agentId: 'worker-e' }, 'owner')
+    await expect(service.addMember(capped.id, { agentId: 'worker-f' }, 'owner')).resolves.toMatchObject({
+      groupId: capped.id, agentId: 'worker-f',
     })
 
     await expect(service.createGroup({
       name: 'Shared Team', kind: 'team', scope: { kind: 'shared' },
     }, 'owner')).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('rejects adding an agent to more than one TeamGroup while allowing worker-group membership', async () => {
+    const { service } = setup()
+    const teamA = await service.createGroup({
+      name: 'Team A', kind: 'team', scope: { kind: 'owner' },
+    }, 'owner')
+    const teamB = await service.createGroup({
+      name: 'Team B', kind: 'team', scope: { kind: 'owner' },
+    }, 'owner')
+    const workerGroup = await service.createGroup({
+      name: 'Worker Pool', kind: 'worker', scope: { kind: 'owner' }, capabilities: ['agent.prompt'],
+    }, 'owner')
+
+    await expect(service.addMember(teamA.id, { agentId: 'worker-a' }, 'owner')).resolves.toBeDefined()
+    await expect(service.addMember(workerGroup.id, { agentId: 'worker-a' }, 'owner')).resolves.toBeDefined()
+    await expect(service.addMember(teamB.id, { agentId: 'worker-a' }, 'owner'))
+      .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/already belongs to team group/) })
   })
 
   it('enforces ephemeral data policy for shared worker pools and accepts ttl for private workers', async () => {

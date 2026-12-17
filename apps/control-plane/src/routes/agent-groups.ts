@@ -15,6 +15,8 @@ import type {
   UpdateAgentGroupRequest,
   UpdateWorkerGrantRequest,
   SetAgentGroupCoordinatorRequest,
+  CreateTeamAgentRequest,
+  TeamAgentCreateResultView,
   TeamAuthorizationSummaryView,
   TeamCoordinatorView,
   WorkerDataPolicyView,
@@ -39,6 +41,7 @@ export interface AgentGroupRouteHandlers {
   removeMember(groupId: string, agentId: string): Promise<boolean>
   setCoordinator?(groupId: string, input: SetAgentGroupCoordinatorRequest): Promise<TeamCoordinatorView>
   clearCoordinator?(groupId: string): Promise<TeamCoordinatorView>
+  createTeamAgent?(groupId: string, input: CreateTeamAgentRequest): Promise<TeamAgentCreateResultView>
   listWorkerGrants(groupId?: string): Promise<readonly WorkerGrantView[]> | readonly WorkerGrantView[]
   createWorkerGrant(input: CreateWorkerGrantRequest): Promise<WorkerGrantView>
   updateWorkerGrant(grantId: string, input: UpdateWorkerGrantRequest): Promise<WorkerGrantView>
@@ -164,7 +167,26 @@ function addMemberRequest(value: unknown): AddAgentGroupMemberRequest | undefine
   const agentId = text(input.agentId)
   if (agentId === undefined) return undefined
   if (input.weight !== undefined && typeof input.weight !== 'number') return undefined
-  return { agentId, ...(input.weight === undefined ? {} : { weight: input.weight }) }
+  if (input.makeCoordinator !== undefined && typeof input.makeCoordinator !== 'boolean') return undefined
+  return {
+    agentId,
+    ...(input.weight === undefined ? {} : { weight: input.weight }),
+    ...(input.makeCoordinator === undefined ? {} : { makeCoordinator: input.makeCoordinator }),
+  }
+}
+
+function createTeamAgentRequest(value: unknown): CreateTeamAgentRequest | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  const sandbox = record(input.sandbox)
+  if (sandbox === undefined) return undefined
+  if (input.makeCoordinator !== undefined && typeof input.makeCoordinator !== 'boolean') return undefined
+  if (input.displayName !== undefined && typeof input.displayName !== 'string') return undefined
+  return {
+    sandbox: sandbox as unknown as CreateTeamAgentRequest['sandbox'],
+    ...(input.makeCoordinator === undefined ? {} : { makeCoordinator: input.makeCoordinator }),
+    ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
+  }
 }
 
 function createGrantRequest(value: unknown): CreateWorkerGrantRequest | undefined {
@@ -242,6 +264,29 @@ export async function handleAgentGroupRoutes(
       return true
     }
     jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+    return true
+  }
+
+  const teamAgentMatch = /^\/v1\/agent-groups\/([^/]+)\/agents$/.exec(url.pathname)
+  if (teamAgentMatch !== null) {
+    if (handlers?.createTeamAgent === undefined) { notConfigured(); return true }
+    if (request.method !== 'POST') {
+      jsonWrite(response, 405, resultErr(sheError('invalid_request', 'method not allowed')))
+      return true
+    }
+    const body = createTeamAgentRequest(await readJson())
+    if (body === undefined) {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid create team agent request')))
+      return true
+    }
+    try {
+      jsonWrite(response, 200, resultOk(await handlers.createTeamAgent(
+        decodeURIComponent(teamAgentMatch[1] ?? ''),
+        body,
+      )))
+    } catch (error) {
+      writeError(error)
+    }
     return true
   }
 

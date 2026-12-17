@@ -12,6 +12,8 @@ import type {
   AgentGroupView,
   ArchiveAgentGroupRequest,
   CreateAgentGroupRequest,
+  CreateTeamAgentRequest,
+  TeamAgentCreateResultView,
   AgentInstanceView,
   AgentWorkView,
   AgentRuntimeStatus,
@@ -352,6 +354,14 @@ export async function loadAgentGroupMembers(groupId: string, signal?: AbortSigna
 
 export async function addAgentGroupMember(groupId: string, input: AddAgentGroupMemberRequest): Promise<AgentGroupMemberView> {
   return await mutateResult<AgentGroupMemberView>('POST', `/v1/agent-groups/${encodeURIComponent(groupId)}/members`, input)
+}
+
+export async function createTeamAgent(groupId: string, input: CreateTeamAgentRequest): Promise<TeamAgentCreateResultView> {
+  return await mutateResult<TeamAgentCreateResultView>(
+    'POST',
+    `/v1/agent-groups/${encodeURIComponent(groupId)}/agents`,
+    input,
+  )
 }
 
 export async function removeAgentGroupMember(groupId: string, agentId: string): Promise<{ readonly removed: true }> {

@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { AgentDiagnosticsView, AgentInstanceView, AgentRuntimeStatus, AgentWorkView, GatewayHealth } from '../api'
 import {
   loadAgentDiagnostics,
+  loadAgentGroupMembers,
+  loadAgentGroups,
   loadAgentRegistry,
   loadAgentWork,
   loadAgentRuntime,
@@ -35,6 +37,7 @@ const diagnostics = ref<AgentDiagnosticsView | null>(null)
 const diagnosticsError = ref('')
 const agentWork = ref<AgentWorkView | null>(null)
 const workError = ref('')
+const teamMembership = ref<Record<string, { readonly teamId: string; readonly teamName: string; readonly role: 'Coordinator' | 'Worker' }>>({})
 
 const enabledRegistry = computed(() => registry.value.filter(agent => agent.enabled))
 
@@ -63,10 +66,34 @@ async function refresh(): Promise<void> {
   busy.value = ''
 }
 
+async function refreshTeamMembership(): Promise<void> {
+  try {
+    const groups = (await loadAgentGroups()).filter(group => group.kind === 'team' && group.enabled)
+    const rows = await Promise.all(groups.map(async group => ({
+      group,
+      members: await loadAgentGroupMembers(group.id),
+    })))
+    const next: Record<string, { readonly teamId: string; readonly teamName: string; readonly role: 'Coordinator' | 'Worker' }> = {}
+    for (const { group, members } of rows) {
+      for (const member of members) {
+        next[member.agentId] = {
+          teamId: group.id,
+          teamName: group.name,
+          role: group.coordinatorAgentId === member.agentId ? 'Coordinator' : 'Worker',
+        }
+      }
+    }
+    teamMembership.value = next
+  } catch {
+    teamMembership.value = {}
+  }
+}
+
 async function refreshRegistry(): Promise<void> {
   try {
     registry.value = await loadAgentRegistry()
     registryError.value = ''
+    await refreshTeamMembership()
   } catch (cause) {
     registryError.value = cause instanceof Error ? cause.message : String(cause)
   }
@@ -257,7 +284,13 @@ watch(() => props.initialAgentId, agentId => {
                 <td><code>{{ agent.id }}</code><br /><small>{{ agent.displayName }}</small><br /><small v-if="agent.detail" class="error-text">{{ agent.detail }}</small></td>
                 <td>{{ agent.runtime }}</td>
                 <td><AgentCapabilityMatrix :profile="agent.capabilityProfile" compact /></td>
-                <td><code>{{ agent.endpoint ?? '-' }}</code><br /><small>{{ agent.sandboxName ?? 'host' }}</small></td>
+                <td>
+                  <code>{{ agent.endpoint ?? '-' }}</code><br />
+                  <small>{{ agent.sandboxName ?? 'host' }}</small>
+                  <template v-if="teamMembership[agent.id]">
+                    <br /><small>Team <b>{{ teamMembership[agent.id]?.teamName }}</b> · {{ teamMembership[agent.id]?.role }}</small>
+                  </template>
+                </td>
                 <td>
                   <span :class="['pill', agent.disabledByUser ? 'warn' : agent.health === 'healthy' ? 'succeeded' : 'failed']">
                     {{ agent.disabledByUser ? 'disabled by user' : agent.health }}

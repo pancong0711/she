@@ -432,6 +432,16 @@ export class AgentGroupService {
         throw new TopicManagementError('conflict', `worker ${agentId} already belongs to scheduling group ${existing[0]?.id ?? ''}`)
       }
     }
+    // Team roles and Team MCP calls are scoped to one collaboration boundary.
+    // Multi-team membership would let an Agent act as coordinator in one team
+    // while invoked from another team's task/session context. WorkerGroups are
+    // scheduling pools and are intentionally not restricted by this rule.
+    if (group.kind === 'team') {
+      const existingTeams = (await this.deps.groups.listGroupsForAgent(agentId)).filter(item => item.kind === 'team' && item.id !== groupId)
+      if (existingTeams.length > 0) {
+        throw new TopicManagementError('conflict', `agent ${agentId} already belongs to team group ${existingTeams[0]?.id ?? ''}`)
+      }
+    }
     const weight = input.weight
     if (weight !== undefined && (!Number.isInteger(weight) || weight < 1 || weight > 100)) {
       throw new TopicManagementError('invalid_request', 'weight must be an integer between 1 and 100')

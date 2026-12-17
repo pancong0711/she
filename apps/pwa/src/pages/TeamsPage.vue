@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import AgentCapabilityMatrix from '../components/AgentCapabilityMatrix.vue'
 import TeamAuthorizationPanel from '../components/TeamAuthorizationPanel.vue'
 import TeamMessageTimeline from '../components/TeamMessageTimeline.vue'
+import TeamAgentCreatePanel from '../components/TeamAgentCreatePanel.vue'
 import type {
   AgentGroupAuditEventView,
   AgentGroupMemberView,
@@ -72,6 +73,7 @@ const teamDescription = ref('')
 const teamScope = ref<'owner' | 'tenant'>('owner')
 const teamTenantId = ref('')
 const memberAgentId = ref('')
+const makeCoordinatorOnAdd = ref(false)
 const senderAgentId = ref('')
 const targetKind = ref<'group' | 'agent'>('group')
 const targetAgentId = ref('')
@@ -117,10 +119,31 @@ const memberAgents = computed(() => members.value
 const availableAgents = computed(() => agents.value.filter(agent =>
   agent.enabled && !memberAgentIds.value.has(agent.id),
 ))
+const selectedAvailableAgent = computed(() => availableAgents.value.find(agent => agent.id === memberAgentId.value))
+const canMakeCoordinatorOnAdd = computed(() =>
+  selectedAvailableAgent.value !== undefined && isAgentCoordinatorCapable(selectedAvailableAgent.value))
 const activeCoordinatorId = computed(() => selectedTeam.value?.kind === 'team'
   ? selectedTeam.value.coordinatorAgentId
   : undefined)
 const senderIsCoordinator = computed(() => activeCoordinatorId.value === senderAgentId.value)
+const coordinatorIssue = computed(() => {
+  if (selectedTeam.value === undefined || selectedTeam.value.kind !== 'team') return ''
+  if (selectedTeam.value.archivedAt !== undefined || !selectedTeam.value.enabled) {
+    return 'Team 当前已归档或停用，不能继续协作或委派任务。'
+  }
+  if (activeCoordinatorId.value === undefined) {
+    return 'Team 尚无 active Coordinator。请创建首个 Coordinator-capable Agent，或把现有具备协调能力的成员设为 Coordinator。'
+  }
+  const coordinator = agents.value.find(agent => agent.id === activeCoordinatorId.value)
+  if (coordinator === undefined) return `当前 Coordinator ${activeCoordinatorId.value} 未出现在 Agent Registry 中。`
+  if (!coordinator.enabled || coordinator.health !== 'healthy') {
+    return `当前 Coordinator ${coordinator.displayName} 当前不可用（${coordinator.health}），团队协作会保持 fail-closed。`
+  }
+  if (!isAgentCoordinatorCapable(coordinator)) {
+    return `当前 Coordinator ${coordinator.displayName} 的能力已不满足 canCoordinate + teamTools=full，请切换或撤销。`
+  }
+  return ''
+})
 function coordinatorEligible(agent: AgentInstanceView): boolean {
   return isAgentCoordinatorCapable(agent)
 }
@@ -140,12 +163,17 @@ const canSend = computed(() =>
 watch(members, rows => {
   if (!rows.some(row => row.agentId === senderAgentId.value)) senderAgentId.value = rows[0]?.agentId ?? ''
   if (!rows.some(row => row.agentId === targetAgentId.value)) targetAgentId.value = ''
+  if (!rows.some(row => row.agentId === memberAgentId.value)) { memberAgentId.value = ''; makeCoordinatorOnAdd.value = false }
 })
 
 function agentLabel(agentId: string | undefined): string {
   if (agentId === undefined || agentId === '') return 'unknown'
   const agent = agents.value.find(item => item.id === agentId)
   return agent?.displayName ?? agentId
+}
+
+function agentFor(agentId: string): AgentInstanceView | undefined {
+  return agents.value.find(item => item.id === agentId)
 }
 
 function roleLabel(agentId: string): string {
@@ -393,10 +421,18 @@ async function addMember(): Promise<void> {
   error.value = ''
   notice.value = ''
   try {
-    await addAgentGroupMember(selectedId.value, { agentId: memberAgentId.value })
+    const makeCoordinator = makeCoordinatorOnAdd.value && canMakeCoordinatorOnAdd.value
+    await addAgentGroupMember(selectedId.value, {
+      agentId: memberAgentId.value,
+      ...(makeCoordinator ? { makeCoordinator: true } : {}),
+    })
     memberAgentId.value = ''
+    makeCoordinatorOnAdd.value = false
+    await refreshTeams()
     await refreshSelected()
-    notice.value = '成员已加入 TeamGroup。'
+    notice.value = makeCoordinator
+      ? '成员已加入 TeamGroup 并设为 Coordinator。'
+      : '成员已加入 TeamGroup。'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -418,6 +454,15 @@ async function removeMember(agentId: string): Promise<void> {
   } finally {
     memberBusy.value = ''
   }
+}
+
+async function handleTeamAgentCreated(payload: { readonly agentId: string; readonly coordinatorAgentId?: string }): Promise<void> {
+  await refreshTeams()
+  await refreshSelected()
+  teamTab.value = 'members'
+  notice.value = payload.coordinatorAgentId === undefined
+    ? `Agent ${agentLabel(payload.agentId)} 已创建并加入 Team；当前 Team 尚无 Coordinator。`
+    : `Agent ${agentLabel(payload.agentId)} 已创建并设为当前 Team Coordinator。`
 }
 
 async function createFederation(): Promise<void> {
@@ -634,6 +679,16 @@ onMounted(async () => {
               </span>
             </div>
 
+            <div v-if="coordinatorIssue" class="coordinator-warning">
+              <div>
+                <strong>Team 尚未就绪</strong>
+                <p>{{ coordinatorIssue }}</p>
+              </div>
+              <button class="primary" @click="teamTab = 'members'">
+                {{ activeCoordinatorId === undefined ? '创建 / 指定 Coordinator' : '检查 Coordinator 成员' }}
+              </button>
+            </div>
+
             <div class="team-lifecycle">
               <template v-if="selectedTeam.archivedAt !== undefined || !selectedTeam.enabled">
                 <span class="muted small-note">
@@ -701,7 +756,7 @@ onMounted(async () => {
             <div class="team-overview-grid">
               <div><span>状态</span><b>{{ teamActive ? 'active' : 'disabled/archived' }}</b></div>
               <div><span>成员</span><b>{{ members.length }}</b></div>
-              <div><span>Coordinator</span><b>{{ activeCoordinatorId === undefined ? '未设置' : agentLabel(activeCoordinatorId) }}</b></div>
+              <div><span>Coordinator</span><b>{{ activeCoordinatorId === undefined ? '未设置（未就绪）' : agentLabel(activeCoordinatorId) }}</b></div>
               <div><span>Topic</span><b>{{ selectedTeam.topicId ?? '未关联' }}</b></div>
               <div><span>Federation</span><b>{{ selectedFederationLinks.length }}</b></div>
               <div><span>Team Tasks</span><b>{{ teamTasks.length }}</b></div>
@@ -709,22 +764,47 @@ onMounted(async () => {
           </article>
 
           <article v-if="teamTab === 'members'" class="card">
-            <h3>成员</h3>
-            <p class="muted small-note">
-              Team Coordinator 是团队级唯一授权，只决定谁可以协调团队成员；它不等同于某个 Gateway Connector 的消息入口 Agent。
-              Gateway 只配置 bot 的入口 Agent，并只读展示这里的 Coordinator。
-              切换后会立即更新权限并标记旧 Team 协作会话失效，下一次任务或消息投递自动开启新会话；存在活跃任务或 turn 时阻止切换。
+            <div class="team-head">
+              <div>
+                <h3>Agents（{{ members.length }}）</h3>
+                <p class="muted small-note">
+                  Team Coordinator 是团队级唯一授权，只决定谁可以协调团队成员；它不等同于某个 Gateway Connector 的消息入口 Agent。
+                  切换后会立即更新权限并标记旧 Team 协作会话失效，下一次任务或消息投递自动开启新会话；存在活跃任务或 turn 时阻止切换。
+                </p>
+              </div>
+              <span :class="['pill', activeCoordinatorId !== undefined && !coordinatorIssue ? 'succeeded' : 'warn']">
+                {{ activeCoordinatorId === undefined ? '缺少 Coordinator' : coordinatorIssue ? 'Coordinator 异常' : 'Coordinator 就绪' }}
+              </span>
+            </div>
+            <div v-if="coordinatorIssue" class="coordinator-warning">
+              <div>
+                <strong>需要处理 Coordinator</strong>
+                <p>{{ coordinatorIssue }}</p>
+              </div>
+            </div>
+            <p v-if="members.length === 0" class="muted">
+              这个 Team 还没有 Agent。使用下方“快速创建 Sandbox Agent”创建首个成员；若选择 Coordinator-capable，它会默认成为当前 Coordinator。
             </p>
-            <p v-if="activeCoordinatorId && !coordinatorEligibleIds.has(activeCoordinatorId)" class="error-text">
-              当前 Coordinator 的能力已不满足 canCoordinate + teamTools=full，请切换或撤销。
-            </p>
+
+            <TeamAgentCreatePanel
+              :key="selectedId"
+              :group-id="selectedId"
+              :is-first-agent="members.length === 0"
+              :has-coordinator="activeCoordinatorId !== undefined"
+              @created="handleTeamAgentCreated"
+            />
+
             <div class="member-grid">
               <div v-for="member in members" :key="member.agentId" class="member-card">
                 <div>
                   <strong>{{ agentLabel(member.agentId) }}</strong>
                   <span class="pill pill-muted">{{ roleLabel(member.agentId) }}</span>
+                  <span :class="['pill', agentFor(member.agentId)?.health === 'healthy' ? 'succeeded' : 'failed']">
+                    {{ agentFor(member.agentId)?.health ?? 'missing' }}
+                  </span>
                 </div>
                 <code>{{ member.agentId }}</code>
+                <small v-if="agentFor(member.agentId)?.sandboxName" class="muted">sandbox {{ agentFor(member.agentId)?.sandboxName }}</small>
                 <button
                   class="secondary small"
                   :disabled="memberBusy !== '' || leadBusy !== '' || activeCoordinatorId === member.agentId || !coordinatorEligibleIds.has(member.agentId)"
@@ -736,19 +816,29 @@ onMounted(async () => {
               </div>
             </div>
 
-            <div class="inline-form">
-              <select v-model="memberAgentId">
-                <option value="">选择 Agent</option>
-                <option v-for="agent in availableAgents" :key="agent.id" :value="agent.id">
-                  {{ agent.displayName }}
-                </option>
-              </select>
-              <button class="secondary" :disabled="memberAgentId === '' || memberBusy !== ''" @click="addMember">
-                加入 TeamGroup
-              </button>
-              <button v-if="activeCoordinatorId" class="secondary danger" :disabled="leadBusy !== ''" @click="clearCoordinator">
-                撤销 Coordinator
-              </button>
+            <div class="existing-agent-add">
+              <h4>添加已有 Agent（高级）</h4>
+              <p class="muted small-note">
+                从 Agents 注册表选择已存在的 Agent。一个 Agent 最多属于一个 TeamGroup；如需完全自定义 sandbox，请到 Sandboxes 页面创建后再回到这里添加。
+              </p>
+              <div class="inline-form">
+                <select v-model="memberAgentId" :disabled="memberBusy !== ''">
+                  <option value="">选择 Agent</option>
+                  <option v-for="agent in availableAgents" :key="agent.id" :value="agent.id">
+                    {{ agent.displayName }} · {{ agent.runtime }} · {{ agent.health }}
+                  </option>
+                </select>
+                <label v-if="activeCoordinatorId === undefined" class="check-row">
+                  <input v-model="makeCoordinatorOnAdd" type="checkbox" :disabled="!canMakeCoordinatorOnAdd || memberBusy !== ''" />
+                  加入后设为 Coordinator
+                </label>
+                <button class="secondary" :disabled="memberAgentId === '' || memberBusy !== ''" @click="addMember">
+                  加入 TeamGroup
+                </button>
+                <button v-if="activeCoordinatorId" class="secondary danger" :disabled="leadBusy !== ''" @click="clearCoordinator">
+                  撤销 Coordinator
+                </button>
+              </div>
             </div>
 
             <h3>Agent 模型 / Provider</h3>
@@ -969,6 +1059,10 @@ onMounted(async () => {
 .federation-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px; border: 1px solid #334155; border-radius: 8px; background: #0f172a; }
 .task-list, .audit-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 10px; }
 .task-list li, .audit-list li { padding: 10px; border: 1px solid #334155; border-radius: 10px; background: #0f172a; }
+.coordinator-warning { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 12px 0; padding: 12px; border: 1px solid #92400e; border-radius: 10px; background: #451a0333; }
+.coordinator-warning p { margin: 4px 0 0; color: #fcd34d; font-size: 13px; }
+.existing-agent-add { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #334155; }
+.existing-agent-add h4 { margin: 0 0 4px; }
 @media (max-width: 1000px) {
   .team-shell { grid-template-columns: minmax(0, 1fr); }
   .coordination-form { grid-template-columns: minmax(0, 1fr); }

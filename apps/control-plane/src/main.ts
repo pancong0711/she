@@ -43,6 +43,7 @@ import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } 
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
 import { isDshAcpAgent, normalizeDshAgentPreset, resolveNewSessionAgentPreset } from './agent-preset.js'
 import { AgentGroupService } from './agent-group-service.js'
+import { TeamAgentProvisioningService } from './team-agent-provisioning-service.js'
 import { ConversationRouteService } from './conversation-route-service.js'
 import { ConversationEntryRouteService } from './conversation-entry-route-service.js'
 import { TeamAuthorizationQueryService } from './team-authorization-query-service.js'
@@ -63,6 +64,7 @@ import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-rou
 import { loadConnectorRegistry, parseConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
 import { assertConnectorOwnerAllowed, resolveConnectorAgentRoute } from './connector-routing.js'
 import { TeamLeadGrantService, type TeamCoordinatorChangeInfo } from './team-lead-grant-service.js'
+import { TeamMutationLock } from './team-mutation-lock.js'
 import { isSessionStaleForTeam, markSessionStaleForTeam, teamSessionEpochMetadata } from './team-session-rotation.js'
 import { AgentWorkScheduler } from './agent-work-scheduler.js'
 import { ModelControlService } from './model-control-service.js'
@@ -553,6 +555,7 @@ async function main(): Promise<void> {
     events: store.events,
     defaultConcurrency: config.agentDefaultConcurrency,
   })
+  const teamMutationLock = new TeamMutationLock()
   const teamLeadGrantService = new TeamLeadGrantService({
     grants: store.teamLeadGrants,
     groups: store.agentGroups,
@@ -563,6 +566,7 @@ async function main(): Promise<void> {
     events: store.events,
     onCoordinatorChanged: markTeamSessionsStale,
     hasActiveWork: hasActiveTeamWork,
+    teamLock: teamMutationLock,
   })
   const coordinationService = new CoordinationService({
     clock,
@@ -1610,6 +1614,7 @@ async function main(): Promise<void> {
     readonly principal: import('@she/approval').ApprovalPrincipal
   }) => Promise<import('@she/protocol').AnyApprovalView>) | undefined
   const teamToolService = new TeamToolService({
+    teamLock: teamMutationLock,
     teamLeadGrants: teamLeadGrantService,
     clock,
     ids,
@@ -1786,6 +1791,15 @@ async function main(): Promise<void> {
       const topic = await store.topics.get(topicId)
       return topic === undefined ? undefined : { id: topic.id, status: topic.status }
     },
+  })
+  const teamAgentProvisioningService = new TeamAgentProvisioningService({
+    broker: brokerClient,
+    probeAgent: agentId => agentRuntime.refreshHealth(agentId),
+    updateAgent: (agentId, input) => agentRuntime.update(agentId, input),
+    groups: store.agentGroups,
+    groupService: agentGroupService,
+    teamLeadGrants: teamLeadGrantService,
+    clock,
   })
   const userAgentGrantService = new UserAgentGrantService({
     grants: store.userAgentGrants,
@@ -2058,11 +2072,33 @@ async function main(): Promise<void> {
     authorizationSummary: (groupId: string) => teamAuthorizationQueryService.get(groupId),
     listMembers: (groupId: string) => agentGroupService.listMembers(groupId),
     addMember: async (groupId: string, input: Parameters<AgentGroupService['addMember']>[1]) => {
+      const group = await store.agentGroups.get(groupId)
+      const before = await store.agentGroups.listMembers(groupId)
+      if (input.makeCoordinator === true) {
+        if (group?.kind !== 'team') {
+          throw new TopicManagementError('conflict', 'makeCoordinator is only valid for team groups')
+        }
+        const agent = await agentRuntime.get(input.agentId)
+        if (agent === undefined || !agent.enabled) {
+          throw new TopicManagementError('conflict', `agent is unavailable: ${input.agentId}`)
+        }
+        if (!isAgentCoordinatorCapable(agent)) {
+          throw new TopicManagementError('conflict', `agent ${input.agentId} is not coordinator-capable`)
+        }
+      }
       const member = await agentGroupService.addMember(groupId, input, localActorId)
-      // First coordinator-capable member becomes the default Coordinator.
-      await teamLeadGrantService.autoAssignCoordinator(groupId, localActorId)
+      if (input.makeCoordinator === true) {
+        await teamLeadGrantService.setTeamCoordinator(groupId, input.agentId, localActorId)
+      } else if (input.makeCoordinator === undefined && before.length === 0) {
+        // Backward-compatible first-member convenience: bootstrap a Coordinator
+        // only when the Team was empty. Later additions and explicit clears
+        // never silently promote an Agent.
+        await teamLeadGrantService.autoAssignCoordinator(groupId, localActorId)
+      }
       return member
     },
+    createTeamAgent: (groupId: string, input: Parameters<TeamAgentProvisioningService['createTeamAgent']>[1]) =>
+      teamAgentProvisioningService.createTeamAgent(groupId, input, localActorId),
     removeMember: async (groupId: string, agentId: string) => {
       const group = await store.agentGroups.get(groupId)
       if (group?.kind === 'team' && await teamLeadGrantService.coordinatorAgentId(groupId) === agentId) {
