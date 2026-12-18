@@ -176,6 +176,23 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 待上传 GitHub fixed Release `dev` assets 并部署 Pages dev channel；
-- 待记录 CI、Platform Smoke 与 Pages workflow 运行结果；
-- 待记录线上 manifests、bundle、launcher 的 SHA-256 校验结果。
+- GitHub fixed Release `dev` assets 已上传并覆盖最新 manifests、core/companion bundle、
+  launcher、`runtime-image-manifest.json`、`DEV-RELEASE-0.8.35-dev.1.md` 与
+  `DEV-RELEASE.md`；Release 标题与正文已更新为 `SHE dev 0.8.35-dev.1`；
+- Pages dev 通道部署成功（workflow run `50240133533`，publish commit `1f0be5d`）；
+- CI workflow run `50240133576`：success（Node 22 / Node 24）；
+- Platform Smoke workflow run `50240133502`：success；
+- 已在线复核 Pages dev 的 manifests、core/companion bundle 与 launcher，以及 GitHub Release
+  assets 的 size/SHA-256 digest，均与本地构建产物一致：
+  - `https://pancong0711.github.io/she/dev/companion-release-manifest.json`
+  - `https://pancong0711.github.io/she/dev/core-release-manifest.json`
+  - `https://github.com/pancong0711/she/releases/download/dev/core-release-manifest.json`
+  - `https://github.com/pancong0711/she/releases/download/dev/companion-release-manifest.json`
+  - `https://pancong0711.github.io/she/dev/she-companion-0.8.35-dev.1.tar.gz`
+  - `https://pancong0711.github.io/she/dev/she-core-0.4.32-dev.1.tar.gz`
+  - `https://pancong0711.github.io/she/dev/she-launcher.mjs`
+- 线上 SHA-256：
+  - companion bundle `22e6a64d4d54efcc9c7109310e20ff16ec8e6f2fd6d815472f792eca080c6249`（1908466 bytes）
+  - core bundle `44dc0ef1e113b109cdb6d57f7ad18ca3ec949611db9ca58e43f933b202dd58df`（391339 bytes）
+  - launcher `ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef`（36006 bytes）
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向最终发布验证 commit。
