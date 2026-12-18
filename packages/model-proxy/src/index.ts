@@ -10,6 +10,13 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { FileCredentialStore } from '@she/credential-store'
 
+/** API protocols a Provider Route / capability is known to speak. */
+export const MODEL_PROXY_API_PROTOCOLS = ['openai-chat', 'openai-responses', 'anthropic-messages'] as const
+export type ModelProxyApiProtocol = typeof MODEL_PROXY_API_PROTOCOLS[number]
+/** Host credential header modes supported by the proxy. */
+export const MODEL_PROXY_AUTH_MODES = ['bearer', 'x-api-key'] as const
+export type ModelProxyAuthMode = typeof MODEL_PROXY_AUTH_MODES[number]
+
 export interface ModelProxyCapabilityInput {
   readonly sandboxName: string
   readonly provider: string
@@ -21,6 +28,10 @@ export interface ModelProxyCapabilityInput {
   readonly allowedPathPrefixes?: readonly string[]
   /** Optional model allowlist. If set, request JSON `model` must match. */
   readonly allowedModels?: readonly string[]
+  /** Optional upstream API protocols; omitted for legacy OpenAI-compatible routes. */
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  /** Optional host credential header mode; defaults to bearer. */
+  readonly authMode?: ModelProxyAuthMode
   /** Non-secret headers injected into upstream provider requests. */
   readonly upstreamHeaders?: Readonly<Record<string, string>>
   /** Optional lifetime request quota. Enforced before the upstream call. */
@@ -41,6 +52,10 @@ export interface ModelProxyCapability {
   readonly upstreamBaseUrl: string
   readonly allowedPathPrefixes: readonly string[]
   readonly allowedModels?: readonly string[]
+  /** API protocols this route is known to speak; omitted for legacy routes. */
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  /** Host credential header mode; omitted means bearer. */
+  readonly authMode?: ModelProxyAuthMode
   /** Non-secret headers injects into upstream provider requests. */
   readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
@@ -414,6 +429,32 @@ function normalizeModels(value: readonly string[] | undefined): readonly string[
   return models
 }
 
+function normalizeApiProtocols(value: unknown): readonly ModelProxyApiProtocol[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length === 0 || value.length > MODEL_PROXY_API_PROTOCOLS.length) {
+    throw new Error(`apiProtocols must contain 1-${String(MODEL_PROXY_API_PROTOCOLS.length)} entries`)
+  }
+  const protocols: ModelProxyApiProtocol[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || !(MODEL_PROXY_API_PROTOCOLS as readonly string[]).includes(item)) {
+      throw new Error(`apiProtocols contains an unknown protocol: ${String(item)}`)
+    }
+    if (protocols.includes(item as ModelProxyApiProtocol)) {
+      throw new Error(`apiProtocols contains a duplicate protocol: ${item}`)
+    }
+    protocols.push(item as ModelProxyApiProtocol)
+  }
+  return protocols
+}
+
+function normalizeAuthMode(value: unknown): ModelProxyAuthMode | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !(MODEL_PROXY_AUTH_MODES as readonly string[]).includes(value)) {
+    throw new Error(`authMode must be one of: ${MODEL_PROXY_AUTH_MODES.join(', ')}`)
+  }
+  return value as ModelProxyAuthMode
+}
+
 const FORBIDDEN_UPSTREAM_HEADERS = new Set([
   'authorization', 'host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive',
   'cookie', 'set-cookie', 'te', 'trailer', 'upgrade', 'proxy-authenticate', 'proxy-authorization',
@@ -484,6 +525,8 @@ function validateCapability(value: unknown): CapabilityRecord {
     throw new Error('invalid capability last cost')
   }
   const allowedModels = normalizeModels(capability.allowedModels)
+  const apiProtocols = normalizeApiProtocols(capability.apiProtocols)
+  const authMode = normalizeAuthMode(capability.authMode)
   const upstreamHeaders = normalizeUpstreamHeaders(capability.upstreamHeaders)
   return {
     tokenHash: record.tokenHash,
@@ -491,6 +534,8 @@ function validateCapability(value: unknown): CapabilityRecord {
       ...capability as ModelProxyCapability,
       allowedPathPrefixes: normalizePathPrefixes(capability.allowedPathPrefixes),
       ...(allowedModels === undefined ? {} : { allowedModels }),
+      ...(apiProtocols === undefined ? {} : { apiProtocols }),
+      ...(authMode === undefined ? {} : { authMode }),
       ...(upstreamHeaders === undefined ? {} : { upstreamHeaders }),
     },
     requestCount: record.requestCount,
@@ -626,6 +671,8 @@ export class ModelProxyCapabilityManager {
     assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
     assertPositiveCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
     const allowedModels = normalizeModels(input.allowedModels)
+    const apiProtocols = normalizeApiProtocols(input.apiProtocols)
+    const authMode = normalizeAuthMode(input.authMode)
     const upstreamHeaders = normalizeUpstreamHeaders(input.upstreamHeaders)
     const token = randomBytes(32).toString('base64url')
     const createdAt = this.now()
@@ -637,6 +684,8 @@ export class ModelProxyCapabilityManager {
       upstreamBaseUrl: upstream.toString().replace(/\/+$/, ''),
       allowedPathPrefixes: normalizePathPrefixes(input.allowedPathPrefixes ?? [defaultPathPrefixForUpstream(upstream)]),
       ...(allowedModels === undefined ? {} : { allowedModels }),
+      ...(apiProtocols === undefined ? {} : { apiProtocols }),
+      ...(authMode === undefined ? {} : { authMode }),
       ...(upstreamHeaders === undefined ? {} : { upstreamHeaders }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
@@ -785,6 +834,8 @@ export class ModelProxyCapabilityManager {
     readonly credentialId: string
     readonly upstreamBaseUrl: string
     readonly allowedModels?: readonly string[]
+    readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+    readonly authMode?: ModelProxyAuthMode
     readonly upstreamHeaders?: Readonly<Record<string, string>>
     readonly maxRequests?: number
     readonly maxRequestBytes?: number
@@ -819,6 +870,8 @@ export class ModelProxyCapabilityManager {
     assertPositiveInteger(input.maxTotalTokens, 'maxTotalTokens', 1, 1_000_000_000)
     assertPositiveCost(input.maxEstimatedCostUsd, 'maxEstimatedCostUsd')
     const allowedModels = normalizeModels(input.allowedModels)
+    const apiProtocols = normalizeApiProtocols(input.apiProtocols)
+    const authMode = normalizeAuthMode(input.authMode)
     const upstreamHeaders = normalizeUpstreamHeaders(input.upstreamHeaders)
     const capability: ModelProxyCapability = {
       id: record.capability.id,
@@ -828,6 +881,8 @@ export class ModelProxyCapabilityManager {
       upstreamBaseUrl: upstream.toString().replace(/\/+$/, ''),
       allowedPathPrefixes: record.capability.allowedPathPrefixes,
       ...(allowedModels === undefined ? {} : { allowedModels }),
+      ...(apiProtocols === undefined ? {} : { apiProtocols }),
+      ...(authMode === undefined ? {} : { authMode }),
       ...(upstreamHeaders === undefined ? {} : { upstreamHeaders }),
       ...(input.maxRequests === undefined ? {} : { maxRequests: input.maxRequests }),
       ...(input.maxRequestBytes === undefined ? {} : { maxRequestBytes: input.maxRequestBytes }),
@@ -1076,20 +1131,24 @@ function forwardedHeaders(
   request: IncomingMessage,
   credentialSecret: string,
   upstreamHeaders: Readonly<Record<string, string>> | undefined,
+  authMode: ModelProxyAuthMode = 'bearer',
 ): Record<string, string> {
   const headers = new Headers()
   for (const [key, value] of Object.entries(request.headers)) {
     if (value === undefined) continue
     const lower = key.toLowerCase()
-    if ([
+    const skip = [
       'host', 'authorization', 'connection', 'content-length', 'transfer-encoding',
       'te', 'trailer', 'upgrade', 'proxy-authenticate', 'proxy-authorization', 'x-she-capability',
-    ].includes(lower)) continue
+    ]
+    if (authMode === 'x-api-key') skip.push('x-api-key')
+    if (skip.includes(lower)) continue
     if (Array.isArray(value)) for (const item of value) headers.append(key, item)
     else headers.set(key, value)
   }
   for (const [name, value] of Object.entries(upstreamHeaders ?? {})) headers.set(name, value)
-  headers.set('authorization', `Bearer ${credentialSecret}`)
+  if (authMode === 'x-api-key') headers.set('x-api-key', credentialSecret)
+  else headers.set('authorization', `Bearer ${credentialSecret}`)
   return Object.fromEntries(headers.entries())
 }
 
@@ -1312,7 +1371,7 @@ export class HostModelProxy {
     try {
       upstream = await fetch(upstreamUrl, {
         method: request.method ?? 'GET',
-        headers: forwardedHeaders(request, credential.secret, effectiveUpstreamHeaders(capability)),
+        headers: forwardedHeaders(request, credential.secret, effectiveUpstreamHeaders(capability), capability.authMode ?? 'bearer'),
         ...(request.method === 'GET' || request.method === 'HEAD' ? {} : { body }),
         redirect: 'error',
         signal: AbortSignal.timeout(120_000),

@@ -233,6 +233,10 @@ export interface SandboxAgentRecipe {
   readonly modelProxySupport: {
     readonly mode: 'managed-config' | 'environment' | 'unsupported'
     readonly detail: string
+    /** Upstream protocols required by this harness; omitted for legacy/unsupported recipes. */
+    readonly protocols?: readonly ('openai-chat' | 'openai-responses' | 'anthropic-messages')[]
+    /** Maximum Provider Route count accepted by the managed config writer. */
+    readonly maxRoutes?: number
   }
   readonly imageBuildNetwork: readonly string[]
   readonly imageBuildWarning?: string

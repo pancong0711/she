@@ -5,6 +5,7 @@ import {
   ensureOpenCodeSessionHeader,
 } from '../src/sandbox-model-proxy.js'
 import type { HostCredentialMetadata } from '../src/api/companion.js'
+import { MODEL_PROXY_CREDENTIAL_PRESETS, upstreamPresetForProvider } from '../src/model-proxy-presets.js'
 
 function credential(id: string, overrides: Partial<HostCredentialMetadata> = {}): HostCredentialMetadata {
   return {
@@ -71,5 +72,93 @@ describe('sandbox model-proxy helpers', () => {
       upstreamBaseUrl: 'https://api.openai.com/v1',
       allowedModels: ['gpt-a'],
     })
+  })
+
+  it('propagates apiProtocols/authMode into route specs and enforces recipe compatibility', () => {
+    const anthropic = credential('anthropic-main', {
+      provider: 'anthropic',
+      modelRoute: {
+        baseUrl: 'https://api.anthropic.com',
+        apiProtocols: ['anthropic-messages'],
+        authMode: 'x-api-key',
+        models: [{ id: 'claude-sonnet' }],
+        allowedModels: ['claude-sonnet'],
+      },
+    })
+    const create = buildCreateModelProxySpec({
+      credentials: [anthropic],
+      legacyCredentialId: '',
+      hostCredentials: [anthropic],
+      maxRequests: 0,
+      maxTotalTokens: 0,
+      maxEstimatedCostUsd: 0,
+      autoConfigureAgent: true,
+      compatibility: { agentId: 'claude-code-acp', protocols: ['anthropic-messages'], maxRoutes: 1 },
+    })
+    expect(create).toMatchObject({
+      apiProtocols: ['anthropic-messages'],
+      authMode: 'x-api-key',
+      routes: [{ id: 'anthropic-main', apiProtocols: ['anthropic-messages'], authMode: 'x-api-key' }],
+    })
+
+    const openai = credential('openai-main', {
+      modelRoute: {
+        baseUrl: 'https://api.openai.com/v1',
+        apiProtocols: ['openai-chat'],
+        models: [{ id: 'gpt-a' }],
+        allowedModels: ['gpt-a'],
+      },
+    })
+    expect(() => buildCreateModelProxySpec({
+      credentials: [openai],
+      legacyCredentialId: '',
+      hostCredentials: [openai],
+      maxRequests: 0,
+      maxTotalTokens: 0,
+      maxEstimatedCostUsd: 0,
+      autoConfigureAgent: true,
+      compatibility: { agentId: 'claude-code-acp', protocols: ['anthropic-messages'], maxRoutes: 1 },
+    })).toThrow(/Anthropic Messages/)
+    const anthropic2 = credential('anthropic-second', {
+      provider: 'anthropic',
+      modelRoute: {
+        baseUrl: 'https://api.anthropic.com',
+        apiProtocols: ['anthropic-messages'],
+        authMode: 'x-api-key',
+        models: [{ id: 'claude-opus' }],
+        allowedModels: ['claude-opus'],
+      },
+    })
+    expect(() => buildCreateModelProxySpec({
+      credentials: [anthropic, anthropic2],
+      legacyCredentialId: '',
+      hostCredentials: [anthropic, anthropic2],
+      maxRequests: 0,
+      maxTotalTokens: 0,
+      maxEstimatedCostUsd: 0,
+      autoConfigureAgent: true,
+      compatibility: { agentId: 'claude-code-acp', protocols: ['anthropic-messages'], maxRoutes: 1 },
+    })).toThrow(/最多支持 1 条 Provider Route/)
+    const legacy = credential('legacy-openai', {
+      modelRoute: { baseUrl: 'https://api.openai.com/v1', models: [{ id: 'gpt-a' }], allowedModels: ['gpt-a'] },
+    })
+    expect(() => buildCreateModelProxySpec({
+      credentials: [legacy],
+      legacyCredentialId: '',
+      hostCredentials: [legacy],
+      maxRequests: 0,
+      maxTotalTokens: 0,
+      maxEstimatedCostUsd: 0,
+      autoConfigureAgent: true,
+      compatibility: { agentId: 'claude-code-acp', protocols: ['anthropic-messages'], maxRoutes: 1 },
+    })).not.toThrow()
+  })
+
+  it('maps explicit Anthropic and Z.AI aliases without misclassifying zhipu OpenAI routes', () => {
+    expect(upstreamPresetForProvider('anthropic')?.id).toBe('anthropic')
+    expect(upstreamPresetForProvider('zai-anthropic')?.id).toBe('zai-anthropic')
+    expect(upstreamPresetForProvider('glm-anthropic')?.id).toBe('zhipu-anthropic')
+    expect(upstreamPresetForProvider('zhipu')?.id).toBe('zhipu')
+    expect(MODEL_PROXY_CREDENTIAL_PRESETS.anthropic).toBe('anthropic')
   })
 })

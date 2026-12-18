@@ -92,6 +92,81 @@ describe('HostModelProxy', () => {
     expect(audit).toEqual([`sbx-main:200:${new URL(upstream.url).host}`])
   })
 
+  it('uses x-api-key auth mode and strips client placeholder headers', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-x-api-key-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'anthropic-main', provider: 'anthropic', secret: 'sk-ant-real-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials, host: '127.0.0.1' })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-anthropic',
+      provider: 'anthropic',
+      credentialId: 'anthropic-main',
+      upstreamBaseUrl: upstream.url,
+      allowedModels: ['claude-sonnet'],
+      apiProtocols: ['anthropic-messages'],
+      authMode: 'x-api-key',
+    })
+    expect(capability.capability).toMatchObject({
+      apiProtocols: ['anthropic-messages'],
+      authMode: 'x-api-key',
+    })
+    const response = await fetch(`${proxy.url}/v1/messages`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${capability.token}`,
+        'x-api-key': 'client-placeholder-must-not-leak',
+        'anthropic-version': '2023-06-01',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'claude-sonnet', messages: [] }),
+    })
+    expect(response.status).toBe(200)
+    expect(upstream.seenHeaders[0]?.['x-api-key']).toBe('sk-ant-real-secret')
+    expect(upstream.seenHeaders[0]?.authorization).toBeUndefined()
+    expect(upstream.seenHeaders[0]?.['anthropic-version']).toBe('2023-06-01')
+    expect(JSON.stringify(await response.json())).not.toContain(capability.token)
+  })
+
+  it('validates and persists capability protocol/auth metadata', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-protocol-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const stateFile = join(root, 'capabilities.json')
+    const manager = new ModelProxyCapabilityManager({ filePath: stateFile })
+    const issued = manager.issue({
+      sandboxName: 'sbx-codex',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com/v1',
+      apiProtocols: ['openai-chat', 'openai-responses'],
+      authMode: 'bearer',
+    })
+    const reopened = new ModelProxyCapabilityManager({ filePath: stateFile })
+    expect(reopened.resolve(issued.token)).toMatchObject({
+      apiProtocols: ['openai-chat', 'openai-responses'],
+      authMode: 'bearer',
+    })
+    expect(() => manager.issue({
+      sandboxName: 'sbx-bad',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com/v1',
+      apiProtocols: ['openai-chat', 'openai-chat'],
+    })).toThrow(/duplicate protocol/)
+    expect(() => manager.issue({
+      sandboxName: 'sbx-bad-2',
+      provider: 'openai',
+      credentialId: 'openai-main',
+      upstreamBaseUrl: 'https://api.openai.com/v1',
+      authMode: 'basic' as never,
+    })).toThrow(/authMode must be one of/)
+  })
+
   it('keeps provider base paths in agent endpoints and forwards the matching request path', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))

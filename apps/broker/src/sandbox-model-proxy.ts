@@ -4,8 +4,9 @@ import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import type { SandboxModelProxyRouteSpec, SandboxSpec } from '@she/protocol'
+import { MODEL_PROXY_API_PROTOCOLS, MODEL_PROXY_AUTH_MODES, type ModelProxyApiProtocol, type ModelProxyAuthMode, type SandboxModelProxyRouteSpec, type SandboxSpec } from '@she/protocol'
 import { BrokerError } from './errors.js'
+import { assertAgentModelProxyProtocolCompatibility } from './model-proxy-protocol.js'
 
 export function modelProxyContainerName(sandboxName: string): string {
   return `she-${sandboxName}-model-proxy`
@@ -50,6 +51,8 @@ export interface ResolvedSandboxModelProxyRoute {
   readonly provider: string
   readonly credentialId: string
   readonly upstreamBaseUrl: string
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  readonly authMode?: ModelProxyAuthMode
   readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
   readonly models?: readonly {
@@ -73,6 +76,8 @@ export function modelProxyRoutesOf(spec: SandboxSpec['modelProxy']): readonly Re
         provider: spec.provider,
         credentialId: spec.credentialId,
         upstreamBaseUrl: spec.upstreamBaseUrl,
+        ...(spec.apiProtocols === undefined ? {} : { apiProtocols: spec.apiProtocols }),
+        ...(spec.authMode === undefined ? {} : { authMode: spec.authMode }),
         ...(spec.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: spec.allowedPathPrefixes }),
         ...(spec.allowedModels === undefined ? {} : { allowedModels: spec.allowedModels }),
         ...(spec.upstreamHeaders === undefined ? {} : { upstreamHeaders: spec.upstreamHeaders }),
@@ -88,6 +93,8 @@ export function modelProxyRoutesOf(spec: SandboxSpec['modelProxy']): readonly Re
     provider: route.provider,
     credentialId: route.credentialId,
     upstreamBaseUrl: route.upstreamBaseUrl,
+    ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+    ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
     ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
     ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
     ...(route.models === undefined ? {} : { models: route.models }),
@@ -202,6 +209,29 @@ function assertUpstreamHeaders(
   }
 }
 
+function assertModelProxyRouteMetadata(
+  apiProtocols: readonly ModelProxyApiProtocol[] | undefined,
+  authMode: ModelProxyAuthMode | undefined,
+  label: string,
+): void {
+  if (apiProtocols !== undefined) {
+    if (!Array.isArray(apiProtocols) || apiProtocols.length === 0 || apiProtocols.length > MODEL_PROXY_API_PROTOCOLS.length) {
+      throw new BrokerError('invalid_request', `${label}.apiProtocols must contain 1-${String(MODEL_PROXY_API_PROTOCOLS.length)} entries`)
+    }
+    const seen = new Set<string>()
+    for (const protocol of apiProtocols) {
+      if (typeof protocol !== 'string' || !(MODEL_PROXY_API_PROTOCOLS as readonly string[]).includes(protocol)) {
+        throw new BrokerError('invalid_request', `${label}.apiProtocols contains an unknown protocol: ${String(protocol)}`)
+      }
+      if (seen.has(protocol)) throw new BrokerError('invalid_request', `${label}.apiProtocols contains a duplicate protocol: ${protocol}`)
+      seen.add(protocol)
+    }
+  }
+  if (authMode !== undefined && (typeof authMode !== 'string' || !(MODEL_PROXY_AUTH_MODES as readonly string[]).includes(authMode))) {
+    throw new BrokerError('invalid_request', `${label}.authMode must be one of: ${MODEL_PROXY_AUTH_MODES.join(', ')}`)
+  }
+}
+
 export function assertModelProxySpec(spec: SandboxSpec): void {
   const modelProxy = spec.modelProxy
   if (modelProxy === undefined) return
@@ -225,6 +255,7 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
       if (upstream.protocol !== 'https:' && upstream.protocol !== 'http:') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must be http(s)`)
       if (upstream.username !== '' || upstream.password !== '') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must not contain userinfo`)
       if (upstream.search !== '' || upstream.hash !== '') throw new BrokerError('invalid_request', `${label}.upstreamBaseUrl must not contain query or fragment`)
+      assertModelProxyRouteMetadata(route.apiProtocols, route.authMode, label)
       assertUpstreamHeaders(route.upstreamHeaders, label)
       if (route.allowedModels !== undefined && route.allowedModels.length === 0) throw new BrokerError('invalid_request', `${label}.allowedModels must not be empty when provided`)
     }
@@ -283,7 +314,15 @@ export function assertModelProxySpec(spec: SandboxSpec): void {
       throw new BrokerError('invalid_request', 'modelProxy.allowedModels entries are invalid')
     }
   }
+  assertModelProxyRouteMetadata(modelProxy.apiProtocols, modelProxy.authMode, 'modelProxy')
   assertUpstreamHeaders(modelProxy.upstreamHeaders, 'modelProxy')
+  assertAgentModelProxyProtocolCompatibility(
+    spec.agentRuntime?.kind ?? spec.agentId,
+    modelProxyRoutesOf(modelProxy).map(route => ({
+      id: route.id,
+      ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+    })),
+  )
 }
 
 export async function assertModelProxySocket(path: string): Promise<void> {
@@ -311,6 +350,8 @@ export interface ModelProxyBinding {
     readonly credentialId: string
     readonly endpoint: string
     readonly allowedModels?: readonly string[]
+    readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+    readonly authMode?: ModelProxyAuthMode
     readonly capabilityId?: string
   }[]
 }

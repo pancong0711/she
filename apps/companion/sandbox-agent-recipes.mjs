@@ -116,7 +116,7 @@ export const SANDBOX_AGENT_RECIPES = [
       '模型 provider、API key 和 OpenCode 配置仍需在该 sandbox 的 /home/agent 中配置。',
     ],
     knownVersions: ['2.4.2', '2.3.2', '2.4.1', '2.4.0'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Writes providers.she-proxy with SHE_MODEL_PROXY_API_KEY.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Writes providers.she-proxy with SHE_MODEL_PROXY_API_KEY.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'opencode',
@@ -151,7 +151,7 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
     knownVersions: ['0.3.0-rc.2', '0.2.2-rc.5'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Merges dsh headless/acp cordis.patch.yml with provider she-proxy; the sandbox contains only the model-proxy placeholder, not the provider key.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Merges dsh headless/acp cordis.patch.yml with provider she-proxy; the sandbox contains only the model-proxy placeholder, not the provider key.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'dsh',
@@ -187,7 +187,7 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
     knownVersions: ['0.3.0-rc.2', '0.2.2-rc.5'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Same dsh model-proxy writer as dsh-acp (profiles/acp/cordis.patch.yml); the minimal overlay does not alter llm-pi-ai or provider configuration.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Same dsh model-proxy writer as dsh-acp (profiles/acp/cordis.patch.yml); the minimal overlay does not alter llm-pi-ai or provider configuration.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'dsh',
@@ -221,7 +221,7 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     capabilities: { chatRoutable: true, modelDiscovery: false, sessionResume: false },
     knownVersions: ['0.3.0-rc.2', '0.2.2-rc.5'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Merges ~/.dsh/profiles/headless/cordis.patch.yml: adds llm-pi-ai.providers.she-proxy and a missing agent-default-model while preserving user providers and comments.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Merges ~/.dsh/profiles/headless/cordis.patch.yml: adds llm-pi-ai.providers.she-proxy and a missing agent-default-model while preserving user providers and comments.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'dsh',
@@ -250,7 +250,7 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
     knownVersions: ['0.29.5'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Uses the reviewed Qwen 0.x provider writer; the SHE ACP sidecar starts qwen --acp and routes model calls through the host proxy when configured.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Uses the reviewed Qwen 0.x provider writer; the SHE ACP sidecar starts qwen --acp and routes model calls through the host proxy when configured.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'qwen-code-0',
@@ -295,7 +295,7 @@ export const SANDBOX_AGENT_RECIPES = [
       'Pi 的模型 provider/API key 仍需在容器内配置。',
       '当前 recipe 只安装 CLI，不自动启动 agent 进程。',
     ],
-    modelProxySupport: { mode: 'managed-config', detail: 'Writes ~/.pi/agent/models.json provider she-proxy using SHE_MODEL_PROXY_API_KEY.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Writes ~/.pi/agent/models.json provider she-proxy using SHE_MODEL_PROXY_API_KEY.' },
     smokeArgs: ['--version'],
     exampleCommand: 'pi --help',
   }),
@@ -322,7 +322,7 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
     knownVersions: ['2.10.1'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Merges providers.she-proxy/model aliases and official [tools] disabled=["Agent","AgentSwarm"] into ~/.kimi-code/config.toml; other providers/tools are preserved.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Merges providers.she-proxy/model aliases and official [tools] disabled=["Agent","AgentSwarm"] into ~/.kimi-code/config.toml; other providers/tools are preserved.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'kimi',
@@ -361,7 +361,7 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
     knownVersions: ['0.8.8'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Merges custom_provider.she-model-proxy into ~/.minimax/config.yaml with apiKey=${SHE_MODEL_PROXY_API_KEY} and sets defaultModel to the managed custom provider.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Merges custom_provider.she-model-proxy into ~/.minimax/config.yaml with apiKey=${SHE_MODEL_PROXY_API_KEY} and sets defaultModel to the managed custom provider.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'mcode',
@@ -399,7 +399,7 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
     knownVersions: ['0.8.8'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Same MCode custom_provider writer as mcode-acp plus verified agents.default.features.delegation:false worker policy merged at sidecar startup.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Same MCode custom_provider writer as mcode-acp plus verified agents.default.features.delegation:false worker policy merged at sidecar startup.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'mcode',
@@ -437,7 +437,7 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
     knownVersions: ['0.118.1'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Writes Claude Code model + availableModels from the route, keeps Anthropic Messages env (ANTHROPIC_BASE_URL, non-secret placeholder) in ~/.claude/settings.json and exposes every allowed model to SHE model selection for a single route; multiple routes stay preserved.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['anthropic-messages'], maxRoutes: 1, detail: 'Writes Claude Code model + availableModels from the route, keeps Anthropic Messages env (ANTHROPIC_BASE_URL, non-secret placeholder) in ~/.claude/settings.json and exposes every allowed model to SHE model selection for a single route; multiple routes stay preserved.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'claude-code',
@@ -475,7 +475,7 @@ export const SANDBOX_AGENT_RECIPES = [
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
     knownVersions: ['2.16.1'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Writes model_providers.she-proxy (base_url, env_key=SHE_MODEL_PROXY_API_KEY, wire_api=responses), top-level model_provider/model/review_model and a managed model_catalog_json with every allowed model for one route; other providers/settings are preserved.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-responses'], maxRoutes: 1, detail: 'Writes model_providers.she-proxy (base_url, env_key=SHE_MODEL_PROXY_API_KEY, wire_api=responses), top-level model_provider/model/review_model and a managed model_catalog_json with every allowed model for one route; other providers/settings are preserved.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'codex',
@@ -505,7 +505,7 @@ export const SANDBOX_AGENT_RECIPES = [
       '模型发现尚未实现，新 session 使用 agent 自身默认模型；可配置非 secret model override。',
     ],
     knownVersions: ['0.29.1', '0.29.0', '0.28.1'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Merges modelProviders.openai and selectedType=openai into ~/.qwen/settings.json.' },
+    modelProxySupport: { mode: 'managed-config', protocols: ['openai-chat'], detail: 'Merges modelProviders.openai and selectedType=openai into ~/.qwen/settings.json.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'qwen-code',

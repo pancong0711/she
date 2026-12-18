@@ -19,6 +19,8 @@ describe('providerRouteAssignment', () => {
       modelRoute: {
         baseUrl: 'https://opencode.ai/inference/go/openai/v1',
         upstreamHeaders: { 'x-opencode-session': 'session-123' },
+        apiProtocols: ['openai-chat'],
+        authMode: 'bearer',
         models: [{ id: 'model-a' }, { id: 'model-b' }],
         allowedModels: ['model-a'],
       },
@@ -28,6 +30,8 @@ describe('providerRouteAssignment', () => {
       upstreamBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
       allowedModels: ['model-a'],
       upstreamHeaders: { 'x-opencode-session': 'session-123' },
+      apiProtocols: ['openai-chat'],
+      authMode: 'bearer',
     })
   })
 
@@ -40,6 +44,8 @@ describe('providerRouteAssignment', () => {
     }))
     expect(input.allowedModels).toEqual(['gpt-a'])
     expect(input.upstreamHeaders).toBeNull()
+    expect(input.apiProtocols).toBeNull()
+    expect(input.authMode).toBeNull()
   })
 
   it('preserves legacy capability state when no route metadata exists', () => {

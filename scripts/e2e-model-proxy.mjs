@@ -234,7 +234,7 @@ try {
         '-H', 'authorization: Bearer sandbox-placeholder',
         '-H', 'content-type: application/json',
         '-d', '{"model":"gpt-test"}',
-        `http://she-${sandboxName}-model-proxy:8080/inference/go/openai/v1/chat/completions`,
+        `http://she-${sandboxName}-model-proxy:8080/__she/routes/default/inference/go/openai/v1/chat/completions`,
       ],
       cwd: '/tmp',
       timeoutMs: 10_000,
@@ -264,7 +264,7 @@ try {
     || !mergedJsonc.stdout.includes('// existing provider comment')
     || !mergedJsonc.stdout.includes('"other"')
     || !mergedJsonc.stdout.includes('"she-proxy"')
-    || !mergedJsonc.stdout.includes('http://she-' + sandboxName + '-model-proxy:8080/inference/go/openai/v1')) {
+    || !mergedJsonc.stdout.includes('http://she-' + sandboxName + '-model-proxy:8080/__she/routes/default/inference/go/openai/v1')) {
     throw new Error('OpenCode JSONC merge did not preserve comments or the managed provider')
   }
   const tokenAfterAssign = (await readFile(tokenPath, 'utf8')).trim()
@@ -365,7 +365,7 @@ try {
       '-H', 'authorization: Bearer sandbox-placeholder',
       '-H', 'content-type: application/json',
       '-d', '{"model":"gpt-test"}',
-      `http://she-${conversionSandboxName}-model-proxy:8080/v1/chat/completions`,
+      `http://she-${conversionSandboxName}-model-proxy:8080/__she/routes/default/v1/chat/completions`,
     ],
     cwd: '/tmp',
     timeoutMs: 10_000,

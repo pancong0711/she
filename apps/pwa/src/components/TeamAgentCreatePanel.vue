@@ -16,6 +16,7 @@ import {
   type SandboxPreferencesResponse,
 } from '../api'
 import { buildCreateModelProxySpec } from '../sandbox-model-proxy'
+import { credentialSupportsRecipeConstraint, type ModelProxyRecipeConstraint } from '../model-proxy-protocols'
 import {
   buildTeamAgentSandboxSpec,
   curatedTeamAgentRecipes,
@@ -52,10 +53,23 @@ const error = ref('')
 const notice = ref('')
 
 const selectedRecipe = computed(() => recipes.value.find(item => item.id === recipeId.value))
+const recipeConstraint = computed<ModelProxyRecipeConstraint | undefined>(() => {
+  const recipe = selectedRecipe.value
+  if (recipe === undefined || recipe.modelProxySupport.mode === 'unsupported') return undefined
+  const protocols = recipe.modelProxySupport.protocols
+  const maxRoutes = recipe.modelProxySupport.maxRoutes
+  if ((protocols === undefined || protocols.length === 0) && maxRoutes === undefined) return undefined
+  return {
+    agentId: recipe.id,
+    ...(protocols === undefined ? {} : { protocols }),
+    ...(maxRoutes === undefined ? {} : { maxRoutes }),
+  }
+})
 const usableCredentials = computed(() => credentials.value.filter(credential => {
   const route = credential.modelRoute
   if (route?.baseUrl === undefined || route.baseUrl.trim() === '') return false
-  return (route.allowedModels?.length ?? 0) > 0 || (route.models?.length ?? 0) > 0
+  if ((route.allowedModels?.length ?? 0) === 0 && (route.models?.length ?? 0) === 0) return false
+  return credentialSupportsRecipeConstraint(credential, recipeConstraint.value)
 }))
 const selectedCredential = computed(() => usableCredentials.value.find(item => item.id === credentialId.value))
 const useModelProxy = computed(() => selectedRecipe.value !== undefined
@@ -76,6 +90,11 @@ watch([() => props.isFirstAgent, () => props.hasCoordinator], () => {
 watch(capability, value => {
   if (value !== 'coordinator') setAsCoordinator.value = false
   else if (!props.hasCoordinator) setAsCoordinator.value = true
+})
+
+watch([recipeId, usableCredentials], () => {
+  if (credentialId.value !== '' && usableCredentials.value.some(item => item.id === credentialId.value)) return
+  credentialId.value = usableCredentials.value[0]?.id ?? ''
 })
 
 function pushLog(text: string): void {
@@ -196,6 +215,7 @@ async function submit(): Promise<void> {
         maxTotalTokens: 0,
         maxEstimatedCostUsd: 0,
         autoConfigureAgent: true,
+        ...(recipeConstraint.value === undefined ? {} : { compatibility: recipeConstraint.value }),
       })
     }
     const networkMode: 'egress' | 'model-proxy' = modelProxy === undefined ? 'egress' : 'model-proxy'

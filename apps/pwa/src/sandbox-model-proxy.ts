@@ -1,6 +1,7 @@
 /** Pure Sandbox model-proxy form/spec helpers shared by the Sandboxes page. */
 
 import type { HostCredentialMetadata, SandboxSpec } from './api'
+import { assertModelProxyRecipeCompatibility, type ModelProxyRecipeConstraint } from './model-proxy-protocols'
 
 export interface ModelProxyHeader {
   readonly name: string
@@ -49,6 +50,8 @@ export interface BuildModelProxyRoutesInput {
   readonly maxRequests: number
   readonly maxTotalTokens: number
   readonly maxEstimatedCostUsd: number
+  /** Recipe protocol/route-count constraint for fail-closed PWA validation. */
+  readonly compatibility?: ModelProxyRecipeConstraint
 }
 
 export function buildModelProxyRoutes(input: BuildModelProxyRoutesInput): readonly SandboxModelProxyRoute[] {
@@ -61,7 +64,7 @@ export function buildModelProxyRoutes(input: BuildModelProxyRoutesInput): readon
   const maxRequests = Number(input.maxRequests)
   const maxTotalTokens = Number(input.maxTotalTokens)
   const maxEstimatedCostUsd = Number(input.maxEstimatedCostUsd)
-  return credentials.map(credential => {
+  const routes = credentials.map(credential => {
     const route = credential.modelRoute
     if (route?.baseUrl === undefined || route.baseUrl === '') {
       throw new Error(`Provider Route “${credential.id}” 还没有 Base URL。请先到 Model Access 配置并刷新模型。`)
@@ -79,6 +82,8 @@ export function buildModelProxyRoutes(input: BuildModelProxyRoutesInput): readon
       credentialId: credential.id,
       upstreamBaseUrl: route.baseUrl,
       allowedModels,
+      ...(route.apiProtocols === undefined ? {} : { apiProtocols: [...route.apiProtocols] }),
+      ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
       ...(catalog.length === 0 ? {} : { models: catalog.filter(model => allowedModels.includes(model.id)) }),
       ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
       ...(maxRequests === 0 ? {} : { maxRequests }),
@@ -86,6 +91,8 @@ export function buildModelProxyRoutes(input: BuildModelProxyRoutesInput): readon
       ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
     }
   })
+  assertModelProxyRecipeCompatibility(routes, input.compatibility)
+  return routes
 }
 
 export interface BuildCreateModelProxySpecInput extends BuildModelProxyRoutesInput {
@@ -102,6 +109,8 @@ export function buildCreateModelProxySpec(input: BuildCreateModelProxySpecInput)
     provider: first.provider,
     credentialId: first.credentialId,
     upstreamBaseUrl: first.upstreamBaseUrl,
+    ...(first.apiProtocols === undefined ? {} : { apiProtocols: first.apiProtocols }),
+    ...(first.authMode === undefined ? {} : { authMode: first.authMode }),
     routes,
     defaultRouteId: first.id,
     ...(first.allowedModels?.[0] === undefined ? {} : { defaultModelId: first.allowedModels[0] }),
@@ -122,6 +131,7 @@ export interface BuildConvertModelProxySpecInput {
   readonly maxTotalTokens: number
   readonly maxEstimatedCostUsd: number
   readonly autoConfigureAgent: boolean
+  readonly compatibility?: ModelProxyRecipeConstraint
 }
 
 export function buildConvertModelProxySpec(input: BuildConvertModelProxySpecInput): NonNullable<SandboxSpec['modelProxy']> {
@@ -151,6 +161,8 @@ export function buildConvertModelProxySpec(input: BuildConvertModelProxySpecInpu
       credentialId: credential.id,
       upstreamBaseUrl: upstream,
       allowedModels: models,
+      ...(routeMetadata?.apiProtocols === undefined ? {} : { apiProtocols: [...routeMetadata.apiProtocols] }),
+      ...(routeMetadata?.authMode === undefined ? {} : { authMode: routeMetadata.authMode }),
       ...((routeMetadata?.models?.length ?? 0) === 0 ? {} : { models: routeMetadata!.models!.filter(model => models.includes(model.id)) }),
       ...(routeMetadata?.upstreamHeaders === undefined ? {} : { upstreamHeaders: routeMetadata.upstreamHeaders }),
       ...(maxRequests === 0 ? {} : { maxRequests }),
@@ -158,11 +170,14 @@ export function buildConvertModelProxySpec(input: BuildConvertModelProxySpecInpu
       ...(maxEstimatedCostUsd === 0 ? {} : { maxEstimatedCostUsd }),
     }
   })
+  assertModelProxyRecipeCompatibility(routes, input.compatibility)
   const first = routes[0]!
   return {
     provider: first.provider,
     credentialId: first.credentialId,
     upstreamBaseUrl: first.upstreamBaseUrl,
+    ...(first.apiProtocols === undefined ? {} : { apiProtocols: first.apiProtocols }),
+    ...(first.authMode === undefined ? {} : { authMode: first.authMode }),
     routes,
     defaultRouteId: first.id,
     defaultModelId: first.allowedModels[0]!,

@@ -7,6 +7,8 @@ import { join, resolve } from 'node:path'
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const MAX_SECRET_BYTES = 16 * 1024
 const ENCRYPTED_SECRET_PREFIX = 'enc:v1:'
+const MODEL_PROXY_API_PROTOCOLS = ['openai-chat', 'openai-responses', 'anthropic-messages']
+const MODEL_PROXY_AUTH_MODES = ['bearer', 'x-api-key']
 
 function credentialEncryptionKey() {
   const material = process.env.SHE_CREDENTIAL_ENCRYPTION_KEY?.trim()
@@ -82,9 +84,35 @@ function openCodeGoSessionId(credentialId, baseUrl) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }
 
+function normalizeApiProtocols(value) {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length === 0 || value.length > MODEL_PROXY_API_PROTOCOLS.length) {
+    throw new Error(`modelRoute.apiProtocols must contain 1-${MODEL_PROXY_API_PROTOCOLS.length} entries`)
+  }
+  const protocols = []
+  for (const item of value) {
+    if (typeof item !== 'string' || !MODEL_PROXY_API_PROTOCOLS.includes(item)) {
+      throw new Error(`modelRoute.apiProtocols contains an unknown protocol: ${String(item)}`)
+    }
+    if (protocols.includes(item)) throw new Error(`modelRoute.apiProtocols contains a duplicate protocol: ${item}`)
+    protocols.push(item)
+  }
+  return protocols
+}
+
+function normalizeAuthMode(value) {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !MODEL_PROXY_AUTH_MODES.includes(value)) {
+    throw new Error(`modelRoute.authMode must be one of: ${MODEL_PROXY_AUTH_MODES.join(', ')}`)
+  }
+  return value
+}
+
 export function normalizeCredentialModelRoute(value, credentialId = 'unknown') {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'object' || Array.isArray(value)) throw new Error('modelRoute must be an object')
+  const apiProtocols = normalizeApiProtocols(value.apiProtocols)
+  const authMode = normalizeAuthMode(value.authMode)
   let baseUrl
   if (value.baseUrl !== undefined && String(value.baseUrl).trim() !== '') {
     const text = boundedText(value.baseUrl, 'modelRoute.baseUrl', 2_048)
@@ -141,6 +169,8 @@ export function normalizeCredentialModelRoute(value, credentialId = 'unknown') {
   const allowedModels = value.allowedModels === undefined ? undefined : normalizeIds(value.allowedModels, 'modelRoute.allowedModels')
   return {
     ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(apiProtocols === undefined ? {} : { apiProtocols }),
+    ...(authMode === undefined ? {} : { authMode }),
     ...(Object.keys(headers).length === 0 ? {} : { upstreamHeaders: headers }),
     ...(models === undefined ? {} : { models }),
     ...(allowedModels === undefined || allowedModels.length === 0 ? {} : { allowedModels }),
@@ -311,7 +341,10 @@ function modelEntriesFromPayload(payload) {
     const normalized = id.trim()
     if (seen.has(normalized)) continue
     seen.add(normalized)
-    const name = typeof row?.name === 'string' && row.name.trim() !== '' ? row.name.trim() : undefined
+    const rawName = typeof row === 'object' && row !== null
+      ? (typeof row.name === 'string' && row.name.trim() !== '' ? row.name : row.display_name)
+      : undefined
+    const name = typeof rawName === 'string' && rawName.trim() !== '' ? rawName.trim() : undefined
     result.push({ id: normalized, ...(name === undefined ? {} : { name }) })
   }
   return result
@@ -323,20 +356,32 @@ export async function refreshCredentialModels(root, id, fetchImpl = fetch) {
   if (route?.baseUrl === undefined || route.baseUrl === '') {
     throw new Error('Provider Route 缺少 Base URL：请先选择 Base URL 预设或填写地址，点击“保存模型设置”后再刷新模型。')
   }
+  const protocols = route.apiProtocols ?? []
+  const useAnthropicDiscovery = protocols.length > 0
+    && !protocols.some(protocol => protocol === 'openai-chat' || protocol === 'openai-responses')
+    && protocols.includes('anthropic-messages')
+  const baseUrl = route.baseUrl.replace(/\/+$/, '')
+  const discoveryUrl = useAnthropicDiscovery
+    ? (baseUrl.endsWith('/v1') ? `${baseUrl}/models` : `${baseUrl}/v1/models`)
+    : `${baseUrl}/models`
   const headers = new Headers(route.upstreamHeaders ?? {})
   headers.set('accept', 'application/json')
-  headers.set('authorization', `Bearer ${credential.secret}`)
-  const response = await fetchImpl(`${route.baseUrl.replace(/\/+$/, '')}/models`, {
+  if (route.authMode === 'x-api-key') headers.set('x-api-key', credential.secret)
+  else headers.set('authorization', `Bearer ${credential.secret}`)
+  if (useAnthropicDiscovery) headers.set('anthropic-version', '2023-06-01')
+  const response = await fetchImpl(discoveryUrl, {
     method: 'GET',
     headers,
     signal: AbortSignal.timeout(30_000),
   })
   const text = await response.text()
-  if (!response.ok) throw new Error(`provider model discovery HTTP ${response.status}: ${text.slice(0, 300)}`)
+  if (!response.ok) {
+    throw new Error(`provider model discovery HTTP ${response.status}: ${text.slice(0, 300)}。上游可能不支持模型列表，请手动添加模型 ID。`)
+  }
   let payload
-  try { payload = JSON.parse(text) } catch { throw new Error('provider model discovery returned non-JSON') }
+  try { payload = JSON.parse(text) } catch { throw new Error('provider model discovery returned non-JSON；请手动添加模型 ID。') }
   const discovered = modelEntriesFromPayload(payload)
-  if (discovered.length === 0) throw new Error('provider model discovery returned no models')
+  if (discovered.length === 0) throw new Error('provider model discovery returned no models；请手动添加模型 ID。')
   const previousById = new Map((route.models ?? []).map(model => [model.id, model]))
   const models = discovered.map(model => {
     const previous = previousById.get(model.id)

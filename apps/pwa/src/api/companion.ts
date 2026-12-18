@@ -1,5 +1,6 @@
 /** Local companion API domain: host health, preferences and platform state. */
 
+import type { ModelProxyApiProtocol, ModelProxyAuthMode } from '@she/protocol'
 import { apiBase, getJson, isLocalOrigin, localActionHeaders } from './http.js'
 import { startJob, type JobSummary } from './jobs.js'
 
@@ -389,6 +390,8 @@ export interface HostCredentialModelEntry {
 
 export interface HostCredentialModelRoute {
   readonly baseUrl?: string
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  readonly authMode?: ModelProxyAuthMode
   readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly models?: readonly HostCredentialModelEntry[]
   readonly allowedModels?: readonly string[]

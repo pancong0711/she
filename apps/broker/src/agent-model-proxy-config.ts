@@ -32,6 +32,7 @@ function resolveAgentModelRoutes(input: AgentModelProxyConfigInput): readonly Re
       provider: route.provider,
       endpoint: route.endpoint,
       models: uniqueModels(route.allowedModels),
+      ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
       ...(route.models === undefined ? {} : { modelMetadata: route.models }),
       providerKey,
     }

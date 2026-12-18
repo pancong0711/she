@@ -57,6 +57,7 @@ import {
 } from '../sandbox'
 import { formatBytes, relativeTime } from '../format'
 import { MODEL_PROXY_CREDENTIAL_PRESETS, MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider } from '../model-proxy-presets'
+import { modelProxyProtocolLabel, type ModelProxyRecipeConstraint } from '../model-proxy-protocols'
 import SandboxToolsPanel from '../components/SandboxToolsPanel.vue'
 import {
   appendModelProxyHeader,
@@ -169,6 +170,17 @@ const sandboxAgentVersion = ref('')
 const sandboxAgentVersionResolution = ref<SandboxAgentVersionResolution | null>(null)
 const sandboxAgentVersionChecking = ref(false)
 const selectedSandboxAgentRecipe = computed(() => sandboxAgentRecipes.value.find(item => item.id === sandboxAgentRecipeId.value))
+function recipeModelProxyCompatibility(recipe: SandboxAgentRecipe | undefined): ModelProxyRecipeConstraint | undefined {
+  if (recipe === undefined || recipe.modelProxySupport.mode === 'unsupported') return undefined
+  const protocols = recipe.modelProxySupport.protocols
+  const maxRoutes = recipe.modelProxySupport.maxRoutes
+  if ((protocols === undefined || protocols.length === 0) && maxRoutes === undefined) return undefined
+  return {
+    agentId: recipe.id,
+    ...(protocols === undefined ? {} : { protocols }),
+    ...(maxRoutes === undefined ? {} : { maxRoutes }),
+  }
+}
 const routableAgentIdPreview = computed(() => {
   const recipe = selectedSandboxAgentRecipe.value
   if (recipe?.runtime === undefined) return undefined
@@ -296,8 +308,10 @@ function openSandboxConvert(sandbox: SandboxView): void {
   }
 }
 
-function buildConvertModelProxySpec(): NonNullable<SandboxSpec['modelProxy']> {
+function buildConvertModelProxySpec(sandbox: SandboxView): NonNullable<SandboxSpec['modelProxy']> {
   const form = sandboxConvertDraft.value
+  const recipe = sandboxAgentRecipes.value.find(item => item.id === sandbox.agentId)
+  const compatibility = recipeModelProxyCompatibility(recipe)
   return buildConvertModelProxySpecValue({
     credentials: selectedSandboxConvertCredentials.value,
     legacyCredentialId: form.credentialId,
@@ -308,6 +322,7 @@ function buildConvertModelProxySpec(): NonNullable<SandboxSpec['modelProxy']> {
     maxTotalTokens: form.maxTotalTokens,
     maxEstimatedCostUsd: form.maxEstimatedCostUsd,
     autoConfigureAgent: form.autoConfigureAgent,
+    ...(compatibility === undefined ? {} : { compatibility }),
   })
 }
 
@@ -316,7 +331,7 @@ async function confirmSandboxConvert(sandbox: SandboxView): Promise<void> {
   sandboxConvertError.value = ''
   let modelProxy: NonNullable<SandboxSpec['modelProxy']>
   try {
-    modelProxy = buildConvertModelProxySpec()
+    modelProxy = buildConvertModelProxySpec(sandbox)
   } catch (cause) {
     sandboxConvertError.value = cause instanceof Error ? cause.message : String(cause)
     return
@@ -555,6 +570,7 @@ function toggleConvertModelProxyCredential(id: string, checked: boolean): void {
 
 function sandboxModelProxyRoutes() {
   const form = sandboxDraft.value
+  const compatibility = recipeModelProxyCompatibility(selectedSandboxAgentRecipe.value)
   return buildModelProxyRoutes({
     credentials: selectedSandboxModelProxyCredentials.value,
     legacyCredentialId: form.modelProxyCredentialId,
@@ -562,6 +578,7 @@ function sandboxModelProxyRoutes() {
     maxRequests: form.modelProxyMaxRequests,
     maxTotalTokens: form.modelProxyMaxTotalTokens,
     maxEstimatedCostUsd: form.modelProxyMaxEstimatedCostUsd,
+    ...(compatibility === undefined ? {} : { compatibility }),
   })
 }
 
@@ -905,6 +922,7 @@ async function submitSandbox(): Promise<void> {
     if (draft.command.trim() === SANDBOX_RECIPE_PLACEHOLDER) sandboxDraft.value = { ...sandboxDraft.value, command: 'sleep infinity' }
     let modelProxySpec: SandboxSpec['modelProxy']
     if (effectiveNetworkMode === 'model-proxy' || effectiveNetworkMode === 'egress-proxy') {
+      const compatibility = recipeModelProxyCompatibility(recipe)
       modelProxySpec = buildCreateModelProxySpec({
         credentials: selectedSandboxModelProxyCredentials.value,
         legacyCredentialId: draft.modelProxyCredentialId,
@@ -913,6 +931,7 @@ async function submitSandbox(): Promise<void> {
         maxTotalTokens: draft.modelProxyMaxTotalTokens,
         maxEstimatedCostUsd: draft.modelProxyMaxEstimatedCostUsd,
         autoConfigureAgent: draft.modelProxyAutoConfigureAgent,
+        ...(compatibility === undefined ? {} : { compatibility }),
       })
     }
     sandboxPullStage.value = '创建 sandbox 容器…'
@@ -1269,6 +1288,7 @@ onBeforeUnmount(() => {
                       <small class="muted small-note">
                         {{ credential.modelRoute?.models?.length ?? 0 }} catalog models ·
                         {{ credential.modelRoute?.allowedModels?.length ?? 0 }} allowed
+                        <template v-if="credential.modelRoute?.apiProtocols?.length"> · {{ credential.modelRoute.apiProtocols.map(modelProxyProtocolLabel).join(' / ') }}</template>
                         <template v-if="!credential.modelRoute?.baseUrl"> · 缺少 Base URL</template>
                       </small>
                     </span>
@@ -1646,6 +1666,7 @@ onBeforeUnmount(() => {
                       <small class="muted small-note">
                         {{ credential.modelRoute?.models?.length ?? 0 }} catalog models ·
                         {{ credential.modelRoute?.allowedModels?.length ?? 0 }} allowed
+                        <template v-if="credential.modelRoute?.apiProtocols?.length"> · {{ credential.modelRoute.apiProtocols.map(modelProxyProtocolLabel).join(' / ') }}</template>
                         <template v-if="!credential.modelRoute?.baseUrl"> · 缺少 Base URL</template>
                       </small>
                     </span>

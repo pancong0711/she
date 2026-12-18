@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import type { ModelProxyApiProtocol, ModelProxyAuthMode } from '@she/protocol'
 import type {
   HostCredentialMetadata,
   HostCredentialModelEntry,
@@ -11,6 +12,7 @@ import type {
   SandboxView,
 } from '../api'
 import { MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider, upstreamPresetForUrl } from '../model-proxy-presets'
+import { MODEL_PROXY_AUTH_MODE_OPTIONS, MODEL_PROXY_PROTOCOL_OPTIONS } from '../model-proxy-protocols'
 import { hasMultipleProviderRoutes, providerRouteAssignment } from '../model-route-assignment'
 import {
   assignSandboxModelProxyCredential,
@@ -44,7 +46,16 @@ const assigning = ref('')
 const saving = ref('')
 const rotatingId = ref('')
 const rotateSecret = ref('')
-const draft = ref({ id: '', provider: 'openai', label: '', secret: '' })
+const draft = ref({
+  id: '',
+  provider: 'openai',
+  label: '',
+  secret: '',
+  upstreamPreset: 'custom',
+  baseUrl: '',
+  apiProtocols: [] as ModelProxyApiProtocol[],
+  authMode: 'bearer' as ModelProxyAuthMode,
+})
 const editingModelRouteId = ref('')
 const modelRouteSaving = ref('')
 const modelRouteRefreshing = ref('')
@@ -52,10 +63,20 @@ const manualModelId = ref('')
 const modelRouteDraft = ref<{
   baseUrl: string
   upstreamPreset: string
+  apiProtocols: ModelProxyApiProtocol[]
+  authMode: ModelProxyAuthMode
   headers: Array<{ name: string; value: string; managed?: boolean }>
   models: HostCredentialModelEntry[]
   allowedModels: string[]
-}>({ baseUrl: '', upstreamPreset: 'custom', headers: [], models: [], allowedModels: [] })
+}>({
+  baseUrl: '',
+  upstreamPreset: 'custom',
+  apiProtocols: [],
+  authMode: 'bearer',
+  headers: [],
+  models: [],
+  allowedModels: [],
+})
 
 const proxySandboxes = computed(() => sandboxes.value.filter(sandbox => sandbox.modelProxy !== undefined))
 const capabilityBySandbox = computed(() => new Map(capabilities.value.map(capability => [capability.sandboxName, capability])))
@@ -107,6 +128,20 @@ function isOpenCodeGoBaseUrl(url: string): boolean {
   return upstreamPresetForUrl(url.trim())?.id === 'opencode-go'
 }
 
+function applyDraftUpstreamPreset(): void {
+  const preset = upstreamPresetById(draft.value.upstreamPreset)
+  if (preset === undefined) return
+  if (preset.url !== '') draft.value.baseUrl = preset.url
+  if (preset.apiProtocols !== undefined && preset.apiProtocols.length > 0) {
+    draft.value.apiProtocols = [...preset.apiProtocols]
+  }
+  draft.value.authMode = preset.authMode
+}
+
+function markDraftBaseUrlCustom(): void {
+  draft.value.upstreamPreset = 'custom'
+}
+
 function ensureOpenCodeGoSessionHeader(): void {
   const headers = [...modelRouteDraft.value.headers]
   const existing = headers.find(header => header.name.trim().toLowerCase() === 'x-opencode-session')
@@ -134,6 +169,10 @@ function applyModelRouteUpstreamPreset(): void {
   const preset = upstreamPresetById(modelRouteDraft.value.upstreamPreset)
   if (preset === undefined || preset.url === '') return
   modelRouteDraft.value.baseUrl = preset.url
+  if (preset.apiProtocols !== undefined && preset.apiProtocols.length > 0) {
+    modelRouteDraft.value.apiProtocols = [...preset.apiProtocols]
+  }
+  modelRouteDraft.value.authMode = preset.authMode
   if (preset.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
 }
 
@@ -159,6 +198,8 @@ function openModelRouteEditor(credential: HostCredentialMetadata): void {
   modelRouteDraft.value = {
     baseUrl: credential.modelRoute?.baseUrl ?? preset?.url ?? '',
     upstreamPreset: preset?.id ?? 'custom',
+    apiProtocols: [...(credential.modelRoute?.apiProtocols ?? [])],
+    authMode: credential.modelRoute?.authMode ?? 'bearer',
     headers: headerRows(credential.modelRoute?.upstreamHeaders),
     models: [...(credential.modelRoute?.models ?? [])],
     allowedModels: [...(credential.modelRoute?.allowedModels ?? [])],
@@ -189,6 +230,8 @@ function modelRouteInput(): HostCredentialModelRoute {
   const allowed = [...new Set(modelRouteDraft.value.allowedModels.filter(id => models.some(model => model.id === id)))]
   return {
     ...(modelRouteDraft.value.baseUrl.trim() === '' ? {} : { baseUrl: modelRouteDraft.value.baseUrl.trim() }),
+    ...(modelRouteDraft.value.apiProtocols.length === 0 ? {} : { apiProtocols: [...modelRouteDraft.value.apiProtocols] }),
+    authMode: modelRouteDraft.value.authMode,
     ...(Object.keys(headers).length === 0 ? {} : { upstreamHeaders: headers }),
     models,
     ...(allowed.length === 0 ? {} : { allowedModels: allowed }),
@@ -247,6 +290,10 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
     if (preset !== undefined && preset.url !== '') {
       modelRouteDraft.value.baseUrl = preset.url
       modelRouteDraft.value.upstreamPreset = preset.id
+      if (modelRouteDraft.value.apiProtocols.length === 0 && preset.apiProtocols !== undefined) {
+        modelRouteDraft.value.apiProtocols = [...preset.apiProtocols]
+      }
+      modelRouteDraft.value.authMode = preset.authMode
     }
   }
   if (modelRouteRefreshing.value !== '' || modelRouteSaving.value !== '') return
@@ -261,6 +308,8 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
       modelRouteDraft.value = {
         baseUrl: next.credential.modelRoute.baseUrl ?? '',
         upstreamPreset: upstreamPresetForUrl(next.credential.modelRoute.baseUrl ?? '')?.id ?? 'custom',
+        apiProtocols: [...(next.credential.modelRoute.apiProtocols ?? [])],
+        authMode: next.credential.modelRoute.authMode ?? 'bearer',
         headers: headerRows(next.credential.modelRoute.upstreamHeaders),
         models: [...(next.credential.modelRoute.models ?? [])],
         allowedModels: [...(next.credential.modelRoute.allowedModels ?? [])],
@@ -372,13 +421,31 @@ async function createCredential(): Promise<void> {
   error.value = ''
   message.value = ''
   try {
+    const baseUrl = draft.value.baseUrl.trim()
+    const modelRoute = baseUrl === '' && draft.value.apiProtocols.length === 0 && draft.value.authMode === 'bearer'
+      ? undefined
+      : {
+          ...(baseUrl === '' ? {} : { baseUrl }),
+          ...(draft.value.apiProtocols.length === 0 ? {} : { apiProtocols: [...draft.value.apiProtocols] }),
+          authMode: draft.value.authMode,
+        }
     credentials.value = await saveHostCredential({
       id,
       provider,
       ...(draft.value.label.trim() === '' ? {} : { label: draft.value.label.trim() }),
       secret: draft.value.secret,
+      ...(modelRoute === undefined ? {} : { modelRoute }),
     })
-    draft.value = { id: '', provider, label: '', secret: '' }
+    draft.value = {
+      id: '',
+      provider,
+      label: '',
+      secret: '',
+      upstreamPreset: 'custom',
+      baseUrl: '',
+      apiProtocols: [],
+      authMode: 'bearer',
+    }
     message.value = `API key “${id}” 已保存到宿主 credential store；secret 不会返回 PWA，也不会进入 sandbox。`
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -533,6 +600,9 @@ onMounted(() => {
           <datalist id="model-provider-options">
             <option value="openai" />
             <option value="anthropic" />
+            <option value="zhipu" />
+            <option value="zhipu-anthropic" />
+            <option value="zai-anthropic" />
             <option value="openrouter" />
             <option value="openai-compatible" />
           </datalist>
@@ -541,6 +611,32 @@ onMounted(() => {
         <label>API key（只写入宿主，不回显）
           <input v-model="draft.secret" type="password" autocomplete="new-password" placeholder="粘贴 provider secret" />
         </label>
+        <label>Base URL 预设（可选）
+          <select v-model="draft.upstreamPreset" @change="applyDraftUpstreamPreset">
+            <option v-for="option in MODEL_PROXY_UPSTREAM_OPTIONS" :key="option.id" :value="option.id">
+              {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
+            </option>
+          </select>
+        </label>
+        <label>Provider Base URL（可选，也可稍后再配置）
+          <input v-model="draft.baseUrl" @input="markDraftBaseUrlCustom" placeholder="https://api.openai.com/v1" autocomplete="off" />
+        </label>
+        <label>认证头模式
+          <select v-model="draft.authMode">
+            <option v-for="option in MODEL_PROXY_AUTH_MODE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
+          </select>
+        </label>
+      </div>
+      <div class="wide-label">
+        <strong>接口协议（可多选；不选表示兼容旧 Route 行为）</strong>
+        <label v-for="option in MODEL_PROXY_PROTOCOL_OPTIONS" :key="option.id" class="check-row">
+          <input v-model="draft.apiProtocols" type="checkbox" :value="option.id" />
+          <span>{{ option.label }} <small class="muted small-note">{{ option.detail }}</small></span>
+        </label>
+        <p class="muted small-note">
+          选择预设会自动带出 Base URL、接口协议与认证头方式。Claude Code 需要 Anthropic Messages；Codex 需要 OpenAI Responses；
+          其他 OpenAI-compatible harness 使用 OpenAI Chat Completions。
+        </p>
       </div>
       <div class="job-actions">
         <button class="primary" :disabled="saving !== ''" @click="createCredential">{{ saving === 'create' ? '保存中…' : '保存 API Key' }}</button>
@@ -564,7 +660,11 @@ onMounted(() => {
             </div>
             <span class="key-badge">{{ assignedCount.get(credential.id) ?? 0 }} 个 sandbox</span>
           </header>
-          <p class="muted small-note">secret: <b>stored host-only</b> · updated {{ new Date(credential.updatedAt).toLocaleString() }}</p>
+          <p class="muted small-note">
+            secret: <b>stored host-only</b> · updated {{ new Date(credential.updatedAt).toLocaleString() }}
+            <template v-if="credential.modelRoute?.apiProtocols?.length"> · protocols: <b>{{ credential.modelRoute.apiProtocols.join(', ') }}</b></template>
+            <template v-if="credential.modelRoute?.authMode"> · auth: <b>{{ credential.modelRoute.authMode }}</b></template>
+          </p>
 
           <div class="model-route-editor">
             <button class="secondary" :disabled="saving !== ''" @click="openModelRouteEditor(credential)">
@@ -581,6 +681,22 @@ onMounted(() => {
               <label>Provider Base URL（可修改）
                 <input v-model="modelRouteDraft.baseUrl" @input="markModelRouteBaseUrlCustom" placeholder="https://opencode.ai/inference/go/openai/v1" />
               </label>
+              <label>认证头模式
+                <select v-model="modelRouteDraft.authMode">
+                  <option v-for="option in MODEL_PROXY_AUTH_MODE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }} — {{ option.detail }}</option>
+                </select>
+              </label>
+              <div class="wide-label">
+                <strong>接口协议（可多选）</strong>
+                <label v-for="option in MODEL_PROXY_PROTOCOL_OPTIONS" :key="option.id" class="check-row">
+                  <input v-model="modelRouteDraft.apiProtocols" type="checkbox" :value="option.id" />
+                  <span>{{ option.label }} <small class="muted small-note">{{ option.detail }}</small></span>
+                </label>
+                <p class="muted small-note">
+                  历史未声明协议的 Route 会继续按旧的 OpenAI 风格刷新与运行；显式声明后，SHE 会在创建/分配时校验协议兼容性。
+                  Anthropic Messages 路由刷新 <code>/v1/models</code> 并携带 <code>anthropic-version</code>；OpenAI 路由刷新 <code>/models</code>。
+                </p>
+              </div>
               <div>
                 <strong>上游请求头（非 secret）</strong>
                 <div v-for="(header, index) in modelRouteDraft.headers" :key="index" class="job-actions" style="margin-top: 0.35rem;">

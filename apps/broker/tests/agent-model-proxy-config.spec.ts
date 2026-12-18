@@ -677,6 +677,29 @@ describe('agent model proxy config writers', () => {
     expect(await readFile(file, 'utf8')).toBe(original)
   })
 
+  it('rejects an explicit non-Anthropic protocol for Claude Code without rewriting settings', async () => {
+    const root = await home()
+    await mkdir(join(root, '.claude'), { recursive: true })
+    const file = join(root, '.claude', 'settings.json')
+    const original = JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://keep.example' } })
+    await writeFile(file, original, 'utf8')
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'claude-code-acp',
+      endpoint: 'http://proxy/v1',
+      routes: [{
+        id: 'openai-main',
+        provider: 'openai',
+        endpoint: 'http://proxy/v1',
+        allowedModels: ['gpt-a'],
+        apiProtocols: ['openai-chat'],
+      }],
+    })
+    expect(result).toMatchObject({ status: 'failed', agentKind: 'claude-code' })
+    expect(result.detail).toContain('Anthropic Messages')
+    expect(await readFile(file, 'utf8')).toBe(original)
+  })
+
   it('writes all Pi model-proxy routes as separate providers', async () => {
     const root = await home()
     const result = await configureAgentForModelProxy({
@@ -833,6 +856,26 @@ env_key = "OPENAI_API_KEY"
     })
     expect(result).toMatchObject({ status: 'preserved', agentKind: 'codex' })
     expect(await readFile(path, 'utf8')).toBe(original)
+  })
+
+  it('rejects an explicit non-Responses protocol for Codex without writing config files', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'codex-acp',
+      endpoint: 'http://proxy/v1',
+      routes: [{
+        id: 'openai-main',
+        provider: 'openai',
+        endpoint: 'http://proxy/v1',
+        allowedModels: ['gpt-a'],
+        apiProtocols: ['openai-chat'],
+      }],
+    })
+    expect(result).toMatchObject({ status: 'failed', agentKind: 'codex' })
+    expect(result.detail).toContain('OpenAI Responses')
+    await expect(readFile(join(root, '.codex', 'config.toml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('reserves MCode delegation-disabled YAML merge without enabling it by default', () => {

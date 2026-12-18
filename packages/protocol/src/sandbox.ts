@@ -77,6 +77,14 @@ export interface SandboxHostMount {
   readonly readOnly?: boolean
 }
 
+/** API protocol a model-proxy Provider Route is known to speak. */
+export const MODEL_PROXY_API_PROTOCOLS = ['openai-chat', 'openai-responses', 'anthropic-messages'] as const
+export type ModelProxyApiProtocol = typeof MODEL_PROXY_API_PROTOCOLS[number]
+
+/** How the host model proxy authenticates to the upstream provider. */
+export const MODEL_PROXY_AUTH_MODES = ['bearer', 'x-api-key'] as const
+export type ModelProxyAuthMode = typeof MODEL_PROXY_AUTH_MODES[number]
+
 /** Non-secret model metadata attached to one Provider Route. */
 export interface SandboxModelProxyRouteModelSpec {
   readonly id: string
@@ -91,6 +99,10 @@ export interface SandboxModelProxyRouteSpec {
   readonly provider: string
   readonly credentialId: string
   readonly upstreamBaseUrl: string
+  /** Optional upstream API protocols enabled for this route (multi-select for gateways). */
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  /** Optional host-credential header mode; defaults to bearer. */
+  readonly authMode?: ModelProxyAuthMode
   /** Absolute path prefixes the sandbox may call through this credential route. */
   readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
@@ -115,6 +127,10 @@ export interface SandboxModelProxySpec {
   readonly provider: string
   readonly credentialId: string
   readonly upstreamBaseUrl: string
+  /** Optional legacy single-route protocol list; `routes` supersedes it when present. */
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  /** Optional legacy single-route auth mode; defaults to bearer. */
+  readonly authMode?: ModelProxyAuthMode
   /** Absolute path prefixes the sandbox may call through the credential proxy. */
   readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
@@ -158,6 +174,8 @@ export interface SandboxModelProxyAssignmentRequest {
   readonly allowedModels?: readonly string[] | null
   /** Non-secret headers injected into upstream provider requests; null clears old headers. */
   readonly upstreamHeaders?: Readonly<Record<string, string>> | null
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[] | null
+  readonly authMode?: ModelProxyAuthMode | null
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
   readonly maxTotalTokens?: number
@@ -361,6 +379,8 @@ export interface SandboxModelProxyRouteView {
   readonly expiresAt?: number
   readonly allowedModels?: readonly string[]
   readonly models?: readonly SandboxModelProxyRouteModelSpec[]
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  readonly authMode?: ModelProxyAuthMode
 }
 
 export interface SandboxModelProxyHealthView {

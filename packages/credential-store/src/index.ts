@@ -7,6 +7,13 @@ import { join, resolve } from 'node:path'
 
 export type CredentialBackend = 'file'
 
+/** Wire-compatible mirror of @she/protocol model-proxy protocol values. */
+export const CREDENTIAL_MODEL_API_PROTOCOLS = ['openai-chat', 'openai-responses', 'anthropic-messages'] as const
+export type CredentialModelApiProtocol = typeof CREDENTIAL_MODEL_API_PROTOCOLS[number]
+/** Wire-compatible mirror of @she/protocol host credential header modes. */
+export const CREDENTIAL_MODEL_AUTH_MODES = ['bearer', 'x-api-key'] as const
+export type CredentialModelAuthMode = typeof CREDENTIAL_MODEL_AUTH_MODES[number]
+
 export interface CredentialModelCatalogEntry {
   readonly id: string
   readonly name?: string
@@ -17,6 +24,8 @@ export interface CredentialModelCatalogEntry {
 /** Non-secret provider route metadata stored next to the host-only secret. */
 export interface CredentialModelRouteMetadata {
   readonly baseUrl?: string
+  readonly apiProtocols?: readonly CredentialModelApiProtocol[]
+  readonly authMode?: CredentialModelAuthMode
   readonly upstreamHeaders?: Readonly<Record<string, string>>
   /** Full discovered or manually maintained model catalog. */
   readonly models?: readonly CredentialModelCatalogEntry[]
@@ -150,9 +159,37 @@ function openCodeGoSessionId(credentialId: string, baseUrl: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }
 
+function normalizeApiProtocols(value: unknown): readonly CredentialModelApiProtocol[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length === 0 || value.length > CREDENTIAL_MODEL_API_PROTOCOLS.length) {
+    throw new Error(`modelRoute.apiProtocols must contain 1-${String(CREDENTIAL_MODEL_API_PROTOCOLS.length)} entries`)
+  }
+  const protocols: CredentialModelApiProtocol[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || !(CREDENTIAL_MODEL_API_PROTOCOLS as readonly string[]).includes(item)) {
+      throw new Error(`modelRoute.apiProtocols contains an unknown protocol: ${String(item)}`)
+    }
+    if (protocols.includes(item as CredentialModelApiProtocol)) {
+      throw new Error(`modelRoute.apiProtocols contains a duplicate protocol: ${item}`)
+    }
+    protocols.push(item as CredentialModelApiProtocol)
+  }
+  return protocols
+}
+
+function normalizeAuthMode(value: unknown): CredentialModelAuthMode | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !(CREDENTIAL_MODEL_AUTH_MODES as readonly string[]).includes(value)) {
+    throw new Error(`modelRoute.authMode must be one of: ${CREDENTIAL_MODEL_AUTH_MODES.join(', ')}`)
+  }
+  return value as CredentialModelAuthMode
+}
+
 function normalizeModelRoute(value: CredentialModelRouteMetadata | null | undefined, credentialId = 'unknown'): CredentialModelRouteMetadata | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'object' || Array.isArray(value)) throw new Error('modelRoute must be an object')
+  const apiProtocols = normalizeApiProtocols(value.apiProtocols)
+  const authMode = normalizeAuthMode(value.authMode)
   const baseUrlRaw = value.baseUrl
   let baseUrl: string | undefined
   if (baseUrlRaw !== undefined && String(baseUrlRaw).trim() !== '') {
@@ -214,6 +251,8 @@ function normalizeModelRoute(value: CredentialModelRouteMetadata | null | undefi
   const allowedModelsList = value.allowedModels === undefined ? undefined : normalizeIds(value.allowedModels, 'modelRoute.allowedModels')
   return {
     ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(apiProtocols === undefined ? {} : { apiProtocols }),
+    ...(authMode === undefined ? {} : { authMode }),
     ...(Object.keys(headers).length === 0 ? {} : { upstreamHeaders: headers }),
     ...(models === undefined ? {} : { models }),
     ...(allowedModelsList === undefined || allowedModelsList.length === 0 ? {} : { allowedModels: allowedModelsList }),

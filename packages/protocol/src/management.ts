@@ -2,7 +2,7 @@
 
 import type { ApprovalView } from './approval.js'
 import type { ArtifactListItem, GatewayTaskSnapshot } from './gateway.js'
-import type { SandboxSpec, SandboxView } from './sandbox.js'
+import type { ModelProxyApiProtocol, ModelProxyAuthMode, SandboxSpec, SandboxView } from './sandbox.js'
 
 export type TopicStatusView = 'active' | 'paused' | 'archived'
 export type TopicConcurrencyPolicyView = 'serial' | 'per-agent' | 'per-session' | 'parallel'
@@ -1158,6 +1158,8 @@ export interface ModelCatalogEntryView {
 export interface ModelRouteMetadataView {
   readonly baseUrl?: string
   readonly upstreamHeaders?: Readonly<Record<string, string>>
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  readonly authMode?: ModelProxyAuthMode
   readonly models?: readonly ModelCatalogEntryView[]
   readonly allowedModels?: readonly string[]
 }
@@ -1180,6 +1182,10 @@ export interface ModelProxyCapabilityView {
   readonly upstreamBaseUrl: string
   readonly allowedPathPrefixes: readonly string[]
   readonly allowedModels?: readonly string[]
+  /** API protocols this capability's upstream route is known to speak. */
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  /** Host credential header mode; defaults to bearer when omitted. */
+  readonly authMode?: ModelProxyAuthMode
   /** Non-secret headers injected into upstream provider requests. */
   readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
@@ -1208,6 +1214,8 @@ export interface IssueModelProxyCapabilityRequest {
   readonly ttlMs?: number
   readonly allowedPathPrefixes?: readonly string[]
   readonly allowedModels?: readonly string[]
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  readonly authMode?: ModelProxyAuthMode
   readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
   readonly maxRequestBytes?: number
@@ -1221,6 +1229,8 @@ export interface RebindModelProxyCapabilityRequest {
   readonly credentialId: string
   readonly upstreamBaseUrl: string
   readonly allowedModels?: readonly string[]
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  readonly authMode?: ModelProxyAuthMode
   readonly upstreamHeaders?: Readonly<Record<string, string>>
   readonly maxRequests?: number
   readonly maxRequestBytes?: number

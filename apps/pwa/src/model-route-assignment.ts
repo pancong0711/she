@@ -36,6 +36,8 @@ export function providerRouteAssignment(credential: HostCredentialMetadata): San
     upstreamBaseUrl: baseUrl,
     allowedModels,
     upstreamHeaders: headers,
+    apiProtocols: route.apiProtocols === undefined ? null : [...route.apiProtocols],
+    authMode: route.authMode === undefined ? null : route.authMode,
   }
 }
 

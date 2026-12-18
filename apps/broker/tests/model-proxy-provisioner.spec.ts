@@ -92,6 +92,8 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       credentialId: 'openai-main',
       upstreamBaseUrl: 'https://api.openai.com',
       allowedModels: ['gpt-test'],
+      apiProtocols: ['openai-chat', 'openai-responses'],
+      authMode: 'bearer',
       maxRequests: 10,
       maxTotalTokens: 1_000,
       maxEstimatedCostUsd: 0.25,
@@ -104,6 +106,8 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       credentialId: 'openrouter-team',
       upstreamBaseUrl: 'https://openrouter.ai/api',
       allowedModels: ['openrouter/test-model'],
+      apiProtocols: ['openai-chat'],
+      authMode: 'x-api-key',
       maxRequests: 20,
       maxTotalTokens: 2_000,
       maxEstimatedCostUsd: 0.5,
@@ -123,8 +127,9 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       authorization: 'Bearer control-token',
       body: {
         sandboxName: 'sbx-main', provider: 'openai', credentialId: 'openai-main',
-        upstreamBaseUrl: 'https://api.openai.com', allowedModels: ['gpt-test'], maxRequests: 10, maxTotalTokens: 1_000,
-        maxEstimatedCostUsd: 0.25,
+        upstreamBaseUrl: 'https://api.openai.com', allowedModels: ['gpt-test'],
+        apiProtocols: ['openai-chat', 'openai-responses'], authMode: 'bearer',
+        maxRequests: 10, maxTotalTokens: 1_000, maxEstimatedCostUsd: 0.25,
       },
     })
     expect(control.requests[3]).toMatchObject({
@@ -137,6 +142,7 @@ describe('ControlPlaneModelProxyProvisioner', () => {
       body: {
         provider: 'openrouter', credentialId: 'openrouter-team',
         upstreamBaseUrl: 'https://openrouter.ai/api', allowedModels: ['openrouter/test-model'],
+        apiProtocols: ['openai-chat'], authMode: 'x-api-key',
         maxRequests: 20, maxTotalTokens: 2_000, maxEstimatedCostUsd: 0.5,
       },
     })

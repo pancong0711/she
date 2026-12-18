@@ -1067,6 +1067,8 @@ export class SandboxBrokerService implements SandboxProvider {
             provider: route.provider,
             credentialId: route.credentialId,
             upstreamBaseUrl: route.upstreamBaseUrl,
+            ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+            ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
             ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
             ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
             ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
@@ -1104,6 +1106,8 @@ export class SandboxBrokerService implements SandboxProvider {
             credentialId: item.credentialId,
             endpoint: modelProxyRouteEndpoint(name, item.routeId, this.options.modelProxy?.sidecarPort, route.upstreamBaseUrl),
             ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+            ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+            ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
             ...(route.models === undefined ? {} : { models: route.models }),
             capabilityId: item.issued.capabilityId,
           }
@@ -1128,6 +1132,7 @@ export class SandboxBrokerService implements SandboxProvider {
                 provider: binding.provider,
                 endpoint: binding.endpoint,
                 allowedModels: binding.allowedModels ?? [],
+                ...(binding.apiProtocols === undefined ? {} : { apiProtocols: binding.apiProtocols }),
                 ...(binding.models === undefined ? {} : { models: binding.models }),
               })).filter(route => route.allowedModels.length > 0),
             }),
@@ -1292,6 +1297,8 @@ export class SandboxBrokerService implements SandboxProvider {
           provider: route.provider,
           credentialId: route.credentialId,
           upstreamBaseUrl: route.upstreamBaseUrl,
+          ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+          ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
           ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
           ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
           ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
@@ -1338,6 +1345,8 @@ export class SandboxBrokerService implements SandboxProvider {
           credentialId: item.credentialId,
           endpoint: modelProxyRouteEndpoint(name, item.routeId, this.options.modelProxy?.sidecarPort, route.upstreamBaseUrl),
           ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+          ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+          ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
           ...(route.models === undefined ? {} : { models: route.models }),
           capabilityId: item.issued.capabilityId,
         }
@@ -1377,6 +1386,9 @@ export class SandboxBrokerService implements SandboxProvider {
               provider: item.provider,
               endpoint: modelProxyRouteEndpoint(name, item.routeId, this.options.modelProxy?.sidecarPort, nextRoutes.find(route => route.id === item.routeId)?.upstreamBaseUrl),
               allowedModels: nextRoutes.find(route => route.id === item.routeId)?.allowedModels ?? [],
+              ...(nextRoutes.find(route => route.id === item.routeId)?.apiProtocols === undefined
+                ? {}
+                : { apiProtocols: nextRoutes.find(route => route.id === item.routeId)!.apiProtocols }),
               ...(nextRoutes.find(route => route.id === item.routeId)?.models === undefined
                 ? {}
                 : { models: nextRoutes.find(route => route.id === item.routeId)!.models }),
@@ -1689,6 +1701,8 @@ export class SandboxBrokerService implements SandboxProvider {
             provider: route.provider,
             credentialId: route.credentialId,
             upstreamBaseUrl: route.upstreamBaseUrl,
+            ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+            ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
             ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
             ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
             ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
@@ -2060,8 +2074,20 @@ export class SandboxBrokerService implements SandboxProvider {
       : input.upstreamHeaders === null || Object.keys(input.upstreamHeaders).length === 0
         ? null
         : input.upstreamHeaders
+    const assignedApiProtocols = input.apiProtocols === undefined
+      ? undefined
+      : input.apiProtocols === null || input.apiProtocols.length === 0
+        ? null
+        : input.apiProtocols
+    const assignedAuthMode = input.authMode === undefined ? undefined : input.authMode
     const mergeFirstRouteAssignment = (route: (typeof previousRoutes)[number]) => {
-      const { allowedModels: previousAllowedModels, upstreamHeaders: previousUpstreamHeaders, ...rest } = route
+      const {
+        allowedModels: previousAllowedModels,
+        upstreamHeaders: previousUpstreamHeaders,
+        apiProtocols: previousApiProtocols,
+        authMode: previousAuthMode,
+        ...rest
+      } = route
       return {
         ...rest,
         provider: nextProvider,
@@ -2070,6 +2096,12 @@ export class SandboxBrokerService implements SandboxProvider {
         ...(assignedAllowedModels === undefined
           ? previousAllowedModels === undefined ? {} : { allowedModels: previousAllowedModels }
           : assignedAllowedModels === null ? {} : { allowedModels: assignedAllowedModels }),
+        ...(assignedApiProtocols === undefined
+          ? previousApiProtocols === undefined ? {} : { apiProtocols: previousApiProtocols }
+          : assignedApiProtocols === null ? {} : { apiProtocols: assignedApiProtocols }),
+        ...(assignedAuthMode === undefined
+          ? previousAuthMode === undefined ? {} : { authMode: previousAuthMode }
+          : assignedAuthMode === null ? {} : { authMode: assignedAuthMode }),
         ...(assignedUpstreamHeaders === undefined
           ? previousUpstreamHeaders === undefined ? {} : { upstreamHeaders: previousUpstreamHeaders }
           : assignedUpstreamHeaders === null ? {} : { upstreamHeaders: assignedUpstreamHeaders }),
@@ -2083,6 +2115,8 @@ export class SandboxBrokerService implements SandboxProvider {
     const {
       allowedModels: previousAllowedModels,
       upstreamHeaders: previousUpstreamHeaders,
+      apiProtocols: previousApiProtocols,
+      authMode: previousAuthMode,
       routes: previousRouteList,
       ...previousModelProxyBase
     } = previous
@@ -2094,6 +2128,12 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(assignedAllowedModels === undefined
         ? previousAllowedModels === undefined ? {} : { allowedModels: previousAllowedModels }
         : assignedAllowedModels === null ? {} : { allowedModels: assignedAllowedModels }),
+      ...(assignedApiProtocols === undefined
+        ? previousApiProtocols === undefined ? {} : { apiProtocols: previousApiProtocols }
+        : assignedApiProtocols === null ? {} : { apiProtocols: assignedApiProtocols }),
+      ...(assignedAuthMode === undefined
+        ? previousAuthMode === undefined ? {} : { authMode: previousAuthMode }
+        : assignedAuthMode === null ? {} : { authMode: assignedAuthMode }),
       ...(assignedUpstreamHeaders === undefined
         ? previousUpstreamHeaders === undefined ? {} : { upstreamHeaders: previousUpstreamHeaders }
         : assignedUpstreamHeaders === null ? {} : { upstreamHeaders: assignedUpstreamHeaders }),
@@ -2123,6 +2163,8 @@ export class SandboxBrokerService implements SandboxProvider {
             provider: route.provider,
             credentialId: route.credentialId,
             upstreamBaseUrl: route.upstreamBaseUrl,
+            ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+            ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
             ...(route.allowedPathPrefixes === undefined ? {} : { allowedPathPrefixes: route.allowedPathPrefixes }),
             ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
             ...(route.upstreamHeaders === undefined ? {} : { upstreamHeaders: route.upstreamHeaders }),
@@ -2154,6 +2196,8 @@ export class SandboxBrokerService implements SandboxProvider {
           credentialId: nextModelProxy.credentialId,
           upstreamBaseUrl: nextModelProxy.upstreamBaseUrl,
           ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
+          ...(nextModelProxy.apiProtocols === undefined ? {} : { apiProtocols: nextModelProxy.apiProtocols }),
+          ...(nextModelProxy.authMode === undefined ? {} : { authMode: nextModelProxy.authMode }),
           ...(nextModelProxy.upstreamHeaders === undefined ? {} : { upstreamHeaders: nextModelProxy.upstreamHeaders }),
           ...(nextModelProxy.maxRequests === undefined ? {} : { maxRequests: nextModelProxy.maxRequests }),
           ...(nextModelProxy.maxRequestBytes === undefined ? {} : { maxRequestBytes: nextModelProxy.maxRequestBytes }),
@@ -2201,6 +2245,8 @@ export class SandboxBrokerService implements SandboxProvider {
         credentialId: index === 0 ? nextCredentialId : route.credentialId,
         endpoint: modelProxyRouteEndpoint(name, route.id, this.options.modelProxy?.sidecarPort, index === 0 ? nextUpstreamBaseUrl : route.upstreamBaseUrl),
         ...(route.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+        ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+        ...(route.authMode === undefined ? {} : { authMode: route.authMode }),
         ...(route.models === undefined ? {} : { models: route.models }),
         ...(index === 0 && activeCapabilityId !== undefined ? { capabilityId: activeCapabilityId } : {}),
       }))
@@ -2229,6 +2275,7 @@ export class SandboxBrokerService implements SandboxProvider {
                 provider: route.provider,
                 endpoint: route.endpoint,
                 allowedModels: route.allowedModels ?? [],
+                ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
                 ...(route.models === undefined ? {} : { models: route.models }),
               })),
           }),
@@ -2268,6 +2315,8 @@ export class SandboxBrokerService implements SandboxProvider {
           credentialId: previous.credentialId,
           upstreamBaseUrl: previous.upstreamBaseUrl,
           ...(previous.allowedModels === undefined ? {} : { allowedModels: previous.allowedModels }),
+          ...(previous.apiProtocols === undefined ? {} : { apiProtocols: previous.apiProtocols }),
+          ...(previous.authMode === undefined ? {} : { authMode: previous.authMode }),
           ...(previous.upstreamHeaders === undefined ? {} : { upstreamHeaders: previous.upstreamHeaders }),
           ...(previous.maxRequests === undefined ? {} : { maxRequests: previous.maxRequests }),
           ...(previous.maxRequestBytes === undefined ? {} : { maxRequestBytes: previous.maxRequestBytes }),
@@ -2706,6 +2755,8 @@ export class SandboxBrokerService implements SandboxProvider {
             ...(item.capabilityId === undefined ? {} : { capabilityId: item.capabilityId }),
             ...(item.expiresAt === undefined ? {} : { expiresAt: item.expiresAt }),
             ...(route?.allowedModels === undefined ? {} : { allowedModels: route.allowedModels }),
+            ...(route?.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+            ...(route?.authMode === undefined ? {} : { authMode: route.authMode }),
             ...(route?.models === undefined ? {} : { models: route.models }),
           }
         })

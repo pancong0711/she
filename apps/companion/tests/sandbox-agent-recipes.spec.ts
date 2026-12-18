@@ -148,6 +148,23 @@ describe('sandbox agent recipes', () => {
     expect(sandboxAgentRecipeCatalog().slice(0, 4).map(item => item.id)).toEqual(['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0'])
   })
 
+  it('declares upstream protocol and route-count constraints for model-proxy recipes', () => {
+    const byId = new Map(SANDBOX_AGENT_RECIPES.map(item => [item.id, item]))
+    expect(byId.get('claude-code-acp')?.modelProxySupport).toMatchObject({
+      mode: 'managed-config',
+      protocols: ['anthropic-messages'],
+      maxRoutes: 1,
+    })
+    expect(byId.get('codex-acp')?.modelProxySupport).toMatchObject({
+      mode: 'managed-config',
+      protocols: ['openai-responses'],
+      maxRoutes: 1,
+    })
+    for (const id of ['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0', 'kimi-acp-no-subagent', 'mcode-acp', 'mcode-acp-no-subagent', 'pi']) {
+      expect(byId.get(id)?.modelProxySupport).toMatchObject({ protocols: ['openai-chat'] })
+    }
+  })
+
   it('only exposes immutable catalog data', () => {
     const catalog = sandboxAgentRecipeCatalog()
     expect(catalog).toHaveLength(14)

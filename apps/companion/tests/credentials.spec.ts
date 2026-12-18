@@ -111,6 +111,85 @@ describe('companion credential store', () => {
   })
 
 
+  it('refreshes Anthropic Messages catalogs with /v1/models, x-api-key and display_name', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-companion-creds-anthropic-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const storeRoot = join(root, 'credentials')
+    await setCredential(storeRoot, {
+      id: 'anthropic-main',
+      provider: 'anthropic',
+      secret: 'sk-ant-hidden',
+      modelRoute: {
+        baseUrl: 'https://api.anthropic.com',
+        apiProtocols: ['anthropic-messages'],
+        authMode: 'x-api-key',
+      },
+    })
+    const seen: Array<{ url?: string; xApiKey?: string; authorization?: string; anthropicVersion?: string }> = []
+    const refreshed = await refreshCredentialModels(storeRoot, 'anthropic-main', async (url, init) => {
+      const headers = init?.headers as Headers
+      seen.push({
+        url: String(url),
+        xApiKey: headers.get('x-api-key') ?? undefined,
+        authorization: headers.get('authorization') ?? undefined,
+        anthropicVersion: headers.get('anthropic-version') ?? undefined,
+      })
+      return new Response(JSON.stringify({
+        data: [{ id: 'claude-sonnet-4-5', display_name: 'Claude Sonnet 4.5', type: 'model' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    expect(seen).toEqual([{
+      url: 'https://api.anthropic.com/v1/models',
+      xApiKey: 'sk-ant-hidden',
+      authorization: undefined,
+      anthropicVersion: '2023-06-01',
+    }])
+    expect(refreshed?.modelRoute).toMatchObject({
+      apiProtocols: ['anthropic-messages'],
+      authMode: 'x-api-key',
+      models: [{ id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' }],
+    })
+    expect(JSON.stringify(refreshed)).not.toContain('sk-ant-hidden')
+
+    await setCredential(storeRoot, {
+      id: 'anthropic-v1',
+      provider: 'anthropic',
+      secret: 'sk-ant-v1',
+      modelRoute: {
+        baseUrl: 'https://gateway.example/v1',
+        apiProtocols: ['anthropic-messages'],
+        authMode: 'x-api-key',
+      },
+    })
+    const urls: string[] = []
+    await refreshCredentialModels(storeRoot, 'anthropic-v1', async (url) => {
+      urls.push(String(url))
+      return new Response(JSON.stringify({ data: [{ id: 'claude-haiku' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    expect(urls).toEqual(['https://gateway.example/v1/models'])
+  })
+
+  it('rejects invalid protocol and auth metadata before writing a credential', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-companion-creds-invalid-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const storeRoot = join(root, 'credentials')
+    await expect(setCredential(storeRoot, {
+      id: 'bad-duplicate',
+      provider: 'openai',
+      secret: 'sk-hidden',
+      modelRoute: { apiProtocols: ['openai-chat', 'openai-chat'] },
+    })).rejects.toThrow(/duplicate protocol/)
+    await expect(setCredential(storeRoot, {
+      id: 'bad-auth',
+      provider: 'anthropic',
+      secret: 'sk-hidden',
+      modelRoute: { authMode: 'basic' },
+    })).rejects.toThrow(/authMode must be one of/)
+  })
+
   it('encrypts secrets at rest when SHE_CREDENTIAL_ENCRYPTION_KEY is configured', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-companion-creds-encrypted-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))

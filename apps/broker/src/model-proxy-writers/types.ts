@@ -1,10 +1,13 @@
 /** Shared types for model-proxy agent configuration writers. */
 
+import type { ModelProxyApiProtocol } from '@she/protocol'
+
 export interface AgentModelProxyRouteInput {
   readonly id: string
   readonly provider: string
   readonly endpoint: string
   readonly allowedModels: readonly string[]
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
   readonly models?: readonly {
     readonly id: string
     readonly name?: string
@@ -40,6 +43,7 @@ export interface ResolvedAgentModelRoute {
   readonly provider: string
   readonly endpoint: string
   readonly models: readonly string[]
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
   readonly modelMetadata?: readonly {
     readonly id: string
     readonly name?: string

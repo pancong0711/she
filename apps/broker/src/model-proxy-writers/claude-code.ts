@@ -2,6 +2,7 @@
 
 import { join } from 'node:path'
 import type { SandboxModelProxyAgentConfigView } from '@she/protocol'
+import { apiProtocolsAllowRequirement } from '../model-proxy-protocol.js'
 import { readJsonConfig, writeJsonConfig } from './config-io.js'
 import { record, type JsonRecord, type ModelProxyWriterContext } from './types.js'
 
@@ -49,6 +50,14 @@ export async function configureClaudeCode(context: ModelProxyWriterContext): Pro
     }
   }
   const route = context.routes[0]!
+  if (!apiProtocolsAllowRequirement(route.apiProtocols, ['anthropic-messages'])) {
+    return {
+      status: 'failed',
+      agentKind: 'claude-code',
+      path,
+      detail: `Claude Code requires an Anthropic Messages route; route "${route.id}" declares ${(route.apiProtocols ?? []).join(', ')}; existing config was not modified`,
+    }
+  }
   const models = [...new Set(route.models)]
   const firstModel = models[0]
   if (firstModel === undefined) {

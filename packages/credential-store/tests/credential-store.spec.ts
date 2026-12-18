@@ -91,6 +91,55 @@ describe('FileCredentialStore', () => {
   })
 
 
+  it('persists apiProtocols and authMode and rejects invalid protocol metadata', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-credentials-protocol-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const store = new FileCredentialStore(root)
+    const created = await store.set({
+      id: 'anthropic-main',
+      provider: 'anthropic',
+      secret: 'sk-ant-secret',
+      modelRoute: {
+        baseUrl: 'https://api.anthropic.com',
+        apiProtocols: ['anthropic-messages'],
+        authMode: 'x-api-key',
+        models: [{ id: 'claude-sonnet', name: 'Claude Sonnet' }],
+      },
+    })
+    expect(created.modelRoute).toMatchObject({
+      baseUrl: 'https://api.anthropic.com',
+      apiProtocols: ['anthropic-messages'],
+      authMode: 'x-api-key',
+    })
+    expect((await store.get('anthropic-main'))?.modelRoute?.apiProtocols).toEqual(['anthropic-messages'])
+    expect((await store.list())[0]?.modelRoute?.authMode).toBe('x-api-key')
+
+    await expect(store.set({
+      id: 'bad-protocol',
+      provider: 'x',
+      secret: 's',
+      modelRoute: { apiProtocols: [] },
+    })).rejects.toThrow(/apiProtocols must contain/)
+    await expect(store.set({
+      id: 'duplicate-protocol',
+      provider: 'x',
+      secret: 's',
+      modelRoute: { apiProtocols: ['openai-chat', 'openai-chat'] },
+    })).rejects.toThrow(/duplicate protocol/)
+    await expect(store.set({
+      id: 'unknown-protocol',
+      provider: 'x',
+      secret: 's',
+      modelRoute: { apiProtocols: ['unknown' as never] },
+    })).rejects.toThrow(/unknown protocol/)
+    await expect(store.set({
+      id: 'bad-auth-mode',
+      provider: 'x',
+      secret: 's',
+      modelRoute: { authMode: 'basic' as never },
+    })).rejects.toThrow(/authMode must be one of/)
+  })
+
   it('encrypts secrets at rest when an encryption key is configured', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-credentials-encrypted-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))
