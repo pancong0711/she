@@ -4,7 +4,7 @@
 > Companion: `0.8.37-dev.1`
 > Core: `0.4.34-dev.1`
 > 主题：Model Access 路由协议/认证建模，以及 Claude Code / Codex 接入边界加固
-> 状态：已构建并通过发布卫生扫描；GitHub Release / Pages 发布记录见文末。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成在线 SHA-256 复核。
 
 ## 发布内容
 
@@ -155,4 +155,28 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 待上传 GitHub fixed Release `dev` assets 并推送 Pages dev 通道。
+- GitHub fixed Release `dev` assets 已上传并覆盖最新 manifests、core/companion bundle、launcher、
+  installers、`runtime-image-manifest.json`、`DEV-RELEASE-0.8.37-dev.1.md` 与 `DEV-RELEASE.md`；
+  Release 标题与正文已更新为 `SHE dev 0.8.37-dev.1`，保持 prerelease；
+- Pages dev 通道部署成功（workflow run `50301099393`，source commit `59d1785`）；
+- CI workflow run `50301099420`：success（Node 22 / Node 24）；
+- Platform Smoke workflow run `50301099356`：success（Windows / macOS）；
+- 已在线复核 Pages dev manifests 与本地产物 SHA-256 一致，并核对 GitHub Release asset digests
+  与本地 bundle / launcher / manifest / runtime manifest 完全一致；Pages dev bundle HTTP 200
+  content-length 与本地一致（companion 1910782、core 393382、launcher 36006），Pages workflow
+  的 staging 步骤已完成逐文件 SHA-256 校验：
+  - `https://pancong0711.github.io/she/dev/companion-release-manifest.json`
+  - `https://pancong0711.github.io/she/dev/core-release-manifest.json`
+  - `https://pancong0711.github.io/she/dev/she-companion-0.8.37-dev.1.tar.gz`
+  - `https://pancong0711.github.io/she/dev/she-core-0.4.34-dev.1.tar.gz`
+  - `https://pancong0711.github.io/she/dev/she-launcher.mjs`
+  - `https://github.com/pancong0711/she/releases/download/dev/companion-release-manifest.json`
+  - `https://github.com/pancong0711/she/releases/download/dev/core-release-manifest.json`
+- 线上 SHA-256：
+  - companion bundle `0dec93c0acc0baed82674d1adf0fc42c9c5985328e6a9e9778b3fe258ccfb7f4`（1910782 bytes）
+  - core bundle `587af9aedc81c4a7657eb9e8ac096ed8d8511c977f3fb7ba4134e03f6cf363d3`（393382 bytes）
+  - launcher `ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef`（36006 bytes）
+  - companion manifest `6a3aa943094eeffd7f27a081cad12dbd8938402f6b657b1091b87b097b44af39`
+  - core manifest `25650bb75ca357eb96e3706cc6783b7291f0fb2d2150b869d7c9cca130e58c96`
+  - runtime image manifest `850490ab67342b688f662f3f59a3e17f0cf2eaeb797d2942d98e1a8452924fb6`
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向最终发布验证 commit。
