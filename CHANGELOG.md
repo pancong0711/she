@@ -1,3 +1,25 @@
+## 0.8.36-dev.1 (2026-12-18)
+
+**修复 Sandbox Agent 创建缺失 local action 头，并加固 PWA 本地动作请求**
+
+### Fixed
+
+- 修复 Sandboxes 创建页在镜像构建成功后调用 `POST /broker/v1/sandboxes` 被 companion 以 `400 missing local action header` 拒绝的问题：`apps/pwa/src/api/broker.ts` 的 `createSandbox`、`pullSandboxImage`、`execSandbox` 统一改用 `localActionHeaders()`；
+- `apps/pwa/src/api/jobs.ts` 的 `startJob` 统一改用 `localActionHeaders()`，从非 loopback PWA 来源触发镜像构建/任务时也会携带 pairing token；
+- 同一修复覆盖 `codex-acp`、`claude-code-acp` 及所有通过 Sandboxes 创建页构建并创建容器的 runtime-worker recipe；检查 Claude Code 相关创建、镜像构建、镜像校验与 exec 路径后，未发现其它独立的请求头遗漏；
+- 新增 `apps/pwa/tests/local-action-headers.spec.ts` 行为回归测试，并在 `apps/pwa/tests/architecture.spec.ts` 增加 PWA mutation `fetch` 必须携带本地动作头的静态检查。
+
+### Verification
+
+```text
+pnpm build                            ✓
+pnpm typecheck                        ✓
+pnpm test                             ✓ 206 files / 1026 tests
+pnpm notices:check                    ✓
+pnpm security:check                   ✓
+build-dev-release.sh                  ✓ core smoke + companion bundle + PWA build + hygiene
+```
+
 ## 0.8.35-dev.1 (2026-12-18)
 
 **OpenAI Codex ACP 接入、Claude Code / Codex 多模型列表与 SHE 模型切换**
