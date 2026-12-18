@@ -1,3 +1,39 @@
+## 0.8.38-dev.1 (2026-12-18)
+
+**Model Access 接口类型优先交互优化**
+
+### Changed
+
+- PWA Model Access 新增 API Key 与已有 Provider Route 编辑面板将“接口类型”前置到 Base URL 预设之前，提供 `OpenAI-compatible（Chat Completions）`、`OpenAI Responses（Codex）`、`Anthropic Messages（Claude Code）` 三类入口，并对应默认协议与认证方式；
+- Base URL 预设按当前接口类型过滤，仍保留“自定义”和当前已选预设；选择预设自动同步 Base URL、接口协议、接口类型与认证头模式；
+- Provider 保持自由文本 + datalist；Base URL 为空时，填写已知 Provider 会自动匹配对应预设；已填写 Base URL 时不会覆盖用户输入；
+- 切换接口类型或手动修改协议导致当前预设不兼容时，自动切到自定义并清理与旧预设一致的 URL，避免残留错配端点；
+- 打开历史无 `apiProtocols` / `authMode` 的 Provider Route 时，从 Base URL / Provider 匹配的预设补齐缺失协议与认证模式；显式保存过的值保持优先；
+- Provider Route 编辑面板新增模型刷新策略提示：Anthropic Messages 请求 `<baseUrl>/v1/models` 并携带 `anthropic-version`；OpenAI 请求 `<baseUrl>/models`；同时包含 OpenAI 与 Anthropic 协议时明确提示当前按 OpenAI 方式探测并建议拆分为独立 Route；
+- 更新 Sandboxes 页 egress-proxy 文案，说明上游认证头由宿主按 Provider Route 认证模式注入 `Authorization: Bearer` 或 `x-api-key`。
+
+### Tests
+
+- 新增 `apps/pwa/tests/model-proxy-presets.spec.ts`：覆盖接口类型与默认认证映射、预设过滤、当前选中项保留、接口切换/协议手选联动、历史 Route 元数据补齐、显式值优先与模型刷新提示。
+
+### Compatibility
+
+- 不修改 `@she/protocol`、credential-store、broker、model-proxy 或 control-plane 数据契约；
+- 历史无 `apiProtocols` / `authMode` 的 Route、credential 与 capability 继续按旧行为运行；
+- 不新增未经验证的 OpenCode Anthropic 预设。
+
+### Verification
+
+```text
+pnpm build                            ✓
+pnpm typecheck                        ✓
+pnpm test                             ✓ 207 files / 1050 tests
+pnpm --filter @she/pwa build          ✓
+pnpm notices:check                    ✓
+pnpm security:check                   ✓
+pnpm e2e:model-proxy                  ✓
+```
+
 ## 0.8.37-dev.1 (2026-12-18)
 
 **Model Access 路由协议/认证建模，以及 Claude Code / Codex 接入边界加固**
