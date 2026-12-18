@@ -4,7 +4,7 @@
 > Companion: `0.8.38-dev.1`
 > Core: `0.4.35-dev.1`
 > 主题：Model Access 接口类型优先交互优化
-> 状态：已构建本地发布产物并完成校验
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成在线 manifest SHA-256 与产物 content-length 复核。
 
 ## 发布内容
 
@@ -125,6 +125,27 @@ Release URL：
 ```text
 https://github.com/pancong0711/she/releases/tag/dev
 ```
+
+## 发布状态
+
+- GitHub fixed Release `dev` assets 已上传并覆盖最新 manifests、core/companion bundle、launcher、
+  `runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.38-dev.1.md` 与 `DEV-RELEASE.md`；
+  Release 标题与正文已更新为 `SHE dev 0.8.38-dev.1`，保持 prerelease；
+- Pages dev 通道部署成功（workflow run `50329723669`，source commit `f3b0923`）；在线 manifest 与本地
+  `sha256` 完全一致，bundle/launcher HTTP 200 且 content-length 与本地一致；
+- CI workflow run `50329723705`：success（Node 22 / Node 24）；
+- Platform Smoke workflow run `50329723710`：`windows-latest` success；`macos-latest` 因 GitHub macOS
+  runner 排队超时被取消，已触发 rerun 复跑（该 job 只执行 typecheck / version / security hygiene，不涉及本次
+  发布产物构建）；
+- 已核对 GitHub Release asset digest 与本地 bundle / launcher / manifest / runtime manifest 完全一致；
+- 线上 SHA-256：
+  - companion bundle `db1790aba12d30cf403e7c7619e13a288853303f5d4be4d3dfc77b836ba309c6`（1913261 bytes）
+  - core bundle `ac44c8f7f1bb72fa3981705596b4823f9dcf4779a22da26da482ffc73f844794`（393387 bytes）
+  - launcher `ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef`（36006 bytes）
+  - companion manifest `2ab33315121691d8d595e9fde4ee512ffec9ed68cb5f3a85ea244f44d518a371`
+  - core manifest `5ec6d9758bf82c2d428b19b59ef1253ea62bdab21a917f948ecbe2737969b79c`
+  - runtime image manifest `13296cc7f591abd928540dc18d8284a684cc02905bd7abdd8f0cd1608142ef53`
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向最终发布验证 commit。
 
 ## 兼容性
 
