@@ -1,3 +1,33 @@
+## 0.8.37-dev.1 (2026-12-18)
+
+**Model Access 路由协议/认证建模，以及 Claude Code / Codex 接入边界加固**
+
+### Added
+
+- Provider Route 与宿主 model-proxy capability 增加 optional 的 `apiProtocols`（`openai-chat` / `openai-responses` / `anthropic-messages`）与 `authMode`（`bearer` / `x-api-key`），credential-store、companion、broker、control-plane capability view 与 assignment/rebind 全链路透传；
+- 新增集中兼容性规则：`claude-code-acp` 要求 `anthropic-messages` 且最多 1 条 Route，`codex-acp` 要求 `openai-responses` 且最多 1 条 Route，OpenAI-compatible harness 使用 `openai-chat`；历史未声明协议的 Route 继续按旧行为运行；
+- 宿主 model-proxy 支持 `x-api-key` 认证注入：按 capability 的 `authMode` 注入 `x-api-key` 或 `Authorization: Bearer`，并移除 sandbox 传出的同名占位头，真实 secret 始终留在宿主；
+- PWA Model Access 新增 Anthropic 官方 `https://api.anthropic.com` 预设（`anthropic-messages` + `x-api-key`），保留 GLM/Z.AI Anthropic 预设，OpenAI 预设同时标记 Chat 与 Responses；新增 API Key 和已有 Key 编辑均可选择协议与认证模式，选择预设自动带出 Base URL、协议和认证方式；
+- 模型刷新按协议请求 `/models` 或 `/v1/models`，Anthropic 路由携带 `anthropic-version: 2023-06-01`，解析兼容 `id` / `name` / `display_name`；上游不支持模型列表时提示手动填写模型 ID 且不破坏已有目录。
+
+### Fixed
+
+- PWA 创建与转换 sandbox 前校验 Agent recipe 的协议和 Route 数约束；Team 快捷创建过滤不兼容 Provider Route；Broker `assertModelProxySpec` 对显式协议 fail-closed；Claude Code / Codex writer 对显式协议不匹配返回 `failed` 且不写错误配置；
+- 修复 Model Access 编辑并保存 Provider Route 后，`authMode` / `apiProtocols` 未同步到已分配 capability 的链路缺口；
+- 修正 model-proxy Docker E2E 中遗留的无 route-prefix 断言以匹配多 Route sidecar endpoint。
+
+### Verification
+
+```text
+pnpm build                            ✓
+pnpm typecheck                        ✓
+pnpm test                             ✓ 206 files / 1038 tests
+pnpm --filter @she/pwa build          ✓
+pnpm notices:check                    ✓
+pnpm security:check                   ✓
+pnpm e2e:model-proxy                  ✓
+```
+
 ## 0.8.36-dev.1 (2026-12-18)
 
 **修复 Sandbox Agent 创建缺失 local action 头，并加固 PWA 本地动作请求**
