@@ -1,3 +1,37 @@
+## 0.8.35-dev.1 (2026-12-18)
+
+**OpenAI Codex ACP 接入、Claude Code / Codex 多模型列表与 SHE 模型切换**
+
+### Added
+
+- 新增 `@she/agent-codex` ACP adapter 包：`CODEX_ACP_PROFILE`、`CodexAcpBackend`、`CodexRuntimeSidecar` 与独立 `codex-acp-sidecar.mjs` entrypoint，锁定 `@agentclientprotocol/codex-acp@2.16.1` 桥接 Codex App Server；
+- 新增 `codex-acp` runtime-worker recipe、`she-codex-acp-worker:0.1.0` 镜像、`she-codex-sidecar-start` launcher、端口 `4107`、builder/asset 脚本与 runtime-worker registry 接入；
+- control-plane 新增 `CodexSandboxDriver` 并注册到 driver registry / host-mediated Team MCP kinds；PWA Team 快捷创建加入 `codex-acp`；
+- Codex model-proxy writer：写入 `~/.codex/config.toml` 的 `model_provider/model/review_model/model_catalog_json` 与 `[model_providers.she-proxy]`（`wire_api="responses"`、`env_key="SHE_MODEL_PROXY_API_KEY"`），并生成 `she-model-catalog.json` 暴露全部 allowedModels；catalog 复用官方 Codex base instructions 模板并携带 route 名称/effort；
+- Claude Code model-proxy writer 升级：`~/.claude/settings.json` 顶层写入 `model` + `availableModels` 暴露全部 allowedModels，`ANTHROPIC_BASE_URL` 归一化末尾 `/v1`，清理旧 `ANTHROPIC_MODEL` / `ANTHROPIC_DEFAULT_*_MODEL` / `ANTHROPIC_API_KEY`；
+- Claude Code ACP profile 过滤 synthetic `default`，SHE Agent 模型选择器只显示真实 Route 模型；Claude/Codex sidecar `configOptions.model` 均可列出并通过 `session/set_config_option(model)` 切换；
+- E2E mock provider 增加 Anthropic 模型校验非流式响应与 Claude/Codex 多模型配置；E2E 增加 `/v1/models` 列表断言和 prompt 指定第二模型的上游 model 断言。
+
+### Changed
+
+- Claude Code / Codex 继续使用 sandbox 外宿主 model-proxy 配置的 `baseUrl + apiKey`，不依赖各自 token plan；真实 key 仅存宿主，sandbox 只有非 secret 占位；
+- Codex `review_model` 指向 Route 首个模型，使默认 `agent` 模式的自动审批 guardian 使用外接模型，而不是内置 `gpt-5.6-luna`；
+- 保持 Claude Code / Codex 单 Provider Route 限制（多路由 fail-closed `preserved`）与上游协议要求：Claude Code 需 Anthropic Messages，Codex 需 OpenAI Responses；
+- 未改动 OpenCode / dsh / Kimi / MCode / Qwen 既有模型行为；同步更新 recipe、runtime/sandbox 文档、PWA 文案与 `THIRD_PARTY_NOTICES.md`。
+
+### Verification
+
+```text
+pnpm build                            ✓
+pnpm typecheck                        ✓
+pnpm test                             ✓ 205 files / 1023 tests
+pnpm notices:check                    ✓
+pnpm security:check                   ✓
+real writer + real adapter probe      ✓ Claude & Codex model list + switch
+Docker E2E 9-runtime matrix           ✓ opencode/qwen-code-0/dsh/dsh-acp-minimal/kimi/mcode/mcode-no-subagent/claude-code/codex
+Claude/Codex Docker model switch      ✓ modelSwitch.models=acp/mock-model,acp/mock-model-2; switchedTo=mock-model-2
+```
+
 ## 0.8.34-dev.1 (2026-12-17)
 
 **Claude Code ACP 接入、GLM Anthropic Messages 支持与 Agent displayName 展示收口**
