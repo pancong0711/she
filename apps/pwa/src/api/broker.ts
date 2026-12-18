@@ -53,7 +53,7 @@ export async function loadSandboxes(signal?: AbortSignal): Promise<SandboxResult
 export async function createSandbox(spec: SandboxSpec): Promise<SandboxView> {
   const response = await fetch(`${apiBase()}${brokerBase()}/v1/sandboxes`, {
     method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    headers: localActionHeaders(),
     body: JSON.stringify(spec),
   })
   const payload = await response.json() as { ok: boolean; value?: SandboxView; error?: { message?: string } }
@@ -151,7 +151,7 @@ export async function pullSandboxImage(
 ): Promise<void> {
   const response = await fetch(`${apiBase()}${brokerBase()}/v1/images/pull`, {
     method: 'POST',
-    headers: { accept: 'application/x-ndjson', 'content-type': 'application/json' },
+    headers: { ...localActionHeaders(), accept: 'application/x-ndjson' },
     body: JSON.stringify({ image }),
     cache: 'no-store',
     ...(signal === undefined ? {} : { signal }),
@@ -190,7 +190,7 @@ export async function pullSandboxImage(
 export async function execSandbox(name: string, request: SandboxExecRequest): Promise<SandboxExecResult> {
   const response = await fetch(`${apiBase()}${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/exec`, {
     method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    headers: localActionHeaders(),
     body: JSON.stringify(request),
   })
   const payload = await response.json() as { ok: boolean; value?: SandboxExecResult; error?: { message?: string } }

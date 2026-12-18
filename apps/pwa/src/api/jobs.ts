@@ -31,11 +31,7 @@ export type JobEvent =
 export async function startJob(kind: string, options: Readonly<Record<string, unknown>> = {}): Promise<JobSummary> {
   const response = await fetch(`${apiBase()}/api/jobs`, {
     method: 'POST',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-      'x-she-local-action': '1',
-    },
+    headers: localActionHeaders(),
     body: JSON.stringify({ kind, ...options }),
   })
   const payload = await response.json() as { ok: boolean; value?: JobSummary; error?: { message?: string } }

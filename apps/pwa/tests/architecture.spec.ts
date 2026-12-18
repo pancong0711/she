@@ -105,6 +105,51 @@ describe('architecture boundaries', () => {
     expect(violations).toEqual([])
   })
 
+
+  it('requires local action headers on every PWA mutation fetch call', async () => {
+    const violations: string[] = []
+    for (const path of await sourceFiles(join(ROOT, 'apps/pwa/src'))) {
+      const text = await readFile(path, 'utf8')
+      let searchFrom = 0
+      while (true) {
+        const start = text.indexOf('fetch(', searchFrom)
+        if (start < 0) break
+        let depth = 0
+        let quote: string | undefined
+        let escaped = false
+        let end = start
+        for (let index = text.indexOf('(', start); index < text.length; index += 1) {
+          const char = text[index]
+          if (quote !== undefined) {
+            if (escaped) escaped = false
+            else if (char === '\\') escaped = true
+            else if (char === quote) quote = undefined
+            continue
+          }
+          if (char === "'" || char === '"' || char === '`') {
+            quote = char
+            continue
+          }
+          if (char === '(') depth += 1
+          else if (char === ')') {
+            depth -= 1
+            if (depth === 0) {
+              end = index
+              break
+            }
+          }
+        }
+        const call = text.slice(start, end + 1)
+        if (/method:\s*['"](?:POST|PUT|PATCH|DELETE)['"]/i.test(call) && !call.includes('localActionHeaders(')) {
+          const line = text.slice(0, start).split('\n').length
+          violations.push(`${relative(ROOT, path)}:${String(line)}`)
+        }
+        searchFrom = end + 1
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
   it('keeps SQLite repositories independent of the store composition root', async () => {
     const violations: string[] = []
     for (const path of await sourceFiles(join(ROOT, 'packages/store-sqlite/src/repositories'))) {
