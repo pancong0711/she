@@ -44,10 +44,12 @@ describe('team agent helpers', () => {
       recipe('dsh-acp-minimal'),
       recipe('hermes'),
       recipe('kimi-acp-no-subagent'),
+      recipe('codex-acp'),
     ]
     expect(curatedTeamAgentRecipes(catalog).map(item => item.id)).toEqual([
       'dsh-acp-minimal',
       'kimi-acp-no-subagent',
+      'codex-acp',
       'opencode',
     ])
   })

@@ -78,6 +78,9 @@
     },
     {
       "path": "packages/adapters/agent-claude-code"
+    },
+    {
+      "path": "packages/adapters/agent-codex"
     }
   ]
 }

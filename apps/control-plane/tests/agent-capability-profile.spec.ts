@@ -68,9 +68,9 @@ describe('agent capability profile', () => {
     expect(profile.canCoordinate).toBe(false)
   })
 
-  it('treats Kimi, MCode and Claude Code sidecars as host-mediated Team MCP capable', () => {
-    for (const kind of ['kimi', 'mcode', 'claude-code']) {
-      const port = kind === 'kimi' ? 4104 : kind === 'mcode' ? 4105 : 4106
+  it('treats Kimi, MCode, Claude Code and Codex sidecars as host-mediated Team MCP capable', () => {
+    for (const kind of ['kimi', 'mcode', 'claude-code', 'codex']) {
+      const port = kind === 'kimi' ? 4104 : kind === 'mcode' ? 4105 : kind === 'claude-code' ? 4106 : 4107
       const host = {
         name: `sbx-${kind}`,
         agentRuntime: {

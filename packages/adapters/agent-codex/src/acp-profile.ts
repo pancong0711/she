@@ -1,0 +1,25 @@
+/** OpenAI Codex ACP harness profile (codex-acp adapter differences only). */
+
+import type { AcpHarnessProfile } from '@she/agent-runtime'
+
+export const CODEX_ACP_PROFILE: AcpHarnessProfile = {
+  adapterId: 'codex',
+  displayName: 'OpenAI Codex (ACP)',
+  defaultBinary: 'codex-acp',
+  defaultArgs: [],
+  stopReasonLabel: 'Codex',
+  defaults: {
+    controlTimeoutMs: 60_000,
+    promptTimeoutMs: 30 * 60_000,
+    closeTimeoutMs: 5_000,
+    maxConcurrentPrompts: 2,
+  },
+  session: {
+    resumeMethod: 'session/resume',
+    closeOnDispose: true,
+    closeCatalogSession: true,
+    // Codex exposes official ACP configOptions/modes; SHE does not invent an
+    // agentPreset or worker no-subagent policy for this harness.
+  },
+  sensitiveEnvKeys: ['SHE_MODEL_PROXY_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY'],
+}

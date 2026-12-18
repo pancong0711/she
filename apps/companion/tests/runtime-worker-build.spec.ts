@@ -93,6 +93,19 @@ describe('standalone runtime-worker build helper', () => {
     expect(launcher).toContain('exec node /opt/she/claude-code/claude-code-sidecar.mjs')
   })
 
+  it('builds the OpenAI Codex ACP runtime-worker context with its dedicated launcher', async () => {
+    const dir = await createContext('codex-acp', '2.16.1')
+    const dockerfile = await readFile(join(dir, 'Dockerfile'), 'utf8')
+    const launcher = await readFile(join(dir, 'she-codex-sidecar-start'), 'utf8')
+    expect(dockerfile).toContain('COPY codex-acp-sidecar.mjs /opt/she/codex-acp/codex-acp-sidecar.mjs')
+    expect(dockerfile).toContain('ENV SHE_CODEX_VERSION=2.16.1')
+    expect(dockerfile).toContain('ENV SHE_CODEX_SIDECAR_PORT=4107')
+    expect(dockerfile).toContain('ENV SHE_CODEX_MAX_CONCURRENT_PROMPTS=2')
+    expect(dockerfile).toContain('ENV NO_BROWSER=1')
+    expect(launcher).toContain('NO_BROWSER')
+    expect(launcher).toContain('exec node /opt/she/codex-acp/codex-acp-sidecar.mjs')
+  })
+
   it('rejects non runtime-worker recipes and supports registry override', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-opencode-test-worker.'))
     cleanup.push(dir)

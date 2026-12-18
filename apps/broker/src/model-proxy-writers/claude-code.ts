@@ -9,12 +9,23 @@ const MANAGED_ENV_KEYS = [
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_MODEL',
   'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   'ANTHROPIC_DEFAULT_SONNET_MODEL',
   'ANTHROPIC_DEFAULT_OPUS_MODEL',
   'ANTHROPIC_DEFAULT_FABLE_MODEL',
   'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
 ] as const
+
+/**
+ * Claude Code's Anthropic SDK appends `/v1/messages` to ANTHROPIC_BASE_URL.
+ * SHE route endpoints may end in `/v1` when the upstream base URL is root or
+ * includes `/v1`; strip that one trailing segment so Claude does not call
+ * `/v1/v1/messages`. A provider path such as `/api/anthropic` is preserved.
+ */
+function claudeAnthropicBaseUrl(endpoint: string): string {
+  return endpoint.replace(/\/+$/, '').replace(/\/v1$/, '')
+}
 
 export async function configureClaudeCode(context: ModelProxyWriterContext): Promise<SandboxModelProxyAgentConfigView> {
   const path = join(context.input.homeRoot, '.claude', 'settings.json')
@@ -38,25 +49,35 @@ export async function configureClaudeCode(context: ModelProxyWriterContext): Pro
     }
   }
   const route = context.routes[0]!
-  const model = route.models[0]!
+  const models = [...new Set(route.models)]
+  const firstModel = models[0]
+  if (firstModel === undefined) {
+    return {
+      status: 'preserved',
+      agentKind: 'claude-code',
+      path,
+      detail: 'Claude Code model-proxy route has no allowed model; existing config was not modified',
+    }
+  }
   const existingEnv = record(current.value?.env)
   const nextEnv: JsonRecord = { ...existingEnv }
   for (const key of MANAGED_ENV_KEYS) delete nextEnv[key]
-  nextEnv.ANTHROPIC_BASE_URL = route.endpoint
+  nextEnv.ANTHROPIC_BASE_URL = claudeAnthropicBaseUrl(route.endpoint)
   nextEnv.ANTHROPIC_AUTH_TOKEN = 'she-sidecar-managed'
-  nextEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL = model
-  nextEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = model
-  nextEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = model
-  nextEnv.ANTHROPIC_DEFAULT_FABLE_MODEL = model
   nextEnv.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
-  const next: JsonRecord = { ...current.value, env: nextEnv }
+  const next: JsonRecord = {
+    ...current.value,
+    model: firstModel,
+    availableModels: models,
+    env: nextEnv,
+  }
   await writeJsonConfig(path, next)
   return {
     status: current.exists ? 'merged' : 'configured',
     agentKind: 'claude-code',
     path,
     detail: current.exists
-      ? `Anthropic Messages model-proxy env merged for ${route.providerKey}; other Claude Code settings preserved`
-      : `generated Claude Code settings.json env for ${route.providerKey}`,
+      ? `Anthropic Messages model-proxy env and ${String(models.length)} selectable model(s) merged for ${route.providerKey}; other Claude Code settings preserved`
+      : `generated Claude Code settings.json env and ${String(models.length)} selectable model(s) for ${route.providerKey}`,
   }
 }

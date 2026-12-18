@@ -11,6 +11,7 @@ export const TEAM_AGENT_RECIPE_IDS = [
   'mcode-acp',
   'mcode-acp-no-subagent',
   'claude-code-acp',
+  'codex-acp',
   'qwen-code-0',
   'opencode',
 ] as const

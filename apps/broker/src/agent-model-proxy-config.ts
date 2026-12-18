@@ -15,6 +15,7 @@ import { configureMcode } from './model-proxy-writers/mcode.js'
 import { configurePi } from './model-proxy-writers/pi.js'
 import { configureDsh } from './model-proxy-writers/dsh.js'
 import { configureClaudeCode } from './model-proxy-writers/claude-code.js'
+import { configureCodex } from './model-proxy-writers/codex.js'
 
 export type { AgentModelProxyConfigInput, AgentModelProxyRouteInput }
 
@@ -48,7 +49,9 @@ function normalizeAgentKind(agentKind: string): string {
           ? 'zcode'
           : agentKind === 'claude' || agentKind === 'claude-code' || agentKind === 'claude-code-acp' || agentKind === 'claude-agent-acp'
             ? 'claude-code'
-            : agentKind
+            : agentKind === 'codex' || agentKind === 'codex-acp' || agentKind === 'openai-codex' || agentKind === 'codex-cli'
+              ? 'codex'
+              : agentKind
 }
 
 /** Writes a provider config when SHE knows the agent's native config format. */
@@ -77,6 +80,7 @@ export async function configureAgentForModelProxy(input: AgentModelProxyConfigIn
     if (normalized === 'pi') return await configurePi(context)
     if (normalized === 'dsh') return await configureDsh(context)
     if (normalized === 'claude-code') return await configureClaudeCode(context)
+    if (normalized === 'codex') return await configureCodex(context)
     if (normalized === 'hermes') {
       return {
         status: 'unsupported', agentKind: normalized,

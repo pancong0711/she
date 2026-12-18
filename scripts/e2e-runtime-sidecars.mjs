@@ -145,14 +145,14 @@ function mockProviderScript() {
     "  }",
     "  let payload = {}",
     "  try { payload = JSON.parse(body) } catch {}",
-    "  const messages = Array.isArray(payload.messages) ? payload.messages : []",
+    "  const messages = Array.isArray(payload.messages) ? payload.messages : Array.isArray(payload.input) ? payload.input : []",
     "  const serializedMessages = JSON.stringify(messages)",
     "  const promptText = message => {",
     "    const content = message?.content",
     "    const raw = typeof content === 'string'",
     "      ? content",
     "      : Array.isArray(content)",
-    "        ? content.map(part => part?.type === 'text' && typeof part.text === 'string' ? part.text : '').join('\\n')",
+    "        ? content.map(part => (part?.type === 'text' || part?.type === 'input_text' || part?.type === 'output_text') && typeof part.text === 'string' ? part.text : '').join('\\n')",
     "        : ''",
     "    return raw.replace(/<system-reminder>[\\s\\S]*?<\\/system-reminder>/g, '').trim()",
     "  }",
@@ -161,8 +161,16 @@ function mockProviderScript() {
     "  const toolProbe = serializedPrompt.includes('[SHE_E2E_TOOL_PROBE]')",
     "  const slowProbe = serializedPrompt.includes('[SHE_E2E_SLOW_PROBE]')",
     "  const concurrencyProbe = serializedPrompt.includes('[SHE_E2E_CONCURRENCY_PROBE]')",
-    "  const sawToolResult = messages.some(message => message?.role === 'tool')",
-    "  const toolNames = Array.isArray(payload.tools) ? payload.tools.map(tool => tool?.function?.name ?? tool?.name).filter(Boolean) : []",
+    "  const sawToolResult = messages.some(message => message?.role === 'tool' || message?.type === 'function_call_output')",
+    "  const responseTools = Array.isArray(payload.tools) ? payload.tools : []",
+    "  const toolNames = responseTools.flatMap(tool => {",
+    "    if (typeof tool?.function?.name === 'string') return [tool.function.name]",
+    "    if (typeof tool?.name !== 'string') return []",
+    "    const nested = Array.isArray(tool.tools)",
+    "      ? tool.tools.map(item => typeof item?.name === 'string' ? tool.name + '__' + item.name : null).filter(Boolean)",
+    "      : []",
+    "    return nested.length > 0 ? [tool.name, ...nested] : [tool.name]",
+    "  })",
     "  const isAnthropicRequest = typeof request.url === 'string' && request.url.includes('/v1/messages')",
     "  const anthropicToolResultCount = messages.reduce((count, message) => count + (message?.role === 'user' && Array.isArray(message.content) ? message.content.filter(part => part?.type === 'tool_result').length : 0), 0)",
     "  const teamToolName = toolNames.find(name => String(name).includes('team_context'))",
@@ -171,7 +179,10 @@ function mockProviderScript() {
     "  const runCodeName = toolNames.find(name => name === 'run_code')",
     "  const ptcTeamToolName = /(mcp__she_team__team_context)/.exec(serializedMessages)?.[1]",
     "  const classifierToolName = toolNames.find(name => name === 'respond_in_schema')",
-    "  const toolResults = messages.filter(message => message?.role === 'tool').length",
+    "  const toolResults = messages.filter(message => message?.role === 'tool' || message?.type === 'function_call_output').length",
+    "  const isResponsesRequest = typeof request.url === 'string' && request.url.includes('/responses')",
+    "  const responseMcpNamespace = responseTools.find(tool => tool?.type === 'namespace' && Array.isArray(tool.tools) && tool.tools.some(item => String(item?.name ?? '').includes('team_context')))",
+    "  const responseMcpTool = responseMcpNamespace?.tools?.find(item => String(item?.name ?? '').includes('team_context'))",
     "  appendFileSync('/tmp/she-e2e-mock-requests.jsonl', JSON.stringify({ model: payload.model, stream: payload.stream, url: request.url, toolProbe, sawToolResult, toolNames, toolResults, anthropicToolResultCount, tools: payload.tools, messages }) + '\\n')",
     "  if (isAnthropicRequest) {",
     "    if (typeof request.url === 'string' && request.url.includes('/v1/messages/count_tokens')) {",
@@ -184,13 +195,18 @@ function mockProviderScript() {
     "      if (concurrencyProbe) await new Promise(resolve => setTimeout(resolve, 2000))",
     "    }",
     "    if (response.destroyed) return",
+    "    const anthropicModel = typeof payload.model === 'string' ? payload.model : 'mock-model'",
+    "    if (payload.stream !== true) {",
+    "      response.writeHead(200, { 'content-type': 'application/json' })",
+    "      response.end(JSON.stringify({ id: 'msg_she_e2e', type: 'message', role: 'assistant', model: anthropicModel, content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } }))",
+    "      return",
+    "    }",
     "    let anthropicToolName",
     "    if (toolProbe && anthropicToolResultCount === 0 && toolNames.includes('ToolSearch')) {",
     "      anthropicToolName = 'ToolSearch'",
     "    } else if (toolProbe && anthropicToolResultCount === 1) {",
     "      anthropicToolName = toolNames.find(name => String(name).includes('team_context'))",
     "    }",
-    "    const anthropicModel = typeof payload.model === 'string' ? payload.model : 'mock-model'",
     "    const anthropicWrite = (event, data) => response.write('event: ' + event + '\\ndata: ' + JSON.stringify(data) + '\\n\\n')",
     "    response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })",
     "    anthropicWrite('message_start', { type: 'message_start', message: { id: 'msg_she_e2e', type: 'message', role: 'assistant', model: anthropicModel, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 } } })",
@@ -207,6 +223,41 @@ function mockProviderScript() {
     "      anthropicWrite('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } })",
     "    }",
     "    anthropicWrite('message_stop', { type: 'message_stop' })",
+    "    response.end()",
+    "    return",
+    "  }",
+    "  if (isResponsesRequest) {",
+    "    if (toolNames.length > 0) {",
+    "      if (slowProbe) await new Promise(resolve => setTimeout(resolve, 5000))",
+    "      if (concurrencyProbe) await new Promise(resolve => setTimeout(resolve, 2000))",
+    "    }",
+    "    if (response.destroyed) return",
+    "    const callMcpTool = toolProbe && !sawToolResult && responseMcpNamespace !== undefined && responseMcpTool !== undefined",
+    "    const responseModel = typeof payload.model === 'string' ? payload.model : 'mock-model'",
+    "    const writeResponseEvent = (event, data) => response.write('event: ' + event + '\\ndata: ' + JSON.stringify(data) + '\\n\\n')",
+    "    response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })",
+    "    const responseBase = { id: 'resp_she_e2e', object: 'response', created_at: Math.floor(Date.now() / 1000), status: 'in_progress', model: responseModel, output: [] }",
+    "    writeResponseEvent('response.created', { type: 'response.created', response: responseBase })",
+    "    let doneItem",
+    "    if (callMcpTool) {",
+    "      const item = { id: 'fc_she_e2e', type: 'function_call', status: 'in_progress', call_id: 'call_she_tool', namespace: responseMcpNamespace.name, name: responseMcpTool.name, arguments: '' }",
+    "      writeResponseEvent('response.output_item.added', { type: 'response.output_item.added', output_index: 0, item })",
+    "      writeResponseEvent('response.function_call_arguments.delta', { type: 'response.function_call_arguments.delta', item_id: item.id, output_index: 0, delta: '{}' })",
+    "      writeResponseEvent('response.function_call_arguments.done', { type: 'response.function_call_arguments.done', item_id: item.id, output_index: 0, arguments: '{}' })",
+    "      doneItem = { ...item, status: 'completed', arguments: '{}' }",
+    "      writeResponseEvent('response.output_item.done', { type: 'response.output_item.done', output_index: 0, item: doneItem })",
+    "    } else {",
+    "      const text = toolProbe && responseMcpNamespace === undefined ? 'missing team_context bridge' : 'ok'",
+    "      const item = { id: 'msg_she_e2e', type: 'message', status: 'in_progress', role: 'assistant', content: [] }",
+    "      writeResponseEvent('response.output_item.added', { type: 'response.output_item.added', output_index: 0, item })",
+    "      writeResponseEvent('response.content_part.added', { type: 'response.content_part.added', item_id: item.id, output_index: 0, content_index: 0, part: { type: 'output_text', text: '', annotations: [] } })",
+    "      writeResponseEvent('response.output_text.delta', { type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: text })",
+    "      writeResponseEvent('response.output_text.done', { type: 'response.output_text.done', item_id: item.id, output_index: 0, content_index: 0, text })",
+    "      writeResponseEvent('response.content_part.done', { type: 'response.content_part.done', item_id: item.id, output_index: 0, content_index: 0, part: { type: 'output_text', text, annotations: [] } })",
+    "      doneItem = { id: item.id, type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text, annotations: [] }] }",
+    "      writeResponseEvent('response.output_item.done', { type: 'response.output_item.done', output_index: 0, item: doneItem })",
+    "    }",
+    "    writeResponseEvent('response.completed', { type: 'response.completed', response: { ...responseBase, status: 'completed', output: [doneItem], usage: { input_tokens: 10, output_tokens: 1, total_tokens: 11 } } })",
     "    response.end()",
     "    return",
     "  }",
@@ -280,7 +331,7 @@ function mockProviderScript() {
 
 async function configureMockAgent(name, kind) {
   const runtimeToken = `SHE_MODEL_PROXY_API_KEY=she-e2e`
-  await docker(['exec', name, 'sh', '-lc', `mkdir -p /home/agent/.qwen /home/agent/.config/opencode /home/agent/.dsh/profiles/acp /home/agent/.kimi-code /home/agent/.minimax /home/agent/.claude
+  await docker(['exec', name, 'sh', '-lc', `mkdir -p /home/agent/.qwen /home/agent/.config/opencode /home/agent/.dsh/profiles/acp /home/agent/.kimi-code /home/agent/.minimax /home/agent/.claude /home/agent/.codex
 cat > /tmp/she-e2e-mock-provider.mjs <<'JS'
 ${mockProviderScript()}
 JS
@@ -376,25 +427,125 @@ YAML
   } else if (kind === 'claude') {
     await docker(['exec', name, 'sh', '-lc', `cat > /home/agent/.claude/settings.json <<'JSON'
 {
+  "model": "mock-model",
+  "availableModels": ["mock-model", "mock-model-2"],
   "env": {
     "ANTHROPIC_BASE_URL": "http://127.0.0.1:9999",
     "ANTHROPIC_AUTH_TOKEN": "she-e2e",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "mock-model",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "mock-model",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "mock-model",
-    "ANTHROPIC_DEFAULT_FABLE_MODEL": "mock-model",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "DISABLE_AUTOUPDATER": "1"
   }
 }
 JSON
 `])
+  } else if (kind === 'codex') {
+    await docker(['exec', name, 'sh', '-lc', `cat > /home/agent/.codex/she-model-catalog.json <<'JSON'
+{
+  "models": [
+    {
+      "slug": "mock-model",
+      "display_name": "Mock Model",
+      "description": "SHE E2E model",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 1,
+      "base_instructions": "You are a helpful coding assistant.",
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [{"effort": "low", "description": ""}, {"effort": "medium", "description": ""}, {"effort": "high", "description": ""}],
+      "shell_type": "unified_exec",
+      "additional_speed_tiers": [],
+      "service_tiers": [],
+      "availability_nux": null,
+      "upgrade": null,
+      "model_messages": null,
+      "include_skills_usage_instructions": false,
+      "include_plugin_usage_instructions": false,
+      "include_apps_usage_instructions": false,
+      "default_reasoning_summary": "auto",
+      "support_verbosity": false,
+      "default_verbosity": null,
+      "apply_patch_tool_type": null,
+      "web_search_tool_type": "text",
+      "truncation_policy": {"mode": "bytes", "limit": 10000},
+      "supports_image_detail_original": false,
+      "context_window": 128000,
+      "max_context_window": 128000,
+      "comp_hash": null,
+      "effective_context_window_percent": 95,
+      "experimental_supported_tools": [],
+      "input_modalities": ["text", "image"],
+      "supports_search_tool": false,
+      "supports_experimental_context": false,
+      "use_responses_lite": false,
+      "supports_reasoning_effort_updates": true,
+      "node_repl_auto_review_required": false,
+      "node_repl_disabled": false
+    },
+    {
+      "slug": "mock-model-2",
+      "display_name": "Mock Model 2",
+      "description": "SHE E2E model",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 2,
+      "base_instructions": "You are a helpful coding assistant.",
+      "default_reasoning_level": null,
+      "supported_reasoning_levels": [],
+      "shell_type": "unified_exec",
+      "additional_speed_tiers": [],
+      "service_tiers": [],
+      "availability_nux": null,
+      "upgrade": null,
+      "model_messages": null,
+      "include_skills_usage_instructions": false,
+      "include_plugin_usage_instructions": false,
+      "include_apps_usage_instructions": false,
+      "default_reasoning_summary": "auto",
+      "support_verbosity": false,
+      "default_verbosity": null,
+      "apply_patch_tool_type": null,
+      "web_search_tool_type": "text",
+      "truncation_policy": {"mode": "bytes", "limit": 10000},
+      "supports_image_detail_original": false,
+      "context_window": 128000,
+      "max_context_window": 128000,
+      "comp_hash": null,
+      "effective_context_window_percent": 95,
+      "experimental_supported_tools": [],
+      "input_modalities": ["text", "image"],
+      "supports_search_tool": false,
+      "supports_experimental_context": false,
+      "use_responses_lite": false,
+      "supports_reasoning_effort_updates": false,
+      "node_repl_auto_review_required": false,
+      "node_repl_disabled": false
+    }
+  ]
+}
+JSON
+cat > /home/agent/.codex/config.toml <<'TOML'
+model_provider = "she-proxy"
+model = "mock-model"
+model_catalog_json = "/home/agent/.codex/she-model-catalog.json"
+review_model = "mock-model"
+
+[model_providers.she-proxy]
+name = "SHE Test Provider"
+base_url = "http://127.0.0.1:9999/v1"
+env_key = "SHE_MODEL_PROXY_API_KEY"
+wire_api = "responses"
+
+[analytics]
+enabled = false
+TOML
+`])
   }
   return runtimeToken
 }
 
 async function startMockRuntime(name, runtime, runtimeToken) {
-  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export ${runtimeToken}; exec ${runtime.command.join(' ')} >> /tmp/she-sidecar.log 2>&1`])
+  const extraEnv = runtime.mockKind === 'codex' ? ' export INITIAL_AGENT_MODE=agent-full-access;' : ''
+  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export ${runtimeToken};${extraEnv} exec ${runtime.command.join(' ')} >> /tmp/she-sidecar.log 2>&1`])
 }
 
 async function mockNativeToolsFor(name, marker) {
@@ -408,6 +559,41 @@ async function mockNativeToolsFor(name, marker) {
     && item !== 'list_mcp_resource_templates'
     && item !== 'list_mcp_resources'
     && item !== 'read_mcp_resource')
+}
+
+async function mockModelRequestFor(name, marker, expectedModel) {
+  const raw = (await docker(['exec', name, 'sh', '-lc', 'cat /tmp/she-e2e-mock-requests.jsonl'], 30_000)).stdout
+  const requests = raw.split('\n').map(line => line.trim()).filter(line => line !== '').map(line => JSON.parse(line))
+  const match = requests.find(item => item.model === expectedModel && JSON.stringify(item.messages ?? []).includes(marker))
+  if (match === undefined) {
+    const observed = requests.filter(item => JSON.stringify(item.messages ?? []).includes(marker)).map(item => item.model)
+    throw new Error(`mock provider saw no ${expectedModel} request for model switch marker: ${JSON.stringify(observed)}`)
+  }
+  return String(match.model)
+}
+
+async function runModelListSwitchProbe(name, baseUrl, sessionId, runtime) {
+  const models = await jsonRequest(`${baseUrl}/v1/models`, { method: 'GET' })
+  const ids = Array.isArray(models) ? models.map(model => `${String(model.providerId)}/${String(model.modelId)}`) : []
+  for (const expected of ['acp/mock-model', 'acp/mock-model-2']) {
+    if (!ids.includes(expected)) throw new Error(`${runtime.id} model listing is missing ${expected}: ${JSON.stringify(ids)}`)
+  }
+  const marker = `SHE_E2E_MODEL_SWITCH_${randomUUID()}`
+  const lines = await ndjsonRequest(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/prompt`, {
+    promptId: `${runtime.id}-model-switch-prompt`,
+    text: `Reply with OK. ${marker}`,
+    model: { providerId: 'acp', modelId: 'mock-model-2' },
+  })
+  const events = lines.flatMap(line => line.type === 'event' ? [line.event] : [])
+  const error = events.find(event => event.kind === 'error')
+  if (error !== undefined) throw new Error(`${runtime.id} model switch prompt returned an error: ${JSON.stringify(error)}`)
+  const terminal = events.find(event => event.kind === 'turn-end')
+  if (terminal?.reason !== 'completed') throw new Error(`${runtime.id} model switch prompt did not complete: ${JSON.stringify(terminal)}`)
+  if (!events.some(event => event.kind === 'text-delta' && typeof event.text === 'string' && event.text.trim() !== '')) {
+    throw new Error(`${runtime.id} model switch prompt completed without agent text: ${JSON.stringify(events)}`)
+  }
+  const upstreamModel = await mockModelRequestFor(name, marker, 'mock-model-2')
+  return { models: ids, switchedTo: upstreamModel }
 }
 
 function assertNativeToolSchema(tools, expected, label) {
@@ -720,7 +906,8 @@ async function restartRuntimeSidecar(name, runtime) {
       return undefined
     }
   }, `${runtime.id} sidecar shutdown`, 80)
-  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export SHE_MODEL_PROXY_API_KEY=she-e2e; exec ${runtime.sidecarCommand} >> /tmp/she-sidecar.log 2>&1`])
+  const extraEnv = runtime.mockKind === 'codex' ? 'export INITIAL_AGENT_MODE=agent-full-access; ' : ''
+  await docker(['exec', '-d', name, 'sh', '-lc', `export HOME=/home/agent; export SHE_MODEL_PROXY_API_KEY=she-e2e; ${extraEnv}exec ${runtime.sidecarCommand} >> /tmp/she-sidecar.log 2>&1`])
 }
 
 async function exercise(runtime) {
@@ -763,6 +950,7 @@ async function exercise(runtime) {
     let prompted = false
     let concurrency
     let nativeTools
+    let modelSwitch
     if (promptProbe) {
       const lines = await ndjsonRequest(
         `${baseUrl}/v1/sessions/${encodeURIComponent(session.sessionId)}/prompt`,
@@ -785,10 +973,13 @@ async function exercise(runtime) {
         nativeTools = await mockNativeToolsFor(name, NATIVE_TOOL_SCHEMA_MARKER)
         assertNativeToolSchema(nativeTools, runtime.nativeToolSchema, runtime.id)
       }
+      if (useMock && (runtime.mockKind === 'claude' || runtime.mockKind === 'codex')) {
+        modelSwitch = await runModelListSwitchProbe(name, baseUrl, session.sessionId, runtime)
+      }
       if (runtime.skipTeamToolProbe !== true) await runTeamToolProbe(baseUrl, session.sessionId, 'pre-restart')
       await runCancelProbe(baseUrl, session.sessionId)
       prompted = true
-      if (concurrencyProbeEnabled && runtime.skipConcurrencyProbe !== true && (runtime.id === 'qwen-code-0' || runtime.mockKind === 'kimi' || runtime.mockKind === 'mcode' || runtime.mockKind === 'claude')) {
+      if (concurrencyProbeEnabled && runtime.skipConcurrencyProbe !== true && (runtime.id === 'qwen-code-0' || runtime.mockKind === 'kimi' || runtime.mockKind === 'mcode' || runtime.mockKind === 'claude' || runtime.mockKind === 'codex')) {
         concurrency = await runConcurrencyProbe(baseUrl, runtime.id)
       }
     }
@@ -861,6 +1052,7 @@ async function exercise(runtime) {
       teamToolBridgedAfterRestart,
       ...(concurrency === undefined ? {} : { concurrency }),
       ...(nativeTools === undefined ? {} : { nativeTools }),
+      ...(modelSwitch === undefined ? {} : { modelSwitch }),
       ...(dshModes === undefined ? {} : { dshModes }),
     }
   } catch (error) {

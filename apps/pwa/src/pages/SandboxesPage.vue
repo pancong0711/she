@@ -1281,7 +1281,7 @@ onBeforeUnmount(() => {
                 <label>Max requests（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxRequests" type="number" min="0" /></label>
                 <label>Max total tokens（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxTotalTokens" type="number" min="0" /></label>
                 <label>Max estimated cost USD（0 = 不限制）<input v-model.number="sandboxDraft.modelProxyMaxEstimatedCostUsd" type="number" min="0" step="0.01" /></label>
-                <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为 OpenCode/Qwen 写入非 secret provider 配置</label>
+                <label class="check-row wide-label"><input v-model="sandboxDraft.modelProxyAutoConfigureAgent" type="checkbox" /> 自动为受管 Agent 写入非 secret provider 配置</label>
                 <label v-if="selectedSandboxAgentRecipe && sandboxDraft.networkMode === 'model-proxy' && selectedSandboxAgentRecipe.imageBuildMode !== 'runtime-worker'" class="check-row wide-label"><input v-model="sandboxDraft.agentPreinstalled" type="checkbox" /> 镜像已预装该 Agent（model-proxy 下跳过容器内 npm 安装）</label>
                 <p v-else-if="selectedSandboxAgentRecipe?.imageBuildMode === 'runtime-worker'" class="muted small-note wide-label">
                   runtime-worker recipe 固定使用预装镜像模式，不会在容器内执行 npm install。

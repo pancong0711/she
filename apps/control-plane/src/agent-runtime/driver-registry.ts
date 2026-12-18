@@ -2,6 +2,7 @@
 
 import type { SandboxAgentRuntimeDriver } from './driver.js'
 import { ClaudeCodeSandboxDriver } from './claude-code-driver.js'
+import { CodexSandboxDriver } from './codex-driver.js'
 import { DshSandboxDriver } from './dsh-driver.js'
 import { KimiSandboxDriver } from './kimi-driver.js'
 import { McodeSandboxDriver } from './mcode-driver.js'
@@ -17,6 +18,7 @@ export const HOST_MEDIATED_TEAM_TOOL_KINDS: ReadonlySet<string> = new Set([
   'kimi',
   'mcode',
   'claude-code',
+  'codex',
   'qoder',
 ])
 
@@ -29,6 +31,7 @@ export function createSandboxRuntimeDrivers(): readonly SandboxAgentRuntimeDrive
     new KimiSandboxDriver(),
     new McodeSandboxDriver(),
     new ClaudeCodeSandboxDriver(),
+    new CodexSandboxDriver(),
     new QoderSandboxDriver(),
   ]
 }

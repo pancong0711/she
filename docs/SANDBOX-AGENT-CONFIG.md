@@ -409,13 +409,54 @@ start command: she-claude-code-sidecar-start
 - GLM Coding Plan 官方支持 Claude Code：
   - `ANTHROPIC_BASE_URL=https://open.bigmodel.cn/api/anthropic`（国内）
   - 或 `https://api.z.ai/api/anthropic`（国际）
-  - `ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_DEFAULT_HAIKU/SONNET/OPUS/FABLE_MODEL`
-- `model-proxy` 模式：broker 在 `~/.claude/settings.json` 的 `env` 中写入单路由
-  `ANTHROPIC_BASE_URL`、模型映射与占位 `ANTHROPIC_AUTH_TOKEN`，并移除遗留
-  `ANTHROPIC_API_KEY`；真实 key 留在宿主。多路由因 Claude settings 只支持一个
-  base URL 而保持 `preserved` 告警，不静默截断。
+  - `ANTHROPIC_AUTH_TOKEN`
+- `model-proxy` 模式：broker 在 `~/.claude/settings.json` 顶层写入
+  `model = 首个 allowedModel` 与 `availableModels = 全部 allowedModels`；`env` 写入
+  单路由 `ANTHROPIC_BASE_URL`（末尾 `/v1` 已归一化，避免 `/v1/v1/messages`）
+  和非 secret `ANTHROPIC_AUTH_TOKEN` 占位，并清理遗留 `ANTHROPIC_API_KEY` /
+  `ANTHROPIC_MODEL` / `ANTHROPIC_DEFAULT_*_MODEL`；真实 key 留在宿主。
+- ACP adapter 的 `configOptions.model` 暴露真实 Route 模型 ID（SHE profile 过滤 synthetic
+  `default`），PWA Agents 模型选择器可列出，并由 SHE 传入模型触发 `session/set_config_option(model)`
+  切换；多路由因 Claude settings 只支持一个 base URL 而保持 `preserved`，不静默截断。
 - 标准 recipe 保留官方工具面（含 `Agent`）；`SHE_CLAUDE_CODE_DISALLOWED_TOOLS`
   可向 adapter 的 `_meta.claudeCode.options.disallowedTools` 透传，no-subagent recipe 待策略确认后暴露。
+
+## 6.6 OpenAI Codex ACP sidecar（Responses API）
+
+OpenAI Codex 使用 `@agentclientprotocol/codex-acp@2.16.1` 将 Codex App Server 桥接为
+ACP（底层依赖 `@openai/codex`）：
+
+```text
+worker image: she-codex-acp-worker:0.1.0
+container port: 4107
+health path: /v1/health
+start command: she-codex-sidecar-start
+```
+
+- 支持 `session/new`、`session/resume`、`session/close`、
+  `session/set_config_option(model)`、cancel、permission、model discovery 与重启 resume；
+  复用共享 `AcpSessionBackend` / `AcpRuntimeSidecar` / `SidecarSandboxDriver`。
+- Team MCP 通过 `session/new` / `session/resume` 的 HTTP `mcpServers` 注入
+  `she_team`；Codex 0.178 以 `mcp__she_team` namespace 暴露 `team_context` 等工具，调用仍按
+  session token 路由到宿主。
+- `model-proxy` 模式：broker 在 `~/.codex/config.toml` 写入
+  `[model_providers.she-proxy]`（`base_url`、`env_key = "SHE_MODEL_PROXY_API_KEY"`、
+  `wire_api = "responses"`）、顶层 `model_provider` / `model` /
+  `model_catalog_json = "/home/agent/.codex/she-model-catalog.json"` 与
+  `review_model = 首个 allowedModel`；用户其它配置与 provider 保留。Codex 仅支持单一顶层
+  `model_provider`，多路由保持 `preserved`。上游必须兼容 OpenAI Responses API。
+- broker 同时生成 `~/.codex/she-model-catalog.json`：每个 allowedModel 一个
+  `visibility="list"` entry，`display_name` / reasoning efforts 来自 Route model metadata，
+  `base_instructions` 复用 `@openai/codex@0.178.0` 官方 bundled 模板，`model_messages=null`；
+  Codex ACP `configOptions.model` 因此可列出全部模型并由 SHE 通过
+  `session/set_config_option(model)` 切换。
+- `review_model` 指向 Route 首个模型，使 Codex 默认 `agent` 模式的自动审批 guardian 不再请求
+  provider 不存在的内置 `gpt-5.6-luna`。后台线程标题生成仍可能尝试内置
+  `gpt-5.6-luna`，失败不影响主 prompt（已用 404 探针验证）。
+- SHE 不注入自造 `agentPreset` 或 no-subagent recipe。sidecar 默认 `NO_BROWSER=1`，登录态需
+  预置 `~/.codex/auth.json` 或使用 API key / model-proxy。
+- 默认 `SHE_CODEX_MAX_CONCURRENT_PROMPTS=2`，设为 1 回退串行；真实 Docker E2E 覆盖
+  prompt、Team MCP、cancel、restart-resume 与并发。
 
 ## 7. 目标安全边界：Provider 凭据移出 Sandbox
 

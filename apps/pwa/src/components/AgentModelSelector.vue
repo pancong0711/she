@@ -89,7 +89,7 @@ async function clear(): Promise<void> {
     await setAgentModel(props.diagnostics.agent.id, null)
     const diagnostics = await loadAgentDiagnostics(props.diagnostics.agent.id)
     emit('updated', diagnostics.agent, diagnostics)
-    message.value = '已清除 SHE 模型覆盖；新 session 将使用 sandbox 自身 OpenCode 默认配置。'
+    message.value = '已清除 SHE 模型覆盖；新 session 将使用 sandbox 自身默认配置。'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -112,7 +112,7 @@ async function clear(): Promise<void> {
     <div v-if="diagnostics.models.length === 0" class="alert">
       <strong>没有可用模型</strong>
       <p>{{ noModelHint }}</p>
-      <p class="muted small-note">Qwen Code command runtime 不支持模型发现，会使用 sandbox 内默认模型；Qwen Code 0 sidecar、OpenCode 和 dsh ACP sidecar 会通过 runtime 接口返回模型。</p>
+      <p class="muted small-note">Qwen Code command runtime 等旧 command runtime 不支持模型发现，会使用 sandbox 内默认模型；OpenCode、dsh、Kimi、MCode、Qwen Code 0、Claude Code 与 Codex ACP sidecar 会通过 runtime 接口返回模型。</p>
     </div>
     <div class="settings-grid">
       <label>模型

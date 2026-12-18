@@ -172,3 +172,17 @@ SHE_E2E_REQUIRE_ALL=1 node scripts/e2e-runtime-sidecars.mjs
 7. **模型选项语义**：Claude configOptions 的 `default/opus/fable/sonnet/haiku` 是角色别名，
    最终模型由 `ANTHROPIC_DEFAULT_*_MODEL` 决定；SHE 当前将别名作为可选项暴露，后续可考虑更直观的
    展示或映射。
+
+## 7. 2026-12-18 更新：模型列表与 SHE 切换
+
+`model-proxy` writer 已升级为：
+
+- `~/.claude/settings.json` 顶层写入 `model`（首个 allowedModel）和
+  `availableModels`（全部 allowedModels）；
+- `ANTHROPIC_BASE_URL` 对末尾 `/v1` 归一化，避免 Claude SDK 追加 `/v1/messages`
+  时形成 `/v1/v1/messages`；
+- `env` 清理 `ANTHROPIC_MODEL` / `ANTHROPIC_DEFAULT_*_MODEL`，保留用户其它 settings/env；
+- Claude ACP profile 过滤 synthetic `default`，使 SHE Agent/Chat 模型选择器只显示真实 Route 模型；
+- 保持单 Provider Route 限制；多路由仍 fail-closed `preserved`。
+
+详见 `docs/20261218-设计-ClaudeCode-Codex模型列表与切换.md`。

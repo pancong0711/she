@@ -5,7 +5,7 @@ import { SANDBOX_AGENT_RECIPES, sandboxAgentRecipeCatalog, sandboxAgentRecipeWit
 
 describe('sandbox agent recipes', () => {
   it('provides pinned recipes for the supported agents', () => {
-    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['claude-code-acp', 'dsh', 'dsh-acp', 'dsh-acp-minimal', 'hermes', 'kimi-acp-no-subagent', 'mcode-acp', 'mcode-acp-no-subagent', 'opencode', 'pi', 'qwen', 'qwen-code-0', 'zcode'])
+    expect(SANDBOX_AGENT_RECIPES.map(item => item.id).sort()).toEqual(['claude-code-acp', 'codex-acp', 'dsh', 'dsh-acp', 'dsh-acp-minimal', 'hermes', 'kimi-acp-no-subagent', 'mcode-acp', 'mcode-acp-no-subagent', 'opencode', 'pi', 'qwen', 'qwen-code-0', 'zcode'])
     for (const item of SANDBOX_AGENT_RECIPES) {
       expect(item.packageName).not.toContain('latest')
       expect(item.version).toMatch(/^\d+\.\d+\.\d+/)
@@ -130,13 +130,27 @@ describe('sandbox agent recipes', () => {
       modelProxySupport: { mode: 'managed-config' },
     })
     expect(claudeCode?.install.command[2]).toContain('@agentclientprotocol/claude-agent-acp@0.118.1')
+    const codex = SANDBOX_AGENT_RECIPES.find(item => item.id === 'codex-acp')
+    expect(codex).toMatchObject({
+      version: '2.16.1',
+      knownVersions: ['2.16.1'],
+      capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true },
+      runtime: { kind: 'codex', mode: 'http', containerPort: 4107, healthPath: '/v1/health', command: ['she-codex-sidecar-start'] },
+      image: 'she-codex-acp-worker:0.1.0',
+      imageBuildMode: 'runtime-worker',
+      imageBuildBaseImage: 'node:24-bookworm',
+      modelProxySupport: { mode: 'managed-config' },
+    })
+    expect(codex?.install.command[2]).toContain('@agentclientprotocol/codex-acp@2.16.1')
+    expect(codex?.notes.join(' ')).toContain('SHE_CODEX_MAX_CONCURRENT_PROMPTS')
+    expect(codex?.notes.join(' ')).toContain('wire_api="responses"')
     expect(SANDBOX_AGENT_RECIPES.find(item => item.id === 'zcode')?.runtimeStatus).toBe('bridge-only')
     expect(sandboxAgentRecipeCatalog().slice(0, 4).map(item => item.id)).toEqual(['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0'])
   })
 
   it('only exposes immutable catalog data', () => {
     const catalog = sandboxAgentRecipeCatalog()
-    expect(catalog).toHaveLength(13)
+    expect(catalog).toHaveLength(14)
     expect(catalog.find(item => item.id === 'opencode')?.knownVersions).toContain('2.4.2')
     expect(JSON.stringify(catalog)).not.toContain('password')
   })

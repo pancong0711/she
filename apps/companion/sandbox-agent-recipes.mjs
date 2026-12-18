@@ -431,13 +431,13 @@ export const SANDBOX_AGENT_RECIPES = [
       '支持 session/new、session/resume、session/close、session/set_config_option(model)、cancel、permission 与重启 resume；真实 Docker E2E 验证中。',
       'Team MCP 通过 session/new HTTP mcpServers 注入 she_team；Claude Code 的 ToolSearch 可发现并调用 mcp__she_team__*。',
       'GLM Coding Plan 官方支持 Claude Code：通过 ANTHROPIC_BASE_URL 指向 Anthropic Messages 端点（如 https://open.bigmodel.cn/api/anthropic）并使用 ANTHROPIC_AUTH_TOKEN。',
-      'model-proxy 模式写入 ~/.claude/settings.json 的 env.ANTHROPIC_BASE_URL、ANTHROPIC_DEFAULT_*_MODEL 与非 secret ANTHROPIC_AUTH_TOKEN 占位；真实 provider key 留在宿主。',
+      'model-proxy 模式写入 ~/.claude/settings.json：顶层 model / availableModels 暴露 Provider Route 的全部 allowedModels，env 写入 ANTHROPIC_BASE_URL 与非 secret ANTHROPIC_AUTH_TOKEN 占位；SHE Agents 模型选择器/模型控制面可切换模型，真实 provider key 留在宿主。',
       '标准 recipe 保留 Claude Code 官方工具面（含 Agent subagent）；no-subagent 策略需通过 adapter _meta.claudeCode.options.disallowedTools 单独锁定与验证。',
       '镜像会安装 Claude Agent SDK 自带的 native Claude CLI，体积明显大于纯 Node CLI。',
     ],
     capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
     knownVersions: ['0.118.1'],
-    modelProxySupport: { mode: 'managed-config', detail: 'Merges Anthropic Messages env (ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_*_MODEL, non-secret ANTHROPIC_AUTH_TOKEN placeholder) into ~/.claude/settings.json for a single route; multiple routes are preserved with warning.' },
+    modelProxySupport: { mode: 'managed-config', detail: 'Writes Claude Code model + availableModels from the route, keeps Anthropic Messages env (ANTHROPIC_BASE_URL, non-secret placeholder) in ~/.claude/settings.json and exposes every allowed model to SHE model selection for a single route; multiple routes stay preserved.' },
     smokeArgs: ['--version'],
     runtime: {
       kind: 'claude-code',
@@ -451,6 +451,44 @@ export const SANDBOX_AGENT_RECIPES = [
     imageBuildNetwork: ['npm registry'],
     timeoutMs: 900_000,
     exampleCommand: 'claude-agent-acp --version',
+  }),
+  recipe({
+    id: 'codex-acp',
+    label: 'OpenAI Codex ACP sidecar',
+    description: 'OpenAI Codex ACP 桥接（@agentclientprotocol/codex-acp）：长驻 Codex App Server，支持 session/new/resume/close、configOptions/models、cancel、permission、HTTP Team MCP 与宿主 model-proxy。',
+    packageName: '@agentclientprotocol/codex-acp',
+    version: '2.16.1',
+    binary: 'codex-acp',
+    image: 'she-codex-acp-worker:0.1.0',
+    networkMode: 'egress',
+    requirements: ['Node.js >=22（镜像使用 node:24-bookworm）', '可用 npm registry（构建 worker 镜像时需下载 @openai/codex 平台二进制）', 'model-proxy 模式需使用预装 Codex ACP sidecar 的 worker 镜像，且上游需支持 OpenAI Responses API'],
+    recommendedResources: { cpus: 2, memoryMb: 4096, pids: 1024 },
+    engineStrict: true,
+    notes: [
+      'SHE 启动 @agentclientprotocol/codex-acp@2.16.1，将 OpenAI Codex App Server 桥接为 stdio ACP（底层依赖 @openai/codex）；不在运行期做 npm 自引导。',
+      '支持 session/new、session/resume、session/close、session/set_config_option(model)、cancel、permission、model discovery 与重启 resume。',
+      'Team MCP 通过 session/new / session/resume 的 HTTP mcpServers 注入 she_team；Codex 以 mcp__she_team namespace 暴露 team_context，调用仍按 session token 路由到 SHE 宿主。',
+      'model-proxy 模式写入 ~/.codex/config.toml 的 [model_providers.she-proxy]（wire_api="responses"、env_key="SHE_MODEL_PROXY_API_KEY"）以及 model / review_model，并生成 ~/.codex/she-model-catalog.json 暴露全部 allowedModels；SHE 可列出并切换 Codex 模型，真实 provider key 留在宿主。',
+      'Codex 模型目录使用官方 @openai/codex base instructions 模板与 route model metadata（名称/effort）；SHE 不注入自造 agentPreset 或 minimal 策略。上游需兼容 OpenAI Responses API。',
+      '默认允许同一 sidecar 内 2 个不同 AgentSession 并行 prompt；可通过 SHE_CODEX_MAX_CONCURRENT_PROMPTS 调整，设为 1 回退串行。',
+      '镜像包含 @openai/codex 平台二进制，体积明显大于纯 Node CLI；sidecar 默认 NO_BROWSER=1，登录态需预置 auth.json 或使用 API key/model-proxy。',
+    ],
+    capabilities: { chatRoutable: true, modelDiscovery: true, sessionResume: true, promptConcurrency: 2 },
+    knownVersions: ['2.16.1'],
+    modelProxySupport: { mode: 'managed-config', detail: 'Writes model_providers.she-proxy (base_url, env_key=SHE_MODEL_PROXY_API_KEY, wire_api=responses), top-level model_provider/model/review_model and a managed model_catalog_json with every allowed model for one route; other providers/settings are preserved.' },
+    smokeArgs: ['--version'],
+    runtime: {
+      kind: 'codex',
+      mode: 'http',
+      containerPort: 4107,
+      healthPath: '/v1/health',
+      command: ['she-codex-sidecar-start'],
+    },
+    imageBuildMode: 'runtime-worker',
+    imageBuildBaseImage: 'node:24-bookworm',
+    imageBuildNetwork: ['npm registry'],
+    timeoutMs: 900_000,
+    exampleCommand: 'codex-acp --version',
   }),
   recipe({
     id: 'qwen',
@@ -499,7 +537,7 @@ export const SANDBOX_AGENT_RECIPES = [
   }),
 ]
 
-const RECOMMENDED_AGENT_ORDER = ['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0', 'kimi-acp-no-subagent', 'mcode-acp', 'mcode-acp-no-subagent', 'claude-code-acp']
+const RECOMMENDED_AGENT_ORDER = ['opencode', 'dsh-acp', 'dsh-acp-minimal', 'qwen-code-0', 'kimi-acp-no-subagent', 'mcode-acp', 'mcode-acp-no-subagent', 'claude-code-acp', 'codex-acp']
 
 export function sandboxAgentRecipeCatalog() {
   const rank = new Map(RECOMMENDED_AGENT_ORDER.map((id, index) => [id, index]))

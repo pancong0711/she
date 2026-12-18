@@ -303,6 +303,33 @@ describe('sandbox Agent image build contract', () => {
     expect(script).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
   })
 
+  it('builds the OpenAI Codex ACP runtime-worker image with the pinned codex-acp bridge', () => {
+    const input = validateAgentImageBuildInput({
+      agentId: 'codex-acp',
+      version: '2.16.1',
+      baseImage: 'node:24-bookworm',
+    })
+    expect(runtimeWorkerSidecarAsset(input.recipe)).toBe('codex-acp-sidecar.mjs')
+    expect(runtimeWorkerSpec(input.recipe)?.runtimeChecks).toEqual(expect.arrayContaining([
+      'test -f /opt/she/codex-acp/codex-acp-sidecar.mjs',
+      'test -x /usr/local/bin/she-codex-sidecar-start',
+    ]))
+    const dockerfile = agentImageDockerfile(input.recipe, input.baseImage)
+    expect(dockerfile).toContain('COPY codex-acp-sidecar.mjs /opt/she/codex-acp/codex-acp-sidecar.mjs')
+    expect(dockerfile).toContain('COPY she-codex-sidecar-start /usr/local/bin/she-codex-sidecar-start')
+    expect(dockerfile).toContain('ENV SHE_CODEX_VERSION=2.16.1')
+    expect(dockerfile).toContain('ENV SHE_CODEX_SIDECAR_PORT=4107')
+    expect(dockerfile).toContain('ENV SHE_CODEX_MAX_CONCURRENT_PROMPTS=2')
+    expect(dockerfile).not.toContain('USER agent')
+    const launcher = runtimeWorkerSupportFiles(input.recipe)
+      .find(file => file.name === 'she-codex-sidecar-start')?.content ?? ''
+    expect(launcher).toContain('NO_BROWSER')
+    expect(launcher).toContain('exec node /opt/she/codex-acp/codex-acp-sidecar.mjs')
+    const script = agentImageInstallScript(input.recipe)
+    expect(script).toContain('@agentclientprotocol/codex-acp@2.16.1')
+    expect(script).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
+  })
+
   it('declares network and model-proxy limitations for Hermes and ZCode', () => {
     const catalog = sandboxAgentRecipeCatalog()
     const hermes = catalog.find((item: { id: string }) => item.id === 'hermes')

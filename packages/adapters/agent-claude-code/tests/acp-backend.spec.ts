@@ -8,11 +8,12 @@ const CLAUDE_CONFIG_OPTIONS = [
     id: 'model',
     name: 'Model',
     category: 'model',
-    currentValue: 'default',
+    currentValue: 'glm-5.4',
     options: [
-      { value: 'default', name: 'Default (recommended)', description: 'glm-5.4[1m]' },
-      { value: 'opus', name: 'glm-5.4 (opus)', description: 'Custom Opus model' },
-      { value: 'sonnet', name: 'glm-5.4 (sonnet)', description: 'Custom Sonnet model' },
+      { value: 'default', name: 'Default (recommended)', description: 'glm-5.4' },
+      { value: 'glm-5.4', name: 'glm-5.4', description: '' },
+      { value: 'deepseek-v3', name: 'deepseek-v3', description: '' },
+      { value: 'claude-opus-4-5', name: 'claude-opus-4-5', description: '' },
     ],
   },
   {
@@ -26,7 +27,7 @@ const CLAUDE_CONFIG_OPTIONS = [
 ]
 
 describe('Claude Code ACP runtime backend', () => {
-  it('uses the pinned Claude adapter contract: configOptions model, session/resume, session/close and _meta pass-through', async () => {
+  it('lists concrete availableModels while hiding ACP default, then selects a route model on create', async () => {
     const child = new FakeAcpProcess({ sessionIdPrefix: 'claude-session', configOptions: CLAUDE_CONFIG_OPTIONS })
     const backend = new ClaudeCodeAcpBackend({
       spawnImpl: fakeAcpSpawn(child),
@@ -35,9 +36,9 @@ describe('Claude Code ACP runtime backend', () => {
     })
     await expect(backend.health()).resolves.toMatchObject({ ok: true, adapterId: 'claude-code' })
     await expect(backend.listModels()).resolves.toEqual([
-      { providerId: 'acp', modelId: 'default', name: 'Default (recommended)', variants: [] },
-      { providerId: 'acp', modelId: 'opus', name: 'glm-5.4 (opus)', variants: [] },
-      { providerId: 'acp', modelId: 'sonnet', name: 'glm-5.4 (sonnet)', variants: [] },
+      { providerId: 'acp', modelId: 'glm-5.4', name: 'glm-5.4', variants: [] },
+      { providerId: 'acp', modelId: 'deepseek-v3', name: 'deepseek-v3', variants: [] },
+      { providerId: 'acp', modelId: 'claude-opus-4-5', name: 'claude-opus-4-5', variants: [] },
     ])
     const helperNew = child.received.find(item => item.method === 'session/new')
     expect(helperNew?.params).toMatchObject({
@@ -50,9 +51,9 @@ describe('Claude Code ACP runtime backend', () => {
     const session = await backend.createSession({
       sessionKey: 'topic-claude',
       workspace: { key: 'workspace', path: '/workspace' },
-      model: { providerId: 'acp', modelId: 'opus' },
+      model: { providerId: 'acp', modelId: 'deepseek-v3' },
     })
-    expect(session).toMatchObject({ sessionId: 'claude-session-2', model: { providerId: 'acp', modelId: 'opus' } })
+    expect(session).toMatchObject({ sessionId: 'claude-session-2', model: { providerId: 'acp', modelId: 'deepseek-v3' } })
     const createRequest = child.received.filter(item => item.method === 'session/new').at(-1)
     expect(createRequest?.params).toMatchObject({
       cwd: '/workspace',
@@ -67,11 +68,41 @@ describe('Claude Code ACP runtime backend', () => {
     expect(child.received.find(item => item.method === 'session/set_config_option')?.params).toMatchObject({
       sessionId: 'claude-session-2',
       configId: 'model',
-      value: 'opus',
+      value: 'deepseek-v3',
     })
 
     await backend.disposeSession('claude-session-2')
     expect(child.received.filter(item => item.method === 'session/close').at(-1)?.params).toMatchObject({ sessionId: 'claude-session-2' })
+    await backend.close()
+  })
+
+  it('switches models through SHE prompt override using session/set_config_option', async () => {
+    const child = new FakeAcpProcess({ sessionIdPrefix: 'claude-session', configOptions: CLAUDE_CONFIG_OPTIONS })
+    const backend = new ClaudeCodeAcpBackend({ spawnImpl: fakeAcpSpawn(child) })
+    await backend.health()
+    const session = await backend.createSession({
+      sessionKey: 'topic-switch',
+      workspace: { key: 'workspace', path: '/workspace' },
+    })
+    for await (const _event of backend.prompt(session.sessionId, {
+      promptId: 'prompt-switch',
+      text: 'switch model',
+      model: { providerId: 'acp', modelId: 'glm-5.4' },
+    }, {
+      signal: new AbortController().signal,
+      requestTool: async () => ({ ok: true }),
+    })) {
+      // consume the turn
+    }
+    const lastSet = child.received.filter(item => item.method === 'session/set_config_option').at(-1)
+    expect(lastSet?.params).toMatchObject({
+      sessionId: session.sessionId,
+      configId: 'model',
+      value: 'glm-5.4',
+    })
+    await expect(backend.getSession(session.sessionId)).resolves.toMatchObject({
+      model: { providerId: 'acp', modelId: 'glm-5.4' },
+    })
     await backend.close()
   })
 

@@ -60,6 +60,14 @@ export DISABLE_AUTOUPDATER="\${DISABLE_AUTOUPDATER:-1}"
 exec node /opt/she/claude-code/claude-code-sidecar.mjs
 `
 
+const CODEX_ACP_START_SCRIPT = `#!/bin/sh
+set -eu
+export HOME="\${HOME:-/home/agent}"
+export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
+export NO_BROWSER="\${NO_BROWSER:-1}"
+exec node /opt/she/codex-acp/codex-acp-sidecar.mjs
+`
+
 function startFile(name, content) {
   return { name, destination: `/usr/local/bin/${name}`, content, mode: '0755' }
 }
@@ -317,6 +325,7 @@ export const RUNTIME_WORKER_REGISTRY = [
     port: 4106,
     expectedEnv: ['SHE_CLAUDE_CODE_VERSION', 'SHE_CLAUDE_CODE_SIDECAR_PORT'],
     mockKind: 'claude',
+    mockModel: { providerId: 'acp', modelId: 'mock-model' },
     nativeToolSchema: { present: ['Bash', 'ToolSearch', 'Write'] },
     runtimeDir: '/opt/she/claude-code',
     sidecarAsset: 'claude-code-sidecar.mjs',
@@ -337,6 +346,37 @@ export const RUNTIME_WORKER_REGISTRY = [
     runtimeChecks: [
       'test -f /opt/she/claude-code/claude-code-sidecar.mjs',
       'test -x /usr/local/bin/she-claude-code-sidecar-start',
+    ],
+  }),
+  entry({
+    recipeId: 'codex-acp',
+    runtimeId: 'codex',
+    imageEnvVar: 'SHE_CODEX_WORKER_IMAGE',
+    image: 'she-codex-acp-worker:0.1.0',
+    builderScript: 'scripts/build-codex-worker-image.sh',
+    port: 4107,
+    expectedEnv: ['SHE_CODEX_VERSION', 'SHE_CODEX_SIDECAR_PORT'],
+    mockKind: 'codex',
+    mockModel: { providerId: 'acp', modelId: 'mock-model' },
+    nativeToolSchema: { present: ['exec_command', 'write_stdin'] },
+    runtimeDir: '/opt/she/codex-acp',
+    sidecarAsset: 'codex-acp-sidecar.mjs',
+    sidecarDestination: '/opt/she/codex-acp/codex-acp-sidecar.mjs',
+    assetBuildScript: 'scripts/build-codex-runtime-asset.sh',
+    assetEnv: 'SHE_CODEX_SIDECAR_ASSET',
+    startScriptName: 'she-codex-sidecar-start',
+    startScript: CODEX_ACP_START_SCRIPT,
+    versionEnvName: 'SHE_CODEX_VERSION',
+    runtimeEnvironment: [
+      'ENV SHE_CODEX_SIDECAR_HOST=0.0.0.0',
+      'ENV SHE_CODEX_SIDECAR_PORT=4107',
+      'ENV SHE_CODEX_WORKSPACE=/workspace',
+      'ENV SHE_CODEX_MAX_CONCURRENT_PROMPTS=2',
+      'ENV NO_BROWSER=1',
+    ],
+    runtimeChecks: [
+      'test -f /opt/she/codex-acp/codex-acp-sidecar.mjs',
+      'test -x /usr/local/bin/she-codex-sidecar-start',
     ],
   }),
 ]

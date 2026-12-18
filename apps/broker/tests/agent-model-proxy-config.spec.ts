@@ -606,34 +606,56 @@ describe('agent model proxy config writers', () => {
     expect(JSON.stringify(parsed)).not.toContain('reasoning')
   })
 
-  it('writes a Claude Code settings.json env for one Anthropic Messages route and removes inline API keys', async () => {
+  it('writes Claude Code model + availableModels and cleans managed Anthropic env while preserving user settings', async () => {
     const root = await home()
     await mkdir(join(root, '.claude'), { recursive: true })
     await writeFile(join(root, '.claude', 'settings.json'), JSON.stringify({
       model: 'user-model',
-      env: { KEEP_ME: '1', ANTHROPIC_API_KEY: 'real-secret-that-must-not-leak' },
+      availableModels: ['user-model'],
+      env: {
+        KEEP_ME: '1',
+        ANTHROPIC_API_KEY: 'real-secret-that-must-not-leak',
+        ANTHROPIC_MODEL: 'stale-model',
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: 'stale-haiku',
+        ANTHROPIC_DEFAULT_SONNET_MODEL: 'stale-sonnet',
+      },
       permissions: { allow: ['Read'] },
     }), 'utf8')
     const result = await configureAgentForModelProxy({
       homeRoot: root,
       agentKind: 'claude-code',
       endpoint: 'http://she-proxy:8080/__she/routes/main/api/anthropic',
-      allowedModels: ['glm-5.4'],
+      allowedModels: ['glm-5.4', 'deepseek-v3', 'glm-5.4'],
     })
     expect(result).toMatchObject({ status: 'merged', agentKind: 'claude-code', path: join(root, '.claude', 'settings.json') })
     const parsed = JSON.parse(await readFile(join(root, '.claude', 'settings.json'), 'utf8')) as Record<string, any>
-    expect(parsed.model).toBe('user-model')
+    expect(parsed.model).toBe('glm-5.4')
+    expect(parsed.availableModels).toEqual(['glm-5.4', 'deepseek-v3'])
     expect(parsed.permissions).toEqual({ allow: ['Read'] })
     expect(parsed.env.KEEP_ME).toBe('1')
     expect(parsed.env.ANTHROPIC_BASE_URL).toBe('http://she-proxy:8080/__she/routes/main/api/anthropic')
     expect(parsed.env.ANTHROPIC_AUTH_TOKEN).toBe('she-sidecar-managed')
-    expect(parsed.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('glm-5.4')
-    expect(parsed.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('glm-5.4')
-    expect(parsed.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('glm-5.4')
-    expect(parsed.env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('glm-5.4')
     expect(parsed.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
     expect(parsed.env.ANTHROPIC_API_KEY).toBeUndefined()
+    expect(parsed.env.ANTHROPIC_MODEL).toBeUndefined()
+    expect(parsed.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBeUndefined()
+    expect(parsed.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined()
     expect(JSON.stringify(parsed)).not.toContain('real-secret-that-must-not-leak')
+  })
+
+  it('normalizes a Claude Code route endpoint ending in /v1 so the SDK does not call /v1/v1/messages', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'claude',
+      endpoint: 'http://she-proxy:8080/__she/routes/main/v1',
+      allowedModels: ['claude-sonnet-4-5', 'claude-opus-4-5'],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'claude-code' })
+    const parsed = JSON.parse(await readFile(join(root, '.claude', 'settings.json'), 'utf8')) as Record<string, any>
+    expect(parsed.env.ANTHROPIC_BASE_URL).toBe('http://she-proxy:8080/__she/routes/main')
+    expect(parsed.model).toBe('claude-sonnet-4-5')
+    expect(parsed.availableModels).toEqual(['claude-sonnet-4-5', 'claude-opus-4-5'])
   })
 
   it('preserves Claude Code settings when multiple Anthropic routes cannot share one base URL', async () => {
@@ -689,6 +711,128 @@ describe('agent model proxy config writers', () => {
       { id: 'model-a', name: 'model-a', envKey: 'SHE_MODEL_PROXY_API_KEY', baseUrl: 'http://proxy/a/v1' },
       { id: 'model-b', name: 'model-b', envKey: 'SHE_MODEL_PROXY_API_KEY', baseUrl: 'http://proxy/b/v1' },
     ])
+  })
+
+  it('writes Codex Responses provider, review_model and a multi-model catalog without secrets', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'codex-acp',
+      endpoint: 'http://unused/v1',
+      routes: [{
+        id: 'main',
+        provider: 'openai',
+        endpoint: 'http://she-codex-model-proxy:8080/__she/routes/main/v1',
+        allowedModels: ['gpt-5.4', 'gpt-5.4-mini'],
+        models: [
+          { id: 'gpt-5.4', name: 'GPT 5.4', efforts: ['low', 'medium', 'high'] },
+          { id: 'gpt-5.4-mini', name: 'GPT 5.4 Mini', efforts: ['low', 'high'] },
+        ],
+      }],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'codex', path: join(root, '.codex', 'config.toml') })
+    const text = await readFile(join(root, '.codex', 'config.toml'), 'utf8')
+    expect(text).toContain('model_provider = "she-proxy"')
+    expect(text).toContain('model = "gpt-5.4"')
+    expect(text).toContain('model_catalog_json = "/home/agent/.codex/she-model-catalog.json"')
+    expect(text).toContain('review_model = "gpt-5.4"')
+    expect(text).toContain('[model_providers.she-proxy]')
+    expect(text).toContain('name = "SHE Model Proxy"')
+    expect(text).toContain('base_url = "http://she-codex-model-proxy:8080/__she/routes/main/v1"')
+    expect(text).toContain('env_key = "SHE_MODEL_PROXY_API_KEY"')
+    expect(text).toContain('wire_api = "responses"')
+    expect(text).not.toContain('real-secret-that-must-not-leak')
+    const catalog = JSON.parse(await readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')) as { models: Array<Record<string, any>> }
+    expect(catalog.models).toHaveLength(2)
+    expect(catalog.models[0]).toMatchObject({
+      slug: 'gpt-5.4',
+      display_name: 'GPT 5.4',
+      visibility: 'list',
+      supported_in_api: true,
+      default_reasoning_level: 'medium',
+      supported_reasoning_levels: [{ effort: 'low', description: '' }, { effort: 'medium', description: '' }, { effort: 'high', description: '' }],
+      model_messages: null,
+      supports_reasoning_effort_updates: true,
+    })
+    expect(String(catalog.models[0]?.base_instructions)).toContain('You are Codex')
+    expect(catalog.models[1]).toMatchObject({ slug: 'gpt-5.4-mini', display_name: 'GPT 5.4 Mini', default_reasoning_level: 'low' })
+    expect(JSON.stringify(catalog)).not.toContain('real-secret-that-must-not-leak')
+  })
+
+  it('merges Codex config.toml idempotently while preserving user settings and non-SHE providers', async () => {
+    const root = await home()
+    await mkdir(join(root, '.codex'), { recursive: true })
+    const path = join(root, '.codex', 'config.toml')
+    await writeFile(path, `# user settings
+approval_policy = "on-request"
+model_provider = "openai"
+model = "gpt-user"
+
+[model_providers.openai]
+name = "OpenAI"
+base_url = "https://api.openai.com/v1"
+env_key = "OPENAI_API_KEY"
+`, { mode: 0o600 })
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'codex',
+      endpoint: 'http://proxy/v1',
+      allowedModels: ['gpt-5.4'],
+    })
+    expect(result).toMatchObject({
+      status: 'merged',
+      agentKind: 'codex',
+      detail: expect.stringContaining('existing model_provider openai and model gpt-user preserved'),
+    })
+    const text = await readFile(path, 'utf8')
+    expect(text).toContain('# user settings')
+    expect(text).toContain('approval_policy = "on-request"')
+    expect(text).toContain('model_provider = "openai"')
+    expect(text).toContain('model = "gpt-user"')
+    expect(text).toContain('[model_providers.openai]')
+    expect(text).not.toContain('model_catalog_json =')
+
+    // Switching an already managed provider updates the selected model and
+    // replaces, rather than duplicates, the managed provider table.
+    await writeFile(path, text
+      .replace('model_provider = "openai"', 'model_provider = "she-proxy"')
+      .replace('model = "gpt-user"', 'model = "stale-model"'), 'utf8')
+    const second = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'codex-acp',
+      endpoint: 'http://proxy/v2',
+      allowedModels: ['gpt-5.4-mini'],
+    })
+    expect(second).toMatchObject({ status: 'merged' })
+    const updated = await readFile(path, 'utf8')
+    expect(updated.match(/\[model_providers\.she-proxy\]/g)).toHaveLength(1)
+    expect(updated).toContain('model = "gpt-5.4-mini"')
+    expect(updated).toContain('base_url = "http://proxy/v2"')
+    expect(updated).toContain('model_catalog_json = "/home/agent/.codex/she-model-catalog.json"')
+    expect(updated).toContain('review_model = "gpt-5.4-mini"')
+    expect(updated).toContain('[model_providers.openai]')
+    expect(updated).not.toContain('stale-model')
+    const catalog = JSON.parse(await readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')) as { models: Array<{ slug: string }> }
+    expect(catalog.models.map(model => model.slug)).toEqual(['gpt-5.4-mini'])
+  })
+
+  it('preserves Codex config.toml when multiple model-proxy routes cannot share one provider', async () => {
+    const root = await home()
+    await mkdir(join(root, '.codex'), { recursive: true })
+    const path = join(root, '.codex', 'config.toml')
+    const original = 'model_provider = "openai"\nmodel = "gpt-user"\n'
+    await writeFile(path, original, 'utf8')
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'codex',
+      endpoint: 'http://unused/v1',
+      routes: [
+        { id: 'a', provider: 'openai', endpoint: 'http://proxy/a/v1', allowedModels: ['gpt-a'] },
+        { id: 'b', provider: 'deepseek', endpoint: 'http://proxy/b/v1', allowedModels: ['deepseek-b'] },
+      ],
+    })
+    expect(result).toMatchObject({ status: 'preserved', agentKind: 'codex' })
+    expect(await readFile(path, 'utf8')).toBe(original)
   })
 
   it('reserves MCode delegation-disabled YAML merge without enabling it by default', () => {

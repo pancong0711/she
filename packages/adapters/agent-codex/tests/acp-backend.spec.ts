@@ -1,0 +1,181 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentEvent } from '@she/protocol'
+import { FakeAcpProcess, fakeAcpSpawn } from '@she/agent-runtime/testing'
+import { CODEX_ACP_PROFILE, CodexAcpBackend } from '../src/index.js'
+
+const CODEX_CONFIG_OPTIONS = [
+  {
+    type: 'select',
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    currentValue: 'mock-model',
+    options: [
+      { value: 'mock-model', name: 'mock-model', description: null },
+      { value: 'gpt-6.3-astra', name: '6.3 Astra', description: 'Flagship model' },
+    ],
+  },
+  {
+    type: 'select',
+    id: 'mode',
+    name: 'Mode',
+    category: 'mode',
+    currentValue: 'agent',
+    options: [
+      { value: 'read-only', name: 'Read-only' },
+      { value: 'workspace-write', name: 'Workspace access' },
+      { value: 'agent', name: 'Auto review' },
+      { value: 'agent-full-access', name: 'Full access' },
+    ],
+  },
+  {
+    type: 'select',
+    id: 'collaboration_mode',
+    name: 'Collaboration mode',
+    category: 'collaboration_mode',
+    currentValue: 'default',
+    options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }],
+  },
+]
+
+describe('OpenAI Codex ACP runtime backend', () => {
+  it('uses the pinned Codex ACP contract: configOptions models, resume/close and Team MCP injection', async () => {
+    const child = new FakeAcpProcess({ sessionIdPrefix: 'codex-session', configOptions: CODEX_CONFIG_OPTIONS })
+    const backend = new CodexAcpBackend({
+      spawnImpl: fakeAcpSpawn(child),
+      defaultWorkspacePath: '/workspace',
+      runtimeVersion: '2.16.1',
+    })
+
+    expect(CODEX_ACP_PROFILE).toMatchObject({
+      adapterId: 'codex',
+      defaultBinary: 'codex-acp',
+      session: { resumeMethod: 'session/resume', closeOnDispose: true, closeCatalogSession: true },
+    })
+    await expect(backend.health()).resolves.toMatchObject({ ok: true, adapterId: 'codex', version: '2.16.1' })
+    await expect(backend.listModels()).resolves.toEqual([
+      { providerId: 'acp', modelId: 'mock-model', name: 'mock-model', variants: [] },
+      { providerId: 'acp', modelId: 'gpt-6.3-astra', name: '6.3 Astra', variants: [] },
+    ])
+    expect(child.received.some(item => item.method === 'session/close')).toBe(true)
+
+    backend.setTeamMcpServerUrl('http://127.0.0.1:8765/mcp')
+    const session = await backend.createSession({
+      sessionKey: 'topic-codex',
+      workspace: { key: 'workspace', path: '/workspace' },
+      model: { providerId: 'acp', modelId: 'gpt-6.3-astra' },
+    })
+    expect(session).toMatchObject({
+      sessionId: 'codex-session-2',
+      sessionKey: 'topic-codex',
+      model: { providerId: 'acp', modelId: 'gpt-6.3-astra' },
+    })
+    const newRequest = child.received.filter(item => item.method === 'session/new').at(-1)
+    expect(newRequest?.params).toMatchObject({
+      cwd: '/workspace',
+      mcpServers: [{
+        name: 'she_team',
+        type: 'http',
+        url: 'http://127.0.0.1:8765/mcp',
+        headers: [{ name: 'Authorization', value: expect.stringMatching(/^Bearer /) }],
+      }],
+    })
+    expect(child.received.find(item => item.method === 'session/set_config_option')?.params).toMatchObject({
+      sessionId: 'codex-session-2',
+      configId: 'model',
+      value: 'gpt-6.3-astra',
+    })
+
+    await backend.disposeSession('codex-session-2')
+    expect(child.received.filter(item => item.method === 'session/close').at(-1)?.params).toMatchObject({ sessionId: 'codex-session-2' })
+    await backend.close()
+  })
+
+  it('resumes over session/resume with a fresh Team MCP token', async () => {
+    const child = new FakeAcpProcess({ sessionIdPrefix: 'codex-session', configOptions: CODEX_CONFIG_OPTIONS })
+    const backend = new CodexAcpBackend({ spawnImpl: fakeAcpSpawn(child) })
+    backend.setTeamMcpServerUrl('http://127.0.0.1:8765/mcp')
+    const resumed = await backend.resumeSession('codex-session-stored')
+    expect(resumed.sessionId).toBe('codex-session-stored')
+    expect(child.received.find(item => item.method === 'session/resume')?.params).toMatchObject({
+      sessionId: 'codex-session-stored',
+      cwd: '/workspace',
+      mcpServers: [{ name: 'she_team', type: 'http', url: 'http://127.0.0.1:8765/mcp' }],
+    })
+    await backend.close()
+  })
+
+  it('switches a configured provider model through SHE prompt override', async () => {
+    const child = new FakeAcpProcess({ sessionIdPrefix: 'codex-session', configOptions: CODEX_CONFIG_OPTIONS })
+    const backend = new CodexAcpBackend({ spawnImpl: fakeAcpSpawn(child) })
+    await backend.health()
+    const session = await backend.createSession({
+      sessionKey: 'topic-switch',
+      workspace: { key: 'workspace', path: '/workspace' },
+    })
+    for await (const _event of backend.prompt(session.sessionId, {
+      promptId: 'p-switch',
+      text: 'switch model',
+      model: { providerId: 'acp', modelId: 'gpt-6.3-astra' },
+    }, {
+      signal: new AbortController().signal,
+      requestTool: async () => ({ ok: true }),
+    })) {
+      // consume the turn
+    }
+    expect(child.received.filter(item => item.method === 'session/set_config_option').at(-1)?.params).toMatchObject({
+      sessionId: session.sessionId,
+      configId: 'model',
+      value: 'gpt-6.3-astra',
+    })
+    await expect(backend.getSession(session.sessionId)).resolves.toMatchObject({
+      model: { providerId: 'acp', modelId: 'gpt-6.3-astra' },
+    })
+    await backend.close()
+  })
+
+  it('maps prompt updates, permission replies and rejects invented agent presets', async () => {
+    const child = new FakeAcpProcess({
+      sessionIdPrefix: 'codex-session',
+      configOptions: CODEX_CONFIG_OPTIONS,
+      withPermission: true,
+    })
+    const backend = new CodexAcpBackend({ spawnImpl: fakeAcpSpawn(child) })
+    await backend.health()
+    await expect(backend.createSession({
+      sessionKey: 'topic-preset',
+      workspace: { key: 'workspace', path: '/workspace' },
+      agentPreset: 'standard',
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+
+    const session = await backend.createSession({
+      sessionKey: 'topic-permission',
+      workspace: { key: 'workspace', path: '/workspace' },
+      model: { providerId: 'acp', modelId: 'mock-model' },
+    })
+    const events: AgentEvent[] = []
+    for await (const event of backend.prompt(session.sessionId, { promptId: 'p-codex', text: 'inspect' }, {
+      signal: new AbortController().signal,
+      requestTool: async () => ({ ok: true }),
+    })) {
+      events.push(event)
+      if (event.kind === 'interaction-request') {
+        await backend.replyInteraction(session.sessionId, event.interactionId, { optionId: 'allow-once' })
+      }
+    }
+    expect(events).toEqual([
+      { kind: 'text-delta', text: 'hello ' },
+      { kind: 'reasoning-delta', text: 'thinking' },
+      { kind: 'tool-call', toolName: 'Read', status: 'started' },
+      expect.objectContaining({ kind: 'interaction-request', interactionId: '77' }),
+      { kind: 'tool-call', toolName: 'Read', status: 'completed' },
+      { kind: 'text-delta', text: 'world' },
+      { kind: 'usage', totalTokens: 42 },
+      { kind: 'turn-end', reason: 'completed' },
+    ])
+    expect(child.received.find(item => item.id === 77 && item.result !== undefined)).toMatchObject({
+      result: { outcome: { outcome: 'selected', optionId: 'allow-once' } },
+    })
+    await backend.close()
+  })
+})
