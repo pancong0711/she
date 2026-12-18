@@ -4,7 +4,7 @@
 > Companion: `0.8.36-dev.1`
 > Core: `0.4.33-dev.1`
 > 主题：修复 Sandbox Agent 创建请求缺失 local action header，并加固 PWA 本地动作请求
-> 状态：已构建并通过发布卫生扫描；GitHub Release / Pages 发布记录见文末
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成在线 SHA-256 复核。
 
 ## 发布内容
 
@@ -128,4 +128,23 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 待上传 GitHub fixed Release `dev` assets 并推送 Pages dev 通道。
+- GitHub fixed Release `dev` assets 已上传并覆盖最新 manifests、core/companion bundle、
+  launcher、`runtime-image-manifest.json`、`DEV-RELEASE-0.8.36-dev.1.md` 与
+  `DEV-RELEASE.md`；Release 标题与正文已更新为 `SHE dev 0.8.36-dev.1`；
+- Pages dev 通道部署成功（workflow run `50271411048`，manifest publish commit `a4d4c18`）；
+- CI workflow run `50271411032`：success（Node 22 / Node 24）；
+- Platform Smoke workflow run `50271411098`：success；
+- 已在线复核 Pages dev 的 manifests、core/companion bundle 与 launcher，以及 GitHub Release
+  assets 的 size / SHA-256 digest，均与本地构建产物一致：
+  - `https://pancong0711.github.io/she/dev/companion-release-manifest.json`
+  - `https://pancong0711.github.io/she/dev/core-release-manifest.json`
+  - `https://pancong0711.github.io/she/dev/she-companion-0.8.36-dev.1.tar.gz`
+  - `https://pancong0711.github.io/she/dev/she-core-0.4.33-dev.1.tar.gz`
+  - `https://pancong0711.github.io/she/dev/she-launcher.mjs`
+  - `https://github.com/pancong0711/she/releases/download/dev/companion-release-manifest.json`
+  - `https://github.com/pancong0711/she/releases/download/dev/core-release-manifest.json`
+- 线上 SHA-256：
+  - companion bundle `a1f575ad8e07cc85657ff018c8ef85af6e12dd3b9c6fc4c327bebd8f2c8eac56`（1907451 bytes）
+  - core bundle `8c8e229daba9ebf6bb179db19f7dedd926ea911e63a0dbef0b4f089f16c3a898`（391334 bytes）
+  - launcher `ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef`（36006 bytes）
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向最终发布验证 commit。
