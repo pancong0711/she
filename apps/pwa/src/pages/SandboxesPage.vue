@@ -1273,7 +1273,7 @@ onBeforeUnmount(() => {
                 </select>
               </label>
               <template v-if="sandboxDraft.networkMode === 'model-proxy' || sandboxDraft.networkMode === 'egress-proxy'">
-                <p v-if="sandboxDraft.networkMode === 'egress-proxy'" class="muted small-note wide-label">egress-proxy 仍允许普通出站（例如 npm/pip），但 API 请求通过 sidecar 注入宿主 credential；sandbox 只拿到 capability token。当前注入方式为 Authorization: Bearer。</p>
+                <p v-if="sandboxDraft.networkMode === 'egress-proxy'" class="muted small-note wide-label">egress-proxy 仍允许普通出站（例如 npm/pip），但 API 请求通过 sidecar 注入宿主 credential；sandbox 只拿到 capability token。上游认证头由宿主按 Provider Route 的认证头模式注入 <code>Authorization: Bearer</code> 或 <code>x-api-key</code>。</p>
                 <div class="wide-label">
                   <strong>Model Access Provider Routes</strong>
                   <p v-if="sandboxHostCredentials.length === 0" class="muted small-note">没有宿主 credential，请先到 Model Access 保存 API Key 并配置 Base URL / 模型目录。</p>

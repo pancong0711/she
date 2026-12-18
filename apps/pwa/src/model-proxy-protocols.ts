@@ -101,3 +101,35 @@ export function assertModelProxyRecipeCompatibility(
     )
   }
 }
+
+/**
+ * Mirror the companion's protocol-aware model discovery branch so the UI can
+ * explain which endpoint refresh will call. Mixed OpenAI + Anthropic routes
+ * intentionally keep OpenAI discovery precedence for backward compatibility.
+ */
+export function modelCatalogRefreshStrategy(
+  apiProtocols: readonly ModelProxyApiProtocol[] | undefined,
+): 'openai' | 'anthropic' {
+  const protocols = apiProtocols ?? []
+  return protocols.length > 0
+    && !protocols.some(protocol => protocol === 'openai-chat' || protocol === 'openai-responses')
+    && protocols.includes('anthropic-messages')
+    ? 'anthropic'
+    : 'openai'
+}
+
+export function modelCatalogRefreshHint(apiProtocols: readonly ModelProxyApiProtocol[] | undefined): string {
+  const protocols = apiProtocols ?? []
+  const strategy = modelCatalogRefreshStrategy(protocols)
+  const mixed = strategy === 'openai'
+    && protocols.includes('anthropic-messages')
+    && protocols.some(protocol => protocol === 'openai-chat' || protocol === 'openai-responses')
+  if (mixed) {
+    return '当前 Route 同时声明了 OpenAI 与 Anthropic 协议；模型刷新会按 OpenAI 方式请求 <baseUrl>/models。'
+      + '不同协议建议拆成独立 Provider Route。'
+  }
+  if (strategy === 'anthropic') {
+    return 'Anthropic Messages 路由刷新模型时请求 <baseUrl>/v1/models（baseUrl 已以 /v1 结尾时不重复拼接），并携带 anthropic-version: 2023-06-01。'
+  }
+  return 'OpenAI Chat / Responses 路由刷新模型时请求 <baseUrl>/models，并按认证头模式注入凭据。'
+}

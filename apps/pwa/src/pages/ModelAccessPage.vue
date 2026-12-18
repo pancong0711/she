@@ -11,8 +11,20 @@ import type {
   SandboxModelProxyAuditEventView,
   SandboxView,
 } from '../api'
-import { MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider, upstreamPresetForUrl } from '../model-proxy-presets'
-import { MODEL_PROXY_AUTH_MODE_OPTIONS, MODEL_PROXY_PROTOCOL_OPTIONS } from '../model-proxy-protocols'
+import {
+  MODEL_PROXY_HEADER_NAMES,
+  MODEL_PROXY_INTERFACE_OPTIONS,
+  interfaceTypeForProtocols,
+  resolveInterfaceTypeSelection,
+  resolveModelRouteProtocolMetadata,
+  resolveProtocolSelectionUpdate,
+  upstreamPresetById,
+  upstreamPresetForProvider,
+  upstreamPresetForUrl,
+  upstreamPresetOptionsForInterface,
+  type ModelProxyInterfaceType,
+} from '../model-proxy-presets'
+import { MODEL_PROXY_AUTH_MODE_OPTIONS, MODEL_PROXY_PROTOCOL_OPTIONS, modelCatalogRefreshHint } from '../model-proxy-protocols'
 import { hasMultipleProviderRoutes, providerRouteAssignment } from '../model-route-assignment'
 import {
   assignSandboxModelProxyCredential,
@@ -46,37 +58,56 @@ const assigning = ref('')
 const saving = ref('')
 const rotatingId = ref('')
 const rotateSecret = ref('')
-const draft = ref({
+const draft = ref<{
+  id: string
+  provider: string
+  label: string
+  secret: string
+  upstreamPreset: string
+  interfaceType: ModelProxyInterfaceType
+  baseUrl: string
+  apiProtocols: ModelProxyApiProtocol[]
+  authMode: ModelProxyAuthMode
+}>({
   id: '',
   provider: 'openai',
   label: '',
   secret: '',
   upstreamPreset: 'custom',
+  interfaceType: 'openai-chat',
   baseUrl: '',
-  apiProtocols: [] as ModelProxyApiProtocol[],
-  authMode: 'bearer' as ModelProxyAuthMode,
+  apiProtocols: ['openai-chat'],
+  authMode: 'bearer',
 })
 const editingModelRouteId = ref('')
 const modelRouteSaving = ref('')
 const modelRouteRefreshing = ref('')
 const manualModelId = ref('')
-const modelRouteDraft = ref<{
+interface ModelRouteDraft {
   baseUrl: string
   upstreamPreset: string
+  interfaceType: ModelProxyInterfaceType
   apiProtocols: ModelProxyApiProtocol[]
   authMode: ModelProxyAuthMode
   headers: Array<{ name: string; value: string; managed?: boolean }>
   models: HostCredentialModelEntry[]
   allowedModels: string[]
-}>({
+}
+
+const modelRouteDraft = ref<ModelRouteDraft>({
   baseUrl: '',
   upstreamPreset: 'custom',
+  interfaceType: 'openai-chat',
   apiProtocols: [],
   authMode: 'bearer',
   headers: [],
   models: [],
   allowedModels: [],
 })
+
+const draftPresetOptions = computed(() => upstreamPresetOptionsForInterface(draft.value.interfaceType, draft.value.upstreamPreset))
+const modelRoutePresetOptions = computed(() => upstreamPresetOptionsForInterface(modelRouteDraft.value.interfaceType, modelRouteDraft.value.upstreamPreset))
+const modelRouteRefreshHint = computed(() => modelCatalogRefreshHint(modelRouteDraft.value.apiProtocols))
 
 const proxySandboxes = computed(() => sandboxes.value.filter(sandbox => sandbox.modelProxy !== undefined))
 const capabilityBySandbox = computed(() => new Map(capabilities.value.map(capability => [capability.sandboxName, capability])))
@@ -130,16 +161,42 @@ function isOpenCodeGoBaseUrl(url: string): boolean {
 
 function applyDraftUpstreamPreset(): void {
   const preset = upstreamPresetById(draft.value.upstreamPreset)
-  if (preset === undefined) return
+  if (preset === undefined || preset.id === 'custom') return
   if (preset.url !== '') draft.value.baseUrl = preset.url
   if (preset.apiProtocols !== undefined && preset.apiProtocols.length > 0) {
     draft.value.apiProtocols = [...preset.apiProtocols]
+    draft.value.interfaceType = interfaceTypeForProtocols(preset.apiProtocols)
   }
   draft.value.authMode = preset.authMode
 }
 
 function markDraftBaseUrlCustom(): void {
   draft.value.upstreamPreset = 'custom'
+}
+
+function applyDraftInterfaceType(): void {
+  const next = resolveInterfaceTypeSelection(draft.value.interfaceType, draft.value)
+  draft.value.apiProtocols = next.apiProtocols
+  draft.value.authMode = next.authMode
+  draft.value.upstreamPreset = next.upstreamPreset
+  draft.value.baseUrl = next.baseUrl
+}
+
+function syncDraftInterfaceFromProtocols(): void {
+  draft.value.interfaceType = interfaceTypeForProtocols(draft.value.apiProtocols)
+  const next = resolveProtocolSelectionUpdate(draft.value.apiProtocols, draft.value)
+  draft.value.apiProtocols = next.apiProtocols
+  draft.value.authMode = next.authMode
+  draft.value.upstreamPreset = next.upstreamPreset
+  draft.value.baseUrl = next.baseUrl
+}
+
+function applyDraftProviderPreset(): void {
+  if (draft.value.baseUrl.trim() !== '') return
+  const preset = upstreamPresetForProvider(draft.value.provider)
+  if (preset === undefined) return
+  draft.value.upstreamPreset = preset.id
+  applyDraftUpstreamPreset()
 }
 
 function ensureOpenCodeGoSessionHeader(): void {
@@ -167,10 +224,11 @@ function regenerateOpenCodeGoSessionHeader(header: { name: string; value: string
 
 function applyModelRouteUpstreamPreset(): void {
   const preset = upstreamPresetById(modelRouteDraft.value.upstreamPreset)
-  if (preset === undefined || preset.url === '') return
-  modelRouteDraft.value.baseUrl = preset.url
+  if (preset === undefined || preset.id === 'custom') return
+  if (preset.url !== '') modelRouteDraft.value.baseUrl = preset.url
   if (preset.apiProtocols !== undefined && preset.apiProtocols.length > 0) {
     modelRouteDraft.value.apiProtocols = [...preset.apiProtocols]
+    modelRouteDraft.value.interfaceType = interfaceTypeForProtocols(preset.apiProtocols)
   }
   modelRouteDraft.value.authMode = preset.authMode
   if (preset.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
@@ -178,6 +236,24 @@ function applyModelRouteUpstreamPreset(): void {
 
 function markModelRouteBaseUrlCustom(): void {
   modelRouteDraft.value.upstreamPreset = 'custom'
+}
+
+function applyModelRouteInterfaceType(): void {
+  const next = resolveInterfaceTypeSelection(modelRouteDraft.value.interfaceType, modelRouteDraft.value)
+  modelRouteDraft.value.apiProtocols = next.apiProtocols
+  modelRouteDraft.value.authMode = next.authMode
+  modelRouteDraft.value.upstreamPreset = next.upstreamPreset
+  modelRouteDraft.value.baseUrl = next.baseUrl
+  if (modelRouteDraft.value.upstreamPreset === 'opencode-go') ensureOpenCodeGoSessionHeader()
+}
+
+function syncModelRouteInterfaceFromProtocols(): void {
+  modelRouteDraft.value.interfaceType = interfaceTypeForProtocols(modelRouteDraft.value.apiProtocols)
+  const next = resolveProtocolSelectionUpdate(modelRouteDraft.value.apiProtocols, modelRouteDraft.value)
+  modelRouteDraft.value.apiProtocols = next.apiProtocols
+  modelRouteDraft.value.authMode = next.authMode
+  modelRouteDraft.value.upstreamPreset = next.upstreamPreset
+  modelRouteDraft.value.baseUrl = next.baseUrl
 }
 
 function addModelRouteHeader(): void {
@@ -188,6 +264,22 @@ function removeModelRouteHeader(index: number): void {
   modelRouteDraft.value.headers = modelRouteDraft.value.headers.filter((_header, current) => current !== index)
 }
 
+function modelRouteDraftFor(credential: HostCredentialMetadata): ModelRouteDraft {
+  const route = credential.modelRoute
+  const preset = upstreamPresetForUrl(route?.baseUrl ?? '') ?? upstreamPresetForProvider(credential.provider)
+  const metadata = resolveModelRouteProtocolMetadata(route, preset)
+  return {
+    baseUrl: route?.baseUrl ?? preset?.url ?? '',
+    upstreamPreset: preset?.id ?? 'custom',
+    interfaceType: interfaceTypeForProtocols(metadata.apiProtocols),
+    apiProtocols: [...metadata.apiProtocols],
+    authMode: metadata.authMode,
+    headers: headerRows(route?.upstreamHeaders),
+    models: [...(route?.models ?? [])],
+    allowedModels: [...(route?.allowedModels ?? [])],
+  }
+}
+
 function openModelRouteEditor(credential: HostCredentialMetadata): void {
   if (editingModelRouteId.value === credential.id) {
     editingModelRouteId.value = ''
@@ -195,15 +287,7 @@ function openModelRouteEditor(credential: HostCredentialMetadata): void {
   }
   editingModelRouteId.value = credential.id
   const preset = upstreamPresetForUrl(credential.modelRoute?.baseUrl ?? '') ?? upstreamPresetForProvider(credential.provider)
-  modelRouteDraft.value = {
-    baseUrl: credential.modelRoute?.baseUrl ?? preset?.url ?? '',
-    upstreamPreset: preset?.id ?? 'custom',
-    apiProtocols: [...(credential.modelRoute?.apiProtocols ?? [])],
-    authMode: credential.modelRoute?.authMode ?? 'bearer',
-    headers: headerRows(credential.modelRoute?.upstreamHeaders),
-    models: [...(credential.modelRoute?.models ?? [])],
-    allowedModels: [...(credential.modelRoute?.allowedModels ?? [])],
-  }
+  modelRouteDraft.value = modelRouteDraftFor(credential)
   if (preset?.id === 'opencode-go' || isOpenCodeGoBaseUrl(modelRouteDraft.value.baseUrl)) ensureOpenCodeGoSessionHeader()
   manualModelId.value = ''
   error.value = ''
@@ -288,12 +372,8 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
   if (modelRouteDraft.value.baseUrl.trim() === '') {
     const preset = upstreamPresetForProvider(credential.provider)
     if (preset !== undefined && preset.url !== '') {
-      modelRouteDraft.value.baseUrl = preset.url
       modelRouteDraft.value.upstreamPreset = preset.id
-      if (modelRouteDraft.value.apiProtocols.length === 0 && preset.apiProtocols !== undefined) {
-        modelRouteDraft.value.apiProtocols = [...preset.apiProtocols]
-      }
-      modelRouteDraft.value.authMode = preset.authMode
+      applyModelRouteUpstreamPreset()
     }
   }
   if (modelRouteRefreshing.value !== '' || modelRouteSaving.value !== '') return
@@ -304,16 +384,8 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
     await saveModelRoute(credential)
     const next = await refreshHostCredentialModels(credential.id)
     credentials.value = next
-    if (next.credential?.modelRoute !== undefined) {
-      modelRouteDraft.value = {
-        baseUrl: next.credential.modelRoute.baseUrl ?? '',
-        upstreamPreset: upstreamPresetForUrl(next.credential.modelRoute.baseUrl ?? '')?.id ?? 'custom',
-        apiProtocols: [...(next.credential.modelRoute.apiProtocols ?? [])],
-        authMode: next.credential.modelRoute.authMode ?? 'bearer',
-        headers: headerRows(next.credential.modelRoute.upstreamHeaders),
-        models: [...(next.credential.modelRoute.models ?? [])],
-        allowedModels: [...(next.credential.modelRoute.allowedModels ?? [])],
-      }
+    if (next.credential !== undefined) {
+      modelRouteDraft.value = modelRouteDraftFor(next.credential)
     }
     const sync = next.credential === undefined
       ? { synced: 0, errors: [] as readonly string[] }
@@ -442,8 +514,9 @@ async function createCredential(): Promise<void> {
       label: '',
       secret: '',
       upstreamPreset: 'custom',
+      interfaceType: 'openai-chat',
       baseUrl: '',
-      apiProtocols: [],
+      apiProtocols: ['openai-chat'],
       authMode: 'bearer',
     }
     message.value = `API key “${id}” 已保存到宿主 credential store；secret 不会返回 PWA，也不会进入 sandbox。`
@@ -595,8 +668,8 @@ onMounted(() => {
       <h2>新增 API Key</h2>
       <div class="settings-grid">
         <label>Credential ID<input v-model="draft.id" placeholder="openai-main" autocomplete="off" /></label>
-        <label>Provider
-          <input v-model="draft.provider" list="model-provider-options" placeholder="openai" autocomplete="off" />
+        <label>Provider（自定义标识，不影响上游协议）
+          <input v-model="draft.provider" list="model-provider-options" placeholder="openai" autocomplete="off" @change="applyDraftProviderPreset" />
           <datalist id="model-provider-options">
             <option value="openai" />
             <option value="anthropic" />
@@ -611,9 +684,14 @@ onMounted(() => {
         <label>API key（只写入宿主，不回显）
           <input v-model="draft.secret" type="password" autocomplete="new-password" placeholder="粘贴 provider secret" />
         </label>
-        <label>Base URL 预设（可选）
+        <label>接口类型（先选接口，再选 Base URL）
+          <select v-model="draft.interfaceType" @change="applyDraftInterfaceType">
+            <option v-for="option in MODEL_PROXY_INTERFACE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
+          </select>
+        </label>
+        <label>Base URL 预设（按当前接口类型过滤）
           <select v-model="draft.upstreamPreset" @change="applyDraftUpstreamPreset">
-            <option v-for="option in MODEL_PROXY_UPSTREAM_OPTIONS" :key="option.id" :value="option.id">
+            <option v-for="option in draftPresetOptions" :key="option.id" :value="option.id">
               {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
             </option>
           </select>
@@ -628,14 +706,20 @@ onMounted(() => {
         </label>
       </div>
       <div class="wide-label">
-        <strong>接口协议（可多选；不选表示兼容旧 Route 行为）</strong>
+        <strong>接口协议（可多选；默认随接口类型选择）</strong>
         <label v-for="option in MODEL_PROXY_PROTOCOL_OPTIONS" :key="option.id" class="check-row">
-          <input v-model="draft.apiProtocols" type="checkbox" :value="option.id" />
+          <input v-model="draft.apiProtocols" type="checkbox" :value="option.id" @change="syncDraftInterfaceFromProtocols" />
           <span>{{ option.label }} <small class="muted small-note">{{ option.detail }}</small></span>
         </label>
         <p class="muted small-note">
-          选择预设会自动带出 Base URL、接口协议与认证头方式。Claude Code 需要 Anthropic Messages；Codex 需要 OpenAI Responses；
+          接口类型用于先筛选 Base URL 预设并推荐默认认证方式；实际保存的是下方可多选的接口协议。
+          选择 Base URL 预设会自动带出 Base URL、协议与认证头方式。Provider 只是可读标识，不决定上游协议；
+          若 Base URL 为空，填写已知 Provider 后会自动匹配预设。Claude Code 需要 Anthropic Messages；Codex 需要 OpenAI Responses；
           其他 OpenAI-compatible harness 使用 OpenAI Chat Completions。
+        </p>
+        <p class="muted small-note">
+          OpenAI 预设同时支持 Chat 与 Responses；Anthropic 官方默认 <code>x-api-key</code>，GLM / Z.AI 等 Anthropic 兼容端点
+          在选择对应预设后会自动改为 <code>bearer</code>。不勾选任何协议仍表示兼容旧 Route 行为。
         </p>
       </div>
       <div class="job-actions">
@@ -671,9 +755,14 @@ onMounted(() => {
               {{ editingModelRouteId === credential.id ? '收起模型设置' : '模型与 Provider 设置' }}
             </button>
             <div v-if="editingModelRouteId === credential.id" class="model-route-panel">
-              <label>Base URL 预设
+              <label>接口类型（先选接口，再选 Base URL）
+                <select v-model="modelRouteDraft.interfaceType" @change="applyModelRouteInterfaceType">
+                  <option v-for="option in MODEL_PROXY_INTERFACE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
+                </select>
+              </label>
+              <label>Base URL 预设（按当前接口类型过滤）
                 <select v-model="modelRouteDraft.upstreamPreset" @change="applyModelRouteUpstreamPreset">
-                  <option v-for="option in MODEL_PROXY_UPSTREAM_OPTIONS" :key="option.id" :value="option.id">
+                  <option v-for="option in modelRoutePresetOptions" :key="option.id" :value="option.id">
                     {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
                   </option>
                 </select>
@@ -689,13 +778,14 @@ onMounted(() => {
               <div class="wide-label">
                 <strong>接口协议（可多选）</strong>
                 <label v-for="option in MODEL_PROXY_PROTOCOL_OPTIONS" :key="option.id" class="check-row">
-                  <input v-model="modelRouteDraft.apiProtocols" type="checkbox" :value="option.id" />
+                  <input v-model="modelRouteDraft.apiProtocols" type="checkbox" :value="option.id" @change="syncModelRouteInterfaceFromProtocols" />
                   <span>{{ option.label }} <small class="muted small-note">{{ option.detail }}</small></span>
                 </label>
                 <p class="muted small-note">
-                  历史未声明协议的 Route 会继续按旧的 OpenAI 风格刷新与运行；显式声明后，SHE 会在创建/分配时校验协议兼容性。
-                  Anthropic Messages 路由刷新 <code>/v1/models</code> 并携带 <code>anthropic-version</code>；OpenAI 路由刷新 <code>/models</code>。
+                  打开历史 Route 时，若缺少接口协议或认证头方式，界面会从匹配的 Base URL / Provider 预设补齐默认值；保存后写入 Route。
+                  历史未声明协议的 Route 仍按旧的 OpenAI 风格运行；显式声明后，SHE 会在创建/分配时校验协议兼容性。
                 </p>
+                <p class="muted small-note">{{ modelRouteRefreshHint }}</p>
               </div>
               <div>
                 <strong>上游请求头（非 secret）</strong>
