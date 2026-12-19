@@ -114,16 +114,18 @@ sudo -l -U she
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y curl tar xz-utils ca-certificates tmux
+sudo apt-get install -y curl tar xz-utils ca-certificates git tmux
 ```
 
-`tmux` 是可选的，用于首次安装和临时常驻；如果准备直接使用 systemd user service，可以跳过。`xz-utils` 用于解压 Node 官方 `tar.xz` 包。
+`tmux` 是可选的，用于首次安装和临时常驻；如果准备直接使用 systemd user service，可以跳过。`xz-utils` 用于解压 Node 官方 `tar.xz` 包，`git` 用于方式 B 或源码开发。
 
 ### 3.2 安装 Node.js
 
-SHE 要求 Node.js `^22.19.0 || >=24.0.0`。推荐以 `she` 用户安装 Node 官方二进制到用户目录，避免 `sudo npm -g` 和系统目录污染。
+SHE 要求 Node.js `^22.19.0 || >=24.0.0`。推荐以 `she` 用户安装到用户目录，避免 `sudo npm -g` 和系统目录污染。
 
-> 如果访问 `raw.githubusercontent.com` 被重置（例如 `curl: (35) Connection reset by peer`），不要使用 nvm 在线安装脚本，直接按下面步骤从 `nodejs.org` 或 npmmirror 下载带 SHA-256 校验的 Node 二进制。
+> 如果访问 `raw.githubusercontent.com` 被重置（例如 `curl: (35) Connection reset by peer`），不要使用 nvm 在线安装脚本。下面提供方式 A（直接二进制）和方式 B（Gitee 克隆 nvm）两种方法，二选一即可。
+
+#### 方式 A：直接安装 Node 二进制（默认推荐）
 
 以 `she` 用户登录后执行：
 
@@ -173,13 +175,37 @@ command -v node
 export SHE_NODE_MIRROR=https://npmmirror.com/mirrors/node/latest-v24.x
 ```
 
-确认版本满足要求：
+#### 方式 B：通过 Gitee 克隆 nvm（镜像不稳定时）
+
+如果方式 A 的下载镜像偶尔不稳定，可直接从 Gitee 克隆 nvm 本体，绕过 `raw.githubusercontent.com` 上的安装脚本。以 `she` 用户执行：
+
+```bash
+git clone --depth 1 --branch v0.40.1 https://gitee.com/mirrors/nvm.git "$HOME/.nvm"
+touch "$HOME/.bashrc"
+grep -qF 'export NVM_DIR="$HOME/.nvm"' "$HOME/.bashrc" || cat >> "$HOME/.bashrc" <<'EOF'
+export NVM_DIR="$HOME/.nvm"
+[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
+EOF
+source "$HOME/.bashrc"
+export NVM_NODEJS_ORG_MIRROR=https://npmmirror.com/mirrors/node
+nvm install 24
+nvm alias default 24
+node -v
+command -v node
+```
+
+`NVM_NODEJS_ORG_MIRROR` 让 nvm 通过 npmmirror 下载 Node，而不是直连 `nodejs.org`。`command -v node` 应指向 `$HOME/.nvm/versions/node/v24.../bin/node`。
+
+#### 版本确认
+
+无论使用方式 A 还是 B，最后都执行：
 
 ```bash
 node -e "const v=process.versions.node.split('.').map(Number); process.exit(v[0]>=24 || (v[0]===22 && v[1]>=19) ? 0 : 1)" && echo "node ok"
 ```
 
-`git` 仅在源码开发时需要；从发布包安装 SHE 不依赖 git。
+方式 A 不需要 git；方式 B 和源码开发需要 git。
 
 ---
 
@@ -582,7 +608,7 @@ systemctl --user status she-companion.service
 注意：
 
 - 如果当前 tmux 中已经有一个 companion 在运行，先停止它再启动 user service，避免重复进程；
-- Node 安装到 `~/.local/share/node` 时，PWA 自动生成的 unit 会把当前 Node 的绝对路径写入 `ExecStart`，通常可直接工作；手写 unit 时请使用 `command -v node` 得到的绝对路径，因为 systemd 不会加载 `~/.bashrc` 中的 PATH 设置；
+- 无论 Node 通过方式 A 安装到 `~/.local/share/node`，还是通过方式 B 由 nvm 管理，PWA 自动生成的 unit 都会把当前 Node 的绝对路径写入 `ExecStart`，通常可直接工作；手写 unit 时请使用 `command -v node` 得到的绝对路径，因为 systemd 不会加载 `~/.bashrc` 中的 PATH 设置；
 - 查看日志：
 
 ```bash

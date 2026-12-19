@@ -183,14 +183,19 @@ sudo -l -U she
 
 #### 2. 安装基础工具与 Node.js
 
-管理员安装基础工具（`xz-utils` 用于解压 Node 官方 `tar.xz` 包）：
+管理员安装基础工具（`xz-utils` 用于解压 Node 官方 `tar.xz` 包，`git` 用于方式 B 或源码开发）：
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y curl tar xz-utils ca-certificates tmux
+sudo apt-get install -y curl tar xz-utils ca-certificates git tmux
 ```
 
-SHE 要求 Node.js `^22.19.0 || >=24.0.0`。为避免 `raw.githubusercontent.com` 被网络重置（例如 `curl: (35) Connection reset by peer`），下面不使用 nvm 在线安装脚本，而是直接下载 Node 24 LTS 官方二进制，先校验 `SHASUMS256.txt` 再解压到当前用户目录。
+SHE 要求 Node.js `^22.19.0 || >=24.0.0`。下面提供两种不依赖 `raw.githubusercontent.com` 的安装方式，二选一即可：
+
+- **方式 A（默认推荐）**：直接下载 Node 24 LTS 二进制，校验 SHA-256 后解压到用户目录，不依赖 git/nvm。
+- **方式 B（Gitee 兜底）**：当二进制镜像偶尔不稳定时，通过 Gitee 克隆 nvm 本体，再用 npmmirror 下载 Node 24。
+
+##### 方式 A：直接安装 Node 二进制
 
 以 `she` 用户执行：
 
@@ -240,7 +245,37 @@ command -v node
 export SHE_NODE_MIRROR=https://npmmirror.com/mirrors/node/latest-v24.x
 ```
 
-安装完成后，`command -v node` 应指向 `$HOME/.local/share/node/bin/node`，且 `node -v` 满足版本要求。
+安装完成后，`command -v node` 应指向 `$HOME/.local/share/node/bin/node`。
+
+##### 方式 B：通过 Gitee 克隆 nvm
+
+如果方式 A 的镜像下载不稳定，可直接从 Gitee 克隆 nvm 本体，绕过 `raw.githubusercontent.com` 上的安装脚本。以 `she` 用户执行：
+
+```bash
+git clone --depth 1 --branch v0.40.1 https://gitee.com/mirrors/nvm.git "$HOME/.nvm"
+touch "$HOME/.bashrc"
+grep -qF 'export NVM_DIR="$HOME/.nvm"' "$HOME/.bashrc" || cat >> "$HOME/.bashrc" <<'EOF'
+export NVM_DIR="$HOME/.nvm"
+[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
+EOF
+source "$HOME/.bashrc"
+export NVM_NODEJS_ORG_MIRROR=https://npmmirror.com/mirrors/node
+nvm install 24
+nvm alias default 24
+node -v
+command -v node
+```
+
+`NVM_NODEJS_ORG_MIRROR` 让 nvm 通过 npmmirror 下载 Node，而不是直连 `nodejs.org`；如需其他镜像，替换该地址即可。安装完成后，`command -v node` 应指向 `$HOME/.nvm/versions/node/v24.../bin/node`。
+
+无论使用方式 A 还是 B，最后都确认版本满足要求：
+
+```sh
+node -e "const v=process.versions.node.split('.').map(Number); process.exit(v[0]>=24 || (v[0]===22 && v[1]>=19) ? 0 : 1)" && echo "node ok"
+```
+
+方式 A 不需要 git；方式 B 和源码开发需要 git。
 
 #### 3. 创建 rootless Docker（可选，Sandbox 需要）
 
