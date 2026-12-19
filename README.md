@@ -183,21 +183,64 @@ sudo -l -U she
 
 #### 2. 安装基础工具与 Node.js
 
-管理员安装基础工具：
+管理员安装基础工具（`xz-utils` 用于解压 Node 官方 `tar.xz` 包）：
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y curl tar ca-certificates tmux
+sudo apt-get install -y curl tar xz-utils ca-certificates tmux
 ```
 
-以 `she` 用户安装 Node.js（要求 `^22.19.0 || >=24.0.0`，这里用 nvm 安装 24）：
+SHE 要求 Node.js `^22.19.0 || >=24.0.0`。为避免 `raw.githubusercontent.com` 被网络重置（例如 `curl: (35) Connection reset by peer`），下面不使用 nvm 在线安装脚本，而是直接下载 Node 24 LTS 官方二进制，先校验 `SHASUMS256.txt` 再解压到当前用户目录。
+
+以 `she` 用户执行：
+
+```bash
+NODE_DIR="$HOME/.local/share/node"
+PRIMARY_NODE_BASE="${SHE_NODE_MIRROR:-https://npmmirror.com/mirrors/node/latest-v24.x}"
+FALLBACK_NODE_BASE="https://nodejs.org/dist/latest-v24.x"
+mkdir -p "$NODE_DIR"
+
+case "$(uname -m)" in
+  x86_64) NODE_ARCH=x64 ;;
+  aarch64|arm64) NODE_ARCH=arm64 ;;
+  *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+
+TMP_DIR="$(mktemp -d)"
+cd "$TMP_DIR"
+
+fetch_node() {
+  local base="$1"
+  curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 "$base/SHASUMS256.txt" -o SHASUMS256.txt || return 1
+  NODE_FILE="$(awk -v arch="$NODE_ARCH" '$2 ~ ("-linux-" arch "[.]tar[.]xz$") {print $2; exit}' SHASUMS256.txt)"
+  [ -n "$NODE_FILE" ] || return 1
+  curl -fL --retry 3 --connect-timeout 15 --max-time 300 "$base/$NODE_FILE" -o "$NODE_FILE" || return 1
+  grep "  $NODE_FILE$" SHASUMS256.txt | sha256sum -c - || return 1
+}
+
+if ! fetch_node "$PRIMARY_NODE_BASE"; then
+  echo "primary Node source failed, trying nodejs.org..." >&2
+  rm -f SHASUMS256.txt "$NODE_FILE"
+  fetch_node "$FALLBACK_NODE_BASE" || { echo "all Node mirrors failed" >&2; exit 1; }
+fi
+
+tar -xJf "$NODE_FILE" --strip-components=1 -C "$NODE_DIR"
+cd "$HOME" && rm -rf "$TMP_DIR"
+touch "$HOME/.bashrc"
+grep -qF 'export PATH="$HOME/.local/share/node/bin:$PATH"' "$HOME/.bashrc" || \
+  echo 'export PATH="$HOME/.local/share/node/bin:$PATH"' >> "$HOME/.bashrc"
+export PATH="$HOME/.local/share/node/bin:$PATH"
+node -v
+command -v node
+```
+
+默认从 npmmirror 下载，失败时自动回退到 `nodejs.org`。如需指定其他镜像，可在执行前设置：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
-source "$HOME/.bashrc"
-nvm install 24
-node -v
+export SHE_NODE_MIRROR=https://npmmirror.com/mirrors/node/latest-v24.x
 ```
+
+安装完成后，`command -v node` 应指向 `$HOME/.local/share/node/bin/node`，且 `node -v` 满足版本要求。
 
 #### 3. 创建 rootless Docker（可选，Sandbox 需要）
 
