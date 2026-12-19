@@ -4,7 +4,7 @@
 > Companion: `0.8.40-dev.1`
 > Core: `0.4.37-dev.1`
 > 主题：安全审计修复、Model Proxy 加固与 PWA 可读性优化
-> 状态：已构建本地发布产物并完成校验
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成在线 manifest SHA-256 与产物 content-length 复核。
 
 ## 发布内容
 
@@ -126,6 +126,27 @@ Release URL：
 ```text
 https://github.com/pancong0711/she/releases/tag/dev
 ```
+
+
+## 发布状态
+
+- GitHub fixed Release `dev` 的 10 个资产已上传并覆盖最新 manifests、core/companion bundle、launcher、
+  `runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.40-dev.1.md` 与 `DEV-RELEASE.md`；
+  Release 标题与正文已更新为 `SHE dev 0.8.40-dev.1`，保持 prerelease；
+- Pages dev 通道部署成功（workflow run `50469853375`，source commit `68026c5`）；在线 manifest 与本地
+  `sha256` 完全一致，core/companion bundle 与 launcher HTTP 200 且 content-length/内容一致；
+- CI workflow run `50469853337`：success（Node 22 / Node 24）；
+- Platform Smoke workflow run `50469853333`：success（`windows-latest` / `macos-latest`）；
+- 已从 GitHub Release 重新下载全部 10 个资产并与本地 staging 文件逐一比对 SHA-256，全部匹配；
+- 发布前 release hygiene（含 tracked、生成 bundle、manifest、文档）扫描 1391 个文件通过，未包含真实凭据或本机绝对路径；
+- 线上 SHA-256：
+  - companion bundle `d6bc4a223abea79fed10c81bb70843feb5c67b1cf5fa006ab189a622bff20992`（1920554 bytes）
+  - core bundle `c18b8dc0a656fe1480db28b59d2ddbda9fcd32f979b40081d6414fbc37edbdb6`（394037 bytes）
+  - launcher `03dc906563f40d2823699ac69e28d0df5457d48e063626e2142c1d4b488d5079`（37662 bytes）
+  - companion manifest `92b1d637673be1c0afbe5fc2a24a831bb76649bde07fbacf46e6ab49eef44894`（1201 bytes）
+  - core manifest `e8e1653756a3473a6f10e9c0afc9a66360256384ab05122d15f67834b277787f`（773 bytes）
+  - runtime image manifest `d9881d0f51afa2828306cc855f16ea9d12fa5c2d701f1f2dfb62f5ceabf431c2`（8585 bytes）
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向最终发布验证 commit。
 
 ## 兼容性
 
