@@ -4,7 +4,7 @@
 > Companion: `0.8.39-dev.1`
 > Core: `0.4.36-dev.1`
 > 主题：Model Access Base URL 提示、自定义预设与 Sandbox 镜像源默认值优化
-> 状态：已构建本地发布产物并完成校验
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成在线 manifest SHA-256 与产物 content-length 复核。
 
 ## 发布内容
 
@@ -120,6 +120,26 @@ Release URL：
 ```text
 https://github.com/pancong0711/she/releases/tag/dev
 ```
+
+## 发布状态
+
+- GitHub fixed Release `dev` 的 10 个资产已上传并覆盖最新 manifests、core/companion bundle、launcher、
+  `runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.39-dev.1.md` 与 `DEV-RELEASE.md`；
+  Release 标题与正文已更新为 `SHE dev 0.8.39-dev.1`，保持 prerelease；
+- Pages dev 通道部署成功（workflow run `50442090746`，source commit `1d7f9c8`）；在线 manifest 与本地
+  `sha256` 完全一致，core/companion bundle 与 launcher HTTP 200 且 bytes 与本地一致；
+- CI workflow run `50442090791`：success（Node 22 / Node 24）；
+- Platform Smoke workflow run `50442090743`：success（`windows-latest` / `macos-latest`）；
+- 已从 GitHub Release 重新下载全部 10 个资产并与本地 staging 文件逐一比对 SHA-256，全部匹配；
+- 发布前 release hygiene 扫描 1262 个文件通过，生成的 bundle、manifest 与文档未包含真实凭据、用户私有路由名或本机绝对路径；
+- 线上 SHA-256：
+  - companion bundle `76cf395e24ddb8d2dd7952ef461e9b45d8036a90b3530661c0288e3aafffbb1d`（1916855 bytes）
+  - core bundle `c08af3369593759ea25f2ab162aba3a048171f33697378ced15a31f8742b6b42`（393369 bytes）
+  - launcher `ce8f843be06cc54919ef03b1794254a29243203a83e8d89c50307da8e3b286ef`（36006 bytes）
+  - companion manifest `afdf12f13b9dde6b01c230edd23a25ba857ef00ede38cfd52cb3e3fa615763cd`
+  - core manifest `5a8f474de659915d0906f52f2f06f8a20fbbf0f76fade2c2134d0e5d2b626af6`
+  - runtime image manifest `e58f91dccf3d8624154da1a48417ed9f1f51cb874ddef4495af53a4ef8c70759`
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向最终发布验证 commit。
 
 ## 兼容性
 
