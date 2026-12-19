@@ -74,9 +74,12 @@ start.sh        # macOS/Linux
 
 ### 方式二：服务器或终端首次安装
 
-stable 通道：
+不要依赖脚本所在目录作为安装位置，显式指定一个专用 `SHE_HOME`：
 
 ```sh
+export SHE_HOME="$HOME/Applications/SHE"
+mkdir -p "$SHE_HOME"
+cd "$SHE_HOME"
 curl -fsSLO https://pancong0711.github.io/she/start.sh
 SHE_NO_BROWSER=1 bash start.sh
 ```
@@ -84,6 +87,7 @@ SHE_NO_BROWSER=1 bash start.sh
 dev 通道仅用于测试：
 
 ```sh
+SHE_HOME="$HOME/Applications/SHE" \
 SHE_NO_BROWSER=1 \
 SHE_UPDATE_CHANNEL=dev \
 SHE_COMPANION_MANIFEST_URL=https://pancong0711.github.io/she/dev/companion-release-manifest.json \
@@ -91,21 +95,14 @@ SHE_CORE_MANIFEST_URL=https://pancong0711.github.io/she/dev/core-release-manifes
 bash start.sh
 ```
 
-`start.sh` 是非交互脚本，不会询问 API Key、模型或 Docker 配置。`SHE_NO_BROWSER=1` 用于服务器/无桌面环境，避免调用 `xdg-open`。
+`start.sh` 是非交互脚本，不会询问 API Key、模型或 Docker 配置。`SHE_NO_BROWSER=1` 用于服务器/无桌面环境，避免调用 `xdg-open`。如果不显式设置 `SHE_HOME`，脚本会把应用安装在自己所在的目录，因此服务器部署建议始终显式指定。
 
-服务器上建议用 `tmux`、`nohup` 或 systemd user service 保持进程：
-
-```sh
-tmux new -s she
-SHE_NO_BROWSER=1 bash start.sh
-```
-
-安装完成后，默认 launcher 和命令位于：
+安装完成后，launcher 和命令位于：
 
 ```text
-${XDG_DATA_HOME:-~/.local/share}/she/app/launcher.mjs
-${XDG_DATA_HOME:-~/.local/share}/she/bin/she
-${XDG_DATA_HOME:-~/.local/share}/she/bin/she-companion
+$SHE_HOME/app/launcher.mjs
+$SHE_HOME/bin/she
+$SHE_HOME/bin/she-companion
 ```
 
 首次启动 companion 后，浏览器打开：
@@ -116,59 +113,238 @@ http://127.0.0.1:8787
 
 在 Setup / Install & Doctor 页面点击“安装 Core”，然后完成 Provider、Model、Workspace 等配置。
 
+服务器上建议用 `tmux`、`nohup` 或 systemd user service 保持进程：
+
+```sh
+tmux new -s she
+SHE_HOME="$HOME/Applications/SHE" SHE_NO_BROWSER=1 bash start.sh
+```
+
 ### 日常启动与更新
 
 安装完成后不需要每次运行 `start.sh`，可以直接启动 launcher：
 
 ```sh
-~/.local/share/she/bin/she
+"$SHE_HOME/bin/she"
 # 或
-~/.local/share/she/bin/she-companion
+"$SHE_HOME/bin/she-companion"
 ```
 
 也可以通过 PWA Settings 开启登录自启动，交给 systemd user service 或系统启动项管理。
 
 `start.sh` 是幂等的：再次运行会优先使用已安装的 launcher，不会重复安装。PWA 内的 companion 自更新要求 companion 由 launcher/supervisor 启动；如果通过 `pnpm companion` 以开发模式直接运行，Core 和设置仍可管理，但 companion 自更新/重启按钮会受限。
 
-### 远程服务器通过 SSH 访问 PWA
+### 服务器安装与局域网访问 PWA
 
-SHE companion 只监听 `127.0.0.1:8787`。远程服务器推荐先建立 SSH 隧道，再在本地浏览器打开 PWA。
+目标：在局域网 Linux 服务器的专用普通用户 `she` 下安装 SHE，本地电脑通过 SSH 端口转发访问服务器上的 companion。浏览器地址仍然是 `http://127.0.0.1:8787`，属于安全上下文，因此 PWA 安装、Service Worker、Install & Doctor 以及后续 Provider/Model/Workspace/Connector 配置，都与本地安装时完全一致。
 
-完整的服务器部署步骤（创建专用普通用户、Node.js、rootless Docker、systemd 常驻、SSH 隧道和排查）见 [docs/SERVER-LAN-DEPLOYMENT.md](docs/SERVER-LAN-DEPLOYMENT.md)。
-
-每台客户端各自转发（推荐，不需要额外配置 CORS）：
-
-```sh
-ssh -N -L 8787:127.0.0.1:8787 user@server
+```text
+本地浏览器 http://127.0.0.1:8787
+  │  ssh -N -L 8787:127.0.0.1:8787 she@192.168.1.10
+  ▼  局域网内加密转发
+服务器 127.0.0.1:8787 SHE companion（只监听 loopback）
 ```
 
-然后打开：
+完整分步说明（含 Debian/Fedora/Arch、systemd 常驻与排查）见 [docs/SERVER-LAN-DEPLOYMENT.md](docs/SERVER-LAN-DEPLOYMENT.md)，rootless Docker 细节见 [docs/DOCKER-INSTALL.md](docs/DOCKER-INSTALL.md)。
+
+约定：`admin` 是有 `sudo` 权限的管理员；`she` 是运行 SHE 和 rootless Docker 的专用普通用户。除标注 `sudo` 的命令外，其余命令都以 `she` 用户执行。
+
+示例中的 `192.168.1.10`（服务器）和 `192.168.1.50`（网关机）请替换为实际局域网 IP。
+
+#### 1. 创建专用 Linux 账户（管理员执行）
+
+Ubuntu / Debian：
+
+```sh
+sudo adduser --disabled-password --gecos "SHE runtime" she
+sudo passwd she
+```
+
+RHEL / Fedora / Rocky：
+
+```sh
+sudo useradd -m -s /bin/bash she
+sudo passwd she
+```
+
+在本地局域网电脑写入登录公钥并验证：
+
+```sh
+ssh-copy-id she@192.168.1.10
+ssh she@192.168.1.10
+whoami
+```
+
+预期输出 `she`。不要给 `she` 通用 sudo 权限，也不要把 `she` 加入 root Docker 的 `docker` 组：
+
+```sh
+sudo -l -U she
+```
+
+#### 2. 安装基础工具与 Node.js
+
+管理员安装基础工具：
+
+```sh
+sudo apt-get update
+sudo apt-get install -y curl tar ca-certificates tmux
+```
+
+以 `she` 用户安装 Node.js（要求 `^22.19.0 || >=24.0.0`，这里用 nvm 安装 24）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+source "$HOME/.bashrc"
+nvm install 24
+node -v
+```
+
+#### 3. 创建 rootless Docker（可选，Sandbox 需要）
+
+Docker 不是 SHE core 启动的硬依赖；不装 Docker 也可以使用 companion、Core、Tasks 和直接 workspace 模式，但 Sandbox、Agent Migration 和容器化 Agent Runtime 需要它。SHE 不代你执行 `sudo`，也不自动安装 Docker。
+
+管理员安装 Docker 官方包与 rootless 依赖（Ubuntu 示例；Debian 将仓库地址中的 `ubuntu` 改为 `debian`，其他发行版见 [docs/DOCKER-INSTALL.md](docs/DOCKER-INSTALL.md)）：
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl gnupg
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt-get update
+sudo apt-get install -y \
+  docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
+  docker-ce-rootless-extras uidmap dbus-user-session fuse-overlayfs slirp4netns
+```
+
+如果服务器只使用 rootless Docker，可禁用系统 root daemon（有别的业务依赖 root Docker 时跳过）：
+
+```sh
+sudo systemctl disable --now docker.service docker.socket
+```
+
+以 `she` 用户检查 subordinate UID/GID 映射：
+
+```sh
+grep -E "^$USER:" /etc/subuid /etc/subgid
+```
+
+有类似 `she:100000:65536` 的输出即可跳过；没有输出时由管理员追加，然后 `she` 重新登录 SSH：
+
+```sh
+sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 she
+```
+
+以 `she` 用户初始化并验证 rootless daemon：
+
+```sh
+dockerd-rootless-setuptool.sh install
+systemctl --user enable --now docker
+docker context use rootless
+docker info --format '{{json .SecurityOptions}}'
+docker run --rm hello-world
+```
+
+`SecurityOptions` 中应包含 `rootless`。最后管理员开启 linger，保证退出 SSH 后用户级服务仍能运行：
+
+```sh
+sudo loginctl enable-linger she
+loginctl show-user she -p Linger
+```
+
+预期 `Linger=yes`。若 `systemctl --user` 报错，先执行 `export XDG_RUNTIME_DIR="/run/user/$(id -u)"` 再重试。
+
+#### 4. 在 `she` 账户下安装 SHE
+
+以 `she` 用户执行：
+
+```sh
+mkdir -p "$HOME/Applications/SHE"
+cd "$HOME/Applications/SHE"
+curl -fsSLO https://pancong0711.github.io/she/start.sh
+tmux new -s she
+```
+
+在 tmux 会话内启动首次安装：
+
+```sh
+cd "$HOME/Applications/SHE"
+SHE_HOME="$HOME/Applications/SHE" SHE_NO_BROWSER=1 bash start.sh
+```
+
+看到 companion 启动后，按 `Ctrl-b` 再按 `d` 退出 tmux。另开一个 SSH 会话验证：
+
+```sh
+curl -fsS http://127.0.0.1:8787/api/health
+ss -ltnp | grep ':8787'
+```
+
+监听地址应为 `127.0.0.1:8787`，不是 `0.0.0.0:8787`。此时还没有安装 Core，下一步在 PWA 里完成。
+
+#### 5. 在本地局域网电脑打开 PWA
+
+在本地电脑执行（不是在服务器上）：
+
+```sh
+ssh -N -L 8787:127.0.0.1:8787 she@192.168.1.10
+```
+
+保持该终端打开，然后在本地浏览器访问：
 
 ```text
 http://127.0.0.1:8787
 ```
 
-如果由一台局域网网关机共享给其他机器，可在网关机执行：
+此时浏览器访问的是本机 `127.0.0.1:8787`，属于安全上下文，可以安装 PWA 并使用 Service Worker。进入页面后：
+
+1. **Install & Doctor → 安装 Core**；
+2. 在 Dashboard 确认 companion / control-plane / broker 状态；
+3. 在 Setup / Settings 配置 Provider、模型凭据、Workspace、Connector；
+4. 如已配置 rootless Docker，确认 Docker 状态为 `ready-rootless`；
+5. 按需安装 Sandbox 镜像与 Agent recipe。
+
+如果这台电脑本机已经运行过 SHE 并打开过 `http://127.0.0.1:8787`，建议换一个本地端口（例如 `18787`），避免浏览器把本地实例和服务器实例当作同一 Origin，混用 Service Worker 与本地存储。服务器 companion 需要允许该 Origin，以 `she` 用户启动时加上：
 
 ```sh
-ssh -N -g -L 0.0.0.0:18787:127.0.0.1:8787 user@server
+SHE_ALLOWED_ORIGINS='http://127.0.0.1:18787,http://127.0.0.1:8787,http://localhost:8787' \
+SHE_NO_BROWSER=1 \
+SHE_HOME="$HOME/Applications/SHE" \
+"$HOME/Applications/SHE/bin/she"
 ```
 
-服务器启动 companion 时需要允许该浏览器 origin，例如：
+本地隧道相应改为：
 
 ```sh
-SHE_ALLOWED_ORIGINS='http://192.168.1.50:18787,http://127.0.0.1:8787,http://localhost:8787' \
-SHE_NO_BROWSER=1 bash start.sh
+ssh -N -L 18787:127.0.0.1:8787 she@192.168.1.10
 ```
 
-其他机器打开 `http://192.168.1.50:18787`，并在 PWA 的 Setup / Settings 中将 Companion URL 设置为同一地址。
+然后访问 `http://127.0.0.1:18787`。
+
+#### 6. 退出 SSH 与重启后的常驻
+
+tmux 只能避免 SSH 断开时进程退出，服务器重启后仍需要人工启动。长期运行推荐：
+
+1. 在 PWA **Settings → 登录自启动** 启用 user systemd service（`~/.config/systemd/user/she-companion.service`）；
+2. 确认管理员已执行 `loginctl enable-linger she`；
+3. 如有自定义 `SHE_ALLOWED_ORIGINS` 等环境变量，用 `systemctl --user edit she-companion.service` 增加 `[Service]` 下的 `Environment=...`，再执行 `systemctl --user daemon-reload` 并重启服务。
+
+#### 7. 可选：一台局域网网关机共享给多台设备
+
+如果手机、平板等设备无法各自建立 SSH 隧道，可在局域网网关机（假设 `192.168.1.50`）执行：
+
+```sh
+ssh -N -g -L 0.0.0.0:18787:127.0.0.1:8787 she@192.168.1.10
+```
+
+服务器 companion 同样要把网关 Origin 加入 `SHE_ALLOWED_ORIGINS`，例如 `http://192.168.1.50:18787`。其他设备打开 `http://192.168.1.50:18787`，并在 PWA 的 Setup / Settings 中将 Companion URL 设置为同一地址。
 
 注意：
 
-- SSH 只加密“客户端/网关 ↔ 服务器”这一段；
-- 共享网关模式到其他局域网机器通常是明文 HTTP，只适合可信内网；
+- SSH 只加密“客户端/网关 ↔ 服务器”这一段；共享网关模式到其他局域网设备通常是明文 HTTP，只适合可信内网；
+- `http://192.168.x.x` 不是浏览器安全上下文，通常无法安装 PWA 或注册 Service Worker；完整 PWA 体验请用每客户端 localhost 隧道或 HTTPS 反向代理；
 - companion 具备安装、代理凭据和 Docker 操作能力，不要直接暴露到公网；
-- `http://192.168.x.x` 通常不是浏览器安全上下文，完整 PWA/Service Worker 体验建议使用每客户端 localhost 隧道或 HTTPS 反向代理。
+- 不要为了省事把 `she` 加入 root Docker 的 `docker` 组，也不要直接映射 8787 到公网。
 
 ### 高级安装方式
 
