@@ -92,17 +92,17 @@ build-dev-release.sh artifacts/dev       ✓ core smoke + companion bundle + PWA
 ## 产物校验值
 
 ```text
-sha256 core:       a4842fd4800b167e93506e1b86ce5e00c8d1eee39ea8a39b5083345d9268c73e
-bytes core:        394032
+sha256 core:       c18b8dc0a656fe1480db28b59d2ddbda9fcd32f979b40081d6414fbc37edbdb6
+bytes core:        394037
 
-sha256 companion:  f5380f5c89b9d941faa8ae46ac7c4503241ac4bd2bb8008496ecd9347da97aa4
-bytes companion:   1920462
+sha256 companion:  d6bc4a223abea79fed10c81bb70843feb5c67b1cf5fa006ab189a622bff20992
+bytes companion:   1920554
 
 sha256 launcher:   03dc906563f40d2823699ac69e28d0df5457d48e063626e2142c1d4b488d5079
 bytes launcher:    37662
 
-buildId:           20261219171328
-source commit:     105551e9d78ccf0badc38e5b8b0fe833491064d3
+buildId:           20261219171516
+source commit:     d64678ac889e038143cb7384ef7a8781fa96fd83
 ```
 
 ## 安装与更新
