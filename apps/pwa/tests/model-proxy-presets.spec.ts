@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
   MODEL_PROXY_INTERFACE_OPTIONS,
+  MODEL_PROXY_UPSTREAM_OPTIONS,
+  addModelProxyCustomPreset,
   interfaceTypeForProtocols,
+  isOpenCodeGoBaseUrl,
+  loadModelProxyCustomPresets,
+  modelProxyBaseUrlPlaceholder,
   modelProxyInterfaceOption,
+  removeModelProxyCustomPreset,
   resolveInterfaceTypeSelection,
   resolveModelRouteProtocolMetadata,
   resolveProtocolSelectionUpdate,
+  saveModelProxyCustomPresets,
   upstreamPresetById,
+  upstreamPresetForProvider,
   upstreamPresetForUrl,
   upstreamPresetOptionsForInterface,
   upstreamPresetSupportsProtocol,
@@ -44,10 +52,11 @@ describe('Model Access interface and preset helpers', () => {
     expect(chatIds).not.toContain('zai-anthropic')
 
     const responsesIds = upstreamPresetOptionsForInterface('openai-responses').map(option => option.id)
-    expect(responsesIds).toEqual(['openai', 'custom'])
+    expect(responsesIds).toEqual(['opencode-go', 'openai', 'custom'])
 
     const anthropicIds = upstreamPresetOptionsForInterface('anthropic-messages').map(option => option.id)
     expect(anthropicIds).toContain('anthropic')
+    expect(anthropicIds).toContain('opencode-go-anthropic')
     expect(anthropicIds).toContain('zhipu-anthropic')
     expect(anthropicIds).toContain('zai-anthropic')
     expect(anthropicIds).toContain('custom')
@@ -162,8 +171,73 @@ describe('Model Access interface and preset helpers', () => {
     expect(upstreamPresetSupportsProtocol(openai, 'openai-chat')).toBe(true)
     expect(upstreamPresetSupportsProtocol(openai, 'openai-responses')).toBe(true)
     expect(upstreamPresetSupportsProtocol(openai, 'anthropic-messages')).toBe(false)
+    const opencodeGo = upstreamPresetById('opencode-go')!
+    expect(upstreamPresetSupportsProtocol(opencodeGo, 'openai-chat')).toBe(true)
+    expect(upstreamPresetSupportsProtocol(opencodeGo, 'openai-responses')).toBe(true)
+    expect(upstreamPresetSupportsProtocol(opencodeGo, 'anthropic-messages')).toBe(false)
     expect(upstreamPresetSupportsProtocol(anthropic, 'anthropic-messages')).toBe(true)
     expect(upstreamPresetSupportsProtocol(upstreamPresetById('custom')!, 'anthropic-messages')).toBe(true)
+  })
+})
+
+describe('Base URL placeholders and custom presets', () => {
+  it('shows an interface-specific Base URL placeholder', () => {
+    expect(modelProxyBaseUrlPlaceholder('anthropic-messages')).toBe('https://opencode.ai/inference/go/anthropic')
+    expect(modelProxyBaseUrlPlaceholder('openai-chat')).toBe('https://opencode.ai/inference/go/openai/v1')
+    expect(modelProxyBaseUrlPlaceholder('openai-responses')).toBe('https://opencode.ai/inference/go/openai/v1')
+  })
+
+  it('selects OpenCode Go presets by provider and protocol', () => {
+    expect(upstreamPresetForProvider('opencode-go')?.id).toBe('opencode-go')
+    expect(upstreamPresetForProvider('opencode-go', MODEL_PROXY_UPSTREAM_OPTIONS, 'anthropic-messages')?.id).toBe('opencode-go-anthropic')
+    expect(upstreamPresetForProvider('opencode-anthropic')?.id).toBe('opencode-go-anthropic')
+    expect(isOpenCodeGoBaseUrl('https://opencode.ai/inference/go/anthropic')).toBe(true)
+    expect(isOpenCodeGoBaseUrl('https://opencode.ai/inference/go/openai/v1')).toBe(true)
+    expect(isOpenCodeGoBaseUrl('https://opencode.ai/inference/anthropic')).toBe(false)
+  })
+
+  it('persists user-added Base URL presets without storing secrets', () => {
+    const values = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value) },
+    }
+    const added = addModelProxyCustomPreset([], {
+      url: 'https://gateway.example/v1/',
+      apiProtocols: ['openai-chat'],
+      authMode: 'bearer',
+      label: 'My gateway',
+    })
+    expect(added.preset).toMatchObject({
+      label: 'My gateway',
+      url: 'https://gateway.example/v1',
+      apiProtocols: ['openai-chat'],
+      authMode: 'bearer',
+      custom: true,
+    })
+    saveModelProxyCustomPresets(added.presets, storage)
+    expect([...values.values()].join('')).not.toContain('secret')
+    expect(loadModelProxyCustomPresets(storage)).toEqual(added.presets)
+    expect(upstreamPresetOptionsForInterface('openai-chat', undefined, [...MODEL_PROXY_UPSTREAM_OPTIONS, ...added.presets]))
+      .toContainEqual(added.preset)
+    expect(removeModelProxyCustomPreset(added.presets, added.preset.id)).toEqual([])
+  })
+
+  it('keeps custom presets through interface switching when they support the target protocol', () => {
+    const added = addModelProxyCustomPreset([], {
+      url: 'https://gateway.example/openai/v1',
+      apiProtocols: ['openai-chat', 'openai-responses'],
+      authMode: 'bearer',
+    })
+    const presets = [...MODEL_PROXY_UPSTREAM_OPTIONS, ...added.presets]
+    const switched = resolveInterfaceTypeSelection('openai-responses', {
+      apiProtocols: ['openai-chat'],
+      authMode: 'bearer',
+      upstreamPreset: added.preset.id,
+      baseUrl: added.preset.url,
+    }, presets)
+    expect(switched.upstreamPreset).toBe(added.preset.id)
+    expect(switched.baseUrl).toBe(added.preset.url)
   })
 })
 

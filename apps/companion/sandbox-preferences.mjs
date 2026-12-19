@@ -4,18 +4,14 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 
+export const DEFAULT_SANDBOX_IMAGE_SOURCE = 'daocloud'
+
 export const SANDBOX_IMAGE_SOURCES = [
-  {
-    id: 'official',
-    label: 'Docker Hub 官方源',
-    registryPrefix: null,
-    description: '直接使用 docker.io；需要能访问 registry-1.docker.io。',
-  },
   {
     id: 'daocloud',
     label: 'DaoCloud 镜像代理（docker.m.daocloud.io）',
     registryPrefix: 'docker.m.daocloud.io',
-    description: '第三方 Docker Hub 镜像代理。node:24-bookworm 会解析为 docker.m.daocloud.io/library/node:24-bookworm。',
+    description: '默认镜像源。第三方 Docker Hub 镜像代理。node:24-bookworm 会解析为 docker.m.daocloud.io/library/node:24-bookworm。',
   },
   {
     id: '1ms',
@@ -28,6 +24,12 @@ export const SANDBOX_IMAGE_SOURCES = [
     label: '1Panel 镜像代理（docker.1panel.live）',
     registryPrefix: 'docker.1panel.live',
     description: '第三方 Docker Hub 镜像代理。镜像内容与可用性由该服务提供方负责。',
+  },
+  {
+    id: 'official',
+    label: 'Docker Hub 官方源',
+    registryPrefix: null,
+    description: '直接使用 docker.io；需要能访问 registry-1.docker.io。',
   },
 ]
 
@@ -66,7 +68,7 @@ export function defaultSandboxPreferences() {
   return {
     schema: 1,
     defaultImage: 'node:24-bookworm',
-    imageSource: 'official',
+    imageSource: DEFAULT_SANDBOX_IMAGE_SOURCE,
     networkMode: 'egress',
     resources: { cpus: 2, memoryMb: 4096, pids: 1024 },
   }
@@ -84,7 +86,7 @@ export function validateSandboxImage(image) {
  * Full references to another registry (for example ghcr.io/...) are left
  * untouched because a Docker Hub mirror cannot serve them.
  */
-export function resolveSandboxImage(image, imageSource = 'official') {
+export function resolveSandboxImage(image, imageSource = DEFAULT_SANDBOX_IMAGE_SOURCE) {
   const text = validateSandboxImage(image)
   const source = SANDBOX_IMAGE_SOURCES.find(item => item.id === imageSource)
   const prefix = source?.registryPrefix
@@ -99,7 +101,7 @@ export function resolveSandboxImage(image, imageSource = 'official') {
   return `${prefix.replace(/\/+$/, '')}/${repository}`
 }
 
-export function validateSandboxImageSource(imageSource, fallback = 'official') {
+export function validateSandboxImageSource(imageSource, fallback = DEFAULT_SANDBOX_IMAGE_SOURCE) {
   return SANDBOX_IMAGE_SOURCES.some(item => item.id === imageSource) ? imageSource : fallback
 }
 

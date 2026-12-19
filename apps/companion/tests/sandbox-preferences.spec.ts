@@ -12,13 +12,15 @@ describe('sandbox image preferences', () => {
       networkMode: 'none',
       resources: { cpus: 2, memoryMb: 4096, pids: 1024 },
     }, defaultSandboxPreferences())
-    expect(config).toMatchObject({ defaultImage: 'ubuntu:24.04', imageSource: 'official', networkMode: 'none', resources: { cpus: 2, memoryMb: 4096, pids: 1024 } })
+    expect(config).toMatchObject({ defaultImage: 'ubuntu:24.04', imageSource: 'daocloud', networkMode: 'none', resources: { cpus: 2, memoryMb: 4096, pids: 1024 } })
     expect(() => validateSandboxPreferences({ defaultImage: 'bad image with spaces' })).toThrow(/invalid/)
   })
 
   it('offers Docker Hub official and mirror sources', () => {
-    expect(SANDBOX_IMAGE_SOURCES[0]?.id).toBe('official')
+    expect(SANDBOX_IMAGE_SOURCES.at(-1)?.id).toBe('official')
+    expect(SANDBOX_IMAGE_SOURCES[0]?.id).toBe('daocloud')
     expect(SANDBOX_IMAGE_SOURCES.some(item => item.id === 'daocloud' && item.registryPrefix === 'docker.m.daocloud.io')).toBe(true)
+    expect(resolveSandboxImage('node:24-bookworm')).toBe('docker.m.daocloud.io/library/node:24-bookworm')
     expect(resolveSandboxImage('node:24-bookworm', 'official')).toBe('node:24-bookworm')
     expect(resolveSandboxImage('node:24-bookworm', 'daocloud')).toBe('docker.m.daocloud.io/library/node:24-bookworm')
     expect(resolveSandboxImage('some-user/agent:1.0', '1ms')).toBe('docker.1ms.run/some-user/agent:1.0')
@@ -33,6 +35,7 @@ describe('sandbox image preferences', () => {
   it('persists a valid image source and falls back for unknown ids', () => {
     const config = validateSandboxPreferences({ imageSource: 'daocloud' }, defaultSandboxPreferences())
     expect(config.imageSource).toBe('daocloud')
-    expect(validateSandboxPreferences({ imageSource: 'unknown' }, defaultSandboxPreferences()).imageSource).toBe('official')
+    expect(validateSandboxPreferences({ imageSource: 'unknown' }, defaultSandboxPreferences()).imageSource).toBe('daocloud')
+    expect(validateSandboxPreferences({ imageSource: 'official' }, defaultSandboxPreferences()).imageSource).toBe('official')
   })
 })

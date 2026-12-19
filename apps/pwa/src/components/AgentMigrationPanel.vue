@@ -41,7 +41,7 @@ const error = ref('')
 const selected = ref<Record<string, boolean>>({})
 const settings = ref<Record<string, AgentSettings>>({})
 const image = ref('node:24-bookworm')
-const imageSource = ref('official')
+const imageSource = ref('daocloud')
 const imageSources = ref<readonly SandboxImageSource[]>([])
 const commandText = ref('sleep infinity')
 const networkMode = ref<'none' | 'egress'>('egress')
@@ -112,7 +112,10 @@ async function loadSandboxDefaults(): Promise<void> {
     const response = await loadSandboxPreferences()
     sandboxPreferences.value = response.config
     sandboxImageCatalog.value = response.catalog
-    imageSources.value = response.imageSources ?? [{ id: 'official', label: 'Docker Hub 官方源', registryPrefix: null, description: '直接使用 docker.io。' }]
+    imageSources.value = response.imageSources ?? [
+      { id: 'daocloud', label: 'DaoCloud 镜像代理', registryPrefix: 'docker.m.daocloud.io', description: '默认镜像源。' },
+      { id: 'official', label: 'Docker Hub 官方源', registryPrefix: null, description: '直接使用 docker.io。' },
+    ]
     image.value = sandboxPreferences.value.defaultImage
     imageSource.value = sandboxPreferences.value.imageSource
     networkMode.value = sandboxPreferences.value.networkMode === 'none' ? 'none' : 'egress'

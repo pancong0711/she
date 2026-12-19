@@ -69,10 +69,12 @@ const feishu4dshInstallLog = computed(() => feishu4dshInstallEvents.value
   .filter(Boolean)
   .join('\n'))
 
-const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandboxPreferences.value?.imageSources ?? [{
-  id: 'official', label: 'Docker Hub 官方源', registryPrefix: null,
-  description: '直接使用原始镜像引用。',
-}])
+const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandboxPreferences.value?.imageSources ?? [
+  { id: 'daocloud', label: 'DaoCloud 镜像代理（docker.m.daocloud.io）', registryPrefix: 'docker.m.daocloud.io', description: '默认镜像源。' },
+  { id: '1ms', label: '1ms.run 镜像代理（docker.1ms.run）', registryPrefix: 'docker.1ms.run', description: '第三方 Docker Hub 镜像代理。' },
+  { id: '1panel', label: '1Panel 镜像代理（docker.1panel.live）', registryPrefix: 'docker.1panel.live', description: '第三方 Docker Hub 镜像代理。' },
+  { id: 'official', label: 'Docker Hub 官方源', registryPrefix: null, description: '直接使用原始镜像引用。' },
+])
 const selectedPreferenceImageSource = computed(() => sandboxImageSources.value.find(source => source.id === sandboxPreferenceForm.value?.imageSource))
 const selectedPreferenceImagePreset = computed(() => sandboxPreferences.value?.catalog.find(preset => preset.image === sandboxPreferenceForm.value?.defaultImage))
 const resolvedPreferenceImage = computed(() => {

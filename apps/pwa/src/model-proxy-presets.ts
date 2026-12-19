@@ -1,6 +1,11 @@
 /** Shared provider-route presets for Model Access and Sandbox configuration. */
 
-import type { ModelProxyApiProtocol, ModelProxyAuthMode } from '@she/protocol'
+import {
+  MODEL_PROXY_API_PROTOCOLS,
+  MODEL_PROXY_AUTH_MODES,
+  type ModelProxyApiProtocol,
+  type ModelProxyAuthMode,
+} from '@she/protocol'
 
 export type ModelProxyInterfaceType = ModelProxyApiProtocol
 
@@ -20,6 +25,8 @@ export interface ModelProxyUpstreamPreset {
   readonly apiProtocols?: readonly ModelProxyApiProtocol[]
   /** Default credential header mode for this endpoint. */
   readonly authMode: ModelProxyAuthMode
+  /** True for user-saved presets persisted in browser preferences. */
+  readonly custom?: boolean
 }
 
 export interface ModelRouteProtocolMetadataInput {
@@ -30,6 +37,38 @@ export interface ModelRouteProtocolMetadataInput {
 export interface ResolvedModelRouteProtocolMetadata {
   readonly apiProtocols: readonly ModelProxyApiProtocol[]
   readonly authMode: ModelProxyAuthMode
+}
+
+export interface ModelProxyCustomPresetInput {
+  readonly url: string
+  readonly apiProtocols?: readonly ModelProxyApiProtocol[]
+  readonly authMode?: ModelProxyAuthMode
+  readonly label?: string
+}
+
+export interface ModelProxyCustomPresetResult {
+  readonly presets: readonly ModelProxyUpstreamPreset[]
+  readonly preset: ModelProxyUpstreamPreset
+}
+
+export const MODEL_PROXY_OPENCODE_GO_OPENAI_URL = 'https://opencode.ai/inference/go/openai/v1'
+export const MODEL_PROXY_OPENCODE_GO_ANTHROPIC_URL = 'https://opencode.ai/inference/go/anthropic'
+
+/**
+ * Base URL examples shown as input placeholders. OpenAI Chat and OpenAI
+ * Responses usually share the same base URL (for example OpenCode Go's
+ * `/openai/v1`); only the request path and wire protocol differ. Anthropic
+ * Messages reserves a separate `/anthropic` prefix because Claude Code
+ * appends `/v1/messages` to it.
+ */
+export const MODEL_PROXY_BASE_URL_PLACEHOLDERS: Readonly<Record<ModelProxyInterfaceType, string>> = {
+  'openai-chat': MODEL_PROXY_OPENCODE_GO_OPENAI_URL,
+  'openai-responses': MODEL_PROXY_OPENCODE_GO_OPENAI_URL,
+  'anthropic-messages': MODEL_PROXY_OPENCODE_GO_ANTHROPIC_URL,
+}
+
+export function modelProxyBaseUrlPlaceholder(type: ModelProxyInterfaceType): string {
+  return MODEL_PROXY_BASE_URL_PLACEHOLDERS[type] ?? MODEL_PROXY_BASE_URL_PLACEHOLDERS['openai-chat']
 }
 
 /**
@@ -48,7 +87,7 @@ export const MODEL_PROXY_INTERFACE_OPTIONS: readonly ModelProxyInterfaceOption[]
   {
     id: 'openai-responses',
     label: 'OpenAI Responses（Codex）',
-    detail: 'Codex 必需的 Responses API',
+    detail: 'Codex 必需的 Responses API；Base URL 通常与 Chat 共用，但上游必须支持 /responses',
     protocol: 'openai-responses',
     defaultAuthMode: 'bearer',
   },
@@ -62,7 +101,8 @@ export const MODEL_PROXY_INTERFACE_OPTIONS: readonly ModelProxyInterfaceOption[]
 ]
 
 export const MODEL_PROXY_UPSTREAM_OPTIONS: readonly ModelProxyUpstreamPreset[] = [
-  { id: 'opencode-go', label: 'OpenCode Go（需要 x-opencode-session）', url: 'https://opencode.ai/inference/go/openai/v1', apiProtocols: ['openai-chat'], authMode: 'bearer' },
+  { id: 'opencode-go', label: 'OpenCode Go（OpenAI Chat / Responses，需要 x-opencode-session）', url: MODEL_PROXY_OPENCODE_GO_OPENAI_URL, apiProtocols: ['openai-chat', 'openai-responses'], authMode: 'bearer' },
+  { id: 'opencode-go-anthropic', label: 'OpenCode Go（Anthropic Messages）', url: MODEL_PROXY_OPENCODE_GO_ANTHROPIC_URL, apiProtocols: ['anthropic-messages'], authMode: 'x-api-key' },
   { id: 'opencode', label: 'OpenCode Zen', url: 'https://opencode.ai/zen/v1', apiProtocols: ['openai-chat'], authMode: 'bearer' },
   { id: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/v1', apiProtocols: ['openai-chat'], authMode: 'bearer' },
   { id: 'aliyun', label: '阿里云 DashScope（OpenAI compatible）', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiProtocols: ['openai-chat'], authMode: 'bearer' },
@@ -77,6 +117,9 @@ export const MODEL_PROXY_UPSTREAM_OPTIONS: readonly ModelProxyUpstreamPreset[] =
 
 export const MODEL_PROXY_CREDENTIAL_PRESETS: Readonly<Record<string, string>> = {
   'opencode-go': 'opencode-go',
+  'opencode-go-anthropic': 'opencode-go-anthropic',
+  'opencode-anthropic': 'opencode-go-anthropic',
+  'opencode-openai': 'opencode-go',
   opencode: 'opencode',
   deepseek: 'deepseek',
   aliyun: 'aliyun',
@@ -103,19 +146,234 @@ export const MODEL_PROXY_HEADER_NAMES = [
   'openai-beta',
 ] as const
 
-export function upstreamPresetById(id: string): ModelProxyUpstreamPreset | undefined {
-  return MODEL_PROXY_UPSTREAM_OPTIONS.find(option => option.id === id)
+const CUSTOM_PRESET_STORAGE_KEY = 'she.modelProxyBaseUrlPresets.v1'
+const CUSTOM_PRESET_ID_PATTERN = /^custom-[a-z0-9][a-z0-9._-]{0,57}$/
+const MAX_CUSTOM_PRESETS = 32
+const VALID_PROTOCOLS = new Set<string>(MODEL_PROXY_API_PROTOCOLS)
+const VALID_AUTH_MODES = new Set<string>(MODEL_PROXY_AUTH_MODES)
+
+type StorageReader = Pick<Storage, 'getItem'>
+type StorageWriter = Pick<Storage, 'setItem'>
+
+function browserLocalStorage(): StorageReader & StorageWriter | undefined {
+  try {
+    return typeof globalThis.localStorage === 'undefined' ? undefined : globalThis.localStorage
+  } catch {
+    return undefined
+  }
 }
 
-export function upstreamPresetForProvider(provider: string): ModelProxyUpstreamPreset | undefined {
+function normalizePresetUrl(value: unknown): string {
+  const text = String(value ?? '').trim()
+  if (text === '') throw new Error('Base URL 不能为空。')
+  let parsed: URL
+  try {
+    parsed = new URL(text)
+  } catch {
+    throw new Error('Base URL 必须是绝对 URL。')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Base URL 必须是 http(s) URL。')
+  if (parsed.username !== '' || parsed.password !== '') throw new Error('Base URL 不能包含用户名或密码。')
+  if (parsed.search !== '' || parsed.hash !== '') throw new Error('Base URL 不能包含查询参数或片段。')
+  return parsed.toString().replace(/\/+$/, '')
+}
+
+function normalizeCustomProtocols(value: unknown): ModelProxyApiProtocol[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length === 0 || value.length > MODEL_PROXY_API_PROTOCOLS.length) {
+    throw new Error('自定义 Base URL 预设至少需要一个有效接口协议。')
+  }
+  const protocols: ModelProxyApiProtocol[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || !VALID_PROTOCOLS.has(item)) {
+      throw new Error(`自定义 Base URL 预设包含未知协议：${String(item)}`)
+    }
+    if (protocols.includes(item as ModelProxyApiProtocol)) {
+      throw new Error(`自定义 Base URL 预设包含重复协议：${item}`)
+    }
+    protocols.push(item as ModelProxyApiProtocol)
+  }
+  return protocols
+}
+
+function normalizeCustomAuthMode(value: unknown): ModelProxyAuthMode {
+  if (value === undefined) return 'bearer'
+  if (typeof value !== 'string' || !VALID_AUTH_MODES.has(value)) {
+    throw new Error(`自定义 Base URL 预设认证模式无效：${String(value)}`)
+  }
+  return value as ModelProxyAuthMode
+}
+
+function presetLabelFromUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    const path = parsed.pathname.replace(/\/+$/, '')
+    return `${parsed.host}${path === '' ? '' : path}`
+  } catch {
+    return url
+  }
+}
+
+function customPresetId(url: string, protocols: readonly ModelProxyApiProtocol[]): string {
+  const input = `${url}|${[...protocols].sort().join(',')}`
+  let hash = 0x811c9dc5
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `custom-${(hash >>> 0).toString(36)}`
+}
+
+function parseCustomPreset(value: unknown): ModelProxyUpstreamPreset | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.id !== 'string' || !CUSTOM_PRESET_ID_PATTERN.test(record.id)) return undefined
+  try {
+    const url = normalizePresetUrl(record.url)
+    const apiProtocols = normalizeCustomProtocols(record.apiProtocols)
+    if (apiProtocols === undefined || apiProtocols.length === 0) return undefined
+    const authMode = normalizeCustomAuthMode(record.authMode)
+    const label = typeof record.label === 'string' && record.label.trim() !== ''
+      ? record.label.trim().slice(0, 160)
+      : presetLabelFromUrl(url)
+    return { id: record.id, label, url, apiProtocols, authMode, custom: true }
+  } catch {
+    return undefined
+  }
+}
+
+/** Read user-saved Base URL presets; malformed browser data is ignored. */
+export function loadModelProxyCustomPresets(
+  storage?: StorageReader | null,
+): readonly ModelProxyUpstreamPreset[] {
+  const target = storage === undefined ? browserLocalStorage() : storage
+  if (target === null || target === undefined) return []
+  let raw: string | null
+  try {
+    raw = target.getItem(CUSTOM_PRESET_STORAGE_KEY)
+  } catch {
+    return []
+  }
+  if (raw === null || raw.trim() === '') return []
+  try {
+    const parsed = JSON.parse(raw) as { readonly schema?: unknown; readonly presets?: unknown }
+    const rows = parsed?.schema === 1 && Array.isArray(parsed.presets)
+      ? parsed.presets
+      : Array.isArray(parsed) ? parsed : []
+    const result: ModelProxyUpstreamPreset[] = []
+    const seen = new Set<string>()
+    for (const row of rows) {
+      const preset = parseCustomPreset(row)
+      if (preset === undefined || seen.has(preset.id)) continue
+      seen.add(preset.id)
+      result.push(preset)
+      if (result.length >= MAX_CUSTOM_PRESETS) break
+    }
+    return result
+  } catch {
+    return []
+  }
+}
+
+/** Persist user-saved Base URL presets (never secrets). */
+export function saveModelProxyCustomPresets(
+  presets: readonly ModelProxyUpstreamPreset[],
+  storage?: StorageWriter | null,
+): void {
+  const target = storage === undefined ? browserLocalStorage() : storage
+  if (target === null || target === undefined) return
+  const rows = presets
+    .filter(preset => preset.custom === true)
+    .slice(0, MAX_CUSTOM_PRESETS)
+    .map(preset => ({
+      id: preset.id,
+      label: preset.label,
+      url: preset.url,
+      ...(preset.apiProtocols === undefined ? {} : { apiProtocols: [...preset.apiProtocols] }),
+      authMode: preset.authMode,
+    }))
+  try {
+    target.setItem(CUSTOM_PRESET_STORAGE_KEY, JSON.stringify({ schema: 1, presets: rows }))
+  } catch {
+    // Browser storage can be unavailable in hardened contexts; presets remain in memory.
+  }
+}
+
+/** Add or update a custom preset derived from a manually entered Base URL. */
+export function addModelProxyCustomPreset(
+  existing: readonly ModelProxyUpstreamPreset[],
+  input: ModelProxyCustomPresetInput,
+): ModelProxyCustomPresetResult {
+  const url = normalizePresetUrl(input.url)
+  const apiProtocols = normalizeCustomProtocols(input.apiProtocols)
+  if (apiProtocols === undefined || apiProtocols.length === 0) {
+    throw new Error('保存 Base URL 预设前需要至少选择一个接口协议。')
+  }
+  const authMode = normalizeCustomAuthMode(input.authMode)
+  const id = customPresetId(url, apiProtocols)
+  const label = input.label !== undefined && input.label.trim() !== ''
+    ? input.label.trim().slice(0, 160)
+    : presetLabelFromUrl(url)
+  const preset: ModelProxyUpstreamPreset = { id, label, url, apiProtocols, authMode, custom: true }
+  const index = existing.findIndex(item => item.id === id)
+  if (index >= 0) {
+    return {
+      presets: existing.map((item, itemIndex) => itemIndex === index ? preset : item),
+      preset,
+    }
+  }
+  if (existing.length >= MAX_CUSTOM_PRESETS) {
+    throw new Error(`自定义 Base URL 预设最多保存 ${String(MAX_CUSTOM_PRESETS)} 条；请先删除不用的预设。`)
+  }
+  return { presets: [...existing, preset], preset }
+}
+
+export function removeModelProxyCustomPreset(
+  existing: readonly ModelProxyUpstreamPreset[],
+  id: string,
+): readonly ModelProxyUpstreamPreset[] {
+  return existing.filter(preset => preset.id !== id)
+}
+
+/** OpenCode Go requires a stable session header for every request. */
+export function isOpenCodeGoBaseUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim())
+    return parsed.hostname === 'opencode.ai'
+      && (parsed.pathname === '/inference/go' || parsed.pathname.startsWith('/inference/go/'))
+  } catch {
+    return false
+  }
+}
+
+export function upstreamPresetById(
+  id: string,
+  presets: readonly ModelProxyUpstreamPreset[] = MODEL_PROXY_UPSTREAM_OPTIONS,
+): ModelProxyUpstreamPreset | undefined {
+  return presets.find(option => option.id === id)
+}
+
+export function upstreamPresetForProvider(
+  provider: string,
+  presets: readonly ModelProxyUpstreamPreset[] = MODEL_PROXY_UPSTREAM_OPTIONS,
+  protocol?: ModelProxyApiProtocol,
+): ModelProxyUpstreamPreset | undefined {
   const id = MODEL_PROXY_CREDENTIAL_PRESETS[provider.trim().toLowerCase()]
-  return id === undefined ? undefined : upstreamPresetById(id)
+  if (id === undefined) return undefined
+  const direct = upstreamPresetById(id, presets)
+  if (protocol === undefined || (direct !== undefined && upstreamPresetSupportsProtocol(direct, protocol))) return direct
+  return presets.find(option => option.custom !== true
+    && (option.id.startsWith(`${id}-`) || option.id.startsWith(`${id}.`))
+    && upstreamPresetSupportsProtocol(option, protocol))
 }
 
-export function upstreamPresetForUrl(url: string): ModelProxyUpstreamPreset | undefined {
+export function upstreamPresetForUrl(
+  url: string,
+  presets: readonly ModelProxyUpstreamPreset[] = MODEL_PROXY_UPSTREAM_OPTIONS,
+): ModelProxyUpstreamPreset | undefined {
   const normalized = String(url ?? '').trim().replace(/\/+$/, '')
   if (normalized === '') return undefined
-  return MODEL_PROXY_UPSTREAM_OPTIONS.find(option => option.url !== '' && option.url.replace(/\/+$/, '') === normalized)
+  return presets.find(option => option.url !== '' && option.url.replace(/\/+$/, '') === normalized)
 }
 
 export function modelProxyInterfaceOption(type: ModelProxyInterfaceType): ModelProxyInterfaceOption {
@@ -143,9 +401,10 @@ export function upstreamPresetSupportsProtocol(preset: ModelProxyUpstreamPreset,
 export function upstreamPresetOptionsForInterface(
   type: ModelProxyInterfaceType,
   selectedPresetId?: string,
+  presets: readonly ModelProxyUpstreamPreset[] = MODEL_PROXY_UPSTREAM_OPTIONS,
 ): readonly ModelProxyUpstreamPreset[] {
   const protocol = modelProxyInterfaceOption(type).protocol
-  return MODEL_PROXY_UPSTREAM_OPTIONS.filter(option =>
+  return presets.filter(option =>
     option.id === selectedPresetId || upstreamPresetSupportsProtocol(option, protocol))
 }
 
@@ -209,9 +468,10 @@ function retainedPresetBaseUrl(
 export function resolveInterfaceTypeSelection(
   type: ModelProxyInterfaceType,
   state: ModelProxyProtocolSelectionState,
+  presets: readonly ModelProxyUpstreamPreset[] = MODEL_PROXY_UPSTREAM_OPTIONS,
 ): ModelProxyProtocolSelectionUpdate {
   const option = modelProxyInterfaceOption(type)
-  const preset = upstreamPresetById(state.upstreamPreset)
+  const preset = upstreamPresetById(state.upstreamPreset, presets)
   const keepPreset = preset !== undefined
     && preset.id !== 'custom'
     && upstreamPresetSupportsProtocol(preset, option.protocol)
@@ -231,8 +491,9 @@ export function resolveInterfaceTypeSelection(
 export function resolveProtocolSelectionUpdate(
   protocols: readonly ModelProxyApiProtocol[],
   state: ModelProxyProtocolSelectionState,
+  presets: readonly ModelProxyUpstreamPreset[] = MODEL_PROXY_UPSTREAM_OPTIONS,
 ): ModelProxyProtocolSelectionUpdate {
-  const preset = upstreamPresetById(state.upstreamPreset)
+  const preset = upstreamPresetById(state.upstreamPreset, presets)
   const incompatible = preset !== undefined
     && preset.id !== 'custom'
     && protocols.length > 0

@@ -56,7 +56,7 @@ import {
   sandboxCommandForCreate,
 } from '../sandbox'
 import { formatBytes, relativeTime } from '../format'
-import { MODEL_PROXY_CREDENTIAL_PRESETS, MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, upstreamPresetById, upstreamPresetForProvider } from '../model-proxy-presets'
+import { MODEL_PROXY_CREDENTIAL_PRESETS, MODEL_PROXY_HEADER_NAMES, MODEL_PROXY_UPSTREAM_OPTIONS, isOpenCodeGoBaseUrl, upstreamPresetById, upstreamPresetForProvider } from '../model-proxy-presets'
 import { modelProxyProtocolLabel, type ModelProxyRecipeConstraint } from '../model-proxy-protocols'
 import SandboxToolsPanel from '../components/SandboxToolsPanel.vue'
 import {
@@ -137,7 +137,7 @@ const sandboxDraft = ref({
   teamToolsPolicy: 'worker' as 'none' | 'worker' | 'coordinator',
   agentId: 'opencode',
   image: 'node:24-bookworm',
-  imageSource: 'official',
+  imageSource: 'daocloud',
   networkMode: 'egress',
   cpus: 2,
   memoryMb: 4096,
@@ -230,14 +230,14 @@ function applyModelProxyCredentialPreset(): void {
     modelProxyUpstreamPreset: preset.id,
     ...(preset.url === '' ? {} : { modelProxyUpstream: preset.url }),
   }
-  if (preset.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
+  if (isOpenCodeGoBaseUrl(preset.url)) ensureOpenCodeGoSessionHeader()
 }
 
 function applyModelProxyUpstreamPreset(): void {
   const preset = MODEL_PROXY_UPSTREAM_OPTIONS.find(option => option.id === sandboxDraft.value.modelProxyUpstreamPreset)
   if (preset === undefined || preset.url === '') return
   sandboxDraft.value = { ...sandboxDraft.value, modelProxyUpstream: preset.url }
-  if (preset.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
+  if (isOpenCodeGoBaseUrl(preset.url)) ensureOpenCodeGoSessionHeader()
 }
 
 function markModelProxyUpstreamCustom(): void {
@@ -261,14 +261,14 @@ function applyConvertModelProxyCredentialPreset(): void {
     upstreamPreset: preset.id,
     ...(preset.url === '' ? {} : { upstream: preset.url }),
   }
-  if (preset.id === 'opencode-go') ensureConvertOpenCodeGoSessionHeader()
+  if (isOpenCodeGoBaseUrl(preset.url)) ensureConvertOpenCodeGoSessionHeader()
 }
 
 function applyConvertModelProxyUpstreamPreset(): void {
   const preset = MODEL_PROXY_UPSTREAM_OPTIONS.find(option => option.id === sandboxConvertDraft.value.upstreamPreset)
   if (preset === undefined || preset.url === '') return
   sandboxConvertDraft.value = { ...sandboxConvertDraft.value, upstream: preset.url }
-  if (preset.id === 'opencode-go') ensureConvertOpenCodeGoSessionHeader()
+  if (isOpenCodeGoBaseUrl(preset.url)) ensureConvertOpenCodeGoSessionHeader()
 }
 
 function addConvertModelProxyHeader(): void {
@@ -418,12 +418,32 @@ async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
 
 let sandboxImageSourceInitialized = false
 
-const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandboxPreferences.value?.imageSources ?? [{
-  id: 'official',
-  label: 'Docker Hub 官方源',
-  registryPrefix: null,
-  description: '直接使用 docker.io；需要能访问 registry-1.docker.io。',
-}])
+const sandboxImageSources = computed<readonly SandboxImageSource[]>(() => sandboxPreferences.value?.imageSources ?? [
+  {
+    id: 'daocloud',
+    label: 'DaoCloud 镜像代理（docker.m.daocloud.io）',
+    registryPrefix: 'docker.m.daocloud.io',
+    description: '默认使用第三方 Docker Hub 镜像代理；镜像内容与可用性由该服务提供方负责。',
+  },
+  {
+    id: '1ms',
+    label: '1ms.run 镜像代理（docker.1ms.run）',
+    registryPrefix: 'docker.1ms.run',
+    description: '第三方 Docker Hub 镜像代理。',
+  },
+  {
+    id: '1panel',
+    label: '1Panel 镜像代理（docker.1panel.live）',
+    registryPrefix: 'docker.1panel.live',
+    description: '第三方 Docker Hub 镜像代理。',
+  },
+  {
+    id: 'official',
+    label: 'Docker Hub 官方源',
+    registryPrefix: null,
+    description: '直接使用 docker.io；需要能访问 registry-1.docker.io。',
+  },
+])
 const selectedSandboxImageSource = computed(() => sandboxImageSources.value.find(source => source.id === sandboxDraft.value.imageSource))
 const selectedSandboxImagePreset = computed(() => sandboxPreferences.value?.catalog.find(preset => preset.image === sandboxDraft.value.image))
 const preinstalledAgentNeedsBuild = computed(() => {
@@ -490,11 +510,13 @@ async function loadCreateContext(): Promise<void> {
   const [preferences, workspaces, credentials] = await Promise.allSettled([loadSandboxPreferences(), loadWorkspaces(), loadHostCredentials()])
   if (preferences.status === 'fulfilled') {
     sandboxPreferences.value = preferences.value
+    const availableSources = preferences.value.imageSources ?? []
+    const fallbackSource = availableSources.find(source => source.id !== 'official')?.id ?? availableSources[0]?.id ?? 'daocloud'
     if (!sandboxImageSourceInitialized) {
       sandboxDraft.value.imageSource = preferences.value.config.imageSource
       sandboxImageSourceInitialized = true
-    } else if (!(preferences.value.imageSources ?? []).some(source => source.id === sandboxDraft.value.imageSource)) {
-      sandboxDraft.value.imageSource = 'official'
+    } else if (!availableSources.some(source => source.id === sandboxDraft.value.imageSource)) {
+      sandboxDraft.value.imageSource = fallbackSource
     }
   } else {
     sandboxPreferences.value = null

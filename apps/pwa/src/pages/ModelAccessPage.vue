@@ -14,15 +14,23 @@ import type {
 import {
   MODEL_PROXY_HEADER_NAMES,
   MODEL_PROXY_INTERFACE_OPTIONS,
+  MODEL_PROXY_UPSTREAM_OPTIONS,
+  addModelProxyCustomPreset,
   interfaceTypeForProtocols,
+  isOpenCodeGoBaseUrl,
+  loadModelProxyCustomPresets,
+  modelProxyBaseUrlPlaceholder,
+  removeModelProxyCustomPreset,
   resolveInterfaceTypeSelection,
   resolveModelRouteProtocolMetadata,
   resolveProtocolSelectionUpdate,
+  saveModelProxyCustomPresets,
   upstreamPresetById,
   upstreamPresetForProvider,
   upstreamPresetForUrl,
   upstreamPresetOptionsForInterface,
   type ModelProxyInterfaceType,
+  type ModelProxyUpstreamPreset,
 } from '../model-proxy-presets'
 import { MODEL_PROXY_AUTH_MODE_OPTIONS, MODEL_PROXY_PROTOCOL_OPTIONS, modelCatalogRefreshHint } from '../model-proxy-protocols'
 import { hasMultipleProviderRoutes, providerRouteAssignment } from '../model-route-assignment'
@@ -83,6 +91,7 @@ const editingModelRouteId = ref('')
 const modelRouteSaving = ref('')
 const modelRouteRefreshing = ref('')
 const manualModelId = ref('')
+const customUpstreamPresets = ref<readonly ModelProxyUpstreamPreset[]>(loadModelProxyCustomPresets())
 interface ModelRouteDraft {
   baseUrl: string
   upstreamPreset: string
@@ -105,8 +114,16 @@ const modelRouteDraft = ref<ModelRouteDraft>({
   allowedModels: [],
 })
 
-const draftPresetOptions = computed(() => upstreamPresetOptionsForInterface(draft.value.interfaceType, draft.value.upstreamPreset))
-const modelRoutePresetOptions = computed(() => upstreamPresetOptionsForInterface(modelRouteDraft.value.interfaceType, modelRouteDraft.value.upstreamPreset))
+const allUpstreamPresets = computed<readonly ModelProxyUpstreamPreset[]>(() => [
+  ...MODEL_PROXY_UPSTREAM_OPTIONS,
+  ...customUpstreamPresets.value,
+])
+const draftPresetOptions = computed(() => upstreamPresetOptionsForInterface(draft.value.interfaceType, draft.value.upstreamPreset, allUpstreamPresets.value))
+const modelRoutePresetOptions = computed(() => upstreamPresetOptionsForInterface(modelRouteDraft.value.interfaceType, modelRouteDraft.value.upstreamPreset, allUpstreamPresets.value))
+const draftSelectedPreset = computed(() => upstreamPresetById(draft.value.upstreamPreset, allUpstreamPresets.value))
+const modelRouteSelectedPreset = computed(() => upstreamPresetById(modelRouteDraft.value.upstreamPreset, allUpstreamPresets.value))
+const draftBaseUrlPlaceholder = computed(() => modelProxyBaseUrlPlaceholder(draft.value.interfaceType))
+const modelRouteBaseUrlPlaceholder = computed(() => modelProxyBaseUrlPlaceholder(modelRouteDraft.value.interfaceType))
 const modelRouteRefreshHint = computed(() => modelCatalogRefreshHint(modelRouteDraft.value.apiProtocols))
 
 const proxySandboxes = computed(() => sandboxes.value.filter(sandbox => sandbox.modelProxy !== undefined))
@@ -155,12 +172,8 @@ function headerRows(headers: Readonly<Record<string, string>> | undefined): Arra
   }))
 }
 
-function isOpenCodeGoBaseUrl(url: string): boolean {
-  return upstreamPresetForUrl(url.trim())?.id === 'opencode-go'
-}
-
 function applyDraftUpstreamPreset(): void {
-  const preset = upstreamPresetById(draft.value.upstreamPreset)
+  const preset = upstreamPresetById(draft.value.upstreamPreset, allUpstreamPresets.value)
   if (preset === undefined || preset.id === 'custom') return
   if (preset.url !== '') draft.value.baseUrl = preset.url
   if (preset.apiProtocols !== undefined && preset.apiProtocols.length > 0) {
@@ -174,8 +187,44 @@ function markDraftBaseUrlCustom(): void {
   draft.value.upstreamPreset = 'custom'
 }
 
+function persistCustomUpstreamPresets(presets: readonly ModelProxyUpstreamPreset[]): void {
+  customUpstreamPresets.value = presets
+  saveModelProxyCustomPresets(presets)
+}
+
+function saveDraftBaseUrlPreset(): void {
+  const url = draft.value.baseUrl.trim()
+  if (url === '') {
+    error.value = '请先填写 Provider Base URL，再保存为预设。'
+    return
+  }
+  error.value = ''
+  try {
+    const protocols = draft.value.apiProtocols.length > 0 ? draft.value.apiProtocols : [draft.value.interfaceType]
+    const result = addModelProxyCustomPreset(customUpstreamPresets.value, {
+      url,
+      apiProtocols: protocols,
+      authMode: draft.value.authMode,
+    })
+    persistCustomUpstreamPresets(result.presets)
+    draft.value.baseUrl = result.preset.url
+    draft.value.upstreamPreset = result.preset.id
+    message.value = `已把 Base URL 保存为可复用预设 “${result.preset.label}”。`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+function deleteDraftBaseUrlPreset(): void {
+  const preset = draftSelectedPreset.value
+  if (preset?.custom !== true) return
+  persistCustomUpstreamPresets(removeModelProxyCustomPreset(customUpstreamPresets.value, preset.id))
+  draft.value.upstreamPreset = 'custom'
+  message.value = `已删除自定义 Base URL 预设 “${preset.label}”。`
+}
+
 function applyDraftInterfaceType(): void {
-  const next = resolveInterfaceTypeSelection(draft.value.interfaceType, draft.value)
+  const next = resolveInterfaceTypeSelection(draft.value.interfaceType, draft.value, allUpstreamPresets.value)
   draft.value.apiProtocols = next.apiProtocols
   draft.value.authMode = next.authMode
   draft.value.upstreamPreset = next.upstreamPreset
@@ -184,7 +233,7 @@ function applyDraftInterfaceType(): void {
 
 function syncDraftInterfaceFromProtocols(): void {
   draft.value.interfaceType = interfaceTypeForProtocols(draft.value.apiProtocols)
-  const next = resolveProtocolSelectionUpdate(draft.value.apiProtocols, draft.value)
+  const next = resolveProtocolSelectionUpdate(draft.value.apiProtocols, draft.value, allUpstreamPresets.value)
   draft.value.apiProtocols = next.apiProtocols
   draft.value.authMode = next.authMode
   draft.value.upstreamPreset = next.upstreamPreset
@@ -193,7 +242,7 @@ function syncDraftInterfaceFromProtocols(): void {
 
 function applyDraftProviderPreset(): void {
   if (draft.value.baseUrl.trim() !== '') return
-  const preset = upstreamPresetForProvider(draft.value.provider)
+  const preset = upstreamPresetForProvider(draft.value.provider, allUpstreamPresets.value, draft.value.interfaceType)
   if (preset === undefined) return
   draft.value.upstreamPreset = preset.id
   applyDraftUpstreamPreset()
@@ -223,7 +272,7 @@ function regenerateOpenCodeGoSessionHeader(header: { name: string; value: string
 }
 
 function applyModelRouteUpstreamPreset(): void {
-  const preset = upstreamPresetById(modelRouteDraft.value.upstreamPreset)
+  const preset = upstreamPresetById(modelRouteDraft.value.upstreamPreset, allUpstreamPresets.value)
   if (preset === undefined || preset.id === 'custom') return
   if (preset.url !== '') modelRouteDraft.value.baseUrl = preset.url
   if (preset.apiProtocols !== undefined && preset.apiProtocols.length > 0) {
@@ -231,25 +280,59 @@ function applyModelRouteUpstreamPreset(): void {
     modelRouteDraft.value.interfaceType = interfaceTypeForProtocols(preset.apiProtocols)
   }
   modelRouteDraft.value.authMode = preset.authMode
-  if (preset.id === 'opencode-go') ensureOpenCodeGoSessionHeader()
+  if (isOpenCodeGoBaseUrl(preset.url)) ensureOpenCodeGoSessionHeader()
 }
 
 function markModelRouteBaseUrlCustom(): void {
   modelRouteDraft.value.upstreamPreset = 'custom'
 }
 
+function saveModelRouteBaseUrlPreset(): void {
+  const url = modelRouteDraft.value.baseUrl.trim()
+  if (url === '') {
+    error.value = '请先填写 Provider Base URL，再保存为预设。'
+    return
+  }
+  error.value = ''
+  try {
+    const protocols = modelRouteDraft.value.apiProtocols.length > 0
+      ? modelRouteDraft.value.apiProtocols
+      : [modelRouteDraft.value.interfaceType]
+    const result = addModelProxyCustomPreset(customUpstreamPresets.value, {
+      url,
+      apiProtocols: protocols,
+      authMode: modelRouteDraft.value.authMode,
+    })
+    persistCustomUpstreamPresets(result.presets)
+    modelRouteDraft.value.baseUrl = result.preset.url
+    modelRouteDraft.value.upstreamPreset = result.preset.id
+    if (isOpenCodeGoBaseUrl(result.preset.url)) ensureOpenCodeGoSessionHeader()
+    message.value = `已把 Base URL 保存为可复用预设 “${result.preset.label}”。`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+function deleteModelRouteBaseUrlPreset(): void {
+  const preset = modelRouteSelectedPreset.value
+  if (preset?.custom !== true) return
+  persistCustomUpstreamPresets(removeModelProxyCustomPreset(customUpstreamPresets.value, preset.id))
+  modelRouteDraft.value.upstreamPreset = 'custom'
+  message.value = `已删除自定义 Base URL 预设 “${preset.label}”。`
+}
+
 function applyModelRouteInterfaceType(): void {
-  const next = resolveInterfaceTypeSelection(modelRouteDraft.value.interfaceType, modelRouteDraft.value)
+  const next = resolveInterfaceTypeSelection(modelRouteDraft.value.interfaceType, modelRouteDraft.value, allUpstreamPresets.value)
   modelRouteDraft.value.apiProtocols = next.apiProtocols
   modelRouteDraft.value.authMode = next.authMode
   modelRouteDraft.value.upstreamPreset = next.upstreamPreset
   modelRouteDraft.value.baseUrl = next.baseUrl
-  if (modelRouteDraft.value.upstreamPreset === 'opencode-go') ensureOpenCodeGoSessionHeader()
+  if (isOpenCodeGoBaseUrl(modelRouteDraft.value.baseUrl)) ensureOpenCodeGoSessionHeader()
 }
 
 function syncModelRouteInterfaceFromProtocols(): void {
   modelRouteDraft.value.interfaceType = interfaceTypeForProtocols(modelRouteDraft.value.apiProtocols)
-  const next = resolveProtocolSelectionUpdate(modelRouteDraft.value.apiProtocols, modelRouteDraft.value)
+  const next = resolveProtocolSelectionUpdate(modelRouteDraft.value.apiProtocols, modelRouteDraft.value, allUpstreamPresets.value)
   modelRouteDraft.value.apiProtocols = next.apiProtocols
   modelRouteDraft.value.authMode = next.authMode
   modelRouteDraft.value.upstreamPreset = next.upstreamPreset
@@ -266,7 +349,8 @@ function removeModelRouteHeader(index: number): void {
 
 function modelRouteDraftFor(credential: HostCredentialMetadata): ModelRouteDraft {
   const route = credential.modelRoute
-  const preset = upstreamPresetForUrl(route?.baseUrl ?? '') ?? upstreamPresetForProvider(credential.provider)
+  const preset = upstreamPresetForUrl(route?.baseUrl ?? '', allUpstreamPresets.value)
+    ?? upstreamPresetForProvider(credential.provider, allUpstreamPresets.value)
   const metadata = resolveModelRouteProtocolMetadata(route, preset)
   return {
     baseUrl: route?.baseUrl ?? preset?.url ?? '',
@@ -286,9 +370,10 @@ function openModelRouteEditor(credential: HostCredentialMetadata): void {
     return
   }
   editingModelRouteId.value = credential.id
-  const preset = upstreamPresetForUrl(credential.modelRoute?.baseUrl ?? '') ?? upstreamPresetForProvider(credential.provider)
+  const preset = upstreamPresetForUrl(credential.modelRoute?.baseUrl ?? '', allUpstreamPresets.value)
+    ?? upstreamPresetForProvider(credential.provider, allUpstreamPresets.value)
   modelRouteDraft.value = modelRouteDraftFor(credential)
-  if (preset?.id === 'opencode-go' || isOpenCodeGoBaseUrl(modelRouteDraft.value.baseUrl)) ensureOpenCodeGoSessionHeader()
+  if (isOpenCodeGoBaseUrl(preset?.url ?? '') || isOpenCodeGoBaseUrl(modelRouteDraft.value.baseUrl)) ensureOpenCodeGoSessionHeader()
   manualModelId.value = ''
   error.value = ''
   message.value = ''
@@ -370,7 +455,7 @@ async function saveModelRoute(credential: HostCredentialMetadata): Promise<void>
 
 async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<void> {
   if (modelRouteDraft.value.baseUrl.trim() === '') {
-    const preset = upstreamPresetForProvider(credential.provider)
+    const preset = upstreamPresetForProvider(credential.provider, allUpstreamPresets.value, modelRouteDraft.value.interfaceType)
     if (preset !== undefined && preset.url !== '') {
       modelRouteDraft.value.upstreamPreset = preset.id
       applyModelRouteUpstreamPreset()
@@ -487,6 +572,10 @@ async function createCredential(): Promise<void> {
   const provider = draft.value.provider.trim()
   if (id === '' || provider === '' || draft.value.secret === '') {
     error.value = 'Credential ID、Provider 和 API key 都不能为空。'
+    return
+  }
+  if (credentials.value?.credentials.some(item => item.id === id)) {
+    error.value = `Credential ID “${id}” 已存在；Provider 可以重复，但 Credential ID 是凭据 / Provider Route 的唯一主键，请换一个 ID。`
     return
   }
   saving.value = 'create'
@@ -667,9 +756,11 @@ onMounted(() => {
     <section class="card">
       <h2>新增 API Key</h2>
       <div class="settings-grid">
-        <label>Credential ID<input v-model="draft.id" placeholder="openai-main" autocomplete="off" /></label>
-        <label>Provider（自定义标识，不影响上游协议）
-          <input v-model="draft.provider" list="model-provider-options" placeholder="openai" autocomplete="off" @change="applyDraftProviderPreset" />
+        <label>Credential ID（唯一凭据 / Route ID，不可重复）
+          <input v-model="draft.id" placeholder="my-anthropic-key" autocomplete="off" />
+        </label>
+        <label>Provider（来源标签，可重复；不决定上游协议）
+          <input v-model="draft.provider" list="model-provider-options" placeholder="opencode-go" autocomplete="off" @change="applyDraftProviderPreset" />
           <datalist id="model-provider-options">
             <option value="openai" />
             <option value="anthropic" />
@@ -690,14 +781,27 @@ onMounted(() => {
           </select>
         </label>
         <label>Base URL 预设（按当前接口类型过滤）
-          <select v-model="draft.upstreamPreset" @change="applyDraftUpstreamPreset">
-            <option v-for="option in draftPresetOptions" :key="option.id" :value="option.id">
-              {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
-            </option>
-          </select>
+          <div class="preset-row">
+            <select v-model="draft.upstreamPreset" @change="applyDraftUpstreamPreset">
+              <option v-for="option in draftPresetOptions" :key="option.id" :value="option.id">
+                {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}{{ option.custom ? '（自定义）' : '' }}
+              </option>
+            </select>
+            <button
+              v-if="draftSelectedPreset?.custom"
+              class="secondary preset-delete"
+              type="button"
+              title="删除这个自定义 Base URL 预设"
+              aria-label="删除自定义 Base URL 预设"
+              @click="deleteDraftBaseUrlPreset"
+            >×</button>
+          </div>
         </label>
         <label>Provider Base URL（可选，也可稍后再配置）
-          <input v-model="draft.baseUrl" @input="markDraftBaseUrlCustom" placeholder="https://api.openai.com/v1" autocomplete="off" />
+          <div class="preset-row">
+            <input v-model="draft.baseUrl" @input="markDraftBaseUrlCustom" :placeholder="draftBaseUrlPlaceholder" autocomplete="off" />
+            <button class="secondary" type="button" :disabled="draft.baseUrl.trim() === ''" @click="saveDraftBaseUrlPreset">保存为预设</button>
+          </div>
         </label>
         <label>认证头模式
           <select v-model="draft.authMode">
@@ -713,12 +817,19 @@ onMounted(() => {
         </label>
         <p class="muted small-note">
           接口类型用于先筛选 Base URL 预设并推荐默认认证方式；实际保存的是下方可多选的接口协议。
-          选择 Base URL 预设会自动带出 Base URL、协议与认证头方式。Provider 只是可读标识，不决定上游协议；
-          若 Base URL 为空，填写已知 Provider 后会自动匹配预设。Claude Code 需要 Anthropic Messages；Codex 需要 OpenAI Responses；
-          其他 OpenAI-compatible harness 使用 OpenAI Chat Completions。
+          选择 Base URL 预设会自动带出 Base URL、协议与认证头方式。Provider 只是可读来源标签，可重复，不决定上游协议；
+          Credential ID 才是唯一主键，重复 ID 会被拒绝。若 Base URL 为空，填写已知 Provider 后会自动匹配当前接口可用的预设。
+          Claude Code 需要 Anthropic Messages；Codex 需要 OpenAI Responses；其他 OpenAI-compatible harness 使用 OpenAI Chat Completions。
         </p>
         <p class="muted small-note">
-          OpenAI 预设同时支持 Chat 与 Responses；Anthropic 官方默认 <code>x-api-key</code>，GLM / Z.AI 等 Anthropic 兼容端点
+          OpenAI Chat 与 OpenAI Responses 通常共用同一个 Base URL（例如 OpenCode Go 的 <code>.../openai/v1</code>），
+          区别在请求路径：Chat 走 <code>/chat/completions</code>，Codex Responses 走 <code>/responses</code>，因此网关必须支持对应协议。
+          Anthropic Messages 的 Base URL 填到 <code>/anthropic</code> 即可（Claude Code 会再追加 <code>/v1/messages</code>），
+          不要填完整的 <code>/v1/messages</code>。手动输入的 Base URL 可点“保存为预设”留在本机默认列表，自定义预设可用 <code>×</code> 删除。
+        </p>
+        <p class="muted small-note">
+          OpenAI 预设同时支持 Chat 与 Responses；OpenCode Go 预设同时覆盖 Chat / Responses，Anthropic Messages 使用独立的
+          <code>.../inference/go/anthropic</code> 预设。Anthropic 官方默认 <code>x-api-key</code>，GLM / Z.AI 等 Anthropic 兼容端点
           在选择对应预设后会自动改为 <code>bearer</code>。不勾选任何协议仍表示兼容旧 Route 行为。
         </p>
       </div>
@@ -726,7 +837,8 @@ onMounted(() => {
         <button class="primary" :disabled="saving !== ''" @click="createCredential">{{ saving === 'create' ? '保存中…' : '保存 API Key' }}</button>
       </div>
       <p class="muted small-note">
-        创建后可在下方卡片的运行实例列表中勾选分配。Provider secret 不会进入 browser localStorage、task、event、artifact、sandbox 或 proxy audit。
+        创建后可在下方卡片的运行实例列表中勾选分配。Credential ID 是唯一凭据 / Route 标识，Provider 只是可重复的来源标签。
+        Base URL 预设仅把非 secret 的 URL / 协议 / 认证模式保存在本机浏览器；Provider secret 不会进入 browser localStorage、task、event、artifact、sandbox 或 proxy audit。
       </p>
     </section>
 
@@ -761,14 +873,27 @@ onMounted(() => {
                 </select>
               </label>
               <label>Base URL 预设（按当前接口类型过滤）
-                <select v-model="modelRouteDraft.upstreamPreset" @change="applyModelRouteUpstreamPreset">
-                  <option v-for="option in modelRoutePresetOptions" :key="option.id" :value="option.id">
-                    {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}
-                  </option>
-                </select>
+                <div class="preset-row">
+                  <select v-model="modelRouteDraft.upstreamPreset" @change="applyModelRouteUpstreamPreset">
+                    <option v-for="option in modelRoutePresetOptions" :key="option.id" :value="option.id">
+                      {{ option.label }}{{ option.url === '' ? '' : ` — ${option.url}` }}{{ option.custom ? '（自定义）' : '' }}
+                    </option>
+                  </select>
+                  <button
+                    v-if="modelRouteSelectedPreset?.custom"
+                    class="secondary preset-delete"
+                    type="button"
+                    title="删除这个自定义 Base URL 预设"
+                    aria-label="删除自定义 Base URL 预设"
+                    @click="deleteModelRouteBaseUrlPreset"
+                  >×</button>
+                </div>
               </label>
               <label>Provider Base URL（可修改）
-                <input v-model="modelRouteDraft.baseUrl" @input="markModelRouteBaseUrlCustom" placeholder="https://opencode.ai/inference/go/openai/v1" />
+                <div class="preset-row">
+                  <input v-model="modelRouteDraft.baseUrl" @input="markModelRouteBaseUrlCustom" :placeholder="modelRouteBaseUrlPlaceholder" />
+                  <button class="secondary" type="button" :disabled="modelRouteDraft.baseUrl.trim() === ''" @click="saveModelRouteBaseUrlPreset">保存为预设</button>
+                </div>
               </label>
               <label>认证头模式
                 <select v-model="modelRouteDraft.authMode">
@@ -784,6 +909,7 @@ onMounted(() => {
                 <p class="muted small-note">
                   打开历史 Route 时，若缺少接口协议或认证头方式，界面会从匹配的 Base URL / Provider 预设补齐默认值；保存后写入 Route。
                   历史未声明协议的 Route 仍按旧的 OpenAI 风格运行；显式声明后，SHE 会在创建/分配时校验协议兼容性。
+                  Base URL 示例会随接口类型变化：OpenAI Chat / Responses 使用同一 <code>/openai/v1</code> 前缀，Anthropic Messages 使用 <code>/anthropic</code>。
                 </p>
                 <p class="muted small-note">{{ modelRouteRefreshHint }}</p>
               </div>
@@ -932,6 +1058,9 @@ onMounted(() => {
 .assignment-row small { opacity: 0.72; }
 .credential-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
 .credential-actions input { flex: 1 1 180px; }
+.preset-row { display: flex; gap: 0.4rem; align-items: center; }
+.preset-row select, .preset-row input { flex: 1 1 auto; min-width: 0; }
+.preset-delete { flex: 0 0 auto; padding-inline: 0.6rem; font-weight: 700; line-height: 1; }
 .proxy-performance-note p { line-height: 1.65; }
 @media (max-width: 720px) { .section-heading { flex-direction: column; } }
 </style>
