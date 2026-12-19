@@ -1,3 +1,42 @@
+## 0.8.39-dev.1 (2026-12-19)
+
+**Model Access Base URL 提示、自定义预设与 Sandbox 镜像源默认值优化**
+
+### Changed
+
+- PWA Model Access 新增 API Key 与已有 Provider Route 编辑面板的 Base URL 提示改为随接口类型联动：OpenAI Chat / OpenAI Responses 提示 OpenCode Go 的 `.../openai/v1`，Anthropic Messages 提示 `.../go/anthropic`，并说明 Claude Code 会再追加 `/v1/messages`；
+- Model Access 新增 OpenCode Go 的 Anthropic Messages 预设（`https://opencode.ai/inference/go/anthropic`，默认 `x-api-key`），并让 OpenCode Go 预设同时声明 `openai-chat` 与 `openai-responses`；OpenAI Chat 与 Responses 可共用 Base URL，区别在 `/chat/completions` 与 `/responses` 协议路径；
+- 手动填写的 Base URL 可点“保存为预设”写入浏览器 `localStorage`，刷新后仍可在对应接口类型下选择；自定义预设旁新增 `×` 删除按钮，内置预设保持只读；
+- Credential ID 标注为唯一凭据 / Provider Route 主键，PWA 创建时拒绝重复 ID；Provider 标注为可重复的来源标签，不决定上游协议；
+- Sandbox 镜像源顺序调整为 DaoCloud → 1ms → 1Panel → Docker Hub 官方源，官方源移到末尾；
+- 新建 Sandbox 与新安装默认镜像源改为 `daocloud`，未知镜像源回退也改为 `daocloud`；已有配置中显式选择 `official` 的用户仍保留其选择；
+- 同步调整 Packages 页与 Agent Migration 面板的镜像源兜底列表顺序。
+
+### Tests
+
+- 扩充 `apps/pwa/tests/model-proxy-presets.spec.ts`：覆盖接口类型 Base URL 提示、OpenCode Go Chat/Responses/Anthropic 预设、自定义预设本地持久化与删除、接口切换保留兼容自定义预设；
+- 更新 `apps/companion/tests/sandbox-preferences.spec.ts`：覆盖官方源末尾顺序、`daocloud` 默认值、未知来源回退与显式 `official` 保留。
+
+### Compatibility
+
+- 不修改 `@she/protocol`、credential-store、broker、model-proxy 或 control-plane 数据契约；
+- 自定义 Base URL 预设只存非 secret 的 URL / 协议 / 认证模式于当前浏览器 origin 的 `localStorage`，不存 API key；
+- 删除自定义预设不影响已有 Provider Route 中保存的 Base URL、协议与模型目录；
+- 已有 Sandbox 镜像源偏好文件不做强制迁移。
+
+### Verification
+
+```text
+pnpm build                            ✓
+pnpm typecheck                        ✓
+pnpm test                             ✓ 207 files / 1054 tests
+pnpm --filter @she/pwa build          ✓
+pnpm notices:check                    ✓
+pnpm security:check                   ✓
+pnpm release:check-versions           ✓
+build-dev-release.sh artifacts/dev    ✓
+```
+
 ## 0.8.38-dev.1 (2026-12-18)
 
 **Model Access 接口类型优先交互优化**
