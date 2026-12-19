@@ -37,6 +37,10 @@ if [ -z "$BUNDLE_DIR" ] || [ ! -f "$BUNDLE_DIR/VERSION" ]; then
   echo "✗ invalid core bundle: VERSION missing" >&2; exit 1
 fi
 VERSION="$(tr -d '[:space:]' < "$BUNDLE_DIR/VERSION")"
+if ! [[ "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]]; then
+  echo "✗ invalid core bundle version: $VERSION" >&2
+  exit 1
+fi
 DEST="$CORE_ROOT/versions/$VERSION"
 mkdir -p "$CORE_ROOT/versions" "$CORE_ROOT/staging"
 if [ -e "$DEST" ] && [ "$FORCE" -ne 1 ]; then
@@ -51,14 +55,13 @@ rm -rf "$DEST"
 mv "$BUNDLE_DIR" "$DEST"
 ln -sfn "versions/$VERSION" "$CORE_ROOT/current"
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-cat > "$CORE_ROOT/state.json" <<JSON
-{
-  "schema": 1,
-  "current": "$VERSION",
-  "installedAt": "$NOW",
-  "sourceArchive": "$(basename "$ARCHIVE")"
-}
-JSON
+ARCHIVE_NAME="$(basename "$ARCHIVE")"
+ARCHIVE_NAME="${ARCHIVE_NAME//\\/_}"
+ARCHIVE_NAME="${ARCHIVE_NAME//\"/_}"
+# Use printf arguments (not an unquoted heredoc) so metadata can never be
+# interpreted as shell expansions or corrupt the JSON state file.
+printf '{\n  "schema": 1,\n  "current": "%s",\n  "installedAt": "%s",\n  "sourceArchive": "%s"\n}\n' \
+  "$VERSION" "$NOW" "$ARCHIVE_NAME" > "$CORE_ROOT/state.json"
 
 # Keep the current and immediately previous versions only. Staging archives
 # are cleaned by the caller after a successful/failed update.

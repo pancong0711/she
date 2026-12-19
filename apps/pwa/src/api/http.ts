@@ -1,5 +1,6 @@
 /** Shared browser HTTP transport for PWA API domains. */
 
+import { COMPANION_MIN_VERSION } from './constants.js'
 import { QueryCoordinator } from './query-coordinator.js'
 import { RequestDeduper } from './request-deduper.js'
 
@@ -39,7 +40,7 @@ function companionNetworkError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error)
   return new Error(
     `无法连接本地 companion（${companionTargetLabel()}）：${detail}。`
-    + '请确认 companion v0.7.31+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。',
+    + `请确认 companion v${COMPANION_MIN_VERSION}+ 正在运行；从 GitHub Pages 首次访问时，请在浏览器提示中允许“本地网络访问”，并确认没有拦截 http://127.0.0.1 的 HTTPS→HTTP 请求。`,
   )
 }
 

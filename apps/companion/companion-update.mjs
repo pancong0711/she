@@ -133,12 +133,22 @@ export function resolveCompanionLauncherUrl(manifestUrl, manifest) {
 }
 
 const SHE_PAGES_ORIGIN = 'https://pancong0711.github.io'
-const SHE_COMPANION_CHANNEL_MANIFEST = `${SHE_PAGES_ORIGIN}/she/companion-release-manifest.json`
+const SHE_COMPANION_CHANNEL_MANIFEST_PATH = '/she/companion-release-manifest.json'
 const SHE_COMPANION_CHANNEL_MANIFEST_PATHS = new Set([
-  '/she/companion-release-manifest.json',
+  SHE_COMPANION_CHANNEL_MANIFEST_PATH,
   '/she/dev/companion-release-manifest.json',
   '/she/preview/companion-release-manifest.json',
 ])
+const SHE_CORE_CHANNEL_MANIFEST_PATHS = new Set([
+  '/she/core-release-manifest.json',
+  '/she/dev/core-release-manifest.json',
+  '/she/preview/core-release-manifest.json',
+])
+const SHE_GITHUB_RELEASE_PREFIX = '/pancong0711/she/releases/download/'
+
+function isLoopbackHostname(hostname) {
+  return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(String(hostname ?? '').toLowerCase())
+}
 
 export function validateCompanionManifestUrl(value) {
   const text = String(value ?? '').trim()
@@ -150,13 +160,81 @@ export function validateCompanionManifestUrl(value) {
   if (url.origin === SHE_PAGES_ORIGIN && SHE_COMPANION_CHANNEL_MANIFEST_PATHS.has(url.pathname)) return text
   // Local preview releases are used by test machines only. Keep this narrow:
   // loopback HTTP(S) manifest URLs are allowed for dev-channel validation.
-  if ((url.protocol === 'http:' || url.protocol === 'https:')
-    && ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname)) return text
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && isLoopbackHostname(url.hostname)) return text
   if (url.protocol !== 'https:' || url.hostname !== 'github.com') {
     throw new Error('companion manifest URL must be a SHE Pages channel or an https://github.com release URL')
   }
-  if (!url.pathname.startsWith('/pancong0711/she/releases/download/')) {
+  if (!url.pathname.startsWith(SHE_GITHUB_RELEASE_PREFIX)) {
     throw new Error('companion manifest URL must point to the SHE GitHub release downloads')
   }
   return text
+}
+
+/**
+ * Core release manifests are fetched by the companion, so an unrestricted
+ * manifest URL would let a remote page point the updater at attacker-owned
+ * code. Keep the same narrow release-channel policy as companion updates.
+ * `file://` is only accepted for explicitly configured local preview checks.
+ */
+export function validateCoreManifestUrl(value, options = {}) {
+  const text = String(value ?? '').trim()
+  if (text === '') throw new Error('core manifest URL is required')
+  if (options.trusted === true) {
+    if (text.startsWith('file://')) return text
+    let trustedUrl
+    try { trustedUrl = new URL(text) } catch { throw new Error('core manifest URL is invalid') }
+    if (trustedUrl.protocol === 'http:' || trustedUrl.protocol === 'https:') return text
+    throw new Error('trusted core manifest URL must use http(s) or file://')
+  }
+  if (text.startsWith('file://')) {
+    if (options.allowFile === true) return text
+    throw new Error('core manifest URL must use https://, loopback HTTP, or an explicitly allowed local preview')
+  }
+  let url
+  try { url = new URL(text) } catch { throw new Error('core manifest URL is invalid') }
+  if (url.origin === SHE_PAGES_ORIGIN && SHE_CORE_CHANNEL_MANIFEST_PATHS.has(url.pathname)) return text
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && isLoopbackHostname(url.hostname)) return text
+  if (url.protocol !== 'https:' || url.hostname !== 'github.com') {
+    throw new Error('core manifest URL must be a SHE Pages channel or an https://github.com release URL')
+  }
+  if (!url.pathname.startsWith(SHE_GITHUB_RELEASE_PREFIX)) {
+    throw new Error('core manifest URL must point to the SHE GitHub release downloads')
+  }
+  return text
+}
+
+/**
+ * Resolve and validate one release asset (bundle/launcher) relative to a
+ * trusted manifest. Remote manifests may only point at the SHE Pages/GitHub
+ * release hosts or their own origin; `file://` assets are local-preview only.
+ */
+export function validateReleaseAssetUrl(manifestUrl, value, options = {}) {
+  const manifestText = String(manifestUrl ?? '').trim()
+  const raw = String(value ?? '').trim()
+  if (raw === '') throw new Error('release asset URL is required')
+  let manifest
+  let asset
+  try {
+    manifest = new URL(manifestText)
+    asset = new URL(raw, manifestText)
+  } catch {
+    throw new Error('release asset URL is invalid')
+  }
+  if (manifest.protocol === 'file:') {
+    if (asset.protocol === 'file:') return asset.href
+    if (asset.protocol === 'https:') return asset.href
+    if (asset.protocol === 'http:' && isLoopbackHostname(asset.hostname)) return asset.href
+    throw new Error('release asset URL is not allowed for a local manifest')
+  }
+  if (asset.protocol === 'file:') {
+    if (options.allowFile === true) return asset.href
+    throw new Error('release asset URL must not use file:// for a remote manifest')
+  }
+  if (asset.protocol !== 'https:' && !(asset.protocol === 'http:' && isLoopbackHostname(asset.hostname))) {
+    throw new Error('release asset URL must use https:// or loopback HTTP')
+  }
+  if (asset.origin === manifest.origin) return asset.href
+  if (asset.origin === SHE_PAGES_ORIGIN && asset.pathname.startsWith('/she/')) return asset.href
+  if (asset.hostname === 'github.com' && asset.pathname.startsWith(SHE_GITHUB_RELEASE_PREFIX)) return asset.href
+  throw new Error('release asset URL is not on an allowed SHE release host')
 }

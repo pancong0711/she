@@ -396,7 +396,7 @@ watch(() => props.initialTopicId, topicId => {
 
       <p v-if="topics.length === 0 && !createOpen" class="muted">还没有 Topic。点击右上角“新建 Topic”开始。</p>
       <div v-else-if="topics.length > 0" class="support-table-wrap">
-        <table>
+        <table class="support-table">
         <thead><tr><th>Topic</th><th>Workspace</th><th>Agents / Sessions</th><th>Tasks</th><th>Updated</th></tr></thead>
         <tbody>
           <tr v-for="topic in topics" :key="topic.id">

@@ -9,6 +9,8 @@ import {
   resolveCompanionBundleUrl,
   validateCompanionManifest,
   validateCompanionManifestUrl,
+  validateCoreManifestUrl,
+  validateReleaseAssetUrl,
 } from '../companion-update.mjs'
 
 describe('companion update helpers', () => {
@@ -74,5 +76,26 @@ describe('companion update helpers', () => {
       .toBe('http://127.0.0.1:9099/companion/companion-release-manifest.json')
     expect(() => validateCompanionManifestUrl('https://example.com/manifest.json')).toThrow(/github.com/)
     expect(() => validateCompanionManifestUrl('https://github.com/other/repo/releases/download/x/y')).toThrow(/SHE/)
+  })
+  it('restricts core manifest URLs and release assets to trusted release hosts', () => {
+    expect(validateCoreManifestUrl('https://pancong0711.github.io/she/core-release-manifest.json'))
+      .toBe('https://pancong0711.github.io/she/core-release-manifest.json')
+    expect(validateCoreManifestUrl('https://pancong0711.github.io/she/dev/core-release-manifest.json'))
+      .toBe('https://pancong0711.github.io/she/dev/core-release-manifest.json')
+    expect(validateCoreManifestUrl('http://127.0.0.1:9099/core/core-release-manifest.json'))
+      .toBe('http://127.0.0.1:9099/core/core-release-manifest.json')
+    expect(() => validateCoreManifestUrl('https://attacker.example/core-release-manifest.json')).toThrow(/github.com/)
+    expect(() => validateCoreManifestUrl('file:///tmp/core-release-manifest.json')).toThrow(/https:\/\//)
+    expect(validateCoreManifestUrl('file:///tmp/core-release-manifest.json', { trusted: true }))
+      .toBe('file:///tmp/core-release-manifest.json')
+    expect(() => validateCoreManifestUrl('https://github.com/other/repo/releases/download/x/core-release-manifest.json'))
+      .toThrow(/SHE/)
+    const manifest = 'https://pancong0711.github.io/she/dev/core-release-manifest.json'
+    expect(validateReleaseAssetUrl(manifest, 'https://pancong0711.github.io/she/dev/she-core.tar.gz'))
+      .toContain('pancong0711.github.io')
+    expect(validateReleaseAssetUrl(manifest, 'https://github.com/pancong0711/she/releases/download/dev/she-core.tar.gz'))
+      .toContain('github.com/pancong0711/she')
+    expect(() => validateReleaseAssetUrl(manifest, 'file:///tmp/evil.tar.gz')).toThrow(/file/)
+    expect(() => validateReleaseAssetUrl(manifest, 'https://attacker.example/evil.tar.gz')).toThrow(/allowed/)
   })
 })

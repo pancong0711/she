@@ -53,4 +53,31 @@ describe('PWA layout guards', () => {
     expect(css).toMatch(/main\s*\{[^}]*min-width:\s*0/)
     expect(css).toMatch(/\.card\s*\{[^}]*min-width:\s*0/)
   })
+
+  it('keeps every SFC <style> block outside the template', () => {
+    for (const file of vueFiles()) {
+      const text = readFileSync(file, 'utf8')
+      const styleIndex = text.indexOf('<style')
+      if (styleIndex < 0) continue
+      const lastTemplateClose = text.lastIndexOf('</template>')
+      expect(styleIndex, `${file}: <style> is nested inside <template>`).toBeGreaterThan(lastTemplateClose)
+    }
+  })
+
+  it('defines shared status/readability utility classes globally', () => {
+    const css = readFileSync(join(SRC, 'style.css'), 'utf8')
+    for (const selector of [
+      '.warn-text', '.pill.ok', '.pill.fail', '.pill-muted', '.wide-label',
+      '.readiness-check', '.gateway-form', '.job-log', '.support-grid',
+    ]) {
+      expect(css, `style.css must define ${selector}`).toContain(selector)
+    }
+    expect(css).toMatch(/\.support-table\s*\{[^}]*min-width:/)
+  })
+
+  it('supports Ctrl+Enter and Cmd+Enter for Chat submission', () => {
+    const chat = readFileSync(join(SRC, 'pages/ChatPage.vue'), 'utf8')
+    expect(chat).toContain('@keydown.ctrl.enter.prevent="submit"')
+    expect(chat).toContain('@keydown.meta.enter.prevent="submit"')
+  })
 })

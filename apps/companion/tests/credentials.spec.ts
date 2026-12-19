@@ -210,4 +210,40 @@ describe('companion credential store', () => {
     }
   })
 
+  it('preserves provider route metadata and label when rotating a secret through setCredential', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-companion-creds-rotate-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const storeRoot = join(root, 'credentials')
+    await setCredential(storeRoot, {
+      id: 'anthropic-main',
+      provider: 'anthropic',
+      label: 'Production key',
+      secret: 'sk-ant-old',
+      modelRoute: {
+        baseUrl: 'https://api.anthropic.com',
+        apiProtocols: ['anthropic-messages'],
+        authMode: 'x-api-key',
+        models: [{ id: 'claude-sonnet-4-5', efforts: ['high'] }],
+        allowedModels: ['claude-sonnet-4-5'],
+      },
+    })
+    const rotated = await setCredential(storeRoot, {
+      id: 'anthropic-main',
+      provider: 'anthropic',
+      secret: 'sk-ant-new',
+    })
+    expect(rotated).toMatchObject({
+      id: 'anthropic-main',
+      label: 'Production key',
+      modelRoute: {
+        baseUrl: 'https://api.anthropic.com',
+        apiProtocols: ['anthropic-messages'],
+        authMode: 'x-api-key',
+        allowedModels: ['claude-sonnet-4-5'],
+      },
+    })
+    const listed = await listCredentials(storeRoot)
+    expect(listed[0]?.modelRoute).toEqual(rotated.modelRoute)
+    expect(JSON.stringify(listed)).not.toContain('sk-ant-new')
+  })
 })

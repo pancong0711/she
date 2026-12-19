@@ -28,7 +28,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compareVersions, companionAssetUrls, validateCompanionManifest, validateCompanionManifestUrl } from './companion-update.mjs'
+import { compareVersions, companionAssetUrls, validateCompanionManifest, validateCompanionManifestUrl, validateReleaseAssetUrl } from './companion-update.mjs'
 import { installCompanionBundle, writeCompanionCommand } from './companion-installer.mjs'
 import { defaultSheHomePointerPath, readSheHomePointer, resolveShePaths } from './paths.mjs'
 
@@ -150,7 +150,7 @@ async function downloadBundle(manifest) {
   const target = join(staging, file)
   let lastError
   for (const href of companionAssetUrls(manifestUrl, manifest.bundle, 'bundle')) {
-    const url = new URL(href)
+    const url = new URL(validateReleaseAssetUrl(manifestUrl, href))
     try {
       const bytes = url.protocol === 'file:'
         ? await readFile(url)

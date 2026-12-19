@@ -23,7 +23,6 @@ import {
   STABLE_CORE_MANIFEST_URL,
   COMPANION_RELEASE_URL,
   COMPANION_RELEASE_VERSION,
-  DEFAULT_CORE_MANIFEST_URL,
   INSTALL_COMMANDS,
   PWA_BUILD_VERSION,
   REPO_URL,
@@ -497,7 +496,7 @@ onMounted(refreshAll)
             <p v-if="updateChannel === 'dev'" class="warn-text small-note">
               dev 通道用于测试分支和预发布构建，可能包含未完成功能。普通用户请保持 stable。
             </p>
-            <label for="update-companion-manifest">App Shell manifest URL（当前通道默认值，可手动覆盖）</label>
+            <label for="update-companion-manifest">App Shell manifest URL（SHE Pages 通道或 GitHub Release；默认值可手动覆盖）</label>
             <div class="connect-row">
               <input id="update-companion-manifest" v-model="companionManifestUrl" placeholder="https://…/companion-release-manifest.json" />
             </div>
@@ -548,7 +547,7 @@ onMounted(refreshAll)
             </p>
             <p v-if="companionUpdateError" class="error-text">{{ companionUpdateError }}</p>
             <p v-if="coreUpdateError" class="error-text">{{ coreUpdateError }}</p>
-            <label for="update-core-manifest">Core Release manifest URL（当前通道默认值，可手动覆盖）</label>
+            <label for="update-core-manifest">Core Release manifest URL（SHE Pages 通道或 GitHub Release；默认值可手动覆盖）</label>
             <div class="connect-row">
               <input id="update-core-manifest" v-model="coreManifestUrl" placeholder="https://…/release-manifest.json" />
             </div>

@@ -439,8 +439,14 @@ async function loadProxyStatus(): Promise<void> {
 async function addHostCredential(): Promise<void> {
   if (credentialSaving.value) return
   const draft = credentialDraft.value
-  if (draft.id.trim() === '' || draft.provider.trim() === '' || draft.secret === '') {
+  const id = draft.id.trim()
+  const provider = draft.provider.trim()
+  if (id === '' || provider === '' || draft.secret === '') {
     credentialError.value = 'credential id、provider 和 secret 都不能为空。'
+    return
+  }
+  if (credentialStore.value?.credentials.some(item => item.id === id)) {
+    credentialError.value = `credential id “${id}” 已存在；为避免覆盖已有 Provider Route / 模型目录，请到 Model Access 更新 secret，或换一个 credential id。`
     return
   }
   credentialSaving.value = true
@@ -448,8 +454,8 @@ async function addHostCredential(): Promise<void> {
   credentialMessage.value = ''
   try {
     credentialStore.value = await saveHostCredential({
-      id: draft.id.trim(),
-      provider: draft.provider.trim(),
+      id,
+      provider,
       ...(draft.label.trim() === '' ? {} : { label: draft.label.trim() }),
       secret: draft.secret,
     })

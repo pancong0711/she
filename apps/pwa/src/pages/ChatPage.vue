@@ -876,9 +876,9 @@ onBeforeUnmount(() => eventAbortController?.abort())
       </div>
       <p v-if="error" class="error-text">{{ error }}</p>
       <div class="chat-compose">
-        <textarea v-model="input" rows="4" placeholder="描述要交给 agent 的工作…" @keydown.ctrl.enter.prevent="submit"></textarea>
+        <textarea v-model="input" rows="4" placeholder="描述要交给 agent 的工作…" @keydown.ctrl.enter.prevent="submit" @keydown.meta.enter.prevent="submit"></textarea>
         <button class="primary" :disabled="sending || input.trim() === ''" @click="submit">
-          {{ sending ? 'Sending…' : '布置任务' }}
+          {{ sending ? '发送中…' : '布置任务' }}
         </button>
       </div>
       <p class="muted small-note">Ctrl/Cmd + Enter 发送。模型选择只保存 provider/model/variant/effort 等非 secret 参数；API key 不进入 PWA。</p>

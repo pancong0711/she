@@ -208,8 +208,8 @@ watch(() => props.initialScheduleId, scheduleId => {
         </div>
         <button class="primary" @click="formOpen = !formOpen">{{ formOpen ? '收起表单' : '新建 Schedule' }}</button>
       </div>
-      <p v-if="error" class="error">{{ error }}</p>
-      <p v-if="message" class="success">{{ message }}</p>
+      <p v-if="error" class="error-text">{{ error }}</p>
+      <p v-if="message" class="success-text">{{ message }}</p>
 
       <div v-if="formOpen" class="schedule-form">
         <label>Topic
@@ -287,9 +287,9 @@ watch(() => props.initialScheduleId, scheduleId => {
               <td>{{ fmt(schedule.nextRunAt) }}</td>
               <td>{{ scheduleAgentLabel(schedule.agentId) }}<br /><small class="muted">{{ schedule.sessionMode }}</small></td>
               <td class="schedule-actions">
-                <button class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'run-now')">Run now</button>
-                <button v-if="schedule.status === 'active'" class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'pause')">Pause</button>
-                <button v-else-if="schedule.status === 'paused'" class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'resume')">Resume</button>
+                <button class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'run-now')">立即运行</button>
+                <button v-if="schedule.status === 'active'" class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'pause')">暂停</button>
+                <button v-else-if="schedule.status === 'paused'" class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'resume')">恢复</button>
               </td>
             </tr>
           </tbody>
@@ -313,12 +313,12 @@ watch(() => props.initialScheduleId, scheduleId => {
         <div><span>next / last</span><b>{{ fmt(selected.schedule.nextRunAt) }} / {{ fmt(selected.schedule.lastRunAt) }}</b></div>
         <div><span>last task</span><b>{{ selected.schedule.lastTaskId ?? '-' }} · {{ selected.schedule.lastTaskStatus ?? '-' }}</b></div>
       </div>
-      <p v-if="selected.schedule.lastError" class="error">{{ selected.schedule.lastError }}</p>
-      <h3>Run history</h3>
+      <p v-if="selected.schedule.lastError" class="error-text">{{ selected.schedule.lastError }}</p>
+      <h3>运行历史</h3>
       <p v-if="selected.runs.length === 0" class="muted">还没有 run。</p>
       <div v-else class="support-table-wrap">
         <table class="support-table">
-          <thead><tr><th>Run</th><th>scheduledFor</th><th>cause</th><th>status</th><th>Task</th><th>Error</th></tr></thead>
+          <thead><tr><th>Run</th><th>计划时间</th><th>原因</th><th>状态</th><th>Task</th><th>错误</th></tr></thead>
           <tbody>
             <tr v-for="run in selected.runs" :key="run.id">
               <td><code>{{ run.id }}</code></td>

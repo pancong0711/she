@@ -21,6 +21,7 @@ try {
   $bundleDir = Get-ChildItem $tmp -Directory -Filter 'she-companion-*' | Select-Object -First 1
   if (-not $bundleDir -or -not (Test-Path (Join-Path $bundleDir.FullName 'VERSION'))) { throw 'invalid companion bundle' }
   $version = (Get-Content (Join-Path $bundleDir.FullName 'VERSION') -Raw).Trim()
+  if ($version -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$') { throw "invalid companion bundle version: $version" }
   $dest = Join-Path $InstallRoot "versions\$version"
   New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
   if (Test-Path $dest) { throw "companion $version already installed" }

@@ -1201,10 +1201,12 @@ onBeforeUnmount(() => {
           </p>
         </div>
         <div v-if="sandboxError" class="alert">
-          <strong>Sandbox broker 不可用</strong>
+          <strong>{{ brokerOnline ? 'Sandbox 操作失败' : 'Sandbox broker 不可用' }}</strong>
           <p>{{ sandboxError }}</p>
-          <pre><code>{{ BROKER_COMMANDS.join('\n') }}</code></pre>
-          <button class="primary" @click="$emit('openSetup')">打开 Install & Doctor</button>
+          <template v-if="!brokerOnline">
+            <pre><code>{{ BROKER_COMMANDS.join('\n') }}</code></pre>
+            <button class="primary" @click="$emit('openSetup')">打开 Install & Doctor</button>
+          </template>
         </div>
         <div class="card">
           <div class="section-head">
@@ -1216,7 +1218,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="job-actions">
               <button class="primary" @click="sandboxCreateOpen = !sandboxCreateOpen">{{ sandboxCreateOpen ? '取消创建' : '新建 Sandbox' }}</button>
-              <button class="secondary" :disabled="refreshing" @click="refresh">Refresh</button>
+              <button class="secondary" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '刷新' }}</button>
             </div>
           </div>
           <div v-if="sandboxCreateOpen" class="sandbox-create-form">
@@ -1339,7 +1341,7 @@ onBeforeUnmount(() => {
                   </div>
                   <p v-if="agentImageCheckMessage" class="muted small-note">{{ agentImageCheckMessage }}</p>
                   <p v-if="selectedSandboxAgentRecipe.imageBuildMode === 'runtime-worker'" class="muted small-note">
-                    该 recipe 使用 SHE runtime worker 镜像；镜像内同时包含 Qwen CLI、Qwen daemon 启动器和 runtime sidecar。创建时会校验镜像身份，缺失时自动构建。
+                    该 recipe 使用 SHE runtime worker 镜像；镜像内包含 <code>{{ selectedSandboxAgentRecipe.binary }}</code>、对应 daemon/启动器和 runtime sidecar。创建时会校验镜像身份，缺失时自动构建。
                   </p>
                   <p v-else-if="preinstalledAgentNeedsBuild" class="warn-text small-note">
                     当前镜像仍是 recipe base，不包含 Agent。点击创建时会先自动构建预装镜像。
@@ -1463,7 +1465,7 @@ onBeforeUnmount(() => {
               <pre v-if="sandboxPullLines.length > 0"><code>{{ sandboxPullLines.slice(-20).join('\n') }}</code></pre>
             </div>
             <div class="job-actions">
-              <button class="primary" :disabled="sandboxCreating || !brokerOnline" @click="submitSandbox">{{ sandboxCreating ? (sandboxPullStage || '创建中…') : '创建 Sandbox' }}</button>
+              <button class="primary" :disabled="sandboxCreating || !brokerOnline" @click="submitSandbox">{{ sandboxCreating ? '创建中…' : '创建 Sandbox' }}</button>
             </div>
             <p v-if="!brokerOnline" class="warn-text">broker 离线，无法创建 Sandbox。</p>
           </div>
@@ -1597,16 +1599,16 @@ onBeforeUnmount(() => {
               </div>
               <div class="job-actions">
                 <button class="secondary" :disabled="loadingStats === sandbox.name" @click="loadStats(sandbox.name)">
-                  {{ loadingStats === sandbox.name ? 'Loading…' : 'Load stats' }}
+                  {{ loadingStats === sandbox.name ? '加载中…' : '加载统计' }}
                 </button>
                 <button v-if="sandbox.agentRuntime?.endpoint" class="primary" @click="useSandboxAgentInChat(sandbox)">
                   在 Chat 中使用该 Agent
                 </button>
               </div>
               <div class="job-actions sandbox-lifecycle-actions">
-                <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed' || sandbox.status === 'unknown'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'start')">Start</button>
-                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'stop')">Stop</button>
-                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'restart')">Restart</button>
+                <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed' || sandbox.status === 'unknown'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'start')">启动</button>
+                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'stop')">停止</button>
+                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'restart')">重启</button>
                 <button v-if="sandbox.networkMode === 'egress' && sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxConvert(sandbox)">
                   {{ sandboxLifecycleBusy === `convert:${sandbox.name}` ? '转换中…' : '转换为 model-proxy' }}
                 </button>
@@ -1627,9 +1629,6 @@ onBeforeUnmount(() => {
                 </button>
                 <button class="secondary" @click="toggleSandboxDiagnostics(sandbox)">
                   {{ sandboxDiagnosticsOpen[sandbox.name] ? '收起诊断' : '诊断 / 修复' }}
-                </button>
-                <button class="secondary" @click="toggleSandboxLogs(sandbox)">
-                  {{ sandboxLogsOpen[sandbox.name] ? '收起日志' : '查看容器日志' }}
                 </button>
                 <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxDelete(sandbox)">删除 Sandbox</button>
               </div>

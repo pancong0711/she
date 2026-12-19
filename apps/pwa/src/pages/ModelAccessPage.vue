@@ -131,7 +131,9 @@ const capabilityBySandbox = computed(() => new Map(capabilities.value.map(capabi
 const assignedCount = computed(() => new Map(
   credentials.value?.credentials.map(credential => [
     credential.id,
-    capabilities.value.filter(capability => capability.credentialId === credential.id).length,
+    new Set(capabilities.value
+      .filter(capability => capability.credentialId === credential.id)
+      .map(capability => capability.sandboxName)).size,
   ]) ?? [],
 ))
 
@@ -430,8 +432,8 @@ async function syncAssignedProviderRoutes(credential: HostCredentialMetadata): P
   return { synced, errors }
 }
 
-async function saveModelRoute(credential: HostCredentialMetadata): Promise<void> {
-  if (modelRouteSaving.value !== '') return
+async function saveModelRoute(credential: HostCredentialMetadata): Promise<boolean> {
+  if (modelRouteSaving.value !== '') return false
   modelRouteSaving.value = credential.id
   error.value = ''
   message.value = ''
@@ -446,8 +448,10 @@ async function saveModelRoute(credential: HostCredentialMetadata): Promise<void>
     if (sync.errors.length > 0) {
       error.value = `Provider Route 已保存，但以下 sandbox 同步失败：${sync.errors.join('；')}`
     }
+    return true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
+    return false
   } finally {
     modelRouteSaving.value = ''
   }
@@ -466,7 +470,9 @@ async function refreshModelCatalog(credential: HostCredentialMetadata): Promise<
   error.value = ''
   message.value = ''
   try {
-    await saveModelRoute(credential)
+    // Do not refresh with stale persisted metadata when local validation of the
+    // edited route (headers/protocols/Base URL) failed.
+    if (!await saveModelRoute(credential)) return
     const next = await refreshHostCredentialModels(credential.id)
     credentials.value = next
     if (next.credential !== undefined) {
@@ -630,7 +636,7 @@ async function rotateCredential(credential: HostCredentialMetadata): Promise<voi
     })
     rotateSecret.value = ''
     rotatingId.value = ''
-    message.value = `API key “${credential.id}” 的 secret 已原子替换；下一次模型请求会使用新 secret，sandbox 和 capability 不需要重启。`
+    message.value = `API key “${credential.id}” 的 secret 已原子替换，Provider Route、协议、模型目录与认证方式保持不变；sandbox 和 capability 不需要重启。`
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -740,7 +746,7 @@ onMounted(() => {
         </div>
         <div class="job-actions">
           <button class="secondary" :disabled="loading" @click="refresh">{{ loading ? '刷新中…' : '刷新' }}</button>
-          <button class="secondary" @click="emit('openSandboxes')">创建 Sandbox</button>
+          <button class="secondary" @click="emit('openSandboxes')">前往 Sandboxes 创建</button>
         </div>
       </div>
       <p v-if="proxyStatus" class="muted small-note">
@@ -996,7 +1002,7 @@ onMounted(() => {
             </template>
             <template v-else>
               <button class="secondary" :disabled="saving !== ''" @click="rotatingId = credential.id; rotateSecret = ''">更新 Secret</button>
-              <button class="secondary danger" :disabled="saving !== '' || (assignedCount.get(credential.id) ?? 0) > 0" @click="removeCredential(credential)">删除</button>
+              <button class="secondary danger" :disabled="saving !== '' || assigning !== ''" @click="removeCredential(credential)">删除</button>
             </template>
           </div>
         </article>
@@ -1062,5 +1068,16 @@ onMounted(() => {
 .preset-row select, .preset-row input { flex: 1 1 auto; min-width: 0; }
 .preset-delete { flex: 0 0 auto; padding-inline: 0.6rem; font-weight: 700; line-height: 1; }
 .proxy-performance-note p { line-height: 1.65; }
-@media (max-width: 720px) { .section-heading { flex-direction: column; } }
+.model-route-panel { display: grid; gap: 0.8rem; margin-top: 0.75rem; padding: 0.9rem; border: 1px solid var(--border, #2b3340); border-radius: 12px; background: rgba(2, 6, 23, .38); min-width: 0; }
+.model-route-panel > label, .model-route-panel > div { display: grid; gap: 0.35rem; min-width: 0; }
+.model-catalog-list { display: grid; gap: 0.4rem; max-height: 360px; overflow: auto; padding-right: 2px; }
+.model-catalog-row { display: grid; grid-template-columns: auto minmax(120px, 1.3fr) minmax(0, 1fr) minmax(150px, .8fr); gap: 0.5rem; align-items: center; min-width: 0; padding: 0.45rem 0.55rem; border: 1px solid var(--border, #2b3340); border-radius: 8px; background: rgba(2, 6, 23, .35); }
+.model-catalog-row code { min-width: 0; overflow-wrap: anywhere; }
+.model-catalog-row input:not([type=checkbox]) { width: 100%; min-width: 0; }
+.model-route-panel .wide-label { grid-column: 1 / -1; }
+@media (max-width: 720px) {
+  .section-heading { flex-direction: column; }
+  .model-catalog-row { grid-template-columns: auto minmax(0, 1fr); }
+  .model-catalog-row > span, .model-catalog-row > input:not([type=checkbox]) { grid-column: 2; }
+}
 </style>

@@ -33,6 +33,10 @@ tar -xzf "$ARCHIVE" -C "$TMP"
 BUNDLE_DIR="$(find "$TMP" -mindepth 1 -maxdepth 1 -type d -name 'she-companion-*' | head -n1)"
 if [ -z "$BUNDLE_DIR" ] || [ ! -f "$BUNDLE_DIR/VERSION" ]; then echo "✗ invalid companion bundle" >&2; exit 1; fi
 VERSION="$(tr -d '[:space:]' < "$BUNDLE_DIR/VERSION")"
+if ! [[ "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]]; then
+  echo "✗ invalid companion bundle version: $VERSION" >&2
+  exit 1
+fi
 DEST="$INSTALL_ROOT/versions/$VERSION"
 mkdir -p "$INSTALL_ROOT/versions" "$INSTALL_ROOT/staging"
 if [ -e "$DEST" ]; then echo "✗ companion $VERSION already installed: $DEST" >&2; exit 1; fi
@@ -43,9 +47,12 @@ if [ -f "$DEST/bin/she-launcher.mjs" ]; then
   cp "$DEST/bin/she-launcher.mjs" "$INSTALL_ROOT/launcher.mjs"
   chmod 0755 "$INSTALL_ROOT/launcher.mjs"
 fi
-cat > "$INSTALL_ROOT/state.json" <<JSON
-{"schema":1,"current":"$VERSION","installedAt":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","sourceArchive":"$(basename "$ARCHIVE")"}
-JSON
+NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+ARCHIVE_NAME="$(basename "$ARCHIVE")"
+ARCHIVE_NAME="${ARCHIVE_NAME//\\/_}"
+ARCHIVE_NAME="${ARCHIVE_NAME//\"/_}"
+printf '{"schema":1,"current":"%s","installedAt":"%s","sourceArchive":"%s"}\n' \
+  "$VERSION" "$NOW" "$ARCHIVE_NAME" > "$INSTALL_ROOT/state.json"
 mkdir -p "$BIN_DIR"
 cat > "$BIN_DIR/she" <<LAUNCHER
 #!/usr/bin/env bash

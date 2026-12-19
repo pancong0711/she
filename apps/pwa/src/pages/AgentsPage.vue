@@ -305,7 +305,7 @@ watch(() => props.initialAgentId, agentId => {
                     <button class="secondary" :disabled="busy !== ''" @click="openDiagnostics(agent)">诊断</button>
                     <button class="secondary" :disabled="busy !== ''" @click="refreshHealth(agent)">测健康</button>
                     <button class="secondary" :disabled="busy !== ''" @click="toggleEnabled(agent)">{{ agent.disabledByUser ? '启用' : '禁用' }}</button>
-                    <button class="secondary" :disabled="busy !== ''" @click="rename(agent)">修改 displayName</button>
+                    <button class="secondary" :disabled="busy !== ''" @click="rename(agent)">修改显示名</button>
                   </div>
                 </td>
               </tr>

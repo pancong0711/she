@@ -37,9 +37,11 @@ import type {
   TopicSummaryView,
 } from './api'
 import {
+  COMPANION_MIN_VERSION,
   DEFAULT_COMPANION_URL,
-  DEFAULT_CORE_MANIFEST_URL,
+  DEV_CORE_MANIFEST_URL,
   PWA_BUILD_VERSION,
+  STABLE_CORE_MANIFEST_URL,
   REPO_URL,
   checkCoreUpdate,
   getCompanionUrl,
@@ -209,12 +211,21 @@ async function runJob(kind: string, options: Readonly<Record<string, unknown>> =
   }
 }
 
+function selectedCoreManifestUrl(): string {
+  return localStorage.getItem('she.updateChannel') === 'dev'
+    ? DEV_CORE_MANIFEST_URL
+    : STABLE_CORE_MANIFEST_URL
+}
+
 async function installCore(): Promise<void> {
   if (jobRunning.value) return
   try {
-    const check = await checkCoreUpdate(DEFAULT_CORE_MANIFEST_URL)
+    // Respect the update channel selected in Install & Doctor instead of
+    // silently installing a dev core bundle for stable-channel users.
+    const manifestUrl = selectedCoreManifestUrl()
+    const check = await checkCoreUpdate(manifestUrl)
     if (!check.needsUpdate) return
-    await runJob('core-update', { manifestUrl: DEFAULT_CORE_MANIFEST_URL })
+    await runJob('core-update', { manifestUrl })
     await refresh()
   } catch (cause) {
     jobError.value = cause instanceof Error ? cause.message : String(cause)
@@ -432,7 +443,7 @@ onBeforeUnmount(() => {
           </p>
         </div>
         <button class="refresh" :disabled="loading" @click="refresh">
-          {{ loading ? 'Refreshing…' : 'Refresh' }}
+          {{ loading ? '刷新中…' : '刷新' }}
         </button>
       </header>
 
@@ -452,7 +463,7 @@ onBeforeUnmount(() => {
           <summary>仍然失败时检查</summary>
           <ul>
             <li>当前浏览器是否弹出“访问本地网络设备”权限提示；首次允许后刷新。</li>
-            <li>companion 是否为 v0.7.3+，是否正在监听 <code>127.0.0.1:8787</code>。</li>
+            <li>companion 版本是否满足 v{{ COMPANION_MIN_VERSION }}+，是否正在监听 <code>127.0.0.1:8787</code>。</li>
             <li>是否有浏览器扩展、企业策略或隐私模式阻止 HTTPS 页面访问 <code>http://127.0.0.1</code>。</li>
             <li>可在本地同源页面 <code>http://127.0.0.1:8787</code> 中验证 companion/broker/control 本身是否正常。</li>
           </ul>
@@ -601,7 +612,7 @@ onBeforeUnmount(() => {
         <GatewayPanel />
       </section>
 
-      <section v-else-if="active === 'settings'" class="card settings-card">
+      <section v-else-if="active === 'settings'">
         <SettingsPage
           :health="health"
           :companion="companion"

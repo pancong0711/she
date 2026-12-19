@@ -309,10 +309,11 @@ watch(() => props.initialTaskId, taskId => {
         </div>
       </div>
     </template>
-
-<style scoped>
-.lane-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
-.lane-card { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 10px; }
-</style>
   </section>
 </template>
+
+<style scoped>
+.lane-summary { margin-top: 12px; }
+.lane-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
+.lane-card { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+</style>

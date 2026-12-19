@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { COMPANION_BUNDLE_URL, COMPANION_INSTALLER_URL, COMPANION_MANIFEST_URL, COMPANION_RELEASE_URL, REPO_URL } from '../api'
+import { COMPANION_BUNDLE_URL, COMPANION_INSTALLER_URL, COMPANION_MANIFEST_URL, COMPANION_MIN_VERSION, COMPANION_RELEASE_URL, PWA_BUILD_VERSION, REPO_URL } from '../api'
 
 defineProps<{
   companionVersion?: string
@@ -19,8 +19,9 @@ defineProps<{
         浏览器通过本机 <code>127.0.0.1</code> 上的 <strong>companion</strong> 连接这些本地服务。
       </p>
       <div class="version-row">
-        <span>PWA</span><b>0.1.0</b>
+        <span>PWA</span><b>{{ PWA_BUILD_VERSION }}</b>
         <span>Companion</span><b>{{ companionVersion ?? 'offline' }}</b>
+        <span>最低 Companion</span><b>{{ COMPANION_MIN_VERSION }}</b>
         <span>Control plane</span><b>{{ controlVersion ?? 'offline' }}</b>
         <span>Broker</span><b>{{ brokerVersion ?? 'offline' }}</b>
       </div>
@@ -120,16 +121,40 @@ defineProps<{
         <li>全过程显示在实时日志面板。</li>
       </ul>
       <p class="muted">
-        更新只写入当前用户目录；不执行 sudo，不请求 root。companion 自身的升级是独立边界，
-        不会由 PWA 在运行中替换。
+        更新只写入当前用户目录；不执行 sudo，不请求 root。core 更新只接受受支持的 release manifest
+        与 bundle 来源，并在安装前核对 SHA-256。
+      </p>
+    </article>
+
+    <article class="card">
+      <h2>Model Access 与 Provider Route</h2>
+      <p>
+        Model Access 把真实 provider API key 与 sandbox 隔离：secret 只保存在宿主用户目录
+        （目录 0700、文件 0600，可选 <code>SHE_CREDENTIAL_ENCRYPTION_KEY</code> 加密），
+        不会返回 PWA、写入 task/event/artifact，也不会进入 sandbox。
+      </p>
+      <ul>
+        <li><b>Credential ID</b> 是唯一凭据 / Provider Route 主键；<b>Provider</b> 只是可重复的来源标签，不决定协议。</li>
+        <li>先选<b>接口类型</b>，再选 Base URL 预设；保存到 Route 的实际字段是 <code>apiProtocols</code> 与 <code>authMode</code>。</li>
+        <li>OpenAI Chat / Responses 通常共用同一个 Base URL，区别是 <code>/chat/completions</code> 与 <code>/responses</code>；Anthropic Messages 填到 <code>/anthropic</code>，Claude Code 会追加 <code>/v1/messages</code>。不要填完整接口路径。</li>
+        <li>Claude Code 需要 <code>anthropic-messages</code>；Codex 需要 <code>openai-responses</code>；OpenCode、dsh、Kimi、MCode、Qwen 等 OpenAI-compatible harness 使用 <code>openai-chat</code>。不兼容的协议会在创建/分配前被拒绝。</li>
+        <li>Anthropic 官方默认 <code>x-api-key</code>；OpenAI 兼容端点和 GLM/Z.AI Anthropic 预设通常使用 <code>authorization: Bearer</code>。宿主代理在转发前按 Route 的认证模式注入真实 secret。</li>
+        <li>OpenCode Go 的 <code>x-opencode-session</code> 由 SHE 自动生成；手动输入的 Base URL 可保存为仅本机浏览器可见的非 secret 预设。</li>
+        <li>“更新 Secret”只替换密钥，不会清空 Base URL、接口协议、模型目录或认证模式；“从上游刷新模型”按已选协议请求 <code>/models</code> 或 <code>/v1/models</code>，失败时可手动添加模型 ID。</li>
+        <li>已分配的 API Key 在 sandbox 运行时不能直接删除；先停止并解绑，或改用其他 Key。所有破坏性操作都有确认提示。</li>
+      </ul>
+      <p class="muted small-note">
+        sandbox 只拿到 per-route opaque capability；model-proxy sidecar 再把它替换为真实 key。
+        宿主代理默认拒绝私网/回环/云元数据地址，且不跟随上游重定向。
       </p>
     </article>
 
     <article class="card">
       <h2>Companion 自身升级</h2>
       <p>
-        companion 是稳定层，不由 core 更新流程或 PWA 在运行中替换。升级 companion 时，
-        用户需要下载新的 checksum-verified companion bundle，并用新版安装器安装到用户目录。
+        companion 是稳定层，不由 core 更新流程替换。由安装版 launcher / supervisor 托管时，
+        可以在 Install &amp; Doctor 的更新中心执行带 SHA-256 校验的页面内更新，新进程启动失败会自动回滚；
+        非 supervised 模式（源码直跑）需要手动停止后使用新版安装器升级。
       </p>
       <p>
         安装器不请求 root、不安装 Node/Docker、不修改系统服务；旧版本目录可保留用于回滚。
@@ -176,14 +201,14 @@ defineProps<{
 
       <h2>Agent Chat 与 Worker</h2>
       <p>
-        Chat 页面通过 control plane 的 `/she submit` 入队任务。要真正执行，需要在 Settings
-        启用 worker，并配置 OpenCode URL、凭据文件和工作区。启用 worker 表示 core 内启动任务
-        claim loop；关闭时任务仍可排队但不会执行。
+        Chat 页面通过 control plane 的任务提交 API 入队任务（与 gateway 的 <code>/she submit</code> 共享同一任务链路）。
+        要执行宿主 OpenCode 任务，需要在 Settings 启用 worker，并配置 OpenCode URL、凭据文件和工作区。
+        启用 worker 表示 core 内启动任务 claim loop；关闭时任务仍可排队但不会执行。
       </p>
       <p>
-        worker 和 OpenCode 当前运行在宿主用户空间，<strong>不在 sandbox 内</strong>；
-        新建 sandbox 也不会自动成为 worker runtime。验证时保存并重启 core，然后在 Chat 发送
-        一个只读任务，观察 agent 事件、任务状态和 report artifact。
+        宿主 worker 与 OpenCode 运行在当前用户空间；带 <code>agentRuntime</code> 的 sandbox Agent
+        则可由 control plane 路由到对应 sandbox sidecar，并直接在 Chat 顶部选择。
+        验证时保存并重启 core，然后在 Chat 发送一个只读任务，观察 agent 事件、任务状态和 report artifact。
       </p>
 
       <h2>Sandbox 模型</h2>
@@ -192,12 +217,12 @@ defineProps<{
         <li>broker 是唯一调用 Docker runtime 的组件，agent 不直接接触 Docker socket。</li>
         <li>每个 sandbox 有独立 scratch/inbox/outbox/home/cache/logs；scratch 不是用户项目 workspace。</li>
         <li>sandbox 默认是空容器：镜像决定使用什么 shell、Node/npm、git/curl 和 agent runtime。</li>
-        <li>可在创建时选择 Agent recipe（OpenCode、dsh、dsh + Web Service、Hermes、Pi、Kimi Code、Qwen Code、ZCode ACP bridge），或创建后在卡片中安装；安装写入可写的 /home/agent/.local。当前 OpenCode（HTTP）、dsh ACP sidecar（HTTP/SSE + Team MCP，secretary/worker 推荐）、Qwen Code 0（sidecar + Team MCP）以及旧的 dsh command/dsh + Web Service 是可路由 Agent；其他 recipe 需要对应 AgentRuntimeDriver。</li>
+        <li>可在创建时选择 Agent recipe（以 Sandboxes 页面目录为准，包含 OpenCode、dsh ACP、Qwen Code 0、Kimi Code、MCode、Claude Code ACP、Codex ACP、Pi 等），或创建后在卡片中安装；安装写入可写的 <code>/home/agent/.local</code>。能路由到 Chat/Task 的 recipe 会携带 <code>agentRuntime</code> 并由 control plane 注册为 <code>sandbox:&lt;name&gt;:&lt;runtime&gt;</code>。</li>
         <li>长期项目要绑定 Workspaces 页面授权的目录；worker 可以只用 inbox/outbox，不必拥有项目 workspace。</li>
         <li>每个 sandbox 卡片有“执行命令”入口，由 broker 通过 docker exec 执行一次性命令，不是完整 PTY。</li>
         <li>CPUs 是 CPU 核数配额（1.5 = 1.5 核算力）；PIDs 是容器内最大进程/线程数。</li>
         <li>egress 使用 Docker bridge 仅出站访问，不发布入站端口；none 完全离线。</li>
-        <li>agentId 目前只是元数据，不自动加入 worker 或多 agent 路由；旧 sandbox 执行角色字段已弃用，不再在创建表单中展示。</li>
+        <li>没有 <code>agentRuntime</code> 的纯系统镜像，其 <code>agentId</code> 仅作模板元数据，不自动进入 Agent Registry；旧 sandbox 执行角色字段已弃用，不再在创建表单中展示。</li>
         <li>用户已配置好的 rootless Docker 可以被使用，但 SHE 不负责初始化 rootless。</li>
       </ul>
     </article>
@@ -205,7 +230,7 @@ defineProps<{
     <article class="card">
       <h2>状态与页面说明</h2>
       <div class="support-table-wrap">
-        <table>
+        <table class="support-table">
           <thead><tr><th>页面</th><th>当前能力</th></tr></thead>
         <tbody>
           <tr><td>Dashboard</td><td>control plane health、task/sandbox 计数、最近任务与 readiness 聚合。</td></tr>
@@ -245,6 +270,10 @@ defineProps<{
         <dd>确认 companion 正在运行，且页面是受支持的 origin；companion 只接受显式允许的浏览器来源。</dd>
         <dt>更新后页面像旧版</dt>
         <dd>service worker 可能缓存旧资源。强制刷新，或在 DevTools → Application → Service Workers 中 unregister 后重新加载。</dd>
+        <dt>GitHub Pages 上变更加载失败或提示配对</dt>
+        <dd>跨源 GitHub Pages 的变更请求需要安装配对令牌。本机同源页面可从 companion 自动读取；也可在本机 <code>SHE_HOME/config/pairing-token</code> 查看后，于 Settings → 安装配对令牌中保存。令牌只保存在当前浏览器 origin 的 localStorage，不会发送给第三方。</dd>
+        <dt>Model Access 刷新模型失败</dt>
+        <dd>先确认接口协议、Base URL 和认证头模式与供应商端点一致。Anthropic Messages 使用 <code>/v1/models</code> 并带 <code>anthropic-version</code>；OpenAI Chat/Responses 使用 <code>/models</code>。部分供应商不提供模型列表接口，此时可手动填写模型 ID。</dd>
         <dt>如何把飞书连接到 SHE？</dt>
         <dd>SHE App Shell 通过 gateway.v1 与外部 feishu4dsh gateway 协作。飞书 secret 只由 feishu4dsh 持有；内置 gateway 仅保留为 legacy 兼容模式，迁移完成后应停用。</dd>
         <dt>为什么新建 sandbox 里没有 agent？</dt>
@@ -263,6 +292,8 @@ defineProps<{
       <p><a :href="REPO_URL" target="_blank" rel="noreferrer">GitHub 仓库</a></p>
       <p><a :href="`${REPO_URL}/blob/main/docs/COMPANION-CORE-CONTRACT.md`" target="_blank" rel="noreferrer">Companion ↔ Core 契约</a></p>
       <p><a :href="`${REPO_URL}/blob/main/docs/ENVIRONMENT-BOOTSTRAP.md`" target="_blank" rel="noreferrer">环境检查与安装边界</a></p>
+      <p><a :href="`${REPO_URL}/blob/main/docs/MODEL-CREDENTIAL-PROXY.md`" target="_blank" rel="noreferrer">Model credential proxy 与 Provider Route</a></p>
+      <p><a :href="`${REPO_URL}/blob/main/docs/SANDBOX-MODEL-PROXY-CONVERSION.md`" target="_blank" rel="noreferrer">Sandbox model-proxy 转换与分配</a></p>
       <p><a :href="`${REPO_URL}/blob/main/docs/AGENT-MIGRATION.md`" target="_blank" rel="noreferrer">AI Agent 发现与容器化迁移</a></p>
       <p><a :href="`${REPO_URL}/blob/main/docs/AGENT-RUNTIME-RECIPES.md`" target="_blank" rel="noreferrer">Agent Runtime Recipes（sandbox 自带 agent）</a></p>
       <p><a :href="`${REPO_URL}/blob/main/docs/SANDBOX-LIFECYCLE.md`" target="_blank" rel="noreferrer">Sandbox 生命周期、Agent 版本与 Workspace 关系</a></p>

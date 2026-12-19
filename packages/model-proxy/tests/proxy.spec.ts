@@ -625,12 +625,22 @@ describe('HostModelProxy', () => {
     })).status).toBe(401)
   })
 
-  it('blocks metadata/private upstream hosts, including DNS-resolved loopback', async () => {
+  it('blocks metadata/private upstream hosts, including DNS-resolved loopback and IPv4-mapped IPv6', async () => {
     await expect(assertModelProxyUpstreamResolvable('http://169.254.169.254/latest', { allowPrivateHosts: true }))
       .rejects.toThrow(/blocked/)
     await expect(assertModelProxyUpstreamResolvable('http://localhost:8080/v1', { allowPrivateHosts: false }))
       .rejects.toThrow(/private or loopback/)
+    await expect(assertModelProxyUpstreamResolvable('http://[::ffff:127.0.0.1]:8080/v1', { allowPrivateHosts: false }))
+      .rejects.toThrow(/private or loopback/)
+    await expect(assertModelProxyUpstreamResolvable('http://[::ffff:169.254.169.254]/latest', { allowPrivateHosts: true }))
+      .rejects.toThrow(/blocked/)
+    await expect(assertModelProxyUpstreamResolvable('http://[::ffff:10.0.0.1]/v1', { allowPrivateHosts: false }))
+      .rejects.toThrow(/private or loopback/)
+    await expect(assertModelProxyUpstreamResolvable('http://[fc00::1]/v1', { allowPrivateHosts: false }))
+      .rejects.toThrow(/private or loopback/)
     await expect(assertModelProxyUpstreamResolvable('https://1.1.1.1/v1', { allowPrivateHosts: false }))
+      .resolves.toBeUndefined()
+    await expect(assertModelProxyUpstreamResolvable('https://[2606:4700:4700::1111]/v1', { allowPrivateHosts: false }))
       .resolves.toBeUndefined()
   })
 

@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverAndPlan, scanLocalAgents } from './local-agents.mjs'
 import { dockerGuidance, summarizePreflight } from './preflight.mjs'
 import { authorizeWorkspace, listWorkspaceAuthorizations, removeWorkspaceAuthorization } from './workspaces.mjs'
-import { compareVersions, companionAssetUrls, releaseMetadataOf, validateCompanionManifest, validateCompanionManifestUrl, validateReleaseMetadata } from './companion-update.mjs'
+import { compareVersions, companionAssetUrls, releaseMetadataOf, validateCompanionManifest, validateCompanionManifestUrl, validateCoreManifestUrl, validateReleaseAssetUrl, validateReleaseMetadata } from './companion-update.mjs'
 import { installCompanionBundle } from './companion-installer.mjs'
 import { corsHeadersForOrigin } from './cors.mjs'
 import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
@@ -1535,7 +1535,7 @@ async function downloadCompanionBundle(manifestUrl, manifest) {
   const target = join(staging, file)
   let lastError
   for (const href of companionAssetUrls(manifestUrl, manifest.bundle, 'bundle')) {
-    const url = new URL(href)
+    const url = new URL(validateReleaseAssetUrl(manifestUrl, href))
     try {
       const bytes = url.protocol === 'file:'
         ? await readFile(url)
@@ -1785,11 +1785,24 @@ async function rollbackCore(job) {
   return waitForCoreHealthy()
 }
 
+/**
+ * Operator-configured `SHE_CORE_MANIFEST_URL` is trusted configuration; the
+ * same URL arriving from a browser API request is still held to the release
+ * channel allowlist unless it matches that configured value exactly.
+ */
+function validateCoreManifestInput(value) {
+  const text = String(value ?? '').trim()
+  const configured = process.env.SHE_CORE_MANIFEST_URL?.trim()
+  return validateCoreManifestUrl(text, {
+    trusted: configured !== undefined && configured !== '' && configured === text,
+  })
+}
+
 async function readManifest(url) {
   if (url.startsWith('file://')) {
     return JSON.parse(await readFile(new URL(url), 'utf8'))
   }
-  if (!/^https?:\/\//.test(url)) throw new Error('manifest URL must be http(s) or file://')
+  if (!/^https?:\/\//.test(url)) throw new Error('manifest URL must be http(s) or a trusted local preview')
   return JSON.parse(await fetchTextWithCurlFallback(url, 20_000))
 }
 
@@ -1800,7 +1813,7 @@ async function downloadBundle(manifestUrl, manifest, job) {
   const candidates = []
   for (const declared of [manifest.bundle.url, file, manifest.bundle.fallbackUrl]) {
     if (typeof declared !== 'string' || declared.trim() === '') continue
-    const resolved = new URL(declared.trim(), manifestUrl).href
+    const resolved = validateReleaseAssetUrl(manifestUrl, declared.trim())
     if (!candidates.includes(resolved)) candidates.push(resolved)
   }
   let lastError
@@ -1811,7 +1824,7 @@ async function downloadBundle(manifestUrl, manifest, job) {
         ? await readFile(new URL(url))
         : /^https?:\/\//.test(url)
           ? await fetchBytesWithCurlFallback(url, 900_000)
-          : Promise.reject(new Error('bundle URL must be http(s) or file://'))
+          : Promise.reject(new Error('bundle URL must be http(s)'))
       const actual = createHash('sha256').update(bytes).digest('hex')
       if (actual !== expected) throw new Error(`bundle SHA-256 mismatch: expected ${expected}, got ${actual}`)
       const staging = join(coreRoot, 'staging')
@@ -1835,8 +1848,7 @@ async function cleanupCoreStaging() {
 }
 
 async function executeCoreUpdate(job) {
-  const manifestUrl = String(job.input?.manifestUrl ?? '').trim()
-  if (manifestUrl === '') throw new Error('manifestUrl is required')
+  const manifestUrl = validateCoreManifestInput(job.input?.manifestUrl)
   const manifest = await readManifest(manifestUrl)
   if (manifest?.schema !== 1 || typeof manifest?.version !== 'string') throw new Error('unsupported release manifest')
   validateReleaseMetadata(manifest, 'core release manifest')
@@ -1884,7 +1896,7 @@ async function executeCoreUpdate(job) {
 }
 
 async function checkCoreUpdate(manifestUrl) {
-  const manifest = await readManifest(manifestUrl)
+  const manifest = await readManifest(validateCoreManifestInput(manifestUrl))
   if (manifest?.schema !== 1 || typeof manifest?.version !== 'string') throw new Error('unsupported release manifest')
   validateReleaseMetadata(manifest, 'core release manifest')
   const current = await readCurrentCoreVersion()

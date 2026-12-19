@@ -1,3 +1,52 @@
+## 0.8.40-dev.1 (2026-12-19)
+
+**安全审计修复、Model Proxy 加固与 PWA 可读性优化**
+
+### Security
+
+- Core 更新增加 release manifest / bundle URL 白名单：仅允许 SHE Pages 通道、SHE GitHub Release 与 loopback 预览；浏览器传入的 `file://` 被拒绝，仅显式配置的 `SHE_CORE_MANIFEST_URL` 按 trusted 来源处理；companion 更新与 launcher 复用发布资产 URL 校验；
+- Model Proxy 修复 IPv4-mapped IPv6 绕过私网/回环/云元数据策略的问题：补全 IPv6 hextet 解析，覆盖 `::ffff:127.0.0.1`、`::ffff:169.254.169.254`、fc00::/7、fe80::/10、ff00::/8 等地址；
+- 修复 `update secret` / `setCredential` 未传 `modelRoute` 时清空 Provider Route 元数据与 label 的数据丢失问题；Secret 轮换现在保留 Base URL、协议、认证模式与模型目录；
+- companion/core 安装脚本校验 bundle `VERSION` 合法字符并使用安全 `printf` 写入 state.json，避免未转义 heredoc 的 Shell 展开与路径穿越风险；
+- PWA 配对令牌支持 `#pairingToken=<token>` 片段写入（不进入 HTTP 访问日志），读取后立即从地址栏移除，同时兼容旧 query 形式。
+
+### Fixed
+
+- 修复 `TasksPage.vue` 的 `<style scoped>` 被错误嵌套在 `<template>` 内的问题；
+- 修复 Chat “Ctrl/Cmd + Enter”提示与实现不一致：补齐 macOS Cmd+Enter 监听；
+- Model Access：删除按钮不再在存在分配时永久禁用，由后端运行状态校验决定先解绑或阻止；sandbox 计数改为按唯一 sandbox 计算；本地 Route 校验失败时不再继续刷新模型；
+- Sandboxes：移除重复的“查看容器日志”按钮；操作错误不再一律显示为 broker 离线；创建按钮不再被长 pull 状态撑开；修正 runtime-worker 文案与按钮中英文混用；
+- Schedule：修复未定义的 error/success 样式，补齐运行详情网格与标题布局，统一按钮与表头文案；
+- Settings 阻止重复 Credential ID 静默覆盖已有 Provider Route；移除 Settings 外层重复卡片嵌套；Packages 安装 Core 改为遵循 selected stable/dev 通道；
+- 全局补齐 `.warn-text`、`.pill.ok/.fail/.pill-muted`、`.wide-label`、`.readiness-check`、`.job-log`、`.gateway-form` 等共享样式；支持表格最小宽度、表头不换行与窄屏横向滚动，Model Access 模型目录行改为可换行网格；
+- Help 页面 PWA 版本改为动态读取，修正 Companion 自更新、Sandbox Agent recipe、Chat/Worker 等过时说明，并补充 Model Access、配对令牌与模型刷新排障说明。
+
+### Tests
+
+- 新增 Model Proxy IPv4-mapped IPv6 私网/元数据拦截测试；
+- 新增 companion credential secret 轮换保留 Provider Route/label 测试；
+- 新增 core manifest URL / release asset URL 白名单测试；
+- 新增 PWA SFC 结构、共享可读性样式与 Ctrl/Cmd+Enter 静态守卫测试。
+
+### Compatibility
+
+- 不修改协议与持久化数据字段；历史 Provider Route、capability、credential 与 Sandbox 配置保持兼容；
+- Core 更新 manifest 来源改为 fail-closed：非受支持 Release 来源需通过 `SHE_CORE_MANIFEST_URL` 显式配置；
+- PWA 配对令牌旧 `?pairingToken=` 链接仍兼容，但推荐使用 `#pairingToken=` 片段。
+
+### Verification
+
+```text
+pnpm typecheck                        ✓
+pnpm test                             ✓ 207 files / 1059 tests
+pnpm --filter @she/pwa build          ✓
+pnpm launcher:build                   ✓
+pnpm notices:check                    ✓
+pnpm security:check                   ✓
+pnpm release:check-versions           ✓
+build-dev-release.sh artifacts/dev    ✓
+```
+
 ## 0.8.39-dev.1 (2026-12-19)
 
 **Model Access Base URL 提示、自定义预设与 Sandbox 镜像源默认值优化**

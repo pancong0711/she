@@ -248,7 +248,7 @@ onMounted(() => { void refresh() })
           <h2>软件包、运行时与依赖</h2>
           <p class="muted">依赖分为 SHE 托管组件、基础运行时、sandbox/agent 运行时。SHE 不执行 sudo，不请求 root。</p>
         </div>
-        <button class="secondary" :disabled="loading" @click="refresh">Refresh</button>
+        <button class="secondary" :disabled="loading" @click="refresh">{{ loading ? '刷新中…' : '刷新' }}</button>
       </div>
       <p v-if="feishu4dshError" class="error-text">{{ feishu4dshError }}</p>
       <p v-if="feishu4dshMessage" class="success-text">{{ feishu4dshMessage }}</p>

@@ -290,43 +290,109 @@ const BLOCKED_UPSTREAM_HOSTS = new Set([
   '::',
 ])
 
+function stripIpv6Brackets(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, '')
+}
+
+/** Expand a canonical IPv6 literal into eight hextets, including IPv4-mapped forms. */
+function parseIpv6Hextets(hostname: string): number[] | undefined {
+  let text = stripIpv6Brackets(hostname)
+  const zoneIndex = text.indexOf('%')
+  if (zoneIndex >= 0) text = text.slice(0, zoneIndex)
+  if (!text.includes(':')) return undefined
+  const embeddedV4 = /(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text)
+  if (embeddedV4 !== null) {
+    const v4 = embeddedV4[1]!
+    if (isIP(v4) !== 4) return undefined
+    const octets = v4.split('.').map(Number)
+    text = `${text.slice(0, -v4.length)}${((octets[0]! << 8) | octets[1]!).toString(16)}:${((octets[2]! << 8) | octets[3]!).toString(16)}`
+  }
+  const halves = text.split('::')
+  if (halves.length > 2) return undefined
+  const parseSide = (side: string): number[] | undefined => {
+    if (side === '') return []
+    const parts = side.split(':')
+    if (parts.some(part => !/^[0-9a-f]{1,4}$/.test(part))) return undefined
+    return parts.map(part => Number.parseInt(part, 16))
+  }
+  const left = parseSide(halves[0] ?? '')
+  const right = parseSide(halves[1] ?? '')
+  if (left === undefined || right === undefined) return undefined
+  if (halves.length === 1) return left.length === 8 ? left : undefined
+  const missing = 8 - left.length - right.length
+  if (missing < 1) return undefined
+  return [...left, ...new Array<number>(missing).fill(0), ...right]
+}
+
+function isPrivateIpv4(octets: readonly number[]): boolean {
+  if (octets.length !== 4) return true
+  const [a, b, c] = octets as [number, number, number, number]
+  return a === 10
+    || a === 127
+    || a === 0
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 192 && b === 0 && c === 0)
+    || (a === 192 && b === 0 && c === 2)
+    || (a === 198 && (b === 18 || b === 19))
+    || (a === 198 && b === 51 && c === 100)
+    || (a === 203 && b === 0 && c === 113)
+    || a >= 224
+}
+
+function ipv4FromIpv6(hextets: readonly number[]): readonly [number, number, number, number] | undefined {
+  if (hextets.length !== 8) return undefined
+  if (!hextets.slice(0, 5).every(value => value === 0)) return undefined
+  // ::ffff:0:0/96 (IPv4-mapped) and ::/96 (deprecated IPv4-compatible).
+  if (hextets[5] !== 0xffff && hextets[5] !== 0) return undefined
+  return [
+    (hextets[6]! >> 8) & 0xff,
+    hextets[6]! & 0xff,
+    (hextets[7]! >> 8) & 0xff,
+    hextets[7]! & 0xff,
+  ]
+}
+
+function isBlockedUpstreamHost(hostname: string): boolean {
+  const host = stripIpv6Brackets(hostname)
+  if (BLOCKED_UPSTREAM_HOSTS.has(host)) return true
+  const hextets = parseIpv6Hextets(host)
+  const mapped = hextets === undefined ? undefined : ipv4FromIpv6(hextets)
+  if (mapped === undefined) return false
+  const dotted = mapped.join('.')
+  return dotted === '169.254.169.254' || dotted === '0.0.0.0'
+}
+
 function isPrivateUpstreamHost(hostname: string): boolean {
-  let host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  if (host.startsWith('::ffff:')) host = host.slice('::ffff:'.length)
+  const host = stripIpv6Brackets(hostname)
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true
   const family = isIP(host)
-  if (family === 4) {
-    const octets = host.split('.').map(Number)
-    if (octets.length !== 4) return true
-    const [a, b] = octets as [number, number, number, number]
-    return a === 10
-      || a === 127
-      || a === 0
-      || (a === 169 && b === 254)
-      || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168)
-      || (a === 100 && b >= 64 && b <= 127)
-  }
+  if (family === 4) return isPrivateIpv4(host.split('.').map(Number))
   if (family === 6) {
-    return host === '::1'
-      || host.startsWith('fc')
-      || host.startsWith('fd')
-      || host.startsWith('fe8')
-      || host.startsWith('fe9')
-      || host.startsWith('fea')
-      || host.startsWith('feb')
+    if (host === '::1' || host === '::') return true
+    const hextets = parseIpv6Hextets(host)
+    if (hextets === undefined) return true
+    const mapped = ipv4FromIpv6(hextets)
+    if (mapped !== undefined) return isPrivateIpv4(mapped)
+    const first = hextets[0]!
+    if ((first & 0xfe00) === 0xfc00) return true // fc00::/7 unique local
+    if ((first & 0xffc0) === 0xfe80) return true // fe80::/10 link-local
+    if ((first & 0xff00) === 0xff00) return true // ff00::/8 multicast
+    return false
   }
   return false
 }
 
 function validateUpstreamPolicy(upstream: URL, policy: ModelProxyUpstreamPolicy | undefined): void {
-  const host = upstream.hostname.toLowerCase()
-  if (BLOCKED_UPSTREAM_HOSTS.has(host)) {
+  const host = stripIpv6Brackets(upstream.hostname)
+  if (isBlockedUpstreamHost(host)) {
     throw new Error(`upstreamBaseUrl host is blocked: ${upstream.hostname}`)
   }
   if (policy?.allowedHosts !== undefined && policy.allowedHosts.length > 0) {
     const allowed = policy.allowedHosts.some(entry => {
-      const normalized = entry.trim().toLowerCase()
+      const normalized = stripIpv6Brackets(entry.trim())
       if (normalized === '') return false
       if (normalized.startsWith('*.')) return host.endsWith(normalized.slice(1))
       return host === normalized
@@ -662,7 +728,6 @@ export class ModelProxyCapabilityManager {
     if (upstream.username !== '' || upstream.password !== '') throw new Error('upstreamBaseUrl must not contain userinfo')
     if (upstream.search !== '' || upstream.hash !== '') throw new Error('upstreamBaseUrl must not contain query or fragment')
     if (upstream.toString().length > 2_048) throw new Error('upstreamBaseUrl is too long')
-    validateUpstreamPolicy(upstream, this.upstreamPolicy)
     validateUpstreamPolicy(upstream, this.upstreamPolicy)
     const ttlMs = input.ttlMs ?? DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000) throw new Error('ttlMs must be at least 1000')

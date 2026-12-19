@@ -253,8 +253,6 @@ export async function setCredential(root, input) {
   const secret = String(input?.secret ?? '')
   if (secret.trim() === '') throw new Error('credential secret must not be empty')
   if (Buffer.byteLength(secret) > MAX_SECRET_BYTES) throw new Error(`credential secret exceeds ${MAX_SECRET_BYTES} bytes`)
-  const label = String(input?.label ?? '').trim()
-  const modelRoute = input?.modelRoute === undefined ? undefined : normalizeCredentialModelRoute(input.modelRoute, id)
   const now = Date.now()
   let previous
   try {
@@ -262,6 +260,15 @@ export async function setCredential(root, input) {
   } catch {
     // A missing/invalid previous file is replaced atomically.
   }
+  // Secret rotation is a POST with the same id. Preserve non-secret route
+  // metadata and label when the caller does not explicitly send them; use
+  // PATCH /api/credentials/:id to clear or replace modelRoute deliberately.
+  const label = input?.label === undefined
+    ? previous?.label
+    : String(input.label ?? '').trim() || undefined
+  const modelRoute = input?.modelRoute === undefined
+    ? previous?.modelRoute
+    : normalizeCredentialModelRoute(input.modelRoute, id)
   await ensureRoot(root)
   const target = pathOf(root, id)
   const temp = join(root, `.${id}.${randomUUID()}.tmp`)
@@ -269,7 +276,7 @@ export async function setCredential(root, input) {
     schema: 1,
     id,
     provider,
-    ...(label === '' ? {} : { label }),
+    ...(label === undefined || label === '' ? {} : { label }),
     backend: 'file',
     secret: encryptCredentialSecret(secret),
     ...(modelRoute === undefined ? {} : { modelRoute }),
