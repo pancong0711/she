@@ -7,6 +7,7 @@ import {
   companionAssetUrls,
   resolveCompanionAssetUrl,
   resolveCompanionBundleUrl,
+  selectChannelManifestUrl,
   validateCompanionManifest,
   validateCompanionManifestUrl,
   validateCoreManifestUrl,
@@ -97,5 +98,21 @@ describe('companion update helpers', () => {
       .toContain('github.com/pancong0711/she')
     expect(() => validateReleaseAssetUrl(manifest, 'file:///tmp/evil.tar.gz')).toThrow(/file/)
     expect(() => validateReleaseAssetUrl(manifest, 'https://attacker.example/evil.tar.gz')).toThrow(/allowed/)
+  })
+
+  it('switches explicit update channels without losing custom preview manifests', () => {
+    const builtIn = {
+      stable: 'https://pancong0711.github.io/she/core-release-manifest.json',
+      dev: 'https://pancong0711.github.io/she/dev/core-release-manifest.json',
+    }
+    expect(selectChannelManifestUrl('dev', builtIn, builtIn.stable, true)).toBe(builtIn.dev)
+    expect(selectChannelManifestUrl('stable', builtIn, builtIn.dev, true)).toBe(builtIn.stable)
+    // Omitted channel keeps the operator-configured default.
+    expect(selectChannelManifestUrl('stable', builtIn, builtIn.dev, false)).toBe(builtIn.dev)
+    // Local/test preview manifests are preserved even for explicit channel switches.
+    expect(selectChannelManifestUrl('dev', builtIn, 'file:///tmp/preview/core-release-manifest.json', true))
+      .toBe('file:///tmp/preview/core-release-manifest.json')
+    expect(selectChannelManifestUrl('stable', builtIn, 'http://127.0.0.1:9099/core-release-manifest.json', true))
+      .toBe('http://127.0.0.1:9099/core-release-manifest.json')
   })
 })

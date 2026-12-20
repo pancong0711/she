@@ -125,8 +125,10 @@ Owner 可以在已连接的飞书 / 钉钉 gateway 中触发 SHE 更新：
 - control plane 通过 `SHE_COMPANION_API_URL` 调用 companion `POST /api/updates/apply`，只启动后台 `she-update` job 并立即返回，不阻塞 gateway 请求；
 - 外部 connector 命令必须解析为 Connector owner；缺失或空 `actor.id` 的 `/v1/commands` 请求会以 `protocol_mismatch` 拒绝，不能绕过 owner 校验走本机路径；
 - 更新顺序为先 Core（复用现有 SHA-256 校验、健康检查和失败回滚），再 App Shell（复用 supervisor 校验安装与重启）；没有更新时返回 already up to date；
-- 更新使用服务器配置的 `SHE_UPDATE_CHANNEL` / `SHE_*_MANIFEST_URL` 和 PWA 相同通道；不使用命令参数接受任意 manifest URL；
-- 更新期间 Core/companion 可能短暂重启，稍后发送 `/update status` 确认最终版本。
+- 更新使用服务器配置的 `SHE_UPDATE_CHANNEL` / `SHE_*_MANIFEST_URL` 和 PWA 相同通道；不使用命令参数接受任意 manifest URL；显式指定 `/update dev` / `/update stable` 时会切到该通道的内置 manifest，不会被相反通道的 `SHE_*_MANIFEST_URL` 配置钉住，自定义 file:// / loopback 预览地址仍保留；
+- Core 更新会等待旧 core 的 control/broker Unix socket 真正释放（必要时清理残留 socket owner）后再启动新 core，避免旧进程退出竞态导致误报 `new core failed health check`；
+- 更新期间 Core/companion 可能短暂重启，稍后发送 `/update status` 确认最终版本；
+- 如果当前运行的是存在该竞态问题的旧 dev 版本（如 companion `0.8.43-dev.1`），请先执行 `/update app dev` 安装修复后的 companion，再执行 `/update core dev` 或 `/update dev`。
 
 ## 2. Connector 与 Registry 的关系
 

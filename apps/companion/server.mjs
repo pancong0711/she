@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverAndPlan, scanLocalAgents } from './local-agents.mjs'
 import { dockerGuidance, summarizePreflight } from './preflight.mjs'
 import { authorizeWorkspace, listWorkspaceAuthorizations, removeWorkspaceAuthorization } from './workspaces.mjs'
-import { compareVersions, companionAssetUrls, releaseMetadataOf, validateCompanionManifest, validateCompanionManifestUrl, validateCoreManifestUrl, validateReleaseAssetUrl, validateReleaseMetadata } from './companion-update.mjs'
+import { compareVersions, companionAssetUrls, releaseMetadataOf, selectChannelManifestUrl, validateCompanionManifest, validateCompanionManifestUrl, validateCoreManifestUrl, validateReleaseAssetUrl, validateReleaseMetadata } from './companion-update.mjs'
 import { installCompanionBundle } from './companion-installer.mjs'
 import { corsHeadersForOrigin } from './cors.mjs'
 import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
@@ -1522,7 +1522,7 @@ async function checkCompanionUpdate(manifestUrl) {
   }
 }
 
-async function downloadCompanionBundle(manifestUrl, manifest) {
+async function downloadCompanionBundle(manifestUrl, manifest, job) {
   const file = basename(String(manifest.bundle.file))
   if (companionInstallRoot === undefined) throw new Error('companion install root is unknown')
   const staging = join(companionInstallRoot, 'staging')
@@ -1532,6 +1532,7 @@ async function downloadCompanionBundle(manifestUrl, manifest) {
   for (const href of companionAssetUrls(manifestUrl, manifest.bundle, 'bundle')) {
     const url = new URL(validateReleaseAssetUrl(manifestUrl, href))
     try {
+      if (job !== undefined) appendJobEvent(job, { type: 'system', text: `downloading companion bundle: ${url.href}` })
       const bytes = url.protocol === 'file:'
         ? await readFile(url)
         : await fetchBytesWithCurlFallback(url.href, 900_000)
@@ -1556,7 +1557,7 @@ async function cleanupCompanionStaging() {
   for (const entry of entries) await rm(join(staging, entry), { recursive: true, force: true }).catch(() => undefined)
 }
 
-async function applyCompanionUpdate(manifestUrl) {
+async function applyCompanionUpdate(manifestUrl, job) {
   if (!companionSupervised || companionInstallRoot === undefined) {
     throw new Error('companion is not running under the launcher supervisor; restart/update from the page is unavailable')
   }
@@ -1564,7 +1565,8 @@ async function applyCompanionUpdate(manifestUrl) {
   if (!checked.needsUpdate) throw new Error(`companion is already ${companionVersion}`)
   let download
   try {
-    download = await downloadCompanionBundle(manifestUrl, checked.manifest)
+    download = await downloadCompanionBundle(manifestUrl, checked.manifest, job)
+    if (job !== undefined) appendJobEvent(job, { type: 'system', text: `installing companion ${checked.manifest.version}` })
     const installed = await installCompanionBundle({
       archivePath: download.path,
       expectedVersion: checked.manifest.version,
@@ -1693,16 +1695,32 @@ async function startCore(job) {
   child.stdout.on('data', chunk => recordCoreOutput('stdout', chunk.toString('utf8'), job))
   child.stderr.on('data', chunk => recordCoreOutput('stderr', chunk.toString('utf8'), job))
   child.on('error', error => {
-    coreLastError = error.message
+    if (coreChild === child) coreLastError = error.message
     recordCoreOutput('stderr', `core spawn failed: ${error.message}`, job)
   })
   child.on('exit', (code, signal) => {
     recordCoreOutput('stderr', `core exited code=${String(code)} signal=${String(signal)}`, job)
+    // A previous child may exit after a replacement was already spawned.
+    // Never let a stale exit callback clear the new supervisor reference.
+    if (coreChild !== child) return
     coreChild = null
     coreStartedAt = null
     if (code !== 0 && code !== null) coreLastError = `core exited with code ${String(code)}`
   })
   return { started: true, pid: child.pid }
+}
+
+async function waitForCoreSocketsDown(timeoutMs = 8_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const [control, broker] = await Promise.all([
+      probeSocket(controlSocketPath, controlTokenFile),
+      probeSocket(brokerSocketPath, brokerTokenFile),
+    ])
+    if (!control.reachable && !broker.reachable) return true
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 250))
+  }
+  return false
 }
 
 async function stopCore(job) {
@@ -1732,6 +1750,12 @@ async function stopCore(job) {
       stopped = await waitForControlSocketDown(5_000)
     }
     if (!stopped) throw new Error('could not stop the external core; stop the old core process manually and retry')
+    if (!await waitForCoreSocketsDown(5_000)) {
+      await terminateUnixSocketOwner(brokerSocketPath).catch(() => undefined)
+      if (!await waitForCoreSocketsDown(3_000)) {
+        throw new Error('external core broker socket remained reachable after stopping core; stop the old process manually and retry')
+      }
+    }
     return { stopped: true, external: true, recovered: true }
   }
   if (job !== undefined) appendJobEvent(job, { type: 'system', text: 'stopping core' })
@@ -1739,11 +1763,32 @@ async function stopCore(job) {
   child.kill('SIGTERM')
   const graceful = await Promise.race([
     exited,
-    new Promise(resolvePromise => setTimeout(() => resolvePromise(false), 5_000)),
+    new Promise(resolvePromise => setTimeout(resolvePromise, 5_000)),
   ])
-  if (!graceful) child.kill('SIGKILL')
-  coreChild = null
+  if (!graceful) {
+    child.kill('SIGKILL')
+    await Promise.race([
+      exited,
+      new Promise(resolvePromise => setTimeout(resolvePromise, 2_000)),
+    ])
+  }
+  if (coreChild === child) coreChild = null
   coreStartedAt = null
+  // run-core.mjs can exit a few hundred milliseconds before its control-plane
+  // and broker children release their Unix sockets. Starting the replacement
+  // core before those sockets are gone makes probeSocket() report the dying
+  // old process as an external running core, which previously aborted
+  // /update core|dev with "core process exited before health check".
+  if (!await waitForCoreSocketsDown(5_000)) {
+    if (job !== undefined) appendJobEvent(job, { type: 'system', text: 'core wrapper exited while sockets remained reachable; terminating residual socket owners' })
+    await Promise.all([
+      terminateUnixSocketOwner(controlSocketPath).catch(() => undefined),
+      terminateUnixSocketOwner(brokerSocketPath).catch(() => undefined),
+    ])
+    if (!await waitForCoreSocketsDown(3_000)) {
+      throw new Error('core sockets remained reachable after stopping core')
+    }
+  }
   return { stopped: true }
 }
 
@@ -1872,7 +1917,17 @@ async function executeCoreUpdate(job, manifestUrlValue = job.input?.manifestUrl)
       throw new Error(`core bundle installation failed; rollback ${rolled.ok ? 'succeeded' : 'failed'}`)
     }
     lastUpdate.status = 'starting'
-    await startCore(job)
+    const started = await startCore(job)
+    if (started.alreadyRunning) {
+      lastUpdate.status = 'rolling-back'
+      const rolled = await rollbackCore(job)
+      lastUpdate.status = rolled.ok ? 'rolled-back' : 'failed'
+      throw new Error(
+        started.external
+          ? 'another core process is still listening on the control/broker socket; new core could not be verified'
+          : 'a core process is already running; new core could not be verified',
+      )
+    }
     const health = await waitForCoreHealthy()
     if (!health.ok) {
       lastUpdate.status = 'rolling-back'
@@ -1912,12 +1967,20 @@ async function checkCoreUpdate(manifestUrl) {
   }
 }
 
-async function updatesStatus(channel = updateChannel) {
+async function updatesStatus(channel = updateChannel, explicitChannel = false) {
   const selectedChannel = channel === 'dev' ? 'dev' : 'stable'
-  const companionManifestUrl = process.env.SHE_COMPANION_MANIFEST_URL?.trim()
-    || (selectedChannel === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL)
-  const coreManifestUrl = process.env.SHE_CORE_MANIFEST_URL?.trim()
-    || (selectedChannel === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL)
+  const companionManifestUrl = selectChannelManifestUrl(
+    selectedChannel,
+    { stable: STABLE_COMPANION_MANIFEST_URL, dev: DEV_COMPANION_MANIFEST_URL },
+    process.env.SHE_COMPANION_MANIFEST_URL?.trim(),
+    explicitChannel,
+  )
+  const coreManifestUrl = selectChannelManifestUrl(
+    selectedChannel,
+    { stable: STABLE_CORE_MANIFEST_URL, dev: DEV_CORE_MANIFEST_URL },
+    process.env.SHE_CORE_MANIFEST_URL?.trim(),
+    explicitChannel,
+  )
   const settle = async (check) => {
     try {
       return { status: 'fulfilled', value: await check() }
@@ -2053,8 +2116,9 @@ function normalizeSheUpdateChannel(value) {
 async function executeSheUpdate(job) {
   latestSheUpdateJobId = job.id
   const channel = normalizeSheUpdateChannel(job.input?.channel)
+  const channelExplicit = job.input?.channelExplicit === true
   const component = job.input?.component === 'core' || job.input?.component === 'app' ? job.input.component : 'all'
-  const status = await updatesStatus(channel)
+  const status = await updatesStatus(channel, channelExplicit)
   appendJobEvent(job, {
     type: 'system',
     text: `SHE update plan (${channel}/${component}): App Shell ${status.app.current ?? 'unknown'} -> ${status.app.available ?? 'unknown'}; Core ${status.core.current ?? 'not installed'} -> ${status.core.available ?? 'unknown'}`,
@@ -2082,7 +2146,7 @@ async function executeSheUpdate(job) {
 
   if (wantApp && status.app.needsUpdate) {
     if (status.app.available === null) throw new Error(`App Shell update check failed: ${status.app.error ?? 'unknown'}`)
-    await applyCompanionUpdate(status.app.manifestUrl)
+    await applyCompanionUpdate(status.app.manifestUrl, job)
     companionUpdated = true
     changed = true
     appendJobEvent(job, {
@@ -2722,8 +2786,9 @@ async function handleCompanionApi(request, response) {
   if (request.method === 'GET' && url.pathname === '/api/updates/status') {
     try {
       const requested = url.searchParams.get('channel')?.trim()
-      const channel = requested === 'dev' || requested === 'stable' ? requested : updateChannel
-      const status = await updatesStatus(channel)
+      const explicitChannel = requested === 'dev' || requested === 'stable' ? requested : undefined
+      const channel = explicitChannel ?? updateChannel
+      const status = await updatesStatus(channel, explicitChannel !== undefined)
       const updateJob = latestSheUpdateJobId === null ? undefined : jobs.get(latestSheUpdateJobId)
       // The terminal `done` event carries no message, so surface the last
       // human-readable job event as the status detail instead of dropping it.
@@ -2752,9 +2817,14 @@ async function handleCompanionApi(request, response) {
     }
     try {
       const body = await readBodyJson(request)
-      const channel = normalizeSheUpdateChannel(body.channel)
+      const explicitChannel = body.channel === 'dev' || body.channel === 'stable' ? body.channel : undefined
+      const channel = normalizeSheUpdateChannel(explicitChannel)
       const component = body.component === 'core' || body.component === 'app' ? body.component : 'all'
-      const job = startJob('she-update', { channel, component })
+      const job = startJob('she-update', {
+        channel,
+        component,
+        ...(explicitChannel === undefined ? {} : { channelExplicit: true }),
+      })
       sendJsonWithCors(request, response, 202, {
         ok: true,
         value: { jobId: job.id, channel, component, status: job.status },

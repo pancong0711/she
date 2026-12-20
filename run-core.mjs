@@ -37,12 +37,15 @@ function start(label, entry) {
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
-  children.push({ label, child })
+  const record = { label, child, exited: false }
+  children.push(record)
   child.on('error', error => {
+    record.exited = true
     process.stderr.write(`[run-core] ${label} spawn failed: ${error.message}\n`)
     void shutdown(1)
   })
   child.on('exit', (code, signal) => {
+    record.exited = true
     if (shuttingDown) return
     process.stderr.write(`[run-core] ${label} exited code=${String(code)} signal=${String(signal)}\n`)
     void shutdown(code === 0 ? 1 : code ?? 1)
@@ -53,13 +56,17 @@ function start(label, entry) {
 async function shutdown(code) {
   if (shuttingDown) return
   shuttingDown = true
-  for (const { child } of children) {
-    if (!child.killed) child.kill('SIGTERM')
+  for (const record of children) {
+    if (!record.exited) record.child.kill('SIGTERM')
   }
   await new Promise(resolvePromise => setTimeout(resolvePromise, 300))
-  for (const { child } of children) {
-    if (!child.killed) child.kill('SIGKILL')
+  // child.killed is true as soon as SIGTERM is sent, not when the process has
+  // exited. Use the recorded exit state so a slow control-plane/broker child is
+  // actually SIGKILLed before the wrapper exits and releases the companion.
+  for (const record of children) {
+    if (!record.exited) record.child.kill('SIGKILL')
   }
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 100))
   process.exit(code)
 }
 

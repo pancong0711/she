@@ -150,6 +150,30 @@ function isLoopbackHostname(hostname) {
   return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(String(hostname ?? '').toLowerCase())
 }
 
+/**
+ * Pick the manifest URL for an update check.
+ *
+ * Explicit `/update dev|stable` switches must not stay pinned to the opposite
+ * built-in channel URL configured through SHE_*_MANIFEST_URL. Custom preview
+ * URLs (file://, loopback, mirrors with non-built-in paths) remain usable.
+ */
+export function selectChannelManifestUrl(selectedChannel, builtIn, configured, explicitChannel = false) {
+  const fallback = selectedChannel === 'dev' ? builtIn.dev : builtIn.stable
+  if (configured === undefined || configured === '') return fallback
+  if (!explicitChannel) return configured
+  const opposite = selectedChannel === 'dev' ? builtIn.stable : builtIn.dev
+  if (configured === opposite) return fallback
+  try {
+    const configuredPath = new URL(configured).pathname
+    if (selectedChannel === 'dev' && configuredPath === new URL(builtIn.stable).pathname) return fallback
+    if (selectedChannel === 'stable' && configuredPath === new URL(builtIn.dev).pathname) return fallback
+  } catch {
+    // file:// and malformed preview URLs are validated by the existing
+    // allowlist later; leave configured values untouched here.
+  }
+  return configured
+}
+
 export function validateCompanionManifestUrl(value) {
   const text = String(value ?? '').trim()
   if (text.startsWith('file://')) return text
