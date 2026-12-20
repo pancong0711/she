@@ -252,6 +252,34 @@ export interface GatewaySystemUpdateCommands {
  * Richer command semantics and card UX will be layered on this service without
  * changing the gateway transport.
  */
+const HELP_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
+  task: 'tasks',
+  tasks: 'tasks',
+  agent: 'agents',
+  agents: 'agents',
+  model: 'models',
+  models: 'models',
+  session: 'sessions',
+  sessions: 'sessions',
+  mode: 'modes',
+  modes: 'modes',
+  'agent-mode': 'modes',
+  agentmode: 'modes',
+  routing: 'routing',
+  route: 'routing',
+  connect: 'routing',
+  'owner-routing': 'routing',
+  update: 'updates',
+  updates: 'updates',
+  system: 'updates',
+  'system-updates': 'updates',
+  backup: 'backup',
+  team: 'backup',
+  'team-backup': 'backup',
+  general: 'general',
+  help: 'general',
+}
+
 export class SheCommandService implements ControlPlaneHandlers {
   constructor(private readonly deps: SheCommandServiceDeps) {}
 
@@ -271,6 +299,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
     }
     if (args === '' || args === 'help' || args === '?') return this.help(command.requestId, renderId)
+    if (args.startsWith('help ')) return this.help(command.requestId, renderId, args.slice('help '.length).trim())
     if (args === 'list') return this.list(command, renderId, access, conversationKey)
     if (args === 'stop') return this.stopLatest(command, renderId, access, conversationKey)
     if (args.startsWith('status ')) return this.status(command.requestId, renderId, args.slice('status '.length).trim(), access, conversationKey)
@@ -384,28 +413,70 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private help(requestId: string, renderId: string): GatewayCommandResult {
-    const blocks: CardBlock[] = [
-      { type: 'text', text: 'Available commands, grouped by purpose.', format: 'markdown' },
-    ]
-    for (const section of HELP_SECTIONS) {
-      blocks.push({ type: 'text', text: `**${section.title}**`, format: 'markdown' })
-      for (const command of section.commands) {
+  private help(requestId: string, renderId: string, rawTopic = ''): GatewayCommandResult {
+    const normalized = rawTopic.trim().toLowerCase().replace(/^\/+/, '').replace(/^she\s+/, '').trim()
+    const sectionById = (id: string): (typeof HELP_SECTIONS)[number] | undefined =>
+      HELP_SECTIONS.find(section => section.id === id)
+
+    if (normalized === 'all') {
+      const blocks: CardBlock[] = []
+      for (const section of HELP_SECTIONS) {
+        blocks.push({ type: 'text', text: `**${section.title}** · \`${section.id}\` — ${section.summary}`, format: 'markdown' })
+        for (const command of section.commands) {
+          blocks.push({ type: 'text', text: `\`${command.usage}\` — ${command.description}`, format: 'markdown' })
+        }
+      }
+      return {
+        accepted: true,
+        requestId,
+        commandResult: { renderIntents: [{ kind: 'card', renderId, sequence: 1, title: 'SHE help · all', blocks }] },
+      }
+    }
+
+    if (normalized === '') {
+      const blocks: CardBlock[] = [
+        { type: 'text', text: '按功能分组的 SHE 命令。发送 `/help <分类>` 查看该分类下的具体命令。', format: 'markdown' },
+      ]
+      for (const section of HELP_SECTIONS) {
         blocks.push({
           type: 'text',
-          text: `\`${command.usage}\` — ${command.description}`,
+          text: `**${section.title}** · \`${section.id}\` — ${section.summary}`,
           format: 'markdown',
         })
       }
+      blocks.push({ type: 'text', text: '提示：飞书请使用 `/she help <分类>`；`/help all` 可展开全部分类。', format: 'markdown' })
+      return {
+        accepted: true,
+        requestId,
+        commandResult: { renderIntents: [{ kind: 'card', renderId, sequence: 1, title: 'SHE help', blocks }] },
+      }
     }
-    const card: CardRenderIntent = {
-      kind: 'card',
-      renderId,
-      sequence: 1,
-      title: 'SHE help',
-      blocks,
+
+    const resolvedId = HELP_CATEGORY_ALIASES[normalized] ?? normalized
+    const section = sectionById(resolvedId)
+    if (section === undefined) {
+      const available = HELP_SECTIONS.map(item => `\`${item.id}\``).join('、')
+      return {
+        accepted: false,
+        requestId,
+        commandResult: {
+          renderIntents: [textRender(renderId, `未知 help 分类：\`${rawTopic}\`。可用分类：${available}。`)],
+        },
+      }
     }
-    return { accepted: true, requestId, commandResult: { renderIntents: [card] } }
+
+    const blocks: CardBlock[] = [
+      { type: 'text', text: `**${section.title}** · \`${section.id}\` — ${section.summary}`, format: 'markdown' },
+    ]
+    for (const command of section.commands) {
+      blocks.push({ type: 'text', text: `\`${command.usage}\` — ${command.description}`, format: 'markdown' })
+    }
+    blocks.push({ type: 'text', text: '返回分类总览：`/help`', format: 'markdown' })
+    return {
+      accepted: true,
+      requestId,
+      commandResult: { renderIntents: [{ kind: 'card', renderId, sequence: 1, title: `SHE help · ${section.title}`, blocks }] },
+    }
   }
 
   private async teamAgents(
@@ -842,9 +913,28 @@ export class SheCommandService implements ControlPlaneHandlers {
   }
 
   private async model(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
-    if (body === 'agent') return await this.teamAgents(command, renderId, true)
-    if (body.startsWith('agent ')) {
-      return await this.agentModel(command, renderId, body.slice('agent '.length).trim())
+    const trimmed = body.trim()
+    // Legacy aliases remain supported, but the primary UX is now
+    // `/model <agent-id> <provider/model>` for owner-side Team Agent model setup.
+    if (trimmed === 'agent' || trimmed === 'list' || trimmed === 'agents') {
+      return await this.teamAgents(command, renderId, true)
+    }
+    if (trimmed.startsWith('agent ')) {
+      return await this.agentModel(command, renderId, trimmed.slice('agent '.length).trim())
+    }
+    const isEffort = trimmed === 'effort' || trimmed.startsWith('effort ')
+    if (!isEffort) {
+      const tokens = trimmed === '' ? [] : trimmed.split(/\s+/)
+      if (tokens.length === 2) {
+        if (!tokens[1]!.includes('/')) return this.invalid(command.requestId, renderId, '/model [<agent-id>] [<provider/model>] | /model list | /model effort <level>')
+        return await this.agentModel(command, renderId, trimmed)
+      }
+      if (tokens.length === 1 && !tokens[0]!.includes('/')) {
+        return await this.agentModel(command, renderId, tokens[0]!)
+      }
+      if (tokens.length > 1) {
+        return this.invalid(command.requestId, renderId, '/model [<agent-id>] [<provider/model>] | /model list | /model effort <level>')
+      }
     }
     if (this.deps.resolveModelCatalog === undefined) {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '模型选择尚未配置。')] } }
@@ -897,7 +987,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     const separator = body.indexOf('/')
     if (separator <= 0 || separator === body.length - 1) {
-      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model` 或 `/model <provider>/<model>` 或 `/model effort <level>`。')] } }
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model`、`/model <provider/model>`、`/model <agent-id>`、`/model <agent-id> <provider/model>`、`/model list` 或 `/model effort <level>`。')] } }
     }
     const providerId = body.slice(0, separator).trim()
     const modelId = body.slice(separator + 1).trim()
@@ -921,7 +1011,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     const match = /^(\S+)(?:\s+(\S+\/\S+))?$/.exec(body)
     if (match === null) {
-      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model agent <agent-id>` 或 `/model agent <agent-id> <provider>/<model>`。')] } }
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model <agent-id>` 或 `/model <agent-id> <provider/model>`。')] } }
     }
     const agentId = match[1]!
     const catalog = await this.deps.resolveAgentModelCatalog(command, agentId)

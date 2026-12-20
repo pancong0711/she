@@ -13,89 +13,112 @@ interface HelpCommand {
 }
 
 interface HelpSection {
+  readonly id: string
   readonly title: string
+  readonly summary: string
   readonly commands: readonly HelpCommand[]
 }
 
 /**
- * Keep help entries grouped by purpose. Each command is rendered as its own
- * card text block so text-only connector fallbacks (for example DingTalk)
- * cannot collapse the whole command list into one unreadable line.
+ * Help is intentionally hierarchical: `/help` lists category names only and
+ * `/help <category>` expands one category. Each expanded command stays in its
+ * own card text block so text-only connector fallbacks (for example DingTalk)
+ * cannot collapse a command list into one unreadable line.
  */
 export const HELP_SECTIONS: readonly HelpSection[] = [
   {
+    id: 'tasks',
     title: 'Tasks',
+    summary: '提交、查看、取消任务',
     commands: [
-      { usage: '/submit <request>', description: 'enqueue a task' },
-      { usage: '/list', description: 'list tasks in this conversation' },
-      { usage: '/status <task-id>', description: 'show task status' },
-      { usage: '/cancel <task-id>', description: 'cancel a queued or running task' },
-      { usage: '/stop', description: 'cancel the latest active task in this conversation' },
+      { usage: '/submit <request>', description: '提交任务到当前会话队列' },
+      { usage: '/list', description: '列出当前会话的任务' },
+      { usage: '/status <task-id>', description: '查看任务状态' },
+      { usage: '/cancel <task-id>', description: '取消排队或运行中的任务' },
+      { usage: '/stop', description: '取消当前会话最近一个活跃任务' },
     ],
   },
   {
+    id: 'agents',
     title: 'Agents',
+    summary: '查看 TeamGroup Agent 与切换会话入口',
     commands: [
-      { usage: '/agent', description: 'list agents in the current TeamGroup' },
-      { usage: '/agent new <agent-id>', description: 'advanced: switch entry Agent and create a new AgentSession' },
+      { usage: '/agent', description: '列出当前 TeamGroup 的 Agent' },
+      { usage: '/agent new <agent-id>', description: '高级：切换入口 Agent 并创建新的 AgentSession' },
+      { usage: '/connect [<agent-id>]', description: '列出或切换 owner 会话的入口 Agent；不改变 Team Coordinator' },
     ],
   },
   {
-    title: 'Agent mode',
-    commands: [
-      { usage: '/mode', description: 'show the active session mode and new-session defaults' },
-      { usage: '/mode standard|minimal|default', description: 'set the Connector default dsh mode for new sessions (owner only)' },
-    ],
-  },
-  {
+    id: 'models',
     title: 'Models',
+    summary: '查看与切换当前 Agent 或其他 Agent 的模型',
     commands: [
-      { usage: '/model', description: 'show the current model and available models' },
-      { usage: '/model agent', description: 'list TeamGroup agents and their current models' },
-      { usage: '/model agent <agent-id> [provider/model]', description: 'show or set another Group Agent default model' },
-      { usage: '/model <provider>/<model>', description: 'switch this agent model' },
-      { usage: '/model effort <level>', description: 'set reasoning effort for the current model' },
+      { usage: '/model', description: '查看当前 Agent 的模型与可用模型' },
+      { usage: '/model <provider/model>', description: '切换当前 Agent/session 的模型' },
+      { usage: '/model <agent-id>', description: '查看指定 Team Agent 的当前模型与可用模型（owner）' },
+      { usage: '/model <agent-id> <provider/model>', description: '设置指定 Team Agent 的默认模型（owner；新 session 生效）' },
+      { usage: '/model list', description: '列出 TeamGroup Agent 及其当前模型' },
+      { usage: '/model effort <level>', description: '设置当前模型的 reasoning effort' },
     ],
   },
   {
+    id: 'sessions',
     title: 'Sessions',
+    summary: '管理当前 Agent 的 AgentSession',
     commands: [
-      { usage: '/session', description: 'list sessions for this conversation and Agent' },
-      { usage: '/session new', description: 'create a new session and make it active' },
-      { usage: '/session use <session-id>', description: 'select an existing session' },
-      { usage: '/session resume <session-id>', description: 'resume a closed session and select it' },
+      { usage: '/session', description: '列出当前会话与 Agent 的 sessions' },
+      { usage: '/session new', description: '创建新的 session 并设为 active' },
+      { usage: '/session use <session-id>', description: '选择已有 session' },
+      { usage: '/session resume <session-id>', description: '恢复已关闭的 session 并设为 active' },
     ],
   },
   {
+    id: 'modes',
+    title: 'Agent mode',
+    summary: '查看或设置 dsh 的 standard / minimal 模式',
+    commands: [
+      { usage: '/mode', description: '查看当前 session 模式与新 session 默认值' },
+      { usage: '/mode standard|minimal|default', description: '设置 Connector 对新 session 的默认 dsh 模式（owner）' },
+    ],
+  },
+  {
+    id: 'routing',
     title: 'Owner routing',
+    summary: '切换 owner 会话的入口 Agent',
     commands: [
-      { usage: '/connect', description: 'list Agents the owner may route this conversation to' },
-      { usage: '/connect <agent-id>', description: 'select the entry Agent for this owner conversation; does not change the Team Coordinator' },
+      { usage: '/connect', description: '列出 owner 可路由到的入口 Agent' },
+      { usage: '/connect <agent-id>', description: '选择本会话的入口 Agent；不改变 Team Coordinator' },
     ],
   },
   {
+    id: 'updates',
     title: 'System updates',
+    summary: '检查并更新 SHE App Shell 与 Core',
     commands: [
-      { usage: '/update [stable|dev]', description: 'check and apply available App Shell + Core updates (owner/local only)' },
-      { usage: '/update status [stable|dev]', description: 'show current and available App Shell / Core versions' },
-      { usage: '/update core [stable|dev]', description: 'update SHE Core only' },
-      { usage: '/update app [stable|dev]', description: 'update SHE App Shell only' },
+      { usage: '/update [stable|dev]', description: '检查并应用 App Shell + Core 可用更新（owner/本机）' },
+      { usage: '/update status [stable|dev]', description: '查看当前/可用版本和最近更新任务' },
+      { usage: '/update core [stable|dev]', description: '只更新 SHE Core' },
+      { usage: '/update app [stable|dev]', description: '只更新 SHE App Shell' },
     ],
   },
   {
+    id: 'backup',
     title: 'Team backup',
+    summary: '群组工作区备份',
     commands: [
-      { usage: '/backup preview <groupId>', description: 'preview group workspace backup scope' },
-      { usage: '/backup run <groupId> <previewId> <scopeDigest>', description: 'start group workspace backup' },
-      { usage: '/backup status <groupId> <jobId>', description: 'show backup job status' },
-      { usage: '/backup list <groupId>', description: 'list group backup jobs' },
+      { usage: '/backup preview <groupId>', description: '预览群组 workspace 备份范围' },
+      { usage: '/backup run <groupId> <previewId> <scopeDigest>', description: '启动群组 workspace 备份' },
+      { usage: '/backup status <groupId> <jobId>', description: '查看备份任务状态' },
+      { usage: '/backup list <groupId>', description: '列出群组备份任务' },
     ],
   },
   {
+    id: 'general',
     title: 'General',
+    summary: '帮助与通用入口',
     commands: [
-      { usage: '/help', description: 'show this command list' },
-      { usage: '/she <command>', description: 'legacy alias for any SHE command' },
+      { usage: '/help [<分类>]', description: '查看分类总览；指定分类时显示该分类的命令' },
+      { usage: '/she <command>', description: '旧的统一 SHE 命令别名' },
     ],
   },
 ]

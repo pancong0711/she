@@ -216,6 +216,12 @@ defineProps<{
         钉钉发送 <code>/update</code>；还支持 <code>status</code>、<code>core</code>、<code>app</code>
         子命令。更新在 companion 后台任务中执行，使用 SHA-256 校验与现有回滚路径；普通 user 无权触发。
       </p>
+      <p>
+        Gateway 帮助已按分类折叠：<code>/help</code> 只列出分类，<code>/help models</code> 等展开具体命令；
+        飞书需使用 <code>/she help</code> 前缀。模型切换也统一为直接形式：<code>/model &lt;provider/model&gt;</code>
+        切换当前 Agent；Owner 使用 <code>/model &lt;agent-id&gt; &lt;provider/model&gt;</code> 设置 Team Agent
+        默认模型；<code>/model list</code> 查看 Team Agent 当前模型。
+      </p>
 
       <h2>Sandbox 模型</h2>
       <ul>

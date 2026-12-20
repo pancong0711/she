@@ -53,7 +53,7 @@ function createService(
 }
 
 describe('SheCommandService', () => {
-  it('returns a categorized help card with one command per block', async () => {
+  it('renders a compact help overview and expands one category on demand', async () => {
     const { service } = createService()
     const help = await service.command(createCommand('/help'))
     expect(help.accepted).toBe(true)
@@ -61,24 +61,38 @@ describe('SheCommandService', () => {
     if (helpIntent?.kind !== 'card') throw new Error('help card expected')
     expect(helpIntent.title).toBe('SHE help')
     const texts = helpIntent.blocks.filter(block => block.type === 'text').map(block => block.text)
-    expect(texts).toContain('Available commands, grouped by purpose.')
+    expect(texts[0]).toContain('/help <分类>')
     expect(texts).toEqual(expect.arrayContaining([
-      '**Tasks**',
-      '`/agent` — list agents in the current TeamGroup',
-      '`/model agent` — list TeamGroup agents and their current models',
-      '**Agent mode**',
-      '`/mode` — show the active session mode and new-session defaults',
-      '**Sessions**',
-      '`/session` — list sessions for this conversation and Agent',
-      '`/session new` — create a new session and make it active',
-      '**System updates**',
-      '`/update [stable|dev]` — check and apply available App Shell + Core updates (owner/local only)',
-      '**Team backup**',
-      '`/backup preview <groupId>` — preview group workspace backup scope',
-      '**General**',
-      '`/help` — show this command list',
+      '**Tasks** · `tasks` — 提交、查看、取消任务',
+      '**Agents** · `agents` — 查看 TeamGroup Agent 与切换会话入口',
+      '**Models** · `models` — 查看与切换当前 Agent 或其他 Agent 的模型',
+      '**System updates** · `updates` — 检查并更新 SHE App Shell 与 Core',
     ]))
+    expect(texts.join('\n')).not.toContain('`/submit <request>`')
+    expect(texts.join('\n')).not.toContain('`/update [stable|dev]`')
     expect(helpIntent.blocks.every(block => block.type === 'text')).toBe(true)
+
+    const models = await service.command(createCommand('/she help models'))
+    expect(models.accepted).toBe(true)
+    const modelIntent = models.commandResult?.renderIntents[0]
+    if (modelIntent?.kind !== 'card') throw new Error('model help card expected')
+    expect(modelIntent.title).toBe('SHE help · Models')
+    const modelTexts = modelIntent.blocks.filter(block => block.type === 'text').map(block => block.text)
+    expect(modelTexts).toEqual(expect.arrayContaining([
+      '`/model <provider/model>` — 切换当前 Agent/session 的模型',
+      '`/model <agent-id> <provider/model>` — 设置指定 Team Agent 的默认模型（owner；新 session 生效）',
+      '`/model list` — 列出 TeamGroup Agent 及其当前模型',
+    ]))
+
+    const alias = await service.command(createCommand('/help /model'))
+    expect(alias.accepted).toBe(true)
+    const all = await service.command(createCommand('/help all'))
+    expect(all.accepted).toBe(true)
+    expect(JSON.stringify(all.commandResult)).toContain('/submit <request>')
+    const unknownCategory = await service.command(createCommand('/help unknown-category'))
+    expect(unknownCategory.accepted).toBe(false)
+    expect(unknownCategory.commandResult?.renderIntents[0]).toMatchObject({ kind: 'text' })
+
     const legacy = await service.command(createCommand('/she help'))
     expect(legacy.accepted).toBe(true)
     const unknown = await service.command(createCommand('/nope'))
@@ -425,12 +439,19 @@ describe('SheCommandService', () => {
         }
       },
     })
-    const listed = await withModels.command(createCommand('/model agent agent-b', 'req-agent-model-list'))
+    const listed = await withModels.command(createCommand('/model agent-b', 'req-agent-model-list'))
     expect(listed.accepted).toBe(true)
     expect(listed.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'Agent model · agent-b' })
-    const changed = await withModels.command(createCommand('/model agent agent-b openai/gpt-b', 'req-agent-model-set'))
+    const changed = await withModels.command(createCommand('/model agent-b openai/gpt-b', 'req-agent-model-set'))
     expect(changed.accepted).toBe(true)
     expect(selected).toEqual([{ agentId: 'agent-b', providerId: 'openai', modelId: 'gpt-b' }])
+
+    // Legacy `/model agent ...` remains supported.
+    const legacyListed = await withModels.command(createCommand('/model agent agent-b', 'req-agent-model-list-legacy'))
+    expect(legacyListed.accepted).toBe(true)
+    const legacyChanged = await withModels.command(createCommand('/model agent agent-b openai/gpt-a', 'req-agent-model-set-legacy'))
+    expect(legacyChanged.accepted).toBe(true)
+    expect(selected.at(-1)).toEqual({ agentId: 'agent-b', providerId: 'openai', modelId: 'gpt-a' })
   })
 
   it('lists TeamGroup agents and their models through /agent and /model agent', async () => {
@@ -461,7 +482,7 @@ describe('SheCommandService', () => {
       '`worker-a` · Worker A · worker',
     ])
 
-    const models = await service.command(createCommand('/model agent'))
+    const models = await service.command(createCommand('/model list'))
     const modelIntent = models.commandResult?.renderIntents[0]
     if (modelIntent?.kind !== 'card') throw new Error('agent model card expected')
     expect(modelIntent.title).toBe('SHE agent models')

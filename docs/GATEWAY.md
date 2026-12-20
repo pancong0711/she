@@ -155,7 +155,26 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 - last event 时间。
 
 飞书/钉钉聊天中的 `/help`、`/list`、`/model` 等斜杠命令由 SHE 处理；connector 只负责转发。
-`/model` 支持列出模型、跨 Provider Route 切换 `provider/model`，以及 `/model effort <level>`。
+飞书 connector 只转发 `/she ...` 前缀，钉钉 connector 直接转发 `/...`。
+
+帮助采用两级结构：
+
+- `/help`：只显示功能分类（tasks / agents / models / sessions / modes / routing / updates / backup / general），不展开命令；
+- `/help <分类>`：展开该分类下的命令与说明，例如 `/help models`；`/help all` 可展开全部；
+- 飞书对应使用 `/she help`、`/she help models`。
+
+模型切换：
+
+```text
+/model                                  # 查看当前 Agent 模型和可用模型
+/model <provider/model>                 # 切换当前 Agent/session 模型
+/model <agent-id>                       # 查看指定 Team Agent 的模型目录
+/model <agent-id> <provider/model>      # owner 设置指定 Team Agent 的默认模型（新 session 生效）
+/model list                             # 列出 TeamGroup Agent 及当前模型
+/model effort <level>                   # 设置当前模型 reasoning effort
+```
+
+旧的 `/model agent <agent-id> [...]` 继续兼容，但帮助和推荐用法以 `/model <agent-id>` 直接形式为准。
 `/status` 不是 SHE 的聊天命令，在平台里发 `/status` 返回 unknown command 是正常现象。
 Connector 的 `/status` 是本地 HTTP endpoint，由 PWA/companion 读取，例如：
 
