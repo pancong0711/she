@@ -128,15 +128,17 @@ gateway 收到 `cursor_expired` 后必须调用 `/v1/snapshot` 重建状态，�
 
 ## 5. 默认命令语义
 
-`SheCommandService` 首版支持：
+`SheCommandService` 支持直接斜杠命令（独立 connector 原样透传）：
 
 ```text
-/she help
-/she list
-/she status <task-id>
-/she submit <request>
-/she cancel <task-id>
+/help
+/list
+/status <task-id>
+/submit <request>
+/cancel <task-id>
 ```
+
+旧的 `/she <command>` 输入仍作为兼容别名被解析，但不再要求、也不再出现在帮助中。
 
 - 只读命令同步返回 `commandResult.renderIntents`；
 - `submit` 返回 accepted/taskId，后续状态通过事件流；
@@ -189,7 +191,7 @@ WantedBy=default.target
 
 ## 8. 已知限制
 
-- 当前 command parser 是最小版本，完整 `/she` 语义和卡片交互后续迁移；
+- 当前 command parser 与卡片交互仍在持续扩展；`/she <command>` 仅为旧版兼容别名；
 - 事件 retention 的自动 prune/job 尚未接入；server 已能基于 store bounds 拒绝过期 cursor；
 - token 目前是静态 Bearer；后续补 peer credential；
 - 多 control-plane 实例写同一 SQLite 不支持；

@@ -201,7 +201,7 @@ defineProps<{
 
       <h2>Agent Chat 与 Worker</h2>
       <p>
-        Chat 页面通过 control plane 的任务提交 API 入队任务（与 gateway 的 <code>/she submit</code> 共享同一任务链路）。
+        Chat 页面通过 control plane 的任务提交 API 入队任务（与 gateway 的 <code>/submit</code> 共享同一任务链路）。
         Settings → Agent Worker 中的“启用 core 任务 worker”是全局任务执行开关：关闭时所有任务
         （包括 sandbox Agent 和 Team Coordinator）都会保持 queued，不会执行。
       </p>
@@ -212,18 +212,21 @@ defineProps<{
         core 任务 worker 默认开启。
       </p>
       <p>
-        Owner 可以通过已连接的飞书 / 钉钉 gateway 更新 SHE：飞书发送 <code>/she update</code>，
-        钉钉发送 <code>/update</code>；还支持 <code>status</code>、<code>core</code>、<code>app</code>
-        子命令。更新在 companion 后台任务中执行，使用 SHA-256 校验与现有回滚路径；普通 user 无权触发。
+        Owner 可以通过已连接的飞书 / 钉钉 gateway 更新 SHE：飞书和钉钉都直接发送
+        <code>/update</code>（独立 connector 直连 SHE 时不需要 <code>/she</code> 前缀）；
+        还支持 <code>status</code>、<code>core</code>、<code>app</code> 子命令。
+        更新在 companion 后台任务中执行，使用 SHA-256 校验与现有回滚路径；普通 user 无权触发。
       </p>
       <p>
-        Gateway 帮助已分级：<code>/help</code> 按分类显示一级命令，<code>/help models</code> 等展开该分类的完整参数与说明；
-        飞书需使用 <code>/she help</code> 前缀。模型切换支持直接命令：<code>/model &lt;provider/model&gt;</code>
-        切换当前 Agent；Owner 使用 <code>/model &lt;agent-id&gt; &lt;provider/model&gt;</code> 设置 Team Agent
-        默认模型；<code>/model list</code> 查看 Team Agent 当前模型。
+        Gateway 帮助已分级：<code>/help</code> 按分类显示一级命令，<code>/help models</code> 等展开该分类的完整参数与说明。
+        飞书和钉钉都直接使用 <code>/...</code> 命令；普通消息直接交给 SHE，不再需要 <code>/she</code> 前缀
+        （<code>/she &lt;command&gt;</code> 仅保留为旧版兼容别名）。
+        模型切换支持直接命令：<code>/model &lt;provider/model&gt;</code> 切换当前 Agent；
+        Owner 使用 <code>/model &lt;agent-id&gt; &lt;provider/model&gt;</code> 设置 Team Agent 默认模型；
+        <code>/model list</code> 查看 Team Agent 当前模型。
       </p>
       <p>
-        为避免输入长 Agent ID，飞书可使用 <code>/she model select</code>，或点击 <code>/she model</code> 卡片上的
+        为避免输入长 Agent ID，飞书可直接发送 <code>/model select</code>，或点击 <code>/model</code> 卡片上的
         “选择 Team Agent 模型”按钮，通过表单下拉依次选择 Agent 和模型。当前钉钉 connector 是纯文本适配，
         不支持表单/卡片点击；如需钉钉勾选交互，需要 <code>feishu4dsh</code> 侧增加钉钉交互卡片支持并发布新 connector。
       </p>

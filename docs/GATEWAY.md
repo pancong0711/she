@@ -104,12 +104,12 @@ Owner 可以在已连接的飞书 / 钉钉 gateway 中触发 SHE 更新：
 
 省略 `stable|dev` 时使用 companion 配置的 `SHE_UPDATE_CHANNEL`；显式指定时只切换本次更新检查的 release channel，不接受任意 manifest URL。
 
-- 飞书 connector 只转发 `/she ...`，因此飞书聊天中使用 `/she update`、`/she update status`、`/she update core`、`/she update app`；钉钉 connector 直接转发 `/...`，以上写法均可；
+- 独立 `feishu4dsh-gateway` / `dingtalk4dsh-gateway` 直连 SHE 时，把以 `/` 开头的输入原文透传为命令；飞书和钉钉都直接使用 `/update`、`/update status`、`/update core`、`/update app`。不再需要 `/she` 前缀；`/she <command>` 仅作为旧版兼容别名保留；
 - 只有 owner（Owner Connector 匹配 `ownerPlatformUserId`）或本机 PWA 可以执行；User Connector 的普通 user 与 agent actor 均会被拒绝；
 - control plane 通过 `SHE_COMPANION_API_URL` 调用 companion `POST /api/updates/apply`，只启动后台 `she-update` job 并立即返回，不阻塞 gateway 请求；
 - 更新顺序为先 Core（复用现有 SHA-256 校验、健康检查和失败回滚），再 App Shell（复用 supervisor 校验安装与重启）；没有更新时返回 already up to date；
 - 更新使用服务器配置的 `SHE_UPDATE_CHANNEL` / `SHE_*_MANIFEST_URL` 和 PWA 相同通道；不使用命令参数接受任意 manifest URL；
-- 更新期间 Core/companion 可能短暂重启，稍后发送 `/update status`（飞书 `/she update status`）确认最终版本。
+- 更新期间 Core/companion 可能短暂重启，稍后发送 `/update status` 确认最终版本。
 
 ## 2. Connector 与 Registry 的关系
 
@@ -155,14 +155,14 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 - last event 时间。
 
 飞书/钉钉聊天中的 `/help`、`/list`、`/model` 等斜杠命令由 SHE 处理；connector 只负责转发。
-飞书 connector 只转发 `/she ...` 前缀，钉钉 connector 直接转发 `/...`。
+独立 connector 直连 SHE 时，飞书和钉钉都把普通文本作为 `GatewayMessageEvent` 交给 SHE，把任意 `/` 开头的输入作为 `GatewayCommandInvocation` 原文透传；不再要求 `/she` 前缀。
 
 帮助采用两级结构：
 
 - `/help`：按功能分类显示名称和**一级命令**（例如 Tasks: `/submit` `/list` `/status` `/cancel` `/stop`；Models: `/model`），不展开完整参数；
 - `/help <分类>`：展开该分类下的命令、参数与说明，例如 `/help models`；`/help all` 可展开全部；
 - 分类包含 tasks / agents / models / sessions / modes / routing / updates / backup / general；
-- 飞书对应使用 `/she help`、`/she help models`。
+- 飞书和钉钉都直接发送 `/help`、`/help models`；`/she <command>` 仅保留为兼容别名，不再出现在帮助中。
 
 模型切换：
 

@@ -5,6 +5,10 @@
 > 目标读者：feishu4dsh 维护者、SHE 维护者、部署与发布负责人
 > 关联：[SHE 初始架构评审](architecture-review.md)、[兼容边界](compatibility-feishu4dsh.md)
 
+> **2026-12-20 更新**：独立 `feishu4dsh-gateway --backend she` / `dingtalk4dsh-gateway` 直连 SHE 时，已不再使用 `/she` 前缀。
+> 普通文本直接作为 `GatewayMessageEvent` 进入 SHE；任意以 `/` 开头的输入原文作为 `GatewayCommandInvocation` 透传。
+> 本文档中关于 `/she` 前缀的段落是早期 dsh bridge 设计背景，不再代表当前独立 connector 行为。
+
 ## 1. 一句话结论
 
 **feishu4dsh 会在编译期依赖 SHE 发布的公开客户端包（`@she/client`，并间接依赖 `@she/protocol`），在运行期通过版本化协议连接可选的 SHE control plane。**
@@ -275,7 +279,7 @@ feishu4dsh 应能区分：
 ### 7.3 联合验收
 
 - 两个仓库 CI 使用同一个 protocol fixture 版本；
-- 一条最小闭环：飞书私聊 `/she submit` → SHE control plane → OpenCode adapter → RenderIntent → 飞书收到状态与结果；
+- 一条最小闭环：飞书私聊 `/submit` → SHE control plane → OpenCode adapter → RenderIntent → 飞书收到状态与结果；
 - 一条附件闭环：飞书附件 → SHE task → artifact → 飞书文件审批；
 - 一条版本负例：模拟 protocol major 不一致，双方均报清晰错误。
 

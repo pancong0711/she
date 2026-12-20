@@ -22,7 +22,7 @@ export async function sendTaskToShe(text: string): Promise<GatewayCommandResult>
     actor: { id: 'pwa:local-user', kind: 'user' },
     conversation: { id: PWA_CONVERSATION_ID, kind: 'api' },
     workspaceKey: 'pwa',
-    rawCommand: `/she submit ${text}`,
+    rawCommand: `/submit ${text}`,
   }
   const body: GatewayCommandRequest = { protocolVersion: GATEWAY_PROTOCOL_VERSION, command }
   const response = await fetch(`${apiBase()}/v1/commands`, {

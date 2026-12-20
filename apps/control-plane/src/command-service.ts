@@ -245,12 +245,9 @@ export interface GatewaySystemUpdateCommands {
 /**
  * Minimal command layer for the first gateway contract.
  *
- * Supported:
- *   /she help
- *   /she list
- *   /she status <task-id>
- *   /she submit <request>
- *   /she cancel <task-id>
+ * Primary commands are direct slash commands (`/help`, `/list`, `/status`,
+ * `/submit`, `/cancel`, `/model`, `/session`, `/update`, ...). Legacy
+ * `/she <command>` input is still parsed for backwards compatibility.
  *
  * Richer command semantics and card UX will be layered on this service without
  * changing the gateway transport.
@@ -505,7 +502,7 @@ export class SheCommandService implements ControlPlaneHandlers {
           format: 'markdown',
         })
       }
-      blocks.push({ type: 'text', text: '提示：飞书请使用 `/she help <分类>`；`/help all` 可展开全部分类。', format: 'markdown' })
+      blocks.push({ type: 'text', text: '提示：直连 SHE 的飞书/钉钉 connector 都直接发送 `/...` 命令；`/she <command>` 仅为旧版兼容别名。`/help all` 可展开全部分类。', format: 'markdown' })
       return {
         accepted: true,
         requestId,

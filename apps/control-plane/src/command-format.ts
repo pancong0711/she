@@ -126,17 +126,17 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     id: 'general',
     title: 'General',
     summary: '帮助与通用入口',
-    topLevelCommands: ['/help', '/she'],
+    topLevelCommands: ['/help'],
     commands: [
       { usage: '/help [<分类>]', description: '查看分类总览；指定分类时显示该分类的命令' },
-      { usage: '/she <command>', description: '旧的统一 SHE 命令别名' },
     ],
   },
 ]
 
 /**
- * Parse the command body from either direct SHE syntax (`/list`) or the
- * legacy `/she list` alias. Returns undefined for non-command text.
+ * Parse the command body from direct SHE syntax (`/list`). The legacy
+ * `/she list` alias is still accepted for backwards compatibility, but
+ * standalone connectors forward any leading-slash message verbatim.
  */
 export function parseSheCommand(rawCommand: string): string | undefined {
   const raw = rawCommand.trim()

@@ -70,13 +70,13 @@ describe('SheCommandService', () => {
       '**Owner routing** · `routing` — `/connect`',
       '**System updates** · `updates` — `/update`',
       '**Team backup** · `backup` — `/backup`',
-      '**General** · `general` — `/help` `/she`',
+      '**General** · `general` — `/help`',
     ]))
     expect(texts.join('\n')).not.toContain('`/submit <request>`')
     expect(texts.join('\n')).not.toContain('`/update [stable|dev]`')
     expect(helpIntent.blocks.every(block => block.type === 'text')).toBe(true)
 
-    const models = await service.command(createCommand('/she help models'))
+    const models = await service.command(createCommand('/help models'))
     expect(models.accepted).toBe(true)
     const modelIntent = models.commandResult?.renderIntents[0]
     if (modelIntent?.kind !== 'card') throw new Error('model help card expected')
@@ -520,7 +520,7 @@ describe('SheCommandService', () => {
       },
     })
     const feishuCommand: GatewayCommandInvocation = {
-      ...createCommand('/she model select', 'req-model-form'),
+      ...createCommand('/model select', 'req-model-form'),
       connectorId: 'feishu-owner',
       extensions: {
         connector: {
@@ -580,7 +580,7 @@ describe('SheCommandService', () => {
 
     // The /model status card exposes a button that opens the same picker in Feishu.
     const statusCardResult = await service.command(feishuCommand.kind === 'command'
-      ? { ...feishuCommand, rawCommand: '/she model' }
+      ? { ...feishuCommand, rawCommand: '/model' }
       : createCommand('/she model', 'req-model-card'))
     const statusCard = statusCardResult.commandResult?.renderIntents[0]
     if (statusCard?.kind !== 'card') throw new Error('model status card expected')

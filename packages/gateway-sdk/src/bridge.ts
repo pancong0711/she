@@ -34,7 +34,7 @@ export type GatewayEventPumpState = 'stopped' | 'connecting' | 'connected' | 're
 /**
  * Connects a channel adapter (feishu4dsh first) to SHE:
  *
- * - forwards inbound `/she` command invocations to `SheClient.command()`;
+ * - forwards inbound slash-command invocations to `SheClient.command()`;
  * - forwards card/form interaction responses to `SheClient.interaction()`;
  * - renders immediate semantic RenderIntent results through the adapter;
  * - pumps the server event stream and forwards render/task events;

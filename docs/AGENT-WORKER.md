@@ -18,7 +18,7 @@ PWA Chat 不是独立于控制面的第二套聊天系统。它通过：
 
 ```text
 PWA Chat
-  → /v1/commands { rawCommand: "/she submit ..." }
+  → /v1/commands { rawCommand: "/submit ..." }
   → SHE TaskService / TopicQueue / TaskRunner
   → OpenCode agent adapter
   → task.agent_event
@@ -166,7 +166,7 @@ Chat
 
 能力：
 
-- 输入任务并提交 `/she submit <text>`；
+- 输入任务并提交 `/submit <text>`；
 - 显示 accepted/taskId；
 - 显示 worker 状态；
 - 实时显示 agent text delta；
