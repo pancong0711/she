@@ -513,7 +513,7 @@ pnpm typecheck
 pnpm test
 ```
 
-当前 dev 通道：Companion `0.8.42-dev.3` / Core `0.4.39-dev.3`；M0–M3 基线、M4 SHE 侧契约、M6 PWA 控制台与 M7 分层更新已完成主要闭环。PWA 已覆盖 Topic/Task/Chat/Agent/Schedule/Sandbox/Workspace/Model Access/Packages/Install & Doctor；Broker 支持 rootless Docker lifecycle、host mount 授权、model-proxy internal network、Agent HTTP UDS tunnel、容器 recreate、egress→model-proxy conversion 与 Agent image identity pin。OpenCode/Qwen/dsh/Kimi/MCode（含 MCode no-subagent）/Claude Code（ACP + GLM Anthropic Messages）/OpenAI Codex（ACP + Responses API）已有 sandbox runtime driver、共享 ACP/配置策略底座与真实 Docker E2E；Teams 支持受控 Sandbox Agent 快捷创建、首 Agent 默认 Coordinator、显式默认 Coordinator grant 与单 Team 归属约束；feishu4dsh connector 固定为已审核的 0.27.3（包含 lib、协议与客户端版本校验）；OS keychain、浏览器 E2E、Windows/macOS Docker Desktop 验收仍待推进。
+当前 dev 通道：Companion `0.8.43-dev.1` / Core `0.4.40-dev.1`；M0–M3 基线、M4 SHE 侧契约、M6 PWA 控制台与 M7 分层更新已完成主要闭环。PWA 已覆盖 Topic/Task/Chat/Agent/Schedule/Sandbox/Workspace/Model Access/Packages/Install & Doctor；Broker 支持 rootless Docker lifecycle、host mount 授权、model-proxy internal network、Agent HTTP UDS tunnel、容器 recreate、egress→model-proxy conversion 与 Agent image identity pin。OpenCode/Qwen/dsh/Kimi/MCode（含 MCode no-subagent）/Claude Code（ACP + GLM Anthropic Messages）/OpenAI Codex（ACP + Responses API）已有 sandbox runtime driver、共享 ACP/配置策略底座与真实 Docker E2E；Teams 支持受控 Sandbox Agent 快捷创建、首 Agent 默认 Coordinator、显式默认 Coordinator grant 与单 Team 归属约束；feishu4dsh connector 固定为已审核的 0.27.3（包含 lib、协议与客户端版本校验）；OS keychain、浏览器 E2E、Windows/macOS Docker Desktop 验收仍待推进。
 
 ## PWA 本地控制台
 

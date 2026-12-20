@@ -1,3 +1,47 @@
+## 0.8.43-dev.1 (2026-12-20)
+
+**Gateway Agent 别名、当前 Agent 模型目录与 Provider Route 显示归一化**
+
+### Added
+
+- Owner-only Agent 别名：
+  - 新增 `/agent alias` 列出 Agent ID、显示名与别名；`/agent alias <agent-id|alias> <new-alias>` 设置/修改别名；`/agent alias remove <agent-id|alias>` 删除别名；
+  - 别名保存在 Agent registration metadata（`agentAlias`）中并跨重启保留，不修改 SQLite schema；
+  - `/model <alias>`、`/model <alias> <provider/model>`、`/connect <alias>`、`/agent <alias>`、`/agent new <alias>` 自动解析为规范 Agent ID；
+  - `/agent`、`/model list`、`/connect` 与 `/model` 当前 Agent 卡片均展示别名；
+  - 命令层与 control-plane 桥接层双重校验 owner/本机权限，普通 user、agent actor、外部未解析 owner 与保留命令关键字均被拒绝。
+- `/status` 无参数时输出当前会话任务数、最近任务状态摘要与 `/status <task-id>` 用法提示，不再无输出或落入 unknown command。
+- `/help <分类>` 与 `/xx help` 统一为同一份分类帮助卡片（如 `/help model` 与 `/model help`、`/help status` 与 `/status help`），同时保留 `/submit <request>` 的自由文本语义。
+
+### Fixed
+
+- `/model` 改为解析当前会话 active Agent（优先 ConversationRoute，再回退 Connector 默认入口）及其 active AgentSession，修复 Coordinator 与 Worker 关联不同 Provider Route/API key 时 `/model` 展示 Coordinator 目录的问题；
+- Model-proxy / egress-proxy sandbox 的模型 Provider 显示归一化：
+  - 单条 Provider Route 显示 `she-proxy/<model>`；
+  - 同一 Agent 多条 Provider Route 显示 `she-proxy-<route-id>/<model>`，按 `allowedModels`/模型元数据唯一匹配 route；
+  - 不再把 Codex 等 ACP harness 上报的上游 provider（如 `openai`）直接显示为 SHE 模型 provider；
+  - 保留真实 ACP choice value，切换模型时按唯一 model id 映射回 harness 接受值；诊断中的当前模型与旧持久化模型也按当前目录归一化显示；
+  - 修复 `configuredModel()` 读取 registration metadata 时丢失 `modelRouteId` 的问题；`/model effort` 基于归一化后的 route 模型提交。
+- `/update status [stable|dev]` 明确输出“本机版本”与所选通道“线上最新版本”及比较结论，并说明 `stable`（稳定版）/`dev`（开发预发布版）与省略通道时使用 `SHE_UPDATE_CHANNEL` 的语义；`/update dev` 继续以 dev 通道线上最新 manifest 与本机版本比较，仅在线上更新时应用，不强制降级；
+- Companion `/api/updates/status` 在线上 manifest 检查失败时仍返回本机 App Shell/Core 版本，不再把 Core 本地版本丢成 `null`；
+- `/connect` 选择入口 Agent 时，如已有 active Topic，会同步更新当前 ConversationRoute，使随后 `/model`、`/session` 立即跟随新 Agent；
+- 审计修复：限制 Agent alias 为安全字符集以防 Markdown/命令注入；避免 `/submit ... help` 被误判为帮助；保留 `/agent alias help` 到 Agents 帮助卡片。
+
+### Tests
+
+- `apps/control-plane/tests/command-service.spec.ts`：`/help xx` 与 `/xx help` 一致性、裸 `/status`、`/submit help` 自由文本、别名设置/列表/删除/权限/保留字/不安全字符、别名在 `/model`/`/connect`/`/agent new` 的解析、旧 provider 归一化显示与 effort；
+- `apps/control-plane/tests/agent-runtime-manager.spec.ts`：alias metadata 持久化与冲突拒绝、单/多 Provider Route 的 `she-proxy` / `she-proxy-<route>` 归一化、`modelRouteId` 往返恢复；
+- `packages/agent-runtime/tests/acp-session-backend.spec.ts`：归一化 `she-proxy-*` 模型选择映射回唯一原始 ACP choice；
+- `apps/companion/tests/updates-apply.spec.ts`：manifest 检查失败时仍返回本机 Core 版本；
+- 文档同步更新 `docs/GATEWAY.md`。
+
+### Compatibility
+
+- 不修改 `@she/protocol` / `@she/client` 版本、SQLite schema、Broker 或 model-proxy capability 持久化格式；
+- Agent alias 仅写现有 registration metadata；未设置别名的 Agent ID 与命令行为保持兼容；
+- `/she <command>`、旧 `/model agent <agent-id> [...]`、`/status <task-id>` 继续兼容；
+- Codex ACP 仍受单顶层 `model_provider` 限制，recipe 保持单 route；dsh/OpenCode/Kimi/MCode/Pi 等多 route Agent 可直接显示 `she-proxy-<route-id>/<model>`。
+
 ## 0.8.42-dev.3 (2026-12-20)
 
 **飞书 `/model select` 卡片兼容修复与 Connector 升级后自动重启**

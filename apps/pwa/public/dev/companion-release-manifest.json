@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "she-companion",
-  "version": "0.8.42-dev.3",
+  "version": "0.8.43-dev.1",
   "channel": "dev",
   "buildId": 20261220140013,
   "commit": "1ef0a90b3ff902ee6c36a7dc068124a039783900",
@@ -15,9 +15,9 @@
     "windows": "apps/companion/server.mjs"
   },
   "bundle": {
-    "file": "she-companion-0.8.42-dev.3.tar.gz",
-    "url": "https://pancong0711.github.io/she/dev/she-companion-0.8.42-dev.3.tar.gz",
-    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/dev/she-companion-0.8.42-dev.3.tar.gz",
+    "file": "she-companion-0.8.43-dev.1.tar.gz",
+    "url": "https://pancong0711.github.io/she/dev/she-companion-0.8.43-dev.1.tar.gz",
+    "fallbackUrl": "https://github.com/pancong0711/she/releases/download/dev/she-companion-0.8.43-dev.1.tar.gz",
     "bytes": 1929943,
     "sha256": "d56777c99ff1270111d676b031e677b71e8e75cad0cec5eccb726842ded233e6"
   },
