@@ -1,3 +1,21 @@
+## 0.8.49-dev.1 (2026-12-21)
+
+**修复 MCode 在第三方 OpenAI 兼容模型代理下的请求兼容参数**
+
+### Fixed
+
+- 修复 MCode sandbox 经 SHE model-proxy 调用第三方 OpenAI-compatible 网关（例如阿里云 DashScope compatible-mode）时返回 HTTP 400 的问题：
+  - MCode 只能看到 sandbox 内的 model-proxy URL，无法按真实上游域名推断兼容差异，因此会发送 `store: false`、`max_completion_tokens`、developer role 和工具 schema `strict: false` 等字段；
+  - broker writer 输入增加 `upstreamBaseUrl`，并在 sandbox 创建、egress→model-proxy 转换和 model-proxy Route 重新分配时传入真实上游 Base URL；
+  - `model-proxy-writers/mcode.ts` 对第三方 OpenAI-compatible 上游的每个托管模型写入 MCode 0.8.8 支持的 `compat`（`supportsStore: false`、`supportsDeveloperRole: false`、`supportsReasoningEffort: false`、`supportsStrictMode: false`、`maxTokensField: max_tokens`）；
+  - 第一方 `api.openai.com` / Azure OpenAI 上游不写该 `compat`，保持 MCode 默认行为。
+
+### Compatibility
+
+- 不修改 `@she/protocol` / `@she/client`、SQLite schema、model-proxy 持久化格式与 capability/token 协议；
+- 已存在的 MCode sandbox 不会自动重写 `~/.minimax/config.yaml`；升级后需要重建 sandbox，或在 Model Access 中重新保存/分配 Route 触发 writer 重写；
+- 本版同时更新 companion `0.8.49-dev.1` 与 core `0.4.46-dev.1`。
+
 ## 0.8.48-dev.1 (2026-12-20)
 
 **修复删除入口 Agent 后的会话恢复，并修复 Sandbox Kimi Code 模型目录**
