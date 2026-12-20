@@ -1,3 +1,30 @@
+## 0.8.47-dev.1 (2026-12-20)
+
+**修复 Connector 入站附件链路并增加 Agent Mailbox 查看命令**
+
+### Added
+
+- SHE 新增入站附件接收链路：`POST /v1/attachments` 接收 connector 上传的原始字节，`AttachmentStore` 以 0700/0600 权限保存到 `$SHE_HOME/state/attachments/`，默认单文件上限 10 MiB（`SHE_ATTACHMENT_MAX_BYTES` 可调）；
+- `@she/client` 新增 `uploadAttachment({ fileName, mediaType, bytes })`，返回服务端签发的 `AttachmentRef`；
+- `SubmitTaskRequest`、`Task`、`GatewayTaskSnapshot`、`CommunicationMessageView` 支持附件引用；`TaskSubmissionService` 将附件写入任务和 `task.assignment` 通信；
+- `TaskRunner` 在 prompt 前物化附件：sandbox Agent 通过 broker 写入只读 `/inbox/attachments/<taskId>/<file>`，host workspace Agent 写入 `.she/attachments/<taskId>/<file>`，并将 Agent 可见路径注入 `[SHE task attachments]` prompt 块和 `agent.prompt.attachments`；
+- Broker 新增 `POST /v1/sandboxes/:name/inbox-files`，只接受控制面传入的受控附件字节、校验 SHA-256 并拒绝路径逃逸；
+- `team_delegate_task` 自动继承父任务附件并在 Worker 沙箱重新物化；任务重试保留附件；
+- Gateway 新增 owner-only Mailbox 查看命令：`/mailbox [inbox|sent|all] [limit]`、`/mailbox show <message-id>`；`/connect` 选中 Coordinator 或 Worker 后可查看该 Agent 的持久信箱、任务汇报、协作消息和附件引用。
+
+### Fixed
+
+- 修复 connector 文件消息只把 `<file key="...">` / `![image](...)` 等平台占位符当作文本传给 Agent、文件字节既未进入 SHE 也未进入任何沙箱的问题；
+- 旧 connector 未上传附件字节时，SHE 现在明确拒绝并提示升级，不再让 Agent 反复检查沙箱或寻找不存在的下载通道；
+- 补齐 communication repository 的 `senderAgentId` 过滤，支持 mailbox 发件箱与收发件查询。
+
+### Compatibility
+
+- SQLite schema 与既有 `tasks.attachments_json` / `communication_messages.attachment_refs_json` 字段兼容，无破坏性迁移；
+- 不修改既有任务、Agent、Connector 路由与 model-proxy 契约；新增附件上传端点仅对已授权 connector token 与本地 owner 开放；
+- connector `0.27.3` 仍可正常收发文本，但入站文件需要 connector 升级到会下载平台 resource 并调用 `/v1/attachments` 的版本后才能端到端送达；
+- 本版同时更新 companion `0.8.47-dev.1` 与 core `0.4.44-dev.1`。
+
 ## 0.8.46-dev.1 (2026-12-20)
 
 **补齐更新状态诊断、manifest 缓存失效与 broker 残留进程回收**
