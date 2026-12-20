@@ -217,10 +217,15 @@ defineProps<{
         子命令。更新在 companion 后台任务中执行，使用 SHA-256 校验与现有回滚路径；普通 user 无权触发。
       </p>
       <p>
-        Gateway 帮助已按分类折叠：<code>/help</code> 只列出分类，<code>/help models</code> 等展开具体命令；
-        飞书需使用 <code>/she help</code> 前缀。模型切换也统一为直接形式：<code>/model &lt;provider/model&gt;</code>
+        Gateway 帮助已分级：<code>/help</code> 按分类显示一级命令，<code>/help models</code> 等展开该分类的完整参数与说明；
+        飞书需使用 <code>/she help</code> 前缀。模型切换支持直接命令：<code>/model &lt;provider/model&gt;</code>
         切换当前 Agent；Owner 使用 <code>/model &lt;agent-id&gt; &lt;provider/model&gt;</code> 设置 Team Agent
         默认模型；<code>/model list</code> 查看 Team Agent 当前模型。
+      </p>
+      <p>
+        为避免输入长 Agent ID，飞书可使用 <code>/she model select</code>，或点击 <code>/she model</code> 卡片上的
+        “选择 Team Agent 模型”按钮，通过表单下拉依次选择 Agent 和模型。当前钉钉 connector 是纯文本适配，
+        不支持表单/卡片点击；如需钉钉勾选交互，需要 <code>feishu4dsh</code> 侧增加钉钉交互卡片支持并发布新 connector。
       </p>
 
       <h2>Sandbox 模型</h2>

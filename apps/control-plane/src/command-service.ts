@@ -1,9 +1,12 @@
 /** Default SHE command semantics exposed through gateway.v1. */
 
+import { randomUUID } from 'node:crypto'
 import type { Clock, EventStore, Task, TaskRepository } from '@she/core'
 import type {
   CardBlock,
   CardRenderIntent,
+  FormField,
+  FormRenderIntent,
   GatewayCommandInvocation,
   GatewayCommandResult,
   GatewayInteractionResponse,
@@ -280,7 +283,63 @@ const HELP_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   help: 'general',
 }
 
+interface PendingModelInteraction {
+  readonly kind: 'pick-agent' | 'pick-model' | 'set-model'
+  readonly connectorId?: string
+  readonly actorId: string
+  readonly agentId?: string
+  readonly expiresAt: number
+}
+
+interface ConnectorMetaView {
+  readonly connectorId?: string
+  readonly channel?: string
+  readonly capabilities: readonly string[]
+}
+
+function connectorMetaOf(event: {
+  readonly connectorId?: string
+  readonly extensions?: Readonly<Record<string, unknown>>
+}): ConnectorMetaView {
+  const raw = event.extensions?.connector
+  const record = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+    ? raw as Record<string, unknown>
+    : undefined
+  const direct = typeof event.connectorId === 'string' ? event.connectorId.trim() : ''
+  const nested = typeof record?.connectorId === 'string' ? record.connectorId.trim() : ''
+  const connectorId = direct !== '' ? direct : nested !== '' ? nested : undefined
+  const channel = typeof record?.channel === 'string' && record.channel.trim() !== ''
+    ? record.channel.trim()
+    : undefined
+  const capabilities = Array.isArray(record?.capabilities)
+    ? record.capabilities.filter((value): value is string => typeof value === 'string')
+    : []
+  return {
+    ...(connectorId === undefined ? {} : { connectorId }),
+    ...(channel === undefined ? {} : { channel }),
+    capabilities,
+  }
+}
+
+function interactionString(
+  values: Readonly<Record<string, import('@she/protocol').InteractionValue>>,
+  key: string,
+): string | undefined {
+  const raw = values[key]
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    return trimmed === '' ? undefined : trimmed
+  }
+  if (Array.isArray(raw)) {
+    const first = raw.find((item): item is string => typeof item === 'string' && item.trim() !== '')
+    return first?.trim()
+  }
+  return undefined
+}
+
 export class SheCommandService implements ControlPlaneHandlers {
+  private readonly pendingModelInteractions = new Map<string, PendingModelInteraction>()
+
   constructor(private readonly deps: SheCommandServiceDeps) {}
 
   async command(command: GatewayCommandInvocation): Promise<GatewayCommandResult> {
@@ -392,6 +451,8 @@ export class SheCommandService implements ControlPlaneHandlers {
   }
 
   async interaction(input: GatewayInteractionResponse): Promise<GatewayInteractionResult> {
+    const modelResult = await this.handleModelInteraction(input)
+    if (modelResult !== undefined) return modelResult
     return {
       accepted: true,
       interactionId: input.interactionId,
@@ -435,12 +496,12 @@ export class SheCommandService implements ControlPlaneHandlers {
 
     if (normalized === '') {
       const blocks: CardBlock[] = [
-        { type: 'text', text: '按功能分组的 SHE 命令。发送 `/help <分类>` 查看该分类下的具体命令。', format: 'markdown' },
+        { type: 'text', text: 'SHE 一级命令总览。发送 `/help <分类>` 查看该分类下的命令、参数和说明；`/help all` 展开全部。', format: 'markdown' },
       ]
       for (const section of HELP_SECTIONS) {
         blocks.push({
           type: 'text',
-          text: `**${section.title}** · \`${section.id}\` — ${section.summary}`,
+          text: `**${section.title}** · \`${section.id}\` — ${section.topLevelCommands.map(command => `\`${command}\``).join(' ')}`,
           format: 'markdown',
         })
       }
@@ -914,6 +975,9 @@ export class SheCommandService implements ControlPlaneHandlers {
 
   private async model(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
     const trimmed = body.trim()
+    if (trimmed === 'select' || trimmed === 'pick') {
+      return await this.startModelPicker(command)
+    }
     // Legacy aliases remain supported, but the primary UX is now
     // `/model <agent-id> <provider/model>` for owner-side Team Agent model setup.
     if (trimmed === 'agent' || trimmed === 'list' || trimmed === 'agents') {
@@ -945,11 +1009,24 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     if (body === '') {
       const current = catalog.current === undefined ? '未设置' : `${catalog.current.providerId}/${catalog.current.modelId}${catalog.current.effort === undefined ? '' : ` · effort ${catalog.current.effort}`}`
+      const meta = connectorMetaOf(command)
+      const canPickTeamModel = meta.capabilities.includes('form.outbound')
+      let pickAction: { readonly id: string; readonly label: string; readonly value: string } | undefined
+      if (canPickTeamModel) {
+        const token = `model-pick:${randomUUID()}`
+        this.rememberModelInteraction(token, {
+          kind: 'pick-agent',
+          ...(meta.connectorId === undefined ? {} : { connectorId: meta.connectorId }),
+          actorId: command.actor.id,
+        })
+        pickAction = { id: 'pick-agent', label: '选择 Team Agent 模型', value: token }
+      }
       const card: CardRenderIntent = {
         kind: 'card',
         renderId,
         sequence: 1,
         title: 'SHE model',
+        ...(pickAction === undefined ? {} : { actions: [pickAction] }),
         blocks: [
           { type: 'fields', fields: [
             { label: 'Current', value: current },
@@ -960,9 +1037,9 @@ export class SheCommandService implements ControlPlaneHandlers {
             : [{ type: 'list' as const, items: catalog.models.slice(0, 80).map(model => ({
                 id: `${model.providerId}/${model.modelId}`,
                 primary: `${model.providerId}/${model.modelId}${model.name === undefined ? '' : ` · ${model.name}`}`,
-                ...((model.efforts ?? model.variants).length === 0
+                ...((model.efforts ?? model.variants ?? []).length === 0
                   ? {}
-                  : { secondary: `effort: ${(model.efforts ?? model.variants).join(' / ')}` }),
+                  : { secondary: `effort: ${(model.efforts ?? model.variants ?? []).join(' / ')}` }),
               })) }]),
         ],
       }
@@ -987,7 +1064,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     const separator = body.indexOf('/')
     if (separator <= 0 || separator === body.length - 1) {
-      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model`、`/model <provider/model>`、`/model <agent-id>`、`/model <agent-id> <provider/model>`、`/model list` 或 `/model effort <level>`。')] } }
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model`、`/model <provider/model>`、`/model <agent-id>`、`/model <agent-id> <provider/model>`、`/model list`、`/model select` 或 `/model effort <level>`。')] } }
     }
     const providerId = body.slice(0, separator).trim()
     const modelId = body.slice(separator + 1).trim()
@@ -1058,6 +1135,257 @@ export class SheCommandService implements ControlPlaneHandlers {
       accepted: true,
       requestId: command.requestId,
       commandResult: { renderIntents: [textRender(renderId, `Agent ${agentId} 默认模型已设置为 ${providerId}/${modelId}；新 session 生效。`)] },
+    }
+  }
+
+  private pruneModelInteractions(): void {
+    const now = this.deps.clock.now()
+    for (const [key, pending] of this.pendingModelInteractions) {
+      if (pending.expiresAt <= now) this.pendingModelInteractions.delete(key)
+    }
+  }
+
+  private rememberModelInteraction(
+    key: string,
+    input: { readonly kind: PendingModelInteraction['kind']; readonly connectorId?: string; readonly actorId: string; readonly agentId?: string },
+  ): void {
+    this.pruneModelInteractions()
+    this.pendingModelInteractions.set(key, {
+      ...input,
+      expiresAt: this.deps.clock.now() + 10 * 60_000,
+    })
+    while (this.pendingModelInteractions.size > 512) {
+      const oldest = this.pendingModelInteractions.keys().next()
+      if (oldest.done === true) break
+      this.pendingModelInteractions.delete(oldest.value)
+    }
+  }
+
+  private consumeModelInteraction(key: string, actorId: string): PendingModelInteraction | undefined {
+    this.pruneModelInteractions()
+    const pending = this.pendingModelInteractions.get(key)
+    if (pending === undefined || pending.actorId !== actorId) return undefined
+    this.pendingModelInteractions.delete(key)
+    return pending
+  }
+
+  private commandFromInteraction(
+    input: GatewayInteractionResponse,
+    connectorId: string | undefined,
+  ): GatewayCommandInvocation {
+    return {
+      kind: 'command',
+      requestId: input.requestId,
+      actor: input.actor,
+      conversation: input.conversation,
+      rawCommand: '/model',
+      ...(connectorId === undefined ? {} : { connectorId }),
+      ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+      ...(input.extensions === undefined ? {} : { extensions: input.extensions }),
+    }
+  }
+
+  private async buildAgentPickerForm(
+    command: GatewayCommandInvocation,
+    interactionId: string,
+  ): Promise<FormRenderIntent | string> {
+    if (this.deps.resolveTeamAgentGroups === undefined) {
+      return 'TeamGroup Agent 列表不可用；请使用 `/model <agent-id> <provider/model>`。'
+    }
+    const groups = await this.deps.resolveTeamAgentGroups(command)
+    const seen = new Set<string>()
+    const members = (groups ?? [])
+      .flatMap(group => group.members)
+      .filter(member => member.enabled && !seen.has(member.agentId) && Boolean(seen.add(member.agentId)))
+    if (members.length === 0) {
+      return '当前 Connector 没有可选择的 enabled TeamGroup Agent。'
+    }
+    const fields: FormField[] = [{
+      type: 'select',
+      id: 'agent',
+      label: 'Agent',
+      required: true,
+      options: members.map(member => ({
+        value: member.agentId,
+        label: `${member.displayName} · ${member.role ?? 'agent'}`,
+        description: member.model === undefined
+          ? member.agentId
+          : `当前 ${member.model.providerId}/${member.model.modelId} · ${member.agentId}`,
+      })),
+    }]
+    return {
+      kind: 'form',
+      renderId: interactionId,
+      sequence: 1,
+      interactionId,
+      title: '选择 Team Agent',
+      description: '选择要设置默认模型的 Agent，下一步选择模型。',
+      fields,
+      submitLabel: '下一步：选择模型',
+    }
+  }
+
+  private async startModelPicker(command: GatewayCommandInvocation): Promise<GatewayCommandResult> {
+    const meta = connectorMetaOf(command)
+    if (!meta.capabilities.includes('form.outbound')) {
+      const groups = this.deps.resolveTeamAgentGroups === undefined
+        ? undefined
+        : await this.deps.resolveTeamAgentGroups(command).catch(() => [])
+      const members = [...new Map((groups ?? []).flatMap(group => group.members).filter(member => member.enabled).map(member => [member.agentId, member])).values()]
+      const listing = members.length === 0
+        ? ''
+        : `\n可选 Agent：\n${members.map((member, index) => `${String(index + 1)}. ${member.displayName} · \`${member.agentId}\` · ${member.role ?? 'agent'}`).join('\n')}\n`
+      return {
+        accepted: false,
+        requestId: command.requestId,
+        commandResult: {
+          renderIntents: [textRender(`${command.requestId}:0`,
+            `当前通道不支持交互式选择器（需要 form.outbound，例如飞书）。${listing}`
+            + '请使用 `/model <agent-id> <provider/model>` 设置其他 Agent，或 `/model <provider/model>` 切换当前 Agent。')],
+        },
+      }
+    }
+    const interactionId = `model-agent:${randomUUID()}`
+    const form = await this.buildAgentPickerForm(command, interactionId)
+    if (typeof form === 'string') {
+      return {
+        accepted: false,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(`${command.requestId}:0`, form)] },
+      }
+    }
+    this.rememberModelInteraction(interactionId, {
+      kind: 'pick-model',
+      ...(meta.connectorId === undefined ? {} : { connectorId: meta.connectorId }),
+      actorId: command.actor.id,
+    })
+    return {
+      accepted: true,
+      requestId: command.requestId,
+      commandResult: { renderIntents: [form] },
+    }
+  }
+
+  private interactionError(input: GatewayInteractionResponse, message: string): GatewayInteractionResult {
+    return {
+      accepted: false,
+      interactionId: input.interactionId,
+      commandResult: { renderIntents: [textRender(`${input.requestId}:0`, message)] },
+    }
+  }
+
+  private interactionText(input: GatewayInteractionResponse, message: string, accepted = true): GatewayInteractionResult {
+    return {
+      accepted,
+      interactionId: input.interactionId,
+      commandResult: { renderIntents: [textRender(`${input.requestId}:0`, message)] },
+    }
+  }
+
+  private async handleModelInteraction(input: GatewayInteractionResponse): Promise<GatewayInteractionResult | undefined> {
+    const actionValue = interactionString(input.values, 'value')
+    const key = actionValue !== undefined && actionValue.startsWith('model-pick:') ? actionValue : input.interactionId
+    const modelKey = key.startsWith('model-pick:') || key.startsWith('model-agent:') || key.startsWith('model-model:')
+    if (!modelKey && !this.pendingModelInteractions.has(key)) return undefined
+    const pending = this.consumeModelInteraction(key, input.actor.id)
+    if (pending === undefined) {
+      return this.interactionError(input, '模型选择已过期或不属于当前用户，请重新发送 `/model select`。')
+    }
+    const commandLike = this.commandFromInteraction(input, pending.connectorId)
+    try {
+      if (pending.kind === 'pick-agent') {
+        const interactionId = `model-agent:${randomUUID()}`
+        const form = await this.buildAgentPickerForm(commandLike, interactionId)
+        if (typeof form === 'string') return this.interactionError(input, form)
+        this.rememberModelInteraction(interactionId, {
+          kind: 'pick-model',
+          ...(pending.connectorId === undefined ? {} : { connectorId: pending.connectorId }),
+          actorId: input.actor.id,
+        })
+        return {
+          accepted: true,
+          interactionId: input.interactionId,
+          commandResult: { renderIntents: [form] },
+        }
+      }
+
+      if (this.deps.resolveAgentModelCatalog === undefined || this.deps.selectAgentModel === undefined) {
+        return this.interactionError(input, '跨 Agent 模型控制尚未配置。')
+      }
+
+      if (pending.kind === 'pick-model') {
+        const agentId = interactionString(input.values, 'agent')
+        if (agentId === undefined) return this.interactionError(input, '没有选择 Agent，请重新发送 `/model select`。')
+        const catalog = await this.deps.resolveAgentModelCatalog(commandLike, agentId)
+        if (catalog === undefined) return this.interactionError(input, `Agent 模型目录不可用：${agentId}`)
+        if (catalog.models.length === 0) return this.interactionError(input, `Agent ${agentId} 没有可用模型；请先在 Model Access 配置 Provider Route。`)
+        const current = catalog.current === undefined
+          ? '未配置'
+          : `${catalog.current.providerId}/${catalog.current.modelId}`
+        const interactionId = `model-model:${randomUUID()}`
+        const form: FormRenderIntent = {
+          kind: 'form',
+          renderId: interactionId,
+          sequence: 1,
+          interactionId,
+          title: `选择默认模型 · ${agentId}`,
+          description: `当前默认模型：${current}。提交后对该 Agent 的新 session 生效。`,
+          fields: [{
+            type: 'select',
+            id: 'model',
+            label: '模型',
+            required: true,
+            options: catalog.models.slice(0, 80).map(model => ({
+              value: `${model.providerId}/${model.modelId}`,
+              label: `${model.providerId}/${model.modelId}${model.name === undefined ? '' : ` · ${model.name}`}`,
+              ...(catalog.current !== undefined
+                && catalog.current.providerId === model.providerId
+                && catalog.current.modelId === model.modelId
+                ? { description: '当前默认' }
+                : {}),
+            })),
+          }],
+          submitLabel: '设置默认模型',
+        }
+        this.rememberModelInteraction(interactionId, {
+          kind: 'set-model',
+          ...(pending.connectorId === undefined ? {} : { connectorId: pending.connectorId }),
+          actorId: input.actor.id,
+          agentId,
+        })
+        return {
+          accepted: true,
+          interactionId: input.interactionId,
+          commandResult: { renderIntents: [form] },
+        }
+      }
+
+      const agentId = pending.agentId
+      if (agentId === undefined) return this.interactionError(input, '模型选择上下文缺失，请重新发送 `/model select`。')
+      const selectedValue = interactionString(input.values, 'model')
+      if (selectedValue === undefined) return this.interactionError(input, '没有选择模型，请重新发送 `/model select`。')
+      const separator = selectedValue.indexOf('/')
+      if (separator <= 0 || separator === selectedValue.length - 1) {
+        return this.interactionError(input, `模型值无效：${selectedValue}`)
+      }
+      const providerId = selectedValue.slice(0, separator).trim()
+      const modelId = selectedValue.slice(separator + 1).trim()
+      const catalog = await this.deps.resolveAgentModelCatalog(commandLike, agentId)
+      if (catalog === undefined) return this.interactionError(input, `Agent 模型目录不可用：${agentId}`)
+      const option = catalog.models.find(model => model.providerId === providerId && model.modelId === modelId)
+      if (option === undefined) return this.interactionError(input, `模型不可用或未启用：${selectedValue}`)
+      const selected = await this.deps.selectAgentModel(commandLike, agentId, {
+        ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
+        providerId: option.providerId,
+        modelId: option.modelId,
+      })
+      if (selected === undefined) return this.interactionError(input, 'Agent 模型切换失败或当前用户无权限。')
+      return this.interactionText(
+        input,
+        `Agent \`${agentId}\` 默认模型已设置为 \`${providerId}/${modelId}\`；新 session 生效。`,
+      )
+    } catch (error) {
+      return this.interactionError(input, error instanceof Error ? error.message : String(error))
     }
   }
 

@@ -159,8 +159,9 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 
 帮助采用两级结构：
 
-- `/help`：只显示功能分类（tasks / agents / models / sessions / modes / routing / updates / backup / general），不展开命令；
-- `/help <分类>`：展开该分类下的命令与说明，例如 `/help models`；`/help all` 可展开全部；
+- `/help`：按功能分类显示名称和**一级命令**（例如 Tasks: `/submit` `/list` `/status` `/cancel` `/stop`；Models: `/model`），不展开完整参数；
+- `/help <分类>`：展开该分类下的命令、参数与说明，例如 `/help models`；`/help all` 可展开全部；
+- 分类包含 tasks / agents / models / sessions / modes / routing / updates / backup / general；
 - 飞书对应使用 `/she help`、`/she help models`。
 
 模型切换：
@@ -171,10 +172,19 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 /model <agent-id>                       # 查看指定 Team Agent 的模型目录
 /model <agent-id> <provider/model>      # owner 设置指定 Team Agent 的默认模型（新 session 生效）
 /model list                             # 列出 TeamGroup Agent 及当前模型
+/model select                           # 飞书表单：下拉选择 Team Agent，再下拉选择模型
 /model effort <level>                   # 设置当前模型 reasoning effort
 ```
 
 旧的 `/model agent <agent-id> [...]` 继续兼容，但帮助和推荐用法以 `/model <agent-id>` 直接形式为准。
+
+交互选择说明：
+
+- 飞书 connector 0.27.3 已声明 `form.outbound` 并回传表单提交，因此 **不需要修改 feishu4dsh** 即可支持两阶段下拉选择：
+  先选 Agent，再选模型；SHE 以短期 pending token 绑定 Connector、owner actor 和交互步骤，提交后仍经过 owner/Team 成员权限校验；
+- `/model` 状态卡片在支持表单的通道上会附带“选择 Team Agent 模型”按钮，价值与 `/model select` 相同；
+- 钉钉 connector 0.27.3 是纯文本适配，不声明 `form.outbound`/`card.outbound`，因此 `/model select` 会返回文本降级指引；
+  若要在钉钉里也使用勾选/交互卡片，需要 `feishu4dsh` 侧增加钉钉交互卡片渲染与回调，再发布新的已验证 connector 版本。
 `/status` 不是 SHE 的聊天命令，在平台里发 `/status` 返回 unknown command 是正常现象。
 Connector 的 `/status` 是本地 HTTP endpoint，由 PWA/companion 读取，例如：
 

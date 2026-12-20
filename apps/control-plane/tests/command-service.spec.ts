@@ -9,7 +9,7 @@ import {
   SystemClock,
   TaskService,
 } from '@she/control'
-import type { GatewayCommandInvocation, GatewayMessageEvent } from '@she/protocol'
+import type { GatewayCommandInvocation, GatewayInteractionResponse, GatewayMessageEvent } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
 import { SheCommandService, resolveControlPlaneConfig, type SheCommandServiceDeps } from '@she/control-plane'
 
@@ -63,10 +63,14 @@ describe('SheCommandService', () => {
     const texts = helpIntent.blocks.filter(block => block.type === 'text').map(block => block.text)
     expect(texts[0]).toContain('/help <分类>')
     expect(texts).toEqual(expect.arrayContaining([
-      '**Tasks** · `tasks` — 提交、查看、取消任务',
-      '**Agents** · `agents` — 查看 TeamGroup Agent 与切换会话入口',
-      '**Models** · `models` — 查看与切换当前 Agent 或其他 Agent 的模型',
-      '**System updates** · `updates` — 检查并更新 SHE App Shell 与 Core',
+      '**Tasks** · `tasks` — `/submit` `/list` `/status` `/cancel` `/stop`',
+      '**Agents** · `agents` — `/agent`',
+      '**Models** · `models` — `/model`',
+      '**Sessions** · `sessions` — `/session`',
+      '**Owner routing** · `routing` — `/connect`',
+      '**System updates** · `updates` — `/update`',
+      '**Team backup** · `backup` — `/backup`',
+      '**General** · `general` — `/help` `/she`',
     ]))
     expect(texts.join('\n')).not.toContain('`/submit <request>`')
     expect(texts.join('\n')).not.toContain('`/update [stable|dev]`')
@@ -82,6 +86,7 @@ describe('SheCommandService', () => {
       '`/model <provider/model>` — 切换当前 Agent/session 的模型',
       '`/model <agent-id> <provider/model>` — 设置指定 Team Agent 的默认模型（owner；新 session 生效）',
       '`/model list` — 列出 TeamGroup Agent 及其当前模型',
+      '`/model select` — 交互式选择 Team Agent 和默认模型（支持表单的通道，如飞书）',
     ]))
 
     const alias = await service.command(createCommand('/help /model'))
@@ -452,6 +457,161 @@ describe('SheCommandService', () => {
     const legacyChanged = await withModels.command(createCommand('/model agent agent-b openai/gpt-a', 'req-agent-model-set-legacy'))
     expect(legacyChanged.accepted).toBe(true)
     expect(selected.at(-1)).toEqual({ agentId: 'agent-b', providerId: 'openai', modelId: 'gpt-a' })
+  })
+
+  it('opens a two-step Feishu form picker for Team Agent model selection and applies the interaction', async () => {
+    const clock = new SystemClock()
+    const tasks = new InMemoryTaskRepository()
+    const commands = new TaskService({
+      clock,
+      ids: new SequentialIdGenerator(),
+      topics: new InMemoryTopicRepository(),
+      tasks,
+      artifacts: new InMemoryArtifactRepository(),
+      requests: new InMemoryTaskRequestStore(),
+      events: new InMemoryEventStore(),
+    })
+    const selected: Array<{ agentId: string; providerId: string; modelId: string; routeId?: string }> = []
+    const service = new SheCommandService({
+      commands,
+      tasks,
+      events: new InMemoryEventStore(),
+      clock,
+      resolveModelCatalog: async () => ({
+        current: { providerId: 'openai', modelId: 'gpt-a' },
+        models: [{ providerId: 'openai', modelId: 'gpt-a' }, { providerId: 'openai', modelId: 'gpt-b' }],
+        supportsLiveSwitch: false,
+      }),
+      resolveTeamAgentGroups: async () => ([{
+        groupId: 'team-alpha',
+        name: 'Team Alpha',
+        members: [
+          { agentId: 'agent-a', displayName: 'Agent A', role: 'coordinator', enabled: true },
+          { agentId: 'agent-b', displayName: 'Agent B', role: 'worker', enabled: true },
+          { agentId: 'agent-c', displayName: 'Disabled', role: 'worker', enabled: false },
+        ],
+      }]),
+      resolveAgentModelCatalog: async (_command, agentId) => agentId === 'agent-b'
+        ? {
+            agentId,
+            current: { providerId: 'openai', modelId: 'gpt-a' },
+            models: [
+              { providerId: 'openai', modelId: 'gpt-a' },
+              { providerId: 'openai', modelId: 'gpt-b', name: 'GPT B', routeId: 'route-b' },
+            ],
+            supportsLiveSwitch: false,
+            checkedAt: 1,
+          }
+        : undefined,
+      selectAgentModel: async (_command, agentId, model) => {
+        selected.push({
+          agentId,
+          providerId: model.providerId,
+          modelId: model.modelId,
+          ...(model.routeId === undefined ? {} : { routeId: model.routeId }),
+        })
+        return {
+          agentId,
+          current: model,
+          models: [{ providerId: model.providerId, modelId: model.modelId }],
+          supportsLiveSwitch: false,
+          checkedAt: 2,
+        }
+      },
+    })
+    const feishuCommand: GatewayCommandInvocation = {
+      ...createCommand('/she model select', 'req-model-form'),
+      connectorId: 'feishu-owner',
+      extensions: {
+        connector: {
+          connectorId: 'feishu-owner',
+          channel: 'feishu',
+          capabilities: ['text.inbound', 'card.outbound', 'form.outbound'],
+        },
+      },
+    }
+    const started = await service.command(feishuCommand)
+    expect(started.accepted).toBe(true)
+    const agentForm = started.commandResult?.renderIntents[0]
+    if (agentForm?.kind !== 'form') throw new Error('agent form expected')
+    expect(agentForm.title).toBe('选择 Team Agent')
+    expect(agentForm.fields[0]).toMatchObject({ id: 'agent', type: 'select' })
+    const agentOptions = agentForm.fields[0]?.type === 'select' ? agentForm.fields[0].options : []
+    expect(agentOptions.map(option => option.value)).toEqual(['agent-a', 'agent-b'])
+
+    const pickAgent: GatewayInteractionResponse = {
+      kind: 'interaction',
+      requestId: 'req-model-form-agent',
+      actor: feishuCommand.actor,
+      conversation: feishuCommand.conversation,
+      interactionId: agentForm.interactionId,
+      values: { agent: 'agent-b' },
+    }
+    const modelStep = await service.interaction(pickAgent)
+    expect(modelStep.accepted).toBe(true)
+    const modelForm = modelStep.commandResult?.renderIntents[0]
+    if (modelForm?.kind !== 'form') throw new Error('model form expected')
+    expect(modelForm.title).toContain('agent-b')
+    const modelOptions = modelForm.fields[0]?.type === 'select' ? modelForm.fields[0].options : []
+    expect(modelOptions.map(option => option.value)).toEqual(['openai/gpt-a', 'openai/gpt-b'])
+
+    // A different actor cannot use the owner's pending form.
+    const wrongActor = await service.interaction({
+      ...pickAgent,
+      requestId: 'req-model-form-wrong-actor',
+      actor: { id: 'other-user', kind: 'user' },
+      interactionId: modelForm.interactionId,
+      values: { model: 'openai/gpt-b' },
+    })
+    expect(wrongActor.accepted).toBe(false)
+    expect(selected).toEqual([])
+
+    const applied = await service.interaction({
+      kind: 'interaction',
+      requestId: 'req-model-form-model',
+      actor: feishuCommand.actor,
+      conversation: feishuCommand.conversation,
+      interactionId: modelForm.interactionId,
+      values: { model: 'openai/gpt-b' },
+    })
+    expect(applied.accepted).toBe(true)
+    expect(selected).toEqual([{ agentId: 'agent-b', providerId: 'openai', modelId: 'gpt-b', routeId: 'route-b' }])
+    expect(JSON.stringify(applied.commandResult)).toContain('默认模型已设置')
+
+    // The /model status card exposes a button that opens the same picker in Feishu.
+    const statusCardResult = await service.command(feishuCommand.kind === 'command'
+      ? { ...feishuCommand, rawCommand: '/she model' }
+      : createCommand('/she model', 'req-model-card'))
+    const statusCard = statusCardResult.commandResult?.renderIntents[0]
+    if (statusCard?.kind !== 'card') throw new Error('model status card expected')
+    const pickAction = statusCard.actions?.find(action => action.id === 'pick-agent')
+    expect(pickAction).toMatchObject({ id: 'pick-agent', label: '选择 Team Agent 模型' })
+    expect(String(pickAction?.value)).toMatch(/^model-pick:/)
+    const fromButton = await service.interaction({
+      kind: 'interaction',
+      requestId: 'req-model-card-click',
+      actor: feishuCommand.actor,
+      conversation: feishuCommand.conversation,
+      interactionId: 'card:req-model-card:pick-agent',
+      values: { value: String(pickAction?.value) },
+    })
+    expect(fromButton.accepted).toBe(true)
+    expect(fromButton.commandResult?.renderIntents[0]).toMatchObject({ kind: 'form', title: '选择 Team Agent' })
+
+    // Text-only channels get an actionable fallback instead of an unrenderable form.
+    const dingtalk = await service.command({
+      ...createCommand('/model select', 'req-model-select-text'),
+      connectorId: 'dingtalk-owner',
+      extensions: {
+        connector: {
+          connectorId: 'dingtalk-owner',
+          channel: 'dingtalk',
+          capabilities: ['text.inbound', 'text.outbound'],
+        },
+      },
+    })
+    expect(dingtalk.accepted).toBe(false)
+    expect(JSON.stringify(dingtalk.commandResult)).toContain('不支持交互式选择器')
   })
 
   it('lists TeamGroup agents and their models through /agent and /model agent', async () => {
