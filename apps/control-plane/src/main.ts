@@ -35,10 +35,10 @@ import {
   workTaskView,
 } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
+import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayCommandInvocation, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
-import { SheCommandService, type GatewayAgentModeView, type GatewayAgentSessionList, type GatewayAgentSessionView, type GatewayTeamAgentGroupView } from './command-service.js'
+import { SheCommandService, type GatewayAgentModeView, type GatewayAgentSessionList, type GatewayAgentSessionView, type GatewaySystemUpdateStartResult, type GatewaySystemUpdateStatus, type GatewayTeamAgentGroupView } from './command-service.js'
 import { TopicQueryService, topicBindingView, topicSessionView, topicTaskView } from './topic-query-service.js'
 import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
 import { isDshAcpAgent, normalizeDshAgentPreset, resolveNewSessionAgentPreset } from './agent-preset.js'
@@ -1322,11 +1322,61 @@ async function main(): Promise<void> {
     }
   }
 
+  const requestCompanionApi = async (method: 'GET' | 'POST', pathname: string, body?: unknown): Promise<unknown> => {
+    if (config.companionApiUrl === undefined || config.companionApiUrl === '') {
+      throw new TopicManagementError('conflict', 'companion update API is unavailable; start SHE through the installed companion/launcher')
+    }
+    let response: Response
+    try {
+      response = await fetch(`${config.companionApiUrl}${pathname}`, {
+        method,
+        headers: {
+          accept: 'application/json',
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(method === 'GET' ? {} : { 'x-she-local-action': '1' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(20_000),
+      })
+    } catch (error) {
+      throw new TopicManagementError(
+        'conflict',
+        `companion API unreachable: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    const payload = await response.json().catch(() => undefined) as
+      | { readonly ok?: unknown; readonly value?: unknown; readonly error?: { readonly message?: unknown } }
+      | undefined
+    if (!response.ok || payload?.ok !== true) {
+      const message = typeof payload?.error?.message === 'string'
+        ? payload.error.message
+        : `companion API HTTP ${String(response.status)}`
+      throw new TopicManagementError('conflict', message)
+    }
+    return payload.value
+  }
+  const systemUpdate = {
+    status: async (
+      _command: GatewayCommandInvocation,
+      input?: { readonly channel?: 'stable' | 'dev' },
+    ): Promise<GatewaySystemUpdateStatus> =>
+      await requestCompanionApi(
+        'GET',
+        `/api/updates/status${input?.channel === undefined ? '' : `?channel=${input.channel}`}`,
+      ) as GatewaySystemUpdateStatus,
+    apply: async (
+      _command: GatewayCommandInvocation,
+      input: { readonly component: 'all' | 'core' | 'app'; readonly channel?: 'stable' | 'dev' },
+    ): Promise<GatewaySystemUpdateStartResult> =>
+      await requestCompanionApi('POST', '/api/updates/apply', input) as GatewaySystemUpdateStartResult,
+  }
+
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
     events: store.events,
     clock,
+    systemUpdate,
     resolveMessageRoute: async message => {
       const bound = await resolveBoundConnectorRoute(message)
       return bound ?? secretaryRouter.resolve(message)

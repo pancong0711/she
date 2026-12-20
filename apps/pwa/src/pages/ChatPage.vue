@@ -47,6 +47,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   openSetup: []
   openAgents: []
+  openSettings: []
   openApprovals: []
   topicChanged: [topicId: string]
   sessionChanged: [sessionId: string | undefined]
@@ -169,10 +170,11 @@ async function refreshRegistry(selectAgentId?: string): Promise<void> {
     agentRegistry.value = registry
     agentRegistryError.value = ''
     const wanted = selectAgentId ?? selectedAgentId.value
+    const enabledAgents = registry.filter(agent => agent.enabled)
     const next = registry.find(agent => agent.id === wanted && agent.enabled)
       ?? registry.find(agent => agent.id === wanted)
-      ?? registry.find(agent => agent.enabled)
-      ?? registry.find(agent => agent.id === 'host:opencode-default')
+      ?? enabledAgents.find(agent => !agent.id.startsWith('host:'))
+      ?? enabledAgents[0]
     if (next !== undefined && next.id !== selectedAgentId.value) {
       selectedAgentId.value = next.id
       selectedSessionId.value = ''
@@ -832,12 +834,16 @@ onBeforeUnmount(() => eventAbortController?.abort())
         <button class="primary" @click="$emit('openSetup')">打开 Install &amp; Doctor</button>
       </div>
       <div v-else-if="!health.worker?.enabled" class="alert">
-        <strong>Worker 未启用</strong>
+        <strong>Core 任务 worker 未启用</strong>
         <p>
-          任务可以提交并排队，但不会执行。请用 OpenCode 配置启动 control plane worker：
-          <code>SHE_WORKER_ENABLED=1</code>、<code>SHE_OPENCODE_URL</code>、<code>SHE_OPENCODE_PASSWORD_FILE</code>、
-          <code>SHE_WORKSPACE_PATH</code>。
+          任务可以提交并排队，但不会执行；Team Coordinator 和 Worker 的任务都依赖这个 core 任务循环。
+          请打开 Settings → Agent Worker，勾选“启用 core 任务 worker”，再点击“保存并重启 core”。
         </p>
+        <p class="muted small-note">
+          使用 sandbox Agent / Team Coordinator 时不需要宿主 OpenCode 服务；只有 <code>host:opencode-default</code>
+          才需要配置 OpenCode URL 和凭据文件。
+        </p>
+        <button class="primary" @click="$emit('openSettings')">打开 Settings</button>
       </div>
       <div v-if="lastFailure" class="alert">
         <strong>最近一次任务执行失败</strong>

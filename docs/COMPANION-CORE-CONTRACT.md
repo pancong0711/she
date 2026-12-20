@@ -45,6 +45,8 @@ POST /api/core/stop
 POST /api/core/restart
 POST /api/core/update/check
 POST /api/core/update/apply-job (via /api/jobs kind=core-update)
+GET  /api/updates/status
+POST /api/updates/apply        # starts background she-update job (App Shell + Core)
 GET  /api/worker/config
 POST /api/worker/config
 GET  /api/agents/discover
@@ -100,6 +102,8 @@ GET  /api/agents/migrations/:id
 `/api/sandbox/preferences`：sandbox 镜像预设、Docker Hub 官方/镜像代理来源、默认网络和资源；配置写入 0600，不自动拉取镜像。
 
 control-plane `POST /v1/messages`：普通 gateway.v1 消息入口；按 conversation 建 topic/task，按 idempotencyKey 去重，返回 requestId/taskId/topicId。
+
+control-plane 通过 companion 注入的 `SHE_COMPANION_API_URL`（默认 `http://127.0.0.1:8787`）执行 owner-only `/update` 命令：先调用 `GET /api/updates/status`，再调用 `POST /api/updates/apply` 启动 `she-update` 后台 job；更新逻辑仍由 companion 的 SHA-256 校验、core 健康回滚和 launcher supervisor 重启路径负责，control plane 不直接下载或替换 bundle。
 
 `/api/companion/*`：仅在 launcher supervisor 模式下提供重启、停止、检查和安装 companion 更新；更新先校验 SHE release manifest 与 bundle SHA-256，再退出 75 交给 supervisor 重启。
 

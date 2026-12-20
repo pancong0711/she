@@ -3,7 +3,6 @@
 import type { AgentSession, AgentSessionRepository, CommunicationMessage, CommunicationRepository, EventStore, IdGenerator, Task, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
 import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
 import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse, TaskRoutingView } from '@she/protocol'
-import { HOST_OPENCODE_AGENT_ID } from './agent-runtime-manager.js'
 import { isDshAcpAgent, normalizeDshAgentPreset, resolveNewSessionAgentPreset } from './agent-preset.js'
 import type { WorkerGroupRouter } from './worker-group-router.js'
 import { topicTaskView } from './topic-query-service.js'
@@ -155,12 +154,12 @@ export class TaskSubmissionService {
     } else if (input.target !== undefined) {
       throw new TopicManagementError('invalid_request', 'invalid task worker target')
     } else {
-      requestedAgentId = input.agentId?.trim() || initialTopic?.defaultAgentId || HOST_OPENCODE_AGENT_ID
+      requestedAgentId = input.agentId?.trim() || initialTopic?.defaultAgentId || ''
+      if (requestedAgentId === '') {
+        throw new TopicManagementError('invalid_request', 'agentId is required when the topic has no defaultAgentId')
+      }
     }
-    let preflightAgent = preflightRouting?.agent ?? await this.deps.getAgent(requestedAgentId)
-    if (preflightAgent === undefined && input.agentId === undefined && input.target === undefined) {
-      preflightAgent = await this.deps.getAgent(HOST_OPENCODE_AGENT_ID)
-    }
+    const preflightAgent = preflightRouting?.agent ?? await this.deps.getAgent(requestedAgentId)
     if (preflightAgent === undefined) throw new TopicManagementError('not_found', `agent not found: ${requestedAgentId}`)
     if (!preflightAgent.enabled) {
       throw new TopicManagementError('conflict', `agent is not available: ${preflightAgent.displayName}${preflightAgent.detail === undefined ? '' : ` (${preflightAgent.detail})`}`)

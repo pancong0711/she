@@ -202,13 +202,19 @@ defineProps<{
       <h2>Agent Chat 与 Worker</h2>
       <p>
         Chat 页面通过 control plane 的任务提交 API 入队任务（与 gateway 的 <code>/she submit</code> 共享同一任务链路）。
-        要执行宿主 OpenCode 任务，需要在 Settings 启用 worker，并配置 OpenCode URL、凭据文件和工作区。
-        启用 worker 表示 core 内启动任务 claim loop；关闭时任务仍可排队但不会执行。
+        Settings → Agent Worker 中的“启用 core 任务 worker”是全局任务执行开关：关闭时所有任务
+        （包括 sandbox Agent 和 Team Coordinator）都会保持 queued，不会执行。
       </p>
       <p>
-        宿主 worker 与 OpenCode 运行在当前用户空间；带 <code>agentRuntime</code> 的 sandbox Agent
-        则可由 control plane 路由到对应 sandbox sidecar，并直接在 Chat 顶部选择。
-        验证时保存并重启 core，然后在 Chat 发送一个只读任务，观察 agent 事件、任务状态和 report artifact。
+        SHE 推荐在本机不安装 AI Agent，而是在 sandbox 内运行 Agent。带 <code>agentRuntime</code>
+        的 sandbox Agent 由 control plane 路由到对应 sandbox runtime，不需要宿主 OpenCode。
+        可选的 <code>host:opencode-default</code> 才需要配置 OpenCode URL、凭据文件和工作区。
+        core 任务 worker 默认开启。
+      </p>
+      <p>
+        Owner 可以通过已连接的飞书 / 钉钉 gateway 更新 SHE：飞书发送 <code>/she update</code>，
+        钉钉发送 <code>/update</code>；还支持 <code>status</code>、<code>core</code>、<code>app</code>
+        子命令。更新在 companion 后台任务中执行，使用 SHA-256 校验与现有回滚路径；普通 user 无权触发。
       </p>
 
       <h2>Sandbox 模型</h2>

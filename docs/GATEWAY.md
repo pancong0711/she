@@ -54,7 +54,7 @@ SHE 不再提供内置平台 gateway，也不再在 PWA 中配置单独的 adapt
 > `defaultAgentId` 必须是 Group 内 enabled 成员；旧 `agentId` 作为兼容 alias 读取。PWA 不再提供 SecretaryRoute 编辑器。
 > 详细路由规则见 `docs/CONVERSATION-ROUTING.md`。
 
-## 1.1 Connector 版本与安装策略
+### 1.1 Connector 版本与安装策略
 
 PWA 不直接在运行时解析上游 mutable tag，而是安装 SHE 已验证的固定版本：
 
@@ -77,6 +77,39 @@ PWA 不直接在运行时解析上游 mutable tag，而是安装 SHE 已验证�
 - connector tarball 缓存在 `$SHE_HOME/tools/feishu4dsh/.cache/<version>/`；
 - npm 缓存持久化在 `$SHE_HOME/tools/feishu4dsh/.npm-cache/`；
 - 多个 release 资产并行下载并逐个校验 SHA-256。
+
+### 1.2 Worker-only Gateway 与 Team Coordinator
+
+Connector 绑定不会改变 Agent 的 Team 角色：
+
+- Team Coordinator 的唯一权威仍是 `AgentGroup.coordinatorAgentId`，其余成员按 Worker 处理；
+- 普通入站消息由 Connector 的 `defaultAgentId` / ConversationEntryRoute 决定直接交给哪个 Agent；
+- 如果 DingTalk / 飞书 gateway 的 Entry Agent 是 worker-only Agent，消息会进入该 Worker，**不会自动复制给 Coordinator**；
+- 要让 Coordinator 直接回复，Owner Connector 的 Entry Agent 应选择 Team Coordinator，或在 owner 会话中执行 `/connect <coordinator-agent-id>`；
+- User Connector 绑定 Direct Worker 时，Worker 可通过 `team_escalate_to_coordinator` 上报；Coordinator 与 Worker 之间的 mailbox 投递和任务执行都依赖 core 任务 worker 已启用。
+
+如果 PWA 显示 **Core 任务 worker 未启用**，所有 Agent 的任务（包括 Coordinator）都会保持 queued，与 Team 角色或 gateway 绑定无关。
+需要在 Settings → Agent Worker 勾选“启用 core 任务 worker”并保存/重启 core；只使用 sandbox / Team Agent 时不要求宿主 OpenCode 健康。
+
+### 1.3 Gateway 更新 SHE 命令
+
+Owner 可以在已连接的飞书 / 钉钉 gateway 中触发 SHE 更新：
+
+```text
+/update [stable|dev]          # 检查并应用 App Shell + Core 可用更新
+/update status [stable|dev]   # 查看当前/可用版本
+/update core [stable|dev]     # 只更新 Core
+/update app [stable|dev]      # 只更新 App Shell
+```
+
+省略 `stable|dev` 时使用 companion 配置的 `SHE_UPDATE_CHANNEL`；显式指定时只切换本次更新检查的 release channel，不接受任意 manifest URL。
+
+- 飞书 connector 只转发 `/she ...`，因此飞书聊天中使用 `/she update`、`/she update status`、`/she update core`、`/she update app`；钉钉 connector 直接转发 `/...`，以上写法均可；
+- 只有 owner（Owner Connector 匹配 `ownerPlatformUserId`）或本机 PWA 可以执行；User Connector 的普通 user 与 agent actor 均会被拒绝；
+- control plane 通过 `SHE_COMPANION_API_URL` 调用 companion `POST /api/updates/apply`，只启动后台 `she-update` job 并立即返回，不阻塞 gateway 请求；
+- 更新顺序为先 Core（复用现有 SHA-256 校验、健康检查和失败回滚），再 App Shell（复用 supervisor 校验安装与重启）；没有更新时返回 already up to date；
+- 更新使用服务器配置的 `SHE_UPDATE_CHANNEL` / `SHE_*_MANIFEST_URL` 和 PWA 相同通道；不使用命令参数接受任意 manifest URL；
+- 更新期间 Core/companion 可能短暂重启，稍后发送 `/update status`（飞书 `/she update status`）确认最终版本。
 
 ## 2. Connector 与 Registry 的关系
 

@@ -41,6 +41,8 @@ export interface ControlPlaneConfig {
   readonly workerPollIntervalMs: number
   readonly workerLeaseTtlMs: number
   readonly workerConcurrency: number
+  /** Loopback companion HTTP API used only for owner-triggered SHE updates. */
+  readonly companionApiUrl?: string
   readonly agentDefaultConcurrency: number
   readonly schedulerEnabled: boolean
   readonly schedulerPollIntervalMs: number
@@ -135,7 +137,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     databasePath: env.SHE_DB_PATH?.trim() || join(stateHome, 'she.db'),
     tokenFile,
     serverVersion: env.SHE_VERSION?.trim() || '0.1.0',
-    workerEnabled: env.SHE_WORKER_ENABLED === '1',
+    workerEnabled: env.SHE_WORKER_ENABLED !== '0',
     opencodeUrl: env.SHE_OPENCODE_URL?.trim() || 'http://127.0.0.1:49375',
     opencodeUsername: env.SHE_OPENCODE_USERNAME?.trim() || 'opencode',
     opencodePasswordFile: env.SHE_OPENCODE_PASSWORD_FILE?.trim() || join(configHome, 'opencode', 'service.json'),
@@ -166,6 +168,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     workerPollIntervalMs: Number.isInteger(workerPollIntervalMs) && workerPollIntervalMs > 0 ? workerPollIntervalMs : 1_000,
     workerLeaseTtlMs: Number.isInteger(workerLeaseTtlMs) && workerLeaseTtlMs > 0 ? workerLeaseTtlMs : 5 * 60_000,
     workerConcurrency: Number.isInteger(workerConcurrency) && workerConcurrency > 0 && workerConcurrency <= 32 ? workerConcurrency : 2,
+    ...(env.SHE_COMPANION_API_URL?.trim() ? { companionApiUrl: env.SHE_COMPANION_API_URL.trim().replace(/\/+$/, '') } : {}),
     agentDefaultConcurrency: Number.isInteger(agentDefaultConcurrency) && agentDefaultConcurrency > 0
       ? Math.min(agentDefaultConcurrency, 64)
       : Math.min(availableParallelism(), 64),

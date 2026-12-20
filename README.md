@@ -471,6 +471,7 @@ pnpm companion
 - 飞书 SDK、dsh 宿主类型、Docker socket 都不进入核心包；
 - 先实现可独立测试的 core/control，再接 adapter 与 broker；
 - **推荐一个 sandbox 只运行一个 agent 实例**：独立 workspace、凭据和资源边界，多个 agent 通过多个 sandbox + SHE Topic/Task/AgentSession 协同，而不是共享同一容器。
+- **推荐本机不安装 AI Agent**：Agent runtime 与工具安装在 `she-sandbox` 内，使用独立 workspace、凭据和资源边界；宿主 OpenCode（`host:opencode-default`）仅保留为可选 legacy 兼容路径，不是默认、不是 preflight 必需项。
 
 ## 仓库结构
 

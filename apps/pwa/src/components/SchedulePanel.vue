@@ -251,7 +251,7 @@ watch(() => props.initialScheduleId, scheduleId => {
         </template>
         <label>Agent
           <select v-model="draft.agentId">
-            <option value="">Topic 默认 / host OpenCode</option>
+            <option value="">Topic 默认 Agent</option>
             <option v-for="agent in availableAgents" :key="agent.id" :value="agent.id">{{ agent.displayName }} ({{ agent.id }}) · {{ agent.runtime }}</option>
           </select>
         </label>

@@ -111,6 +111,13 @@ describe('companion cross-origin API', () => {
     })
     expect(allowedProxyWrite.status).toBe(503)
 
+    const blockedUpdate = await fetch(`http://127.0.0.1:${port}/api/updates/apply`, {
+      method: 'POST',
+      headers: { origin: 'https://pancong0711.github.io', 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(blockedUpdate.status).toBe(400)
+
     const operational = await fetch(`http://127.0.0.1:${port}/api/operational-health`, {
       headers: { origin: 'https://pancong0711.github.io', accept: 'application/json' },
     })

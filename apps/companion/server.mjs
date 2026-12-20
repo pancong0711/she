@@ -68,6 +68,7 @@ const childEnv = {
 }
 const host = '127.0.0.1'
 const port = Number(process.env.SHE_PWA_PORT ?? 8787)
+childEnv.SHE_COMPANION_API_URL = process.env.SHE_COMPANION_API_URL?.trim() || `http://127.0.0.1:${port}`
 const coreDbPath = process.env.SHE_DB_PATH?.trim() || join(paths.stateRoot, 'she.db')
 const coreRoot = process.env.SHE_CORE_ROOT?.trim() || paths.coreRoot
 const workerConfigPath = process.env.SHE_WORKER_CONFIG_FILE?.trim() || join(paths.configRoot, 'worker.json')
@@ -282,6 +283,7 @@ const JOB_KINDS = new Map([
   ['build-all', '构建全部'],
   ['test', '运行测试'],
   ['core-update', 'Core 更新'],
+  ['she-update', 'SHE 更新（Core + App Shell）'],
   ['agent-migrate', 'AI agent 容器化迁移'],
   ['feishu4dsh-install', '安装/更新 feishu4dsh dsh 插件'],
   ['feishu4dsh-connector-install', '安装/更新 feishu4dsh standalone connector'],
@@ -294,6 +296,7 @@ let coreChild = null
 let coreStartedAt = null
 let coreLastError = null
 let lastUpdate = null
+let latestSheUpdateJobId = null
 const coreLogs = []
 
 function jobSummary(job) {
@@ -574,25 +577,9 @@ async function runPreflight(job) {
 
   const controlProbe = await probeSocket(controlSocketPath, controlTokenFile)
   if (controlProbe.reachable) {
-    try {
-      const agent = await requestControlJson('GET', '/v1/agents', undefined)
-      add(
-        agent?.health?.ok ? 'ok' : 'warn',
-        'OpenCode agent health',
-        agent?.health?.ok ? `OpenCode ${agent.health.version ?? 'healthy'}` : (agent?.health?.detail ?? 'agent health unavailable'),
-        {
-          requirement: 'agent',
-          feature: 'agent',
-          remediation: '启动 OpenCode 服务，并在 Settings 中检查 URL、用户名、凭据文件路径和 worker 配置。',
-        },
-      )
-    } catch (error) {
-      add('warn', 'OpenCode agent health', error.message, {
-        requirement: 'agent',
-        feature: 'agent',
-        remediation: '检查 core/control-plane 与 OpenCode 服务。',
-      })
-    }
+    // Host OpenCode is optional/legacy. Agent runtime recommendations live in
+    // sandbox recipes, so do not emit a preflight warning when no local
+    // OpenCode service is installed.
     try {
       const gateway = await gatewayStatus()
       if (gateway.config.enabled) {
@@ -655,7 +642,7 @@ function defaultWorkerConfig(openCodeService) {
   const effort = process.env.SHE_AGENT_MODEL_EFFORT?.trim() || ''
   return {
     schema: 1,
-    enabled: process.env.SHE_WORKER_ENABLED === '1',
+    enabled: process.env.SHE_WORKER_ENABLED !== '0',
     opencodeUrl: process.env.SHE_OPENCODE_URL?.trim() || openCodeService?.url || 'http://127.0.0.1:49375',
     opencodeUsername: process.env.SHE_OPENCODE_USERNAME?.trim() || openCodeService?.username || 'opencode',
     opencodePasswordFile: process.env.SHE_OPENCODE_PASSWORD_FILE?.trim() || openCodeService?.credentialFile || expandHome('~/.config/opencode/service.json'),
@@ -1442,21 +1429,21 @@ async function packageCatalog() {
     },
     {
       id: 'opencode-runtime',
-      name: 'OpenCode agent runtime',
+      name: '宿主 OpenCode agent runtime（可选 / legacy）',
       kind: 'agent',
       installedVersion: opencodeResult.ok ? opencodeResult.stdout : null,
       state: opencodeResult.ok ? 'ready' : 'unknown',
       requirement: 'optional',
-      requiredFor: ['Agent Worker', 'PWA Chat 实际执行'],
+      requiredFor: ['可选：仅 host:opencode-default 使用'],
       management: 'external',
       note: opencodeResult.ok
-        ? '检测到 opencode CLI。仍需在 Settings 配置 OpenCode URL、凭据文件路径和 workspace。'
-        : '未在 PATH 中检测到 opencode CLI。若你使用远程或已有 OpenCode 服务，只需在 Settings 配置 URL；SHE 不自动安装 agent runtime。',
+        ? '检测到宿主 opencode CLI。SHE 推荐在 sandbox 内运行 Agent；只有需要 host:opencode-default 时才需在 Settings 配置宿主 OpenCode。'
+        : '未检测到宿主 opencode CLI；这是正常的推荐部署状态。SHE 的 Agent 安装在 sandbox 内，不需要本机安装 OpenCode。',
       install: install(
         'external',
-        '按 OpenCode 官方文档安装并启动服务',
-        ['# 由你本人安装/启动 OpenCode，然后在 Settings 配置：', '# SHE_OPENCODE_URL / username / password file / workspace', 'opencode --version'],
-        'OpenCode 是外部 agent runtime，凭据只保存文件路径，不保存内容。',
+        '仅在需要宿主 OpenCode 时安装（非推荐主路径）',
+        ['# 推荐：在 SHE Sandbox 中创建 Agent，不需要本机 OpenCode', '# 仅 host:opencode-default 兼容场景才安装并启动：', 'opencode --version'],
+        '宿主 OpenCode 是可选 legacy runtime；SHE 推荐在 sandbox 内安装和运行 Agent。',
         'https://opencode.ai/docs/',
       ),
     },
@@ -1660,7 +1647,7 @@ async function platformStatus() {
     supportMatrix: [
       { feature: 'PWA / Companion', linux: verified, macos: implementedUnverified, windows: implementedUnverified },
       { feature: 'Core install / update / rollback', linux: verified, macos: implementedUnverified, windows: implementedUnverified },
-      { feature: 'OpenCode worker / Chat', linux: verified, macos: implementedUnverified, windows: implementedUnverified },
+      { feature: 'Core task worker / sandbox Agent Chat', linux: verified, macos: implementedUnverified, windows: implementedUnverified },
       { feature: 'Sandbox broker / Docker', linux: verified, macos: implementedUnverified, windows: designOnly },
       { feature: 'Agent Migration host mounts', linux: implementedUnverified, macos: designOnly, windows: designOnly },
       { feature: 'Unix-socket control plane', linux: verified, macos: implementedUnverified, windows: 'unsupported' },
@@ -1847,8 +1834,8 @@ async function cleanupCoreStaging() {
   for (const entry of entries) await rm(join(staging, entry), { recursive: true, force: true }).catch(() => undefined)
 }
 
-async function executeCoreUpdate(job) {
-  const manifestUrl = validateCoreManifestInput(job.input?.manifestUrl)
+async function executeCoreUpdate(job, manifestUrlValue = job.input?.manifestUrl) {
+  const manifestUrl = validateCoreManifestInput(manifestUrlValue)
   const manifest = await readManifest(manifestUrl)
   if (manifest?.schema !== 1 || typeof manifest?.version !== 'string') throw new Error('unsupported release manifest')
   validateReleaseMetadata(manifest, 'core release manifest')
@@ -2033,6 +2020,54 @@ async function executeAgentImageBuild(job) {
   }
 }
 
+function normalizeSheUpdateChannel(value) {
+  return value === 'dev' || value === 'stable' ? value : updateChannel
+}
+
+/**
+ * Background SHE update orchestration for gateway commands.
+ * Upgrades Core first (with the existing health/rollback path), then installs
+ * an available App Shell update. The companion exits after this job returns so
+ * the stable launcher restarts it; the gateway command itself returns a job id
+ * immediately instead of blocking on downloads.
+ */
+async function executeSheUpdate(job) {
+  latestSheUpdateJobId = job.id
+  const channel = normalizeSheUpdateChannel(job.input?.channel)
+  const component = job.input?.component === 'core' || job.input?.component === 'app' ? job.input.component : 'all'
+  const status = await updatesStatus(channel)
+  appendJobEvent(job, {
+    type: 'system',
+    text: `SHE update plan (${channel}/${component}): App Shell ${status.app.current ?? 'unknown'} -> ${status.app.available ?? 'unknown'}; Core ${status.core.current ?? 'not installed'} -> ${status.core.available ?? 'unknown'}`,
+  })
+  let changed = false
+  let companionUpdated = false
+
+  if ((component === 'all' || component === 'app') && status.app.needsUpdate && !companionSupervised) {
+    throw new Error('companion is not running under the launcher supervisor; App Shell update is unavailable')
+  }
+
+  if ((component === 'all' || component === 'core') && status.core.needsUpdate) {
+    if (status.core.available === null) throw new Error(`core update check failed: ${status.core.error ?? 'unknown'}`)
+    await executeCoreUpdate(job, status.core.manifestUrl)
+    changed = true
+  }
+
+  if ((component === 'all' || component === 'app') && status.app.needsUpdate) {
+    if (status.app.available === null) throw new Error(`App Shell update check failed: ${status.app.error ?? 'unknown'}`)
+    await applyCompanionUpdate(status.app.manifestUrl)
+    companionUpdated = true
+    changed = true
+    appendJobEvent(job, {
+      type: 'system',
+      text: `App Shell ${status.app.current ?? 'unknown'} -> ${status.app.available} installed; companion will restart after this job completes`,
+    })
+  }
+
+  if (!changed) appendJobEvent(job, { type: 'system', text: `SHE is already up to date on ${channel}` })
+  return { changed, companionUpdated, channel, component }
+}
+
 async function executeJob(job) {
   job.status = 'running'
   job.startedAt = Date.now()
@@ -2078,6 +2113,10 @@ async function executeJob(job) {
     } else if (job.kind === 'core-update') {
       await executeCoreUpdate(job)
       job.exitCode = 0
+    } else if (job.kind === 'she-update') {
+      const result = await executeSheUpdate(job)
+      job.exitCode = 0
+      if (result.companionUpdated) scheduleCompanionExit(COMPANION_RESTART_EXIT_CODE, 1_000)
     } else if (job.kind === 'agent-migrate') {
       await executeAgentMigration(job)
       job.exitCode = 0
@@ -2591,10 +2630,44 @@ async function handleCompanionApi(request, response) {
   }
   if (request.method === 'GET' && url.pathname === '/api/updates/status') {
     try {
-      const channel = url.searchParams.get('channel')?.trim() === 'dev' ? 'dev' : 'stable'
-      sendJsonWithCors(request, response, 200, { ok: true, value: await updatesStatus(channel) })
+      const requested = url.searchParams.get('channel')?.trim()
+      const channel = requested === 'dev' || requested === 'stable' ? requested : updateChannel
+      const status = await updatesStatus(channel)
+      const updateJob = latestSheUpdateJobId === null ? undefined : jobs.get(latestSheUpdateJobId)
+      const lastEvent = updateJob?.events.at(-1)
+      sendJsonWithCors(request, response, 200, {
+        ok: true,
+        value: {
+          ...status,
+          ...(updateJob === undefined ? {} : {
+            job: {
+              ...jobSummary(updateJob),
+              ...(lastEvent === undefined || typeof lastEvent.text !== 'string' ? {} : { detail: lastEvent.text }),
+            },
+          }),
+        },
+      })
     } catch (error) {
       sendJsonWithCors(request, response, 500, { ok: false, error: { code: 'internal', message: error.message, retryable: false } })
+    }
+    return
+  }
+  if (request.method === 'POST' && url.pathname === '/api/updates/apply') {
+    if (request.headers['x-she-local-action'] !== '1') {
+      sendJsonWithCors(request, response, 400, { ok: false, error: { code: 'invalid_request', message: 'missing local action header', retryable: false } })
+      return
+    }
+    try {
+      const body = await readBodyJson(request)
+      const channel = normalizeSheUpdateChannel(body.channel)
+      const component = body.component === 'core' || body.component === 'app' ? body.component : 'all'
+      const job = startJob('she-update', { channel, component })
+      sendJsonWithCors(request, response, 202, {
+        ok: true,
+        value: { jobId: job.id, channel, component, status: job.status },
+      })
+    } catch (error) {
+      sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: false } })
     }
     return
   }
@@ -2611,7 +2684,7 @@ async function handleCompanionApi(request, response) {
       ok: true,
       value: {
         jobs: [...JOB_KINDS.keys()],
-        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'feishu4dsh', 'feishu4dsh-connector-install', 'feishu4dsh-connector-latest', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
+        api: ['health', 'version', 'capabilities', 'jobs', 'events', 'core-status', 'core-start-stop-restart', 'core-update-check', 'updates-apply', 'preflight', 'platform', 'packages', 'workspaces', 'credentials', 'worker-config', 'opencode-service', 'autostart', 'connectors-status', 'connectors-defaults', 'connectors-env', 'feishu4dsh', 'feishu4dsh-connector-install', 'feishu4dsh-connector-latest', 'sandbox-preferences', 'sandbox-agent-recipes', 'sandbox-agent-versions', 'agent-image-build', 'operational-health', 'companion-restart', 'companion-shutdown', 'companion-update-check', 'companion-update-apply', 'agents-discover', 'agent-migration-plan', 'agent-migration-apply', 'agent-migration-records'],
         streams: ['ndjson'],
         installs: ['job-based-allowlist'],
         privilege: { rootRequired: false, executesSudo: false, privilegedInstall: 'instructions-only' },

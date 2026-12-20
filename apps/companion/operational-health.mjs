@@ -176,8 +176,8 @@ export function buildOperationalHealth(input) {
       id: 'worker',
       label: 'Worker',
       status: 'warn',
-      detail: 'worker 未启用；任务不会被本地执行',
-      remediation: '在 Settings 启用 worker 并重启 core。',
+      detail: 'core 任务 worker 未启用；所有 Agent 任务（含 sandbox 与 Team Coordinator）都不会执行',
+      remediation: '在 Settings → Agent Worker 勾选“启用 core 任务 worker”并重启 core；sandbox Agent 不需要宿主 OpenCode。',
       target: 'setup',
     }))
   }

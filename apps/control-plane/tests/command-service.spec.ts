@@ -35,7 +35,7 @@ function createMessage(text: string, requestId = 'req-message', conversationId =
 
 function createService(
   groupBackup?: import('../src/command-service.js').GroupBackupCommandHandlers,
-  overrides: Partial<Pick<SheCommandServiceDeps, 'resolveTeamAgentGroups' | 'submitCommand' | 'agentSessions' | 'resolveCommandRoute'>> = {},
+  overrides: Partial<Pick<SheCommandServiceDeps, 'resolveTeamAgentGroups' | 'submitCommand' | 'agentSessions' | 'resolveCommandRoute' | 'systemUpdate'>> = {},
 ) {
   const clock = new SystemClock()
   const events = new InMemoryEventStore()
@@ -71,6 +71,8 @@ describe('SheCommandService', () => {
       '**Sessions**',
       '`/session` — list sessions for this conversation and Agent',
       '`/session new` — create a new session and make it active',
+      '**System updates**',
+      '`/update [stable|dev]` — check and apply available App Shell + Core updates (owner/local only)',
       '**Team backup**',
       '`/backup preview <groupId>` — preview group workspace backup scope',
       '**General**',
@@ -106,6 +108,52 @@ describe('SheCommandService', () => {
     const cancelled = await service.command(createCommand(`/she cancel ${taskId}`, 'req-cancel'))
     expect(cancelled.accepted).toBe(true)
     expect((await tasks.get(taskId))?.status).toBe('cancelled')
+  })
+
+  it('routes owner /update commands through the companion update bridge and denies users/agents', async () => {
+    const applied: Array<{ readonly component: 'all' | 'core' | 'app'; readonly channel?: 'stable' | 'dev' }> = []
+    const systemUpdate = {
+      status: async () => ({
+        channel: 'stable',
+        app: { current: '0.8.40-dev.1', available: '0.8.41-dev.1', needsUpdate: true },
+        core: { current: '0.4.37-dev.1', available: '0.4.38-dev.1', needsUpdate: true },
+      }),
+      apply: async (
+        _command: GatewayCommandInvocation,
+        input: { readonly component: 'all' | 'core' | 'app'; readonly channel?: 'stable' | 'dev' },
+      ) => {
+        applied.push({ component: input.component, ...(input.channel === undefined ? {} : { channel: input.channel }) })
+        return { jobId: 'job-she-update', channel: input.channel ?? 'stable', component: input.component }
+      },
+    }
+    const { service } = createService(undefined, { systemUpdate })
+    const status = await service.command(createCommand('/she update status'))
+    expect(status.accepted).toBe(true)
+    expect(status.commandResult?.renderIntents[0]).toMatchObject({ kind: 'text' })
+    expect(JSON.stringify(status.commandResult?.renderIntents[0])).toContain('0.8.40-dev.1')
+    const core = await service.command(createCommand('/update core'))
+    expect(core.accepted).toBe(true)
+    expect(applied).toEqual([{ component: 'core' }])
+    const dev = await service.command(createCommand('/update dev'))
+    expect(dev.accepted).toBe(true)
+    expect(applied.at(-1)).toEqual({ component: 'all', channel: 'dev' })
+    const bad = await service.command(createCommand('/update preview'))
+    expect(bad.accepted).toBe(false)
+
+    const { service: userScoped } = createService(undefined, {
+      systemUpdate,
+      resolveCommandRoute: async () => ({ access: { kind: 'user', principalId: 'ou_user', connectorId: 'user-connector', boundAgentId: 'sandbox:sbx-user:opencode' } }),
+    })
+    const forbidden = await userScoped.command(createCommand('/she update'))
+    expect(forbidden.accepted).toBe(false)
+    expect(JSON.stringify(forbidden.commandResult?.renderIntents[0])).toContain('forbidden')
+
+    const agentCommand: GatewayCommandInvocation = {
+      ...createCommand('/update'),
+      actor: { id: 'sandbox:sbx-agent:dsh', kind: 'agent' },
+    }
+    const agentDenied = await service.command(agentCommand)
+    expect(agentDenied.accepted).toBe(false)
   })
 
   it('routes gateway messages through the explicit secretary resolver and preferred submitter', async () => {

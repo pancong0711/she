@@ -580,6 +580,7 @@ onBeforeUnmount(() => {
           :initial-prompt="chatPrompt"
           @open-setup="navigateTo('setup')"
           @open-agents="navigateTo('agents')"
+          @open-settings="navigateTo('settings')"
           @open-approvals="navigateTo('approvals')"
           @topic-changed="handleChatTopicChanged"
           @session-changed="handleChatSessionChanged"

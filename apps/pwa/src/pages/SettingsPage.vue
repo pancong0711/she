@@ -625,22 +625,24 @@ onMounted(() => {
         </p>
 
         <div class="worker-settings">
-          <h2>Agent Worker / OpenCode</h2>
+          <h2>Agent Worker（core 任务执行循环）</h2>
           <p class="muted">
-            worker 是 core 内的任务执行循环，不是 sandbox。启用 worker 表示 core 会从队列 claim 任务，
-            然后调用这里配置的外部 OpenCode HTTP 服务；任务实际使用的 workspace 是下面的 Workspace path。
-            sandbox 与 worker 目前还没有自动绑定。这里只保存 OpenCode 凭据文件路径，不保存密码内容；修改后需要重启 core。
+            worker 是 core 内的任务执行循环：从 Topic 队列 claim 任务，再按任务选择的 Agent 执行。
+            sandbox Agent（包括 Team Coordinator / Worker）使用各自的 sandbox runtime；只有
+            <code>host:opencode-default</code> 才调用这里配置的宿主 OpenCode HTTP 服务。
+            这里只保存 OpenCode 凭据文件路径，不保存密码内容；修改后需要重启 core。
           </p>
           <div class="container-setting-explain">
-            <p><b>启用 worker 意味着什么</b>：关闭时任务仍可提交并排队，但不会执行；启用后 core 启动 worker loop，按 poll interval 拉取 queued 任务。</p>
-            <p><b>不在 sandbox 里</b>：当前 worker 和 OpenCode 服务都运行在宿主用户空间。Sandbox 页面创建的是独立执行环境，暂未成为 worker 的 runtime。</p>
+            <p><b>启用 core 任务 worker 意味着什么</b>：该开关默认开启；关闭时所有任务（包括 sandbox Agent 和 Team Coordinator）都会保持 queued，不会执行；开启后 core 启动 worker loop，按 poll interval 拉取 queued 任务。</p>
+            <p><b>sandbox 与宿主 OpenCode 的边界</b>：SHE 推荐在本机不安装 AI Agent，而是在 sandbox 内运行 Agent。sandbox Agent 使用自己的容器内 runtime 与模型配置，不需要宿主 OpenCode；宿主 OpenCode 只用于可选的 <code>host:opencode-default</code> 兼容路径。</p>
             <p><b>快速验证</b>：保存并重启 core 后，打开 Chat 发一个只读验证任务（例如输出 cwd 和 `worker-ok`），观察 agent 事件与最终 report。</p>
             <p><b>状态</b>：当前 worker {{ health?.worker?.enabled ? health.worker.state : 'disabled' }}<span v-if="health?.worker?.lastError">；last error: {{ health.worker.lastError }}</span></p>
           </div>
-          <div v-if="workerConfigResponse?.detectedOpenCode" class="opencode-detection">
+          <details v-if="workerConfigResponse?.detectedOpenCode" class="opencode-detection">
+            <summary>可选：宿主 OpenCode 服务（{{ workerConfigResponse.detectedOpenCode.detected ? '已检测到' : '未检测到；sandbox Agent 不需要' }}）</summary>
             <div class="section-head">
               <div>
-                <h3>检测到的本机 OpenCode 服务</h3>
+                <h3>宿主 OpenCode 服务</h3>
                 <p class="muted small-note">
                   读取 OpenCode `--service` 写出的 state 文件；只显示 URL、路径和 health，不显示密码。
                 </p>
@@ -676,25 +678,36 @@ onMounted(() => {
             </div>
             <p class="muted small-note">检测时间：{{ relativeTime(workerConfigResponse.detectedOpenCode.checkedAt) }}；检测到 {{ workerConfigResponse.detectedOpenCode.models.length }} 个模型。</p>
             <p class="muted small-note">
-              如果这里显示 `49374`，而当前配置仍是 `49375`，任务会送到错误端口或错误认证。
+              如果这里显示 `49374`，而当前配置仍是 `49375`，宿主 OpenCode 任务会送到错误端口或错误认证。
               使用检测值后点击“保存并重启 core”。
             </p>
-          </div>
+          </details>
           <p v-if="workerConfigError" class="error-text">{{ workerConfigError }}</p>
           <p v-if="workerConfigMessage" class="success-text">{{ workerConfigMessage }}</p>
           <p v-if="workerConfigDirty" class="warn-text">有未保存的 worker 配置；页面自动刷新不会覆盖正在编辑的内容。</p>
-          <div v-if="workerConfig" class="settings-grid" @input="markWorkerDirty" @change="markWorkerDirty">
-            <label class="check-row"><input v-model="workerConfig.enabled" type="checkbox" /> 启用 worker</label>
-            <label>OpenCode URL<input v-model="workerConfig.opencodeUrl" placeholder="http://127.0.0.1:49375" /></label>
-            <label>OpenCode username<input v-model="workerConfig.opencodeUsername" /></label>
-            <label>Password file（只保存路径）<input v-model="workerConfig.opencodePasswordFile" placeholder="/home/user/.config/opencode/service.json" /></label>
-            <label>Workspace path<input v-model="workerConfig.workspacePath" placeholder="/home/user/projects/my-workspace" /></label>
-            <label>Model provider<input v-model="workerConfig.model!.providerId" placeholder="opencode-go" /></label>
-            <label>Model ID<input v-model="workerConfig.model!.modelId" placeholder="deepseek-v4.1-flash" /></label>
-            <label>Thinking effort<input v-model="workerConfig.model!.variant" placeholder="high（可选）" /></label>
-            <label>Poll interval (ms)<input v-model.number="workerConfig.pollIntervalMs" type="number" min="100" /></label>
-            <label>Lease TTL (ms)<input v-model.number="workerConfig.leaseTtlMs" type="number" min="1000" /></label>
-            <label>Worker concurrency<input v-model.number="workerConfig.concurrency" type="number" min="1" max="32" /></label>
+          <div v-if="workerConfig" @input="markWorkerDirty" @change="markWorkerDirty">
+            <div class="settings-grid">
+              <label class="check-row"><input v-model="workerConfig.enabled" type="checkbox" /> 启用 core 任务 worker（默认开启）</label>
+              <label>Workspace path<input v-model="workerConfig.workspacePath" placeholder="/home/user/projects/my-workspace" /></label>
+              <label>Poll interval (ms)<input v-model.number="workerConfig.pollIntervalMs" type="number" min="100" /></label>
+              <label>Lease TTL (ms)<input v-model.number="workerConfig.leaseTtlMs" type="number" min="1000" /></label>
+              <label>Worker concurrency<input v-model.number="workerConfig.concurrency" type="number" min="1" max="32" /></label>
+            </div>
+            <details class="opencode-detection">
+              <summary>可选：宿主 OpenCode 配置（仅 <code>host:opencode-default</code> 使用）</summary>
+              <p class="muted small-note">
+                SHE 推荐在 sandbox 内运行 Agent；只有在使用旧的宿主 OpenCode Agent 时才需要填写以下字段。
+                凭据只保存路径，不保存密码内容。
+              </p>
+              <div class="settings-grid">
+                <label>OpenCode URL<input v-model="workerConfig.opencodeUrl" placeholder="http://127.0.0.1:49375" /></label>
+                <label>OpenCode username<input v-model="workerConfig.opencodeUsername" /></label>
+                <label>Password file（只保存路径）<input v-model="workerConfig.opencodePasswordFile" placeholder="/home/user/.config/opencode/service.json" /></label>
+                <label>Model provider<input v-model="workerConfig.model!.providerId" placeholder="opencode-go" /></label>
+                <label>Model ID<input v-model="workerConfig.model!.modelId" placeholder="deepseek-v4.1-flash" /></label>
+                <label>Thinking effort<input v-model="workerConfig.model!.variant" placeholder="high（可选）" /></label>
+              </div>
+            </details>
           </div>
           <p class="muted small-note">concurrency 是并行 claim loop 数量；同一 AgentSession 仍被 lane 强制串行，不同 session 可按 Topic 的 per-session 策略并行。</p>
           <p v-if="workerConfigResponse?.path" class="muted small-note">config file: {{ workerConfigResponse.path }}</p>

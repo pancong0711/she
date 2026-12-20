@@ -58,8 +58,8 @@ describe('AgentRuntimeManager', () => {
     manager.setTeamToolHandler(async () => ({ ok: true }))
 
     const agents = await manager.list()
-    expect(agents.map(agent => agent.id)).toEqual([HOST_OPENCODE_AGENT_ID, 'sandbox:sbx-research:opencode'])
-    expect(agents[1]).toMatchObject({
+    expect(agents.map(agent => agent.id)).toEqual(['sandbox:sbx-research:opencode', HOST_OPENCODE_AGENT_ID])
+    expect(agents[0]).toMatchObject({
       runtime: 'sandbox', sandboxName: 'sbx-research', health: 'healthy', version: '2.4.2', endpoint,
       capabilityProfile: {
         teamToolsPolicy: 'worker', teamTools: 'readonly', canCoordinate: false, canBeEntry: true,

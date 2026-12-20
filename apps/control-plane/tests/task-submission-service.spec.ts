@@ -178,6 +178,15 @@ describe('TaskSubmissionService', () => {
   })
 
 
+  it('requires an explicit agent when the topic has no default instead of falling back to host OpenCode', async () => {
+    const { service } = harness()
+    await expect(service.submit({
+      request: 'no target',
+      conversationKey: 'pwa:no-target',
+      sessionMode: 'new',
+    })).rejects.toThrow(/agentId is required/)
+  })
+
   it('records a durable task.assignment communication for the selected agent', async () => {
     const { service, communications, events } = harness()
     const result = await service.submit({

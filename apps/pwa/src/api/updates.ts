@@ -169,7 +169,7 @@ export interface UpdatesStatus {
 }
 
 export async function loadUpdatesStatus(channel: 'stable' | 'dev' = 'stable', signal?: AbortSignal): Promise<UpdatesStatus> {
-  const query = channel === 'dev' ? '?channel=dev' : ''
+  const query = `?channel=${channel === 'dev' ? 'dev' : 'stable'}`
   const payload = await getJson<{ ok: boolean; value?: UpdatesStatus; error?: { message?: string } }>(`/api/updates/status${query}`, signal)
   if (!payload.ok || payload.value === undefined) throw new Error(payload.error?.message ?? 'update status unavailable')
   return payload.value

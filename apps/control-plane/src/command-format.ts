@@ -74,6 +74,15 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     ],
   },
   {
+    title: 'System updates',
+    commands: [
+      { usage: '/update [stable|dev]', description: 'check and apply available App Shell + Core updates (owner/local only)' },
+      { usage: '/update status [stable|dev]', description: 'show current and available App Shell / Core versions' },
+      { usage: '/update core [stable|dev]', description: 'update SHE Core only' },
+      { usage: '/update app [stable|dev]', description: 'update SHE App Shell only' },
+    ],
+  },
+  {
     title: 'Team backup',
     commands: [
       { usage: '/backup preview <groupId>', description: 'preview group workspace backup scope' },

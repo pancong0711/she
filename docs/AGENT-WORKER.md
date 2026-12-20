@@ -8,6 +8,10 @@
 > - `apps/pwa/src/App.vue`
 > - `packages/control/src/task-runner.ts`
 
+> 2026-12-20 补充：**推荐在本机不安装 AI Agent，而是在 sandbox 内安装和运行 Agent**。宿主 OpenCode（`host:opencode-default`）只保留为可选 legacy 兼容路径，不再作为默认 Agent、preflight 必需项或推荐安装步骤。
+> core 任务 worker 默认开启；它负责从 Topic 队列 claim 所有 Agent 任务，既包括 sandbox Agent（含 Team Coordinator / Worker），也包括可选的 `host:opencode-default`。
+> 只有显式设置 `SHE_WORKER_ENABLED=0`（或在 Settings 关闭）时所有任务才会保持 queued；sandbox Agent 不需要宿主 OpenCode。
+
 ## 1. 定位
 
 PWA Chat 不是独立于控制面的第二套聊天系统。它通过：
@@ -28,12 +32,11 @@ PWA Chat
 
 Install & Doctor → Settings 页面可直接编辑：
 
-- worker enabled；
-- OpenCode URL / username；
-- OpenCode password 文件路径（只保存路径，不保存密码内容）；
-- workspace path；
-- model provider/id/variant；
-- poll interval / lease TTL。
+- 启用 core 任务 worker（默认开启）；
+- workspace path、poll interval / lease TTL / concurrency；
+- 可选：宿主 OpenCode URL / username / password 文件路径（只保存路径，不保存密码内容）和 model，仅 `host:opencode-default` 使用。
+
+sandbox Agent 使用各自 sandbox 内的 runtime 与模型配置，不读取上述宿主 OpenCode 配置。
 
 保存后点击“保存并重启 core”，companion 会把配置写入：
 
@@ -45,13 +48,13 @@ Install & Doctor → Settings 页面可直接编辑：
 
 ## 3. 启用 worker（环境变量方式）
 
-默认关闭：
+core 任务 worker **默认开启**。仅在需要显式暂停全部任务执行时关闭：
 
 ```text
-SHE_WORKER_ENABLED=1
+SHE_WORKER_ENABLED=0
 ```
 
-OpenCode 配置：
+sandbox Agent 不需要宿主 OpenCode。只有可选 legacy `host:opencode-default` 需要以下配置：
 
 ```text
 SHE_OPENCODE_URL=http://127.0.0.1:49375
@@ -108,7 +111,8 @@ while not stopped:
   for each topic:
     claim next queued task
     set worker state=running and lastTaskId
-    create/resume OpenCode session
+    resolve task.agentId -> host OpenCode (optional) or sandbox Agent runtime
+    create/resume AgentSession
     stream agent events
     transition task to terminal state
     release lease
@@ -179,13 +183,14 @@ Chat
 - PWA 可编辑 worker/OpenCode/workspace 配置，但密码内容仍由用户维护在 0600 文件中；
 - agent 报告/产物还没有完整下载 UI；
 - OpenCode permission rules 不是 OS 沙箱；强隔离仍需 sandbox/broker；
-- 如果 worker 未启用，任务会保持 queued，Chat 页面会明确提示；
+- 如果 worker 被显式关闭，所有任务（包括 sandbox Agent 与 Team Coordinator）会保持 queued，Chat 页面会明确提示；
+- 宿主未安装 OpenCode 不再是 preflight warning；sandbox Agent 可独立运行；
 - worker 已启用但 OpenCode URL/凭据错误时，任务会快速进入 failed，不会静默消失；
 - 未完成 task artifact 的 PWA 展示和下载。
 
 ## 8. 验收
 
-- [x] worker 可在 `SHE_WORKER_ENABLED=1` 时启动；
+- [x] worker 默认启动，可用 `SHE_WORKER_ENABLED=0` 显式关闭；
 - [x] OpenCode adapter 能执行 task；
 - [x] task.agent_event 持久化；
 - [x] gateway event stream 输出 agent.delta；

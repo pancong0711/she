@@ -333,20 +333,24 @@ export class AgentRuntimeManager {
   }
 
   private async discover(): Promise<{ readonly agents: readonly AgentInstanceView[]; readonly sandboxDiscoveryOk: boolean }> {
+    // Host OpenCode is an optional legacy runtime. Do not advertise it as an
+    // available Agent when no healthy local service exists; sandbox Agents are
+    // the recommended runtime and come first.
     const host = await this.hostView()
-    if (this.broker === undefined) return { agents: [host], sandboxDiscoveryOk: false }
+    const optionalHost = host.enabled ? [host] : []
+    if (this.broker === undefined) return { agents: optionalHost, sandboxDiscoveryOk: false }
     let sandboxes: readonly SandboxView[]
     try {
       sandboxes = await this.broker.list()
     } catch {
-      return { agents: [host], sandboxDiscoveryOk: false }
+      return { agents: optionalHost, sandboxDiscoveryOk: false }
     }
     const sandboxAgents = await Promise.all(
       sandboxes
         .filter(sandbox => sandbox.agentRuntime !== undefined)
         .map(sandbox => this.sandboxView(sandbox)),
     )
-    return { agents: [host, ...sandboxAgents], sandboxDiscoveryOk: true }
+    return { agents: [...sandboxAgents, ...optionalHost], sandboxDiscoveryOk: true }
   }
 
   private registrationOf(view: AgentInstanceView, existing: AgentRegistration | undefined): AgentRegistration {

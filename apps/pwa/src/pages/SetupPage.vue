@@ -649,7 +649,7 @@ onMounted(refreshAll)
               <div v-if="preflight.persistenceReady === false" class="alert environment-warning">
                 <strong>后台常驻/无登录运行未完全就绪</strong>
                 <p>
-                  rootless Docker、companion、OpenCode 和 feishu4dsh 若在部署机上长期运行，应使用用户级 systemd service，并启用 linger。
+                  rootless Docker、companion 和 feishu4dsh 若在部署机上长期运行，应使用用户级 systemd service，并启用 linger。
                   仅手工运行 start.sh 或退出 SSH 后，用户服务可能停止。
                 </p>
                 <ul>

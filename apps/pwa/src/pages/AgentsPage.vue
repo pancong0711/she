@@ -409,15 +409,14 @@ watch(() => props.initialAgentId, agentId => {
       <article class="card wide">
         <div class="section-head">
           <div>
-            <p class="eyebrow">AGENT RUNTIME</p>
-            <h2>{{ runtime.displayName }} · {{ runtime.adapterId }}</h2>
-            <p class="muted">只读状态来自 control plane，不在 PWA 维护第二状态源。</p>
+            <p class="eyebrow">OPTIONAL HOST RUNTIME</p>
+            <h2>宿主 {{ runtime.displayName }} · {{ runtime.adapterId }}（可选 / legacy）</h2>
+            <p class="muted">SHE 推荐在 sandbox 内安装和运行 Agent；宿主 OpenCode 仅用于 <code>host:opencode-default</code>，只读状态来自 control plane。</p>
           </div>
-          <span :class="['pill', runtime.health.ok ? 'succeeded' : 'failed']">{{ runtime.health.ok ? 'healthy' : 'unavailable' }}</span>
+          <span :class="['pill', runtime.health.ok ? 'succeeded' : 'pill-muted']">{{ runtime.health.ok ? 'healthy' : 'optional / unavailable' }}</span>
         </div>
         <div class="health-grid">
-          <div><span>configured</span><b>{{ runtime.configured ? 'yes' : 'no' }}</b></div>
-          <div><span>worker</span><b>{{ health?.worker?.state ?? 'unknown' }} · {{ health?.worker?.enabled ? 'enabled' : 'disabled' }}</b></div>
+          <div><span>core worker</span><b>{{ health?.worker?.state ?? 'unknown' }} · {{ health?.worker?.enabled ? 'enabled' : 'disabled' }}</b></div>
           <div><span>OpenCode URL</span><b>{{ runtime.url }}</b></div>
           <div><span>username</span><b>{{ runtime.username }}</b></div>
           <div><span>credential file</span><b><code>{{ runtime.credentialFile }}</code>（仅路径，不读取内容）</b></div>
@@ -428,11 +427,17 @@ watch(() => props.initialAgentId, agentId => {
           <div v-if="health?.worker?.lastTaskId"><span>last task</span><b>{{ health.worker.lastTaskId }}</b></div>
           <div v-if="health?.worker?.lastError"><span>last error</span><b class="error-text">{{ health.worker.lastError }}</b></div>
         </div>
-        <div v-if="!runtime.configured || !runtime.health.ok" class="alert">
-          <strong>Agent runtime 尚未就绪</strong>
-          <p>{{ runtime.configured ? `OpenCode 健康检查失败：${runtime.health.detail ?? 'unavailable'}。` : 'Worker 未启用。请在 Settings 配置 OpenCode 和 worker，然后保存并重启 core。' }}</p>
+        <div v-if="!runtime.configured" class="alert">
+          <strong>Core 任务 worker 未启用</strong>
+          <p>
+            所有 Agent 任务（包括 sandbox Agent 和 Team Coordinator）都会保持 queued。
+            请在 Settings → Agent Worker 勾选“启用 core 任务 worker”并保存/重启 core。
+          </p>
           <button class="primary" @click="$emit('openSettings')">打开 Settings</button>
         </div>
+        <p v-else-if="!runtime.health.ok" class="muted small-note">
+          未检测到宿主 OpenCode。这是可选的；sandbox Agent、Team Coordinator 与 Worker 不受影响。
+        </p>
       </article>
 
       <article class="card wide">

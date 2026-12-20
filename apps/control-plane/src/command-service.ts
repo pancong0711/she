@@ -188,6 +188,8 @@ export interface SheCommandServiceDeps {
   /** Owner-only /connect target selection. */
   readonly agentRoutes?: GatewayAgentRouteCommands
   readonly groupBackup?: GroupBackupCommandHandlers
+  /** Owner/local-only companion update bridge (App Shell + Core). */
+  readonly systemUpdate?: GatewaySystemUpdateCommands
 }
 
 export interface GroupBackupCommandHandlers {
@@ -195,6 +197,46 @@ export interface GroupBackupCommandHandlers {
   start(groupId: string, input: StartGroupBackupRequest, actor: { readonly kind: 'user' | 'agent'; readonly id: string; readonly channel: 'feishu' | 'dingtalk' | 'api' | 'pwa' | 'cli' | 'agent' }): Promise<GroupBackupJobView>
   list(groupId: string): Promise<readonly GroupBackupJobView[]>
   get(groupId: string, jobId: string): Promise<GroupBackupJobView | undefined>
+}
+
+export interface GatewaySystemUpdateItem {
+  readonly current?: string | null
+  readonly available?: string | null
+  readonly needsUpdate: boolean
+  readonly error?: string
+}
+
+export interface GatewaySystemUpdateJob {
+  readonly id: string
+  readonly status: string
+  readonly exitCode?: number | null
+  readonly detail?: string
+}
+
+export interface GatewaySystemUpdateStatus {
+  readonly channel?: string
+  readonly app: GatewaySystemUpdateItem
+  readonly core: GatewaySystemUpdateItem
+  readonly job?: GatewaySystemUpdateJob
+}
+
+export interface GatewaySystemUpdateStartResult {
+  readonly jobId: string
+  readonly channel?: string
+  readonly component?: string
+  readonly status?: string
+}
+
+/** Owner/local-only update bridge to the companion App Shell process. */
+export interface GatewaySystemUpdateCommands {
+  status(
+    command: GatewayCommandInvocation,
+    input?: { readonly channel?: 'stable' | 'dev' },
+  ): Promise<GatewaySystemUpdateStatus>
+  apply(
+    command: GatewayCommandInvocation,
+    input: { readonly component: 'all' | 'core' | 'app'; readonly channel?: 'stable' | 'dev' },
+  ): Promise<GatewaySystemUpdateStartResult>
 }
 
 /**
@@ -270,6 +312,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       return this.model(command, renderId, args.slice('model'.length).trim())
     }
     if (args === 'backup' || args.startsWith('backup ')) return this.backup(command, renderId, args.slice('backup'.length).trim(), access)
+    if (args === 'update' || args.startsWith('update ')) return await this.updateCommand(command, renderId, args.slice('update'.length).trim(), access)
     if (args === 'connect') return this.ownerConnect(command, renderId, '', access)
     if (args.startsWith('connect ')) return this.ownerConnect(command, renderId, args.slice('connect '.length).trim(), access)
     return {
@@ -925,6 +968,82 @@ export class SheCommandService implements ControlPlaneHandlers {
       accepted: true,
       requestId: command.requestId,
       commandResult: { renderIntents: [textRender(renderId, `Agent ${agentId} 默认模型已设置为 ${providerId}/${modelId}；新 session 生效。`)] },
+    }
+  }
+
+  private async updateCommand(
+    command: GatewayCommandInvocation,
+    renderId: string,
+    args: string,
+    access: GatewayAccessContext | undefined,
+  ): Promise<GatewayCommandResult> {
+    if (command.actor.kind !== 'user' || access?.kind === 'user') {
+      return this.error(command.requestId, renderId, 'forbidden', '只有 owner 或本机用户可以更新 SHE。')
+    }
+    if (this.deps.systemUpdate === undefined) {
+      return this.error(command.requestId, renderId, 'conflict', '当前 control plane 未连接 companion 更新 API；请通过安装版 companion/launcher 启动 SHE。')
+    }
+    const parts = args.split(/\s+/).filter(part => part !== '')
+    const allowedActions = new Set(['', 'apply', 'all', 'status', 'check', 'core', 'app', 'companion'])
+    const usage = '/update [status | core | app] [stable | dev]'
+    let action = ''
+    let channel: 'stable' | 'dev' | undefined
+    if (parts[0] === 'stable' || parts[0] === 'dev') {
+      // `/update dev` selects the channel while still applying all components.
+      if (parts.length !== 1) return this.invalid(command.requestId, renderId, usage)
+      channel = parts[0]
+    } else {
+      action = parts[0] ?? ''
+      if (!allowedActions.has(action)) return this.invalid(command.requestId, renderId, usage)
+      if (parts.length > 2) return this.invalid(command.requestId, renderId, usage)
+      if (parts[1] !== undefined) {
+        if (parts[1] !== 'stable' && parts[1] !== 'dev') return this.invalid(command.requestId, renderId, usage)
+        channel = parts[1]
+      }
+    }
+    try {
+      if (action === 'status' || action === 'check') {
+        const status = await this.deps.systemUpdate.status(command, channel === undefined ? undefined : { channel })
+        const line = (item: GatewaySystemUpdateItem): string => {
+          if (item.error !== undefined && item.error !== '') return `检查失败：${item.error}`
+          const state = item.needsUpdate ? '有可用更新' : '已是最新'
+          return `${item.current ?? '未安装'} → ${item.available ?? '未知'}（${state}）`
+        }
+        const jobLine = status.job === undefined
+          ? undefined
+          : `最近更新任务：${status.job.id} · ${status.job.status}${status.job.exitCode === undefined || status.job.exitCode === null ? '' : ` · exit ${String(status.job.exitCode)}`}${status.job.detail === undefined ? '' : ` · ${status.job.detail}`}`
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: {
+            renderIntents: [textRender(renderId, [
+              `SHE 更新状态（${status.channel ?? 'default'}）`,
+              `App Shell：${line(status.app)}`,
+              `Core：${line(status.core)}`,
+              ...(jobLine === undefined ? [] : [jobLine]),
+              '',
+              '应用更新：`/update`；仅 Core：`/update core`；仅 App Shell：`/update app`；可追加 `stable|dev`。',
+            ].join('\n'))],
+          },
+        }
+      }
+      const component = action === 'core' ? 'core' : action === 'app' || action === 'companion' ? 'app' : 'all'
+      const started = await this.deps.systemUpdate.apply(command, {
+        component,
+        ...(channel === undefined ? {} : { channel }),
+      })
+      const label = component === 'core' ? 'Core' : component === 'app' ? 'App Shell' : 'App Shell + Core'
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: {
+          renderIntents: [textRender(renderId,
+            `SHE 更新已开始：${label}（job \`${started.jobId}\`${started.channel === undefined ? '' : `，channel ${started.channel}`}）。`
+            + '更新期间 Core/companion 可能短暂重启；稍后发送 `/update status` 查看版本。')],
+        },
+      }
+    } catch (error) {
+      return this.error(command.requestId, renderId, 'unavailable', error instanceof Error ? error.message : String(error))
     }
   }
 
