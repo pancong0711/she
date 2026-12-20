@@ -1,3 +1,32 @@
+## 0.8.42-dev.2 (2026-12-20)
+
+**Gateway 更新/模型交互安全加固与 0.8.42-dev.1 发布复核**
+
+### Security
+
+- 修复 `/update` 外部 Connector 权限绕过：当命令携带 `connectorId` 但无法解析为 Connector owner（例如缺失或空 actor、路由未能解析 access）时，不再落入本机 owner 路径；本机 PWA/CLI 仍可在无 `connectorId` 时执行；
+- `/v1/commands` 与 `/v1/interactions` 增加 envelope 校验：`kind`、`requestId`、`actor.id`、`conversation.id`、`rawCommand`、`interactionId` 与 `values` 缺失或格式错误时返回 `protocol_mismatch` 400，避免畸形请求进入命令服务或触发未捕获异常；
+- control plane 在调用 companion `GET /api/updates/status` / `POST /api/updates/apply` 前再次按 Connector Registry 校验 actor 为 Connector owner，形成命令层与更新桥双保险；
+- `/model` 状态卡片按钮同时携带一次性 `interactionId` 与 `value` token；connector 回传任一字段都能解析同一 pending 交互，仍保持 actor 绑定、10 分钟 TTL 与 512 条上限。
+
+### Fixed
+
+- `/api/updates/status` 返回的最近 `she-update` job `detail` 改为最后一个可读日志事件，修复任务完成事件（`done`）没有 `text` 导致 `/update status` 丢失成功/失败摘要的问题；
+- 修正 `SHE_WORKER_ENABLED` 关闭时的日志与 health detail 文案为 `SHE_WORKER_ENABLED=0`，与默认开启的新语义一致；
+- 修正 `docs/GATEWAY.md` 中 Connector 本地 HTTP `/status` 与 SHE 聊天命令 `/status <task-id>` 的混淆说明。
+
+### Tests
+
+- `apps/control-plane/tests/command-service.spec.ts`：新增外部 Connector `/update` 缺少 owner access 的拒绝用例、owner 访问成功用例，以及卡片按钮回传 `interactionId` 的模型选择兼容用例；
+- `apps/control-plane/tests/server.spec.ts`：新增畸形 command / interaction envelope 的 `protocol_mismatch` 拒绝用例；
+- `apps/companion/tests/updates-apply.spec.ts`：新增 `/api/updates/status` 中 job `detail` 的成功与 manifest 检查失败摘要断言。
+
+### Compatibility
+
+- 不修改 `@she/protocol`、`@she/client`、SQLite schema、Broker、model-proxy 与历史 Provider Route 数据；
+- 合法 Gateway command / interaction / message 请求保持既有行为；`/she <command>`、旧 `/model agent <agent-id> [...]` 继续兼容；
+- 0.8.42-dev.1 的功能与配置保持兼容，仅收紧了畸形/越权请求路径。
+
 ## 0.8.42-dev.1 (2026-12-20)
 
 **Gateway 交互式模型选择、分层帮助、SHE 更新命令与 sandbox-first 默认路径**
