@@ -4,7 +4,7 @@
 > Companion: `0.8.44-dev.1`
 > Core: `0.4.41-dev.1`
 > 主题：Gateway 模型可用性预检与 Coordinator 成员别名可见性
-> 状态：本地产物已构建并完成校验；正在更新 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -53,7 +53,7 @@
 pnpm typecheck                           ✓
 pnpm test                                ✓ 209 个测试文件 / 1081 个测试
 pnpm notices:check                       ✓
-pnpm security:check                      ✓ release hygiene ok: 1260 tracked files
+pnpm security:check                      ✓ release hygiene ok: 1261 tracked files
 pnpm release:check-versions              ✓ companion=0.8.44-dev.1 core=0.4.41-dev.1
 bash scripts/build-dev-release.sh artifacts/dev  ✓
 core bundle smoke                        ✓ 0.4.41-dev.1 (control=ok, broker=ok)
@@ -109,7 +109,11 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地产物已构建并完成 core bundle smoke、companion bundle 校验、PWA build 与 release hygiene 扫描；
-- GitHub Release `dev`、远端 `main` / `feat/connector-access-simplification` 与 Pages dev 通道尚待本次发布步骤完成并复核（完成后更新本段）。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.44-dev.1`（prerelease），上传并覆盖 manifests、core/companion bundle、launcher、`runtime-image-manifest.json`、installers 与 release notes；
+- Release asset digest 已复核：companion bundle `3bc06ec7d84d5501dd013c938d2e4bcfe2c2b40036ca8aebaf14c6f505ff6fb3`（1931102 bytes）、core bundle `8b7c352dc4148abc83c36dd39088633aa49d3577315817a4915e8a4355721f47`（408518 bytes）、launcher `03dc906563f40d2823699ac69e28d0df5457d48e063626e2142c1d4b488d5079`（37662 bytes）、两个 manifest 与 runtime image manifest 均与本地 staging 一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.41-dev.1` / `0.8.44-dev.1`，在线下载的 core/companion bundle 与 launcher SHA-256 均与下方校验值一致；
+- GitHub Actions：CI run `50619746796` success、Platform Smoke run `50619746773` success、Pages run `50619746714` success；
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向包含本次发布产物的 commit。
 
 ## 兼容性
 
