@@ -686,6 +686,7 @@ export class InMemoryCommunicationRepository implements CommunicationRepository 
     const offset = query.offset ?? 0
     return [...this.messages.values()]
       .filter(message => query.recipientAgentId === undefined || message.recipient.agentId === query.recipientAgentId)
+      .filter(message => query.senderAgentId === undefined || message.sender.agentId === query.senderAgentId)
       .filter(message => query.recipientGroupId === undefined || message.recipient.groupId === query.recipientGroupId)
       .filter(message => query.taskId === undefined || message.correlation.taskId === query.taskId)
       .filter(message => query.topicId === undefined || message.correlation.topicId === query.topicId)

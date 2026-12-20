@@ -14,6 +14,8 @@ import type {
   SandboxRepairResultView,
   SandboxRecreateRequest,
   SandboxImagePullEvent,
+  SandboxInboxFileReceipt,
+  SandboxInboxFileRequest,
   SandboxLogView,
   SandboxMessageReceipt,
   SandboxMessageRequest,
@@ -271,6 +273,13 @@ export class SandboxBrokerClient {
     return unwrapResult(
       await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(message.to)}/messages`, message),
       'sendMessage',
+    )
+  }
+
+  async stageInboxFile(name: string, request: SandboxInboxFileRequest): Promise<SandboxInboxFileReceipt> {
+    return unwrapResult(
+      await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/inbox-files`, request),
+      'stageInboxFile',
     )
   }
 

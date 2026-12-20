@@ -29,6 +29,8 @@ import type {
   SandboxRepairResultView,
   SandboxRecreateRequest,
   SandboxImagePullEvent,
+  SandboxInboxFileReceipt,
+  SandboxInboxFileRequest,
   SandboxLogView,
   SandboxSpec,
   SandboxStats,
@@ -73,11 +75,26 @@ export interface BrokerServiceOptions {
   readonly modelProxy?: BrokerModelProxyOptions
   /** Required when a sandbox spec carries automatic modelProxy provisioning intent. */
   readonly modelProxyProvisioner?: ModelProxyProvisioner
+  readonly maxInboxFileBytes?: number
   readonly now?: () => number
 }
 
 function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
+}
+
+function shortHash(value: string): string {
+  return createHash('sha256').update(value).digest('hex').slice(0, 8)
+}
+
+/** Keep only a display basename; the store still owns the final safe path. */
+function safeInboxFileName(fileName: string, fallback: string): string {
+  const base = fileName.replace(/\\/g, '/').split('/').pop()?.trim() ?? ''
+  const cleaned = base
+    .replace(/[\x00-\x1f<>:"|?*]/g, '_')
+    .replace(/^\.+/, '')
+    .slice(0, 120)
+  return cleaned === '' ? fallback : cleaned
 }
 
 const MODEL_PROXY_AUDIT_TYPES = new Set([
@@ -341,8 +358,11 @@ export class SandboxBrokerService implements SandboxProvider {
   private readonly audit: BrokerAuditLog
   private registry: BrokerRegistry
 
+  private readonly maxInboxFileBytes: number
+
   constructor(private readonly options: BrokerServiceOptions) {
     this.now = options.now ?? (() => Date.now())
+    this.maxInboxFileBytes = options.maxInboxFileBytes ?? 10 * 1024 * 1024
     this.store = new BrokerRegistryStore(options.registryPath)
     this.audit = new BrokerAuditLog(options.auditPath)
     this.registry = { schema: 1, mainActorId: options.mainActorId, sandboxes: [], updatedAt: this.now() }
@@ -2554,6 +2574,55 @@ export class SandboxBrokerService implements SandboxProvider {
   async stats(name: string): Promise<SandboxStats | undefined> {
     const record = this.requireRecord(name)
     return this.options.docker.stats(record.containerName)
+  }
+
+  /**
+   * Stage one control-plane-owned inbound attachment into a sandbox's
+   * read-only `/inbox/attachments/<taskId>/` tree. The caller is the trusted
+   * control plane; no arbitrary host path is accepted.
+   */
+  async stageInboxFile(name: string, request: SandboxInboxFileRequest): Promise<SandboxInboxFileReceipt> {
+    const target = this.requireRecord(name)
+    const taskId = assertSafeRelative(String(request.taskId ?? '').trim(), 'taskId')
+    const attachmentId = String(request.attachmentId ?? '').trim()
+    if (!/^att-[A-Za-z0-9._-]{1,80}$/.test(attachmentId)) {
+      throw new BrokerError('invalid_request', 'attachmentId is invalid')
+    }
+    const encoded = String(request.bytesBase64 ?? '').replace(/\s+/g, '')
+    if (encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
+      throw new BrokerError('invalid_request', 'bytesBase64 is invalid')
+    }
+    const bytes = Buffer.from(encoded, 'base64')
+    if (bytes.byteLength > this.maxInboxFileBytes) {
+      throw new BrokerError('too_large', `inbox file exceeds maximum size ${String(this.maxInboxFileBytes)} bytes`)
+    }
+    const digest = sha256(bytes)
+    const expected = typeof request.sha256 === 'string' ? request.sha256.trim().toLowerCase() : ''
+    if (expected !== '' && expected !== digest) {
+      throw new BrokerError('invalid_request', 'inbox file sha256 does not match bytes')
+    }
+    const safeName = safeInboxFileName(String(request.fileName ?? ''), 'attachment.bin')
+    const storedName = `${shortHash(attachmentId)}-${safeName}`
+    const targetDir = safeJoin(target.paths.inbox, `attachments/${taskId}`, 'inbox attachment directory')
+    const destination = safeJoin(targetDir, storedName, 'inbox attachment file')
+    await mkdir(targetDir, { recursive: true, mode: 0o700 })
+    await writeFile(destination, bytes, { mode: 0o600 })
+    const hostRelativePath = relativeTo(target.paths.inbox, destination)
+    await this.audit.append('sandbox.inbox_file_staged', {
+      name: target.name,
+      taskId,
+      attachmentId,
+      bytes: bytes.byteLength,
+      sha256: digest,
+      path: hostRelativePath,
+    }, this.now())
+    return {
+      attachmentId,
+      containerPath: `/inbox/${hostRelativePath}`,
+      hostRelativePath,
+      bytes: bytes.byteLength,
+      sha256: digest,
+    }
   }
 
   async sendMessage(message: SandboxMessageRequest): Promise<SandboxMessageReceipt> {

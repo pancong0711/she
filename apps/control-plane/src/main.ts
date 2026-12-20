@@ -35,7 +35,7 @@ import {
   workTaskView,
 } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayCommandInvocation, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
+import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type AttachmentRef, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayCommandInvocation, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
 import { SheCommandService, type GatewayAgentModeView, type GatewayAgentSessionList, type GatewayAgentSessionView, type GatewaySystemUpdateStartResult, type GatewaySystemUpdateStatus, type GatewayTeamAgentGroupView } from './command-service.js'
@@ -85,6 +85,8 @@ import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, M
 import { expandHome, resolveControlPlaneConfig, resolveSheHome, type ControlPlaneConfig } from './config.js'
 import { createFullStateBackup, loadScopedConnectorTokens, migrateLegacyTaskStores } from './state-maintenance.js'
 import { createEventStreamAccess } from './event-access.js'
+import { AttachmentStore, AttachmentStoreError } from './attachment-store.js'
+import { createTaskAttachmentMaterializer } from './task-attachment-materializer.js'
 
 export { resolveControlPlaneConfig, resolveSheHome, type ControlPlaneConfig } from './config.js'
 
@@ -402,6 +404,33 @@ async function main(): Promise<void> {
     ...(brokerToken === undefined ? {} : { token: brokerToken }),
     timeoutMs: 15_000,
   })
+  const attachmentStore = new AttachmentStore({
+    root: config.attachmentsRoot,
+    maxBytes: config.attachmentMaxBytes,
+  })
+  const taskAttachmentMaterializer = createTaskAttachmentMaterializer({
+    attachments: attachmentStore,
+    broker: brokerClient,
+  })
+  const resolveTaskAttachments = async (
+    refs: readonly AttachmentRef[] | undefined,
+    connectorId?: string,
+  ): Promise<readonly AttachmentRef[] | undefined> => {
+    if (refs === undefined || refs.length === 0) return undefined
+    try {
+      return await attachmentStore.resolveRefs(refs, {
+        ...(connectorId === undefined || connectorId.trim() === '' ? {} : { connectorId: connectorId.trim() }),
+      })
+    } catch (error) {
+      if (error instanceof AttachmentStoreError) {
+        throw new TopicManagementError(
+          error.code === 'conflict' ? 'conflict' : error.code,
+          error.message,
+        )
+      }
+      throw error
+    }
+  }
   const credentialStore = new FileCredentialStore(defaultCredentialRoot(process.env))
   let modelProxyPriceTable = ModelProxyPriceTable.fromJson({ schema: 1, prices: [] })
   let modelProxyPriceTableError: string | undefined
@@ -630,6 +659,7 @@ async function main(): Promise<void> {
         cancellations: taskCancellations,
         runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId)),
         promptContextForTask,
+        materializeAttachments: async input => await taskAttachmentMaterializer.prepare(input),
         agentConcurrencyLimit: agentId => agentWorkScheduler.effectiveConcurrency(agentId),
         reserveAgentSlot: task => agentWorkScheduler.reserve(task),
         releaseAgentSlot: task => agentWorkScheduler.release(task),
@@ -1416,12 +1446,65 @@ async function main(): Promise<void> {
     }
   }
 
+  const mailboxAgentForCommand = async (
+    command: GatewayCommandInvocation,
+  ): Promise<{ readonly agentId: string; readonly displayName?: string }> => {
+    const connectorId = command.connectorId?.trim() || undefined
+    const route = await conversationRouteService.get(connectorId, command.conversation.id)
+    const bound = await resolveBoundConnectorRoute(command)
+    const agentId = route?.activeAgentId ?? bound?.agentId?.trim()
+    if (agentId === undefined || agentId === '') {
+      throw new TopicManagementError('conflict', '当前会话还没有可查看的 Agent；请先发送消息或使用 `/connect <agent-id>`。')
+    }
+    const agent = await agentRuntime.get(agentId)
+    return {
+      agentId,
+      ...(agent?.displayName === undefined ? {} : { displayName: agent.displayName }),
+    }
+  }
+  const mailbox = {
+    list: async (
+      command: GatewayCommandInvocation,
+      input: { readonly direction: 'inbox' | 'sent' | 'all'; readonly limit: number },
+    ) => {
+      const agent = await mailboxAgentForCommand(command)
+      const limit = Math.max(1, Math.min(50, Math.trunc(input.limit)))
+      if (input.direction === 'inbox') {
+        const rows = await store.communications.list({ recipientAgentId: agent.agentId, limit })
+        return { ...agent, messages: rows.map(communicationView) }
+      }
+      if (input.direction === 'sent') {
+        const rows = await store.communications.list({ senderAgentId: agent.agentId, limit })
+        return { ...agent, messages: rows.map(communicationView) }
+      }
+      const [inbox, sent] = await Promise.all([
+        store.communications.list({ recipientAgentId: agent.agentId, limit }),
+        store.communications.list({ senderAgentId: agent.agentId, limit }),
+      ])
+      const merged = new Map<string, import('@she/core').CommunicationMessage>()
+      for (const message of [...inbox, ...sent]) merged.set(message.id, message)
+      const messages = [...merged.values()]
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))
+        .slice(0, limit)
+        .map(communicationView)
+      return { ...agent, messages }
+    },
+    get: async (command: GatewayCommandInvocation, messageId: string) => {
+      const agent = await mailboxAgentForCommand(command)
+      const message = await store.communications.get(messageId)
+      if (message === undefined) return undefined
+      if (message.sender.agentId !== agent.agentId && message.recipient.agentId !== agent.agentId) return undefined
+      return communicationDetailView(message)
+    },
+  }
+
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
     events: store.events,
     clock,
     systemUpdate,
+    mailbox,
     resolveMessageRoute: async message => {
       const bound = await resolveBoundConnectorRoute(message)
       return bound ?? secretaryRouter.resolve(message)
@@ -1678,6 +1761,7 @@ async function main(): Promise<void> {
     },
     submitMessage: async (message, route) => {
       const userQuota = userConcurrencyQuotaFor(route)
+      const attachments = await resolveTaskAttachments(message.attachments, message.connectorId)
       const submitted = await taskSubmission.submit({
         conversationKey: route.conversationKey ?? message.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
@@ -1685,7 +1769,7 @@ async function main(): Promise<void> {
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
         ...(route.agentSessionId === undefined ? {} : { agentSessionId: route.agentSessionId }),
         sessionMode: 'reuse',
-        ...(message.attachments === undefined || message.attachments.length === 0 ? {} : { attachments: message.attachments }),
+        ...(attachments === undefined ? {} : { attachments }),
         ...(message.idempotencyKey === undefined ? {} : { idempotencyKey: message.idempotencyKey }),
       }, {
         ...(route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset }),
@@ -1712,6 +1796,7 @@ async function main(): Promise<void> {
     },
     submitCommand: async (command, route, request) => {
       const userQuota = userConcurrencyQuotaFor(route)
+      const attachments = await resolveTaskAttachments(command.attachments, command.connectorId)
       const submitted = await taskSubmission.submit({
         conversationKey: route.conversationKey ?? command.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
@@ -1719,7 +1804,7 @@ async function main(): Promise<void> {
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
         ...(route.agentSessionId === undefined ? {} : { agentSessionId: route.agentSessionId }),
         sessionMode: 'reuse',
-        ...(command.attachments === undefined || command.attachments.length === 0 ? {} : { attachments: command.attachments }),
+        ...(attachments === undefined ? {} : { attachments }),
         ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
       }, {
         ...(route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset }),
@@ -1902,7 +1987,13 @@ async function main(): Promise<void> {
     cancelTask: (taskId: string, input: CancelTaskRequest) => taskLifecycle.cancel(taskId, input),
     retryTask: (taskId: string, input: RetryTaskRequest) => taskLifecycle.retry(taskId, input),
     clarifyTask: (taskId: string, input: import('@she/protocol').ClarifyTaskRequest) => taskLifecycle.clarify(taskId, input),
-    submitTask: (input: SubmitTaskRequest): Promise<SubmitTaskResponse> => taskSubmission.submit(input),
+    submitTask: async (input: SubmitTaskRequest): Promise<SubmitTaskResponse> => {
+      const attachments = await resolveTaskAttachments(input.attachments)
+      return await taskSubmission.submit({
+        ...input,
+        ...(attachments === undefined ? {} : { attachments }),
+      })
+    },
     listSessions: async (query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }) => {
       const topicId = query.topicId ?? (query.conversationKey === undefined
         ? undefined
@@ -2450,6 +2541,10 @@ async function main(): Promise<void> {
     agentStatus,
     artifacts: store.artifacts,
     artifactRoot: workspacePath,
+    attachments: {
+      upload: async input => (await attachmentStore.put(input)).ref,
+    },
+    attachmentMaxBytes: config.attachmentMaxBytes,
     requestShutdown: () => {
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), 250).unref()
     },

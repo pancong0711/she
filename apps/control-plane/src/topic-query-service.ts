@@ -40,6 +40,7 @@ export function topicTaskView(task: Task): GatewayTaskSnapshot {
     priority: task.priority,
     risk: task.risk,
     excerpt: task.requestExcerpt,
+    ...(task.attachments.length === 0 ? {} : { attachments: task.attachments }),
     ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
     ...(task.agentId === undefined ? {} : { agentId: task.agentId }),
     ...(task.sandboxName === null ? {} : { sandboxName: task.sandboxName }),

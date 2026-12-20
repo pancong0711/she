@@ -65,6 +65,7 @@ describe('SheCommandService', () => {
     expect(texts).toEqual(expect.arrayContaining([
       '**Tasks** · `tasks` — `/submit` `/list` `/status` `/cancel` `/stop`',
       '**Agents** · `agents` — `/agent`',
+      '**Mailbox** · `mailbox` — `/mailbox`',
       '**Models** · `models` — `/model`',
       '**Sessions** · `sessions` — `/session`',
       '**Owner routing** · `routing` — `/connect`',
@@ -110,6 +111,7 @@ describe('SheCommandService', () => {
     for (const [command, category] of [
       ['model', 'models'],
       ['agent', 'agents'],
+      ['mailbox', 'mailbox'],
       ['status', 'tasks'],
       ['update', 'updates'],
       ['session', 'sessions'],
@@ -137,6 +139,103 @@ describe('SheCommandService', () => {
     const submittedHelp = await service.command(createCommand('/submit help', 'req-submit-help'))
     expect(submittedHelp.accepted).toBe(true)
     expect(submittedHelp.taskId).toBeTypeOf('string')
+  })
+
+  it('shows the selected Agent mailbox, sent messages and message details for owners', async () => {
+    const inbox: import('@she/protocol').CommunicationMessageView = {
+      id: 'comm-in-1',
+      kind: 'task.report',
+      deliveryClass: 'inbox',
+      state: 'queued',
+      priority: 'normal',
+      createdAt: 1_700_000_000_000,
+      senderAgentId: 'worker-a',
+      recipientAgentId: 'agent-a',
+      taskId: 'task-1',
+      summary: 'worker finished the task',
+      attempt: 0,
+    }
+    const sent: import('@she/protocol').CommunicationMessageView = {
+      id: 'comm-out-1',
+      kind: 'coordination.request',
+      deliveryClass: 'inbox',
+      state: 'acked',
+      priority: 'normal',
+      createdAt: 1_700_000_005_000,
+      senderAgentId: 'agent-a',
+      recipientAgentId: 'worker-a',
+      summary: 'please prepare the build plan',
+      attempt: 1,
+    }
+    const detail: import('@she/protocol').CommunicationMessageDetailView = {
+      ...inbox,
+      schema: 1,
+      idempotencyKey: 'report-1',
+      senderRole: 'worker',
+      recipientRole: 'secretary',
+      correlation: { taskId: 'task-1', topicId: 'topic-1', threadId: 'task:task-1' },
+      payload: { type: 'task-report', reportKind: 'completed', summary: 'worker finished the task' },
+      attachmentRefs: [{
+        id: 'att-00000000-0000-0000-0000-000000000001',
+        fileName: 'details.pdf',
+        mediaType: 'application/pdf',
+        bytes: 42,
+        sha256: 'e'.repeat(64),
+        source: 'upload',
+      }],
+    }
+    const calls: Array<{ readonly direction: string; readonly limit: number }> = []
+    const { service } = createService(undefined, {
+      mailbox: {
+        list: async (_command, input) => {
+          calls.push(input)
+          return {
+            agentId: 'agent-a',
+            displayName: 'Agent A',
+            messages: input.direction === 'sent' ? [sent] : input.direction === 'all' ? [sent, inbox] : [inbox],
+          }
+        },
+        get: async (_command, messageId) => messageId === 'comm-in-1' ? detail : undefined,
+      },
+    })
+    const inboxResult = await service.command(createCommand('/mailbox'))
+    expect(inboxResult.accepted).toBe(true)
+    expect(calls.at(-1)).toEqual({ direction: 'inbox', limit: 10 })
+    expect(inboxResult.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'Mailbox · Agent A' })
+    expect(JSON.stringify(inboxResult.commandResult)).toContain('comm-in-1')
+    expect(JSON.stringify(inboxResult.commandResult)).toContain('worker finished the task')
+
+    const sentResult = await service.command(createCommand('/mailbox sent 5'))
+    expect(calls.at(-1)).toEqual({ direction: 'sent', limit: 5 })
+    expect(JSON.stringify(sentResult.commandResult)).toContain('comm-out-1')
+
+    const allResult = await service.command(createCommand('/mailbox all 20'))
+    expect(calls.at(-1)).toEqual({ direction: 'all', limit: 20 })
+    expect(JSON.stringify(allResult.commandResult)).toContain('comm-in-1')
+    expect(JSON.stringify(allResult.commandResult)).toContain('comm-out-1')
+
+    const detailResult = await service.command(createCommand('/mailbox show comm-in-1'))
+    expect(detailResult.accepted).toBe(true)
+    expect(detailResult.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'Mailbox message comm-in-1' })
+    expect(JSON.stringify(detailResult.commandResult)).toContain('details.pdf')
+
+    const missing = await service.command(createCommand('/mailbox show comm-missing'))
+    expect(missing.accepted).toBe(false)
+    const bad = await service.command(createCommand('/mailbox sent 999'))
+    expect(bad.accepted).toBe(false)
+
+    const { service: userScoped } = createService(undefined, {
+      mailbox: {
+        list: async () => ({ agentId: 'agent-a', messages: [] }),
+        get: async () => undefined,
+      },
+      resolveCommandRoute: async () => ({
+        access: { kind: 'user', principalId: 'ou_user', connectorId: 'user-connector', boundAgentId: 'agent-a' },
+      }),
+    })
+    const denied = await userScoped.command(createCommand('/mailbox'))
+    expect(denied.accepted).toBe(false)
+    expect(JSON.stringify(denied.commandResult)).toContain('forbidden')
   })
 
   it('submits, lists, reports status and cancels a task', async () => {
@@ -243,6 +342,14 @@ describe('SheCommandService', () => {
     })
     expect(ownerAllowed.accepted).toBe(true)
     expect(applied.at(-1)).toEqual({ component: 'core', channel: 'dev' })
+  })
+
+  it('rejects legacy connector file placeholders without uploaded attachment bytes', async () => {
+    const { service } = createService()
+    await expect(service.message(createMessage('<file key="file_v3_abc" name="report.pdf"/>')))
+      .rejects.toThrow(/connector 没有上传附件内容/)
+    await expect(service.message(createMessage('![image](img_v3_abc)')))
+      .rejects.toThrow(/connector 没有上传附件内容/)
   })
 
   it('routes gateway messages through the explicit secretary resolver and preferred submitter', async () => {
@@ -1109,6 +1216,8 @@ describe('resolveControlPlaneConfig', () => {
     expect(defaults.socketPath).toBe('/srv/she/run/control.sock')
     expect(defaults.databasePath).toBe('/srv/she/state/she.db')
     expect(defaults.approvalDatabasePath).toBe('/srv/she/state/approvals.db')
+    expect(defaults.attachmentsRoot).toBe('/srv/she/state/attachments')
+    expect(defaults.attachmentMaxBytes).toBe(10 * 1024 * 1024)
     expect(defaults.proposalStorePath).toBe('/srv/she/state/proposals.json')
     expect(defaults.workTaskStorePath).toBe('/srv/she/state/work-tasks.json')
     expect(defaults.materializationReconcileMs).toBe(30_000)
@@ -1138,6 +1247,8 @@ describe('resolveControlPlaneConfig', () => {
       SHE_CONFIG_HOME: '/config',
       SHE_CONTROL_SOCKET: '/tmp/custom.sock',
       SHE_DB_PATH: '/tmp/custom.db',
+      SHE_ATTACHMENTS_ROOT: '/tmp/attachments',
+      SHE_ATTACHMENT_MAX_BYTES: '12345',
       SHE_APPROVAL_DB_PATH: '/tmp/approvals.db',
       SHE_PROPOSAL_STORE_FILE: '/tmp/proposals.json',
       SHE_WORK_TASK_STORE_FILE: '/tmp/work-tasks.json',
@@ -1155,6 +1266,8 @@ describe('resolveControlPlaneConfig', () => {
     expect(overridden).toMatchObject({
       socketPath: '/tmp/custom.sock',
       databasePath: '/tmp/custom.db',
+      attachmentsRoot: '/tmp/attachments',
+      attachmentMaxBytes: 12345,
       approvalDatabasePath: '/tmp/approvals.db',
       proposalStorePath: '/tmp/proposals.json',
       workTaskStorePath: '/tmp/work-tasks.json',

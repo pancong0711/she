@@ -691,6 +691,7 @@ export class TeamToolService {
       target: { kind: 'agent', agentId: worker.id },
       sessionMode: 'new',
       ...(parentTask === undefined ? {} : { parentTaskId: parentTask.id }),
+      ...(parentTask === undefined || parentTask.attachments.length === 0 ? {} : { attachments: parentTask.attachments }),
     }, {
       createdByAgentId: actor.agentId,
       ...(createdByAgentSessionId === undefined ? {} : { createdByAgentSessionId }),

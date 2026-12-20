@@ -111,6 +111,16 @@ export interface GatewayMessageResult {
   readonly topicId?: string
 }
 
+/**
+ * Result of uploading one inbound attachment to the control plane before a
+ * gateway message references it. The returned ref is server-owned metadata;
+ * callers must pass it back unchanged in `GatewayMessageEvent.attachments`
+ * (or `GatewayCommandInvocation.attachments`).
+ */
+export interface GatewayAttachmentUploadResult {
+  readonly attachment: AttachmentRef
+}
+
 export interface RenderIntentBase {
   /** Stable identifier for one logical render target/stream. */
   readonly renderId: string
@@ -539,6 +549,7 @@ export interface GatewayTaskSnapshot {
   readonly priority: string
   readonly risk: string
   readonly excerpt: string
+  readonly attachments?: readonly AttachmentRef[]
   readonly agentSessionId?: string
   readonly agentId?: string
   readonly sandboxName?: string

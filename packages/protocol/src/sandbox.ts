@@ -22,6 +22,7 @@ export type KnownSandboxCapability =
   | 'sandbox.inspect'
   | 'sandbox.stats'
   | 'sandbox.message'
+  | 'sandbox.inbox_file'
   | 'sandbox.registry'
   | 'sandbox.audit'
   | 'sandbox.host-mount'
@@ -521,6 +522,30 @@ export interface SandboxMessageReceipt {
   readonly accepted: boolean
   readonly manifestPath?: string
   readonly artifacts: readonly ArtifactRef[]
+}
+
+/**
+ * Host-controlled inbound file staged into one sandbox's read-only `/inbox`.
+ * The control plane is the only caller; the bytes are carried base64-encoded
+ * over the trusted broker Unix socket and verified by SHA-256.
+ */
+export interface SandboxInboxFileRequest {
+  readonly taskId: string
+  readonly attachmentId: string
+  readonly fileName: string
+  readonly mediaType?: string
+  readonly bytesBase64: string
+  readonly sha256?: string
+}
+
+export interface SandboxInboxFileReceipt {
+  readonly attachmentId: string
+  /** Container-visible path, e.g. `/inbox/attachments/<taskId>/<storedName>`. */
+  readonly containerPath: string
+  /** Host path relative to the sandbox inbox root. */
+  readonly hostRelativePath: string
+  readonly bytes: number
+  readonly sha256: string
 }
 
 export interface SandboxProviderHealth {

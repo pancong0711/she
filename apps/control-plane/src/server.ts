@@ -87,6 +87,7 @@ import { handleAgentGroupRoutes, type AgentGroupRouteHandlers } from './routes/a
 import { handleGroupBackupRoutes, type GroupBackupRouteHandlers } from './routes/group-backups.js'
 import { handleWorkerDataRoutes, type WorkerDataRouteHandlers } from './routes/worker-data.js'
 import { handleArtifactRoutes } from './routes/artifacts.js'
+import { handleAttachmentRoutes, type AttachmentRouteHandlers } from './routes/attachments.js'
 import { handleEventInspectorRoutes } from './routes/events.js'
 import { handleGatewayRoutes } from './routes/gateway.js'
 import { handleScheduleRoutes } from './routes/schedules.js'
@@ -257,6 +258,8 @@ export interface ControlPlaneServerOptions {
   readonly agentStatus?: () => Promise<AgentRuntimeStatus> | AgentRuntimeStatus
   readonly artifacts?: ArtifactRepository
   readonly artifactRoot?: string
+  readonly attachments?: AttachmentRouteHandlers
+  readonly attachmentMaxBytes?: number
   readonly requestShutdown?: () => void
   readonly storeIntegrity?: () => StoreIntegrityReportView | Promise<StoreIntegrityReportView>
   readonly storeStats?: () => StoreTransactionStatsView | Promise<StoreTransactionStatsView>
@@ -296,7 +299,7 @@ function cursorSequence(cursor: string | null): number | null {
 function isConnectorGatewayEndpoint(method: string | undefined, pathname: string): boolean {
   if (method === 'GET' && pathname === '/v1/events') return true
   if (method === 'GET' && (pathname === '/v1/health' || pathname === '/v1/snapshot')) return true
-  if (method === 'POST' && ['/v1/hello', '/v1/messages', '/v1/commands', '/v1/interactions'].includes(pathname)) return true
+  if (method === 'POST' && ['/v1/hello', '/v1/messages', '/v1/commands', '/v1/interactions', '/v1/attachments'].includes(pathname)) return true
   return false
 }
 
@@ -637,6 +640,8 @@ export class ControlPlaneServer {
   private readonly eventBatchSize: number
   private readonly clock: Clock
   private readonly maxBodyBytes: number
+  private readonly attachments: AttachmentRouteHandlers | undefined
+  private readonly attachmentMaxBytes: number
   private readonly workerStatus: (() => Promise<GatewayWorkerHealth> | GatewayWorkerHealth) | undefined
   private readonly schedulerStatus: (() => Promise<GatewaySchedulerHealth> | GatewaySchedulerHealth) | undefined
   private readonly agentStatus: (() => Promise<AgentRuntimeStatus> | AgentRuntimeStatus) | undefined
@@ -699,6 +704,8 @@ export class ControlPlaneServer {
     this.eventBatchSize = options.eventBatchSize ?? 100
     this.clock = options.clock ?? SYSTEM_CLOCK
     this.maxBodyBytes = options.maxBodyBytes ?? 1_048_576
+    this.attachments = options.attachments
+    this.attachmentMaxBytes = options.attachmentMaxBytes ?? 10 * 1024 * 1024
     this.workerStatus = options.workerStatus
     this.schedulerStatus = options.schedulerStatus
     this.agentStatus = options.agentStatus
@@ -802,6 +809,7 @@ export class ControlPlaneServer {
       if (await handleWorkerDataRoutes(routeContext, this.workerData)) return
       if (await handleSecretaryRouteRoutes(routeContext, this.secretaryRoutes)) return
       if (await handleConnectorRoutes(routeContext, this.connectors)) return
+      if (await handleAttachmentRoutes(routeContext, this.attachments, auth, this.attachmentMaxBytes)) return
       if (await handleCommunicationRoutes(routeContext, this.communications)) return
       if (await handleCoordinationRoutes(routeContext, this.coordinations)) return
       if (await handleFederationRoutes(routeContext, this.federation)) return

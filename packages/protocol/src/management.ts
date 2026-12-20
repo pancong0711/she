@@ -1,6 +1,7 @@
 /** Read/write topic-centric management contracts for PWA, CLI and AI clients. */
 
 import type { ApprovalView } from './approval.js'
+import type { AttachmentRef } from './common.js'
 import type { ArtifactListItem, GatewayTaskSnapshot } from './gateway.js'
 import type { ModelProxyApiProtocol, ModelProxyAuthMode, SandboxSpec, SandboxView } from './sandbox.js'
 
@@ -322,6 +323,7 @@ export interface CommunicationMessageView {
   readonly threadId?: string
   readonly parentMessageId?: string
   readonly summary?: string
+  readonly attachmentRefs?: readonly AttachmentRef[]
   readonly attempt: number
   readonly lastError?: string
   readonly expiresAt?: number
@@ -869,6 +871,8 @@ export interface SubmitTaskRequest {
   readonly conversationKey?: string
   readonly workspaceKey?: string
   readonly title?: string
+  /** Server-uploaded inbound attachments to materialize for the target Agent. */
+  readonly attachments?: readonly AttachmentRef[]
   readonly agentId?: string
   readonly agentSessionId?: string
   readonly sessionMode?: 'new' | 'reuse' | 'resume'

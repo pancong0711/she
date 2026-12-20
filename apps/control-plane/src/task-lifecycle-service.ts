@@ -216,6 +216,7 @@ export class TaskLifecycleService {
       ...(input.agentSessionId === undefined ? {} : { agentSessionId: input.agentSessionId }),
       sessionMode: input.sessionMode ?? 'new',
       ...(input.title === undefined ? {} : { title: input.title }),
+      ...(task.attachments.length === 0 ? {} : { attachments: task.attachments }),
       idempotencyKey: `retry:${task.id}:${Date.now().toString(36)}`,
     })
     })

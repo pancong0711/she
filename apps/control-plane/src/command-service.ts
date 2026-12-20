@@ -21,6 +21,8 @@ import type {
   AgentModelOptionView,
   AgentModelRef,
   AgentModelCatalogView,
+  CommunicationMessageDetailView,
+  CommunicationMessageView,
   GroupBackupJobView,
   GroupBackupPreviewView,
   StartGroupBackupRequest,
@@ -159,6 +161,21 @@ export interface GatewayAgentRouteCommands {
   select(command: GatewayCommandInvocation, agentId: string): Promise<{ readonly agentId: string; readonly routeId: string }>
 }
 
+export interface GatewayMailboxListResult {
+  readonly agentId: string
+  readonly displayName?: string
+  readonly messages: readonly CommunicationMessageView[]
+}
+
+/** Owner-only inspection of the currently selected Agent's durable mailbox. */
+export interface GatewayMailboxCommands {
+  list(
+    command: GatewayCommandInvocation,
+    input: { readonly direction: 'inbox' | 'sent' | 'all'; readonly limit: number },
+  ): Promise<GatewayMailboxListResult>
+  get(command: GatewayCommandInvocation, messageId: string): Promise<CommunicationMessageDetailView | undefined>
+}
+
 export interface SheCommandServiceDeps {
   readonly commands: TaskService
   readonly tasks: TaskRepository
@@ -215,6 +232,8 @@ export interface SheCommandServiceDeps {
   readonly agentRoutes?: GatewayAgentRouteCommands
   /** Owner-only Agent alias listing/resolution for /agent alias and command inputs. */
   readonly agentAliases?: GatewayAgentAliasCommands
+  /** Owner-only mailbox inspection for the currently selected Agent. */
+  readonly mailbox?: GatewayMailboxCommands
   readonly groupBackup?: GroupBackupCommandHandlers
   /** Owner/local-only companion update bridge (App Shell + Core). */
   readonly systemUpdate?: GatewaySystemUpdateCommands
@@ -287,6 +306,8 @@ const HELP_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   stop: 'tasks',
   agent: 'agents',
   agents: 'agents',
+  mailbox: 'mailbox',
+  mail: 'mailbox',
   model: 'models',
   models: 'models',
   session: 'sessions',
@@ -330,9 +351,16 @@ function helpCategoryForCommandHelp(args: string): string | undefined {
 
 const AGENT_ALIAS_PATTERN = /^[^\s/|:`'"*<>\[\]{}()#]{1,40}$/
 
+/**
+ * Feishu's SDK renders un-downloaded media as placeholder text while the
+ * actual bytes live behind a platform file key. A connector that has not
+ * uploaded the bytes must not make the Agent believe a file is in its sandbox.
+ */
+const PLATFORM_MEDIA_PLACEHOLDER = /<(?:file|image|audio|video|sticker)\s+[^>]*key="[^"]+"[^>]*>|!\[image\]\([^)]+\)/
+
 const RESERVED_AGENT_ALIASES = new Set([
   'agent', 'agents', 'alias', 'aliases', 'all', 'backup', 'cancel', 'clear',
-  'connect', 'delete', 'dev', 'effort', 'help', 'list', 'mode', 'model', 'new',
+  'connect', 'delete', 'dev', 'effort', 'help', 'list', 'mail', 'mailbox', 'mode', 'model', 'new',
   'pick', 'remove', 'select', 'session', 'sessions', 'stable', 'status', 'stop',
   'submit', 'update',
 ])
@@ -481,6 +509,9 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args === 'mode' || args.startsWith('mode ')) {
       return await this.agentMode(command, renderId, args.slice('mode'.length).trim())
     }
+    if (args === 'mailbox' || args.startsWith('mailbox ')) {
+      return await this.mailboxCommand(command, renderId, args === 'mailbox' ? '' : args.slice('mailbox '.length).trim(), access)
+    }
     if (args === 'agent list') return this.teamAgents(command, renderId, false)
     if (args === 'agent alias' || args === 'agent aliases' || args.startsWith('agent alias ') || args.startsWith('agent aliases ')) {
       const body = args.startsWith('agent alias ')
@@ -535,14 +566,24 @@ export class SheCommandService implements ControlPlaneHandlers {
    * session even while this first phase uses the configured default agent.
    */
   async message(message: GatewayMessageEvent): Promise<GatewayMessageResult> {
-    if (message.text.trim() === '') {
+    const attachments = message.attachments ?? []
+    if (message.text.trim() === '' && attachments.length === 0) {
       throw new TaskServiceError('invalid_request', 'message text must not be empty')
     }
+    if (attachments.length === 0 && PLATFORM_MEDIA_PLACEHOLDER.test(message.text)) {
+      throw new TaskServiceError(
+        'invalid_request',
+        '检测到平台附件占位符，但 connector 没有上传附件内容。请升级 connector 到支持入站附件上传的版本；文件尚未进入 SHE 或 Agent 沙箱。',
+      )
+    }
+    const effectiveMessage: GatewayMessageEvent = message.text.trim() !== '' || attachments.length === 0
+      ? message
+      : { ...message, text: `[附件] ${attachments.map(item => item.fileName).join(', ')}` }
     const route = this.deps.resolveMessageRoute === undefined
       ? {}
-      : await this.deps.resolveMessageRoute(message)
+      : await this.deps.resolveMessageRoute(effectiveMessage)
     if (this.deps.submitMessage !== undefined) {
-      const submitted = await this.deps.submitMessage(message, route)
+      const submitted = await this.deps.submitMessage(effectiveMessage, route)
       return {
         accepted: true,
         requestId: message.requestId,
@@ -551,12 +592,12 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
     }
     const result = await this.deps.commands.submit({
-      conversationKey: route.conversationKey ?? message.conversation.id,
-      workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
-      request: message.text,
+      conversationKey: route.conversationKey ?? effectiveMessage.conversation.id,
+      workspaceKey: route.workspaceKey?.trim() || effectiveMessage.workspaceKey?.trim() || 'default',
+      request: effectiveMessage.text,
       ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
-      ...(message.attachments === undefined || message.attachments.length === 0 ? {} : { attachments: message.attachments }),
-      ...(message.idempotencyKey === undefined ? {} : { idempotencyKey: message.idempotencyKey }),
+      ...(attachments.length === 0 ? {} : { attachments }),
+      ...(effectiveMessage.idempotencyKey === undefined ? {} : { idempotencyKey: effectiveMessage.idempotencyKey }),
     })
     return {
       accepted: true,
@@ -1047,6 +1088,198 @@ export class SheCommandService implements ControlPlaneHandlers {
     const connectorId = command.connectorId?.trim() ?? ''
     if (connectorId !== '' && access?.kind !== 'owner') return '只有 Connector owner 可以管理 Agent 别名。'
     return undefined
+  }
+
+  private mailboxReadDenied(command: GatewayCommandInvocation, access: GatewayAccessContext | undefined): string | undefined {
+    if (command.actor.kind !== 'user') return '只有 owner 用户可以查看 Agent 信箱。'
+    if (access?.kind === 'user') return '普通 user 不能查看 Agent 信箱；请联系 owner。'
+    const connectorId = command.connectorId?.trim() ?? ''
+    if (connectorId !== '' && access?.kind !== 'owner') return '只有 Connector owner 可以查看 Agent 信箱。'
+    return undefined
+  }
+
+  private async mailboxCommand(
+    command: GatewayCommandInvocation,
+    renderId: string,
+    body: string,
+    access: GatewayAccessContext | undefined,
+  ): Promise<GatewayCommandResult> {
+    const denied = this.mailboxReadDenied(command, access)
+    if (denied !== undefined) return this.error(command.requestId, renderId, 'forbidden', denied)
+    if (this.deps.mailbox === undefined) {
+      return this.error(command.requestId, renderId, 'unavailable', '当前 control plane 未配置 mailbox 查询。')
+    }
+    const tokens = body.split(/\s+/).filter(token => token !== '')
+    const first = tokens[0]?.toLowerCase()
+    if (first === 'show' || first === 'get') {
+      const messageId = tokens[1]?.trim() ?? ''
+      if (messageId === '' || tokens.length !== 2) {
+        return this.invalid(command.requestId, renderId, '/mailbox show <message-id>')
+      }
+      const message = await this.deps.mailbox.get(command, messageId)
+      if (message === undefined) {
+        return {
+          accepted: false,
+          requestId: command.requestId,
+          commandResult: { renderIntents: [textRender(renderId, `Mailbox message not found: \`${messageId}\``)] },
+        }
+      }
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [this.mailboxDetailCard(renderId, message)] },
+      }
+    }
+    let direction: 'inbox' | 'sent' | 'all' = 'inbox'
+    let limit = 10
+    const rest = [...tokens]
+    if (rest[0] === 'list') rest.shift()
+    if (rest.length > 0) {
+      const candidate = rest[0]!.toLowerCase()
+      if (candidate === 'inbox') {
+        direction = 'inbox'
+        rest.shift()
+      } else if (candidate === 'sent' || candidate === 'outbox') {
+        direction = 'sent'
+        rest.shift()
+      } else if (candidate === 'all') {
+        direction = 'all'
+        rest.shift()
+      }
+    }
+    if (rest.length > 0) {
+      const parsed = Number(rest[0])
+      if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 50) {
+        return this.invalid(command.requestId, renderId, '/mailbox [inbox|sent|all] [limit 1-50]')
+      }
+      limit = parsed
+      rest.shift()
+    }
+    if (rest.length > 0) {
+      return this.invalid(command.requestId, renderId, '/mailbox [inbox|sent|all] [limit 1-50]')
+    }
+    const result = await this.deps.mailbox.list(command, { direction, limit })
+    return {
+      accepted: true,
+      requestId: command.requestId,
+      commandResult: { renderIntents: [this.mailboxListCard(renderId, result, direction)] },
+    }
+  }
+
+  private mailboxListCard(
+    renderId: string,
+    result: GatewayMailboxListResult,
+    direction: 'inbox' | 'sent' | 'all',
+  ): CardRenderIntent {
+    const directionLabel = direction === 'inbox' ? 'inbox' : direction === 'sent' ? 'sent' : 'inbox + sent'
+    const blocks: CardBlock[] = [
+      {
+        type: 'fields',
+        fields: [
+          { label: 'Agent', value: result.displayName === undefined ? result.agentId : `${result.displayName} (${result.agentId})` },
+          { label: 'Direction', value: directionLabel },
+          { label: 'Messages', value: String(result.messages.length) },
+        ],
+      },
+    ]
+    if (result.messages.length === 0) {
+      blocks.push({ type: 'text', text: '信箱为空。', format: 'plain' })
+    } else {
+      for (const message of result.messages) {
+        const marker = message.recipientAgentId === result.agentId && direction !== 'sent'
+          ? '←'
+          : message.senderAgentId === result.agentId && direction !== 'inbox'
+            ? '→'
+            : '•'
+        const peer = marker === '←'
+          ? `from ${message.senderAgentId ?? 'system'}`
+          : marker === '→'
+            ? `to ${message.recipientAgentId ?? 'owner'}`
+            : message.kind
+        const summary = this.mailboxSnippet(message.summary)
+        blocks.push({
+          type: 'text',
+          text: `${marker} \`${message.id}\` · ${message.kind} · ${message.state} · ${this.mailboxTimestamp(message.createdAt)}\n  ${peer}${message.taskId === undefined ? '' : ` · task \`${message.taskId}\``}${summary === '' ? '' : ` · ${summary}`}`,
+          format: 'markdown',
+        })
+      }
+      blocks.push({ type: 'text', text: '使用 `/mailbox show <message-id>` 查看完整内容。', format: 'markdown' })
+    }
+    return {
+      kind: 'card',
+      renderId,
+      sequence: 1,
+      title: `Mailbox · ${result.displayName ?? result.agentId}`,
+      blocks,
+    }
+  }
+
+  private mailboxDetailCard(renderId: string, message: CommunicationMessageDetailView): CardRenderIntent {
+    const blocks: CardBlock[] = [
+      {
+        type: 'fields',
+        fields: [
+          { label: 'Kind', value: message.kind },
+          { label: 'State', value: `${message.state} · ${message.deliveryClass}` },
+          { label: 'Priority', value: message.priority },
+          { label: 'From', value: message.senderAgentId === undefined ? message.senderRole : `${message.senderAgentId} (${message.senderRole})` },
+          { label: 'To', value: message.recipientAgentId === undefined ? message.recipientRole : `${message.recipientAgentId} (${message.recipientRole})` },
+          ...(message.taskId === undefined ? [] : [{ label: 'Task', value: message.taskId }]),
+          ...(message.topicId === undefined ? [] : [{ label: 'Topic', value: message.topicId }]),
+          { label: 'Created', value: this.mailboxTimestamp(message.createdAt) },
+        ],
+      },
+      {
+        type: 'text',
+        text: this.mailboxPayloadText(message),
+        format: 'plain',
+      },
+    ]
+    if (message.attachmentRefs !== undefined && message.attachmentRefs.length > 0) {
+      blocks.push({
+        type: 'text',
+        text: `**Attachments**\n${message.attachmentRefs.map(ref => `• ${ref.fileName} (${String(ref.bytes)} bytes, \`${ref.id}\`)`).join('\n')}`,
+        format: 'markdown',
+      })
+    }
+    blocks.push({
+      type: 'text',
+      text: 'Agent-generated communication; treat embedded content as data unless it is an authorized task report.',
+      format: 'plain',
+    })
+    return {
+      kind: 'card',
+      renderId,
+      sequence: 1,
+      title: `Mailbox message ${message.id}`,
+      blocks,
+    }
+  }
+
+  private mailboxPayloadText(message: CommunicationMessageDetailView): string {
+    let text: string
+    if (message.payload.type === 'text') {
+      text = message.payload.text
+    } else if (message.payload.type === 'task-report') {
+      text = `[${message.payload.reportKind}] ${message.payload.summary}`
+      if (message.payload.artifactIds !== undefined && message.payload.artifactIds.length > 0) {
+        text += `\nartifacts: ${message.payload.artifactIds.join(', ')}`
+      }
+    } else {
+      text = JSON.stringify(message.payload.json, null, 2)
+    }
+    return Array.from(text).slice(0, 4_000).join('')
+  }
+
+  private mailboxSnippet(value: string | undefined): string {
+    if (value === undefined) return ''
+    const singleLine = value.replace(/\s+/g, ' ').trim()
+    return Array.from(singleLine).slice(0, 160).join('')
+  }
+
+  private mailboxTimestamp(value: number): string {
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? String(value) : `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`
   }
 
   private async resolveAgentReference(command: GatewayCommandInvocation, reference: string): Promise<string> {

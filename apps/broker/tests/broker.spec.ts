@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { createServer as createNetServer } from 'node:net'
@@ -1310,6 +1310,38 @@ describe('sandbox broker service', () => {
       rootTaskId: 'task-root',
       text: 'nope',
     })).rejects.toMatchObject({ code: 'forbidden' })
+  })
+
+  it('stages control-plane inbound files into a sandbox read-only inbox tree', async () => {
+    const { dir, service } = await harness()
+    await service.create(sandboxSpec('sbx-0001'))
+    const bytes = Buffer.from('attachment bytes', 'utf8')
+    const receipt = await service.stageInboxFile('sbx-0001', {
+      taskId: 'task-0001',
+      attachmentId: 'att-00000000-0000-0000-0000-000000000001',
+      fileName: '报告.pdf',
+      mediaType: 'application/pdf',
+      bytesBase64: bytes.toString('base64'),
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    })
+    expect(receipt.containerPath).toMatch(/^\/inbox\/attachments\/task-0001\/[0-9a-f]{8}-报告\.pdf$/)
+    expect(receipt.hostRelativePath).toBe(receipt.containerPath.slice('/inbox/'.length))
+    expect(receipt.bytes).toBe(bytes.byteLength)
+    expect(await readFile(join(dir, 'sandboxes', 'sbx-0001', 'inbox', receipt.hostRelativePath), 'utf8'))
+      .toBe('attachment bytes')
+    await expect(service.stageInboxFile('sbx-0001', {
+      taskId: '../escape',
+      attachmentId: 'att-00000000-0000-0000-0000-000000000001',
+      fileName: 'x.txt',
+      bytesBase64: bytes.toString('base64'),
+    })).rejects.toMatchObject({ code: 'path_escape' })
+    await expect(service.stageInboxFile('sbx-0001', {
+      taskId: 'task-0001',
+      attachmentId: 'att-00000000-0000-0000-0000-000000000001',
+      fileName: 'x.txt',
+      bytesBase64: bytes.toString('base64'),
+      sha256: '0'.repeat(64),
+    })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
   it('supports validated workspace, legacy and credential host mounts', async () => {

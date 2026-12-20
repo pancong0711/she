@@ -116,6 +116,7 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
       const clauses: string[] = []
       const params: SqlValue[] = []
       if (query.recipientAgentId !== undefined) { clauses.push('recipient_agent_id = ?'); params.push(query.recipientAgentId) }
+      if (query.senderAgentId !== undefined) { clauses.push('sender_agent_id = ?'); params.push(query.senderAgentId) }
       if (query.recipientGroupId !== undefined) { clauses.push('recipient_group_id = ?'); params.push(query.recipientGroupId) }
       if (query.taskId !== undefined) { clauses.push('task_id = ?'); params.push(query.taskId) }
       if (query.topicId !== undefined) { clauses.push('topic_id = ?'); params.push(query.topicId) }

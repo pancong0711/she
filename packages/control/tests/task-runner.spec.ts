@@ -174,6 +174,7 @@ function createHarness(
   runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>,
   onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest'],
   promptContextForTask?: import('@she/control').TaskRunnerDeps['promptContextForTask'],
+  materializeAttachments?: import('@she/control').TaskRunnerDeps['materializeAttachments'],
 ) {
   const clock = new FixedClock(1_000)
   const ids = new SequentialIdGenerator()
@@ -206,6 +207,7 @@ function createHarness(
       ...(runAgentTurn === undefined ? {} : { runAgentTurn }),
       ...(onPermissionRequest === undefined ? {} : { onPermissionRequest }),
       ...(promptContextForTask === undefined ? {} : { promptContextForTask }),
+      ...(materializeAttachments === undefined ? {} : { materializeAttachments }),
     }, { defaultLeaseTtlMs: 100 }),
   }
 }
@@ -240,6 +242,70 @@ describe('TaskRunner', () => {
     expect(runs[0]?.outputMessageIds.length).toBeGreaterThan(0)
     expect(runs[0]?.outputMessageIds.every(eventId => storedEventIds.has(eventId))).toBe(true)
     expect(storedEventIds.has(runs[0]!.inputMessageId)).toBe(true)
+  })
+
+  it('materializes task attachments and injects their Agent-visible paths into the prompt', async () => {
+    const attachment = {
+      id: 'att-00000000-0000-0000-0000-000000000001',
+      fileName: 'report.pdf',
+      mediaType: 'application/pdf',
+      bytes: 9,
+      sha256: 'b'.repeat(64),
+      source: 'upload' as const,
+    }
+    const calls: Array<{ readonly taskId: string; readonly sandboxName?: string }> = []
+    const { service, runner, agent } = createHarness(
+      'success',
+      undefined,
+      undefined,
+      undefined,
+      async input => {
+        calls.push({
+          taskId: input.task.id,
+          ...(input.sandboxName === undefined ? {} : { sandboxName: input.sandboxName }),
+        })
+        return [{
+          attachmentId: attachment.id,
+          fileName: attachment.fileName,
+          mediaType: attachment.mediaType,
+          bytes: attachment.bytes,
+          path: `/inbox/attachments/${input.task.id}/abcd-report.pdf`,
+        }]
+      },
+    )
+    const submitted = await service.submit({
+      conversationKey: 'chat-attachment',
+      workspaceKey: 'workspace-1',
+      request: 'read the uploaded report',
+      attachments: [attachment],
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(calls).toHaveLength(1)
+    expect(agent.prompts[0]).toContain('[SHE task attachments]')
+    expect(agent.prompts[0]).toContain(`/inbox/attachments/${submitted.task.id}/abcd-report.pdf`)
+    expect(agent.prompts[0]).toContain('report.pdf')
+    expect(agent.prompts[0]).toContain('read the uploaded report')
+    expect(agent.promptRequests[0]?.attachments).toEqual([attachment])
+  })
+
+  it('fails the task when attachments exist but no materializer is configured', async () => {
+    const { service, runner } = createHarness('success')
+    const submitted = await service.submit({
+      conversationKey: 'chat-attachment-missing',
+      workspaceKey: 'workspace-1',
+      request: 'read the uploaded report',
+      attachments: [{
+        id: 'att-00000000-0000-0000-0000-000000000002',
+        fileName: 'report.pdf',
+        bytes: 9,
+        sha256: 'c'.repeat(64),
+        source: 'upload',
+      }],
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('failed')
+    expect(result?.task.error?.message).toContain('no attachment materializer')
   })
 
   it('persists structured permission-request events for control-plane handling', async () => {

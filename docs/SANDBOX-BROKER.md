@@ -179,6 +179,7 @@ GET    /v1/sandboxes/:name/model-proxy/health
 GET    /v1/sandboxes/:name/model-proxy/audit?limit=50
 GET    /v1/model-proxy/audit?limit=100
 POST   /v1/sandboxes/:name/messages
+POST   /v1/sandboxes/:name/inbox-files   # 控制面将入站附件写入只读 /inbox/attachments/<taskId>/
 DELETE /v1/sandboxes/:name?preserveData=true|false
 ```
 

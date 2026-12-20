@@ -20,7 +20,7 @@ import {
   type SubmitTaskRequest,
   type UpdateTopicRequest,
 } from '@she/protocol'
-import { ControlPlaneServer, mapDomainEventToGateway, type TopicQueryHandlers } from '@she/control-plane'
+import { AttachmentStore, ControlPlaneServer, mapDomainEventToGateway, type TopicQueryHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
 
@@ -47,6 +47,7 @@ async function harness() {
   const eventStore = new InMemoryEventStore()
   let shutdownCalls = 0
   const artifacts = new InMemoryArtifactRepository()
+  const attachmentStore = new AttachmentStore({ root: join(dir, 'attachments'), maxBytes: 1024 * 1024 })
   const artifactRoot = join(dir, 'workspace')
   await mkdir(join(artifactRoot, '.she', 'reports'), { recursive: true })
   const reportBytes = Buffer.from('# SHE report\n\ncompleted\n', 'utf8')
@@ -415,6 +416,10 @@ async function harness() {
     agentStatus: () => agentStatus,
     artifacts,
     artifactRoot,
+    attachments: {
+      upload: async input => (await attachmentStore.put(input)).ref,
+    },
+    attachmentMaxBytes: 1024 * 1024,
     requestShutdown: () => { shutdownCalls += 1 },
     storeIntegrity: () => ({ ok: true, checkedAt: 1_700_000_000_000, issues: [] }),
     storeStats: () => ({ total: 2, committed: 1, rolledBack: 1, slow: 0, maxDurationMs: 3 }),
@@ -485,7 +490,7 @@ async function harness() {
     await server.close()
     await rm(dir, { recursive: true, force: true })
   })
-  return { socketPath, eventStore, artifacts, artifactRoot, get shutdownCalls() { return shutdownCalls }, client: new SheClient({ socketPath, token: 'test-token', timeoutMs: 1_000 }) }
+  return { socketPath, eventStore, artifacts, artifactRoot, attachmentStore, get shutdownCalls() { return shutdownCalls }, client: new SheClient({ socketPath, token: 'test-token', timeoutMs: 1_000 }) }
 }
 
 afterEach(async () => {
@@ -904,6 +909,35 @@ describe('control-plane gateway.v1 server', () => {
       workspace: { leafAuthorized: true, readOnly: false, writable: true },
     })
     expect(JSON.stringify(status)).not.toContain('credentialContent')
+  })
+
+  it('uploads inbound attachment bytes and returns a server-owned AttachmentRef', async () => {
+    const { client, attachmentStore } = await harness()
+    const bytes = Buffer.from('uploaded attachment bytes', 'utf8')
+    const attachment = await client.uploadAttachment({
+      fileName: 'brief.txt',
+      mediaType: 'text/plain',
+      bytes,
+    })
+    expect(attachment).toMatchObject({
+      fileName: 'brief.txt',
+      mediaType: 'text/plain',
+      bytes: bytes.byteLength,
+      source: 'upload',
+    })
+    expect(attachment.id).toMatch(/^att-/)
+    expect(attachment.sha256).toHaveLength(64)
+    expect(Buffer.from((await attachmentStore.get(attachment.id))!.bytes).toString('utf8')).toBe('uploaded attachment bytes')
+
+    const accepted = await client.message({
+      kind: 'message',
+      requestId: 'req-attachment-only',
+      actor: { id: 'ou_owner', kind: 'user' },
+      conversation: { id: 'oc_chat', kind: 'dm' },
+      text: '',
+      attachments: [attachment],
+    })
+    expect(accepted).toMatchObject({ accepted: true, requestId: 'req-attachment-only' })
   })
 
   it('lists and downloads persisted task report artifacts', async () => {

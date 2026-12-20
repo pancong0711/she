@@ -39,6 +39,7 @@ export function communicationView(message: CommunicationMessage): CommunicationM
     ...(message.correlation.threadId === undefined ? {} : { threadId: message.correlation.threadId }),
     ...(message.correlation.parentMessageId === undefined ? {} : { parentMessageId: message.correlation.parentMessageId }),
     summary: summary(message),
+    ...(message.attachmentRefs === undefined || message.attachmentRefs.length === 0 ? {} : { attachmentRefs: message.attachmentRefs }),
     attempt: message.attempt,
     ...(message.lastError === undefined ? {} : { lastError: message.lastError }),
     ...(message.expiresAt === undefined ? {} : { expiresAt: message.expiresAt }),

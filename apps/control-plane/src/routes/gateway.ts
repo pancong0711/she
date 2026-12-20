@@ -9,7 +9,7 @@ import type {
   GatewayWelcome,
 } from '@she/protocol'
 import { GATEWAY_PROTOCOL_VERSION, sheError } from '@she/protocol'
-import { ControlPlaneHttpError, asSheError, domainErrorToHttp } from '../http/errors.js'
+import { asSheError, domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
 
@@ -33,6 +33,16 @@ function nonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== ''
 }
 
+function isAttachmentRefList(value: unknown): boolean {
+  if (!Array.isArray(value)) return false
+  return value.every(item => isRecord(item)
+    && nonEmptyString(item.id)
+    && nonEmptyString(item.fileName)
+    && typeof item.bytes === 'number'
+    && Number.isSafeInteger(item.bytes)
+    && item.bytes >= 0)
+}
+
 function hasActorAndConversation(value: Record<string, unknown>): boolean {
   return isRecord(value.actor)
     && nonEmptyString(value.actor.id)
@@ -46,6 +56,7 @@ function isCommandRequest(value: unknown): value is GatewayCommandRequest['comma
     && nonEmptyString(value.requestId)
     && nonEmptyString(value.rawCommand)
     && (value.connectorId === undefined || typeof value.connectorId === 'string')
+    && (value.attachments === undefined || isAttachmentRefList(value.attachments))
     && hasActorAndConversation(value)
 }
 
@@ -87,7 +98,9 @@ export async function handleGatewayRoutes(
       || body.message === undefined
       || body.message.kind !== 'message'
       || typeof body.message.text !== 'string'
-      || body.message.text.trim() === ''
+      || (body.message.text.trim() === ''
+        && !(Array.isArray(body.message.attachments) && body.message.attachments.length > 0))
+      || (body.message.attachments !== undefined && !isAttachmentRefList(body.message.attachments))
       || typeof body.message.requestId !== 'string'
       || body.message.requestId.trim() === ''
       || body.message.actor === undefined
@@ -102,13 +115,8 @@ export async function handleGatewayRoutes(
     try {
       jsonWrite(response, 200, resultOk(await handlers.message(body.message)))
     } catch (error) {
-      const typed = error instanceof ControlPlaneHttpError ? error : undefined
-      const code = (error as { readonly code?: unknown } | null)?.code
-      if (typed !== undefined) jsonWrite(response, typed.status, resultErr(typed.error))
-      else if (code === 'invalid_request') jsonWrite(response, 400, resultErr(sheError('invalid_request', error instanceof Error ? error.message : String(error))))
-      else if (code === 'not_found') jsonWrite(response, 404, resultErr(sheError('not_found', error instanceof Error ? error.message : String(error))))
-      else if (code === 'conflict') jsonWrite(response, 409, resultErr(sheError('conflict', error instanceof Error ? error.message : String(error))))
-      else jsonWrite(response, 500, resultErr(asSheError(error)))
+      const mapped = domainErrorToHttp(error)
+      jsonWrite(response, mapped.status, resultErr(mapped.error))
     }
     return true
   }

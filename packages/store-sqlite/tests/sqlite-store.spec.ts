@@ -159,6 +159,9 @@ describe('SQLite store', () => {
       .toEqual(['comm-normal', 'comm-urgent'])
     expect((await second.communications.get('comm-urgent'))?.recipient.groupId).toBe('team-1')
     expect((await second.communications.list({ recipientGroupId: 'team-1', limit: 10 })).map(message => message.id)).toEqual(['comm-urgent'])
+    expect((await second.communications.list({ senderAgentId: 'worker-1', limit: 10 })).map(message => message.id).sort())
+      .toEqual(['comm-normal', 'comm-urgent'])
+    expect(await second.communications.list({ senderAgentId: 'worker-2', limit: 10 })).toEqual([])
     second.close()
   })
 

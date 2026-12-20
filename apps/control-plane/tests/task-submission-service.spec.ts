@@ -525,6 +525,32 @@ describe('TaskSubmissionService', () => {
     expect((await preferences.get(first.topicId, sandboxAgent.id))?.sessionId).toBe(rotated.agentSessionId)
   })
 
+  it('forwards inbound attachments into Task.attachments and the task.assignment communication', async () => {
+    const { service, tasks, communications } = harness()
+    const attachments = [{
+      id: 'att-00000000-0000-0000-0000-000000000010',
+      fileName: 'brief.pdf',
+      mediaType: 'application/pdf',
+      bytes: 128,
+      sha256: 'd'.repeat(64),
+      source: 'upload' as const,
+    }]
+    const result = await service.submit({
+      request: 'review the attached brief',
+      conversationKey: 'pwa:attachment',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+      attachments,
+    })
+    expect((await tasks.get(result.task.taskId))?.attachments).toEqual(attachments)
+    expect(await communications.list({ taskId: result.task.taskId, limit: 10 })).toEqual([
+      expect.objectContaining({
+        kind: 'task.assignment',
+        attachmentRefs: attachments,
+      }),
+    ])
+  })
+
   it('preserves caller priority and risk on submitted tasks', async () => {
     const { service, tasks } = harness()
     const result = await service.submit({

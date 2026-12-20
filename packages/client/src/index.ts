@@ -2,6 +2,8 @@
 
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
 import type {
+  AttachmentRef,
+  GatewayAttachmentUploadResult,
   GatewayCommandRequest,
   GatewayCommandResult,
   GatewayHealth,
@@ -227,6 +229,75 @@ export class SheClient {
   async snapshot(signal?: AbortSignal): Promise<GatewaySnapshot> {
     const response = await this.requestJson<unknown>('GET', '/v1/snapshot', undefined, signal)
     return unwrapResult<GatewaySnapshot>(response, 'snapshot failed')
+  }
+
+  /**
+   * Upload one inbound attachment and receive the server-owned AttachmentRef
+   * to place on a subsequent GatewayMessageEvent or GatewayCommandInvocation.
+   */
+  async uploadAttachment(input: {
+    readonly fileName: string
+    readonly mediaType?: string
+    readonly bytes: Uint8Array
+    readonly signal?: AbortSignal
+  }): Promise<AttachmentRef> {
+    this.assertOpen()
+    const search = new URLSearchParams({ fileName: input.fileName })
+    if (input.mediaType !== undefined && input.mediaType.trim() !== '') search.set('mediaType', input.mediaType.trim())
+    const payload = Buffer.from(input.bytes)
+    const headers: Record<string, string> = {
+      accept: 'application/json',
+      'content-type': 'application/octet-stream',
+      'content-length': String(payload.byteLength),
+    }
+    if (this.token !== undefined && this.token !== '') headers.authorization = `Bearer ${this.token}`
+    const timeout = AbortSignal.timeout(this.timeoutMs)
+    const requestSignal = input.signal === undefined ? timeout : AbortSignal.any([input.signal, timeout])
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      const request: ClientRequest = httpRequest(
+        {
+          socketPath: this.socketPath,
+          path: `/v1/attachments?${search.toString()}`,
+          method: 'POST',
+          headers,
+          signal: requestSignal,
+        },
+        resolve,
+      )
+      request.on('error', error => {
+        const message = error instanceof Error ? error.message : String(error)
+        reject(new SheClientError('transport_error', `cannot reach SHE control plane: ${message}`, {
+          retryable: true,
+          details: { socketPath: this.socketPath },
+        }))
+      })
+      request.write(payload)
+      request.end()
+    })
+    const chunks: Buffer[] = []
+    for await (const chunk of response) chunks.push(Buffer.from(chunk))
+    const text = Buffer.concat(chunks).toString('utf8')
+    if (response.statusCode === undefined || response.statusCode < 200 || response.statusCode >= 300) {
+      let payload: unknown
+      try {
+        payload = text === '' ? undefined : JSON.parse(text)
+      } catch {
+        payload = undefined
+      }
+      throw errorFromPayload(
+        payload,
+        'unavailable',
+        `SHE control plane returned HTTP ${response.statusCode ?? 'unknown'}`,
+      )
+    }
+    if (text === '') throw new SheClientError('internal', 'empty JSON response from SHE control plane')
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      throw new SheClientError('internal', 'invalid JSON response from SHE control plane')
+    }
+    return unwrapResult<GatewayAttachmentUploadResult>(parsed, 'attachment upload failed').attachment
   }
 
   /** List TaskProposals for a topic. */

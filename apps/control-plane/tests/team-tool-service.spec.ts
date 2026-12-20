@@ -485,6 +485,42 @@ describe('TeamToolService', () => {
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 
+  it('inherits parent task attachments when the Coordinator delegates to a Worker', async () => {
+    const { service, tasks, taskSubmission, communications } = await setup()
+    const attachments = [{
+      id: 'att-00000000-0000-0000-0000-000000000020',
+      fileName: 'source.pdf',
+      mediaType: 'application/pdf',
+      bytes: 256,
+      sha256: 'f'.repeat(64),
+      source: 'upload' as const,
+    }]
+    const parent = await taskSubmission.submit({
+      request: 'analyze the attached source',
+      topicId: 'topic-alpha',
+      agentId: secretary.id,
+      sessionMode: 'new',
+      attachments,
+    })
+    await tasks.save({
+      ...(await tasks.get(parent.task.taskId))!,
+      teamGroupId: 'team-alpha',
+    })
+    const delegated = await service.execute('team_delegate_task', actor(secretary.id, 'tool-delegate-file', {
+      taskId: parent.task.taskId,
+      topicId: 'topic-alpha',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'read the attached source in your sandbox',
+    }) as { task: { taskId: string; attachments?: typeof attachments } }
+    expect(delegated.task.attachments).toEqual(attachments)
+    expect((await tasks.get(delegated.task.taskId))?.attachments).toEqual(attachments)
+    const assignment = (await communications.list({ recipientAgentId: workerA.id, limit: 20 }))
+      .find(message => message.correlation.taskId === delegated.task.taskId)
+    expect(assignment?.attachmentRefs).toEqual(attachments)
+  })
+
   it('enforces delegation depth and allows only authorized task reads and cancellation', async () => {
     const { service, tasks, taskSubmission } = await setup()
     const root = await taskSubmission.submit({

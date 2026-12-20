@@ -18,6 +18,9 @@ export interface ControlPlaneConfig {
   readonly brokerTokenFile: string
   readonly workspacePath: string
   readonly sandboxRoot: string
+  /** Host-side store for inbound connector attachments before sandbox staging. */
+  readonly attachmentsRoot: string
+  readonly attachmentMaxBytes: number
   readonly groupBackupDatabasePath: string
   readonly groupBackupWorkRoot: string
   readonly secretaryRoutesPath: string
@@ -124,6 +127,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const schedulerLeaseTtlMs = Number(env.SHE_SCHEDULER_LEASE_TTL_MS ?? 30_000)
   const slowTransactionMs = Number(env.SHE_SLOW_TRANSACTION_MS ?? 1_000)
   const backupRetention = Number(env.SHE_BACKUP_RETENTION ?? 10)
+  const attachmentMaxBytes = Number(env.SHE_ATTACHMENT_MAX_BYTES ?? 10 * 1024 * 1024)
   const shutdownTimeoutMs = Number(env.SHE_SHUTDOWN_TIMEOUT_MS ?? 30_000)
   const eventRetentionMs = Number(env.SHE_EVENT_RETENTION_MS ?? 7 * 24 * 60 * 60_000)
   const eventRetentionSweepMs = Number(env.SHE_EVENT_RETENTION_SWEEP_MS ?? 60 * 60_000)
@@ -146,6 +150,10 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     workspacePath: env.SHE_WORKSPACE_PATH?.trim()
       || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
     sandboxRoot: env.SHE_SANDBOX_ROOT?.trim() || join(sheHome, 'sandboxes'),
+    attachmentsRoot: env.SHE_ATTACHMENTS_ROOT?.trim() || join(stateHome, 'attachments'),
+    attachmentMaxBytes: Number.isInteger(attachmentMaxBytes) && attachmentMaxBytes > 0 && attachmentMaxBytes <= 64 * 1024 * 1024
+      ? attachmentMaxBytes
+      : 10 * 1024 * 1024,
     groupBackupDatabasePath: env.SHE_GROUP_BACKUP_DB_PATH?.trim() || join(stateHome, 'group-backups.db'),
     groupBackupWorkRoot: env.SHE_GROUP_BACKUP_WORK_ROOT?.trim() || join(stateHome, 'group-backup-staging'),
     secretaryRoutesPath: env.SHE_SECRETARY_ROUTES_FILE?.trim() || join(configHome, 'secretary-routes.json'),

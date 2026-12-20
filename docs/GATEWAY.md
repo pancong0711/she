@@ -184,8 +184,38 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 - `/help`：按功能分类显示名称和**一级命令**（例如 Tasks: `/submit` `/list` `/status` `/cancel` `/stop`；Models: `/model`），不展开完整参数；
 - `/help <分类>`：展开该分类下的命令、参数与说明，例如 `/help models`；`/help all` 可展开全部；
 - `/xx help` 与 `/help xx` 渲染同一份分类帮助（例如 `/model help` 与 `/help model`、`/status help` 与 `/help status` 一致）；
-- 分类包含 tasks / agents / models / sessions / modes / routing / updates / backup / general；
+- 分类包含 tasks / agents / mailbox / models / sessions / modes / routing / updates / backup / general；
 - 飞书和钉钉都直接发送 `/help`、`/help models`；`/she <command>` 仅保留为兼容别名，不再出现在帮助中。
+
+Mailbox 查看（owner-only）：
+
+```text
+/mailbox                         # 查看当前入口 Agent 收件箱最近 10 条
+/mailbox sent [limit]            # 查看当前 Agent 发件箱
+/mailbox all [limit]             # 查看当前 Agent 收发件
+/mailbox show <message-id>       # 查看单条消息完整内容与附件引用
+```
+
+- 先用 `/connect <agent-id|alias>` 选中 Coordinator 或 Worker，再执行 `/mailbox` 查看该 Agent 的持久信箱；
+- `task.assignment`、`task.report`、`coordination.*`、`user.escalation` 都会出现在对应收件人或发件人的 mailbox 中；
+- 外部 User Connector 的普通 user 不能查看 mailbox；Agent、owner 以外的 actor 均 fail-closed；
+- `/mailbox show` 只返回当前所选 Agent 作为 sender 或 recipient 的消息，不能跨 Agent 读取；
+- 消息正文与附件引用按 Communication Log 展示，Agent 生成内容标记为不可信数据。
+
+入站附件（SHE 侧接收契约）：
+
+```text
+POST /v1/attachments?fileName=<name>&mediaType=<type>
+content-type: application/octet-stream
+body: 原始文件字节
+→ { ok: true, value: { attachment: AttachmentRef } }
+```
+
+- connector token 可以使用该端点；control plane 将上传字节存入 `$SHE_HOME/state/attachments/`（默认 `SHE_ATTACHMENT_MAX_BYTES=10485760`）；
+- connector 下载平台文件后上传，拿到服务端 `AttachmentRef`，再放入 `GatewayMessageEvent.attachments` / `GatewayCommandInvocation.attachments`；
+- SHE 在任务执行前把附件写入目标沙箱只读 `/inbox/attachments/<taskId>/<file>`，并把 Agent 可见路径写入 prompt 的 `[SHE task attachments]` 块；host workspace Agent 写入 `.she/attachments/<taskId>/<file>`；
+- Coordinator 通过 `team_delegate_task` 委派时，父任务附件会继承给子任务并在 Worker 沙箱重新物化；
+- 旧 connector 只发送 `<file key="...">` / `![image](...)` 占位文本、没有上传字节时，SHE 会明确拒绝并提示升级 connector，不再让 Agent 误以为文件已经进入沙箱。
 
 模型切换：
 

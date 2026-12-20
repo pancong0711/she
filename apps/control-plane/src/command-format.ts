@@ -55,6 +55,16 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     ],
   },
   {
+    id: 'mailbox',
+    title: 'Mailbox',
+    summary: '查看当前入口 Agent 的收发件箱与单条消息',
+    topLevelCommands: ['/mailbox'],
+    commands: [
+      { usage: '/mailbox [inbox|sent|all] [limit]', description: '查看当前入口 Agent 的信箱（默认收件箱，最近 10 条）' },
+      { usage: '/mailbox show <message-id>', description: '查看单条 mailbox 消息详情' },
+    ],
+  },
+  {
     id: 'models',
     title: 'Models',
     summary: '查看与切换当前 Agent 或其他 Agent 的模型',

@@ -27,6 +27,8 @@ export interface TaskWorkerOptions {
   readonly onTaskTerminal?: (task: Task) => Promise<void>
   /** Optional host-authored context prepended to the agent prompt. */
   readonly promptContextForTask?: import('@she/control').TaskRunnerDeps['promptContextForTask']
+  /** Optional materializer for durable inbound task attachments. */
+  readonly materializeAttachments?: import('@she/control').TaskRunnerDeps['materializeAttachments']
   /** Structured permission event handler owned by control-plane approval wiring. */
   readonly onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest']
   /** Bound graceful-stop waiting time; the caller still owns process exit. */
@@ -63,6 +65,7 @@ export class TaskWorker {
         ...(options.releaseAgentSlot === undefined ? {} : { releaseAgentSlot: options.releaseAgentSlot }),
         ...(options.onTaskTerminal === undefined ? {} : { onTaskTerminal: options.onTaskTerminal }),
         ...(options.promptContextForTask === undefined ? {} : { promptContextForTask: options.promptContextForTask }),
+        ...(options.materializeAttachments === undefined ? {} : { materializeAttachments: options.materializeAttachments }),
         ...(options.onPermissionRequest === undefined ? {} : { onPermissionRequest: options.onPermissionRequest }),
       },
       options.leaseTtlMs === undefined ? {} : { defaultLeaseTtlMs: options.leaseTtlMs },

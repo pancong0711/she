@@ -8,6 +8,7 @@ import type {
   CapabilitySet,
   SandboxBrokerHealth,
   SandboxAgentImageCheckRequest,
+  SandboxInboxFileRequest,
   SandboxMessageRequest,
   SandboxModelProxyAssignmentRequest,
   SandboxSpec,
@@ -91,7 +92,7 @@ export class BrokerServer {
     this.brokerVersion = options.brokerVersion
     this.capabilities = options.capabilities ?? makeCapabilitySet([
       'sandbox.create', 'sandbox.start', 'sandbox.stop', 'sandbox.restart',
-      'sandbox.destroy', 'sandbox.inspect', 'sandbox.stats', 'sandbox.message',
+      'sandbox.destroy', 'sandbox.inspect', 'sandbox.stats', 'sandbox.message', 'sandbox.inbox_file',
       'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.command', 'sandbox.exec', 'sandbox.scrub', 'image.pull',
     ])
     this.maxBodyBytes = options.maxBodyBytes ?? 20 * 1024 * 1024
@@ -298,6 +299,14 @@ export class BrokerServer {
             to: name,
           }
           jsonWrite(response, 201, resultOk(await this.service.sendMessage(message)))
+          return
+        }
+        if (parts.length === 4 && parts[3] === 'inbox-files' && request.method === 'POST') {
+          const body = await readJson(request, this.maxBodyBytes)
+          jsonWrite(response, 200, resultOk(await this.service.stageInboxFile(
+            name,
+            body as unknown as SandboxInboxFileRequest,
+          )))
           return
         }
       }
