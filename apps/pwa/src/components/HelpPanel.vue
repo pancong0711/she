@@ -227,7 +227,7 @@ defineProps<{
       </p>
       <p>
         为避免输入长 Agent ID，飞书可直接发送 <code>/model select</code>，或点击 <code>/model</code> 卡片上的
-        “选择 Team Agent 模型”按钮，通过表单下拉依次选择 Agent 和模型。当前钉钉 connector 是纯文本适配，
+        “选择 Team Agent 模型”按钮，通过交互卡片按钮依次选择 Agent 和模型。当前钉钉 connector 是纯文本适配，
         不支持表单/卡片点击；如需钉钉勾选交互，需要 <code>feishu4dsh</code> 侧增加钉钉交互卡片支持并发布新 connector。
       </p>
 

@@ -86,7 +86,7 @@ describe('SheCommandService', () => {
       '`/model <provider/model>` — 切换当前 Agent/session 的模型',
       '`/model <agent-id> <provider/model>` — 设置指定 Team Agent 的默认模型（owner；新 session 生效）',
       '`/model list` — 列出 TeamGroup Agent 及其当前模型',
-      '`/model select` — 交互式选择 Team Agent 和默认模型（支持表单的通道，如飞书）',
+      '`/model select` — 交互式选择 Team Agent 和默认模型（支持交互卡片/表单的通道，如飞书）',
     ]))
 
     const alias = await service.command(createCommand('/help /model'))
@@ -482,7 +482,7 @@ describe('SheCommandService', () => {
     expect(selected.at(-1)).toEqual({ agentId: 'agent-b', providerId: 'openai', modelId: 'gpt-a' })
   })
 
-  it('opens a two-step Feishu form picker for Team Agent model selection and applies the interaction', async () => {
+  it('opens a two-step Feishu card picker for Team Agent model selection and keeps form fallback', async () => {
     const clock = new SystemClock()
     const tasks = new InMemoryTaskRepository()
     const commands = new TaskService({
@@ -543,7 +543,7 @@ describe('SheCommandService', () => {
       },
     })
     const feishuCommand: GatewayCommandInvocation = {
-      ...createCommand('/model select', 'req-model-form'),
+      ...createCommand('/model select', 'req-model-pick'),
       connectorId: 'feishu-owner',
       extensions: {
         connector: {
@@ -555,56 +555,55 @@ describe('SheCommandService', () => {
     }
     const started = await service.command(feishuCommand)
     expect(started.accepted).toBe(true)
-    const agentForm = started.commandResult?.renderIntents[0]
-    if (agentForm?.kind !== 'form') throw new Error('agent form expected')
-    expect(agentForm.title).toBe('选择 Team Agent')
-    expect(agentForm.fields[0]).toMatchObject({ id: 'agent', type: 'select' })
-    const agentOptions = agentForm.fields[0]?.type === 'select' ? agentForm.fields[0].options : []
-    expect(agentOptions.map(option => option.value)).toEqual(['agent-a', 'agent-b'])
+    const agentCard = started.commandResult?.renderIntents[0]
+    if (agentCard?.kind !== 'card') throw new Error('agent card expected')
+    expect(agentCard.title).toBe('选择 Team Agent')
+    const agentAction = agentCard.actions?.find(action => action.label === 'Agent B')
+    expect(String(agentAction?.value)).toContain('|a|agent-b')
 
     const pickAgent: GatewayInteractionResponse = {
       kind: 'interaction',
-      requestId: 'req-model-form-agent',
+      requestId: 'req-model-pick-agent',
       actor: feishuCommand.actor,
       conversation: feishuCommand.conversation,
-      interactionId: agentForm.interactionId,
-      values: { agent: 'agent-b' },
+      interactionId: 'card:req-model-pick:agent-1',
+      values: { value: String(agentAction?.value) },
     }
     const modelStep = await service.interaction(pickAgent)
     expect(modelStep.accepted).toBe(true)
-    const modelForm = modelStep.commandResult?.renderIntents[0]
-    if (modelForm?.kind !== 'form') throw new Error('model form expected')
-    expect(modelForm.title).toContain('agent-b')
-    const modelOptions = modelForm.fields[0]?.type === 'select' ? modelForm.fields[0].options : []
-    expect(modelOptions.map(option => option.value)).toEqual(['openai/gpt-a', 'openai/gpt-b'])
+    const modelCard = modelStep.commandResult?.renderIntents[0]
+    if (modelCard?.kind !== 'card') throw new Error('model card expected')
+    expect(modelCard.title).toContain('agent-b')
+    const modelAction = modelCard.actions?.find(action => action.label?.includes('gpt-b') === true)
+    expect(String(modelAction?.value)).toContain('|m|agent-b|openai|gpt-b')
 
-    // A different actor cannot use the owner's pending form.
+    // A different actor cannot consume the owner's pending card wizard.
     const wrongActor = await service.interaction({
       ...pickAgent,
-      requestId: 'req-model-form-wrong-actor',
+      requestId: 'req-model-pick-wrong-actor',
       actor: { id: 'other-user', kind: 'user' },
-      interactionId: modelForm.interactionId,
-      values: { model: 'openai/gpt-b' },
+      interactionId: 'card:req-model-pick:model-1',
+      values: { value: String(modelAction?.value) },
     })
     expect(wrongActor.accepted).toBe(false)
     expect(selected).toEqual([])
 
     const applied = await service.interaction({
-      kind: 'interaction',
-      requestId: 'req-model-form-model',
-      actor: feishuCommand.actor,
-      conversation: feishuCommand.conversation,
-      interactionId: modelForm.interactionId,
-      values: { model: 'openai/gpt-b' },
+      ...pickAgent,
+      requestId: 'req-model-pick-model',
+      interactionId: 'card:req-model-pick:model-1',
+      values: { value: String(modelAction?.value) },
     })
     expect(applied.accepted).toBe(true)
     expect(selected).toEqual([{ agentId: 'agent-b', providerId: 'openai', modelId: 'gpt-b', routeId: 'route-b' }])
     expect(JSON.stringify(applied.commandResult)).toContain('默认模型已设置')
 
-    // The /model status card exposes a button that opens the same picker in Feishu.
-    const statusCardResult = await service.command(feishuCommand.kind === 'command'
-      ? { ...feishuCommand, rawCommand: '/model' }
-      : createCommand('/she model', 'req-model-card'))
+    // The /model status card exposes a button that opens the same card picker.
+    const statusCardResult = await service.command({
+      ...feishuCommand,
+      rawCommand: '/model',
+      requestId: 'req-model-card',
+    })
     const statusCard = statusCardResult.commandResult?.renderIntents[0]
     if (statusCard?.kind !== 'card') throw new Error('model status card expected')
     const pickAction = statusCard.actions?.find(action => action.id === 'pick-agent')
@@ -620,11 +619,15 @@ describe('SheCommandService', () => {
       values: { value: String(pickAction?.value) },
     })
     expect(fromButton.accepted).toBe(true)
-    expect(fromButton.commandResult?.renderIntents[0]).toMatchObject({ kind: 'form', title: '选择 Team Agent' })
+    expect(fromButton.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: '选择 Team Agent' })
 
     // Connectors that forward the card action interactionId instead of the
-    // button value still resolve the same one-time picker token.
-    const secondStatusCardResult = await service.command({ ...feishuCommand, rawCommand: '/model' })
+    // button value still resolve the same picker token.
+    const secondStatusCardResult = await service.command({
+      ...feishuCommand,
+      rawCommand: '/model',
+      requestId: 'req-model-card-2',
+    })
     const secondStatusCard = secondStatusCardResult.commandResult?.renderIntents[0]
     if (secondStatusCard?.kind !== 'card') throw new Error('second model status card expected')
     const secondPickAction = secondStatusCard.actions?.find(action => action.id === 'pick-agent')
@@ -637,9 +640,45 @@ describe('SheCommandService', () => {
       values: {},
     })
     expect(fromInteractionId.accepted).toBe(true)
-    expect(fromInteractionId.commandResult?.renderIntents[0]).toMatchObject({ kind: 'form', title: '选择 Team Agent' })
+    expect(fromInteractionId.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: '选择 Team Agent' })
 
-    // Text-only channels get an actionable fallback instead of an unrenderable form.
+    // Form-only connectors keep the legacy two-stage form path.
+    const formOnlyCommand: GatewayCommandInvocation = {
+      ...createCommand('/model select', 'req-model-form-only'),
+      connectorId: 'form-only',
+      extensions: {
+        connector: {
+          connectorId: 'form-only',
+          channel: 'custom',
+          capabilities: ['text.inbound', 'form.outbound'],
+        },
+      },
+    }
+    const formStarted = await service.command(formOnlyCommand)
+    const agentForm = formStarted.commandResult?.renderIntents[0]
+    if (agentForm?.kind !== 'form') throw new Error('form-only agent form expected')
+    const formModelStep = await service.interaction({
+      kind: 'interaction',
+      requestId: 'req-model-form-agent',
+      actor: formOnlyCommand.actor,
+      conversation: formOnlyCommand.conversation,
+      interactionId: agentForm.interactionId,
+      values: { agent: 'agent-b' },
+    })
+    const modelForm = formModelStep.commandResult?.renderIntents[0]
+    if (modelForm?.kind !== 'form') throw new Error('form-only model form expected')
+    const formApplied = await service.interaction({
+      kind: 'interaction',
+      requestId: 'req-model-form-model',
+      actor: formOnlyCommand.actor,
+      conversation: formOnlyCommand.conversation,
+      interactionId: modelForm.interactionId,
+      values: { model: 'openai/gpt-b' },
+    })
+    expect(formApplied.accepted).toBe(true)
+    expect(selected.at(-1)).toEqual({ agentId: 'agent-b', providerId: 'openai', modelId: 'gpt-b', routeId: 'route-b' })
+
+    // Text-only channels get an actionable fallback instead of an unrenderable card.
     const dingtalk = await service.command({
       ...createCommand('/model select', 'req-model-select-text'),
       connectorId: 'dingtalk-owner',

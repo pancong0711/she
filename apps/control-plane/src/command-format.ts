@@ -62,7 +62,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
       { usage: '/model <agent-id>', description: '查看指定 Team Agent 的当前模型与可用模型（owner）' },
       { usage: '/model <agent-id> <provider/model>', description: '设置指定 Team Agent 的默认模型（owner；新 session 生效）' },
       { usage: '/model list', description: '列出 TeamGroup Agent 及其当前模型' },
-      { usage: '/model select', description: '交互式选择 Team Agent 和默认模型（支持表单的通道，如飞书）' },
+      { usage: '/model select', description: '交互式选择 Team Agent 和默认模型（支持交互卡片/表单的通道，如飞书）' },
       { usage: '/model effort <level>', description: '设置当前模型的 reasoning effort' },
     ],
   },

@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Clock, EventStore, Task, TaskRepository } from '@she/core'
 import type {
+  CardAction,
   CardBlock,
   CardRenderIntent,
   FormField,
@@ -281,11 +282,59 @@ const HELP_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
 }
 
 interface PendingModelInteraction {
-  readonly kind: 'pick-agent' | 'pick-model' | 'set-model'
+  /**
+   * `card-pick-agent` is the multi-step card wizard used by channels whose
+   * card interaction buttons are safe to render (for example Feishu). Its
+   * token stays alive across page/agent navigation and is consumed only when
+   * a model is chosen.
+   */
+  readonly kind: 'pick-agent' | 'pick-model' | 'set-model' | 'card-pick-agent'
   readonly connectorId?: string
   readonly actorId: string
   readonly agentId?: string
   readonly expiresAt: number
+}
+
+/** Feishu cards may render only a compact number of buttons cleanly. */
+const MODEL_PICKER_PAGE_SIZE = 4
+const MODEL_CARD_TOKEN_PREFIX = 'model-pick:'
+
+interface ModelCardActionPayload {
+  readonly token: string
+  readonly action: 'a' | 'ap' | 'm' | 'mp'
+  readonly args: readonly string[]
+}
+
+/**
+ * Encode one card button action. The token stays in the first segment so the
+ * server can keep the pending wizard scoped to the actor/connector; the
+ * remaining segments are server-validated values (agent and model ids), never
+ * trusted without the owner/Team checks in the model-control handlers.
+ */
+function encodeModelCardAction(token: string, action: ModelCardActionPayload['action'], ...args: string[]): string {
+  return [token, action, ...args.map(value => encodeURIComponent(value))].join('|')
+}
+
+function decodeModelCardAction(value: string): ModelCardActionPayload | undefined {
+  if (!value.startsWith(MODEL_CARD_TOKEN_PREFIX) || !value.includes('|')) return undefined
+  const [token, action, ...encodedArgs] = value.split('|')
+  if (token === undefined || action === undefined) return undefined
+  if (action !== 'a' && action !== 'ap' && action !== 'm' && action !== 'mp') return undefined
+  try {
+    return { token, action, args: encodedArgs.map(argument => decodeURIComponent(argument)) }
+  } catch {
+    return undefined
+  }
+}
+
+function cardActionLabel(value: string, fallback: string): string {
+  const normalized = value.trim() === '' ? fallback : value.trim()
+  return normalized.length > 80 ? `${normalized.slice(0, 79)}…` : normalized
+}
+
+function cardPageNumber(value: string | undefined): number {
+  const parsed = Number(value ?? '0')
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0
 }
 
 interface ConnectorMetaView {
@@ -1007,12 +1056,17 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (body === '') {
       const current = catalog.current === undefined ? '未设置' : `${catalog.current.providerId}/${catalog.current.modelId}${catalog.current.effort === undefined ? '' : ` · effort ${catalog.current.effort}`}`
       const meta = connectorMetaOf(command)
-      const canPickTeamModel = meta.capabilities.includes('form.outbound')
+      const canCardPick = meta.capabilities.includes('card.outbound')
+      const canPickTeamModel = canCardPick || meta.capabilities.includes('form.outbound')
       let pickAction: { readonly id: string; readonly label: string; readonly interactionId: string; readonly value: string } | undefined
       if (canPickTeamModel) {
         const token = `model-pick:${randomUUID()}`
         this.rememberModelInteraction(token, {
-          kind: 'pick-agent',
+          // Card actions are the reliable Feishu path: connector 0.27.x
+          // renders card `action` buttons, while its form renderer inserts
+          // plain `div` children directly inside `form` (invalid card JSON
+          // 1.0) and the client falls back to an unsupported-message view.
+          kind: canCardPick ? 'card-pick-agent' : 'pick-agent',
           ...(meta.connectorId === undefined ? {} : { connectorId: meta.connectorId }),
           actorId: command.actor.id,
         })
@@ -1166,6 +1220,22 @@ export class SheCommandService implements ControlPlaneHandlers {
     return pending
   }
 
+  private peekModelInteraction(key: string, actorId: string): PendingModelInteraction | undefined {
+    this.pruneModelInteractions()
+    const pending = this.pendingModelInteractions.get(key)
+    return pending === undefined || pending.actorId !== actorId ? undefined : pending
+  }
+
+  private touchModelInteraction(key: string): void {
+    this.pruneModelInteractions()
+    const pending = this.pendingModelInteractions.get(key)
+    if (pending === undefined) return
+    this.pendingModelInteractions.set(key, {
+      ...pending,
+      expiresAt: this.deps.clock.now() + 10 * 60_000,
+    })
+  }
+
   private commandFromInteraction(
     input: GatewayInteractionResponse,
     connectorId: string | undefined,
@@ -1182,10 +1252,9 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private async buildAgentPickerForm(
+  private async resolveSelectableTeamAgents(
     command: GatewayCommandInvocation,
-    interactionId: string,
-  ): Promise<FormRenderIntent | string> {
+  ): Promise<readonly GatewayTeamAgentMemberView[] | string> {
     if (this.deps.resolveTeamAgentGroups === undefined) {
       return 'TeamGroup Agent 列表不可用；请使用 `/model <agent-id> <provider/model>`。'
     }
@@ -1197,6 +1266,15 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (members.length === 0) {
       return '当前 Connector 没有可选择的 enabled TeamGroup Agent。'
     }
+    return members
+  }
+
+  private async buildAgentPickerForm(
+    command: GatewayCommandInvocation,
+    interactionId: string,
+  ): Promise<FormRenderIntent | string> {
+    const members = await this.resolveSelectableTeamAgents(command)
+    if (typeof members === 'string') return members
     const fields: FormField[] = [{
       type: 'select',
       id: 'agent',
@@ -1222,8 +1300,167 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
+  /**
+   * Build the first step of the card-button model picker.
+   *
+   * Feishu connector 0.27.x renders `action` buttons reliably, but its
+   * FormRenderIntent renderer places `div` elements directly under the card
+   * `form` container. Card JSON 1.0 forbids that nesting, so the Feishu client
+   * fails to render the form and shows an unsupported-message placeholder.
+   * Card action buttons avoid that connector bug while keeping the same
+   * owner/Team authorization and one-time pending-token semantics.
+   */
+  private async buildAgentPickerCard(
+    command: GatewayCommandInvocation,
+    token: string,
+    requestedPage = 0,
+  ): Promise<CardRenderIntent | string> {
+    const members = await this.resolveSelectableTeamAgents(command)
+    if (typeof members === 'string') return members
+    const totalPages = Math.max(1, Math.ceil(members.length / MODEL_PICKER_PAGE_SIZE))
+    const page = Math.min(Math.max(0, requestedPage), totalPages - 1)
+    const slice = members.slice(page * MODEL_PICKER_PAGE_SIZE, (page + 1) * MODEL_PICKER_PAGE_SIZE)
+    const actions: CardAction[] = slice.map((member, index) => {
+      const value = encodeModelCardAction(token, 'a', member.agentId)
+      return {
+        id: `agent-${String(index)}`,
+        label: cardActionLabel(member.displayName, member.agentId),
+        interactionId: value,
+        value,
+      }
+    })
+    if (page > 0) {
+      const value = encodeModelCardAction(token, 'ap', String(page - 1))
+      actions.push({ id: 'prev', label: '上一页', interactionId: value, value })
+    }
+    if (page < totalPages - 1) {
+      const value = encodeModelCardAction(token, 'ap', String(page + 1))
+      actions.push({ id: 'next', label: '下一页', interactionId: value, value })
+    }
+    const blocks: CardBlock[] = [
+      { type: 'text', text: '选择要设置默认模型的 Agent，下一步选择模型。', format: 'plain' },
+      {
+        type: 'list',
+        items: slice.map(member => ({
+          id: member.agentId,
+          primary: `${member.displayName} · ${member.role ?? 'agent'}`,
+          secondary: member.model === undefined
+            ? member.agentId
+            : `当前 ${member.model.providerId}/${member.model.modelId} · ${member.agentId}`,
+        })),
+      },
+    ]
+    return {
+      kind: 'card',
+      renderId: `${token}:agents:${String(page)}`,
+      sequence: 1,
+      title: totalPages > 1
+        ? `选择 Team Agent（${String(page + 1)}/${String(totalPages)}）`
+        : '选择 Team Agent',
+      blocks,
+      actions,
+    }
+  }
+
+  private async buildModelPickerCard(
+    command: GatewayCommandInvocation,
+    token: string,
+    agentId: string,
+    requestedPage = 0,
+  ): Promise<CardRenderIntent | string> {
+    if (this.deps.resolveAgentModelCatalog === undefined || this.deps.selectAgentModel === undefined) {
+      return '跨 Agent 模型控制尚未配置。'
+    }
+    const catalog = await this.deps.resolveAgentModelCatalog(command, agentId)
+    if (catalog === undefined) return `Agent 模型目录不可用：${agentId}`
+    if (catalog.models.length === 0) {
+      return `Agent ${agentId} 没有可用模型；请先在 Model Access 配置 Provider Route。`
+    }
+    const totalPages = Math.max(1, Math.ceil(catalog.models.length / MODEL_PICKER_PAGE_SIZE))
+    const page = Math.min(Math.max(0, requestedPage), totalPages - 1)
+    const slice = catalog.models.slice(page * MODEL_PICKER_PAGE_SIZE, (page + 1) * MODEL_PICKER_PAGE_SIZE)
+    const current = catalog.current === undefined
+      ? '未配置'
+      : `${catalog.current.providerId}/${catalog.current.modelId}`
+    const isCurrent = (model: AgentModelOptionView): boolean =>
+      catalog.current !== undefined
+      && catalog.current.providerId === model.providerId
+      && catalog.current.modelId === model.modelId
+    const actions: CardAction[] = slice.map((model, index) => {
+      const value = encodeModelCardAction(token, 'm', agentId, model.providerId, model.modelId)
+      return {
+        id: `model-${String(index)}`,
+        label: cardActionLabel(
+          `${model.providerId}/${model.modelId}${model.name === undefined ? '' : ` · ${model.name}`}`,
+          `${model.providerId}/${model.modelId}`,
+        ),
+        ...(isCurrent(model) ? { style: 'primary' as const } : {}),
+        interactionId: value,
+        value,
+      }
+    })
+    if (page > 0) {
+      const value = encodeModelCardAction(token, 'mp', agentId, String(page - 1))
+      actions.push({ id: 'prev', label: '上一页', interactionId: value, value })
+    }
+    if (page < totalPages - 1) {
+      const value = encodeModelCardAction(token, 'mp', agentId, String(page + 1))
+      actions.push({ id: 'next', label: '下一页', interactionId: value, value })
+    }
+    const backValue = encodeModelCardAction(token, 'ap', '0')
+    actions.push({ id: 'back', label: '返回选择 Agent', interactionId: backValue, value: backValue })
+    const blocks: CardBlock[] = [
+      { type: 'text', text: `Agent ${agentId} 当前默认模型：${current}。设置后对新 session 生效。`, format: 'plain' },
+      {
+        type: 'list',
+        items: slice.map(model => {
+          const efforts = model.efforts ?? model.variants ?? []
+          const secondary = isCurrent(model)
+            ? '当前默认'
+            : efforts.length > 0 ? `effort: ${efforts.join(' / ')}` : undefined
+          return {
+            id: `${model.providerId}/${model.modelId}`,
+            primary: `${model.providerId}/${model.modelId}${model.name === undefined ? '' : ` · ${model.name}`}`,
+            ...(secondary === undefined ? {} : { secondary }),
+          }
+        }),
+      },
+    ]
+    return {
+      kind: 'card',
+      renderId: `${token}:models:${agentId}:${String(page)}`,
+      sequence: 1,
+      title: totalPages > 1
+        ? `选择默认模型 · ${agentId}（${String(page + 1)}/${String(totalPages)}）`
+        : `选择默认模型 · ${agentId}`,
+      blocks,
+      actions,
+    }
+  }
+
   private async startModelPicker(command: GatewayCommandInvocation): Promise<GatewayCommandResult> {
     const meta = connectorMetaOf(command)
+    if (meta.capabilities.includes('card.outbound')) {
+      const token = `${MODEL_CARD_TOKEN_PREFIX}${randomUUID()}`
+      this.rememberModelInteraction(token, {
+        kind: 'card-pick-agent',
+        ...(meta.connectorId === undefined ? {} : { connectorId: meta.connectorId }),
+        actorId: command.actor.id,
+      })
+      const card = await this.buildAgentPickerCard(command, token, 0)
+      if (typeof card === 'string') {
+        return {
+          accepted: false,
+          requestId: command.requestId,
+          commandResult: { renderIntents: [textRender(`${command.requestId}:0`, card)] },
+        }
+      }
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [card] },
+      }
+    }
     if (!meta.capabilities.includes('form.outbound')) {
       const groups = this.deps.resolveTeamAgentGroups === undefined
         ? undefined
@@ -1237,7 +1474,7 @@ export class SheCommandService implements ControlPlaneHandlers {
         requestId: command.requestId,
         commandResult: {
           renderIntents: [textRender(`${command.requestId}:0`,
-            `当前通道不支持交互式选择器（需要 form.outbound，例如飞书）。${listing}`
+            `当前通道不支持交互式选择器（需要 card.outbound 或 form.outbound，例如飞书）。${listing}`
             + '请使用 `/model <agent-id> <provider/model>` 设置其他 Agent，或 `/model <provider/model>` 切换当前 Agent。')],
         },
       }
@@ -1279,11 +1516,149 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
+  private async applyAgentModelSelection(
+    input: GatewayInteractionResponse,
+    command: GatewayCommandInvocation,
+    agentId: string,
+    providerId: string,
+    modelId: string,
+  ): Promise<GatewayInteractionResult> {
+    if (this.deps.resolveAgentModelCatalog === undefined || this.deps.selectAgentModel === undefined) {
+      return this.interactionError(input, '跨 Agent 模型控制尚未配置。')
+    }
+    if (agentId.trim() === '' || providerId.trim() === '' || modelId.trim() === '') {
+      return this.interactionError(input, '模型选择参数无效，请重新发送 `/model select`。')
+    }
+    const catalog = await this.deps.resolveAgentModelCatalog(command, agentId)
+    if (catalog === undefined) return this.interactionError(input, `Agent 模型目录不可用：${agentId}`)
+    const option = catalog.models.find(model => model.providerId === providerId && model.modelId === modelId)
+    if (option === undefined) {
+      return this.interactionError(input, `模型不可用或未启用：${providerId}/${modelId}`)
+    }
+    const selected = await this.deps.selectAgentModel(command, agentId, {
+      ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
+      providerId: option.providerId,
+      modelId: option.modelId,
+    })
+    if (selected === undefined) return this.interactionError(input, 'Agent 模型切换失败或当前用户无权限。')
+    return this.interactionText(
+      input,
+      `Agent \`${agentId}\` 默认模型已设置为 \`${providerId}/${modelId}\`；新 session 生效。`,
+    )
+  }
+
+  private async handleModelCardAction(
+    input: GatewayInteractionResponse,
+    action: ModelCardActionPayload,
+  ): Promise<GatewayInteractionResult> {
+    try {
+      if (action.action === 'm') {
+        const pending = this.consumeModelInteraction(action.token, input.actor.id)
+        if (pending === undefined || pending.kind !== 'card-pick-agent') {
+          return this.interactionError(input, '模型选择已过期或不属于当前用户，请重新发送 `/model select`。')
+        }
+        const [agentId, providerId, modelId] = action.args
+        if (agentId === undefined || providerId === undefined || modelId === undefined) {
+          return this.interactionError(input, '模型选择参数无效，请重新发送 `/model select`。')
+        }
+        return await this.applyAgentModelSelection(
+          input,
+          this.commandFromInteraction(input, pending.connectorId),
+          agentId,
+          providerId,
+          modelId,
+        )
+      }
+
+      const pending = this.peekModelInteraction(action.token, input.actor.id)
+      if (pending === undefined || pending.kind !== 'card-pick-agent') {
+        return this.interactionError(input, '模型选择已过期或不属于当前用户，请重新发送 `/model select`。')
+      }
+      this.touchModelInteraction(action.token)
+      const commandLike = this.commandFromInteraction(input, pending.connectorId)
+
+      if (action.action === 'a') {
+        const agentId = action.args[0]
+        if (agentId === undefined) {
+          return this.interactionError(input, '没有选择 Agent，请重新发送 `/model select`。')
+        }
+        const card = await this.buildModelPickerCard(commandLike, action.token, agentId, 0)
+        if (typeof card === 'string') return this.interactionError(input, card)
+        return {
+          accepted: true,
+          interactionId: input.interactionId,
+          commandResult: { renderIntents: [card] },
+        }
+      }
+
+      if (action.action === 'ap') {
+        const page = cardPageNumber(action.args[0])
+        const card = await this.buildAgentPickerCard(commandLike, action.token, page)
+        if (typeof card === 'string') return this.interactionError(input, card)
+        return {
+          accepted: true,
+          interactionId: input.interactionId,
+          commandResult: { renderIntents: [card] },
+        }
+      }
+
+      const agentId = action.args[0]
+      if (agentId === undefined) {
+        return this.interactionError(input, '模型选择上下文缺失，请重新发送 `/model select`。')
+      }
+      const card = await this.buildModelPickerCard(
+        commandLike,
+        action.token,
+        agentId,
+        cardPageNumber(action.args[1]),
+      )
+      if (typeof card === 'string') return this.interactionError(input, card)
+      return {
+        accepted: true,
+        interactionId: input.interactionId,
+        commandResult: { renderIntents: [card] },
+      }
+    } catch (error) {
+      return this.interactionError(input, error instanceof Error ? error.message : String(error))
+    }
+  }
+
   private async handleModelInteraction(input: GatewayInteractionResponse): Promise<GatewayInteractionResult | undefined> {
     const actionValue = interactionString(input.values, 'value')
-    const key = actionValue !== undefined && actionValue.startsWith('model-pick:') ? actionValue : input.interactionId
-    const modelKey = key.startsWith('model-pick:') || key.startsWith('model-agent:') || key.startsWith('model-model:')
+    if (actionValue !== undefined
+      && actionValue.startsWith(MODEL_CARD_TOKEN_PREFIX)
+      && actionValue.includes('|')) {
+      const cardAction = decodeModelCardAction(actionValue)
+      if (cardAction === undefined) {
+        return this.interactionError(input, '模型选择参数无效，请重新发送 `/model select`。')
+      }
+      return await this.handleModelCardAction(input, cardAction)
+    }
+    const key = actionValue !== undefined
+      && actionValue.startsWith(MODEL_CARD_TOKEN_PREFIX)
+      && !actionValue.includes('|')
+      ? actionValue
+      : input.interactionId
+    const modelKey = key.startsWith(MODEL_CARD_TOKEN_PREFIX)
+      || key.startsWith('model-agent:')
+      || key.startsWith('model-model:')
     if (!modelKey && !this.pendingModelInteractions.has(key)) return undefined
+
+    // Card-button status cards keep the same pending token while the user
+    // navigates Agent/model pages. Only the final model click consumes it.
+    const cardPending = this.peekModelInteraction(key, input.actor.id)
+    if (cardPending?.kind === 'card-pick-agent') {
+      const commandLike = this.commandFromInteraction(input, cardPending.connectorId)
+      const card = await this.buildAgentPickerCard(commandLike, key, 0)
+      if (typeof card === 'string') return this.interactionError(input, card)
+      this.touchModelInteraction(key)
+      return {
+        accepted: true,
+        interactionId: input.interactionId,
+        commandResult: { renderIntents: [card] },
+      }
+    }
+
     const pending = this.consumeModelInteraction(key, input.actor.id)
     if (pending === undefined) {
       return this.interactionError(input, '模型选择已过期或不属于当前用户，请重新发送 `/model select`。')
@@ -1365,21 +1740,12 @@ export class SheCommandService implements ControlPlaneHandlers {
       if (separator <= 0 || separator === selectedValue.length - 1) {
         return this.interactionError(input, `模型值无效：${selectedValue}`)
       }
-      const providerId = selectedValue.slice(0, separator).trim()
-      const modelId = selectedValue.slice(separator + 1).trim()
-      const catalog = await this.deps.resolveAgentModelCatalog(commandLike, agentId)
-      if (catalog === undefined) return this.interactionError(input, `Agent 模型目录不可用：${agentId}`)
-      const option = catalog.models.find(model => model.providerId === providerId && model.modelId === modelId)
-      if (option === undefined) return this.interactionError(input, `模型不可用或未启用：${selectedValue}`)
-      const selected = await this.deps.selectAgentModel(commandLike, agentId, {
-        ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
-        providerId: option.providerId,
-        modelId: option.modelId,
-      })
-      if (selected === undefined) return this.interactionError(input, 'Agent 模型切换失败或当前用户无权限。')
-      return this.interactionText(
+      return await this.applyAgentModelSelection(
         input,
-        `Agent \`${agentId}\` 默认模型已设置为 \`${providerId}/${modelId}\`；新 session 生效。`,
+        commandLike,
+        agentId,
+        selectedValue.slice(0, separator).trim(),
+        selectedValue.slice(separator + 1).trim(),
       )
     } catch (error) {
       return this.interactionError(input, error instanceof Error ? error.message : String(error))
