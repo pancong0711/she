@@ -1918,14 +1918,22 @@ async function updatesStatus(channel = updateChannel) {
     || (selectedChannel === 'dev' ? DEV_COMPANION_MANIFEST_URL : STABLE_COMPANION_MANIFEST_URL)
   const coreManifestUrl = process.env.SHE_CORE_MANIFEST_URL?.trim()
     || (selectedChannel === 'dev' ? DEV_CORE_MANIFEST_URL : STABLE_CORE_MANIFEST_URL)
-  const [appResult, coreResult] = await Promise.allSettled([
-    checkCompanionUpdate(companionManifestUrl),
-    checkCoreUpdate(coreManifestUrl),
+  const settle = async (check) => {
+    try {
+      return { status: 'fulfilled', value: await check() }
+    } catch (reason) {
+      return { status: 'rejected', reason }
+    }
+  }
+  const [appResult, coreResult, currentCore] = await Promise.all([
+    settle(() => checkCompanionUpdate(companionManifestUrl)),
+    settle(() => checkCoreUpdate(coreManifestUrl)),
+    readCurrentCoreVersion().catch(() => undefined),
   ])
-  const summarize = (result, manifestUrl, isCompanion) => result.status === 'fulfilled'
+  const summarize = (result, manifestUrl, fallbackCurrent) => result.status === 'fulfilled'
     ? {
         manifestUrl,
-        current: result.value.current,
+        current: result.value.current ?? fallbackCurrent,
         available: result.value.available,
         needsUpdate: result.value.needsUpdate,
         ...(result.value.channel === undefined ? {} : { channel: result.value.channel }),
@@ -1934,7 +1942,9 @@ async function updatesStatus(channel = updateChannel) {
       }
     : {
         manifestUrl,
-        current: isCompanion ? companionVersion : null,
+        // Keep reporting the local version even when the online manifest
+        // check fails; /update status must always show local vs online.
+        current: fallbackCurrent,
         available: null,
         needsUpdate: false,
         error: result.reason instanceof Error ? result.reason.message : String(result.reason),
@@ -1944,8 +1954,8 @@ async function updatesStatus(channel = updateChannel) {
     checkedAt: Date.now(),
     sheHome: paths.home,
     channel: selectedChannel,
-    app: summarize(appResult, companionManifestUrl, true),
-    core: summarize(coreResult, coreManifestUrl, false),
+    app: summarize(appResult, companionManifestUrl, companionVersion),
+    core: summarize(coreResult, coreManifestUrl, currentCore?.version ?? null),
   }
 }
 

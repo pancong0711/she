@@ -53,6 +53,9 @@ export interface GatewayMessageSubmission {
 }
 
 export interface GatewayModelCatalog {
+  readonly agentId?: string
+  readonly agentDisplayName?: string
+  readonly agentAlias?: string
   readonly current?: AgentModelRef
   readonly models: readonly AgentModelOptionView[]
   readonly supportsLiveSwitch: boolean
@@ -66,6 +69,8 @@ export interface GatewayModelSelectionResult {
 
 export interface GatewayTeamAgentMemberView {
   readonly agentId: string
+  /** Optional owner-managed short alias usable in place of the long agent id. */
+  readonly alias?: string
   readonly displayName: string
   readonly role?: string
   readonly enabled: boolean
@@ -106,6 +111,7 @@ export interface GatewayAgentSessionCommands {
 
 export interface GatewayAgentTargetView {
   readonly agentId: string
+  readonly alias?: string
   readonly displayName: string
   readonly canCoordinate: boolean
 }
@@ -129,6 +135,22 @@ export interface GatewayAgentModeCommands {
     command: GatewayCommandInvocation,
     preset: 'standard' | 'minimal' | null,
   ): Promise<GatewayAgentModeView>
+}
+
+export interface GatewayAgentAliasView {
+  readonly agentId: string
+  readonly alias?: string
+  readonly displayName: string
+  readonly enabled: boolean
+}
+
+/** Owner-managed short names for long Agent IDs. */
+export interface GatewayAgentAliasCommands {
+  list(command: GatewayCommandInvocation): Promise<readonly GatewayAgentAliasView[]>
+  /** Resolve an alias to its canonical Agent ID; unknown references are returned as-is. */
+  resolve(command: GatewayCommandInvocation, reference: string): Promise<string>
+  set(command: GatewayCommandInvocation, agentId: string, alias: string): Promise<GatewayAgentAliasView>
+  remove(command: GatewayCommandInvocation, reference: string): Promise<GatewayAgentAliasView | undefined>
 }
 
 /** Owner-only gateway target selection. Users never receive this capability. */
@@ -191,6 +213,8 @@ export interface SheCommandServiceDeps {
   readonly agentModes?: GatewayAgentModeCommands
   /** Owner-only /connect target selection. */
   readonly agentRoutes?: GatewayAgentRouteCommands
+  /** Owner-only Agent alias listing/resolution for /agent alias and command inputs. */
+  readonly agentAliases?: GatewayAgentAliasCommands
   readonly groupBackup?: GroupBackupCommandHandlers
   /** Owner/local-only companion update bridge (App Shell + Core). */
   readonly systemUpdate?: GatewaySystemUpdateCommands
@@ -256,6 +280,11 @@ export interface GatewaySystemUpdateCommands {
 const HELP_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   task: 'tasks',
   tasks: 'tasks',
+  submit: 'tasks',
+  list: 'tasks',
+  status: 'tasks',
+  cancel: 'tasks',
+  stop: 'tasks',
   agent: 'agents',
   agents: 'agents',
   model: 'models',
@@ -280,6 +309,33 @@ const HELP_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   general: 'general',
   help: 'general',
 }
+
+/**
+ * `/xx help` is treated as an alias for `/help xx` so every command exposes
+ * exactly one canonical help card regardless of which spelling the owner uses.
+ */
+function helpCategoryForCommandHelp(args: string): string | undefined {
+  const tokens = args.trim().split(/\s+/).filter(token => token !== '')
+  // Only accept the exact `/xx help` form. Do not treat arbitrary trailing
+  // words (for example `/submit please help`) as a help request.
+  if (tokens.length !== 2) return undefined
+  const flag = tokens[1]!.toLowerCase()
+  if (flag !== 'help' && flag !== '--help' && flag !== '-h') return undefined
+  const command = tokens[0]!.replace(/^\/+/, '').toLowerCase()
+  // `/submit <request>` carries free-form task text; `help` there is a valid
+  // request and must not be hijacked by command help.
+  if (command === 'submit') return undefined
+  return HELP_CATEGORY_ALIASES[command]
+}
+
+const AGENT_ALIAS_PATTERN = /^[^\s/|:`'"*<>\[\]{}()#]{1,40}$/
+
+const RESERVED_AGENT_ALIASES = new Set([
+  'agent', 'agents', 'alias', 'aliases', 'all', 'backup', 'cancel', 'clear',
+  'connect', 'delete', 'dev', 'effort', 'help', 'list', 'mode', 'model', 'new',
+  'pick', 'remove', 'select', 'session', 'sessions', 'stable', 'status', 'stop',
+  'submit', 'update',
+])
 
 interface PendingModelInteraction {
   /**
@@ -405,9 +461,15 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     if (args === '' || args === 'help' || args === '?') return this.help(command.requestId, renderId)
     if (args.startsWith('help ')) return this.help(command.requestId, renderId, args.slice('help '.length).trim())
+    // `/model help`, `/update help`, `/status help`, ... must render the exact
+    // same help card as `/help model`, `/help update`, `/help status`, ...
+    const commandHelpCategory = helpCategoryForCommandHelp(args)
+    if (commandHelpCategory !== undefined) return this.help(command.requestId, renderId, commandHelpCategory)
     if (args === 'list') return this.list(command, renderId, access, conversationKey)
     if (args === 'stop') return this.stopLatest(command, renderId, access, conversationKey)
-    if (args.startsWith('status ')) return this.status(command.requestId, renderId, args.slice('status '.length).trim(), access, conversationKey)
+    if (args === 'status' || args.startsWith('status ')) {
+      return this.status(command.requestId, renderId, args === 'status' ? '' : args.slice('status '.length).trim(), access, conversationKey)
+    }
     if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length), route)
     if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim(), access, conversationKey)
     if (args === 'agent' || args === 'model agent') {
@@ -420,6 +482,14 @@ export class SheCommandService implements ControlPlaneHandlers {
       return await this.agentMode(command, renderId, args.slice('mode'.length).trim())
     }
     if (args === 'agent list') return this.teamAgents(command, renderId, false)
+    if (args === 'agent alias' || args === 'agent aliases' || args.startsWith('agent alias ') || args.startsWith('agent aliases ')) {
+      const body = args.startsWith('agent alias ')
+        ? args.slice('agent alias '.length).trim()
+        : args.startsWith('agent aliases ')
+          ? args.slice('agent aliases '.length).trim()
+          : ''
+      return await this.agentAlias(command, renderId, body, access)
+    }
     if (args.startsWith('agent new ')) {
       if (access?.kind === 'user') {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能切换 Agent。')
@@ -622,6 +692,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       for (const member of group.members) {
         const role = member.role === undefined || member.role === '' ? 'agent' : member.role
         const status = member.enabled ? '' : ' · disabled'
+        const alias = member.alias === undefined || member.alias === '' ? '' : ` · alias \`${member.alias}\``
         const model = includeModels
           ? ` · model ${member.model === undefined
               ? 'not configured'
@@ -629,7 +700,7 @@ export class SheCommandService implements ControlPlaneHandlers {
             : ''
         blocks.push({
           type: 'text',
-          text: `\`${member.agentId}\` · ${member.displayName} · ${role}${status}${model}`,
+          text: `\`${member.agentId}\` · ${member.displayName} · ${role}${alias}${status}${model}`,
           format: 'markdown',
         })
       }
@@ -818,7 +889,40 @@ export class SheCommandService implements ControlPlaneHandlers {
   }
 
   private async status(requestId: string, renderId: string, taskId: string, access: GatewayAccessContext | undefined, conversationKey: string): Promise<GatewayCommandResult> {
-    if (taskId === '') return this.invalid(requestId, renderId, '/status <task-id>')
+    if (taskId === '') {
+      // Bare `/status` is intentionally functional: Feishu owners often use it
+      // to inspect the current conversation instead of copying a long task id.
+      const tasks = (await this.deps.commands.listTasks(conversationKey))
+        .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
+        .sort((left, right) => right.seq - left.seq)
+      const recent = tasks.slice(0, 8)
+      const card: CardRenderIntent = {
+        kind: 'card',
+        renderId,
+        sequence: 1,
+        title: 'SHE task status',
+        blocks: [
+          {
+            type: 'text',
+            text: tasks.length === 0
+              ? '当前会话还没有任务。发送普通消息或 `/submit <request>` 创建任务；`/status <task-id>` 查看单个任务详情。'
+              : `当前会话共 ${String(tasks.length)} 个任务。使用 \`/status <task-id>\` 查看单个任务详情；最近 ${String(recent.length)} 个：`,
+            format: 'markdown',
+          },
+          ...(recent.length === 0
+            ? []
+            : [{
+                type: 'list' as const,
+                items: recent.map(task => ({
+                  id: task.id,
+                  primary: `${task.id} · ${task.status} · ${task.requestExcerpt}`,
+                  secondary: `seq ${String(task.seq)} · priority ${task.priority} · risk ${task.risk}${task.agentId === undefined ? '' : ` · agent ${task.agentId}`}`,
+                })),
+              }]),
+        ],
+      }
+      return { accepted: true, requestId, commandResult: { renderIntents: [card] } }
+    }
     const task = await this.deps.commands.getTask(taskId)
     if (task === undefined) return this.notFound(requestId, renderId, taskId)
     const denied = await this.userTaskAccessDenied(task, access, conversationKey, '查看')
@@ -937,6 +1041,118 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
+  private ownerMutationDenied(command: GatewayCommandInvocation, access: GatewayAccessContext | undefined): string | undefined {
+    if (command.actor.kind !== 'user') return '只有 owner 用户可以管理 Agent 别名。'
+    if (access?.kind === 'user') return '普通 user 不能管理 Agent 别名；请联系 owner。'
+    const connectorId = command.connectorId?.trim() ?? ''
+    if (connectorId !== '' && access?.kind !== 'owner') return '只有 Connector owner 可以管理 Agent 别名。'
+    return undefined
+  }
+
+  private async resolveAgentReference(command: GatewayCommandInvocation, reference: string): Promise<string> {
+    const trimmed = reference.trim()
+    if (trimmed === '' || this.deps.agentAliases === undefined) return trimmed
+    return (await this.deps.agentAliases.resolve(command, trimmed)).trim() || trimmed
+  }
+
+  private async agentAlias(
+    command: GatewayCommandInvocation,
+    renderId: string,
+    body: string,
+    access: GatewayAccessContext | undefined,
+  ): Promise<GatewayCommandResult> {
+    const denied = this.ownerMutationDenied(command, access)
+    if (denied !== undefined) return this.error(command.requestId, renderId, 'forbidden', denied)
+    if (this.deps.agentAliases === undefined) {
+      return this.error(command.requestId, renderId, 'unavailable', 'Agent 别名管理尚未配置。')
+    }
+    const tokens = body.trim() === '' ? [] : body.trim().split(/\s+/)
+    if (tokens[0] === 'help' || tokens[0] === '--help' || tokens[0] === '-h') {
+      return this.help(command.requestId, renderId, 'agents')
+    }
+    if (tokens.length === 0 || tokens[0] === 'list') {
+      const rows = [...await this.deps.agentAliases.list(command)].sort((left, right) =>
+        left.displayName.localeCompare(right.displayName) || left.agentId.localeCompare(right.agentId))
+      const card: CardRenderIntent = {
+        kind: 'card',
+        renderId,
+        sequence: 1,
+        title: 'SHE agent aliases',
+        blocks: [
+          {
+            type: 'text',
+            text: 'Agent 别名仅由 owner 管理，可在 `/model`、`/connect`、`/agent new` 等命令中替代长 Agent ID。',
+            format: 'markdown',
+          },
+          ...(rows.length === 0
+            ? [{ type: 'text' as const, text: '当前没有可用的 Agent。', format: 'plain' as const }]
+            : [{
+                type: 'list' as const,
+                items: rows.map(row => ({
+                  id: row.agentId,
+                  primary: `${row.enabled ? '' : 'disabled · '}${row.displayName} · alias ${row.alias === undefined ? '未设置' : `\`${row.alias}\``}`,
+                  secondary: row.agentId,
+                })),
+              }]),
+          {
+            type: 'text',
+            text: '设置：`/agent alias <agent-id|alias> <new-alias>`；删除：`/agent alias remove <agent-id|alias>`。',
+            format: 'markdown',
+          },
+        ],
+      }
+      return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
+    }
+    try {
+      if (tokens[0] === 'remove' || tokens[0] === 'delete' || tokens[0] === 'clear') {
+        if (tokens.length !== 2) {
+          return this.invalid(command.requestId, renderId, '/agent alias remove <agent-id|alias>')
+        }
+        const removed = await this.deps.agentAliases.remove(command, tokens[1]!)
+        if (removed === undefined) {
+          return this.error(command.requestId, renderId, 'not_found', `Agent 或别名不存在，或该 Agent 尚未设置别名：${tokens[1]}`)
+        }
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: {
+            renderIntents: [textRender(
+              renderId,
+              `已删除 Agent \`${removed.agentId}\` 的别名 \`${removed.alias ?? ''}\`。`,
+            )],
+          },
+        }
+      }
+      if (tokens.length !== 2) {
+        return this.invalid(command.requestId, renderId, '/agent alias <agent-id|alias> <new-alias> | /agent alias remove <agent-id|alias>')
+      }
+      const alias = tokens[1]!.trim()
+      if (!AGENT_ALIAS_PATTERN.test(alias)) {
+        return this.error(command.requestId, renderId, 'invalid_request', '别名必须是 1-40 个安全字符，且不能包含空白、`/`、`|`、`:`、引号或 Markdown 控制字符。')
+      }
+      if (RESERVED_AGENT_ALIASES.has(alias.toLowerCase())) {
+        return this.error(command.requestId, renderId, 'invalid_request', `别名 \`${alias}\` 与命令关键字冲突，请换一个。`)
+      }
+      const agentId = await this.resolveAgentReference(command, tokens[0]!)
+      const saved = await this.deps.agentAliases.set(command, agentId, alias)
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: {
+          renderIntents: [textRender(
+            renderId,
+            `已设置 Agent \`${saved.agentId}\` 的别名为 \`${saved.alias ?? alias}\`。之后可在 \`/model\`、\`/connect\`、\`/agent new\` 中用该别名代替 Agent ID。`,
+          )],
+        },
+      }
+    } catch (error) {
+      if (error instanceof TaskServiceError || error instanceof TopicManagementError) {
+        return this.error(command.requestId, renderId, error.code, error.message)
+      }
+      throw error
+    }
+  }
+
   private async ownerConnect(
     command: GatewayCommandInvocation,
     renderId: string,
@@ -961,13 +1177,13 @@ export class SheCommandService implements ControlPlaneHandlers {
             ? [{ type: 'text', text: '当前没有可路由的 entry Agent。', format: 'plain' }]
             : [{ type: 'list', items: targets.map(target => ({
                 id: target.agentId,
-                primary: `${target.displayName} · ${target.agentId}`,
+                primary: `${target.displayName}${target.alias === undefined ? '' : ` · alias \`${target.alias}\``} · ${target.agentId}`,
                 secondary: target.canCoordinate ? 'coordinator-capable entry' : 'direct-only entry',
               })) }],
         }
         return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
       }
-      const selected = await this.deps.agentRoutes.select(command, agentId)
+      const selected = await this.deps.agentRoutes.select(command, await this.resolveAgentReference(command, agentId))
       return {
         accepted: true,
         requestId: command.requestId,
@@ -995,11 +1211,12 @@ export class SheCommandService implements ControlPlaneHandlers {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent new <agent-id>`。普通入口 Agent 切换请使用 `/connect <agent-id>`。')] } }
     }
     const newSession = trimmed === 'new' || trimmed.startsWith('new ')
-    const agentId = (newSession ? trimmed.slice('new'.length) : trimmed).trim()
-    if (agentId === '') {
+    const requestedAgent = (newSession ? trimmed.slice('new'.length) : trimmed).trim()
+    if (requestedAgent === '') {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/agent new <agent-id>`。普通入口 Agent 切换请使用 `/connect <agent-id>`。')] } }
     }
     try {
+      const agentId = await this.resolveAgentReference(command, requestedAgent)
       const switched = await this.deps.switchConversationAgent(command, { agentId, newSession })
       return {
         accepted: true,
@@ -1017,6 +1234,58 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
       throw error
     }
+  }
+
+  /**
+   * Render a model using the option catalogue's user-facing provider. This
+   * keeps legacy persisted metadata (for example an upstream `openai/...`
+   * provider recorded before model-proxy normalisation) aligned with the
+   * current `she-proxy` / `she-proxy-<route>` catalogue view.
+   */
+  private matchedModelOption(
+    model: AgentModelRef | undefined,
+    options: readonly AgentModelOptionView[],
+  ): AgentModelOptionView | undefined {
+    if (model === undefined) return undefined
+    const exact = options.find(option =>
+      option.providerId === model.providerId
+      && option.modelId === model.modelId
+      && (model.routeId === undefined || option.routeId === undefined || option.routeId === model.routeId))
+    const byRoute = exact ?? (model.routeId === undefined
+      ? undefined
+      : options.find(option => option.routeId === model.routeId && option.modelId === model.modelId))
+    if (byRoute !== undefined) return byRoute
+    const byModel = options.filter(option => option.modelId === model.modelId)
+    return byModel.length === 1 ? byModel[0] : undefined
+  }
+
+  private modelLabel(model: AgentModelRef | undefined, options: readonly AgentModelOptionView[]): string | undefined {
+    if (model === undefined) return undefined
+    const option = this.matchedModelOption(model, options)
+    return `${option?.providerId ?? model.providerId}/${model.modelId}${model.effort === undefined ? '' : ` · effort ${model.effort}`}`
+  }
+
+  /** Rebase a persisted/current model onto the normalized catalogue option. */
+  private catalogCurrent(catalog: GatewayModelCatalog): AgentModelRef | undefined {
+    const current = catalog.current
+    if (current === undefined) return undefined
+    const option = this.matchedModelOption(current, catalog.models)
+    if (option === undefined) return current
+    return {
+      ...current,
+      ...(option.routeId === undefined ? {} : { routeId: option.routeId }),
+      providerId: option.providerId,
+      modelId: option.modelId,
+    }
+  }
+
+  private findModelOption(
+    options: readonly AgentModelOptionView[],
+    providerOrRouteId: string,
+    modelId: string,
+  ): AgentModelOptionView | undefined {
+    return options.find(option => option.providerId === providerOrRouteId && option.modelId === modelId)
+      ?? options.find(option => option.routeId === providerOrRouteId && option.modelId === modelId)
   }
 
   private async model(command: GatewayCommandInvocation, renderId: string, body: string): Promise<GatewayCommandResult> {
@@ -1054,7 +1323,10 @@ export class SheCommandService implements ControlPlaneHandlers {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '当前连接没有可用的 Secretary Agent 模型目录。')] } }
     }
     if (body === '') {
-      const current = catalog.current === undefined ? '未设置' : `${catalog.current.providerId}/${catalog.current.modelId}${catalog.current.effort === undefined ? '' : ` · effort ${catalog.current.effort}`}`
+      const current = this.modelLabel(catalog.current, catalog.models) ?? '未设置'
+      const currentAgent = catalog.agentId === undefined
+        ? undefined
+        : `${catalog.agentDisplayName === undefined || catalog.agentDisplayName === catalog.agentId ? '' : `${catalog.agentDisplayName} · `}${catalog.agentId}${catalog.agentAlias === undefined ? '' : ` · alias \`${catalog.agentAlias}\``}`
       const meta = connectorMetaOf(command)
       const canCardPick = meta.capabilities.includes('card.outbound')
       const canPickTeamModel = canCardPick || meta.capabilities.includes('form.outbound')
@@ -1080,9 +1352,11 @@ export class SheCommandService implements ControlPlaneHandlers {
         ...(pickAction === undefined ? {} : { actions: [pickAction] }),
         blocks: [
           { type: 'fields', fields: [
-            { label: 'Current', value: current },
+            ...(currentAgent === undefined ? [] : [{ label: 'Current Agent', value: currentAgent }]),
+            { label: 'Current model', value: current },
             { label: 'Live switch', value: catalog.supportsLiveSwitch ? 'supported' : 'next session' },
           ] },
+          { type: 'text', text: '以下为当前 Agent 的可用模型；其他 Team Agent 请使用 `/model <agent-id|alias>` 或 `/model select`。', format: 'plain' },
           ...(catalog.models.length === 0
             ? [{ type: 'text' as const, text: '没有可用模型。请先在 Model Access 配置 Provider Route 模型目录。', format: 'plain' as const }]
             : [{ type: 'list' as const, items: catalog.models.slice(0, 80).map(model => ({
@@ -1097,15 +1371,16 @@ export class SheCommandService implements ControlPlaneHandlers {
       return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
     }
     if (body === 'effort' || body.startsWith('effort ')) {
-      if (catalog.current === undefined) {
+      const current = this.catalogCurrent(catalog)
+      if (current === undefined) {
         return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '当前 session 还没有模型选择，请先使用 `/model <provider>/<model>`。')] } }
       }
       const effort = body.slice('effort'.length).trim()
       if (effort === '') {
-        return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `当前模型 ${catalog.current.providerId}/${catalog.current.modelId} 的 effort：${catalog.current.effort ?? 'default'}`)] } }
+        return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `当前模型 ${this.modelLabel(current, catalog.models) ?? `${current.providerId}/${current.modelId}`} 的 effort：${current.effort ?? 'default'}`)] } }
       }
       const next: AgentModelRef = {
-        ...catalog.current,
+        ...current,
         ...(effort === 'default' ? {} : { effort }),
       }
       if (effort === 'default') delete (next as { effort?: string }).effort
@@ -1119,7 +1394,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     const providerId = body.slice(0, separator).trim()
     const modelId = body.slice(separator + 1).trim()
-    const option = catalog.models.find(model => model.providerId === providerId && model.modelId === modelId)
+    const option = this.findModelOption(catalog.models, providerId, modelId)
     if (option === undefined) {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `模型不可用或未在 SHE Provider Route 中启用：${providerId}/${modelId}`)] } }
     }
@@ -1141,10 +1416,11 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (match === null) {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, '用法：`/model <agent-id>` 或 `/model <agent-id> <provider/model>`。')] } }
     }
-    const agentId = match[1]!
+    const requestedAgent = match[1]!
+    const agentId = await this.resolveAgentReference(command, requestedAgent)
     const catalog = await this.deps.resolveAgentModelCatalog(command, agentId)
     if (catalog === undefined) {
-      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `Agent 模型目录不可用：${agentId}`)] } }
+      return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `Agent 模型目录不可用：${requestedAgent}`)] } }
     }
     if (match[2] === undefined) {
       const card: CardRenderIntent = {
@@ -1154,7 +1430,8 @@ export class SheCommandService implements ControlPlaneHandlers {
         title: `Agent model · ${agentId}`,
         blocks: [
           { type: 'fields', fields: [
-            { label: 'Current', value: catalog.current === undefined ? 'runtime default' : `${catalog.current.providerId}/${catalog.current.modelId}` },
+            { label: 'Agent', value: requestedAgent === agentId ? agentId : `${agentId}（alias ${requestedAgent}）` },
+            { label: 'Current', value: this.modelLabel(catalog.current, catalog.models) ?? 'runtime default' },
             { label: 'Models', value: String(catalog.models.length) },
           ] },
           { type: 'list', items: catalog.models.slice(0, 80).map(model => ({
@@ -1168,7 +1445,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     const separator = match[2].indexOf('/')
     const providerId = match[2].slice(0, separator).trim()
     const modelId = match[2].slice(separator + 1).trim()
-    const option = catalog.models.find(model => model.providerId === providerId && model.modelId === modelId)
+    const option = this.findModelOption(catalog.models, providerId, modelId)
     if (option === undefined) {
       return { accepted: false, requestId: command.requestId, commandResult: { renderIntents: [textRender(renderId, `模型不可用或未启用：${providerId}/${modelId}`)] } }
     }
@@ -1185,7 +1462,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     return {
       accepted: true,
       requestId: command.requestId,
-      commandResult: { renderIntents: [textRender(renderId, `Agent ${agentId} 默认模型已设置为 ${providerId}/${modelId}；新 session 生效。`)] },
+      commandResult: { renderIntents: [textRender(renderId, `Agent ${agentId} 默认模型已设置为 ${option.providerId}/${option.modelId}；新 session 生效。`)] },
     }
   }
 
@@ -1790,10 +2067,25 @@ export class SheCommandService implements ControlPlaneHandlers {
     try {
       if (action === 'status' || action === 'check') {
         const status = await this.deps.systemUpdate.status(command, channel === undefined ? undefined : { channel })
-        const line = (item: GatewaySystemUpdateItem): string => {
-          if (item.error !== undefined && item.error !== '') return `检查失败：${item.error}`
-          const state = item.needsUpdate ? '有可用更新' : '已是最新'
-          return `${item.current ?? '未安装'} → ${item.available ?? '未知'}（${state}）`
+        const selectedChannel = status.channel ?? channel ?? 'default'
+        const line = (label: string, item: GatewaySystemUpdateItem): string => {
+          const local = item.current === null
+            ? '未安装'
+            : item.current === undefined || item.current === ''
+              ? '未知'
+              : item.current
+          if (item.error !== undefined && item.error !== '') {
+            return `${label}：本机 ${local}；线上最新（${selectedChannel}）检查失败：${item.error}`
+          }
+          if (item.available === undefined || item.available === null || item.available === '') {
+            return `${label}：本机 ${local}；线上最新（${selectedChannel}）未知`
+          }
+          const state = item.needsUpdate
+            ? '线上有更新可用'
+            : item.current === item.available
+              ? '本机已是最新'
+              : '本机版本不低于线上最新（无需更新）'
+          return `${label}：本机 ${local}；线上最新（${selectedChannel}）${item.available}；${state}`
         }
         const jobLine = status.job === undefined
           ? undefined
@@ -1803,12 +2095,13 @@ export class SheCommandService implements ControlPlaneHandlers {
           requestId: command.requestId,
           commandResult: {
             renderIntents: [textRender(renderId, [
-              `SHE 更新状态（${status.channel ?? 'default'}）`,
-              `App Shell：${line(status.app)}`,
-              `Core：${line(status.core)}`,
+              `SHE 版本状态 · 通道 ${selectedChannel}`,
+              line('App Shell', status.app),
+              line('Core', status.core),
               ...(jobLine === undefined ? [] : [jobLine]),
               '',
-              '应用更新：`/update`；仅 Core：`/update core`；仅 App Shell：`/update app`；可追加 `stable|dev`。',
+              '通道说明：`stable` = 稳定版；`dev` = 开发预发布版。省略通道时使用 companion 的 SHE_UPDATE_CHANNEL；`/update status stable` 或 `/update status dev` 会分别把本机版本与对应通道的线上最新版比较。',
+              '应用更新：`/update [stable|dev]`；仅 Core：`/update core [stable|dev]`；仅 App Shell：`/update app [stable|dev]`。',
             ].join('\n'))],
           },
         }
@@ -1819,13 +2112,14 @@ export class SheCommandService implements ControlPlaneHandlers {
         ...(channel === undefined ? {} : { channel }),
       })
       const label = component === 'core' ? 'Core' : component === 'app' ? 'App Shell' : 'App Shell + Core'
+      const selectedChannel = started.channel ?? channel ?? 'default'
       return {
         accepted: true,
         requestId: command.requestId,
         commandResult: {
           renderIntents: [textRender(renderId,
-            `SHE 更新已开始：${label}（job \`${started.jobId}\`${started.channel === undefined ? '' : `，channel ${started.channel}`}）。`
-            + '更新期间 Core/companion 可能短暂重启；稍后发送 `/update status` 查看版本。')],
+            `SHE 更新已开始：${label}（job \`${started.jobId}\`，channel ${selectedChannel}）。`
+            + `后台任务会把本机版本与该通道线上最新版本比较后应用更新；更新期间 Core/companion 可能短暂重启，稍后发送 \`/update status ${selectedChannel}\` 查看本机版本与线上最新版。`)],
         },
       }
     } catch (error) {

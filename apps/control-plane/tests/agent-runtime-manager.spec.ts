@@ -71,20 +71,20 @@ describe('AgentRuntimeManager', () => {
     const disabled = await manager.update('sandbox:sbx-research:opencode', {
       enabled: false,
       displayName: 'Research Agent',
-      model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
+      model: { routeId: 'route-a', providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
     })
     expect(disabled).toMatchObject({
       displayName: 'Research Agent',
       enabled: false,
       disabledByUser: true,
       health: 'healthy',
-      model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
+      model: { routeId: 'route-a', providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
     })
     expect(await registrations.get('sandbox:sbx-research:opencode')).toMatchObject({
       enabled: false,
       metadata: {
         userDisabled: 'true', displayNameOverride: 'Research Agent',
-        modelProvider: 'opencode-go', modelId: 'deepseek-v4.1-flash', modelVariant: 'high', modelEffort: 'high',
+        modelRouteId: 'route-a', modelProvider: 'opencode-go', modelId: 'deepseek-v4.1-flash', modelVariant: 'high', modelEffort: 'high',
       },
     })
     const relisted = await manager.list()
@@ -96,7 +96,7 @@ describe('AgentRuntimeManager', () => {
     const configuredRuntime = await manager.resolve('sandbox:sbx-research:opencode')
     expect(configuredRuntime).toMatchObject({
       sandboxName: 'sbx-research',
-      model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
+      model: { routeId: 'route-a', providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high', effort: 'high' },
     })
     expect(configuredRuntime.ignoreDefaultModel).toBeUndefined()
 
@@ -461,6 +461,133 @@ describe('AgentRuntimeManager', () => {
     expect(listCalls).toBe(0)
   })
 
+
+  it('persists owner-managed Agent aliases in registration metadata and rejects collisions', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-agent-alias-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const sandboxes: SandboxView[] = [
+      {
+        name: 'sbx-alpha', role: 'worker', agentId: 'opencode', status: 'stopped',
+        image: 'she-sandbox-node:24.04', createdAt: 1, health: 'unknown',
+        agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info', endpoint: 'http://127.0.0.1:1', state: 'stopped' },
+      },
+      {
+        name: 'sbx-beta', role: 'worker', agentId: 'opencode', status: 'stopped',
+        image: 'she-sandbox-node:24.04', createdAt: 1, health: 'unknown',
+        agentRuntime: { kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info', endpoint: 'http://127.0.0.1:1', state: 'stopped' },
+      },
+    ]
+    const broker = {
+      list: async () => sandboxes,
+      inspect: async (name: string) => sandboxes.find(item => item.name === name),
+    } as unknown as SandboxBrokerClient
+    const registrations = new InMemoryAgentRegistrationRepository()
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1', username: 'opencode', credentialFile, workspacePath: dir,
+    }, broker, registrations, () => 1_700_000_000_000)
+
+    const saved = await manager.setAgentAlias('sandbox:sbx-alpha:opencode', 'alpha')
+    expect(saved).toMatchObject({ agentId: 'sandbox:sbx-alpha:opencode', alias: 'alpha' })
+    expect(await manager.agentAlias('sandbox:sbx-alpha:opencode')).toBe('alpha')
+    expect(await registrations.get('sandbox:sbx-alpha:opencode')).toMatchObject({
+      metadata: { agentAlias: 'alpha' },
+    })
+    expect((await manager.listAgentAliases()).find(item => item.agentId === 'sandbox:sbx-alpha:opencode')).toMatchObject({
+      alias: 'alpha',
+    })
+
+    await expect(manager.setAgentAlias('sandbox:sbx-beta:opencode', 'alpha')).rejects.toThrow('already used')
+    const cleared = await manager.setAgentAlias('sandbox:sbx-alpha:opencode', null)
+    expect(cleared.alias).toBeUndefined()
+    expect((await manager.agentAliasMap()).size).toBe(0)
+  })
+
+  it('normalizes sandbox-discovered models onto she-proxy route provider keys', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-agent-proxy-provider-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      if (request.url === '/api/model') {
+        response.end(JSON.stringify({
+          data: [
+            { providerID: 'openai', modelID: 'gpt-5.2', name: 'GPT 5.2' },
+            { providerID: 'deepseek', modelID: 'deepseek-chat', name: 'DeepSeek Chat' },
+          ],
+        }))
+      } else {
+        response.end(JSON.stringify({ version: '2.4.3' }))
+      }
+    })
+    await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+    cleanup.push(() => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('test server has no port')
+    const endpoint = `http://127.0.0.1:${String(address.port)}`
+    const baseSandbox = {
+      role: 'worker' as const,
+      agentId: 'opencode',
+      status: 'running' as const,
+      image: 'she-sandbox-node:24.04',
+      createdAt: 1,
+      health: 'ok' as const,
+      networkMode: 'model-proxy' as const,
+      modelProxy: {
+        endpoint: 'http://model-proxy:8080/v1',
+        sidecarName: 'she-sbx-model-proxy',
+        state: 'running' as const,
+      },
+      agentRuntime: { kind: 'opencode' as const, mode: 'http' as const, containerPort: 4096, healthPath: '/api/info', endpoint, state: 'running' as const },
+    }
+    const sandboxes: SandboxView[] = [
+      {
+        ...baseSandbox,
+        name: 'sbx-single-route',
+        modelProxy: {
+          ...baseSandbox.modelProxy,
+          routes: [
+            { id: 'openai-main', provider: 'openai', credentialId: 'openai-main', endpoint: 'http://model-proxy:8080/__she/routes/openai-main/v1', allowedModels: ['gpt-5.2', 'deepseek-chat'] },
+          ],
+        },
+      },
+      {
+        ...baseSandbox,
+        name: 'sbx-multi-route',
+        modelProxy: {
+          ...baseSandbox.modelProxy,
+          routes: [
+            { id: 'openai-main', provider: 'openai', credentialId: 'openai-main', endpoint: 'http://model-proxy:8080/__she/routes/openai-main/v1', allowedModels: ['gpt-5.2'] },
+            { id: 'deepseek-main', provider: 'deepseek', credentialId: 'deepseek-main', endpoint: 'http://model-proxy:8080/__she/routes/deepseek-main/v1', allowedModels: ['deepseek-chat'] },
+          ],
+        },
+      },
+    ]
+    const broker = {
+      list: async () => sandboxes,
+      inspect: async (name: string) => sandboxes.find(item => item.name === name),
+      exec: async () => ({
+        exitCode: 0, stdout: JSON.stringify({ password: 'sandbox-secret', version: '2.4.3' }),
+        stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2,
+      }),
+    } as unknown as SandboxBrokerClient
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1', username: 'opencode', credentialFile, workspacePath: dir,
+    }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
+
+    const single = await manager.diagnostics('sandbox:sbx-single-route:opencode')
+    expect(single?.models).toEqual(expect.arrayContaining([
+      expect.objectContaining({ providerId: 'she-proxy', routeId: 'openai-main', modelId: 'gpt-5.2', name: 'GPT 5.2' }),
+      expect.objectContaining({ providerId: 'she-proxy', routeId: 'openai-main', modelId: 'deepseek-chat', name: 'DeepSeek Chat' }),
+    ]))
+    const multi = await manager.diagnostics('sandbox:sbx-multi-route:opencode')
+    expect(multi?.models).toEqual(expect.arrayContaining([
+      expect.objectContaining({ providerId: 'she-proxy-openai-main', routeId: 'openai-main', modelId: 'gpt-5.2' }),
+      expect.objectContaining({ providerId: 'she-proxy-deepseek-main', routeId: 'deepseek-main', modelId: 'deepseek-chat' }),
+    ]))
+  })
 
   it('derives worker-scoped Team tools for legacy worker sandboxes without an explicit policy', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-agent-legacy-worker-'))

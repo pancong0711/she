@@ -35,7 +35,7 @@ function createMessage(text: string, requestId = 'req-message', conversationId =
 
 function createService(
   groupBackup?: import('../src/command-service.js').GroupBackupCommandHandlers,
-  overrides: Partial<Pick<SheCommandServiceDeps, 'resolveTeamAgentGroups' | 'submitCommand' | 'agentSessions' | 'resolveCommandRoute' | 'systemUpdate'>> = {},
+  overrides: Partial<SheCommandServiceDeps> = {},
 ) {
   const clock = new SystemClock()
   const events = new InMemoryEventStore()
@@ -84,7 +84,7 @@ describe('SheCommandService', () => {
     const modelTexts = modelIntent.blocks.filter(block => block.type === 'text').map(block => block.text)
     expect(modelTexts).toEqual(expect.arrayContaining([
       '`/model <provider/model>` — 切换当前 Agent/session 的模型',
-      '`/model <agent-id> <provider/model>` — 设置指定 Team Agent 的默认模型（owner；新 session 生效）',
+      '`/model <agent-id|alias> <provider/model>` — 设置指定 Team Agent 的默认模型（owner；新 session 生效）',
       '`/model list` — 列出 TeamGroup Agent 及其当前模型',
       '`/model select` — 交互式选择 Team Agent 和默认模型（支持交互卡片/表单的通道，如飞书）',
     ]))
@@ -103,6 +103,40 @@ describe('SheCommandService', () => {
     const unknown = await service.command(createCommand('/nope'))
     expect(unknown.accepted).toBe(false)
     expect(unknown.commandResult?.renderIntents[0]).toMatchObject({ kind: 'text' })
+  })
+
+  it('keeps /help xx and /xx help identical and gives bare /status a visible result', async () => {
+    const { service } = createService()
+    for (const [command, category] of [
+      ['model', 'models'],
+      ['agent', 'agents'],
+      ['status', 'tasks'],
+      ['update', 'updates'],
+      ['session', 'sessions'],
+      ['mode', 'modes'],
+      ['backup', 'backup'],
+    ] as const) {
+      const fromHelp = await service.command(createCommand(`/help ${command}`))
+      const fromCommand = await service.command(createCommand(`/${command} help`))
+      expect(fromHelp.accepted).toBe(true)
+      expect(fromCommand.accepted).toBe(true)
+      const left = fromHelp.commandResult?.renderIntents[0]
+      const right = fromCommand.commandResult?.renderIntents[0]
+      if (left?.kind !== 'card' || right?.kind !== 'card') throw new Error(`help card expected for ${category}`)
+      expect(left.title).toBe(right.title)
+      expect(left.blocks).toEqual(right.blocks)
+    }
+
+    const bareStatus = await service.command(createCommand('/status', 'req-status-bare'))
+    expect(bareStatus.accepted).toBe(true)
+    expect(bareStatus.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'SHE task status' })
+    expect(JSON.stringify(bareStatus.commandResult)).toContain('/status <task-id>')
+
+    // `/submit <request>` is free-form: a request whose text happens to be
+    // "help" must still queue a task instead of being hijacked as help.
+    const submittedHelp = await service.command(createCommand('/submit help', 'req-submit-help'))
+    expect(submittedHelp.accepted).toBe(true)
+    expect(submittedHelp.taskId).toBeTypeOf('string')
   })
 
   it('submits, lists, reports status and cancels a task', async () => {
@@ -131,12 +165,16 @@ describe('SheCommandService', () => {
 
   it('routes owner /update commands through the companion update bridge and denies users/agents', async () => {
     const applied: Array<{ readonly component: 'all' | 'core' | 'app'; readonly channel?: 'stable' | 'dev' }> = []
+    const statusChannels: Array<'stable' | 'dev' | undefined> = []
     const systemUpdate = {
-      status: async () => ({
-        channel: 'stable',
-        app: { current: '0.8.40-dev.1', available: '0.8.41-dev.1', needsUpdate: true },
-        core: { current: '0.4.37-dev.1', available: '0.4.38-dev.1', needsUpdate: true },
-      }),
+      status: async (_command: GatewayCommandInvocation, input?: { readonly channel?: 'stable' | 'dev' }) => {
+        statusChannels.push(input?.channel)
+        return {
+          channel: input?.channel ?? 'stable',
+          app: { current: '0.8.40-dev.1', available: '0.8.41-dev.1', needsUpdate: true },
+          core: { current: '0.4.37-dev.1', available: '0.4.38-dev.1', needsUpdate: true },
+        } as const
+      },
       apply: async (
         _command: GatewayCommandInvocation,
         input: { readonly component: 'all' | 'core' | 'app'; readonly channel?: 'stable' | 'dev' },
@@ -149,7 +187,16 @@ describe('SheCommandService', () => {
     const status = await service.command(createCommand('/she update status'))
     expect(status.accepted).toBe(true)
     expect(status.commandResult?.renderIntents[0]).toMatchObject({ kind: 'text' })
-    expect(JSON.stringify(status.commandResult?.renderIntents[0])).toContain('0.8.40-dev.1')
+    const statusText = JSON.stringify(status.commandResult?.renderIntents[0])
+    expect(statusText).toContain('0.8.40-dev.1')
+    expect(statusText).toContain('本机 0.8.40-dev.1')
+    expect(statusText).toContain('线上最新（stable）0.8.41-dev.1')
+    expect(statusText).toContain('stable')
+    expect(statusText).toContain('dev')
+    const statusDev = await service.command(createCommand('/update status dev', 'req-update-status-dev'))
+    expect(statusDev.accepted).toBe(true)
+    expect(statusChannels.at(-1)).toBe('dev')
+    expect(JSON.stringify(statusDev.commandResult)).toContain('线上最新（dev）')
     const core = await service.command(createCommand('/update core'))
     expect(core.accepted).toBe(true)
     expect(applied).toEqual([{ component: 'core' }])
@@ -386,6 +433,136 @@ describe('SheCommandService', () => {
     })
   })
 
+  it('manages owner-only Agent aliases and resolves them in connect/model/agent commands', async () => {
+    const aliases = new Map<string, string>()
+    const canonical = 'sandbox:sbx-worker:codex'
+    const selectedAgentModels: Array<{ agentId: string; providerId: string; modelId: string }> = []
+    const connected: string[] = []
+    const switched: string[] = []
+    const aliasViews = [{ agentId: canonical, displayName: 'Worker Codex', enabled: true }]
+    const agentAliases = {
+      list: async () => aliasViews.map(view => ({
+        ...view,
+        ...(aliases.get(view.agentId) === undefined ? {} : { alias: aliases.get(view.agentId)! }),
+      })),
+      resolve: async (_command: GatewayCommandInvocation, reference: string) => {
+        for (const [agentId, alias] of aliases) if (alias === reference) return agentId
+        return reference
+      },
+      set: async (_command: GatewayCommandInvocation, agentId: string, alias: string) => {
+        if (agentId !== canonical) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)
+        aliases.set(agentId, alias)
+        return { ...aliasViews[0]!, alias }
+      },
+      remove: async (_command: GatewayCommandInvocation, reference: string) => {
+        let agentId = reference
+        for (const [id, alias] of aliases) if (alias === reference) { agentId = id; break }
+        const existing = aliases.get(agentId)
+        if (existing === undefined) return undefined
+        aliases.delete(agentId)
+        return { ...aliasViews[0]!, agentId, alias: existing }
+      },
+    }
+    const catalog = {
+      agentId: canonical,
+      current: { providerId: 'she-proxy', modelId: 'gpt-5.1' },
+      models: [{ providerId: 'she-proxy', modelId: 'gpt-5.1', variants: [] }],
+      supportsLiveSwitch: false,
+      checkedAt: 1,
+    }
+    const { service } = createService(undefined, {
+      resolveCommandRoute: async () => ({
+        access: { kind: 'owner', principalId: 'ou_owner', connectorId: 'feishu-owner' },
+      }),
+      agentAliases,
+      resolveAgentModelCatalog: async (_command, agentId) => agentId === canonical ? catalog : undefined,
+      resolveModelCatalog: async () => ({
+        agentId: canonical,
+        agentDisplayName: 'Worker Codex',
+        agentAlias: 'coder',
+        current: { providerId: 'she-proxy', modelId: 'gpt-5.1' },
+        models: [{ providerId: 'she-proxy', modelId: 'gpt-5.1', variants: [] }],
+        supportsLiveSwitch: false,
+      }),
+      selectAgentModel: async (_command, agentId, model) => {
+        selectedAgentModels.push({ agentId, ...model })
+        return catalog
+      },
+      agentRoutes: {
+        list: async () => [],
+        select: async (_command, agentId) => {
+          connected.push(agentId)
+          return { agentId, routeId: 'route-entry' }
+        },
+      },
+      switchConversationAgent: async (_command, input) => {
+        switched.push(input.agentId)
+        return { agentId: input.agentId, topicId: 'topic-1', sessionId: 'session-1' }
+      },
+    })
+
+    const saved = await service.command(createCommand('/agent alias sandbox:sbx-worker:codex coder', 'req-alias-set'))
+    expect(saved.accepted).toBe(true)
+    expect(aliases.get(canonical)).toBe('coder')
+    expect(JSON.stringify(saved.commandResult)).toContain('别名为 `coder`')
+
+    const listed = await service.command(createCommand('/agent alias', 'req-alias-list'))
+    expect(listed.accepted).toBe(true)
+    expect(listed.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: 'SHE agent aliases' })
+    expect(JSON.stringify(listed.commandResult)).toContain('alias `coder`')
+
+    const aliasHelp = await service.command(createCommand('/agent alias help', 'req-alias-help'))
+    const agentsHelp = await service.command(createCommand('/help agents', 'req-help-agents'))
+    const aliasHelpIntent = aliasHelp.commandResult?.renderIntents[0]
+    const agentsHelpIntent = agentsHelp.commandResult?.renderIntents[0]
+    if (aliasHelpIntent?.kind !== 'card' || agentsHelpIntent?.kind !== 'card') throw new Error('agent help card expected')
+    expect(aliasHelpIntent.title).toBe(agentsHelpIntent.title)
+    expect(aliasHelpIntent.blocks).toEqual(agentsHelpIntent.blocks)
+
+    const unsafeAlias = await service.command(createCommand('/agent alias sandbox:sbx-worker:codex bad`alias', 'req-alias-unsafe'))
+    expect(unsafeAlias.accepted).toBe(false)
+    expect(JSON.stringify(unsafeAlias.commandResult)).toContain('安全字符')
+
+    const current = await service.command(createCommand('/model', 'req-model-current-agent'))
+    expect(current.accepted).toBe(true)
+    expect(JSON.stringify(current.commandResult)).toContain('Current Agent')
+    expect(JSON.stringify(current.commandResult)).toContain('alias `coder`')
+
+    const agentCatalog = await service.command(createCommand('/model coder', 'req-model-alias-list'))
+    expect(agentCatalog.accepted).toBe(true)
+    expect(agentCatalog.commandResult?.renderIntents[0]).toMatchObject({ kind: 'card', title: `Agent model · ${canonical}` })
+
+    const agentModelSet = await service.command(createCommand('/model coder she-proxy/gpt-5.1', 'req-model-alias-set'))
+    expect(agentModelSet.accepted).toBe(true)
+    expect(selectedAgentModels).toEqual([{ agentId: canonical, providerId: 'she-proxy', modelId: 'gpt-5.1' }])
+
+    const connectedResult = await service.command(createCommand('/connect coder', 'req-connect-alias'))
+    expect(connectedResult.accepted).toBe(true)
+    expect(connected).toEqual([canonical])
+
+    const switchedResult = await service.command(createCommand('/agent new coder', 'req-agent-new-alias'))
+    expect(switchedResult.accepted).toBe(true)
+    expect(switched).toEqual([canonical])
+
+    const reserved = await service.command(createCommand('/agent alias sandbox:sbx-worker:codex list', 'req-alias-reserved'))
+    expect(reserved.accepted).toBe(false)
+    expect(JSON.stringify(reserved.commandResult)).toContain('命令关键字冲突')
+
+    const removed = await service.command(createCommand('/agent alias remove coder', 'req-alias-remove'))
+    expect(removed.accepted).toBe(true)
+    expect(aliases.has(canonical)).toBe(false)
+
+    const { service: userScoped } = createService(undefined, {
+      resolveCommandRoute: async () => ({
+        access: { kind: 'user', principalId: 'ou_user', connectorId: 'user-connector', boundAgentId: canonical },
+      }),
+      agentAliases,
+    })
+    const forbidden = await userScoped.command(createCommand('/agent alias sandbox:sbx-worker:codex coder', 'req-alias-user'))
+    expect(forbidden.accepted).toBe(false)
+    expect(JSON.stringify(forbidden.commandResult)).toContain('forbidden')
+  })
+
   it('lists and switches models through /model', async () => {
     const clock = new SystemClock()
     const events = new InMemoryEventStore()
@@ -438,6 +615,44 @@ describe('SheCommandService', () => {
     expect(selected.at(-1)).toEqual({ routeId: 'openai-main', providerId: 'she-proxy-openai-main', modelId: 'gpt-5.1', effort: 'high' })
   })
 
+
+  it('normalizes legacy persisted providers when displaying and adjusting effort', async () => {
+    const selected: Array<{ providerId: string; modelId: string; routeId?: string; effort?: string }> = []
+    const { service } = createService(undefined, {
+      resolveModelCatalog: async () => ({
+        agentId: 'sandbox:sbx-codex:codex',
+        agentDisplayName: 'Codex Worker',
+        current: { providerId: 'openai', modelId: 'gpt-5.1' },
+        models: [{
+          routeId: 'openai-main',
+          providerId: 'she-proxy',
+          modelId: 'gpt-5.1',
+          name: 'GPT 5.1',
+          variants: [],
+        }],
+        supportsLiveSwitch: false,
+      }),
+      selectModel: async (_command, model) => {
+        selected.push({
+          providerId: model.providerId,
+          modelId: model.modelId,
+          ...(model.routeId === undefined ? {} : { routeId: model.routeId }),
+          ...(model.effort === undefined ? {} : { effort: model.effort }),
+        })
+        return { live: false, model, sessionId: 'session-1' }
+      },
+    })
+    const card = await service.command(createCommand('/model', 'req-model-legacy-provider'))
+    expect(card.accepted).toBe(true)
+    const cardText = JSON.stringify(card.commandResult)
+    expect(cardText).toContain('she-proxy/gpt-5.1')
+    expect(cardText).not.toContain('openai/gpt-5.1')
+    const effort = await service.command(createCommand('/model effort high', 'req-model-legacy-effort'))
+    expect(effort.accepted).toBe(true)
+    expect(selected.at(-1)).toEqual({
+      routeId: 'openai-main', providerId: 'she-proxy', modelId: 'gpt-5.1', effort: 'high',
+    })
+  })
 
   it('lists and sets another Agent model through /model agent', async () => {
     const { service, tasks } = createService()

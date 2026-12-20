@@ -182,10 +182,14 @@ describe('companion gateway update API', () => {
       const afterResponse = await fetch(`${base}/api/updates/status`)
       const afterPayload = await afterResponse.json() as {
         ok: boolean
-        value?: { job?: { status: string; detail?: string } }
+        value?: { job?: { status: string; detail?: string }; core?: { current?: string | null; error?: string } }
       }
       expect(afterPayload.value?.job?.status).toBe('failed')
       expect(afterPayload.value?.job?.detail).toContain('core update check failed')
+      // Even when the online manifest is unreachable, status must still report
+      // the local Core version so /update status can compare local vs online.
+      expect(afterPayload.value?.core?.current).toBe(coreVersion)
+      expect(afterPayload.value?.core?.error).toContain('missing-core-manifest')
     } finally {
       await rm(root, { recursive: true, force: true })
     }

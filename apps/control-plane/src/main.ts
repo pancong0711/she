@@ -1039,6 +1039,7 @@ async function main(): Promise<void> {
           : (await store.agentGroups.listGroupsForAgent(agentId)).filter(group => group.kind === 'team' && group.enabled))
       : [await store.agentGroups.get(connector.groupId.trim())].filter((group): group is NonNullable<typeof group> => group !== undefined && group.enabled)
     groups = [...groups].sort((left, right) => left.name.localeCompare(right.name))
+    const aliasMap = await agentRuntime.agentAliasMap()
     const result: GatewayTeamAgentGroupView[] = []
     for (const group of groups) {
       const memberships = await store.agentGroups.listMembers(group.id)
@@ -1048,8 +1049,10 @@ async function main(): Promise<void> {
         const role = coordinatorAgentId === membership.agentId && agent !== undefined && isAgentCoordinatorCapable(agent)
           ? 'coordinator'
           : 'worker'
+        const alias = aliasMap.get(membership.agentId)
         return {
           agentId: membership.agentId,
+          ...(alias === undefined ? {} : { alias }),
           displayName: agent?.displayName ?? membership.agentId,
           role,
           enabled: membership.enabled && agent?.enabled === true,
@@ -1219,14 +1222,24 @@ async function main(): Promise<void> {
     return await promptContextForAgent(task.agentId ?? agentId, task.id)
   }
   const modelContextForCommand = async (command: import('@she/protocol').GatewayCommandInvocation) => {
+    const connectorId = command.connectorId?.trim() || undefined
+    // The active conversation route is authoritative after `/connect` or
+    // `/agent new`. Resolving only the connector default would show the
+    // coordinator's model catalogue while the current worker is active.
+    const route = await conversationRouteService.get(connectorId, command.conversation.id)
     const bound = await resolveBoundConnectorRoute(command)
-    const agentId = bound?.agentId?.trim()
+    const agentId = route?.activeAgentId ?? bound?.agentId?.trim()
     if (agentId === undefined || agentId === '') return undefined
     const agent = await agentRuntime.get(agentId)
     if (agent === undefined) return undefined
-    const topic = await store.topics.findActiveByConversation(command.conversation.id)
+    const topic = route?.topicId === undefined
+      ? await store.topics.findActiveByConversation(command.conversation.id)
+      : await store.topics.get(route.topicId)
     const sessions = topic === undefined ? [] : await store.agentSessions.listByTopic(topic.id)
-    const session = [...sessions]
+    const preferredSession = route?.activeAgentSessionId === undefined
+      ? undefined
+      : sessions.find(item => item.id === route.activeAgentSessionId)
+    const session = preferredSession ?? [...sessions]
       .filter(item => item.agentId === agentId)
       .sort((left, right) => right.updatedAt - left.updatedAt)[0]
     const metadata = session?.metadata
@@ -1388,6 +1401,18 @@ async function main(): Promise<void> {
     },
   }
 
+  const assertAliasOwner = async (command: GatewayCommandInvocation): Promise<void> => {
+    if (command.actor.kind !== 'user') {
+      throw new TopicManagementError('forbidden', '只有 owner 可以管理 Agent 别名。')
+    }
+    const connectorId = command.connectorId?.trim() ?? ''
+    if (connectorId === '') return
+    const access = await gatewayPrincipalResolver.resolve({ connectorId, actorId: command.actor.id })
+    if (access.kind !== 'owner') {
+      throw new TopicManagementError('forbidden', '只有 Connector owner 可以管理 Agent 别名。')
+    }
+  }
+
   const service = new SheCommandService({
     commands,
     tasks: store.tasks,
@@ -1409,7 +1434,11 @@ async function main(): Promise<void> {
       const context = await modelContextForCommand(command)
       if (context === undefined) return undefined
       const diagnostics = await agentRuntime.diagnostics(context.agentId)
+      const alias = await agentRuntime.agentAlias(context.agentId)
       return {
+        agentId: context.agentId,
+        ...(diagnostics?.agent.displayName === undefined ? {} : { agentDisplayName: diagnostics.agent.displayName }),
+        ...(alias === undefined ? {} : { agentAlias: alias }),
         ...(context.current === undefined ? {} : { current: context.current }),
         models: diagnostics?.models ?? [],
         supportsLiveSwitch: diagnostics?.info?.adapter === 'dsh' && diagnostics?.info?.runtime === 'http',
@@ -1422,12 +1451,15 @@ async function main(): Promise<void> {
         const access = await gatewayPrincipalResolver.resolve({ connectorId, actorId: command.actor.id })
         if (access.kind !== 'owner') throw new TopicManagementError('forbidden', 'only owner can select a target Agent')
         const agents = await agentRuntime.list()
-        const result: Array<{ agentId: string; displayName: string; canCoordinate: boolean }> = []
+        const aliasMap = await agentRuntime.agentAliasMap()
+        const result: Array<{ agentId: string; alias?: string; displayName: string; canCoordinate: boolean }> = []
         for (const agent of agents) {
           if (!agent.enabled || !isAgentEntryCapable(agent)) continue
           if (await userAgentGrantService.isAgentExclusive(agent.id, connectorId)) continue
+          const alias = aliasMap.get(agent.id)
           result.push({
             agentId: agent.id,
+            ...(alias === undefined ? {} : { alias }),
             displayName: agent.displayName,
             canCoordinate: agent.capabilityProfile?.canCoordinate === true,
           })
@@ -1462,7 +1494,75 @@ async function main(): Promise<void> {
           entryAgentId: agentId,
           mode,
         })
+        // Keep an already-active owner conversation route in sync so commands
+        // such as `/model` and `/session` immediately follow the Agent that
+        // `/connect` just selected, instead of reading the previous route.
+        const previousRoute = await conversationRouteService.get(connectorId, command.conversation.id)
+        const activeTopicId = previousRoute?.topicId
+          ?? (await store.topics.findActiveByConversation(command.conversation.id))?.id
+        if (activeTopicId !== undefined) {
+          const activeTopic = await store.topics.get(activeTopicId)
+          if (activeTopic !== undefined && activeTopic.status === 'active') {
+            await conversationRouteService.remember({
+              connectorId,
+              conversationKey: command.conversation.id,
+              topicId: activeTopic.id,
+              agentId,
+              ...(previousRoute?.activeAgentId === agentId && previousRoute.activeAgentSessionId !== undefined
+                ? { agentSessionId: previousRoute.activeAgentSessionId }
+                : {}),
+              selectedBy: { kind: 'user', id: command.actor.id },
+            })
+          }
+        }
         return { agentId: route.entryAgentId, routeId: route.id }
+      },
+    },
+    agentAliases: {
+      list: async command => {
+        await assertAliasOwner(command)
+        return await agentRuntime.listAgentAliases()
+      },
+      resolve: async (_command, reference) => {
+        const trimmed = reference.trim()
+        if (trimmed === '') return trimmed
+        const aliases = await agentRuntime.agentAliasMap()
+        for (const [agentId, alias] of aliases) {
+          if (alias === trimmed) return agentId
+        }
+        return trimmed
+      },
+      set: async (command, agentId, alias) => {
+        await assertAliasOwner(command)
+        try {
+          return await agentRuntime.setAgentAlias(agentId, alias)
+        } catch (error) {
+          throw new TopicManagementError('conflict', error instanceof Error ? error.message : String(error))
+        }
+      },
+      remove: async (command, reference) => {
+        await assertAliasOwner(command)
+        const trimmed = reference.trim()
+        if (trimmed === '') return undefined
+        const aliases = await agentRuntime.agentAliasMap()
+        let agentId = trimmed
+        let existingAlias = aliases.get(agentId)
+        for (const [id, alias] of aliases) {
+          if (alias === trimmed) {
+            agentId = id
+            existingAlias = alias
+            break
+          }
+        }
+        if (existingAlias === undefined) return undefined
+        const agent = await agentRuntime.get(agentId)
+        if (agent === undefined) return undefined
+        try {
+          const saved = await agentRuntime.setAgentAlias(agentId, null)
+          return { ...saved, alias: existingAlias }
+        } catch (error) {
+          throw new TopicManagementError('conflict', error instanceof Error ? error.message : String(error))
+        }
       },
     },
     selectModel: async (command, model) => {

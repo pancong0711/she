@@ -47,8 +47,11 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     summary: '查看 TeamGroup Agent 与切换会话入口',
     topLevelCommands: ['/agent'],
     commands: [
-      { usage: '/agent', description: '列出当前 TeamGroup 的 Agent' },
-      { usage: '/agent new <agent-id>', description: '高级：切换入口 Agent 并创建新的 AgentSession' },
+      { usage: '/agent', description: '列出当前 TeamGroup 的 Agent（含 alias 与模型）' },
+      { usage: '/agent new <agent-id|alias>', description: '高级：切换入口 Agent 并创建新的 AgentSession' },
+      { usage: '/agent alias', description: '列出 Agent ID 与 owner 设置的短别名' },
+      { usage: '/agent alias <agent-id|alias> <new-alias>', description: '设置或修改 Agent 别名（仅 owner）' },
+      { usage: '/agent alias remove <agent-id|alias>', description: '删除 Agent 别名（仅 owner）' },
     ],
   },
   {
@@ -57,10 +60,10 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     summary: '查看与切换当前 Agent 或其他 Agent 的模型',
     topLevelCommands: ['/model'],
     commands: [
-      { usage: '/model', description: '查看当前 Agent 的模型与可用模型' },
+      { usage: '/model', description: '查看当前 Agent 的模型与可用模型（按该 Agent 的 Provider Route）' },
       { usage: '/model <provider/model>', description: '切换当前 Agent/session 的模型' },
-      { usage: '/model <agent-id>', description: '查看指定 Team Agent 的当前模型与可用模型（owner）' },
-      { usage: '/model <agent-id> <provider/model>', description: '设置指定 Team Agent 的默认模型（owner；新 session 生效）' },
+      { usage: '/model <agent-id|alias>', description: '查看指定 Team Agent 的当前模型与可用模型（owner）' },
+      { usage: '/model <agent-id|alias> <provider/model>', description: '设置指定 Team Agent 的默认模型（owner；新 session 生效）' },
       { usage: '/model list', description: '列出 TeamGroup Agent 及其当前模型' },
       { usage: '/model select', description: '交互式选择 Team Agent 和默认模型（支持交互卡片/表单的通道，如飞书）' },
       { usage: '/model effort <level>', description: '设置当前模型的 reasoning effort' },
@@ -95,7 +98,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     topLevelCommands: ['/connect'],
     commands: [
       { usage: '/connect', description: '列出 owner 可路由到的入口 Agent' },
-      { usage: '/connect <agent-id>', description: '选择本会话的入口 Agent；不改变 Team Coordinator' },
+      { usage: '/connect <agent-id|alias>', description: '选择本会话的入口 Agent；不改变 Team Coordinator' },
     ],
   },
   {
@@ -104,8 +107,8 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     summary: '检查并更新 SHE App Shell 与 Core',
     topLevelCommands: ['/update'],
     commands: [
-      { usage: '/update [stable|dev]', description: '检查并应用 App Shell + Core 可用更新（owner/本机）' },
-      { usage: '/update status [stable|dev]', description: '查看当前/可用版本和最近更新任务' },
+      { usage: '/update [stable|dev]', description: '按所选 release channel 检查并应用 App Shell + Core 更新（owner/本机）' },
+      { usage: '/update status [stable|dev]', description: '比较本机版本与所选通道线上最新版，并显示最近更新任务' },
       { usage: '/update core [stable|dev]', description: '只更新 SHE Core' },
       { usage: '/update app [stable|dev]', description: '只更新 SHE App Shell' },
     ],

@@ -202,17 +202,35 @@ export function acpModelViews(choices: readonly AcpModelChoice[]): readonly Agen
   }))
 }
 
-export function selectAcpModelChoice(
-  choices: readonly AcpModelChoice[],
+function selectAcpModelVariant(
+  candidates: readonly AcpModelChoice[],
   model: AgentModelRef,
 ): AcpModelChoice | undefined {
-  const candidates = choices.filter(choice => choice.providerId === model.providerId && choice.modelId === model.modelId)
   if (candidates.length === 0) return undefined
   const requestedVariant = model.variant ?? model.effort
   if (requestedVariant !== undefined && requestedVariant !== '') {
     return candidates.find(choice => choice.variant === requestedVariant) ?? candidates[0]
   }
   return candidates.find(choice => choice.variant === undefined) ?? candidates[0]
+}
+
+export function selectAcpModelChoice(
+  choices: readonly AcpModelChoice[],
+  model: AgentModelRef,
+): AcpModelChoice | undefined {
+  const candidates = choices.filter(choice => choice.providerId === model.providerId && choice.modelId === model.modelId)
+  if (candidates.length > 0) return selectAcpModelVariant(candidates, model)
+  // SHE normalizes model-proxy providers to `she-proxy` / `she-proxy-<route>`
+  // for display and selection, while some ACP harnesses (Codex for example)
+  // still report their upstream provider (such as `openai`) in configOptions.
+  // When the model id identifies exactly one upstream provider, the raw ACP
+  // choice value is still the authoritative value sent to the harness.
+  if (model.providerId === 'she-proxy' || model.providerId.startsWith('she-proxy-')) {
+    const byModel = choices.filter(choice => choice.modelId === model.modelId)
+    const providers = new Set(byModel.map(choice => choice.providerId))
+    if (providers.size === 1) return selectAcpModelVariant(byModel, model)
+  }
+  return undefined
 }
 
 export function parsedModelToRef(model: AcpParsedModel): AgentModelRef {

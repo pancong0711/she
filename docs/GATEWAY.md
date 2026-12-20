@@ -107,13 +107,17 @@ Connector 绑定不会改变 Agent 的 Team 角色：
 Owner 可以在已连接的飞书 / 钉钉 gateway 中触发 SHE 更新：
 
 ```text
-/update [stable|dev]          # 检查并应用 App Shell + Core 可用更新
-/update status [stable|dev]   # 查看当前/可用版本
+/update [stable|dev]          # 按 release channel 检查并应用 App Shell + Core 可用更新
+/update status [stable|dev]   # 比较本机版本与所选通道线上最新版
 /update core [stable|dev]     # 只更新 Core
 /update app [stable|dev]      # 只更新 App Shell
 ```
 
-省略 `stable|dev` 时使用 companion 配置的 `SHE_UPDATE_CHANNEL`；显式指定时只切换本次更新检查的 release channel，不接受任意 manifest URL。
+省略 `stable|dev` 时使用 companion 配置的 `SHE_UPDATE_CHANNEL`（默认 `stable`）；显式指定时只切换本次更新检查/应用的 release channel，不接受任意 manifest URL。
+
+- `stable` 是稳定发布通道，`dev` 是开发预发布通道；两者分别对应 Pages 上不同的 release manifest（`/she/*-release-manifest.json` 与 `/she/dev/*-release-manifest.json`）；
+- `/update dev` 会读取 dev 通道的**线上最新** App Shell/Core manifest，并与本机版本比较；只有线上版本比本机新（或 buildId 更新）时才应用，不会为了切换通道而强制降级；
+- `/update status [stable|dev]` 会明确列出“本机版本”和所选通道的“线上最新版本”以及是否需要更新，因此可以直接判断当前 SHE 是否是该通道最新版；省略通道时使用 companion 默认 `SHE_UPDATE_CHANNEL`。
 
 - 独立 `feishu4dsh-gateway` / `dingtalk4dsh-gateway` 直连 SHE 时，把以 `/` 开头的输入原文透传为命令；飞书和钉钉都直接使用 `/update`、`/update status`、`/update core`、`/update app`。不再需要 `/she` 前缀；`/she <command>` 仅作为旧版兼容别名保留；
 - 只有 owner（Owner Connector 匹配 `ownerPlatformUserId`）或本机 PWA 可以执行；User Connector 的普通 user 与 agent actor 均会被拒绝；
@@ -173,22 +177,42 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 
 - `/help`：按功能分类显示名称和**一级命令**（例如 Tasks: `/submit` `/list` `/status` `/cancel` `/stop`；Models: `/model`），不展开完整参数；
 - `/help <分类>`：展开该分类下的命令、参数与说明，例如 `/help models`；`/help all` 可展开全部；
+- `/xx help` 与 `/help xx` 渲染同一份分类帮助（例如 `/model help` 与 `/help model`、`/status help` 与 `/help status` 一致）；
 - 分类包含 tasks / agents / models / sessions / modes / routing / updates / backup / general；
 - 飞书和钉钉都直接发送 `/help`、`/help models`；`/she <command>` 仅保留为兼容别名，不再出现在帮助中。
 
 模型切换：
 
 ```text
-/model                                  # 查看当前 Agent 模型和可用模型
+/model                                  # 查看当前 active Agent 的模型和可用模型
 /model <provider/model>                 # 切换当前 Agent/session 模型
-/model <agent-id>                       # 查看指定 Team Agent 的模型目录
-/model <agent-id> <provider/model>      # owner 设置指定 Team Agent 的默认模型（新 session 生效）
+/model <agent-id|alias>                 # 查看指定 Team Agent 的模型目录
+/model <agent-id|alias> <provider/model> # owner 设置指定 Team Agent 的默认模型（新 session 生效）
 /model list                             # 列出 TeamGroup Agent 及当前模型
 /model select                           # 飞书交互卡片：选择 Team Agent，再选择默认模型
 /model effort <level>                   # 设置当前模型 reasoning effort
 ```
 
-旧的 `/model agent <agent-id> [...]` 继续兼容，但帮助和推荐用法以 `/model <agent-id>` 直接形式为准。
+旧的 `/model agent <agent-id> [...]` 继续兼容，但帮助和推荐用法以 `/model <agent-id|alias>` 直接形式为准。
+`/model` 解析的是当前会话的 active Agent（`/connect` 或 `/agent new` 切换后即跟随新的 Agent），因此 Coordinator 与 Worker 各自关联不同 Provider Route/API key 时会显示各自不同的模型列表。
+
+模型 Provider 显示规则：
+
+- 通过 SHE host model proxy（`model-proxy` / `egress-proxy`）访问的模型统一使用路由提供方的 SHE provider 名，而不是 sandbox 内 harness 上报的上游名（例如 Codex 的 `openai`）；
+- 单条 Provider Route 显示为 `she-proxy/<model>`；
+- 同一 Agent 绑定多条 Provider Route（多个 API key）时，按对应 route 显示为 `she-proxy-<route-id>/<model>`，其中 `<route-id>` 即 Model Access 中该 API key/Provider Route 的 credential id，便于区分不同 provider 与各自允许的模型；
+- 选择模型时仍会映射回 harness 实际接受的值；对 Codex 等只暴露单一上游 provider 的 ACP harness，底层模型选择按唯一 model id 映射。
+
+Agent 别名（owner-only，用于替代长 Agent ID）：
+
+```text
+/agent alias                                  # 列出 Agent ID、显示名与已有别名
+/agent alias <agent-id|alias> <new-alias>     # 设置或修改别名
+/agent alias remove <agent-id|alias>          # 删除别名
+```
+
+别名保存在 Agent registration metadata 中，重启后保留；可在 `/model`、`/connect`、`/agent new` 的 `<agent-id>` 位置直接使用。
+设置/修改/删除只允许 Connector owner 或本机 owner，普通 user 与 agent actor 会被拒绝；保留命令关键字（如 `list`、`select`、`effort`）不能作为别名。
 
 交互选择说明：
 
@@ -204,7 +228,7 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 - `/model select` 设置的是目标 Agent 的默认模型，对新 session 生效，不会热切换当前已存在 session；
 - 交互最终仍调用与文字命令相同的 owner/Team 成员资格校验，不能绕过 `/model` 权限。
 
-注意：SHE 的任务查询命令是 `/status <task-id>`；不带参数发送 `/status` 会返回 unknown command，这是正常现象。
+注意：SHE 的任务查询命令是 `/status <task-id>`；不带参数发送 `/status` 会返回当前会话最近任务的状态摘要与用法提示，不再是无输出/unknown command。
 这里说的 connector `/status` 是 connector 进程的本地 HTTP endpoint，由 PWA/companion 读取，例如：
 
 ```text

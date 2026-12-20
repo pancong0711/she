@@ -123,6 +123,23 @@ describe('AcpSessionBackend shared contract', () => {
     await backend.close()
   })
 
+  it('maps a normalized she-proxy model back to the unique raw ACP choice', async () => {
+    const child = new FakeAcpProcess()
+    const backend = createBackend(child)
+    const session = await backend.createSession({
+      sessionKey: 'topic-proxy-provider',
+      workspace: { key: 'workspace', path: '/workspace' },
+      model: { providerId: 'she-proxy-route-a', modelId: 'model-b' },
+    })
+    expect(session.model).toEqual({ providerId: 'she-proxy-route-a', modelId: 'model-b' })
+    expect(child.received.find(item => item.method === 'session/set_config_option')?.params).toMatchObject({
+      sessionId: session.sessionId,
+      configId: 'model',
+      value: 'provider-b/model-b',
+    })
+    await backend.close()
+  })
+
   it('redacts configured sensitive env values from child-exit diagnostics', async () => {
     const secret = 'super-secret-value-123'
     const child = new FakeAcpProcess({ holdPrompt: true })
