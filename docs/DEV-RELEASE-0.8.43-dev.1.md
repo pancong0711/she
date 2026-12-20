@@ -4,7 +4,7 @@
 > Companion: `0.8.43-dev.1`
 > Core: `0.4.40-dev.1`
 > 主题：Gateway Agent 别名、当前 Agent 模型目录与 Provider Route 显示归一化
-> 状态：本地产物已构建并完成校验；正在更新 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -141,7 +141,11 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地产物已构建并完成 core bundle smoke、companion bundle 校验、PWA build 与 release hygiene 扫描；
-- GitHub Release `dev`、远端 `main` / `feat/connector-access-simplification` 与 Pages dev 通道尚待本次发布步骤完成并复核（完成后更新本段）。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.43-dev.1`（prerelease），上传并覆盖 manifests、core/companion bundle、launcher、`runtime-image-manifest.json`、installers 与 release notes；
+- Release asset digest 已复核：companion bundle `c0962820c56b5605cc26b3b41b17f897690834477bd88b983cc30afab48c1681`（1930846 bytes）、core bundle `e6a69e74ccaace0cc55a807196f20999396a0468f973d0efb0bfa0e9236588b0`（407134 bytes）、launcher `03dc906563f40d2823699ac69e28d0df5457d48e063626e2142c1d4b488d5079`（37662 bytes）、两个 manifest 与 runtime image manifest 均与本地 staging 一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.40-dev.1` / `0.8.43-dev.1`，在线下载的 core/companion bundle 与 launcher SHA-256 均与下方校验值一致；
+- GitHub Actions：CI run `50595782736` success、Platform Smoke run `50595782779` success、Pages run `50595782834` success；
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向包含本次发布产物的 commit。
 
 ## 兼容性
 
