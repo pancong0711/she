@@ -4,7 +4,7 @@
 > Companion: `0.8.45-dev.1`
 > Core: `0.4.42-dev.1`
 > 主题：修复 Core 自更新 socket 竞态与显式更新通道选择
-> 状态：本地产物已构建并完成校验；正在更新 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -129,7 +129,11 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地产物已构建并完成 core bundle smoke、companion bundle 校验、PWA build 与 release hygiene 扫描；
-- GitHub Release `dev`、远端 `main` / `feat/connector-access-simplification` 与 Pages dev 通道尚待本次发布步骤完成并复核（完成后更新本段）。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.45-dev.1`（prerelease），上传并覆盖 manifests、core/companion bundle、launcher、`runtime-image-manifest.json`、installers 与 release notes；
+- Release asset digest 已复核：companion bundle `7774560bfb98aaff40e4abfa8f4abcca78110ade78b41c5921e47b34451b77e0`（1932010 bytes）、core bundle `41a56a5bab6d6e30c6570ed3b6a8bc97ce9998194b710c47f8db58062e86fb28`（408648 bytes）、launcher `03dc906563f40d2823699ac69e28d0df5457d48e063626e2142c1d4b488d5079`（37662 bytes）、两个 manifest 与 runtime image manifest 均与本地 staging 一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.42-dev.1` / `0.8.45-dev.1`，在线下载的 core/companion bundle 与 launcher SHA-256 均与下方校验值一致；
+- GitHub Actions：CI run `50628699341` success、Platform Smoke run `50628699346` success、Pages run `50628699551` success；
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向包含本次发布产物的 commit。
 
 ## 兼容性
 
