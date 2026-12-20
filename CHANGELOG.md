@@ -1,3 +1,25 @@
+## 0.8.48-dev.1 (2026-12-20)
+
+**修复删除入口 Agent 后的会话恢复，并修复 Sandbox Kimi Code 模型目录**
+
+### Fixed
+
+- 修复删除当前 `/connect` 选中的 Agent 后，Feishu/钉钉端所有命令（包括 `/connect`、`/help`）都因 `conversation entry Agent is unavailable` 失败而无法恢复的问题：
+  - 命令路由解析允许当前入口 Agent 已不可用，从而 `/connect` 等恢复命令仍可执行；
+  - owner 会话消息在已选 Agent 被删除时，自动回退到 connector 默认且可用的入口 Agent；若默认 Agent 也不可用，则返回明确包含 `/connect <agent-id>` 指引的错误；
+  - 默认 Agent 回退会校验 enabled、entry/coordinator 能力以及是否被外部 user 独占绑定；
+- 修复 Sandbox Kimi Code 在 model-proxy 下 `/model select` 显示“没有可用模型”的问题：
+  - Kimi Code 2.10.1 要求每个 `[models.<alias>]` 声明正整数 `max_context_size`；broker 的 Kimi writer 之前遗漏该字段，真实 `kimi acp` 在 `session/new` 阶段解析模型失败并返回认证错误；
+  - 恢复为每个托管模型写入 `max_context_size = 128000`，覆盖单路由、多路由和模型合并场景；
+- 修复 Model Access 页面已保存 API Key 卡片多列并排导致模型目录行被挤压的问题：
+  - 卡片网格改为单列 `minmax(0, 1fr)`，卡片增加 `min-width: 0`。
+
+### Compatibility
+
+- SQLite schema 与 `@she/protocol` / `@she/client` 既有字段保持兼容；
+- 已存在的旧 sandbox 的 Kimi `config.toml` 不会因升级自动重写；若仍缺少 `max_context_size`，需要重建 sandbox 或重新触发 model-proxy 配置写入；
+- 本版同时更新 companion `0.8.48-dev.1` 与 core `0.4.45-dev.1`。
+
 ## 0.8.47-dev.1 (2026-12-20)
 
 **修复 Connector 入站附件链路并增加 Agent Mailbox 查看命令**
