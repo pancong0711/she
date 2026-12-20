@@ -39,6 +39,12 @@ function subuidSteps() {
 function rootlessSetupSteps() {
   return [
     {
+      command: 'sudo mkdir -p /etc/systemd/system/user@.service.d && printf \'[Service]\\nDelegate=cpu cpuset io memory pids\\n\' | sudo tee /etc/systemd/system/user@.service.d/10-rootless-resources.conf >/dev/null && sudo systemctl daemon-reload',
+      explanation: '管理员执行：把 cpu、cpuset、io、memory、pids cgroup 控制器委派给当前用户的 systemd user manager。Ubuntu/Debian 默认 user@.service 只委派 memory/pids，rootless Docker 因此无法应用 --cpus，创建 Sandbox 会报 NanoCPUs can not be set。',
+      requiresRoot: true,
+      note: '此步骤写入后需要重启服务器，或由管理员重启该用户的 user@UID.service 并重新登录后才生效。生效后 docker info --format \'{{json .Warnings}}\' 不应包含 No cpu cfs quota support。',
+    },
+    {
       command: 'dockerd-rootless-setuptool.sh install',
       explanation: '使用 docker-ce-rootless-extras 的官方安装工具，为当前用户创建 rootless dockerd 的 user systemd service，并准备 rootless Docker context。它不会启动或替换系统 root Docker daemon。',
       note: '这一步需要前面安装的 uidmap、newuidmap/newgidmap、slirp4netns 和 fuse-overlayfs；如果提示 missing dependency，请回到第 8 步检查。',
@@ -54,6 +60,11 @@ function rootlessSetupSteps() {
     {
       command: 'docker info --format \'{{json .SecurityOptions}}\'',
       explanation: '验证 Docker CLI 实际连接到 rootless daemon。输出的 SecurityOptions 中应包含 rootless；如果缺少，请检查 docker context、systemctl --user status docker 和 subuid/subgid。',
+    },
+    {
+      command: 'docker info --format \'{{json .Warnings}}\'',
+      explanation: '检查 rootless Docker 的资源限制能力。重启并重新登录后，输出不应包含 No cpu cfs quota support、No cpu cfs period support 或 No cpuset support；否则创建带 CPU 配额的 Sandbox 会报 NanoCPUs can not be set。',
+      optional: true,
     },
     {
       command: 'sudo loginctl enable-linger "$USER"',

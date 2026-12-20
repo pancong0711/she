@@ -263,6 +263,24 @@ exit 0
     }
   })
 
+  it('explains rootless cgroup delegation when Docker rejects NanoCPUs', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-docker-cgroup-hint-'))
+    cleanup.push(root)
+    const fakeDocker = join(root, 'docker')
+    await writeFile(fakeDocker, `#!/bin/sh
+if [ "$1" = image ]; then exit 1; fi
+if [ "$1" = pull ]; then exit 0; fi
+if [ "$1" = run ]; then
+  echo "docker: Error response from daemon: NanoCPUs can not be set, as your kernel does not support CPU CFS scheduler or the cgroup is not mounted" >&2
+  exit 125
+fi
+exit 0
+`)
+    await chmod(fakeDocker, 0o755)
+    const runtime = new DockerCliRuntime(fakeDocker, 1_000, 5_000)
+    await expect(runtime.createContainer(spec())).rejects.toThrow(/NanoCPUs can not be set[\s\S]*Delegate=cpu cpuset io memory pids/)
+  })
+
   it('pulls a missing image explicitly before docker run', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-docker-runtime-'))
     cleanup.push(root)

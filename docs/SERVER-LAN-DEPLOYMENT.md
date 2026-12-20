@@ -269,7 +269,50 @@ sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 she
 
 然后 `she` 用户退出 SSH 并重新登录，使映射生效。
 
-### 4.3 初始化用户级 rootless daemon
+### 4.3 为 Sandbox 资源限制委派 cgroup 控制器
+
+SHE 创建 Sandbox 时会传 `--cpus`、`--memory` 和 `--pids-limit`。Ubuntu/Debian 默认的 `user@.service` 只委派 `memory pids` 给普通用户，rootless Docker 因此无法应用 `--cpus`，会出现：
+
+```text
+docker: Error response from daemon: NanoCPUs can not be set,
+as your kernel does not support CPU CFS scheduler or the cgroup is not mounted
+```
+
+这属于服务器上的 rootless Docker cgroup 配置问题，与远程打开 PWA 的 SSH 隧道无关。
+
+管理员执行：
+
+```bash
+sudo mkdir -p /etc/systemd/system/user@.service.d
+cat <<'EOF' | sudo tee /etc/systemd/system/user@.service.d/10-rootless-resources.conf >/dev/null
+[Service]
+Delegate=cpu cpuset io memory pids
+EOF
+sudo systemctl daemon-reload
+```
+
+重启服务器，或退出 `she` 的全部会话后由管理员执行：
+
+```bash
+sudo systemctl restart "user@$(id -u she).service"
+```
+
+重新登录 `she` 并验证：
+
+```bash
+stat -fc %T /sys/fs/cgroup
+# 期望：cgroup2fs
+
+cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers
+# 期望包含：cpuset cpu io memory pids
+
+docker info --format '{{json .Warnings}}'
+# 不应包含 No cpu cfs quota support / No cpu cfs period support / No cpuset support
+```
+
+如果 `/sys/fs/cgroup` 不是 `cgroup2fs`，说明宿主机未启用 unified cgroup v2。rootless Docker 资源限制需要 cgroup v2；云主机/虚拟机可在内核启动参数加入 `systemd.unified_cgroup_hierarchy=1`，执行 `sudo update-grub` 并重启。若服务器是受管的 LXC/OpenVZ 容器，需宿主机提供 cgroup v2 委派，或改用 KVM/独立虚拟机。更完整的 cgroup 排查见 [docs/DOCKER-INSTALL.md](DOCKER-INSTALL.md) 3.4 节。
+
+### 4.4 初始化用户级 rootless daemon
 
 以 `she` 用户执行：
 
@@ -288,25 +331,23 @@ systemctl --user status
 
 然后重试上面的 `systemctl --user enable --now docker`。
 
-验证 rootless 模式：
+验证 rootless 模式与资源限制：
 
 ```bash
 docker info --format '{{json .SecurityOptions}}'
+docker info --format '{{json .Warnings}}'
+docker run --rm --cpus 1 --memory 128m --pids-limit 64 hello-world
 ```
 
-输出中应包含 `rootless`，例如：
+`SecurityOptions` 输出中应包含 `rootless`，例如：
 
 ```text
 ["name=seccomp,profile=builtin","name=rootless"]
 ```
 
-简单拉取运行测试：
+`Warnings` 中不应出现 `No cpu cfs quota support`、`No cpu cfs period support` 或 `No cpuset support`。如果仍有这些警告，先确认 4.3 的 cgroup 委派已生效并已重启/重新登录。
 
-```bash
-docker run --rm hello-world
-```
-
-### 4.4 开启 linger，保证退出 SSH 后继续运行
+### 4.5 开启 linger，保证退出 SSH 后继续运行
 
 rootless Docker 是用户级 systemd 服务。默认情况下，最后一个登录会话退出后，用户级服务管理器可能停止，rootless Docker 和 companion 用户服务也会随之停止。
 
@@ -329,7 +370,7 @@ Linger=yes
 - linger 不会把 rootless Docker 变成 root daemon；
 - 手工在 SSH shell 中运行的 `start.sh` 仍可能随 SSH 退出而停止，需要配合 tmux 或 systemd user service。
 
-### 4.5 常见问题
+### 4.6 常见问题
 
 ```bash
 systemctl --user status docker
@@ -339,6 +380,7 @@ docker context use rootless
 ```
 
 - 如果 `docker info` 的 `SecurityOptions` 没有 `rootless`，说明 CLI 可能仍连着其他 context 或 root daemon；
+- 如果 `docker info --format '{{json .Warnings}}'` 包含 `No cpu cfs quota support` 或 `No cpuset support`，rootless Docker 无法应用 `--cpus`，创建 Sandbox 会报 `NanoCPUs can not be set`；按 4.3 配置 systemd cgroup 委派并重启；
 - 如果 `systemctl --user` 不可用，确认已安装 `dbus-user-session`，并检查 `XDG_RUNTIME_DIR`；
 - Ubuntu 24.04+ 的 AppArmor 非特权 user namespace 限制、Debian 的 `kernel.unprivileged_userns_clone` 等内核策略可能导致 rootless daemon 启动失败，按 Docker 官方 rootless 文档检查对应 sysctl/AppArmor 配置：<https://docs.docker.com/engine/security/rootless/>；
 - 不要通过加入 `docker` 组绕过问题。
@@ -640,6 +682,7 @@ journalctl --user -u she-companion -n 100 --no-pager
 | 退出 SSH 后服务停止 | 是否使用 tmux/systemd user service；`loginctl show-user "$USER" -p Linger` 是否为 `yes` |
 | `systemctl --user` 无法连接 | 执行 `export XDG_RUNTIME_DIR="/run/user/$(id -u)"`；确认 `dbus-user-session` 已安装 |
 | `docker info` 不含 `rootless` | `docker context ls` / `docker context use rootless`；检查 `systemctl --user status docker` |
+| 创建 Sandbox 报 `NanoCPUs can not be set` | 4.3 的 cgroup 委派未生效或宿主机不是 cgroup v2；检查 `docker info --format '{{json .Warnings}}'` 与 `cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers` |
 | rootless Docker 启动失败 | `journalctl --user -u docker -n 100 --no-pager`；检查 `/etc/subuid`、`/etc/subgid` 和系统 userns 策略 |
 | 安装/更新下载失败 | 服务器是否可访问 `pancong0711.github.io` 与 `github.com`；检查代理和 DNS |
 | 局域网 IP 下没有“安装 PWA”入口 | 浏览器要求 HTTPS 或 localhost 安全上下文；改用每客户端 SSH localhost 隧道或 HTTPS 反向代理 |

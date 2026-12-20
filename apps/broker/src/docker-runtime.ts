@@ -279,6 +279,12 @@ function parseBytes(value: string | undefined): number | undefined {
   return Math.round(number * (factors[unit] ?? 1))
 }
 
+function dockerResourceLimitHint(args: readonly string[], detail: string): string {
+  if (args[0] !== 'run') return ''
+  if (!/NanoCPUs can not be set|kernel does not support CPU CFS scheduler/i.test(detail)) return ''
+  return '\nHint: rootless Docker cannot enforce --cpus because the CPU cgroup controller is not delegated to the user manager (or cgroup v2 is unavailable). Ask an administrator to add [Service] Delegate=cpu cpuset io memory pids under /etc/systemd/system/user@.service.d/, reload systemd, and reboot or restart user@<uid>.service. Verify with: docker info --format \'{{json .Warnings}}\''
+}
+
 function dockerErrorDetail(error: unknown): string {
   if (!(error instanceof Error)) return String(error)
   const stderr = typeof (error as { stderr?: unknown }).stderr === 'string'
@@ -315,7 +321,8 @@ export class DockerCliRuntime implements DockerRuntime {
       })
       return String(stdout)
     } catch (error) {
-      throw new BrokerError('docker_failed', `docker ${args[0] ?? ''} failed: ${dockerErrorDetail(error)}`)
+      const detail = dockerErrorDetail(error)
+      throw new BrokerError('docker_failed', `docker ${args[0] ?? ''} failed: ${detail}${dockerResourceLimitHint(args, detail)}`)
     }
   }
 

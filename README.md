@@ -314,6 +314,23 @@ grep -E "^$USER:" /etc/subuid /etc/subgid
 sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 she
 ```
 
+管理员为 `she` 的 systemd user manager 委派 cgroup 控制器。Ubuntu/Debian 默认的 `user@.service` 只委派 `memory pids`，rootless Docker 因此无法应用 `--cpus`，创建 Sandbox 会报 `NanoCPUs can not be set...`：
+
+```sh
+sudo mkdir -p /etc/systemd/system/user@.service.d
+printf '[Service]\nDelegate=cpu cpuset io memory pids\n' | sudo tee /etc/systemd/system/user@.service.d/10-rootless-resources.conf >/dev/null
+sudo systemctl daemon-reload
+```
+
+配置后重启服务器；或退出 `she` 的所有会话后，由管理员执行 `sudo systemctl restart "user@$(id -u she).service"`，再重新登录。以 `she` 用户检查：
+
+```sh
+stat -fc %T /sys/fs/cgroup
+# 期望输出 cgroup2fs
+cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers
+# 期望包含 cpuset cpu io memory pids
+```
+
 以 `she` 用户初始化并验证 rootless daemon：
 
 ```sh
@@ -321,17 +338,18 @@ dockerd-rootless-setuptool.sh install
 systemctl --user enable --now docker
 docker context use rootless
 docker info --format '{{json .SecurityOptions}}'
-docker run --rm hello-world
+docker info --format '{{json .Warnings}}'
+docker run --rm --cpus 1 --memory 128m --pids-limit 64 hello-world
 ```
 
-`SecurityOptions` 中应包含 `rootless`。最后管理员开启 linger，保证退出 SSH 后用户级服务仍能运行：
+`SecurityOptions` 中应包含 `rootless`；`Warnings` 中不应出现 `No cpu cfs quota support`、`No cpu cfs period support` 或 `No cpuset support`。最后管理员开启 linger，保证退出 SSH 后用户级服务仍能运行：
 
 ```sh
 sudo loginctl enable-linger she
 loginctl show-user she -p Linger
 ```
 
-预期 `Linger=yes`。若 `systemctl --user` 报错，先执行 `export XDG_RUNTIME_DIR="/run/user/$(id -u)"` 再重试。
+预期 `Linger=yes`。若 `systemctl --user` 报错，先执行 `export XDG_RUNTIME_DIR="/run/user/$(id -u)"` 再重试。若 `/sys/fs/cgroup` 不是 `cgroup2fs`，说明宿主机未启用 unified cgroup v2；rootless Docker 的 CPU/Memory/PIDs 资源限制需要 cgroup v2，详见 [docs/DOCKER-INSTALL.md](docs/DOCKER-INSTALL.md)。
 
 #### 4. 在 `she` 账户下安装 SHE
 

@@ -148,20 +148,93 @@ sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
 
 然后退出并重新登录。该范围是 user namespace 的 UID/GID 映射池，不是 root 权限。
 
-### 3.4 初始化用户级 rootless daemon
+### 3.4 为 rootless 容器委派 cgroup 控制器（资源限制必需）
+
+SHE 创建 Sandbox 时会向 Docker 传 `--cpus`、`--memory` 和 `--pids-limit`。rootless Docker 只有在 **cgroup v2 + systemd cgroup driver**，并且用户级 systemd 获得对应控制器委派时，才能应用这些限制。
+
+Ubuntu/Debian 默认的 `user@.service` 通常只写 `Delegate=pids memory`。这种情况下 memory/PIDs 可用，但 CPU 控制器没有委派给普通用户，`docker info` 会出现：
+
+```text
+WARNING: No cpu cfs quota support
+WARNING: No cpu cfs period support
+WARNING: No cpu shares support
+WARNING: No cpuset support
+```
+
+创建带 CPU 配额的 Sandbox 会直接失败：
+
+```text
+docker: Error response from daemon: NanoCPUs can not be set, as your kernel does not support CPU CFS scheduler or the cgroup is not mounted
+```
+
+先检查当前状态：
+
+```bash
+stat -fc %T /sys/fs/cgroup
+# 期望输出：cgroup2fs
+
+cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers
+# 如果只有 memory pids，说明 cpu/cpuset/io 尚未委派
+
+docker info --format '{{json .Warnings}}'
+```
+
+由管理员创建 systemd drop-in：
+
+```bash
+sudo mkdir -p /etc/systemd/system/user@.service.d
+cat <<'EOF' | sudo tee /etc/systemd/system/user@.service.d/10-rootless-resources.conf >/dev/null
+[Service]
+Delegate=cpu cpuset io memory pids
+EOF
+sudo systemctl daemon-reload
+```
+
+然后让配置生效。可以直接重启服务器；也可以退出该用户所有会话后，由管理员执行：
+
+```bash
+sudo systemctl restart "user@$(id -u "$USER").service"
+```
+
+注意：重启 user manager 会终止该用户当前所有会话和用户级服务。执行前应先停止 SHE 等用户进程，执行完成后重新登录。
+
+生效后以该用户再次检查：
+
+```bash
+cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers
+# 期望包含：cpuset cpu io memory pids
+
+docker info --format '{{json .Warnings}}'
+# 不应再出现 No cpu cfs quota support / No cpu cfs period support / No cpuset support
+```
+
+如果 `stat -fc %T /sys/fs/cgroup` 不是 `cgroup2fs`，说明宿主机仍在用 cgroup v1 或混合层级。rootless Docker 的资源限制需要 unified cgroup v2：在云主机/虚拟机上可将 `systemd.unified_cgroup_hierarchy=1` 加入内核启动参数（例如 `/etc/default/grub` 的 `GRUB_CMDLINE_LINUX_DEFAULT`），执行 `sudo update-grub` 并重启。如果服务器本身是受管的 LXC/OpenVZ 容器，需要宿主机提供 cgroup v2 委派，或改用 KVM/独立虚拟机。
+
+如果 cgroup v2 与 systemd 委派都已正常，但仍有 CFS 警告，检查内核是否启用 CFS bandwidth：
+
+```bash
+grep CONFIG_CFS_BANDWIDTH /boot/config-$(uname -r)
+# 期望：CONFIG_CFS_BANDWIDTH=y
+```
+
+### 3.5 初始化用户级 rootless daemon
 
 ```bash
 dockerd-rootless-setuptool.sh install
 systemctl --user enable --now docker
 docker context use rootless
 docker info --format '{{json .SecurityOptions}}'
+docker info --format '{{json .Warnings}}'
+docker run --rm --cpus 1 --memory 128m --pids-limit 64 hello-world
 ```
 
-输出应包含：
+`SecurityOptions` 输出应包含：
 
 ```text
 rootless
 ```
+
+`Warnings` 中不应包含 `No cpu cfs quota support`、`No cpu cfs period support` 或 `No cpuset support`。如果仍包含，说明 3.4 的 cgroup 委派尚未生效（没有重启/重新登录），或宿主机未启用 cgroup v2。
 
 可选未登录运行：
 
@@ -171,7 +244,7 @@ sudo loginctl enable-linger "$USER"
 
 需要管理员权限，SHE 不代你执行。
 
-### 3.5 loginctl、linger 与无登录运行
+### 3.6 loginctl、linger 与无登录运行
 
 > 更完整的服务常驻矩阵见 `docs/HEADLESS-PERSISTENCE.md`。
 
@@ -330,3 +403,25 @@ sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plug
   不修改 apt 源或 Docker daemon 配置；
 - 不要为了绕过下载问题加入 root docker 组；
 - 镜像源不可信时，必须通过官方密钥指纹校验确认。
+
+### 9.1 `NanoCPUs can not be set`
+
+完整报错类似：
+
+```text
+docker run failed: ... docker: Error response from daemon: NanoCPUs can not be set,
+as your kernel does not support CPU CFS scheduler or the cgroup is not mounted.
+```
+
+这是 rootless Docker 无法应用 `--cpus`，不是 PWA、SSH 隧道或 broker 的问题。常见原因：
+
+1. Ubuntu/Debian 默认 `user@.service` 只委派 `memory pids`，没有 `cpu`：按 3.4 配置 `docker info --format '{{json .Warnings}}'` 检查并配置 drop-in；
+2. 宿主机不在 cgroup v2：检查 `stat -fc %T /sys/fs/cgroup` 是否为 `cgroup2fs`；
+3. 内核未启用 `CONFIG_CFS_BANDWIDTH`：检查 `/boot/config-$(uname -r)`。
+
+配置并重启后，用下面的命令确认 CPU、Memory、PIDs 限制实际可用：
+
+```bash
+docker info --format '{{json .Warnings}}'
+docker run --rm --cpus 1 --memory 128m --pids-limit 64 hello-world
+```
