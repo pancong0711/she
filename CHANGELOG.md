@@ -1,3 +1,31 @@
+## 0.8.41-dev.1 (2026-12-20)
+
+**千问AI平台 Anthropic 预设与 Sandbox 名称自动刷新修复**
+
+### Added
+
+- Model Access 新增千问AI平台 Anthropic Messages 内置预设 `qianwen-anthropic`：Base URL `https://maas.qianwenaiapi.com/apps/anthropic`，协议 `anthropic-messages`，默认认证模式 `x-api-key`；
+- Provider 自动匹配新增 `qianwen`、`qianwen-ai`、`qianwenai`、`qianwenaiapi`、`qianwen-anthropic` 别名；Model Access 的 Provider 下拉建议同步补充；
+- Model Access 与 Help 补充说明：千问AI平台 `/apps/anthropic` 仅提供 `/v1/messages`，不提供 `/v1/models`，上游模型发现返回 404 时需手动添加模型 ID。
+
+### Fixed
+
+- 修复连续创建 Sandbox 时名称 `sbx-xxxxxxxx` 的随机后缀不自动更新、必须刷新整个页面才会变化的问题；
+- Sandbox 创建成功后立即生成新的稳定名称；打开新建表单或刷新 sandbox 列表时，若当前草稿名称已与现有 sandbox 冲突，也会自动重新生成；
+- 新增 `createSandboxName()` 纯函数与回归测试，确保生成名称满足 `sbx-[a-z0-9-]` 约束且每次不同。
+
+### Tests
+
+- `apps/pwa/tests/model-proxy-presets.spec.ts`：覆盖千问AI平台 Anthropic 预设、URL/Provider 自动匹配与 404 手动添加模型提示；
+- `apps/pwa/tests/sandbox-model-proxy.spec.ts`：覆盖 `qianwen` Provider 到 `qianwen-anthropic` 预设的映射；
+- `apps/pwa/tests/sandbox-command.spec.ts`：覆盖 `createSandboxName()` 的格式与唯一性。
+
+### Compatibility
+
+- 不修改 `@she/protocol`、credential-store、broker、model-proxy、control-plane 数据契约；
+- 不修改 Provider Route 持久化字段与历史 Sandbox 配置；
+- 既有 Anthropic/OpenAI/GLM/Z.AI/OpenCode Go 预设保持不变。
+
 ## 0.8.40-dev.1 (2026-12-19)
 
 **安全审计修复、Model Proxy 加固与 PWA 可读性优化**
