@@ -28,6 +28,12 @@ export function sandboxCommandForCreate(
   return parseCommandLine(text)
 }
 
+/** Generate a fresh stable sandbox name for a new create form. */
+export function createSandboxName(randomUuid: () => string = () => crypto.randomUUID()): string {
+  const compact = String(randomUuid()).toLowerCase().replace(/[^a-z0-9]/g, '')
+  return `sbx-${(compact || 'sandbox').slice(0, 8)}`
+}
+
 /** Number of polls needed to cover a recipe bootstrap timeout plus startup grace. */
 export function sandboxBootstrapPollAttempts(timeoutMs: number, intervalMs = 5_000, graceMs = 60_000): number {
   const timeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 300_000

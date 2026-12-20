@@ -56,6 +56,7 @@ describe('Model Access interface and preset helpers', () => {
 
     const anthropicIds = upstreamPresetOptionsForInterface('anthropic-messages').map(option => option.id)
     expect(anthropicIds).toContain('anthropic')
+    expect(anthropicIds).toContain('qianwen-anthropic')
     expect(anthropicIds).toContain('opencode-go-anthropic')
     expect(anthropicIds).toContain('zhipu-anthropic')
     expect(anthropicIds).toContain('zai-anthropic')
@@ -187,6 +188,23 @@ describe('Base URL placeholders and custom presets', () => {
     expect(modelProxyBaseUrlPlaceholder('openai-responses')).toBe('https://opencode.ai/inference/go/openai/v1')
   })
 
+  it('includes the Qianwen AI Platform Anthropic preset and provider aliases', () => {
+    const preset = upstreamPresetById('qianwen-anthropic')
+    expect(preset).toMatchObject({
+      label: '千问AI平台（Anthropic Messages）',
+      url: 'https://maas.qianwenaiapi.com/apps/anthropic',
+      apiProtocols: ['anthropic-messages'],
+      authMode: 'x-api-key',
+    })
+    expect(upstreamPresetForUrl('https://maas.qianwenaiapi.com/apps/anthropic/')?.id).toBe('qianwen-anthropic')
+    expect(upstreamPresetForProvider('qianwen', MODEL_PROXY_UPSTREAM_OPTIONS, 'anthropic-messages')?.id).toBe('qianwen-anthropic')
+    expect(upstreamPresetForProvider('qianwen-anthropic')?.id).toBe('qianwen-anthropic')
+    expect(resolveModelRouteProtocolMetadata({}, preset)).toEqual({
+      apiProtocols: ['anthropic-messages'],
+      authMode: 'x-api-key',
+    })
+  })
+
   it('selects OpenCode Go presets by provider and protocol', () => {
     expect(upstreamPresetForProvider('opencode-go')?.id).toBe('opencode-go')
     expect(upstreamPresetForProvider('opencode-go', MODEL_PROXY_UPSTREAM_OPTIONS, 'anthropic-messages')?.id).toBe('opencode-go-anthropic')
@@ -253,6 +271,7 @@ describe('model catalog refresh hints', () => {
   it('explains the endpoint and warns when protocols are mixed', () => {
     expect(modelCatalogRefreshHint(['anthropic-messages'])).toContain('/v1/models')
     expect(modelCatalogRefreshHint(['anthropic-messages'])).toContain('anthropic-version')
+    expect(modelCatalogRefreshHint(['anthropic-messages'])).toContain('手动添加模型 ID')
     expect(modelCatalogRefreshHint(['openai-chat'])).toContain('<baseUrl>/models')
     expect(modelCatalogRefreshHint(['openai-responses', 'anthropic-messages'])).toContain('按 OpenAI 方式')
     expect(modelCatalogRefreshHint(['openai-responses', 'anthropic-messages'])).toContain('独立 Provider Route')

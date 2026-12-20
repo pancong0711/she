@@ -129,7 +129,7 @@ export function modelCatalogRefreshHint(apiProtocols: readonly ModelProxyApiProt
       + '不同协议建议拆成独立 Provider Route。'
   }
   if (strategy === 'anthropic') {
-    return 'Anthropic Messages 路由刷新模型时请求 <baseUrl>/v1/models（baseUrl 已以 /v1 结尾时不重复拼接），并携带 anthropic-version: 2023-06-01。'
+    return 'Anthropic Messages 路由刷新模型时请求 <baseUrl>/v1/models（baseUrl 已以 /v1 结尾时不重复拼接），并携带 anthropic-version: 2023-06-01。部分 Anthropic 兼容网关（如千问AI平台 /apps/anthropic）不提供 /v1/models；若返回 404，请手动添加模型 ID。'
   }
   return 'OpenAI Chat / Responses 路由刷新模型时请求 <baseUrl>/models，并按认证头模式注入凭据。'
 }

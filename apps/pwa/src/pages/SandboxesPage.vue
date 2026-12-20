@@ -52,6 +52,7 @@ import {
 } from '../api'
 import {
   SANDBOX_RECIPE_PLACEHOLDER,
+  createSandboxName,
   sandboxBootstrapPollAttempts,
   sandboxCommandForCreate,
 } from '../sandbox'
@@ -133,7 +134,7 @@ const agentImageChecking = ref(false)
 let sandboxPullTimer: ReturnType<typeof setInterval> | undefined
 
 const sandboxDraft = ref({
-  name: `sbx-${crypto.randomUUID().slice(0, 8)}`,
+  name: createSandboxName(),
   teamToolsPolicy: 'worker' as 'none' | 'worker' | 'coordinator',
   agentId: 'opencode',
   image: 'node:24-bookworm',
@@ -486,6 +487,9 @@ async function refresh(): Promise<void> {
     const result = await loadSandboxes()
     brokerHealth.value = result.health
     sandboxes.value = result.sandboxes
+    if (sandboxCreateOpen.value && sandboxes.value.some(sandbox => sandbox.name === sandboxDraft.value.name)) {
+      sandboxDraft.value = { ...sandboxDraft.value, name: createSandboxName() }
+    }
     sandboxError.value = ''
   } catch (cause) {
     brokerHealth.value = null
@@ -824,6 +828,13 @@ async function buildPreinstalledAgentImage(forceRebuild = false): Promise<string
   return builtTag
 }
 
+function toggleSandboxCreateForm(): void {
+  if (!sandboxCreateOpen.value && sandboxes.value.some(sandbox => sandbox.name === sandboxDraft.value.name)) {
+    sandboxDraft.value = { ...sandboxDraft.value, name: createSandboxName() }
+  }
+  sandboxCreateOpen.value = !sandboxCreateOpen.value
+}
+
 async function submitSandbox(): Promise<void> {
   if (sandboxCreating.value) return
   const draft = sandboxDraft.value
@@ -991,6 +1002,7 @@ async function submitSandbox(): Promise<void> {
       }),
     })
     if (recipe !== undefined && !draft.agentPreinstalled) void monitorAgentBootstrap(draft.name, recipe, resolvedVersion)
+    sandboxDraft.value = { ...sandboxDraft.value, name: createSandboxName() }
     sandboxCreateOpen.value = false
     await refresh()
   } catch (cause) {
@@ -1217,7 +1229,7 @@ onBeforeUnmount(() => {
               </p>
             </div>
             <div class="job-actions">
-              <button class="primary" @click="sandboxCreateOpen = !sandboxCreateOpen">{{ sandboxCreateOpen ? '取消创建' : '新建 Sandbox' }}</button>
+              <button class="primary" @click="toggleSandboxCreateForm">{{ sandboxCreateOpen ? '取消创建' : '新建 Sandbox' }}</button>
               <button class="secondary" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '刷新' }}</button>
             </div>
           </div>

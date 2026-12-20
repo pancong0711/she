@@ -111,6 +111,7 @@ export const MODEL_PROXY_UPSTREAM_OPTIONS: readonly ModelProxyUpstreamPreset[] =
   { id: 'zai-anthropic', label: 'Z.AI GLM（Anthropic Messages）', url: 'https://api.z.ai/api/anthropic', apiProtocols: ['anthropic-messages'], authMode: 'bearer' },
   { id: 'kimi', label: 'Kimi / Moonshot', url: 'https://api.moonshot.cn/v1', apiProtocols: ['openai-chat'], authMode: 'bearer' },
   { id: 'anthropic', label: 'Anthropic 官方（Messages）', url: 'https://api.anthropic.com', apiProtocols: ['anthropic-messages'], authMode: 'x-api-key' },
+  { id: 'qianwen-anthropic', label: '千问AI平台（Anthropic Messages）', url: 'https://maas.qianwenaiapi.com/apps/anthropic', apiProtocols: ['anthropic-messages'], authMode: 'x-api-key' },
   { id: 'openai', label: 'OpenAI', url: 'https://api.openai.com/v1', apiProtocols: ['openai-chat', 'openai-responses'], authMode: 'bearer' },
   { id: 'custom', label: '自定义（手动输入）', url: '', authMode: 'bearer' },
 ]
@@ -135,6 +136,11 @@ export const MODEL_PROXY_CREDENTIAL_PRESETS: Readonly<Record<string, string>> = 
   kimi: 'kimi',
   moonshot: 'kimi',
   anthropic: 'anthropic',
+  qianwen: 'qianwen-anthropic',
+  'qianwen-ai': 'qianwen-anthropic',
+  qianwenai: 'qianwen-anthropic',
+  qianwenaiapi: 'qianwen-anthropic',
+  'qianwen-anthropic': 'qianwen-anthropic',
   openai: 'openai',
 }
 

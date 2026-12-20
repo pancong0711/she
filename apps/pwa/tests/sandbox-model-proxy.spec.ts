@@ -156,9 +156,12 @@ describe('sandbox model-proxy helpers', () => {
 
   it('maps explicit Anthropic and Z.AI aliases without misclassifying zhipu OpenAI routes', () => {
     expect(upstreamPresetForProvider('anthropic')?.id).toBe('anthropic')
+    expect(upstreamPresetForProvider('qianwen')?.id).toBe('qianwen-anthropic')
+    expect(upstreamPresetForProvider('qianwen-anthropic')?.id).toBe('qianwen-anthropic')
     expect(upstreamPresetForProvider('zai-anthropic')?.id).toBe('zai-anthropic')
     expect(upstreamPresetForProvider('glm-anthropic')?.id).toBe('zhipu-anthropic')
     expect(upstreamPresetForProvider('zhipu')?.id).toBe('zhipu')
     expect(MODEL_PROXY_CREDENTIAL_PRESETS.anthropic).toBe('anthropic')
+    expect(MODEL_PROXY_CREDENTIAL_PRESETS.qianwen).toBe('qianwen-anthropic')
   })
 })

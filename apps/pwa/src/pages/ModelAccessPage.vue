@@ -770,6 +770,8 @@ onMounted(() => {
           <datalist id="model-provider-options">
             <option value="openai" />
             <option value="anthropic" />
+            <option value="qianwen" />
+            <option value="qianwen-anthropic" />
             <option value="zhipu" />
             <option value="zhipu-anthropic" />
             <option value="zai-anthropic" />
@@ -835,8 +837,9 @@ onMounted(() => {
         </p>
         <p class="muted small-note">
           OpenAI 预设同时支持 Chat 与 Responses；OpenCode Go 预设同时覆盖 Chat / Responses，Anthropic Messages 使用独立的
-          <code>.../inference/go/anthropic</code> 预设。Anthropic 官方默认 <code>x-api-key</code>，GLM / Z.AI 等 Anthropic 兼容端点
-          在选择对应预设后会自动改为 <code>bearer</code>。不勾选任何协议仍表示兼容旧 Route 行为。
+          <code>.../inference/go/anthropic</code> 预设。Anthropic 官方与千问AI平台默认 <code>x-api-key</code>，GLM / Z.AI 等 Anthropic 兼容端点
+          在选择对应预设后会自动改为 <code>bearer</code>。千问AI平台 <code>/apps/anthropic</code> 仅提供 <code>/v1/messages</code>，
+          不提供 <code>/v1/models</code>，无法从上游刷新模型时请在下方手动添加模型 ID。不勾选任何协议仍表示兼容旧 Route 行为。
         </p>
       </div>
       <div class="job-actions">

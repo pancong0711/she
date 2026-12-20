@@ -138,9 +138,9 @@ defineProps<{
         <li>先选<b>接口类型</b>，再选 Base URL 预设；保存到 Route 的实际字段是 <code>apiProtocols</code> 与 <code>authMode</code>。</li>
         <li>OpenAI Chat / Responses 通常共用同一个 Base URL，区别是 <code>/chat/completions</code> 与 <code>/responses</code>；Anthropic Messages 填到 <code>/anthropic</code>，Claude Code 会追加 <code>/v1/messages</code>。不要填完整接口路径。</li>
         <li>Claude Code 需要 <code>anthropic-messages</code>；Codex 需要 <code>openai-responses</code>；OpenCode、dsh、Kimi、MCode、Qwen 等 OpenAI-compatible harness 使用 <code>openai-chat</code>。不兼容的协议会在创建/分配前被拒绝。</li>
-        <li>Anthropic 官方默认 <code>x-api-key</code>；OpenAI 兼容端点和 GLM/Z.AI Anthropic 预设通常使用 <code>authorization: Bearer</code>。宿主代理在转发前按 Route 的认证模式注入真实 secret。</li>
+        <li>Anthropic 官方与千问AI平台默认 <code>x-api-key</code>；OpenAI 兼容端点和 GLM/Z.AI Anthropic 预设通常使用 <code>authorization: Bearer</code>。宿主代理在转发前按 Route 的认证模式注入真实 secret。</li>
         <li>OpenCode Go 的 <code>x-opencode-session</code> 由 SHE 自动生成；手动输入的 Base URL 可保存为仅本机浏览器可见的非 secret 预设。</li>
-        <li>“更新 Secret”只替换密钥，不会清空 Base URL、接口协议、模型目录或认证模式；“从上游刷新模型”按已选协议请求 <code>/models</code> 或 <code>/v1/models</code>，失败时可手动添加模型 ID。</li>
+        <li>“更新 Secret”只替换密钥，不会清空 Base URL、接口协议、模型目录或认证模式；“从上游刷新模型”按已选协议请求 <code>/models</code> 或 <code>/v1/models</code>，失败时可手动添加模型 ID。千问AI平台 <code>/apps/anthropic</code> 仅提供 <code>/v1/messages</code>，不提供模型列表端点，需要手动添加模型 ID。</li>
         <li>已分配的 API Key 在 sandbox 运行时不能直接删除；先停止并解绑，或改用其他 Key。所有破坏性操作都有确认提示。</li>
       </ul>
       <p class="muted small-note">
