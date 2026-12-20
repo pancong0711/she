@@ -26,6 +26,13 @@ describe('PWA layout guards', () => {
     }
   })
 
+  it('renders each saved API key card on its own full-width row', () => {
+    const page = readFileSync(join(SRC, 'pages/ModelAccessPage.vue'), 'utf8')
+    expect(page).toMatch(/\.credential-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(page).not.toMatch(/\.credential-grid\s*\{[^}]*repeat\(auto-fit/)
+    expect(page).toMatch(/\.credential-card\s*\{[^}]*min-width:\s*0/)
+  })
+
   it('defines every shared CSS custom property used by pages and components', () => {
     const css = [readFileSync(join(SRC, 'style.css'), 'utf8'), ...vueFiles().map(file => readFileSync(file, 'utf8'))].join('\n')
     const defined = new Set([...css.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)].map(match => match[1]!))

@@ -351,6 +351,10 @@ start command: she-kimi-sidecar-start
   `[providers.she-proxy*]`、模型别名、`api_key_env = "SHE_MODEL_PROXY_API_KEY"`
   与官方 `[tools] disabled = ["Agent", "AgentSwarm"]`，保留已有 provider、用户
   `[tools] enabled/disabled` 和非 SHE 默认模型；支持多路由。
+- Kimi 2.10.1 要求每个 `[models.<alias>]` 声明正整数 `max_context_size`；缺失时
+  Kimi 会把模型判定为无法解析，ACP `session/new` 以认证错误失败，SHE 侧模型目录
+  因此为空。broker writer 写入保守默认值 `128000`，待 Provider Route 元数据支持
+  上下文窗口后再改为按模型透传。
 - worker no-subagent：sidecar 启动时按 `SHE_KIMI_WORKER_POLICY=no-subagent`
   幂等合并官方 `[tools]`，只禁 `Agent`/`AgentSwarm`，保留其它官方工具、system prompt、
   compaction、modes 与 Team MCP；不再写 SHE 自造 `agents/agent.md` minimal。

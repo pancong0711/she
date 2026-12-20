@@ -387,7 +387,7 @@ describe('agent model proxy config writers', () => {
     expect(text).toContain('base_url = "http://proxy/v1"')
     expect(text).toContain('[tools]')
     expect(text).toContain('disabled = ["Agent","AgentSwarm"]')
-    expect(text).not.toContain('max_context_size')
+    expect(text).toContain('max_context_size = 128000')
     expect(text).not.toContain('sk-')
 
     const existing = [
@@ -418,6 +418,7 @@ describe('agent model proxy config writers', () => {
     expect(merged).toContain('base_url = "http://proxy/v2"')
     expect(merged).toContain('[models."she-proxy/kimi-test"]')
     expect(merged).toContain('[models."she-proxy/kimi-test-2"]')
+    expect(merged.match(/^max_context_size = 128000$/gm)).toHaveLength(2)
     expect(merged).toContain('enabled = ["Read"]')
     expect(merged).toContain('disabled = ["Bash","Agent","AgentSwarm"]')
     expect(merged.match(/\[providers\.she-proxy\]/g)).toHaveLength(1)
@@ -430,6 +431,7 @@ describe('agent model proxy config writers', () => {
     const idempotent = await readFile(path, 'utf8')
     expect(idempotent.match(/\[providers\.she-proxy\]/g)).toHaveLength(1)
     expect(idempotent).not.toContain('[models."she-proxy/kimi-test-2"]')
+    expect(idempotent.match(/^max_context_size = 128000$/gm)).toHaveLength(1)
   })
 
   it('writes an MCode config.yaml custom_provider using an env reference', async () => {
@@ -582,6 +584,7 @@ describe('agent model proxy config writers', () => {
     expect(text).toContain('base_url = "http://proxy/route-openai/v1"')
     expect(text).toContain('[models."she-proxy-openai/gpt-5"]')
     expect(text).toContain('default_model = "she-proxy-moonshot/kimi-k2"')
+    expect(text.match(/^max_context_size = 128000$/gm)).toHaveLength(2)
   })
 
   it('writes all MCode model-proxy routes as custom_provider entries without hardcoded model internals', async () => {

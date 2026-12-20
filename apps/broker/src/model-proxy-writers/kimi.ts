@@ -83,11 +83,20 @@ function kimiProviderTable(route: ResolvedAgentModelRoute): readonly string[] {
   ]
 }
 
+/**
+ * Kimi Code 2.10.1 requires a positive `max_context_size` on every model
+ * alias, otherwise model resolution and ACP `session/new` fail before a model
+ * catalog can be returned. Provider Route metadata does not carry context
+ * windows yet, so keep the historical conservative default.
+ */
+const KIMI_DEFAULT_MAX_CONTEXT_SIZE = 128_000
+
 function kimiModelTable(route: ResolvedAgentModelRoute, model: string): readonly string[] {
   return [
     `[models.${tomlString(`${route.providerKey}/${model}`)}]`,
     `provider = ${tomlString(route.providerKey)}`,
     `model = ${tomlString(model)}`,
+    `max_context_size = ${String(KIMI_DEFAULT_MAX_CONTEXT_SIZE)}`,
     '',
   ]
 }
