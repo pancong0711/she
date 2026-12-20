@@ -4,7 +4,7 @@
 > Companion: `0.8.42-dev.2`
 > Core: `0.4.39-dev.2`
 > 主题：Gateway 更新/模型交互安全加固、0.8.42-dev.1 发布复核与运维可观测性修复
-> 状态：已构建并通过本地产物校验；待上传 GitHub Release `dev`、推送 Pages manifest 并完成线上复核。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -109,9 +109,12 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 本地产物已构建并完成 SHA-256 / hygiene 校验；
-- 待上传 GitHub Release `dev` 10 个资产并更新 Release 标题/正文；
-- 待推送 manifests 到 `main` 触发 Pages dev 部署并完成线上 SHA-256/content-length 复核。
+- 本地产物已构建并完成 core smoke、companion bundle 校验、PWA build 与 release hygiene（1390 files）扫描；
+- GitHub fixed Release `dev` 已于 2026-12-20 更新为 `SHE dev 0.8.42-dev.2`（prerelease），上传并覆盖 manifests、core/companion bundle、launcher、`runtime-image-manifest.json`、installers 与 release notes；
+- GitHub Release asset digest 已逐一复核：companion bundle `72f89a74365f41b77bf9aaa12fae38e9dec2e5749064726d0bba2f719227d071`（1928948 bytes）、core bundle `ba9a9540dd3bac08562f27d8def5e41a5159af95fe98e60e390356fc9bd39473`（400161 bytes）、launcher `03dc906563f40d2823699ac69e28d0df5457d48e063626e2142c1d4b488d5079`（37662 bytes）、manifests 与 runtime image manifest 均与本地 staging 一致；
+- Pages dev 在线复核通过：core manifest、companion manifest、core bundle、companion bundle 与 launcher 下载后的 SHA-256 与字节数全部与下方产物校验值一致；
+- GitHub Actions：CI run `50585439633` success、Platform Smoke run `50585439628` success、Pages run `50585439682` success；
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向包含本次发布验证文档的最终 commit。
 
 ## 兼容性
 
