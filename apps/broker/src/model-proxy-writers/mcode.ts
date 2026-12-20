@@ -17,6 +17,51 @@ function isManagedMcodeProviderKey(key: string): boolean {
   return key === 'she-model-proxy' || key.startsWith('she-model-proxy-')
 }
 
+function upstreamHost(value: string | undefined): string | undefined {
+  if (value === undefined || value.trim() === '') return undefined
+  try {
+    return new URL(value).hostname.toLowerCase()
+  } catch {
+    return undefined
+  }
+}
+
+function isFirstPartyOpenAiHost(host: string | undefined): boolean {
+  return host === 'api.openai.com' || host === 'api.openai.azure.com' || host?.endsWith('.openai.azure.com') === true
+}
+
+/**
+ * MCode only sees SHE's sandbox-local model-proxy URL, so it cannot detect the
+ * real upstream's OpenAI compatibility requirements. Its generic defaults emit
+ * `store: false`, `max_completion_tokens`, developer roles and `strict` inside
+ * tool schemas, which strict OpenAI-compatible gateways (for example Aliyun
+ * DashScope compatible-mode) reject with HTTP 400. Configure MCode's per-model
+ * compat hints unless the upstream is first-party OpenAI/Azure OpenAI.
+ */
+function mcodeModelCompat(route: ResolvedAgentModelRoute): JsonRecord | undefined {
+  const host = upstreamHost(route.upstreamBaseUrl)
+  const provider = route.provider.trim().toLowerCase()
+  const firstPartyOpenAi = host === undefined
+    ? provider === 'openai' || provider === 'azure' || provider === 'azure-openai'
+    : isFirstPartyOpenAiHost(host)
+  if (firstPartyOpenAi) return undefined
+  return {
+    supportsStore: false,
+    supportsDeveloperRole: false,
+    supportsReasoningEffort: false,
+    supportsStrictMode: false,
+    maxTokensField: 'max_tokens',
+  }
+}
+
+function mcodeModelConfig(route: ResolvedAgentModelRoute): JsonRecord {
+  const compat = mcodeModelCompat(route)
+  // Do not guess reasoning/thinking/context metadata: MCode owns official
+  // model defaults. Route metadata can be added after MCode config schema is
+  // verified for a release.
+  return compat === undefined ? {} : { compat }
+}
+
 function mcodeCustomProviderConfig(route: ResolvedAgentModelRoute, single: boolean): JsonRecord {
   return {
     name: single ? 'SHE Model Proxy' : `SHE Model Proxy (${route.id})`,
@@ -28,10 +73,7 @@ function mcodeCustomProviderConfig(route: ResolvedAgentModelRoute, single: boole
       baseURL: route.endpoint,
       authMode: 'api-key',
     },
-    // Do not guess reasoning/thinking/context metadata: MCode owns official
-    // model defaults. Route metadata can be added after MCode config schema is
-    // verified for a release.
-    models: Object.fromEntries(route.models.map(model => [model, {}])),
+    models: Object.fromEntries(route.models.map(model => [model, mcodeModelConfig(route)])),
   }
 }
 

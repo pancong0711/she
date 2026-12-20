@@ -381,6 +381,13 @@ start command: she-mcode-sidecar-start
   `"${SHE_MODEL_PROXY_API_KEY}"` 环境引用（MCode 运行时解析），并将
   `defaultModel` 指向 `custom_provider:she-model-proxy/<model>`；真实 API key
   与 capability token 不进入 sandbox。
+- MCode 只能看到 sandbox 内的 model-proxy 地址，无法按真实上游域名推断 OpenAI
+  兼容差异；broker 会为第三方 OpenAI-compatible 路由的每个托管模型写入
+  `compat`（`supportsStore: false`、`supportsDeveloperRole: false`、
+  `supportsReasoningEffort: false`、`supportsStrictMode: false`、
+  `maxTokensField: max_tokens`），避免向阿里云 DashScope 等严格网关发送
+  `store`、`max_completion_tokens` 或工具 `strict: false` 而返回 HTTP 400。
+  第一方 OpenAI / Azure OpenAI 上游保持 MCode 默认行为。
 - worker 镜像必须显式允许 `@minimax-ai/code` 与 `better-sqlite3` 的 install
   scripts，否则 native SQLite 缺失会导致启动失败。
 - MCode 0.8.8 无官方 minimal 工具面；`--mode lightweight` 是无工具对话模式，

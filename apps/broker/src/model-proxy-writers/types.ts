@@ -5,6 +5,9 @@ import type { ModelProxyApiProtocol } from '@she/protocol'
 export interface AgentModelProxyRouteInput {
   readonly id: string
   readonly provider: string
+  /** Actual upstream origin/base URL before SHE's local model-proxy route wrapper. */
+  readonly upstreamBaseUrl?: string
+  /** Sandbox-local model-proxy route endpoint passed to the agent. */
   readonly endpoint: string
   readonly allowedModels: readonly string[]
   readonly apiProtocols?: readonly ModelProxyApiProtocol[]
@@ -19,6 +22,8 @@ export interface AgentModelProxyConfigInput {
   readonly homeRoot: string
   readonly agentKind: string
   readonly endpoint: string
+  /** Actual upstream origin/base URL for the legacy single-route form. */
+  readonly upstreamBaseUrl?: string
   readonly allowedModels?: readonly string[]
   /** Multiple credential routes. When present, supersedes the single endpoint/list fields. */
   readonly routes?: readonly AgentModelProxyRouteInput[]
@@ -41,6 +46,7 @@ export function uniqueModels(models: readonly string[] | undefined): readonly st
 export interface ResolvedAgentModelRoute {
   readonly id: string
   readonly provider: string
+  readonly upstreamBaseUrl?: string
   readonly endpoint: string
   readonly models: readonly string[]
   readonly apiProtocols?: readonly ModelProxyApiProtocol[]

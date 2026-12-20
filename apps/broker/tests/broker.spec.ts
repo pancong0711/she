@@ -514,6 +514,41 @@ describe('sandbox broker service', () => {
     expect(first).toBeDefined()
   })
 
+  it('passes real upstream URLs to MCode compat hints when writing config.yaml', async () => {
+    const { dir, service } = await harness()
+    const socketPath = join(dir, 'run', 'model-proxy.sock')
+    await mkdir(dirname(socketPath), { recursive: true })
+    const socketServer = createNetServer()
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      socketServer.once('error', rejectPromise)
+      socketServer.listen(socketPath, () => resolvePromise())
+    })
+    cleanup.push(async () => new Promise<void>(resolvePromise => socketServer.close(() => resolvePromise())))
+    const created = await service.create(sandboxSpec('sbx-mcode-compat', {
+      agentId: 'mcode-acp',
+      image: 'she-mcode-acp:test',
+      networkMode: 'model-proxy',
+      agentRuntime: { kind: 'mcode', mode: 'http', containerPort: 4105 },
+      modelProxy: {
+        provider: 'qianwen',
+        credentialId: 'aliyun-main',
+        upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        allowedModels: ['MiniMax/MiniMax-M4'],
+      },
+    }))
+    expect(created.modelProxy).toMatchObject({
+      agentConfig: { status: 'configured', agentKind: 'mcode' },
+    })
+    const config = await readFile(
+      join(dir, 'sandboxes', 'sbx-mcode-compat', 'home', '.minimax', 'config.yaml'),
+      'utf8',
+    )
+    expect(config).toContain('MiniMax/MiniMax-M4')
+    expect(config).toContain('supportsStore: false')
+    expect(config).toContain('supportsStrictMode: false')
+    expect(config).toContain('maxTokensField: max_tokens')
+  })
+
   it('auto-provisions a capability, injects the token only into the sidecar, and revokes on destroy', async () => {
     const { dir, docker, service, modelProxyProvisioner } = await harness()
     const socketPath = join(dir, 'run', 'model-proxy.sock')

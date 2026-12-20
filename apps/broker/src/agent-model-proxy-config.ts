@@ -21,7 +21,13 @@ export type { AgentModelProxyConfigInput, AgentModelProxyRouteInput }
 
 function resolveAgentModelRoutes(input: AgentModelProxyConfigInput): readonly ResolvedAgentModelRoute[] {
   const declared: readonly AgentModelProxyRouteInput[] = input.routes === undefined || input.routes.length === 0
-    ? [{ id: 'default', provider: 'she-proxy', endpoint: input.endpoint, allowedModels: input.allowedModels ?? [] }]
+    ? [{
+        id: 'default',
+        provider: 'she-proxy',
+        endpoint: input.endpoint,
+        ...(input.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: input.upstreamBaseUrl }),
+        allowedModels: input.allowedModels ?? [],
+      }]
     : input.routes
   const single = declared.length === 1
   return declared.map(route => {
@@ -30,6 +36,7 @@ function resolveAgentModelRoutes(input: AgentModelProxyConfigInput): readonly Re
     return {
       id,
       provider: route.provider,
+      ...(route.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: route.upstreamBaseUrl }),
       endpoint: route.endpoint,
       models: uniqueModels(route.allowedModels),
       ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),

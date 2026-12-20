@@ -1145,16 +1145,21 @@ export class SandboxBrokerService implements SandboxProvider {
             homeRoot: paths.home,
             agentKind: spec.agentRuntime?.kind ?? spec.agentId,
             endpoint: firstBinding?.endpoint ?? modelProxyEndpoint(name, this.options.modelProxy?.sidecarPort, spec.modelProxy?.upstreamBaseUrl),
+            ...(spec.modelProxy?.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: spec.modelProxy.upstreamBaseUrl }),
             ...(firstBinding?.allowedModels === undefined ? {} : { allowedModels: firstBinding.allowedModels }),
             ...(routeBindings.length === 0 ? {} : {
-              routes: routeBindings.map(binding => ({
-                id: binding.id,
-                provider: binding.provider,
-                endpoint: binding.endpoint,
-                allowedModels: binding.allowedModels ?? [],
-                ...(binding.apiProtocols === undefined ? {} : { apiProtocols: binding.apiProtocols }),
-                ...(binding.models === undefined ? {} : { models: binding.models }),
-              })).filter(route => route.allowedModels.length > 0),
+              routes: routeBindings.map(binding => {
+                const upstreamBaseUrl = proxyRoutes.find(candidate => candidate.id === binding.id)?.upstreamBaseUrl
+                return {
+                  id: binding.id,
+                  provider: binding.provider,
+                  ...(upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl }),
+                  endpoint: binding.endpoint,
+                  allowedModels: binding.allowedModels ?? [],
+                  ...(binding.apiProtocols === undefined ? {} : { apiProtocols: binding.apiProtocols }),
+                  ...(binding.models === undefined ? {} : { models: binding.models }),
+                }
+              }).filter(route => route.allowedModels.length > 0),
             }),
           })
         }
@@ -1399,20 +1404,21 @@ export class SandboxBrokerService implements SandboxProvider {
           endpoint: firstBinding === undefined
             ? modelProxyEndpoint(name, this.options.modelProxy.sidecarPort, nextSpec.modelProxy?.upstreamBaseUrl)
             : modelProxyRouteEndpoint(name, firstBinding.routeId, this.options.modelProxy.sidecarPort, nextRoutes.find(route => route.id === firstBinding.routeId)?.upstreamBaseUrl),
+          ...(nextSpec.modelProxy?.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: nextSpec.modelProxy.upstreamBaseUrl }),
           ...(nextSpec.modelProxy?.allowedModels === undefined ? {} : { allowedModels: nextSpec.modelProxy.allowedModels }),
           ...(issuedRouteCapabilities.length === 0 ? {} : {
-            routes: issuedRouteCapabilities.map(item => ({
-              id: item.routeId,
-              provider: item.provider,
-              endpoint: modelProxyRouteEndpoint(name, item.routeId, this.options.modelProxy?.sidecarPort, nextRoutes.find(route => route.id === item.routeId)?.upstreamBaseUrl),
-              allowedModels: nextRoutes.find(route => route.id === item.routeId)?.allowedModels ?? [],
-              ...(nextRoutes.find(route => route.id === item.routeId)?.apiProtocols === undefined
-                ? {}
-                : { apiProtocols: nextRoutes.find(route => route.id === item.routeId)!.apiProtocols }),
-              ...(nextRoutes.find(route => route.id === item.routeId)?.models === undefined
-                ? {}
-                : { models: nextRoutes.find(route => route.id === item.routeId)!.models }),
-            })).filter(route => route.allowedModels.length > 0),
+            routes: issuedRouteCapabilities.map(item => {
+              const route = nextRoutes.find(candidate => candidate.id === item.routeId)
+              return {
+                id: item.routeId,
+                provider: item.provider,
+                ...(route?.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: route.upstreamBaseUrl }),
+                endpoint: modelProxyRouteEndpoint(name, item.routeId, this.options.modelProxy?.sidecarPort, route?.upstreamBaseUrl),
+                allowedModels: route?.allowedModels ?? [],
+                ...(route?.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+                ...(route?.models === undefined ? {} : { models: route.models }),
+              }
+            }).filter(route => route.allowedModels.length > 0),
           }),
         })
       }
@@ -2286,18 +2292,23 @@ export class SandboxBrokerService implements SandboxProvider {
           homeRoot: record.paths.home,
           agentKind: record.spec.agentRuntime?.kind ?? record.spec.agentId,
           endpoint: binding.endpoint,
+          ...(nextModelProxy.upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl: nextModelProxy.upstreamBaseUrl }),
           ...(nextModelProxy.allowedModels === undefined ? {} : { allowedModels: nextModelProxy.allowedModels }),
           ...(routeBindings.length === 0 ? {} : {
             routes: routeBindings
               .filter(route => (route.allowedModels?.length ?? 0) > 0)
-              .map(route => ({
-                id: route.id,
-                provider: route.provider,
-                endpoint: route.endpoint,
-                allowedModels: route.allowedModels ?? [],
-                ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
-                ...(route.models === undefined ? {} : { models: route.models }),
-              })),
+              .map(route => {
+                const upstreamBaseUrl = nextRoutes.find(candidate => candidate.id === route.id)?.upstreamBaseUrl
+                return {
+                  id: route.id,
+                  provider: route.provider,
+                  ...(upstreamBaseUrl === undefined ? {} : { upstreamBaseUrl }),
+                  endpoint: route.endpoint,
+                  allowedModels: route.allowedModels ?? [],
+                  ...(route.apiProtocols === undefined ? {} : { apiProtocols: route.apiProtocols }),
+                  ...(route.models === undefined ? {} : { models: route.models }),
+                }
+              }),
           }),
         })
       }

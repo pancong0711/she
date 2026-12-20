@@ -604,9 +604,78 @@ describe('agent model proxy config writers', () => {
     expect(Object.keys(parsed.custom_provider).sort()).toEqual(['she-model-proxy-a', 'she-model-proxy-b'])
     expect(parsed.custom_provider['she-model-proxy-a'].options.baseURL).toBe('http://proxy/a/v1')
     expect(parsed.custom_provider['she-model-proxy-b'].options.baseURL).toBe('http://proxy/b/v1')
-    expect(parsed.custom_provider['she-model-proxy-a'].models['model-a']).toEqual({})
+    expect(parsed.custom_provider['she-model-proxy-a'].models['model-a']).toEqual({
+      compat: {
+        supportsStore: false,
+        supportsDeveloperRole: false,
+        supportsReasoningEffort: false,
+        supportsStrictMode: false,
+        maxTokensField: 'max_tokens',
+      },
+    })
+    expect(parsed.custom_provider['she-model-proxy-b'].models['model-b']).toEqual({
+      compat: {
+        supportsStore: false,
+        supportsDeveloperRole: false,
+        supportsReasoningEffort: false,
+        supportsStrictMode: false,
+        maxTokensField: 'max_tokens',
+      },
+    })
     expect(JSON.stringify(parsed)).not.toContain('thinking_config')
-    expect(JSON.stringify(parsed)).not.toContain('reasoning')
+    expect(parsed.custom_provider['she-model-proxy-a'].models['model-a'].reasoning).toBeUndefined()
+  })
+
+  it('writes MCode OpenAI-compat hints for third-party gateways but preserves first-party OpenAI defaults', async () => {
+    const compat = {
+      supportsStore: false,
+      supportsDeveloperRole: false,
+      supportsReasoningEffort: false,
+      supportsStrictMode: false,
+      maxTokensField: 'max_tokens',
+    }
+    const aliyunRoot = await home()
+    await configureAgentForModelProxy({
+      homeRoot: aliyunRoot,
+      agentKind: 'mcode',
+      endpoint: 'http://proxy/aliyun/compatible-mode/v1',
+      upstreamBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      allowedModels: ['MiniMax/MiniMax-M4'],
+    })
+    const aliyun = parseYaml(await readFile(join(aliyunRoot, '.minimax', 'config.yaml'), 'utf8')) as Record<string, any>
+    expect(aliyun.custom_provider['she-model-proxy'].models['MiniMax/MiniMax-M4']).toEqual({ compat })
+
+    const mislabeledRoot = await home()
+    await configureAgentForModelProxy({
+      homeRoot: mislabeledRoot,
+      agentKind: 'mcode',
+      endpoint: 'http://unused/v1',
+      routes: [{
+        id: 'aliyun',
+        provider: 'openai',
+        upstreamBaseUrl: 'https://cn-beijing.maas.qianwenaiapi.com/apps/openai/v1',
+        endpoint: 'http://proxy/aliyun/v1',
+        allowedModels: ['qwen4-max'],
+      }],
+    })
+    const mislabeled = parseYaml(await readFile(join(mislabeledRoot, '.minimax', 'config.yaml'), 'utf8')) as Record<string, any>
+    expect(mislabeled.custom_provider['she-model-proxy'].models['qwen4-max']).toEqual({ compat })
+
+    const openaiRoot = await home()
+    await configureAgentForModelProxy({
+      homeRoot: openaiRoot,
+      agentKind: 'mcode',
+      endpoint: 'http://unused/v1',
+      routes: [{
+        id: 'openai',
+        provider: 'openai',
+        upstreamBaseUrl: 'https://api.openai.com/v1',
+        endpoint: 'http://proxy/openai/v1',
+        allowedModels: ['gpt-5.4'],
+      }],
+    })
+    const openai = parseYaml(await readFile(join(openaiRoot, '.minimax', 'config.yaml'), 'utf8')) as Record<string, any>
+    expect(openai.custom_provider['she-model-proxy'].models['gpt-5.4']).toEqual({})
   })
 
   it('writes Claude Code model + availableModels and cleans managed Anthropic env while preserving user settings', async () => {
