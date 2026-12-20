@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverAndPlan, scanLocalAgents } from './local-agents.mjs'
 import { dockerGuidance, summarizePreflight } from './preflight.mjs'
 import { authorizeWorkspace, listWorkspaceAuthorizations, removeWorkspaceAuthorization } from './workspaces.mjs'
-import { compareVersions, companionAssetUrls, releaseMetadataOf, selectChannelManifestUrl, validateCompanionManifest, validateCompanionManifestUrl, validateCoreManifestUrl, validateReleaseAssetUrl, validateReleaseMetadata } from './companion-update.mjs'
+import { releaseNeedsUpdate, withManifestCacheBuster, companionAssetUrls, releaseMetadataOf, selectChannelManifestUrl, validateCompanionManifest, validateCompanionManifestUrl, validateCoreManifestUrl, validateReleaseAssetUrl, validateReleaseMetadata } from './companion-update.mjs'
 import { installCompanionBundle } from './companion-installer.mjs'
 import { corsHeadersForOrigin } from './cors.mjs'
 import { dockerInstallGuide, readOsRelease } from './docker-install.mjs'
@@ -1507,12 +1507,12 @@ async function fetchTextWithCurlFallback(url, timeoutMs) {
 async function checkCompanionUpdate(manifestUrl) {
   const validatedUrl = validateCompanionManifestUrl(manifestUrl)
   const manifest = validateCompanionManifest(await readManifest(validatedUrl))
-  const comparison = compareVersions(manifest.version, companionVersion)
-  if (comparison === undefined) throw new Error('cannot compare companion versions')
-  const manifestBuildId = Number.isSafeInteger(manifest.buildId) ? manifest.buildId : undefined
-  const needsUpdate = manifestBuildId !== undefined && companionBuildId !== undefined
-    ? manifestBuildId > companionBuildId
-    : comparison > 0
+  const needsUpdate = releaseNeedsUpdate({
+    availableVersion: manifest.version,
+    currentVersion: companionVersion,
+    availableBuildId: manifest.buildId,
+    currentBuildId: companionBuildId,
+  })
   return {
     current: companionVersion,
     available: manifest.version,
@@ -1843,7 +1843,7 @@ async function readManifest(url) {
     return JSON.parse(await readFile(new URL(url), 'utf8'))
   }
   if (!/^https?:\/\//.test(url)) throw new Error('manifest URL must be http(s) or a trusted local preview')
-  return JSON.parse(await fetchTextWithCurlFallback(url, 20_000))
+  return JSON.parse(await fetchTextWithCurlFallback(withManifestCacheBuster(url), 20_000))
 }
 
 async function downloadBundle(manifestUrl, manifest, job) {
@@ -1951,17 +1951,16 @@ async function checkCoreUpdate(manifestUrl) {
   if (manifest?.schema !== 1 || typeof manifest?.version !== 'string') throw new Error('unsupported release manifest')
   validateReleaseMetadata(manifest, 'core release manifest')
   const current = await readCurrentCoreVersion()
-  const comparison = current?.version === undefined || current?.version === null
-    ? undefined
-    : compareVersions(manifest.version, current.version)
   return {
     current: current?.version ?? null,
     available: manifest.version,
     needsUpdate: current?.version === null || current?.version === undefined
       ? true
-      : comparison === undefined
-        ? manifest.version !== current.version
-        : comparison > 0,
+      : releaseNeedsUpdate({
+          availableVersion: manifest.version,
+          currentVersion: current.version,
+          availableBuildId: manifest.buildId,
+        }),
     manifest,
     ...releaseMetadataOf(manifest),
   }
@@ -2240,6 +2239,14 @@ async function executeJob(job) {
     job.finishedAt = Date.now()
     appendJobEvent(job, { type: 'done', status: job.status, exitCode: job.exitCode ?? 1 })
     activeJobId = null
+    if (job.kind === 'she-update') {
+      const lastTextEvent = job.events.findLast(event => typeof event.text === 'string' && event.text.trim() !== '')
+      await writeFile(join(paths.stateRoot, 'last-she-update.json'), `${JSON.stringify({
+        ...jobSummary(job),
+        ...(lastTextEvent === undefined ? {} : { detail: lastTextEvent.text }),
+        savedAt: new Date().toISOString(),
+      }, null, 2)}\n`, { mode: 0o600 }).catch(() => undefined)
+    }
   }
 }
 
@@ -2793,16 +2800,22 @@ async function handleCompanionApi(request, response) {
       // The terminal `done` event carries no message, so surface the last
       // human-readable job event as the status detail instead of dropping it.
       const lastTextEvent = updateJob?.events.findLast(event => typeof event.text === 'string' && event.text.trim() !== '')
+      const persistedJob = updateJob !== undefined
+        ? undefined
+        : await readFile(join(paths.stateRoot, 'last-she-update.json'), 'utf8')
+            .then(text => JSON.parse(text))
+            .catch(() => undefined)
+      const job = updateJob !== undefined
+        ? {
+            ...jobSummary(updateJob),
+            ...(lastTextEvent === undefined ? {} : { detail: lastTextEvent.text }),
+          }
+        : persistedJob
       sendJsonWithCors(request, response, 200, {
         ok: true,
         value: {
           ...status,
-          ...(updateJob === undefined ? {} : {
-            job: {
-              ...jobSummary(updateJob),
-              ...(lastTextEvent === undefined ? {} : { detail: lastTextEvent.text }),
-            },
-          }),
+          ...(job === undefined ? {} : { job }),
         },
       })
     } catch (error) {

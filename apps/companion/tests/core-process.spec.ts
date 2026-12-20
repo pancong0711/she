@@ -16,6 +16,8 @@ describe('orphaned core process helpers', () => {
   it('only accepts verified SHE core command lines', () => {
     expect(isAllowedCoreProcess('node /home/user/.local/share/she/core/versions/0.2.2/control-plane.mjs')).toBe(true)
     expect(isAllowedCoreProcess('node /home/user/.local/share/she/core/versions/0.2.2/run-core.mjs')).toBe(true)
+    expect(isAllowedCoreProcess('node /home/user/.local/share/she/core/versions/0.4.42/broker.mjs')).toBe(true)
+    expect(isAllowedCoreProcess('node /home/user/.local/share/she/broker/dist/main.js')).toBe(true)
     expect(isAllowedCoreProcess('node /home/user/other-app/server.mjs')).toBe(false)
   })
 })

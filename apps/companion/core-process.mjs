@@ -17,7 +17,7 @@ export function parseUnixSocketInode(text, socketPath) {
 
 export function isAllowedCoreProcess(commandLine) {
   const text = String(commandLine ?? '')
-  return /(?:control-plane(?:\.mjs|\/dist\/main\.js|\b)|she-control-plane|run-core\.mjs)/i.test(text)
+  return /(?:control-plane(?:\.mjs|\/dist\/main\.js|\b)|she-control-plane|broker(?:\.mjs|\/dist\/main\.js|\b)|she-broker|run-core\.mjs)/i.test(text)
 }
 
 async function processUid(pid) {

@@ -28,7 +28,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compareVersions, companionAssetUrls, validateCompanionManifest, validateCompanionManifestUrl, validateReleaseAssetUrl } from './companion-update.mjs'
+import { compareVersions, companionAssetUrls, validateCompanionManifest, validateCompanionManifestUrl, validateReleaseAssetUrl, withManifestCacheBuster } from './companion-update.mjs'
 import { installCompanionBundle, writeCompanionCommand } from './companion-installer.mjs'
 import { defaultSheHomePointerPath, readSheHomePointer, resolveShePaths } from './paths.mjs'
 
@@ -138,7 +138,7 @@ async function fetchManifest(url) {
   const validated = validateCompanionManifestUrl(url)
   const bytes = validated.startsWith('file://')
     ? await readFile(new URL(validated))
-    : await downloadBytesWithCurlFallback(validated, 20_000)
+    : await downloadBytesWithCurlFallback(withManifestCacheBuster(validated), 20_000)
   return validateCompanionManifest(JSON.parse(bytes.toString('utf8')))
 }
 

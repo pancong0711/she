@@ -128,7 +128,10 @@ Owner 可以在已连接的飞书 / 钉钉 gateway 中触发 SHE 更新：
 - 更新使用服务器配置的 `SHE_UPDATE_CHANNEL` / `SHE_*_MANIFEST_URL` 和 PWA 相同通道；不使用命令参数接受任意 manifest URL；显式指定 `/update dev` / `/update stable` 时会切到该通道的内置 manifest，不会被相反通道的 `SHE_*_MANIFEST_URL` 配置钉住，自定义 file:// / loopback 预览地址仍保留；
 - Core 更新会等待旧 core 的 control/broker Unix socket 真正释放（必要时清理残留 socket owner）后再启动新 core，避免旧进程退出竞态导致误报 `new core failed health check`；
 - 更新期间 Core/companion 可能短暂重启，稍后发送 `/update status` 确认最终版本；
-- 如果当前运行的是存在该竞态问题的旧 dev 版本（如 companion `0.8.43-dev.1`），请先执行 `/update app dev` 安装修复后的 companion，再执行 `/update core dev` 或 `/update dev`。
+- 如果当前运行的是存在该竞态问题的旧 dev 版本（如 companion `0.8.43-dev.1`），请先执行 `/update app dev` 安装修复后的 companion，再执行 `/update core dev` 或 `/update dev`；
+- 更新检查始终优先按 semver 判断版本更新，`buildId` 仅用于同版本重建；manifest 请求带缓存破坏参数，避免 GitHub Pages 的 10 分钟缓存返回旧版本导致“App Shell 无需更新”的假象；
+- 最近一次 `she-update` job 摘要会持久化到 `state/last-she-update.json`，Companion 重启后 `/update status` 仍能看到上一次更新的状态与失败原因；
+- 残留 socket 清理同时识别 core bundle 的 `control-plane.mjs`/`broker.mjs` 与 `run-core.mjs`，避免旧 Core 子进程未被回收阻塞新版本启动。
 
 ## 2. Connector 与 Registry 的关系
 

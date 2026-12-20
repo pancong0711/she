@@ -6,8 +6,10 @@ import {
   parseVersion,
   companionAssetUrls,
   resolveCompanionAssetUrl,
+  releaseNeedsUpdate,
   resolveCompanionBundleUrl,
   selectChannelManifestUrl,
+  withManifestCacheBuster,
   validateCompanionManifest,
   validateCompanionManifestUrl,
   validateCoreManifestUrl,
@@ -98,6 +100,28 @@ describe('companion update helpers', () => {
       .toContain('github.com/pancong0711/she')
     expect(() => validateReleaseAssetUrl(manifest, 'file:///tmp/evil.tar.gz')).toThrow(/file/)
     expect(() => validateReleaseAssetUrl(manifest, 'https://attacker.example/evil.tar.gz')).toThrow(/allowed/)
+  })
+
+  it('prefers semver over stale build ids and cache-busts remote manifests', () => {
+    expect(releaseNeedsUpdate({
+      availableVersion: '0.9.0-dev.1', currentVersion: '0.8.45-dev.1',
+      availableBuildId: 1, currentBuildId: 99999999999999,
+    })).toBe(true)
+    expect(releaseNeedsUpdate({
+      availableVersion: '0.8.45-dev.2', currentVersion: '0.8.45-dev.1',
+    })).toBe(true)
+    expect(releaseNeedsUpdate({
+      availableVersion: '0.8.45-dev.1', currentVersion: '0.8.45-dev.1',
+      availableBuildId: 200, currentBuildId: 100,
+    })).toBe(true)
+    expect(releaseNeedsUpdate({
+      availableVersion: '0.8.45-dev.1', currentVersion: '0.8.45-dev.1',
+      availableBuildId: 100, currentBuildId: 200,
+    })).toBe(false)
+    expect(withManifestCacheBuster('https://pancong0711.github.io/she/dev/core-release-manifest.json', 123))
+      .toBe('https://pancong0711.github.io/she/dev/core-release-manifest.json?_she_ts=123')
+    expect(withManifestCacheBuster('file:///tmp/core-release-manifest.json', 123))
+      .toBe('file:///tmp/core-release-manifest.json')
   })
 
   it('switches explicit update channels without losing custom preview manifests', () => {

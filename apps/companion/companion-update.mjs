@@ -174,6 +174,35 @@ export function selectChannelManifestUrl(selectedChannel, builtIn, configured, e
   return configured
 }
 
+/**
+ * Semver is authoritative; buildId only decides same-version rebuilds. A stale
+ * or unrelated SHE_BUILD_ID in the environment must never hide a newer version.
+ */
+export function releaseNeedsUpdate(input) {
+  const comparison = compareVersions(input.availableVersion, input.currentVersion)
+  const availableBuild = Number.isSafeInteger(input.availableBuildId) ? input.availableBuildId : undefined
+  const currentBuild = Number.isSafeInteger(input.currentBuildId) ? input.currentBuildId : undefined
+  if (comparison !== undefined) {
+    if (comparison > 0) return true
+    if (comparison < 0) return false
+    return availableBuild !== undefined && currentBuild !== undefined && availableBuild > currentBuild
+  }
+  return availableBuild !== undefined && currentBuild !== undefined && availableBuild > currentBuild
+}
+
+/** Avoid GitHub Pages' 10-minute manifest cache hiding a freshly published release. */
+export function withManifestCacheBuster(value, stamp = Date.now()) {
+  const text = String(value ?? '').trim()
+  if (!/^https?:\/\//i.test(text)) return text
+  try {
+    const url = new URL(text)
+    url.searchParams.set('_she_ts', String(stamp))
+    return url.href
+  } catch {
+    return text
+  }
+}
+
 export function validateCompanionManifestUrl(value) {
   const text = String(value ?? '').trim()
   if (text.startsWith('file://')) return text
