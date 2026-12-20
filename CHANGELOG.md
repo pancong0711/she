@@ -1,3 +1,20 @@
+## 0.8.46-dev.1 (2026-12-20)
+
+**补齐更新状态诊断、manifest 缓存失效与 broker 残留进程回收**
+
+### Fixed
+
+- 修复 `isAllowedCoreProcess` 不识别 core bundle 的 `broker.mjs` / `she-broker` 的问题：旧 Core 的 control-plane 与 broker 子进程在更新期间残留时，现在都可被安全识别并回收，不会出现 `core sockets remained reachable after stopping core`；
+- 修复 GitHub Pages manifest `cache-control: max-age=600` 可能让更新检查读到旧 manifest，导致“App Shell 无需更新”的假象：Companion 与 launcher 拉取远程 manifest 时附带缓存破坏参数，file:// 与本地预览 URL 保持不变；
+- 修复 `SHE_BUILD_ID` 存在时 buildId 比较可能掩盖更高 semver 版本的问题：现在以 semver 为第一优先级，buildId 仅用于同版本重建判断；
+- 持久化最近一次 `she-update` job 摘要到 `state/last-she-update.json`：Companion 因 App Shell 自更新重启后，`/update status` 仍能显示上一次 job 的状态、退出码与失败详情，不再丢失诊断信息。
+
+### Compatibility
+
+- 不修改 `@she/protocol` / `@she/client`、SQLite schema、Broker 或 model-proxy 持久化格式；
+- 本版同时更新 companion `0.8.46-dev.1` 与 core `0.4.43-dev.1`；旧版 Core 仍按既有 manifest/install 合约升级；
+- 普通 user 仍不能执行 `/update`。
+
 ## 0.8.45-dev.1 (2026-12-20)
 
 **修复 Core 自更新 socket 竞态与显式更新通道选择**
