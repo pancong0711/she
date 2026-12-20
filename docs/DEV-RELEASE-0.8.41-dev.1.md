@@ -4,7 +4,7 @@
 > Companion: `0.8.41-dev.1`
 > Core: `0.4.38-dev.1`
 > 主题：千问AI平台 Anthropic 预设与 Sandbox 名称自动刷新修复
-> 状态：已构建并完成本地验证，待发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成在线 manifest SHA-256 与产物 content-length 复核。
 
 ## 发布内容
 
@@ -97,9 +97,23 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 本地 dev 产物已构建并通过 core smoke、companion verify、PWA build 与 release hygiene 扫描；
-- 待上传 GitHub fixed Release `dev`、触发 Pages 部署并复核在线 SHA-256 / content-length；
-- 待记录 CI、Platform Smoke 与 Pages workflow 结果。
+- GitHub fixed Release `dev` 的 10 个资产已上传并覆盖最新 manifests、core/companion bundle、launcher、
+  `runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.41-dev.1.md` 与 `DEV-RELEASE.md`；
+  Release 标题与正文已更新为 `SHE dev 0.8.41-dev.1`，保持 prerelease；
+- Pages dev 通道部署成功（workflow run `50564697729`，source commit `32107bc`），在线 manifest 与本地
+  `sha256` 完全一致，core/companion bundle 与 launcher HTTP 200 且 content-length/内容一致；
+- CI workflow run `50564697725`：success（Node 22 / Node 24）；
+- Platform Smoke workflow run `50564697754`：success（`windows-latest` / `macos-latest`）；
+- 已从 GitHub Release 重新下载全部 10 个资产并与本地 staging 文件逐一比对 SHA-256，全部匹配；
+- 发布前 release hygiene（含 tracked、生成 bundle、manifest、文档）扫描 1401 个文件通过，未包含真实凭据或本机绝对路径；
+- 线上 SHA-256：
+  - companion bundle `bea431dd453af40d62db5badd822dd5674936d03d4f270e5fbcbf51fab142e24`（1925379 bytes）
+  - core bundle `cd8e53b66f195103209073eda67250b4142a0f2f183156e0a03487e98f22afbb`（394322 bytes）
+  - launcher `03dc906563f40d2823699ac69e28d0df5457d48e063626e2142c1d4b488d5079`（37662 bytes）
+  - companion manifest `24fe5a30a0a2cd424ed6f26ad435658c15abf587245b4cedb354477f16bb3461`（1201 bytes）
+  - core manifest `965ac26999165c5398d9d9f1595a792e213dc397d952b75994e4e432663c47c4`（773 bytes）
+  - runtime image manifest `6f4c2c652ca03beb251bdb685713a81d64e8a7c777403ada2b988cf00d58a07b`（8585 bytes）
+- 远端 `main`、`feat/connector-access-simplification` 与 `dev` tag 指向最终发布验证 commit。
 
 ## 兼容性
 
