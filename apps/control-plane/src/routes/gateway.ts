@@ -25,6 +25,40 @@ export interface GatewayRouteOptions {
   readonly capabilities: CapabilitySet
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
+function hasActorAndConversation(value: Record<string, unknown>): boolean {
+  return isRecord(value.actor)
+    && nonEmptyString(value.actor.id)
+    && isRecord(value.conversation)
+    && nonEmptyString(value.conversation.id)
+}
+
+function isCommandRequest(value: unknown): value is GatewayCommandRequest['command'] {
+  return isRecord(value)
+    && value.kind === 'command'
+    && nonEmptyString(value.requestId)
+    && nonEmptyString(value.rawCommand)
+    && (value.connectorId === undefined || typeof value.connectorId === 'string')
+    && hasActorAndConversation(value)
+}
+
+function isInteractionRequest(value: unknown): value is GatewayInteractionRequest['interaction'] {
+  return isRecord(value)
+    && value.kind === 'interaction'
+    && nonEmptyString(value.requestId)
+    && nonEmptyString(value.interactionId)
+    && (value.connectorId === undefined || typeof value.connectorId === 'string')
+    && hasActorAndConversation(value)
+    && isRecord(value.values)
+}
+
 export async function handleGatewayRoutes(
   context: RouteContext,
   handlers: GatewayRouteHandlers,
@@ -80,8 +114,10 @@ export async function handleGatewayRoutes(
   }
 
   if (request.method === 'POST' && url.pathname === '/v1/commands') {
-    const body = await readJson() as Partial<GatewayCommandRequest>
-    if (body.protocolVersion !== GATEWAY_PROTOCOL_VERSION || body.command === undefined) {
+    const body = await readJson()
+    if (!isRecord(body)
+      || body.protocolVersion !== GATEWAY_PROTOCOL_VERSION
+      || !isCommandRequest(body.command)) {
       jsonWrite(response, 400, resultErr(sheError('protocol_mismatch', 'invalid command request')))
       return true
     }
@@ -95,8 +131,10 @@ export async function handleGatewayRoutes(
   }
 
   if (request.method === 'POST' && url.pathname === '/v1/interactions') {
-    const body = await readJson() as Partial<GatewayInteractionRequest>
-    if (body.protocolVersion !== GATEWAY_PROTOCOL_VERSION || body.interaction === undefined) {
+    const body = await readJson()
+    if (!isRecord(body)
+      || body.protocolVersion !== GATEWAY_PROTOCOL_VERSION
+      || !isInteractionRequest(body.interaction)) {
       jsonWrite(response, 400, resultErr(sheError('protocol_mismatch', 'invalid interaction request')))
       return true
     }

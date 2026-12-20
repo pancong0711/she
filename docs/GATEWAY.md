@@ -107,6 +107,7 @@ Owner 可以在已连接的飞书 / 钉钉 gateway 中触发 SHE 更新：
 - 独立 `feishu4dsh-gateway` / `dingtalk4dsh-gateway` 直连 SHE 时，把以 `/` 开头的输入原文透传为命令；飞书和钉钉都直接使用 `/update`、`/update status`、`/update core`、`/update app`。不再需要 `/she` 前缀；`/she <command>` 仅作为旧版兼容别名保留；
 - 只有 owner（Owner Connector 匹配 `ownerPlatformUserId`）或本机 PWA 可以执行；User Connector 的普通 user 与 agent actor 均会被拒绝；
 - control plane 通过 `SHE_COMPANION_API_URL` 调用 companion `POST /api/updates/apply`，只启动后台 `she-update` job 并立即返回，不阻塞 gateway 请求；
+- 外部 connector 命令必须解析为 Connector owner；缺失或空 `actor.id` 的 `/v1/commands` 请求会以 `protocol_mismatch` 拒绝，不能绕过 owner 校验走本机路径；
 - 更新顺序为先 Core（复用现有 SHA-256 校验、健康检查和失败回滚），再 App Shell（复用 supervisor 校验安装与重启）；没有更新时返回 already up to date；
 - 更新使用服务器配置的 `SHE_UPDATE_CHANNEL` / `SHE_*_MANIFEST_URL` 和 PWA 相同通道；不使用命令参数接受任意 manifest URL；
 - 更新期间 Core/companion 可能短暂重启，稍后发送 `/update status` 确认最终版本。
@@ -182,14 +183,15 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 
 - 飞书 connector 0.27.3 已声明 `form.outbound` 并回传表单提交，因此 **不需要修改 feishu4dsh** 即可支持两阶段下拉选择：
   先选 Agent，再选模型；SHE 以短期 pending token 绑定 Connector、owner actor 和交互步骤，提交后仍经过 owner/Team 成员权限校验；
-- `/model` 状态卡片在支持表单的通道上会附带“选择 Team Agent 模型”按钮，价值与 `/model select` 相同；
+- `/model` 状态卡片在支持表单的通道上会附带“选择 Team Agent 模型”按钮，价值与 `/model select` 相同；按钮同时携带一次性 `interactionId` 与 `value` token，connector 回传任一字段都能打开选择器；
 - 钉钉 connector 0.27.3 是纯文本适配，不声明 `form.outbound`/`card.outbound`，因此 `/model select` 会返回文本降级指引；
   若要在钉钉里也使用勾选/交互卡片，需要 `feishu4dsh` 侧增加钉钉交互卡片渲染与回调，再发布新的已验证 connector 版本。
 - 表单选择 token 保存在当前 control-plane 进程内存中，TTL 10 分钟并限制最多 512 个挂起交互；Core 重启、多 control-plane 或超时后旧表单会提示重新发送 `/model select`；
 - `/model select` 设置的是目标 Agent 的默认模型，对新 session 生效，不会热切换当前已存在 session；
 - 交互最终仍调用与文字命令相同的 owner/Team 成员资格校验，不能绕过 `/model` 权限。
-`/status` 不是 SHE 的聊天命令，在平台里发 `/status` 返回 unknown command 是正常现象。
-Connector 的 `/status` 是本地 HTTP endpoint，由 PWA/companion 读取，例如：
+
+注意：SHE 的任务查询命令是 `/status <task-id>`；不带参数发送 `/status` 会返回 unknown command，这是正常现象。
+这里说的 connector `/status` 是 connector 进程的本地 HTTP endpoint，由 PWA/companion 读取，例如：
 
 ```text
 http://127.0.0.1:9090/status

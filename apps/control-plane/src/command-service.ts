@@ -1008,7 +1008,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       const current = catalog.current === undefined ? '未设置' : `${catalog.current.providerId}/${catalog.current.modelId}${catalog.current.effort === undefined ? '' : ` · effort ${catalog.current.effort}`}`
       const meta = connectorMetaOf(command)
       const canPickTeamModel = meta.capabilities.includes('form.outbound')
-      let pickAction: { readonly id: string; readonly label: string; readonly value: string } | undefined
+      let pickAction: { readonly id: string; readonly label: string; readonly interactionId: string; readonly value: string } | undefined
       if (canPickTeamModel) {
         const token = `model-pick:${randomUUID()}`
         this.rememberModelInteraction(token, {
@@ -1016,7 +1016,7 @@ export class SheCommandService implements ControlPlaneHandlers {
           ...(meta.connectorId === undefined ? {} : { connectorId: meta.connectorId }),
           actorId: command.actor.id,
         })
-        pickAction = { id: 'pick-agent', label: '选择 Team Agent 模型', value: token }
+        pickAction = { id: 'pick-agent', label: '选择 Team Agent 模型', interactionId: token, value: token }
       }
       const card: CardRenderIntent = {
         kind: 'card',
@@ -1392,7 +1392,12 @@ export class SheCommandService implements ControlPlaneHandlers {
     args: string,
     access: GatewayAccessContext | undefined,
   ): Promise<GatewayCommandResult> {
-    if (command.actor.kind !== 'user' || access?.kind === 'user') {
+    const externalConnector = command.connectorId?.trim() ?? ''
+    // External connector commands must resolve to the connector owner. Local
+    // PWA/CLI commands have no connectorId and are already loopback-scoped.
+    if (command.actor.kind !== 'user'
+      || access?.kind === 'user'
+      || (externalConnector !== '' && access?.kind !== 'owner')) {
       return this.error(command.requestId, renderId, 'forbidden', '只有 owner 或本机用户可以更新 SHE。')
     }
     if (this.deps.systemUpdate === undefined) {

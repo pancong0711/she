@@ -173,6 +173,29 @@ describe('SheCommandService', () => {
     }
     const agentDenied = await service.command(agentCommand)
     expect(agentDenied.accepted).toBe(false)
+
+    // External connector commands must have an explicitly resolved owner
+    // principal. A missing access context must never fall through to the
+    // local-owner path.
+    const unresolved = await service.command({
+      ...createCommand('/update', 'req-update-unresolved'),
+      connectorId: 'feishu-owner',
+    })
+    expect(unresolved.accepted).toBe(false)
+    expect(JSON.stringify(unresolved.commandResult?.renderIntents[0])).toContain('forbidden')
+
+    const { service: ownerScoped } = createService(undefined, {
+      systemUpdate,
+      resolveCommandRoute: async () => ({
+        access: { kind: 'owner', principalId: 'ou_owner', connectorId: 'feishu-owner' },
+      }),
+    })
+    const ownerAllowed = await ownerScoped.command({
+      ...createCommand('/update core dev', 'req-update-owner'),
+      connectorId: 'feishu-owner',
+    })
+    expect(ownerAllowed.accepted).toBe(true)
+    expect(applied.at(-1)).toEqual({ component: 'core', channel: 'dev' })
   })
 
   it('routes gateway messages through the explicit secretary resolver and preferred submitter', async () => {
@@ -587,6 +610,7 @@ describe('SheCommandService', () => {
     const pickAction = statusCard.actions?.find(action => action.id === 'pick-agent')
     expect(pickAction).toMatchObject({ id: 'pick-agent', label: '选择 Team Agent 模型' })
     expect(String(pickAction?.value)).toMatch(/^model-pick:/)
+    expect(pickAction?.interactionId).toBe(pickAction?.value)
     const fromButton = await service.interaction({
       kind: 'interaction',
       requestId: 'req-model-card-click',
@@ -597,6 +621,23 @@ describe('SheCommandService', () => {
     })
     expect(fromButton.accepted).toBe(true)
     expect(fromButton.commandResult?.renderIntents[0]).toMatchObject({ kind: 'form', title: '选择 Team Agent' })
+
+    // Connectors that forward the card action interactionId instead of the
+    // button value still resolve the same one-time picker token.
+    const secondStatusCardResult = await service.command({ ...feishuCommand, rawCommand: '/model' })
+    const secondStatusCard = secondStatusCardResult.commandResult?.renderIntents[0]
+    if (secondStatusCard?.kind !== 'card') throw new Error('second model status card expected')
+    const secondPickAction = secondStatusCard.actions?.find(action => action.id === 'pick-agent')
+    const fromInteractionId = await service.interaction({
+      kind: 'interaction',
+      requestId: 'req-model-card-click-interaction-id',
+      actor: feishuCommand.actor,
+      conversation: feishuCommand.conversation,
+      interactionId: String(secondPickAction?.interactionId),
+      values: {},
+    })
+    expect(fromInteractionId.accepted).toBe(true)
+    expect(fromInteractionId.commandResult?.renderIntents[0]).toMatchObject({ kind: 'form', title: '选择 Team Agent' })
 
     // Text-only channels get an actionable fallback instead of an unrenderable form.
     const dingtalk = await service.command({

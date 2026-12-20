@@ -4,7 +4,7 @@
 > Companion: `0.8.42-dev.1`
 > Core: `0.4.39-dev.1`
 > 主题：Gateway 交互式模型选择、分层帮助、更新命令与 sandbox-first 默认路径
-> 状态：已构建并通过本地产物校验；待上传 GitHub Release `dev`、推送 Pages manifest 并完成线上复核。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道已更新并完成线上 manifest SHA-256 与 Release asset digest 复核。
 
 ## 发布内容
 
@@ -140,8 +140,10 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地产物已构建并完成 SHA-256/hygiene 校验；
-- 待上传 GitHub Release `dev` 10 个资产并更新 Release 标题/正文；
-- 待推送 manifests 到 `main` 触发 Pages dev 部署并完成线上 SHA-256/content-length 复核。
+- GitHub fixed Release `dev` 已于 2026-12-20 更新为 `SHE dev 0.8.42-dev.1`（prerelease），上传并覆盖了 manifests、core/companion bundle、launcher、`runtime-image-manifest.json`、installers 与 release notes；
+- GitHub Release asset digest 已复核：companion bundle `33049c6104272eb62e8f8a7351b6dd1ab43bc36d03b3ab8e931959cec72e9853`（1928845 bytes）、core bundle `898ff902d33d21a2378a5a8c1926ab84f94d70c971e3948ef86774c74871f59a`（399862 bytes）、launcher `03dc906563f40d2823699ac69e28d0df5457d48e063626e2142c1d4b488d5079`（37662 bytes），均与下方产物校验值一致；
+- Pages dev 在线 manifests 已复核：core manifest SHA-256 `3a176b4547f41e2c07297bb816a4d567c736dec4834a22ef8d26c98c2b723b3d`（773 bytes）、companion manifest SHA-256 `0c39439207ef097c3bb7929ba2867695b7e30b4bc58c275763c0ee11b6853bd8`（1201 bytes），与发布清单一致；
+- `runtime-image-manifest.json` 在线摘要 `b045460057666e2709c3796116c878e6c03c2937958f6072dc018837b00237ee`（8585 bytes），与本地一致。
 
 ## 兼容性
 

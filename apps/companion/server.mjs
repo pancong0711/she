@@ -2642,7 +2642,9 @@ async function handleCompanionApi(request, response) {
       const channel = requested === 'dev' || requested === 'stable' ? requested : updateChannel
       const status = await updatesStatus(channel)
       const updateJob = latestSheUpdateJobId === null ? undefined : jobs.get(latestSheUpdateJobId)
-      const lastEvent = updateJob?.events.at(-1)
+      // The terminal `done` event carries no message, so surface the last
+      // human-readable job event as the status detail instead of dropping it.
+      const lastTextEvent = updateJob?.events.findLast(event => typeof event.text === 'string' && event.text.trim() !== '')
       sendJsonWithCors(request, response, 200, {
         ok: true,
         value: {
@@ -2650,7 +2652,7 @@ async function handleCompanionApi(request, response) {
           ...(updateJob === undefined ? {} : {
             job: {
               ...jobSummary(updateJob),
-              ...(lastEvent === undefined || typeof lastEvent.text !== 'string' ? {} : { detail: lastEvent.text }),
+              ...(lastTextEvent === undefined ? {} : { detail: lastTextEvent.text }),
             },
           }),
         },

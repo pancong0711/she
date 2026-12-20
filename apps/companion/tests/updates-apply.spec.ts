@@ -142,8 +142,12 @@ describe('companion gateway update API', () => {
       expect(job).toMatchObject({ status: 'succeeded', exitCode: 0 })
 
       const afterResponse = await fetch(`${base}/api/updates/status`)
-      const afterPayload = await afterResponse.json() as { ok: boolean; value?: { job?: { status: string } } }
+      const afterPayload = await afterResponse.json() as {
+        ok: boolean
+        value?: { job?: { status: string; detail?: string } }
+      }
       expect(afterPayload.value?.job?.status).toBe('succeeded')
+      expect(afterPayload.value?.job?.detail).toContain('already up to date')
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -175,6 +179,13 @@ describe('companion gateway update API', () => {
       const eventsResponse = await fetch(`${base}/api/jobs/${applyPayload.value!.jobId}/events`)
       const eventsText = await eventsResponse.text()
       expect(eventsText).toContain('core update check failed')
+      const afterResponse = await fetch(`${base}/api/updates/status`)
+      const afterPayload = await afterResponse.json() as {
+        ok: boolean
+        value?: { job?: { status: string; detail?: string } }
+      }
+      expect(afterPayload.value?.job?.status).toBe('failed')
+      expect(afterPayload.value?.job?.detail).toContain('core update check failed')
     } finally {
       await rm(root, { recursive: true, force: true })
     }

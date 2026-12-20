@@ -679,6 +679,44 @@ describe('control-plane gateway.v1 server', () => {
     expect(snapshot.tasks).toHaveLength(1)
   })
 
+  it('rejects malformed gateway command and interaction envelopes before handlers', async () => {
+    const { client } = await harness()
+    const command = GATEWAY_V1_FIXTURES.commandRequest.command as GatewayCommandInvocation
+    await expect(client.command({
+      ...command,
+      actor: { id: '', kind: 'user' },
+    } as GatewayCommandInvocation)).rejects.toMatchObject({ code: 'protocol_mismatch' })
+    await expect(client.command({
+      ...command,
+      rawCommand: '   ',
+    } as GatewayCommandInvocation)).rejects.toMatchObject({ code: 'protocol_mismatch' })
+    await expect(client.command({
+      ...command,
+      kind: 'message',
+    } as unknown as GatewayCommandInvocation)).rejects.toMatchObject({ code: 'protocol_mismatch' })
+
+    const interaction: GatewayInteractionResponse = {
+      kind: 'interaction',
+      requestId: 'req-invalid-interaction',
+      actor: { id: 'user-1', kind: 'user' },
+      conversation: { id: 'chat-1', kind: 'dm' },
+      interactionId: 'interaction-1',
+      values: { decision: 'approve' },
+    }
+    await expect(client.interaction({
+      ...interaction,
+      interactionId: '',
+    })).rejects.toMatchObject({ code: 'protocol_mismatch' })
+    await expect(client.interaction({
+      ...interaction,
+      actor: { id: ' ', kind: 'user' },
+    })).rejects.toMatchObject({ code: 'protocol_mismatch' })
+    await expect(client.interaction({
+      ...interaction,
+      values: null as unknown as GatewayInteractionResponse['values'],
+    })).rejects.toMatchObject({ code: 'protocol_mismatch' })
+  })
+
   it('serves topic, binding and session read models', async () => {
     const { client } = await harness()
     const topics = await client.topics()

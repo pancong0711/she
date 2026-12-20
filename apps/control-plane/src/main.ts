@@ -738,7 +738,7 @@ async function main(): Promise<void> {
       process.stderr.write(`she-control-plane communication worker disabled: ${detail}\n`)
     }
   } else {
-    process.stdout.write('she-control-plane worker disabled (SHE_WORKER_ENABLED != 1)\n')
+    process.stdout.write('she-control-plane worker disabled (SHE_WORKER_ENABLED=0)\n')
   }
   const workerStatus = (): GatewayWorkerHealth => worker?.status() ?? {
     enabled: config.workerEnabled,
@@ -752,7 +752,7 @@ async function main(): Promise<void> {
       health = {
         adapterId: 'opencode',
         ok: false,
-        detail: workerDisabledError ?? 'worker disabled (SHE_WORKER_ENABLED != 1)',
+        detail: workerDisabledError ?? 'worker disabled (SHE_WORKER_ENABLED=0)',
         checkedAt: Date.now(),
       }
     } else {
@@ -1355,20 +1355,37 @@ async function main(): Promise<void> {
     }
     return payload.value
   }
+  const assertSystemUpdateAllowed = async (command: GatewayCommandInvocation): Promise<void> => {
+    if (command.actor.kind !== 'user') {
+      throw new TopicManagementError('forbidden', '只有 owner 或本机用户可以更新 SHE。')
+    }
+    const connectorId = command.connectorId?.trim() ?? ''
+    if (connectorId === '') return
+    const actorId = command.actor.id.trim()
+    if (actorId === '') throw new TopicManagementError('invalid_request', 'actor.id is required')
+    const access = await gatewayPrincipalResolver.resolve({ connectorId, actorId })
+    if (access.kind !== 'owner') {
+      throw new TopicManagementError('forbidden', '只有 owner 或本机用户可以更新 SHE。')
+    }
+  }
   const systemUpdate = {
     status: async (
-      _command: GatewayCommandInvocation,
+      command: GatewayCommandInvocation,
       input?: { readonly channel?: 'stable' | 'dev' },
-    ): Promise<GatewaySystemUpdateStatus> =>
-      await requestCompanionApi(
+    ): Promise<GatewaySystemUpdateStatus> => {
+      await assertSystemUpdateAllowed(command)
+      return await requestCompanionApi(
         'GET',
         `/api/updates/status${input?.channel === undefined ? '' : `?channel=${input.channel}`}`,
-      ) as GatewaySystemUpdateStatus,
+      ) as GatewaySystemUpdateStatus
+    },
     apply: async (
-      _command: GatewayCommandInvocation,
+      command: GatewayCommandInvocation,
       input: { readonly component: 'all' | 'core' | 'app'; readonly channel?: 'stable' | 'dev' },
-    ): Promise<GatewaySystemUpdateStartResult> =>
-      await requestCompanionApi('POST', '/api/updates/apply', input) as GatewaySystemUpdateStartResult,
+    ): Promise<GatewaySystemUpdateStartResult> => {
+      await assertSystemUpdateAllowed(command)
+      return await requestCompanionApi('POST', '/api/updates/apply', input) as GatewaySystemUpdateStartResult
+    },
   }
 
   const service = new SheCommandService({
