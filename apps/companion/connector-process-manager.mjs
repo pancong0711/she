@@ -99,6 +99,8 @@ export class ConnectorProcessManager {
     this.portAvailable = options.portAvailable ?? isLoopbackPortAvailable
     this.killImpl = options.killImpl ?? ((pid, signal) => process.kill(pid, signal))
     this.records = new Map()
+    /** Per-connector start guard so startup sync and UI actions cannot double-spawn. */
+    this.starting = new Set()
   }
 
   /**
@@ -198,70 +200,76 @@ export class ConnectorProcessManager {
   }
 
   async start(id) {
-    const connector = await this.connector(id)
-    const launch = resolveConnectorLaunch(connector)
-    await this.assertEnvFile(launch.envFile)
-    const current = this.records.get(id)
-    if (current?.child !== null && current !== undefined) return this.status(id)
-    const record = current ?? { child: null, startedAt: null, lastExitCode: null, lastSignal: null, lastError: null, logs: [] }
-    record.stopping = false
-    record.restartPolicy = connector.restartPolicy ?? 'never'
-    record.restartDelayMs = connector.restartDelayMs ?? 2_000
-    if (record.restartTimer !== undefined) {
-      this.clearTimeoutImpl(record.restartTimer)
-      record.restartTimer = undefined
-    }
-    this.records.set(id, record)
+    if (this.starting.has(id)) throw new Error(`connector ${id} start is already in progress`)
+    this.starting.add(id)
     try {
-      await this.ensureStatusEndpointAvailable(connector, record)
-    } catch (error) {
-      record.child = null
-      record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
-      throw error
-    }
-    const child = this.spawnImpl(launch.command, launch.args, {
-      env: this.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      shell: false,
-    })
-    record.child = child
-    record.startedAt = this.now()
-    record.lastExitCode = null
-    record.lastSignal = null
-    record.lastError = null
-    const append = stream => chunk => {
-      for (const line of String(chunk).replace(/\r/g, '').split('\n')) {
-        if (line === '') continue
-        record.logs.push({ at: this.now(), stream, text: redactLogLine(line).slice(0, 2_000) })
-        while (record.logs.length > 200) record.logs.shift()
+      const connector = await this.connector(id)
+      const launch = resolveConnectorLaunch(connector)
+      await this.assertEnvFile(launch.envFile)
+      const current = this.records.get(id)
+      if (current?.child !== null && current !== undefined) return this.status(id)
+      const record = current ?? { child: null, startedAt: null, lastExitCode: null, lastSignal: null, lastError: null, logs: [] }
+      record.stopping = false
+      record.restartPolicy = connector.restartPolicy ?? 'never'
+      record.restartDelayMs = connector.restartDelayMs ?? 2_000
+      if (record.restartTimer !== undefined) {
+        this.clearTimeoutImpl(record.restartTimer)
+        record.restartTimer = undefined
       }
-    }
-    child.stdout?.on('data', append('stdout'))
-    child.stderr?.on('data', append('stderr'))
-    child.once?.('error', error => {
-      record.child = null
-      record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
-      record.logs.push({ at: this.now(), stream: 'system', text: record.lastError })
-    })
-    child.once?.('exit', (code, signal) => {
-      record.child = null
-      record.lastExitCode = typeof code === 'number' ? code : null
-      record.lastSignal = typeof signal === 'string' ? signal : null
-      if (record.lastExitCode !== null && record.lastExitCode !== 0) record.lastError = `connector exited with code ${String(record.lastExitCode)}`
-      else if (record.lastSignal !== null) record.lastError = `connector stopped by ${record.lastSignal}`
-      record.logs.push({ at: this.now(), stream: 'system', text: `exited code=${String(code)} signal=${String(signal)}` })
-      if (record.stopping !== true && record.restartPolicy === 'on-failure' && (code !== 0 || signal !== null)) {
-        record.restartTimer = this.setTimeoutImpl(() => {
-          record.restartTimer = undefined
-          void this.start(id).catch(error => {
-            record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
-          })
-        }, record.restartDelayMs ?? 2_000)
-        record.restartTimer?.unref?.()
+      this.records.set(id, record)
+      try {
+        await this.ensureStatusEndpointAvailable(connector, record)
+      } catch (error) {
+        record.child = null
+        record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
+        throw error
       }
-    })
-    return this.status(id)
+      const child = this.spawnImpl(launch.command, launch.args, {
+        env: this.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        shell: false,
+      })
+      record.child = child
+      record.startedAt = this.now()
+      record.lastExitCode = null
+      record.lastSignal = null
+      record.lastError = null
+      const append = stream => chunk => {
+        for (const line of String(chunk).replace(/\r/g, '').split('\n')) {
+          if (line === '') continue
+          record.logs.push({ at: this.now(), stream, text: redactLogLine(line).slice(0, 2_000) })
+          while (record.logs.length > 200) record.logs.shift()
+        }
+      }
+      child.stdout?.on('data', append('stdout'))
+      child.stderr?.on('data', append('stderr'))
+      child.once?.('error', error => {
+        record.child = null
+        record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
+        record.logs.push({ at: this.now(), stream: 'system', text: record.lastError })
+      })
+      child.once?.('exit', (code, signal) => {
+        record.child = null
+        record.lastExitCode = typeof code === 'number' ? code : null
+        record.lastSignal = typeof signal === 'string' ? signal : null
+        if (record.lastExitCode !== null && record.lastExitCode !== 0) record.lastError = `connector exited with code ${String(record.lastExitCode)}`
+        else if (record.lastSignal !== null) record.lastError = `connector stopped by ${record.lastSignal}`
+        record.logs.push({ at: this.now(), stream: 'system', text: `exited code=${String(code)} signal=${String(signal)}` })
+        if (record.stopping !== true && record.restartPolicy === 'on-failure' && (code !== 0 || signal !== null)) {
+          record.restartTimer = this.setTimeoutImpl(() => {
+            record.restartTimer = undefined
+            void this.start(id).catch(error => {
+              record.lastError = redactLogLine(error instanceof Error ? error.message : String(error))
+            })
+          }, record.restartDelayMs ?? 2_000)
+          record.restartTimer?.unref?.()
+        }
+      })
+      return this.status(id)
+    } finally {
+      this.starting.delete(id)
+    }
   }
 
   async stop(id) {
@@ -296,6 +304,49 @@ export class ConnectorProcessManager {
   async restart(id) {
     await this.stop(id)
     return await this.start(id)
+  }
+
+  /**
+   * Start every enabled companion-managed connector that has an env file.
+   * Called at companion startup after core is reachable, so upgrades and
+   * launcher restarts do not leave connectors running stale code or stopped.
+   * One bad connector never prevents the rest from starting.
+   */
+  async startEnabled() {
+    const registry = await readConnectorRegistry(this.registryPath)
+    const results = []
+    for (const connector of registry.connectors) {
+      if (connector.enabled === false || connector.processMode !== 'companion-managed') continue
+      if (connector.envFile === undefined || connector.envFile.trim() === '') continue
+      try {
+        const status = await this.start(connector.id)
+        results.push({ id: connector.id, ok: true, status })
+      } catch (error) {
+        results.push({ id: connector.id, ok: false, error: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    return results
+  }
+
+  /**
+   * Restart only connectors currently tracked as running. Used after a
+   * connector package or core upgrade so a fresh child is spawned from the
+   * new binary while intentionally stopped connectors stay stopped.
+   */
+  async restartRunning() {
+    const ids = [...this.records.entries()]
+      .filter(([, record]) => record.child !== null)
+      .map(([id]) => id)
+    const results = []
+    for (const id of ids) {
+      try {
+        const status = await this.restart(id)
+        results.push({ id, ok: true, status })
+      } catch (error) {
+        results.push({ id, ok: false, error: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    return results
   }
 
   async stopAll() {

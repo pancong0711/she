@@ -63,6 +63,56 @@ describe('ConnectorProcessManager', () => {
   })
 
 
+  it('auto-starts enabled companion-managed connectors and restarts only running ones', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-connector-autostart-'))
+    cleanup.push(async () => rm(dir, { recursive: true, force: true }))
+    const envA = join(dir, 'feishu.env')
+    const envB = join(dir, 'dingtalk.env')
+    const envC = join(dir, 'disabled.env')
+    const envD = join(dir, 'external.env')
+    await writeFile(envA, 'APP_ID=a\n', { mode: 0o600 })
+    await writeFile(envB, 'CLIENT_ID=b\n', { mode: 0o600 })
+    await writeFile(envC, 'CLIENT_ID=c\n', { mode: 0o600 })
+    await writeFile(envD, 'APP_ID=d\n', { mode: 0o600 })
+    const registryPath = join(dir, 'connectors.json')
+    await writeFile(registryPath, JSON.stringify({
+      schema: 1,
+      connectors: [
+        { id: 'feishu-owner', channel: 'feishu', processMode: 'companion-managed', envFile: envA, capabilities: ['text.inbound'], enabled: true },
+        { id: 'disabled-owner', channel: 'dingtalk', processMode: 'companion-managed', envFile: envC, capabilities: ['text.inbound'], enabled: false },
+        { id: 'external-owner', channel: 'feishu', processMode: 'external', envFile: envD, capabilities: ['text.inbound'], enabled: true },
+        { id: 'no-env', channel: 'feishu', processMode: 'companion-managed', capabilities: ['text.inbound'], enabled: true },
+        { id: 'dingtalk-owner', channel: 'dingtalk', processMode: 'companion-managed', envFile: envB, capabilities: ['text.inbound'], enabled: true },
+      ],
+    }))
+    const calls = []
+    const manager = new ConnectorProcessManager({
+      registryPath,
+      spawnImpl: (command, args) => {
+        calls.push({ command, args })
+        return new FakeChild()
+      },
+      now: () => 100,
+    })
+
+    const started = await manager.startEnabled()
+    expect(started.map(result => result.id)).toEqual(['feishu-owner', 'dingtalk-owner'])
+    expect(started.every(result => result.ok)).toBe(true)
+    expect(calls.map(call => call.command)).toEqual(['feishu4dsh-gateway', 'dingtalk4dsh-gateway'])
+    expect(manager.status('feishu-owner').running).toBe(true)
+    expect(manager.status('dingtalk-owner').running).toBe(true)
+    expect(manager.status('disabled-owner').running).toBe(false)
+    expect(manager.status('external-owner').running).toBe(false)
+
+    await manager.stop('dingtalk-owner')
+    const restarted = await manager.restartRunning()
+    expect(restarted.map(result => result.id)).toEqual(['feishu-owner'])
+    expect(restarted[0]).toMatchObject({ ok: true, status: { running: true } })
+    expect(calls).toHaveLength(3)
+    expect(manager.status('dingtalk-owner').running).toBe(false)
+    await manager.stopAll()
+  })
+
   it('restarts an on-failure connector without restarting after intentional stop', async () => {
     const { path, envFile } = await registry()
     const children = [new FakeChild(), new FakeChild()]

@@ -1088,6 +1088,7 @@ async function executeFeishu4dshConnectorInstall(job) {
       throw new Error(`installed feishu4dsh connector uses @she/protocol ${String(status.sheProtocolVersion)}, expected ${SHE_CONNECTOR_PROTOCOL_VERSION}; reinstall the connector to update its approval/gateway contracts`)
     }
     appendJobEvent(job, { type: 'system', text: `feishu4dsh connector ${status.version} installed at ${prefix}; feishu4dsh-gateway and dingtalk4dsh-gateway are runnable` })
+    await restartRunningConnectors(job, 'feishu4dsh connector update')
     job.exitCode = 0
   } catch (error) {
     appendJobEvent(job, { type: 'system', text: `feishu4dsh connector install failed: ${error instanceof Error ? error.message : String(error)}` })
@@ -1452,7 +1453,14 @@ async function packageCatalog() {
 
 
 function scheduleCompanionExit(code, delayMs = 350) {
-  setTimeout(() => process.exit(code), delayMs).unref()
+  setTimeout(() => {
+    // Stop connector children before companion exits; the next companion
+    // auto-starts them once core is reachable, using the newly installed
+    // connector wrapper and avoiding stale status-port owners.
+    void connectorProcesses.stopAll()
+      .catch(() => undefined)
+      .finally(() => process.exit(code))
+  }, delayMs).unref()
 }
 
 function describeNetworkError(error) {
@@ -1876,6 +1884,7 @@ async function executeCoreUpdate(job, manifestUrlValue = job.input?.manifestUrl)
     await unlink(join(coreRoot, 'pending.json')).catch(() => undefined)
     lastUpdate.status = 'succeeded'
     appendJobEvent(job, { type: 'system', text: `core ${manifest.version} is healthy` })
+    await restartRunningConnectors(job, 'core update')
   } finally {
     if (download !== undefined) await rm(download.path, { force: true }).catch(() => undefined)
     await cleanupCoreStaging()
@@ -2228,6 +2237,70 @@ function probeSocket(socketPath, tokenFile) {
       request.on('error', error => finish({ reachable: false, error: error.message }))
       request.end()
     }).catch(error => finish({ reachable: false, error: error.message }))
+  })
+}
+
+let connectorMaintenance = Promise.resolve()
+
+/** Serialize startup/upgrade connector process maintenance. */
+function runConnectorMaintenance(operation) {
+  const next = connectorMaintenance.catch(() => undefined).then(operation)
+  connectorMaintenance = next.catch(() => undefined)
+  return next
+}
+
+/**
+ * Start every enabled companion-managed connector once core is available.
+ * Connector clients probe core once at startup, so starting them before the
+ * control-plane socket is ready leaves them permanently unavailable.
+ */
+async function startEnabledConnectors(reason) {
+  return await runConnectorMaintenance(async () => {
+    const results = await connectorProcesses.startEnabled()
+    for (const result of results) {
+      const line = result.ok
+        ? `${reason}: connector ${result.id} running pid=${String(result.status?.pid ?? 'unknown')}`
+        : `${reason}: connector ${result.id} failed: ${result.error}`
+      process.stdout.write(`[connector] ${line}\n`)
+    }
+    return results
+  })
+}
+
+async function waitForCoreThenStartConnectors(reason, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const control = await probeSocket(controlSocketPath, controlTokenFile)
+    if (control.reachable) return await startEnabledConnectors(reason)
+    if (Date.now() >= deadline) {
+      process.stdout.write(`[connector] ${reason}: core is not reachable; connectors will start after core is ready\n`)
+      return []
+    }
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 1_000))
+  }
+}
+
+/**
+ * Restart connectors already running in this companion after a core or
+ * connector package upgrade. Intentionally stopped connectors stay stopped.
+ */
+async function restartRunningConnectors(job, reason) {
+  return await runConnectorMaintenance(async () => {
+    const results = await connectorProcesses.restartRunning()
+    if (results.length === 0) {
+      if (job !== undefined) {
+        appendJobEvent(job, { type: 'system', text: `${reason}: no running companion-managed connectors to restart` })
+      }
+      return results
+    }
+    for (const result of results) {
+      const line = result.ok
+        ? `${reason}: restarted connector ${result.id} (pid ${String(result.status?.pid ?? 'unknown')})`
+        : `${reason}: connector ${result.id} restart failed: ${result.error}`
+      if (job !== undefined) appendJobEvent(job, { type: 'system', text: line })
+      process.stdout.write(`[connector] ${line}\n`)
+    }
+    return results
   })
 }
 
@@ -2726,6 +2799,10 @@ async function handleCompanionApi(request, response) {
         : started?.alreadyRunning
           ? { ok: true, external: started.external === true, control: await probeSocket(controlSocketPath, controlTokenFile) }
           : await waitForCoreHealthy()
+      if (action !== 'stop' && health.ok === true) {
+        if (action === 'restart') void restartRunningConnectors(undefined, 'core restart').catch(() => undefined)
+        else void startEnabledConnectors('core started').catch(() => undefined)
+      }
       sendJsonWithCors(request, response, 200, { ok: true, value: { action, health, status: await coreStatus() } })
     } catch (error) {
       sendJsonWithCors(request, response, 409, { ok: false, error: { code: 'conflict', message: error.message, retryable: true } })
@@ -3447,8 +3524,22 @@ server.listen(port, host, () => {
   process.stdout.write(`broker socket: ${brokerSocketPath}\n`)
   process.stdout.write(`serving: ${distDir}\n`)
   process.stdout.write(`allowed browser origins: ${[...allowedOrigins].join(', ')}\n`)
+  // App Shell updates restart companion; bring previously active connectors
+  // back automatically as soon as core is reachable.
+  void waitForCoreThenStartConnectors('companion startup').catch(error => {
+    process.stdout.write(`[connector] companion startup auto-start failed: ${error instanceof Error ? error.message : String(error)}\n`)
+  })
 })
 
-const shutdown = () => server.close(() => process.exit(0))
+let shutdownStarted = false
+const shutdown = () => {
+  if (shutdownStarted) return
+  shutdownStarted = true
+  void connectorProcesses.stopAll().catch(() => undefined).finally(() => {
+    server.close()
+    server.closeAllConnections?.()
+    process.exit(0)
+  })
+}
 process.once('SIGINT', shutdown)
 process.once('SIGTERM', shutdown)
