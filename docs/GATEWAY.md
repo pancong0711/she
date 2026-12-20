@@ -197,6 +197,7 @@ Mailbox 查看（owner-only）：
 ```
 
 - 先用 `/connect <agent-id|alias>` 选中 Coordinator 或 Worker，再执行 `/mailbox` 查看该 Agent 的持久信箱；
+- 如果之前 `/connect` 选中的 Agent 被删除，Feishu/钉钉侧的 `/connect` 与 `/help` 仍必须可用，以便直接切换入口 Agent；普通消息在 connector 默认 Agent 仍可用时会自动回退到默认 Agent，否则返回包含 `/connect` 指引的明确错误；
 - `task.assignment`、`task.report`、`coordination.*`、`user.escalation` 都会出现在对应收件人或发件人的 mailbox 中；
 - 外部 User Connector 的普通 user 不能查看 mailbox；Agent、owner 以外的 actor 均 fail-closed；
 - `/mailbox show` 只返回当前所选 Agent 作为 sender 或 recipient 的消息，不能跨 Agent 读取；

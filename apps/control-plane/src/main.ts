@@ -62,7 +62,7 @@ import { TaskWorker } from './worker.js'
 import { SessionTranscriptService } from './session-transcript-service.js'
 import { loadSecretaryRouter, writeSecretaryRoutesConfig } from './secretary-routing.js'
 import { loadConnectorRegistry, parseConnectorRegistry, writeConnectorRegistry } from './connector-registry.js'
-import { assertConnectorOwnerAllowed, resolveConnectorAgentRoute } from './connector-routing.js'
+import { assertConnectorOwnerAllowed, resolveConnectorAgentRoute, resolveOwnerEntryAgentFallback } from './connector-routing.js'
 import { TeamLeadGrantService, type TeamCoordinatorChangeInfo } from './team-lead-grant-service.js'
 import { TeamMutationLock } from './team-mutation-lock.js'
 import { isSessionStaleForTeam, markSessionStaleForTeam, teamSessionEpochMetadata } from './team-session-rotation.js'
@@ -912,11 +912,14 @@ async function main(): Promise<void> {
   }
   const secretaryRouter = await loadSecretaryRouter(config.secretaryRoutesPath)
   let connectorRegistry = await loadConnectorRegistry(config.connectorsPath)
+  const unavailableEntryAgentMessage = (agentId: string): string =>
+    `conversation entry Agent is unavailable: ${agentId}。请在 Feishu/钉钉发送 /connect <agent-id> 选择另一个可用 Agent，或在 SHE PWA 恢复该 Agent。`
+
   const resolveBoundConnectorRoute = async (event: {
     readonly connectorId?: string
     readonly actor?: { readonly id: string }
     readonly conversation: { readonly id: string }
-  }) => {
+  }, options: { readonly allowUnavailableAgent?: boolean } = {}) => {
     const connectorId = event.connectorId?.trim()
     if (connectorId === undefined || connectorId === '') return undefined
     const connector = connectorRegistry.connectors.find(item => item.id === connectorId)
@@ -948,23 +951,53 @@ async function main(): Promise<void> {
       if (agentId === undefined || agentId === '') {
         throw new TopicManagementError('conflict', `owner connector ${connectorId} has no default entry Agent and no conversation entry route`)
       }
-      if (await userAgentGrantService.isAgentExclusive(agentId, connectorId)) {
-        throw new TopicManagementError('conflict', `owner cannot directly use Agent exclusively bound to an external user: ${agentId}`)
-      }
     }
     if (agentId === undefined || agentId === '') {
       throw new TopicManagementError('conflict', 'conversation entry route has no entry Agent')
     }
-    const agent = await agentRuntime.get(agentId)
-    if (agent === undefined || !agent.enabled) {
-      throw new TopicManagementError('conflict', `conversation entry Agent is unavailable: ${agentId}`)
-    }
-    if (agent.capabilityProfile !== undefined) {
-      if (!agent.capabilityProfile.canBeEntry) {
-        throw new TopicManagementError('conflict', `conversation entry Agent is no longer entry-capable: ${agentId}`)
+    const requestedAgentId = agentId
+    let agent = await agentRuntime.get(agentId)
+    let usedFallback = false
+    const agentUnavailable = agent === undefined || !agent.enabled
+    if (agentUnavailable && access.kind === 'owner' && entryRoute !== undefined) {
+      // A previously `/connect`-selected Agent can be deleted from the PWA.
+      // For owner conversations, fall back to the connector's still-available
+      // default entry Agent so the conversation does not deadlock. The owner
+      // can still run `/connect` afterwards because command route resolution
+      // allows an unavailable current entry Agent.
+      const fallbackAgentId = connector.defaultAgentId?.trim() || connector.agentId?.trim() || ''
+      if (fallbackAgentId !== '' && fallbackAgentId !== agentId) {
+        const fallback = await agentRuntime.get(fallbackAgentId)
+        const fallbackExclusive = fallback !== undefined
+          && await userAgentGrantService.isAgentExclusive(fallbackAgentId, connectorId)
+        const selectedFallback = resolveOwnerEntryAgentFallback({
+          selectedAgentId: agentId,
+          defaultAgentId: fallbackAgentId,
+          teamCoordinatorMode: entryRoute.mode === 'team-coordinator',
+          ...(fallback === undefined ? {} : { fallbackAgent: fallback }),
+          fallbackExclusive,
+        })
+        if (selectedFallback !== undefined) {
+          agentId = selectedFallback
+          agent = fallback
+          usedFallback = true
+        }
       }
-      if (access.kind === 'owner' && entryRoute?.mode === 'team-coordinator' && !isAgentCoordinatorCapable(agent)) {
-        throw new TopicManagementError('conflict', `conversation entry Agent is no longer coordinator-capable: ${agentId}`)
+    }
+    if ((agent === undefined || !agent.enabled) && options.allowUnavailableAgent !== true) {
+      throw new TopicManagementError('conflict', unavailableEntryAgentMessage(requestedAgentId))
+    }
+    if (options.allowUnavailableAgent !== true && !usedFallback) {
+      if (access.kind === 'owner' && await userAgentGrantService.isAgentExclusive(agentId, connectorId)) {
+        throw new TopicManagementError('conflict', `owner cannot directly use Agent exclusively bound to an external user: ${agentId}`)
+      }
+      if (agent !== undefined && agent.capabilityProfile !== undefined) {
+        if (!agent.capabilityProfile.canBeEntry) {
+          throw new TopicManagementError('conflict', `conversation entry Agent is no longer entry-capable: ${agentId}`)
+        }
+        if (access.kind === 'owner' && entryRoute?.mode === 'team-coordinator' && !isAgentCoordinatorCapable(agent)) {
+          throw new TopicManagementError('conflict', `conversation entry Agent is no longer coordinator-capable: ${agentId}`)
+        }
       }
     }
     // Legacy active routes are owner-scoped. User connectors get a fresh
@@ -1510,7 +1543,10 @@ async function main(): Promise<void> {
       return bound ?? secretaryRouter.resolve(message)
     },
     resolveCommandRoute: async command => {
-      const bound = await resolveBoundConnectorRoute(command)
+      // Commands must remain usable when the currently selected entry Agent
+      // was deleted, otherwise `/connect` cannot repair the route from chat.
+      // Commands that actually need a live Agent revalidate in their handlers.
+      const bound = await resolveBoundConnectorRoute(command, { allowUnavailableAgent: true })
       return bound ?? {}
     },
     resolveTeamAgentGroups: resolveTeamAgentGroupsForCommand,

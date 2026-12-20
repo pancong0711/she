@@ -1,7 +1,7 @@
 /** Connector-scoped Agent binding resolution for gateway.v1 inbound events. */
 
 import { TopicManagementError } from '@she/control'
-import { isAgentEntryCapable, type AgentInstanceView, type ConnectorInstanceView, type ConnectorRegistryView } from '@she/protocol'
+import { isAgentCoordinatorCapable, isAgentEntryCapable, type AgentInstanceView, type ConnectorInstanceView, type ConnectorRegistryView } from '@she/protocol'
 
 export interface ConnectorAgentRoute {
   readonly agentId: string
@@ -85,4 +85,28 @@ export function assertConnectorAgentBindingsImmutable(
       )
     }
   }
+}
+
+
+/**
+ * Choose the connector default Agent as an owner-conversation fallback when a
+ * previously `/connect`-selected Agent was deleted or became unavailable.
+ * Returns `undefined` when no safe fallback exists so callers can surface an
+ * actionable `/connect` hint instead of silently routing elsewhere.
+ */
+export function resolveOwnerEntryAgentFallback(input: {
+  readonly selectedAgentId: string
+  readonly defaultAgentId?: string
+  readonly teamCoordinatorMode: boolean
+  readonly fallbackAgent?: Pick<AgentInstanceView, 'enabled' | 'agentRole' | 'capabilityProfile'>
+  readonly fallbackExclusive: boolean
+}): string | undefined {
+  const fallbackAgentId = input.defaultAgentId?.trim() ?? ''
+  if (fallbackAgentId === '' || fallbackAgentId === input.selectedAgentId) return undefined
+  const fallback = input.fallbackAgent
+  if (fallback === undefined || !fallback.enabled || input.fallbackExclusive) return undefined
+  const allowed = input.teamCoordinatorMode
+    ? isAgentCoordinatorCapable(fallback)
+    : isAgentEntryCapable(fallback)
+  return allowed ? fallbackAgentId : undefined
 }

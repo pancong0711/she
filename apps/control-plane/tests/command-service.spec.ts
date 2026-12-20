@@ -460,6 +460,9 @@ describe('SheCommandService', () => {
       events,
       clock,
       resolveCommandRoute: () => ({
+        // The previously `/connect`-selected Agent may already be deleted; the
+        // command layer must still reach `/connect` so the owner can recover.
+        agentId: 'sandbox:sbx-deleted:claude-code',
         access: { kind: 'owner', principalId: 'owner-1', connectorId: 'connector-a' },
       }),
       agentRoutes: {

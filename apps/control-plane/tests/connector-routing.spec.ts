@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentInstanceView, ConnectorRegistryView } from '@she/protocol'
-import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute } from '../src/connector-routing.js'
+import { assertConnectorAgentBindingsImmutable, resolveConnectorAgentRoute, resolveOwnerEntryAgentFallback } from '../src/connector-routing.js'
 
 function registry(connectors: ConnectorRegistryView['connectors']): ConnectorRegistryView {
   return { schema: 1, connectors }
@@ -126,6 +126,49 @@ describe('connector agent routing', () => {
     const bound = registry([{ id: 'feishu-owner', channel: 'feishu', label: 'Owner', agentId: 'agent-worker', capabilities: [], enabled: true, updatedAt: 1 }])
     await expect(resolveConnectorAgentRoute(bound, 'feishu-owner', () => agent('agent-worker', { agentRole: 'worker' })))
       .rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/conversation entry/) })
+  })
+
+  it('falls back to the connector default entry Agent when a /connect-selected Agent was deleted', () => {
+    const defaultCoordinator = agent('coordinator-a', {
+      agentRole: 'secretary',
+      capabilityProfile: {
+        canExecute: true,
+        canBeEntry: true,
+        canCoordinate: true,
+        teamTools: 'full',
+        source: 'probe',
+      },
+    })
+    expect(resolveOwnerEntryAgentFallback({
+      selectedAgentId: 'sandbox:sbx-deleted:claude-code',
+      defaultAgentId: 'coordinator-a',
+      teamCoordinatorMode: true,
+      fallbackAgent: defaultCoordinator,
+      fallbackExclusive: false,
+    })).toBe('coordinator-a')
+    expect(resolveOwnerEntryAgentFallback({
+      selectedAgentId: 'sandbox:sbx-deleted:claude-code',
+      defaultAgentId: 'coordinator-a',
+      teamCoordinatorMode: true,
+      fallbackAgent: defaultCoordinator,
+      fallbackExclusive: true,
+    })).toBeUndefined()
+    expect(resolveOwnerEntryAgentFallback({
+      selectedAgentId: 'sandbox:sbx-deleted:claude-code',
+      defaultAgentId: 'worker-a',
+      teamCoordinatorMode: true,
+      fallbackAgent: agent('worker-a', {
+        agentRole: 'worker',
+        capabilityProfile: {
+          canExecute: true,
+          canBeEntry: true,
+          canCoordinate: false,
+          teamTools: 'none',
+          source: 'probe',
+        },
+      }),
+      fallbackExclusive: false,
+    })).toBeUndefined()
   })
 
   it('accepts an enabled entry-capable Agent as the connector default and exposes the Group', async () => {
