@@ -1,3 +1,39 @@
+## 0.8.42-dev.1 (2026-12-20)
+
+**Gateway 交互式模型选择、分层帮助、SHE 更新命令与 sandbox-first 默认路径**
+
+### Added
+
+- Gateway Owner 更新命令：飞书和钉钉直连 connector 均可直接发送 `/update`、`/update status`、`/update core`、`/update app`，支持 `[stable|dev]` 可选通道；命令仅允许 owner 或本机调用，启动 companion `she-update` 后台 job，先 Core 后 App Shell，复用 SHA-256、健康检查、失败回滚和 supervisor 重启路径；不接受任意 manifest URL。
+- Gateway `/model` 简化：支持 `/model <provider/model>` 切当前 Agent、`/model <agent-id>` 查看目标 Agent 模型目录、`/model <agent-id> <provider/model>` 由 owner 设置 Team Agent 默认模型、`/model list`、`/model effort <level>`；
+- 飞书交互式模型选择：`/model select` 或 `/model` 卡片上的“选择 Team Agent 模型”按钮打开两阶段原生表单（先选 Agent，再选模型）；pending token 绑定 Connector/actor、TTL 10 分钟并限流，提交时继续执行 owner 与 Team 成员权限校验；纯文本通道返回可用 Agent 列表与文字命令降级指引；
+- `/help` 分层：`/help` 按分类显示一级命令（Tasks/Agents/Models/Sessions/Agent mode/Owner routing/System updates/Team backup/General），`/help <分类>` 展开参数与说明，`/help all` 展开全部；兼容 `/help /model` 等别名；
+- 宿主 OpenCode 从默认路径降级为可选 legacy：移除 preflight `OpenCode agent health` 警告、任务提交 host fallback 和默认 Agent 选择；Agents 页面不再把未安装宿主 OpenCode 显示为阻断错误；sandbox Agent 排在宿主 OpenCode 前；
+- core 任务 worker 默认开启（仅显式 `SHE_WORKER_ENABLED=0` 或 Settings 关闭时停用），sandbox Agent、Team Coordinator 与可选 host OpenCode 共用任务循环；Settings 中 OpenCode URL/凭据/模型收进可选折叠区；
+- Sandbox 引擎/任务路径改为 pure-sandbox 优先：本机不安装 AI Agent 时，sandbox Agent 与 Chat/Team 任务可直接运行。
+
+### Fixed
+
+- `she-update` 后台任务对被请求组件的 manifest 检查改为 fail-closed：检查失败时 job 直接失败，不再把错误当作“无需更新”或继续部分更新；
+- 移除任务提交对 `host:opencode-default` 的隐式回落，要求 Topic 默认 Agent 或显式 `agentId`；
+- 修正独立 `feishu4dsh-gateway` / `dingtalk4dsh-gateway` 的命令前缀说明：任意 `/` 开头文本直接透传为 `GatewayCommandInvocation`，不再需要 `/she`；`/she <command>` 仅保留解析层兼容并不再显示于帮助；
+- 修正 PWA Gateway 示例命令、Help 页面、`docs/GATEWAY.md`、`docs/PWA.md`、`docs/CONTROL-PLANE-SERVER.md` 和历史集成文档中的 `/she` 必需前缀误导；
+- 修复 PWA worker 状态/宿主 OpenCode 失败文案与当前 sandbox-first 架构不一致的问题。
+
+### Tests
+
+- `apps/control-plane/tests/command-service.spec.ts`：分层 help、模型直接语法、`/model select` 两阶段交互与 actor 隔离、`/model` 卡片按钮、`/update` owner/权限与通道解析；
+- `apps/companion/tests/updates-apply.spec.ts`：`/api/updates/status`、`/api/updates/apply` 后台 `she-update` job 正常空跑与 manifest 检查失败 fail-closed；
+- `apps/control-plane/tests/task-submission-service.spec.ts`：无显式 Agent 且 Topic 无默认 Agent 时不再回落宿主 OpenCode；
+- `apps/control-plane/tests/agent-runtime-manager.spec.ts`：sandbox Agent 排序优先、宿主 OpenCode 作为可选运行时。
+
+### Compatibility
+
+- 不修改 `@she/protocol`、`@she/client`、SQLite schema、Broker、model-proxy 与现有命令/模型数据契约；
+- `/she <command>` 继续作为兼容别名解析；旧 `/model agent <agent-id> [...]` 继续兼容；
+- 已有 `worker.json` 中显式写入的 `"enabled": false` 不会被静默覆盖，需要在 Settings 重新启用；
+- OpenCode/Feishu/DingTalk 既有 Connector 版本与配置保持兼容；钉钉原生表单/按钮需要后续 connector 侧交互卡片支持。
+
 ## 0.8.41-dev.1 (2026-12-20)
 
 **千问AI平台 Anthropic 预设与 Sandbox 名称自动刷新修复**
