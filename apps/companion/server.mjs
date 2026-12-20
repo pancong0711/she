@@ -2042,18 +2042,26 @@ async function executeSheUpdate(job) {
   })
   let changed = false
   let companionUpdated = false
+  const wantCore = component === 'all' || component === 'core'
+  const wantApp = component === 'all' || component === 'app'
 
-  if ((component === 'all' || component === 'app') && status.app.needsUpdate && !companionSupervised) {
+  if (wantCore && (status.core.error !== undefined || status.core.available === null)) {
+    throw new Error(`core update check failed: ${status.core.error ?? 'manifest unavailable'}`)
+  }
+  if (wantApp && (status.app.error !== undefined || status.app.available === null)) {
+    throw new Error(`App Shell update check failed: ${status.app.error ?? 'manifest unavailable'}`)
+  }
+  if (wantApp && status.app.needsUpdate && !companionSupervised) {
     throw new Error('companion is not running under the launcher supervisor; App Shell update is unavailable')
   }
 
-  if ((component === 'all' || component === 'core') && status.core.needsUpdate) {
+  if (wantCore && status.core.needsUpdate) {
     if (status.core.available === null) throw new Error(`core update check failed: ${status.core.error ?? 'unknown'}`)
     await executeCoreUpdate(job, status.core.manifestUrl)
     changed = true
   }
 
-  if ((component === 'all' || component === 'app') && status.app.needsUpdate) {
+  if (wantApp && status.app.needsUpdate) {
     if (status.app.available === null) throw new Error(`App Shell update check failed: ${status.app.error ?? 'unknown'}`)
     await applyCompanionUpdate(status.app.manifestUrl)
     companionUpdated = true

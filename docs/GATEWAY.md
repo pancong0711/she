@@ -185,6 +185,9 @@ Gateway 页面每 4 秒自动刷新 Connector 状态，不需要在飞书发消�
 - `/model` 状态卡片在支持表单的通道上会附带“选择 Team Agent 模型”按钮，价值与 `/model select` 相同；
 - 钉钉 connector 0.27.3 是纯文本适配，不声明 `form.outbound`/`card.outbound`，因此 `/model select` 会返回文本降级指引；
   若要在钉钉里也使用勾选/交互卡片，需要 `feishu4dsh` 侧增加钉钉交互卡片渲染与回调，再发布新的已验证 connector 版本。
+- 表单选择 token 保存在当前 control-plane 进程内存中，TTL 10 分钟并限制最多 512 个挂起交互；Core 重启、多 control-plane 或超时后旧表单会提示重新发送 `/model select`；
+- `/model select` 设置的是目标 Agent 的默认模型，对新 session 生效，不会热切换当前已存在 session；
+- 交互最终仍调用与文字命令相同的 owner/Team 成员资格校验，不能绕过 `/model` 权限。
 `/status` 不是 SHE 的聊天命令，在平台里发 `/status` 返回 unknown command 是正常现象。
 Connector 的 `/status` 是本地 HTTP endpoint，由 PWA/companion 读取，例如：
 

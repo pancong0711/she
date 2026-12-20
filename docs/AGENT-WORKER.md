@@ -185,6 +185,7 @@ Chat
 - OpenCode permission rules 不是 OS 沙箱；强隔离仍需 sandbox/broker；
 - 如果 worker 被显式关闭，所有任务（包括 sandbox Agent 与 Team Coordinator）会保持 queued，Chat 页面会明确提示；
 - 宿主未安装 OpenCode 不再是 preflight warning；sandbox Agent 可独立运行；
+- 升级不会静默覆盖已有 `worker.json` 中显式写入的 `"enabled": false`；旧服务器若仍提示 worker 未启用，需在 Settings → Agent Worker 重新勾选并保存/重启 core；
 - worker 已启用但 OpenCode URL/凭据错误时，任务会快速进入 failed，不会静默消失；
 - 未完成 task artifact 的 PWA 展示和下载。
 
