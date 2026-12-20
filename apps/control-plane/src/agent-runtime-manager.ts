@@ -155,8 +155,51 @@ function alignedModelRef(
   }
 }
 
+export interface AgentModelReadiness {
+  readonly ready: boolean
+  readonly reason?: 'no_models' | 'configured_model_unavailable' | 'model_proxy_unconfigured'
+  readonly detail?: string
+}
+
+/**
+ * Decide whether an Agent can actually run a prompt.
+ *
+ * An unset SHE per-Agent model override is not by itself an error: sandbox
+ * runtimes may have a native/model-proxy default. We only report not-ready
+ * when runtime diagnostics positively show that no usable model exists.
+ */
+export function modelReadinessFromDiagnostics(diagnostics: AgentDiagnosticsView): AgentModelReadiness {
+  const configured = diagnostics.checks.find(check => check.id === 'configured_model')
+  if (configured?.label.startsWith('configured model is not listed:')) {
+    return { ready: false, reason: 'configured_model_unavailable', detail: configured.label }
+  }
+  const models = diagnostics.checks.find(check => check.id === 'models')
+  if (models?.status === 'ok' && diagnostics.models.length > 0) return { ready: true }
+  // Legacy command runtimes intentionally do not expose model discovery; they
+  // rely on their sandbox-native default model instead.
+  if (models?.label === 'model discovery is not available for this runtime') return { ready: true }
+  const proxy = diagnostics.checks.find(check => check.id === 'model-proxy')
+  if (proxy !== undefined && proxy.status !== 'ok') {
+    return {
+      ready: false,
+      reason: 'model_proxy_unconfigured',
+      ...(proxy.detail === undefined && proxy.label === '' ? {} : { detail: proxy.detail ?? proxy.label }),
+    }
+  }
+  if (diagnostics.models.length > 0) return { ready: true }
+  const detail = models?.detail ?? models?.label
+  return {
+    ready: false,
+    reason: 'no_models',
+    ...(detail === undefined || detail === '' ? {} : { detail }),
+  }
+}
+
+const MODEL_READINESS_CACHE_TTL_MS = 10_000
+
 export class AgentRuntimeManager {
   private readonly sandboxHealthCache = new Map<string, { readonly checkedAt: number; readonly view: AgentInstanceView }>()
+  private readonly modelReadinessCache = new Map<string, { readonly checkedAt: number; readonly readiness: AgentModelReadiness }>()
   private readonly sandboxDrivers: ReadonlyMap<string, SandboxAgentRuntimeDriver>
   private readonly dshCommandDriver = new DshCommandSandboxDriver()
   private readonly qoderLegacyDriver = new QoderLegacySandboxDriver()
@@ -417,6 +460,7 @@ export class AgentRuntimeManager {
       ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
       updatedAt: this.now(),
     })
+    if (input.model !== undefined || input.enabled !== undefined) this.modelReadinessCache.delete(agentId)
     return (await this.list()).find(agent => agent.id === agentId)
   }
 
@@ -490,6 +534,7 @@ export class AgentRuntimeManager {
 
   async refreshHealth(agentId: string): Promise<AgentInstanceView | undefined> {
     this.sandboxHealthCache.delete(agentId)
+    this.modelReadinessCache.delete(agentId)
     return (await this.list()).find(agent => agent.id === agentId)
   }
 
@@ -734,6 +779,29 @@ export class AgentRuntimeManager {
     const agent = await this.get(agentId)
     if (agent === undefined) return undefined
     return agent.runtime === 'sandbox' ? await this.sandboxDiagnostics(agent) : await this.hostDiagnostics(agent)
+  }
+
+  /**
+   * Cached model-readiness probe for task ingress.
+   *
+   * Diagnostics can hit the sandbox broker/sidecar, so successful probes are
+   * briefly cached. Transient diagnostics failures do not block task creation;
+   * execution will report the concrete runtime failure instead.
+   */
+  async modelReadiness(agentId: string): Promise<AgentModelReadiness> {
+    const cached = this.modelReadinessCache.get(agentId)
+    if (cached !== undefined && this.now() - cached.checkedAt < MODEL_READINESS_CACHE_TTL_MS) {
+      return cached.readiness
+    }
+    let readiness: AgentModelReadiness
+    try {
+      const diagnostics = await this.diagnostics(agentId)
+      readiness = diagnostics === undefined ? { ready: true } : modelReadinessFromDiagnostics(diagnostics)
+    } catch {
+      readiness = { ready: true }
+    }
+    this.modelReadinessCache.set(agentId, { checkedAt: this.now(), readiness })
+    return readiness
   }
 
   private async sandboxDiagnostics(agent: AgentInstanceView): Promise<AgentDiagnosticsView> {

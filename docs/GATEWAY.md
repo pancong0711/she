@@ -98,6 +98,7 @@ Connector 绑定不会改变 Agent 的 Team 角色：
 - 如果 DingTalk / 飞书 gateway 的 Entry Agent 是 worker-only Agent，消息会进入该 Worker，**不会自动复制给 Coordinator**；
 - 要让 Coordinator 直接回复，Owner Connector 的 Entry Agent 应选择 Team Coordinator，或在 owner 会话中执行 `/connect <coordinator-agent-id>`；
 - User Connector 绑定 Direct Worker 时，Worker 可通过 `team_escalate_to_coordinator` 上报；Coordinator 与 Worker 之间的 mailbox 投递和任务执行都依赖 core 任务 worker 已启用。
+- 入站消息/`/submit` 在入队前会检查目标 Agent 的模型可用性：如果 runtime 诊断明确显示无可用模型或已配置模型不在模型目录中，会直接拒绝并提示 owner 使用 `/model select` / Agents 页面设置模型；普通 user 会收到“联系 owner 配置模型”的提示。未设置 SHE 每 Agent 模型覆盖但 runtime 有原生/model-proxy 默认模型时不会被误拦截。
 
 如果 PWA 显示 **Core 任务 worker 未启用**，所有 Agent 的任务（包括 Coordinator）都会保持 queued，与 Team 角色或 gateway 绑定无关。
 需要在 Settings → Agent Worker 勾选“启用 core 任务 worker”并保存/重启 core；只使用 sandbox / Team Agent 时不要求宿主 OpenCode 健康。
@@ -213,6 +214,7 @@ Agent 别名（owner-only，用于替代长 Agent ID）：
 
 别名保存在 Agent registration metadata 中，重启后保留；可在 `/model`、`/connect`、`/agent new` 的 `<agent-id>` 位置直接使用。
 设置/修改/删除只允许 Connector owner 或本机 owner，普通 user 与 agent actor 会被拒绝；保留命令关键字（如 `list`、`select`、`effort`）不能作为别名。
+Team Coordinator 的成员上下文与 `team_list_members` 会只读展示同组成员别名；`team_delegate_task.workerAgentId` 和 `team_send_message.recipient.agentId` 也可直接使用同组成员别名，由 SHE 解析回规范 Agent ID。Worker 仍看不到其他成员别名，别名解析也不会绕过成员资格校验。
 
 交互选择说明：
 

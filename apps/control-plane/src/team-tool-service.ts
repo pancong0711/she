@@ -97,6 +97,8 @@ export interface TeamToolServiceDeps {
   readonly teamLeadGrants?: TeamLeadGrantService
   readonly events: EventStore
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
+  /** Optional Agent ID -> owner-managed alias map for Coordinator visibility and target resolution. */
+  readonly agentAliasMap?: () => Promise<ReadonlyMap<string, string>> | ReadonlyMap<string, string>
   readonly approvals?: ApprovalService
   readonly approvalGrants?: ApprovalGrantRepository
   readonly approvalAuthorizer?: ApprovalDecisionAuthorizer
@@ -406,8 +408,24 @@ export class TeamToolService {
     }
   }
 
+  private async agentAliases(): Promise<ReadonlyMap<string, string>> {
+    return this.deps.agentAliasMap === undefined ? new Map() : await this.deps.agentAliasMap()
+  }
+
+  /** Resolve a Coordinator-supplied agentId or alias within the same TeamGroup. */
+  private async resolveTeamMemberReference(membership: TeamMembership, reference: string): Promise<string> {
+    const normalized = reference.trim()
+    if (normalized === '' || membership.members.some(member => member.agentId === normalized)) return normalized
+    const aliases = await this.agentAliases()
+    for (const [agentId, alias] of aliases) {
+      if (alias === normalized && membership.members.some(member => member.agentId === agentId)) return agentId
+    }
+    return normalized
+  }
+
   async context(actor: TeamToolActorContext): Promise<TeamToolContextView> {
     const agent = await this.requireActor(actor)
+    const alias = (await this.agentAliases()).get(agent.id)
     const teams = (await this.deps.groups.listGroupsForAgent(actor.agentId))
       .filter(group => group.kind === 'team' && group.enabled)
     const result: Array<TeamToolContextView['teams'][number]> = []
@@ -444,7 +462,12 @@ export class TeamToolService {
       })
     }
     return {
-      self: { agentId: agent.id, displayName: agent.displayName, role },
+      self: {
+        agentId: agent.id,
+        displayName: agent.displayName,
+        ...(alias === undefined ? {} : { alias }),
+        role,
+      },
       teams: result,
     }
   }
@@ -456,14 +479,17 @@ export class TeamToolService {
       throw new TopicManagementError('conflict', 'only a coordinator can list all team members')
     }
     const coordinator = membership.coordinatorAgentId
+    const aliases = await this.agentAliases()
     const members: TeamToolMemberView[] = []
     for (const member of membership.members) {
       const agent = await this.deps.getAgent(member.agentId)
       if (agent === undefined) continue
       const sessions = await this.deps.sessions.listByAgent(member.agentId)
+      const alias = aliases.get(agent.id)
       members.push({
         agentId: agent.id,
         displayName: agent.displayName,
+        ...(alias === undefined ? {} : { alias }),
         role: coordinator === agent.id && isAgentCoordinatorCapable(agent) ? 'secretary' : 'worker',
         enabled: agent.enabled,
         online: agent.enabled && agent.health !== 'unhealthy',
@@ -608,10 +634,11 @@ export class TeamToolService {
     if (membership.group.topicId === undefined) {
       throw new TopicManagementError('conflict', 'team group must be associated with a Topic before delegating tasks')
     }
-    const member = membership.members.find(item => item.agentId === input.workerAgentId)
+    const workerAgentId = await this.resolveTeamMemberReference(membership, input.workerAgentId)
+    const member = membership.members.find(item => item.agentId === workerAgentId)
     if (member === undefined) throw new TopicManagementError('conflict', 'worker is not a member of the same team group')
-    const worker = await this.deps.getAgent(input.workerAgentId)
-    if (worker === undefined || !worker.enabled) throw new TopicManagementError('conflict', `worker agent is unavailable: ${input.workerAgentId}`)
+    const worker = await this.deps.getAgent(workerAgentId)
+    if (worker === undefined || !worker.enabled) throw new TopicManagementError('conflict', `worker agent is unavailable: ${workerAgentId}`)
     if (worker.id === actor.agentId) throw new TopicManagementError('conflict', 'cannot delegate a task to the same agent')
 
     let parentTask: Task | undefined
@@ -1047,13 +1074,14 @@ export class TeamToolService {
       return [coordinator]
     }
     if (recipient.kind === 'agent') {
-      if (recipient.agentId === actorAgentId) {
+      const targetAgentId = await this.resolveTeamMemberReference(membership, recipient.agentId)
+      if (targetAgentId === actorAgentId) {
         throw new TopicManagementError('conflict', 'cannot send coordination to self')
       }
-      const member = membership.members.find(item => item.agentId === recipient.agentId)
+      const member = membership.members.find(item => item.agentId === targetAgentId)
       if (member === undefined) throw new TopicManagementError('conflict', 'recipient is not a member of the same team group')
-      const target = await this.deps.getAgent(recipient.agentId)
-      if (target === undefined || !target.enabled) throw new TopicManagementError('conflict', `recipient agent is unavailable: ${recipient.agentId}`)
+      const target = await this.deps.getAgent(targetAgentId)
+      if (target === undefined || !target.enabled) throw new TopicManagementError('conflict', `recipient agent is unavailable: ${targetAgentId}`)
       if (membership.actorRole === 'worker') {
         if (membership.coordinatorAgentId === undefined) {
           throw new TopicManagementError('conflict', 'team has no active coordinator')

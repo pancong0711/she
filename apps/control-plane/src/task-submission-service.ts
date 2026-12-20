@@ -26,11 +26,34 @@ export interface TaskSubmissionDeps {
   /** Role-epoch metadata stamped onto newly created Team collaboration sessions. */
   readonly teamSessionMetadata?: (input: { readonly topicId: string; readonly agentId: string }) =>
     Promise<Readonly<Record<string, string>> | undefined> | Readonly<Record<string, string>> | undefined
+  /** Optional model-readiness probe used to fail fast before a task is queued. */
+  readonly modelReadiness?: (agentId: string) => Promise<TaskSubmissionModelReadiness | undefined> | TaskSubmissionModelReadiness | undefined
+}
+
+export interface TaskSubmissionModelReadiness {
+  readonly ready: boolean
+  readonly reason?: string
+  readonly detail?: string
 }
 
 function commentExcerpt(value: string): string {
   const text = value.replace(/\s+/g, ' ').trim()
   return Array.from(text).slice(0, 32).join('') || 'PWA Chat'
+}
+
+function modelNotReadyMessage(
+  agent: AgentInstanceView,
+  readiness: TaskSubmissionModelReadiness,
+  requesterKind: 'owner' | 'user' | 'local',
+): string {
+  if (readiness.reason === 'configured_model_unavailable') {
+    return requesterKind === 'user'
+      ? `当前服务 Agent ${agent.displayName} 配置的模型不可用，请联系 owner 重新设置模型后再试。`
+      : `Agent ${agent.displayName} (${agent.id}) 配置的模型当前不可用，请通过 /model select 或 Agents 页面重新选择模型。`
+  }
+  return requesterKind === 'user'
+    ? `当前服务 Agent ${agent.displayName} 尚未配置可用模型，暂时无法处理消息。请联系 owner 在 SHE 中配置模型后再试。`
+    : `Agent ${agent.displayName} (${agent.id}) 尚未配置可用模型，无法执行任务。请通过 /model select 或 Agents 页面设置模型，并确认 Model Access 中已有可用 Provider Route。`
 }
 
 export interface InternalTaskSubmissionOptions {
@@ -48,6 +71,8 @@ export interface InternalTaskSubmissionOptions {
     readonly conversationKeyPrefix: string
     readonly maxConcurrentTasks: number
   }
+  /** Used only to tailor model-readiness errors shown to gateway principal kinds. */
+  readonly requesterKind?: 'owner' | 'user' | 'local'
 }
 
 export class TaskSubmissionService {
@@ -166,6 +191,15 @@ export class TaskSubmissionService {
     }
     if (!preflightAgent.capabilities.includes('agent.prompt')) {
       throw new TopicManagementError('conflict', `agent ${preflightAgent.id} does not declare the agent.prompt capability`)
+    }
+    if (this.deps.modelReadiness !== undefined) {
+      const readiness = await this.deps.modelReadiness(preflightAgent.id)
+      if (readiness !== undefined && !readiness.ready) {
+        throw new TopicManagementError(
+          'conflict',
+          modelNotReadyMessage(preflightAgent, readiness, internal.requesterKind ?? 'local'),
+        )
+      }
     }
     const agent = preflightAgent
     const requestedAgentPresetRaw = input.agentPreset?.trim() ?? ''

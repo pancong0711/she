@@ -7,6 +7,8 @@ export interface TeamPromptContextDeps {
   readonly listGroupsForAgent: (agentId: string) => Promise<readonly AgentGroup[]>
   readonly listMembers: (groupId: string) => Promise<readonly AgentGroupMember[]>
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined> | AgentInstanceView | undefined
+  /** Optional owner-managed alias lookup exposed only in Coordinator member listings. */
+  readonly aliasOf?: (agentId: string) => Promise<string | undefined> | string | undefined
   /** Optional single authority for the current Coordinator (group field fallback for tests). */
   readonly resolveCoordinator?: (groupId: string) => Promise<string | undefined> | string | undefined
 }
@@ -52,7 +54,8 @@ export async function buildTaskTeamPromptContext(
           const role = membership.agentId === coordinatorAgentId && agent !== undefined && isAgentCoordinatorCapable(agent)
             ? 'coordinator'
             : 'worker'
-          lines.push(`  - ${agent?.displayName ?? membership.agentId} | ${membership.agentId} | ${role} | ${membership.enabled && agent?.enabled === true ? 'enabled' : 'disabled'}`)
+          const alias = deps.aliasOf === undefined ? undefined : await deps.aliasOf(membership.agentId)
+          lines.push(`  - ${agent?.displayName ?? membership.agentId} | ${membership.agentId}${alias === undefined || alias === '' ? '' : ` | alias ${alias}`} | ${role} | ${membership.enabled && agent?.enabled === true ? 'enabled' : 'disabled'}`)
         }
       }
     } else {

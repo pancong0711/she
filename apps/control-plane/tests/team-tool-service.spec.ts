@@ -72,6 +72,7 @@ function actor(
 async function setup(
   limits?: { readonly maxMessagesPerMinute?: number; readonly maxTextBytes?: number; readonly maxWorkers?: number },
   groupBackup?: import('../src/team-tool-service.js').TeamToolGroupBackupHandlers,
+  aliases?: ReadonlyMap<string, string>,
 ) {
   const groups = new InMemoryAgentGroupRepository()
   const sessions = new InMemoryAgentSessionRepository()
@@ -207,6 +208,7 @@ async function setup(
     },
     ...(limits === undefined ? {} : { limits }),
     ...(groupBackup === undefined ? {} : { groupBackup }),
+    ...(aliases === undefined ? {} : { agentAliasMap: async () => aliases }),
   })
   return {
     service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics,
@@ -241,6 +243,46 @@ describe('TeamToolService', () => {
     expect(members.members.find(member => member.agentId === workerA.id)).toMatchObject({
       role: 'worker', hasActiveSession: true,
     })
+  })
+
+  it('exposes aliases to the Coordinator and resolves alias targets for messages and delegation', async () => {
+    const aliases = new Map([
+      [secretary.id, 'lead'],
+      [workerA.id, 'coder'],
+    ])
+    const { service, tasks } = await setup(undefined, undefined, aliases)
+    const context = await service.execute('team_context', actor(secretary.id, 'tool-alias-context'), {}) as {
+      self: { alias?: string }
+    }
+    expect(context.self.alias).toBe('lead')
+    const members = await service.execute('team_list_members', actor(secretary.id, 'tool-alias-members'), {
+      teamId: 'team-alpha',
+    }) as { members: readonly { agentId: string; alias?: string }[] }
+    expect(members.members.find(member => member.agentId === workerA.id)).toMatchObject({ alias: 'coder' })
+    expect(members.members.find(member => member.agentId === workerB.id)?.alias).toBeUndefined()
+
+    const sent = await service.execute('team_send_message', actor(secretary.id, 'tool-alias-send'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: 'coder' },
+      kind: 'coordination.notice',
+      text: 'Please pick this up.',
+    }) as { messages: readonly { recipientAgentId: string }[] }
+    expect(sent.messages[0]?.recipientAgentId).toBe(workerA.id)
+
+    const delegated = await service.execute('team_delegate_task', actor(secretary.id, 'tool-alias-delegate'), {
+      teamId: 'team-alpha',
+      workerAgentId: 'coder',
+      request: 'Implement via alias.',
+    }) as { task: { taskId: string; agentId?: string } }
+    expect(delegated.task.agentId).toBe(workerA.id)
+    expect((await tasks.get(delegated.task.taskId))?.agentId).toBe(workerA.id)
+
+    await expect(service.execute('team_send_message', actor(secretary.id, 'tool-alias-outside'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: 'missing-alias' },
+      kind: 'coordination.notice',
+      text: 'unknown',
+    })).rejects.toMatchObject({ code: 'conflict' })
   })
 
   it('sends Secretary to all workers and keeps per-recipient delivery results', async () => {

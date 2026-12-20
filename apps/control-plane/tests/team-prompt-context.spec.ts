@@ -27,7 +27,12 @@ function agent(id: string, capability: 'coordinator' | 'worker' | 'degraded', le
   }
 }
 
-async function buildFor(actorId: string, coordinatorId: string | undefined, taskId: string | null = 'task-1'): Promise<string | undefined> {
+async function buildFor(
+  actorId: string,
+  coordinatorId: string | undefined,
+  taskId: string | null = 'task-1',
+  aliases?: ReadonlyMap<string, string>,
+): Promise<string | undefined> {
   const agents = new Map([
     ['coord', agent('coord', 'coordinator', 'secretary')],
     // Coordinator-capable but not the current Coordinator, with legacy role
@@ -63,6 +68,7 @@ async function buildFor(actorId: string, coordinatorId: string | undefined, task
     listGroupsForAgent: async () => [group],
     listMembers: async () => members,
     getAgent: async agentId => agents.get(agentId),
+    ...(aliases === undefined ? {} : { aliasOf: (agentId: string) => aliases.get(agentId) }),
   })
 }
 
@@ -73,6 +79,17 @@ describe('task Team prompt context', () => {
     expect(context).toContain('Display coord | coord | coordinator')
     expect(context).toContain('Display worker-capable | worker-capable | worker')
     expect(context).toContain('Display worker | worker | worker')
+  })
+
+  it('exposes member aliases to the Coordinator but not to Workers', async () => {
+    const aliases = new Map([
+      ['worker', 'coder'],
+      ['worker-capable', 'backup-coder'],
+    ])
+    const coordinatorContext = await buildFor('coord', 'coord', 'task-1', aliases)
+    expect(coordinatorContext).toContain('Display worker | worker | alias coder | worker | enabled')
+    const workerContext = await buildFor('worker', 'coord', 'task-1', aliases)
+    expect(workerContext).not.toContain('alias backup-coder')
   })
 
   it('gives a Worker only its own identity and the current Coordinator', async () => {

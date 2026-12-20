@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { SandboxBrokerClient } from '@she/client'
 import type { SandboxView } from '@she/protocol'
 import { InMemoryAgentRegistrationRepository } from '@she/control'
-import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID } from '../src/agent-runtime-manager.js'
+import { AgentRuntimeManager, HOST_OPENCODE_AGENT_ID, modelReadinessFromDiagnostics } from '../src/agent-runtime-manager.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -113,6 +113,42 @@ describe('AgentRuntimeManager', () => {
       label: 'agent is disabled by user',
     })
     expect(diagnostics?.agent.model).toMatchObject({ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', variant: 'high' })
+    expect(await manager.modelReadiness('sandbox:sbx-research:opencode')).toEqual({ ready: true })
+  })
+
+  it('reports explicit model-readiness failures without blocking native fallback runtimes', () => {
+    const base = {
+      agent: {
+        id: 'sandbox:sbx-model:qwen-code-0', displayName: 'Model Probe', kind: 'qwen-code-0', adapterId: 'qwen-code-0',
+        runtime: 'sandbox' as const, health: 'healthy' as const, enabled: true, capabilities: ['agent.prompt'],
+      },
+      credentialAvailable: true,
+      models: [],
+      checkedAt: 1,
+    }
+    expect(modelReadinessFromDiagnostics({
+      ...base,
+      checks: [
+        { id: 'runtime', status: 'ok', label: 'sidecar reachable' },
+        { id: 'models', status: 'warn', label: 'Qwen model discovery returned no models' },
+        { id: 'configured_model', status: 'warn', label: 'no per-agent model override is configured' },
+      ],
+    })).toMatchObject({ ready: false, reason: 'no_models' })
+    expect(modelReadinessFromDiagnostics({
+      ...base,
+      models: [{ providerId: 'she-proxy', modelId: 'qwen-max' }],
+      checks: [
+        { id: 'models', status: 'ok', label: '1 Qwen models are available' },
+        { id: 'configured_model', status: 'warn', label: 'configured model is not listed: she-proxy/old-model' },
+      ],
+    })).toMatchObject({ ready: false, reason: 'configured_model_unavailable' })
+    expect(modelReadinessFromDiagnostics({
+      ...base,
+      checks: [
+        { id: 'models', status: 'warn', label: 'model discovery is not available for this runtime' },
+        { id: 'configured_model', status: 'warn', label: 'no per-agent model override is configured' },
+      ],
+    })).toEqual({ ready: true })
   })
   it('uses the sidecar Unix-socket tunnel for model-proxy OpenCode health and diagnostics', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'she-agent-unix-runtime-'))

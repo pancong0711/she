@@ -68,6 +68,8 @@ export interface TeamToolContextView {
   readonly self: {
     readonly agentId: string
     readonly displayName: string
+    /** Owner-managed short alias when configured; read-only to agents. */
+    readonly alias?: string
     readonly role: TeamToolRole
   }
   readonly teams: readonly TeamToolTeamContextView[]
@@ -76,6 +78,8 @@ export interface TeamToolContextView {
 export interface TeamToolMemberView {
   readonly agentId: string
   readonly displayName: string
+  /** Owner-managed short alias when configured; visible to the Coordinator. */
+  readonly alias?: string
   readonly role: TeamToolRole
   readonly enabled: boolean
   readonly online: boolean

@@ -843,6 +843,7 @@ async function main(): Promise<void> {
     unitOfWork: store,
     isSessionReusable: session => isTeamSessionReusable(session),
     teamSessionMetadata: input => teamSessionMetadataFor(input),
+    modelReadiness: agentId => agentRuntime.modelReadiness(agentId),
   })
   taskSubmissionForWorkTask = taskSubmission
 
@@ -1208,6 +1209,7 @@ async function main(): Promise<void> {
     },
   }
   async function promptContextForAgent(actorAgentId: string, taskId?: string): Promise<string | undefined> {
+    const aliases = await agentRuntime.agentAliasMap()
     return await buildTaskTeamPromptContext({
       actorAgentId,
       ...(taskId === undefined || taskId === '' ? {} : { taskId }),
@@ -1215,6 +1217,7 @@ async function main(): Promise<void> {
       listGroupsForAgent: agent => store.agentGroups.listGroupsForAgent(agent),
       listMembers: groupId => store.agentGroups.listMembers(groupId),
       getAgent: agentId => agentRuntime.get(agentId),
+      aliasOf: agentId => aliases.get(agentId),
       resolveCoordinator: groupId => teamLeadGrantService.coordinatorAgentId(groupId),
     })
   }
@@ -1687,6 +1690,7 @@ async function main(): Promise<void> {
       }, {
         ...(route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset }),
         ...(userQuota === undefined ? {} : { userConcurrencyQuota: userQuota }),
+        requesterKind: route.access?.kind === 'user' ? 'user' : 'owner',
       })
       if (route.agentId !== undefined && route.agentId.trim() !== '' && (!('access' in route) || route.access?.kind !== 'user')) {
         await conversationRouteService.remember({
@@ -1720,6 +1724,7 @@ async function main(): Promise<void> {
       }, {
         ...(route.agentPreset === undefined ? {} : { connectorAgentPreset: route.agentPreset }),
         ...(userQuota === undefined ? {} : { userConcurrencyQuota: userQuota }),
+        requesterKind: route.access?.kind === 'user' ? 'user' : 'owner',
       })
       return {
         taskId: submitted.task.taskId,
@@ -1795,6 +1800,7 @@ async function main(): Promise<void> {
     taskLifecycle,
     events: store.events,
     getAgent: agentId => agentRuntime.get(agentId),
+    agentAliasMap: () => agentRuntime.agentAliasMap(),
     groupBackup: {
       preview: async (groupId, actor) => await groupBackupRuntime.handlers.preview(groupId),
       start: async (groupId, input, actor) => await groupBackupRuntime.handlers.startBackup(groupId, input, actor),

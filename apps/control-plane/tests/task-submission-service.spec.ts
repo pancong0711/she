@@ -542,6 +542,38 @@ describe('TaskSubmissionService', () => {
   })
 
 
+  it('fails fast when the selected agent has no usable model with principal-aware guidance', async () => {
+    const { service, tasks } = harness({
+      modelReadiness: async () => ({ ready: false, reason: 'no_models' }),
+    })
+    await expect(service.submit({
+      request: 'owner message',
+      conversationKey: 'connector:feishu-owner:chat-1',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    }, { requesterKind: 'owner' })).rejects.toThrow(/尚未配置可用模型.*\/model select/)
+    await expect(service.submit({
+      request: 'user message',
+      conversationKey: 'connector:feishu-user:chat-1',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    }, { requesterKind: 'user' })).rejects.toThrow(/请联系 owner/)
+    expect(await tasks.listAll()).toHaveLength(0)
+  })
+
+  it('reports an unavailable configured model without queueing the task', async () => {
+    const { service, tasks } = harness({
+      modelReadiness: async () => ({ ready: false, reason: 'configured_model_unavailable' }),
+    })
+    await expect(service.submit({
+      request: 'broken override',
+      conversationKey: 'pwa:broken-model',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    })).rejects.toThrow(/配置的模型当前不可用/)
+    expect(await tasks.listAll()).toHaveLength(0)
+  })
+
   it('re-checks per-user concurrency quota inside the submission transaction', async () => {
     const { service, tasks } = harness()
     const quota = { conversationKeyPrefix: 'connector:feishu-1:user:alice:conversation:', maxConcurrentTasks: 1 }
