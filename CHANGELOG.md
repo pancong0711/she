@@ -1,3 +1,27 @@
+## 0.8.44-dev.1 (2026-12-20)
+
+**Gateway 模型可用性预检与 Coordinator 成员别名可见性**
+
+### Added
+
+- Coordinator 成员可见性补齐 Agent alias：
+  - 注入 Coordinator 的 Team prompt context 在同组成员列表中只读展示 `alias`；
+  - `team_list_members` 返回可选 `alias?: string`，`team_context.self` 返回自身 alias；
+  - `team_delegate_task.workerAgentId` 与 `team_send_message.recipient.agentId` 支持同组成员 alias 解析；规范 Agent ID 优先，alias 仍必须通过 Team 成员资格、enabled 与权限校验；
+  - Worker 的上下文与成员可见范围保持不变，仍看不到其他成员 alias。
+- 任务入队前模型可用性预检：
+  - 根据 runtime 诊断判断是否有可用模型，以及已配置模型是否仍在当前模型目录中；
+  - 无可用模型时在创建 Topic/Session/Task 之前快速失败，不产生空排队任务；
+  - Owner 收到 `/model select` / Agents 页面设置模型与 Provider Route 的指引；普通 user 收到联系 owner 配置模型的提示；
+  - 未设置 SHE 每 Agent 模型覆盖、但 runtime 有原生或 model-proxy 默认模型时不会被误拦截；
+  - model readiness 结果带 10 秒缓存，模型/启用状态更新与健康刷新会立即失效缓存。
+
+### Compatibility
+
+- `@she/protocol` 仅新增可选 `alias` 字段，不修改 SQLite schema、Broker 或 model-proxy 持久化格式；
+- `/model`、`/submit`、`/connect`、Team 工具和既有 Agent ID 调用保持兼容；
+- 普通消息与 `TeamCoordinator` 的职责边界不变：`/connect` 仍只切会话入口，不修改 Team Coordinator。
+
 ## 0.8.43-dev.1 (2026-12-20)
 
 **Gateway Agent 别名、当前 Agent 模型目录与 Provider Route 显示归一化**
