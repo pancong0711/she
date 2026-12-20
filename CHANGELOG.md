@@ -1,3 +1,27 @@
+## 0.8.42-dev.3 (2026-12-20)
+
+**飞书 `/model select` 卡片兼容修复与 Connector 升级后自动重启**
+
+### Fixed
+
+- 修复飞书 `/model select` 显示“该消息不支持预览”：
+  - 飞书 connector 0.27.x 的 `FormRenderIntent` 渲染会把 `div` 直接放进卡片 JSON 1.0 的 `form` 容器；该嵌套不符合飞书表单容器规则，客户端无法渲染；
+  - `/model select` 与 `/model` 状态卡片按钮现在优先使用 `card.outbound` 的两阶段交互卡片按钮（先选 Agent，再选模型）；
+  - 卡片翻页/返回复用同一 actor-bound pending token，只有最终选定模型才消费，并继续执行 owner/Team 权限校验；
+  - 仅声明 `form.outbound` 的通道继续保留原表单兼容路径；纯文本通道返回文字命令降级指引。
+- 修复升级后必须手动重启 Connector 才能重新连接：
+  - Companion 启动后等待 control-plane socket 可达，再自动启动 Registry 中 `enabled=true` 且 `companion-managed` 的 Connector；
+  - 若上一次 companion 遗留的同 Connector 进程仍占用状态端口，会回收旧 PID 后启动新进程；
+  - Core 升级通过健康检查后、feishu4dsh Connector 安装/升级完成后，自动重启当前运行中的 Connector 进程；
+  - Companion 正常退出或 App Shell 更新重启前先停止托管的 Connector 子进程，下次启动自动拉起；
+  - 增加 Connector 自动启动集成测试与 `startEnabled` / `restartRunning` 单元测试。
+
+### Compatibility
+
+- 不修改 `@she/protocol` / `@she/client`、SQLite schema、Broker 或模型代理持久化格式；
+- `/model` 状态卡片、`/model select`、旧 `/model agent <agent-id> [...]` 保持兼容；
+- 未运行的 Connector 不会因 Core/Connector 升级被强制启动；Companion 启动时按 Registry `enabled` 自动启动。
+
 ## 0.8.42-dev.2 (2026-12-20)
 
 **Gateway 更新/模型交互安全加固与 0.8.42-dev.1 发布复核**
