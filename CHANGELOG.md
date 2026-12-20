@@ -1,3 +1,22 @@
+## 0.8.45-dev.1 (2026-12-20)
+
+**修复 Core 自更新 socket 竞态与显式更新通道选择**
+
+### Fixed
+
+- 修复 `/update core dev` 与 `/update dev` 在旧 Core 仍在运行时失败的问题：
+  - `run-core.mjs` 之前用 `child.killed` 判断是否已退出，而该字段在发送 SIGTERM 后即为 true，导致未真正 SIGKILL 慢退出子进程；现改为按 exit 状态判断并等待退出；
+  - `companion stopCore()` 在核心 wrapper 退出后继续等待 control/broker Unix socket 真正关闭，超时后清理残留 socket owner，再启动新 Core；
+  - Core 子进程 exit/error 回调增加当前子进程身份校验，避免旧进程迟到回调清空新 Core 引用；
+  - 启动新 Core 时若仍检测到外部 Core 占用，立即走明确错误与回滚，不再误报 `core process exited before health check`。
+- 修复显式 `/update dev` / `/update stable` 被相反通道的 `SHE_*_MANIFEST_URL` 环境变量钉住：显式通道现在使用该通道内置 manifest；`file://`、loopback 与自定义预览地址仍保留。
+- App Shell 更新 job 增加下载/安装阶段事件，避免下载期间 `/update status` 只显示更新计划而被误认为卡死。
+
+### Compatibility
+
+- 不修改 `@she/protocol` / `@she/client`、SQLite schema、Broker 或 model-proxy 持久化格式；
+- 从旧 dev 版本（companion `0.8.43-dev.1` 及更早）升级时，请先执行 `/update app dev` 安装修复后的 Companion，再执行 `/update core dev` 或 `/update dev`。
+
 ## 0.8.44-dev.1 (2026-12-20)
 
 **Gateway 模型可用性预检与 Coordinator 成员别名可见性**
