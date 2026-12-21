@@ -12,6 +12,7 @@ set -eu
 export HOME="\${HOME:-/home/agent}"
 export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
 export SHE_DSH_PROFILE="\${SHE_DSH_PROFILE:-acp}"
+export SHE_DSH_PATCH_FILES="\${SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml}"
 if [ "$SHE_DSH_PROFILE" = "acp-minimal" ]; then
   export SHE_DSH_PROFILE=acp
   export SHE_DSH_DEFAULT_MODE="\${SHE_DSH_DEFAULT_MODE:-minimal}"
@@ -26,6 +27,7 @@ export HOME="\${HOME:-/home/agent}"
 export PATH="/usr/local/bin:/home/agent/.local/bin:/usr/bin:/bin"
 export SHE_DSH_PROFILE=acp
 export SHE_DSH_DEFAULT_MODE="\${SHE_DSH_DEFAULT_MODE:-minimal}"
+export SHE_DSH_PATCH_FILES="\${SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml}"
 export SHE_DSH_MINIMAL_PATCH_PATH="\${SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml}"
 exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs
 `
@@ -165,7 +167,10 @@ export const RUNTIME_WORKER_REGISTRY = [
       startFile('she-dsh-acp-start', DSH_ACP_START_SCRIPT),
       startFile('she-dsh-acp-minimal-start', DSH_ACP_MINIMAL_START_SCRIPT),
     ],
-    extraAssets: [{ asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' }],
+    extraAssets: [
+      { asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' },
+      { asset: 'acp-outbox.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-outbox.cordis.patch.yml' },
+    ],
     versionEnvName: 'SHE_DSH_VERSION',
     runtimeEnvironment: [
       'ENV SHE_DSH_SIDECAR_HOST=0.0.0.0',
@@ -181,6 +186,7 @@ export const RUNTIME_WORKER_REGISTRY = [
       'test -x /usr/local/bin/she-dsh-acp-start',
       'test -x /usr/local/bin/she-dsh-acp-minimal-start',
       'test -f /opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
+      'test -f /opt/she/dsh-acp/acp-outbox.cordis.patch.yml',
     ],
   }),
   entry({
@@ -204,7 +210,10 @@ export const RUNTIME_WORKER_REGISTRY = [
       startFile('she-dsh-acp-start', DSH_ACP_START_SCRIPT),
       startFile('she-dsh-acp-minimal-start', DSH_ACP_MINIMAL_START_SCRIPT),
     ],
-    extraAssets: [{ asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' }],
+    extraAssets: [
+      { asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' },
+      { asset: 'acp-outbox.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-outbox.cordis.patch.yml' },
+    ],
     versionEnvName: 'SHE_DSH_VERSION',
     runtimeEnvironment: [
       'ENV SHE_DSH_SIDECAR_HOST=0.0.0.0',
@@ -220,6 +229,7 @@ export const RUNTIME_WORKER_REGISTRY = [
       'test -x /usr/local/bin/she-dsh-acp-start',
       'test -x /usr/local/bin/she-dsh-acp-minimal-start',
       'test -f /opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
+      'test -f /opt/she/dsh-acp/acp-outbox.cordis.patch.yml',
     ],
     minimal: true,
   }),

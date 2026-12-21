@@ -180,12 +180,14 @@ GET    /v1/sandboxes/:name/model-proxy/audit?limit=50
 GET    /v1/model-proxy/audit?limit=100
 POST   /v1/sandboxes/:name/messages
 POST   /v1/sandboxes/:name/inbox-files   # 控制面将入站附件写入只读 /inbox/attachments/<taskId>/
+POST   /v1/sandboxes/:name/outbox-transfers  # 控制面把另一 sandbox /outbox 文件复制到本 sandbox /inbox
 DELETE /v1/sandboxes/:name?preserveData=true|false
 ```
 
 - 默认不监听 TCP/LAN；
 - socket 0600；
 - `POST /v1/sandboxes/:name/inbox-files` 通过 JSON + base64 传输附件；broker 从 `SHE_ATTACHMENT_MAX_BYTES` 读取单文件上限（默认 10 MiB，最大 64 MiB），并为该路由单独计算足以容纳 base64 膨胀的请求体预算，不抬高其他 JSON 路由的默认上限；
+- `POST /v1/sandboxes/:name/outbox-transfers` 由可信控制面调用：请求只携带源 sandbox、源 outbox 相对路径和目标 inbox 相对路径，broker 在宿主侧直接拷贝字节、校验 realpath 包含关系与大小并记录 SHA-256/audit；二进制文件不经过消息文本或 base64；
 - 目录 0700；
 - 可选 Bearer token；
 - 所有业务响应使用 `Result<T>`；
@@ -226,6 +228,23 @@ DELETE /v1/sandboxes/:name?preserveData=true|false
 - 跨 sandbox outbox 引用；
 - 未授权 sender；
 - message id 重复。
+
+### 6.1 Team 文件交付
+
+Team Agent 通过 `team_send_file` 交付文件：
+
+1. 发送方先把文件写到自己的 `/outbox/<relative-path>`；
+2. 控制面按 Team 成员关系和 Coordinator/Worker 方向校验收件人；
+3. broker 把文件从发送方 outbox 复制到收件人 inbox：
+   `team-files/<transferId>/<relative-path>`；
+4. 控制面发送一条普通 Team 协调消息，正文只包含收件人可见的
+   `/inbox/team-files/...` 路径、字节数和 SHA-256；
+5. 收件人从只读 `/inbox` 读取，不再需要 base64 或分片消息。
+
+DSH 的 `workspace-write` 沙箱默认只允许写 session workspace，因此 dsh worker
+镜像额外加载 `acp-outbox.cordis.patch.yml`（ACP）或追加
+`--add-dir /outbox`（headless command runtime），把 `/outbox` 加入
+`@deepseek-ai/dsh-sandbox-policy` 的 `additionalWritableRoots`。
 
 ## 7. Client
 
@@ -269,7 +288,7 @@ client 只依赖 `@she/protocol` + Node 标准库。
 - 事件订阅 `subscribe()` 目前为空实现，后续补 broker event stream；
 - 资源限额/挂载模板需要真机安全验收；
 - host mount 首版只支持目录，不支持单文件凭据或隐藏路径；
-- 文件传输暂只支持 outbox 文件和文本 manifest，artifact 共享卷后续补；
+- 不提供跨 sandbox 的团队共享挂载；跨 Agent 文件交付通过 `team_send_file` 调用 broker `outbox-transfers` 复制到收件人只读 `/inbox/team-files/<transferId>/`，不把文件内容塞进消息正文；
 - 多 broker 实例共享同一 registry/数据根不支持；
 - model-proxy sidecar 的 Unix socket bind mount 已在 Linux rootless Docker 验证，仍需 Windows/macOS 真机验收；
 - staging agent provider 配置只保证 OpenCode/Qwen 文件格式，真实 agent runtime smoke test 仍需继续；

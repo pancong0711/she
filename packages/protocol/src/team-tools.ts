@@ -13,6 +13,7 @@ export type TeamToolName =
   | 'team_context'
   | 'team_list_members'
   | 'team_send_message'
+  | 'team_send_file'
   | 'team_reply_message'
   | 'team_list_messages'
   | 'team_get_message'
@@ -120,6 +121,39 @@ export interface TeamToolSkippedRecipientView {
 }
 
 export interface TeamToolSendMessageResult {
+  readonly messages: readonly CommunicationMessageView[]
+  readonly skipped: readonly TeamToolSkippedRecipientView[]
+}
+
+export interface TeamToolSendFileInputItem {
+  /** Relative path inside the sender Sandbox's writable `/outbox`. */
+  readonly fromOutbox: string
+  /** Optional relative destination path inside the recipient's inbox transfer directory. */
+  readonly as?: string
+}
+
+export interface TeamToolSendFileInput {
+  readonly teamId: string
+  readonly recipient: TeamToolRecipient
+  readonly files: readonly TeamToolSendFileInputItem[]
+  /** Optional note prepended to the recipient notification message. */
+  readonly note?: string
+  readonly kind?: 'coordination.request' | 'coordination.response' | 'coordination.notice'
+}
+
+export interface TeamToolFileTransferView {
+  readonly transferId: string
+  readonly recipientAgentId: string
+  readonly fileName: string
+  readonly fromOutbox: string
+  /** Container-visible read-only path under the recipient's `/inbox`. */
+  readonly inboxPath: string
+  readonly bytes: number
+  readonly sha256: string
+}
+
+export interface TeamToolSendFileResult {
+  readonly transfers: readonly TeamToolFileTransferView[]
   readonly messages: readonly CommunicationMessageView[]
   readonly skipped: readonly TeamToolSkippedRecipientView[]
 }

@@ -548,6 +548,35 @@ export interface SandboxInboxFileReceipt {
   readonly sha256: string
 }
 
+/**
+ * Host-mediated copy from one Sandbox's writable `/outbox` into another
+ * Sandbox's read-only `/inbox`. Used by Team file handoff so binary content
+ * never has to be chunked through text communications. The broker validates
+ * both sandboxes, source containment (including symlink resolution) and size.
+ */
+export interface SandboxOutboxFileTransferRequest {
+  readonly fromSandbox: string
+  /** Relative path inside the source Sandbox's outbox. */
+  readonly fromOutbox: string
+  /** Relative destination path inside the target Sandbox's inbox. */
+  readonly toInbox: string
+  /** Optional expected SHA-256 of the source bytes. */
+  readonly expectedSha256?: string
+}
+
+export interface SandboxOutboxFileTransferReceipt {
+  readonly fromSandbox: string
+  readonly fromOutbox: string
+  readonly toInbox: string
+  /** Container-visible target path, e.g. `/inbox/team-files/<id>/report.md`. */
+  readonly containerPath: string
+  /** Host path relative to the target Sandbox's inbox root. */
+  readonly hostRelativePath: string
+  readonly fileName: string
+  readonly bytes: number
+  readonly sha256: string
+}
+
 export interface SandboxProviderHealth {
   readonly providerId: string
   readonly ok: boolean

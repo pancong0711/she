@@ -257,7 +257,7 @@ describe('Qoder bridge', () => {
     expect(events.some(event => event.kind === 'text-delta' && event.text.includes('comm-tool-1'))).toBe(true)
   })
 
-  it('defines the six SHE Team MCP tools with host-mediated execution', async () => {
+  it('defines the SHE Team MCP tools with host-mediated execution', async () => {
     const definitions: Array<{ name: string; handler: (input: Record<string, unknown>) => Promise<unknown> }> = []
     const sdk = {
       query: () => { throw new Error('not used') },
@@ -275,11 +275,12 @@ describe('Qoder bridge', () => {
         return { messageId: 'comm-1', skipped: [] }
       },
     })
-    expect(handle.toolNames).toHaveLength(17)
+    expect(handle.toolNames).toHaveLength(18)
     expect(definitions.map(item => item.name)).toEqual([
       'team_context',
       'team_list_members',
       'team_send_message',
+      'team_send_file',
       'team_reply_message',
       'team_list_messages',
       'team_get_message',

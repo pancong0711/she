@@ -4,6 +4,7 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_context',
   'team_list_members',
   'team_send_message',
+  'team_send_file',
   'team_reply_message',
   'team_list_messages',
   'team_get_message',
@@ -77,6 +78,56 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
         replyToMessageId: { type: 'string' },
       },
       required: ['teamId', 'recipient', 'kind', 'text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_send_file',
+    description: 'Transfer files from this sandbox /outbox to a TeamGroup recipient. The broker copies bytes directly into the recipient read-only /inbox; do not base64 or chunk file content into messages.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        teamId: { type: 'string' },
+        recipient: {
+          oneOf: [
+            {
+              type: 'object',
+              properties: { kind: { const: 'agent' }, agentId: { type: 'string' } },
+              required: ['kind', 'agentId'],
+              additionalProperties: false,
+            },
+            {
+              type: 'object',
+              properties: { kind: { const: 'coordinator' } },
+              required: ['kind'],
+              additionalProperties: false,
+            },
+            {
+              type: 'object',
+              properties: { kind: { const: 'workers' } },
+              required: ['kind'],
+              additionalProperties: false,
+            },
+          ],
+        },
+        files: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 32,
+          items: {
+            type: 'object',
+            properties: {
+              fromOutbox: { type: 'string', description: 'Path relative to the sender /outbox, e.g. dist/report.pdf' },
+              as: { type: 'string', description: 'Optional relative path under the recipient inbox transfer directory' },
+            },
+            required: ['fromOutbox'],
+            additionalProperties: false,
+          },
+        },
+        kind: coordinationKind,
+        note: { type: 'string' },
+      },
+      required: ['teamId', 'recipient', 'files'],
       additionalProperties: false,
     },
   },

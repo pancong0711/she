@@ -21,6 +21,8 @@ import type {
   SandboxMessageRequest,
   SandboxModelProxyAssignmentRequest,
   SandboxModelProxyAuditEventView,
+  SandboxOutboxFileTransferReceipt,
+  SandboxOutboxFileTransferRequest,
   SandboxModelProxyConversionRequest,
   SandboxModelProxyHealthView,
   SandboxSpec,
@@ -280,6 +282,16 @@ export class SandboxBrokerClient {
     return unwrapResult(
       await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/inbox-files`, request),
       'stageInboxFile',
+    )
+  }
+
+  async transferOutboxFile(
+    name: string,
+    request: SandboxOutboxFileTransferRequest,
+  ): Promise<SandboxOutboxFileTransferReceipt> {
+    return unwrapResult(
+      await this.requestJson<unknown>('POST', `/v1/sandboxes/${encodeURIComponent(name)}/outbox-transfers`, request),
+      'transferOutboxFile',
     )
   }
 

@@ -30,6 +30,13 @@ export interface DshAgentAdapterOptions {
   readonly binaryPath?: string
   readonly promptTimeoutMs?: number
   readonly maxPromptBytes?: number
+  /**
+   * Additional absolute directories dsh may write under `workspace-write`.
+   * SHE sandboxes mount the writable handoff directory at `/outbox`; without
+   * an explicit `--add-dir` grant dsh's Landlock/bwrap file sandbox fences
+   * writes to the session workspace and rejects `/outbox` with EACCES.
+   */
+  readonly additionalWritableRoots?: readonly string[]
 }
 
 const ANSI_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/g
@@ -69,6 +76,7 @@ export class DshAgentAdapter implements AgentAdapter {
   private readonly binaryPath: string
   private readonly promptTimeoutMs: number
   private readonly maxPromptBytes: number
+  private readonly additionalWritableRoots: readonly string[]
   private readonly sessions = new Map<string, { readonly workspacePath: string; state: AgentSessionStatus['state'] }>()
 
   constructor(options: DshAgentAdapterOptions) {
@@ -76,6 +84,13 @@ export class DshAgentAdapter implements AgentAdapter {
     this.binaryPath = options.binaryPath ?? '/home/agent/.local/bin/dsh'
     this.promptTimeoutMs = options.promptTimeoutMs ?? 30 * 60_000
     this.maxPromptBytes = options.maxPromptBytes ?? 1024 * 1024
+    const roots = options.additionalWritableRoots ?? ['/outbox']
+    for (const root of roots) {
+      if (!root.startsWith('/') || root.includes('\0')) {
+        throw new Error('dsh additionalWritableRoots must be absolute paths without NUL bytes')
+      }
+    }
+    this.additionalWritableRoots = [...new Set(roots)]
   }
 
   async health(): Promise<AgentHealth> {
@@ -161,11 +176,12 @@ export class DshAgentAdapter implements AgentAdapter {
         stdin: input.text,
       })
       if (write.exitCode !== 0) throw new Error(write.stderr.trim() || `failed to stage dsh prompt: exit ${String(write.exitCode)}`)
+      const writableArgs = this.additionalWritableRoots.flatMap(root => ['--add-dir', root])
       const result = await this.exec({
         command: [
           'sh', '-lc',
-          'export HOME=/home/agent; export PATH="/home/agent/.local/bin:$PATH"; prompt_file="$1"; binary="$2"; shift 2; "$binary" --profile headless "$(cat "$prompt_file")"; code=$?; rm -f "$prompt_file"; exit $code',
-          'she-dsh', promptFile, this.binaryPath,
+          'export HOME=/home/agent; export PATH="/home/agent/.local/bin:$PATH"; prompt_file="$1"; binary="$2"; shift 2; "$binary" --profile headless "$@" "$(cat "$prompt_file")"; code=$?; rm -f "$prompt_file"; exit $code',
+          'she-dsh', promptFile, this.binaryPath, ...writableArgs,
         ],
         cwd: state.workspacePath,
         timeoutMs: this.promptTimeoutMs,

@@ -3,7 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { access, chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
 import type { SandboxProvider } from '@she/sandbox-sdk'
 import type {
   ArtifactRef,
@@ -20,6 +20,8 @@ import type {
   SandboxDiagnosticsView,
   SandboxMessageReceipt,
   SandboxMessageRequest,
+  SandboxOutboxFileTransferReceipt,
+  SandboxOutboxFileTransferRequest,
   SandboxModelProxyAgentConfigView,
   SandboxModelProxyAssignmentRequest,
   SandboxModelProxyAuditEventView,
@@ -2631,6 +2633,68 @@ export class SandboxBrokerService implements SandboxProvider {
       attachmentId,
       containerPath: `/inbox/${hostRelativePath}`,
       hostRelativePath,
+      bytes: bytes.byteLength,
+      sha256: digest,
+    }
+  }
+
+  /**
+   * Copy one regular file from one sandbox's `/outbox` into another sandbox's
+   * read-only `/inbox`. The broker is the only component allowed to touch
+   * sandbox host paths, so Team file transfer goes through this trusted
+   * control-plane call instead of requiring cross-sandbox host mounts.
+   */
+  async transferOutboxFile(
+    targetName: string,
+    request: SandboxOutboxFileTransferRequest,
+  ): Promise<SandboxOutboxFileTransferReceipt> {
+    const normalizedTarget = assertSandboxName(targetName)
+    const normalizedSource = assertSandboxName(String(request.fromSandbox ?? ''))
+    if (normalizedSource === normalizedTarget) {
+      throw new BrokerError('invalid_request', 'source and target sandbox must differ')
+    }
+    const source = this.requireRecord(normalizedSource)
+    const target = this.requireRecord(normalizedTarget)
+    const sourceRelative = assertSafeRelative(String(request.fromOutbox ?? ''), 'fromOutbox')
+    const targetRelative = assertSafeRelative(String(request.toInbox ?? ''), 'toInbox')
+    const sourceCandidate = safeJoin(source.paths.outbox, sourceRelative, 'fromOutbox')
+    const sourceReal = await realpath(sourceCandidate).catch(() => {
+      throw new BrokerError('not_found', `outbox file not found: ${sourceRelative}`)
+    })
+    relativeTo(source.paths.outbox, sourceReal)
+    const sourceInfo = await stat(sourceReal)
+    if (!sourceInfo.isFile()) throw new BrokerError('invalid_request', 'outbox source must be a regular file')
+    if (sourceInfo.size > this.maxInboxFileBytes) {
+      throw new BrokerError('too_large', `outbox file exceeds maximum size ${String(this.maxInboxFileBytes)} bytes`)
+    }
+    const bytes = await readFile(sourceReal)
+    if (bytes.byteLength > this.maxInboxFileBytes) {
+      throw new BrokerError('too_large', `outbox file exceeds maximum size ${String(this.maxInboxFileBytes)} bytes`)
+    }
+    const digest = sha256(bytes)
+    const expected = typeof request.expectedSha256 === 'string' ? request.expectedSha256.trim().toLowerCase() : ''
+    if (expected !== '' && expected !== digest) {
+      throw new BrokerError('invalid_request', 'outbox file sha256 does not match bytes')
+    }
+    const destination = safeJoin(target.paths.inbox, targetRelative, 'toInbox')
+    await mkdir(dirname(destination), { recursive: true, mode: 0o700 })
+    await writeFile(destination, bytes, { mode: 0o600 })
+    const hostRelativePath = relativeTo(target.paths.inbox, destination)
+    await this.audit.append('sandbox.outbox_file_transferred', {
+      fromSandbox: source.name,
+      toSandbox: target.name,
+      fromOutbox: sourceRelative,
+      toInbox: targetRelative,
+      bytes: bytes.byteLength,
+      sha256: digest,
+    }, this.now())
+    return {
+      fromSandbox: source.name,
+      fromOutbox: sourceRelative,
+      toInbox: targetRelative,
+      containerPath: `/inbox/${hostRelativePath}`,
+      hostRelativePath,
+      fileName: basename(destination),
       bytes: bytes.byteLength,
       sha256: digest,
     }

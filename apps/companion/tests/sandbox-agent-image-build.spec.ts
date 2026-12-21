@@ -80,8 +80,10 @@ describe('sandbox Agent image build contract', () => {
     expect(dockerfile).toContain('ENV SHE_DSH_MINIMAL_PATCH_PATH=/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
     expect(dockerfile).not.toContain('ENV SHE_DSH_PATCH_FILES=')
     expect(dockerfile).toContain('COPY acp-minimal.cordis.patch.yml /opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(dockerfile).toContain('COPY acp-outbox.cordis.patch.yml /opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     expect(runtimeWorkerSpec(input.recipe)?.extraAssets).toEqual([
       { asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' },
+      { asset: 'acp-outbox.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-outbox.cordis.patch.yml' },
     ])
     expect(dockerfile).not.toContain('sk-')
     const shell = agentImageSmokeShell(input.recipe)
@@ -89,16 +91,19 @@ describe('sandbox Agent image build contract', () => {
     expect(shell).toContain('test -x /usr/local/bin/she-dsh-acp-start')
     expect(shell).toContain('test -x /usr/local/bin/she-dsh-acp-minimal-start')
     expect(shell).toContain('test -f /opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(shell).toContain('test -f /opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     const launcher = runtimeWorkerSupportFiles(input.recipe)[0]?.content ?? ''
     expect(launcher).toContain('SHE_DSH_PROFILE:-acp')
     expect(launcher).toContain('"$SHE_DSH_PROFILE" = "acp-minimal"')
     expect(launcher).toContain('export SHE_DSH_PROFILE=acp')
     expect(launcher).toContain('SHE_DSH_DEFAULT_MODE:-minimal')
     expect(launcher).toContain('SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(launcher).toContain('SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     const minimalLauncher = runtimeWorkerSupportFiles(input.recipe)[1]?.content ?? ''
     expect(minimalLauncher).toContain('export SHE_DSH_PROFILE=acp')
     expect(minimalLauncher).toContain('SHE_DSH_DEFAULT_MODE:-minimal')
     expect(minimalLauncher).toContain('SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(minimalLauncher).toContain('SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
   })
 
   it('builds a dedicated dsh-acp-minimal worker image that always selects the minimal overlay', () => {
@@ -112,15 +117,20 @@ describe('sandbox Agent image build contract', () => {
     expect(spec).toMatchObject({
       sidecarAsset: 'dsh-acp-sidecar.mjs',
       startScriptName: 'she-dsh-acp-minimal-start',
-      extraAssets: [{ asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' }],
+      extraAssets: [
+        { asset: 'acp-minimal.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-minimal.cordis.patch.yml' },
+        { asset: 'acp-outbox.cordis.patch.yml', destination: '/opt/she/dsh-acp/acp-outbox.cordis.patch.yml' },
+      ],
     })
     expect(spec?.runtimeChecks).toEqual(expect.arrayContaining([
       'test -f /opt/she/dsh-acp/dsh-acp-sidecar.mjs',
       'test -x /usr/local/bin/she-dsh-acp-minimal-start',
       'test -f /opt/she/dsh-acp/acp-minimal.cordis.patch.yml',
+      'test -f /opt/she/dsh-acp/acp-outbox.cordis.patch.yml',
     ]))
     expect(dockerfile).toContain('COPY dsh-acp-sidecar.mjs /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(dockerfile).toContain('COPY acp-minimal.cordis.patch.yml /opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(dockerfile).toContain('COPY acp-outbox.cordis.patch.yml /opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     expect(dockerfile).toContain('COPY she-dsh-acp-minimal-start /usr/local/bin/she-dsh-acp-minimal-start')
     expect(dockerfile).toContain('ENV SHE_DSH_VERSION=0.3.0-rc.2')
     expect(dockerfile).toContain('ENV SHE_DSH_PROFILE=acp')
@@ -132,6 +142,7 @@ describe('sandbox Agent image build contract', () => {
     expect(minimalLauncher).toContain('export SHE_DSH_PROFILE=acp')
     expect(minimalLauncher).toContain('SHE_DSH_DEFAULT_MODE:-minimal')
     expect(minimalLauncher).toContain('SHE_DSH_MINIMAL_PATCH_PATH:-/opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(minimalLauncher).toContain('SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     expect(minimalLauncher).toContain('exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(agentImageInstallScript(input.recipe)).toContain('NPM_CONFIG_ENGINE_STRICT=true npm install')
   })

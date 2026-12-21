@@ -6,6 +6,7 @@ export const QODER_TEAM_TOOL_NAMES = [
   'team_context',
   'team_list_members',
   'team_send_message',
+  'team_send_file',
   'team_reply_message',
   'team_list_messages',
   'team_get_message',
@@ -92,6 +93,20 @@ export async function createQoderTeamToolServer(
       text: z.string(),
       replyToMessageId: z.string().optional(),
     }, async input => await invoke('team_send_message', input)),
+    tool('team_send_file', 'Transfer files from this sandbox /outbox to a TeamGroup recipient read-only /inbox.', {
+      teamId: z.string(),
+      recipient: z.union([
+        z.object({ kind: z.literal('agent'), agentId: z.string() }),
+        z.object({ kind: z.literal('coordinator') }),
+        z.object({ kind: z.literal('workers') }),
+      ]),
+      files: z.array(z.object({
+        fromOutbox: z.string(),
+        as: z.string().optional(),
+      })).min(1).max(32),
+      kind: z.enum(['coordination.request', 'coordination.response', 'coordination.notice']).optional(),
+      note: z.string().optional(),
+    }, async input => await invoke('team_send_file', input)),
     tool('team_reply_message', 'Reply to a TeamGroup coordination message addressed to this agent.', {
       messageId: z.string(),
       text: z.string(),

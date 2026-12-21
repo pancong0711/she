@@ -1354,6 +1354,77 @@ describe('sandbox broker service', () => {
     })).rejects.toMatchObject({ code: 'forbidden' })
   })
 
+  it('copies files from one sandbox outbox into another sandbox inbox through a trusted transfer', async () => {
+    const { dir, service } = await harness()
+    await service.create(sandboxSpec('sbx-0001'))
+    await service.create(sandboxSpec('sbx-0002'))
+    const bytes = Buffer.from('team handoff bytes', 'utf8')
+    await writeFile(join(dir, 'sandboxes', 'sbx-0001', 'outbox', 'report.bin'), bytes)
+
+    const receipt = await service.transferOutboxFile('sbx-0002', {
+      fromSandbox: 'sbx-0001',
+      fromOutbox: 'report.bin',
+      toInbox: 'team-files/transfer-1/report.bin',
+      expectedSha256: createHash('sha256').update(bytes).digest('hex'),
+    })
+    expect(receipt).toMatchObject({
+      fromSandbox: 'sbx-0001',
+      fromOutbox: 'report.bin',
+      toInbox: 'team-files/transfer-1/report.bin',
+      containerPath: '/inbox/team-files/transfer-1/report.bin',
+      hostRelativePath: 'team-files/transfer-1/report.bin',
+      fileName: 'report.bin',
+      bytes: bytes.byteLength,
+    })
+    expect(await readFile(join(dir, 'sandboxes', 'sbx-0002', 'inbox', 'team-files', 'transfer-1', 'report.bin'))).toEqual(bytes)
+
+    await expect(service.transferOutboxFile('sbx-0002', {
+      fromSandbox: 'sbx-0001',
+      fromOutbox: 'report.bin',
+      toInbox: 'team-files/transfer-2/report.bin',
+      expectedSha256: '0'.repeat(64),
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(service.transferOutboxFile('sbx-0002', {
+      fromSandbox: 'sbx-0001',
+      fromOutbox: '../escape.txt',
+      toInbox: 'team-files/transfer-3/escape.txt',
+    })).rejects.toMatchObject({ code: 'path_escape' })
+    await expect(service.transferOutboxFile('sbx-0002', {
+      fromSandbox: 'sbx-0001',
+      fromOutbox: 'report.bin',
+      toInbox: '../escape.txt',
+    })).rejects.toMatchObject({ code: 'path_escape' })
+
+    await writeFile(join(dir, 'outside-outbox.txt'), 'outside', 'utf8')
+    await symlink(join(dir, 'outside-outbox.txt'), join(dir, 'sandboxes', 'sbx-0001', 'outbox', 'link.txt'))
+    await expect(service.transferOutboxFile('sbx-0002', {
+      fromSandbox: 'sbx-0001',
+      fromOutbox: 'link.txt',
+      toInbox: 'team-files/transfer-4/link.txt',
+    })).rejects.toMatchObject({ code: 'path_escape' })
+  })
+
+  it('exposes outbox transfers through the broker Unix-socket client', async () => {
+    const { dir, service } = await harness()
+    await service.create(sandboxSpec('sbx-source'))
+    await service.create(sandboxSpec('sbx-target'))
+    await writeFile(join(dir, 'sandboxes', 'sbx-source', 'outbox', 'bundle.tgz'), Buffer.from([0, 1, 2, 255]))
+    const socketPath = join(dir, 'outbox-transfer.sock')
+    const server = new BrokerServer({ socketPath, service, brokerVersion: '0.1.0' })
+    await server.start()
+    cleanup.push(async () => server.close())
+    const client = new SandboxBrokerClient({ socketPath })
+    const receipt = await client.transferOutboxFile('sbx-target', {
+      fromSandbox: 'sbx-source',
+      fromOutbox: 'bundle.tgz',
+      toInbox: 'team-files/transfer-1/bundle.tgz',
+    })
+    expect(receipt.containerPath).toBe('/inbox/team-files/transfer-1/bundle.tgz')
+    expect(receipt.bytes).toBe(4)
+    expect(await readFile(join(dir, 'sandboxes', 'sbx-target', 'inbox', 'team-files', 'transfer-1', 'bundle.tgz')))
+      .toEqual(Buffer.from([0, 1, 2, 255]))
+  })
+
   it('sizes the inbox-files JSON body budget for base64 expansion', () => {
     expect(inboxFileRequestBodyLimit(10 * 1024 * 1024)).toBe(20 * 1024 * 1024)
     expect(inboxFileRequestBodyLimit(64 * 1024 * 1024)).toBeGreaterThan(Math.ceil((64 * 1024 * 1024) / 3) * 4)

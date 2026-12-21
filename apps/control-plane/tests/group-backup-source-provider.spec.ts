@@ -77,6 +77,33 @@ describe('ControlPlaneGroupBackupSourceProvider', () => {
     expect(resolved.sources.some(source => source.rootPath === otherPath)).toBe(false)
   })
 
+  it('matches team-managed agents by sandboxName when SandboxView.agentId stores the recipe id', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-group-source-team-managed-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const leaderSandboxRoot = join(root, 'sandboxes', 'sbx-team-leader', 'scratch')
+    await mkdir(leaderSandboxRoot, { recursive: true })
+    const leaderAgentId = 'sandbox:sbx-team-leader:dsh'
+    const provider = new ControlPlaneGroupBackupSourceProvider({
+      listMembers: async () => [{ groupId: 'team-a', agentId: leaderAgentId, enabled: true, addedBy: 'u', addedAt: 1 }] as AgentGroupMember[],
+      listTasks: async () => [],
+      getAgent: async agentId => agentId === leaderAgentId ? agent(leaderAgentId, 'secretary', 'sbx-team-leader') : undefined,
+      resolveCoordinator: async () => leaderAgentId,
+      listSandboxes: async () => [sandbox('sbx-team-leader', 'dsh-acp-minimal', join(root, 'missing-mounted-workspace'))],
+      sandboxRoot: join(root, 'sandboxes'),
+      hostWorkspacePath: join(root, 'host'),
+    })
+    const resolved = await provider.resolve('team-a')
+    expect(resolved.leaderAgentId).toBe(leaderAgentId)
+    expect(resolved.sources).toEqual([
+      expect.objectContaining({
+        id: 'leader:sbx-team-leader',
+        kind: 'leader-sandbox-workspace',
+        agentId: leaderAgentId,
+        sandboxName: 'sbx-team-leader',
+      }),
+    ])
+  })
+
   it('includes host agent workspace and missing sandbox scratch fallback', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-group-source-host-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))

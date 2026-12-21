@@ -1,0 +1,17 @@
+# SHE ACP outbox overlay for `dsh --profile acp` / custom ACP profiles.
+#
+# dsh-base pins its file sandbox to workspace-write rooted at the session
+# working directory. SHE bind-mounts /outbox read-write into every sandbox so
+# agents can hand files to teammates through broker-mediated inbox transfer.
+# The dsh sandbox-policy row must therefore list /outbox as an additional
+# writable root; otherwise DSH's Landlock/bwrap runner rejects writes there
+# with EACCES even though the Docker bind mount is read-write.
+#
+# Replacing `config` requires keeping the base mode and workspace root, as dsh
+# patch rows replace the complete config object.
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+    workspaceRoot: !!js process.cwd()
+    additionalWritableRoots:
+      - /outbox

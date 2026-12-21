@@ -33,6 +33,7 @@ describe('standalone runtime-worker build helper', () => {
     const launcher = await readFile(join(dir, 'she-dsh-acp-start'), 'utf8')
     const minimalLauncher = await readFile(join(dir, 'she-dsh-acp-minimal-start'), 'utf8')
     const overlay = await readFile(join(dir, 'acp-minimal.cordis.patch.yml'), 'utf8')
+    const outboxOverlay = await readFile(join(dir, 'acp-outbox.cordis.patch.yml'), 'utf8')
     const expected = agentImageDockerfile(validateAgentImageBuildInput({
       agentId: 'dsh-acp', version: '0.3.0-rc.2', baseImage: 'node:24-bookworm',
     }).recipe, 'node:24-bookworm')
@@ -40,8 +41,11 @@ describe('standalone runtime-worker build helper', () => {
     expect(launcher).toContain('exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(minimalLauncher).toContain('export SHE_DSH_PROFILE=acp')
     expect(minimalLauncher).toContain('acp-minimal.cordis.patch.yml')
+    expect(minimalLauncher).toContain('SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     expect(minimalLauncher).toContain('exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(overlay).toContain('SHE acp-minimal overlay')
+    expect(outboxOverlay).toContain('additionalWritableRoots')
+    expect(outboxOverlay).toContain('/outbox')
     expect(dockerfile).toContain('ENV SHE_DSH_MAX_CONCURRENT_PROMPTS=2')
     expect(dockerfile).not.toContain('/opt/she/dsh/dsh-sidecar.mjs')
   })
@@ -51,12 +55,16 @@ describe('standalone runtime-worker build helper', () => {
     const dockerfile = await readFile(join(dir, 'Dockerfile'), 'utf8')
     const launcher = await readFile(join(dir, 'she-dsh-acp-minimal-start'), 'utf8')
     const overlay = await readFile(join(dir, 'acp-minimal.cordis.patch.yml'), 'utf8')
+    const outboxOverlay = await readFile(join(dir, 'acp-outbox.cordis.patch.yml'), 'utf8')
     expect(dockerfile).toContain('COPY dsh-acp-sidecar.mjs /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
     expect(dockerfile).toContain('COPY she-dsh-acp-minimal-start /usr/local/bin/she-dsh-acp-minimal-start')
     expect(dockerfile).toContain('COPY acp-minimal.cordis.patch.yml /opt/she/dsh-acp/acp-minimal.cordis.patch.yml')
+    expect(dockerfile).toContain('COPY acp-outbox.cordis.patch.yml /opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     expect(dockerfile).toContain('ENV SHE_DSH_VERSION=0.3.0-rc.2')
     expect(launcher).toContain('exec node /opt/she/dsh-acp/dsh-acp-sidecar.mjs')
+    expect(launcher).toContain('SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     expect(overlay).toContain('SHE acp-minimal overlay')
+    expect(outboxOverlay).toContain('/outbox')
   })
 
   it('uses the canonical Qwen Code 0 paths and launcher from Companion recipes', async () => {

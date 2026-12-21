@@ -1913,6 +1913,7 @@ async function main(): Promise<void> {
   }) => Promise<import('@she/protocol').AnyApprovalView>) | undefined
   const teamToolService = new TeamToolService({
     teamLock: teamMutationLock,
+    broker: brokerClient,
     teamLeadGrants: teamLeadGrantService,
     clock,
     ids,

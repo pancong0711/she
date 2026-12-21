@@ -18,4 +18,9 @@ cd "$ROOT"
 OVERLAY_OUT="$(dirname "$OUT")/acp-minimal.cordis.patch.yml"
 cp "$ROOT/packages/adapters/agent-dsh/dsh-profile/acp-minimal.cordis.patch.yml" "$OVERLAY_OUT"
 
+# The outbox writable-root overlay applies to standard and minimal ACP sessions
+# alike, so every dsh worker image ships it next to the sidecar.
+OUTBOX_OVERLAY_OUT="$(dirname "$OUT")/acp-outbox.cordis.patch.yml"
+cp "$ROOT/packages/adapters/agent-dsh/dsh-profile/acp-outbox.cordis.patch.yml" "$OUTBOX_OVERLAY_OUT"
+
 printf '%s\n' "$OUT"

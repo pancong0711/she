@@ -38,5 +38,24 @@ describe('dsh adapter', () => {
     expect(requests.some(request => request.stdin === 'run tests')).toBe(true)
     const headless = requests.find(request => request.command.some(value => value.includes('--profile headless')))
     expect(headless?.command.join(' ')).toContain('--profile headless')
+    expect(headless?.command).toEqual(expect.arrayContaining(['--add-dir', '/outbox']))
+  })
+
+  it('forwards explicit additional writable roots to dsh headless --add-dir', async () => {
+    const requests: Parameters<ConstructorParameters<typeof DshAgentAdapter>[0]['exec']>[0][] = []
+    const adapter = new DshAgentAdapter({
+      additionalWritableRoots: ['/outbox', '/shared', '/outbox'],
+      exec: async request => {
+        requests.push(request)
+        if (request.command.some(value => value.includes('cat >'))) return result()
+        if (request.command[2] === 'rm -f "$1"') return result()
+        return result({ stdout: 'ok' })
+      },
+    })
+    const session = await adapter.createSession({ adapterId: 'dsh', sessionKey: 'topic-2', workspace: { key: 'workspace', path: '/workspace' } })
+    for await (const _event of adapter.prompt({ promptId: 'p2', sessionId: session.sessionId, text: 'run' })) { /* drain */ }
+    const headless = requests.find(request => request.command.some(value => value.includes('--profile headless')))
+    expect(headless?.command).toEqual(expect.arrayContaining(['--add-dir', '/outbox', '--add-dir', '/shared']))
+    expect(headless?.command.filter(value => value === '--add-dir')).toHaveLength(2)
   })
 })

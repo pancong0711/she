@@ -6,6 +6,8 @@ import { dshAcpArgs } from '../src/index.js'
 
 const overlayPath = fileURLToPath(new URL('../dsh-profile/acp-minimal.cordis.patch.yml', import.meta.url))
 const overlayText = readFileSync(overlayPath, 'utf8')
+const outboxOverlayPath = fileURLToPath(new URL('../dsh-profile/acp-outbox.cordis.patch.yml', import.meta.url))
+const outboxOverlayText = readFileSync(outboxOverlayPath, 'utf8')
 
 /**
  * The overlay must stay a valid dsh patch list and keep its contract with the
@@ -69,6 +71,20 @@ describe('acp-minimal dsh overlay', () => {
       if (entry.insert !== undefined || entry.disabled === undefined) continue
       expect(typeof entry.disabled, `disable for ${String(entry.id)} must be a literal boolean`).toBe('boolean')
     }
+  })
+})
+
+describe('acp-outbox dsh overlay', () => {
+  const document = parseDocument(outboxOverlayText)
+  const entries = document.contents.toJSON() as Record<string, unknown>[]
+
+  it('grants /outbox as an additional workspace-write root while preserving defaults', () => {
+    expect(document.errors).toEqual([])
+    const policy = entries.find(entry => entry.id === 'sandbox-policy') as Record<string, any>
+    expect(policy).toBeDefined()
+    expect(policy.config.additionalWritableRoots).toEqual(['/outbox'])
+    expect(policy.config.mode).toContain('workspace-write')
+    expect(policy.config.workspaceRoot).toContain('process.cwd()')
   })
 })
 

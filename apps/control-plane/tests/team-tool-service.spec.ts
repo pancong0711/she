@@ -18,7 +18,7 @@ import {
   TopicManagementService,
   approvalRecordToView,
 } from '@she/control'
-import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, TeamToolActorContext } from '@she/protocol'
+import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, SandboxOutboxFileTransferRequest, TeamToolActorContext } from '@she/protocol'
 import { PERMISSION_APPROVAL_FIXTURE } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
 import { FederationService } from '../src/federation-service.js'
@@ -170,6 +170,22 @@ async function setup(
     ids,
     clock: { now: () => now },
   })
+  const fileTransfers: Array<{ readonly targetSandbox: string; readonly request: SandboxOutboxFileTransferRequest }> = []
+  const broker = {
+    async transferOutboxFile(targetSandbox: string, request: SandboxOutboxFileTransferRequest) {
+      fileTransfers.push({ targetSandbox, request })
+      return {
+        fromSandbox: request.fromSandbox,
+        fromOutbox: request.fromOutbox,
+        toInbox: request.toInbox,
+        containerPath: `/inbox/${request.toInbox}`,
+        hostRelativePath: request.toInbox,
+        fileName: request.toInbox.split('/').pop() ?? request.toInbox,
+        bytes: 42,
+        sha256: 'a'.repeat(64),
+      }
+    },
+  }
   const approvals = new ApprovalService({
     kernel: new ApprovalKernel({ clock: () => now, store: new InMemoryApprovalStore() }),
   })
@@ -209,10 +225,11 @@ async function setup(
     ...(limits === undefined ? {} : { limits }),
     ...(groupBackup === undefined ? {} : { groupBackup }),
     ...(aliases === undefined ? {} : { agentAliasMap: async () => aliases }),
+    broker,
   })
   return {
     service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics,
-    teamLeadGrantService, approvals, approvalGrants,
+    teamLeadGrantService, approvals, approvalGrants, fileTransfers,
     repliedPermission: () => repliedPermission,
     advance: (ms: number) => { now += ms },
   }
@@ -364,6 +381,71 @@ describe('TeamToolService', () => {
     expect(inbox.messages.map(message => message.id)).toContain(messageId)
     const detail = await service.execute('team_get_message', actor(workerB.id, 'tool-private-detail'), { messageId }) as { teamId: string; id: string }
     expect(detail).toMatchObject({ id: messageId, teamId: 'team-alpha' })
+  })
+
+  it('transfers outbox files through the broker into a team recipient inbox', async () => {
+    const { service, communications, fileTransfers } = await setup()
+    const result = await service.execute('team_send_file', actor(workerB.id, 'tool-send-file'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'coordinator' },
+      files: [
+        { fromOutbox: 'src/app.ts' },
+        { fromOutbox: 'templates/report.bin', as: 'templates/report.bin' },
+      ],
+      note: 'delivery ready',
+    }) as {
+      transfers: readonly { recipientAgentId: string; inboxPath: string; fileName: string; bytes: number; sha256: string }[]
+      messages: readonly { id: string }[]
+      skipped: readonly unknown[]
+    }
+
+    expect(fileTransfers).toHaveLength(2)
+    expect(fileTransfers[0]).toEqual({
+      targetSandbox: 'sbx-secretary-a',
+      request: {
+        fromSandbox: 'sbx-worker-b',
+        fromOutbox: 'src/app.ts',
+        toInbox: expect.stringMatching(/^team-files\/[^/]+\/src\/app\.ts$/),
+      },
+    })
+    expect(fileTransfers[1]?.request.fromOutbox).toBe('templates/report.bin')
+    expect(result.transfers).toHaveLength(2)
+    expect(result.transfers[0]).toMatchObject({
+      recipientAgentId: secretary.id,
+      fileName: 'app.ts',
+      bytes: 42,
+      sha256: 'a'.repeat(64),
+    })
+    expect(result.transfers[0]?.inboxPath).toMatch(/^\/inbox\/team-files\/[^/]+\/src\/app\.ts$/)
+    expect(result.messages).toHaveLength(1)
+    const message = await communications.get(result.messages[0]!.id)
+    expect(message?.payload).toMatchObject({ type: 'text' })
+    if (message?.payload.type === 'text') {
+      expect(message.payload.text).toContain('delivery ready')
+      expect(message.payload.text).toContain('/inbox/team-files/')
+      expect(message.payload.text).toContain('src/app.ts')
+      expect(message.payload.text).toContain('templates/report.bin')
+    }
+  })
+
+  it('rejects worker-to-worker and escaped team_send_file requests', async () => {
+    const { service, fileTransfers } = await setup()
+    await expect(service.execute('team_send_file', actor(workerB.id, 'tool-file-worker'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerA.id },
+      files: [{ fromOutbox: 'result.txt' }],
+    })).rejects.toThrow('worker can only message the current Coordinator')
+    await expect(service.execute('team_send_file', actor(workerB.id, 'tool-file-escape'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'coordinator' },
+      files: [{ fromOutbox: '../outside.txt' }],
+    })).rejects.toThrow('unsafe path segment')
+    await expect(service.execute('team_send_file', actor(workerB.id, 'tool-file-absolute'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'coordinator' },
+      files: [{ fromOutbox: '/etc/passwd' }],
+    })).rejects.toThrow('must be a relative path')
+    expect(fileTransfers).toHaveLength(0)
   })
 
   it('enforces text, fanout and per-minute message limits', async () => {

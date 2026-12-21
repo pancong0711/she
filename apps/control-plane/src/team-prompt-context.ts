@@ -70,6 +70,7 @@ export async function buildTaskTeamPromptContext(
     }
   }
   lines.push('', 'Use this context when asked who you are or who the current Coordinator is. Team messaging, delegation and approvals still require the available team_* MCP tools and their normal permissions.')
+  lines.push('File handoff: write files under /outbox, then call team_send_file with paths relative to /outbox. The broker copies the bytes directly into the recipient read-only /inbox; do not base64-encode or chunk file content through team_send_message.')
   if (input.taskId !== undefined && input.taskId !== '') lines.push(`Current task: ${input.taskId}`)
   lines.push('[/SHE host Team context]')
   return lines.join('\n')
