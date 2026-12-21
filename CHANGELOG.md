@@ -1,3 +1,35 @@
+## 0.8.57-dev.1 (2026-12-21)
+
+**Team MCP 工具按角色加载，User Connector 支持独立 Session 管理**
+
+### Added
+
+- 新增 `GET`-side 角色工具面：宿主按 Agent 当前启用的 Team 成员关系与实时 Coordinator 身份计算 Team MCP 工具面，Worker 暴露 10 个工具，Coordinator 暴露全部 21 个，无团队 Agent 仅保留 `task_publish_artifact`。
+- Runtime 协议与会话创建/恢复链路支持 `allowedTeamTools`：TaskRunner 与 mailbox delivery 每轮将最新工具面注入 runtime session；ACP sidecar 将工具面绑定到会话 token，`tools/list` 按 token 过滤，调用被过滤工具返回明确引导错误，宿主侧 `TeamToolService` 权限校验保持不变。
+- 新增 `GatewaySessionCommandService`，将 `/session`、`/session new`、`/session use`、`/session resume` 从 `main.ts` 抽离并统一处理 principal-scoped User Connector 会话。
+- 新增 `agent_session.command` 审计事件，记录 action、Session、Topic、Agent、connector、principal、accessKind 与 scoped conversationKey。
+
+### Changed
+
+- User Connector 会话命令使用 principal-scoped `conversationKey` 查找 Topic，并将当前会话写入 `TopicAgentSessionPreference`，不再写入共享的 `ConversationRoute`；Owner 路径保持原 `ConversationRoute` 行为。
+- `/session` 列表对 User Connector 使用首选会话标记；`/session use`、`/session resume` 校验目标 session 的 Topic 与 Agent 归属，防止跨用户枚举 Session。
+- Team 工具名清单统一到 `@she/protocol` 的 `SHE_TEAM_TOOL_NAMES`，Qoder 清单与标准 21 个工具一致，并补齐 `team_list_pending_approvals`、`team_decide_permission`。
+- 新建 AgentSession 初始状态改为 `idle`；未物化 runtime session 的遗留 `starting` 会话可恢复/关闭，Coordinator 切换只将 `busy` 会话视为活跃。
+- 命令提示中的 “Secretary Agent” 角色措辞改为中性 “Agent”。
+
+### Fixed
+
+- 修复 User Connector 绑定 Direct Worker Agent 时 `/session new` 等命令因使用原始 `conversation.id` 查找 Topic 而必然失败的问题。
+- 修复 `starting` 状态的未使用 Session 无法 `/session resume`、无法关闭并阻塞 Coordinator 切换的问题。
+- 修复 Team 工具对不同角色全量暴露导致的额外 schema Token 与误调用问题。
+
+### Compatibility
+
+- 不修改 SQLite schema、gateway.v1 既有必填字段、model-proxy capability/token 持久化格式或 feishu4dsh connector `0.29.0` pin；
+- 新增协议字段均为可选：未传 `allowedTeamTools` 时保持全量 Team 工具面，兼容新旧宿主/sidecar 混用；
+- 旧 worker 镜像不会自动获得按角色过滤能力，需重建对应 sandbox/worker 镜像后生效；
+- 本版同时更新 companion `0.8.57-dev.1` 与 core `0.4.54-dev.1`。
+
 ## 0.8.56-dev.1 (2026-12-21)
 
 **修复非 ASCII artifact 文件名下载误报，并完善 ACP 权限请求事件**
