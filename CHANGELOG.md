@@ -1,3 +1,45 @@
+## 0.8.51-dev.1 (2026-12-21)
+
+**完成入站附件发布收口、Core 重启存活修复与 Codex BYOK 模型目录修复**
+
+### Added
+
+- 发布 SHE public packages `v0.1.5-packages.1`：
+  - `@she/client 0.1.5` 提供 `uploadAttachment()`（`POST /v1/attachments`）及 Broker inbox staging 等最新管理 API；
+  - `@she/protocol 0.1.3` 重新打包，包含 `AgentInstanceView.alias`、附件上传结果与最新备份/模型目录契约；
+  - `@she/gateway-sdk 0.1.3` 支持普通 `message` 事件（含附件）转发与事件泵游标持久化；
+  - 三个 tarball 的 SHA-256 已写入发布文档，connector `0.29.0` 与 companion pin 使用同一 immutable 资产。
+- companion 新增 feishu4dsh connector `0.29.0` immutable pin（connector + `@she/client 0.1.5` + `@she/protocol 0.1.3`）；
+  connector 0.29.0 支持飞书/钉钉入站文件与图片下载、限额校验、上传 SHE 和 DSH inbox 落盘。
+- Agent registry / PWA Agent 列表展示 owner 管理的短别名；`/agent alias` 列表仅显示当前 connector 可见 TeamGroup 成员，
+  防止未加入 TeamGroup 的 Agent 别名泄漏。
+
+### Fixed
+
+- 修复 App Shell 更新重启 companion 导致 Core 停止的问题：
+  - Core stdout/stderr 改写入持久日志文件（默认 `$SHE_STATE_HOME/core/core.log`，可用 `SHE_CORE_LOG_FILE` 覆盖）；
+  - POSIX 下 Core 以独立进程组启动，companion 退出不再关闭 Core 管道；
+  - companion 启动时若已安装 Core 但 control/broker 不可达，会自动拉起 Core 并等待健康检查，再恢复 companion-managed connector；
+  - Core 更新健康检查失败回滚前，把持久日志尾部追加到 update job 诊断。
+- 修复入站附件在 SHE 内的投递断点：
+  - `@she/gateway-sdk` bridge 不再把普通 `message` 判为 unsupported，可将带 `attachments` 的事件透传到 `SheClient.message()`；
+  - `/submit` 命令的附件引用不再在 fallback TaskService 路径丢失；
+  - broker 为 `/v1/sandboxes/:name/inbox-files` 单独计算足以容纳 base64 膨胀的请求体预算，并与 `SHE_ATTACHMENT_MAX_BYTES`（默认 10 MiB、上限 64 MiB）对齐；
+  - 新增 connector scoped token 上传附件 + 引用到 `/v1/messages` 的回归测试。
+- 修复 Codex ACP 在 OpenCode Zen BYOK 等托管 Route 下模型不可用的问题：
+  - Codex bridge 在 `health` / `listModels` / `createSession` / `resumeSession` / `prompt` 前检测
+    `config.toml` 与 `she-model-catalog.json` 内容指纹，变化且无活跃 prompt 时自动重启以重读模型目录；
+  - ACP 模型选择增加原始 choice value 精确匹配兜底；
+  - Model Access 的 OpenCode Zen 预设补充 `openai-responses`，Codex 可直接创建 Responses BYOK Route；
+  - host model-proxy 转发测试确认真实上游 URL 与 API Key 只保留在宿主，sandbox 只拿到代理 endpoint 与占位 key。
+
+### Compatibility
+
+- 不修改 SQLite schema、gateway.v1 既有必填字段或 model-proxy capability 持久化格式；
+- `@she/protocol` 版本仍为 `0.1.3`，但本 release tarball 为新构建，必须按 `v0.1.5-packages.1` SHA-256 校验；
+- 本版同时更新 companion `0.8.51-dev.1` 与 core `0.4.48-dev.1`；
+- 钉钉入站附件的真实租户回调字段形状、机器人文件下载权限/下载域名与飞书/钉钉真机 `/inbox/attachments/` 验收仍待在具备真实租户凭据的环境完成。
+
 ## 0.8.50-dev.1 (2026-12-21)
 
 **修复 MCode 纯文本 content 兼容问题，并统一托管 Sandbox 模型目录**

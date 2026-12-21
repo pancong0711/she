@@ -259,13 +259,13 @@ Team Coordinator 的成员上下文与 `team_list_members` 会只读展示同组
 
 交互选择说明：
 
-- 飞书 connector 0.27.3 声明 `card.outbound`；SHE 优先使用卡片按钮完成两阶段选择（先选 Agent，再选模型）。
+- 飞书 connector 0.29.0 声明 `card.outbound`；SHE 优先使用卡片按钮完成两阶段选择（先选 Agent，再选模型）。
   这样不依赖 connector 0.27.x 的 `FormRenderIntent` 渲染路径：该路径把 `div` 直接放进卡片 JSON 1.0 的 `form` 容器，
   而飞书表单容器不允许直接内嵌 `div`，客户端会渲染为“该消息不支持预览”的占位；
 - 仍只有 `form.outbound` 的通道继续走原两阶段表单；`card.outbound` 与 `form.outbound` 都没有时返回文本降级指引；
 - SHE 以短期 pending token 绑定 Connector、owner actor 和交互步骤，卡片翻页/返回不会重复消费 token，只有最终选定模型才消费并执行 owner/Team 成员权限校验；
 - `/model` 状态卡片在支持卡片或表单的通道上会附带“选择 Team Agent 模型”按钮，价值与 `/model select` 相同；按钮同时携带一次性 `interactionId` 与 `value` token，connector 回传任一字段都能打开选择器；
-- 钉钉 connector 0.27.3 是纯文本适配，不声明 `card.outbound`/`form.outbound`，因此 `/model select` 会返回文本降级指引；
+- 钉钉 connector 0.29.0 仍是纯文本交互适配，不声明 `card.outbound`/`form.outbound`，因此 `/model select` 会返回文本降级指引；
   若要在钉钉里也使用交互按钮或卡片，需要 `feishu4dsh` 侧增加钉钉交互卡片渲染与回调，再发布新的已验证 connector 版本。
 - 交互 token 保存在当前 control-plane 进程内存中，TTL 10 分钟并限制最多 512 个挂起交互；Core 重启、多 control-plane 或超时后旧卡片会提示重新发送 `/model select`；
 - `/model select` 设置的是目标 Agent 的默认模型，对新 session 生效，不会热切换当前已存在 session；
