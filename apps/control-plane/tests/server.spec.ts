@@ -21,7 +21,7 @@ import {
   type SubmitTaskRequest,
   type UpdateTopicRequest,
 } from '@she/protocol'
-import { AttachmentStore, ControlPlaneServer, mapDomainEventToGateway, type TopicQueryHandlers } from '@she/control-plane'
+import { AttachmentStore, ControlPlaneServer, attachmentConnectorScope, mapDomainEventToGateway, type TopicQueryHandlers } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
 
@@ -71,7 +71,11 @@ async function harness(options: {
       expect(input.requestId).toBe(command.requestId)
       return GATEWAY_V1_FIXTURES.commandResult
     },
-    async message(input: GatewayMessageEvent) {
+    async message(input: GatewayMessageEvent, auth?: Parameters<typeof attachmentConnectorScope>[0]) {
+      if (input.attachments !== undefined && input.attachments.length > 0) {
+        const scope = attachmentConnectorScope(auth)
+        await attachmentStore.resolveRefs(input.attachments, scope === undefined ? {} : { connectorId: scope })
+      }
       return { accepted: true, requestId: input.requestId, taskId: 'task-message-1', topicId: 'topic-message-1' }
     },
     async interaction(input: GatewayInteractionResponse) {
@@ -944,6 +948,29 @@ describe('control-plane gateway.v1 server', () => {
     expect(accepted).toMatchObject({ accepted: true, requestId: 'req-attachment-only' })
   })
 
+  it('lets an owner-authenticated message reference its upload when connectorId is set', async () => {
+    // Tokenless installs and legacy connectors authenticate as owner while
+    // still sending connectorId for routing. Attachment ownership must come
+    // from the authenticated principal, not that client-supplied field.
+    const { client, attachmentStore } = await harness()
+    const attachment = await client.uploadAttachment({
+      fileName: 'project.zip',
+      mediaType: 'application/zip',
+      bytes: Buffer.from('zip-bytes', 'utf8'),
+    })
+    expect((await attachmentStore.get(attachment.id))?.connectorId).toBeUndefined()
+    const accepted = await client.message({
+      kind: 'message',
+      requestId: 'req-owner-connector-attachment',
+      connectorId: 'feishu-owner',
+      actor: { id: 'ou_owner', kind: 'user' },
+      conversation: { id: 'oc_chat', kind: 'dm' },
+      text: '<file key="file_v3_zip" name="project.zip"/>',
+      attachments: [attachment],
+    })
+    expect(accepted).toMatchObject({ accepted: true, requestId: 'req-owner-connector-attachment' })
+  })
+
   it('allows connector tokens to upload attachments and reference them on a message', async () => {
     const connectorToken = 'connector-attachment-token'
     const { socketPath, attachmentStore } = await harness({
@@ -976,6 +1003,48 @@ describe('control-plane gateway.v1 server', () => {
       attachments: [attachment],
     })
     expect(accepted).toMatchObject({ accepted: true, requestId: 'req-connector-attachment' })
+
+    const otherToken = 'other-connector-token'
+    const other = await harness({
+      scopedTokens: [{
+        connectorId: 'feishu-connector',
+        tokenHash: createHash('sha256').update(connectorToken).digest('hex'),
+      }, {
+        connectorId: 'feishu-other',
+        tokenHash: createHash('sha256').update(otherToken).digest('hex'),
+      }],
+    })
+    const otherClient = new SheClient({ socketPath: other.socketPath, token: otherToken, timeoutMs: 1_000 })
+    const foreign = await otherClient.uploadAttachment({
+      fileName: 'foreign.zip',
+      mediaType: 'application/zip',
+      bytes: Buffer.from('foreign-bytes', 'utf8'),
+    })
+    const owner = new SheClient({ socketPath: other.socketPath, token: 'test-token', timeoutMs: 1_000 })
+    const connectorClient = new SheClient({ socketPath: other.socketPath, token: connectorToken, timeoutMs: 1_000 })
+    const shared = await owner.uploadAttachment({
+      fileName: 'owner.zip',
+      mediaType: 'application/zip',
+      bytes: Buffer.from('owner-bytes', 'utf8'),
+    })
+    await expect(connectorClient.message({
+      kind: 'message',
+      requestId: 'req-cross-connector-attachment',
+      connectorId: 'feishu-connector',
+      actor: { id: 'ou_owner', kind: 'user' },
+      conversation: { id: 'oc_chat', kind: 'dm' },
+      text: '<file key="file_v3_zip" name="foreign.zip"/>',
+      attachments: [foreign],
+    })).rejects.toMatchObject({ code: 'forbidden', message: expect.stringContaining('does not belong to this connector') })
+    await expect(connectorClient.message({
+      kind: 'message',
+      requestId: 'req-owner-unowned-attachment',
+      connectorId: 'feishu-connector',
+      actor: { id: 'ou_owner', kind: 'user' },
+      conversation: { id: 'oc_chat', kind: 'dm' },
+      text: '<file key="file_v3_zip" name="owner.zip"/>',
+      attachments: [shared],
+    })).rejects.toMatchObject({ code: 'forbidden', message: expect.stringContaining('does not belong to this connector') })
   })
 
   it('lists and downloads persisted task report artifacts', async () => {

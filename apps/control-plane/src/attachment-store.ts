@@ -7,6 +7,22 @@ import type { AttachmentRef } from '@she/protocol'
 
 export type AttachmentStoreErrorCode = 'invalid_request' | 'not_found' | 'forbidden' | 'conflict'
 
+/**
+ * Resolve the connector ownership boundary from an authenticated principal.
+ *
+ * Owner-authenticated requests (including tokenless local installs) may act
+ * for any connector, so they must not be constrained by a client-supplied
+ * `connectorId`. Only a connector-scoped bearer token creates an ownership
+ * boundary for attachment references.
+ */
+export function attachmentConnectorScope(
+  auth: { readonly kind: 'owner' | 'connector'; readonly connectorId?: string } | undefined,
+): string | undefined {
+  if (auth?.kind !== 'connector') return undefined
+  const connectorId = auth.connectorId?.trim()
+  return connectorId === undefined || connectorId === '' ? undefined : connectorId
+}
+
 export class AttachmentStoreError extends Error {
   constructor(readonly code: AttachmentStoreErrorCode, message: string) {
     super(message)

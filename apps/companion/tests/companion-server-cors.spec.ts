@@ -156,22 +156,49 @@ describe('companion cross-origin API', () => {
     const configRoot = join(sheHome, 'config')
     const envRoot = join(xdgConfig, 'feishu4dsh')
     const envFile = join(envRoot, '20261216-feishu-owner.env')
+    const inheritedEnvFile = join(envRoot, '20261216-feishu-owner-2.env')
+    const copiedTokenEnvFile = join(envRoot, '20261216-feishu-owner-3.env')
     const controlTokenFile = join(configRoot, 'token')
+    const copiedOwnerTokenFile = join(root, 'legacy-owner-token')
     await mkdir(configRoot, { recursive: true })
     await mkdir(envRoot, { recursive: true })
     await writeFile(controlTokenFile, 'full-control-token\n', { mode: 0o600 })
+    // Simulate a legacy copied token file with identical content but a
+    // different path: path-only migration would miss it.
+    await writeFile(copiedOwnerTokenFile, 'full-control-token\n', { mode: 0o600 })
     await writeFile(envFile, [
       'FEISHU4DSH_BACKEND=she',
       'FEISHU4DSH_CONNECTOR_ID=feishu-owner',
       'SHE_TOKEN_FILE=' + controlTokenFile,
       '',
     ].join('\n'), { mode: 0o600 })
+    await writeFile(inheritedEnvFile, [
+      'FEISHU4DSH_BACKEND=she',
+      'FEISHU4DSH_CONNECTOR_ID=feishu-owner-2',
+      '',
+    ].join('\n'), { mode: 0o600 })
+    await writeFile(copiedTokenEnvFile, [
+      'FEISHU4DSH_BACKEND=she',
+      'FEISHU4DSH_CONNECTOR_ID=feishu-owner-3',
+      'SHE_TOKEN_FILE=' + copiedOwnerTokenFile,
+      '',
+    ].join('\n'), { mode: 0o600 })
     await writeFile(join(configRoot, 'connectors.json'), JSON.stringify({
       schema: 1,
-      connectors: [{
-        id: 'feishu-owner', channel: 'feishu', label: 'Owner', envFile,
-        statusEndpoint: 'http://127.0.0.1:9090/status', capabilities: ['text.inbound'], enabled: true,
-      }],
+      connectors: [
+        {
+          id: 'feishu-owner', channel: 'feishu', label: 'Owner', envFile,
+          statusEndpoint: 'http://127.0.0.1:9090/status', capabilities: ['text.inbound'], enabled: true,
+        },
+        {
+          id: 'feishu-owner-2', channel: 'feishu', label: 'Owner 2', envFile: inheritedEnvFile,
+          statusEndpoint: 'http://127.0.0.1:9091/status', capabilities: ['text.inbound'], enabled: true,
+        },
+        {
+          id: 'feishu-owner-3', channel: 'feishu', label: 'Owner 3', envFile: copiedTokenEnvFile,
+          statusEndpoint: 'http://127.0.0.1:9092/status', capabilities: ['text.inbound'], enabled: true,
+        },
+      ],
     }), { mode: 0o600 })
     const child = spawn(process.execPath, ['apps/companion/server.mjs'], {
       cwd: process.cwd(),
@@ -201,16 +228,28 @@ describe('companion cross-origin API', () => {
         rejectPromise(new Error(`companion exited before startup: ${String(code)}`))
       })
     })
-    const envText = await readFile(envFile, 'utf8')
-    const scopedTokenFile = join(configRoot, 'connector-tokens', 'feishu-owner.token')
-    expect(envText).toContain(`SHE_TOKEN_FILE=${scopedTokenFile}`)
-    expect((await stat(scopedTokenFile)).mode & 0o777).toBe(0o600)
+    const expectedScoped = [
+      ['feishu-owner', envFile],
+      ['feishu-owner-2', inheritedEnvFile],
+      ['feishu-owner-3', copiedTokenEnvFile],
+    ] as const
+    for (const [connectorId, path] of expectedScoped) {
+      const envText = await readFile(path, 'utf8')
+      const scopedTokenFile = join(configRoot, 'connector-tokens', `${connectorId}.token`)
+      expect(envText).toContain(`SHE_TOKEN_FILE=${scopedTokenFile}`)
+      expect(envText).not.toContain('full-control-token')
+      expect(envText).not.toContain(copiedOwnerTokenFile)
+      expect((await stat(scopedTokenFile)).mode & 0o777).toBe(0o600)
+    }
     const registry = JSON.parse(await readFile(join(configRoot, 'connector-tokens.json'), 'utf8')) as {
       tokens: { connectorId: string; tokenHash: string }[]
     }
-    expect(registry.tokens).toEqual([
-      expect.objectContaining({ connectorId: 'feishu-owner', tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/) }),
-    ])
+    expect(registry.tokens).toHaveLength(3)
+    for (const connectorId of ['feishu-owner', 'feishu-owner-2', 'feishu-owner-3']) {
+      expect(registry.tokens).toContainEqual(
+        expect.objectContaining({ connectorId, tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/) }),
+      )
+    }
     await rm(root, { recursive: true, force: true })
   })
 

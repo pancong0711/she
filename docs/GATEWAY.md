@@ -217,6 +217,7 @@ body: 原始文件字节
 ```
 
 - connector token 可以使用该端点；control plane 将上传字节存入 `$SHE_HOME/state/attachments/`（默认 `SHE_ATTACHMENT_MAX_BYTES=10485760`，上限 64 MiB）；
+- 附件归属边界以认证主体为准：只有 connector scoped token 上传/引用时按 `connectorId` 严格隔离；owner 认证（含无 token 本地安装）不受客户端自报 `message.connectorId` 约束；跨 connector 引用仍拒绝；
 - broker 的 `inbox-files` 物化上限和 base64 请求体预算同步使用 `SHE_ATTACHMENT_MAX_BYTES`；connector 的 `FEISHU4DSH_MAX_INBOUND_ATTACHMENT_BYTES` 默认同为 10 MiB，调整大文件时两侧需同步；
 - connector 下载平台文件后上传，拿到服务端 `AttachmentRef`，再放入 `GatewayMessageEvent.attachments` / `GatewayCommandInvocation.attachments`；
 - SHE 在任务执行前把附件写入目标沙箱只读 `/inbox/attachments/<taskId>/<file>`，并把 Agent 可见路径写入 prompt 的 `[SHE task attachments]` 块；host workspace Agent 写入 `.she/attachments/<taskId>/<file>`；

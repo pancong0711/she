@@ -29,7 +29,7 @@ import { terminateUnixSocketOwner } from './core-process.mjs'
 import { SANDBOX_IMAGE_PRESETS, SANDBOX_IMAGE_SOURCES, readSandboxPreferences, writeSandboxPreferences } from './sandbox-preferences.mjs'
 import { defaultFeishu4dshPaths, inspectFeishu4dsh, validateFeishu4dshPackageSpec, validateFeishu4dshProfile } from './feishu4dsh.mjs'
 import { DEFAULT_FEISHU4DSH_CONNECTOR_VERSION, LATEST_FEISHU4DSH_CONNECTOR_VERSION, SHE_CONNECTOR_CLIENT_VERSION, SHE_CONNECTOR_PROTOCOL_VERSION, evaluateFeishu4dshLatestRelease, npmResolvedPackageJsonCandidates, resolveFeishu4dshConnectorRelease, verifyFeishu4dshConnectorAsset } from './feishu4dsh-connector-release.mjs'
-import { assertManagedConnectorEnvPath, defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, readManagedConnectorEnv, serializeConnectorEnv, writeManagedConnectorEnv } from './connector-env.mjs'
+import { assertManagedConnectorEnvPath, defaultConnectorEnvRoot, healthPortOf, nextConnectorDefaults, parseConnectorEnvText, readManagedConnectorEnv, serializeConnectorEnv, upsertConnectorEnvValue, writeManagedConnectorEnv } from './connector-env.mjs'
 import { inspectOpenCodeService, reconcileOpenCodeWorkerConfig } from './opencode-service.mjs'
 import { sandboxAgentRecipeCatalog } from './sandbox-agent-recipes.mjs'
 import { agentImageBuildLabelMetadata, agentImageDockerfile, agentImageInstallScript, agentImageVerifyArgs, runtimeWorkerSidecarAsset, runtimeWorkerSupportFiles, runtimeWorkerSpec, validateAgentImageBuildInput } from './sandbox-agent-image-build.mjs'
@@ -232,8 +232,13 @@ async function ensureConnectorScopedToken(connectorId) {
 }
 
 /**
- * Upgrade pre-scoped Connector env files that still point at the full control
- * token. The scope token file is minted once and only the env reference is
+ * Upgrade pre-scoped Connector env files that still authenticate with the full
+ * owner control token. Matching is by resolved path *and* token content, so
+ * symlinks/copied legacy token files are migrated too. A connector env that
+ * omits SHE_TOKEN_FILE is also repaired when it would inherit the owner token
+ * from the companion process or the connector's default token location.
+ *
+ * The scope token file is minted once and only the SHE_TOKEN_FILE reference is
  * rewritten; unrelated connector secrets remain untouched.
  */
 async function migrateLegacyConnectorTokens() {
@@ -243,6 +248,10 @@ async function migrateLegacyConnectorTokens() {
   } catch {
     return 0
   }
+  const ownerToken = await readToken(controlTokenFile)
+  const resolvedControlTokenFile = resolve(controlTokenFile)
+  const inheritedTokenFile = process.env.SHE_TOKEN_FILE?.trim()
+    || join(homedir(), '.config', 'she', 'token')
   let migrated = 0
   for (const connector of registry.connectors ?? []) {
     if (typeof connector.envFile !== 'string' || connector.envFile.trim() === '') continue
@@ -258,10 +267,18 @@ async function migrateLegacyConnectorTokens() {
     } catch {
       continue
     }
-    const match = /^SHE_TOKEN_FILE=(.*)$/m.exec(content)
-    if (match === null || match[1].trim() !== controlTokenFile) continue
+    const env = parseConnectorEnvText(content)
+    const configuredTokenFile = typeof env.SHE_TOKEN_FILE === 'string' && env.SHE_TOKEN_FILE.trim() !== ''
+      ? env.SHE_TOKEN_FILE.trim()
+      : inheritedTokenFile
+    let usesOwnerToken = resolve(configuredTokenFile) === resolvedControlTokenFile
+    if (!usesOwnerToken && ownerToken !== undefined) {
+      const configuredToken = await readToken(configuredTokenFile)
+      if (configuredToken !== undefined && timingSafeEqualText(configuredToken, ownerToken)) usesOwnerToken = true
+    }
+    if (!usesOwnerToken) continue
     const scopedTokenFile = await ensureConnectorScopedToken(connector.id)
-    const next = content.replace(/^SHE_TOKEN_FILE=.*$/m, `SHE_TOKEN_FILE=${scopedTokenFile}`)
+    const next = upsertConnectorEnvValue(content, 'SHE_TOKEN_FILE', scopedTokenFile)
     await writeManagedConnectorEnv(envPath, next, connectorEnvRoot)
     migrated += 1
   }

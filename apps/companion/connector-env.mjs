@@ -51,6 +51,41 @@ function parseEnvText(text) {
   return result
 }
 
+/** Parse dotenv-style connector env text (same rules as the connector loader). */
+export function parseConnectorEnvText(text) {
+  return parseEnvText(text)
+}
+
+/**
+ * Replace or append one dotenv assignment while preserving unrelated lines.
+ * Duplicate assignments for the same key are collapsed to one authoritative
+ * line so the connector loader cannot pick a stale earlier value.
+ */
+export function upsertConnectorEnvValue(text, key, value) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(key))) throw new Error('invalid connector env key')
+  const rendered = String(value ?? '')
+  if (/[\r\n]/.test(rendered)) throw new Error('connector env value must be one line')
+  const source = String(text ?? '')
+  const hasTrailingNewline = source.endsWith('\n')
+  const lines = source.split(/\r?\n/)
+  if (hasTrailingNewline) lines.pop()
+  const out = []
+  let written = false
+  for (const line of lines) {
+    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)
+    if (match?.[1] === key) {
+      if (!written) {
+        out.push(`${key}=${rendered}`)
+        written = true
+      }
+      continue
+    }
+    out.push(line)
+  }
+  if (!written) out.push(`${key}=${rendered}`)
+  return `${out.join('\n')}\n`
+}
+
 function datePrefix(value = new Date()) {
   const year = String(value.getFullYear()).padStart(4, '0')
   const month = String(value.getMonth() + 1).padStart(2, '0')

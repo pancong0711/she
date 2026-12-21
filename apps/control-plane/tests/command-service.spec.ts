@@ -380,6 +380,26 @@ describe('SheCommandService', () => {
     expect(received[0]?.attachments).toEqual(attachments)
   })
 
+  it('forwards the authenticated principal to message and /submit attachment resolvers', async () => {
+    const seen: Array<{ readonly kind: 'message' | 'command'; readonly auth: unknown }> = []
+    const { service } = createService(undefined, {
+      submitMessage: async (_message, _route, auth) => {
+        seen.push({ kind: 'message', auth })
+        return { taskId: 'task-message-auth', topicId: 'topic-message-auth' }
+      },
+      submitCommand: async (_command, _route, _request, auth) => {
+        seen.push({ kind: 'command', auth })
+        return { taskId: 'task-command-auth', topicId: 'topic-command-auth' }
+      },
+    })
+    await service.message(createMessage('hello'), { kind: 'owner' })
+    await service.command(createCommand('/submit inspect'), { kind: 'connector', connectorId: 'feishu-owner' })
+    expect(seen).toEqual([
+      { kind: 'message', auth: { kind: 'owner' } },
+      { kind: 'command', auth: { kind: 'connector', connectorId: 'feishu-owner' } },
+    ])
+  })
+
   it('keeps /submit command attachments in the fallback TaskService path', async () => {
     const attachments: readonly AttachmentRef[] = [{
       id: 'att-command-1',

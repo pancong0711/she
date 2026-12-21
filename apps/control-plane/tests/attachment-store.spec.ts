@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AttachmentStore, AttachmentStoreError } from '@she/control-plane'
+import { AttachmentStore, AttachmentStoreError, attachmentConnectorScope } from '@she/control-plane'
 
 const cleanup: (() => Promise<void>)[] = []
 
@@ -60,5 +60,33 @@ describe('AttachmentStore', () => {
       fileName: '../escape.txt',
       bytes: Buffer.from('abc'),
     })).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('derives attachment ownership scope only from connector-authenticated principals', async () => {
+    const attachments = await store()
+    expect(attachmentConnectorScope(undefined)).toBeUndefined()
+    expect(attachmentConnectorScope({ kind: 'owner', connectorId: 'feishu-owner' })).toBeUndefined()
+    expect(attachmentConnectorScope({ kind: 'connector', connectorId: ' feishu-owner ' })).toBe('feishu-owner')
+    expect(attachmentConnectorScope({ kind: 'connector' })).toBeUndefined()
+
+    const ownerUpload = await attachments.put({
+      fileName: 'owner.zip',
+      bytes: Buffer.from('owner-bytes'),
+    })
+    // Owner-authenticated messages pass no connector scope and can reference
+    // an unowned upload even when the gateway event mentions a connectorId.
+    expect(await attachments.resolveRefs([ownerUpload.ref], {})).toEqual([ownerUpload.ref])
+
+    const connectorUpload = await attachments.put({
+      fileName: 'connector.zip',
+      bytes: Buffer.from('connector-bytes'),
+      connectorId: 'feishu-a',
+    })
+    expect(await attachments.resolveRefs([connectorUpload.ref], {
+      connectorId: attachmentConnectorScope({ kind: 'connector', connectorId: 'feishu-a' }),
+    })).toEqual([connectorUpload.ref])
+    await expect(attachments.resolveRefs([connectorUpload.ref], {
+      connectorId: attachmentConnectorScope({ kind: 'connector', connectorId: 'feishu-b' }),
+    })).rejects.toMatchObject({ code: 'forbidden' })
   })
 })

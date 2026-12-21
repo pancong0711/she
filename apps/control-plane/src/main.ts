@@ -85,7 +85,7 @@ import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, M
 import { expandHome, resolveControlPlaneConfig, resolveSheHome, type ControlPlaneConfig } from './config.js'
 import { createFullStateBackup, loadScopedConnectorTokens, migrateLegacyTaskStores } from './state-maintenance.js'
 import { createEventStreamAccess } from './event-access.js'
-import { AttachmentStore, AttachmentStoreError } from './attachment-store.js'
+import { AttachmentStore, AttachmentStoreError, attachmentConnectorScope } from './attachment-store.js'
 import { createTaskAttachmentMaterializer } from './task-attachment-materializer.js'
 
 export { resolveControlPlaneConfig, resolveSheHome, type ControlPlaneConfig } from './config.js'
@@ -412,6 +412,11 @@ async function main(): Promise<void> {
     attachments: attachmentStore,
     broker: brokerClient,
   })
+  /**
+   * Resolve attachment ownership from the authenticated principal, never from
+   * the client-supplied message.connectorId (owner-authenticated requests may
+   * act for any connector, including tokenless local installs).
+   */
   const resolveTaskAttachments = async (
     refs: readonly AttachmentRef[] | undefined,
     connectorId?: string,
@@ -1795,9 +1800,9 @@ async function main(): Promise<void> {
         selectedBy: { kind: 'system', id: 'gateway-command' },
       })
     },
-    submitMessage: async (message, route) => {
+    submitMessage: async (message, route, auth) => {
       const userQuota = userConcurrencyQuotaFor(route)
-      const attachments = await resolveTaskAttachments(message.attachments, message.connectorId)
+      const attachments = await resolveTaskAttachments(message.attachments, attachmentConnectorScope(auth))
       const submitted = await taskSubmission.submit({
         conversationKey: route.conversationKey ?? message.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
@@ -1830,9 +1835,9 @@ async function main(): Promise<void> {
         ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
       }
     },
-    submitCommand: async (command, route, request) => {
+    submitCommand: async (command, route, request, auth) => {
       const userQuota = userConcurrencyQuotaFor(route)
-      const attachments = await resolveTaskAttachments(command.attachments, command.connectorId)
+      const attachments = await resolveTaskAttachments(command.attachments, attachmentConnectorScope(auth))
       const submitted = await taskSubmission.submit({
         conversationKey: route.conversationKey ?? command.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',

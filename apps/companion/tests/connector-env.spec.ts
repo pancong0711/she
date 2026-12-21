@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   assertManagedConnectorEnvPath,
   nextConnectorDefaults,
+  parseConnectorEnvText,
   readManagedConnectorEnv,
   readManagedFeishuConnectorEnv,
   serializeConnectorEnv,
   serializeFeishuConnectorEnv,
+  upsertConnectorEnvValue,
   writeManagedConnectorEnv,
   writeManagedFeishuConnectorEnv,
 } from '../connector-env.mjs'
@@ -52,6 +54,27 @@ describe('PWA-managed connector env', () => {
       capabilities: ['text.inbound', 'text.outbound', 'markdown.outbound'],
       processMode: 'companion-managed',
     })
+  })
+
+  it('parses and upserts one connector env assignment without touching secrets', () => {
+    const content = [
+      '# generated',
+      'export SHE_TOKEN_FILE="/old-token-file"',
+      'FEISHU_APP_SECRET=super-secret-value',
+      'SHE_TOKEN_FILE=/second-token-file',
+      '',
+    ].join('\n')
+    expect(parseConnectorEnvText(content)).toMatchObject({
+      SHE_TOKEN_FILE: '/second-token-file',
+      FEISHU_APP_SECRET: 'super-secret-value',
+    })
+    const next = upsertConnectorEnvValue(content, 'SHE_TOKEN_FILE', '/scoped/token')
+    expect(next).toContain('SHE_TOKEN_FILE=/scoped/token\n')
+    expect(next).not.toContain('/old-token-file')
+    expect(next).not.toContain('/second-token-file')
+    expect(next).toContain('FEISHU_APP_SECRET=super-secret-value')
+    expect(upsertConnectorEnvValue('FEISHU_APP_ID=cli_x', 'SHE_TOKEN_FILE', '/scoped/token'))
+      .toBe('FEISHU_APP_ID=cli_x\nSHE_TOKEN_FILE=/scoped/token\n')
   })
 
   it('writes a 0600 env file and returns only redacted configuration state', async () => {

@@ -109,10 +109,12 @@ import { handleConversationEntryRouteRoutes, type ConversationEntryRouteRouteHan
 import { handleUserAgentGrantRoutes, type UserAgentGrantRouteHandlers } from './routes/user-agent-grants.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
+import type { ControlPlaneAuthContext } from './routes/types.js'
+export type { ControlPlaneAuthContext } from './routes/types.js'
 
 export interface ControlPlaneHandlers {
-  command(command: GatewayCommandInvocation): Promise<GatewayCommandResult>
-  message(message: GatewayMessageEvent): Promise<GatewayMessageResult>
+  command(command: GatewayCommandInvocation, auth?: ControlPlaneAuthContext): Promise<GatewayCommandResult>
+  message(message: GatewayMessageEvent, auth?: ControlPlaneAuthContext): Promise<GatewayMessageResult>
   interaction(input: GatewayInteractionRequest['interaction']): Promise<GatewayInteractionResult>
   snapshot(): Promise<GatewaySnapshot>
 }
@@ -174,12 +176,6 @@ export type GatewayEventMapper = (stored: StoredEvent<SheDomainEvent>) => Gatewa
 export interface ControlPlaneScopedToken {
   readonly tokenHash: string
   readonly connectorId: string
-  readonly principalId?: string
-}
-
-export interface ControlPlaneAuthContext {
-  readonly kind: 'owner' | 'connector'
-  readonly connectorId?: string
   readonly principalId?: string
 }
 
@@ -864,7 +860,7 @@ export class ControlPlaneServer {
       if (await handleGatewayRoutes(routeContext, this.handlers, {
         serverVersion: this.serverVersion,
         capabilities: this.capabilities,
-      })) return
+      }, auth)) return
 
       if (request.method === 'GET' && url.pathname === '/v1/events') {
         await this.handleEvents(url, request, response, auth)

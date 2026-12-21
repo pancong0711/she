@@ -11,11 +11,11 @@ import type {
 import { GATEWAY_PROTOCOL_VERSION, sheError } from '@she/protocol'
 import { asSheError, domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
-import type { RouteContext } from './types.js'
+import type { ControlPlaneAuthContext, RouteContext } from './types.js'
 
 export interface GatewayRouteHandlers {
-  readonly message: (input: GatewayMessageRequest['message']) => Promise<unknown>
-  readonly command: (input: GatewayCommandRequest['command']) => Promise<unknown>
+  readonly message: (input: GatewayMessageRequest['message'], auth?: ControlPlaneAuthContext) => Promise<unknown>
+  readonly command: (input: GatewayCommandRequest['command'], auth?: ControlPlaneAuthContext) => Promise<unknown>
   readonly interaction: (input: GatewayInteractionRequest['interaction']) => Promise<unknown>
   readonly snapshot: () => Promise<GatewaySnapshot>
 }
@@ -74,6 +74,7 @@ export async function handleGatewayRoutes(
   context: RouteContext,
   handlers: GatewayRouteHandlers,
   options: GatewayRouteOptions,
+  auth?: ControlPlaneAuthContext,
 ): Promise<boolean> {
   const { request, response, url, readJson } = context
 
@@ -113,7 +114,7 @@ export async function handleGatewayRoutes(
       return true
     }
     try {
-      jsonWrite(response, 200, resultOk(await handlers.message(body.message)))
+      jsonWrite(response, 200, resultOk(await handlers.message(body.message, auth)))
     } catch (error) {
       const mapped = domainErrorToHttp(error)
       jsonWrite(response, mapped.status, resultErr(mapped.error))
@@ -130,7 +131,7 @@ export async function handleGatewayRoutes(
       return true
     }
     try {
-      jsonWrite(response, 200, resultOk(await handlers.command(body.command)))
+      jsonWrite(response, 200, resultOk(await handlers.command(body.command, auth)))
     } catch (error) {
       const mapped = domainErrorToHttp(error)
       jsonWrite(response, mapped.status, resultErr(mapped.error))

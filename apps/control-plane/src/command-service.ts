@@ -33,6 +33,7 @@ import { HELP_SECTIONS, parseSheCommand, taskErrorOf, taskLabel, taskSnapshotOf,
 export { parseSheCommand } from './command-format.js'
 import { TaskService, TaskServiceError, TopicManagementError } from '@she/control'
 import type { ControlPlaneHandlers } from './server.js'
+import type { ControlPlaneAuthContext } from './routes/types.js'
 import type { GatewayAccessContext } from './gateway-principal-resolver.js'
 
 export interface GatewayMessageRoute {
@@ -192,12 +193,14 @@ export interface SheCommandServiceDeps {
   readonly submitMessage?: (
     message: GatewayMessageEvent,
     route: GatewayMessageRoute,
+    auth?: ControlPlaneAuthContext,
   ) => Promise<GatewayMessageSubmission>
   /** Preferred submitter for /submit so commands and ordinary messages share session selection. */
   readonly submitCommand?: (
     command: GatewayCommandInvocation,
     route: GatewayMessageRoute,
     request: string,
+    auth?: ControlPlaneAuthContext,
   ) => Promise<GatewayMessageSubmission>
   readonly resolveModelCatalog?: (command: GatewayCommandInvocation) => Promise<GatewayModelCatalog | undefined>
   readonly selectModel?: (command: GatewayCommandInvocation, model: AgentModelRef) => Promise<GatewayModelSelectionResult | undefined>
@@ -472,7 +475,7 @@ export class SheCommandService implements ControlPlaneHandlers {
 
   constructor(private readonly deps: SheCommandServiceDeps) {}
 
-  async command(command: GatewayCommandInvocation): Promise<GatewayCommandResult> {
+  async command(command: GatewayCommandInvocation, auth?: ControlPlaneAuthContext): Promise<GatewayCommandResult> {
     const renderId = `${command.requestId}:0`
     const route = this.deps.resolveCommandRoute === undefined
       ? {}
@@ -498,7 +501,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args === 'status' || args.startsWith('status ')) {
       return this.status(command.requestId, renderId, args === 'status' ? '' : args.slice('status '.length).trim(), access, conversationKey)
     }
-    if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length), route)
+    if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length), route, auth)
     if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim(), access, conversationKey)
     if (args === 'agent' || args === 'model agent') {
       if (access?.kind === 'user') {
@@ -565,7 +568,7 @@ export class SheCommandService implements ControlPlaneHandlers {
    * session key, so each Feishu chat/thread gets an isolated persistent
    * session even while this first phase uses the configured default agent.
    */
-  async message(message: GatewayMessageEvent): Promise<GatewayMessageResult> {
+  async message(message: GatewayMessageEvent, auth?: ControlPlaneAuthContext): Promise<GatewayMessageResult> {
     const attachments = message.attachments ?? []
     if (message.text.trim() === '' && attachments.length === 0) {
       throw new TaskServiceError('invalid_request', 'message text must not be empty')
@@ -583,7 +586,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       ? {}
       : await this.deps.resolveMessageRoute(effectiveMessage)
     if (this.deps.submitMessage !== undefined) {
-      const submitted = await this.deps.submitMessage(effectiveMessage, route)
+      const submitted = await this.deps.submitMessage(effectiveMessage, route, auth)
       return {
         accepted: true,
         requestId: message.requestId,
@@ -1020,6 +1023,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     renderId: string,
     requestText: string,
     route: GatewayMessageRoute,
+    auth?: ControlPlaneAuthContext,
   ): Promise<GatewayCommandResult> {
     if (requestText.trim() === '') return this.invalid(command.requestId, renderId, '/submit <request>')
     try {
@@ -1034,7 +1038,7 @@ export class SheCommandService implements ControlPlaneHandlers {
               : { attachments: command.attachments }),
             ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
           }).then(result => ({ taskId: result.task.id, topicId: result.topic.id, seq: result.task.seq }))
-        : await this.deps.submitCommand(command, route, requestText).then(async result => ({
+        : await this.deps.submitCommand(command, route, requestText, auth).then(async result => ({
             taskId: result.taskId,
             topicId: result.topicId,
             seq: (await this.deps.tasks.get(result.taskId))?.seq,
