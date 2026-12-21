@@ -51,6 +51,9 @@ import type {
   TeamToolSendMessageInput,
   TeamToolSkippedRecipientView,
   TeamToolSendMessageResult,
+  TaskPublishArtifactFileInput,
+  TaskPublishArtifactInput,
+  TaskPublishArtifactResult,
   TeamToolTaskInput,
   TeamToolTaskResultView,
   TeamToolBackupPreviewInput,
@@ -124,6 +127,14 @@ export interface TeamToolServiceDeps {
   readonly groupBackup?: TeamToolGroupBackupHandlers
   /** Trusted broker client used to copy files between sandbox outbox/inbox. */
   readonly broker?: TeamToolFileTransferBroker
+  /** Host-mediated user-facing artifact publisher bound to the actor's current task. */
+  readonly publishTaskArtifact?: (input: {
+    readonly taskId: string
+    readonly agentId: string
+    readonly files: readonly TaskPublishArtifactFileInput[]
+    readonly caption?: string
+    readonly delivery?: TaskPublishArtifactInput['delivery']
+  }) => Promise<TaskPublishArtifactResult>
   /** Shared per-Team lock with TeamLeadGrantService coordinator mutations. */
   readonly teamLock?: TeamMutationLock
 }
@@ -228,6 +239,7 @@ export class TeamToolService {
     if (name === 'team_list_members') return await this.listMembers(actor, this.parseListMembers(input))
     if (name === 'team_send_message') return await this.sendMessage(actor, this.parseSendMessage(input))
     if (name === 'team_send_file') return await this.sendFile(actor, this.parseSendFile(input))
+    if (name === 'task_publish_artifact') return await this.publishArtifact(actor, this.parsePublishArtifact(input))
     if (name === 'team_reply_message') return await this.replyMessage(actor, this.parseReplyMessage(input))
     if (name === 'team_list_messages') return await this.listMessages(actor, this.parseListMessages(input))
     if (name === 'team_get_message') return await this.getMessage(actor, text(record(input, 'input').messageId, 'messageId'))
@@ -314,6 +326,36 @@ export class TeamToolService {
       files,
       ...(kind === undefined ? {} : { kind }),
       ...(note === undefined ? {} : { note }),
+    }
+  }
+
+  private parsePublishArtifact(input: unknown): TaskPublishArtifactInput {
+    const raw = record(input, 'input')
+    if (!Array.isArray(raw.files) || raw.files.length === 0) {
+      throw new TopicManagementError('invalid_request', 'files must be a non-empty array')
+    }
+    if (raw.files.length > 32) {
+      throw new TopicManagementError('invalid_request', 'files must contain at most 32 entries')
+    }
+    const files = raw.files.map((item, index) => {
+      const row = record(item, `files[${index}]`)
+      const fromOutbox = this.normalizeTransferPath(text(row.fromOutbox, `files[${index}].fromOutbox`), `files[${index}].fromOutbox`)
+      const as = optionalText(row.as, `files[${index}].as`)
+      return {
+        fromOutbox,
+        ...(as === undefined ? {} : { as: this.normalizeTransferPath(as, `files[${index}].as`) }),
+      }
+    })
+    const caption = optionalText(raw.caption, 'caption')
+    if (caption !== undefined) this.assertTextSize(caption)
+    const delivery = raw.delivery
+    if (delivery !== undefined && delivery !== 'auto' && delivery !== 'inline' && delivery !== 'on-demand') {
+      throw new TopicManagementError('invalid_request', 'delivery must be auto, inline or on-demand')
+    }
+    return {
+      files,
+      ...(caption === undefined ? {} : { caption }),
+      ...(delivery === undefined ? {} : { delivery }),
     }
   }
 
@@ -683,6 +725,26 @@ export class TeamToolService {
       throw new TopicManagementError('conflict', `no eligible recipient has a sandbox inbox: ${skipped.map(item => item.agentId).join(', ')}`)
     }
     return { transfers, messages, skipped }
+  }
+
+  async publishArtifact(
+    actor: TeamToolActorContext,
+    input: TaskPublishArtifactInput,
+  ): Promise<TaskPublishArtifactResult> {
+    if (actor.taskId === undefined || actor.taskId.trim() === '') {
+      throw new TopicManagementError('conflict', 'task_publish_artifact requires an active task')
+    }
+    if (this.deps.publishTaskArtifact === undefined) {
+      throw new TopicManagementError('conflict', 'task artifact publishing is not configured')
+    }
+    this.assertRateLimit(actor.agentId)
+    return await this.deps.publishTaskArtifact({
+      taskId: actor.taskId,
+      agentId: actor.agentId,
+      files: input.files,
+      ...(input.caption === undefined ? {} : { caption: input.caption }),
+      ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
+    })
   }
 
   async replyMessage(actor: TeamToolActorContext, input: TeamToolReplyMessageInput): Promise<TeamToolSendMessageResult> {

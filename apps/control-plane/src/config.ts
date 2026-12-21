@@ -21,6 +21,8 @@ export interface ControlPlaneConfig {
   /** Host-side store for inbound connector attachments before sandbox staging. */
   readonly attachmentsRoot: string
   readonly attachmentMaxBytes: number
+  /** Durable host store for sandbox-published outbox artifacts. */
+  readonly artifactFilesRoot: string
   readonly groupBackupDatabasePath: string
   readonly groupBackupWorkRoot: string
   readonly secretaryRoutesPath: string
@@ -151,6 +153,7 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
       || join(env.SHE_WORKSPACE_ROOT?.trim() || join(sheHome, 'workspaces'), 'default'),
     sandboxRoot: env.SHE_SANDBOX_ROOT?.trim() || join(sheHome, 'sandboxes'),
     attachmentsRoot: env.SHE_ATTACHMENTS_ROOT?.trim() || join(stateHome, 'attachments'),
+    artifactFilesRoot: env.SHE_ARTIFACT_FILES_ROOT?.trim() || join(stateHome, 'artifacts'),
     attachmentMaxBytes: Number.isInteger(attachmentMaxBytes) && attachmentMaxBytes > 0 && attachmentMaxBytes <= 64 * 1024 * 1024
       ? attachmentMaxBytes
       : 10 * 1024 * 1024,

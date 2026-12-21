@@ -5,6 +5,7 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_list_members',
   'team_send_message',
   'team_send_file',
+  'task_publish_artifact',
   'team_reply_message',
   'team_list_messages',
   'team_get_message',
@@ -128,6 +129,33 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
         note: { type: 'string' },
       },
       required: ['teamId', 'recipient', 'files'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'task_publish_artifact',
+    description: 'Publish files from this sandbox /outbox as user-facing task artifacts. The recipient is inferred from the current task conversation; never pass user, chat, or connector identifiers.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        files: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 32,
+          items: {
+            type: 'object',
+            properties: {
+              fromOutbox: { type: 'string', description: 'Path relative to the sender /outbox, e.g. dist/report.pdf' },
+              as: { type: 'string', description: 'Optional user-facing file name; paths are reduced to a safe basename' },
+            },
+            required: ['fromOutbox'],
+            additionalProperties: false,
+          },
+        },
+        caption: { type: 'string' },
+        delivery: { type: 'string', enum: ['auto', 'inline', 'on-demand'] },
+      },
+      required: ['files'],
       additionalProperties: false,
     },
   },

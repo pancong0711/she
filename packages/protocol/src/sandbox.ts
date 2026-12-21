@@ -577,6 +577,27 @@ export interface SandboxOutboxFileTransferReceipt {
   readonly sha256: string
 }
 
+/**
+ * Host-mediated read of one regular file from a sandbox `/outbox` for durable
+ * host artifact registration. The control plane is the only caller; broker
+ * validates containment, size and SHA-256 before returning base64 bytes.
+ */
+export interface SandboxOutboxFileExportRequest {
+  /** Relative path inside the source Sandbox's outbox. */
+  readonly fromOutbox: string
+  /** Optional expected SHA-256 of the source bytes. */
+  readonly expectedSha256?: string
+}
+
+export interface SandboxOutboxFileExportReceipt {
+  readonly fromSandbox: string
+  readonly fromOutbox: string
+  readonly fileName: string
+  readonly bytes: number
+  readonly sha256: string
+  readonly dataBase64: string
+}
+
 export interface SandboxProviderHealth {
   readonly providerId: string
   readonly ok: boolean

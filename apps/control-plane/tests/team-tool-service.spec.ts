@@ -171,6 +171,13 @@ async function setup(
     clock: { now: () => now },
   })
   const fileTransfers: Array<{ readonly targetSandbox: string; readonly request: SandboxOutboxFileTransferRequest }> = []
+  const publishedArtifacts: Array<{
+    readonly taskId: string
+    readonly agentId: string
+    readonly files: readonly { readonly fromOutbox: string; readonly as?: string }[]
+    readonly caption?: string
+    readonly delivery?: 'auto' | 'inline' | 'on-demand'
+  }> = []
   const broker = {
     async transferOutboxFile(targetSandbox: string, request: SandboxOutboxFileTransferRequest) {
       fileTransfers.push({ targetSandbox, request })
@@ -226,10 +233,25 @@ async function setup(
     ...(groupBackup === undefined ? {} : { groupBackup }),
     ...(aliases === undefined ? {} : { agentAliasMap: async () => aliases }),
     broker,
+    publishTaskArtifact: async input => {
+      publishedArtifacts.push(input)
+      return {
+        taskId: input.taskId,
+        artifacts: input.files.map((file, index) => ({
+          id: `artifact-${String(index + 1)}`,
+          taskId: input.taskId,
+          fileName: file.as ?? file.fromOutbox.split('/').pop() ?? 'artifact.bin',
+          bytes: 42,
+          sha256: 'b'.repeat(64),
+          delivery: input.delivery ?? 'auto',
+          final: (input.delivery ?? 'auto') !== 'on-demand',
+        })),
+      }
+    },
   })
   return {
     service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics,
-    teamLeadGrantService, approvals, approvalGrants, fileTransfers,
+    teamLeadGrantService, approvals, approvalGrants, fileTransfers, publishedArtifacts,
     repliedPermission: () => repliedPermission,
     advance: (ms: number) => { now += ms },
   }
@@ -446,6 +468,46 @@ describe('TeamToolService', () => {
       files: [{ fromOutbox: '/etc/passwd' }],
     })).rejects.toThrow('must be a relative path')
     expect(fileTransfers).toHaveLength(0)
+  })
+
+  it('publishes user-facing artifacts from the current task without a Team recipient', async () => {
+    const { service, publishedArtifacts, events } = await setup()
+    const result = await service.execute(
+      'task_publish_artifact',
+      actor(workerB.id, 'tool-publish-artifact', { taskId: 'task-user-1', topicId: 'topic-alpha' }),
+      {
+        files: [{ fromOutbox: 'dist/report.pdf', as: 'final.pdf' }],
+        caption: 'Final report',
+        delivery: 'inline',
+      },
+    ) as { taskId: string; artifacts: readonly { fileName: string; delivery: string; final: boolean }[] }
+    expect(publishedArtifacts).toEqual([{
+      taskId: 'task-user-1',
+      agentId: workerB.id,
+      files: [{ fromOutbox: 'dist/report.pdf', as: 'final.pdf' }],
+      caption: 'Final report',
+      delivery: 'inline',
+    }])
+    expect(result).toMatchObject({
+      taskId: 'task-user-1',
+      artifacts: [{ fileName: 'final.pdf', delivery: 'inline', final: true }],
+    })
+    await expect(service.execute(
+      'task_publish_artifact',
+      actor(workerB.id, 'tool-publish-no-task'),
+      { files: [{ fromOutbox: 'report.pdf' }] },
+    )).rejects.toThrow('requires an active task')
+    await expect(service.execute(
+      'task_publish_artifact',
+      actor(workerB.id, 'tool-publish-escape', { taskId: 'task-user-1' }),
+      { files: [{ fromOutbox: '../secret.txt' }] },
+    )).rejects.toThrow('unsafe path segment')
+    expect(publishedArtifacts).toHaveLength(1)
+    const toolEvents = await events.listByAggregate('team_tool', 'tool-publish-artifact')
+    expect(toolEvents[0]?.event).toMatchObject({
+      type: 'team_tool.invoked',
+      payload: { toolName: 'task_publish_artifact', actorAgentId: workerB.id, ok: true, taskIds: ['task-user-1'] },
+    })
   })
 
   it('enforces text, fanout and per-minute message limits', async () => {

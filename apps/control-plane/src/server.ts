@@ -254,6 +254,13 @@ export interface ControlPlaneServerOptions {
   readonly agentStatus?: () => Promise<AgentRuntimeStatus> | AgentRuntimeStatus
   readonly artifacts?: ArtifactRepository
   readonly artifactRoot?: string
+  /** Host root for sandbox-published outbox artifacts. */
+  readonly artifactFilesRoot?: string
+  /** Per-connector authorization for artifact list/download; owner requests bypass this check. */
+  readonly artifactAuthorization?: (
+    auth: ControlPlaneAuthContext,
+    input: { readonly taskId?: string; readonly artifactId?: string },
+  ) => Promise<boolean> | boolean
   readonly attachments?: AttachmentRouteHandlers
   readonly attachmentMaxBytes?: number
   readonly requestShutdown?: () => void
@@ -295,6 +302,7 @@ function cursorSequence(cursor: string | null): number | null {
 function isConnectorGatewayEndpoint(method: string | undefined, pathname: string): boolean {
   if (method === 'GET' && pathname === '/v1/events') return true
   if (method === 'GET' && (pathname === '/v1/health' || pathname === '/v1/snapshot')) return true
+  if (method === 'GET' && (pathname === '/v1/artifacts' || /^\/v1\/artifacts\/[^/]+\/download$/.test(pathname))) return true
   if (method === 'POST' && ['/v1/hello', '/v1/messages', '/v1/commands', '/v1/interactions', '/v1/attachments'].includes(pathname)) return true
   return false
 }
@@ -564,6 +572,8 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       kind: 'report' | 'output' | 'diff'
       fileName: string
       bytes: number
+      sha256?: string
+      mediaType?: string
       caption?: string
       final?: boolean
       delivery?: 'auto' | 'on-demand' | 'inline'
@@ -579,6 +589,8 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           id: payload.artifactId,
           fileName: payload.fileName,
           bytes: payload.bytes,
+          ...(payload.sha256 === undefined ? {} : { sha256: payload.sha256 }),
+          ...(payload.mediaType === undefined ? {} : { mediaType: payload.mediaType }),
           taskId: payload.taskId,
           kind: payload.kind,
           final: payload.final ?? payload.kind === 'report',
@@ -643,6 +655,8 @@ export class ControlPlaneServer {
   private readonly agentStatus: (() => Promise<AgentRuntimeStatus> | AgentRuntimeStatus) | undefined
   private readonly artifacts: ArtifactRepository | undefined
   private readonly artifactRoot: string | undefined
+  private readonly artifactFilesRoot: string | undefined
+  private readonly artifactAuthorization: ControlPlaneServerOptions['artifactAuthorization']
   private readonly requestShutdown: (() => void) | undefined
   private readonly storeIntegrity: (() => StoreIntegrityReportView | Promise<StoreIntegrityReportView>) | undefined
   private readonly storeStats: (() => StoreTransactionStatsView | Promise<StoreTransactionStatsView>) | undefined
@@ -707,6 +721,8 @@ export class ControlPlaneServer {
     this.agentStatus = options.agentStatus
     this.artifacts = options.artifacts
     this.artifactRoot = options.artifactRoot
+    this.artifactFilesRoot = options.artifactFilesRoot
+    this.artifactAuthorization = options.artifactAuthorization
     this.requestShutdown = options.requestShutdown
     this.storeIntegrity = options.storeIntegrity
     this.storeStats = options.storeStats
@@ -830,7 +846,17 @@ export class ControlPlaneServer {
         jsonWrite(response, 200, resultOk(await this.agentStatus()))
         return
       }
-      if (await handleArtifactRoutes(routeContext, this.artifacts, this.artifactRoot)) return
+      if (await handleArtifactRoutes(routeContext, this.artifacts, this.artifactRoot, {
+        auth,
+        ...(this.artifactFilesRoot === undefined ? {} : { artifactFilesRoot: this.artifactFilesRoot }),
+        authorize: async input => {
+          if (this.artifactAuthorization === undefined) return false
+          return await this.artifactAuthorization(auth, {
+            ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+            ...(input.artifact === undefined ? {} : { artifactId: input.artifact.id }),
+          })
+        },
+      })) return
       if (await handleEventInspectorRoutes(routeContext, this.eventStore)) return
       if (await handleAdminRoutes(routeContext, {
         ...(this.requestShutdown === undefined ? {} : { requestShutdown: this.requestShutdown }),

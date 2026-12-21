@@ -224,6 +224,15 @@ body: 原始文件字节
 - Coordinator 通过 `team_delegate_task` 委派时，父任务附件会继承给子任务并在 Worker 沙箱重新物化；
 - 旧 connector 只发送 `<file key="...">` / `![image](...)` 占位文本、没有上传字节时，SHE 会明确拒绝并提示升级 connector，不再让 Agent 误以为文件已经进入沙箱。
 
+出站文件（Agent → 用户）在最新 dev 中通过 task artifact 受控回传：
+
+- Agent 把文件写到 sandbox `/outbox`，调用宿主工具 `task_publish_artifact`（只传相对 outbox 路径、caption、delivery）；
+- control-plane 通过 broker `outbox-exports` 校验并保存为 task artifact，发出 `artifact.created`；
+- connector 收到事件后调用 `GET /v1/artifacts/:id/download`；connector scoped token 只能在 artifact 所属 task/topic 已授权给该 connector 时读取；
+- connector 仍按自身 `file.outbound` capability 和群聊文件审批策略发送，不绕过平台审批；
+- Agent 不能指定 userId、chatId、connectorId 或平台 target；接收人由 task/conversation 路由隐式决定；
+- 详细设计见 `docs/20261221-实现-Agent用户文件出站.md`。
+
 模型切换：
 
 ```text

@@ -50,6 +50,18 @@ describe('shared Team MCP server', () => {
     expect(calls).toEqual([{ toolName: 'team_context', token: 'session-token', metadata: { source: 'test' } }])
   })
 
+  it('exposes task_publish_artifact for user-facing file delivery', async () => {
+    const { endpoint } = await startServer({ callTool: async () => ({ ok: true }) })
+    const response = await rpc(endpoint, { jsonrpc: '2.0', id: 3, method: 'tools/list' })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as {
+      readonly result: { readonly tools: readonly { readonly name: string; readonly inputSchema: { readonly properties: Record<string, unknown> } }[] }
+    }
+    const tool = payload.result.tools.find(item => item.name === 'task_publish_artifact')
+    expect(tool).toBeDefined()
+    expect(Object.keys(tool!.inputSchema.properties)).toEqual(expect.arrayContaining(['files', 'caption', 'delivery']))
+  })
+
   it('rejects missing or invalid fixed bearer tokens', async () => {
     const { endpoint } = await startServer({
       authToken: 'fixed-token',

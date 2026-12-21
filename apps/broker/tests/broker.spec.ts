@@ -1404,6 +1404,48 @@ describe('sandbox broker service', () => {
     })).rejects.toMatchObject({ code: 'path_escape' })
   })
 
+  it('exports validated outbox files for host artifact registration', async () => {
+    const { dir, service } = await harness({}, { maxInboxFileBytes: 64 })
+    await service.create(sandboxSpec('sbx-export'))
+    const bytes = Buffer.from('user-facing artifact bytes', 'utf8')
+    await mkdir(join(dir, 'sandboxes', 'sbx-export', 'outbox', 'nested'), { recursive: true })
+    await writeFile(join(dir, 'sandboxes', 'sbx-export', 'outbox', 'nested', 'report.bin'), bytes)
+
+    const receipt = await service.exportOutboxFile('sbx-export', {
+      fromOutbox: 'nested/report.bin',
+      expectedSha256: createHash('sha256').update(bytes).digest('hex'),
+    })
+    expect(receipt).toMatchObject({
+      fromSandbox: 'sbx-export',
+      fromOutbox: 'nested/report.bin',
+      fileName: 'report.bin',
+      bytes: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    })
+    expect(Buffer.from(receipt.dataBase64, 'base64')).toEqual(bytes)
+
+    await expect(service.exportOutboxFile('sbx-export', {
+      fromOutbox: '../escape.bin',
+    })).rejects.toMatchObject({ code: 'path_escape' })
+    await expect(service.exportOutboxFile('sbx-export', {
+      fromOutbox: 'nested/report.bin',
+      expectedSha256: '0'.repeat(64),
+    })).rejects.toMatchObject({ code: 'invalid_request' })
+
+    await writeFile(join(dir, 'outside-export.bin'), 'outside', 'utf8')
+    await symlink(join(dir, 'outside-export.bin'), join(dir, 'sandboxes', 'sbx-export', 'outbox', 'link.bin'))
+    await expect(service.exportOutboxFile('sbx-export', {
+      fromOutbox: 'link.bin',
+    })).rejects.toMatchObject({ code: 'path_escape' })
+
+    await writeFile(join(dir, 'sandboxes', 'sbx-export', 'outbox', 'too-large.bin'), Buffer.alloc(65))
+    await expect(service.exportOutboxFile('sbx-export', {
+      fromOutbox: 'too-large.bin',
+    })).rejects.toMatchObject({ code: 'too_large' })
+    const audit = await readFile(join(dir, 'broker', 'audit.jsonl'), 'utf8')
+    expect(audit).toContain('sandbox.outbox_file_exported')
+  })
+
   it('exposes outbox transfers through the broker Unix-socket client', async () => {
     const { dir, service } = await harness()
     await service.create(sandboxSpec('sbx-source'))
@@ -1423,6 +1465,10 @@ describe('sandbox broker service', () => {
     expect(receipt.bytes).toBe(4)
     expect(await readFile(join(dir, 'sandboxes', 'sbx-target', 'inbox', 'team-files', 'transfer-1', 'bundle.tgz')))
       .toEqual(Buffer.from([0, 1, 2, 255]))
+    const exported = await client.exportOutboxFile('sbx-source', { fromOutbox: 'bundle.tgz' })
+    expect(exported.fileName).toBe('bundle.tgz')
+    expect(exported.bytes).toBe(4)
+    expect(Buffer.from(exported.dataBase64, 'base64')).toEqual(Buffer.from([0, 1, 2, 255]))
   })
 
   it('sizes the inbox-files JSON body budget for base64 expansion', () => {

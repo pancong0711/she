@@ -44,6 +44,7 @@ function domainTaskEvent(eventId: string, sequence: number): SheDomainEvent {
 
 async function harness(options: {
   readonly scopedTokens?: readonly { readonly connectorId: string; readonly tokenHash: string; readonly principalId?: string }[]
+  readonly artifactAuthorization?: (auth: { readonly kind: 'owner' | 'connector'; readonly connectorId?: string; readonly principalId?: string }, input: { readonly taskId?: string; readonly artifactId?: string }) => Promise<boolean> | boolean
 } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'she-server-'))
   const socketPath = join(dir, 'control.sock')
@@ -52,7 +53,9 @@ async function harness(options: {
   const artifacts = new InMemoryArtifactRepository()
   const attachmentStore = new AttachmentStore({ root: join(dir, 'attachments'), maxBytes: 1024 * 1024 })
   const artifactRoot = join(dir, 'workspace')
+  const artifactFilesRoot = join(dir, 'artifact-files')
   await mkdir(join(artifactRoot, '.she', 'reports'), { recursive: true })
+  await mkdir(artifactFilesRoot, { recursive: true })
   const reportBytes = Buffer.from('# SHE report\n\ncompleted\n', 'utf8')
   await writeFile(join(artifactRoot, '.she', 'reports', 'task-1.md'), reportBytes)
   await artifacts.save({
@@ -424,6 +427,8 @@ async function harness(options: {
     agentStatus: () => agentStatus,
     artifacts,
     artifactRoot,
+    artifactFilesRoot,
+    ...(options.artifactAuthorization === undefined ? {} : { artifactAuthorization: options.artifactAuthorization }),
     attachments: {
       upload: async input => (await attachmentStore.put(input)).ref,
     },
@@ -498,7 +503,7 @@ async function harness(options: {
     await server.close()
     await rm(dir, { recursive: true, force: true })
   })
-  return { socketPath, eventStore, artifacts, artifactRoot, attachmentStore, get shutdownCalls() { return shutdownCalls }, client: new SheClient({ socketPath, token: 'test-token', timeoutMs: 1_000 }) }
+  return { dir, socketPath, eventStore, artifacts, artifactRoot, artifactFilesRoot, attachmentStore, get shutdownCalls() { return shutdownCalls }, client: new SheClient({ socketPath, token: 'test-token', timeoutMs: 1_000 }) }
 }
 
 afterEach(async () => {
@@ -570,7 +575,8 @@ describe('control-plane gateway event mapping', () => {
         eventId: 'event-artifact', aggregateType: 'artifact', aggregateId: 'artifact-1', type: 'artifact.created', occurredAt: 5,
         payload: {
           artifactId: 'artifact-1', taskId: 'task-1', topicId: 'topic-1', kind: 'report',
-          fileName: 'report.md', bytes: 12, caption: 'Report export', final: false, delivery: 'on-demand',
+          fileName: 'report.md', bytes: 12, sha256: 'b'.repeat(64), mediaType: 'text/markdown; charset=utf-8',
+          caption: 'Report export', final: false, delivery: 'on-demand',
         },
       },
     } as StoredEvent<SheDomainEvent>)
@@ -578,7 +584,10 @@ describe('control-plane gateway event mapping', () => {
       type: 'task',
       event: {
         type: 'artifact.created', topicId: 'topic-1',
-        artifact: { id: 'artifact-1', taskId: 'task-1', kind: 'report', caption: 'Report export', final: false, delivery: 'on-demand' },
+        artifact: {
+          id: 'artifact-1', taskId: 'task-1', kind: 'report', sha256: 'b'.repeat(64),
+          mediaType: 'text/markdown; charset=utf-8', caption: 'Report export', final: false, delivery: 'on-demand',
+        },
       },
     })
   })
@@ -1055,6 +1064,48 @@ describe('control-plane gateway.v1 server', () => {
     const download = await client.downloadArtifact('artifact-1')
     expect(Buffer.from(download.bytes).toString('utf8')).toContain('# SHE report')
     expect(download.contentType).toContain('text/markdown')
+  })
+
+  it('authorizes connector-scoped artifact list and download by task ownership', async () => {
+    const connectorTokenA = 'connector-artifact-token-a'
+    const connectorTokenB = 'connector-artifact-token-b'
+    const h = await harness({
+      scopedTokens: [
+        { connectorId: 'feishu-a', tokenHash: createHash('sha256').update(connectorTokenA).digest('hex') },
+        { connectorId: 'feishu-b', tokenHash: createHash('sha256').update(connectorTokenB).digest('hex') },
+      ],
+      artifactAuthorization: (auth, input) => auth.kind === 'connector' && auth.connectorId === 'feishu-a' && input.taskId === 'task-1',
+    })
+    const bytes = Buffer.from('%PDF-1.7 outbox artifact', 'utf8')
+    const storageRef = 'outbox/task-1/artifact-outbox-report.pdf'
+    await mkdir(join(h.artifactFilesRoot, 'outbox', 'task-1'), { recursive: true })
+    await writeFile(join(h.artifactFilesRoot, storageRef), bytes)
+    await h.artifacts.save({
+      id: 'artifact-outbox',
+      taskId: 'task-1',
+      kind: 'output',
+      fileName: 'report.pdf',
+      bytes: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      storageRef,
+      createdAt: 1_700_000_000_000,
+    })
+
+    const ownerList = await h.client.artifacts('task-1')
+    expect(ownerList.map(item => item.id)).toContain('artifact-outbox')
+    const ownerDownload = await h.client.downloadArtifact('artifact-outbox')
+    expect(Buffer.from(ownerDownload.bytes)).toEqual(bytes)
+    expect(ownerDownload.contentType).toContain('application/pdf')
+
+    const connectorA = new SheClient({ socketPath: h.socketPath, token: connectorTokenA, timeoutMs: 1_000 })
+    const connectorB = new SheClient({ socketPath: h.socketPath, token: connectorTokenB, timeoutMs: 1_000 })
+    expect((await connectorA.artifacts('task-1')).map(item => item.id)).toContain('artifact-outbox')
+    const downloaded = await connectorA.downloadArtifact('artifact-outbox')
+    expect(Buffer.from(downloaded.bytes)).toEqual(bytes)
+    await expect(connectorB.artifacts('task-1')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(connectorB.downloadArtifact('artifact-outbox')).rejects.toMatchObject({ code: 'forbidden' })
+    await connectorA.close()
+    await connectorB.close()
   })
 
   it('serves an authenticated admin shutdown request for supervised core recovery', async () => {
