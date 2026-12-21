@@ -81,7 +81,7 @@ export const FEISHU4DSH_CONNECTOR_RELEASES = Object.freeze({
         packageName: 'feishu4dsh',
         fileName: 'feishu4dsh-0.29.0.tgz',
         fallbackUrl: `${FEISHU4DSH_RELEASE_BASE}/connector-v0.29.0/feishu4dsh-0.29.0.tgz`,
-        sha256: '23080435b8393da385410ceb91ff25c80962983fb5061ac7af3666777d6a0278',
+        sha256: 'de307c4a3589b9fdd7182faf202ff04ae294a980a6300cc8aeb42d014974d607',
       }),
       pinnedAsset({
         version: '0.29.0',

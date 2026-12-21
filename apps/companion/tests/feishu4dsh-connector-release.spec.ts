@@ -34,6 +34,7 @@ describe('feishu4dsh standalone connector releases', () => {
       expect(asset.sha256).toMatch(/^[a-f0-9]{64}$/)
     }
     expect(FEISHU4DSH_CONNECTOR_RELEASES['0.29.0']).toBe(release)
+    expect(release.assets.find(asset => asset.id === 'connector')?.sha256).toBe('de307c4a3589b9fdd7182faf202ff04ae294a980a6300cc8aeb42d014974d607')
   })
 
   it('rejects unknown or unsafe versions instead of turning them into npm specs', () => {
@@ -89,7 +90,7 @@ describe('feishu4dsh standalone connector releases', () => {
       html_url: 'https://github.com/pancong0711/feishu4dsh/releases/tag/connector-v0.29.0',
       published_at: '2026-12-21T02:20:00Z',
       assets: [
-        { name: 'feishu4dsh-0.29.0.tgz', size: 1133957 },
+        { name: 'feishu4dsh-0.29.0.tgz', size: 1135364 },
         { name: 'SHA256SUMS-feishu4dsh-0.29.0.txt', size: 88 },
       ],
     })
