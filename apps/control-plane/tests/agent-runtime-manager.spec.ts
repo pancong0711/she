@@ -530,6 +530,9 @@ describe('AgentRuntimeManager', () => {
     expect(await registrations.get('sandbox:sbx-alpha:opencode')).toMatchObject({
       metadata: { agentAlias: 'alpha' },
     })
+    expect((await manager.list()).find(item => item.id === 'sandbox:sbx-alpha:opencode')).toMatchObject({
+      alias: 'alpha',
+    })
     expect((await manager.listAgentAliases()).find(item => item.agentId === 'sandbox:sbx-alpha:opencode')).toMatchObject({
       alias: 'alpha',
     })
@@ -538,6 +541,7 @@ describe('AgentRuntimeManager', () => {
     const cleared = await manager.setAgentAlias('sandbox:sbx-alpha:opencode', null)
     expect(cleared.alias).toBeUndefined()
     expect((await manager.agentAliasMap()).size).toBe(0)
+    expect((await manager.list()).find(item => item.id === 'sandbox:sbx-alpha:opencode')?.alias).toBeUndefined()
   })
 
   it('normalizes sandbox-discovered models onto she-proxy route provider keys', async () => {

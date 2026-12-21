@@ -384,6 +384,7 @@ export class AgentRuntimeManager {
     const registration = existing ?? await this.registrations.get(view.id)
     const userDisabled = registration?.metadata?.userDisabled === 'true'
     const displayName = registration?.metadata?.displayNameOverride?.trim()
+    const alias = registration?.metadata?.agentAlias?.trim()
     const concurrencyRaw = registration?.metadata?.agentConcurrencyLimit?.trim()
     const concurrencyLimit = concurrencyRaw === undefined ? undefined : Number(concurrencyRaw)
     const model = await this.configuredModel(view.id, view.model)
@@ -391,6 +392,7 @@ export class AgentRuntimeManager {
     const next: AgentInstanceView = {
       ...view,
       ...(displayName === undefined || displayName === '' ? {} : { displayName }),
+      ...(alias === undefined || alias === '' ? {} : { alias }),
       enabled: userDisabled ? false : view.enabled,
       ...(userDisabled ? { disabledByUser: true } : {}),
       ...(model === undefined ? {} : { model }),
@@ -410,9 +412,11 @@ export class AgentRuntimeManager {
   }
 
   private storedView(existing: AgentRegistration): AgentInstanceView {
+    const alias = existing.metadata?.agentAlias?.trim()
     return {
       id: existing.id,
       displayName: existing.displayName,
+      ...(alias === undefined || alias === '' ? {} : { alias }),
       kind: existing.kind,
       adapterId: existing.adapterId,
       runtime: existing.runtime,

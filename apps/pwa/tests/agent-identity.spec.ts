@@ -10,6 +10,7 @@ describe('agent identity display helpers', () => {
   it('always pairs displayName with the stable agentId for selectors', () => {
     expect(agentOptionLabel(agents[0]!)).toBe('研究员 (sandbox:sbx-research:mcode)')
     expect(agentOptionLabel({ id: 'sandbox:sbx-empty:kimi', displayName: '   ' })).toBe('sandbox:sbx-empty:kimi (sandbox:sbx-empty:kimi)')
+    expect(agentOptionLabel({ ...agents[0]!, alias: 'researcher' })).toBe('研究员 (sandbox:sbx-research:mcode · alias researcher)')
   })
 
   it('resolves IDs safely and preserves unknown or missing IDs', () => {

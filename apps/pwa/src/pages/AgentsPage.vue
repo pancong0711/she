@@ -281,7 +281,12 @@ watch(() => props.initialAgentId, agentId => {
             <thead><tr><th>displayName / Agent ID</th><th>Runtime</th><th>Capabilities</th><th>Endpoint / Sandbox</th><th>Health</th><th>Version</th><th>Workspace</th><th>Actions</th></tr></thead>
             <tbody>
               <tr v-for="agent in registry" :key="agent.id">
-                <td><strong>{{ agent.displayName }}</strong><br /><small class="muted">Agent ID</small> <code>{{ agent.id }}</code><br /><small v-if="agent.detail" class="error-text">{{ agent.detail }}</small></td>
+                <td>
+                  <strong>{{ agent.displayName }}</strong><br />
+                  <small class="muted">Agent ID</small> <code>{{ agent.id }}</code>
+                  <template v-if="agent.alias"><br /><small class="muted">alias</small> <code>{{ agent.alias }}</code></template>
+                  <br /><small v-if="agent.detail" class="error-text">{{ agent.detail }}</small>
+                </td>
                 <td>{{ agent.runtime }}</td>
                 <td><AgentCapabilityMatrix :profile="agent.capabilityProfile" compact /></td>
                 <td>

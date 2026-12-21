@@ -2,12 +2,13 @@
 
 import type { AgentInstanceView } from '@she/protocol'
 
-export type AgentIdentityRef = Pick<AgentInstanceView, 'id' | 'displayName'>
+export type AgentIdentityRef = Pick<AgentInstanceView, 'id' | 'displayName' | 'alias'>
 
 /** Human-readable label that keeps the stable ID visible to avoid duplicate-name confusion. */
 export function agentOptionLabel(agent: AgentIdentityRef): string {
   const name = agent.displayName.trim() || agent.id
-  return `${name} (${agent.id})`
+  const alias = agent.alias?.trim()
+  return `${name} (${agent.id}${alias === undefined || alias === '' ? '' : ` · alias ${alias}`})`
 }
 
 /** Resolve an agent ID against the registry and render `displayName (agentId)`. */

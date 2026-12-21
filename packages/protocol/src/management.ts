@@ -250,6 +250,8 @@ export function hasEffectiveCoordinatorCapability(
 export interface AgentInstanceView {
   readonly id: string
   readonly displayName: string
+  /** Owner-managed short alias usable in place of the long Agent ID. */
+  readonly alias?: string
   readonly kind: string
   readonly adapterId: string
   readonly runtime: 'host' | 'sandbox'
