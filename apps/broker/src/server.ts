@@ -24,6 +24,21 @@ export interface BrokerServerOptions {
   readonly brokerVersion: string
   readonly capabilities?: CapabilitySet
   readonly maxBodyBytes?: number
+  /** Per-route body budget for `/v1/sandboxes/:name/inbox-files` JSON/base64 payloads. */
+  readonly maxInboxBodyBytes?: number
+}
+
+/**
+ * Compute the JSON request-body budget needed to carry one base64-encoded
+ * inbox file of `maxInboxFileBytes` plus metadata. Keeps at least the legacy
+ * 20 MiB body limit so normal broker traffic is never tightened.
+ */
+export function inboxFileRequestBodyLimit(maxInboxFileBytes: number): number {
+  if (!Number.isSafeInteger(maxInboxFileBytes) || maxInboxFileBytes < 1) {
+    throw new Error('maxInboxFileBytes must be a positive integer')
+  }
+  // Base64 expands 3 bytes to 4 chars (unpadded final group may be slightly larger).
+  return Math.max(20 * 1024 * 1024, Math.ceil(maxInboxFileBytes / 3) * 4 + 64 * 1024)
 }
 
 function resultOk<T>(value: T): { ok: true; value: T } {
@@ -82,6 +97,7 @@ export class BrokerServer {
   private readonly brokerVersion: string
   private readonly capabilities: CapabilitySet
   private readonly maxBodyBytes: number
+  private readonly maxInboxBodyBytes: number
   private httpServer: Server | undefined
 
   constructor(options: BrokerServerOptions) {
@@ -96,6 +112,7 @@ export class BrokerServer {
       'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.command', 'sandbox.exec', 'sandbox.scrub', 'image.pull',
     ])
     this.maxBodyBytes = options.maxBodyBytes ?? 20 * 1024 * 1024
+    this.maxInboxBodyBytes = options.maxInboxBodyBytes ?? this.maxBodyBytes
   }
 
   async start(): Promise<void> {
@@ -302,7 +319,7 @@ export class BrokerServer {
           return
         }
         if (parts.length === 4 && parts[3] === 'inbox-files' && request.method === 'POST') {
-          const body = await readJson(request, this.maxBodyBytes)
+          const body = await readJson(request, this.maxInboxBodyBytes)
           jsonWrite(response, 200, resultOk(await this.service.stageInboxFile(
             name,
             body as unknown as SandboxInboxFileRequest,

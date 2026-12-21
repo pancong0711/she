@@ -35,6 +35,7 @@ export type GatewayEventPumpState = 'stopped' | 'connecting' | 'connected' | 're
  * Connects a channel adapter (feishu4dsh first) to SHE:
  *
  * - forwards inbound slash-command invocations to `SheClient.command()`;
+ * - forwards ordinary messages (including optional attachments) to `SheClient.message()`;
  * - forwards card/form interaction responses to `SheClient.interaction()`;
  * - renders immediate semantic RenderIntent results through the adapter;
  * - pumps the server event stream and forwards render/task events;
@@ -100,9 +101,22 @@ export class SheGatewayBridge implements GatewayInboundSink {
         await this.renderInteractionResult(target, result)
         return
       }
+      if (event.kind === 'message') {
+        const result = await this.options.client.message(event)
+        if (!result.accepted) {
+          await this.render(target, {
+            kind: 'text',
+            renderId: `${event.requestId}:rejected`,
+            sequence: 1,
+            format: 'plain',
+            text: `SHE did not accept the message (request ${result.requestId}).`,
+          })
+        }
+        return
+      }
       await this.render(target, {
         kind: 'text',
-        renderId: `${event.requestId}:unsupported`,
+        renderId: `${(event as { readonly requestId?: string }).requestId ?? 'unknown'}:unsupported`,
         sequence: 1,
         format: 'plain',
         text: 'This gateway message type is not supported by SHE v1.',

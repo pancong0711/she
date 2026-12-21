@@ -14,6 +14,7 @@ import {
   sandboxPaths,
   modelProxySocketIdentity,
   resolveBrokerConfig,
+  inboxFileRequestBodyLimit,
   type DockerContainerSpec,
   type DockerInspectResult,
   type DockerProxySidecarSpec,
@@ -309,7 +310,7 @@ function sandboxSpec(name: string, overrides: Partial<SandboxSpec> = {}): Sandbo
 
 async function harness(
   modelProxyExtra: Partial<import('@she/broker').BrokerModelProxyOptions> = {},
-  overrides: { readonly dataRoot?: string } = {},
+  overrides: { readonly dataRoot?: string; readonly maxInboxFileBytes?: number } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'she-broker-'))
   cleanup.push(async () => rm(dir, { recursive: true, force: true }))
@@ -325,6 +326,7 @@ async function harness(
     mainActorId: 'main:test',
     brokerVersion: '0.1.0',
     homeDir,
+    ...(overrides.maxInboxFileBytes === undefined ? {} : { maxInboxFileBytes: overrides.maxInboxFileBytes }),
     modelProxy: {
       socketPath: join(dir, 'run', 'model-proxy.sock'),
       sidecarImage: 'she-model-proxy-sidecar:test',
@@ -356,6 +358,11 @@ describe('sandbox broker configuration', () => {
     expect(config.modelProxyAgentSocketRoot).toBe('/run/she/agent-sockets')
     expect(config.controlSocketPath).toBe('/run/she/control.sock')
     expect(config.controlTokenFile).toBe('/srv/she/config/token')
+    expect(config.maxInboxFileBytes).toBe(10 * 1024 * 1024)
+    expect(resolveBrokerConfig({ SHE_HOME: '/srv/she', SHE_ATTACHMENT_MAX_BYTES: '20971520' }).maxInboxFileBytes)
+      .toBe(20 * 1024 * 1024)
+    expect(resolveBrokerConfig({ SHE_HOME: '/srv/she', SHE_ATTACHMENT_MAX_BYTES: '0' }).maxInboxFileBytes)
+      .toBe(10 * 1024 * 1024)
 
     const longHome = resolveBrokerConfig({ SHE_HOME: `/srv/${'x'.repeat(180)}` })
     expect(Buffer.byteLength(longHome.socketPath, 'utf8')).toBeLessThanOrEqual(100)
@@ -1345,6 +1352,47 @@ describe('sandbox broker service', () => {
       rootTaskId: 'task-root',
       text: 'nope',
     })).rejects.toMatchObject({ code: 'forbidden' })
+  })
+
+  it('sizes the inbox-files JSON body budget for base64 expansion', () => {
+    expect(inboxFileRequestBodyLimit(10 * 1024 * 1024)).toBe(20 * 1024 * 1024)
+    expect(inboxFileRequestBodyLimit(64 * 1024 * 1024)).toBeGreaterThan(Math.ceil((64 * 1024 * 1024) / 3) * 4)
+  })
+
+  it('rejects staged inbox files above the configured byte limit', async () => {
+    const { service } = await harness({}, { maxInboxFileBytes: 4 })
+    await service.create(sandboxSpec('sbx-inbox-limit'))
+    await expect(service.stageInboxFile('sbx-inbox-limit', {
+      taskId: 'task-limit',
+      attachmentId: 'att-00000000-0000-0000-0000-000000000001',
+      fileName: 'oversized.zip',
+      bytesBase64: Buffer.from('12345').toString('base64'),
+    })).rejects.toMatchObject({ code: 'too_large' })
+  })
+
+  it('uses the per-route inbox-files body budget for base64 requests', async () => {
+    const { dir, service } = await harness({}, { maxInboxFileBytes: 64 })
+    await service.create(sandboxSpec('sbx-inbox-body'))
+    const socketPath = join(dir, 'inbox-body.sock')
+    const server = new BrokerServer({
+      socketPath,
+      service,
+      brokerVersion: '0.1.0',
+      maxBodyBytes: 128,
+      maxInboxBodyBytes: inboxFileRequestBodyLimit(64),
+    })
+    await server.start()
+    cleanup.push(async () => server.close())
+    const client = new SandboxBrokerClient({ socketPath })
+    const bytes = Buffer.alloc(64, 0x61)
+    const receipt = await client.stageInboxFile('sbx-inbox-body', {
+      taskId: 'task-inbox-body',
+      attachmentId: 'att-00000000-0000-0000-0000-000000000002',
+      fileName: 'project.zip',
+      bytesBase64: bytes.toString('base64'),
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    })
+    expect(receipt.bytes).toBe(64)
   })
 
   it('stages control-plane inbound files into a sandbox read-only inbox tree', async () => {

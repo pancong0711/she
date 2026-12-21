@@ -8,7 +8,7 @@ import { access, readFile } from 'node:fs/promises'
 import { DockerCliRuntime } from './docker-runtime.js'
 import { ControlPlaneModelProxyProvisioner } from './model-proxy-provisioner.js'
 import { SandboxBrokerService } from './service.js'
-import { BrokerServer } from './server.js'
+import { BrokerServer, inboxFileRequestBodyLimit } from './server.js'
 
 export interface BrokerConfig {
   readonly socketPath: string
@@ -25,6 +25,8 @@ export interface BrokerConfig {
   readonly modelProxyAgentSocketRoot: string
   readonly controlSocketPath: string
   readonly controlTokenFile: string
+  /** Maximum staged inbox attachment size; aligned with SHE_ATTACHMENT_MAX_BYTES. */
+  readonly maxInboxFileBytes: number
 }
 
 function expandHome(path: string): string {
@@ -72,6 +74,12 @@ export function resolveBrokerConfig(env: NodeJS.ProcessEnv = process.env): Broke
   const stateHome = env.SHE_STATE_HOME?.trim() || join(sheHome, 'state')
   const user = userInfo().username.replace(/[^a-zA-Z0-9._-]/g, '-')
   const host = hostname().replace(/[^a-zA-Z0-9._-]/g, '-')
+  const requestedInboxFileBytes = Number(env.SHE_ATTACHMENT_MAX_BYTES ?? 10 * 1024 * 1024)
+  const maxInboxFileBytes = Number.isInteger(requestedInboxFileBytes)
+    && requestedInboxFileBytes > 0
+    && requestedInboxFileBytes <= 64 * 1024 * 1024
+    ? requestedInboxFileBytes
+    : 10 * 1024 * 1024
   const agentSocketRoot = (() => {
     const explicit = env.SHE_AGENT_SOCKET_DIR?.trim()
     if (explicit !== undefined && explicit !== '') return expandHome(explicit)
@@ -101,6 +109,7 @@ export function resolveBrokerConfig(env: NodeJS.ProcessEnv = process.env): Broke
     modelProxyAgentSocketRoot: agentSocketRoot,
     controlSocketPath: env.SHE_CONTROL_SOCKET?.trim() || join(runtimeDir, 'control.sock'),
     controlTokenFile: env.SHE_TOKEN_FILE?.trim() || join(configHome, 'token'),
+    maxInboxFileBytes,
   }
 }
 
@@ -140,6 +149,7 @@ async function main(): Promise<void> {
     docker: new DockerCliRuntime(),
     mainActorId: config.mainActorId,
     brokerVersion: config.brokerVersion,
+    maxInboxFileBytes: config.maxInboxFileBytes,
     modelProxy: {
       socketPath: config.modelProxySocketPath,
       sidecarImage: config.modelProxySidecarImage,
@@ -159,6 +169,7 @@ async function main(): Promise<void> {
     socketPath: config.socketPath,
     service,
     brokerVersion: config.brokerVersion,
+    maxInboxBodyBytes: inboxFileRequestBodyLimit(config.maxInboxFileBytes),
     ...(token === undefined ? {} : { token }),
   })
   await server.start()

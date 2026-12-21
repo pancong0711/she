@@ -9,7 +9,7 @@ import {
   SystemClock,
   TaskService,
 } from '@she/control'
-import type { GatewayCommandInvocation, GatewayInteractionResponse, GatewayMessageEvent } from '@she/protocol'
+import type { AttachmentRef, GatewayCommandInvocation, GatewayInteractionResponse, GatewayMessageEvent } from '@she/protocol'
 import { TopicManagementError } from '@she/control'
 import { SheCommandService, resolveControlPlaneConfig, type SheCommandServiceDeps } from '@she/control-plane'
 
@@ -350,6 +350,53 @@ describe('SheCommandService', () => {
       .rejects.toThrow(/connector 没有上传附件内容/)
     await expect(service.message(createMessage('![image](img_v3_abc)')))
       .rejects.toThrow(/connector 没有上传附件内容/)
+  })
+  it('accepts platform file placeholders when the connector uploaded attachment refs', async () => {
+    const attachments: readonly AttachmentRef[] = [{
+      id: 'att-zip-1',
+      fileName: 'project.zip',
+      mediaType: 'application/zip',
+      bytes: 8,
+      sha256: 'a'.repeat(64),
+      source: 'upload',
+    }]
+    const received: GatewayMessageEvent[] = []
+    const { service } = createService(undefined, {
+      submitMessage: async message => {
+        received.push(message)
+        return { taskId: 'task-attachment', topicId: 'topic-attachment' }
+      },
+    })
+    const result = await service.message({
+      ...createMessage('<file key="file_v3_zip" name="project.zip"/>', 'req-message-attachment'),
+      attachments,
+    })
+    expect(result).toMatchObject({
+      accepted: true,
+      requestId: 'req-message-attachment',
+      taskId: 'task-attachment',
+      topicId: 'topic-attachment',
+    })
+    expect(received[0]?.attachments).toEqual(attachments)
+  })
+
+  it('keeps /submit command attachments in the fallback TaskService path', async () => {
+    const attachments: readonly AttachmentRef[] = [{
+      id: 'att-command-1',
+      fileName: 'project.zip',
+      mediaType: 'application/zip',
+      bytes: 8,
+      sha256: 'b'.repeat(64),
+      source: 'upload',
+    }]
+    const { service, tasks } = createService()
+    const submitted = await service.command({
+      ...createCommand('/submit inspect project.zip', 'req-submit-attachment'),
+      attachments,
+    })
+    expect(submitted.accepted).toBe(true)
+    expect(submitted.taskId).toBeDefined()
+    expect((await tasks.get(submitted.taskId!))?.attachments).toEqual(attachments)
   })
 
   it('routes gateway messages through the explicit secretary resolver and preferred submitter', async () => {

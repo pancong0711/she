@@ -1029,6 +1029,9 @@ export class SheCommandService implements ControlPlaneHandlers {
             workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
             request: requestText,
             ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+            ...(command.attachments === undefined || command.attachments.length === 0
+              ? {}
+              : { attachments: command.attachments }),
             ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
           }).then(result => ({ taskId: result.task.id, topicId: result.topic.id, seq: result.task.seq }))
         : await this.deps.submitCommand(command, route, requestText).then(async result => ({

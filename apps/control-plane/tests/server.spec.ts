@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -41,7 +42,9 @@ function domainTaskEvent(eventId: string, sequence: number): SheDomainEvent {
   }
 }
 
-async function harness() {
+async function harness(options: {
+  readonly scopedTokens?: readonly { readonly connectorId: string; readonly tokenHash: string; readonly principalId?: string }[]
+} = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'she-server-'))
   const socketPath = join(dir, 'control.sock')
   const eventStore = new InMemoryEventStore()
@@ -202,6 +205,7 @@ async function harness() {
     socketPath,
     token: 'test-token',
     serverVersion: '0.1.0',
+    ...(options.scopedTokens === undefined ? {} : { scopedTokens: options.scopedTokens }),
     capabilities: makeCapabilitySet(['text.inbound', 'text.outbound']),
     handlers,
     topics,
@@ -938,6 +942,40 @@ describe('control-plane gateway.v1 server', () => {
       attachments: [attachment],
     })
     expect(accepted).toMatchObject({ accepted: true, requestId: 'req-attachment-only' })
+  })
+
+  it('allows connector tokens to upload attachments and reference them on a message', async () => {
+    const connectorToken = 'connector-attachment-token'
+    const { socketPath, attachmentStore } = await harness({
+      scopedTokens: [{
+        connectorId: 'feishu-connector',
+        tokenHash: createHash('sha256').update(connectorToken).digest('hex'),
+      }],
+    })
+    const connector = new SheClient({ socketPath, token: connectorToken, timeoutMs: 1_000 })
+    const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00])
+    const attachment = await connector.uploadAttachment({
+      fileName: 'project.zip',
+      mediaType: 'application/zip',
+      bytes,
+    })
+    expect(attachment).toMatchObject({
+      fileName: 'project.zip',
+      mediaType: 'application/zip',
+      bytes: bytes.byteLength,
+      source: 'upload',
+    })
+    expect((await attachmentStore.get(attachment.id))?.connectorId).toBe('feishu-connector')
+    const accepted = await connector.message({
+      kind: 'message',
+      requestId: 'req-connector-attachment',
+      connectorId: 'feishu-connector',
+      actor: { id: 'ou_owner', kind: 'user' },
+      conversation: { id: 'oc_chat', kind: 'dm' },
+      text: '<file key="file_v3_zip" name="project.zip"/>',
+      attachments: [attachment],
+    })
+    expect(accepted).toMatchObject({ accepted: true, requestId: 'req-connector-attachment' })
   })
 
   it('lists and downloads persisted task report artifacts', async () => {

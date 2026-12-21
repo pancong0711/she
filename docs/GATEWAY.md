@@ -80,14 +80,18 @@ PWA 不直接在运行时解析上游 mutable tag，而是安装 SHE 已验证�
 
 升级后的 Connector 进程同步：
 
-- Companion 启动后，一旦 control-plane socket 可达，会自动启动 Registry 中 `enabled=true` 且
+- Companion 启动时会检查已安装 Core：若 control/broker 不可达则自动启动 Core 并等待健康检查，
+  然后一旦 control-plane socket 可达，自动启动 Registry 中 `enabled=true` 且
   `processMode=companion-managed` 的 Connector；若状态端口仍被上一次 companion 遗留的同 Connector
   进程占用，会终止旧 PID 后启动新进程，避免继续运行旧代码；
+- Core 以独立进程组运行，stdout/stderr 写入持久日志文件（默认
+  `$SHE_STATE_HOME/core/core.log`，可用 `SHE_CORE_LOG_FILE` 覆盖），不依赖 companion 的管道；
+  App Shell 更新重启 companion 后 Core 继续运行，新 companion 直接复用并拉起 Connector；
 - Core 升级并通过健康检查后，自动重启当前运行中的 companion-managed Connector，使其重新连接新的 Core；
 - `feishu4dsh` Connector 安装/升级完成后，自动重启运行中的 Connector，使子进程切到新的 wrapper/版本；
 - Companion 正常退出或 App Shell 更新重启前会停止托管的 Connector 子进程，下次启动再自动拉起；
-- Connector 启动前要求 Core 已可达，避免 connector 首次握手失败后停留在 unavailable；若启动时 Core
-  尚未运行，会在用户启动 Core 后补做自动启动。
+- Connector 启动前要求 Core 已可达，避免 connector 首次握手失败后停留在 unavailable；若 Core 尚未安装，
+  会在用户安装并启动 Core 后补做自动启动；若 Core 已安装但未运行，companion 启动时会自动启动它。
 
 ### 1.2 Worker-only Gateway 与 Team Coordinator
 
@@ -212,7 +216,8 @@ body: 原始文件字节
 → { ok: true, value: { attachment: AttachmentRef } }
 ```
 
-- connector token 可以使用该端点；control plane 将上传字节存入 `$SHE_HOME/state/attachments/`（默认 `SHE_ATTACHMENT_MAX_BYTES=10485760`）；
+- connector token 可以使用该端点；control plane 将上传字节存入 `$SHE_HOME/state/attachments/`（默认 `SHE_ATTACHMENT_MAX_BYTES=10485760`，上限 64 MiB）；
+- broker 的 `inbox-files` 物化上限和 base64 请求体预算同步使用 `SHE_ATTACHMENT_MAX_BYTES`；connector 的 `FEISHU4DSH_MAX_INBOUND_ATTACHMENT_BYTES` 默认同为 10 MiB，调整大文件时两侧需同步；
 - connector 下载平台文件后上传，拿到服务端 `AttachmentRef`，再放入 `GatewayMessageEvent.attachments` / `GatewayCommandInvocation.attachments`；
 - SHE 在任务执行前把附件写入目标沙箱只读 `/inbox/attachments/<taskId>/<file>`，并把 Agent 可见路径写入 prompt 的 `[SHE task attachments]` 块；host workspace Agent 写入 `.she/attachments/<taskId>/<file>`；
 - Coordinator 通过 `team_delegate_task` 委派时，父任务附件会继承给子任务并在 Worker 沙箱重新物化；

@@ -185,6 +185,7 @@ DELETE /v1/sandboxes/:name?preserveData=true|false
 
 - 默认不监听 TCP/LAN；
 - socket 0600；
+- `POST /v1/sandboxes/:name/inbox-files` 通过 JSON + base64 传输附件；broker 从 `SHE_ATTACHMENT_MAX_BYTES` 读取单文件上限（默认 10 MiB，最大 64 MiB），并为该路由单独计算足以容纳 base64 膨胀的请求体预算，不抬高其他 JSON 路由的默认上限；
 - 目录 0700；
 - 可选 Bearer token；
 - 所有业务响应使用 `Result<T>`；
