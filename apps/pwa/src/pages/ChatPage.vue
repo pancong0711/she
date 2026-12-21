@@ -29,7 +29,7 @@ import {
   updateTopic,
   subscribeGatewayEvents,
 } from '../api'
-import { extractAgentReportText, pickPreferredAgentSession, renderIntentText } from '../chat'
+import { extractAgentReportText, pickPreferredAgentSession, renderIntentText, taskFailureGuidance } from '../chat'
 import { sessionStyle, type ChatMessage } from '../chat-message'
 import ChatMessageItem from '../components/ChatMessageItem.vue'
 import { formatBytes, relativeTime } from '../format'
@@ -97,6 +97,7 @@ let lastAppliedPrompt = ''
 const selectedAgent = computed(() => agentRegistry.value.find(agent => agent.id === selectedAgentId.value))
 const selectedSession = computed(() => sessions.value.find(session => session.id === selectedSessionId.value))
 const configuredModel = computed(() => selectedAgent.value?.model)
+const failureGuidance = computed(() => taskFailureGuidance(selectedAgent.value))
 const canOverrideAgentPreset = computed(() => {
   const agent = selectedAgent.value
   return agent !== undefined
@@ -850,10 +851,9 @@ onBeforeUnmount(() => eventAbortController?.abort())
         <p>{{ lastFailure.taskId }}：{{ lastFailure.message }}</p>
         <p class="muted small-note">
           worker 显示 idle 只表示它当前没有在轮询/等待新任务，不表示任务没有被处理。
-          请到 Agents 查看 OpenCode health 和 last error；认证失败通常说明 Settings 中的 URL
-          或凭据文件与正在运行的 OpenCode 服务不一致。
+          {{ failureGuidance.detail }}
         </p>
-        <button class="secondary" @click="$emit('openAgents')">打开 Agents 查看 OpenCode 状态</button>
+        <button class="secondary" @click="$emit('openAgents')">{{ failureGuidance.actionLabel }}</button>
       </div>
       <p v-if="transcriptLoading" class="muted small-note">正在加载 session transcript…</p>
       <div ref="messagesEl" class="chat-messages" @scroll.passive="onMessagesScroll">

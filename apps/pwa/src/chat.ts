@@ -1,6 +1,6 @@
 /** Pure helpers for displaying task reports and gateway render events in the PWA chat. */
 
-import type { RenderIntent } from '@she/protocol'
+import type { AgentInstanceView, RenderIntent } from '@she/protocol'
 
 /**
  * Remove the deterministic SHE report header so the chat shows the agent's
@@ -35,4 +35,64 @@ export function pickPreferredAgentSession<T extends { readonly state: string; re
 ): T | undefined {
   const sorted = [...sessions].sort((left, right) => right.updatedAt - left.updatedAt)
   return sorted.find(session => session.state !== 'closed') ?? sorted[0]
+}
+
+export interface TaskFailureGuidance {
+  readonly detail: string
+  readonly actionLabel: string
+}
+
+export interface TaskFailureGuidanceAgent {
+  readonly id: string
+  readonly displayName: string
+  readonly runtime: AgentInstanceView['runtime']
+  readonly kind?: string
+  readonly classification?: {
+    readonly authMode?: NonNullable<AgentInstanceView['classification']>['authMode']
+    readonly requiresUserLogin?: boolean
+  }
+}
+
+/**
+ * Build failure guidance for the active Agent instead of assuming the legacy
+ * host OpenCode runtime. Host OpenCode keeps its settings/credential hint;
+ * managed sandbox Agents point at model-proxy Route/protocol configuration,
+ * and sandbox-native Agents point at their in-sandbox login/API key state.
+ */
+export function taskFailureGuidance(agent: TaskFailureGuidanceAgent | undefined): TaskFailureGuidance {
+  if (agent === undefined) {
+    return {
+      detail: '请到 Agents 查看当前 Agent 的 health 和 last error；认证失败请检查该 Agent 的模型路由、凭据与运行时配置。',
+      actionLabel: '打开 Agents 查看 Agent 状态',
+    }
+  }
+  const label = agent.displayName.trim() || agent.id
+  if (agent.runtime === 'host' && (agent.kind === 'opencode' || agent.id === 'host:opencode-default')) {
+    return {
+      detail: '请到 Agents 查看 OpenCode health 和 last error；认证失败通常说明 Settings 中的 URL 或凭据文件与正在运行的 OpenCode 服务不一致。',
+      actionLabel: '打开 Agents 查看 OpenCode 状态',
+    }
+  }
+  if (agent.runtime === 'sandbox') {
+    if (agent.classification?.authMode === 'host-model-proxy') {
+      return {
+        detail: `请到 Agents 查看 ${label} 的 health 和 last error；认证失败通常说明所选 Model Access Route、模型协议或 sandbox model-proxy 凭据配置与上游不一致。`,
+        actionLabel: `打开 Agents 查看 ${label} 状态`,
+      }
+    }
+    if (agent.classification?.authMode === 'sandbox-native-account' || agent.classification?.requiresUserLogin === true) {
+      return {
+        detail: `请到 Agents 查看 ${label} 的 health 和 last error；认证失败通常说明 sandbox 内登录态或 API Key 尚未初始化、已过期，或与所选模型不一致。`,
+        actionLabel: `打开 Agents 查看 ${label} 状态`,
+      }
+    }
+    return {
+      detail: `请到 Agents 查看 ${label} 的 health 和 last error；认证失败请检查该 Agent 的模型路由、sandbox 配置与上游凭据。`,
+      actionLabel: `打开 Agents 查看 ${label} 状态`,
+    }
+  }
+  return {
+    detail: `请到 Agents 查看 ${label} 的 health 和 last error；认证失败请检查对应服务的 URL、凭据与模型路由配置。`,
+    actionLabel: `打开 Agents 查看 ${label} 状态`,
+  }
 }

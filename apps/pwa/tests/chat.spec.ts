@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractAgentReportText } from '../src/chat'
+import { extractAgentReportText, taskFailureGuidance } from '../src/chat'
 
 describe('extractAgentReportText', () => {
   it('removes the SHE report header and keeps the agent answer', () => {
@@ -75,5 +75,50 @@ describe('chat message presentation helpers', () => {
     expect(sessionHue('session-a')).toBeGreaterThanOrEqual(0)
     expect(sessionHue('session-a')).toBeLessThan(360)
     expect(sessionStyle('session-a')).toEqual({ '--session-hue': String(sessionHue('session-a')) })
+  })
+})
+
+describe('taskFailureGuidance', () => {
+  it('keeps the OpenCode hint only for the legacy host OpenCode Agent', () => {
+    const guidance = taskFailureGuidance({
+      id: 'host:opencode-default',
+      displayName: 'Host OpenCode',
+      runtime: 'host',
+      kind: 'opencode',
+    })
+    expect(guidance.detail).toContain('OpenCode health')
+    expect(guidance.actionLabel).toBe('打开 Agents 查看 OpenCode 状态')
+  })
+
+  it('describes model-proxy Route/auth checks for managed Codex sandboxes without mentioning OpenCode', () => {
+    const guidance = taskFailureGuidance({
+      id: 'sbx-67ffc170:codex',
+      displayName: 'OpenAI Codex (ACP)',
+      runtime: 'sandbox',
+      kind: 'codex',
+      classification: { authMode: 'host-model-proxy', requiresUserLogin: false },
+    })
+    expect(guidance.detail).toContain('OpenAI Codex (ACP) 的 health')
+    expect(guidance.detail).toContain('Model Access Route')
+    expect(guidance.detail).toContain('model-proxy')
+    expect(guidance.detail).not.toContain('OpenCode')
+    expect(guidance.actionLabel).toBe('打开 Agents 查看 OpenAI Codex (ACP) 状态')
+  })
+
+  it('points sandbox-native agents at in-sandbox login or API-key state', () => {
+    const guidance = taskFailureGuidance({
+      id: 'sbx-native:claude',
+      displayName: 'Claude Code',
+      runtime: 'sandbox',
+      classification: { authMode: 'sandbox-native-account', requiresUserLogin: true },
+    })
+    expect(guidance.detail).toContain('sandbox 内登录态或 API Key')
+    expect(guidance.detail).not.toContain('OpenCode')
+  })
+
+  it('uses generic Agent wording when no Agent is selected', () => {
+    const guidance = taskFailureGuidance(undefined)
+    expect(guidance.detail).not.toContain('OpenCode')
+    expect(guidance.actionLabel).toBe('打开 Agents 查看 Agent 状态')
   })
 })
