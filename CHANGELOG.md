@@ -1,3 +1,25 @@
+## 0.8.56-dev.1 (2026-12-21)
+
+**修复非 ASCII artifact 文件名下载误报，并完善 ACP 权限请求事件**
+
+### Fixed
+
+- 修复 Agent→用户文件出站中，中文等非 ASCII 文件名导致 artifact 下载返回 `artifact file is missing` 的问题：
+  - control-plane 下载响应不再把原始非 ASCII 文件名直接写入 `Content-Disposition`（Node.js HTTP header 会抛 `ERR_INVALID_CHAR`）；
+  - 改为 ASCII fallback `filename` + RFC 5987 `filename*=UTF-8''...` 编码；
+  - 将 `writeHead` 移出 `readFile` 的 `try/catch`，只有真正读取文件失败时才返回 `artifact file is missing`；
+  - 新增非 ASCII 文件名下载与真实缺文件回归测试。
+- 修复 ACP `session/request_permission` 在 Claude/Codex/DSH/Kimi/MCode 等通用 ACP harness 上退化为 `interaction-request` 的问题：
+  - 统一从 ACP tool call 推断 shell/network/file-write/file-read/mcp-tool action 与权限选项语义；
+  - 输出结构化 `permission-request` 事件，使 control-plane 产生 `approval.requested` 审批卡并正确回传 selected option。
+
+### Compatibility
+
+- 不修改 SQLite schema、gateway.v1 既有必填字段、model-proxy capability/token 持久化格式或 feishu4dsh connector `0.29.0` pin；
+- artifact 下载保留 ASCII `filename` 并新增 RFC 5987 `filename*` 参数，兼容既有客户端；
+- ACP 权限请求事件升级需重启对应 sandbox worker/sidecar 后生效；
+- 本版同时更新 companion `0.8.56-dev.1` 与 core `0.4.53-dev.1`。
+
 ## 0.8.55-dev.1 (2026-12-21)
 
 **新增 Agent→用户文件出站链路与 connector-scoped artifact 下载**
