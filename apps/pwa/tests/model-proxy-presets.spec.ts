@@ -52,7 +52,7 @@ describe('Model Access interface and preset helpers', () => {
     expect(chatIds).not.toContain('zai-anthropic')
 
     const responsesIds = upstreamPresetOptionsForInterface('openai-responses').map(option => option.id)
-    expect(responsesIds).toEqual(['opencode-go', 'openai', 'custom'])
+    expect(responsesIds).toEqual(['opencode-go', 'opencode', 'openai', 'custom'])
 
     const anthropicIds = upstreamPresetOptionsForInterface('anthropic-messages').map(option => option.id)
     expect(anthropicIds).toContain('anthropic')
@@ -176,6 +176,10 @@ describe('Model Access interface and preset helpers', () => {
     expect(upstreamPresetSupportsProtocol(opencodeGo, 'openai-chat')).toBe(true)
     expect(upstreamPresetSupportsProtocol(opencodeGo, 'openai-responses')).toBe(true)
     expect(upstreamPresetSupportsProtocol(opencodeGo, 'anthropic-messages')).toBe(false)
+    const opencode = upstreamPresetById('opencode')!
+    expect(upstreamPresetSupportsProtocol(opencode, 'openai-chat')).toBe(true)
+    expect(upstreamPresetSupportsProtocol(opencode, 'openai-responses')).toBe(true)
+    expect(upstreamPresetSupportsProtocol(opencode, 'anthropic-messages')).toBe(false)
     expect(upstreamPresetSupportsProtocol(anthropic, 'anthropic-messages')).toBe(true)
     expect(upstreamPresetSupportsProtocol(upstreamPresetById('custom')!, 'anthropic-messages')).toBe(true)
   })

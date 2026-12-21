@@ -103,7 +103,7 @@ export const MODEL_PROXY_INTERFACE_OPTIONS: readonly ModelProxyInterfaceOption[]
 export const MODEL_PROXY_UPSTREAM_OPTIONS: readonly ModelProxyUpstreamPreset[] = [
   { id: 'opencode-go', label: 'OpenCode Go（OpenAI Chat / Responses，需要 x-opencode-session）', url: MODEL_PROXY_OPENCODE_GO_OPENAI_URL, apiProtocols: ['openai-chat', 'openai-responses'], authMode: 'bearer' },
   { id: 'opencode-go-anthropic', label: 'OpenCode Go（Anthropic Messages）', url: MODEL_PROXY_OPENCODE_GO_ANTHROPIC_URL, apiProtocols: ['anthropic-messages'], authMode: 'x-api-key' },
-  { id: 'opencode', label: 'OpenCode Zen', url: 'https://opencode.ai/zen/v1', apiProtocols: ['openai-chat'], authMode: 'bearer' },
+  { id: 'opencode', label: 'OpenCode Zen（OpenAI Chat / Responses）', url: 'https://opencode.ai/zen/v1', apiProtocols: ['openai-chat', 'openai-responses'], authMode: 'bearer' },
   { id: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/v1', apiProtocols: ['openai-chat'], authMode: 'bearer' },
   { id: 'aliyun', label: '阿里云 DashScope（OpenAI compatible）', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiProtocols: ['openai-chat'], authMode: 'bearer' },
   { id: 'zhipu', label: '智谱 GLM（OpenAI compatible）', url: 'https://open.bigmodel.cn/api/paas/v4', apiProtocols: ['openai-chat'], authMode: 'bearer' },

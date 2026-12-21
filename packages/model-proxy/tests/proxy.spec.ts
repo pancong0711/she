@@ -95,6 +95,40 @@ describe('HostModelProxy', () => {
     expect(audit).toEqual([`sbx-main:200:${new URL(upstream.url).host}`])
   })
 
+  it('forwards Codex Responses requests to an OpenCode Zen BYOK route without changing provider', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-zen-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'zen-carbon', provider: 'gemini', secret: 'oc_sk_zen_byok_secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials, host: '127.0.0.1' })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-codex-zen',
+      provider: 'gemini',
+      credentialId: 'zen-carbon',
+      upstreamBaseUrl: `${upstream.url}/zen/v1`,
+      allowedModels: ['gemini-4-carbon'],
+      apiProtocols: ['openai-responses'],
+    })
+
+    const response = await fetch(`${proxy.url}/zen/v1/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${capability.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gemini-4-carbon', input: 'hello' }),
+    })
+    expect(response.status).toBe(200)
+    expect(upstream.seenPaths).toEqual(['/zen/v1/responses'])
+    expect(upstream.seenAuth).toEqual(['Bearer oc_sk_zen_byok_secret'])
+    expect(upstream.seenBodies[0]).toMatchObject({ model: 'gemini-4-carbon', input: 'hello' })
+  })
+
   it('uses x-api-key auth mode and strips client placeholder headers', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-x-api-key-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))

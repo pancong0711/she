@@ -229,6 +229,11 @@ export function selectAcpModelChoice(
     const byModel = choices.filter(choice => choice.modelId === model.modelId)
     const providers = new Set(byModel.map(choice => choice.providerId))
     if (providers.size === 1) return selectAcpModelVariant(byModel, model)
+    // A plain harness value such as Codex's `gemini-4-carbon` can still be
+    // matched directly even if other choices encode a provider prefix and
+    // produce several parsed provider ids for the same model suffix.
+    const byRawValue = byModel.filter(choice => choice.value === model.modelId)
+    if (byRawValue.length === 1) return selectAcpModelVariant(byRawValue, model)
   }
   return undefined
 }

@@ -1,5 +1,9 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AgentEvent } from '@she/protocol'
+import type { AcpProcess } from '@she/agent-runtime'
 import { FakeAcpProcess, fakeAcpSpawn } from '@she/agent-runtime/testing'
 import { CODEX_ACP_PROFILE, CodexAcpBackend } from '../src/index.js'
 
@@ -132,6 +136,70 @@ describe('OpenAI Codex ACP runtime backend', () => {
       model: { providerId: 'acp', modelId: 'gpt-6.3-astra' },
     })
     await backend.close()
+  })
+
+  it('restarts the Codex bridge after config/catalog changes so she-proxy BYOK models stay selectable', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'she-codex-reload-'))
+    const codexHome = join(root, '.codex')
+    mkdirSync(codexHome, { recursive: true })
+    const configPath = join(codexHome, 'config.toml')
+    const catalogPath = join(codexHome, 'she-model-catalog.json')
+    writeFileSync(configPath, 'model_provider = "she-proxy"\nmodel = "old-model"\n')
+    writeFileSync(catalogPath, '{"models":[]}\n')
+
+    const first = new FakeAcpProcess({ sessionIdPrefix: 'codex-old', configOptions: CODEX_CONFIG_OPTIONS })
+    const second = new FakeAcpProcess({
+      sessionIdPrefix: 'codex-new',
+      configOptions: [{
+        type: 'select',
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        currentValue: 'gemini-4-carbon',
+        options: [{ value: 'gemini-4-carbon', name: 'Gemini 4 Carbon', description: null }],
+      }],
+    })
+    const children = [first, second]
+    const backend = new CodexAcpBackend({
+      spawnImpl: () => {
+        const next = children.shift()
+        if (next === undefined) throw new Error('unexpected extra Codex ACP spawn')
+        return next as unknown as AcpProcess
+      },
+      env: { ...process.env, HOME: root, CODEX_HOME: codexHome, SHE_MODEL_PROXY_API_KEY: 'placeholder' },
+      defaultWorkspacePath: '/workspace',
+    })
+
+    try {
+      await expect(backend.listModels()).resolves.toContainEqual({
+        providerId: 'acp', modelId: 'gpt-6.3-astra', name: '6.3 Astra', variants: [],
+      })
+
+      // Route reassignment rewrites config.toml and the managed catalog while
+      // the Codex app-server is still running. Codex caches the catalog in
+      // memory, so the bridge must restart before the next selection.
+      writeFileSync(configPath, 'model_provider = "she-proxy"\nmodel = "gemini-4-carbon"\n')
+      writeFileSync(catalogPath, '{"models":[{"slug":"gemini-4-carbon"}]}\n')
+
+      const session = await backend.createSession({
+        sessionKey: 'topic-reload',
+        workspace: { key: 'workspace', path: '/workspace' },
+        model: { providerId: 'she-proxy', modelId: 'gemini-4-carbon' },
+      })
+      expect(session).toMatchObject({
+        sessionId: 'codex-new-1',
+        model: { providerId: 'she-proxy', modelId: 'gemini-4-carbon' },
+      })
+      expect(first.killed).toBe(true)
+      expect(second.received.find(item => item.method === 'session/set_config_option')?.params).toMatchObject({
+        sessionId: 'codex-new-1',
+        configId: 'model',
+        value: 'gemini-4-carbon',
+      })
+    } finally {
+      await backend.close()
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('maps prompt updates, permission replies and rejects invented agent presets', async () => {

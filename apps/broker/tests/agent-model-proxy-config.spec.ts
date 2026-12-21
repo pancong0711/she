@@ -854,6 +854,38 @@ describe('agent model proxy config writers', () => {
     expect(JSON.stringify(catalog)).not.toContain('real-secret-that-must-not-leak')
   })
 
+  it('keeps Codex on the SHE BYOK proxy endpoint for an OpenCode Zen gemini model', async () => {
+    const root = await home()
+    const result = await configureAgentForModelProxy({
+      homeRoot: root,
+      agentKind: 'codex-acp',
+      endpoint: 'http://she-sbx-zen-model-proxy:8080/__she/routes/zen/zen/v1',
+      routes: [{
+        id: 'zen',
+        provider: 'gemini',
+        upstreamBaseUrl: 'https://opencode.ai/zen/v1',
+        endpoint: 'http://she-sbx-zen-model-proxy:8080/__she/routes/zen/zen/v1',
+        allowedModels: ['gemini-4-carbon'],
+        apiProtocols: ['openai-responses'],
+        models: [{ id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }],
+      }],
+    })
+    expect(result).toMatchObject({ status: 'configured', agentKind: 'codex' })
+    const text = await readFile(join(root, '.codex', 'config.toml'), 'utf8')
+    expect(text).toContain('model = "gemini-4-carbon"')
+    expect(text).toContain('model_provider = "she-proxy"')
+    expect(text).toContain('base_url = "http://she-sbx-zen-model-proxy:8080/__she/routes/zen/zen/v1"')
+    expect(text).toContain('env_key = "SHE_MODEL_PROXY_API_KEY"')
+    expect(text).toContain('wire_api = "responses"')
+    // The real OpenCode Zen URL and upstream key stay on the host; the
+    // sandbox receives only the local proxy endpoint and placeholder env key.
+    expect(text).not.toContain('opencode.ai/zen')
+    expect(text).not.toContain('generativelanguage.googleapis.com')
+    expect(text).not.toContain('sk-')
+    const catalog = JSON.parse(await readFile(join(root, '.codex', 'she-model-catalog.json'), 'utf8')) as { models: Array<{ slug: string }> }
+    expect(catalog.models.map(model => model.slug)).toEqual(['gemini-4-carbon'])
+  })
+
   it('merges Codex config.toml idempotently while preserving user settings and non-SHE providers', async () => {
     const root = await home()
     await mkdir(join(root, '.codex'), { recursive: true })

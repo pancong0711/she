@@ -77,6 +77,9 @@ interface PersistedAcpSession {
   readonly configOptions: readonly unknown[]
 }
 
+/** Public entry points that may start or use the ACP child process. */
+export type AcpBackendOperation = 'health' | 'models' | 'session' | 'prompt'
+
 export interface AcpRuntimeBackendOptions {
   readonly binaryPath?: string
   readonly args?: readonly string[]
@@ -137,6 +140,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
   private exitDetail: string | undefined
   private modelCatalog: readonly AcpModelChoice[] | undefined
   private modelCatalogLoading: Promise<void> | undefined
+  private transportReloading: Promise<boolean> | undefined
 
   constructor(config: AcpSessionBackendConfig) {
     this.profile = config.profile
@@ -169,6 +173,34 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
 
   private get label(): string {
     return this.profile.displayName
+  }
+
+  /**
+   * Harness hook invoked before any operation that may spawn or query the ACP
+   * child. Codex uses it to detect config.toml / model_catalog_json changes and
+   * restart the app-server so its in-memory model catalog stays current.
+   */
+  protected async beforeOperation(_operation: AcpBackendOperation): Promise<void> {}
+
+  /**
+   * Restart the ACP child when idle so it re-reads harness configuration.
+   * Existing sessions remain recoverable through the persisted session store
+   * and their session/resume entry points.
+   */
+  protected async restartTransportForReload(): Promise<boolean> {
+    if (this.activePrompts.size > 0) return false
+    if (this.transportReloading !== undefined) return await this.transportReloading
+    this.transportReloading = (async () => {
+      this.toolTokens.clear()
+      this.pendingInteractions.clear()
+      this.sessions.clear()
+      this.modelCatalog = undefined
+      this.modelCatalogLoading = undefined
+      this.exitDetail = undefined
+      await this.transport.close()
+      return true
+    })().finally(() => { this.transportReloading = undefined })
+    return await this.transportReloading
   }
 
   private sensitiveTokens(): readonly string[] {
@@ -224,6 +256,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
   async health(): Promise<RuntimeHealth> {
     const version = this.options.runtimeVersion ?? this.options.adapterVersion
     try {
+      await this.beforeOperation('health')
       await this.ensureStarted()
       return {
         ok: true,
@@ -245,6 +278,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
   }
 
   async listModels(): Promise<readonly AgentModelOptionView[]> {
+    await this.beforeOperation('models')
     await this.ensureStarted()
     if (this.modelCatalog === undefined || this.modelCatalog.length === 0) {
       this.modelCatalogLoading ??= this.loadModelCatalog().finally(() => { this.modelCatalogLoading = undefined })
@@ -296,6 +330,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     const cwd = input.workspace.path
     if (cwd === undefined || cwd.trim() === '') throw sheError('invalid_request', `${this.label} ACP requires workspace.path`)
     const agentPreset = this.resolveRequestedPreset(input.agentPreset)
+    await this.beforeOperation('session')
     await this.ensureStarted()
     const pendingToolToken = this.createPendingToolToken()
     let result: unknown
@@ -378,6 +413,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     const priorView = local?.view ?? persisted?.view
     const priorConfigOptions = local?.configOptions ?? persisted?.configOptions ?? []
     const cwd = priorView?.workspace.path ?? this.options.defaultWorkspacePath ?? '/workspace'
+    await this.beforeOperation('session')
     await this.ensureStarted()
     this.revokeToolToken(sessionId)
     const pendingToolToken = this.createPendingToolToken()
@@ -436,6 +472,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
   }
 
   async *prompt(sessionId: string, input: RuntimePromptRequest, context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent> {
+    await this.beforeOperation('prompt')
     let session = this.sessions.get(sessionId)
     if (session === undefined || session.generation !== this.transport.generation || !this.transport.isRunning) {
       await this.resumeSession(sessionId)
@@ -679,6 +716,8 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
   private onProcessExit(detail: string): void {
     this.toolTokens.clear()
     this.pendingInteractions.clear()
+    this.modelCatalog = undefined
+    this.modelCatalogLoading = undefined
     this.exitDetail = detail
     for (const active of this.activePrompts.values()) {
       active.queue.push({ kind: 'error', error: sheError('unavailable', detail, { retryable: true }) })
