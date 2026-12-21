@@ -4,7 +4,7 @@
 > Companion: `0.8.55-dev.1`
 > Core: `0.4.52-dev.1`
 > 主题：Agent→用户文件出站与 connector-scoped artifact 下载
-> 状态：构建与发布准备中。
+> 状态：本地构建与校验完成，待发布到 GitHub Release `dev` 与 Pages dev 通道。
 
 ## 发布内容
 
@@ -24,11 +24,40 @@
 
 ## 验证
 
-待构建完成后补充。
+```text
+pnpm typecheck                           ✓
+pnpm test                                ✓ 213 个测试文件 / 1138 个测试
+pnpm notices:check                       ✓
+pnpm security:check                      ✓ release hygiene ok: 1295 files scanned
+pnpm release:check-versions              ✓ companion=0.8.55-dev.1 core=0.4.52-dev.1
+bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.52-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.55-dev.1
+release hygiene (tracked + generated)    ✓ 1433 files scanned
+```
 
 ## 产物校验值
 
-待构建完成后补充。
+```text
+sha256 core:      fe41070a242ead3a625f4e47c0a6449a9516c7d91784a48b90ef358e15a18e50
+bytes core:       424609
+
+sha256 companion: 4ed93451ba370edf6955e4062d0ac46989b19a75e438f5858adacf485e20068c
+bytes companion:  3185532
+
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
+
+sha256 companion manifest: 4227ccf088d7081a1fe2809b4a2d2ef3b0821a114339911606b614e600b4c69b
+sha256 core manifest:      46dd64ceda2ebf81dea9757d56b7fc8ededea5791a05612408f44ca0838e6c3c
+sha256 runtime images:     a55d0e25f59ecd8529c266d41f011bf62a231176b8fe95a8952b81bb2079429b
+
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261221155019
+source commit:     ea6c3c79fb01b39d44bc99eb699bf22cabb0eb85
+```
 
 ## 安装与更新
 
