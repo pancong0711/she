@@ -83,10 +83,11 @@ task-xxx.md · 1.2 KiB ↗
 
 ## 5. 当前限制
 
-- 首版只自动生成最终文本 Markdown report；
-- 任意的工具输出文件、diff、二进制产物尚未自动索引；
+- 自动生成的 report 仍是 host workspace Markdown report；
+- sandbox 文件通过 `task_publish_artifact` 显式发布为 `kind=output` artifact（见 `docs/20261221-实现-Agent用户文件出站.md`），不会在任务结束时自动扫描整个 `/outbox`；
+- 任意工具输出文件、diff、二进制产物仍需 Agent 显式发布；
 - 没有 artifact retention policy；
-- 尚未把 sandbox outbox artifacts 映射到 task artifact；
+- connector scoped token 只能按 task/topic 授权读取 artifact，owner 级 `/v1/artifacts` 权限不开放给 Agent；
 - event cursor 恢复后需要重新 list artifact，而不是只依赖事件流。
 
 ## 6. 验收
@@ -97,5 +98,6 @@ task-xxx.md · 1.2 KiB ↗
 - [x] list/download API；
 - [x] PWA Chat 下载入口；
 - [x] 路径逃逸负例设计；
-- [ ] arbitrary output/diff artifacts；
+- [x] sandbox outbox → task artifact 显式发布（`task_publish_artifact`）与 connector 列表/下载；
+- [ ] arbitrary output/diff 自动索引；
 - [ ] retention/清理策略。

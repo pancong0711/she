@@ -241,6 +241,18 @@ Team Agent 通过 `team_send_file` 交付文件：
    `/inbox/team-files/...` 路径、字节数和 SHA-256；
 5. 收件人从只读 `/inbox` 读取，不再需要 base64 或分片消息。
 
+### 6.2 用户出站文件导出
+
+sandbox Agent 要给当前任务的人类用户回传文件时，不直接接触平台或宿主路径：
+
+1. Agent 写 `/outbox/<relative-path>`；
+2. 控制面调用 `POST /v1/sandboxes/:name/outbox-exports`，只传源 sandbox 与相对路径；
+3. broker 复用同一套 realpath / symlink / regular-file / 大小 / SHA-256 校验后返回 base64 bytes；
+4. 控制面登记 task artifact 并写入 `$SHE_HOME/state/artifacts/outbox/...`；
+5. connector 通过按 task/topic 授权的 `/v1/artifacts/:id/download` 读取并发送平台文件。
+
+broker 不接受宿主目标路径，也不把文件内容塞进 Team 文本消息。
+
 DSH 的 `workspace-write` 沙箱默认只允许写 session workspace，因此 dsh worker
 镜像额外加载 `acp-outbox.cordis.patch.yml`（ACP）或追加
 `--add-dir /outbox`（headless command runtime），把 `/outbox` 加入
