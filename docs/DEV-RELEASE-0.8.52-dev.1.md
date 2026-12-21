@@ -4,7 +4,7 @@
 > Companion: `0.8.52-dev.1`
 > Core: `0.4.49-dev.1`
 > 主题：记录 MCode 模型代理 400 排查结论，维持已验证的 MCode 基线
-> 状态：本地构建与校验完成，待发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -83,6 +83,14 @@ Release URL：
 ```text
 https://github.com/pancong0711/she/releases/tag/dev
 ```
+
+## 发布状态
+
+- 本地构建与校验完成：core/companion bundle smoke、companion bundle verify、PWA build 与 release hygiene（1421 files）通过；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.52-dev.1`（prerelease），上传 core/companion bundle、launcher、manifests、`runtime-image-manifest.json`、installers 与 `DEV-RELEASE-0.8.52-dev.1.md`；Release asset digest 与本地 staging 一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.49-dev.1` / `0.8.52-dev.1`，在线 core/companion bundle 与 launcher SHA-256 均与下方校验值一致；
+- GitHub Actions（发布提交 `15d20ea`）：CI run `50721653211` success、Platform Smoke run `50721653134` success、Pages run `50721653153` success；
+- 本版无功能性代码变更；MCode MiniMax 转发 400 问题按排查决策暂停，未合入未经验证的修复。
 
 ## 兼容性
 
