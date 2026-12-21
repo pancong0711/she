@@ -1,3 +1,28 @@
+## 0.8.53-dev.1 (2026-12-21)
+
+**修复入站附件 connector 归属校验误判与 legacy connector token 迁移遗漏**
+
+### Fixed
+
+- 修复 feishu4dsh 0.29.0 上传入站附件后，SHE 在 message / `/submit` 提交阶段误报
+  `attachment ... does not belong to this connector`：
+  - gateway 认证上下文 `ControlPlaneAuthContext` 透传到 message / command 提交回调；
+  - 附件归属只按 connector scoped token 的认证 `connectorId` 校验，不再使用客户端自报的
+    `message.connectorId` 作为所有权依据；
+  - owner 认证（含无 token 本地安装与仍使用 full owner token 的 legacy connector）上传的附件可正常提交；
+  - connector scoped token 的跨 connector 附件引用继续保持 `forbidden` 隔离。
+- 加固 companion legacy connector token 迁移：
+  - 按 token 文件内容与实际路径判断是否仍在使用 owner token，覆盖不同路径、复制文件与符号链接；
+  - 支持 `export` / 引号 env 写法，并在缺失 `SHE_TOKEN_FILE` 时识别继承/默认 owner token；
+  - 更新 env 时只替换 token 引用，保留其他 connector 配置。
+- 新增 `docs/20261221-修复-入站附件连接器归属校验.md` 与对应回归测试。
+
+### Compatibility
+
+- 不修改 `@she/protocol`、`@she/client`、SQLite schema、gateway.v1 既有必填字段或 connector `0.29.0` pin；
+- 已配置 connector scoped token 的隔离语义不变；owner / tokenless 本地安装恢复入站附件闭环；
+- 本版同时更新 companion `0.8.53-dev.1` 与 core `0.4.50-dev.1`。
+
 ## 0.8.52-dev.1 (2026-12-21)
 
 **记录 MCode 模型代理 400 排查结论，维持已验证的 MCode 基线**
