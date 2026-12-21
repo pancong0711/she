@@ -726,9 +726,18 @@ async function runCancelProbe(baseUrl, sessionId) {
 }
 
 function approvalOptionId(event) {
+  if (Array.isArray(event?.options)) {
+    const approved = event.options.find(option =>
+      /approve|allow/i.test(String(option?.effect ?? '') + ' ' + String(option?.optionId ?? '') + ' ' + String(option?.label ?? '')))
+    return approved?.optionId ?? event.options[0]?.optionId ?? 'allow-once'
+  }
   const options = Array.isArray(event?.fields?.[0]?.options) ? event.fields[0].options : []
   const approved = options.find(option => /allow|approve/i.test(String(option?.value ?? '') + ' ' + String(option?.label ?? '')))
   return approved?.value ?? options[0]?.value ?? 'approve_once'
+}
+
+function permissionReplyTarget(event) {
+  return event?.kind === 'permission-request' ? event.requestId : event?.interactionId
 }
 
 async function runPromptProbe(baseUrl, sessionId, text) {
@@ -750,9 +759,10 @@ async function runPromptProbe(baseUrl, sessionId, text) {
     if (textLine === '') return
     const lineValue = JSON.parse(textLine)
     if (lineValue.type === 'event') events.push(lineValue.event)
-    if (lineValue.type === 'event' && lineValue.event?.kind === 'interaction-request') {
+    if (lineValue.type === 'event'
+      && (lineValue.event?.kind === 'interaction-request' || lineValue.event?.kind === 'permission-request')) {
       const optionId = approvalOptionId(lineValue.event)
-      const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(lineValue.event.interactionId)}`, {
+      const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(permissionReplyTarget(lineValue.event))}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ answer: { optionId } }),
@@ -849,9 +859,10 @@ async function runTeamToolProbe(baseUrl, sessionId, label = 'team-tool') {
     if (textLine === '') return
     const lineValue = JSON.parse(textLine)
     if (lineValue.type === 'event') events.push(lineValue.event)
-    if (lineValue.type === 'event' && lineValue.event?.kind === 'interaction-request') {
+    if (lineValue.type === 'event'
+      && (lineValue.event?.kind === 'interaction-request' || lineValue.event?.kind === 'permission-request')) {
       const optionId = approvalOptionId(lineValue.event)
-      const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(lineValue.event.interactionId)}`, {
+      const reply = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/interactions/${encodeURIComponent(permissionReplyTarget(lineValue.event))}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ answer: { optionId } }),

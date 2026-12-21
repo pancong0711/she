@@ -1,11 +1,17 @@
 /** Per-harness ACP differences injected into the shared ACP session backend. */
 
-import type { AgentEvent } from '@she/protocol'
+import type {
+  AgentEvent,
+  AgentPermissionAction,
+  AgentPermissionActionKind,
+  AgentPermissionOption,
+  AgentPermissionOptionEffect,
+  AgentPermissionOptionScope,
+} from '@she/protocol'
 import type { AcpPermissionOption } from './acp-protocol.js'
-import { acpPermissionFields } from './acp-protocol.js'
+import { acpPermissionFields, objectValue, stringValue } from './acp-protocol.js'
 import type { AcpModelChoice, AcpModelValueParser } from './acp-model-catalog.js'
 import type { RuntimeCapability } from './protocol.js'
-import { stringValue } from './acp-protocol.js'
 
 export type AcpResumeMethod = 'session/resume' | 'session/load'
 
@@ -59,15 +65,127 @@ export interface AcpHarnessProfile {
   readonly sensitiveEnvKeys?: readonly string[]
 }
 
+function firstText(
+  record: Readonly<Record<string, unknown>> | undefined,
+  keys: readonly string[],
+): string | undefined {
+  if (record === undefined) return undefined
+  for (const key of keys) {
+    const value = stringValue(record[key])
+    if (value !== undefined) return value
+  }
+  return undefined
+}
+
+function permissionActionKind(toolName: string, toolKind: string | undefined): AgentPermissionActionKind {
+  const value = `${toolKind ?? ''} ${toolName}`.toLowerCase()
+  if (/(?:mcp__|\bmcp\b|mcp-tool)/.test(value)) return 'mcp-tool'
+  if (/(bash|powershell|shell|execute|terminal|command)/.test(value)) return 'shell'
+  if (/(fetch|web|http|network|url)/.test(value)) return 'network'
+  if (/(write|edit|patch|create|save|delete|move|rename|notebook)/.test(value)) return 'file-write'
+  if (/(read|view|open|cat|glob|grep|search|list)/.test(value)) return 'file-read'
+  return 'unknown'
+}
+
+/**
+ * Infer the policy-relevant action from an ACP `session/request_permission`
+ * tool call. ACP exposes the upstream tool name (`name`) separately from its
+ * display `title`; use `name` first so Bash/Edit/Read reach the right policy
+ * family, while still supporting harnesses that only populate title/kind.
+ */
+export function inferGenericAcpPermissionAction(
+  toolCall: Readonly<Record<string, unknown>> | undefined,
+): AgentPermissionAction {
+  const toolName = firstText(toolCall, ['name'])
+    ?? firstText(toolCall, ['title'])
+    ?? firstText(toolCall, ['kind'])
+    ?? firstText(toolCall, ['toolCallId'])
+    ?? 'tool'
+  const toolKind = stringValue(toolCall?.kind)
+  const rawInput = objectValue(toolCall?.rawInput) ?? objectValue(toolCall?.input)
+  const command = firstText(rawInput, ['command', 'cmd', 'shell', 'script'])
+  const path = firstText(rawInput, ['path', 'file_path', 'filePath', 'target', 'file', 'notebook_path', 'planFilePath'])
+  const host = firstText(rawInput, ['host', 'url', 'endpoint', 'uri'])
+  const title = stringValue(toolCall?.title)
+  const detail = title !== undefined && title !== toolName ? title : undefined
+  return {
+    kind: permissionActionKind(toolName, toolKind),
+    toolName,
+    ...(command === undefined ? {} : { command }),
+    ...(path === undefined ? {} : { path }),
+    ...(host === undefined ? {} : { hosts: [host] }),
+    ...(detail === undefined ? {} : { detail }),
+  }
+}
+
+function permissionOptionEffect(option: AcpPermissionOption): AgentPermissionOptionEffect {
+  const kind = (option.kind ?? '').toLowerCase()
+  const label = `${option.name ?? ''} ${option.optionId}`.toLowerCase()
+  if (/(cancel|abort)/.test(kind)) return 'cancel'
+  if (/(reject|deny|disallow)/.test(kind)) return 'reject'
+  if (/(allow|approve|accept)/.test(kind)) return 'approve'
+  if (/(cancel|abort)/.test(label)) return 'cancel'
+  if (/(reject|deny|disallow|\bno\b)/.test(label)) return 'reject'
+  if (/(allow|approve|accept|\byes\b|\bok\b)/.test(label)) return 'approve'
+  return 'unknown'
+}
+
+function permissionOptionScope(option: AcpPermissionOption): AgentPermissionOptionScope {
+  const text = `${option.kind ?? ''} ${option.name ?? ''} ${option.optionId}`.toLowerCase()
+  return /(always|session|persistent|forever)/.test(text) ? 'session' : 'once'
+}
+
+/** Normalize ACP allow/reject options into SHE's canonical option semantics. */
+export function normalizeGenericAcpPermissionOptions(
+  options: readonly AcpPermissionOption[],
+): readonly AgentPermissionOption[] {
+  return options.flatMap(option => {
+    const optionId = stringValue(option.optionId)
+    if (optionId === undefined) return []
+    return [{
+      optionId,
+      effect: permissionOptionEffect(option),
+      scope: permissionOptionScope(option),
+      label: stringValue(option.name) ?? optionId,
+    }]
+  })
+}
+
+/**
+ * Build the runtime-neutral permission event from one ACP permission request.
+ *
+ * Permission decisions are a separate domain from ordinary questions: the
+ * control plane and connectors only surface approval cards for
+ * `permission-request` events. Harnesses without a custom permission profile
+ * inherit this builder through `AcpSessionBackend`, so an ACP
+ * `session/request_permission` must never degrade into `interaction-request`
+ * when the upstream request carries selectable options.
+ */
 export function buildGenericAcpPermissionEvent(
   input: AcpPermissionEventInput,
   label: string,
 ): AgentEvent {
+  const action = inferGenericAcpPermissionAction(input.toolCall)
+  const options = normalizeGenericAcpPermissionOptions(input.options)
+  if (options.length === 0) {
+    // Without an upstream option there is no safe permission decision to
+    // return. Keep the legacy interaction shape so the prompt still surfaces
+    // instead of inventing an allow/reject option the harness cannot accept.
+    return {
+      kind: 'interaction-request',
+      interactionId: input.interactionId,
+      title: `${label} permission: ${stringValue(input.toolCall?.title) ?? stringValue(input.toolCall?.kind) ?? 'tool'}`,
+      body: JSON.stringify(input.toolCall ?? {}, null, 2),
+      fields: acpPermissionFields(input.options),
+    }
+  }
+  const toolKind = stringValue(input.toolCall?.kind)
   return {
-    kind: 'interaction-request',
-    interactionId: input.interactionId,
-    title: `${label} permission: ${stringValue(input.toolCall?.title) ?? stringValue(input.toolCall?.kind) ?? 'tool'}`,
-    body: JSON.stringify(input.toolCall ?? {}, null, 2),
-    fields: acpPermissionFields(input.options),
+    kind: 'permission-request',
+    requestId: input.interactionId,
+    toolName: action.toolName,
+    ...(toolKind === undefined ? {} : { toolKind }),
+    action,
+    options,
   }
 }

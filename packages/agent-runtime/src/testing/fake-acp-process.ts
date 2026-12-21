@@ -9,6 +9,8 @@ export interface FakeAcpProcessOptions {
   readonly withPermission?: boolean
   readonly holdPrompt?: boolean
   readonly permissionRequestId?: number
+  readonly permissionToolCall?: Readonly<Record<string, unknown>>
+  readonly permissionOptions?: readonly Readonly<Record<string, unknown>>[]
   readonly configOptions?: readonly unknown[]
 }
 
@@ -158,8 +160,8 @@ export class FakeAcpProcess extends EventEmitter implements AcpProcess {
           method: 'session/request_permission',
           params: {
             sessionId,
-            toolCall: { toolCallId: 'tool-1', title: 'Bash', kind: 'execute' },
-            options: [
+            toolCall: this.options.permissionToolCall ?? { toolCallId: 'tool-1', title: 'Bash', kind: 'execute' },
+            options: this.options.permissionOptions ?? [
               { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
               { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
             ],

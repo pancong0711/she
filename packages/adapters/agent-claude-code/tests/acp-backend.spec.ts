@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { AgentEvent } from '@she/protocol'
 import { FakeAcpProcess, fakeAcpSpawn } from '@she/agent-runtime/testing'
 import { ClaudeCodeAcpBackend } from '../src/index.js'
 
@@ -120,6 +121,67 @@ describe('Claude Code ACP runtime backend', () => {
       cwd: '/workspace',
       mcpServers: [{ name: 'she_team', type: 'http', url: 'http://127.0.0.1:2345/mcp' }],
       _meta: { claudeCode: { options: { disallowedTools: ['Agent'] } } },
+    })
+    await backend.close()
+  })
+
+  it('maps ACP session/request_permission to a structured permission-request event', async () => {
+    const child = new FakeAcpProcess({
+      sessionIdPrefix: 'claude-session',
+      withPermission: true,
+      permissionToolCall: {
+        toolCallId: 'tool-1',
+        name: 'Bash',
+        title: 'git push origin main',
+        kind: 'execute',
+        rawInput: { command: 'git push origin main' },
+      },
+      permissionOptions: [
+        { optionId: 'reject', name: 'No', kind: 'reject_once' },
+        { optionId: 'allow-once', name: 'Yes', kind: 'allow_once' },
+        { optionId: 'allow-with-updates', name: 'Yes, and allow for this session', kind: 'allow_always' },
+      ],
+    })
+    const backend = new ClaudeCodeAcpBackend({ spawnImpl: fakeAcpSpawn(child) })
+    await backend.health()
+    const session = await backend.createSession({
+      sessionKey: 'topic-permission',
+      workspace: { key: 'workspace', path: '/workspace' },
+    })
+    const events: AgentEvent[] = []
+    for await (const event of backend.prompt(session.sessionId, {
+      promptId: 'p-permission',
+      text: 'push the branch',
+    }, {
+      signal: new AbortController().signal,
+      requestTool: async () => ({ ok: true }),
+    })) {
+      events.push(event)
+      if (event.kind === 'permission-request') {
+        expect(event).toMatchObject({
+          kind: 'permission-request',
+          requestId: '77',
+          toolName: 'Bash',
+          toolKind: 'execute',
+          action: {
+            kind: 'shell',
+            toolName: 'Bash',
+            command: 'git push origin main',
+            detail: 'git push origin main',
+          },
+          options: [
+            { optionId: 'reject', effect: 'reject', scope: 'once', label: 'No' },
+            { optionId: 'allow-once', effect: 'approve', scope: 'once', label: 'Yes' },
+            { optionId: 'allow-with-updates', effect: 'approve', scope: 'session', label: 'Yes, and allow for this session' },
+          ],
+        })
+        await backend.replyInteraction(session.sessionId, event.requestId, { optionId: 'allow-once' })
+      }
+    }
+    expect(events.some(event => event.kind === 'permission-request')).toBe(true)
+    expect(events.some(event => event.kind === 'interaction-request')).toBe(false)
+    expect(child.received.find(item => item.id === 77 && item.result !== undefined)).toMatchObject({
+      result: { outcome: { outcome: 'selected', optionId: 'allow-once' } },
     })
     await backend.close()
   })

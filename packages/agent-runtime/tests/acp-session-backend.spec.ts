@@ -69,15 +69,25 @@ describe('AcpSessionBackend shared contract', () => {
       requestTool: async () => ({ ok: true }),
     })) {
       events.push(event)
-      if (event.kind === 'interaction-request') {
-        await backend.replyInteraction(session.sessionId, event.interactionId, { optionId: 'allow-once' })
+      if (event.kind === 'permission-request') {
+        await backend.replyInteraction(session.sessionId, event.requestId, { optionId: 'allow-once' })
       }
     }
     expect(events).toEqual([
       { kind: 'text-delta', text: 'hello ' },
       { kind: 'reasoning-delta', text: 'thinking' },
       { kind: 'tool-call', toolName: 'Read', status: 'started' },
-      expect.objectContaining({ kind: 'interaction-request', interactionId: '77' }),
+      expect.objectContaining({
+        kind: 'permission-request',
+        requestId: '77',
+        toolName: 'Bash',
+        toolKind: 'execute',
+        action: { kind: 'shell', toolName: 'Bash' },
+        options: [
+          { optionId: 'allow-once', effect: 'approve', scope: 'once', label: 'Allow once' },
+          { optionId: 'reject-once', effect: 'reject', scope: 'once', label: 'Reject' },
+        ],
+      }),
       { kind: 'tool-call', toolName: 'Read', status: 'completed' },
       { kind: 'text-delta', text: 'world' },
       { kind: 'usage', totalTokens: 42 },
@@ -112,7 +122,7 @@ describe('AcpSessionBackend shared contract', () => {
         requestTool: async () => undefined,
       })) promptEvents.push(event)
     })()
-    while (!promptEvents.some(event => event.kind === 'interaction-request')) {
+    while (!promptEvents.some(event => event.kind === 'permission-request')) {
       await new Promise(resolve => setTimeout(resolve, 0))
     }
     child.activePrompts.clear()

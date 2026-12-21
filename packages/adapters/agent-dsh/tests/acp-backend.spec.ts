@@ -248,15 +248,24 @@ describe('dsh ACP runtime backend', () => {
       requestTool: async () => ({ ok: true }),
     })) {
       events.push(event)
-      if (event.kind === 'interaction-request') {
-        await backend.replyInteraction('dsh-session-1', event.interactionId, { optionId: 'allow-once' })
+      if (event.kind === 'permission-request') {
+        await backend.replyInteraction('dsh-session-1', event.requestId, { optionId: 'allow-once' })
       }
     }
     expect(events).toEqual([
       { kind: 'text-delta', text: 'hello ' },
       { kind: 'reasoning-delta', text: 'thinking' },
       { kind: 'tool-call', toolName: 'Read', status: 'started' },
-      expect.objectContaining({ kind: 'interaction-request', interactionId: '77' }),
+      expect.objectContaining({
+        kind: 'permission-request',
+        requestId: '77',
+        toolName: 'Bash',
+        action: { kind: 'shell', toolName: 'Bash' },
+        options: [
+          { optionId: 'allow-once', effect: 'approve', scope: 'once', label: 'Allow once' },
+          { optionId: 'reject-once', effect: 'reject', scope: 'once', label: 'Reject' },
+        ],
+      }),
       { kind: 'tool-call', toolName: 'Read', status: 'completed' },
       { kind: 'text-delta', text: 'world' },
       { kind: 'usage', totalTokens: 42 },
