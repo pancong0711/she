@@ -1,3 +1,33 @@
+## 0.8.54-dev.1 (2026-12-21)
+
+**修复 DSH `/outbox` 写入与团队文件交付，并改进 PWA 任务失败提示**
+
+### Added
+
+- 新增 broker 可信 outbox→inbox 文件传输：`POST /v1/sandboxes/:name/outbox-transfers` 与 `SandboxBrokerClient.transferOutboxFile()`，由 broker 在宿主侧直接复制字节并校验 sandbox、相对路径、realpath/symlink 逃逸、大小与 SHA-256，写入 audit。
+- 新增 Team MCP 工具 `team_send_file`：
+  - 支持 worker→coordinator 与 coordinator→workers，一次最多 32 个文件；
+  - 文件从发送方 `/outbox` 复制到收件人只读 `/inbox/team-files/<transferId>/<relative-path>`；
+  - 仅发送包含 inbox 路径、字节数和 SHA-256 的精简协调消息，不再需要 base64 编码或分片文本搬运；
+  - 同步更新协议类型、agent-runtime/Qoder 工具定义、MCP sidecar 构建产物与 Team prompt context。
+- 新增待开发文档：`docs/20261221-待开发-同Session并发Prompt冲突.md` 与 `docs/20261221-需求-model-proxy配额运行中调整.md`，并在 `docs/TASKS.md` 登记 MX3.3、T8.16。
+
+### Fixed
+
+- 修复 DSH worker 在 `workspace-write` 沙箱中无法写 `/outbox` 的问题：
+  - 新增 `acp-outbox.cordis.patch.yml`，把 `/outbox` 加入 `@deepseek-ai/dsh-sandbox-policy` 的 `additionalWritableRoots`；
+  - `dsh-acp` / `dsh-acp-minimal` launcher 默认加载该 overlay，镜像构建同步打包；
+  - headless command runtime 追加 `--add-dir /outbox`。
+- 修复 `team_backup_preview` 对 Team 托管 sandbox 返回空范围的问题：按 `agent.sandboxName` 关联 `SandboxView` 与注册 Agent，兼容 `SandboxView.agentId` 保存 recipe id 的情况。
+- 修复 PWA Chat 任务失败提示固定显示 OpenCode 文案的问题：按当前 Agent 的 runtime、kind 与 `classification.authMode` 区分 host OpenCode、managed model-proxy sandbox 和 sandbox-native account 的排查指引。
+
+### Compatibility
+
+- 不修改 SQLite schema、gateway.v1 既有必填字段、model-proxy capability/token 持久化格式或 feishu4dsh connector `0.29.0` pin；
+- `team_send_file` 的方向权限沿用 Team 现有规则：worker 只能发给当前 Coordinator，Coordinator 可发给成员；
+- DSH ACP worker 镜像需重新构建并重启 sandbox 后才会带上 `/outbox` overlay 与更新后的 Team MCP 工具；
+- 本版同时更新 companion `0.8.54-dev.1` 与 core `0.4.51-dev.1`。
+
 ## 0.8.53-dev.1 (2026-12-21)
 
 **修复入站附件 connector 归属校验误判与 legacy connector token 迁移遗漏**
