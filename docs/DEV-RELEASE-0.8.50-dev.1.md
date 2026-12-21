@@ -4,7 +4,7 @@
 > Companion: `0.8.50-dev.1`
 > Core: `0.4.47-dev.1`
 > 主题：MCode 纯文本 content 兼容修复 + 托管 Sandbox 模型目录收敛
-> 状态：本地产物已构建并完成校验；正在更新 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -107,7 +107,11 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地产物已构建并完成 core bundle smoke、companion bundle 校验、PWA build 与 release hygiene 扫描；
-- GitHub Release `dev`、main push 与 Pages dev 在线复核待本次发布步骤完成后更新。
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.50-dev.1`（prerelease），上传并覆盖 manifests、core/companion bundle、launcher、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.50-dev.1.md` 与 release notes；
+- Release asset digest 已复核：companion bundle `3264679b7079dd57e3d10cd3fbacd43a38a6bae18c2cd18b82cdc767c4e95f4d`（1932378 bytes）、core bundle `d70c906b5a1e7635f876c4dcd60709267a27fa702f9124b42550757f990ec816`（418267 bytes）、launcher `7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997`（37987 bytes）、两个 manifest、`runtime-image-manifest.json` 与 installers 均与本地 staging 一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.47-dev.1` / `0.8.50-dev.1`，在线下载的 core/companion bundle 与 launcher SHA-256 均与下方校验值一致；
+- GitHub Actions：CI run `50702132737` success、Platform Smoke run `50702132747` success、Pages run `50702132799` success；
+- 远端 `main` 与 `dev` tag 指向包含本次发布产物的 commit。
 
 ## 兼容性
 
