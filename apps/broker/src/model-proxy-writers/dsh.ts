@@ -20,7 +20,8 @@ function dshProvider(endpoint: string, models: readonly string[], metadata?: rea
     baseURL: endpoint,
     // Many OpenAI-compatible gateways reject the `developer` role and
     // `max_completion_tokens`. These are safe defaults for the managed route;
-    // the upstream model proxy forwards the payload without rewriting it.
+    // the upstream model proxy preserves the payload except for narrow
+    // OpenAI text-compatibility normalization (see packages/model-proxy).
     compat: {
       supportsDeveloperRole: false,
       maxTokensField: 'max_tokens',

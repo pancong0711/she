@@ -101,6 +101,11 @@ SHE_MODEL_PROXY_CREDENTIAL_ID
 `model-proxy.json` 只包含 endpoint、placeholder API key、provider/credential id 和 capability id，
 不包含真实 capability token 或 provider key。真正 token 只由 sidecar 内部的 0600 文件读取并注入。
 
+当 sandbox 的 `modelProxy.routes` 至少有一个有限模型目录时，Agent diagnostics 只暴露这些
+Route `allowedModels` 对应的模型（显示为 `she-proxy` 或 `she-proxy-<route-id>`），并隐藏
+harness 自带但 sandbox 内没有凭据的官方默认 Provider/模型；隐藏数量会写入 `models` 检查的
+detail 和 `info.hiddenSandboxModels`。未配置有限 Route 目录的 sandbox-native 场景不受影响。
+
 `autoConfigureAgent: true` 且提供 `allowedModels` 时：
 
 - OpenCode：自动写入 `/home/agent/.config/opencode/opencode.jsonc` 的 `providers.she-proxy`；

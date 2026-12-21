@@ -19,6 +19,7 @@ const error = ref('')
 const message = ref('')
 
 const selectedModel = computed(() => props.diagnostics.models.find(model => `${model.providerId}/${model.modelId}` === selectionKey.value))
+const managedCatalog = computed(() => props.diagnostics.info?.modelCatalog === 'managed-routes')
 const variants = computed(() => selectedModel.value?.efforts ?? selectedModel.value?.variants ?? [])
 const noModelHint = computed(() => {
   const discovery = props.diagnostics.checks.find(check => check.id === 'models')
@@ -104,7 +105,9 @@ async function clear(): Promise<void> {
       <div>
         <h4>模型与思考强度</h4>
         <p class="muted small-note">
-          模型列表来自该 agent 的 runtime 模型发现接口。Thinking effort 是同一个语义：模型声明了 variants 时保存为 variant，否则保存为 effort fallback。SHE 只保存非 secret 的 provider/model/thinking 选择。
+          <template v-if="managedCatalog">当前 sandbox 通过 SHE Provider Route 使用宿主保存的上游凭据，列表只显示 Route allowlist 内可调用的模型；sandbox 内置官方 provider/模型已隐藏，避免误选后因无本地 API Key 失败。</template>
+          <template v-else>模型列表来自该 agent 的 runtime 模型发现接口。</template>
+          Thinking effort 是同一个语义：模型声明了 variants 时保存为 variant，否则保存为 effort fallback。SHE 只保存非 secret 的 provider/model/thinking 选择。
         </p>
       </div>
       <span class="pill">{{ diagnostics.models.length }} models</span>

@@ -77,6 +77,21 @@ function modelProxyProviderKey(routes: readonly ModelProxyRouteView[], route: Mo
   return routes.length === 1 ? 'she-proxy' : `she-proxy-${route.id}`
 }
 
+function routeCatalogModelIds(route: ModelProxyRouteView): readonly string[] | undefined {
+  const allowed = (route.allowedModels ?? []).map(id => id.trim()).filter(id => id !== '')
+  if (allowed.length > 0) return [...new Set(allowed)]
+  const models = (route.models ?? []).map(model => model.id.trim()).filter(id => id !== '')
+  return models.length > 0 ? [...new Set(models)] : undefined
+}
+
+function routeIdFromProviderKey(providerId: string, routes: readonly ModelProxyRouteView[]): string | undefined {
+  if (providerId === 'she-proxy') {
+    return routes.length === 1 ? routes[0]?.id : routes.find(route => route.id === 'default')?.id
+  }
+  if (providerId.startsWith('she-proxy-')) return providerId.slice('she-proxy-'.length)
+  return undefined
+}
+
 /**
  * Normalize models discovered from a sandbox agent onto the SHE provider route
  * that actually serves them.
@@ -90,20 +105,23 @@ function modelProxyProviderKey(routes: readonly ModelProxyRouteView[], route: Mo
 function normalizeModelProxyOption(
   model: AgentModelOptionView,
   routes: readonly ModelProxyRouteView[],
+  forcedRoute?: ModelProxyRouteView,
 ): AgentModelOptionView {
   if (routes.length === 0) return model
-  let routeId = model.routeId?.trim() || undefined
-  if (routeId === undefined && model.providerId === 'she-proxy') {
-    if (routes.length === 1) routeId = routes[0]!.id
-    else if (routes.some(route => route.id === 'default')) routeId = 'default'
-  } else if (routeId === undefined && model.providerId.startsWith('she-proxy-')) {
-    routeId = model.providerId.slice('she-proxy-'.length)
+  let routeId = forcedRoute?.id ?? (model.routeId?.trim() || undefined)
+  let route = forcedRoute
+  if (route === undefined && routeId === undefined) {
+    const decoded = routeIdFromProviderKey(model.providerId, routes)
+    if (decoded !== undefined) {
+      routeId = decoded
+      route = routes.find(item => item.id === routeId)
+    }
+  } else if (route === undefined && routeId !== undefined) {
+    route = routes.find(item => item.id === routeId)
   }
-  let route = routeId === undefined ? undefined : routes.find(item => item.id === routeId)
   if (route === undefined && !model.providerId.startsWith('she-proxy')) {
     const routeListsModel = (item: ModelProxyRouteView): boolean =>
-      item.allowedModels?.includes(model.modelId) === true
-      || item.models?.some(entry => entry.id === model.modelId) === true
+      routeCatalogModelIds(item)?.includes(model.modelId) === true
     const byModel = routes.filter(routeListsModel)
     if (byModel.length === 1) route = byModel[0]
     else if (byModel.length > 1) {
@@ -115,12 +133,12 @@ function normalizeModelProxyOption(
       // declare an explicit allowed-model list; otherwise a same-named native
       // sandbox provider must not be misreported as SHE-managed.
       const byProvider = routes.filter(item =>
-        item.provider === model.providerId && (item.allowedModels?.length ?? 0) === 0)
+        item.provider === model.providerId && routeCatalogModelIds(item) === undefined)
       if (byProvider.length === 1) route = byProvider[0]
     }
     if (route === undefined && routes.length === 1) {
       const only = routes[0]!
-      if ((only.allowedModels?.length ?? 0) === 0) route = only
+      if (routeCatalogModelIds(only) === undefined) route = only
     }
   }
   if (route === undefined) return model
@@ -132,6 +150,93 @@ function normalizeModelProxyOption(
     ...(model.name === undefined && metadata?.name !== undefined ? { name: metadata.name } : {}),
     ...(metadata?.efforts === undefined || metadata.efforts.length === 0 ? {} : { efforts: metadata.efforts }),
   }
+}
+
+interface ReconciledModelProxyOptions {
+  readonly models: readonly AgentModelOptionView[]
+  /** True when a finite SHE Provider Route catalog is authoritative for this sandbox. */
+  readonly managedCatalog: boolean
+  /** Harness-reported models hidden because they are not served by a managed route. */
+  readonly hiddenCount: number
+}
+
+/**
+ * Reconcile a harness model catalog with the SHE Provider Routes assigned to a
+ * sandbox.
+ *
+ * In model-proxy / egress-proxy sandboxes the host credential store owns every
+ * upstream API key. A harness may still advertise built-in official provider
+ * models (for example MCode's `minimax/...` catalog or Codex's built-in GPT
+ * models), but those entries either have no key in the sandbox or are rejected
+ * by the route allowlist. Once at least one finite route catalog is present we
+ * therefore expose only models that are actually reachable through a route.
+ * Harness metadata is retained to enrich matching options; unmatched native
+ * models are hidden instead of becoming a misleading one-click failure.
+ */
+function reconcileModelProxyOptions(
+  models: readonly AgentModelOptionView[],
+  routes: readonly ModelProxyRouteView[],
+): ReconciledModelProxyOptions {
+  if (routes.length === 0) return { models, managedCatalog: false, hiddenCount: 0 }
+  const managedCatalog = routes.some(route => routeCatalogModelIds(route) !== undefined)
+  if (!managedCatalog) {
+    return {
+      models: models.map(model => normalizeModelProxyOption(model, routes)),
+      managedCatalog: false,
+      hiddenCount: 0,
+    }
+  }
+
+  const emitted: AgentModelOptionView[] = []
+  let hiddenCount = 0
+  for (const model of models) {
+    const candidates: ModelProxyRouteView[] = []
+    const explicitRouteId = model.routeId?.trim() || routeIdFromProviderKey(model.providerId, routes)
+    if (explicitRouteId !== undefined) {
+      const explicit = routes.find(route => route.id === explicitRouteId)
+      if (explicit !== undefined) candidates.push(explicit)
+    }
+    if (candidates.length === 0) {
+      const catalogMatches = routes.filter(route => routeCatalogModelIds(route)?.includes(model.modelId) === true)
+      if (catalogMatches.length > 0) {
+        const sameProvider = catalogMatches.filter(route => route.provider === model.providerId)
+        candidates.push(...(sameProvider.length === 1 ? sameProvider : catalogMatches))
+      }
+    }
+    if (candidates.length === 0) {
+      const unbounded = routes.filter(route => routeCatalogModelIds(route) === undefined
+        && (model.providerId === route.provider || model.providerId === modelProxyProviderKey(routes, route)))
+      if (unbounded.length === 1) candidates.push(unbounded[0]!)
+    }
+
+    let matched = false
+    for (const route of candidates) {
+      const catalog = routeCatalogModelIds(route)
+      if (catalog !== undefined && !catalog.includes(model.modelId)) continue
+      matched = true
+      emitted.push(normalizeModelProxyOption(model, routes, route))
+    }
+    if (!matched) hiddenCount += 1
+  }
+
+  const merged = new Map<string, AgentModelOptionView>()
+  for (const option of emitted) {
+    const key = `${option.routeId ?? ''}\u0000${option.providerId}\u0000${option.modelId}`
+    const prior = merged.get(key)
+    if (prior === undefined) {
+      merged.set(key, option)
+      continue
+    }
+    const variants = [...new Set([...prior.variants, ...option.variants])]
+    const efforts = [...new Set([...(prior.efforts ?? []), ...(option.efforts ?? [])])]
+    merged.set(key, {
+      ...prior,
+      ...(prior.name === undefined && option.name !== undefined ? { name: option.name } : {}),
+      variants,
+      ...(efforts.length === 0 ? {} : { efforts }),
+    })
+  }
+  return { models: [...merged.values()], managedCatalog: true, hiddenCount }
 }
 
 /** Align a persisted model ref with the route-normalized catalogue view. */
@@ -853,16 +958,38 @@ export class AgentRuntimeManager {
       })
     }
     const routes = sandbox.modelProxy?.routes ?? []
-    const models: AgentModelOptionView[] = result.models.map(model => normalizeModelProxyOption(model, routes))
+    const reconciled = reconcileModelProxyOptions(result.models, routes)
+    const models = reconciled.models
+    if (reconciled.managedCatalog) {
+      const managedCheck: AgentDiagnosticCheckView = {
+        id: 'models',
+        status: models.length > 0 ? 'ok' : 'warn',
+        label: models.length > 0
+          ? `${String(models.length)} SHE-managed model(s) are available`
+          : 'SHE Provider Routes have no discoverable models',
+        detail: reconciled.hiddenCount > 0
+          ? `${String(reconciled.hiddenCount)} sandbox-native/default model(s) hidden because this sandbox uses host-held Provider Route credentials; add them to a route in Model Access to make them selectable.`
+          : 'Selectable models are limited to the assigned SHE Provider Route allowlists.',
+      }
+      const modelsCheckIndex = checks.findIndex(check => check.id === 'models')
+      if (modelsCheckIndex >= 0) checks[modelsCheckIndex] = managedCheck
+      else checks.push(managedCheck)
+    }
     const alignedModel = alignedModelRef(agent.model, models)
     const diagnosticAgent = alignedModel === agent.model || alignedModel === undefined
       ? agent
       : { ...agent, model: alignedModel }
     this.appendConfiguredModelCheck(checks, diagnosticAgent, models, result.modelDiscovery, result.supportsModelOverride)
+    const info = {
+      ...(result.info ?? {}),
+      ...(reconciled.managedCatalog
+        ? { modelCatalog: 'managed-routes', hiddenSandboxModels: reconciled.hiddenCount }
+        : {}),
+    }
     return {
       agent: diagnosticAgent,
       credentialAvailable: result.credentialAvailable,
-      ...(result.info === undefined ? {} : { info: result.info }),
+      ...(Object.keys(info).length === 0 ? {} : { info }),
       models,
       checks,
       checkedAt: this.now(),

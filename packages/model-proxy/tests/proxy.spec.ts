@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { request as httpRequest } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FileCredentialStore } from '@she/credential-store'
-import { DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS, HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable, assertModelProxyUpstreamResolvable } from '../src/index.js'
+import { DEFAULT_MODEL_PROXY_CAPABILITY_TTL_MS, HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable, assertModelProxyUpstreamResolvable, normalizeOpenAiChatRequestBody } from '../src/index.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -13,10 +13,11 @@ afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) }
 async function upstreamServer(options: {
   readonly usage?: { readonly prompt_tokens: number; readonly completion_tokens: number; readonly total_tokens: number }
   readonly sse?: boolean
-} = {}): Promise<{ url: string; seenAuth: string[]; seenPaths: string[]; seenHeaders: Array<Record<string, string | string[] | undefined>>; close: () => Promise<void> }> {
+} = {}): Promise<{ url: string; seenAuth: string[]; seenPaths: string[]; seenHeaders: Array<Record<string, string | string[] | undefined>>; seenBodies: Array<Record<string, unknown>>; close: () => Promise<void> }> {
   const seenAuth: string[] = []
   const seenPaths: string[] = []
   const seenHeaders: Array<Record<string, string | string[] | undefined>> = []
+  const seenBodies: Array<Record<string, unknown>> = []
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     seenAuth.push(String(request.headers.authorization ?? ''))
     seenPaths.push(new URL(request.url ?? '/', 'http://upstream.invalid').pathname)
@@ -28,6 +29,7 @@ async function upstreamServer(options: {
     if (raw !== '') {
       try { body = JSON.parse(raw) as typeof body } catch { /* discovery and streaming requests may be empty */ }
     }
+    seenBodies.push(body as Record<string, unknown>)
     if (options.sse === true) {
       response.writeHead(200, { 'content-type': 'text/event-stream', 'set-cookie': 'should-not-forward' })
       response.write('data: {"choices":[{"delta":{"content":"hello"}}]}\n\n')
@@ -52,6 +54,7 @@ async function upstreamServer(options: {
     seenAuth,
     seenPaths,
     seenHeaders,
+    seenBodies,
     close: () => new Promise<void>((resolvePromise, rejectPromise) => server.close(error => error === undefined ? resolvePromise() : rejectPromise(error))),
   }
 }
@@ -192,6 +195,82 @@ describe('HostModelProxy', () => {
     expect(response.status).toBe(200)
     expect(upstream.seenPaths).toEqual(['/compatible-mode/v1/chat/completions'])
     expect(upstream.seenAuth).toEqual(['Bearer sk-aliyun-secret'])
+  })
+
+  it('normalizes text-only OpenAI chat content blocks and Aliyun-incompatible fields before forwarding', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-model-proxy-openai-compat-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const credentials = new FileCredentialStore(root)
+    await credentials.set({ id: 'aliyun-main', provider: 'aliyun', secret: 'sk-aliyun-secret' })
+    const upstream = await upstreamServer()
+    cleanup.push(upstream.close)
+    const manager = new ModelProxyCapabilityManager()
+    const proxy = new HostModelProxy({ manager, credentials })
+    await proxy.start()
+    cleanup.push(() => proxy.close())
+    const capability = manager.issue({
+      sandboxName: 'sbx-aliyun-compat',
+      provider: 'aliyun',
+      credentialId: 'aliyun-main',
+      upstreamBaseUrl: `${upstream.url}/compatible-mode/v1`,
+      allowedModels: ['MiniMax/MiniMax-M4'],
+    })
+    const response = await fetch(`${proxy.url}/compatible-mode/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${capability.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'MiniMax/MiniMax-M4',
+        stream: true,
+        store: false,
+        max_completion_tokens: 16384,
+        messages: [
+          { role: 'developer', content: 'system prompt' },
+          { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+          { role: 'assistant', content: null, reasoning_content: 'thinking', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'run_code', arguments: '{}' } }] },
+          { role: 'tool', content: 'ok', tool_call_id: 'call_1' },
+        ],
+        tools: [{ type: 'function', function: { name: 'run_code', description: 'run', parameters: { type: 'object' }, strict: false } }],
+      }),
+    })
+    expect(response.status).toBe(200)
+    expect(upstream.seenBodies[0]).toMatchObject({
+      model: 'MiniMax/MiniMax-M4',
+      max_tokens: 16384,
+      stream: true,
+      messages: [
+        { role: 'system', content: 'system prompt' },
+        { role: 'user', content: 'hello' },
+        { role: 'assistant', content: '', reasoning_content: 'thinking' },
+        { role: 'tool', content: 'ok' },
+      ],
+      tools: [{ type: 'function', function: { name: 'run_code', description: 'run', parameters: { type: 'object' } } }],
+    })
+    expect(upstream.seenBodies[0]).not.toHaveProperty('store')
+    expect(upstream.seenBodies[0]).not.toHaveProperty('max_completion_tokens')
+    expect((upstream.seenBodies[0]?.tools as Array<{ function: Record<string, unknown> }>)[0]?.function).not.toHaveProperty('strict')
+  })
+
+  it('normalizes Aliyun-compatible gateway requests even when the capability provider is not an Aliyun alias', () => {
+    const body = Buffer.from(JSON.stringify({
+      model: 'MiniMax/MiniMax-M4',
+      store: false,
+      max_completion_tokens: 4096,
+      messages: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }],
+      tools: [{ type: 'function', function: { name: 'f', strict: false, parameters: {} } }],
+    }), 'utf8')
+    const normalized = JSON.parse(normalizeOpenAiChatRequestBody(body, {
+      upstreamBaseUrl: 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
+      requestPath: '/compatible-mode/v1/chat/completions',
+      provider: 'custom-gateway',
+    }).toString('utf8')) as Record<string, any>
+    expect(normalized).toMatchObject({
+      model: 'MiniMax/MiniMax-M4',
+      max_tokens: 4096,
+      messages: [{ role: 'user', content: '你好' }],
+    })
+    expect(normalized).not.toHaveProperty('store')
+    expect(normalized).not.toHaveProperty('max_completion_tokens')
+    expect(normalized.tools[0].function).not.toHaveProperty('strict')
   })
 
   it('injects configured non-secret upstream headers and prevents unsafe header overrides', async () => {

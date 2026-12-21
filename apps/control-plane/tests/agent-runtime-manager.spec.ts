@@ -552,6 +552,7 @@ describe('AgentRuntimeManager', () => {
           data: [
             { providerID: 'openai', modelID: 'gpt-5.2', name: 'GPT 5.2' },
             { providerID: 'deepseek', modelID: 'deepseek-chat', name: 'DeepSeek Chat' },
+            { providerID: 'minimax', modelID: 'MiniMax-M4', name: 'Built-in M4' },
           ],
         }))
       } else {
@@ -614,15 +615,107 @@ describe('AgentRuntimeManager', () => {
     }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
 
     const single = await manager.diagnostics('sandbox:sbx-single-route:opencode')
+    expect(single?.models).toHaveLength(2)
     expect(single?.models).toEqual(expect.arrayContaining([
       expect.objectContaining({ providerId: 'she-proxy', routeId: 'openai-main', modelId: 'gpt-5.2', name: 'GPT 5.2' }),
       expect.objectContaining({ providerId: 'she-proxy', routeId: 'openai-main', modelId: 'deepseek-chat', name: 'DeepSeek Chat' }),
     ]))
+    expect(single?.models.some(model => model.modelId === 'MiniMax-M4')).toBe(false)
+    expect(single?.info).toMatchObject({ modelCatalog: 'managed-routes', hiddenSandboxModels: 1 })
+    expect(single?.checks.find(check => check.id === 'models')).toMatchObject({
+      status: 'ok',
+      label: '2 SHE-managed model(s) are available',
+      detail: expect.stringContaining('1 sandbox-native/default model(s) hidden'),
+    })
+
     const multi = await manager.diagnostics('sandbox:sbx-multi-route:opencode')
+    expect(multi?.models).toHaveLength(2)
     expect(multi?.models).toEqual(expect.arrayContaining([
       expect.objectContaining({ providerId: 'she-proxy-openai-main', routeId: 'openai-main', modelId: 'gpt-5.2' }),
       expect.objectContaining({ providerId: 'she-proxy-deepseek-main', routeId: 'deepseek-main', modelId: 'deepseek-chat' }),
     ]))
+    expect(multi?.models.some(model => model.modelId === 'MiniMax-M4')).toBe(false)
+  })
+
+  it('hides built-in MCode-style models and exposes only the managed route catalog', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'she-agent-managed-mcode-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const credentialFile = join(dir, 'service.json')
+    await writeFile(credentialFile, JSON.stringify({ password: 'host-secret' }), { mode: 0o600 })
+    const server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      if (request.url === '/api/model') {
+        response.end(JSON.stringify({
+          data: [
+            { providerID: 'custom_provider:she-model-proxy', modelID: 'MiniMax/MiniMax-M4', name: 'Managed M4', variants: [{ id: 'high' }] },
+            { providerID: 'minimax', modelID: 'MiniMax-M4', name: 'Built-in M4' },
+            { providerID: 'minimax', modelID: 'MiniMax-M3', name: 'Built-in M3' },
+          ],
+        }))
+      } else {
+        response.end(JSON.stringify({ version: '2.4.3' }))
+      }
+    })
+    await new Promise<void>(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise))
+    cleanup.push(() => new Promise<void>(resolvePromise => server.close(() => resolvePromise())))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('test server has no port')
+    const sandbox: SandboxView = {
+      name: 'sbx-managed-routes',
+      role: 'worker',
+      agentId: 'opencode',
+      status: 'running',
+      image: 'she-sandbox-node:24.04',
+      createdAt: 1,
+      health: 'ok',
+      networkMode: 'model-proxy',
+      modelProxy: {
+        endpoint: 'http://model-proxy:8080/v1',
+        sidecarName: 'she-sbx-mcode-model-proxy',
+        state: 'running',
+        routes: [{
+          id: 'aliyun-main',
+          provider: 'qianwenaiapi',
+          credentialId: 'aliyun-main',
+          endpoint: 'http://model-proxy:8080/__she/routes/aliyun-main/compatible-mode/v1',
+          allowedModels: ['MiniMax/MiniMax-M4'],
+        }],
+      },
+      agentRuntime: {
+        kind: 'opencode', mode: 'http', containerPort: 4096, healthPath: '/api/info',
+        endpoint: `http://127.0.0.1:${String(address.port)}`, state: 'running',
+      },
+    }
+    const broker = {
+      list: async () => [sandbox],
+      inspect: async () => sandbox,
+      exec: async () => ({
+        exitCode: 0, stdout: JSON.stringify({ password: 'sandbox-secret', version: '2.4.3' }),
+        stderr: '', truncated: false, timedOut: false, startedAt: 1, finishedAt: 2,
+      }),
+    } as unknown as SandboxBrokerClient
+    // Reuse the OpenCode driver's model discovery path; the agent kind is only
+    // used for registry identity here. This exercises the same control-plane
+    // normalization every ACP harness funnels through.
+    const manager = new AgentRuntimeManager({
+      endpoint: 'http://127.0.0.1:1', username: 'opencode', credentialFile, workspacePath: dir,
+    }, broker, new InMemoryAgentRegistrationRepository(), () => 1_700_000_000_000)
+    const diagnostics = await manager.diagnostics('sandbox:sbx-managed-routes:opencode')
+    expect(diagnostics?.models).toEqual([
+      expect.objectContaining({
+        providerId: 'she-proxy',
+        routeId: 'aliyun-main',
+        modelId: 'MiniMax/MiniMax-M4',
+        name: 'Managed M4',
+        variants: ['high'],
+      }),
+    ])
+    expect(diagnostics?.info).toMatchObject({ modelCatalog: 'managed-routes', hiddenSandboxModels: 2 })
+    expect(diagnostics?.checks.find(check => check.id === 'models')).toMatchObject({
+      status: 'ok',
+      label: '1 SHE-managed model(s) are available',
+      detail: expect.stringContaining('2 sandbox-native/default model(s) hidden'),
+    })
   })
 
   it('derives worker-scoped Team tools for legacy worker sandboxes without an explicit policy', async () => {

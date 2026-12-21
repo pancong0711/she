@@ -653,13 +653,13 @@ describe('agent model proxy config writers', () => {
       routes: [{
         id: 'aliyun',
         provider: 'openai',
-        upstreamBaseUrl: 'https://cn-beijing.maas.qianwenaiapi.com/apps/openai/v1',
-        endpoint: 'http://proxy/aliyun/v1',
-        allowedModels: ['qwen4-max'],
+        upstreamBaseUrl: 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
+        endpoint: 'http://proxy/aliyun/compatible-mode/v1',
+        allowedModels: ['MiniMax/MiniMax-M4'],
       }],
     })
     const mislabeled = parseYaml(await readFile(join(mislabeledRoot, '.minimax', 'config.yaml'), 'utf8')) as Record<string, any>
-    expect(mislabeled.custom_provider['she-model-proxy'].models['qwen4-max']).toEqual({ compat })
+    expect(mislabeled.custom_provider['she-model-proxy'].models['MiniMax/MiniMax-M4']).toEqual({ compat })
 
     const openaiRoot = await home()
     await configureAgentForModelProxy({
