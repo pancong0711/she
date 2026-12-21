@@ -114,6 +114,7 @@ PWA / CLI / Gateway
 4. 费用/额度审批与告警；
 5. credential rotation 审计历史；
 6. upstream header 值加密或引用 secret，避免在 metadata 中放敏感 session token。
+7. model-proxy capability 配额运行中编辑：`maxRequests` / `maxRequestBytes` / `maxTotalTokens` / `maxEstimatedCostUsd`（`0` = 不限），不重建 sandbox、不改 capability token，保留 usage 并写入审计（T8.16）。
 
 ### D. 可观测性与运维（P1）
 

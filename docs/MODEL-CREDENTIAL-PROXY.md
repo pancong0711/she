@@ -293,6 +293,18 @@ sandbox
   - broker 原子更新 sidecar 只读目录中的 token 文件；
   - sidecar 每个请求重新读取 token，无需重启。
 
+当前限制 / 待开发（T8.16）：
+
+- capability 的 `maxRequests` / `maxRequestBytes` / `maxTotalTokens` / `maxEstimatedCostUsd`
+  目前只在创建/转换 sandbox 或低层 capability 签发/rebind 时设置；PWA Settings 只读展示，
+  运行中的 sandbox/Team Agent 没有配额编辑入口。额度耗尽后只能重建 sandbox 或手动调用低层接口处理；
+- 目标是在运行中调整上述配额并同步 broker sandbox spec，保留 capability id/token 与已有 usage，
+  不重启 sidecar/Agent，同时写入审计；`0` 统一表示不限制；
+- 详见 `docs/20261221-需求-model-proxy配额运行中调整.md`；
+- 关联提醒：Codex 使用 OpenAI Responses SSE 时 usage 位于 `response.completed.response.usage`，
+  当前提取器尚未覆盖该嵌套位置；在运行中调整 `maxTotalTokens` / `maxEstimatedCostUsd` 前需一并核对
+  Responses API 的 token usage 统计。
+
 真实 Docker smoke：
 
 ```sh
