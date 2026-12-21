@@ -4,7 +4,7 @@
 > Companion: `0.8.54-dev.1`
 > Core: `0.4.51-dev.1`
 > 主题：修复 DSH /outbox 写入与 Team 文件交付，完善 PWA 失败提示
-> 状态：本地构建与校验完成，待发布到 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -94,6 +94,14 @@ Release URL：
 ```text
 https://github.com/pancong0711/she/releases/tag/dev
 ```
+
+## 发布状态
+
+- 本地构建与校验完成：core/companion bundle smoke、companion bundle verify、PWA build 与 release hygiene（1428 files）通过；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.54-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.54-dev.1.md` 与 `DEV-RELEASE.md`；Release asset digest 与本地 staging 一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.51-dev.1` / `0.8.54-dev.1`（buildId `20261221142434`），在线 core/companion bundle 与 launcher SHA-256 均与下方校验值一致；
+- GitHub Actions（发布提交 `c8e70db`）：CI run `50743000513` success、Platform Smoke run `50743000484` success、Pages run `50743000486` success；
+- 本次发布已完成去敏检查：无真实凭据、租户 ID、附件 ID 或开发者本地路径进入提交、发布说明与发布资产。
 
 ## 兼容性
 
