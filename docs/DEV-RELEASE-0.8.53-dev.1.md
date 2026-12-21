@@ -4,7 +4,7 @@
 > Companion: `0.8.53-dev.1`
 > Core: `0.4.50-dev.1`
 > 主题：修复入站附件 connector 归属校验误判与 legacy connector token 迁移遗漏
-> 状态：构建与发布准备中。
+> 状态：本地构建与校验完成，待发布到 GitHub Release `dev` 与 Pages dev 通道。
 
 ## 发布内容
 
@@ -36,16 +36,38 @@
 
 ```text
 pnpm typecheck                           ✓
-pnpm test                                ✓ 212 个测试文件 / 1122 个测试
+pnpm test                                ✓ 212 个测试文件 / 1118 个测试
 pnpm notices:check                       ✓
-pnpm security:check                      ✓
+pnpm security:check                      ✓ release hygiene ok: 1286 files scanned
 pnpm release:check-versions              ✓ companion=0.8.53-dev.1 core=0.4.50-dev.1
 bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.50-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.53-dev.1
+release hygiene (tracked + generated)    ✓ 1423 files scanned
 ```
 
 ## 产物校验值
 
-待构建完成后补充。
+```text
+sha256 core:      0c29564925744fffbb652e7b8a65a36743b00851b0bbdbbdde34efb26ff8a6ed
+bytes core:       418632
+
+sha256 companion: a038f19c5053603b4277e8e117ff4221e1555d47313fab9069dd03992318b7e5
+bytes companion:  3181115
+
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
+
+sha256 companion manifest: cd6392fe990a17443fc51186851ebee2ce25de3aae4ca621a2a7cdb8e8cfa937
+sha256 core manifest:      2339996e753fd0f56100231af1f1b741611eec42ea1a56791e6513c6511c730a
+sha256 runtime images:     dde450ceebc981ccfb32569734ce83f04be57671938df26df6a6f89abca21918
+
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261221124109
+source commit:     fea594af459da4f14381646d330cc289b8c722aa
+```
 
 ## 安装与更新
 
