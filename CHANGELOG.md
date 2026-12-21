@@ -1,3 +1,27 @@
+## 0.8.50-dev.1 (2026-12-21)
+
+**修复 MCode 纯文本 content 兼容问题，并统一托管 Sandbox 模型目录**
+
+### Fixed
+
+- 修复 MCode 0.8.8 ACP 经 SHE model-proxy 调用阿里云百炼等第三方 OpenAI-compatible 网关仍返回 HTTP 400 的问题：
+  - MCode 会把用户输入编码为 `content: [{"type":"text","text":"..."}]`，而纯文本模型要求 `content` 必须是字符串；工具调用后的 assistant 无文本时还会发送 `content: null`；
+  - 宿主 model-proxy 新增窄范围 OpenAI Chat 归一化：纯文本 content block 合并为字符串，`null`/空 content 归一化为 `""`，并保留 `reasoning_content`、`tool_calls` 与带图片/缓存元数据的 block；
+  - 对阿里云/DashScope 系列上游额外移除 `store`、把 `max_completion_tokens` 改写为 `max_tokens`、把 `developer` 角色改写为 `system`、移除工具定义中的 `strict`；
+  - 归一化在宿主转发层执行，已存在的 MCode sandbox 升级 core 后无需重建即可生效；writer 的 MCode `compat` 配置继续保留。
+- 托管 Sandbox 模型列表统一收敛到 SHE Provider Route：
+  - 当 sandbox 存在有限 `modelProxy.routes` 模型目录时，diagnostics / PWA / Chat / Teams / Gateway `/model` 只暴露 Route `allowedModels` 内可调用的模型，并归一化为 `she-proxy` 或 `she-proxy-<route-id>`；
+  - 隐藏 harness 自带的官方默认模型（例如 MCode 的 `minimax/*`、Codex 内置 GPT 模型），避免 sandbox 内没有 API Key 时误选后失败；
+  - 保留 harness 上报的 `name` / `variants` / `efforts`，合并重复模型，并在 diagnostics 中报告隐藏数量与 `modelCatalog: "managed-routes"`；
+  - PWA 模型选择器明确提示当前列表仅包含 SHE Provider Route allowlist 模型；已保存但被隐藏的模型会在 `configured_model` 检查中告警。
+
+### Compatibility
+
+- 不修改 `@she/protocol` / `@she/client`、SQLite schema、model-proxy capability/token 持久化格式；
+- 没有有限 Route 模型目录或未启用 model-proxy 的 sandbox-native 场景保持原模型发现行为；
+- 第一方 OpenAI / Azure OpenAI 路由的顶层参数语义不变；
+- 本版同时更新 companion `0.8.50-dev.1` 与 core `0.4.47-dev.1`。
+
 ## 0.8.49-dev.1 (2026-12-21)
 
 **修复 MCode 在第三方 OpenAI 兼容模型代理下的请求兼容参数**
