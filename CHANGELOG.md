@@ -1,3 +1,21 @@
+## 0.8.52-dev.1 (2026-12-21)
+
+**记录 MCode 模型代理 400 排查结论，维持已验证的 MCode 基线**
+
+### Added
+
+- 新增 `docs/20261221-讨论-MCode模型代理400排查记录.md`：
+  - 记录 MCode 0.8.8 经 SHE model-proxy 调用 `minimax/minimax-m4` 时上游返回 400 的复现与排查结果；
+  - 确认 `0.8.49-dev.1` / `0.8.50-dev.1` / `0.8.51-dev.1` 已包含此前记录的 DashScope / OpenAI-compatible 归一化修复；
+  - 明确 `qwen4-max` 可通过同一 `she-proxy` 路由，而经 aliyun-qwen 转发的 MiniMax 调用仍未闭环；列出 `stream_options`、模型 ID 映射、旧 sandbox `compat` 缺失等待验证怀疑点与恢复后的验证步骤。
+
+### Compatibility
+
+- 本版无功能性代码变更，产品代码与 `0.8.51-dev.1` / core `0.4.48-dev.1` 保持一致；
+- 不修改 SQLite schema、gateway.v1/agent.v1/sandbox.v1 契约、model-proxy capability 持久化格式或 feishu4dsh connector `0.29.0` pin；
+- MCode 相关维护与开发暂停，未合入未经验证的兼容性代码修改；MiniMax-M4 经 aliyun-qwen 转发仍属已知限制；
+- 本版同时更新 companion `0.8.52-dev.1` 与 core `0.4.49-dev.1`。
+
 ## 0.8.51-dev.1 (2026-12-21)
 
 **完成入站附件发布收口、Core 重启存活修复与 Codex BYOK 模型目录修复**
