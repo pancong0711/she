@@ -4,7 +4,7 @@
 > Companion: `0.8.57-dev.1`
 > Core: `0.4.54-dev.1`
 > 主题：Team MCP 工具按角色加载与 User Connector Session 管理
-> 状态：构建与发布准备中。
+> 状态：本地构建与校验完成，待上传 GitHub Release `dev` 与 Pages 复核。
 
 ## 发布内容
 
@@ -30,11 +30,40 @@
 
 ## 验证
 
-待构建完成后补充。
+```text
+pnpm typecheck                           ✓
+pnpm test                                ✓ 216 个测试文件 / 1157 个测试
+pnpm notices:check                       ✓
+pnpm security:check                      ✓ release hygiene ok: 1307 files scanned
+pnpm release:check-versions              ✓ companion=0.8.57-dev.1 core=0.4.54-dev.1
+bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.54-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.57-dev.1
+release hygiene (tracked + generated)    ✓ 1445 files scanned
+```
 
 ## 产物校验值
 
-待构建完成后补充。
+```text
+sha256 core:      cfc3e233a8c9df769eb09d5db663578c46b19ead294e779a03f2058ce7558753
+bytes core:       427360
+
+sha256 companion: ecd85ed0987b83d334b976a565543b2569c9231ee828fdc148da9785628ef8f1
+bytes companion:  3193733
+
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
+
+sha256 companion manifest: 0350f070af13f0bbfe53c898cb86927ee82093666b5fb35798d4ea8c9baf1c3d
+sha256 core manifest:      689a60a5cce10ae56659d10387fc06f2555e3b1a7665534553cc50763083e261
+sha256 runtime images:     66b59371d4e3e7f322eb190ecfe7410306f4172d1c28e60906864f80435c56d2
+
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261221200253
+source commit:     4f5140ea26ddce0ff31b249f41293d6ac9615c49
+```
 
 ## 安装与更新
 
@@ -60,7 +89,8 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 构建与发布准备中。
+- 本地构建与校验完成：core/companion bundle smoke、companion bundle verify、PWA build 与 release hygiene（1445 files）通过；
+- 待上传 GitHub fixed Release `dev` 并进行 Pages dev 在线复核。
 
 ## 兼容性
 
