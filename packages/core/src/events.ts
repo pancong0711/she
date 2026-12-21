@@ -53,6 +53,8 @@ export interface ArtifactCreatedPayload {
   readonly kind: 'report' | 'output' | 'diff'
   readonly fileName: string
   readonly bytes: number
+  readonly sha256?: string
+  readonly mediaType?: string
   readonly caption?: string
   /** True when the artifact belongs to the task's final output. */
   readonly final?: boolean

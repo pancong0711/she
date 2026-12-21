@@ -20,6 +20,8 @@ import type {
   SandboxDiagnosticsView,
   SandboxMessageReceipt,
   SandboxMessageRequest,
+  SandboxOutboxFileExportReceipt,
+  SandboxOutboxFileExportRequest,
   SandboxOutboxFileTransferReceipt,
   SandboxOutboxFileTransferRequest,
   SandboxModelProxyAgentConfigView,
@@ -2639,24 +2641,22 @@ export class SandboxBrokerService implements SandboxProvider {
   }
 
   /**
-   * Copy one regular file from one sandbox's `/outbox` into another sandbox's
-   * read-only `/inbox`. The broker is the only component allowed to touch
-   * sandbox host paths, so Team file transfer goes through this trusted
-   * control-plane call instead of requiring cross-sandbox host mounts.
+   * Read and validate one regular file from a sandbox `/outbox`. Shared by
+   * sandbox-to-sandbox handoff and host artifact export so both paths enforce
+   * identical containment, regular-file, size and SHA-256 rules.
    */
-  async transferOutboxFile(
-    targetName: string,
-    request: SandboxOutboxFileTransferRequest,
-  ): Promise<SandboxOutboxFileTransferReceipt> {
-    const normalizedTarget = assertSandboxName(targetName)
-    const normalizedSource = assertSandboxName(String(request.fromSandbox ?? ''))
-    if (normalizedSource === normalizedTarget) {
-      throw new BrokerError('invalid_request', 'source and target sandbox must differ')
-    }
+  private async readOutboxRegularFile(
+    sandboxName: string,
+    request: { readonly fromOutbox: string; readonly expectedSha256?: string },
+  ): Promise<{
+    readonly source: BrokerSandboxRecord
+    readonly fromOutbox: string
+    readonly bytes: Buffer
+    readonly sha256: string
+  }> {
+    const normalizedSource = assertSandboxName(sandboxName)
     const source = this.requireRecord(normalizedSource)
-    const target = this.requireRecord(normalizedTarget)
     const sourceRelative = assertSafeRelative(String(request.fromOutbox ?? ''), 'fromOutbox')
-    const targetRelative = assertSafeRelative(String(request.toInbox ?? ''), 'toInbox')
     const sourceCandidate = safeJoin(source.paths.outbox, sourceRelative, 'fromOutbox')
     const sourceReal = await realpath(sourceCandidate).catch(() => {
       throw new BrokerError('not_found', `outbox file not found: ${sourceRelative}`)
@@ -2676,6 +2676,27 @@ export class SandboxBrokerService implements SandboxProvider {
     if (expected !== '' && expected !== digest) {
       throw new BrokerError('invalid_request', 'outbox file sha256 does not match bytes')
     }
+    return { source, fromOutbox: sourceRelative, bytes, sha256: digest }
+  }
+
+  /**
+   * Copy one regular file from one sandbox's `/outbox` into another sandbox's
+   * read-only `/inbox`. The broker is the only component allowed to touch
+   * sandbox host paths, so Team file transfer goes through this trusted
+   * control-plane call instead of requiring cross-sandbox host mounts.
+   */
+  async transferOutboxFile(
+    targetName: string,
+    request: SandboxOutboxFileTransferRequest,
+  ): Promise<SandboxOutboxFileTransferReceipt> {
+    const normalizedTarget = assertSandboxName(targetName)
+    const normalizedSource = assertSandboxName(String(request.fromSandbox ?? ''))
+    if (normalizedSource === normalizedTarget) {
+      throw new BrokerError('invalid_request', 'source and target sandbox must differ')
+    }
+    const target = this.requireRecord(normalizedTarget)
+    const { source, fromOutbox, bytes, sha256: digest } = await this.readOutboxRegularFile(normalizedSource, request)
+    const targetRelative = assertSafeRelative(String(request.toInbox ?? ''), 'toInbox')
     const destination = safeJoin(target.paths.inbox, targetRelative, 'toInbox')
     await mkdir(dirname(destination), { recursive: true, mode: 0o700 })
     await writeFile(destination, bytes, { mode: 0o600 })
@@ -2683,20 +2704,48 @@ export class SandboxBrokerService implements SandboxProvider {
     await this.audit.append('sandbox.outbox_file_transferred', {
       fromSandbox: source.name,
       toSandbox: target.name,
-      fromOutbox: sourceRelative,
+      fromOutbox,
       toInbox: targetRelative,
       bytes: bytes.byteLength,
       sha256: digest,
     }, this.now())
     return {
       fromSandbox: source.name,
-      fromOutbox: sourceRelative,
+      fromOutbox,
       toInbox: targetRelative,
       containerPath: `/inbox/${hostRelativePath}`,
       hostRelativePath,
       fileName: basename(destination),
       bytes: bytes.byteLength,
       sha256: digest,
+    }
+  }
+
+  /**
+   * Export one validated regular file from a sandbox `/outbox` to the trusted
+   * control plane for durable artifact registration and user delivery. The
+   * broker remains the only host path authority; the caller never supplies a
+   * host destination path.
+   */
+  async exportOutboxFile(
+    sandboxName: string,
+    request: SandboxOutboxFileExportRequest,
+  ): Promise<SandboxOutboxFileExportReceipt> {
+    const { source, fromOutbox, bytes, sha256: digest } = await this.readOutboxRegularFile(sandboxName, request)
+    const fileName = basename(fromOutbox)
+    await this.audit.append('sandbox.outbox_file_exported', {
+      fromSandbox: source.name,
+      fromOutbox,
+      bytes: bytes.byteLength,
+      sha256: digest,
+    }, this.now())
+    return {
+      fromSandbox: source.name,
+      fromOutbox,
+      fileName,
+      bytes: bytes.byteLength,
+      sha256: digest,
+      dataBase64: bytes.toString('base64'),
     }
   }
 

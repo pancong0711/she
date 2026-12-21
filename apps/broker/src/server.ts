@@ -11,6 +11,7 @@ import type {
   SandboxInboxFileRequest,
   SandboxMessageRequest,
   SandboxModelProxyAssignmentRequest,
+  SandboxOutboxFileExportRequest,
   SandboxOutboxFileTransferRequest,
   SandboxSpec,
 } from '@she/protocol'
@@ -324,6 +325,14 @@ export class BrokerServer {
           jsonWrite(response, 201, resultOk(await this.service.transferOutboxFile(
             name,
             body as unknown as SandboxOutboxFileTransferRequest,
+          )))
+          return
+        }
+        if (parts.length === 4 && parts[3] === 'outbox-exports' && request.method === 'POST') {
+          const body = await readJson(request, this.maxBodyBytes)
+          jsonWrite(response, 200, resultOk(await this.service.exportOutboxFile(
+            name,
+            body as unknown as SandboxOutboxFileExportRequest,
           )))
           return
         }
