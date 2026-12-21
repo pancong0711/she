@@ -720,6 +720,36 @@ describe('SheCommandService', () => {
     expect(JSON.stringify(forbidden.commandResult)).toContain('forbidden')
   })
 
+  it('does not list aliases for Agents outside the visible TeamGroup scope', async () => {
+    const rows = [
+      { agentId: 'team-worker', displayName: 'Team Worker', enabled: true, alias: 'team' },
+      { agentId: 'stray-worker', displayName: 'Stray Worker', enabled: true, alias: 'stray' },
+    ]
+    const { service } = createService(undefined, {
+      resolveTeamAgentGroups: async () => ([{
+        groupId: 'team-alpha',
+        name: 'Team Alpha',
+        members: [
+          { agentId: 'team-worker', displayName: 'Team Worker', role: 'worker', enabled: true },
+        ],
+      }]),
+      agentAliases: {
+        list: async () => rows,
+        resolve: async (_command, reference) => reference,
+        set: async () => rows[0]!,
+        remove: async () => undefined,
+      },
+    })
+
+    const listed = await service.command(createCommand('/agent alias', 'req-alias-team-scope'))
+    expect(listed.accepted).toBe(true)
+    const serialized = JSON.stringify(listed.commandResult)
+    expect(serialized).toContain('team-worker')
+    expect(serialized).toContain('alias `team`')
+    expect(serialized).not.toContain('stray-worker')
+    expect(serialized).not.toContain('alias `stray`')
+  })
+
   it('lists and switches models through /model', async () => {
     const clock = new SystemClock()
     const events = new InMemoryEventStore()

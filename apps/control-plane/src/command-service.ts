@@ -1307,8 +1307,17 @@ export class SheCommandService implements ControlPlaneHandlers {
       return this.help(command.requestId, renderId, 'agents')
     }
     if (tokens.length === 0 || tokens[0] === 'list') {
-      const rows = [...await this.deps.agentAliases.list(command)].sort((left, right) =>
-        left.displayName.localeCompare(right.displayName) || left.agentId.localeCompare(right.agentId))
+      // Alias management is scoped to the TeamGroup(s) visible to this
+      // connector. The runtime registry can contain Agent registrations that
+      // were never added to a TeamGroup; those must not leak into the list.
+      const teamAgentIds = this.deps.resolveTeamAgentGroups === undefined
+        ? undefined
+        : new Set((await this.deps.resolveTeamAgentGroups(command) ?? [])
+            .flatMap(group => group.members.map(member => member.agentId)))
+      const rows = [...await this.deps.agentAliases.list(command)]
+        .filter(row => teamAgentIds === undefined || teamAgentIds.has(row.agentId))
+        .sort((left, right) =>
+          left.displayName.localeCompare(right.displayName) || left.agentId.localeCompare(right.agentId))
       const card: CardRenderIntent = {
         kind: 'card',
         renderId,
