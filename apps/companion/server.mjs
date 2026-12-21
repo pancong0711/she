@@ -8,7 +8,7 @@
  */
 
 import { createReadStream, existsSync } from 'node:fs'
-import { access, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, mkdir, mkdtemp, open, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest } from 'node:http'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -71,6 +71,10 @@ const port = Number(process.env.SHE_PWA_PORT ?? 8787)
 childEnv.SHE_COMPANION_API_URL = process.env.SHE_COMPANION_API_URL?.trim() || `http://127.0.0.1:${port}`
 const coreDbPath = process.env.SHE_DB_PATH?.trim() || join(paths.stateRoot, 'she.db')
 const coreRoot = process.env.SHE_CORE_ROOT?.trim() || paths.coreRoot
+// Core must outlive an App Shell restart, so its stdout/stderr cannot be a pipe
+// owned by this companion process. A durable log file keeps child writes valid
+// after companion exits; coreStatus reads the tail on demand.
+const coreLogPath = process.env.SHE_CORE_LOG_FILE?.trim() || join(paths.stateRoot, 'core', 'core.log')
 const workerConfigPath = process.env.SHE_WORKER_CONFIG_FILE?.trim() || join(paths.configRoot, 'worker.json')
 const migrationRecordRoot = process.env.SHE_MIGRATION_RECORD_ROOT?.trim() || paths.migrationRecordRoot
 const migrationWorkspaceRoot = process.env.SHE_MIGRATION_WORKSPACE_ROOT?.trim() || paths.workspaceRoot
@@ -756,6 +760,32 @@ function recordCoreOutput(stream, text, job) {
   }
 }
 
+/** Read the most recent lines from the durable core log without loading it all. */
+async function readCoreLogTail(limit = 20) {
+  try {
+    const info = await stat(coreLogPath)
+    if (!info.isFile() || info.size <= 0) return []
+    const maxBytes = 64 * 1024
+    const start = Math.max(0, info.size - maxBytes)
+    const length = info.size - start
+    const handle = await open(coreLogPath, 'r')
+    try {
+      const buffer = Buffer.alloc(length)
+      const { bytesRead } = await handle.read(buffer, 0, length, start)
+      return buffer.subarray(0, bytesRead).toString('utf8')
+        .replace(/\r/g, '')
+        .split('\n')
+        .filter(line => line !== '')
+        .slice(-limit)
+        .map(text => ({ at: Date.now(), stream: 'stdout', text }))
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return []
+  }
+}
+
 async function readCurrentCoreVersion() {
   try {
     const target = await readlink(join(coreRoot, 'current'))
@@ -832,20 +862,22 @@ async function operationalHealthStatus() {
 }
 
 async function coreStatus() {
-  const [current, previous, controlPlane, broker] = await Promise.all([
+  const [current, previous, controlPlane, broker, logTail] = await Promise.all([
     readCurrentCoreVersion(),
     readPreviousCoreVersion(),
     probeSocket(controlSocketPath, controlTokenFile),
     probeSocket(brokerSocketPath, brokerTokenFile),
+    readCoreLogTail(20),
   ])
+  const externallyRunning = coreChild === null && controlPlane.reachable
   return {
     supervisor: {
-      state: coreChild === null ? 'stopped' : 'running',
-      external: coreChild === null && controlPlane.reachable,
+      state: coreChild !== null || externallyRunning ? 'running' : 'stopped',
+      external: externallyRunning,
       pid: coreChild?.pid ?? null,
       startedAt: coreStartedAt,
       lastError: coreLastError,
-      logs: coreLogs.slice(-20),
+      logs: [...logTail, ...coreLogs].slice(-20),
     },
     installed: {
       root: coreRoot,
@@ -1456,7 +1488,8 @@ function scheduleCompanionExit(code, delayMs = 350) {
   setTimeout(() => {
     // Stop connector children before companion exits; the next companion
     // auto-starts them once core is reachable, using the newly installed
-    // connector wrapper and avoiding stale status-port owners.
+    // connector wrapper and avoiding stale status-port owners. Core keeps its
+    // own durable log descriptors and process group, so it survives this exit.
     void connectorProcesses.stopAll()
       .catch(() => undefined)
       .finally(() => process.exit(code))
@@ -1686,16 +1719,29 @@ async function startCore(job) {
   const workerConfig = await readWorkerConfig()
   await mkdir(dirname(coreDbPath), { recursive: true, mode: 0o700 }).catch(() => undefined)
   if (job !== undefined) appendJobEvent(job, { type: 'system', text: `starting core: ${entry}` })
-  const child = spawn(command, args, {
-    cwd: join(coreRoot, 'current'),
-    env: { ...childEnv, ...workerEnvFromConfig(workerConfig) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  await mkdir(dirname(coreLogPath), { recursive: true, mode: 0o700 })
+  const logHandle = await open(coreLogPath, 'a', 0o600)
+  let child
+  try {
+    child = spawn(command, args, {
+      cwd: join(coreRoot, 'current'),
+      env: { ...childEnv, ...workerEnvFromConfig(workerConfig) },
+      // Durable file descriptors (not companion-owned pipes) let the core keep
+      // running when companion exits with code 75 for an App Shell update.
+      stdio: ['ignore', logHandle.fd, logHandle.fd],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    })
+  } finally {
+    await logHandle.close().catch(() => undefined)
+  }
   coreChild = child
-  child.stdout.on('data', chunk => recordCoreOutput('stdout', chunk.toString('utf8'), job))
-  child.stderr.on('data', chunk => recordCoreOutput('stderr', chunk.toString('utf8'), job))
   child.on('error', error => {
-    if (coreChild === child) coreLastError = error.message
+    if (coreChild === child) {
+      coreChild = null
+      coreStartedAt = null
+      coreLastError = error.message
+    }
     recordCoreOutput('stderr', `core spawn failed: ${error.message}`, job)
   })
   child.on('exit', (code, signal) => {
@@ -1930,6 +1976,13 @@ async function executeCoreUpdate(job, manifestUrlValue = job.input?.manifestUrl)
     }
     const health = await waitForCoreHealthy()
     if (!health.ok) {
+      const tail = await readCoreLogTail(10)
+      if (tail.length > 0) {
+        appendJobEvent(job, {
+          type: 'system',
+          text: `core log tail before rollback:\n${tail.map(item => item.text).join('\n')}`,
+        })
+      }
       lastUpdate.status = 'rolling-back'
       await stopCore(job)
       const rolled = await rollbackCore(job)
@@ -3611,16 +3664,44 @@ const server = createServer((request, response) => {
   void serveStatic(request, response)
 })
 
+/**
+ * Recover the local runtime after an App Shell launcher restart.
+ *
+ * A previous companion may still have a live core (normal after this fix), or
+ * it may have exited before the durable-stdio fix took effect. When core is
+ * installed but unreachable, start it here before bringing connectors back.
+ */
+async function ensureCoreThenStartConnectorsOnStartup() {
+  const installed = await readCurrentCoreVersion()
+  if (installed !== undefined) {
+    try {
+      const started = await startCore()
+      if (!started.alreadyRunning) {
+        const health = await waitForCoreHealthy()
+        if (!health.ok) {
+          process.stdout.write(`[core] startup auto-start failed: ${health.error ?? 'unhealthy'}\n`)
+          const tail = await readCoreLogTail(10)
+          if (tail.length > 0) process.stdout.write(`[core] ${tail.map(item => item.text).join('\n[core] ')}\n`)
+          return
+        }
+      }
+    } catch (error) {
+      process.stdout.write(`[core] startup auto-start failed: ${error instanceof Error ? error.message : String(error)}\n`)
+    }
+  }
+  // App Shell updates restart companion; bring previously active connectors
+  // back automatically as soon as core is reachable.
+  await waitForCoreThenStartConnectors('companion startup')
+}
+
 server.listen(port, host, () => {
   process.stdout.write(`she-pwa listening on http://${host}:${String(port)}\n`)
   process.stdout.write(`control-plane socket: ${controlSocketPath}\n`)
   process.stdout.write(`broker socket: ${brokerSocketPath}\n`)
   process.stdout.write(`serving: ${distDir}\n`)
   process.stdout.write(`allowed browser origins: ${[...allowedOrigins].join(', ')}\n`)
-  // App Shell updates restart companion; bring previously active connectors
-  // back automatically as soon as core is reachable.
-  void waitForCoreThenStartConnectors('companion startup').catch(error => {
-    process.stdout.write(`[connector] companion startup auto-start failed: ${error instanceof Error ? error.message : String(error)}\n`)
+  void ensureCoreThenStartConnectorsOnStartup().catch(error => {
+    process.stdout.write(`[core] companion startup recovery failed: ${error instanceof Error ? error.message : String(error)}\n`)
   })
 })
 

@@ -199,12 +199,14 @@ SHE_CORE_SKIP_BROKER
 
 ### 3.1 生命周期
 
-- companion 启动 run-core；
+- companion 启动时若已安装 Core 且 control/broker 不可达，会自动启动 run-core 并等待健康检查；
 - run-core 负责启动并监督 control-plane/broker；
 - 任一子进程异常退出，run-core 退出并让 companion 显示失败；
-- companion 停止时发送 SIGTERM；
-- run-core 转发信号并等待子进程退出；
-- 更新过程中 companion 先停 run-core，再切换版本。
+- Core 的 stdout/stderr 写入持久日志文件（默认 `$SHE_STATE_HOME/core/core.log`，可用 `SHE_CORE_LOG_FILE` 覆盖），
+  不使用 companion 拥有的管道；POSIX 下以独立进程组启动，因此 App Shell 更新重启 companion 不会杀死 Core；
+- companion 启动 connector 前仍等待 control-plane 可达；如果 Core 本身已不可达，则先自动拉起 Core；
+- companion 正常停止/重启时先停止托管的 Connector，Core 按需由 `/api/core/stop` 显式停止；
+- 核心更新过程中 companion 先停旧 run-core、切换版本、启动新 run-core 并做健康检查/回滚。
 
 ## 4. Release manifest v1
 
