@@ -1,3 +1,24 @@
+## 0.8.55-dev.1 (2026-12-21)
+
+**新增 Agent→用户文件出站链路与 connector-scoped artifact 下载**
+
+### Added
+
+- 新增宿主工具 `task_publish_artifact`：sandbox Agent 将文件写入 `/outbox` 后，可按相对 `/outbox` 路径发布为当前 task 的用户可见产物；不支持也不接受 userId、chatId、connectorId 或平台 target，接收人由 task/conversation 路由隐式决定。
+- 新增 broker 可信 outbox 导出：`POST /v1/sandboxes/:name/outbox-exports` 与 `SandboxBrokerClient.exportOutboxFile()`，复用路径逃逸、realpath/symlink、regular file、大小与 SHA-256 校验并写 audit。
+- 新增 `TaskArtifactService`：把 sandbox `/outbox` 文件保存到 `$SHE_HOME/state/artifacts`（`SHE_ARTIFACT_FILES_ROOT`），创建 `kind=output` Artifact，并追加带 `sha256`/`mediaType` 的 `artifact.created` 事件；支持 `auto | inline | on-demand` 交付策略。
+- Gateway artifact 列表/下载支持 connector scoped token，但必须按 `artifact → task → topic → eventTopicAuthorization` 做 per-artifact 授权；owner/PWA 下载语义不变。
+- artifact 下载按文件名推断 `content-type`，不再固定返回 Markdown。
+- 同步更新 ACP sidecar 工具定义、OpenCode/Qoder 工具映射与 sandbox prompt context，并新增 `docs/20261221-实现-Agent用户文件出站.md`。
+
+### Compatibility
+
+- 不修改 SQLite schema、gateway.v1 既有必填字段、model-proxy capability/token 持久化格式或 feishu4dsh connector `0.29.0` pin；
+- `team_send_file` 继续用于 Agent↔Agent 文件交接，不受本次改动影响；
+- workere→Coordinator→用户 的频道回写闭环仍为后续项；
+- 新增 `task_publish_artifact` 需要重建/重启对应 sandbox worker 镜像或 sidecar 后才会暴露；
+- 本版同时更新 companion `0.8.55-dev.1` 与 core `0.4.52-dev.1`。
+
 ## 0.8.54-dev.1 (2026-12-21)
 
 **修复 DSH `/outbox` 写入与团队文件交付，并改进 PWA 任务失败提示**
