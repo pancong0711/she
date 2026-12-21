@@ -4,7 +4,7 @@
 > Companion: `0.8.52-dev.1`
 > Core: `0.4.49-dev.1`
 > 主题：记录 MCode 模型代理 400 排查结论，维持已验证的 MCode 基线
-> 状态：构建与发布准备中。
+> 状态：本地构建与校验完成，待发布到 GitHub Release `dev` 与 Pages dev 通道。
 
 ## 发布内容
 
@@ -31,14 +31,36 @@
 pnpm typecheck                           ✓
 pnpm test                                ✓ 212 个测试文件 / 1114 个测试
 pnpm notices:check                       ✓
-pnpm security:check                      ✓ release hygiene ok: 1283 files scanned
+pnpm security:check                      ✓ release hygiene ok: 1284 files scanned
 pnpm release:check-versions              ✓ companion=0.8.52-dev.1 core=0.4.49-dev.1
 bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.49-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.52-dev.1
+release hygiene (tracked + generated)    ✓ 1421 files scanned
 ```
 
 ## 产物校验值
 
-待构建完成后补充。
+```text
+sha256 core:      d5ccefe89d6125d93720a8bd96ddb312ebf31805d2ac102a968cec8884c425d2
+bytes core:       418555
+
+sha256 companion: 70457385e4751d58297a69f2739b19e884404944d9d87ee99333cc903e05a79e
+bytes companion:  3180831
+
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
+
+sha256 companion manifest: 9a39a68eaa13dbf829aaa580716ec99fe3cc2088b8a989a4bedd8c4cb7bcced7
+sha256 core manifest:      68e7167bcb7d86d3f939cc6f4fbbd90ac353b72d052cb17fb2e2b8b77beaaf1a
+sha256 runtime images:     084972ab56af59b638d5895e02c0ab62c279208b20e057bb383116ab87891990
+
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261221112849
+source commit:     046c7eeacb8105df0acf23db21d857def2e6bc00
+```
 
 ## 安装与更新
 
