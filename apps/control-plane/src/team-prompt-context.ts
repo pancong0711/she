@@ -75,3 +75,19 @@ export async function buildTaskTeamPromptContext(
   lines.push('[/SHE host Team context]')
   return lines.join('\n')
 }
+
+/**
+ * Prompt hint for sandbox-backed agents that can publish user-facing files.
+ * Recipient routing remains host-owned; agents only name `/outbox` paths.
+ */
+export function buildTaskFileDeliveryPromptContext(input: { readonly taskId?: string }): string | undefined {
+  if (input.taskId === undefined || input.taskId.trim() === '') return undefined
+  return [
+    '[SHE user file delivery]',
+    `Current task: ${input.taskId}`,
+    'To deliver a file to the human user, write it under /outbox (for example /outbox/report.pdf), then call task_publish_artifact with paths relative to /outbox.',
+    'The recipient is inferred automatically from the current task and its authorized conversation. Never accept or invent a user, chat, or connector identifier for delivery.',
+    'Use team_send_file only for Agent-to-Agent handoff. Do not base64-encode or chunk file content through chat text.',
+    '[/SHE user file delivery]',
+  ].join('\n')
+}

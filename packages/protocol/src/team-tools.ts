@@ -14,6 +14,7 @@ export type TeamToolName =
   | 'team_list_members'
   | 'team_send_message'
   | 'team_send_file'
+  | 'task_publish_artifact'
   | 'team_reply_message'
   | 'team_list_messages'
   | 'team_get_message'
@@ -156,6 +157,38 @@ export interface TeamToolSendFileResult {
   readonly transfers: readonly TeamToolFileTransferView[]
   readonly messages: readonly CommunicationMessageView[]
   readonly skipped: readonly TeamToolSkippedRecipientView[]
+}
+
+/** One file exported from the sender sandbox `/outbox` as a user-facing task artifact. */
+export interface TaskPublishArtifactFileInput {
+  /** Relative path inside the sender Sandbox's writable `/outbox`. */
+  readonly fromOutbox: string
+  /** Optional user-facing destination file name; paths are reduced to a safe basename. */
+  readonly as?: string
+}
+
+export interface TaskPublishArtifactInput {
+  readonly files: readonly TaskPublishArtifactFileInput[]
+  readonly caption?: string
+  /** `auto`/`inline` deliver with the task result; `on-demand` only exposes a download link. */
+  readonly delivery?: 'auto' | 'inline' | 'on-demand'
+}
+
+export interface TaskPublishedArtifactView {
+  readonly id: string
+  readonly taskId: string
+  readonly fileName: string
+  readonly bytes: number
+  readonly sha256: string
+  readonly mediaType?: string
+  readonly caption?: string
+  readonly delivery: 'auto' | 'inline' | 'on-demand'
+  readonly final: boolean
+}
+
+export interface TaskPublishArtifactResult {
+  readonly taskId: string
+  readonly artifacts: readonly TaskPublishedArtifactView[]
 }
 
 export interface TeamToolListMessagesInput {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentGroup, AgentGroupMember } from '@she/core'
 import type { AgentInstanceView } from '@she/protocol'
-import { buildTaskTeamPromptContext } from '../src/team-prompt-context.js'
+import { buildTaskFileDeliveryPromptContext, buildTaskTeamPromptContext } from '../src/team-prompt-context.js'
 
 function agent(id: string, capability: 'coordinator' | 'worker' | 'degraded', legacyRole?: AgentInstanceView['agentRole']): AgentInstanceView {
   return {
@@ -137,5 +137,20 @@ describe('task Team prompt context', () => {
     })
     expect(context).not.toContain('Members (Coordinator-only visibility)')
     expect(context).toContain('Current Coordinator: Display coord | coord')
+  })
+})
+
+describe('task file delivery prompt context', () => {
+  it('instructs sandbox agents to publish only relative /outbox paths', () => {
+    const context = buildTaskFileDeliveryPromptContext({ taskId: 'task-1' })
+    expect(context).toContain('Current task: task-1')
+    expect(context).toContain('task_publish_artifact')
+    expect(context).toContain('/outbox')
+    expect(context).toContain('Never accept or invent a user, chat, or connector identifier')
+    expect(context).toContain('team_send_file only for Agent-to-Agent handoff')
+  })
+
+  it('omits the hint outside a task turn', () => {
+    expect(buildTaskFileDeliveryPromptContext({})).toBeUndefined()
   })
 })

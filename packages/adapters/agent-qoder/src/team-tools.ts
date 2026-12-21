@@ -7,6 +7,7 @@ export const QODER_TEAM_TOOL_NAMES = [
   'team_list_members',
   'team_send_message',
   'team_send_file',
+  'task_publish_artifact',
   'team_reply_message',
   'team_list_messages',
   'team_get_message',
@@ -107,6 +108,14 @@ export async function createQoderTeamToolServer(
       kind: z.enum(['coordination.request', 'coordination.response', 'coordination.notice']).optional(),
       note: z.string().optional(),
     }, async input => await invoke('team_send_file', input)),
+    tool('task_publish_artifact', 'Publish files from this sandbox /outbox as user-facing task artifacts. The recipient is inferred from the current task conversation.', {
+      files: z.array(z.object({
+        fromOutbox: z.string(),
+        as: z.string().optional(),
+      })).min(1).max(32),
+      caption: z.string().optional(),
+      delivery: z.enum(['auto', 'inline', 'on-demand']).optional(),
+    }, async input => await invoke('task_publish_artifact', input)),
     tool('team_reply_message', 'Reply to a TeamGroup coordination message addressed to this agent.', {
       messageId: z.string(),
       text: z.string(),

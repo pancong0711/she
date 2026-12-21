@@ -2,16 +2,62 @@
 
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
-import type { ArtifactRepository } from '@she/core'
+import type { Artifact, ArtifactRepository } from '@she/core'
 import type { ArtifactListItem } from '@she/protocol'
 import { sheError } from '@she/protocol'
+import { mediaTypeForFileName } from '../artifact-media.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
+
+export interface ArtifactRouteAuth {
+  readonly kind: 'owner' | 'connector'
+  readonly connectorId?: string
+  readonly principalId?: string
+}
+
+export interface ArtifactRouteAuthorizationInput {
+  readonly taskId?: string
+  readonly artifact?: Artifact
+}
+
+export interface ArtifactRouteOptions {
+  readonly auth?: ArtifactRouteAuth
+  /** Host root for sandbox-published outbox artifacts (`storageRef` starts with `outbox/`). */
+  readonly artifactFilesRoot?: string
+  /** Required for connector-scoped requests; owner requests are always authorized. */
+  readonly authorize?: (input: ArtifactRouteAuthorizationInput) => Promise<boolean> | boolean
+}
+
+async function connectorAuthorized(
+  options: ArtifactRouteOptions,
+  input: ArtifactRouteAuthorizationInput,
+): Promise<boolean> {
+  if (options.auth?.kind !== 'connector') return true
+  if (options.authorize === undefined) return false
+  return await options.authorize(input)
+}
+
+function resolveArtifactPath(
+  storageRef: string,
+  artifactRoot: string | undefined,
+  artifactFilesRoot: string | undefined,
+): { readonly root: string; readonly filePath: string } | undefined {
+  const normalized = storageRef.replace(/\\/g, '/')
+  if (normalized.trim() === '' || isAbsolute(normalized)) return undefined
+  const root = normalized.startsWith('outbox/') ? artifactFilesRoot : artifactRoot
+  if (root === undefined || root.trim() === '') return undefined
+  const resolvedRoot = resolve(root)
+  const filePath = resolve(resolvedRoot, normalized)
+  const rel = relative(resolvedRoot, filePath)
+  if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${'/'}`) || rel.startsWith(`..${'\\'}`)) return undefined
+  return { root: resolvedRoot, filePath }
+}
 
 export async function handleArtifactRoutes(
   context: RouteContext,
   artifacts: ArtifactRepository | undefined,
   artifactRoot: string | undefined,
+  options: ArtifactRouteOptions = {},
 ): Promise<boolean> {
   const { request, response, url } = context
   if (request.method === 'GET' && url.pathname === '/v1/artifacts') {
@@ -22,6 +68,10 @@ export async function handleArtifactRoutes(
     const taskId = url.searchParams.get('taskId')?.trim() ?? ''
     if (taskId === '') {
       jsonWrite(response, 400, resultErr(sheError('invalid_request', 'taskId query parameter is required')))
+      return true
+    }
+    if (!(await connectorAuthorized(options, { taskId }))) {
+      jsonWrite(response, 403, resultErr(sheError('forbidden', 'connector is not authorized to access artifacts for this task')))
       return true
     }
     const values: ArtifactListItem[] = (await artifacts.listByTask(taskId)).map(artifact => ({
@@ -37,7 +87,7 @@ export async function handleArtifactRoutes(
   }
 
   if (request.method === 'GET' && /^\/v1\/artifacts\/[^/]+\/download$/.test(url.pathname)) {
-    if (artifacts === undefined || artifactRoot === undefined) {
+    if (artifacts === undefined || (artifactRoot === undefined && options.artifactFilesRoot === undefined)) {
       jsonWrite(response, 404, resultErr(sheError('not_found', 'artifact download is not configured')))
       return true
     }
@@ -47,17 +97,19 @@ export async function handleArtifactRoutes(
       jsonWrite(response, 404, resultErr(sheError('not_found', `artifact not found: ${artifactId}`)))
       return true
     }
-    const storageRef = artifact.storageRef.replace(/\\/g, '/')
-    const filePath = resolve(artifactRoot, storageRef)
-    const rel = relative(resolve(artifactRoot), filePath)
-    if (isAbsolute(storageRef) || rel.startsWith('..') || isAbsolute(rel)) {
+    if (!(await connectorAuthorized(options, { taskId: artifact.taskId, artifact }))) {
+      jsonWrite(response, 403, resultErr(sheError('forbidden', 'connector is not authorized to download this artifact')))
+      return true
+    }
+    const resolved = resolveArtifactPath(artifact.storageRef, artifactRoot, options.artifactFilesRoot)
+    if (resolved === undefined) {
       jsonWrite(response, 403, resultErr(sheError('forbidden', 'artifact storage path escapes the workspace')))
       return true
     }
     try {
-      const bytes = await readFile(filePath)
+      const bytes = await readFile(resolved.filePath)
       response.writeHead(200, {
-        'content-type': 'text/markdown; charset=utf-8',
+        'content-type': mediaTypeForFileName(artifact.fileName),
         'content-length': bytes.byteLength,
         'content-disposition': `attachment; filename="${artifact.fileName.replace(/["\\\r\n]/g, '_')}"`,
         'cache-control': 'no-store',

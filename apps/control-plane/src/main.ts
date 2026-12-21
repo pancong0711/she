@@ -78,7 +78,8 @@ import { AgentTurnCoordinator } from './agent-turn-coordinator.js'
 import { createGroupBackupRuntime } from './group-backup-runtime.js'
 import { WorkTaskExecutionService } from './work-task-execution-service.js'
 import { CommunicationDeliveryWorker } from './communication-delivery-worker.js'
-import { buildTaskTeamPromptContext } from './team-prompt-context.js'
+import { buildTaskFileDeliveryPromptContext, buildTaskTeamPromptContext } from './team-prompt-context.js'
+import { TaskArtifactService } from './task-artifact-service.js'
 import { DeferredCommunicationWorker } from './deferred-communication-worker.js'
 import { FileCredentialStore, defaultCredentialRoot } from '@she/credential-store'
 import { HostModelProxy, JsonlModelProxyAuditLog, ModelProxyCapabilityManager, ModelProxyPriceTable, assertModelProxyUpstreamResolvable } from '@she/model-proxy'
@@ -1278,7 +1279,7 @@ async function main(): Promise<void> {
   }
   async function promptContextForAgent(actorAgentId: string, taskId?: string): Promise<string | undefined> {
     const aliases = await agentRuntime.agentAliasMap()
-    return await buildTaskTeamPromptContext({
+    const teamContext = await buildTaskTeamPromptContext({
       actorAgentId,
       ...(taskId === undefined || taskId === '' ? {} : { taskId }),
     }, {
@@ -1288,6 +1289,14 @@ async function main(): Promise<void> {
       aliasOf: agentId => aliases.get(agentId),
       resolveCoordinator: groupId => teamLeadGrantService.coordinatorAgentId(groupId),
     })
+    const agent = await agentRuntime.get(actorAgentId)
+    const fileDeliveryContext = agent?.sandboxName !== undefined
+      && (agent.capabilityProfile === undefined || agent.capabilityProfile.teamTools !== 'none')
+      ? buildTaskFileDeliveryPromptContext({ ...(taskId === undefined ? {} : { taskId }) })
+      : undefined
+    return [teamContext, fileDeliveryContext]
+      .filter((value): value is string => value !== undefined && value !== '')
+      .join('\n\n') || undefined
   }
   async function promptContextForTask(task: import('@she/core').Task, agentId: string): Promise<string | undefined> {
     return await promptContextForAgent(task.agentId ?? agentId, task.id)
@@ -1911,9 +1920,21 @@ async function main(): Promise<void> {
     readonly reason?: string
     readonly principal: import('@she/approval').ApprovalPrincipal
   }) => Promise<import('@she/protocol').AnyApprovalView>) | undefined
+  const taskArtifactService = new TaskArtifactService({
+    clock,
+    ids,
+    tasks: store.tasks,
+    artifacts: store.artifacts,
+    events: store.events,
+    broker: brokerClient,
+    root: config.artifactFilesRoot,
+    getAgent: agentId => agentRuntime.get(agentId),
+    unitOfWork: store,
+  })
   const teamToolService = new TeamToolService({
     teamLock: teamMutationLock,
     broker: brokerClient,
+    publishTaskArtifact: async input => await taskArtifactService.publish(input),
     teamLeadGrants: teamLeadGrantService,
     clock,
     ids,
@@ -2583,6 +2604,19 @@ async function main(): Promise<void> {
     agentStatus,
     artifacts: store.artifacts,
     artifactRoot: workspacePath,
+    artifactFilesRoot: config.artifactFilesRoot,
+    artifactAuthorization: async (auth, input) => {
+      if (auth.kind === 'owner') return true
+      let taskId = input.taskId
+      if (taskId === undefined && input.artifactId !== undefined) {
+        const artifact = await store.artifacts.get(input.artifactId)
+        taskId = artifact?.taskId
+      }
+      if (taskId === undefined) return false
+      const task = await store.tasks.get(taskId)
+      if (task === undefined) return false
+      return await eventAccess.eventTopicAuthorization(auth, task.topicId)
+    },
     attachments: {
       upload: async input => (await attachmentStore.put(input)).ref,
     },
