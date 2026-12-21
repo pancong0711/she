@@ -4,7 +4,7 @@
 > Companion: `0.8.54-dev.1`
 > Core: `0.4.51-dev.1`
 > 主题：修复 DSH /outbox 写入与 Team 文件交付，完善 PWA 失败提示
-> 状态：构建与发布准备中。
+> 状态：本地构建与校验完成，待发布到 GitHub Release `dev` 与 Pages dev 通道。
 
 ## 发布内容
 
@@ -38,11 +38,40 @@
 
 ## 验证
 
-待构建完成后补充。
+```text
+pnpm typecheck                           ✓
+pnpm test                                ✓ 212 个测试文件 / 1129 个测试
+pnpm notices:check                       ✓
+pnpm security:check                      ✓ release hygiene ok: 1290 files scanned
+pnpm release:check-versions              ✓ companion=0.8.54-dev.1 core=0.4.51-dev.1
+bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.51-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.54-dev.1
+release hygiene (tracked + generated)    ✓ 1428 files scanned
+```
 
 ## 产物校验值
 
-待构建完成后补充。
+```text
+sha256 core:      50d0357f02fb7714be667712acca04e3eddc6b8f0bc999b1fc67cc15c7d35ae3
+bytes core:       421178
+
+sha256 companion: eddb7125018036b1994ef7dcf98c872c5bd4c85dec8e43639be541f113d7e587
+bytes companion:  3185265
+
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
+
+sha256 companion manifest: 23d8aa01d81f2bcffffbe5cc28ee1ee2442853d3f7cc79c6aeee2b0cbd4cb6b1
+sha256 core manifest:      dbe23cd168622d526e98d6ba227cc24cbf0f4447f30d0dd08e8ada962129f989
+sha256 runtime images:     41806b44950d4c4b5bbb30c29e8095d7d784a8e3458847323795a2a93c791017
+
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261221142434
+source commit:     418a31c903f66060b94dbea3ae06d9e81623ad6c
+```
 
 ## 安装与更新
 
