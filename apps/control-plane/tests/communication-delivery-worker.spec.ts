@@ -21,6 +21,7 @@ class FakeAgent implements AgentAdapter {
   }
   readonly prompts: AgentPromptRequest[] = []
   readonly resumed: string[] = []
+  readonly resumedSpecs: Array<Parameters<AgentAdapter['resumeSession']>[1]> = []
   readonly created: AgentSessionSpec[] = []
 
   async health(): Promise<AgentHealth> { return { adapterId: 'fake', ok: true, checkedAt: 1 } }
@@ -28,8 +29,9 @@ class FakeAgent implements AgentAdapter {
     this.created.push(spec)
     return { adapterId: 'fake', sessionId: 'session-new', sessionKey: spec.sessionKey, workspace: spec.workspace, createdAt: 1 }
   }
-  async resumeSession(sessionId: string): Promise<AgentSessionRef> {
+  async resumeSession(sessionId: string, spec?: import('@she/protocol').AgentSessionResumeSpec): Promise<AgentSessionRef> {
     this.resumed.push(sessionId)
+    this.resumedSpecs.push(spec)
     return { adapterId: 'fake', sessionId, sessionKey: sessionId, workspace: { key: 'workspace' }, createdAt: 1 }
   }
   async *prompt(input: AgentPromptRequest): AsyncIterable<AgentEventEnvelope> {
@@ -86,6 +88,7 @@ describe('CommunicationDeliveryWorker', () => {
       communications, sessions, service, events, ids, clock,
       resolveAgent: async () => ({ agent }),
       runAgentTurn: async (_agentId, fn) => await fn(),
+      allowedTeamToolsForAgent: () => ['team_context', 'task_publish_artifact'],
       pollIntervalMs: 10,
     })
     worker.start()
@@ -95,6 +98,7 @@ describe('CommunicationDeliveryWorker', () => {
         expect(rows[0]).toMatchObject({ id: 'comm-1', state: 'acked' })
       })
       expect(agent.resumed).toEqual(['external-1'])
+      expect(agent.resumedSpecs).toEqual([{ allowedTeamTools: ['team_context', 'task_publish_artifact'] }])
       expect(agent.prompts[0]?.text).toContain('[SHE mailbox delivery]')
       expect(agent.prompts[0]?.text).toContain('worker finished the task')
       expect((await sessions.get('she-session-1'))?.state).toBe('idle')

@@ -9,6 +9,7 @@ import {
   type RuntimeBackendPromptContext,
   type RuntimePromptRequest,
   type RuntimeSessionCreateRequest,
+  type RuntimeSessionResumeRequest,
   type RuntimeSessionView,
 } from '../src/index.js'
 
@@ -18,6 +19,7 @@ class FakeBackend implements RuntimeBackend {
   cancelReason: string | undefined
   lastPromptInput: RuntimePromptRequest | undefined
   lastCreateInput: RuntimeSessionCreateRequest | undefined
+  lastResumeInput: RuntimeSessionResumeRequest | undefined
   private sequence = 0
 
   capabilities() {
@@ -61,7 +63,8 @@ class FakeBackend implements RuntimeBackend {
     return this.sessions.get(sessionId)
   }
 
-  async resumeSession(sessionId: string): Promise<RuntimeSessionView> {
+  async resumeSession(sessionId: string, input?: RuntimeSessionResumeRequest): Promise<RuntimeSessionView> {
+    this.lastResumeInput = input
     const session = this.sessions.get(sessionId)
     if (session === undefined) throw Object.assign(new Error('session not found'), { code: 'not_found' })
     return session
@@ -166,6 +169,26 @@ describe('SHE Agent Runtime protocol v1', () => {
       for await (const line of client.subscribeEvents(session.sessionId)) subscription.push(line)
       expect(subscription.map(item => item.cursor)).toEqual(['evt:1', 'evt:2'])
       await expect(client.getSession(session.sessionId)).rejects.toMatchObject({ code: 'not_found' })
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('forwards per-session Team MCP tool allowlists on create and resume', async () => {
+    const { client, server, backend } = await harness()
+    try {
+      const session = await client.createSession({
+        sessionKey: 'surface-1',
+        workspace: { key: 'workspace', path: '/workspace' },
+        allowedTeamTools: ['task_publish_artifact'],
+      })
+      expect(backend.lastCreateInput?.allowedTeamTools).toEqual(['task_publish_artifact'])
+      await client.resumeSession(session.sessionId, { allowedTeamTools: ['team_context'] })
+      expect(backend.lastResumeInput).toEqual({ allowedTeamTools: ['team_context'] })
+      await client.resumeSession(session.sessionId)
+      expect(backend.lastResumeInput).toEqual({})
+      await expect(client.resumeSession(session.sessionId, { allowedTeamTools: [''] }))
+        .rejects.toMatchObject({ code: 'invalid_request' })
     } finally {
       await server.close()
     }

@@ -9,28 +9,32 @@ import type {
 import type { GatewayTaskSnapshot } from './gateway.js'
 import type { GroupBackupJobView, GroupBackupPreviewView, GroupRestoreView } from './backup.js'
 
-export type TeamToolName =
-  | 'team_context'
-  | 'team_list_members'
-  | 'team_send_message'
-  | 'team_send_file'
-  | 'task_publish_artifact'
-  | 'team_reply_message'
-  | 'team_list_messages'
-  | 'team_get_message'
-  | 'team_delegate_task'
-  | 'team_get_task'
-  | 'team_read_result'
-  | 'team_cancel_child_task'
-  | 'team_send_federated_message'
-  | 'team_backup_preview'
-  | 'team_backup_run'
-  | 'team_backup_status'
-  | 'team_backup_list'
-  | 'team_restore_request'
-  | 'team_list_pending_approvals'
-  | 'team_decide_permission'
-  | 'team_escalate_to_coordinator'
+/** Canonical host-mediated SHE Team MCP tool names. */
+export const SHE_TEAM_TOOL_NAMES = [
+  'team_context',
+  'team_list_members',
+  'team_send_message',
+  'team_send_file',
+  'task_publish_artifact',
+  'team_reply_message',
+  'team_list_messages',
+  'team_get_message',
+  'team_delegate_task',
+  'team_get_task',
+  'team_read_result',
+  'team_cancel_child_task',
+  'team_send_federated_message',
+  'team_backup_preview',
+  'team_backup_run',
+  'team_backup_status',
+  'team_backup_list',
+  'team_restore_request',
+  'team_list_pending_approvals',
+  'team_decide_permission',
+  'team_escalate_to_coordinator',
+] as const
+
+export type TeamToolName = typeof SHE_TEAM_TOOL_NAMES[number]
 
 export type TeamToolRole = 'secretary' | 'worker'
 

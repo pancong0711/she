@@ -397,7 +397,7 @@ export class TopicManagementService {
   async resumeSession(sessionId: string): Promise<AgentSession> {
     return await this.atomic(async () => {
     const session = await this.requireSession(sessionId)
-    if (session.state === 'busy' || session.state === 'starting') {
+    if (session.state === 'busy' || (session.state === 'starting' && session.externalSessionId !== undefined)) {
       throw new TopicManagementError('invalid_transition', `cannot resume session in state ${session.state}`)
     }
     if (session.state === 'ready' || session.state === 'idle') return session
@@ -409,7 +409,7 @@ export class TopicManagementService {
     return await this.atomic(async () => {
     const session = await this.requireSession(sessionId)
     if (session.state === 'closed') return session
-    if (session.state === 'busy' || session.state === 'starting') {
+    if (session.state === 'busy' || (session.state === 'starting' && session.externalSessionId !== undefined)) {
       throw new TopicManagementError('invalid_transition', `cannot close session in state ${session.state}`)
     }
     return await this.updateSessionState(session, 'closed')

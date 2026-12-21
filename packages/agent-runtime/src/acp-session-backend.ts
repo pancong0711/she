@@ -25,6 +25,7 @@ import {
 import { buildGenericAcpPermissionEvent, type AcpHarnessProfile } from './acp-harness-profile.js'
 import { AgentEventQueue, PromptConcurrencyLimiter } from './event-queue.js'
 import { RuntimeSessionStore } from './session-store.js'
+import { normalizeSheTeamToolNames, type SheTeamToolName } from './team-tool-definitions.js'
 import type { RuntimeBackend, RuntimeBackendPromptContext } from './sidecar.js'
 import {
   SHE_AGENT_RUNTIME_PROTOCOL_VERSION,
@@ -33,6 +34,7 @@ import {
   type RuntimeHealth,
   type RuntimePromptRequest,
   type RuntimeSessionCreateRequest,
+  type RuntimeSessionResumeRequest,
   type RuntimeSessionView,
 } from './protocol.js'
 import {
@@ -114,6 +116,8 @@ export interface SessionTeamToolBackend extends RuntimeBackend {
   close(): Promise<void>
   setTeamMcpServerUrl(url: string | undefined): void
   hasTeamToolToken(token: string): boolean
+  /** Optional per-token Team MCP allowlist; undefined preserves all tools. */
+  teamToolsForToken?(token: string): readonly SheTeamToolName[] | undefined
   callTeamTool(token: string, toolName: string, input: Readonly<Record<string, unknown>>): Promise<unknown>
 }
 
@@ -133,6 +137,8 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
   private readonly maxConcurrentPrompts: number
   private readonly sessionStore: RuntimeSessionStore<PersistedAcpSession>
   private readonly toolTokens = new Map<string, string | undefined>()
+  private readonly toolSurfaceByToken = new Map<string, readonly SheTeamToolName[]>()
+  private readonly sessionToolSurfaces = new Map<string, readonly SheTeamToolName[]>()
   private readonly promptLimiter: PromptConcurrencyLimiter
   private readonly transport: AcpProcessTransport
   private readonly modelParser: AcpModelValueParser
@@ -192,6 +198,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     if (this.transportReloading !== undefined) return await this.transportReloading
     this.transportReloading = (async () => {
       this.toolTokens.clear()
+      this.toolSurfaceByToken.clear()
       this.pendingInteractions.clear()
       this.sessions.clear()
       this.modelCatalog = undefined
@@ -217,16 +224,31 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     return this.toolTokens.has(sessionToken)
   }
 
-  private createPendingToolToken(): string | undefined {
+  private createPendingToolToken(allowedTeamTools?: readonly SheTeamToolName[]): string | undefined {
     if (this.options.enableTeamTools === false || this.mcpServerUrl === undefined) return undefined
     const token = randomUUID()
     this.toolTokens.set(token, undefined)
+    if (allowedTeamTools !== undefined) this.toolSurfaceByToken.set(token, allowedTeamTools)
     return token
+  }
+
+  /** Per-token Team MCP allowlist used by the loopback MCP server. */
+  teamToolsForToken(sessionToken: string): readonly SheTeamToolName[] | undefined {
+    if (!this.toolTokens.has(sessionToken)) return undefined
+    return this.toolSurfaceByToken.get(sessionToken)
+  }
+
+  private deletePendingToolToken(token: string | undefined): void {
+    if (token === undefined) return
+    this.toolTokens.delete(token)
+    this.toolSurfaceByToken.delete(token)
   }
 
   private revokeToolToken(sessionId: string): void {
     for (const [token, owner] of this.toolTokens) {
-      if (owner === sessionId) this.toolTokens.delete(token)
+      if (owner !== sessionId) continue
+      this.toolTokens.delete(token)
+      this.toolSurfaceByToken.delete(token)
     }
   }
 
@@ -332,7 +354,8 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     const agentPreset = this.resolveRequestedPreset(input.agentPreset)
     await this.beforeOperation('session')
     await this.ensureStarted()
-    const pendingToolToken = this.createPendingToolToken()
+    const allowedTeamTools = normalizeSheTeamToolNames(input.allowedTeamTools)
+    const pendingToolToken = this.createPendingToolToken(allowedTeamTools)
     let result: unknown
     try {
       result = await this.request('session/new', {
@@ -341,16 +364,18 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
         ...(this.options.acpSessionMeta === undefined ? {} : { _meta: this.options.acpSessionMeta }),
       })
     } catch (error) {
-      if (pendingToolToken !== undefined) this.toolTokens.delete(pendingToolToken)
+      this.deletePendingToolToken(pendingToolToken)
       throw error
     }
     const record = objectValue(result)
     const sessionId = stringValue(record?.sessionId)
     if (sessionId === undefined) {
-      if (pendingToolToken !== undefined) this.toolTokens.delete(pendingToolToken)
+      this.deletePendingToolToken(pendingToolToken)
       throw sheError('unavailable', `${this.label} ACP session/new did not return a sessionId`)
     }
     if (pendingToolToken !== undefined) this.toolTokens.set(pendingToolToken, sessionId)
+    if (allowedTeamTools === undefined) this.sessionToolSurfaces.delete(sessionId)
+    else this.sessionToolSurfaces.set(sessionId, allowedTeamTools)
     const configOptions = Array.isArray(record?.configOptions) ? record.configOptions : []
     const catalog = this.catalogFor(record, configOptions)
     if (catalog.choices.length > 0) this.modelCatalog = catalog.choices
@@ -359,6 +384,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
         await this.applyModelSelection(sessionId, configOptions, input.model)
       } catch (error) {
         this.revokeToolToken(sessionId)
+        this.sessionToolSurfaces.delete(sessionId)
         if (this.profile.session.closeOnDispose) {
           await this.request('session/close', { sessionId }).catch(() => undefined)
         }
@@ -404,9 +430,16 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     }
   }
 
-  async resumeSession(sessionId: string): Promise<RuntimeSessionView> {
+  async resumeSession(sessionId: string, input?: RuntimeSessionResumeRequest): Promise<RuntimeSessionView> {
     const local = this.sessions.get(sessionId)
+    const requestedSurface = input?.allowedTeamTools === undefined
+      ? undefined
+      : normalizeSheTeamToolNames(input.allowedTeamTools)
     if (local !== undefined && local.generation === this.transport.generation && this.transport.isRunning) {
+      if (requestedSurface !== undefined) {
+        this.sessionToolSurfaces.set(sessionId, requestedSurface)
+        if (local.toolToken !== undefined) this.toolSurfaceByToken.set(local.toolToken, requestedSurface)
+      }
       return { ...local.view, state: local.activePrompt === undefined ? 'idle' : 'busy' }
     }
     const persisted = await this.sessionStore.get(sessionId)
@@ -415,8 +448,9 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     const cwd = priorView?.workspace.path ?? this.options.defaultWorkspacePath ?? '/workspace'
     await this.beforeOperation('session')
     await this.ensureStarted()
+    const allowedTeamTools = requestedSurface ?? this.sessionToolSurfaces.get(sessionId)
     this.revokeToolToken(sessionId)
-    const pendingToolToken = this.createPendingToolToken()
+    const pendingToolToken = this.createPendingToolToken(allowedTeamTools)
     let result: unknown
     try {
       result = await this.request(this.profile.session.resumeMethod, {
@@ -426,8 +460,11 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
         ...(this.options.acpSessionMeta === undefined ? {} : { _meta: this.options.acpSessionMeta }),
       })
     } catch (error) {
-      if (pendingToolToken !== undefined) this.toolTokens.delete(pendingToolToken)
-      if ((error as { code?: string }).code === 'not_found') await this.sessionStore.delete(sessionId)
+      this.deletePendingToolToken(pendingToolToken)
+      if ((error as { code?: string }).code === 'not_found') {
+        this.sessionToolSurfaces.delete(sessionId)
+        await this.sessionStore.delete(sessionId)
+      }
       throw error
     }
     const record = objectValue(result)
@@ -446,6 +483,8 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       ...(priorView?.agentPreset === undefined ? {} : { agentPreset: priorView.agentPreset }),
     }
     if (pendingToolToken !== undefined) this.toolTokens.set(pendingToolToken, view.sessionId)
+    if (allowedTeamTools === undefined) this.sessionToolSurfaces.delete(view.sessionId)
+    else this.sessionToolSurfaces.set(view.sessionId, allowedTeamTools)
     if (catalog.choices.length > 0) this.modelCatalog = catalog.choices
     this.sessions.set(view.sessionId, {
       view,
@@ -464,6 +503,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     if (local?.activePrompt !== undefined) await this.cancel(sessionId, 'session disposed')
     this.cancelPendingInteractions(sessionId)
     this.revokeToolToken(sessionId)
+    this.sessionToolSurfaces.delete(sessionId)
     this.sessions.delete(sessionId)
     await this.sessionStore.delete(sessionId)
     if (this.profile.session.closeOnDispose) {
@@ -591,6 +631,10 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     input: Readonly<Record<string, unknown>>,
   ): Promise<unknown> {
     if (!this.toolTokens.has(sessionToken)) throw sheError('forbidden', `${this.label} team tool session token is invalid`)
+    const surface = this.toolSurfaceByToken.get(sessionToken)
+    if (surface !== undefined && !(surface as readonly string[]).includes(toolName)) {
+      throw sheError('forbidden', `${this.label} team tool is not available for this session role: ${toolName}`)
+    }
     const sessionId = this.toolTokens.get(sessionToken)
     if (sessionId === undefined) {
       throw sheError('conflict', `${this.label} team tool session token is not bound to a session yet`)
@@ -715,6 +759,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
 
   private onProcessExit(detail: string): void {
     this.toolTokens.clear()
+    this.toolSurfaceByToken.clear()
     this.pendingInteractions.clear()
     this.modelCatalog = undefined
     this.modelCatalogLoading = undefined

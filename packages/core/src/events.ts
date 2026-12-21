@@ -94,6 +94,17 @@ export interface AgentSessionChangedPayload {
   readonly state: string
 }
 
+export interface AgentSessionCommandAuditPayload {
+  readonly action: 'list' | 'create' | 'use' | 'resume'
+  readonly sessionId?: string
+  readonly topicId?: string
+  readonly agentId?: string
+  readonly connectorId?: string
+  readonly principalId: string
+  readonly accessKind: 'owner' | 'user'
+  readonly conversationKey: string
+}
+
 export interface AgentSessionHistoryClearedPayload {
   readonly sessionId: string
   readonly topicId: string
@@ -308,6 +319,7 @@ export type TopicEvent =
   | DomainEvent<'conversation_binding.changed', ConversationBindingChangedPayload>
   | DomainEvent<'conversation_route.changed', ConversationRouteChangedPayload>
   | DomainEvent<'agent_session.changed', AgentSessionChangedPayload>
+  | DomainEvent<'agent_session.command', AgentSessionCommandAuditPayload>
   | DomainEvent<'agent_session.history_cleared', AgentSessionHistoryClearedPayload>
   | DomainEvent<'topic.history_cleared', TopicHistoryClearedPayload>
 export type ArtifactEvent = DomainEvent<'artifact.created', ArtifactCreatedPayload>

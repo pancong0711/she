@@ -69,6 +69,8 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly communications?: CommunicationRepository
   /** Optional per-agent serialization shared with inbox delivery. */
   readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
+  /** Optional host-computed Team MCP tool allowlist for each runtime session. */
+  readonly allowedTeamToolsForAgent?: (agentId: string) => Promise<readonly string[] | undefined> | readonly string[] | undefined
   /** Effective per-Agent concurrency used for cross-process claim checks. */
   readonly agentConcurrencyLimit?: (agentId: string) => Promise<number> | number
   /** Reserve an Agent turn slot before claiming a task. */
@@ -542,6 +544,10 @@ export class TaskRunner {
       ...(workspacePath === undefined ? {} : { path: workspacePath }),
     }
     const metadata = { taskId: task.id, topicId: topic.id }
+    const surfaceAgentId = runtime.agentId ?? task.agentId ?? runtime.agent.descriptor.adapterId
+    const allowedTeamTools = this.deps.allowedTeamToolsForAgent === undefined
+      ? undefined
+      : await this.deps.allowedTeamToolsForAgent(surfaceAgentId)
 
     if (sessions === undefined) {
       return {
@@ -551,6 +557,7 @@ export class TaskRunner {
           workspace,
           ...(model === undefined ? {} : { model }),
           ...(runtime.agentPreset === undefined ? {} : { agentPreset: runtime.agentPreset }),
+          ...(allowedTeamTools === undefined ? {} : { allowedTeamTools }),
           metadata,
         }),
       }
@@ -580,9 +587,13 @@ export class TaskRunner {
             workspace: { key: session.workspaceKey, ...(workspacePath === undefined ? {} : { path: workspacePath }) },
             ...(model === undefined ? {} : { model }),
             ...(sessionAgentPreset === undefined || sessionAgentPreset === '' ? {} : { agentPreset: sessionAgentPreset }),
+            ...(allowedTeamTools === undefined ? {} : { allowedTeamTools }),
             metadata: { ...metadata, agentSessionId: session.id },
           })
-        : await runtime.agent.resumeSession(session.externalSessionId)
+        : await runtime.agent.resumeSession(
+            session.externalSessionId,
+            allowedTeamTools === undefined ? undefined : { allowedTeamTools },
+          )
       const now = this.deps.clock.now()
       await sessions.save({
         ...session,
@@ -602,6 +613,7 @@ export class TaskRunner {
       workspace,
       ...(model === undefined ? {} : { model }),
       ...(runtime.agentPreset === undefined ? {} : { agentPreset: runtime.agentPreset }),
+      ...(allowedTeamTools === undefined ? {} : { allowedTeamTools }),
       metadata: { ...metadata, agentSessionId: sheSessionId },
     })
     const now = this.deps.clock.now()

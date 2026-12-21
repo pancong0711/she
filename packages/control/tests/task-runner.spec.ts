@@ -51,6 +51,7 @@ class FakeAgent implements AgentAdapter {
   readonly createdSessions: string[] = []
   readonly createdSpecs: AgentSessionSpec[] = []
   readonly resumedSessions: string[] = []
+  readonly resumedSpecs: Array<Parameters<AgentAdapter['resumeSession']>[1]> = []
   readonly prompts: string[] = []
   readonly promptRequests: AgentPromptRequest[] = []
 
@@ -75,8 +76,12 @@ class FakeAgent implements AgentAdapter {
     }
   }
 
-  async resumeSession(sessionId: string): Promise<AgentSessionRef> {
+  async resumeSession(
+    sessionId: string,
+    spec?: import('@she/protocol').AgentSessionResumeSpec,
+  ): Promise<AgentSessionRef> {
     this.resumedSessions.push(sessionId)
+    this.resumedSpecs.push(spec)
     return {
       adapterId: 'fake',
       sessionId,
@@ -175,6 +180,10 @@ function createHarness(
   onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest'],
   promptContextForTask?: import('@she/control').TaskRunnerDeps['promptContextForTask'],
   materializeAttachments?: import('@she/control').TaskRunnerDeps['materializeAttachments'],
+  options: {
+    readonly sessions?: InMemoryAgentSessionRepository
+    readonly allowedTeamToolsForAgent?: import('@she/control').TaskRunnerDeps['allowedTeamToolsForAgent']
+  } = {},
 ) {
   const clock = new FixedClock(1_000)
   const ids = new SequentialIdGenerator()
@@ -186,7 +195,19 @@ function createHarness(
   const leases = new InMemoryLeaseRepository()
   const communications = new InMemoryCommunicationRepository()
   const agentRuns = new InMemoryAgentRunRepository()
-  const deps = { clock, ids, topics, tasks, artifacts, requests, events, leases, communications, agentRuns }
+  const deps = {
+    clock,
+    ids,
+    topics,
+    tasks,
+    artifacts,
+    requests,
+    events,
+    leases,
+    communications,
+    agentRuns,
+    ...(options.sessions === undefined ? {} : { sessions: options.sessions }),
+  }
   const agent = new FakeAgent(clock, behavior)
   return {
     clock,
@@ -208,6 +229,7 @@ function createHarness(
       ...(onPermissionRequest === undefined ? {} : { onPermissionRequest }),
       ...(promptContextForTask === undefined ? {} : { promptContextForTask }),
       ...(materializeAttachments === undefined ? {} : { materializeAttachments }),
+      ...(options.allowedTeamToolsForAgent === undefined ? {} : { allowedTeamToolsForAgent: options.allowedTeamToolsForAgent }),
     }, { defaultLeaseTtlMs: 100 }),
   }
 }
@@ -711,4 +733,39 @@ describe('TaskRunner', () => {
     })
   })
 
+})
+
+describe('TaskRunner Team MCP tool surface propagation', () => {
+  it('passes the host-computed allowlist to runtime session create and resume', async () => {
+    const sessions = new InMemoryAgentSessionRepository()
+    const allowedTools = ['team_context', 'task_publish_artifact'] as const
+    const { service, runner, agent, tasks } = createHarness(
+      'success', undefined, undefined, undefined, undefined,
+      { sessions, allowedTeamToolsForAgent: async () => allowedTools },
+    )
+    const first = await service.submit({
+      conversationKey: 'chat-surface',
+      workspaceKey: 'workspace-1',
+      request: 'first task',
+      agentId: 'agent-fake',
+      sessionMode: 'new',
+    })
+    const firstResult = await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1' })
+    expect(firstResult?.finalStatus).toBe('succeeded')
+    expect(agent.createdSpecs.at(-1)?.allowedTeamTools).toEqual(allowedTools)
+    const sheSessionId = (await tasks.get(first.task.id))?.agentSessionId
+    expect(sheSessionId).toBeTruthy()
+
+    const second = await service.submit({
+      topicId: first.topic.id,
+      request: 'second task',
+      agentId: 'agent-fake',
+      agentSessionId: sheSessionId!,
+      sessionMode: 'reuse',
+    })
+    const secondResult = await runner.runNext({ topicId: first.topic.id, ownerId: 'worker-1' })
+    expect(secondResult?.finalStatus).toBe('succeeded')
+    expect(agent.resumedSessions).toHaveLength(1)
+    expect(agent.resumedSpecs).toEqual([{ allowedTeamTools: allowedTools }])
+  })
 })

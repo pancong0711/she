@@ -13,6 +13,7 @@ import {
   type AgentModelOptionView,
   type AgentPromptRequest,
   type AgentSessionRef,
+  type AgentSessionResumeSpec,
   type AgentSessionSpec,
   type AgentSessionStatus,
   type SheError,
@@ -27,6 +28,7 @@ import {
   type RuntimeInteractionReplyRequest,
   type RuntimePromptRequest,
   type RuntimeSessionCreateRequest,
+  type RuntimeSessionResumeRequest,
   type RuntimeSessionView,
   type RuntimeStreamLine,
   type RuntimeToolReply,
@@ -193,10 +195,14 @@ export class RuntimeHttpClient {
     }))
   }
 
-  async resumeSession(sessionId: string, signal?: AbortSignal): Promise<RuntimeSessionView> {
+  async resumeSession(
+    sessionId: string,
+    input: RuntimeSessionResumeRequest = {},
+    signal?: AbortSignal,
+  ): Promise<RuntimeSessionView> {
     return await this.responseJson<RuntimeSessionView>(await this.request(`/v1/sessions/${encodeURIComponent(sessionId)}/resume`, {
       method: 'POST',
-      body: '{}',
+      body: JSON.stringify(input),
       ...(signal === undefined ? {} : { signal }),
     }))
   }
@@ -398,6 +404,7 @@ export class RuntimeHttpAdapter implements AgentAdapter {
       workspace: spec.workspace,
       ...(spec.model === undefined ? {} : { model: spec.model }),
       ...(spec.agentPreset === undefined ? {} : { agentPreset: spec.agentPreset }),
+      ...(spec.allowedTeamTools === undefined ? {} : { allowedTeamTools: spec.allowedTeamTools }),
       ...(spec.metadata === undefined ? {} : { metadata: spec.metadata }),
     })
     return {
@@ -409,8 +416,11 @@ export class RuntimeHttpAdapter implements AgentAdapter {
     }
   }
 
-  async resumeSession(sessionId: string): Promise<AgentSessionRef> {
-    const session = await this.client.resumeSession(sessionId)
+  async resumeSession(sessionId: string, spec?: AgentSessionResumeSpec): Promise<AgentSessionRef> {
+    const session = await this.client.resumeSession(
+      sessionId,
+      spec?.allowedTeamTools === undefined ? {} : { allowedTeamTools: spec.allowedTeamTools },
+    )
     return {
       adapterId: this.descriptor.adapterId,
       sessionId: session.sessionId,

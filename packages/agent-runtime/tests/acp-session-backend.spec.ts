@@ -6,6 +6,7 @@ import {
   type AcpSessionBackendConfig,
 } from '../src/acp-session-backend.js'
 import { FakeAcpProcess, fakeAcpSpawn } from '../src/testing/fake-acp-process.js'
+import { SessionTeamMcpHost } from '../src/session-team-mcp-host.js'
 
 const TEST_PROFILE: AcpHarnessProfile = {
   adapterId: 'fake-acp',
@@ -172,5 +173,97 @@ describe('AcpSessionBackend shared contract', () => {
     expect(JSON.stringify(events)).not.toContain(secret)
     expect(JSON.stringify(events)).toContain('[REDACTED]')
     await backend.close()
+  })
+})
+
+function lastTeamMcpToken(child: FakeAcpProcess, method: 'session/new' | 'session/resume'): string {
+  const request = child.received.filter(item => item.method === method).at(-1)
+  const params = request?.params as { readonly mcpServers?: readonly { readonly headers?: readonly { readonly value?: unknown }[] }[] } | undefined
+  const value = params?.mcpServers?.[0]?.headers?.[0]?.value
+  if (typeof value !== 'string' || !value.startsWith('Bearer ')) throw new Error('missing Team MCP bearer token')
+  return value.slice('Bearer '.length)
+}
+
+describe('ACP Team MCP per-session tool surface', () => {
+  it('binds the host-computed allowlist to the pending token and normalizes unknown names', async () => {
+    const child = new FakeAcpProcess()
+    const backend = createBackend(child)
+    backend.setTeamMcpServerUrl('http://127.0.0.1:1234/mcp')
+    const session = await backend.createSession({
+      sessionKey: 'topic-surface',
+      workspace: { key: 'workspace', path: '/workspace' },
+      allowedTeamTools: ['team_context', 'task_publish_artifact', 'unknown-tool', 'team_context'],
+    })
+    const token = lastTeamMcpToken(child, 'session/new')
+    expect(backend.teamToolsForToken(token)).toEqual(['team_context', 'task_publish_artifact'])
+    expect(session.sessionId).toBeTruthy()
+    await backend.close()
+  })
+
+  it('refreshes the active token surface on resume and preserves legacy full surface when omitted', async () => {
+    const child = new FakeAcpProcess()
+    const backend = createBackend(child)
+    backend.setTeamMcpServerUrl('http://127.0.0.1:1234/mcp')
+    const session = await backend.createSession({
+      sessionKey: 'topic-surface-resume',
+      workspace: { key: 'workspace', path: '/workspace' },
+    })
+    const token = lastTeamMcpToken(child, 'session/new')
+    expect(backend.teamToolsForToken(token)).toBeUndefined()
+
+    await backend.resumeSession(session.sessionId, {
+      allowedTeamTools: ['team_context', 'task_publish_artifact'],
+    })
+    expect(backend.teamToolsForToken(token)).toEqual(['team_context', 'task_publish_artifact'])
+
+    await backend.resumeSession(session.sessionId, { allowedTeamTools: [] })
+    expect(backend.teamToolsForToken(token)).toEqual([])
+    await backend.close()
+  })
+})
+
+
+describe('SessionTeamMcpHost tool surface integration', () => {
+  it('filters tools/list from the token-bound ACP session surface', async () => {
+    const child = new FakeAcpProcess()
+    const backend = createBackend(child)
+    const host = new SessionTeamMcpHost({ backend })
+    const { endpoint } = await host.start()
+    try {
+      await backend.createSession({
+        sessionKey: 'topic-host-surface',
+        workspace: { key: 'workspace', path: '/workspace' },
+        allowedTeamTools: ['task_publish_artifact'],
+      })
+      const token = lastTeamMcpToken(child, 'session/new')
+      const request = (body: unknown) => fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      })
+      const listed = await request({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      const payload = await listed.json() as { readonly result: { readonly tools: readonly { readonly name: string }[] } }
+      expect(payload.result.tools.map(tool => tool.name)).toEqual(['task_publish_artifact'])
+
+      const rejected = await request({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'team_context', arguments: {} },
+      })
+      expect(await rejected.json()).toMatchObject({
+        result: {
+          isError: true,
+          content: [{ type: 'text', text: expect.stringContaining('not available for this session') }],
+        },
+      })
+    } finally {
+      await host.close()
+      await backend.close()
+    }
   })
 })

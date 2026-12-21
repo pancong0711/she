@@ -172,7 +172,7 @@ describe('TaskSubmissionService', () => {
       agentId: sandboxAgent.id,
       sandboxName: 'sbx-research',
       workspaceKey: 'workspace',
-      state: 'starting',
+      state: 'idle',
     })
     expect((await tasks.get(result.task.taskId))?.agentSessionId).toBe(result.agentSessionId)
   })

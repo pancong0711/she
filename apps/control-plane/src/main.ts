@@ -54,6 +54,8 @@ import { WorkerGroupRouter } from './worker-group-router.js'
 import { WorkerDataLifecycleService } from './worker-data-lifecycle-service.js'
 import { CoordinationService } from './coordination-service.js'
 import { TeamToolService } from './team-tool-service.js'
+import { resolveAgentTeamToolSurface } from './team-tool-surface.js'
+import { GatewaySessionCommandService } from './gateway-session-commands.js'
 import { FederationService } from './federation-service.js'
 import { TaskSubmissionService } from './task-submission-service.js'
 import { TaskLifecycleService } from './task-lifecycle-service.js'
@@ -569,7 +571,7 @@ async function main(): Promise<void> {
     if (input.topicId !== undefined) {
       const sessions = await store.agentSessions.listByTopic(input.topicId)
       const activeSession = sessions.find(session =>
-        memberAgentIds.has(session.agentId) && (session.state === 'busy' || session.state === 'starting'))
+        memberAgentIds.has(session.agentId) && session.state === 'busy')
       if (activeSession !== undefined) {
         return { active: true, detail: `active session ${activeSession.id} for agent ${activeSession.agentId}` }
       }
@@ -603,6 +605,12 @@ async function main(): Promise<void> {
     hasActiveWork: hasActiveTeamWork,
     teamLock: teamMutationLock,
   })
+  const teamToolSurfaceForAgent = async (agentId: string) =>
+    await resolveAgentTeamToolSurface(agentId, {
+      groups: store.agentGroups,
+      getAgent: id => agentRuntime.get(id),
+      coordinatorAgentId: groupId => teamLeadGrantService.coordinatorAgentId(groupId),
+    })
   const coordinationService = new CoordinationService({
     clock,
     ids,
@@ -664,6 +672,7 @@ async function main(): Promise<void> {
         concurrency: config.workerConcurrency,
         cancellations: taskCancellations,
         runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId)),
+        allowedTeamToolsForAgent: async agentId => (await teamToolSurfaceForAgent(agentId)).tools,
         promptContextForTask,
         materializeAttachments: async input => await taskAttachmentMaterializer.prepare(input),
         agentConcurrencyLimit: agentId => agentWorkScheduler.effectiveConcurrency(agentId),
@@ -745,6 +754,7 @@ async function main(): Promise<void> {
           }
         },
         runAgentTurn: async (agentId, fn) => await agentTurnCoordinator.run(agentId, fn, () => agentWorkScheduler.effectiveConcurrency(agentId)),
+        allowedTeamToolsForAgent: async agentId => (await teamToolSurfaceForAgent(agentId)).tools,
         resolveDeliverySession: async ({ session }) => {
           if (await isTeamSessionReusable(session)) return undefined
           const topic = await store.topics.get(session.topicId)
@@ -756,7 +766,7 @@ async function main(): Promise<void> {
             adapterId: session.adapterId,
             ...(session.sandboxName === undefined ? {} : { sandboxName: session.sandboxName }),
             workspaceKey: session.workspaceKey,
-            state: 'starting',
+            state: 'idle',
             ...(agentPreset === undefined || agentPreset === '' ? {} : { agentPreset }),
             ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
           })
@@ -1140,143 +1150,20 @@ async function main(): Promise<void> {
     }
     return result
   }
-  const sessionTargetForCommand = async (
-    command: import('@she/protocol').GatewayCommandInvocation,
-  ): Promise<{
-    readonly connectorId?: string
-    readonly topicId?: string
-    readonly agentId?: string
-    readonly sessionId?: string
-  }> => {
-    const connectorId = command.connectorId?.trim() || undefined
-    const route = await conversationRouteService.get(connectorId, command.conversation.id)
-    const bound = await resolveBoundConnectorRoute(command)
-    const agentId = route?.activeAgentId ?? bound?.agentId?.trim()
-    const topicId = route?.topicId ?? (await store.topics.findActiveByConversation(command.conversation.id))?.id
-    return {
-      ...(connectorId === undefined ? {} : { connectorId }),
-      ...(topicId === undefined ? {} : { topicId }),
-      ...(agentId === undefined || agentId === '' ? {} : { agentId }),
-      ...(route?.activeAgentSessionId === undefined ? {} : { sessionId: route.activeAgentSessionId }),
-    }
-  }
-  const requireSessionTarget = async (command: import('@she/protocol').GatewayCommandInvocation) => {
-    const target = await sessionTargetForCommand(command)
-    if (target.topicId === undefined) {
-      throw new TopicManagementError('not_found', 'No active Topic for this conversation. Send a normal message first.')
-    }
-    if (target.agentId === undefined) {
-      throw new TopicManagementError('conflict', 'This connector is not bound to a Secretary Agent.')
-    }
-    const topic = await store.topics.get(target.topicId)
-    if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${target.topicId}`)
-    const agent = await agentRuntime.get(target.agentId)
-    if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${target.agentId}`)
-    if (!agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${agent.displayName}`)
-    return { ...target, topic, agent }
-  }
-  const sessionView = (
-    session: import('@she/core').AgentSession,
-    preferredSessionId: string | undefined,
-  ): GatewayAgentSessionView => ({
-    sessionId: session.id,
-    topicId: session.topicId,
-    agentId: session.agentId,
-    state: session.state,
-    ...(session.metadata?.agentPreset?.trim() ? { agentPreset: session.metadata.agentPreset.trim() } : {}),
-    updatedAt: session.updatedAt,
-    preferred: session.id === preferredSessionId,
+  const sessionCommands = new GatewaySessionCommandService({
+    clock,
+    ids,
+    events: store.events,
+    topics: store.topics,
+    sessions: store.agentSessions,
+    preferences: store.topicSessionPreferences,
+    routes: conversationRouteService,
+    topicManagement,
+    connectors: () => connectorRegistry.connectors,
+    resolveBoundRoute: command => resolveBoundConnectorRoute(command),
+    authorizeOwner: authorizeConnectorOwner,
+    getAgent: agentId => agentRuntime.get(agentId),
   })
-  const sessionCommands = {
-    list: async (command: import('@she/protocol').GatewayCommandInvocation): Promise<GatewayAgentSessionList> => {
-      const target = await sessionTargetForCommand(command)
-      if (target.topicId === undefined || target.agentId === undefined) {
-        return {
-          ...(target.topicId === undefined ? {} : { topicId: target.topicId }),
-          ...(target.agentId === undefined ? {} : { agentId: target.agentId }),
-          sessions: [],
-        }
-      }
-      await authorizeConnectorOwner(target.connectorId, command.actor.id)
-      const sessions = (await store.agentSessions.listByTopic(target.topicId))
-        .filter(session => session.agentId === target.agentId)
-        .sort((left, right) => right.updatedAt - left.updatedAt)
-      return {
-        topicId: target.topicId,
-        agentId: target.agentId,
-        ...(target.sessionId === undefined ? {} : { preferredSessionId: target.sessionId }),
-        sessions: sessions.map(session => sessionView(session, target.sessionId)),
-      }
-    },
-    create: async (command: import('@she/protocol').GatewayCommandInvocation): Promise<GatewayAgentSessionView> => {
-      const target = await requireSessionTarget(command)
-      await authorizeConnectorOwner(target.connectorId, command.actor.id)
-      const connector = target.connectorId === undefined
-        ? undefined
-        : connectorRegistry.connectors.find(item => item.id === target.connectorId)
-      const agentPreset = isDshAcpAgent(target.agent)
-        ? resolveNewSessionAgentPreset({
-            ...(connector?.agentPreset === undefined ? {} : { connector: connector.agentPreset }),
-            ...(target.agent.agentPreset === undefined ? {} : { agent: target.agent.agentPreset }),
-          })
-        : undefined
-      const session = await topicManagement.createSession(target.topic.id, {
-        agentId: target.agent.id,
-        adapterId: target.agent.adapterId,
-        ...(target.agent.sandboxName === undefined ? {} : { sandboxName: target.agent.sandboxName }),
-        workspaceKey: target.agent.workspaceKey ?? target.topic.workspaceKey,
-        state: 'starting',
-        ...(agentPreset === undefined ? {} : { agentPreset }),
-      })
-      await conversationRouteService.switch(target.connectorId, command.conversation.id, {
-        topicId: target.topic.id,
-        agentId: target.agent.id,
-        agentSessionId: session.id,
-        selectedBy: { kind: 'user', id: command.actor.id },
-      })
-      return sessionView(session, session.id)
-    },
-    use: async (
-      command: import('@she/protocol').GatewayCommandInvocation,
-      sessionId: string,
-    ): Promise<GatewayAgentSessionView> => {
-      const target = await requireSessionTarget(command)
-      await authorizeConnectorOwner(target.connectorId, command.actor.id)
-      const session = await store.agentSessions.get(sessionId)
-      if (session === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)
-      if (session.topicId !== target.topic.id) throw new TopicManagementError('conflict', 'agent session belongs to another Topic')
-      if (session.agentId !== target.agent.id) throw new TopicManagementError('conflict', 'agent session belongs to another Agent')
-      if (session.state === 'closed') {
-        throw new TopicManagementError('conflict', 'agent session is closed; use /session resume <session-id>')
-      }
-      await conversationRouteService.switch(target.connectorId, command.conversation.id, {
-        topicId: target.topic.id,
-        agentId: target.agent.id,
-        agentSessionId: session.id,
-        selectedBy: { kind: 'user', id: command.actor.id },
-      })
-      return sessionView(session, session.id)
-    },
-    resume: async (
-      command: import('@she/protocol').GatewayCommandInvocation,
-      sessionId: string,
-    ): Promise<GatewayAgentSessionView> => {
-      const target = await requireSessionTarget(command)
-      await authorizeConnectorOwner(target.connectorId, command.actor.id)
-      const existing = await store.agentSessions.get(sessionId)
-      if (existing === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)
-      if (existing.topicId !== target.topic.id) throw new TopicManagementError('conflict', 'agent session belongs to another Topic')
-      if (existing.agentId !== target.agent.id) throw new TopicManagementError('conflict', 'agent session belongs to another Agent')
-      const session = await topicManagement.resumeSession(existing.id)
-      await conversationRouteService.switch(target.connectorId, command.conversation.id, {
-        topicId: target.topic.id,
-        agentId: target.agent.id,
-        agentSessionId: session.id,
-        selectedBy: { kind: 'user', id: command.actor.id },
-      })
-      return sessionView(session, session.id)
-    },
-  }
   async function promptContextForAgent(actorAgentId: string, taskId?: string): Promise<string | undefined> {
     const aliases = await agentRuntime.agentAliasMap()
     const teamContext = await buildTaskTeamPromptContext({
@@ -1344,7 +1231,7 @@ async function main(): Promise<void> {
     command: import('@she/protocol').GatewayCommandInvocation,
   ): Promise<GatewayAgentModeView> => {
     const connectorId = command.connectorId?.trim() || undefined
-    const target = await sessionTargetForCommand(command)
+    const target = await sessionCommands.targetForCommand(command)
     const connector = connectorId === undefined
       ? undefined
       : connectorRegistry.connectors.find(item => item.id === connectorId)
@@ -1767,7 +1654,7 @@ async function main(): Promise<void> {
             adapterId: target.adapterId,
             ...(target.sandboxName === undefined ? {} : { sandboxName: target.sandboxName }),
             workspaceKey: target.workspaceKey ?? topic.workspaceKey,
-            state: 'starting',
+            state: 'idle',
           })
         : undefined
       const route = await conversationRouteService.switch(connectorId, command.conversation.id, {

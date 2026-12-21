@@ -8,6 +8,8 @@ export interface SessionTeamMcpServerOptions {
   readonly backend: {
     hasTeamToolToken(token: string): boolean
     callTeamTool(token: string, toolName: SheTeamToolName, input: Readonly<Record<string, unknown>>): Promise<unknown>
+    /** Optional per-token Team MCP allowlist; undefined preserves all tools. */
+    teamToolsForToken?(token: string): readonly SheTeamToolName[] | undefined
   }
   /** Optional label used in error messages. */
   readonly label?: string
@@ -25,6 +27,9 @@ export class SessionTeamMcpServer extends TeamMcpServer {
     super({
       requireAuthentication: true,
       mcpSessionId: 'she-team-local',
+      toolNamesFor: authentication => authentication.sessionToken === undefined
+        ? undefined
+        : options.backend.teamToolsForToken?.(authentication.sessionToken),
       ...(options.allowQueryToken === true ? { allowQueryToken: true } : {}),
       ...(fixedToken === undefined || fixedToken === '' ? {} : { authToken: fixedToken }),
       ...(fixedToken !== undefined && fixedToken !== ''

@@ -6,6 +6,7 @@ import type {
   RuntimeHealth,
   RuntimePromptRequest,
   RuntimeSessionCreateRequest,
+  RuntimeSessionResumeRequest,
   RuntimeSessionView,
 } from '@she/agent-runtime/protocol'
 import {
@@ -128,16 +129,16 @@ export class DshAcpModeBackend implements DshTeamToolBackend {
     return session === undefined ? undefined : this.withMode(session, mode)
   }
 
-  async resumeSession(sessionId: string): Promise<RuntimeSessionView> {
+  async resumeSession(sessionId: string, input?: RuntimeSessionResumeRequest): Promise<RuntimeSessionView> {
     const detected = await this.detectMode(sessionId)
     if (detected === undefined) {
       // Preserve pre-routing behavior for legacy sessions: try the standard
       // composition, whose session store historically owned every session.
-      const session = await this.standard.resumeSession(sessionId)
+      const session = await this.standard.resumeSession(sessionId, input)
       this.modes.set(session.sessionId, 'standard')
       return this.withMode(session, 'standard')
     }
-    const session = await this.backendFor(detected).resumeSession(sessionId)
+    const session = await this.backendFor(detected).resumeSession(sessionId, input)
     return this.withMode(session, detected)
   }
 

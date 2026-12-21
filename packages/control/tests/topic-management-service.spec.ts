@@ -122,6 +122,16 @@ describe('TopicManagementService', () => {
 
     const busy = await service.createSession(topic.id, { agentId: 'opencode', state: 'busy' })
     await expect(service.closeSession(busy.id)).rejects.toMatchObject({ code: 'invalid_transition' })
+
+    // Legacy host-created sessions that never materialized a runtime session
+    // must not remain stuck in `starting`.
+    const unmaterialized = await service.createSession(topic.id, { agentId: 'opencode', state: 'starting' })
+    await expect(service.resumeSession(unmaterialized.id)).resolves.toMatchObject({ state: 'idle' })
+    const stuck = await service.createSession(topic.id, {
+      agentId: 'opencode', state: 'starting', externalSessionId: 'ext-materialized',
+    })
+    await expect(service.resumeSession(stuck.id)).rejects.toMatchObject({ code: 'invalid_transition' })
+    await expect(service.closeSession(stuck.id)).rejects.toMatchObject({ code: 'invalid_transition' })
   })
 
   it('clears Chat history markers without deleting tasks, events or session identity', async () => {

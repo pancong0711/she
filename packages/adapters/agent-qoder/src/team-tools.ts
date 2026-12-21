@@ -2,29 +2,10 @@
 
 import type { QoderSdkModule } from './sdk.js'
 
-export const QODER_TEAM_TOOL_NAMES = [
-  'team_context',
-  'team_list_members',
-  'team_send_message',
-  'team_send_file',
-  'task_publish_artifact',
-  'team_reply_message',
-  'team_list_messages',
-  'team_get_message',
-  'team_delegate_task',
-  'team_get_task',
-  'team_read_result',
-  'team_cancel_child_task',
-  'team_send_federated_message',
-  'team_backup_preview',
-  'team_backup_run',
-  'team_backup_status',
-  'team_backup_list',
-  'team_restore_request',
-  'team_escalate_to_coordinator',
-] as const
+import { SHE_TEAM_TOOL_NAMES, type TeamToolName } from '@she/protocol'
 
-export type QoderTeamToolName = typeof QODER_TEAM_TOOL_NAMES[number]
+export const QODER_TEAM_TOOL_NAMES = SHE_TEAM_TOOL_NAMES
+export type QoderTeamToolName = TeamToolName
 
 export interface QoderTeamToolServerContext {
   readonly requestTool: (toolName: QoderTeamToolName, input: Readonly<Record<string, unknown>>) => Promise<unknown>
@@ -180,6 +161,18 @@ export async function createQoderTeamToolServer(
       text: z.string(),
       replyToMessageId: z.string().optional(),
     }, async input => await invoke('team_send_federated_message', input)),
+    tool('team_list_pending_approvals', 'List pending permission approvals delegated to this Secretary for the TeamGroup.', {
+      teamId: z.string(),
+      limit: z.number().int().min(1).max(100).optional(),
+    }, async input => await invoke('team_list_pending_approvals', input)),
+    tool('team_decide_permission', 'Approve or reject one delegated permission approval under an active ApprovalGrant.', {
+      teamId: z.string(),
+      approvalId: z.string(),
+      decision: z.enum(['approve', 'reject']),
+      optionId: z.string().optional(),
+      reason: z.string().optional(),
+      grantId: z.string().optional(),
+    }, async input => await invoke('team_decide_permission', input)),
   ]
   const server = createServer({
     name: 'she_team',

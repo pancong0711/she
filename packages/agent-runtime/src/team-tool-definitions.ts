@@ -1,30 +1,31 @@
 /** Canonical tool declarations for host-mediated Flat Team/A2A MCP endpoints. */
 
-export const SHE_TEAM_TOOL_NAMES = [
+import { SHE_TEAM_TOOL_NAMES, type TeamToolName } from '@she/protocol'
+
+export { SHE_TEAM_TOOL_NAMES }
+export type SheTeamToolName = TeamToolName
+
+/** Host-computed Team tool surface for one runtime session. */
+export type TeamToolSurfaceKind = 'coordinator' | 'worker' | 'unassigned'
+
+/** Worker-visible Team MCP tool subset. */
+export const SHE_WORKER_TEAM_TOOL_NAMES = [
   'team_context',
-  'team_list_members',
   'team_send_message',
   'team_send_file',
   'task_publish_artifact',
   'team_reply_message',
   'team_list_messages',
   'team_get_message',
-  'team_delegate_task',
   'team_get_task',
   'team_read_result',
-  'team_cancel_child_task',
-  'team_send_federated_message',
-  'team_backup_preview',
-  'team_backup_run',
-  'team_backup_status',
-  'team_backup_list',
-  'team_restore_request',
-  'team_list_pending_approvals',
-  'team_decide_permission',
   'team_escalate_to_coordinator',
-] as const
+] as const satisfies readonly SheTeamToolName[]
 
-export type SheTeamToolName = typeof SHE_TEAM_TOOL_NAMES[number]
+/** Agents outside every enabled Team keep only user-facing artifact publishing. */
+export const SHE_UNASSIGNED_TEAM_TOOL_NAMES = [
+  'task_publish_artifact',
+] as const satisfies readonly SheTeamToolName[]
 
 export interface SheTeamToolDefinition {
   readonly name: SheTeamToolName
@@ -347,3 +348,37 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
     },
   },
 ]
+
+
+const SHE_TEAM_TOOL_NAME_SET = new Set<string>(SHE_TEAM_TOOL_NAMES)
+
+/** Return the canonical tool-name surface for a host-computed role. */
+export function sheTeamToolNamesForSurface(surface: TeamToolSurfaceKind): readonly SheTeamToolName[] {
+  if (surface === 'coordinator') return SHE_TEAM_TOOL_NAMES
+  if (surface === 'worker') return SHE_WORKER_TEAM_TOOL_NAMES
+  return SHE_UNASSIGNED_TEAM_TOOL_NAMES
+}
+
+/**
+ * Normalize an untrusted allowlist into canonical tool names.
+ * `undefined` preserves legacy full-surface behavior; an explicit empty list
+ * stays empty. Unknown/future names are ignored by older sidecars.
+ */
+export function normalizeSheTeamToolNames(input: readonly string[] | undefined): readonly SheTeamToolName[] | undefined {
+  if (input === undefined) return undefined
+  const seen = new Set<SheTeamToolName>()
+  for (const value of input) {
+    if (!SHE_TEAM_TOOL_NAME_SET.has(value)) continue
+    seen.add(value as SheTeamToolName)
+  }
+  return [...seen]
+}
+
+/** Filter canonical definitions to an already-normalized tool-name allowlist. */
+export function sheTeamToolDefinitionsForNames(
+  names: readonly string[] | undefined,
+): readonly SheTeamToolDefinition[] {
+  if (names === undefined) return SHE_TEAM_TOOL_DEFINITIONS
+  const allowed = new Set(names)
+  return SHE_TEAM_TOOL_DEFINITIONS.filter(tool => allowed.has(tool.name))
+}

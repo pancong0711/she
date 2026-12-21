@@ -20,6 +20,8 @@ export interface TaskWorkerOptions {
   readonly cancellations?: TaskCancellationRegistry
   /** Shared per-agent turn lock with inbox delivery. */
   readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
+  /** Optional host-computed Team MCP tool allowlist for each runtime session. */
+  readonly allowedTeamToolsForAgent?: import('@she/control').TaskRunnerDeps['allowedTeamToolsForAgent']
   readonly agentConcurrencyLimit?: (agentId: string) => Promise<number> | number
   readonly reserveAgentSlot?: (task: Task) => Promise<boolean> | boolean
   readonly releaseAgentSlot?: (task: Task) => Promise<void> | void
@@ -60,6 +62,7 @@ export class TaskWorker {
         ...(options.resolveAgent === undefined ? {} : { resolveAgent: options.resolveAgent }),
         ...(options.cancellations === undefined ? {} : { signalForTask: taskId => options.cancellations!.begin(taskId) }),
         ...(options.runAgentTurn === undefined ? {} : { runAgentTurn: options.runAgentTurn }),
+        ...(options.allowedTeamToolsForAgent === undefined ? {} : { allowedTeamToolsForAgent: options.allowedTeamToolsForAgent }),
         ...(options.agentConcurrencyLimit === undefined ? {} : { agentConcurrencyLimit: options.agentConcurrencyLimit }),
         ...(options.reserveAgentSlot === undefined ? {} : { reserveAgentSlot: options.reserveAgentSlot }),
         ...(options.releaseAgentSlot === undefined ? {} : { releaseAgentSlot: options.releaseAgentSlot }),

@@ -353,7 +353,7 @@ export class TaskSubmissionService {
         adapterId: agent.adapterId,
         ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
         workspaceKey: agent.workspaceKey ?? topic.workspaceKey,
-        state: 'starting',
+        state: 'idle',
         ...(sessionPreset === undefined ? {} : { agentPreset: sessionPreset }),
         ...(teamMetadata === undefined || Object.keys(teamMetadata).length === 0 ? {} : { metadata: teamMetadata }),
       })

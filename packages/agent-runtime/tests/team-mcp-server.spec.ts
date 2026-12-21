@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { PromptConcurrencyLimiter, TeamMcpServer } from '../src/index.js'
+import {
+  PromptConcurrencyLimiter,
+  TeamMcpServer,
+  normalizeSheTeamToolNames,
+  sheTeamToolDefinitionsForNames,
+  sheTeamToolNamesForSurface,
+} from '../src/index.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanup.splice(0).map(run => run())) })
@@ -144,5 +150,73 @@ describe('PromptConcurrencyLimiter', () => {
     expect(order).toEqual([3, 4])
     thirdRelease()
     fourthRelease()
+  })
+})
+
+describe('Team MCP role-based tool surface', () => {
+  it('defines coordinator, worker and publish-only surfaces', () => {
+    const surfaces = sheTeamToolNamesForSurface
+    expect(surfaces('coordinator')).toHaveLength(21)
+    expect(surfaces('worker')).toHaveLength(10)
+    expect(surfaces('worker')).toEqual(expect.arrayContaining([
+      'team_context',
+      'team_send_message',
+      'team_send_file',
+      'task_publish_artifact',
+      'team_reply_message',
+      'team_list_messages',
+      'team_get_message',
+      'team_get_task',
+      'team_read_result',
+      'team_escalate_to_coordinator',
+    ]))
+    expect(surfaces('worker')).not.toContain('team_list_members')
+    expect(surfaces('worker')).not.toContain('team_delegate_task')
+    expect(surfaces('worker')).not.toContain('team_decide_permission')
+    expect(surfaces('unassigned')).toEqual(['task_publish_artifact'])
+    expect(normalizeSheTeamToolNames(['team_context', 'unknown-tool', 'team_context'])).toEqual(['team_context'])
+    expect(sheTeamToolDefinitionsForNames(['task_publish_artifact']).map(tool => tool.name)).toEqual(['task_publish_artifact'])
+  })
+
+  it('filters tools/list per authentication and returns guidance for filtered calls', async () => {
+    const { endpoint } = await startServer({
+      toolNamesFor: authentication => authentication.sessionToken === 'worker-token'
+        ? ['team_context', 'task_publish_artifact']
+        : undefined,
+      callTool: async () => ({ ok: true }),
+    })
+    const filtered = await rpc(endpoint, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'worker-token')
+    const payload = await filtered.json() as { readonly result: { readonly tools: readonly { readonly name: string }[] } }
+    expect(payload.result.tools.map(tool => tool.name)).toEqual(['team_context', 'task_publish_artifact'])
+
+    const rejected = await rpc(endpoint, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'team_send_message', arguments: {} },
+    }, 'worker-token')
+    expect(await rejected.json()).toMatchObject({
+      jsonrpc: '2.0',
+      id: 2,
+      result: {
+        isError: true,
+        content: [{ type: 'text', text: expect.stringContaining('not available for this session') }],
+      },
+    })
+
+    const legacy = await rpc(endpoint, { jsonrpc: '2.0', id: 3, method: 'tools/list' })
+    const legacyPayload = await legacy.json() as { readonly result: { readonly tools: readonly unknown[] } }
+    expect(legacyPayload.result.tools).toHaveLength(21)
+  })
+})
+
+describe('Team MCP tool-surface size guard', () => {
+  it('keeps role-filtered schemas within the measured bounds', () => {
+    const size = (surface: Parameters<typeof sheTeamToolNamesForSurface>[0]) =>
+      Buffer.byteLength(JSON.stringify(sheTeamToolDefinitionsForNames(sheTeamToolNamesForSurface(surface))), 'utf8')
+    expect(size('worker')).toBeLessThan(6_000)
+    expect(size('coordinator')).toBeLessThan(10_000)
+    expect(size('unassigned')).toBeLessThan(1_000)
+    expect(size('coordinator')).toBeGreaterThan(size('worker'))
   })
 })

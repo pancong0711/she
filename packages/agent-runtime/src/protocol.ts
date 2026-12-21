@@ -55,8 +55,18 @@ export interface RuntimeSessionCreateRequest {
   readonly model?: AgentModelRef
   /** Agent composition preset for the new session (runtime-specific). */
   readonly agentPreset?: string
+  /**
+   * Optional Team MCP tool allowlist computed by the host for this session.
+   * Omitted preserves the legacy full tool surface.
+   */
+  readonly allowedTeamTools?: readonly string[]
   readonly metadata?: Readonly<Record<string, string>>
   readonly title?: string
+}
+
+export interface RuntimeSessionResumeRequest {
+  /** Re-evaluated Team MCP tool allowlist for the resumed session. */
+  readonly allowedTeamTools?: readonly string[]
 }
 
 export interface RuntimeSessionView {

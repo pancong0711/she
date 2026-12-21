@@ -275,7 +275,7 @@ describe('Qoder bridge', () => {
         return { messageId: 'comm-1', skipped: [] }
       },
     })
-    expect(handle.toolNames).toHaveLength(19)
+    expect(handle.toolNames).toHaveLength(21)
     expect(definitions.map(item => item.name)).toEqual([
       'team_context',
       'team_list_members',
@@ -296,6 +296,8 @@ describe('Qoder bridge', () => {
       'team_backup_list',
       'team_restore_request',
       'team_send_federated_message',
+      'team_list_pending_approvals',
+      'team_decide_permission',
     ])
     const send = definitions.find(item => item.name === 'team_send_message')
     expect(send).toBeDefined()

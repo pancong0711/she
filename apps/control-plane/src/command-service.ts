@@ -859,7 +859,7 @@ export class SheCommandService implements ControlPlaneHandlers {
           return {
             accepted: false,
             requestId: command.requestId,
-            commandResult: { renderIntents: [textRender(renderId, 'This connector is not bound to a Secretary Agent.')] },
+            commandResult: { renderIntents: [textRender(renderId, 'This connector is not bound to an Agent.')] },
           }
         }
         const blocks: CardBlock[] = [

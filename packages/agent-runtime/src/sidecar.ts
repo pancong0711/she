@@ -18,6 +18,7 @@ import {
   type RuntimeHealth,
   type RuntimePromptRequest,
   type RuntimeSessionCreateRequest,
+  type RuntimeSessionResumeRequest,
   type RuntimeSessionView,
   type RuntimeStreamLine,
   type RuntimeToolReply,
@@ -41,7 +42,7 @@ export interface RuntimeBackend {
   listModels?(): Promise<readonly AgentModelOptionView[]>
   createSession(input: RuntimeSessionCreateRequest): Promise<RuntimeSessionView>
   getSession(sessionId: string): Promise<RuntimeSessionView | undefined>
-  resumeSession(sessionId: string): Promise<RuntimeSessionView>
+  resumeSession(sessionId: string, input?: RuntimeSessionResumeRequest): Promise<RuntimeSessionView>
   disposeSession(sessionId: string): Promise<void>
   prompt(sessionId: string, input: RuntimePromptRequest, context: RuntimeBackendPromptContext): AsyncIterable<AgentEvent>
   cancel(sessionId: string, reason?: string): Promise<void>
@@ -267,7 +268,9 @@ export class RuntimeSidecarServer {
 
     const resumeMatch = pathMatch(/^\/v1\/sessions\/([^/]+)\/resume$/, url.pathname)
     if (method === 'POST' && resumeMatch !== undefined) {
-      writeJson(response, 200, ok(await this.backend.resumeSession(resumeMatch[0]!)))
+      const input = await readJson<RuntimeSessionResumeRequest>(request, this.maxBodyBytes)
+      this.validateResumeSession(input)
+      writeJson(response, 200, ok(await this.backend.resumeSession(resumeMatch[0]!, input)))
       return
     }
 
@@ -338,6 +341,14 @@ export class RuntimeSidecarServer {
     writeJson(response, 404, { ok: false, error: sheError('not_found', 'not found') })
   }
 
+  private validateAllowedTeamTools(input: { readonly allowedTeamTools?: unknown }): void {
+    if (input.allowedTeamTools === undefined) return
+    if (!Array.isArray(input.allowedTeamTools)
+      || input.allowedTeamTools.some(item => typeof item !== 'string' || item.trim() === '')) {
+      throw Object.assign(new Error('allowedTeamTools must be an array of non-empty strings'), { code: 'invalid_request' })
+    }
+  }
+
   private validateCreateSession(input: RuntimeSessionCreateRequest): void {
     if (typeof input.sessionKey !== 'string' || input.sessionKey.trim() === '') {
       throw Object.assign(new Error('sessionKey must be a non-empty string'), { code: 'invalid_request' })
@@ -345,6 +356,11 @@ export class RuntimeSidecarServer {
     if (typeof input.workspace !== 'object' || input.workspace === null || typeof input.workspace.key !== 'string') {
       throw Object.assign(new Error('workspace.key must be a non-empty string'), { code: 'invalid_request' })
     }
+    this.validateAllowedTeamTools(input)
+  }
+
+  private validateResumeSession(input: RuntimeSessionResumeRequest): void {
+    this.validateAllowedTeamTools(input)
   }
 
   private async prompt(sessionId: string, request: IncomingMessage, response: ServerResponse): Promise<void> {

@@ -41,6 +41,8 @@ export interface CommunicationDeliveryWorkerOptions {
     readonly message: CommunicationMessage
     readonly session: AgentSession
   }) => Promise<string | undefined> | string | undefined
+  /** Optional host-computed Team MCP tool allowlist for each runtime session. */
+  readonly allowedTeamToolsForAgent?: (agentId: string) => Promise<readonly string[] | undefined> | readonly string[] | undefined
   /** Bound graceful-stop waiting time for an in-flight mailbox prompt. */
   readonly stopTimeoutMs?: number
 }
@@ -182,6 +184,7 @@ export class CommunicationDeliveryWorker {
     }
 
     const now = this.options.clock.now()
+    const allowedTeamTools = await this.options.allowedTeamToolsForAgent?.(recipientAgentId)
     try {
       let runtimeSessionId = session.externalSessionId?.trim()
       if (runtimeSessionId === undefined || runtimeSessionId === '') {
@@ -193,12 +196,16 @@ export class CommunicationDeliveryWorker {
             ...(runtime.workspacePath === undefined ? {} : { path: runtime.workspacePath }),
           },
           ...(runtime.agentPreset === undefined || runtime.agentPreset === '' ? {} : { agentPreset: runtime.agentPreset }),
+          ...(allowedTeamTools === undefined ? {} : { allowedTeamTools }),
           metadata: { agentSessionId: session.id },
         })
         runtimeSessionId = created.sessionId
         session = { ...session, externalSessionId: runtimeSessionId }
       } else {
-        const resumed = await runtime.agent.resumeSession(runtimeSessionId)
+        const resumed = await runtime.agent.resumeSession(
+          runtimeSessionId,
+          allowedTeamTools === undefined ? undefined : { allowedTeamTools },
+        )
         runtimeSessionId = resumed.sessionId
       }
       await this.options.sessions.save({ ...session, state: 'busy', lastActivityAt: now, updatedAt: now })

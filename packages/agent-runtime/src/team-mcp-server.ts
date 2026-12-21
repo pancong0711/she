@@ -3,7 +3,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { isRecord, objectValue, stringValue } from './acp-protocol.js'
-import { SHE_TEAM_TOOL_DEFINITIONS, type SheTeamToolName } from './team-tool-definitions.js'
+import { SHE_TEAM_TOOL_DEFINITIONS, type SheTeamToolDefinition, type SheTeamToolName } from './team-tool-definitions.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 const TOOLS = SHE_TEAM_TOOL_DEFINITIONS
@@ -34,6 +34,11 @@ export interface TeamMcpServerOptions {
   ) => Promise<unknown>
   /** Resolve a bearer/query token into the context passed to `callTool`. */
   readonly authenticate?: (context: TeamMcpAuthContext) => TeamMcpAuthentication | undefined
+  /**
+   * Optional per-authentication Team MCP tool allowlist. Omitted or
+   * `undefined` preserves the legacy full tool surface.
+   */
+  readonly toolNamesFor?: (authentication: TeamMcpAuthentication) => readonly string[] | undefined
   /** Optional fixed bearer token. */
   readonly authToken?: string
   /** Accept `?token=` as a fallback for clients that cannot set headers. */
@@ -161,6 +166,13 @@ export class TeamMcpServer {
     return token === undefined ? {} : { sessionToken: token }
   }
 
+  private visibleTools(authentication: TeamMcpAuthentication): readonly SheTeamToolDefinition[] {
+    const allowed = this.options.toolNamesFor?.(authentication)
+    if (allowed === undefined) return TOOLS
+    const names = new Set(allowed)
+    return TOOLS.filter(tool => names.has(tool.name))
+  }
+
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? '/', 'http://she-team-mcp.invalid')
     const authentication = this.authentication(request, url)
@@ -270,7 +282,11 @@ export class TeamMcpServer {
       return
     }
     if (rpc.method === 'tools/list') {
-      writeJson(response, 200, { jsonrpc: '2.0', id: rpc.id, result: { tools: TOOLS } }, this.options.mcpSessionId)
+      writeJson(response, 200, {
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: { tools: this.visibleTools(authentication) },
+      }, this.options.mcpSessionId)
       return
     }
     if (rpc.method === 'tools/call') {
@@ -281,6 +297,22 @@ export class TeamMcpServer {
           jsonrpc: '2.0',
           id: rpc.id,
           result: { content: [{ type: 'text', text: `Unknown tool: ${String(name)}` }], isError: true },
+        }, this.options.mcpSessionId)
+        return
+      }
+      const visible = this.visibleTools(authentication)
+      if (!visible.some(tool => tool.name === name)) {
+        const available = visible.map(tool => tool.name).join(', ') || '(none)'
+        writeJson(response, 200, {
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            content: [{
+              type: 'text',
+              text: `Team tool ${JSON.stringify(name)} is not available for this session's role. Available Team tools: ${available}.`,
+            }],
+            isError: true,
+          },
         }, this.options.mcpSessionId)
         return
       }

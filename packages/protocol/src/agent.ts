@@ -55,8 +55,19 @@ export interface AgentSessionSpec {
    * resume restores the recorded composition.
    */
   readonly agentPreset?: string
+  /**
+   * Optional host-computed Team MCP tool allowlist for this runtime session.
+   * Omitted means legacy/unrestricted full tool surface.
+   */
+  readonly allowedTeamTools?: readonly string[]
   readonly metadata?: Readonly<Record<string, string>>
   readonly extensions?: ExtensionBag
+}
+
+/** Optional host hints when resuming an existing runtime session. */
+export interface AgentSessionResumeSpec {
+  /** Re-evaluated Team MCP tool allowlist for the resumed session. */
+  readonly allowedTeamTools?: readonly string[]
 }
 
 export interface AgentSessionRef {
@@ -276,7 +287,7 @@ export interface AgentAdapterDescriptor {
 export interface AgentApi {
   hello(hello: AgentHello): Promise<AgentWelcome>
   createSession(spec: AgentSessionSpec): Promise<AgentSessionRef>
-  resumeSession(sessionId: string): Promise<AgentSessionRef>
+  resumeSession(sessionId: string, spec?: AgentSessionResumeSpec): Promise<AgentSessionRef>
   prompt(input: AgentPromptRequest): AsyncIterable<AgentEventEnvelope>
   cancel(sessionId: string, reason?: string): Promise<void>
   status(sessionId: string): Promise<AgentSessionStatus>
