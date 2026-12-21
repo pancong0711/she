@@ -4,7 +4,7 @@
 > Companion: `0.8.51-dev.1`
 > Core: `0.4.48-dev.1`
 > 主题：入站附件发布收口 + Core 重启存活修复 + Codex BYOK 模型目录修复
-> 状态：本地产物已构建并完成校验；正在更新 GitHub Release `dev` 与 Pages dev 通道。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -64,6 +64,10 @@ core bundle smoke                        ✓ 0.4.48-dev.1 (control=ok, broker=ok
 verify-companion-bundle                  ✓ 0.8.51-dev.1
 companion connector asset SHA verify     ✓ 0.29.0 / client 0.1.5 / protocol 0.1.3
 release hygiene (tracked + generated)    ✓
+core bundle clean install smoke          ✓ 0.4.48-dev.1
+companion bundle clean install smoke     ✓ 0.8.51-dev.1
+npm clean-prefix connector install smoke ✓ connector=0.29.0 client=0.1.5 protocol=0.1.3 uploadAttachment=true
+online Packages/Connector assets         ✓ SHA-256 与本地 staging 一致
 ```
 
 ## 产物校验值
@@ -114,7 +118,13 @@ https://github.com/pancong0711/she/releases/tag/dev
 ## 发布状态
 
 - 本地产物已构建并完成 core bundle smoke、companion bundle 校验、PWA build 与 release hygiene 扫描；
-- GitHub Release `dev`、main push 与 Pages dev 在线复核待本次发布步骤完成后更新。
+- `v0.1.5-packages.1` 已创建 GitHub Release，上传 `she-client-0.1.5.tgz`、`she-protocol-0.1.3.tgz`、`she-gateway-sdk-0.1.3.tgz` 与 `SHA256SUMS`，在线下载 SHA-256 复核一致；
+- `connector-v0.29.0` 已创建 GitHub Release，上传 `feishu4dsh-0.29.0.tgz`、`SHA256SUMS-feishu4dsh-0.29.0.txt` 与 `compatibility-0.29.0.json`，connector 包 SHA-256 为 `de307c4a3589b9fdd7182faf202ff04ae294a980a6300cc8aeb42d014974d607`；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.51-dev.1`（prerelease），上传并覆盖 manifests、core/companion bundle、launcher、`runtime-image-manifest.json`、installers 与 `DEV-RELEASE-0.8.51-dev.1.md`；Release asset digest 与本地 staging 一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.48-dev.1` / `0.8.51-dev.1`，在线下载的 core/companion bundle 与 launcher SHA-256 均与下方校验值一致；`/connectors/0.29.0/` 镜像资产 SHA-256 与 pin 一致；
+- clean-prefix 安装验收通过：core bundle `0.4.48-dev.1`、companion bundle `0.8.51-dev.1`、npm 全局布局 connector `0.29.0` + `@she/client 0.1.5` + `@she/protocol 0.1.3`，`SheClient.prototype.uploadAttachment` 存在；两个 gateway `--version` 均输出 `0.29.0`；
+- GitHub Actions：CI run `50714658218` success、Platform Smoke run `50714658237` success、Pages run `50714658255` success；
+- 远端 `main` 与 `dev` tag 指向包含本次发布产物的 commit。
 
 ## 兼容性
 
