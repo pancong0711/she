@@ -1066,6 +1066,48 @@ describe('control-plane gateway.v1 server', () => {
     expect(download.contentType).toContain('text/markdown')
   })
 
+  it('downloads artifacts with non-ASCII filenames via RFC 5987 content-disposition', async () => {
+    const h = await harness()
+    const fileName = '20261221-设计-Team工具按角色加载与Worker新建Session.md'
+    const bytes = Buffer.from('# 中文产物\n', 'utf8')
+    const storageRef = `outbox/task-1/artifact-unicode-${fileName}`
+    await mkdir(join(h.artifactFilesRoot, 'outbox', 'task-1'), { recursive: true })
+    await writeFile(join(h.artifactFilesRoot, storageRef), bytes)
+    await h.artifacts.save({
+      id: 'artifact-unicode',
+      taskId: 'task-1',
+      kind: 'output',
+      fileName,
+      bytes: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      storageRef,
+      createdAt: 1_700_000_000_000,
+    })
+
+    const download = await h.client.downloadArtifact('artifact-unicode')
+    expect(Buffer.from(download.bytes)).toEqual(bytes)
+    const disposition = download.contentDisposition ?? ''
+    expect(disposition).toContain('attachment; filename="')
+    expect(disposition).toContain("filename*=UTF-8''")
+    const encoded = disposition.slice(disposition.indexOf("filename*=UTF-8''") + "filename*=UTF-8''".length)
+    expect(decodeURIComponent(encoded)).toBe(fileName)
+
+    await h.artifacts.save({
+      id: 'artifact-missing-file',
+      taskId: 'task-1',
+      kind: 'output',
+      fileName: 'missing.md',
+      bytes: 1,
+      sha256: 'b'.repeat(64),
+      storageRef: 'outbox/task-1/does-not-exist.md',
+      createdAt: 1_700_000_000_000,
+    })
+    await expect(h.client.downloadArtifact('artifact-missing-file')).rejects.toMatchObject({
+      code: 'not_found',
+      message: 'artifact file is missing',
+    })
+  })
+
   it('authorizes connector-scoped artifact list and download by task ownership', async () => {
     const connectorTokenA = 'connector-artifact-token-a'
     const connectorTokenB = 'connector-artifact-token-b'

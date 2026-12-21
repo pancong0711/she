@@ -37,6 +37,37 @@ async function connectorAuthorized(
   return await options.authorize(input)
 }
 
+/** RFC 5987 percent-encoding for a UTF-8 filename parameter. */
+function encodeRfc5987(value: string): string {
+  let wellFormed = value
+  try {
+    encodeURIComponent(value)
+  } catch {
+    // Lone surrogate code units cannot be encoded as UTF-8; keep the header valid.
+    wellFormed = value.replace(/[\uD800-\uDFFF]/g, '_')
+  }
+  return encodeURIComponent(wellFormed).replace(
+    /[!'()*]/g,
+    char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  )
+}
+
+/**
+ * Build an ASCII-only Content-Disposition header. Node rejects header values
+ * above U+00FF, so non-ASCII filenames must use the RFC 5987 `filename*`
+ * parameter instead of being embedded raw.
+ */
+function contentDispositionFor(fileName: string): string {
+  const fallback = fileName
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/["\\]/g, '_')
+    .trim()
+  if (fallback === fileName && fallback !== '') {
+    return `attachment; filename="${fallback}"`
+  }
+  return `attachment; filename="${fallback === '' ? 'artifact' : fallback}"; filename*=UTF-8''${encodeRfc5987(fileName)}`
+}
+
 function resolveArtifactPath(
   storageRef: string,
   artifactRoot: string | undefined,
@@ -106,18 +137,20 @@ export async function handleArtifactRoutes(
       jsonWrite(response, 403, resultErr(sheError('forbidden', 'artifact storage path escapes the workspace')))
       return true
     }
+    let bytes: Buffer
     try {
-      const bytes = await readFile(resolved.filePath)
-      response.writeHead(200, {
-        'content-type': mediaTypeForFileName(artifact.fileName),
-        'content-length': bytes.byteLength,
-        'content-disposition': `attachment; filename="${artifact.fileName.replace(/["\\\r\n]/g, '_')}"`,
-        'cache-control': 'no-store',
-      })
-      response.end(bytes)
+      bytes = await readFile(resolved.filePath)
     } catch {
       jsonWrite(response, 404, resultErr(sheError('not_found', 'artifact file is missing')))
+      return true
     }
+    response.writeHead(200, {
+      'content-type': mediaTypeForFileName(artifact.fileName),
+      'content-length': bytes.byteLength,
+      'content-disposition': contentDispositionFor(artifact.fileName),
+      'cache-control': 'no-store',
+    })
+    response.end(bytes)
     return true
   }
 
