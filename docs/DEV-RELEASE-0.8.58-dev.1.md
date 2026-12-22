@@ -4,7 +4,7 @@
 > Companion: `0.8.58-dev.1`
 > Core: `0.4.55-dev.1`
 > 主题：Team 协作审批、等待队列、Session 串行化与通信治理（M11.1–M11.8）
-> 状态：发布准备中（构建与线上校验完成后回填）。
+> 状态：本地构建与校验完成；待推送、GitHub Release `dev` 上传与 Pages 在线复核。
 
 ## 发布内容
 
@@ -41,30 +41,33 @@ pnpm test                                ✓ 220 个测试文件 / 1212 个测�
 pnpm notices:check                       ✓
 pnpm security:check                      ✓
 pnpm release:check-versions              ✓ companion=0.8.58-dev.1 core=0.4.55-dev.1
-bash scripts/build-dev-release.sh artifacts/dev  ⏳
-core bundle smoke                        ⏳
-verify-companion-bundle                  ⏳
-release hygiene (tracked + generated)    ⏳
+bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.55-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.58-dev.1
+release hygiene (tracked + generated)    ✓ 1451 files scanned
 ```
 
 ## 产物校验值
 
 ```text
-sha256 core:      TBD
-bytes core:       TBD
+sha256 core:      fbd8df29ee7fda67d3f533a48446e70961f7b6df908866c1ab75f4cd2694e1d6
+bytes core:       447769
 
-sha256 companion: TBD
-bytes companion:  TBD
+sha256 companion: cb7f3958a1322777129868ee89cf8dd8bf1c46c16241a11a721b81f6725c8843
+bytes companion:  1851740
 
-sha256 launcher:  TBD
-bytes launcher:   TBD
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
 
-sha256 companion manifest: TBD
-sha256 core manifest:      TBD
-sha256 runtime images:     TBD
+sha256 companion manifest: 809df18c8bae5fc3f8cb947f97bab820c055e0de873e8186ea38689088a59827
+sha256 core manifest:      47b98fb67a2d2b8f6f91202c3f90fc60cf76c0ebb774c8928704bb990a1a014f
+sha256 runtime images:     4b81f84cec6409e4125c3c2663210a640b8b8059736f6ebd8be210e1f0fd38e1
 
-buildId:           TBD
-source commit:     TBD
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261222150520
+source commit:     317158950f0a9e1b9fc3d296fb579f31896d74aa
 ```
 
 ## 安装与更新
