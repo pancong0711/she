@@ -1,3 +1,43 @@
+## 0.8.59-dev.1 (2026-12-22)
+
+**Team 共享工作区、一写多读挂载、publish-first 文件交接与 PWA 管理面板**
+
+### Added
+
+- Broker 管理的共享工作区：`/shared/<resourceId>` 固定容器挂载，支持 `sandbox.shared-mount`。
+  - 新增 `GET/POST /v1/shared-resources`、`GET/DELETE /v1/shared-resources/:id`、`POST /v1/shared-resources/:id/files` 与 `POST /v1/sandboxes/:name/outbox-publish`。
+  - `SandboxSpec.sharedMounts` 支持创建时绑定；`SandboxRecreateRequest.sharedMounts` 支持停止后重建容器时切换挂载、传空数组卸载。
+  - 单资源最多一个 rw 挂载；设置 `ownerAgentId` 时仅 owner Agent 可 rw；路径 realpath 必须是 broker shared root 下的直接子目录。
+  - 共享文件写入使用安全相对路径、父目录 realpath 校验与临时文件原子 rename；拒绝 symlink 逃逸。
+  - 共享资源支持可选 `expiresAt` TTL；broker 每 60 秒清理已到期且无 sandbox 挂载的资源。
+- Control-plane 共享工作区 API：`/v1/shared-workspaces` 创建/查询/删除、`/bindings/:agentId` 绑定/解绑、`/files` 上传。
+  - 运行中 sandbox 默认拒绝挂载变更；`rebind=true` 时先检查无 active turn、busy/starting session、queued/running/waiting task，再执行 `stop → broker.recreate({ sharedMounts }) → start`。
+  - recreate 失败会尝试重新启动原容器；同一 sandbox 的共享挂载操作串行化；二次 rw 绑定在停止目标前 fail closed。
+- Team MCP 工具 `team_shared_workspace`：Coordinator 可列出团队相关共享区、向同 Team 成员 grant/revoke，默认 ro；非 Coordinator 不可变更授权，且不能在自己的活动 turn 中重绑自身 sandbox。
+- Team 消息/任务资源引用：`team_delegate_task` 与 `team_send_message` 支持可选 `sharedWorkspaces`；校验目标已挂载后自动在任务/消息中追加 `[SHE shared workspaces]` 与 `/shared/<id>` 路径。
+- `team_send_file` publish-first：新增可选 `sharedWorkspaceId`，请求方需具备 rw 绑定；broker 只发布一次到共享区 `published/team-files/...`，接收方直接读取，未指定时保留 `/inbox` 复制 fallback。
+- PWA Workspaces 页面新增共享工作区管理面板：创建/删除、owner/TTL、绑定/解绑、ro/rw、空闲自动重建、文件上传与到期时间展示。
+
+### Changed
+
+- `docker exec` 允许 cwd 增加 `/shared`；broker 默认 capabilities 增加 `sandbox.shared-mount`。
+- Coordinator Team 工具面扩展为 22 个工具，Worker 仍为 10 个；`team_send_file` 描述强调共享区 publish-first 与 `/inbox` fallback。
+- Team prompt 与 `docs/WORKSPACES.md` 更新为优先使用 `/shared/<id>` 直读，复用共享工具与输入，减少重复复制/解压。
+- 新增设计/实施记录 `docs/20261222-设计-Team共享工作区与文件交接.md`。
+
+### Fixed
+
+- 修复共享区权限边界：只读发送方不能经 broker `outbox-publish` 向共享资源写文件；二次 rw 绑定在目标停止前拒绝。
+- 修复 Team 工具对 ownerless 资源共享范围：未绑定本 Team 成员的 ownerless 资源不会出现在 Coordinator 列表，也不能被 Team 工具 grant。
+- 修复 PWA 上传共享文件时的 local-action header 要求，并新增架构静态检查覆盖。
+
+### Compatibility
+
+- 不修改 SQLite schema、gateway.v1 既有必填字段、model-proxy capability/token 持久化格式或既有 sandbox 默认挂载。
+- `SandboxSpec.sharedMounts`、`SandboxRecreateRequest.sharedMounts`、Team 消息/任务 `sharedWorkspaces`、`team_send_file.sharedWorkspaceId` 均为可选增量；旧 `/inbox` 文件复制路径继续保留。
+- 共享资源依赖 broker shared root（默认 `SHE_HOME/shared`，可用 `SHE_SHARED_ROOT` 覆盖）；companion `0.8.59-dev.1` 与 core `0.4.56-dev.1` 同步更新。
+- 跨 Team Agent 级授权当前由操作者通过 `/v1/shared-workspaces/:id/bindings/:agentId` 显式绑定；多 Worker worktree 编排、Task 完成自动解绑与文件浏览 UI 不在本版范围。
+
 ## 0.8.58-dev.1 (2026-12-22)
 
 **Team 协作审批、等待队列、Session 串行化与通信治理（M11.1–M11.8）**
