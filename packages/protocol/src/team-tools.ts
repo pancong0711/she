@@ -15,6 +15,7 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_list_members',
   'team_send_message',
   'team_send_file',
+  'team_shared_workspace',
   'task_publish_artifact',
   'team_reply_message',
   'team_list_messages',
@@ -363,4 +364,42 @@ export interface TeamToolDecidePermissionInput {
 export interface TeamToolDecidePermissionResult {
   readonly teamId: string
   readonly approval: AnyApprovalView
+}
+
+
+export type TeamToolSharedWorkspaceAction = 'list' | 'grant' | 'revoke'
+
+export interface TeamToolSharedWorkspaceInput {
+  readonly teamId: string
+  readonly action: TeamToolSharedWorkspaceAction
+  readonly resourceId?: string
+  readonly targetAgentId?: string
+  /** Defaults to ro for grant. rw is only valid for the resource owner. */
+  readonly mode?: 'ro' | 'rw'
+  /**
+   * Permit the control plane to stop/recreate an idle target sandbox so the
+   * mount takes effect. Defaults to true for grant/revoke. A busy target
+   * fails closed with a conflict.
+   */
+  readonly rebind?: boolean
+}
+
+export interface TeamToolSharedWorkspaceBindingView {
+  readonly agentId: string
+  readonly mode: 'ro' | 'rw'
+  readonly sandboxStatus: string
+}
+
+export interface TeamToolSharedWorkspaceView {
+  readonly resourceId: string
+  readonly name: string
+  readonly ownerAgentId?: string
+  readonly mountPath: string
+  readonly bindings: readonly TeamToolSharedWorkspaceBindingView[]
+}
+
+export interface TeamToolSharedWorkspaceResult {
+  readonly teamId: string
+  readonly action: TeamToolSharedWorkspaceAction
+  readonly workspaces: readonly TeamToolSharedWorkspaceView[]
 }

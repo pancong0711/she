@@ -156,7 +156,7 @@ describe('PromptConcurrencyLimiter', () => {
 describe('Team MCP role-based tool surface', () => {
   it('defines coordinator, worker and publish-only surfaces', () => {
     const surfaces = sheTeamToolNamesForSurface
-    expect(surfaces('coordinator')).toHaveLength(21)
+    expect(surfaces('coordinator')).toHaveLength(22)
     expect(surfaces('worker')).toHaveLength(10)
     expect(surfaces('worker')).toEqual(expect.arrayContaining([
       'team_context',
@@ -206,7 +206,7 @@ describe('Team MCP role-based tool surface', () => {
 
     const legacy = await rpc(endpoint, { jsonrpc: '2.0', id: 3, method: 'tools/list' })
     const legacyPayload = await legacy.json() as { readonly result: { readonly tools: readonly unknown[] } }
-    expect(legacyPayload.result.tools).toHaveLength(21)
+    expect(legacyPayload.result.tools).toHaveLength(22)
   })
 })
 
@@ -215,7 +215,7 @@ describe('Team MCP tool-surface size guard', () => {
     const size = (surface: Parameters<typeof sheTeamToolNamesForSurface>[0]) =>
       Buffer.byteLength(JSON.stringify(sheTeamToolDefinitionsForNames(sheTeamToolNamesForSurface(surface))), 'utf8')
     expect(size('worker')).toBeLessThan(6_000)
-    expect(size('coordinator')).toBeLessThan(10_000)
+    expect(size('coordinator')).toBeLessThan(12_000)
     expect(size('unassigned')).toBeLessThan(1_000)
     expect(size('coordinator')).toBeGreaterThan(size('worker'))
   })

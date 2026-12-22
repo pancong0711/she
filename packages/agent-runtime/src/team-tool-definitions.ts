@@ -138,6 +138,23 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
     },
   },
   {
+    name: 'team_shared_workspace',
+    description: 'List broker-managed shared workspaces available to this Team, or let the Coordinator grant/revoke read-only access for one Team member. Shared content lives at /shared/<resourceId> and is read directly without copying. grant/revoke may stop and recreate an idle target sandbox; a busy target is rejected. Only the Coordinator may grant or revoke.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        teamId: { type: 'string' },
+        action: { type: 'string', enum: ['list', 'grant', 'revoke'] },
+        resourceId: { type: 'string', description: 'Required for grant/revoke.' },
+        targetAgentId: { type: 'string', description: 'Required for grant/revoke; Team member id or alias.' },
+        mode: { type: 'string', enum: ['ro', 'rw'], description: 'Defaults to ro. rw is only valid for the resource owner.' },
+        rebind: { type: 'boolean', description: 'Defaults to true; allows draining and recreating an idle target sandbox.' },
+      },
+      required: ['teamId', 'action'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'task_publish_artifact',
     description: 'Publish files from this sandbox /outbox as user-facing task artifacts. The recipient is inferred from the current task conversation; never pass user, chat, or connector identifiers.',
     inputSchema: {

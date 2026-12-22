@@ -1976,10 +1976,38 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     unitOfWork: store,
   })
+  const ACTIVE_AGENT_WORK_TASK_STATUSES = new Set([
+    'queued', 'ready', 'dispatching', 'submitted', 'running',
+    'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job',
+  ])
+  const hasActiveAgentWork = async (agentId: string): Promise<{ readonly active: boolean; readonly detail?: string }> => {
+    if (agentTurnCoordinator.activeAgentIds().includes(agentId)) {
+      return { active: true, detail: `active turn for agent ${agentId}` }
+    }
+    const activeSession = (await store.agentSessions.listByAgent(agentId))
+      .find(session => session.state === 'busy' || session.state === 'starting')
+    if (activeSession !== undefined) {
+      return { active: true, detail: `active session ${activeSession.id} for agent ${agentId}` }
+    }
+    const activeTask = (await store.tasks.listAll())
+      .find(task => task.agentId === agentId && ACTIVE_AGENT_WORK_TASK_STATUSES.has(task.status))
+    if (activeTask !== undefined) return { active: true, detail: `active task ${activeTask.id}` }
+    return { active: false }
+  }
+  const sharedWorkspaceService = new SharedWorkspaceService({
+    broker: brokerClient,
+    getAgent: agentId => agentRuntime.get(agentId),
+    hasActiveAgentWork,
+  })
   const teamToolService = new TeamToolService({
     teamLock: teamMutationLock,
     broker: brokerClient,
     publishTaskArtifact: async input => await taskArtifactService.publish(input),
+    sharedWorkspaces: {
+      list: () => sharedWorkspaceService.list(),
+      bind: (resourceId, agentId, input) => sharedWorkspaceService.bind(resourceId, agentId, input),
+      unbind: (resourceId, agentId, options) => sharedWorkspaceService.unbind(resourceId, agentId, options),
+    },
     teamLeadGrants: teamLeadGrantService,
     clock,
     ids,
@@ -2163,29 +2191,6 @@ async function main(): Promise<void> {
       const topic = await store.topics.get(topicId)
       return topic === undefined ? undefined : { id: topic.id, status: topic.status }
     },
-  })
-  const ACTIVE_AGENT_WORK_TASK_STATUSES = new Set([
-    'queued', 'ready', 'dispatching', 'submitted', 'running',
-    'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job',
-  ])
-  const hasActiveAgentWork = async (agentId: string): Promise<{ readonly active: boolean; readonly detail?: string }> => {
-    if (agentTurnCoordinator.activeAgentIds().includes(agentId)) {
-      return { active: true, detail: `active turn for agent ${agentId}` }
-    }
-    const activeSession = (await store.agentSessions.listByAgent(agentId))
-      .find(session => session.state === 'busy' || session.state === 'starting')
-    if (activeSession !== undefined) {
-      return { active: true, detail: `active session ${activeSession.id} for agent ${agentId}` }
-    }
-    const activeTask = (await store.tasks.listAll())
-      .find(task => task.agentId === agentId && ACTIVE_AGENT_WORK_TASK_STATUSES.has(task.status))
-    if (activeTask !== undefined) return { active: true, detail: `active task ${activeTask.id}` }
-    return { active: false }
-  }
-  const sharedWorkspaceService = new SharedWorkspaceService({
-    broker: brokerClient,
-    getAgent: agentId => agentRuntime.get(agentId),
-    hasActiveAgentWork,
   })
   const teamAgentProvisioningService = new TeamAgentProvisioningService({
     broker: brokerClient,

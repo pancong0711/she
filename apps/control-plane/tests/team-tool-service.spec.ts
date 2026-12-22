@@ -18,13 +18,13 @@ import {
   TopicManagementService,
   approvalRecordToView,
 } from '@she/control'
-import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, SandboxOutboxFileTransferRequest, TeamToolActorContext } from '@she/protocol'
+import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, SandboxOutboxFileTransferRequest, SharedWorkspaceView, TeamToolActorContext } from '@she/protocol'
 import { PERMISSION_APPROVAL_FIXTURE } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
 import { FederationService } from '../src/federation-service.js'
 import { TaskLifecycleService } from '../src/task-lifecycle-service.js'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
-import { TeamToolService } from '../src/team-tool-service.js'
+import { TeamToolService, type TeamToolSharedWorkspaceAccess } from '../src/team-tool-service.js'
 import { TeamLeadGrantService } from '../src/team-lead-grant-service.js'
 
 const secretary: AgentInstanceView = {
@@ -73,6 +73,7 @@ async function setup(
   limits?: { readonly maxMessagesPerMinute?: number; readonly maxTextBytes?: number; readonly maxWorkers?: number },
   groupBackup?: import('../src/team-tool-service.js').TeamToolGroupBackupHandlers,
   aliases?: ReadonlyMap<string, string>,
+  sharedWorkspaces?: TeamToolSharedWorkspaceAccess,
 ) {
   const groups = new InMemoryAgentGroupRepository()
   const sessions = new InMemoryAgentSessionRepository()
@@ -233,6 +234,7 @@ async function setup(
     ...(groupBackup === undefined ? {} : { groupBackup }),
     ...(aliases === undefined ? {} : { agentAliasMap: async () => aliases }),
     broker,
+    ...(sharedWorkspaces === undefined ? {} : { sharedWorkspaces }),
     publishTaskArtifact: async input => {
       publishedArtifacts.push(input)
       return {
@@ -1243,5 +1245,92 @@ describe('TeamToolService delegated permission approvals', () => {
       code: 'conflict',
       message: expect.stringMatching(/Coordinator changed since message/),
     })
+  })
+
+  it('lists team-scoped shared workspaces and lets only the Coordinator grant or revoke access', async () => {
+    const teamShared: SharedWorkspaceView = {
+      id: 'team-shared',
+      name: 'Team Shared',
+      ownerAgentId: secretary.id,
+      mountPath: '/shared/team-shared',
+      createdAt: 1,
+      updatedAt: 1,
+      bindings: [{ agentId: secretary.id, sandboxName: secretary.sandboxName!, mode: 'rw', sandboxStatus: 'stopped' }],
+    }
+    const foreignShared: SharedWorkspaceView = {
+      id: 'foreign-shared',
+      name: 'Foreign Shared',
+      ownerAgentId: 'outsider',
+      mountPath: '/shared/foreign-shared',
+      createdAt: 1,
+      updatedAt: 1,
+      bindings: [{ agentId: 'outsider', sandboxName: 'sbx-outsider', mode: 'rw', sandboxStatus: 'stopped' }],
+    }
+    const grants: Array<{ readonly resourceId: string; readonly agentId: string; readonly mode: string; readonly rebind: boolean }> = []
+    const revokes: Array<{ readonly resourceId: string; readonly agentId: string; readonly rebind?: boolean }> = []
+    const sharedWorkspaces: TeamToolSharedWorkspaceAccess = {
+      list: async () => [teamShared, foreignShared],
+      bind: async (resourceId, agentId, input) => {
+        grants.push({ resourceId, agentId, mode: input.mode, rebind: input.rebind === true })
+        return {
+          ...teamShared,
+          bindings: [
+            ...teamShared.bindings,
+            { agentId, sandboxName: 'sbx-worker-b', mode: input.mode, sandboxStatus: 'running' },
+          ],
+        }
+      },
+      unbind: async (resourceId, agentId, options) => {
+        revokes.push({ resourceId, agentId, ...(options.rebind === undefined ? {} : { rebind: options.rebind }) })
+        return { ...teamShared, bindings: teamShared.bindings }
+      },
+    }
+    const { service } = await setup(undefined, undefined, undefined, sharedWorkspaces)
+
+    const coordinatorList = await service.execute('team_shared_workspace', actor(secretary.id, 'tool-shared-list'), {
+      teamId: 'team-alpha',
+      action: 'list',
+    }) as { workspaces: readonly { resourceId: string }[] }
+    expect(coordinatorList.workspaces.map(item => item.resourceId)).toEqual(['team-shared'])
+
+    const workerList = await service.execute('team_shared_workspace', actor(workerB.id, 'tool-shared-worker-list'), {
+      teamId: 'team-alpha',
+      action: 'list',
+    }) as { workspaces: readonly { resourceId: string }[] }
+    expect(workerList.workspaces).toEqual([])
+
+    await expect(service.execute('team_shared_workspace', actor(workerB.id, 'tool-shared-worker-grant'), {
+      teamId: 'team-alpha',
+      action: 'grant',
+      resourceId: 'team-shared',
+      targetAgentId: workerA.id,
+      mode: 'ro',
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    const granted = await service.execute('team_shared_workspace', actor(secretary.id, 'tool-shared-grant'), {
+      teamId: 'team-alpha',
+      action: 'grant',
+      resourceId: 'team-shared',
+      targetAgentId: workerB.id,
+      mode: 'ro',
+    }) as { workspaces: readonly { resourceId: string; bindings: readonly { agentId: string; mode: string }[] }[] }
+    expect(granted.workspaces[0]?.bindings).toContainEqual(expect.objectContaining({
+      agentId: workerB.id,
+      mode: 'ro',
+    }))
+
+    await service.execute('team_shared_workspace', actor(secretary.id, 'tool-shared-revoke'), {
+      teamId: 'team-alpha',
+      action: 'revoke',
+      resourceId: 'team-shared',
+      targetAgentId: workerB.id,
+    })
+
+    expect(grants).toEqual([
+      { resourceId: 'team-shared', agentId: workerB.id, mode: 'ro', rebind: true },
+    ])
+    expect(revokes).toEqual([
+      { resourceId: 'team-shared', agentId: workerB.id, rebind: true },
+    ])
   })
 })

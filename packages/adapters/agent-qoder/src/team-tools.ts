@@ -89,6 +89,14 @@ export async function createQoderTeamToolServer(
       kind: z.enum(['coordination.request', 'coordination.response', 'coordination.notice']).optional(),
       note: z.string().optional(),
     }, async input => await invoke('team_send_file', input)),
+    tool('team_shared_workspace', 'List or grant/revoke broker-managed shared workspaces for the Team.', {
+      teamId: z.string(),
+      action: z.enum(['list', 'grant', 'revoke']),
+      resourceId: z.string().optional(),
+      targetAgentId: z.string().optional(),
+      mode: z.enum(['ro', 'rw']).optional(),
+      rebind: z.boolean().optional(),
+    }, async input => await invoke('team_shared_workspace', input)),
     tool('task_publish_artifact', 'Publish files from this sandbox /outbox as user-facing task artifacts. The recipient is inferred from the current task conversation.', {
       files: z.array(z.object({
         fromOutbox: z.string(),

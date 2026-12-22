@@ -52,6 +52,11 @@ import type {
   TeamToolSendMessageInput,
   TeamToolSkippedRecipientView,
   TeamToolSendMessageResult,
+  TeamToolSharedWorkspaceInput,
+  TeamToolSharedWorkspaceResult,
+  TeamToolSharedWorkspaceView,
+  SharedWorkspaceView,
+  UpdateSharedWorkspaceBindingRequest,
   TaskPublishArtifactFileInput,
   TaskPublishArtifactInput,
   TaskPublishArtifactResult,
@@ -98,6 +103,12 @@ export interface TeamToolFileTransferBroker {
   ): Promise<import('@she/protocol').SandboxOutboxFileTransferReceipt>
 }
 
+export interface TeamToolSharedWorkspaceAccess {
+  list(): Promise<readonly SharedWorkspaceView[]>
+  bind(resourceId: string, agentId: string, input: UpdateSharedWorkspaceBindingRequest): Promise<SharedWorkspaceView>
+  unbind(resourceId: string, agentId: string, options: { readonly rebind?: boolean }): Promise<SharedWorkspaceView>
+}
+
 export interface TeamToolServiceDeps {
   readonly clock: Clock
   readonly ids: IdGenerator
@@ -136,6 +147,8 @@ export interface TeamToolServiceDeps {
     readonly caption?: string
     readonly delivery?: TaskPublishArtifactInput['delivery']
   }) => Promise<TaskPublishArtifactResult>
+  /** Broker-backed shared workspace listing and Team-scoped grant/revoke operations. */
+  readonly sharedWorkspaces?: TeamToolSharedWorkspaceAccess
   /** Shared per-Team lock with TeamLeadGrantService coordinator mutations. */
   readonly teamLock?: TeamMutationLock
 }
@@ -246,6 +259,7 @@ export class TeamToolService {
     if (name === 'team_list_members') return await this.listMembers(actor, this.parseListMembers(input))
     if (name === 'team_send_message') return await this.sendMessage(actor, this.parseSendMessage(input))
     if (name === 'team_send_file') return await this.sendFile(actor, this.parseSendFile(input))
+    if (name === 'team_shared_workspace') return await this.sharedWorkspace(actor, this.parseSharedWorkspace(input))
     if (name === 'task_publish_artifact') return await this.publishArtifact(actor, this.parsePublishArtifact(input))
     if (name === 'team_reply_message') return await this.replyMessage(actor, this.parseReplyMessage(input))
     if (name === 'team_list_messages') return await this.listMessages(actor, this.parseListMessages(input))
@@ -269,6 +283,31 @@ export class TeamToolService {
   private parseListMembers(input: unknown): TeamToolListMembersInput {
     const raw = input === undefined || input === null ? {} : record(input, 'input')
     return { ...(optionalText(raw.teamId, 'teamId') === undefined ? {} : { teamId: optionalText(raw.teamId, 'teamId') as string }) }
+  }
+
+  private parseSharedWorkspace(input: unknown): TeamToolSharedWorkspaceInput {
+    const raw = record(input, 'input')
+    const teamId = text(raw.teamId, 'teamId')
+    if (raw.action !== 'list' && raw.action !== 'grant' && raw.action !== 'revoke') {
+      throw new TopicManagementError('invalid_request', 'action must be list, grant or revoke')
+    }
+    const resourceId = optionalText(raw.resourceId, 'resourceId')
+    const targetAgentId = optionalText(raw.targetAgentId, 'targetAgentId')
+    if (raw.action !== 'list' && (resourceId === undefined || targetAgentId === undefined)) {
+      throw new TopicManagementError('invalid_request', 'grant/revoke requires resourceId and targetAgentId')
+    }
+    if (raw.mode !== undefined && raw.mode !== 'ro' && raw.mode !== 'rw') {
+      throw new TopicManagementError('invalid_request', 'mode must be ro or rw')
+    }
+    const rebind = optionalBoolean(raw.rebind, 'rebind')
+    return {
+      teamId,
+      action: raw.action,
+      ...(resourceId === undefined ? {} : { resourceId }),
+      ...(targetAgentId === undefined ? {} : { targetAgentId }),
+      ...(raw.mode === undefined ? {} : { mode: raw.mode }),
+      ...(rebind === undefined ? {} : { rebind }),
+    }
   }
 
   private parseSendMessage(input: unknown): TeamToolSendMessageInput {
@@ -547,6 +586,72 @@ export class TeamToolService {
     return normalized
   }
 
+  async sharedWorkspace(actor: TeamToolActorContext, input: TeamToolSharedWorkspaceInput): Promise<TeamToolSharedWorkspaceResult> {
+    if (this.deps.sharedWorkspaces === undefined) {
+      throw new TopicManagementError('conflict', 'team shared workspace management is not configured')
+    }
+    const membership = await this.membership(actor, input.teamId)
+    const memberIds = new Set(membership.members.map(member => member.agentId))
+    const toView = (view: SharedWorkspaceView): TeamToolSharedWorkspaceView => ({
+      resourceId: view.id,
+      name: view.name,
+      ...(view.ownerAgentId === undefined ? {} : { ownerAgentId: view.ownerAgentId }),
+      mountPath: view.mountPath,
+      bindings: view.bindings.map(binding => ({
+        agentId: binding.agentId,
+        mode: binding.mode,
+        sandboxStatus: binding.sandboxStatus,
+      })),
+    })
+
+    if (input.action === 'list') {
+      const workspaces = await this.deps.sharedWorkspaces.list()
+      const visible = workspaces.filter(workspace => {
+        if (membership.actorRole === 'worker') {
+          return workspace.bindings.some(binding => binding.agentId === actor.agentId)
+        }
+        if (workspace.ownerAgentId === undefined) return true
+        if (memberIds.has(workspace.ownerAgentId)) return true
+        return workspace.bindings.some(binding => memberIds.has(binding.agentId))
+      })
+      return { teamId: input.teamId, action: 'list', workspaces: visible.map(toView) }
+    }
+
+    if (membership.actorRole !== 'secretary') {
+      throw new TopicManagementError('conflict', 'only the current Team Coordinator can grant or revoke shared workspaces')
+    }
+    await this.assertCoordinatorPermission(membership.group.id, 'team.message_workers')
+    const resourceId = input.resourceId
+    if (resourceId === undefined) throw new TopicManagementError('invalid_request', 'resourceId is required')
+    const targetRef = input.targetAgentId
+    if (targetRef === undefined) throw new TopicManagementError('invalid_request', 'targetAgentId is required')
+    const targetAgentId = await this.resolveTeamMemberReference(membership, targetRef)
+    if (!memberIds.has(targetAgentId)) {
+      throw new TopicManagementError('conflict', 'targetAgentId is not a member of the same team group')
+    }
+    if (targetAgentId === actor.agentId) {
+      throw new TopicManagementError('conflict', 'coordinator cannot rebind its own sandbox from inside an active turn')
+    }
+    const workspaces = await this.deps.sharedWorkspaces.list()
+    const resource = workspaces.find(workspace => workspace.id === resourceId)
+    if (resource === undefined) throw new TopicManagementError('not_found', `shared workspace not found: ${resourceId}`)
+    if (resource.ownerAgentId !== undefined && !memberIds.has(resource.ownerAgentId)) {
+      throw new TopicManagementError('forbidden', `shared workspace ${resourceId} belongs to another team`)
+    }
+
+    if (input.action === 'grant') {
+      const updated = await this.deps.sharedWorkspaces.bind(resourceId, targetAgentId, {
+        mode: input.mode ?? 'ro',
+        rebind: input.rebind ?? true,
+      })
+      return { teamId: input.teamId, action: 'grant', workspaces: [toView(updated)] }
+    }
+    const updated = await this.deps.sharedWorkspaces.unbind(resourceId, targetAgentId, {
+      rebind: input.rebind ?? true,
+    })
+    return { teamId: input.teamId, action: 'revoke', workspaces: [toView(updated)] }
+  }
+
   async context(actor: TeamToolActorContext): Promise<TeamToolContextView> {
     const agent = await this.requireActor(actor)
     const alias = (await this.agentAliases()).get(agent.id)
@@ -566,8 +671,8 @@ export class TeamToolService {
         ...(group.topicId === undefined ? {} : { topicId: group.topicId }),
         ...(membership.actorRole === 'secretary' ? { memberCount: membership.members.length } : {}),
         allowedActions: membership.actorRole === 'secretary'
-          ? ['send_to_agent', 'send_to_workers', 'send_file', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list', 'restore_request', 'list_pending_approvals', 'decide_permission']
-          : ['send_to_secretary', 'send_file', 'escalate_to_coordinator', 'reply_message', 'list_messages', 'get_message', 'read_own_task'],
+          ? ['send_to_agent', 'send_to_workers', 'send_file', 'reply_message', 'list_messages', 'get_message', 'delegate_task', 'read_team_task', 'cancel_child_task', 'send_federated_message', 'backup_preview', 'backup_run', 'backup_status', 'backup_list', 'restore_request', 'list_pending_approvals', 'decide_permission', 'shared_workspace_list', 'shared_workspace_grant', 'shared_workspace_revoke']
+          : ['send_to_secretary', 'send_file', 'escalate_to_coordinator', 'reply_message', 'list_messages', 'get_message', 'read_own_task', 'shared_workspace_list'],
         // Federation peers expose other Team ids; workers must not discover
         // peers or members beyond their own identity and current coordinator.
         federationPeers: membership.actorRole !== 'secretary' || this.deps.federation === undefined
