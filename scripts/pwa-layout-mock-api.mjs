@@ -99,6 +99,19 @@ const sandbox = {
   },
 }
 
+const sharedWorkspace = {
+  id: 'team-shared',
+  name: `Shared ${LONG}`,
+  ownerAgentId: agentId,
+  mountPath: '/shared/team-shared',
+  createdAt: NOW - 20_000,
+  updatedAt: NOW,
+  bindings: [
+    { agentId, sandboxName, mode: 'rw', sandboxStatus: 'running' },
+    { agentId: 'worker-reader', sandboxName: 'sbx-reader', mode: 'ro', sandboxStatus: 'stopped' },
+  ],
+}
+
 const messages = [{
   id: `message-${LONG_ID}`,
   kind: 'coordination.request',
@@ -309,6 +322,7 @@ export function mockPwaApiResponse(pathname) {
     payload: { type: 'text', text: LONG },
   })
   else if (pathname === '/v1/agent-registry') body = wrapped([agent])
+  else if (pathname === '/v1/shared-workspaces') body = wrapped([sharedWorkspace])
   else if (pathname === '/v1/agents') body = wrapped({
     configured: true, adapterId: 'qwen-code-0', displayName: agent.displayName, url: agent.endpoint,
     username: 'agent', credentialFile: `/tmp/${LONG_ID}`, health: { ok: true, adapterId: 'qwen-code-0', protocolVersion: 'agent.v1', checkedAt: NOW },

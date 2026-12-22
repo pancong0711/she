@@ -35,6 +35,7 @@ export * from './api/conversation-routes.js'
 export * from './api/user-agent-grants.js'
 export * from './api/team-authorizations.js'
 export * from './api/proposals.js'
+export * from './api/shared-workspaces.js'
 
 export type {
   AgentDiagnosticsView,

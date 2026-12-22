@@ -147,6 +147,12 @@ export function setPairingToken(value: string | null | undefined): void {
 }
 
 /** Headers required by companion local-action endpoints. */
+/** Invalidate all cached reads after a mutation performed outside mutateResult. */
+export function invalidateQueries(): void {
+  getRequestDeduper.clear()
+  queryCoordinator.invalidateAll()
+}
+
 export function localActionHeaders(): Record<string, string> {
   const pairingToken = getPairingToken()
   return {

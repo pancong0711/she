@@ -5,7 +5,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 // fetched only when its tab becomes active, then cached by the browser.
 const HelpPanel = defineAsyncComponent(() => import('./components/HelpPanel.vue'))
 const AgentMigrationPanel = defineAsyncComponent(() => import('./components/AgentMigrationPanel.vue'))
-const WorkspaceAuthorizationPanel = defineAsyncComponent(() => import('./components/WorkspaceAuthorizationPanel.vue'))
+const WorkspacesPage = defineAsyncComponent(() => import('./pages/WorkspacesPage.vue'))
 const GatewayPanel = defineAsyncComponent(() => import('./components/GatewayPanel.vue'))
 const SchedulePanel = defineAsyncComponent(() => import('./components/SchedulePanel.vue'))
 const DashboardPage = defineAsyncComponent(() => import('./pages/DashboardPage.vue'))
@@ -556,7 +556,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else-if="active === 'workspaces'">
-        <WorkspaceAuthorizationPanel />
+        <WorkspacesPage />
       </section>
 
       <section v-else-if="active === 'sandboxes'" class="sandbox-page">

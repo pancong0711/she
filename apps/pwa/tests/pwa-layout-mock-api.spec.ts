@@ -22,6 +22,7 @@ describe('PWA layout smoke mock API', () => {
       '/v1/topics/topic-1',
       '/v1/tasks/task-1',
       '/v1/agent-groups/team-1/members',
+      '/v1/shared-workspaces',
       '/broker/v1/sandboxes',
       '/broker/v1/sandboxes/sandbox-1/logs?tail=100',
       '/api/sandbox/preferences',
