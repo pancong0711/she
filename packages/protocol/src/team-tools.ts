@@ -156,6 +156,12 @@ export interface TeamToolSendFileInput {
   readonly teamId: string
   readonly recipient: TeamToolRecipient
   readonly files: readonly TeamToolSendFileInputItem[]
+  /**
+   * Optional broker-managed shared workspace id. When supplied, files are
+   * published once into the shared workspace and recipients read them
+   * directly instead of per-recipient /inbox copies.
+   */
+  readonly sharedWorkspaceId?: string
   /** Optional note prepended to the recipient notification message. */
   readonly note?: string
   readonly kind?: 'coordination.request' | 'coordination.response' | 'coordination.notice'
@@ -169,8 +175,12 @@ export interface TeamToolFileTransferView {
   readonly recipientAgentId: string
   readonly fileName: string
   readonly fromOutbox: string
-  /** Container-visible read-only path under the recipient's `/inbox`. */
-  readonly inboxPath: string
+  /** Container-visible read-only path under the recipient's `/inbox` (fallback copy mode). */
+  readonly inboxPath?: string
+  /** Shared workspace used for publish-first handoff, when applicable. */
+  readonly sharedWorkspaceId?: string
+  /** Container-visible path under `/shared/<id>` in a shared workspace. */
+  readonly sharedPath?: string
   readonly bytes: number
   readonly sha256: string
 }

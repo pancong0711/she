@@ -18,7 +18,7 @@ import {
   TopicManagementService,
   approvalRecordToView,
 } from '@she/control'
-import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, SandboxOutboxFileTransferRequest, SharedWorkspaceView, TeamToolActorContext } from '@she/protocol'
+import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, SandboxOutboxFileTransferRequest, SandboxSharedResourcePublishRequest, SharedWorkspaceView, TeamToolActorContext } from '@she/protocol'
 import { PERMISSION_APPROVAL_FIXTURE } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
 import { FederationService } from '../src/federation-service.js'
@@ -172,6 +172,7 @@ async function setup(
     clock: { now: () => now },
   })
   const fileTransfers: Array<{ readonly targetSandbox: string; readonly request: SandboxOutboxFileTransferRequest }> = []
+  const publishedFiles: Array<{ readonly sourceSandbox: string; readonly request: SandboxSharedResourcePublishRequest }> = []
   const publishedArtifacts: Array<{
     readonly taskId: string
     readonly agentId: string
@@ -180,6 +181,17 @@ async function setup(
     readonly delivery?: 'auto' | 'inline' | 'on-demand'
   }> = []
   const broker = {
+    async publishOutboxFileToSharedResource(sourceSandbox: string, request: SandboxSharedResourcePublishRequest) {
+      publishedFiles.push({ sourceSandbox, request })
+      return {
+        resourceId: request.resourceId,
+        fromOutbox: request.fromOutbox,
+        resourcePath: request.toResourcePath,
+        containerPath: `/shared/${request.resourceId}/${request.toResourcePath}`,
+        bytes: 42,
+        sha256: 'c'.repeat(64),
+      }
+    },
     async transferOutboxFile(targetSandbox: string, request: SandboxOutboxFileTransferRequest) {
       fileTransfers.push({ targetSandbox, request })
       return {
@@ -253,7 +265,7 @@ async function setup(
   })
   return {
     service, groups, communications, events, tasks, requests, taskSubmission, federation, federationLinks, sessions, topics,
-    teamLeadGrantService, approvals, approvalGrants, fileTransfers, publishedArtifacts,
+    teamLeadGrantService, approvals, approvalGrants, fileTransfers, publishedFiles, publishedArtifacts,
     repliedPermission: () => repliedPermission,
     advance: (ms: number) => { now += ms },
   }
@@ -1382,6 +1394,68 @@ describe('TeamToolService delegated permission approvals', () => {
       kind: 'coordination.request',
       text: 'Read the shared input.',
       sharedWorkspaces: ['team-shared'],
+    })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('publishes team_send_file once into a shared workspace instead of copying into each inbox', async () => {
+    const workspace: SharedWorkspaceView = {
+      id: 'team-shared',
+      name: 'Team Shared',
+      ownerAgentId: secretary.id,
+      mountPath: '/shared/team-shared',
+      createdAt: 1,
+      updatedAt: 1,
+      bindings: [
+        { agentId: secretary.id, sandboxName: secretary.sandboxName!, mode: 'rw', sandboxStatus: 'running' },
+        { agentId: workerB.id, sandboxName: workerB.sandboxName!, mode: 'ro', sandboxStatus: 'running' },
+      ],
+    }
+    const sharedWorkspaces: TeamToolSharedWorkspaceAccess = {
+      list: async () => [workspace],
+      bind: async () => workspace,
+      unbind: async () => workspace,
+    }
+    const { service, fileTransfers, publishedFiles, communications } = await setup(
+      undefined, undefined, undefined, sharedWorkspaces,
+    )
+
+    const result = await service.execute('team_send_file', actor(secretary.id, 'tool-shared-send-file'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerB.id },
+      files: [{ fromOutbox: 'src/app.ts', as: 'handoff/app.ts' }],
+      sharedWorkspaceId: 'team-shared',
+      note: 'Prepared source',
+    }) as {
+      transfers: readonly { sharedWorkspaceId?: string; sharedPath?: string; inboxPath?: string }[]
+      messages: readonly { id: string }[]
+    }
+
+    expect(fileTransfers).toEqual([])
+    expect(publishedFiles).toEqual([{
+      sourceSandbox: secretary.sandboxName,
+      request: {
+        resourceId: 'team-shared',
+        fromOutbox: 'src/app.ts',
+        toResourcePath: expect.stringMatching(/^published\/team-files\/[^/]+\/handoff\/app\.ts$/),
+      },
+    }])
+    expect(result.transfers).toHaveLength(1)
+    expect(result.transfers[0]).toMatchObject({
+      sharedWorkspaceId: 'team-shared',
+      sharedPath: expect.stringMatching(/^\/shared\/team-shared\/published\/team-files\/[^/]+\/handoff\/app\.ts$/),
+    })
+    expect(result.transfers[0]?.inboxPath).toBeUndefined()
+    const message = await communications.get(result.messages[0]!.id)
+    expect(message?.payload).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('/shared/team-shared/published/team-files/'),
+    })
+
+    await expect(service.execute('team_send_file', actor(secretary.id, 'tool-shared-send-unmounted'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerA.id },
+      files: [{ fromOutbox: 'src/app.ts' }],
+      sharedWorkspaceId: 'team-shared',
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 })

@@ -357,6 +357,14 @@ export class BrokerServer {
           jsonWrite(response, 201, resultOk(await this.service.sendMessage(message)))
           return
         }
+        if (parts.length === 4 && parts[3] === 'outbox-publish' && request.method === 'POST') {
+          const body = await readJson(request, this.maxBodyBytes)
+          jsonWrite(response, 201, resultOk(await this.service.publishOutboxFileToSharedResource(
+            name,
+            body as unknown as import('@she/protocol').SandboxSharedResourcePublishRequest,
+          )))
+          return
+        }
         if (parts.length === 4 && parts[3] === 'outbox-transfers' && request.method === 'POST') {
           const body = await readJson(request, this.maxBodyBytes)
           jsonWrite(response, 201, resultOk(await this.service.transferOutboxFile(

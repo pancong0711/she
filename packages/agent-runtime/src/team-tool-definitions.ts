@@ -93,11 +93,12 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_send_file',
-    description: 'Transfer files from this sandbox /outbox to a recipient with an existing active Team session. Call team_delegate_task first to activate a Worker. The broker copies bytes directly into the recipient read-only /inbox; do not base64 or chunk file content into messages.',
+    description: 'Transfer files from /outbox to a recipient with an active Team session. Prefer sharedWorkspaceId for mounted shared workspaces: publish once and read at /shared/<id>. Otherwise the broker copies to read-only /inbox. Never base64 or chunk file content.',
     inputSchema: {
       type: 'object',
       properties: {
         teamId: { type: 'string' },
+        sharedWorkspaceId: { type: 'string', description: 'Optional shared workspace id for publish-once handoff.' },
         recipient: {
           oneOf: [
             {

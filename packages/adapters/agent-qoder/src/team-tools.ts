@@ -78,6 +78,7 @@ export async function createQoderTeamToolServer(
     }, async input => await invoke('team_send_message', input)),
     tool('team_send_file', 'Transfer files from this sandbox /outbox to a TeamGroup recipient read-only /inbox.', {
       teamId: z.string(),
+      sharedWorkspaceId: z.string().optional(),
       recipient: z.union([
         z.object({ kind: z.literal('agent'), agentId: z.string() }),
         z.object({ kind: z.literal('coordinator') }),

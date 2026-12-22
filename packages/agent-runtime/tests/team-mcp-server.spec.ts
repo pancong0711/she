@@ -214,7 +214,7 @@ describe('Team MCP tool-surface size guard', () => {
   it('keeps role-filtered schemas within the measured bounds', () => {
     const size = (surface: Parameters<typeof sheTeamToolNamesForSurface>[0]) =>
       Buffer.byteLength(JSON.stringify(sheTeamToolDefinitionsForNames(sheTeamToolNamesForSurface(surface))), 'utf8')
-    expect(size('worker')).toBeLessThan(6_000)
+    expect(size('worker')).toBeLessThan(6_500)
     expect(size('coordinator')).toBeLessThan(12_000)
     expect(size('unassigned')).toBeLessThan(1_000)
     expect(size('coordinator')).toBeGreaterThan(size('worker'))

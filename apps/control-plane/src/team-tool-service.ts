@@ -52,6 +52,8 @@ import type {
   TeamToolSendMessageInput,
   TeamToolSkippedRecipientView,
   TeamToolSendMessageResult,
+  SandboxSharedResourcePublishReceipt,
+  SandboxSharedResourcePublishRequest,
   TeamToolSharedWorkspaceInput,
   TeamToolSharedWorkspaceResult,
   TeamToolSharedWorkspaceView,
@@ -101,6 +103,11 @@ export interface TeamToolFileTransferBroker {
     targetSandbox: string,
     request: import('@she/protocol').SandboxOutboxFileTransferRequest,
   ): Promise<import('@she/protocol').SandboxOutboxFileTransferReceipt>
+  /** Publish one /outbox file into a broker-managed shared workspace. */
+  publishOutboxFileToSharedResource?(
+    sourceSandbox: string,
+    request: SandboxSharedResourcePublishRequest,
+  ): Promise<SandboxSharedResourcePublishReceipt>
 }
 
 export interface TeamToolSharedWorkspaceAccess {
@@ -387,10 +394,12 @@ export class TeamToolService {
     })
     const note = optionalText(raw.note, 'note')
     if (note !== undefined) this.assertTextSize(note)
+    const sharedWorkspaceId = optionalText(raw.sharedWorkspaceId, 'sharedWorkspaceId')
     return {
       teamId: text(raw.teamId, 'teamId'),
       recipient: recipientOf(raw.recipient),
       files,
+      ...(sharedWorkspaceId === undefined ? {} : { sharedWorkspaceId }),
       ...(kind === undefined ? {} : { kind }),
       ...(note === undefined ? {} : { note }),
       ...(optionalBoolean(raw.wake, 'wake') === undefined ? {} : { wake: optionalBoolean(raw.wake, 'wake') as boolean }),
@@ -858,6 +867,123 @@ export class TeamToolService {
     const transfers: TeamToolFileTransferView[] = []
     const messages: CommunicationMessageView[] = []
     const skipped: TeamToolSkippedRecipientView[] = []
+
+    if (input.sharedWorkspaceId !== undefined) {
+      if (this.deps.sharedWorkspaces === undefined) {
+        throw new TopicManagementError('conflict', 'team shared workspace management is not configured')
+      }
+      const publish = this.deps.broker.publishOutboxFileToSharedResource
+      if (publish === undefined) {
+        throw new TopicManagementError('conflict', 'broker shared workspace publish is not configured')
+      }
+      const workspaces = await this.deps.sharedWorkspaces.list()
+      const shared = workspaces.find(item => item.id === input.sharedWorkspaceId)
+      if (shared === undefined) {
+        throw new TopicManagementError('not_found', `shared workspace not found: ${input.sharedWorkspaceId}`)
+      }
+      if (!shared.bindings.some(binding => binding.agentId === actor.agentId)) {
+        throw new TopicManagementError(
+          'conflict',
+          `sender ${actor.agentId} does not have shared workspace ${shared.id} mounted`,
+        )
+      }
+      const eligible: typeof targets[number][] = []
+      for (const target of targets) {
+        if (!(await this.hasTeamSessionForTarget(membership, target.id))) {
+          skipped.push({
+            agentId: target.id,
+            reason: 'no_active_team_session: use team_delegate_task to activate the Worker before sending files',
+          })
+          continue
+        }
+        if (target.sandboxName === undefined || target.sandboxName === '') {
+          skipped.push({ agentId: target.id, reason: 'recipient has no sandbox workspace' })
+          continue
+        }
+        if (!shared.bindings.some(binding => binding.agentId === target.id)) {
+          skipped.push({
+            agentId: target.id,
+            reason: `shared_workspace_not_mounted: grant ${shared.id} to this agent with team_shared_workspace first`,
+          })
+          continue
+        }
+        eligible.push(target)
+      }
+      if (eligible.length === 0) {
+        throw new TopicManagementError(
+          'conflict',
+          `no eligible recipient: ${skipped.map(item => `${item.agentId} (${item.reason})`).join('; ')}`,
+        )
+      }
+      const transferId = this.deps.ids.next('team-file')
+      const planned = input.files.map(file => ({
+        file,
+        destination: file.as ?? file.fromOutbox,
+        toResourcePath: `published/team-files/${transferId}/${file.as ?? file.fromOutbox}`,
+      }))
+      const estimatedText = [
+        ...(note === undefined ? [] : [note, '']),
+        '[SHE shared workspace file handoff]',
+        `transferId: ${transferId}`,
+        `workspace: ${shared.id} (${shared.mountPath})`,
+        'Files are published read-only for recipients:',
+        ...planned.map(item => `- ${shared.mountPath}/${item.toResourcePath} — ${item.destination.split('/').pop() ?? item.destination}, 9999999999 bytes, sha256 ${'0'.repeat(64)}`),
+      ].join('\n')
+      if (Buffer.byteLength(estimatedText, 'utf8') > this.maxTextBytes) {
+        throw new TopicManagementError('invalid_request', `file transfer notification would exceed ${String(this.maxTextBytes)} bytes; split the call into smaller batches`)
+      }
+      const published: SandboxSharedResourcePublishReceipt[] = []
+      for (const item of planned) {
+        published.push(await publish.call(this.deps.broker, sender.sandboxName, {
+          resourceId: shared.id,
+          fromOutbox: item.file.fromOutbox,
+          toResourcePath: item.toResourcePath,
+        }))
+      }
+      for (const target of eligible) {
+        const targetTransfers: TeamToolFileTransferView[] = []
+        for (const receipt of published) {
+          const transfer: TeamToolFileTransferView = {
+            transferId,
+            recipientAgentId: target.id,
+            fileName: receipt.resourcePath.split('/').pop() ?? receipt.resourcePath,
+            fromOutbox: receipt.fromOutbox,
+            sharedWorkspaceId: shared.id,
+            sharedPath: receipt.containerPath,
+            bytes: receipt.bytes,
+            sha256: receipt.sha256,
+          }
+          targetTransfers.push(transfer)
+          transfers.push(transfer)
+        }
+        const lines: string[] = []
+        if (note !== undefined && note !== '') lines.push(note, '')
+        lines.push('[SHE shared workspace file handoff]')
+        lines.push(`transferId: ${transferId}`)
+        lines.push(`workspace: ${shared.id} (${shared.mountPath})`)
+        lines.push('Files are published read-only for recipients; read them directly without copying:')
+        for (const transfer of targetTransfers) {
+          lines.push(`- ${transfer.sharedPath} — ${transfer.fileName}, ${String(transfer.bytes)} bytes, sha256 ${transfer.sha256}`)
+        }
+        const result = await this.deps.coordinations.send({
+          requestId: actor.requestId,
+          senderAgentId: actor.agentId,
+          ...(senderSessionId === undefined ? {} : { senderSessionId }),
+          groupId: membership.group.id,
+          target: { kind: 'agent', agentId: target.id },
+          kind,
+          text: lines.join('\n'),
+          ...(membership.group.topicId === undefined ? {} : { topicId: membership.group.topicId }),
+          ...(actor.taskId === undefined ? {} : { taskId: actor.taskId }),
+          wake: input.wake ?? true,
+          replyExpected: input.replyExpected ?? false,
+        }, { allowAllSkipped: true })
+        messages.push(...result.messages)
+        skipped.push(...result.skipped)
+      }
+      return { transfers, messages, skipped }
+    }
+
     for (const target of targets) {
       if (!(await this.hasTeamSessionForTarget(membership, target.id))) {
         skipped.push({

@@ -40,6 +40,8 @@ import type {
   SandboxSharedMountView,
   SandboxSharedResourceFileWriteReceipt,
   SandboxSharedResourceFileWriteRequest,
+  SandboxSharedResourcePublishReceipt,
+  SandboxSharedResourcePublishRequest,
   SandboxSharedResourceView,
   CreateSandboxSharedResourceRequest,
   SandboxSpec,
@@ -820,28 +822,11 @@ export class SandboxBrokerService implements SandboxProvider {
     return this.sharedResourceView(record)
   }
 
-  async writeSharedResourceFile(
-    id: string,
-    input: SandboxSharedResourceFileWriteRequest,
-  ): Promise<SandboxSharedResourceFileWriteReceipt> {
-    const record = this.requireSharedResource(id)
-    if (input === null || typeof input !== 'object') {
-      throw new BrokerError('invalid_request', 'shared resource file input is required')
-    }
-    const relativePath = assertSafeRelative(String(input.relativePath ?? ''), 'relativePath')
-    if (typeof input.bytesBase64 !== 'string') {
-      throw new BrokerError('invalid_request', 'bytesBase64 must be a string')
-    }
-    const bytes = Buffer.from(input.bytesBase64, 'base64')
-    if (bytes.byteLength > this.maxInboxFileBytes) {
-      throw new BrokerError('too_large', `shared resource file exceeds maximum size ${String(this.maxInboxFileBytes)} bytes`)
-    }
-    const digest = sha256(bytes)
-    if (typeof input.sha256 === 'string' && input.sha256.trim() !== ''
-      && input.sha256.trim().toLowerCase() !== digest) {
-      throw new BrokerError('invalid_request', 'shared resource file sha256 does not match bytes')
-    }
-
+  private async writeSharedResourceBytes(
+    record: BrokerSharedResourceRecord,
+    relativePath: string,
+    bytes: Buffer,
+  ): Promise<void> {
     const realRoot = await realpath(this.sharedRoot).catch(() => undefined)
     if (realRoot === undefined) throw new BrokerError('unavailable', 'shared resource root is unavailable')
     const resourceDir = await realpath(resolve(realRoot, record.id)).catch(() => undefined)
@@ -867,6 +852,30 @@ export class SandboxBrokerService implements SandboxProvider {
       await rm(temporary, { force: true }).catch(() => undefined)
       throw error
     }
+  }
+
+  async writeSharedResourceFile(
+    id: string,
+    input: SandboxSharedResourceFileWriteRequest,
+  ): Promise<SandboxSharedResourceFileWriteReceipt> {
+    const record = this.requireSharedResource(id)
+    if (input === null || typeof input !== 'object') {
+      throw new BrokerError('invalid_request', 'shared resource file input is required')
+    }
+    const relativePath = assertSafeRelative(String(input.relativePath ?? ''), 'relativePath')
+    if (typeof input.bytesBase64 !== 'string') {
+      throw new BrokerError('invalid_request', 'bytesBase64 must be a string')
+    }
+    const bytes = Buffer.from(input.bytesBase64, 'base64')
+    if (bytes.byteLength > this.maxInboxFileBytes) {
+      throw new BrokerError('too_large', `shared resource file exceeds maximum size ${String(this.maxInboxFileBytes)} bytes`)
+    }
+    const digest = sha256(bytes)
+    if (typeof input.sha256 === 'string' && input.sha256.trim() !== ''
+      && input.sha256.trim().toLowerCase() !== digest) {
+      throw new BrokerError('invalid_request', 'shared resource file sha256 does not match bytes')
+    }
+    await this.writeSharedResourceBytes(record, relativePath, bytes)
     await this.audit.append('shared_resource.file_written', {
       id: record.id,
       relativePath,
@@ -876,6 +885,42 @@ export class SandboxBrokerService implements SandboxProvider {
     return {
       resourceId: record.id,
       relativePath,
+      bytes: bytes.byteLength,
+      sha256: digest,
+    }
+  }
+
+  async publishOutboxFileToSharedResource(
+    sourceName: string,
+    input: SandboxSharedResourcePublishRequest,
+  ): Promise<SandboxSharedResourcePublishReceipt> {
+    if (input === null || typeof input !== 'object') {
+      throw new BrokerError('invalid_request', 'shared resource publish input is required')
+    }
+    const record = this.requireSharedResource(String(input.resourceId ?? ''))
+    const fromOutbox = assertSafeRelative(String(input.fromOutbox ?? ''), 'fromOutbox')
+    const resourcePath = assertSafeRelative(String(input.toResourcePath ?? ''), 'toResourcePath')
+    const expectedSha256 = typeof input.expectedSha256 === 'string' && input.expectedSha256.trim() !== ''
+      ? input.expectedSha256.trim().toLowerCase()
+      : undefined
+    const { source, bytes, sha256: digest } = await this.readOutboxRegularFile(sourceName, {
+      fromOutbox,
+      ...(expectedSha256 === undefined ? {} : { expectedSha256 }),
+    })
+    await this.writeSharedResourceBytes(record, resourcePath, bytes)
+    await this.audit.append('shared_resource.outbox_published', {
+      resourceId: record.id,
+      fromSandbox: source.name,
+      fromOutbox,
+      resourcePath,
+      bytes: bytes.byteLength,
+      sha256: digest,
+    }, this.now())
+    return {
+      resourceId: record.id,
+      fromOutbox,
+      resourcePath,
+      containerPath: `${sharedResourceMountPath(record.id)}/${resourcePath}`,
       bytes: bytes.byteLength,
       sha256: digest,
     }

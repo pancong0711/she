@@ -1894,6 +1894,38 @@ describe('broker-managed shared resources', () => {
     expect(docker.containers.get('she-sbx-rebind')?.extraMounts ?? []).toEqual([])
   })
 
+  it('publishes one outbox file into a shared resource for multi-reader handoff', async () => {
+    const { dir, service } = await harness()
+    await service.createSharedResource({ id: 'shared-publish' })
+    await service.create(sandboxSpec('sbx-publish-src'))
+    const outboxDir = join(dir, 'sandboxes', 'sbx-publish-src', 'outbox')
+    await mkdir(outboxDir, { recursive: true })
+    const bytes = Buffer.from('prepared report\n', 'utf8')
+    await writeFile(join(outboxDir, 'report.md'), bytes)
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    const receipt = await service.publishOutboxFileToSharedResource('sbx-publish-src', {
+      resourceId: 'shared-publish',
+      fromOutbox: 'report.md',
+      toResourcePath: 'published/team-files/t1/report.md',
+      expectedSha256: digest,
+    })
+    expect(receipt).toEqual({
+      resourceId: 'shared-publish',
+      fromOutbox: 'report.md',
+      resourcePath: 'published/team-files/t1/report.md',
+      containerPath: '/shared/shared-publish/published/team-files/t1/report.md',
+      bytes: bytes.byteLength,
+      sha256: digest,
+    })
+    expect(await readFile(join(dir, 'shared', 'shared-publish', 'published', 'team-files', 't1', 'report.md'), 'utf8'))
+      .toBe('prepared report\n')
+    await expect(service.publishOutboxFileToSharedResource('sbx-publish-src', {
+      resourceId: 'shared-publish',
+      fromOutbox: 'report.md',
+      toResourcePath: '../escape.md',
+    })).rejects.toMatchObject({ code: 'path_escape' })
+  })
+
   it('writes files into a shared resource and rejects symlink escapes', async () => {
     const { dir, service } = await harness()
     await service.createSharedResource({ id: 'shared-upload' })

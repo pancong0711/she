@@ -124,6 +124,23 @@ export interface SandboxSharedResourceFileWriteReceipt {
   readonly sha256: string
 }
 
+/** Host-mediated publish of one sandbox /outbox file into a shared resource. */
+export interface SandboxSharedResourcePublishRequest {
+  readonly resourceId: string
+  readonly fromOutbox: string
+  readonly toResourcePath: string
+  readonly expectedSha256?: string
+}
+
+export interface SandboxSharedResourcePublishReceipt {
+  readonly resourceId: string
+  readonly fromOutbox: string
+  readonly resourcePath: string
+  readonly containerPath: string
+  readonly bytes: number
+  readonly sha256: string
+}
+
 export interface SandboxSharedResourceView {
   readonly id: string
   readonly name: string
@@ -709,6 +726,7 @@ export interface SandboxApi {
   inspectSharedResource(id: string): Promise<SandboxSharedResourceView | undefined>
   createSharedResource(input: CreateSandboxSharedResourceRequest): Promise<SandboxSharedResourceView>
   writeSharedResourceFile(id: string, input: SandboxSharedResourceFileWriteRequest): Promise<SandboxSharedResourceFileWriteReceipt>
+  publishOutboxFileToSharedResource(sourceName: string, input: SandboxSharedResourcePublishRequest): Promise<SandboxSharedResourcePublishReceipt>
   deleteSharedResource(id: string, options?: { readonly purge?: boolean }): Promise<void>
   start(name: string): Promise<SandboxView>
   stop(name: string): Promise<SandboxView>
