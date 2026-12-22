@@ -1,0 +1,43 @@
+/** Control-plane views for broker-managed shared workspaces. */
+
+import type { SandboxStatus } from './sandbox.js'
+
+/** Mount mode requested for one Agent's sandbox. At most one Agent may hold rw. */
+export type SharedWorkspaceMountMode = 'ro' | 'rw'
+
+export interface CreateSharedWorkspaceRequest {
+  /** Optional stable resource id; generated when omitted. */
+  readonly id?: string
+  /** Human-readable name shown in API/UI. */
+  readonly name?: string
+  /** When set, only this Agent may mount the workspace read-write. */
+  readonly ownerAgentId?: string
+}
+
+export interface UpdateSharedWorkspaceBindingRequest {
+  readonly mode: SharedWorkspaceMountMode
+  /**
+   * Allow the control plane to stop, recreate and restart a running idle
+   * sandbox so the new mount takes effect. Defaults to false; when false a
+   * running sandbox fails closed with a conflict.
+   */
+  readonly rebind?: boolean
+}
+
+export interface SharedWorkspaceBindingView {
+  readonly agentId: string
+  readonly sandboxName: string
+  readonly mode: SharedWorkspaceMountMode
+  readonly sandboxStatus: SandboxStatus
+}
+
+export interface SharedWorkspaceView {
+  readonly id: string
+  readonly name: string
+  readonly ownerAgentId?: string
+  /** Container-visible mount path, e.g. /shared/<id>. */
+  readonly mountPath: string
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly bindings: readonly SharedWorkspaceBindingView[]
+}

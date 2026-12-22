@@ -107,6 +107,7 @@ import { handleApprovalGrantRoutes, type ApprovalGrantRouteHandlers } from './ro
 import { handleTaskExecutionGrantRoutes, type TaskExecutionGrantRouteHandlers } from './routes/task-execution-grants.js'
 import { handleConversationEntryRouteRoutes, type ConversationEntryRouteRouteHandlers } from './routes/conversation-entry-routes.js'
 import { handleUserAgentGrantRoutes, type UserAgentGrantRouteHandlers } from './routes/user-agent-grants.js'
+import { handleSharedWorkspaceRoutes, type SharedWorkspaceRouteHandlers } from './routes/shared-workspaces.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
 import type { ControlPlaneAuthContext } from './routes/types.js'
@@ -216,6 +217,7 @@ export interface ControlPlaneServerOptions {
   readonly taskExecutionGrants?: TaskExecutionGrantRouteHandlers
   readonly conversationEntryRoutes?: ConversationEntryRouteRouteHandlers
   readonly userAgentGrants?: UserAgentGrantRouteHandlers
+  readonly sharedWorkspaces?: SharedWorkspaceRouteHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
   /** Default `/v1/events` behavior when neither cursor nor tail is present. */
@@ -636,6 +638,7 @@ export class ControlPlaneServer {
   private readonly taskExecutionGrants: TaskExecutionGrantRouteHandlers | undefined
   private readonly conversationEntryRoutes: ConversationEntryRouteRouteHandlers | undefined
   private readonly userAgentGrants: UserAgentGrantRouteHandlers | undefined
+  private readonly sharedWorkspaces: SharedWorkspaceRouteHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
   private readonly eventStreamDefaultTail: 'latest' | 'earliest'
@@ -702,6 +705,7 @@ export class ControlPlaneServer {
     this.taskExecutionGrants = options.taskExecutionGrants
     this.conversationEntryRoutes = options.conversationEntryRoutes
     this.userAgentGrants = options.userAgentGrants
+    this.sharedWorkspaces = options.sharedWorkspaces
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
     this.eventStreamDefaultTail = options.eventStreamDefaultTail ?? 'earliest'
@@ -836,6 +840,7 @@ export class ControlPlaneServer {
       if (await handleTaskExecutionGrantRoutes(routeContext, this.taskExecutionGrants)) return
       if (await handleConversationEntryRouteRoutes(routeContext, this.conversationEntryRoutes)) return
       if (await handleUserAgentGrantRoutes(routeContext, this.userAgentGrants)) return
+      if (await handleSharedWorkspaceRoutes(routeContext, this.sharedWorkspaces)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
 
       if (request.method === 'GET' && url.pathname === '/v1/agents') {

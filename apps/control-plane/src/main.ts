@@ -93,6 +93,7 @@ import { createFullStateBackup, loadScopedConnectorTokens, migrateLegacyTaskStor
 import { createEventStreamAccess } from './event-access.js'
 import { AttachmentStore, AttachmentStoreError, attachmentConnectorScope } from './attachment-store.js'
 import { createTaskAttachmentMaterializer } from './task-attachment-materializer.js'
+import { SharedWorkspaceService } from './shared-workspace-service.js'
 
 export { resolveControlPlaneConfig, resolveSheHome, type ControlPlaneConfig } from './config.js'
 
@@ -2163,6 +2164,29 @@ async function main(): Promise<void> {
       return topic === undefined ? undefined : { id: topic.id, status: topic.status }
     },
   })
+  const ACTIVE_AGENT_WORK_TASK_STATUSES = new Set([
+    'queued', 'ready', 'dispatching', 'submitted', 'running',
+    'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job',
+  ])
+  const hasActiveAgentWork = async (agentId: string): Promise<{ readonly active: boolean; readonly detail?: string }> => {
+    if (agentTurnCoordinator.activeAgentIds().includes(agentId)) {
+      return { active: true, detail: `active turn for agent ${agentId}` }
+    }
+    const activeSession = (await store.agentSessions.listByAgent(agentId))
+      .find(session => session.state === 'busy' || session.state === 'starting')
+    if (activeSession !== undefined) {
+      return { active: true, detail: `active session ${activeSession.id} for agent ${agentId}` }
+    }
+    const activeTask = (await store.tasks.listAll())
+      .find(task => task.agentId === agentId && ACTIVE_AGENT_WORK_TASK_STATUSES.has(task.status))
+    if (activeTask !== undefined) return { active: true, detail: `active task ${activeTask.id}` }
+    return { active: false }
+  }
+  const sharedWorkspaceService = new SharedWorkspaceService({
+    broker: brokerClient,
+    getAgent: agentId => agentRuntime.get(agentId),
+    hasActiveAgentWork,
+  })
   const teamAgentProvisioningService = new TeamAgentProvisioningService({
     broker: brokerClient,
     probeAgent: agentId => agentRuntime.refreshHealth(agentId),
@@ -2617,6 +2641,14 @@ async function main(): Promise<void> {
       create: (input: Parameters<UserAgentGrantService['create']>[0]) => userAgentGrantService.create(input, localActorId),
       update: (grantId: string, input: Parameters<UserAgentGrantService['update']>[1]) => userAgentGrantService.update(grantId, input),
       revoke: (grantId: string, input: { readonly reason?: string }) => userAgentGrantService.revoke(grantId, localActorId, input.reason),
+    },
+    sharedWorkspaces: {
+      list: () => sharedWorkspaceService.list(),
+      get: resourceId => sharedWorkspaceService.get(resourceId),
+      create: input => sharedWorkspaceService.create(input),
+      delete: (resourceId, options) => sharedWorkspaceService.delete(resourceId, options),
+      bind: (resourceId, agentId, input) => sharedWorkspaceService.bind(resourceId, agentId, input),
+      unbind: (resourceId, agentId, options) => sharedWorkspaceService.unbind(resourceId, agentId, options),
     },
     communications: {
       list: async query => {

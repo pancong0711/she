@@ -1,0 +1,307 @@
+import { describe, expect, it } from 'vitest'
+import type {
+  AgentInstanceView,
+  SandboxSharedMount,
+  SandboxSharedResourceView,
+  SandboxSpec,
+  SandboxView,
+} from '@she/protocol'
+import { SharedWorkspaceService, type SharedWorkspaceBroker } from '../src/shared-workspace-service.js'
+
+function agentView(agentId: string, sandboxName: string): AgentInstanceView {
+  return {
+    id: agentId,
+    displayName: agentId,
+    kind: 'dsh',
+    adapterId: 'dsh',
+    runtime: 'sandbox',
+    sandboxName,
+    health: 'healthy',
+    enabled: true,
+    capabilities: ['agent.prompt'],
+    capabilityProfile: {
+      canExecute: true,
+      canBeEntry: true,
+      canCoordinate: false,
+      teamTools: 'readonly',
+      teamToolsPolicy: 'worker',
+      source: 'probe',
+    },
+  }
+}
+
+function sandboxView(name: string, agentId: string, overrides: Partial<SandboxView> = {}): SandboxView {
+  return {
+    name,
+    role: 'worker',
+    agentId,
+    status: 'stopped',
+    networkMode: 'none',
+    ...overrides,
+  }
+}
+
+function mountsOf(sandbox: SandboxView): SandboxSharedMount[] {
+  return (sandbox.sharedMounts ?? []).map(mount => ({ resourceId: mount.resourceId, readOnly: mount.readOnly }))
+}
+
+function withMounts(sandbox: SandboxView, mounts: readonly SandboxSharedMount[]): SandboxView {
+  if (mounts.length === 0) {
+    const { sharedMounts: _removed, ...rest } = sandbox
+    return rest
+  }
+  return {
+    ...sandbox,
+    sharedMounts: mounts.map(mount => ({
+      resourceId: mount.resourceId,
+      mountPath: `/shared/${mount.resourceId}`,
+      readOnly: mount.readOnly !== false,
+    })),
+  }
+}
+
+async function setup(input: {
+  readonly sandboxes?: readonly SandboxView[]
+  readonly agents?: readonly AgentInstanceView[]
+  readonly sharedMounts?: Readonly<Record<string, readonly SandboxSharedMount[]>>
+} = {}) {
+  const resources = new Map<string, {
+    id: string
+    name: string
+    ownerAgentId?: string
+    createdAt: number
+    updatedAt: number
+  }>()
+  const sandboxes = new Map<string, SandboxView>()
+  for (const sandbox of input.sandboxes ?? []) {
+    sandboxes.set(sandbox.name, withMounts(sandbox, input.sharedMounts?.[sandbox.name] ?? mountsOf(sandbox)))
+  }
+  const agents = new Map((input.agents ?? []).map(agent => [agent.id, agent]))
+  const calls: string[] = []
+  const recreateCalls: Array<{ readonly name: string; readonly sharedMounts?: readonly SandboxSharedMount[] }> = []
+
+  const resourceView = (resource: {
+    id: string
+    name: string
+    ownerAgentId?: string
+    createdAt: number
+    updatedAt: number
+  }): SandboxSharedResourceView => ({
+    id: resource.id,
+    name: resource.name,
+    ...(resource.ownerAgentId === undefined ? {} : { ownerAgentId: resource.ownerAgentId }),
+    mountPath: `/shared/${resource.id}`,
+    createdAt: resource.createdAt,
+    updatedAt: resource.updatedAt,
+    mounts: [...sandboxes.values()].flatMap(sandbox => {
+      const mount = sandbox.sharedMounts?.find(item => item.resourceId === resource.id)
+      return mount === undefined
+        ? []
+        : [{ sandboxName: sandbox.name, agentId: sandbox.agentId, readOnly: mount.readOnly }]
+    }),
+  })
+
+  const broker: SharedWorkspaceBroker = {
+    listSharedResources: async () => [...resources.values()].map(resourceView),
+    inspectSharedResource: async id => {
+      const resource = resources.get(id)
+      return resource === undefined ? undefined : resourceView(resource)
+    },
+    createSharedResource: async request => {
+      const id = request.id ?? 'shr-generated'
+      const now = 100
+      resources.set(id, {
+        id,
+        name: request.name ?? id,
+        ...(request.ownerAgentId === undefined ? {} : { ownerAgentId: request.ownerAgentId }),
+        createdAt: now,
+        updatedAt: now,
+      })
+      calls.push(`resource-create:${id}`)
+      return resourceView(resources.get(id)!)
+    },
+    deleteSharedResource: async (id, options) => {
+      calls.push(`resource-delete:${id}:${String(options?.purge === true)}`)
+      resources.delete(id)
+    },
+    list: async () => [...sandboxes.values()],
+    inspect: async name => sandboxes.get(name),
+    stop: async name => {
+      const sandbox = sandboxes.get(name)
+      if (sandbox === undefined) throw new Error('not found')
+      calls.push(`stop:${name}`)
+      const stopped = { ...sandbox, status: 'stopped' as const }
+      sandboxes.set(name, stopped)
+      return stopped
+    },
+    start: async name => {
+      const sandbox = sandboxes.get(name)
+      if (sandbox === undefined) throw new Error('not found')
+      calls.push(`start:${name}`)
+      const started = { ...sandbox, status: 'running' as const }
+      sandboxes.set(name, started)
+      return started
+    },
+    recreate: async (name, request = {}) => {
+      const sandbox = sandboxes.get(name)
+      if (sandbox === undefined) throw new Error('not found')
+      calls.push(`recreate:${name}`)
+      recreateCalls.push({ name, ...(request.sharedMounts === undefined ? {} : { sharedMounts: request.sharedMounts }) })
+      const next = request.sharedMounts === undefined ? sandbox : withMounts(sandbox, request.sharedMounts)
+      sandboxes.set(name, next)
+      return next
+    },
+  }
+
+  let active = false
+  let activeDetail = 'active turn'
+  const service = new SharedWorkspaceService({
+    broker,
+    getAgent: agentId => agents.get(agentId),
+    hasActiveAgentWork: async () => ({ active, ...(active ? { detail: activeDetail } : {}) }),
+  })
+
+  return {
+    service,
+    resources,
+    sandboxes,
+    calls,
+    recreateCalls,
+    setActive(value: boolean, detail = 'active turn') {
+      active = value
+      activeDetail = detail
+    },
+    async addResource(id: string, ownerAgentId?: string) {
+      resources.set(id, {
+        id,
+        name: id,
+        ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
+        createdAt: 1,
+        updatedAt: 1,
+      })
+    },
+  }
+}
+
+describe('SharedWorkspaceService', () => {
+  it('binds an owned shared workspace rw to the owner and ro to another stopped agent', async () => {
+    const ownerAgent = agentView('agent-a', 'sbx-a')
+    const readerAgent = agentView('agent-b', 'sbx-b')
+    const ctx = await setup({
+      agents: [ownerAgent, readerAgent],
+      sandboxes: [
+        sandboxView('sbx-a', 'agent-a', { status: 'stopped' }),
+        sandboxView('sbx-b', 'agent-b', { status: 'stopped' }),
+      ],
+    })
+    await ctx.addResource('team-shared', 'agent-a')
+
+    const ownerView = await ctx.service.bind('team-shared', 'agent-a', { mode: 'rw' })
+    expect(ownerView.bindings).toEqual([
+      { agentId: 'agent-a', sandboxName: 'sbx-a', mode: 'rw', sandboxStatus: 'stopped' },
+    ])
+    expect(ctx.recreateCalls.at(-1)).toEqual({
+      name: 'sbx-a',
+      sharedMounts: [{ resourceId: 'team-shared', readOnly: false }],
+    })
+
+    const readerView = await ctx.service.bind('team-shared', 'agent-b', { mode: 'ro' })
+    expect(readerView.bindings).toEqual([
+      { agentId: 'agent-a', sandboxName: 'sbx-a', mode: 'rw', sandboxStatus: 'stopped' },
+      { agentId: 'agent-b', sandboxName: 'sbx-b', mode: 'ro', sandboxStatus: 'stopped' },
+    ])
+    expect(ctx.recreateCalls.at(-1)).toEqual({
+      name: 'sbx-b',
+      sharedMounts: [{ resourceId: 'team-shared', readOnly: true }],
+    })
+  })
+
+  it('preserves existing shared mounts when adding another binding', async () => {
+    const ctx = await setup({
+      agents: [agentView('agent-b', 'sbx-b')],
+      sandboxes: [sandboxView('sbx-b', 'agent-b', { status: 'stopped' })],
+      sharedMounts: { 'sbx-b': [{ resourceId: 'existing', readOnly: true }] },
+    })
+    await ctx.addResource('new-shared')
+    await ctx.service.bind('new-shared', 'agent-b', { mode: 'ro' })
+    expect(ctx.recreateCalls.at(-1)?.sharedMounts).toEqual([
+      { resourceId: 'existing', readOnly: true },
+      { resourceId: 'new-shared', readOnly: true },
+    ])
+  })
+
+  it('rejects read-write binding for a non-owner', async () => {
+    const ctx = await setup({
+      agents: [agentView('agent-b', 'sbx-b')],
+      sandboxes: [sandboxView('sbx-b', 'agent-b', { status: 'stopped' })],
+    })
+    await ctx.addResource('owned-shared', 'agent-a')
+    await expect(ctx.service.bind('owned-shared', 'agent-b', { mode: 'rw' }))
+      .rejects.toMatchObject({ code: 'forbidden' })
+    expect(ctx.recreateCalls).toEqual([])
+  })
+
+  it('refuses to rebind a running sandbox unless rebind=true and the agent is idle', async () => {
+    const ctx = await setup({
+      agents: [agentView('agent-a', 'sbx-a')],
+      sandboxes: [sandboxView('sbx-a', 'agent-a', { status: 'running' })],
+    })
+    await ctx.addResource('running-shared')
+
+    await expect(ctx.service.bind('running-shared', 'agent-a', { mode: 'ro' }))
+      .rejects.toMatchObject({ code: 'conflict' })
+    expect(ctx.calls).toEqual([])
+
+    ctx.setActive(true, 'active task task-123')
+    await expect(ctx.service.bind('running-shared', 'agent-a', { mode: 'ro', rebind: true }))
+      .rejects.toMatchObject({ code: 'conflict' })
+    expect(ctx.calls).toEqual([])
+  })
+
+  it('stops, recreates and restarts a running idle sandbox when rebind=true', async () => {
+    const ctx = await setup({
+      agents: [agentView('agent-a', 'sbx-a')],
+      sandboxes: [sandboxView('sbx-a', 'agent-a', { status: 'running' })],
+    })
+    await ctx.addResource('live-shared')
+
+    const view = await ctx.service.bind('live-shared', 'agent-a', { mode: 'ro', rebind: true })
+    expect(view.bindings[0]).toEqual({
+      agentId: 'agent-a',
+      sandboxName: 'sbx-a',
+      mode: 'ro',
+      sandboxStatus: 'running',
+    })
+    expect(ctx.calls).toEqual([
+      'stop:sbx-a',
+      'recreate:sbx-a',
+      'start:sbx-a',
+    ])
+    expect(ctx.recreateCalls[0]).toEqual({
+      name: 'sbx-a',
+      sharedMounts: [{ resourceId: 'live-shared', readOnly: true }],
+    })
+  })
+
+  it('unbinds a shared workspace with the same idle/rebind safety gate', async () => {
+    const ctx = await setup({
+      agents: [agentView('agent-a', 'sbx-a')],
+      sandboxes: [sandboxView('sbx-a', 'agent-a', { status: 'running' })],
+      sharedMounts: { 'sbx-a': [{ resourceId: 'live-shared', readOnly: true }] },
+    })
+    await ctx.addResource('live-shared')
+
+    await expect(ctx.service.unbind('live-shared', 'agent-a'))
+      .rejects.toMatchObject({ code: 'conflict' })
+    const view = await ctx.service.unbind('live-shared', 'agent-a', { rebind: true })
+    expect(view.bindings).toEqual([])
+    expect(ctx.recreateCalls[0]).toEqual({ name: 'sbx-a', sharedMounts: [] })
+    expect(ctx.calls).toEqual(['stop:sbx-a', 'recreate:sbx-a', 'start:sbx-a'])
+  })
+
+  it('requires the owner agent to exist when creating a shared workspace', async () => {
+    const ctx = await setup()
+    await expect(ctx.service.create({ id: 'shared-x', ownerAgentId: 'missing-agent' }))
+      .rejects.toMatchObject({ code: 'not_found' })
+  })
+})

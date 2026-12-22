@@ -1,0 +1,150 @@
+/** Control-plane routes for broker-managed shared workspaces. */
+
+import { sheError } from '@she/protocol'
+import type {
+  CreateSharedWorkspaceRequest,
+  SharedWorkspaceView,
+  UpdateSharedWorkspaceBindingRequest,
+} from '@she/protocol'
+import { domainErrorToHttp } from '../http/errors.js'
+import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
+import type { RouteContext } from './types.js'
+
+export interface SharedWorkspaceRouteHandlers {
+  list(): Promise<readonly SharedWorkspaceView[]>
+  get(resourceId: string): Promise<SharedWorkspaceView | undefined>
+  create(input: CreateSharedWorkspaceRequest): Promise<SharedWorkspaceView>
+  delete(resourceId: string, options: { readonly purge?: boolean }): Promise<void>
+  bind(resourceId: string, agentId: string, input: UpdateSharedWorkspaceBindingRequest): Promise<SharedWorkspaceView>
+  unbind(resourceId: string, agentId: string, options: { readonly rebind?: boolean }): Promise<SharedWorkspaceView>
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+function optionalText(value: unknown): string | undefined | null {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+function createRequest(value: unknown): CreateSharedWorkspaceRequest | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  const id = optionalText(input.id)
+  const name = optionalText(input.name)
+  const ownerAgentId = optionalText(input.ownerAgentId)
+  if (id === null || name === null || ownerAgentId === null) return undefined
+  return {
+    ...(id === undefined ? {} : { id }),
+    ...(name === undefined ? {} : { name }),
+    ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
+  }
+}
+
+function bindingRequest(value: unknown): UpdateSharedWorkspaceBindingRequest | undefined {
+  const input = record(value)
+  if (input === undefined) return undefined
+  if (input.mode !== 'ro' && input.mode !== 'rw') return undefined
+  if (input.rebind !== undefined && typeof input.rebind !== 'boolean') return undefined
+  return {
+    mode: input.mode,
+    ...(input.rebind === undefined ? {} : { rebind: input.rebind }),
+  }
+}
+
+export async function handleSharedWorkspaceRoutes(
+  context: RouteContext,
+  handlers: SharedWorkspaceRouteHandlers | undefined,
+): Promise<boolean> {
+  const { request, response, url, readJson } = context
+  if (!url.pathname.startsWith('/v1/shared-workspaces')) return false
+  if (handlers === undefined) {
+    jsonWrite(response, 404, resultErr(sheError('not_found', 'shared workspaces are not configured')))
+    return true
+  }
+  const writeError = (error: unknown): void => {
+    const mapped = domainErrorToHttp(error)
+    jsonWrite(response, mapped.status, resultErr(mapped.error))
+  }
+
+  if (url.pathname === '/v1/shared-workspaces' && request.method === 'GET') {
+    jsonWrite(response, 200, resultOk(await handlers.list()))
+    return true
+  }
+  if (url.pathname === '/v1/shared-workspaces' && request.method === 'POST') {
+    try {
+      const body = createRequest(await readJson())
+      if (body === undefined) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid shared workspace request')))
+        return true
+      }
+      jsonWrite(response, 201, resultOk(await handlers.create(body)))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const bindingMatch = /^\/v1\/shared-workspaces\/([^/]+)\/bindings\/([^/]+)$/.exec(url.pathname)
+  if (bindingMatch !== null) {
+    const resourceId = decodeURIComponent(bindingMatch[1] ?? '')
+    const agentId = decodeURIComponent(bindingMatch[2] ?? '')
+    try {
+      if (request.method === 'PUT') {
+        const body = bindingRequest(await readJson())
+        if (body === undefined) {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'binding requires mode=ro|rw and optional boolean rebind')))
+          return true
+        }
+        jsonWrite(response, 200, resultOk(await handlers.bind(resourceId, agentId, body)))
+        return true
+      }
+      if (request.method === 'DELETE') {
+        const rebindRaw = url.searchParams.get('rebind')
+        if (rebindRaw !== null && rebindRaw !== 'true' && rebindRaw !== 'false') {
+          jsonWrite(response, 400, resultErr(sheError('invalid_request', 'rebind must be true or false')))
+          return true
+        }
+        jsonWrite(response, 200, resultOk(await handlers.unbind(resourceId, agentId, {
+          ...(rebindRaw === null ? {} : { rebind: rebindRaw === 'true' }),
+        })))
+        return true
+      }
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const resourceMatch = /^\/v1\/shared-workspaces\/([^/]+)$/.exec(url.pathname)
+  if (resourceMatch !== null) {
+    const resourceId = decodeURIComponent(resourceMatch[1] ?? '')
+    try {
+      if (request.method === 'GET') {
+        const view = await handlers.get(resourceId)
+        if (view === undefined) {
+          jsonWrite(response, 404, resultErr(sheError('not_found', `shared workspace not found: ${resourceId}`)))
+        } else {
+          jsonWrite(response, 200, resultOk(view))
+        }
+        return true
+      }
+      if (request.method === 'DELETE') {
+        const purge = url.searchParams.get('purge') === 'true'
+        await handlers.delete(resourceId, { purge })
+        jsonWrite(response, 200, resultOk(null))
+        return true
+      }
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  return false
+}

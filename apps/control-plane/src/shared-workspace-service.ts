@@ -1,0 +1,262 @@
+/** Control-plane orchestration for broker-managed shared workspaces. */
+
+import type { SandboxBrokerClient } from '@she/client'
+import { TopicManagementError } from '@she/control'
+import type {
+  AgentInstanceView,
+  CreateSharedWorkspaceRequest,
+  SandboxSharedMount,
+  SandboxSharedResourceView,
+  SandboxView,
+  SharedWorkspaceBindingView,
+  SharedWorkspaceMountMode,
+  SharedWorkspaceView,
+  UpdateSharedWorkspaceBindingRequest,
+} from '@she/protocol'
+
+export type SharedWorkspaceBroker = Pick<
+  SandboxBrokerClient,
+  | 'listSharedResources'
+  | 'inspectSharedResource'
+  | 'createSharedResource'
+  | 'deleteSharedResource'
+  | 'list'
+  | 'inspect'
+  | 'stop'
+  | 'recreate'
+  | 'start'
+>
+
+export interface SharedWorkspaceServiceDeps {
+  readonly broker: SharedWorkspaceBroker
+  readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined> | AgentInstanceView | undefined
+  /** Active-turn/session/task probe. Rebinding a running sandbox must wait for idle. */
+  readonly hasActiveAgentWork: (
+    agentId: string,
+  ) => Promise<{ readonly active: boolean; readonly detail?: string }> | { readonly active: boolean; readonly detail?: string }
+}
+
+function mountMode(readOnly: boolean): SharedWorkspaceMountMode {
+  return readOnly ? 'ro' : 'rw'
+}
+
+function normalizeMode(value: unknown): SharedWorkspaceMountMode {
+  if (value === 'ro' || value === 'rw') return value
+  throw new TopicManagementError('invalid_request', 'mode must be ro or rw')
+}
+
+function sharedMountFor(sandbox: SandboxView): readonly SandboxSharedMount[] {
+  return (sandbox.sharedMounts ?? []).map(mount => ({
+    resourceId: mount.resourceId,
+    readOnly: mount.readOnly,
+  }))
+}
+
+function upsertSharedMount(
+  current: readonly SandboxSharedMount[],
+  resourceId: string,
+  readOnly: boolean,
+): readonly SandboxSharedMount[] {
+  const next = current.filter(mount => mount.resourceId !== resourceId)
+  next.push({ resourceId, readOnly })
+  return next
+}
+
+function sameSharedMounts(left: readonly SandboxSharedMount[], right: readonly SandboxSharedMount[]): boolean {
+  if (left.length !== right.length) return false
+  const leftById = new Map(left.map(mount => [mount.resourceId, mount.readOnly !== false]))
+  return right.every(mount => leftById.get(mount.resourceId) === (mount.readOnly !== false))
+}
+
+export class SharedWorkspaceService {
+  private readonly sandboxLocks = new Map<string, Promise<void>>()
+
+  constructor(private readonly deps: SharedWorkspaceServiceDeps) {}
+
+  async list(): Promise<readonly SharedWorkspaceView[]> {
+    const [resources, sandboxes] = await Promise.all([
+      this.deps.broker.listSharedResources(),
+      this.deps.broker.list(),
+    ])
+    const sandboxByName = new Map(sandboxes.map(sandbox => [sandbox.name, sandbox]))
+    return resources.map(resource => this.toView(resource, sandboxByName))
+  }
+
+  async get(resourceId: string): Promise<SharedWorkspaceView | undefined> {
+    const resource = await this.deps.broker.inspectSharedResource(resourceId)
+    if (resource === undefined) return undefined
+    const sandboxes = await this.deps.broker.list()
+    return this.toView(resource, new Map(sandboxes.map(sandbox => [sandbox.name, sandbox])))
+  }
+
+  async create(input: CreateSharedWorkspaceRequest): Promise<SharedWorkspaceView> {
+    if (input === null || typeof input !== 'object') {
+      throw new TopicManagementError('invalid_request', 'shared workspace input is required')
+    }
+    const ownerAgentId = typeof input.ownerAgentId === 'string' && input.ownerAgentId.trim() !== ''
+      ? input.ownerAgentId.trim()
+      : undefined
+    if (ownerAgentId !== undefined) {
+      const owner = await this.deps.getAgent(ownerAgentId)
+      if (owner === undefined) throw new TopicManagementError('not_found', `owner agent not found: ${ownerAgentId}`)
+    }
+    const created = await this.deps.broker.createSharedResource({
+      ...(typeof input.id === 'string' && input.id.trim() !== '' ? { id: input.id.trim() } : {}),
+      ...(typeof input.name === 'string' && input.name.trim() !== '' ? { name: input.name.trim() } : {}),
+      ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
+    })
+    return await this.viewAfterMutation(created.id)
+  }
+
+  async delete(resourceId: string, options: { readonly purge?: boolean } = {}): Promise<void> {
+    await this.deps.broker.deleteSharedResource(resourceId, options)
+  }
+
+  async bind(
+    resourceId: string,
+    agentId: string,
+    input: UpdateSharedWorkspaceBindingRequest,
+  ): Promise<SharedWorkspaceView> {
+    if (input === null || typeof input !== 'object') {
+      throw new TopicManagementError('invalid_request', 'shared workspace binding input is required')
+    }
+    const mode = normalizeMode(input.mode)
+    if (input.rebind !== undefined && typeof input.rebind !== 'boolean') {
+      throw new TopicManagementError('invalid_request', 'rebind must be a boolean')
+    }
+    const resource = await this.deps.broker.inspectSharedResource(resourceId)
+    if (resource === undefined) throw new TopicManagementError('not_found', `shared workspace not found: ${resourceId}`)
+    const agent = await this.deps.getAgent(agentId)
+    if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)
+    const sandboxName = agent.sandboxName?.trim() ?? ''
+    if (sandboxName === '') {
+      throw new TopicManagementError('conflict', `agent ${agentId} has no sandbox-backed workspace to bind`)
+    }
+    if (mode === 'rw' && resource.ownerAgentId !== undefined && resource.ownerAgentId !== agentId) {
+      throw new TopicManagementError(
+        'forbidden',
+        `shared workspace ${resourceId} is owned by agent ${resource.ownerAgentId}; ${agentId} may only bind it read-only`,
+      )
+    }
+
+    await this.runSandboxExclusive(sandboxName, async () => {
+      const sandbox = await this.deps.broker.inspect(sandboxName)
+      if (sandbox === undefined) throw new TopicManagementError('not_found', `sandbox not found: ${sandboxName}`)
+      const current = sharedMountFor(sandbox)
+      const desired = upsertSharedMount(current, resourceId, mode === 'ro')
+      if (sameSharedMounts(current, desired)) return
+      await this.applySharedMounts(sandboxName, agentId, sandbox.status, desired, input.rebind === true)
+    })
+    return await this.viewAfterMutation(resource.id)
+  }
+
+  async unbind(
+    resourceId: string,
+    agentId: string,
+    options: { readonly rebind?: boolean } = {},
+  ): Promise<SharedWorkspaceView> {
+    const resource = await this.deps.broker.inspectSharedResource(resourceId)
+    if (resource === undefined) throw new TopicManagementError('not_found', `shared workspace not found: ${resourceId}`)
+    const agent = await this.deps.getAgent(agentId)
+    if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)
+    const sandboxName = agent.sandboxName?.trim() ?? ''
+    if (sandboxName === '') {
+      throw new TopicManagementError('conflict', `agent ${agentId} has no sandbox-backed workspace to unbind`)
+    }
+
+    await this.runSandboxExclusive(sandboxName, async () => {
+      const sandbox = await this.deps.broker.inspect(sandboxName)
+      if (sandbox === undefined) throw new TopicManagementError('not_found', `sandbox not found: ${sandboxName}`)
+      const current = sharedMountFor(sandbox)
+      const desired = current.filter(mount => mount.resourceId !== resourceId)
+      if (desired.length === current.length) return
+      await this.applySharedMounts(sandboxName, agentId, sandbox.status, desired, options.rebind === true)
+    })
+    return await this.viewAfterMutation(resource.id)
+  }
+
+  private async applySharedMounts(
+    sandboxName: string,
+    agentId: string,
+    status: SandboxView['status'],
+    desired: readonly SandboxSharedMount[],
+    rebind: boolean,
+  ): Promise<void> {
+    if (status === 'running') {
+      if (!rebind) {
+        throw new TopicManagementError(
+          'conflict',
+          `sandbox ${sandboxName} is running; stop it first or set rebind=true to recreate it after the agent becomes idle`,
+        )
+      }
+      const active = await this.deps.hasActiveAgentWork(agentId)
+      if (active.active) {
+        throw new TopicManagementError(
+          'conflict',
+          `agent ${agentId} is not idle (${active.detail ?? 'active work'}); retry shared workspace rebind after its current work finishes`,
+        )
+      }
+      await this.deps.broker.stop(sandboxName)
+      try {
+        await this.deps.broker.recreate(sandboxName, { sharedMounts: desired })
+      } catch (error) {
+        await this.deps.broker.start(sandboxName).catch(() => undefined)
+        throw error
+      }
+      await this.deps.broker.start(sandboxName)
+      return
+    }
+    if (status !== 'stopped') {
+      throw new TopicManagementError(
+        'conflict',
+        `sandbox ${sandboxName} must be running or stopped to change shared mounts (current status: ${status})`,
+      )
+    }
+    await this.deps.broker.recreate(sandboxName, { sharedMounts: desired })
+  }
+
+  private async viewAfterMutation(resourceId: string): Promise<SharedWorkspaceView> {
+    const [resource, sandboxes] = await Promise.all([
+      this.deps.broker.inspectSharedResource(resourceId),
+      this.deps.broker.list(),
+    ])
+    if (resource === undefined) throw new TopicManagementError('not_found', `shared workspace not found: ${resourceId}`)
+    return this.toView(resource, new Map(sandboxes.map(sandbox => [sandbox.name, sandbox])))
+  }
+
+  private toView(
+    resource: SandboxSharedResourceView,
+    sandboxByName: ReadonlyMap<string, SandboxView>,
+  ): SharedWorkspaceView {
+    const bindings: SharedWorkspaceBindingView[] = resource.mounts.map(mount => ({
+      agentId: mount.agentId,
+      sandboxName: mount.sandboxName,
+      mode: mountMode(mount.readOnly),
+      sandboxStatus: sandboxByName.get(mount.sandboxName)?.status ?? 'unknown',
+    }))
+    return {
+      id: resource.id,
+      name: resource.name,
+      ...(resource.ownerAgentId === undefined ? {} : { ownerAgentId: resource.ownerAgentId }),
+      mountPath: resource.mountPath,
+      createdAt: resource.createdAt,
+      updatedAt: resource.updatedAt,
+      bindings,
+    }
+  }
+
+  private async runSandboxExclusive<T>(sandboxName: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.sandboxLocks.get(sandboxName) ?? Promise.resolve()
+    let release!: () => void
+    const gate = new Promise<void>(resolvePromise => { release = resolvePromise })
+    const tail = previous.then(() => gate)
+    this.sandboxLocks.set(sandboxName, tail)
+    await previous.catch(() => undefined)
+    try {
+      return await operation()
+    } finally {
+      release()
+      if (this.sandboxLocks.get(sandboxName) === tail) this.sandboxLocks.delete(sandboxName)
+    }
+  }
+}
