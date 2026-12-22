@@ -100,6 +100,106 @@ describe('AcpSessionBackend shared contract', () => {
     await backend.close()
   })
 
+  it('completes a Kimi partial permission update from display content', async () => {
+    const child = new FakeAcpProcess({
+      withPermission: true,
+      toolCallUpdate: { toolCallId: 'tool-1', title: 'Bash', kind: 'execute', status: 'in_progress' },
+      permissionToolCall: {
+        toolCallId: 'tool-1',
+        title: 'Bash',
+        content: [
+          { type: 'content', content: { type: 'text', text: 'some-custom-command --flag' } },
+          { type: 'content', content: { type: 'text', text: 'Working directory\n/workspace' } },
+          { type: 'content', content: { type: 'text', text: 'Requesting approval to Run Bash' } },
+        ],
+      },
+    })
+    const backend = createBackend(child)
+    const session = await backend.createSession({ sessionKey: 'topic-kimi', workspace: { key: 'workspace', path: '/workspace' } })
+    let permission: AgentEvent | undefined
+    for await (const event of backend.prompt(session.sessionId, { promptId: 'p-kimi', text: 'work' }, {
+      signal: new AbortController().signal,
+      requestTool: async () => undefined,
+    })) {
+      if (event.kind !== 'permission-request') continue
+      permission = event
+      await backend.replyInteraction(session.sessionId, event.requestId, { optionId: 'allow-once' })
+    }
+    expect(permission).toMatchObject({
+      kind: 'permission-request',
+      toolName: 'Bash',
+      action: { kind: 'shell', toolName: 'Bash', command: 'some-custom-command --flag' },
+    })
+    await backend.close()
+  })
+
+  it('merges an ACP ToolCallUpdate permission request with its prior tool call state', async () => {
+    const child = new FakeAcpProcess({
+      withPermission: true,
+      toolCallUpdate: {
+        toolCallId: 'tool-1',
+        title: 'Bash',
+        kind: 'other',
+        status: 'in_progress',
+        rawInput: { command: 'some-custom-command --flag' },
+      },
+      permissionToolCall: { toolCallId: 'tool-1' },
+    })
+    const backend = createBackend(child)
+    const session = await backend.createSession({ sessionKey: 'topic-partial', workspace: { key: 'workspace', path: '/workspace' } })
+    let permission: AgentEvent | undefined
+    for await (const event of backend.prompt(session.sessionId, { promptId: 'p-partial', text: 'work' }, {
+      signal: new AbortController().signal,
+      requestTool: async () => undefined,
+    })) {
+      if (event.kind !== 'permission-request') continue
+      permission = event
+      await backend.replyInteraction(session.sessionId, event.requestId, { optionId: 'allow-once' })
+    }
+    expect(permission).toMatchObject({
+      kind: 'permission-request',
+      action: { kind: 'shell', toolName: 'Bash', command: 'some-custom-command --flag' },
+    })
+    await backend.close()
+  })
+
+  it('combines prior Codex MCP tool call state with request-level approval metadata', async () => {
+    const child = new FakeAcpProcess({
+      withPermission: true,
+      toolCallUpdate: {
+        toolCallId: 'tool-1',
+        title: 'she_team: team_context',
+        kind: 'execute',
+        status: 'in_progress',
+        rawInput: { server: 'she_team', tool: 'team_context', arguments: {} },
+        _meta: { is_mcp_tool_call: true },
+      },
+      permissionToolCall: { toolCallId: 'tool-1', kind: 'execute', status: 'pending' },
+      permissionRequestMeta: { is_mcp_tool_approval: true },
+    })
+    const backend = createBackend(child)
+    const session = await backend.createSession({ sessionKey: 'topic-codex-mcp', workspace: { key: 'workspace', path: '/workspace' } })
+    let permission: AgentEvent | undefined
+    for await (const event of backend.prompt(session.sessionId, { promptId: 'p-codex-mcp', text: 'work' }, {
+      signal: new AbortController().signal,
+      requestTool: async () => undefined,
+    })) {
+      if (event.kind !== 'permission-request') continue
+      permission = event
+      await backend.replyInteraction(session.sessionId, event.requestId, { optionId: 'allow-once' })
+    }
+    expect(permission).toMatchObject({
+      kind: 'permission-request',
+      action: {
+        kind: 'mcp-tool',
+        toolName: 'she_team: team_context',
+        mcpServer: 'she_team',
+        mcpTool: 'team_context',
+      },
+    })
+    await backend.close()
+  })
+
   it('rejects unsupported agentPreset instead of storing a fake effective value', async () => {
     const child = new FakeAcpProcess()
     const backend = createBackend(child)

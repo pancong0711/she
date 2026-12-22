@@ -121,6 +121,49 @@ describe('generic ACP permission mapping', () => {
     })).toMatchObject({ kind: 'mcp-tool' })
   })
 
+
+  it('recovers a Kimi Bash command from display content when rawInput is absent', () => {
+    expect(inferGenericAcpPermissionAction({
+      toolCallId: '0:call_bash',
+      title: 'Bash',
+      content: [
+        { type: 'content', content: { type: 'text', text: 'some-custom-command --flag' } },
+        { type: 'content', content: { type: 'text', text: 'Working directory\n/workspace' } },
+        { type: 'content', content: { type: 'text', text: 'Requesting approval to Run Bash' } },
+      ],
+    })).toMatchObject({
+      kind: 'shell',
+      toolName: 'Bash',
+      command: 'some-custom-command --flag',
+    })
+  })
+
+  it('does not let an MCP-looking command title override shell classification', () => {
+    expect(inferGenericAcpPermissionAction({
+      title: 'npm install mcp-server',
+      kind: 'execute',
+      rawInput: { command: 'npm install mcp-server' },
+    })).toMatchObject({
+      kind: 'shell',
+      toolName: 'npm install mcp-server',
+      command: 'npm install mcp-server',
+    })
+  })
+
+  it('reads request-level ACP metadata and trusted Codex MCP fields', () => {
+    expect(inferGenericAcpPermissionAction({
+      title: 'she_team: team_context',
+      kind: 'execute',
+      status: 'pending',
+      rawInput: { server: 'she_team', tool: 'team_context', arguments: {} },
+    }, { is_mcp_tool_approval: true })).toMatchObject({
+      kind: 'mcp-tool',
+      toolName: 'she_team: team_context',
+      mcpServer: 'she_team',
+      mcpTool: 'team_context',
+    })
+  })
+
   it('normalizes ACP option kinds into canonical once/session semantics', () => {
     expect(normalizeGenericAcpPermissionOptions([
       { optionId: 'reject', name: 'No', kind: 'reject_once' },
@@ -167,6 +210,25 @@ describe('generic ACP permission mapping', () => {
     }, 'Claude')).toMatchObject({
       kind: 'interaction-request',
       interactionId: '78',
+    })
+
+    expect(buildGenericAcpPermissionEvent({
+      sessionId: 'session-1',
+      interactionId: '79',
+      toolCall: {
+        toolCallId: 'call-mcp',
+        title: 'she_team: team_context',
+        kind: 'execute',
+        rawInput: { server: 'she_team', tool: 'team_context' },
+      },
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+      params: { _meta: { is_mcp_tool_approval: true } },
+    }, 'Codex')).toMatchObject({
+      kind: 'permission-request',
+      action: { kind: 'mcp-tool', mcpServer: 'she_team', mcpTool: 'team_context' },
     })
   })
 })

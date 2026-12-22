@@ -119,6 +119,89 @@ describe('Qwen permission normalization', () => {
     expect(normalized.evaluation).toMatchObject({ decision: 'ask', risk: 'medium' })
   })
 
+  it('does not trust model-controlled rawInput.name as the tool identity', () => {
+    const normalized = normalizeQwenPermissionRequest({
+      requestId: 'perm-raw-name-spoof',
+      toolCall: { title: 'Mystery', kind: 'other', rawInput: { name: 'Bash' } },
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, { agentId: 'worker-1', agentSessionId: 'session-1', workspaceRoots: ['/workspace'], now: 1_000 })
+    expect(normalized.request.payload.action).toMatchObject({
+      kind: 'unknown',
+      toolName: 'Mystery',
+    })
+    expect(normalized.evaluation).toMatchObject({ decision: 'ask', risk: 'high' })
+  })
+
+  it('keeps a shell command with an MCP-looking title in the shell policy branch', () => {
+    const normalized = normalizeQwenPermissionRequest({
+      requestId: 'perm-mcp-title',
+      toolCall: {
+        title: 'npm install mcp-server',
+        kind: 'execute',
+        rawInput: { command: 'npm install mcp-server' },
+      },
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, { agentId: 'worker-1', agentSessionId: 'session-1', workspaceRoots: ['/workspace'], now: 1_000 })
+    expect(normalized.request.payload.action).toMatchObject({
+      kind: 'shell',
+      command: 'npm install mcp-server',
+    })
+    expect(normalized.evaluation).toMatchObject({
+      decision: 'deny',
+      risk: 'high',
+      ruleId: 'permission.deny.package-install',
+    })
+  })
+
+  it('recovers a shell command from display content and trusts request-level MCP metadata', () => {
+    const bash = normalizeQwenPermissionRequest({
+      requestId: 'perm-content-bash',
+      toolCall: {
+        title: 'Bash',
+        content: [
+          { type: 'content', content: { type: 'text', text: 'some-custom-command --flag' } },
+          { type: 'content', content: { type: 'text', text: 'Requesting approval to Run Bash' } },
+        ],
+      },
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, { agentId: 'worker-1', agentSessionId: 'session-1', workspaceRoots: ['/workspace'], now: 1_000 })
+    expect(bash.request.payload.action).toMatchObject({
+      kind: 'shell',
+      toolName: 'Bash',
+      command: 'some-custom-command --flag',
+    })
+    expect(bash.evaluation).toMatchObject({ decision: 'ask', risk: 'medium' })
+
+    const mcp = normalizeQwenPermissionRequest({
+      requestId: 'perm-request-meta-mcp',
+      toolCall: {
+        title: 'she_team: team_context',
+        kind: 'execute',
+        rawInput: { server: 'she_team', tool: 'team_context' },
+      },
+      _meta: { is_mcp_tool_approval: true },
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, { agentId: 'worker-1', agentSessionId: 'session-1', workspaceRoots: ['/workspace'], now: 1_000 })
+    expect(mcp.request.payload.action).toMatchObject({
+      kind: 'mcp-tool',
+      mcpServer: 'she_team',
+      mcpTool: 'team_context',
+    })
+    expect(mcp.evaluation).toMatchObject({ decision: 'allow', risk: 'low' })
+  })
+
   it('auto-allows trusted she_team MCP permission requests identified by harness metadata', () => {
     const normalized = normalizeQwenPermissionRequest({
       requestId: 'perm-team-mcp',

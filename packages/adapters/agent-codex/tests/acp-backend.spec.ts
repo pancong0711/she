@@ -202,6 +202,53 @@ describe('OpenAI Codex ACP runtime backend', () => {
     }
   })
 
+  it('keeps a real Codex shell approval in the shell branch even when the command title mentions mcp', async () => {
+    const child = new FakeAcpProcess({
+      sessionIdPrefix: 'codex-session',
+      configOptions: CODEX_CONFIG_OPTIONS,
+      withPermission: true,
+      toolCallUpdate: {
+        toolCallId: 'tool-1',
+        title: 'npm install mcp-server',
+        status: 'in_progress',
+        rawInput: { command: "/bin/bash -lc 'npm install mcp-server'", cwd: '/workspace' },
+      },
+      permissionToolCall: {
+        toolCallId: 'tool-1',
+        title: 'npm install mcp-server',
+        rawInput: { command: "/bin/bash -lc 'npm install mcp-server'", cwd: '/workspace' },
+        kind: 'execute',
+        status: 'pending',
+      },
+    })
+    const backend = new CodexAcpBackend({ spawnImpl: fakeAcpSpawn(child) })
+    await backend.health()
+    const session = await backend.createSession({
+      sessionKey: 'topic-codex-shell',
+      workspace: { key: 'workspace', path: '/workspace' },
+    })
+    let permission: AgentEvent | undefined
+    for await (const event of backend.prompt(session.sessionId, { promptId: 'p-codex-shell', text: 'install' }, {
+      signal: new AbortController().signal,
+      requestTool: async () => ({ ok: true }),
+    })) {
+      if (event.kind !== 'permission-request') continue
+      permission = event
+      await backend.replyInteraction(session.sessionId, event.requestId, { optionId: 'allow-once' })
+    }
+    expect(permission).toMatchObject({
+      kind: 'permission-request',
+      toolName: 'npm install mcp-server',
+      toolKind: 'execute',
+      action: {
+        kind: 'shell',
+        toolName: 'npm install mcp-server',
+        command: "/bin/bash -lc 'npm install mcp-server'",
+      },
+    })
+    await backend.close()
+  })
+
   it('maps prompt updates, permission replies and rejects invented agent presets', async () => {
     const child = new FakeAcpProcess({
       sessionIdPrefix: 'codex-session',

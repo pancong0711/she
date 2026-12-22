@@ -50,6 +50,48 @@ const DEFAULT_CONTROL_TIMEOUT_MS = 30_000
 const DEFAULT_PROMPT_TIMEOUT_MS = 30 * 60_000
 const DEFAULT_CLOSE_TIMEOUT_MS = 5_000
 const DEFAULT_SENSITIVE_ENV_KEYS = ['SHE_MODEL_PROXY_API_KEY'] as const
+const MAX_TRACKED_TOOL_CALLS = 256
+
+/**
+ * Merge an ACP `ToolCallUpdate` into the last known `ToolCall` for the same
+ * id. ACP permission requests carry a partial update: harnesses such as DSH,
+ * Kimi and Codex MCP approvals omit fields that were already reported via
+ * `session/update`, so classifying the permission request in isolation loses
+ * the tool kind, raw input and command.
+ */
+function mergeToolCallUpdate(
+  prior: Readonly<Record<string, unknown>>,
+  update: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...prior }
+  for (const [key, value] of Object.entries(update)) {
+    if (key === 'sessionUpdate' || value === undefined || value === null) continue
+    // Permission requests sometimes carry an empty `rawInput` as a placeholder.
+    // Do not erase a non-empty raw input previously reported for the same call.
+    if ((key === 'rawInput' || key === 'input')
+      && objectValue(value) !== undefined
+      && Object.keys(objectValue(value)!).length === 0
+      && objectValue(merged[key]) !== undefined
+      && Object.keys(objectValue(merged[key])!).length > 0) {
+      continue
+    }
+    if (key === '_meta' && objectValue(value) !== undefined && objectValue(merged[key]) !== undefined) {
+      const nextMeta: Record<string, unknown> = { ...objectValue(merged[key])! }
+      for (const [metaKey, metaValue] of Object.entries(objectValue(value)!)) {
+        if (metaValue !== undefined && metaValue !== null) nextMeta[metaKey] = metaValue
+      }
+      merged[key] = nextMeta
+      continue
+    }
+    merged[key] = value
+  }
+  return merged
+}
+
+function toolCallFields(update: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const { sessionUpdate: _sessionUpdate, ...fields } = update
+  return fields
+}
 
 interface PendingInteraction {
   readonly sessionId: string
@@ -69,6 +111,8 @@ interface SessionRecord {
   activePrompt?: ActivePrompt | undefined
   lastActivityAt?: number
   readonly toolNames: Map<string, string>
+  /** Last known ACP tool-call fields by toolCallId, used to complete partial permission requests. */
+  readonly toolCalls: Map<string, Record<string, unknown>>
   readonly configOptions: readonly unknown[]
   readonly generation: number
   toolToken?: string
@@ -406,6 +450,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     this.sessions.set(sessionId, {
       view,
       toolNames: new Map(),
+      toolCalls: new Map(),
       configOptions,
       generation: this.transport.generation,
       ...(pendingToolToken === undefined ? {} : { toolToken: pendingToolToken }),
@@ -490,6 +535,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       view,
       lastActivityAt: now,
       toolNames: new Map(),
+      toolCalls: new Map(),
       configOptions,
       generation: this.transport.generation,
       ...(pendingToolToken === undefined ? {} : { toolToken: pendingToolToken }),
@@ -706,8 +752,19 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     if (session === undefined) return
     session.lastActivityAt = this.now()
     const toolCallId = stringValue(update.toolCallId)
-    if (stringValue(update.sessionUpdate) === 'tool_call' && toolCallId !== undefined) {
-      const toolName = stringValue(update.title) ?? stringValue(update.kind)
+    const sessionUpdate = stringValue(update.sessionUpdate)
+    if ((sessionUpdate === 'tool_call' || sessionUpdate === 'tool_call_update') && toolCallId !== undefined) {
+      const fields = toolCallFields(update)
+      const prior = session.toolCalls.get(toolCallId)
+      const merged = prior === undefined ? fields : mergeToolCallUpdate(prior, fields)
+      session.toolCalls.delete(toolCallId)
+      session.toolCalls.set(toolCallId, merged)
+      while (session.toolCalls.size > MAX_TRACKED_TOOL_CALLS) {
+        const oldest = session.toolCalls.keys().next()
+        if (oldest.done === true) break
+        session.toolCalls.delete(oldest.value)
+      }
+      const toolName = stringValue(update.title) ?? stringValue(update.name) ?? stringValue(update.kind)
       if (toolName !== undefined) session.toolNames.set(toolCallId, toolName)
     }
     const toolNameHint = toolCallId === undefined ? undefined : session.toolNames.get(toolCallId)
@@ -728,7 +785,14 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       return
     }
     const options = acpPermissionOptions(record?.options)
-    const toolCall = objectValue(record?.toolCall)
+    const partialToolCall = objectValue(record?.toolCall)
+    const toolCallId = stringValue(partialToolCall?.toolCallId)
+    const priorToolCall = toolCallId === undefined ? undefined : session.toolCalls.get(toolCallId)
+    const toolCall = partialToolCall === undefined
+      ? priorToolCall
+      : priorToolCall === undefined
+        ? partialToolCall
+        : mergeToolCallUpdate(priorToolCall, partialToolCall)
     const interactionId = String(id)
     this.pendingInteractions.set(interactionId, { sessionId, requestId: id, options })
     const event = this.profile.permission?.buildEvent({

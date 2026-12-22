@@ -2,6 +2,7 @@
 
 import {
   buildGenericAcpPermissionEvent,
+  objectValue,
   stringValue,
   type AcpHarnessProfile,
   type AcpPermissionEventInput,
@@ -17,13 +18,19 @@ function buildQwenPermissionEvent(input: AcpPermissionEventInput): AgentEvent {
   if (input.options.length === 0) {
     return buildGenericAcpPermissionEvent(input, 'Qwen')
   }
+  const toolMeta = objectValue(input.toolCall?._meta)
+  const requestMeta = objectValue(input.params._meta)
+  const meta = toolMeta === undefined && requestMeta === undefined
+    ? undefined
+    : { ...(toolMeta ?? {}), ...(requestMeta ?? {}) }
   const rawToolCall: QwenRawToolCall = {
     ...(stringValue(input.toolCall?.title) === undefined ? {} : { title: stringValue(input.toolCall?.title)! }),
     ...(stringValue(input.toolCall?.kind) === undefined ? {} : { kind: stringValue(input.toolCall?.kind)! }),
     ...(stringValue(input.toolCall?.name) === undefined ? {} : { name: stringValue(input.toolCall?.name)! }),
-    ...(input.toolCall?._meta === undefined ? {} : { _meta: input.toolCall._meta }),
+    ...(meta === undefined ? {} : { _meta: meta }),
     ...(input.toolCall?.rawInput === undefined ? {} : { rawInput: input.toolCall.rawInput }),
     ...(input.toolCall?.input === undefined ? {} : { input: input.toolCall.input }),
+    ...(input.toolCall?.content === undefined ? {} : { content: input.toolCall.content }),
   }
   const action = inferQwenPermissionAction(rawToolCall)
   return {

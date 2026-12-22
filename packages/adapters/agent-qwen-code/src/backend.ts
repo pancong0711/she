@@ -548,13 +548,19 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       const options = permissionOptions(envelope.data)
       session.pendingPermission = { requestId, options }
       const toolCall = objectValue(envelope.data.toolCall)
+      const toolMeta = objectValue(toolCall?._meta)
+      const requestMeta = objectValue(envelope.data._meta)
+      const meta = toolMeta === undefined && requestMeta === undefined
+        ? undefined
+        : { ...(toolMeta ?? {}), ...(requestMeta ?? {}) }
       const rawToolCall: QwenRawToolCall = {
         ...(stringValue(toolCall?.title) === undefined ? {} : { title: stringValue(toolCall?.title)! }),
         ...(stringValue(toolCall?.kind) === undefined ? {} : { kind: stringValue(toolCall?.kind)! }),
         ...(stringValue(toolCall?.name) === undefined ? {} : { name: stringValue(toolCall?.name)! }),
-        ...(toolCall?._meta === undefined ? {} : { _meta: toolCall._meta }),
+        ...(meta === undefined ? {} : { _meta: meta }),
         ...(toolCall?.rawInput === undefined ? {} : { rawInput: toolCall.rawInput }),
         ...(toolCall?.input === undefined ? {} : { input: toolCall.input }),
+        ...(toolCall?.content === undefined ? {} : { content: toolCall.content }),
       }
       const action = inferQwenPermissionAction(rawToolCall)
       const normalizedOptions = normalizeQwenPermissionOptions(options)

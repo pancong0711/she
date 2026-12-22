@@ -195,7 +195,10 @@ export class PermissionPolicy {
     const tool = action.toolName.toLowerCase()
     const roots = input.workspaceRoots ?? []
 
-    if (DENIED_TOOLS.has(tool)) {
+    // Shell actions may carry the command (or its display title) as toolName
+    // when the harness does not expose a stable tool name. Do not confuse a
+    // shell command such as `task` with a denied non-shell tool.
+    if (action.kind !== 'shell' && DENIED_TOOLS.has(tool)) {
       return {
         decision: 'deny',
         risk: 'high',

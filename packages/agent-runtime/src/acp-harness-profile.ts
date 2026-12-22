@@ -90,6 +90,12 @@ const GENERIC_SHELL_TITLES = new Set([
   'request_permissions',
 ])
 
+const COMMAND_CONTENT_IGNORE = [
+  /^working directory\b/i,
+  /^requesting approval to\b/i,
+  /^plan saved to:/i,
+]
+
 function parseMcpToolName(value: string | undefined): { readonly server?: string; readonly tool?: string } {
   if (value === undefined) return {}
   const match = /^mcp__(.+?)(?:__|\.)(.+)$/.exec(value)
@@ -97,15 +103,70 @@ function parseMcpToolName(value: string | undefined): { readonly server?: string
   return { server: match[1], tool: match[2] }
 }
 
+function mergeMetadata(
+  ...values: readonly (Readonly<Record<string, unknown>> | undefined)[]
+): Readonly<Record<string, unknown>> | undefined {
+  let merged: Record<string, unknown> | undefined
+  for (const value of values) {
+    if (value === undefined) continue
+    merged ??= {}
+    for (const [key, item] of Object.entries(value)) {
+      if (item !== undefined && item !== null) merged[key] = item
+    }
+  }
+  return merged
+}
+
+/** Flatten ACP `ToolCallContent` text blocks without interpreting diffs/terminals. */
+function toolCallContentTexts(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return []
+  const texts: string[] = []
+  for (const item of value) {
+    const record = objectValue(item)
+    if (record === undefined) continue
+    if (record.type === 'content') {
+      const content = objectValue(record.content)
+      if (content?.type !== 'text') continue
+      const text = stringValue(content.text)
+      if (text !== undefined) texts.push(text)
+      continue
+    }
+    if (record.type === 'text') {
+      const text = stringValue(record.text)
+      if (text !== undefined) texts.push(text)
+    }
+  }
+  return texts
+}
+
+/**
+ * Kimi (and some ACP harnesses) put the command only in the permission
+ * request's display `content` instead of `rawInput`. Recover it only for a
+ * shell action and ignore UI boilerplate blocks so the policy can still
+ * evaluate the real command instead of falling into an unavailable-command
+ * high-risk request.
+ */
+function commandFromToolCallContent(toolCall: Readonly<Record<string, unknown>> | undefined): string | undefined {
+  for (const text of toolCallContentTexts(toolCall?.content)) {
+    if (COMMAND_CONTENT_IGNORE.some(pattern => pattern.test(text))) continue
+    return text
+  }
+  return undefined
+}
+
 function permissionActionKind(
   toolName: string,
   toolKind: string | undefined,
   command: string | undefined,
   mcpServer: string | undefined,
+  mcpHint: boolean,
 ): AgentPermissionActionKind {
-  const value = `${toolKind ?? ''} ${toolName}`.toLowerCase()
-  if (mcpServer !== undefined || /(?:mcp__|\bmcp\b|mcp-tool)/.test(value)) return 'mcp-tool'
+  // Explicit MCP identity is authoritative. Do not let a shell command's
+  // human-readable title containing the word "mcp" override its shell kind.
+  if (mcpServer !== undefined || mcpHint) return 'mcp-tool'
   if (command !== undefined && command.trim() !== '') return 'shell'
+  const value = `${toolKind ?? ''} ${toolName}`.toLowerCase()
+  if (/(?:mcp__|\bmcp\b|mcp-tool)/.test(value)) return 'mcp-tool'
   if (/(bash|powershell|shell|execute|terminal|command)/.test(value)) return 'shell'
   if (/(fetch|web|http|network|url)/.test(value)) return 'network'
   if (/(write|edit|patch|create|save|delete|move|rename|notebook)/.test(value)) return 'file-write'
@@ -125,11 +186,16 @@ function permissionActionKind(
  */
 export function inferGenericAcpPermissionAction(
   toolCall: Readonly<Record<string, unknown>> | undefined,
+  requestMeta?: Readonly<Record<string, unknown>> | undefined,
 ): AgentPermissionAction {
-  const meta = objectValue(toolCall?._meta)
+  // ACP places request-level metadata (for example Codex's
+  // `is_mcp_tool_approval`) on RequestPermissionRequest._meta, while some
+  // harnesses put it on toolCall._meta. Merge both before classification.
+  const meta = mergeMetadata(objectValue(toolCall?._meta), requestMeta)
   const metaToolName = firstText(meta, ['toolName', 'tool_name'])
   const metaServer = firstText(meta, ['serverName', 'server_name', 'mcpServer'])
   const metaMcpApproval = meta?.is_mcp_tool_approval === true
+  const metaMcpHint = metaMcpApproval || meta?.is_mcp_tool_call === true
   const explicitName = firstText(toolCall, ['name']) ?? metaToolName
   const toolName = explicitName
     ?? firstText(toolCall, ['title'])
@@ -146,16 +212,18 @@ export function inferGenericAcpPermissionAction(
   const mcpServer = parsedMcp.server ?? metaServer ?? (metaMcpApproval ? rawServer : undefined)
   const mcpTool = parsedMcp.tool
     ?? firstText(meta, ['mcpTool', 'tool_name'])
-    ?? (metaMcpApproval ? firstText(rawInput, ['mcpTool', 'toolName']) : undefined)
+    ?? (metaMcpApproval ? firstText(rawInput, ['mcpTool', 'toolName', 'tool']) : undefined)
   const title = stringValue(toolCall?.title)
   let command = firstText(rawInput, ['command', 'cmd', 'shell', 'script'])
   const path = firstText(rawInput, ['path', 'file_path', 'filePath', 'target', 'file', 'notebook_path', 'planFilePath'])
   const host = firstText(rawInput, ['host', 'url', 'endpoint', 'uri'])
-  let kind = permissionActionKind(toolName, toolKind, command, mcpServer)
+  const kind = permissionActionKind(toolName, toolKind, command, mcpServer, metaMcpHint)
+  if (kind === 'shell' && command === undefined) {
+    command = commandFromToolCallContent(toolCall)
+  }
   if (kind === 'shell' && command === undefined && title !== undefined
     && !GENERIC_SHELL_TITLES.has(title.toLowerCase())) {
     command = title
-    kind = 'shell'
   }
   const detail = title !== undefined && title !== toolName ? title : undefined
   return {
@@ -217,7 +285,7 @@ export function buildGenericAcpPermissionEvent(
   input: AcpPermissionEventInput,
   label: string,
 ): AgentEvent {
-  const action = inferGenericAcpPermissionAction(input.toolCall)
+  const action = inferGenericAcpPermissionAction(input.toolCall, objectValue(input.params._meta))
   const options = normalizeGenericAcpPermissionOptions(input.options)
   if (options.length === 0) {
     // Without an upstream option there is no safe permission decision to

@@ -11,6 +11,9 @@ export interface FakeAcpProcessOptions {
   readonly permissionRequestId?: number
   readonly permissionToolCall?: Readonly<Record<string, unknown>>
   readonly permissionOptions?: readonly Readonly<Record<string, unknown>>[]
+  readonly permissionRequestMeta?: Readonly<Record<string, unknown>>
+  /** Extra fields for the tool_call update emitted before a permission request. */
+  readonly toolCallUpdate?: Readonly<Record<string, unknown>>
   readonly configOptions?: readonly unknown[]
 }
 
@@ -149,7 +152,17 @@ export class FakeAcpProcess extends EventEmitter implements AcpProcess {
       this.maxConcurrentPrompts = Math.max(this.maxConcurrentPrompts, this.activePrompts.size)
       this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello ' } } } })
       this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } } } })
-      this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool-1', title: 'Read', status: 'in_progress' } } })
+      this.send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            ...(this.options.toolCallUpdate ?? { toolCallId: 'tool-1', title: 'Read', status: 'in_progress' }),
+          },
+        },
+      })
       if (this.options.withPermission === true) {
         const requestId = this.options.permissionRequestId ?? 77
         this.permissionPromptId = message.id
@@ -161,6 +174,7 @@ export class FakeAcpProcess extends EventEmitter implements AcpProcess {
           params: {
             sessionId,
             toolCall: this.options.permissionToolCall ?? { toolCallId: 'tool-1', title: 'Bash', kind: 'execute' },
+            ...(this.options.permissionRequestMeta === undefined ? {} : { _meta: this.options.permissionRequestMeta }),
             options: this.options.permissionOptions ?? [
               { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
               { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },

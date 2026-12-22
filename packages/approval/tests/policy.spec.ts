@@ -77,6 +77,26 @@ describe('PermissionPolicy', () => {
     })
   })
 
+  it('does not treat a shell command named like a denied non-shell tool as that tool', () => {
+    const policy = new PermissionPolicy()
+    expect(policy.evaluate({
+      action: { kind: 'shell', toolName: 'task', command: 'some-custom-command --flag' },
+      workspaceRoots: ['/workspace'],
+    })).toMatchObject({
+      decision: 'ask',
+      risk: 'medium',
+      ruleId: 'permission.ask.shell-unknown',
+    })
+    expect(policy.evaluate({
+      action: { kind: 'unknown', toolName: 'task' },
+      workspaceRoots: ['/workspace'],
+    })).toMatchObject({
+      decision: 'deny',
+      risk: 'high',
+      ruleId: 'permission.deny.tool',
+    })
+  })
+
   it('auto-allows trusted she_team MCP tools and keeps external MCP approval-gated', () => {
     const policy = new PermissionPolicy()
     expect(policy.evaluate({

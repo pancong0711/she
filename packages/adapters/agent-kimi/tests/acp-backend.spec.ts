@@ -40,7 +40,12 @@ class FakeKimiAcpProcess extends EventEmitter {
   killed = false
   private activePrompt: { readonly id: unknown; readonly sessionId: string; finished: boolean } | undefined
 
-  constructor(private readonly options: { readonly withPermission?: boolean; readonly holdPrompt?: boolean } = {}) {
+  constructor(private readonly options: {
+    readonly withPermission?: boolean
+    readonly holdPrompt?: boolean
+    readonly permissionToolCall?: Readonly<Record<string, unknown>>
+    readonly toolCallUpdate?: Readonly<Record<string, unknown>>
+  } = {}) {
     super()
     let buffer = ''
     this.stdin.on('data', chunk => {
@@ -108,7 +113,17 @@ class FakeKimiAcpProcess extends EventEmitter {
       this.activePrompt = { id: message.id, sessionId, finished: false }
       this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello ' } } } })
       this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } } } })
-      this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool-1', title: 'Bash', status: 'in_progress' } } })
+      this.send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            ...(this.options.toolCallUpdate ?? { toolCallId: 'tool-1', title: 'Bash', status: 'in_progress' }),
+          },
+        },
+      })
       if (this.options.withPermission === true) {
         this.send({
           jsonrpc: '2.0',
@@ -116,7 +131,7 @@ class FakeKimiAcpProcess extends EventEmitter {
           method: 'session/request_permission',
           params: {
             sessionId,
-            toolCall: { toolCallId: 'tool-1', title: 'Bash', kind: 'execute' },
+            toolCall: this.options.permissionToolCall ?? { toolCallId: 'tool-1', title: 'Bash', kind: 'execute' },
             options: [
               { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
               { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
@@ -299,6 +314,41 @@ describe('Kimi Code ACP runtime backend', () => {
     } finally {
       await second.close()
     }
+  })
+
+  it('normalizes a Kimi Bash approval from its display content without rawInput', async () => {
+    const child = new FakeKimiAcpProcess({
+      withPermission: true,
+      toolCallUpdate: { toolCallId: 'tool-1', title: 'Bash', kind: 'execute', status: 'in_progress' },
+      permissionToolCall: {
+        toolCallId: 'tool-1',
+        title: 'Bash',
+        content: [
+          { type: 'content', content: { type: 'text', text: 'some-custom-command --flag' } },
+          { type: 'content', content: { type: 'text', text: 'Working directory\n/workspace' } },
+          { type: 'content', content: { type: 'text', text: 'Requesting approval to Run Bash' } },
+        ],
+      },
+    })
+    const backend = new KimiAcpBackend({ spawnImpl: spawnFake(child) })
+    await backend.health()
+    await backend.createSession({ sessionKey: 'topic-kimi-bash', workspace: { key: 'workspace', path: '/workspace' } })
+    let permission: AgentEvent | undefined
+    for await (const event of backend.prompt('kimi-session-1', { promptId: 'p-kimi-bash', text: 'run' }, {
+      signal: new AbortController().signal,
+      requestTool: async () => undefined,
+    })) {
+      if (event.kind !== 'permission-request') continue
+      permission = event
+      await backend.replyInteraction('kimi-session-1', event.requestId, { optionId: 'allow-once' })
+    }
+    expect(permission).toMatchObject({
+      kind: 'permission-request',
+      requestId: '77',
+      toolName: 'Bash',
+      action: { kind: 'shell', toolName: 'Bash', command: 'some-custom-command --flag' },
+    })
+    await backend.close()
   })
 
   it('cancels an active ACP prompt and reports a cancelled terminal event', async () => {

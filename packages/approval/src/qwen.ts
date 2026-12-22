@@ -17,6 +17,7 @@ export interface QwenRawToolCall {
   readonly name?: string
   readonly rawInput?: unknown
   readonly input?: unknown
+  readonly content?: unknown
   /** Harness-generated ACP metadata; never treated as model input. */
   readonly _meta?: unknown
 }
@@ -25,6 +26,8 @@ export interface QwenPermissionRequestInput {
   readonly requestId: string
   readonly toolCall?: QwenRawToolCall
   readonly options?: readonly QwenRawPermissionOption[]
+  /** ACP request-level metadata, when supplied separately from toolCall._meta. */
+  readonly _meta?: unknown
 }
 
 export interface QwenPermissionNormalizeOptions {
@@ -80,15 +83,78 @@ function firstString(record: Record<string, unknown> | undefined, keys: readonly
   return undefined
 }
 
+const GENERIC_SHELL_TITLES = new Set([
+  'bash',
+  'shell',
+  'terminal',
+  'execute',
+  'run command',
+  'execute command',
+  'run shell command',
+])
+
+const COMMAND_CONTENT_IGNORE = [
+  /^working directory\b/i,
+  /^requesting approval to\b/i,
+  /^plan saved to:/i,
+]
+
+function mergeMetadata(
+  ...values: readonly (Readonly<Record<string, unknown>> | undefined)[]
+): Readonly<Record<string, unknown>> | undefined {
+  let merged: Record<string, unknown> | undefined
+  for (const value of values) {
+    if (value === undefined) continue
+    merged ??= {}
+    for (const [key, item] of Object.entries(value)) {
+      if (item !== undefined && item !== null) merged[key] = item
+    }
+  }
+  return merged
+}
+
+function toolCallContentTexts(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return []
+  const texts: string[] = []
+  for (const item of value) {
+    const record = objectValue(item)
+    if (record === undefined) continue
+    if (record.type === 'content') {
+      const content = objectValue(record.content)
+      if (content?.type !== 'text') continue
+      const text = stringValue(content.text)
+      if (text !== undefined) texts.push(text)
+      continue
+    }
+    if (record.type === 'text') {
+      const text = stringValue(record.text)
+      if (text !== undefined) texts.push(text)
+    }
+  }
+  return texts
+}
+
+function commandFromContent(value: unknown): string | undefined {
+  for (const text of toolCallContentTexts(value)) {
+    if (COMMAND_CONTENT_IGNORE.some(pattern => pattern.test(text))) continue
+    return text
+  }
+  return undefined
+}
+
 function actionKind(
   toolName: string,
   rawKind: string | undefined,
   command: string | undefined,
   mcpServer: string | undefined,
+  mcpHint: boolean,
 ): PermissionActionKind {
-  const value = `${rawKind ?? ''} ${toolName}`.toLowerCase()
-  if (mcpServer !== undefined || /(?:mcp__|\bmcp\b|mcp-tool|team_)/.test(value)) return 'mcp-tool'
+  // Explicit MCP identity wins, but a shell command's display title containing
+  // "mcp"/"team_" must not suppress shell classification and policy checks.
+  if (mcpServer !== undefined || mcpHint) return 'mcp-tool'
   if (command !== undefined && command.trim() !== '') return 'shell'
+  const value = `${rawKind ?? ''} ${toolName}`.toLowerCase()
+  if (/(?:mcp__|\bmcp\b|mcp-tool|team_)/.test(value)) return 'mcp-tool'
   if (/(bash|shell|execute|terminal|command)/.test(value)) return 'shell'
   if (/(fetch|web|http|network|url)/.test(value)) return 'network'
   if (/(write|edit|patch|create|save)/.test(value)) return 'file-write'
@@ -103,15 +169,20 @@ function parseMcpName(value: string | undefined): { readonly server?: string; re
   return { server: match[1], tool: match[2] }
 }
 
-export function inferQwenPermissionAction(toolCall: QwenRawToolCall | undefined): PermissionAction {
+export function inferQwenPermissionAction(
+  toolCall: QwenRawToolCall | undefined,
+  requestMeta?: Readonly<Record<string, unknown>> | undefined,
+): PermissionAction {
   const raw = objectValue(toolCall?.rawInput) ?? objectValue(toolCall?.input)
-  const meta = objectValue(toolCall?._meta)
+  const meta = mergeMetadata(objectValue(toolCall?._meta), requestMeta)
   const metaToolName = firstString(meta, ['toolName', 'tool_name'])
   const metaServer = firstString(meta, ['serverName', 'server_name', 'mcpServer'])
   const metaMcpApproval = meta?.is_mcp_tool_approval === true
-  const rawName = firstString(raw, ['name', 'toolName'])
+  const metaMcpHint = metaMcpApproval || meta?.is_mcp_tool_call === true
   const explicitName = toolCall?.name ?? metaToolName
-  const toolName = explicitName ?? rawName ?? toolCall?.title ?? toolCall?.kind ?? 'tool'
+  // rawInput is model-controlled. Do not take a programmatic tool name from it;
+  // only harness-provided toolCall.name and _meta may identify the tool.
+  const toolName = explicitName ?? toolCall?.title ?? toolCall?.kind ?? 'tool'
   const parsed = parseMcpName(explicitName)
   // rawInput is model-controlled. Trust a server identity from it only when
   // the harness explicitly marks the request as a host-generated MCP approval.
@@ -122,12 +193,15 @@ export function inferQwenPermissionAction(toolCall: QwenRawToolCall | undefined)
   const host = firstString(raw, ['host', 'url', 'endpoint'])
   const mcpTool = parsed.tool
     ?? firstString(meta, ['mcpTool', 'tool_name'])
-    ?? (metaMcpApproval ? firstString(raw, ['mcpTool', 'toolName']) : undefined)
-  const kind = actionKind(toolName, toolCall?.kind, command, mcpServer)
+    ?? (metaMcpApproval ? firstString(raw, ['mcpTool', 'toolName', 'tool']) : undefined)
+  const kind = actionKind(toolName, toolCall?.kind, command, mcpServer, metaMcpHint)
   let resolvedCommand = command
+  if (kind === 'shell' && resolvedCommand === undefined) {
+    resolvedCommand = commandFromContent(toolCall?.content)
+  }
   const title = toolCall?.title?.trim()
   if (kind === 'shell' && resolvedCommand === undefined && title !== undefined
-    && !['bash', 'shell', 'terminal', 'execute', 'run command', 'execute command', 'run shell command'].includes(title.toLowerCase())) {
+    && !GENERIC_SHELL_TITLES.has(title.toLowerCase())) {
     resolvedCommand = title
   }
   return {
@@ -200,7 +274,7 @@ export function normalizeQwenPermissionRequest(
   if (options.agentId.trim() === '') throw new ApprovalError('invalid_request', 'agentId must not be empty')
   if (options.agentSessionId.trim() === '') throw new ApprovalError('invalid_request', 'agentSessionId must not be empty')
 
-  const action = inferQwenPermissionAction(input.toolCall)
+  const action = inferQwenPermissionAction(input.toolCall, objectValue(input._meta))
   const policy = options.policy ?? new PermissionPolicy()
   const evaluation = policy.evaluate({
     action,
