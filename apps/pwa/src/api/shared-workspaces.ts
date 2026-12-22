@@ -60,10 +60,6 @@ export async function uploadSharedWorkspaceFile(
   relativePath: string,
   file: File,
 ): Promise<SharedWorkspaceFileView> {
-  const headers = {
-    ...localActionHeaders(),
-    'content-type': file.type === '' ? 'application/octet-stream' : file.type,
-  }
   invalidateQueries()
   let response: Response
   try {
@@ -71,7 +67,10 @@ export async function uploadSharedWorkspaceFile(
       `${apiBase()}/v1/shared-workspaces/${encodeURIComponent(resourceId)}/files?relativePath=${encodeURIComponent(relativePath)}`,
       {
         method: 'POST',
-        headers,
+        headers: {
+          ...localActionHeaders(),
+          'content-type': file.type === '' ? 'application/octet-stream' : file.type,
+        },
         body: file,
         cache: 'no-store',
       },

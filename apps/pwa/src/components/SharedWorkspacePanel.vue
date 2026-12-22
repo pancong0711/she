@@ -24,6 +24,7 @@ const message = ref('')
 const newId = ref('')
 const newName = ref('')
 const newOwnerAgentId = ref('')
+const newTtlHours = ref('')
 
 const bindAgent = ref<Record<string, string>>({})
 const bindMode = ref<Record<string, SharedWorkspaceMountMode>>({})
@@ -62,10 +63,16 @@ async function create(): Promise<void> {
   error.value = ''
   message.value = ''
   try {
+    const ttlHours = newTtlHours.value.trim() === '' ? 0 : Number(newTtlHours.value)
+    if (!Number.isFinite(ttlHours) || ttlHours < 0) {
+      error.value = 'TTL 必须是大于等于 0 的小时数。'
+      return
+    }
     const created = await createSharedWorkspace({
       ...(newId.value.trim() === '' ? {} : { id: newId.value.trim() }),
       ...(newName.value.trim() === '' ? {} : { name: newName.value.trim() }),
       ...(newOwnerAgentId.value === '' ? {} : { ownerAgentId: newOwnerAgentId.value }),
+      ...(ttlHours > 0 ? { expiresAt: Date.now() + Math.round(ttlHours * 3_600_000) } : {}),
     })
     message.value = `共享工作区 ${created.id} 已创建，挂载路径 ${created.mountPath}。`
     newId.value = ''
@@ -86,6 +93,11 @@ function availableAgents(workspace: SharedWorkspaceView): readonly AgentInstance
 function agentName(agentId: string): string {
   const agent = agents.value.find(item => item.id === agentId)
   return agent === undefined ? agentId : `${agent.displayName} · ${agentId}`
+}
+
+function expiryText(workspace: SharedWorkspaceView): string {
+  if (workspace.expiresAt === undefined) return '不过期'
+  return `到期 ${new Date(workspace.expiresAt).toLocaleString()}`
 }
 
 function selectedAgent(workspace: SharedWorkspaceView): string {
@@ -264,6 +276,7 @@ onMounted(refresh)
           </option>
         </select>
       </label>
+      <label>TTL 小时（可选，0 或留空=不过期）<input v-model="newTtlHours" type="number" min="0" step="1" placeholder="例如：24" /></label>
       <button class="primary" :disabled="busy !== ''" @click="create">创建共享区</button>
     </div>
     <p class="muted small-note">
@@ -281,7 +294,7 @@ onMounted(refresh)
             <strong>{{ workspace.name }}</strong>
             <small>{{ workspace.id }} · {{ workspace.mountPath }}</small>
           </div>
-          <span class="pill">{{ workspace.bindings.length }} mounted</span>
+          <span class="pill">{{ workspace.bindings.length }} mounted · {{ expiryText(workspace) }}</span>
         </div>
         <p class="muted small-note">
           owner: <strong>{{ workspace.ownerAgentId === undefined ? '未指定（单 writer 由 broker 保证）' : agentName(workspace.ownerAgentId) }}</strong>
