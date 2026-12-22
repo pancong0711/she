@@ -943,4 +943,46 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON tasks(parent_task_id, status);
     `,
   },
+  {
+    version: 29,
+    name: 'communication wake reply and batching semantics',
+    sql: `
+      ALTER TABLE communication_messages ADD COLUMN wake INTEGER;
+      ALTER TABLE communication_messages ADD COLUMN reply_expected INTEGER;
+      ALTER TABLE communication_messages ADD COLUMN batchable INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_communication_thread
+        ON communication_messages(thread_id, created_at);
+    `,
+  },
+  {
+    version: 30,
+    name: 'durable task waiting registrations',
+    sql: `
+      CREATE TABLE IF NOT EXISTS task_waits (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        agent_session_id TEXT,
+        kind TEXT NOT NULL,
+        ref_id TEXT NOT NULL,
+        thread_id TEXT,
+        reason TEXT,
+        session_occupied INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        resume_text TEXT,
+        created_at INTEGER NOT NULL,
+        deadline_at INTEGER,
+        resolved_at INTEGER,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_waits_active_ref
+        ON task_waits(kind, ref_id, status);
+      CREATE INDEX IF NOT EXISTS idx_task_waits_task_status
+        ON task_waits(task_id, status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_task_waits_agent_status
+        ON task_waits(agent_id, status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_task_waits_deadline
+        ON task_waits(status, deadline_at);
+    `,
+  },
 ]

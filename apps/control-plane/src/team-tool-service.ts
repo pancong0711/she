@@ -15,6 +15,7 @@ import type {
   TeamLeadPermission,
 } from '@she/core'
 import { TopicManagementError, approvalRecordToView } from '@she/control'
+import { communicationReplyExpected, communicationUnread, communicationWake } from '@she/core'
 import type { ApprovalDecisionAuthorizer, ApprovalGrantRepository, ApprovalService, ApprovalPrincipal } from '@she/approval'
 import { isAgentCoordinatorCapable } from '@she/protocol'
 import type {
@@ -161,6 +162,12 @@ function optionalText(value: unknown, field: string): string | undefined {
   return value.trim() || undefined
 }
 
+function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'boolean') throw new TopicManagementError('invalid_request', `${field} must be a boolean`)
+  return value
+}
+
 function record(value: unknown, field: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TopicManagementError('invalid_request', `${field} must be an object`)
@@ -280,6 +287,10 @@ export class TeamToolService {
       ...(optionalText(raw.replyToMessageId, 'replyToMessageId') === undefined
         ? {}
         : { replyToMessageId: optionalText(raw.replyToMessageId, 'replyToMessageId') as string }),
+      ...(optionalBoolean(raw.wake, 'wake') === undefined ? {} : { wake: optionalBoolean(raw.wake, 'wake') as boolean }),
+      ...(optionalBoolean(raw.replyExpected, 'replyExpected') === undefined
+        ? {}
+        : { replyExpected: optionalBoolean(raw.replyExpected, 'replyExpected') as boolean }),
     }
   }
 
@@ -326,6 +337,10 @@ export class TeamToolService {
       files,
       ...(kind === undefined ? {} : { kind }),
       ...(note === undefined ? {} : { note }),
+      ...(optionalBoolean(raw.wake, 'wake') === undefined ? {} : { wake: optionalBoolean(raw.wake, 'wake') as boolean }),
+      ...(optionalBoolean(raw.replyExpected, 'replyExpected') === undefined
+        ? {}
+        : { replyExpected: optionalBoolean(raw.replyExpected, 'replyExpected') as boolean }),
     }
   }
 
@@ -371,6 +386,10 @@ export class TeamToolService {
       messageId: text(raw.messageId, 'messageId'),
       text: body,
       ...(kind === undefined ? {} : { kind }),
+      ...(optionalBoolean(raw.wake, 'wake') === undefined ? {} : { wake: optionalBoolean(raw.wake, 'wake') as boolean }),
+      ...(optionalBoolean(raw.replyExpected, 'replyExpected') === undefined
+        ? {}
+        : { replyExpected: optionalBoolean(raw.replyExpected, 'replyExpected') as boolean }),
     }
   }
 
@@ -384,11 +403,14 @@ export class TeamToolService {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50) {
       throw new TopicManagementError('invalid_request', 'limit must be between 1 and 50')
     }
+    const unreadOnly = optionalBoolean(raw.unreadOnly, 'unreadOnly')
     return {
       teamId: text(raw.teamId, 'teamId'),
       ...(direction === undefined ? {} : { direction }),
       ...(optionalText(raw.state, 'state') === undefined ? {} : { state: optionalText(raw.state, 'state') as string }),
       ...(optionalText(raw.threadId, 'threadId') === undefined ? {} : { threadId: optionalText(raw.threadId, 'threadId') as string }),
+      ...(optionalText(raw.after, 'after') === undefined ? {} : { after: optionalText(raw.after, 'after') as string }),
+      ...(unreadOnly === undefined ? {} : { unreadOnly }),
       limit,
     }
   }
@@ -587,6 +609,23 @@ export class TeamToolService {
       const agent = await this.deps.getAgent(member.agentId)
       if (agent === undefined) continue
       const sessions = await this.deps.sessions.listByAgent(member.agentId)
+      const activeSessions = sessions.filter(session => session.state !== 'closed')
+      const hasTeamTopicSession = membership.group.topicId === undefined
+        ? false
+        : activeSessions.some(session => session.topicId === membership.group.topicId)
+      const agentTasks = this.deps.tasks === undefined
+        ? []
+        : this.deps.tasks.listByAgent !== undefined
+          ? await this.deps.tasks.listByAgent(member.agentId, { limit: 200 })
+          : (await this.deps.tasks.listAll()).filter(task => task.agentId === member.agentId)
+      const hasActiveTask = agentTasks.some(task =>
+        task.status === 'dispatching'
+        || task.status === 'submitted'
+        || task.status === 'running'
+        || task.status === 'waiting_reply'
+        || task.status === 'waiting_approval'
+        || task.status === 'waiting_resource'
+        || task.status === 'waiting_job')
       const alias = aliases.get(agent.id)
       members.push({
         agentId: agent.id,
@@ -595,7 +634,9 @@ export class TeamToolService {
         role: coordinator === agent.id && isAgentCoordinatorCapable(agent) ? 'secretary' : 'worker',
         enabled: agent.enabled,
         online: agent.enabled && agent.health !== 'unhealthy',
-        hasActiveSession: sessions.some(session => session.state !== 'closed'),
+        hasActiveSession: activeSessions.length > 0,
+        hasTeamTopicSession,
+        busy: activeSessions.some(session => session.state === 'busy') || hasActiveTask,
       })
     }
     return { teamId, members }
@@ -622,8 +663,11 @@ export class TeamToolService {
         kind: input.kind,
         text: input.text,
         ...(membership.group.topicId === undefined ? {} : { topicId: membership.group.topicId }),
+        ...(actor.taskId === undefined ? {} : { taskId: actor.taskId }),
         ...(input.replyToMessageId === undefined ? {} : { replyToMessageId: input.replyToMessageId }),
-      }, { allowAllSkipped: true, deferNoSession: true })
+        ...(input.wake === undefined ? {} : { wake: input.wake }),
+        ...(input.replyExpected === undefined ? {} : { replyExpected: input.replyExpected }),
+      }, { allowAllSkipped: true })
       messages.push(...result.messages)
       skipped.push(...result.skipped)
     }
@@ -660,6 +704,13 @@ export class TeamToolService {
     const messages: CommunicationMessageView[] = []
     const skipped: TeamToolSkippedRecipientView[] = []
     for (const target of targets) {
+      if (!(await this.hasTeamSessionForTarget(membership, target.id))) {
+        skipped.push({
+          agentId: target.id,
+          reason: 'no_active_team_session: use team_delegate_task to activate the Worker before sending files',
+        })
+        continue
+      }
       if (target.sandboxName === undefined || target.sandboxName === '') {
         skipped.push({ agentId: target.id, reason: 'recipient has no sandbox inbox' })
         continue
@@ -717,12 +768,18 @@ export class TeamToolService {
         kind,
         text: lines.join('\n'),
         ...(membership.group.topicId === undefined ? {} : { topicId: membership.group.topicId }),
-      }, { allowAllSkipped: true, deferNoSession: true })
+        ...(actor.taskId === undefined ? {} : { taskId: actor.taskId }),
+        wake: input.wake ?? true,
+        replyExpected: input.replyExpected ?? false,
+      }, { allowAllSkipped: true })
       messages.push(...result.messages)
       skipped.push(...result.skipped)
     }
     if (transfers.length === 0 && skipped.length > 0) {
-      throw new TopicManagementError('conflict', `no eligible recipient has a sandbox inbox: ${skipped.map(item => item.agentId).join(', ')}`)
+      throw new TopicManagementError(
+        'conflict',
+        `no eligible recipient: ${skipped.map(item => `${item.agentId} (${item.reason})`).join('; ')}`,
+      )
     }
     return { transfers, messages, skipped }
   }
@@ -787,36 +844,76 @@ export class TeamToolService {
       kind,
       text: input.text,
       replyToMessageId: parent.id,
+      ...(input.wake === undefined ? {} : { wake: input.wake }),
+      ...(input.replyExpected === undefined ? {} : { replyExpected: input.replyExpected }),
     })
   }
 
   async listMessages(actor: TeamToolActorContext, input: TeamToolListMessagesInput): Promise<TeamToolListMessagesResult> {
     await this.membership(actor, input.teamId)
+    const limit = input.limit ?? 20
     const rows = await this.deps.communications.list({ recipientGroupId: input.teamId, limit: 500 })
-    const messages = rows
-      .filter(message => message.sender.agentId === actor.agentId || message.recipient.agentId === actor.agentId)
+    const actorId = actor.agentId
+    const visible = rows
+      .filter(message => message.sender.agentId === actorId || message.recipient.agentId === actorId)
       .filter(message => input.direction === undefined || input.direction === 'all'
-        || (input.direction === 'inbox' ? message.recipient.agentId === actor.agentId : message.sender.agentId === actor.agentId))
+        || (input.direction === 'inbox' ? message.recipient.agentId === actorId : message.sender.agentId === actorId))
       .filter(message => input.state === undefined || message.state === input.state)
       .filter(message => input.threadId === undefined || message.correlation.threadId === input.threadId)
-      .sort((left, right) => right.createdAt - left.createdAt)
-      .slice(0, input.limit ?? 20)
-      .map(message => ({
-        id: message.id,
+    const unreadCount = visible.filter(message => communicationUnread(message)).length
+    if (input.after !== undefined) {
+      const anchorIndex = visible.findIndex(message => message.id === input.after)
+      if (anchorIndex === -1) {
+        throw new TopicManagementError('not_found', `after cursor message not found in this Team: ${input.after}`)
+      }
+      // Repository rows are newest-first; slice newer messages and return them
+      // oldest-first for deterministic incremental consumption.
+      const newer = visible.slice(0, anchorIndex).reverse()
+      const filtered = input.unreadOnly === true
+        ? newer.filter(message => communicationUnread(message))
+        : newer
+      const page = filtered.slice(0, limit)
+      return {
         teamId: input.teamId,
-        kind: message.kind,
-        state: message.state,
-        priority: message.priority,
-        ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
-        ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
-        ...(message.correlation.threadId === undefined ? {} : { threadId: message.correlation.threadId }),
-        ...(message.correlation.parentMessageId === undefined ? {} : { parentMessageId: message.correlation.parentMessageId }),
-        summary: messageSummary(message),
-        attempt: message.attempt,
-        ...(message.lastError === undefined ? {} : { lastError: message.lastError }),
-        createdAt: message.createdAt,
-      } satisfies TeamToolMessageView))
-    return { teamId: input.teamId, messages }
+        messages: page.map(message => this.messageView(input.teamId, message)),
+        ...(page.length > 0 ? { nextCursor: page[page.length - 1]!.id } : { nextCursor: input.after }),
+        hasMore: filtered.length > page.length,
+        unreadCount,
+      }
+    }
+    const filtered = input.unreadOnly === true
+      ? visible.filter(message => communicationUnread(message))
+      : visible
+    const sortedDescending = [...filtered].sort((left, right) =>
+      right.createdAt - left.createdAt || right.id.localeCompare(left.id))
+    const page = sortedDescending.slice(0, limit)
+    return {
+      teamId: input.teamId,
+      messages: page.map(message => this.messageView(input.teamId, message)),
+      ...(page.length > 0 ? { nextCursor: page[0]!.id } : {}),
+      hasMore: filtered.length > page.length,
+      unreadCount,
+    }
+  }
+
+  private messageView(teamId: string, message: CommunicationMessage): TeamToolMessageView {
+    return {
+      id: message.id,
+      teamId,
+      kind: message.kind,
+      state: message.state,
+      priority: message.priority,
+      ...(message.sender.agentId === undefined ? {} : { senderAgentId: message.sender.agentId }),
+      ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
+      ...(message.correlation.threadId === undefined ? {} : { threadId: message.correlation.threadId }),
+      ...(message.correlation.parentMessageId === undefined ? {} : { parentMessageId: message.correlation.parentMessageId }),
+      summary: messageSummary(message),
+      attempt: message.attempt,
+      ...(message.lastError === undefined ? {} : { lastError: message.lastError }),
+      createdAt: message.createdAt,
+      wake: communicationWake(message),
+      replyExpected: communicationReplyExpected(message),
+    }
   }
 
   async getMessage(actor: TeamToolActorContext, messageId: string): Promise<TeamToolMessageDetailView> {
@@ -948,6 +1045,9 @@ export class TeamToolService {
       groupId: membership.group.id,
       target: { kind: 'agent', agentId: coordinatorAgentId },
       kind: 'user.escalation',
+      wake: true,
+      replyExpected: true,
+      batchable: true,
       text: [
         '[SHE USER ESCALATION]',
         `summary: ${input.summary}`,
@@ -1276,6 +1376,13 @@ export class TeamToolService {
     if (teams.length === 0) throw new TopicManagementError('conflict', 'agent does not belong to an enabled team group')
     if (teams.length > 1) throw new TopicManagementError('invalid_request', 'teamId is required when the agent belongs to multiple teams')
     return teams[0]!.id
+  }
+
+  private async hasTeamSessionForTarget(membership: TeamMembership, agentId: string): Promise<boolean> {
+    const sessions = membership.group.topicId === undefined
+      ? await this.deps.sessions.listByAgent(agentId)
+      : (await this.deps.sessions.listByTopic(membership.group.topicId)).filter(session => session.agentId === agentId)
+    return sessions.some(session => session.state !== 'closed')
   }
 
   private async resolveRecipients(membership: TeamMembership, actorAgentId: string, recipient: TeamToolRecipient): Promise<readonly AgentInstanceView[]> {

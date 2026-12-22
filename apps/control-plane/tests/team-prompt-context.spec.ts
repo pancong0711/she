@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentGroup, AgentGroupMember } from '@she/core'
 import type { AgentInstanceView } from '@she/protocol'
-import { buildTaskFileDeliveryPromptContext, buildTaskTeamPromptContext } from '../src/team-prompt-context.js'
+import { buildMailboxTeamPromptContext, buildTaskFileDeliveryPromptContext, buildTaskTeamPromptContext } from '../src/team-prompt-context.js'
 
 function agent(id: string, capability: 'coordinator' | 'worker' | 'degraded', legacyRole?: AgentInstanceView['agentRole']): AgentInstanceView {
   return {
@@ -153,4 +153,31 @@ describe('task file delivery prompt context', () => {
   it('omits the hint outside a task turn', () => {
     expect(buildTaskFileDeliveryPromptContext({})).toBeUndefined()
   })
+  it('builds a minimal mailbox context without member lists or file handoff instructions', async () => {
+    const agents = new Map([
+      ['coord', agent('coord', 'coordinator', 'secretary')],
+      ['worker', agent('worker', 'worker', 'worker')],
+    ])
+    const group: AgentGroup = {
+      id: 'team-a', schema: 1, name: 'Team A', kind: 'team', scope: { kind: 'owner' },
+      visibility: 'private', capabilities: [], enabled: true, coordinatorAgentId: 'coord',
+      createdBy: 'owner', createdAt: 1, updatedAt: 1,
+    }
+    const context = await buildMailboxTeamPromptContext({ actorAgentId: 'worker' }, {
+      listGroupsForAgent: async () => [group],
+      listMembers: async () => [
+        { groupId: 'team-a', agentId: 'coord', enabled: true, addedBy: 'owner', addedAt: 1 },
+        { groupId: 'team-a', agentId: 'worker', enabled: true, addedBy: 'owner', addedAt: 2 },
+      ],
+      getAgent: async agentId => agents.get(agentId),
+    })
+    expect(context).toContain('[SHE mailbox team context]')
+    expect(context).toContain('Team: Team A (team-a)')
+    expect(context).toContain('current Coordinator: Display coord | coord')
+    expect(context).toContain('task.report')
+    expect(context).not.toContain('Members (Coordinator-only visibility)')
+    expect(context).not.toContain('File handoff')
+    expect(context).not.toContain('/outbox')
+  })
+
 })

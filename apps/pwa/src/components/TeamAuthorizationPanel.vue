@@ -39,7 +39,7 @@ const error = ref('')
 const notice = ref('')
 
 const approvalGranteeAgentId = ref('')
-const approvalToolKinds = ref('bash, edit')
+const approvalToolKinds = ref('shell, bash, edit')
 const approvalMaxRisk = ref<'low' | 'medium'>('low')
 const approvalExpiresHours = ref('24')
 const executionGranteeAgentId = ref('')
@@ -59,12 +59,19 @@ const memberAgents = computed(() => props.members
   .filter((agent): agent is AgentInstanceView => agent !== undefined))
 const coordinatorCandidates = computed(() => memberAgents.value.filter(agent => isAgentCoordinatorCapable(agent)))
 const activeApprovalGrants = computed(() => approvalGrants.value.filter(grant => grant.revokedAt === undefined && grant.expiresAt > Date.now()))
+const currentCoordinator = computed(() => memberAgents.value.find(agent => agent.id === props.team.coordinatorAgentId))
+const currentCoordinatorApprovalGrants = computed(() => activeApprovalGrants.value.filter(grant => grant.granteeAgentId === props.team.coordinatorAgentId))
+const hasTeamWorker = computed(() => memberAgents.value.some(agent => agent.id !== props.team.coordinatorAgentId))
+const needsCoordinatorApprovalGrant = computed(() =>
+  currentCoordinator.value !== undefined
+  && hasTeamWorker.value
+  && currentCoordinatorApprovalGrants.value.length === 0)
 const activeExecutionGrants = computed(() => executionGrants.value.filter(grant => grant.revokedAt === undefined && grant.expiresAt > Date.now()))
 const activeWorkerGrants = computed(() => workerGrants.value.filter(grant => grant.enabled && (grant.expiresAt === undefined || grant.expiresAt > Date.now())))
 
 watch(() => props.team.id, () => {
-  approvalGranteeAgentId.value = ''
-  executionGranteeAgentId.value = ''
+  approvalGranteeAgentId.value = props.team.coordinatorAgentId ?? ''
+  executionGranteeAgentId.value = props.team.coordinatorAgentId ?? ''
   void refresh()
 }, { immediate: true })
 
@@ -309,6 +316,12 @@ async function revokeWorkerPoolGrant(grant: WorkerGrantView): Promise<void> {
         </div>
       </template>
     </GrantGroupSection>
+
+    <div v-if="needsCoordinatorApprovalGrant" class="card warn-text small-note">
+      当前 Coordinator（{{ agentLabel(props.team.coordinatorAgentId ?? '') }}）还没有有效的工具代批授权（ApprovalGrant）。
+      Worker 的 Bash / 文件等 permission 请求会直接升级给用户审批。请在下方“工具代批授权”中选择该 Coordinator 作为 Grantee，
+      并创建覆盖所需 tool kinds 与 low/medium 风险的授权；之后 Worker→Coordinator 的普通工具审批不再逐次打扰用户。
+    </div>
 
     <GrantGroupSection
       title="工具代批授权"

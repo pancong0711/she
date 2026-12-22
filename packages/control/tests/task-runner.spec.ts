@@ -176,13 +176,15 @@ afterEach(async () => {
 
 function createHarness(
   behavior: FakeBehavior = 'success',
-  runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>,
+  runAgentTurn?: (agentId: string, fn: () => Promise<void>, sessionId?: string) => Promise<void>,
   onPermissionRequest?: import('@she/control').TaskRunnerDeps['onPermissionRequest'],
   promptContextForTask?: import('@she/control').TaskRunnerDeps['promptContextForTask'],
   materializeAttachments?: import('@she/control').TaskRunnerDeps['materializeAttachments'],
   options: {
     readonly sessions?: InMemoryAgentSessionRepository
     readonly allowedTeamToolsForAgent?: import('@she/control').TaskRunnerDeps['allowedTeamToolsForAgent']
+    readonly resolveResumePrompt?: import('@she/control').TaskRunnerDeps['resolveResumePrompt']
+    readonly activeWaitForTask?: import('@she/control').TaskRunnerDeps['activeWaitForTask']
   } = {},
 ) {
   const clock = new FixedClock(1_000)
@@ -230,6 +232,8 @@ function createHarness(
       ...(promptContextForTask === undefined ? {} : { promptContextForTask }),
       ...(materializeAttachments === undefined ? {} : { materializeAttachments }),
       ...(options.allowedTeamToolsForAgent === undefined ? {} : { allowedTeamToolsForAgent: options.allowedTeamToolsForAgent }),
+      ...(options.resolveResumePrompt === undefined ? {} : { resolveResumePrompt: options.resolveResumePrompt }),
+      ...(options.activeWaitForTask === undefined ? {} : { activeWaitForTask: options.activeWaitForTask }),
     }, { defaultLeaseTtlMs: 100 }),
   }
 }
@@ -654,11 +658,47 @@ describe('TaskRunner', () => {
       recipient: { role: 'secretary', agentId: 'secretary-1' },
       correlation: { taskId: submitted.task.id, topicId: submitted.topic.id },
       payload: { type: 'task-report', reportKind: 'completed' },
+      wake: true,
+      replyExpected: false,
+      batchable: true,
     })
     const page = await events.readAfter(null)
     expect(page.events.some(item => item.event.type === 'communication.enqueued')).toBe(true)
   })
 
+
+  it('reuses an existing terminal task.report instead of enqueuing a duplicate result', async () => {
+    const { service, runner, communications, tasks } = createHarness('success')
+    const submitted = await service.submit({
+      conversationKey: 'chat-report-dedupe',
+      workspaceKey: 'workspace-1',
+      request: 'please report back once',
+      agentId: 'worker-1',
+      createdByAgentId: 'secretary-1',
+    })
+    await communications.save({
+      id: 'existing-report',
+      schema: 1,
+      kind: 'task.report',
+      deliveryClass: 'inbox',
+      sender: { role: 'worker', agentId: 'worker-1' },
+      recipient: { role: 'secretary', agentId: 'secretary-1' },
+      correlation: { topicId: submitted.topic.id, taskId: submitted.task.id, threadId: `task:${submitted.task.id}` },
+      idempotencyKey: 'existing-report-key',
+      priority: 'normal',
+      payload: { type: 'task-report', reportKind: 'completed', summary: 'already reported' },
+      createdAt: 1,
+      state: 'queued',
+      attempt: 0,
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(result?.task.lastReportMessageId).toBe('existing-report')
+    const reports = await communications.list({ taskId: submitted.task.id, limit: 10 })
+    expect(reports).toHaveLength(1)
+    expect(reports[0]?.id).toBe('existing-report')
+    expect(await tasks.get(submitted.task.id)).toMatchObject({ status: 'succeeded', lastReportMessageId: 'existing-report' })
+  })
 
   it('routes task execution through the shared per-agent turn lock', async () => {
     const calls: string[] = []
@@ -677,6 +717,24 @@ describe('TaskRunner', () => {
     expect(calls).toEqual(['worker-agent'])
   })
 
+
+  it('passes the claimed AgentSession id to the turn coordinator for per-session locking', async () => {
+    const sessionIds: Array<string | undefined> = []
+    const { service, runner } = createHarness('success', async (_agentId, fn, sessionId) => {
+      sessionIds.push(sessionId)
+      await fn()
+    })
+    const submitted = await service.submit({
+      conversationKey: 'chat-session-lock',
+      workspaceKey: 'workspace-1',
+      request: 'lock this session',
+      agentId: 'worker-agent',
+      agentSessionId: 'session-lock-1',
+    })
+    const result = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(result?.finalStatus).toBe('succeeded')
+    expect(sessionIds).toEqual(['session-lock-1'])
+  })
 
   it('stops a task at needs_attention and preserves the request for clarification', async () => {
     const { service, runner, tasks, requests, communications } = createHarness('input-required')
@@ -768,4 +826,48 @@ describe('TaskRunner Team MCP tool surface propagation', () => {
     expect(agent.resumedSessions).toHaveLength(1)
     expect(agent.resumedSpecs).toEqual([{ allowedTeamTools: allowedTools }])
   })
+  it('leaves a completed turn in waiting_reply and resumes the same task from ready', async () => {
+    let firstTurn = true
+    const waits = new Map<string, import('@she/core').TaskWait>()
+    const { service, runner, tasks, requests, communications, agent } = createHarness('success', undefined, undefined, undefined, undefined, {
+      activeWaitForTask: async taskId => firstTurn
+        ? {
+            id: 'wait-reply-1',
+            taskId,
+            agentId: 'fake',
+            agentSessionId: null,
+            kind: 'reply',
+            refId: 'comm-request-1',
+            sessionOccupied: true,
+            status: 'active',
+            createdAt: 1_000,
+            updatedAt: 1_000,
+          }
+        : waits.get(taskId)?.status === 'active' ? waits.get(taskId) : undefined,
+      resolveResumePrompt: async () => firstTurn ? undefined : '[resumed] reply content',
+    })
+    const submitted = await service.submit({
+      conversationKey: 'chat-wait',
+      workspaceKey: 'workspace-1',
+      request: 'send request and wait',
+      agentId: 'fake',
+      createdByAgentId: 'coordinator-1',
+    })
+    const first = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(first?.finalStatus).toBe('waiting_reply')
+    expect((await tasks.get(submitted.task.id))?.status).toBe('waiting_reply')
+    // No terminal report is emitted while waiting.
+    expect(await communications.list({ taskId: submitted.task.id, limit: 20 })).toEqual([])
+    expect(await requests.get(submitted.task.id)).toBe('send request and wait')
+
+    // Simulate the control path resolving the reply: waiting_reply -> ready.
+    await service.transitionTask(submitted.task.id, 'ready', 'reply_received')
+    firstTurn = false
+    const resumed = await runner.runNext({ topicId: submitted.topic.id, ownerId: 'worker-1' })
+    expect(resumed?.finalStatus).toBe('succeeded')
+    expect(agent.prompts.at(-1)).toContain('[resumed] reply content')
+    expect((await tasks.get(submitted.task.id))?.status).toBe('succeeded')
+    expect((await communications.list({ taskId: submitted.task.id, limit: 20 })).filter(message => message.kind === 'task.report')).toHaveLength(1)
+  })
+
 })

@@ -17,11 +17,18 @@ import { TaskService, TaskServiceError, type TaskServiceDeps } from './task-serv
 import { taskLane } from './lane.js'
 
 const ACTIVE_TASK_STATUSES = new Set<Task['status']>(['dispatching', 'submitted', 'running'])
+// Waiting tasks still occupy their AgentSession and lane, but not an Agent
+// execution slot (countActiveByAgent only counts ACTIVE_TASK_STATUSES).
+const OCCUPYING_TASK_STATUSES = new Set<Task['status']>([
+  'dispatching', 'submitted', 'running',
+  'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job',
+])
 const PRIORITY_RANK: Readonly<Record<Task['priority'], number>> = {
   interactive: 0,
   background: 1,
   batch: 2,
 }
+const RUNNABLE_TASK_STATUSES = new Set<Task['status']>(['queued', 'ready'])
 
 export interface TopicQueueOptions {
   /** Default lease duration for claims and heartbeats. Defaults to 5 minutes. */
@@ -45,6 +52,8 @@ export interface ClaimNextResult {
   readonly task: Task
   readonly topic: Topic
   readonly lease: TaskLease
+  /** True when a previously waiting task was promoted to `ready`. */
+  readonly resumed?: boolean
 }
 
 export interface RecoveredLease {
@@ -114,18 +123,21 @@ export class TopicQueue {
         if (topic === undefined || topic.status !== 'active') return undefined
 
         const tasks = await this.deps.tasks.listByTopic(topicId)
-        const active = tasks.filter(task => ACTIVE_TASK_STATUSES.has(task.status))
+        const active = tasks.filter(task => OCCUPYING_TASK_STATUSES.has(task.status))
         const activeLanes = new Set(active.map(task => taskLane(topic, task)))
         const activeSessionIds = new Set(
           active.flatMap(task => task.agentSessionId === null ? [] : [task.agentSessionId]),
         )
         const candidates = tasks
-          .filter(task => task.status === 'queued')
-          .sort((left, right) => PRIORITY_RANK[left.priority] - PRIORITY_RANK[right.priority] || left.seq - right.seq)
+          .filter(task => RUNNABLE_TASK_STATUSES.has(task.status))
+          .sort((left, right) =>
+            Number(right.status === 'ready') - Number(left.status === 'ready')
+            || PRIORITY_RANK[left.priority] - PRIORITY_RANK[right.priority]
+            || left.seq - right.seq)
 
         // Probe agent runtimes and reserve an in-memory slot BEFORE opening
         // the write transaction. Only pure DB reads/writes happen inside.
-        let selected: { readonly task: Task; readonly agentLimit?: number } | undefined
+        let selected: { readonly task: Task; readonly agentLimit?: number; readonly resumed: boolean } | undefined
         for (const task of candidates) {
           if (activeLanes.has(taskLane(topic, task))) continue
           if (task.agentSessionId !== null && activeSessionIds.has(task.agentSessionId)) continue
@@ -138,7 +150,7 @@ export class TopicQueue {
           const existingLease = await this.deps.leases.findByTaskId(task.id)
           if (existingLease !== undefined && !isLeaseExpired(existingLease, this.deps.clock.now())) continue
           if (input.reserveAgentSlot !== undefined && !(await input.reserveAgentSlot(task))) continue
-          selected = { task, ...(agentLimit === undefined ? {} : { agentLimit }) }
+          selected = { task, ...(agentLimit === undefined ? {} : { agentLimit }), resumed: task.status === 'ready' }
           break
         }
 
@@ -164,9 +176,9 @@ export class TopicQueue {
             const currentTopic = await this.deps.topics.get(topicId)
             if (currentTopic === undefined || currentTopic.status !== 'active') return undefined
             const currentTasks = await this.deps.tasks.listByTopic(topicId)
-            const currentActive = currentTasks.filter(task => ACTIVE_TASK_STATUSES.has(task.status))
+            const currentActive = currentTasks.filter(task => OCCUPYING_TASK_STATUSES.has(task.status))
             const currentTask = currentTasks.find(task => task.id === selected.task.id)
-            if (currentTask === undefined || currentTask.status !== 'queued') return undefined
+            if (currentTask === undefined || !RUNNABLE_TASK_STATUSES.has(currentTask.status)) return undefined
             if (currentActive.some(task => taskLane(currentTopic, task) === taskLane(currentTopic, currentTask))) return undefined
             if (currentTask.agentSessionId !== null
               && currentActive.some(task => task.agentSessionId === currentTask.agentSessionId)) return undefined
@@ -196,7 +208,12 @@ export class TopicQueue {
             }
             await this.deps.topics.save(updatedTopic)
             await this.deps.leases.save(lease)
-            return { task: transitioned.task, topic: updatedTopic, lease }
+            return {
+              task: transitioned.task,
+              topic: updatedTopic,
+              lease,
+              ...(selected.resumed ? { resumed: true } : {}),
+            }
           })
           if (result !== undefined) return result
           await input.releaseAgentSlot?.(selected.task)

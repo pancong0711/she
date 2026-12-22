@@ -6,6 +6,7 @@ import {
   permissionReplyTarget,
   type ApprovalRecord,
   type ApprovalRequest,
+  type ApprovalRouting,
   type PermissionApprovalRuntime,
   type PermissionApprovalPayload,
 } from '@she/approval'
@@ -21,6 +22,11 @@ export interface PermissionApprovalServiceOptions {
   readonly clock: Clock
   readonly ids: IdGenerator
   readonly policy?: PermissionPolicy
+  /** Optional host routing policy (Coordinator vs Owner) for pending requests. */
+  readonly resolveRouting?: (input: {
+    readonly request: ApprovalRequest<'permission', PermissionApprovalPayload>
+    readonly context: PermissionApprovalContext
+  }) => Promise<ApprovalRouting> | ApprovalRouting
 }
 
 export interface HandlePermissionApprovalInput {
@@ -57,7 +63,7 @@ export class PermissionApprovalService {
 
   async handlePermissionRequest(input: HandlePermissionApprovalInput): Promise<HandlePermissionApprovalResult> {
     const now = this.options.clock.now()
-    const request = buildPermissionApprovalRequest({
+    const built = buildPermissionApprovalRequest({
       event: input.event,
       context: input.context,
       approvalId: this.options.ids.next('approval'),
@@ -66,6 +72,20 @@ export class PermissionApprovalService {
       ...(this.options.policy === undefined ? {} : { policy: this.options.policy }),
       ...(input.workspaceRoots === undefined ? {} : { workspaceRoots: input.workspaceRoots }),
     })
+    const routing = built.policy?.decision === 'allow' || built.policy?.decision === 'deny'
+      ? {
+          target: 'policy' as const,
+          reason: built.policy.ruleId,
+          ...(built.policy.reason === undefined ? {} : { detail: built.policy.reason }),
+        }
+      : this.options.resolveRouting === undefined
+        ? {
+            target: 'owner' as const,
+            reason: 'owner_required',
+            detail: 'No coordinator approval routing is configured; Owner approval is required.',
+          }
+        : await this.options.resolveRouting({ request: built, context: input.context })
+    const request: ApprovalRequest<'permission', PermissionApprovalPayload> = { ...built, routing }
     const created = await this.options.approvals.create(request)
     const decision = request.policy?.decision
     if (decision !== 'allow' && decision !== 'deny') {

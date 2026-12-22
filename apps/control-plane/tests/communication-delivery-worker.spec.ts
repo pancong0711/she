@@ -44,7 +44,7 @@ class FakeAgent implements AgentAdapter {
   async dispose(): Promise<void> {}
 }
 
-function message(id: string): CommunicationMessage {
+function message(id: string, overrides: Partial<CommunicationMessage> = {}): CommunicationMessage {
   return {
     id,
     schema: 1,
@@ -59,7 +59,24 @@ function message(id: string): CommunicationMessage {
     createdAt: 1,
     state: 'queued',
     attempt: 0,
+    ...overrides,
   }
+}
+
+function textMessage(
+  id: string,
+  text: string,
+  overrides: Partial<CommunicationMessage> = {},
+): CommunicationMessage {
+  return message(id, {
+    kind: 'coordination.request',
+    priority: 'normal',
+    payload: { type: 'text', text },
+    idempotencyKey: `text-${id}`,
+    correlation: { topicId: 'topic-1', threadId: `thread-${id}` },
+    createdAt: 10,
+    ...overrides,
+  })
 }
 
 async function waitFor(assertion: () => Promise<void>, timeoutMs = 2_000): Promise<void> {
@@ -84,10 +101,14 @@ describe('CommunicationDeliveryWorker', () => {
       workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
     })
     await communications.save(message('comm-1'))
+    const lockedSessionIds: Array<string | undefined> = []
     const worker = new CommunicationDeliveryWorker({
       communications, sessions, service, events, ids, clock,
       resolveAgent: async () => ({ agent }),
-      runAgentTurn: async (_agentId, fn) => await fn(),
+      runAgentTurn: async (_agentId, fn, sessionId) => {
+        lockedSessionIds.push(sessionId)
+        await fn()
+      },
       allowedTeamToolsForAgent: () => ['team_context', 'task_publish_artifact'],
       pollIntervalMs: 10,
     })
@@ -99,6 +120,7 @@ describe('CommunicationDeliveryWorker', () => {
       })
       expect(agent.resumed).toEqual(['external-1'])
       expect(agent.resumedSpecs).toEqual([{ allowedTeamTools: ['team_context', 'task_publish_artifact'] }])
+      expect(lockedSessionIds).toEqual(['she-session-1'])
       expect(agent.prompts[0]?.text).toContain('[SHE mailbox delivery]')
       expect(agent.prompts[0]?.text).toContain('worker finished the task')
       expect((await sessions.get('she-session-1'))?.state).toBe('idle')
@@ -109,6 +131,43 @@ describe('CommunicationDeliveryWorker', () => {
         'communication.agent_event',
         'communication.acked',
       ]))
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('releases claims without burning attempts while the recipient AgentSession is reserved by a wait', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    await communications.save(message('comm-blocked', { attempt: 0 }))
+    let blocked = true
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => { await fn() },
+      isSessionBlocked: async () => blocked,
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await new Promise(resolve => setTimeout(resolve, 80))
+      const held = await communications.get('comm-blocked')
+      expect(held).toMatchObject({ state: 'queued', attempt: 0 })
+      expect(agent.prompts).toHaveLength(0)
+      blocked = false
+      await waitFor(async () => {
+        expect(await communications.get('comm-blocked')).toMatchObject({ state: 'acked' })
+      })
+      expect(agent.prompts).toHaveLength(1)
     } finally {
       await worker.stop()
     }
@@ -217,6 +276,188 @@ describe('CommunicationDeliveryWorker', () => {
         expect(await communications.get('assignment-1')).toMatchObject({ state: 'acked' })
       })
       expect(agent.prompts).toHaveLength(0)
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('batches five ordinary inbox messages for one recipient session into one LLM turn', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    for (let index = 1; index <= 5; index += 1) {
+      await communications.save(textMessage(`batch-${String(index)}`, `message body ${String(index)}`, {
+        createdAt: index,
+      }))
+    }
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => await fn(),
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        const rows = await communications.list({ recipientAgentId: 'secretary-1', limit: 10 })
+        expect(rows).toHaveLength(5)
+        expect(rows.every(row => row.state === 'acked')).toBe(true)
+      })
+      expect(agent.prompts).toHaveLength(1)
+      const prompt = agent.prompts[0]
+      expect(prompt?.metadata).toMatchObject({ source: 'mailbox', mailboxBatchSize: '5' })
+      for (let index = 1; index <= 5; index += 1) {
+        expect(prompt?.text).toContain(`message body ${String(index)}`)
+      }
+      expect(worker.status()).toMatchObject({ batchesDelivered: 1, mailboxTurns: 1, lastBatchSize: 5 })
+      const batchEvents = (await events.readAfter(null)).events.filter(item => item.event.type === 'communication.batch_delivered')
+      expect(batchEvents).toHaveLength(1)
+      expect(batchEvents[0]?.event.payload).toMatchObject({ messageCount: 5, batchKind: 'mailbox' })
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('stores wake=false notices passively and folds them into the next real mailbox batch', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    await communications.save(textMessage('passive-1', 'FYI only: no action needed', {
+      kind: 'coordination.notice',
+      wake: false,
+      replyExpected: false,
+      createdAt: 1,
+    }))
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => await fn(),
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        expect(await communications.get('passive-1')).toMatchObject({ state: 'delivered' })
+      })
+      expect(agent.prompts).toHaveLength(0)
+      expect(worker.status().passiveMessagesStored).toBe(1)
+
+      await communications.save(textMessage('request-1', 'Please send the status now', { createdAt: 2 }))
+      await waitFor(async () => {
+        expect(await communications.get('passive-1')).toMatchObject({ state: 'acked' })
+        expect(await communications.get('request-1')).toMatchObject({ state: 'acked' })
+      })
+      expect(agent.prompts).toHaveLength(1)
+      expect(agent.prompts[0]?.text).toContain('FYI only: no action needed')
+      expect(agent.prompts[0]?.text).toContain('Please send the status now')
+      expect(agent.prompts[0]?.metadata).toMatchObject({ mailboxBatchSize: '2' })
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('delivers control messages individually and batches ordinary messages separately', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    await communications.save(textMessage('control-1', 'approval routed to coordinator', {
+      kind: 'system.notice',
+      priority: 'high',
+      wake: true,
+      replyExpected: false,
+      batchable: false,
+      createdAt: 1,
+    }))
+    await communications.save(textMessage('ordinary-1', 'first ordinary message', { createdAt: 2 }))
+    await communications.save(textMessage('ordinary-2', 'second ordinary message', { createdAt: 3 }))
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => await fn(),
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        const rows = await communications.list({ recipientAgentId: 'secretary-1', limit: 10 })
+        expect(rows).toHaveLength(3)
+        expect(rows.every(row => row.state === 'acked')).toBe(true)
+      })
+      expect(agent.prompts).toHaveLength(2)
+      expect(agent.prompts[0]?.text).toContain('approval routed to coordinator')
+      expect(agent.prompts[1]?.text).toContain('first ordinary message')
+      expect(agent.prompts[1]?.text).toContain('second ordinary message')
+      expect(worker.status()).toMatchObject({ controlMessagesDelivered: 1, batchesDelivered: 2 })
+    } finally {
+      await worker.stop()
+    }
+  })
+
+  it('suppresses a duplicate coordination report matching the authoritative task.report', async () => {
+    const clock = new SystemClock()
+    const ids = new SequentialIdGenerator()
+    const communications = new InMemoryCommunicationRepository()
+    const sessions = new InMemoryAgentSessionRepository()
+    const events = new InMemoryEventStore()
+    const agent = new FakeAgent()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await sessions.save({
+      id: 'she-session-1', topicId: 'topic-1', agentId: 'secretary-1', adapterId: 'fake',
+      workspaceKey: 'workspace', externalSessionId: 'external-1', state: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    const summary = 'Implementation complete; all tests pass and artifacts are attached.'
+    await communications.save(message('report-authoritative', {
+      payload: { type: 'task-report', reportKind: 'completed', summary },
+      createdAt: 1,
+    }))
+    await communications.save(textMessage('duplicate-coordination', summary, {
+      kind: 'coordination.response',
+      correlation: { topicId: 'topic-1', taskId: 'task-1', threadId: 'coordination:task-1' },
+      sender: { role: 'worker', agentId: 'worker-1' },
+      createdAt: 2,
+    }))
+    const worker = new CommunicationDeliveryWorker({
+      communications, sessions, service, events, ids, clock,
+      resolveAgent: async () => ({ agent }),
+      runAgentTurn: async (_agentId, fn) => await fn(),
+      pollIntervalMs: 10,
+    })
+    worker.start()
+    try {
+      await waitFor(async () => {
+        expect(await communications.get('report-authoritative')).toMatchObject({ state: 'acked' })
+        expect(await communications.get('duplicate-coordination')).toMatchObject({ state: 'acked' })
+      })
+      expect(agent.prompts).toHaveLength(1)
+      expect(agent.prompts[0]?.text).toContain(summary)
+      expect(worker.status().duplicateReportsSuppressed).toBe(1)
+      const suppressed = (await events.readAfter(null)).events.filter(item => item.event.type === 'communication.duplicate_suppressed')
+      expect(suppressed).toHaveLength(1)
+      expect(suppressed[0]?.event.payload).toMatchObject({ reason: 'duplicate_coordination_report' })
     } finally {
       await worker.stop()
     }

@@ -200,6 +200,8 @@ export interface TaskRepository {
   summarizeActiveByAgent(): Promise<readonly AgentTaskLoad[]>
   /** Number of dispatching/submitted/running tasks for one Agent. */
   countActiveByAgent(agentId: string): Promise<number>
+  /** Number of queued tasks waiting for one Agent (capacity/backpressure). */
+  countQueuedByAgent?(agentId: string): Promise<number>
   /** Optional SQL aggregate for WorkerGroup scheduling limits. */
   countByTargetGroup?(groupId: AgentGroupId, statuses: readonly Task['status'][]): Promise<number>
   /** Optional SQL aggregate for public WorkerGrant concurrency limits. */
@@ -222,10 +224,30 @@ export interface CommunicationListQuery {
   readonly recipientGroupId?: string
   readonly taskId?: TaskId
   readonly topicId?: TopicId
+  readonly threadId?: string
   readonly state?: CommunicationMessage['state']
   readonly deliveryClass?: CommunicationMessage['deliveryClass']
   readonly limit: number
   readonly offset?: number
+}
+
+export interface TaskWaitListQuery {
+  readonly taskId?: TaskId
+  readonly agentId?: string
+  readonly agentSessionId?: string
+  readonly kind?: import('./domain.js').TaskWaitKind
+  readonly status?: import('./domain.js').TaskWaitStatus
+  readonly limit?: number
+  readonly offset?: number
+}
+
+export interface TaskWaitRepository {
+  get(id: string): Promise<import('./domain.js').TaskWait | undefined>
+  findActiveByRef(kind: import('./domain.js').TaskWaitKind, refId: string): Promise<import('./domain.js').TaskWait | undefined>
+  findLatestForTask(taskId: TaskId, status?: import('./domain.js').TaskWaitStatus): Promise<import('./domain.js').TaskWait | undefined>
+  list(query: TaskWaitListQuery): Promise<readonly import('./domain.js').TaskWait[]>
+  countActive(agentId?: string): Promise<number>
+  save(wait: import('./domain.js').TaskWait): Promise<void>
 }
 
 export interface CommunicationRepository {

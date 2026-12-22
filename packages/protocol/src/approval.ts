@@ -90,6 +90,8 @@ export interface PermissionActionView {
   readonly path?: string
   readonly hosts?: readonly string[]
   readonly detail?: string
+  readonly mcpServer?: string
+  readonly mcpTool?: string
 }
 
 /** Runtime tool-permission approval payload. */
@@ -108,6 +110,21 @@ export type ApprovalPayloadView =
   | TaskExecutionApprovalPayloadView
   | PermissionApprovalPayloadView
 
+export type ApprovalRoutingTargetView = 'policy' | 'coordinator' | 'owner'
+
+/** Durable routing decision for one approval request. */
+export interface ApprovalRoutingView {
+  readonly target: ApprovalRoutingTargetView
+  /** Stable reason code (for example `approval_grant_matched` or `no_approval_grant`). */
+  readonly reason: string
+  /** Current Team Coordinator when routed to the coordinator. */
+  readonly coordinatorAgentId?: string
+  /** Matching ApprovalGrant when the coordinator is authorized to decide. */
+  readonly grantId?: string
+  /** Human-readable explanation for PWA/Connector guidance. */
+  readonly detail?: string
+}
+
 export interface ApprovalRequestView<
   TKind extends ApprovalKindView = ApprovalKindView,
   TPayload extends ApprovalPayloadView = ApprovalPayloadView,
@@ -124,6 +141,7 @@ export interface ApprovalRequestView<
   readonly options: readonly ApprovalOptionView[]
   readonly payload: TPayload
   readonly policy?: ApprovalPolicyEvaluationView
+  readonly routing?: ApprovalRoutingView
 }
 
 export interface ApprovalResolutionView {

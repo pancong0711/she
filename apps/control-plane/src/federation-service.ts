@@ -245,6 +245,9 @@ export class FederationService {
         if (Buffer.byteLength(body, 'utf8') > 64 * 1024) throw new TopicManagementError('invalid_request', 'federation text is too large')
         return body
       })() },
+      wake: input.kind !== 'coordination.notice',
+      replyExpected: input.kind === 'coordination.request',
+      batchable: priority !== 'urgent',
       createdAt: now,
       ...(targetSession === undefined ? { expiresAt: now + (this.deps.deferredTtlMs ?? DEFAULT_DEFERRED_MESSAGE_TTL_MS) } : {}),
       state: targetSession === undefined ? 'deferred' : 'queued',
@@ -267,6 +270,9 @@ export class FederationService {
         recipientGroupId: target.id,
         threadId,
         ...(parent === undefined ? {} : { parentMessageId: parent.id }),
+        ...(message.wake === undefined ? {} : { wake: message.wake }),
+        ...(message.replyExpected === undefined ? {} : { replyExpected: message.replyExpected }),
+        ...(message.batchable === undefined ? {} : { batchable: message.batchable }),
       },
     }])
     return { message: communicationView(message) }

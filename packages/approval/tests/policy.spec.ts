@@ -56,4 +56,45 @@ describe('PermissionPolicy', () => {
     })
     expect(result).toMatchObject({ decision: 'deny', risk: 'critical', ruleId: 'permission.deny.sensitive-file' })
   })
+
+  it('keeps unknown shell commands at medium risk and reports missing command explicitly', () => {
+    const policy = new PermissionPolicy()
+    expect(policy.evaluate({
+      action: { kind: 'shell', toolName: 'Bash', command: 'some-custom-command --flag' },
+      workspaceRoots: ['/workspace'],
+    })).toMatchObject({
+      decision: 'ask',
+      risk: 'medium',
+      ruleId: 'permission.ask.shell-unknown',
+    })
+    expect(policy.evaluate({
+      action: { kind: 'shell', toolName: 'Bash' },
+      workspaceRoots: ['/workspace'],
+    })).toMatchObject({
+      decision: 'ask',
+      risk: 'high',
+      ruleId: 'permission.ask.shell-command-unavailable',
+    })
+  })
+
+  it('auto-allows trusted she_team MCP tools and keeps external MCP approval-gated', () => {
+    const policy = new PermissionPolicy()
+    expect(policy.evaluate({
+      action: { kind: 'mcp-tool', toolName: 'mcp__she_team__team_context', mcpServer: 'she_team', mcpTool: 'team_context' },
+      workspaceRoots: ['/workspace'],
+    })).toMatchObject({
+      decision: 'allow',
+      risk: 'low',
+      ruleId: 'permission.allow.team-mcp',
+    })
+    expect(policy.evaluate({
+      action: { kind: 'mcp-tool', toolName: 'mcp__external__run', mcpServer: 'external', mcpTool: 'run' },
+      workspaceRoots: ['/workspace'],
+    })).toMatchObject({
+      decision: 'ask',
+      risk: 'medium',
+      ruleId: 'permission.ask.mcp-tool',
+    })
+  })
+
 })

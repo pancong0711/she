@@ -46,4 +46,24 @@ describe('approvalRecordToView', () => {
       },
     })).toThrow()
   })
+
+  it('projects durable routing decisions for PWA and connector guidance', async () => {
+    const kernel = new ApprovalKernel({ clock: () => 1000, store: new InMemoryApprovalStore() })
+    const service = new ApprovalService({ kernel })
+    const fixture = APPROVAL_WIRE_FIXTURES.permissionHighRisk.request as Parameters<ApprovalService['create']>[0]
+    const record = await service.create({
+      ...fixture,
+      routing: {
+        target: 'owner',
+        reason: 'risk_not_allowed',
+        detail: 'Risk high exceeds grant maximum medium.',
+      },
+    })
+    expect(approvalRecordToView(record).request.routing).toEqual({
+      target: 'owner',
+      reason: 'risk_not_allowed',
+      detail: 'Risk high exceeds grant maximum medium.',
+    })
+  })
+
 })

@@ -24,6 +24,7 @@ import {
   type DomainError,
   type Task,
   type TaskReportKind,
+  type TaskWait,
   type TaskStatus,
   type TaskTransitionPatch,
   type Topic,
@@ -67,10 +68,14 @@ export interface TaskRunnerDeps extends TopicQueueDeps {
   readonly signalForTask?: (taskId: string) => AbortSignal | undefined
   /** Durable Communication Log; task reports are appended here when present. */
   readonly communications?: CommunicationRepository
-  /** Optional per-agent serialization shared with inbox delivery. */
-  readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
+  /** Optional per-agent + per-AgentSession serialization shared with inbox delivery. */
+  readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>, sessionId?: string) => Promise<void>
   /** Optional host-computed Team MCP tool allowlist for each runtime session. */
   readonly allowedTeamToolsForAgent?: (agentId: string) => Promise<readonly string[] | undefined> | readonly string[] | undefined
+  /** Prompt used when a task is resumed after a durable wait was resolved. */
+  readonly resolveResumePrompt?: (task: Task) => Promise<string | undefined> | string | undefined
+  /** Active waiting registration for a task (checked before settling a turn). */
+  readonly activeWaitForTask?: (taskId: string) => Promise<TaskWait | undefined> | TaskWait | undefined
   /** Effective per-Agent concurrency used for cross-process claim checks. */
   readonly agentConcurrencyLimit?: (agentId: string) => Promise<number> | number
   /** Reserve an Agent turn slot before claiming a task. */
@@ -201,7 +206,11 @@ export class TaskRunner {
     let agentOutputMessageIds: readonly string[] = []
 
     try {
-      const requestText = await this.deps.requests.get(claimed.task.id)
+      const storedRequest = await this.deps.requests.get(claimed.task.id)
+      const resumePrompt = claimed.resumed === true
+        ? await this.deps.resolveResumePrompt?.(claimed.task)
+        : undefined
+      const requestText = resumePrompt?.trim() || storedRequest
       if (requestText === undefined) {
         final = await this.settleFailure(
           claimed.task,
@@ -315,13 +324,24 @@ export class TaskRunner {
           } else if (outcome.failure !== undefined) {
             final = await this.settleFailure(running.task, outcome.failure, 'agent_execution_failed')
           } else if (outcome.turnEnd?.reason === 'completed') {
-            const reportArtifactId = await this.persistReport(running.task, outcome.events, input.workspacePath)
-            final = await this.transitionRequired(
-              running.task,
-              'succeeded',
-              'agent_turn_completed',
-              reportArtifactId === undefined ? {} : { reportArtifactId },
-            )
+            const currentTask = await this.deps.tasks.get(running.task.id) ?? running.task
+            const activeWait = await this.deps.activeWaitForTask?.(running.task.id)
+            if (activeWait?.kind === 'reply' && (currentTask.status === 'running' || currentTask.status === 'waiting_reply')) {
+              // The agent ended its turn after sending a request that expects a
+              // reply. Keep the task non-terminal and preserve its session; the
+              // resolved reply will promote it to `ready` for a resumed turn.
+              final = currentTask.status === 'waiting_reply'
+                ? { task: currentTask, topic: claimed.topic }
+                : await this.transitionRequired(currentTask, 'waiting_reply', 'awaiting_reply')
+            } else {
+              const reportArtifactId = await this.persistReport(running.task, outcome.events, input.workspacePath)
+              final = await this.transitionRequired(
+                running.task,
+                'succeeded',
+                'agent_turn_completed',
+                reportArtifactId === undefined ? {} : { reportArtifactId },
+              )
+            }
           } else if (outcome.turnEnd?.reason === 'cancelled') {
             final = await this.transitionRequired(running.task, 'interrupted', 'agent_turn_cancelled')
           } else if (outcome.turnEnd?.reason === 'max-tokens') {
@@ -347,8 +367,9 @@ export class TaskRunner {
           clearInterval(timer)
         }
       }
+      const sessionLockId = claimed.task.agentSessionId ?? undefined
       if (this.deps.runAgentTurn === undefined) await executeAgentTurn()
-      else await this.deps.runAgentTurn(agentTurnId, executeAgentTurn)
+      else await this.deps.runAgentTurn(agentTurnId, executeAgentTurn, sessionLockId)
     } catch (error) {
       const current = await this.deps.tasks.get(claimed.task.id)
       if (current !== undefined && !TASK_TERMINAL_STATUSES.has(current.status)) {
@@ -371,6 +392,23 @@ export class TaskRunner {
 
     if (final === undefined) throw new Error(`task ${claimed.task.id} did not reach a terminal state`)
     await this.finalizeAgentSession(final.task).catch(() => undefined)
+    if (!TASK_TERMINAL_STATUSES.has(final.task.status)) {
+      if (agentRun !== undefined && this.deps.agentRuns !== undefined) {
+        await this.deps.agentRuns.save({
+          ...agentRun,
+          status: 'interrupted',
+          outputMessageIds: agentOutputMessageIds,
+          endedAt: this.deps.clock.now(),
+        }).catch(() => undefined)
+      }
+      return {
+        task: final.task,
+        topic: final.topic,
+        agentSession,
+        agentEvents,
+        finalStatus: final.task.status,
+      }
+    }
     const reportedTask = await this.recordTaskReport(final.task, agentEvents, executionAgentId)
     if (agentRun !== undefined && this.deps.agentRuns !== undefined) {
       const status: AgentRun['status'] = reportedTask.status === 'succeeded'
@@ -433,6 +471,21 @@ export class TaskRunner {
     const recipientAgentId = task.createdByAgentId
     if (communications === undefined || recipientAgentId === undefined || recipientAgentId === '') return task
     if (override === undefined && task.status === 'needs_attention' && task.lastReportMessageId !== null) return task
+    // task.report is the single authoritative terminal result per task. Reuse an
+    // existing terminal report rather than enqueuing a second wake-up turn.
+    const existingReport = (await communications.list({ taskId: task.id, limit: 50 }))
+      .find(message => message.kind === 'task.report'
+        && message.payload.type === 'task-report'
+        && (message.payload.reportKind === 'completed'
+          || message.payload.reportKind === 'failed'
+          || message.payload.reportKind === 'blocked'
+          || message.payload.reportKind === 'cancelled'))
+    if (existingReport !== undefined) {
+      if (task.lastReportMessageId === existingReport.id) return task
+      const updated = { ...task, lastReportMessageId: existingReport.id }
+      await this.deps.tasks.save(updated)
+      return updated
+    }
     const idempotencyKey = override?.idempotencyKey ?? `task-report:${task.id}:final:${task.status}`
     const existing = await communications.findByIdempotencyKey(idempotencyKey)
     if (existing !== undefined) {
@@ -471,6 +524,9 @@ export class TaskRunner {
         summary: override?.summary ?? this.reportSummary(task, events),
         ...(task.reportArtifactId === null ? {} : { artifactIds: [task.reportArtifactId] }),
       },
+      wake: true,
+      replyExpected: false,
+      batchable: true,
       createdAt: now,
       state: 'queued',
       attempt: 0,
@@ -492,6 +548,9 @@ export class TaskRunner {
           recipientAgentId,
           taskId: task.id,
           topicId: task.topicId,
+          wake: true,
+          replyExpected: false,
+          batchable: true,
         },
       }])
       await this.deps.tasks.save(updated)
@@ -642,9 +701,17 @@ export class TaskRunner {
     const session = await sessions.get(task.agentSessionId)
     if (session === undefined) return
     const now = this.deps.clock.now()
+    const nextState: AgentSession['state'] = task.status === 'succeeded'
+      || task.status === 'needs_attention'
+      || task.status === 'waiting_reply'
+      || task.status === 'waiting_approval'
+      || task.status === 'waiting_resource'
+      || task.status === 'waiting_job'
+      ? 'idle'
+      : 'failed'
     await sessions.save({
       ...session,
-      state: task.status === 'succeeded' || task.status === 'needs_attention' ? 'idle' : 'failed',
+      state: nextState,
       lastTaskId: task.id,
       lastActivityAt: now,
       updatedAt: now,

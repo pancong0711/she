@@ -124,6 +124,18 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     ],
   },
   {
+    id: 'approvals',
+    title: 'Approvals',
+    summary: '审批列表与文字审批兜底（无卡片渠道）',
+    topLevelCommands: ['/approvals', '/approve', '/reject'],
+    commands: [
+      { usage: '/approvals', description: '列出待处理审批及其路由原因、Grant 和任务' },
+      { usage: '/approve <approval-id>', description: '批准一条 Owner 权限/执行审批（owner）' },
+      { usage: '/reject <approval-id>', description: '拒绝一条 Owner 权限/执行审批（owner）' },
+      { usage: 'ApprovalGrant', description: 'Coordinator 代批 Worker 工具权限的授权；TeamLeadGrant 与 TaskExecutionGrant 不能替代' },
+    ],
+  },
+  {
     id: 'backup',
     title: 'Team backup',
     summary: '群组工作区备份',

@@ -20,6 +20,8 @@ export interface PermissionAction {
   readonly path?: string
   readonly hosts?: readonly string[]
   readonly detail?: string
+  readonly mcpServer?: string
+  readonly mcpTool?: string
 }
 
 export interface PermissionPolicyInput {
@@ -203,8 +205,18 @@ export class PermissionPolicy {
       }
     }
 
-    if (action.kind === 'shell' && action.command !== undefined) {
-      const shell = shellCommandEvaluation(action.command)
+    const command = action.command?.trim()
+    if (action.kind === 'shell' || (action.kind === 'unknown' && command !== undefined && command !== '')) {
+      if (command === undefined || command === '') {
+        return {
+          decision: 'ask',
+          risk: 'high',
+          ruleId: 'permission.ask.shell-command-unavailable',
+          reason: 'Shell command text is unavailable; cannot evaluate command risk.',
+          version: PERMISSION_POLICY_VERSION,
+        }
+      }
+      const shell = shellCommandEvaluation(command)
       if (shell !== undefined) return shell
       return {
         decision: 'ask',
@@ -273,11 +285,23 @@ export class PermissionPolicy {
     }
 
     if (action.kind === 'mcp-tool') {
+      const tool = action.toolName.trim().toLowerCase()
+      const server = action.mcpServer?.trim().toLowerCase()
+      const trustedTeamMcp = server === 'she_team' || /^mcp__she_team(?:__|[./])/.test(tool)
+      if (trustedTeamMcp) {
+        return {
+          decision: 'allow',
+          risk: 'low',
+          ruleId: 'permission.allow.team-mcp',
+          reason: 'Trusted SHE Team MCP tool; TeamToolService still enforces role and session authorization.',
+          version: PERMISSION_POLICY_VERSION,
+        }
+      }
       return {
         decision: 'ask',
         risk: 'medium',
         ruleId: 'permission.ask.mcp-tool',
-        reason: 'Host-mediated tool requires explicit approval.',
+        reason: 'External or unknown MCP tool requires explicit approval.',
         version: PERMISSION_POLICY_VERSION,
       }
     }

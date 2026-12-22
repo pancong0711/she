@@ -515,7 +515,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else-if="active === 'approvals'">
-        <ApprovalsPage />
+        <ApprovalsPage @open-authorizations="navigateTo('authorizations')" />
       </section>
 
       <section v-else-if="active === 'authorizations'">

@@ -49,6 +49,14 @@ export interface ControlPlaneConfig {
   /** Loopback companion HTTP API used only for owner-triggered SHE updates. */
   readonly companionApiUrl?: string
   readonly agentDefaultConcurrency: number
+  /** Per-Agent queued-task cap (0 = unlimited). */
+  readonly agentMaxQueuedTasks: number
+  /** Per-Agent active wait-registration soft cap. */
+  readonly agentMaxWaitingTasks: number
+  /** Poll interval for durable non-approval wait expiry. */
+  readonly taskWaitPollMs: number
+  /** Default reply wait timeout in milliseconds. */
+  readonly taskWaitReplyTimeoutMs: number
   readonly schedulerEnabled: boolean
   readonly schedulerPollIntervalMs: number
   readonly schedulerLeaseTtlMs: number
@@ -125,6 +133,10 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
   const workerLeaseTtlMs = Number(env.SHE_WORKER_LEASE_TTL_MS ?? 5 * 60_000)
   const workerConcurrency = Number(env.SHE_WORKER_CONCURRENCY ?? 2)
   const agentDefaultConcurrency = Number(env.SHE_AGENT_DEFAULT_CONCURRENCY ?? availableParallelism())
+  const agentMaxQueuedTasks = Number(env.SHE_AGENT_MAX_QUEUED_TASKS ?? 5)
+  const agentMaxWaitingTasks = Number(env.SHE_AGENT_MAX_WAITING_TASKS ?? 50)
+  const taskWaitPollMs = Number(env.SHE_TASK_WAIT_POLL_MS ?? 5_000)
+  const taskWaitReplyTimeoutMs = Number(env.SHE_TASK_WAIT_REPLY_TIMEOUT_MS ?? 5 * 60_000)
   const schedulerPollIntervalMs = Number(env.SHE_SCHEDULER_POLL_MS ?? 5_000)
   const schedulerLeaseTtlMs = Number(env.SHE_SCHEDULER_LEASE_TTL_MS ?? 30_000)
   const slowTransactionMs = Number(env.SHE_SLOW_TRANSACTION_MS ?? 1_000)
@@ -183,6 +195,10 @@ export function resolveControlPlaneConfig(env: NodeJS.ProcessEnv = process.env):
     agentDefaultConcurrency: Number.isInteger(agentDefaultConcurrency) && agentDefaultConcurrency > 0
       ? Math.min(agentDefaultConcurrency, 64)
       : Math.min(availableParallelism(), 64),
+    agentMaxQueuedTasks: Number.isInteger(agentMaxQueuedTasks) && agentMaxQueuedTasks >= 0 ? agentMaxQueuedTasks : 5,
+    agentMaxWaitingTasks: Number.isInteger(agentMaxWaitingTasks) && agentMaxWaitingTasks > 0 ? agentMaxWaitingTasks : 50,
+    taskWaitPollMs: Number.isInteger(taskWaitPollMs) && taskWaitPollMs >= 1_000 ? taskWaitPollMs : 5_000,
+    taskWaitReplyTimeoutMs: Number.isInteger(taskWaitReplyTimeoutMs) && taskWaitReplyTimeoutMs >= 1_000 ? taskWaitReplyTimeoutMs : 5 * 60_000,
     schedulerEnabled: env.SHE_SCHEDULER_ENABLED !== '0',
     schedulerPollIntervalMs: Number.isInteger(schedulerPollIntervalMs) && schedulerPollIntervalMs > 0 ? schedulerPollIntervalMs : 5_000,
     schedulerLeaseTtlMs: Number.isInteger(schedulerLeaseTtlMs) && schedulerLeaseTtlMs >= 1_000 ? schedulerLeaseTtlMs : 30_000,

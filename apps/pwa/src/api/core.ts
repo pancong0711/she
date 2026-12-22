@@ -45,8 +45,10 @@ import type {
   SessionTranscriptView,
   SubmitTaskRequest,
   ClarifyTaskRequest,
+  CommunicationDeliveryStatusView,
   CommunicationMessageDetailView,
   CommunicationMessageView,
+  CommunicationMetricsView,
   DeferredCommunicationStatusView,
   SubmitTaskResponse,
   TaskDetailView,
@@ -61,7 +63,13 @@ import type {
   UpdateTopicRequest,
 } from '@she/protocol'
 import { apiBase, getJson, getResult, mutateResult } from './http.js'
-export type { CommunicationMessageDetailView, CommunicationMessageView, DeferredCommunicationStatusView } from '@she/protocol'
+export type {
+  CommunicationDeliveryStatusView,
+  CommunicationMessageDetailView,
+  CommunicationMessageView,
+  CommunicationMetricsView,
+  DeferredCommunicationStatusView,
+} from '@she/protocol'
 
 export interface SnapshotResult {
   readonly health: GatewayHealth
@@ -434,4 +442,12 @@ export async function sendFederatedCoordination(input: {
 
 export async function loadDeferredCommunicationStatus(signal?: AbortSignal): Promise<DeferredCommunicationStatusView> {
   return await getResult<DeferredCommunicationStatusView>('/v1/communications/deferred/status', signal)
+}
+
+export async function loadCommunicationDeliveryStatus(signal?: AbortSignal): Promise<CommunicationDeliveryStatusView> {
+  return await getResult<CommunicationDeliveryStatusView>('/v1/communications/delivery/status', signal)
+}
+
+export async function loadCommunicationMetrics(limit = 5, signal?: AbortSignal): Promise<CommunicationMetricsView> {
+  return await getResult<CommunicationMetricsView>(`/v1/communications/metrics?limit=${String(Math.max(1, Math.min(50, Math.trunc(limit))))}`, signal)
 }

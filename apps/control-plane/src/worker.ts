@@ -18,8 +18,8 @@ export interface TaskWorkerOptions {
   /** Number of independent claim loops. TopicQueue still enforces lane/session serialization. */
   readonly concurrency?: number
   readonly cancellations?: TaskCancellationRegistry
-  /** Shared per-agent turn lock with inbox delivery. */
-  readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>) => Promise<void>
+  /** Shared per-agent + per-AgentSession turn lock with inbox delivery. */
+  readonly runAgentTurn?: (agentId: string, fn: () => Promise<void>, sessionId?: string) => Promise<void>
   /** Optional host-computed Team MCP tool allowlist for each runtime session. */
   readonly allowedTeamToolsForAgent?: import('@she/control').TaskRunnerDeps['allowedTeamToolsForAgent']
   readonly agentConcurrencyLimit?: (agentId: string) => Promise<number> | number
@@ -29,6 +29,10 @@ export interface TaskWorkerOptions {
   readonly onTaskTerminal?: (task: Task) => Promise<void>
   /** Optional host-authored context prepended to the agent prompt. */
   readonly promptContextForTask?: import('@she/control').TaskRunnerDeps['promptContextForTask']
+  /** Resolve a durable-wait resume prompt for a task promoted to ready. */
+  readonly resolveResumePrompt?: import('@she/control').TaskRunnerDeps['resolveResumePrompt']
+  /** Active durable wait probe used before settling a completed turn. */
+  readonly activeWaitForTask?: import('@she/control').TaskRunnerDeps['activeWaitForTask']
   /** Optional materializer for durable inbound task attachments. */
   readonly materializeAttachments?: import('@she/control').TaskRunnerDeps['materializeAttachments']
   /** Structured permission event handler owned by control-plane approval wiring. */
@@ -68,6 +72,8 @@ export class TaskWorker {
         ...(options.releaseAgentSlot === undefined ? {} : { releaseAgentSlot: options.releaseAgentSlot }),
         ...(options.onTaskTerminal === undefined ? {} : { onTaskTerminal: options.onTaskTerminal }),
         ...(options.promptContextForTask === undefined ? {} : { promptContextForTask: options.promptContextForTask }),
+        ...(options.resolveResumePrompt === undefined ? {} : { resolveResumePrompt: options.resolveResumePrompt }),
+        ...(options.activeWaitForTask === undefined ? {} : { activeWaitForTask: options.activeWaitForTask }),
         ...(options.materializeAttachments === undefined ? {} : { materializeAttachments: options.materializeAttachments }),
         ...(options.onPermissionRequest === undefined ? {} : { onPermissionRequest: options.onPermissionRequest }),
       },

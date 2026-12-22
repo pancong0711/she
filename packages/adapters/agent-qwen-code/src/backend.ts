@@ -551,6 +551,8 @@ export class QwenCode0DaemonBackend implements RuntimeBackend {
       const rawToolCall: QwenRawToolCall = {
         ...(stringValue(toolCall?.title) === undefined ? {} : { title: stringValue(toolCall?.title)! }),
         ...(stringValue(toolCall?.kind) === undefined ? {} : { kind: stringValue(toolCall?.kind)! }),
+        ...(stringValue(toolCall?.name) === undefined ? {} : { name: stringValue(toolCall?.name)! }),
+        ...(toolCall?._meta === undefined ? {} : { _meta: toolCall._meta }),
         ...(toolCall?.rawInput === undefined ? {} : { rawInput: toolCall.rawInput }),
         ...(toolCall?.input === undefined ? {} : { input: toolCall.input }),
       }

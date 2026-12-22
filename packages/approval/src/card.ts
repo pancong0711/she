@@ -1,7 +1,7 @@
 /** Framework-neutral approval-card view models for PWA/connector adapters. */
 
 import type { PermissionApprovalPayload } from './qwen.js'
-import type { ApprovalRecord, ApprovalRisk, ApprovalStatus } from './types.js'
+import type { ApprovalRecord, ApprovalRisk, ApprovalRouting, ApprovalStatus } from './types.js'
 import { assertApprovalRecordWireCompatible } from './wire.js'
 
 export interface ApprovalCardFrameView {
@@ -19,6 +19,7 @@ export interface ApprovalCardFrameView {
   readonly taskId?: string
   readonly topicId?: string
   readonly teamGroupId?: string
+  readonly routing?: ApprovalRouting
 }
 
 export interface PermissionApprovalBodyView {
@@ -91,6 +92,7 @@ export function permissionApprovalCardView(record: ApprovalRecord): PermissionAp
       ...(context?.taskId === undefined ? {} : { taskId: context.taskId }),
       ...(context?.topicId === undefined ? {} : { topicId: context.topicId }),
       ...(context?.teamGroupId === undefined ? {} : { teamGroupId: context.teamGroupId }),
+      ...(record.request.routing === undefined ? {} : { routing: record.request.routing }),
     },
     body: {
       toolName: payload.toolName,

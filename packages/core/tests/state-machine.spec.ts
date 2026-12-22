@@ -65,6 +65,19 @@ describe('task state machine', () => {
     expect(succeeded.reportArtifactId).toBe('artifact-1')
   })
 
+  it('supports waiting states, promoted ready work and resumed execution', () => {
+    const running = task({ status: 'running' })
+    const waitingApproval = transitionTask(running, 'waiting_approval', 101)
+    const resumed = transitionTask(waitingApproval, 'running', 102)
+    const waitingReply = transitionTask(resumed, 'waiting_reply', 103)
+    const ready = transitionTask(waitingReply, 'ready', 104)
+    const dispatching = transitionTask(ready, 'dispatching', 105)
+    expect(dispatching.status).toBe('dispatching')
+    expect(canTransitionTask('waiting_reply', 'needs_attention')).toBe(true)
+    expect(canTransitionTask('waiting_reply', 'cancelled')).toBe(true)
+    expect(canTransitionTask('queued', 'waiting_reply')).toBe(false)
+  })
+
   it('rejects invalid transitions and terminal writes', () => {
     expect(canTransitionTask('queued', 'succeeded')).toBe(false)
     expect(() => assertTaskTransition('queued', 'succeeded')).toThrow(InvalidTaskTransitionError)

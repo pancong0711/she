@@ -11,6 +11,7 @@ import type {
   AgentInstanceView,
   AgentModelCatalogView,
   CommunicationMessageView,
+  CommunicationMetricsView,
   CoordinationKindView,
   DeferredCommunicationStatusView,
   GatewayTaskSnapshot,
@@ -30,6 +31,7 @@ import {
   loadAgentGroups,
   loadAgentRegistry,
   loadCommunications,
+  loadCommunicationMetrics,
   loadDeferredCommunicationStatus,
   loadTasks,
   loadTeamFederationLinks,
@@ -59,6 +61,7 @@ const groupModelCatalogs = ref<readonly AgentModelCatalogView[]>([])
 const groupModelSelection = ref('')
 const groupModelBusy = ref('')
 const deferredStatus = ref<DeferredCommunicationStatusView | undefined>()
+const communicationMetrics = ref<CommunicationMetricsView | undefined>()
 const federationTargetId = ref('')
 const federationBusy = ref('')
 const leadBusy = ref('')
@@ -232,14 +235,15 @@ async function refreshTeams(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [groupRows, agentRows, topicRows, linkRows, deferred] = await Promise.all([
-      loadAgentGroups(), loadAgentRegistry(), loadTopics(), loadTeamFederationLinks(), loadDeferredCommunicationStatus(),
+    const [groupRows, agentRows, topicRows, linkRows, deferred, metrics] = await Promise.all([
+      loadAgentGroups(), loadAgentRegistry(), loadTopics(), loadTeamFederationLinks(), loadDeferredCommunicationStatus(), loadCommunicationMetrics(5),
     ])
     teams.value = groupRows.filter(group => group.kind === 'team')
     agents.value = agentRows
     topics.value = topicRows
     federationLinks.value = linkRows
     deferredStatus.value = deferred
+    communicationMetrics.value = metrics
     if (selectedId.value === '' || !teams.value.some(team => team.id === selectedId.value)) {
       selectedId.value = teams.value[0]?.id ?? ''
     }
@@ -660,6 +664,29 @@ onMounted(async () => {
             <template v-if="deferredStatus.lastError"> · error: {{ deferredStatus.lastError }}</template>
           </span>
           <button class="secondary small" :disabled="loading" @click="refreshTeams">刷新状态</button>
+        </div>
+
+        <div v-if="communicationMetrics" class="deferred-status">
+          <strong>通信 / token 观测</strong>
+          <span class="pill pill-muted">{{ communicationMetrics.scannedMessages }} messages</span>
+          <span class="muted small-note">
+            {{ communicationMetrics.totals.totalTokens }} tokens
+            · batches {{ communicationMetrics.delivery?.batchesDelivered ?? 0 }}
+            · turns {{ communicationMetrics.delivery?.mailboxTurns ?? 0 }}
+            · passive {{ communicationMetrics.delivery?.passiveMessagesStored ?? 0 }}
+            · dup suppressed {{ communicationMetrics.delivery?.duplicateReportsSuppressed ?? 0 }}
+            · control {{ communicationMetrics.delivery?.controlMessagesDelivered ?? 0 }}
+            · waits {{ communicationMetrics.waits?.active ?? 0 }} active / {{ communicationMetrics.waits?.resolved ?? 0 }} resolved
+            <template v-if="communicationMetrics.waits?.expired"> · expired {{ communicationMetrics.waits.expired }}</template>
+            <template v-if="communicationMetrics.totals.taskReports"> · reports {{ communicationMetrics.totals.taskReports }}</template>
+          </span>
+          <span v-if="communicationMetrics.topTasks[0]" class="muted small-note">
+            top task: {{ communicationMetrics.topTasks[0].taskId }} ({{ communicationMetrics.topTasks[0].messages }} msgs / {{ communicationMetrics.topTasks[0].totalTokens }} tok)
+          </span>
+          <span v-if="communicationMetrics.topThreads[0]" class="muted small-note">
+            top thread: {{ communicationMetrics.topThreads[0].threadId }} ({{ communicationMetrics.topThreads[0].messages }} msgs)
+          </span>
+          <button class="secondary small" :disabled="loading" @click="refreshTeams">刷新观测</button>
         </div>
 
         <template v-if="selectedTeam">

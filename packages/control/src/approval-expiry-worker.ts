@@ -10,11 +10,17 @@ export interface ApprovalExpiryWorkerOptions {
   readonly clock: Clock
   readonly pollIntervalMs: number
   readonly onResult?: (result: ApprovalExpiryRunResult) => void
+  /**
+   * Optional side effect for each expired approval, e.g. replying reject/cancel
+   * to the owning agent runtime so a permission prompt is released.
+   */
+  readonly onExpired?: (record: ApprovalRecord) => Promise<void> | void
 }
 
 export interface ApprovalExpiryRunResult {
   readonly expired: readonly ApprovalRecord[]
   readonly proposalsReopened: number
+  readonly repliesFailed: number
 }
 
 function proposalIdOf(record: ApprovalRecord): string | undefined {
@@ -34,6 +40,7 @@ export class ApprovalExpiryWorker {
   private lastRunAt: number | undefined
   private expiredTotal = 0
   private proposalsReopenedTotal = 0
+  private repliesFailedTotal = 0
   private lastError: string | undefined
 
   constructor(private readonly options: ApprovalExpiryWorkerOptions) {
@@ -61,6 +68,7 @@ export class ApprovalExpiryWorker {
     readonly lastRunAt?: number
     readonly expiredTotal: number
     readonly proposalsReopenedTotal: number
+    readonly repliesFailedTotal: number
     readonly lastError?: string
   } {
     return {
@@ -68,6 +76,7 @@ export class ApprovalExpiryWorker {
       ...(this.lastRunAt === undefined ? {} : { lastRunAt: this.lastRunAt }),
       expiredTotal: this.expiredTotal,
       proposalsReopenedTotal: this.proposalsReopenedTotal,
+      repliesFailedTotal: this.repliesFailedTotal,
       ...(this.lastError === undefined ? {} : { lastError: this.lastError }),
     }
   }
@@ -76,7 +85,16 @@ export class ApprovalExpiryWorker {
     try {
       const expired = await this.options.approvals.expireDue(this.options.clock.now())
       let proposalsReopened = 0
+      let repliesFailed = 0
       for (const record of expired) {
+        if (this.options.onExpired !== undefined) {
+          try {
+            await this.options.onExpired(record)
+          } catch (error) {
+            repliesFailed += 1
+            this.lastError = error instanceof Error ? error.message : String(error)
+          }
+        }
         const proposalId = proposalIdOf(record)
         if (proposalId === undefined) continue
         const proposal = await this.options.proposals.get(proposalId)
@@ -95,8 +113,9 @@ export class ApprovalExpiryWorker {
       this.lastRunAt = this.options.clock.now()
       this.expiredTotal += expired.length
       this.proposalsReopenedTotal += proposalsReopened
-      this.lastError = undefined
-      const result = { expired, proposalsReopened }
+      this.repliesFailedTotal += repliesFailed
+      if (repliesFailed === 0) this.lastError = undefined
+      const result = { expired, proposalsReopened, repliesFailed }
       this.options.onResult?.(result)
       return result
     } catch (cause) {

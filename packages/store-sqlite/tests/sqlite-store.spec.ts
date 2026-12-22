@@ -59,7 +59,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(28)
+    expect(first.schemaVersion()).toBe(30)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -75,10 +75,59 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(28)
+    expect(second.schemaVersion()).toBe(30)
     second.close()
   })
 
+
+  it('persists durable task waiting registrations and per-Agent queued counts', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const service = new TaskService({
+      clock,
+      ids,
+      topics: first.topics,
+      tasks: first.tasks,
+      artifacts: first.artifacts,
+      requests: first.requests,
+      events: first.events,
+    })
+    const submitted = await service.submit({
+      conversationKey: 'wait-persist', workspaceKey: 'workspace', request: 'wait', agentId: 'agent-wait',
+    })
+    await first.taskWaits.save({
+      id: 'wait-1',
+      taskId: submitted.task.id,
+      agentId: 'agent-wait',
+      agentSessionId: 'session-1',
+      kind: 'approval',
+      refId: 'approval-1',
+      threadId: 'thread-1',
+      reason: 'permission.ask',
+      sessionOccupied: true,
+      status: 'active',
+      createdAt: 1_000,
+      deadlineAt: 2_000,
+      updatedAt: 1_000,
+    })
+    expect(await first.tasks.countQueuedByAgent('agent-wait')).toBe(1)
+    first.close()
+
+    const second = SqliteStore.open(path)
+    expect(await second.taskWaits.findActiveByRef('approval', 'approval-1')).toMatchObject({
+      id: 'wait-1',
+      taskId: submitted.task.id,
+      agentSessionId: 'session-1',
+      sessionOccupied: true,
+      status: 'active',
+      deadlineAt: 2_000,
+    })
+    expect(await second.taskWaits.countActive('agent-wait')).toBe(1)
+    expect(await second.tasks.countQueuedByAgent('agent-wait')).toBe(1)
+    second.close()
+  })
 
   it('persists conversation routes and rejects routes to missing topics', async () => {
     const path = await databasePath()
@@ -137,6 +186,9 @@ describe('SQLite store', () => {
       sender: { ...base.sender, groupId: 'team-source' },
       idempotencyKey: 'report-normal',
       priority: 'normal',
+      wake: true,
+      replyExpected: false,
+      batchable: true,
       createdAt: 1_000,
     })
     await first.communications.save({
@@ -158,6 +210,13 @@ describe('SQLite store', () => {
     expect((await second.communications.list({ recipientAgentId: 'secretary-1', limit: 10 })).map(message => message.id).sort())
       .toEqual(['comm-normal', 'comm-urgent'])
     expect((await second.communications.get('comm-urgent'))?.recipient.groupId).toBe('team-1')
+    expect(await second.communications.get('comm-normal')).toMatchObject({
+      wake: true,
+      replyExpected: false,
+      batchable: true,
+    })
+    expect((await second.communications.list({ threadId: 'task:task-1', limit: 10 })).map(message => message.id).sort())
+      .toEqual(['comm-normal', 'comm-urgent'])
     expect((await second.communications.list({ recipientGroupId: 'team-1', limit: 10 })).map(message => message.id)).toEqual(['comm-urgent'])
     expect((await second.communications.list({ senderAgentId: 'worker-1', limit: 10 })).map(message => message.id).sort())
       .toEqual(['comm-normal', 'comm-urgent'])
@@ -170,7 +229,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(28)
+    expect(store.schemaVersion()).toBe(30)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -902,7 +961,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(28)
+    expect(reopened.schemaVersion()).toBe(30)
     reopened.close()
   })
 
@@ -922,7 +981,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(28)
+    expect(store.schemaVersion()).toBe(30)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -960,7 +1019,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(28)
+    expect(store.schemaVersion()).toBe(30)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1016,7 +1075,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(28)
+    expect(store.schemaVersion()).toBe(30)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

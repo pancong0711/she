@@ -38,17 +38,17 @@ const coordinationKind = { type: 'string', enum: ['coordination.request', 'coord
 export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   {
     name: 'team_context',
-    description: 'Return the current agent TeamGroup memberships and allowed team actions.',
+    description: 'Return the current agent TeamGroup memberships and allowed team actions. Full member lists are not injected into every mailbox turn.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'team_list_members',
-    description: 'List members of one accessible TeamGroup.',
+    description: 'List members of one accessible TeamGroup with online, hasActiveSession, hasTeamTopicSession and busy state. Use hasTeamTopicSession (not online) to know whether a direct message can be delivered.',
     inputSchema: { type: 'object', properties: { teamId: { type: 'string' } }, additionalProperties: false },
   },
   {
     name: 'team_send_message',
-    description: 'Send a coordination message inside the current TeamGroup.',
+    description: 'Send TeamGroup coordination to an EXISTING active Team session. To activate a Worker for new work, call team_delegate_task first; team_send_message does not create a Worker Session and unsendable recipients are returned as skipped. Final results use automatic task.report; do not duplicate them. notice defaults wake=false (passive).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -78,6 +78,8 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
         kind: coordinationKind,
         text: { type: 'string' },
         replyToMessageId: { type: 'string' },
+        wake: { type: 'boolean', description: 'Default: request/response true, notice false.' },
+        replyExpected: { type: 'boolean', description: 'Default: request true.' },
       },
       required: ['teamId', 'recipient', 'kind', 'text'],
       additionalProperties: false,
@@ -85,7 +87,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_send_file',
-    description: 'Transfer files from this sandbox /outbox to a TeamGroup recipient. The broker copies bytes directly into the recipient read-only /inbox; do not base64 or chunk file content into messages.',
+    description: 'Transfer files from this sandbox /outbox to a recipient with an existing active Team session. Call team_delegate_task first to activate a Worker. The broker copies bytes directly into the recipient read-only /inbox; do not base64 or chunk file content into messages.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -128,6 +130,8 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
         },
         kind: coordinationKind,
         note: { type: 'string' },
+        wake: { type: 'boolean' },
+        replyExpected: { type: 'boolean' },
       },
       required: ['teamId', 'recipient', 'files'],
       additionalProperties: false,
@@ -169,6 +173,8 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
         messageId: { type: 'string' },
         text: { type: 'string' },
         kind: coordinationKind,
+        wake: { type: 'boolean' },
+        replyExpected: { type: 'boolean' },
       },
       required: ['messageId', 'text'],
       additionalProperties: false,
@@ -176,7 +182,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_list_messages',
-    description: 'List TeamGroup messages visible to this agent.',
+    description: 'List visible TeamGroup messages. Pass nextCursor as after to fetch only newer messages; unreadOnly filters unacknowledged.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -184,6 +190,8 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
         direction: { type: 'string', enum: ['inbox', 'outbox', 'all'] },
         state: { type: 'string' },
         threadId: { type: 'string' },
+        after: { type: 'string', description: 'Message id cursor; newer first.' },
+        unreadOnly: { type: 'boolean' },
         limit: { type: 'number', minimum: 1, maximum: 50 },
       },
       required: ['teamId'],
@@ -202,7 +210,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_delegate_task',
-    description: 'Delegate a child task to a Worker in the current TeamGroup.',
+    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates the Worker task and Team Topic session, then the Worker reports through the automatic task.report.',
     inputSchema: {
       type: 'object',
       properties: {

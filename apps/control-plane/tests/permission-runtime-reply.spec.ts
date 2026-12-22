@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ApprovalRecord } from '@she/approval'
 import type { AgentAdapter } from '@she/agent-sdk'
 import type { AgentSession } from '@she/core'
-import { replyPermissionToRuntime } from '../src/permission-runtime-reply.js'
+import { replyPermissionCancellationToRuntime, replyPermissionToRuntime } from '../src/permission-runtime-reply.js'
 
 const approval: ApprovalRecord = {
   request: {
@@ -103,4 +103,31 @@ describe('replyPermissionToRuntime', () => {
       resolveAgent: async () => ({ agent: { } as AgentAdapter }),
     })).rejects.toThrow('no runtime permission reply target')
   })
+
+  it('replies cancel/reject when a pending permission approval expires', async () => {
+    const calls: Array<{ sessionId: string; interactionId: string; answer: unknown }> = []
+    const agent = {
+      replyInteraction: async (sessionId: string, interactionId: string, answer: unknown) => {
+        calls.push({ sessionId, interactionId, answer })
+      },
+    } as unknown as AgentAdapter
+    const expired: ApprovalRecord = {
+      ...approval,
+      status: 'expired',
+      updatedAt: 3,
+      resolution: undefined,
+    }
+    delete (expired as { resolution?: unknown }).resolution
+    const target = await replyPermissionCancellationToRuntime(expired, {
+      sessions: { get: async () => session() },
+      resolveAgent: async () => ({ agent }),
+    })
+    expect(target).toMatchObject({ permissionId: 'permission-1', optionId: 'deny', decision: 'reject' })
+    expect(calls).toEqual([{
+      sessionId: 'external-session-1',
+      interactionId: 'permission-1',
+      answer: { optionId: 'deny' },
+    }])
+  })
+
 })

@@ -353,10 +353,21 @@ watch(() => props.initialAgentId, agentId => {
               <div><span>configured</span><b>{{ agentWork.configuredConcurrency }}</b></div>
               <div><span>effective</span><b>{{ agentWork.effectiveConcurrency }}</b></div>
               <div><span>running</span><b>{{ agentWork.running.length }}</b></div>
-              <div><span>queued</span><b>{{ agentWork.queued.length }}</b></div>
+              <div><span>queued</span><b>{{ agentWork.queued.length }}<template v-if="agentWork.maxQueuedTasks"> / {{ agentWork.maxQueuedTasks }}</template></b></div>
+              <div><span>waiting</span><b>{{ agentWork.waiting?.length ?? 0 }}</b></div>
+              <div><span>queue</span><b>{{ agentWork.queueFull ? 'full' : 'ok' }}</b></div>
+            </div>
+            <div v-if="agentWork && (agentWork.waiting?.length ?? 0) > 0">
+              <h5>等待中的任务（已释放执行槽，保留 Session）</h5>
+              <ul class="task-list">
+                <li v-for="item in agentWork.waiting" :key="item.taskId">
+                  <span class="pill pill-muted">{{ item.status }}</span>
+                  <div><strong>{{ item.title }}</strong><small>{{ item.taskId }} · {{ item.agentSessionId ?? 'no session' }}</small></div>
+                </li>
+              </ul>
             </div>
             <div v-if="agentWork && agentWork.queued.length > 0">
-              <h5>排队任务</h5>
+              <h5>排队任务{{ agentWork.queueFull ? '（队列已满）' : '' }}</h5>
               <ol class="task-list">
                 <li v-for="item in agentWork.queued" :key="item.taskId">
                   <span class="pill pill-muted">#{{ item.queuePosition }}</span>

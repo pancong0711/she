@@ -276,11 +276,20 @@ describe('TeamToolService', () => {
     expect(context.teams[0]?.memberCount).toBeUndefined()
     expect(context.teams[0]?.federationPeers).toEqual([])
     const members = await service.execute('team_list_members', actor(secretary.id, 'tool-members'), { teamId: 'team-alpha' }) as {
-      members: readonly { agentId: string; role: string; hasActiveSession: boolean }[]
+      members: readonly {
+        agentId: string
+        role: string
+        hasActiveSession: boolean
+        hasTeamTopicSession: boolean
+        busy: boolean
+      }[]
     }
     expect(members.members).toHaveLength(4)
     expect(members.members.find(member => member.agentId === workerA.id)).toMatchObject({
-      role: 'worker', hasActiveSession: true,
+      role: 'worker', hasActiveSession: true, hasTeamTopicSession: true, busy: false,
+    })
+    expect(members.members.find(member => member.agentId === workerOffline.id)).toMatchObject({
+      role: 'worker', hasActiveSession: false, hasTeamTopicSession: false, busy: false,
     })
   })
 
@@ -332,15 +341,18 @@ describe('TeamToolService', () => {
       kind: 'coordination.request',
       text: 'Please prepare status updates.',
     }) as { messages: readonly { id: string; recipientAgentId: string }[]; skipped: readonly unknown[] }
-    expect(result.messages.map(message => message.recipientAgentId).sort()).toEqual([workerA.id, workerB.id, workerOffline.id])
-    expect(result.skipped).toEqual([])
+    expect(result.messages.map(message => message.recipientAgentId).sort()).toEqual([workerA.id, workerB.id])
+    expect(result.skipped).toMatchObject([{
+      agentId: workerOffline.id,
+      reason: expect.stringContaining('no_active_team_session'),
+    }])
     const stored = await communications.list({ recipientGroupId: 'team-alpha', limit: 10 })
-    expect(stored).toHaveLength(3)
-    expect(stored.find(message => message.recipient.agentId === workerOffline.id)).toMatchObject({ state: 'deferred' })
+    expect(stored).toHaveLength(2)
+    expect(stored.find(message => message.recipient.agentId === workerOffline.id)).toBeUndefined()
     expect(stored.every(message => message.correlation.threadId === 'coordination:tool-send-all')).toBe(true)
   })
 
-  it('defers delivery instead of failing when a direct recipient has no active session', async () => {
+  it('returns an explicit skipped reason when a direct recipient has no active Team session', async () => {
     const { service } = await setup()
     const result = await service.execute('team_send_message', actor(secretary.id, 'tool-send-offline'), {
       teamId: 'team-alpha',
@@ -348,8 +360,60 @@ describe('TeamToolService', () => {
       kind: 'coordination.notice',
       text: 'Please report when online.',
     }) as { messages: readonly unknown[]; skipped: readonly { agentId: string; reason: string }[] }
-    expect(result.skipped).toEqual([])
-    expect(result.messages).toMatchObject([{ recipientAgentId: workerOffline.id, state: 'deferred' }])
+    expect(result.messages).toEqual([])
+    expect(result.skipped).toMatchObject([{
+      agentId: workerOffline.id,
+      reason: expect.stringContaining('team_delegate_task'),
+    }])
+  })
+
+  it('requires team_delegate_task to activate a Worker Team session before direct messaging', async () => {
+    const { service, sessions } = await setup()
+    const direct = await service.execute('team_send_message', actor(secretary.id, 'tool-offline-first'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerOffline.id },
+      kind: 'coordination.notice',
+      text: 'Please report when online.',
+    }) as { messages: readonly unknown[]; skipped: readonly { agentId: string; reason: string }[] }
+    expect(direct.messages).toEqual([])
+    expect(direct.skipped).toMatchObject([{
+      agentId: workerOffline.id,
+      reason: expect.stringContaining('team_delegate_task'),
+    }])
+    const before = await service.execute('team_list_members', actor(secretary.id, 'tool-offline-members-before'), {
+      teamId: 'team-alpha',
+    }) as { members: readonly { agentId: string; hasActiveSession: boolean; hasTeamTopicSession: boolean; busy: boolean }[] }
+    expect(before.members.find(member => member.agentId === workerOffline.id)).toMatchObject({
+      hasActiveSession: false,
+      hasTeamTopicSession: false,
+      busy: false,
+    })
+
+    await service.execute('team_delegate_task', actor(secretary.id, 'tool-offline-delegate'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerOffline.id,
+      request: 'Activate the worker and complete work.',
+    })
+    const activatedSessions = await sessions.listByAgent(workerOffline.id)
+    expect(activatedSessions).toHaveLength(1)
+    expect(activatedSessions[0]).toMatchObject({ topicId: 'topic-alpha', state: 'idle' })
+    const after = await service.execute('team_list_members', actor(secretary.id, 'tool-offline-members-after'), {
+      teamId: 'team-alpha',
+    }) as { members: readonly { agentId: string; hasActiveSession: boolean; hasTeamTopicSession: boolean; busy: boolean }[] }
+    expect(after.members.find(member => member.agentId === workerOffline.id)).toMatchObject({
+      hasActiveSession: true,
+      hasTeamTopicSession: true,
+      busy: false,
+    })
+
+    const sent = await service.execute('team_send_message', actor(secretary.id, 'tool-offline-after-delegate'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerOffline.id },
+      kind: 'coordination.notice',
+      text: 'Now you can receive this.',
+    }) as { messages: readonly unknown[]; skipped: readonly unknown[] }
+    expect(sent.skipped).toEqual([])
+    expect(sent.messages).toHaveLength(1)
   })
 
   it('enforces worker recipient boundaries and replies to the original sender thread', async () => {
@@ -403,6 +467,57 @@ describe('TeamToolService', () => {
     expect(inbox.messages.map(message => message.id)).toContain(messageId)
     const detail = await service.execute('team_get_message', actor(workerB.id, 'tool-private-detail'), { messageId }) as { teamId: string; id: string }
     expect(detail).toMatchObject({ id: messageId, teamId: 'team-alpha' })
+  })
+
+  it('supports after cursor and unreadOnly reads, and persists wake/reply semantics', async () => {
+    const { service, communications } = await setup()
+    const request = await service.execute('team_send_message', actor(secretary.id, 'tool-cursor-request'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.request',
+      text: 'Please report cursor state.',
+    }) as { messages: readonly { id: string; wake?: boolean; replyExpected?: boolean }[] }
+    const firstId = request.messages[0]!.id
+    expect(request.messages[0]).toMatchObject({ wake: true, replyExpected: true })
+
+    const reply = await service.execute('team_reply_message', actor(workerA.id, 'tool-cursor-reply'), {
+      messageId: firstId,
+      text: 'Cursor reply body.',
+    }) as { messages: readonly { id: string; wake?: boolean; replyExpected?: boolean }[] }
+    const secondId = reply.messages[0]!.id
+    expect(reply.messages[0]).toMatchObject({ wake: true, replyExpected: false })
+
+    const notice = await service.execute('team_send_message', actor(secretary.id, 'tool-cursor-notice'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.notice',
+      text: 'Passive notice.',
+    }) as { messages: readonly { id: string; wake?: boolean; replyExpected?: boolean }[] }
+    const thirdId = notice.messages[0]!.id
+    expect(notice.messages[0]).toMatchObject({ wake: false, replyExpected: false })
+
+    // Mark the first message acknowledged to prove unreadOnly excludes it.
+    const first = await communications.get(firstId)
+    await communications.save({ ...first!, state: 'acked', ackedAt: 1_000 })
+
+    const unread = await service.execute('team_list_messages', actor(workerA.id, 'tool-cursor-unread'), {
+      teamId: 'team-alpha',
+      direction: 'all',
+      unreadOnly: true,
+    }) as { messages: readonly { id: string }[]; unreadCount?: number }
+    expect(unread.messages.map(message => message.id)).not.toContain(firstId)
+    expect(unread.messages.map(message => message.id)).toEqual(expect.arrayContaining([secondId, thirdId]))
+    expect(unread.unreadCount).toBe(2)
+
+    const page = await service.execute('team_list_messages', actor(workerA.id, 'tool-cursor-after'), {
+      teamId: 'team-alpha',
+      direction: 'all',
+      after: firstId,
+      limit: 1,
+    }) as { messages: readonly { id: string }[]; nextCursor?: string; hasMore?: boolean }
+    expect(page.messages.map(message => message.id)).toEqual([secondId])
+    expect(page.nextCursor).toBe(secondId)
+    expect(page.hasMore).toBe(true)
   })
 
   it('transfers outbox files through the broker into a team recipient inbox', async () => {

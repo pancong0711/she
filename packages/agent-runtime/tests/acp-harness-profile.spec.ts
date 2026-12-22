@@ -48,6 +48,79 @@ describe('generic ACP permission mapping', () => {
     }).kind).toBe('mcp-tool')
   })
 
+
+  it('classifies Bash from command presence even when kind/name are absent', () => {
+    expect(inferGenericAcpPermissionAction({
+      title: 'some-custom-command --flag',
+      rawInput: { command: 'some-custom-command --flag' },
+    })).toMatchObject({
+      kind: 'shell',
+      toolName: 'some-custom-command --flag',
+      command: 'some-custom-command --flag',
+    })
+
+    expect(inferGenericAcpPermissionAction({
+      name: 'Bash',
+      title: 'git status',
+      rawInput: {},
+    })).toMatchObject({
+      kind: 'shell',
+      toolName: 'Bash',
+      command: 'git status',
+    })
+  })
+
+  it('preserves trusted Team MCP server identity from ACP permission metadata', () => {
+    expect(inferGenericAcpPermissionAction({
+      title: 'MCP tool call approval',
+      kind: 'execute',
+      rawInput: { serverName: 'she_team', description: 'Run team_context' },
+      _meta: { is_mcp_tool_approval: true },
+    })).toMatchObject({
+      kind: 'mcp-tool',
+      mcpServer: 'she_team',
+    })
+
+    expect(inferGenericAcpPermissionAction({
+      title: '{}',
+      kind: 'other',
+      rawInput: {},
+      _meta: { toolName: 'mcp__she_team__team_context' },
+    })).toMatchObject({
+      kind: 'mcp-tool',
+      toolName: 'mcp__she_team__team_context',
+      mcpServer: 'she_team',
+      mcpTool: 'team_context',
+    })
+
+    expect(inferGenericAcpPermissionAction({
+      name: 'mcp__she_team__team_context',
+      kind: 'other',
+    })).toMatchObject({
+      kind: 'mcp-tool',
+      mcpServer: 'she_team',
+      mcpTool: 'team_context',
+    })
+  })
+
+  it('does not let model-controlled rawInput spoof a trusted MCP server identity', () => {
+    expect(inferGenericAcpPermissionAction({
+      name: 'mcp__external__run',
+      title: 'MCP tool call approval',
+      kind: 'execute',
+      rawInput: { serverName: 'she_team', command: 'rm -rf /tmp/x' },
+    })).toMatchObject({
+      kind: 'mcp-tool',
+      mcpServer: 'external',
+      mcpTool: 'run',
+    })
+    expect(inferGenericAcpPermissionAction({
+      title: 'MCP tool call approval',
+      kind: 'execute',
+      rawInput: { serverName: 'she_team' },
+    })).toMatchObject({ kind: 'mcp-tool' })
+  })
+
   it('normalizes ACP option kinds into canonical once/session semantics', () => {
     expect(normalizeGenericAcpPermissionOptions([
       { optionId: 'reject', name: 'No', kind: 'reject_once' },

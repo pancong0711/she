@@ -60,6 +60,8 @@ function actionFromEvent(event: AgentPermissionRequestEvent): PermissionAction {
       ...(action.path === undefined ? {} : { path: action.path }),
       ...(action.hosts === undefined ? {} : { hosts: action.hosts }),
       ...(action.detail === undefined ? {} : { detail: action.detail }),
+      ...(action.mcpServer === undefined ? {} : { mcpServer: action.mcpServer }),
+      ...(action.mcpTool === undefined ? {} : { mcpTool: action.mcpTool }),
     }
   }
   const kind: PermissionAction['kind'] = event.toolKind === undefined ? 'unknown' : ({
@@ -76,6 +78,11 @@ function actionPreview(action: PermissionAction): string {
   if (action.command !== undefined) return action.command
   if (action.path !== undefined) return action.path
   if (action.hosts !== undefined && action.hosts.length > 0) return action.hosts.join(', ')
+  if (action.mcpServer !== undefined) {
+    return action.mcpTool === undefined
+      ? `mcp:${action.mcpServer}`
+      : `mcp:${action.mcpServer}/${action.mcpTool}`
+  }
   return action.detail ?? action.toolName
 }
 

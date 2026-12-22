@@ -36,6 +36,9 @@ interface CommunicationRow {
   priority: string
   payload_json: string
   attachment_refs_json: string
+  wake: number | null
+  reply_expected: number | null
+  batchable: number | null
   created_at: number
   expires_at: number | null
   state: string
@@ -79,6 +82,9 @@ function messageOf(row: CommunicationRow): CommunicationMessage {
     priority: row.priority as CommunicationMessage['priority'],
     payload,
     ...(refs.length === 0 ? {} : { attachmentRefs: refs }),
+    ...(row.wake === null ? {} : { wake: row.wake === 1 }),
+    ...(row.reply_expected === null ? {} : { replyExpected: row.reply_expected === 1 }),
+    ...(row.batchable === null ? {} : { batchable: row.batchable === 1 }),
     createdAt: row.created_at,
     ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
     state: row.state as CommunicationMessage['state'],
@@ -120,6 +126,7 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
       if (query.recipientGroupId !== undefined) { clauses.push('recipient_group_id = ?'); params.push(query.recipientGroupId) }
       if (query.taskId !== undefined) { clauses.push('task_id = ?'); params.push(query.taskId) }
       if (query.topicId !== undefined) { clauses.push('topic_id = ?'); params.push(query.topicId) }
+      if (query.threadId !== undefined) { clauses.push('thread_id = ?'); params.push(query.threadId) }
       if (query.state !== undefined) { clauses.push('state = ?'); params.push(query.state) }
       if (query.deliveryClass !== undefined) { clauses.push('delivery_class = ?'); params.push(query.deliveryClass) }
       const where = clauses.length === 0 ? '' : `WHERE ${clauses.join(' AND ')}`
@@ -187,8 +194,9 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
           recipient_agent_id, recipient_session_id, recipient_role, recipient_group_id,
           topic_id, task_id, thread_id, parent_message_id,
           idempotency_key, priority, payload_json, attachment_refs_json,
+          wake, reply_expected, batchable,
           created_at, expires_at, state, attempt, last_error, claimed_at, delivered_at, acked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           delivery_class = excluded.delivery_class,
           owner_id = excluded.owner_id,
@@ -209,6 +217,9 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
           priority = excluded.priority,
           payload_json = excluded.payload_json,
           attachment_refs_json = excluded.attachment_refs_json,
+          wake = excluded.wake,
+          reply_expected = excluded.reply_expected,
+          batchable = excluded.batchable,
           expires_at = excluded.expires_at,
           state = excluded.state,
           attempt = excluded.attempt,
@@ -222,6 +233,9 @@ export class SqliteCommunicationRepository implements CommunicationRepository {
         message.recipient.agentId ?? null, message.recipient.sessionId ?? null, message.recipient.role, message.recipient.groupId ?? null,
         message.correlation.topicId ?? null, message.correlation.taskId ?? null, message.correlation.threadId ?? null, message.correlation.parentMessageId ?? null,
         message.idempotencyKey, message.priority, JSON.stringify(message.payload), JSON.stringify(message.attachmentRefs ?? []),
+        message.wake === undefined ? null : message.wake ? 1 : 0,
+        message.replyExpected === undefined ? null : message.replyExpected ? 1 : 0,
+        message.batchable === undefined ? null : message.batchable ? 1 : 0,
         message.createdAt, message.expiresAt ?? null, message.state, message.attempt, message.lastError ?? null, message.claimedAt ?? null, message.deliveredAt ?? null, message.ackedAt ?? null,
       )
     })

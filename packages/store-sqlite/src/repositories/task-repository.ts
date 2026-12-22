@@ -146,7 +146,7 @@ export class SqliteTaskRepository implements TaskRepository {
     return await this.executor.read(async () => {
       const rows = this.db.prepare(`
         SELECT agent_id,
-          SUM(CASE WHEN status IN ('queued', 'dispatching', 'submitted', 'running') THEN 1 ELSE 0 END) AS active_tasks,
+          SUM(CASE WHEN status IN ('queued', 'ready', 'dispatching', 'submitted', 'running', 'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job') THEN 1 ELSE 0 END) AS active_tasks,
           MAX(created_at) AS last_assigned_at
         FROM tasks
         WHERE agent_id IS NOT NULL
@@ -166,6 +166,17 @@ export class SqliteTaskRepository implements TaskRepository {
         SELECT COUNT(*) AS count
         FROM tasks
         WHERE agent_id = ? AND status IN ('dispatching', 'submitted', 'running')
+      `).get(agentId) as { count: number }
+      return row.count
+    })
+  }
+
+  async countQueuedByAgent(agentId: string): Promise<number> {
+    return await this.executor.read(async () => {
+      const row = this.db.prepare(`
+        SELECT COUNT(*) AS count
+        FROM tasks
+        WHERE agent_id = ? AND status = 'queued'
       `).get(agentId) as { count: number }
       return row.count
     })
@@ -211,7 +222,7 @@ export class SqliteTaskRepository implements TaskRepository {
     return await this.executor.read(async () => {
       const rows = this.db.prepare(`
         SELECT * FROM tasks
-        WHERE topic_id = ? AND status IN ('queued', 'dispatching', 'submitted', 'running')
+        WHERE topic_id = ? AND status IN ('queued', 'ready', 'dispatching', 'submitted', 'running', 'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job')
         ORDER BY seq ASC
       `).all(topicId) as unknown as TaskRow[]
       return rows.map(taskOf)
@@ -223,7 +234,7 @@ export class SqliteTaskRepository implements TaskRepository {
       const parentClause = options.parentOnly === true ? ' AND parent_task_id IS NOT NULL' : ''
       const row = this.db.prepare(`
         SELECT * FROM tasks
-        WHERE team_group_id = ? AND status IN ('queued', 'dispatching', 'submitted', 'running')${parentClause}
+        WHERE team_group_id = ? AND status IN ('queued', 'ready', 'dispatching', 'submitted', 'running', 'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job')${parentClause}
         ORDER BY created_at ASC, seq ASC LIMIT 1
       `).get(groupId) as TaskRow | undefined
       return row === undefined ? undefined : taskOf(row)

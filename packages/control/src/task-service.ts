@@ -315,7 +315,12 @@ export class TaskService {
     patch: TaskTransitionPatch = {},
   ): Promise<CancelTaskResult> {
     return await this.atomic(async () => {
-    const task = typeof taskOrId === 'string' ? await this.deps.tasks.get(taskOrId) : taskOrId
+    // Always resolve the latest persisted state before validating a
+    // transition. Waiting/approval control paths may update the Task while a
+    // TaskRunner still holds an older snapshot.
+    const task = typeof taskOrId === 'string'
+      ? await this.deps.tasks.get(taskOrId)
+      : (await this.deps.tasks.get(taskOrId.id)) ?? taskOrId
     if (task === undefined) throw new TaskServiceError('not_found', `task not found: ${taskOrId}`)
     if (!canTransitionTask(task.status, to)) {
       throw new TaskServiceError('invalid_transition', `invalid task transition: ${task.status} -> ${to}`)

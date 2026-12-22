@@ -1,10 +1,12 @@
 /** Per-Agent turn concurrency and observable work queue. */
 
 import { availableParallelism } from 'node:os'
-import type { Clock, EventStore, IdGenerator, Task, TaskRepository } from '@she/core'
+import type { Clock, EventStore, IdGenerator, Task, TaskRepository, TaskWaitRepository } from '@she/core'
 import type { AgentInstanceView, AgentWorkItemView, AgentWorkView } from '@she/protocol'
 
 const ACTIVE_STATUSES = new Set(['dispatching', 'submitted', 'running'])
+const WAITING_STATUSES = new Set(['waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job'])
+const DEFAULT_MAX_QUEUED_TASKS = 5
 
 export interface AgentWorkSchedulerDeps {
   readonly tasks: TaskRepository
@@ -14,6 +16,10 @@ export interface AgentWorkSchedulerDeps {
   readonly events?: EventStore
   /** Default CPU-derived concurrency when an Agent has no override. */
   readonly defaultConcurrency?: number
+  /** Durable waiting registrations exposed in Agent work inspection. */
+  readonly taskWaits?: Pick<TaskWaitRepository, 'list'>
+  /** Per-Agent queued-task cap; 0 means unlimited. Defaults to 5. */
+  readonly maxQueuedTasks?: number
 }
 
 function workItem(task: Task, queuePosition?: number): AgentWorkItemView {
@@ -40,10 +46,13 @@ function workItem(task: Task, queuePosition?: number): AgentWorkItemView {
 export class AgentWorkScheduler {
   private readonly active = new Map<string, Set<string>>()
   private readonly defaultConcurrency: number
+  private readonly maxQueuedTasks: number
 
   constructor(private readonly deps: AgentWorkSchedulerDeps) {
     const configured = deps.defaultConcurrency ?? availableParallelism()
     this.defaultConcurrency = Number.isInteger(configured) && configured > 0 ? Math.min(configured, 64) : 1
+    const maxQueued = deps.maxQueuedTasks ?? DEFAULT_MAX_QUEUED_TASKS
+    this.maxQueuedTasks = Number.isInteger(maxQueued) && maxQueued >= 0 ? maxQueued : DEFAULT_MAX_QUEUED_TASKS
   }
 
   async configuredConcurrency(agentId: string): Promise<number> {
@@ -90,11 +99,39 @@ export class AgentWorkScheduler {
       .sort((left, right) => (left.startedAt ?? left.createdAt) - (right.startedAt ?? right.createdAt))
       .map(task => workItem(task))
     const queued = tasks
-      .filter(task => task.status === 'queued' && !reserved.has(task.id))
-      .sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
+      .filter(task => (task.status === 'queued' || task.status === 'ready') && !reserved.has(task.id))
+      .sort((left, right) =>
+        Number(right.status === 'ready') - Number(left.status === 'ready')
+        || left.createdAt - right.createdAt
+        || left.seq - right.seq)
       .map((task, index) => workItem(task, index + 1))
+    const waiting = tasks
+      .filter(task => WAITING_STATUSES.has(task.status))
+      .sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
+      .map(task => workItem(task))
+    const activeWaits = this.deps.taskWaits === undefined
+      ? []
+      : (await this.deps.taskWaits.list({ agentId: id, status: 'active', limit: 100 })).map(wait => ({
+          id: wait.id,
+          taskId: wait.taskId,
+          agentId: wait.agentId,
+          ...(wait.agentSessionId === null ? {} : { agentSessionId: wait.agentSessionId }),
+          kind: wait.kind,
+          refId: wait.refId,
+          ...(wait.threadId === undefined ? {} : { threadId: wait.threadId }),
+          ...(wait.reason === undefined ? {} : { reason: wait.reason }),
+          sessionOccupied: wait.sessionOccupied,
+          status: wait.status,
+          createdAt: wait.createdAt,
+          ...(wait.deadlineAt === undefined ? {} : { deadlineAt: wait.deadlineAt }),
+          ...(wait.resolvedAt === undefined ? {} : { resolvedAt: wait.resolvedAt }),
+        }))
     const recent = tasks
-      .filter(task => !ACTIVE_STATUSES.has(task.status) && task.status !== 'queued')
+      .filter(task =>
+        !ACTIVE_STATUSES.has(task.status)
+        && !WAITING_STATUSES.has(task.status)
+        && task.status !== 'queued'
+        && task.status !== 'ready')
       .sort((left, right) => right.updatedAt - left.updatedAt)
       .slice(0, 20)
       .map(task => workItem(task))
@@ -104,6 +141,10 @@ export class AgentWorkScheduler {
       effectiveConcurrency: configured,
       running,
       queued,
+      waiting,
+      activeWaits,
+      maxQueuedTasks: this.maxQueuedTasks,
+      queueFull: this.maxQueuedTasks > 0 && queued.filter(task => task.status === 'queued').length >= this.maxQueuedTasks,
       recent,
       updatedAt: this.deps.clock.now(),
     }

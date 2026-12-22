@@ -50,9 +50,90 @@ describe('AgentTurnCoordinator', () => {
     await third
   })
 
+  it('releases only the Agent slot while waiting and reacquires it before resuming the same AgentSession', async () => {
+    const coordinator = new AgentTurnCoordinator()
+    const observed: string[] = []
+    let releaseSecond!: () => void
+    let resumeFirst!: () => void
+    const secondGate = new Promise<void>(resolvePromise => { releaseSecond = resolvePromise })
+    const firstGate = new Promise<void>(resolvePromise => { resumeFirst = resolvePromise })
+    const first = coordinator.run('agent-a', async () => {
+      observed.push('s1-start')
+      await firstGate
+      observed.push('s1-resumed')
+    }, 1, { sessionId: 'session-1' })
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 0))
+    expect(coordinator.releaseAgentSlotForSession('session-1')).toBe(true)
+    const second = coordinator.run('agent-a', async () => {
+      observed.push('s2-start')
+      await secondGate
+      observed.push('s2-end')
+    }, 1, { sessionId: 'session-2' })
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 0))
+    expect(observed).toEqual(['s1-start', 's2-start'])
+    // Reacquiring must wait until the other turn releases the single Agent slot.
+    const reacquiring = coordinator.reacquireAgentSlotForSession('session-1', 1)
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 0))
+    expect(observed).not.toContain('s1-resumed')
+    releaseSecond()
+    await expect(reacquiring).resolves.toBe(true)
+    await second
+    resumeFirst()
+    await first
+    expect(observed).toEqual(['s1-start', 's2-start', 's2-end', 's1-resumed'])
+    expect(coordinator.activeCount('agent-a')).toBe(0)
+    await expect(coordinator.run('agent-a', async () => 'after')).resolves.toBe('after')
+  })
+
   it('releases the lock after a failed turn', async () => {
     const coordinator = new AgentTurnCoordinator()
     await expect(coordinator.run('agent-a', async () => { throw new Error('boom') })).rejects.toThrow('boom')
     await expect(coordinator.run('agent-a', async () => 'ok')).resolves.toBe('ok')
   })
+
+  it('strictly serializes turns for one AgentSession even when agent concurrency is higher', async () => {
+    const coordinator = new AgentTurnCoordinator()
+    const observed: string[] = []
+    let releaseFirst!: () => void
+    const gate = new Promise<void>(resolvePromise => { releaseFirst = resolvePromise })
+    const first = coordinator.run('agent-a', async () => {
+      observed.push('s1-first-start')
+      await gate
+      observed.push('s1-first-end')
+    }, 2, { sessionId: 'session-1' })
+    const second = coordinator.run('agent-a', async () => {
+      observed.push('s1-second-start')
+    }, 2, { sessionId: 'session-1' })
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 0))
+    expect(observed).toEqual(['s1-first-start'])
+    releaseFirst()
+    await Promise.all([first, second])
+    expect(observed).toEqual(['s1-first-start', 's1-first-end', 's1-second-start'])
+  })
+
+  it('allows the same agent to run different AgentSessions concurrently up to its limit', async () => {
+    const coordinator = new AgentTurnCoordinator()
+    const observed: string[] = []
+    let releaseA!: () => void
+    let releaseB!: () => void
+    const gateA = new Promise<void>(resolvePromise => { releaseA = resolvePromise })
+    const gateB = new Promise<void>(resolvePromise => { releaseB = resolvePromise })
+    const first = coordinator.run('agent-a', async () => {
+      observed.push('s1-start')
+      await gateA
+      observed.push('s1-end')
+    }, 2, { sessionId: 'session-1' })
+    const second = coordinator.run('agent-a', async () => {
+      observed.push('s2-start')
+      await gateB
+      observed.push('s2-end')
+    }, 2, { sessionId: 'session-2' })
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 0))
+    expect(observed).toEqual(['s1-start', 's2-start'])
+    releaseA()
+    releaseB()
+    await Promise.all([first, second])
+    expect(observed).toEqual(['s1-start', 's2-start', 's1-end', 's2-end'])
+  })
+
 })

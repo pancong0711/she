@@ -47,6 +47,11 @@ function decisionFor(effect: string): 'approve' | 'reject' | undefined {
       <p v-if="view.body.policy" class="muted small-note">
         policy: {{ view.body.policy.decision }} · {{ view.body.policy.ruleId }} · {{ view.body.policy.reason }}
       </p>
+      <p v-if="view.frame.routing" class="muted small-note">
+        routing: {{ view.frame.routing.target }} · {{ view.frame.routing.reason }}
+        <template v-if="view.frame.routing.grantId"> · grant {{ view.frame.routing.grantId }}</template>
+        <template v-if="view.frame.routing.detail"> · {{ view.frame.routing.detail }}</template>
+      </p>
       <div class="approval-actions">
         <button
           v-for="option in view.body.options"

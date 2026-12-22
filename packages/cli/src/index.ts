@@ -474,6 +474,7 @@ function helpText(): string {
     '  agent list|status|health|diagnostics|enable|disable|model',
     '  schedule list|get|create|update|pause|resume|run-now|runs',
     '  proxy credentials|status|list|issue|rotate|revoke',
+    '  communications metrics|delivery [--limit <n>]',
     '  task submit|list|get|cancel|retry',
     '  sandbox list|exec',
     '  help',
@@ -512,6 +513,18 @@ async function main(): Promise<void> {
     if (args[0] === 'status') {
       const health = await client.health()
       output(options, 'status', health)
+      return
+    }
+    if (args[0] === 'communications' && (args[1] === 'metrics' || args[1] === 'delivery')) {
+      const limit = options.limit === undefined ? undefined : Number(options.limit)
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) {
+        throw new SheClientError('invalid_request', 'communications --limit must be an integer between 1 and 50')
+      }
+      if (args[1] === 'delivery') {
+        output(options, 'communications.delivery', await client.communicationDeliveryStatus())
+      } else {
+        output(options, 'communications.metrics', await client.communicationMetrics(limit === undefined ? {} : { limit }))
+      }
       return
     }
     if (args[0] === 'store' && args[1] === 'integrity') {

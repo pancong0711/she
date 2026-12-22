@@ -16,6 +16,7 @@ export interface CommunicationListInput {
   readonly recipientGroupId?: string
   readonly taskId?: string
   readonly topicId?: string
+  readonly threadId?: string
   readonly state?: CommunicationMessage['state']
   readonly deliveryClass?: CommunicationMessage['deliveryClass']
   readonly limit: number
@@ -102,6 +103,22 @@ export class CommunicationService {
     return next
   }
 
+  /**
+   * Mark a wake=false notice/ack as delivered without firing an LLM turn.
+   * It stays unacknowledged and is included in the next real mailbox batch
+   * for the same session, then acknowledged with that batch.
+   */
+  async storePassive(id: CommunicationId): Promise<CommunicationMessage> {
+    const message = await this.requireMessage(id)
+    if (message.state !== 'claimed' && message.state !== 'queued') {
+      throw sheError('conflict', `communication ${id} is ${message.state}, not claimable for passive delivery`)
+    }
+    const next: CommunicationMessage = { ...message, state: 'delivered', deliveredAt: this.deps.clock.now() }
+    await this.deps.communications.save(next)
+    await this.appendEvent(next, 'communication.passive_stored')
+    return next
+  }
+
   /** Renew the delivery claim lease while a long mailbox prompt is running. */
   async heartbeat(id: CommunicationId): Promise<CommunicationMessage | undefined> {
     const now = this.deps.clock.now()
@@ -139,6 +156,46 @@ export class CommunicationService {
         consumed += 1
       } catch {
         // A concurrently cancelled/dead task message stays for operator review.
+      }
+    }
+    return consumed
+  }
+
+  /**
+   * Release a fresh claim back to queued without consuming an attempt. Used
+   * when the owning AgentSession is reserved by a durable task wait.
+   */
+  async releaseClaim(id: CommunicationId): Promise<CommunicationMessage> {
+    const message = await this.requireMessage(id)
+    if (message.state !== 'claimed') {
+      throw sheError('conflict', `communication ${id} is ${message.state}, not claimed`)
+    }
+    const { claimedAt: _claimedAt, ...rest } = message
+    const next: CommunicationMessage = {
+      ...rest,
+      state: 'queued',
+      attempt: Math.max(0, message.attempt - 1),
+    }
+    await this.deps.communications.save(next)
+    await this.appendEvent(next, 'communication.requeued')
+    return next
+  }
+
+  /**
+   * Control-class communications already drove an in-process control action
+   * (for example a wait wake-up). Mark them delivered/acked without firing a
+   * second LLM turn.
+   */
+  async consumeControlClass(limit = 200): Promise<number> {
+    const messages = await this.deps.communications.list({ state: 'queued', deliveryClass: 'control', limit })
+    let consumed = 0
+    for (const message of messages) {
+      try {
+        await this.deliver(message.id)
+        await this.ack(message.id)
+        consumed += 1
+      } catch {
+        // A concurrently transitioned control message stays visible for audit.
       }
     }
     return consumed
@@ -196,7 +253,7 @@ export class CommunicationService {
     return message
   }
 
-  private async appendEvent(message: CommunicationMessage, type: 'communication.claimed' | 'communication.delivered' | 'communication.acked' | 'communication.failed' | 'communication.requeued' | 'communication.activated' | 'communication.expired'): Promise<void> {
+  private async appendEvent(message: CommunicationMessage, type: 'communication.claimed' | 'communication.delivered' | 'communication.acked' | 'communication.failed' | 'communication.requeued' | 'communication.activated' | 'communication.expired' | 'communication.passive_stored'): Promise<void> {
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'communication',
@@ -211,6 +268,10 @@ export class CommunicationService {
         ...(message.recipient.agentId === undefined ? {} : { recipientAgentId: message.recipient.agentId }),
         ...(message.correlation.taskId === undefined ? {} : { taskId: message.correlation.taskId }),
         ...(message.correlation.topicId === undefined ? {} : { topicId: message.correlation.topicId }),
+        ...(message.correlation.threadId === undefined ? {} : { threadId: message.correlation.threadId }),
+        ...(message.wake === undefined ? {} : { wake: message.wake }),
+        ...(message.replyExpected === undefined ? {} : { replyExpected: message.replyExpected }),
+        ...(message.batchable === undefined ? {} : { batchable: message.batchable }),
       },
     }])
   }

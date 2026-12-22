@@ -3,6 +3,8 @@ import {
   ApprovalKernel,
   ApprovalService,
   InMemoryApprovalStore,
+  type ApprovalRecord,
+  type ApprovalRequest,
 } from '@she/approval'
 import { computeProposalPlanDigest, type TaskProposal } from '@she/core'
 import {
@@ -94,4 +96,66 @@ describe('ApprovalExpiryWorker', () => {
     expect(result.proposalsReopened).toBe(0)
     expect(await proposals.get(proposalId)).toMatchObject({ status: 'proposed', approvalId: 'approval-newer' })
   })
+
+  it('invokes onExpired for expired permission approvals and records reply failures', async () => {
+    const clock = new FixedClock(1_000)
+    const approvals = new ApprovalService({
+      kernel: new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() }),
+    })
+    const proposals = new InMemoryTaskProposalRepository()
+    const request: ApprovalRequest<'permission', { permissionId: string }> = {
+      approvalId: 'approval-permission-expired',
+      kind: 'permission',
+      subject: { kind: 'permission', id: 'permission-expired', version: 'hash-expired' },
+      summary: 'Permission request: Bash',
+      risk: 'medium',
+      requestedBy: { kind: 'system', id: 'codex' },
+      requestedAt: 1_000,
+      expiresAt: 1_500,
+      options: [
+        { optionId: 'allow', effect: 'approve', scope: 'once', label: 'Allow' },
+        { optionId: 'deny', effect: 'reject', scope: 'once', label: 'Deny' },
+      ],
+      payload: {
+        permissionId: 'permission-expired',
+        requestHash: 'hash-expired',
+        agentId: 'worker-1',
+        agentSessionId: 'session-1',
+        runtimeId: 'codex',
+        toolName: 'Bash',
+        action: { kind: 'shell', toolName: 'Bash', command: 'some-custom-command' },
+        actionPreview: 'some-custom-command',
+      },
+    }
+    await approvals.create(request)
+    const expiredIds: string[] = []
+    const worker = new ApprovalExpiryWorker({
+      approvals,
+      proposals,
+      clock,
+      pollIntervalMs: 100,
+      onExpired: record => { expiredIds.push(record.request.approvalId) },
+    })
+    clock.advance(500)
+    const result = await worker.runOnce()
+    expect(result.expired.map(record => record.request.approvalId)).toEqual(['approval-permission-expired'])
+    expect(result.repliesFailed).toBe(0)
+    expect(expiredIds).toEqual(['approval-permission-expired'])
+
+    // A second expired permission whose runtime reply fails is counted without
+    // aborting the expiry pass.
+    await approvals.create({ ...request, approvalId: 'approval-permission-expired-2', expiresAt: 2_000, subject: { ...request.subject, id: 'permission-expired-2' } })
+    const failing = new ApprovalExpiryWorker({
+      approvals,
+      proposals,
+      clock,
+      pollIntervalMs: 100,
+      onExpired: () => { throw new Error('runtime unavailable') },
+    })
+    clock.advance(500)
+    const failed = await failing.runOnce()
+    expect(failed.repliesFailed).toBe(1)
+    expect(failing.status().lastError).toContain('runtime unavailable')
+  })
+
 })

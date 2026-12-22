@@ -217,7 +217,28 @@
 | MX4.4 | 安全加固：mount denylist、Companion nonce、审批 payload 脱敏 | — | [ ] | 负例测试与安全审查通过 |
 | MX4.5 | notices/CI 可复现性与 nightly real-Docker E2E | — | [ ] | ci/nightly 绿灯；dev→stable 晋级清单明确 |
 
+## M11 Team 协作可靠性与多 Key 模型（待开发）
+
+> 需求文档：
+> - `docs/20261222-任务需求-Team协作审批、队列与通信治理.md`
+> - `docs/20261222-任务需求-Sandbox多APIKey支持（含Codex与ClaudeCode）.md`
+
+| ID | 任务 | 依赖 | 状态 | 验收 |
+|---|---|---|---|---|
+| M11.1 | `she_team` MCP permission 自动放行与 MCP 身份透传 | — | [x] | 允许范围内 `she_team` 工具不产生人工审批；外部 MCP 仍 ask/deny；越权工具直接拒绝 |
+| M11.2 | 工具权限 action 归一化与 risk 修正（Bash 不应误判 high） | — | [x] | 普通 Bash 归一化为 shell/medium；high/critical 保留 fail-closed；fixture 覆盖 Codex/Claude/ACP |
+| M11.3 | Team 内部审批代批策略 + Coordinator 控制路径唤醒 | M11.1/M11.2 | [x] | 有内部授权时 Worker→Coordinator 工具审批不再找 Owner；无授权/超范围直接 Owner 且带原因 |
+| M11.4 | Grant 提示与引导（PWA/Connector/Approvals） | M11.3 | [x] | 缺 ApprovalGrant/超 maxRisk 时给出明确原因、跳转/一键创建入口；Connector 文字兜底 |
+| M11.5 | 审批过期/取消回送 runtime + 释放 active prompt | M11.3 | [x] | expired/cancelled 均回送 reject/cancel；Worker 不再悬挂 active prompt |
+| M11.6 | per-AgentSession 串行锁、waiting/queue 状态与 conflict 重试 | M11.5 | [x] | Task/mailbox 同 Session 不并发 prompt；waiting 释放 Agent 槽并保留 Session；控制事件走独立回调/消息类；每 Agent 5 个排队任务背压 |
+| M11.7 | Worker 激活与 deferred 语义收口 | — | [x] | 明确 `team_delegate_task`；无 Team Session 的 `team_send_message` 返回明确原因/跳过；成员状态拆分 online/hasActiveSession/hasTeamTopicSession/busy |
+| M11.8 | 通信治理：批处理、report 去重、wake/reply 语义、线程回路保护与 token 观测 | M11.6 | [x] | 5 条普通消息可合并 1 次 prompt；单任务仅 1 次权威 report；超线程预算停止/升级并审计 |
+| M11.9 | Sandbox 多 API Key 聚合 Route，覆盖 Codex / Claude Code | — | [ ] | 同一 Codex/Claude Sandbox 多 Key 切模型不重建；无真实 key 入 sandbox；审计按 route 可区分 |
+
 ## 当前执行记录
+- 2026-12-22：实施 M11.6/M11.7 与 M11.4 兜底：SQLite v30 新增 `task_waits` 持久化等待登记；Task 状态机新增 `ready` 与 `waiting_reply/approval/resource/job`；审批等待经 ApprovalService control observer 直接唤醒并释放 Agent 执行槽（保留 per-Session 锁与 Session 占用），回复等待将 task 提升为 ready 并经 `resolveResumePrompt` 在原 Session 恢复；response 命中等待时以 `control` delivery class 处理，不再二次投递 mailbox LLM turn；`CommunicationDeliveryWorker` 在 Session 被等待占用时释放 claim 不消耗重试次数；每 Agent 默认 5 个 queued 任务上限与 `agent_queue_full`/`retryAfterMs` 背压；`AgentWorkView`/通信 metrics 增加 waiting、wait 时长与 queueFull；`team_send_message` 对无 Team Session Worker 不再 deferred，直接返回 `no_active_team_session` skipped 并提示 `team_delegate_task`，`team_list_members` 拆分 `online/hasActiveSession/hasTeamTopicSession/busy`；`/approvals`、`/approve`、`/reject` 文字命令兜底 Grant 原因与审批。`pnpm typecheck`、`pnpm test`（220 files / 1212 tests）通过。M11.9 多 API Key 聚合仍待开发。
+- 2026-12-22：实施 M11.8 通信治理：mailbox 同 recipient/session 批处理（默认 20 条/批、25ms 合并窗口、控制消息绕过）；持久化 wake/replyExpected/batchable 语义与 wake=false passive 投递；task.report 单一权威结果与重复协调消息抑制（communication.duplicate_suppressed）；CoordinationService per-thread/per-task 消息/字节预算与 agent-agent 回路保护及审计事件；team_list_messages after 游标/unreadOnly；mailbox 精简 Team context；`/v1/communications/delivery/status`、`/v1/communications/metrics`、PWA Teams 与 CLI `communications metrics|delivery` 观测。`pnpm typecheck`、`pnpm test`（219 files / 1190 tests）通过。
+- 2026-12-22：实施 M11 P0 子集：Bash/permission action 归一化与 risk 修正（command 优先、shell 缺命令显式规则）；`she_team` MCP 自动放行与 mcpServer/mcpTool 透传；ApprovalRouting（policy/coordinator/owner + reason/grantId/detail）与 Coordinator inbox 唤醒通知；PWA Approvals/Authorizations Grant 提示与路由展示；ApprovalExpiryWorker 过期回送 reject/cancel 释放 runtime active prompt；per-AgentSession 串行锁接入 TaskRunner 与 CommunicationDeliveryWorker。`pnpm typecheck`、`pnpm test`（218 files / 1177 tests）通过。M11.4 Connector 渲染、M11.6 waiting/queue 控制通道、M11.8 通信治理、M11.9 Codex/Claude 多 Key 仍待后续。
 
 - 2026-11-25：完成 T0.1–T0.8，M0 基线完成。`pnpm typecheck` 通过，`pnpm test` 7/7 通过。
 - 2026-11-25：完成 T1.1–T1.3：core ports、事件 cursor 模型、InMemory repository、TaskService submit/list/cancel 与幂等测试。`pnpm test` 13/13 通过。

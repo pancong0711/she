@@ -49,6 +49,18 @@ export interface ApprovalPolicyView {
   readonly version?: string
 }
 
+export type ApprovalRoutingTarget = 'policy' | 'coordinator' | 'owner'
+
+export interface ApprovalRouting {
+  readonly target: ApprovalRoutingTarget
+  /** Stable reason code for policy/audit and UI hints. */
+  readonly reason: string
+  readonly coordinatorAgentId?: string
+  readonly grantId?: string
+  /** Human-readable routing explanation for Owner/Coordinator guidance. */
+  readonly detail?: string
+}
+
 export interface ApprovalContext {
   readonly taskId?: string
   readonly topicId?: string
@@ -73,6 +85,7 @@ export interface ApprovalRequest<TKind extends string = ApprovalKind, TPayload =
   readonly options: readonly ApprovalOption[]
   readonly payload: TPayload
   readonly policy?: ApprovalPolicyView
+  readonly routing?: ApprovalRouting
 }
 
 export interface ApprovalResolution {

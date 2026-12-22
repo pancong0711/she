@@ -21,14 +21,50 @@ export type ScheduleRunCause = 'scheduled' | 'manual'
 
 export type TaskStatus =
   | 'queued'
+  | 'ready'
   | 'dispatching'
   | 'submitted'
   | 'running'
+  | 'waiting_reply'
+  | 'waiting_approval'
+  | 'waiting_resource'
+  | 'waiting_job'
   | 'succeeded'
   | 'failed'
   | 'interrupted'
   | 'needs_attention'
   | 'cancelled'
+
+/** Task statuses that represent an active wait rather than an executing turn. */
+export type TaskWaitingStatus = 'waiting_reply' | 'waiting_approval' | 'waiting_resource' | 'waiting_job'
+
+export type TaskWaitKind = 'reply' | 'approval' | 'resource' | 'job'
+export type TaskWaitStatus = 'active' | 'resolved' | 'expired' | 'cancelled'
+
+/**
+ * Durable waiting registration. Waiting tasks keep their AgentSession reserved
+ * but do not consume an Agent execution slot.
+ */
+export interface TaskWait {
+  readonly id: string
+  readonly taskId: TaskId
+  readonly agentId: string
+  readonly agentSessionId: string | null
+  readonly kind: TaskWaitKind
+  /** Approval id, correlation/message id, lock id or job id. */
+  readonly refId: string
+  readonly threadId?: string
+  readonly reason?: string
+  /** True while the owning AgentSession must not accept another prompt. */
+  readonly sessionOccupied: boolean
+  readonly status: TaskWaitStatus
+  /** Prompt fragment used when a wait resolves into a resumed execution turn. */
+  readonly resumeText?: string
+  readonly createdAt: number
+  readonly deadlineAt?: number
+  readonly resolvedAt?: number
+  readonly updatedAt: number
+}
 
 export type TaskPriority = 'interactive' | 'background' | 'batch'
 export type TaskRisk = 'read-only' | 'workspace-write' | 'network'
@@ -332,7 +368,7 @@ export type CommunicationKind =
   | 'user.escalation'
   | 'system.notice'
 
-export type CommunicationDeliveryClass = 'task' | 'inbox' | 'system'
+export type CommunicationDeliveryClass = 'task' | 'inbox' | 'system' | 'control'
 export type CommunicationDeliveryState = 'deferred' | 'queued' | 'claimed' | 'delivered' | 'acked' | 'failed' | 'expired' | 'dead-letter'
 export type CommunicationPriority = 'normal' | 'high' | 'urgent'
 export type CommunicationActorRole = 'user' | 'secretary' | 'worker' | 'system'
@@ -380,6 +416,16 @@ export interface CommunicationMessage {
   readonly payload: CommunicationPayload
   readonly attachmentRefs?: readonly AttachmentRef[]
 
+  /**
+   * Whether this message should wake the recipient into an LLM turn.
+   * Omitted for legacy rows; use `communicationWake()` to derive by kind.
+   */
+  readonly wake?: boolean
+  /** Whether the recipient is expected to send a correlated reply. */
+  readonly replyExpected?: boolean
+  /** False for control events that must bypass ordinary mailbox batching. */
+  readonly batchable?: boolean
+
   readonly createdAt: number
   readonly expiresAt?: number
 
@@ -389,6 +435,41 @@ export interface CommunicationMessage {
   readonly claimedAt?: number
   readonly deliveredAt?: number
   readonly ackedAt?: number
+}
+
+/**
+ * Default wake semantics for durable communication.
+ *
+ * Notices are passive by default so ack/notice traffic does not create a
+ * separate LLM turn. Requests, responses, task reports and system notices
+ * remain wake-capable.
+ */
+export function communicationWake(message: Pick<CommunicationMessage, 'kind' | 'wake'>): boolean {
+  if (message.wake !== undefined) return message.wake
+  return message.kind !== 'coordination.notice'
+}
+
+/** Default reply expectation; only coordination requests require a reply. */
+export function communicationReplyExpected(message: Pick<CommunicationMessage, 'kind' | 'replyExpected'>): boolean {
+  if (message.replyExpected !== undefined) return message.replyExpected
+  return message.kind === 'coordination.request'
+}
+
+/**
+ * Control events bypass ordinary mailbox batching unless explicitly marked
+ * batchable. System notices are control-plane generated and deliver alone.
+ */
+export function communicationBatchable(message: Pick<CommunicationMessage, 'kind' | 'priority' | 'batchable'>): boolean {
+  if (message.batchable !== undefined) return message.batchable
+  if (message.priority === 'urgent') return false
+  return message.kind !== 'system.notice'
+}
+
+export type CommunicationUnreadState = 'queued' | 'claimed' | 'delivered'
+
+/** A message is unread while it has not been acknowledged. */
+export function communicationUnread(message: Pick<CommunicationMessage, 'state'>): message is CommunicationMessage & { readonly state: CommunicationUnreadState } {
+  return message.state === 'queued' || message.state === 'claimed' || message.state === 'delivered'
 }
 
 export interface Task {

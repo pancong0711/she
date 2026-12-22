@@ -35,6 +35,7 @@ import type {
   TaskRequestStore,
   TaskRisk,
   TaskStatus,
+  TaskWaitRepository,
   TaskLease,
   TeamFederationLinkRepository,
   TeamLeadGrantRepository,
@@ -78,6 +79,7 @@ import {
   SqliteTaskProposalRepository,
   SqliteTaskRepository,
   SqliteTaskRequestStore,
+  SqliteTaskWaitRepository,
   SqliteWorkTaskRepository,
   SqliteTeamFederationLinkRepository,
   SqliteTeamLeadGrantRepository,
@@ -154,6 +156,7 @@ export class SqliteStore implements UnitOfWork {
   readonly workTasks: WorkTaskRepository
   readonly proposalTaskLinks: ProposalTaskLinkRepository
   readonly taskExecutionGrants: TaskExecutionGrantRepository
+  readonly taskWaits: TaskWaitRepository
   readonly events: EventStore
 
   private readonly executor: SqliteDatabaseExecutor
@@ -186,6 +189,7 @@ export class SqliteStore implements UnitOfWork {
     this.workTasks = new SqliteWorkTaskRepository(this.executor)
     this.proposalTaskLinks = new SqliteProposalTaskLinkRepository(this.executor)
     this.taskExecutionGrants = new SqliteTaskExecutionGrantRepository(this.executor)
+    this.taskWaits = new SqliteTaskWaitRepository(this.executor)
     this.events = new SqliteEventStore(this.executor)
   }
 
@@ -250,6 +254,7 @@ export class SqliteStore implements UnitOfWork {
       { check: 'schedule_runs.schedule_id', sql: 'SELECT COUNT(*) AS count FROM schedule_runs r LEFT JOIN schedules s ON s.id = r.schedule_id WHERE s.id IS NULL', detail: 'schedule runs reference a missing schedule' },
       { check: 'artifacts.task_id', sql: 'SELECT COUNT(*) AS count FROM artifacts a LEFT JOIN tasks t ON t.id = a.task_id WHERE t.id IS NULL', detail: 'artifacts reference a missing task' },
       { check: 'leases.task_id', sql: 'SELECT COUNT(*) AS count FROM leases l LEFT JOIN tasks t ON t.id = l.task_id WHERE t.id IS NULL', detail: 'leases reference a missing task' },
+      { check: 'task_waits.task_id', sql: 'SELECT COUNT(*) AS count FROM task_waits w LEFT JOIN tasks t ON t.id = w.task_id WHERE t.id IS NULL', detail: 'task waits reference a missing task' },
     ]
     const issues = checks.map(item => {
       const row = this.db.prepare(item.sql).get() as { count: number }

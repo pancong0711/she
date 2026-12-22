@@ -33,6 +33,15 @@ function requestView(record: ApprovalRecord): ApprovalRequestView {
     })),
     payload: request.payload as TaskExecutionApprovalPayloadView | PermissionApprovalPayloadView,
     ...(request.policy === undefined ? {} : { policy: request.policy }),
+    ...(request.routing === undefined ? {} : {
+      routing: {
+        target: request.routing.target,
+        reason: request.routing.reason,
+        ...(request.routing.coordinatorAgentId === undefined ? {} : { coordinatorAgentId: request.routing.coordinatorAgentId }),
+        ...(request.routing.grantId === undefined ? {} : { grantId: request.routing.grantId }),
+        ...(request.routing.detail === undefined ? {} : { detail: request.routing.detail }),
+      },
+    }),
   }
 }
 

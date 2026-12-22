@@ -1,7 +1,13 @@
 /** Communication Log read and delivery lifecycle API. */
 
 import { sheError } from '@she/protocol'
-import type { CommunicationMessageDetailView, CommunicationMessageView, DeferredCommunicationStatusView } from '@she/protocol'
+import type {
+  CommunicationDeliveryStatusView,
+  CommunicationMessageDetailView,
+  CommunicationMessageView,
+  CommunicationMetricsView,
+  DeferredCommunicationStatusView,
+} from '@she/protocol'
 import type { CommunicationMessage } from '@she/core'
 import { communicationDetailView, communicationView } from '../communication-view.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
@@ -25,6 +31,8 @@ export interface CommunicationRouteHandlers {
   fail(id: string, input: { readonly error: string; readonly retryable?: boolean }): Promise<CommunicationMessage>
   retry(id: string): Promise<CommunicationMessage>
   deferredStatus?(): Promise<DeferredCommunicationStatusView> | DeferredCommunicationStatusView
+  deliveryStatus?(): Promise<CommunicationDeliveryStatusView> | CommunicationDeliveryStatusView
+  metrics?(query: { readonly limit: number }): Promise<CommunicationMetricsView> | CommunicationMetricsView
 }
 
 function boundedLimit(raw: string | null, fallback: number): number | undefined {
@@ -73,6 +81,34 @@ export async function handleCommunicationRoutes(
       return true
     }
     jsonWrite(response, 200, resultOk(await handlers.deferredStatus()))
+    return true
+  }
+
+  if (url.pathname === '/v1/communications/delivery/status' && request.method === 'GET') {
+    if (handlers.deliveryStatus === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'mailbox delivery status is not configured')))
+      return true
+    }
+    jsonWrite(response, 200, resultOk(await handlers.deliveryStatus()))
+    return true
+  }
+
+  if (url.pathname === '/v1/communications/metrics' && request.method === 'GET') {
+    if (handlers.metrics === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'communication metrics are not configured')))
+      return true
+    }
+    const rawLimit = url.searchParams.get('limit')
+    let limit = 10
+    if (rawLimit !== null) {
+      const parsed = Number(rawLimit)
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'limit must be between 1 and 50')))
+        return true
+      }
+      limit = parsed
+    }
+    jsonWrite(response, 200, resultOk(await handlers.metrics({ limit })))
     return true
   }
 

@@ -12,6 +12,7 @@ export type ApprovalWireIssueCode =
   | 'payload_mismatch'
   | 'invalid_time'
   | 'policy_mismatch'
+  | 'routing_mismatch'
   | 'invalid_task_execution_payload'
   | 'resolution_mismatch'
   | 'invalid_status'
@@ -90,6 +91,23 @@ export function validateApprovalRequest(request: ApprovalRequest): readonly Appr
   if (request.policy !== undefined) {
     if (!isNonEmptyString(request.policy.ruleId)) issues.push({ code: 'policy_mismatch', message: 'policy.ruleId must not be empty' })
     if (!isNonEmptyString(request.policy.reason)) issues.push({ code: 'policy_mismatch', message: 'policy.reason must not be empty' })
+  }
+  if (request.routing !== undefined) {
+    if (!['policy', 'coordinator', 'owner'].includes(request.routing.target)) {
+      issues.push({ code: 'routing_mismatch', message: 'routing.target must be policy, coordinator or owner' })
+    }
+    if (!isNonEmptyString(request.routing.reason)) {
+      issues.push({ code: 'routing_mismatch', message: 'routing.reason must not be empty' })
+    }
+    if (request.routing.coordinatorAgentId !== undefined && !isNonEmptyString(request.routing.coordinatorAgentId)) {
+      issues.push({ code: 'routing_mismatch', message: 'routing.coordinatorAgentId must not be empty' })
+    }
+    if (request.routing.grantId !== undefined && !isNonEmptyString(request.routing.grantId)) {
+      issues.push({ code: 'routing_mismatch', message: 'routing.grantId must not be empty' })
+    }
+    if (request.routing.detail !== undefined && !isNonEmptyString(request.routing.detail)) {
+      issues.push({ code: 'routing_mismatch', message: 'routing.detail must not be empty' })
+    }
   }
 
   if (request.kind === 'permission') {

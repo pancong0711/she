@@ -203,6 +203,28 @@ export interface CommunicationEnqueuedPayload {
   readonly topicId?: string
   readonly threadId?: string
   readonly parentMessageId?: string
+  readonly wake?: boolean
+  readonly replyExpected?: boolean
+  readonly batchable?: boolean
+}
+
+export interface CommunicationBatchDeliveredPayload {
+  readonly communicationIds: readonly string[]
+  readonly recipientAgentId?: string
+  readonly sessionId?: string
+  readonly messageCount: number
+  readonly batchKind: 'mailbox' | 'control' | 'passive'
+}
+
+export interface CommunicationGovernancePayload {
+  readonly communicationId?: string
+  readonly threadId?: string
+  readonly taskId?: string
+  readonly reason: string
+  readonly limit?: number
+  readonly observed?: number
+  readonly senderAgentId?: string
+  readonly recipientAgentId?: string
 }
 
 export interface AgentGroupChangedPayload {
@@ -222,6 +244,21 @@ export interface AgentGroupMemberChangedPayload {
   readonly groupId: string
   readonly agentId: string
   readonly actorId?: string
+}
+
+export interface TaskWaitEventPayload {
+  readonly waitId: string
+  readonly taskId: string
+  readonly agentId: string
+  readonly agentSessionId?: string
+  readonly kind: 'reply' | 'approval' | 'resource' | 'job'
+  readonly refId: string
+  readonly threadId?: string
+  readonly status: 'active' | 'resolved' | 'expired' | 'cancelled'
+  readonly sessionOccupied: boolean
+  readonly deadlineAt?: number
+  readonly durationMs?: number
+  readonly reason?: string
 }
 
 export interface AgentWorkChangedPayload {
@@ -294,6 +331,11 @@ export type CommunicationEvent =
   | DomainEvent<'communication.acked', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.failed', CommunicationEnqueuedPayload>
   | DomainEvent<'communication.requeued', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.passive_stored', CommunicationEnqueuedPayload>
+  | DomainEvent<'communication.batch_delivered', CommunicationBatchDeliveredPayload>
+  | DomainEvent<'communication.duplicate_suppressed', CommunicationGovernancePayload>
+  | DomainEvent<'communication.thread_budget_exceeded', CommunicationGovernancePayload>
+  | DomainEvent<'communication.thread_loop_detected', CommunicationGovernancePayload>
   | DomainEvent<'communication.agent_event', CommunicationAgentEventPayload>
 
 export interface ApprovalEventPayload {
@@ -312,6 +354,9 @@ export type TaskEvent =
   | DomainEvent<'task.user_message', TaskUserMessagePayload>
   | DomainEvent<'task.interaction_replied', TaskInteractionRepliedPayload>
   | DomainEvent<'task.worker_selected', TaskWorkerSelectedPayload>
+  | DomainEvent<'task.waiting', TaskWaitEventPayload>
+  | DomainEvent<'task.wait_resolved', TaskWaitEventPayload>
+  | DomainEvent<'task.wait_expired', TaskWaitEventPayload>
 
 export type TopicEvent =
   | DomainEvent<'topic.created', TopicCreatedPayload>

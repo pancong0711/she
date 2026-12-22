@@ -28,6 +28,11 @@ export interface TaskSubmissionDeps {
     Promise<Readonly<Record<string, string>> | undefined> | Readonly<Record<string, string>> | undefined
   /** Optional model-readiness probe used to fail fast before a task is queued. */
   readonly modelReadiness?: (agentId: string) => Promise<TaskSubmissionModelReadiness | undefined> | TaskSubmissionModelReadiness | undefined
+  /**
+   * Per-Agent queued-task capacity. Control events do not enter this queue.
+   * 0 disables backpressure; defaults to 5.
+   */
+  readonly maxQueuedTasksPerAgent?: number
 }
 
 export interface TaskSubmissionModelReadiness {
@@ -86,6 +91,30 @@ export class TaskSubmissionService {
     return this.deps.isSessionReusable === undefined ? true : await this.deps.isSessionReusable(session)
   }
 
+  private async queuedCountForAgent(agentId: string): Promise<number> {
+    if (this.deps.tasks.countQueuedByAgent !== undefined) {
+      return await this.deps.tasks.countQueuedByAgent(agentId)
+    }
+    if (this.deps.tasks.listByAgent !== undefined) {
+      return (await this.deps.tasks.listByAgent(agentId, { limit: 1_000 }))
+        .filter(task => task.status === 'queued').length
+    }
+    return (await this.deps.tasks.listAll()).filter(task => task.agentId === agentId && task.status === 'queued').length
+  }
+
+  private async assertAgentQueueCapacity(agentId: string): Promise<void> {
+    const configured = this.deps.maxQueuedTasksPerAgent ?? 5
+    const maxQueued = Number.isInteger(configured) && configured >= 0 ? configured : 5
+    if (maxQueued === 0) return
+    const queued = await this.queuedCountForAgent(agentId)
+    if (queued >= maxQueued) {
+      throw new TopicManagementError(
+        'conflict',
+        `agent_queue_full: agent ${agentId} has ${String(queued)} queued tasks (limit ${String(maxQueued)}); retryAfterMs=1000`,
+      )
+    }
+  }
+
   private deduplicatedResponse(
     existing: import('@she/core').Task,
     input: SubmitTaskRequest,
@@ -118,7 +147,14 @@ export class TaskSubmissionService {
     for (const topic of topics) {
       const topicTasks = await this.deps.tasks.listByTopic(topic.id)
       active += topicTasks.filter(task =>
-        task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running').length
+        task.status === 'ready'
+        || task.status === 'dispatching'
+        || task.status === 'submitted'
+        || task.status === 'running'
+        || task.status === 'waiting_reply'
+        || task.status === 'waiting_approval'
+        || task.status === 'waiting_resource'
+        || task.status === 'waiting_job').length
     }
     if (active >= quota.maxConcurrentTasks) {
       throw new TopicManagementError(
@@ -253,6 +289,7 @@ export class TaskSubmissionService {
           ...(routing?.workerGrantId === undefined ? {} : { grantId: routing.workerGrantId }),
         })
       }
+      await this.assertAgentQueueCapacity(agent.id)
 
     const requestedParentTaskId = input.parentTaskId?.trim() || undefined
     let createdByAgentId = internal.createdByAgentId?.trim() || undefined

@@ -62,6 +62,23 @@ describe('ApprovalService reply handling', () => {
     })
   })
 
+  it('notifies the control-path observer after resolution and before runtime reply', async () => {
+    const kernel = new ApprovalKernel({ clock: () => 2_000, store: new InMemoryApprovalStore() })
+    const order: string[] = []
+    const service = new ApprovalService({
+      kernel,
+      onSettled: (record, outcome) => {
+        order.push(`${outcome}:${record.status}`)
+      },
+    })
+    await service.create(request())
+    await service.resolveWithReply('approval-1', {
+      decision: 'approve',
+      resolvedBy: { kind: 'user', id: 'owner-1' },
+    }, async () => { order.push('reply') })
+    expect(order).toEqual(['resolved:approved', 'reply'])
+  })
+
   it('does not expose a runtime reply target for task execution approvals', async () => {
     const { service } = setup()
     await service.create(request({

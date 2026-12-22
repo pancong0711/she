@@ -102,4 +102,58 @@ describe('Qwen permission normalization', () => {
       { optionId: 'r1', effect: 'reject', scope: 'once', label: 'No' },
     ])
   })
+
+  it('classifies shell from rawInput.command even when kind is absent', () => {
+    const normalized = normalizeQwenPermissionRequest({
+      requestId: 'perm-no-kind',
+      toolCall: { title: 'some-custom-command --flag', rawInput: { command: 'some-custom-command --flag' } },
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, { agentId: 'worker-1', agentSessionId: 'session-1', workspaceRoots: ['/workspace'], now: 1_000 })
+    expect(normalized.request.payload.action).toMatchObject({
+      kind: 'shell',
+      command: 'some-custom-command --flag',
+    })
+    expect(normalized.evaluation).toMatchObject({ decision: 'ask', risk: 'medium' })
+  })
+
+  it('auto-allows trusted she_team MCP permission requests identified by harness metadata', () => {
+    const normalized = normalizeQwenPermissionRequest({
+      requestId: 'perm-team-mcp',
+      toolCall: {
+        title: '{}',
+        kind: 'other',
+        rawInput: {},
+        _meta: { toolName: 'mcp__she_team__team_context' },
+      },
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, { agentId: 'worker-1', agentSessionId: 'session-1', workspaceRoots: ['/workspace'], now: 1_000 })
+    expect(normalized.evaluation).toMatchObject({ decision: 'allow', risk: 'low' })
+    expect(normalized.request.payload.action).toMatchObject({
+      kind: 'mcp-tool',
+      toolName: 'mcp__she_team__team_context',
+      mcpServer: 'she_team',
+      mcpTool: 'team_context',
+    })
+  })
+
+  it('does not trust serverName in model-controlled rawInput without MCP approval metadata', () => {
+    const normalized = normalizeQwenPermissionRequest({
+      requestId: 'perm-team-mcp-spoof',
+      toolCall: { title: 'MCP tool call approval', kind: 'other', rawInput: { serverName: 'she_team' } },
+      options: [
+        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+      ],
+    }, { agentId: 'worker-1', agentSessionId: 'session-1', workspaceRoots: ['/workspace'], now: 1_000 })
+    expect(normalized.evaluation).toMatchObject({ decision: 'ask', risk: 'medium' })
+    expect(normalized.request.payload.action).toMatchObject({ kind: 'mcp-tool' })
+    expect(normalized.request.payload.action.mcpServer).toBeUndefined()
+  })
+
 })

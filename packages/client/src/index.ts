@@ -50,6 +50,8 @@ import type {
   Result,
   SheError,
   AgentSessionView,
+  CommunicationDeliveryStatusView,
+  CommunicationMetricsView,
   ConversationBindingView,
   ConversationRouteView,
   CreateAgentSessionRequest,
@@ -1000,6 +1002,19 @@ export class SheClient {
   async storeBackup(signal?: AbortSignal): Promise<StoreBackupResultView> {
     const response = await this.requestJson<unknown>('POST', '/v1/admin/store-backup', {}, signal)
     return unwrapResult<StoreBackupResultView>(response, 'store backup failed')
+  }
+
+  async communicationMetrics(query: { readonly limit?: number } = {}, signal?: AbortSignal): Promise<CommunicationMetricsView> {
+    const params = new URLSearchParams()
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    const suffix = params.size === 0 ? '' : `?${params.toString()}`
+    const response = await this.requestJson<unknown>('GET', `/v1/communications/metrics${suffix}`, undefined, signal)
+    return unwrapResult<CommunicationMetricsView>(response, 'communication metrics failed')
+  }
+
+  async communicationDeliveryStatus(signal?: AbortSignal): Promise<CommunicationDeliveryStatusView> {
+    const response = await this.requestJson<unknown>('GET', '/v1/communications/delivery/status', undefined, signal)
+    return unwrapResult<CommunicationDeliveryStatusView>(response, 'communication delivery status failed')
   }
 
   async modelCredentials(signal?: AbortSignal): Promise<readonly ModelCredentialMetadataView[]> {

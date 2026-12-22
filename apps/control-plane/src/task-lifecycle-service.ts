@@ -42,6 +42,8 @@ export interface TaskLifecycleDeps {
   readonly ids: IdGenerator
   readonly clock: Clock
   readonly cancelRunningTask?: (taskId: string, reason: string) => void
+  /** Cancel durable task wait registrations through the control path. */
+  readonly cancelTaskWaits?: (taskId: string, reason: string) => Promise<void> | void
   readonly unitOfWork?: UnitOfWork
 }
 
@@ -120,6 +122,7 @@ export class TaskLifecycleService {
     if (task === undefined) throw new TopicManagementError('not_found', `task not found: ${taskId}`)
     const reason = input.reason?.trim() || 'api cancel'
     await this.deps.commands.cancelTask(taskId, reason)
+    await this.deps.cancelTaskWaits?.(taskId, reason)
     this.deps.cancelRunningTask?.(taskId, reason)
     const detail = await this.get(taskId)
     if (detail === undefined) throw new TopicManagementError('not_found', `task disappeared after cancel: ${taskId}`)

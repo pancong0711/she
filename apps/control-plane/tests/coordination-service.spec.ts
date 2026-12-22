@@ -7,7 +7,7 @@ import {
   SequentialIdGenerator,
 } from '@she/control'
 import type { AgentInstanceView } from '@she/protocol'
-import { CoordinationService } from '../src/coordination-service.js'
+import { CoordinationService, type CoordinationThreadLimits } from '../src/coordination-service.js'
 
 const secretary: AgentInstanceView = {
   id: 'secretary-a', displayName: 'Secretary A', kind: 'dsh', adapterId: 'dsh', runtime: 'sandbox',
@@ -30,7 +30,14 @@ const outsider: AgentInstanceView = {
   sandboxName: 'sbx-outsider', health: 'healthy', enabled: true, agentRole: 'worker', capabilities: ['agent.prompt'],
 }
 
-async function setup() {
+async function setup(
+  limits?: CoordinationThreadLimits,
+  callbacks: {
+    readonly onReplyWaitStart?: import('../src/coordination-service.js').CoordinationServiceDeps['onReplyWaitStart']
+    readonly onReplyReceived?: import('../src/coordination-service.js').CoordinationServiceDeps['onReplyReceived']
+    readonly hasActiveReplyWait?: import('../src/coordination-service.js').CoordinationServiceDeps['hasActiveReplyWait']
+  } = {},
+) {
   const groups = new InMemoryAgentGroupRepository()
   const sessions = new InMemoryAgentSessionRepository()
   const communications = new InMemoryCommunicationRepository()
@@ -60,6 +67,10 @@ async function setup() {
     communications,
     events,
     getAgent: async agentId => agents.get(agentId),
+    ...(limits === undefined ? {} : { limits }),
+    ...(callbacks.onReplyWaitStart === undefined ? {} : { onReplyWaitStart: callbacks.onReplyWaitStart }),
+    ...(callbacks.onReplyReceived === undefined ? {} : { onReplyReceived: callbacks.onReplyReceived }),
+    ...(callbacks.hasActiveReplyWait === undefined ? {} : { hasActiveReplyWait: callbacks.hasActiveReplyWait }),
   })
   return { service, groups, sessions, communications, events, advance: (ms: number) => { now += ms }, now: () => now }
 }
@@ -108,7 +119,10 @@ describe('CoordinationService', () => {
     })
     expect(result.messages).toHaveLength(1)
     expect(result.messages[0]).toMatchObject({ recipientAgentId: workerA.id })
-    expect(result.skipped).toMatchObject([{ agentId: workerB.id, reason: 'no active session' }])
+    expect(result.skipped).toMatchObject([{
+      agentId: workerB.id,
+      reason: expect.stringContaining('no_active_team_session'),
+    }])
     const toWorkerA = await communications.list({ recipientAgentId: workerA.id, limit: 10 })
     expect(toWorkerA).toHaveLength(1)
     expect(toWorkerA[0]).toMatchObject({ kind: 'coordination.notice', sender: { role: 'secretary' } })
@@ -249,6 +263,51 @@ describe('CoordinationService', () => {
     })).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
+  it('reports reply-wait start and correlated response through control-path hooks', async () => {
+    const starts: string[] = []
+    const replies: Array<{ parentMessageId: string; responseText: string }> = []
+    let replyWaitActive = false
+    const { service } = await setup(undefined, {
+      hasActiveReplyWait: () => replyWaitActive,
+      onReplyWaitStart: input => {
+        starts.push(`${input.taskId}:${input.messageId}`)
+        replyWaitActive = true
+      },
+      onReplyReceived: input => {
+        replies.push({ parentMessageId: input.parentMessageId, responseText: input.responseText })
+        replyWaitActive = false
+      },
+    })
+    const request = await service.send({
+      requestId: 'req-wait-hook',
+      senderAgentId: workerA.id,
+      senderSessionId: 'session-worker-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: secretary.id },
+      kind: 'coordination.request',
+      text: 'Need a decision',
+      topicId: 'topic-1',
+      taskId: 'task-1',
+      replyExpected: true,
+    })
+    const requestId = request.messages[0]!.id
+    expect(starts).toEqual([`task-1:${requestId}`])
+
+    const reply = await service.send({
+      requestId: 'req-wait-hook-reply',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.response',
+      text: 'Approved',
+      topicId: 'topic-1',
+      replyToMessageId: requestId,
+    })
+    expect(replies).toEqual([{ parentMessageId: requestId, responseText: 'Approved' }])
+    expect(reply.messages[0]).toMatchObject({ deliveryClass: 'control', wake: false, replyExpected: false })
+  })
+
   it('creates a deferred message when a recipient has no session and deferral is enabled', async () => {
     const { service, communications } = await setup()
     const result = await service.send({
@@ -308,5 +367,108 @@ describe('CoordinationService', () => {
       kind: 'coordination.notice',
       text: 'not allowed',
     })).rejects.toMatchObject({ code: 'conflict' })
+
+  })
+
+  it('persists wake and reply semantics defaults by kind', async () => {
+    const { service, communications } = await setup()
+    const request = await service.send({
+      requestId: 'req-semantics-request',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.request',
+      text: 'Please confirm status.',
+    })
+    const notice = await service.send({
+      requestId: 'req-semantics-notice',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.notice',
+      text: 'FYI only.',
+    })
+    expect(request.messages[0]).toMatchObject({ wake: true, replyExpected: true, batchable: true })
+    expect(notice.messages[0]).toMatchObject({ wake: false, replyExpected: false, batchable: true })
+    expect(await communications.get(request.messages[0]!.id)).toMatchObject({ wake: true, replyExpected: true })
+    expect(await communications.get(notice.messages[0]!.id)).toMatchObject({ wake: false, replyExpected: false })
+  })
+
+  it('rejects messages that exceed the per-thread message budget and writes an audit event', async () => {
+    const { service, events } = await setup({ maxMessagesPerThread: 2 })
+    const first = await service.send({
+      requestId: 'req-budget-1',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.request',
+      text: 'first',
+    })
+    const second = await service.send({
+      requestId: 'req-budget-2',
+      senderAgentId: workerA.id,
+      senderSessionId: 'session-worker-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: secretary.id },
+      kind: 'coordination.response',
+      text: 'second',
+      replyToMessageId: first.messages[0]!.id,
+    })
+    await expect(service.send({
+      requestId: 'req-budget-3',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.response',
+      text: 'third should be blocked',
+      replyToMessageId: second.messages[0]!.id,
+    })).rejects.toThrow(/thread_message_budget_exceeded/)
+    const audit = (await events.readAfter(null)).events.filter(item => item.event.type === 'communication.thread_budget_exceeded')
+    expect(audit).toHaveLength(1)
+    expect(audit[0]?.event.payload).toMatchObject({
+      reason: 'thread_message_budget_exceeded',
+      observed: 3,
+      limit: 2,
+    })
+  })
+
+  it('stops an alternating agent-agent loop with an explicit audit trail', async () => {
+    const { service, events } = await setup({ maxConsecutiveAgentMessages: 3 })
+    const first = await service.send({
+      requestId: 'req-loop-1',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.request',
+      text: 'loop message 1',
+    })
+    const second = await service.send({
+      requestId: 'req-loop-2',
+      senderAgentId: workerA.id,
+      senderSessionId: 'session-worker-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: secretary.id },
+      kind: 'coordination.response',
+      text: 'loop message 2',
+      replyToMessageId: first.messages[0]!.id,
+    })
+    await expect(service.send({
+      requestId: 'req-loop-3',
+      senderAgentId: secretary.id,
+      senderSessionId: 'session-secretary-a',
+      groupId: 'team-alpha',
+      target: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.response',
+      text: 'loop message 3',
+      replyToMessageId: second.messages[0]!.id,
+    })).rejects.toThrow(/thread_loop_detected/)
+    const audit = (await events.readAfter(null)).events.filter(item => item.event.type === 'communication.thread_loop_detected')
+    expect(audit).toHaveLength(1)
+    expect(audit[0]?.event.payload).toMatchObject({ observed: 3, limit: 3 })
   })
 })

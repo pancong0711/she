@@ -20,6 +20,8 @@ function buildQwenPermissionEvent(input: AcpPermissionEventInput): AgentEvent {
   const rawToolCall: QwenRawToolCall = {
     ...(stringValue(input.toolCall?.title) === undefined ? {} : { title: stringValue(input.toolCall?.title)! }),
     ...(stringValue(input.toolCall?.kind) === undefined ? {} : { kind: stringValue(input.toolCall?.kind)! }),
+    ...(stringValue(input.toolCall?.name) === undefined ? {} : { name: stringValue(input.toolCall?.name)! }),
+    ...(input.toolCall?._meta === undefined ? {} : { _meta: input.toolCall._meta }),
     ...(input.toolCall?.rawInput === undefined ? {} : { rawInput: input.toolCall.rawInput }),
     ...(input.toolCall?.input === undefined ? {} : { input: input.toolCall.input }),
   }

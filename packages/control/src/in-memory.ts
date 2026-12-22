@@ -45,6 +45,9 @@ import type {
   WorkTaskRepository,
   TaskRequestStore,
   TaskRepository,
+  TaskWait,
+  TaskWaitListQuery,
+  TaskWaitRepository,
   TeamFederationLink,
   TeamFederationLinkRepository,
   TeamLeadGrant,
@@ -600,7 +603,7 @@ export class InMemoryTaskRepository implements TaskRepository {
   }
 
   async summarizeActiveByAgent(): Promise<readonly { agentId: string; activeTasks: number; lastAssignedAt: number | null }[]> {
-    const active = new Set<Task['status']>(['queued', 'dispatching', 'submitted', 'running'])
+    const active = new Set<Task['status']>(['queued', 'ready', 'dispatching', 'submitted', 'running', 'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job'])
     const grouped = new Map<string, { activeTasks: number; lastAssignedAt: number | null }>()
     for (const task of this.tasks.values()) {
       if (task.agentId === undefined) continue
@@ -617,6 +620,10 @@ export class InMemoryTaskRepository implements TaskRepository {
       task.agentId === agentId
       && (task.status === 'dispatching' || task.status === 'submitted' || task.status === 'running'),
     ).length
+  }
+
+  async countQueuedByAgent(agentId: string): Promise<number> {
+    return [...this.tasks.values()].filter(task => task.agentId === agentId && task.status === 'queued').length
   }
 
   async countByTargetGroup(groupId: string, statuses: readonly Task['status'][]): Promise<number> {
@@ -638,14 +645,14 @@ export class InMemoryTaskRepository implements TaskRepository {
   }
 
   async listActiveByTopic(topicId: string): Promise<readonly Task[]> {
-    const active = new Set<Task['status']>(['queued', 'dispatching', 'submitted', 'running'])
+    const active = new Set<Task['status']>(['queued', 'ready', 'dispatching', 'submitted', 'running', 'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job'])
     return [...this.tasks.values()]
       .filter(task => task.topicId === topicId && active.has(task.status))
       .sort((left, right) => left.seq - right.seq)
   }
 
   async findActiveByTeamGroup(groupId: string, options: { readonly parentOnly?: boolean } = {}): Promise<Task | undefined> {
-    const active = new Set<Task['status']>(['queued', 'dispatching', 'submitted', 'running'])
+    const active = new Set<Task['status']>(['queued', 'ready', 'dispatching', 'submitted', 'running', 'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job'])
     return [...this.tasks.values()]
       .filter(task => task.teamGroupId === groupId && active.has(task.status))
       .filter(task => options.parentOnly !== true || task.parentTaskId !== undefined)
@@ -671,6 +678,47 @@ export class InMemoryTaskRepository implements TaskRepository {
   }
 }
 
+export class InMemoryTaskWaitRepository implements TaskWaitRepository {
+  private readonly waits = new Map<string, TaskWait>()
+
+  async get(id: string): Promise<TaskWait | undefined> {
+    return this.waits.get(id)
+  }
+
+  async findActiveByRef(kind: TaskWait['kind'], refId: string): Promise<TaskWait | undefined> {
+    return [...this.waits.values()]
+      .filter(wait => wait.kind === kind && wait.refId === refId && wait.status === 'active')
+      .sort((left, right) => right.createdAt - left.createdAt)[0]
+  }
+
+  async findLatestForTask(taskId: string, status?: TaskWait['status']): Promise<TaskWait | undefined> {
+    return [...this.waits.values()]
+      .filter(wait => wait.taskId === taskId && (status === undefined || wait.status === status))
+      .sort((left, right) => right.createdAt - left.createdAt)[0]
+  }
+
+  async list(query: TaskWaitListQuery): Promise<readonly TaskWait[]> {
+    const offset = query.offset ?? 0
+    const rows = [...this.waits.values()]
+      .filter(wait => query.taskId === undefined || wait.taskId === query.taskId)
+      .filter(wait => query.agentId === undefined || wait.agentId === query.agentId)
+      .filter(wait => query.agentSessionId === undefined || wait.agentSessionId === query.agentSessionId)
+      .filter(wait => query.kind === undefined || wait.kind === query.kind)
+      .filter(wait => query.status === undefined || wait.status === query.status)
+      .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+    return query.limit === undefined ? rows.slice(offset) : rows.slice(offset, offset + query.limit)
+  }
+
+  async countActive(agentId?: string): Promise<number> {
+    return [...this.waits.values()].filter(wait =>
+      wait.status === 'active' && (agentId === undefined || wait.agentId === agentId)).length
+  }
+
+  async save(wait: TaskWait): Promise<void> {
+    this.waits.set(wait.id, wait)
+  }
+}
+
 export class InMemoryCommunicationRepository implements CommunicationRepository {
   private readonly messages = new Map<string, CommunicationMessage>()
 
@@ -690,6 +738,7 @@ export class InMemoryCommunicationRepository implements CommunicationRepository 
       .filter(message => query.recipientGroupId === undefined || message.recipient.groupId === query.recipientGroupId)
       .filter(message => query.taskId === undefined || message.correlation.taskId === query.taskId)
       .filter(message => query.topicId === undefined || message.correlation.topicId === query.topicId)
+      .filter(message => query.threadId === undefined || message.correlation.threadId === query.threadId)
       .filter(message => query.state === undefined || message.state === query.state)
       .filter(message => query.deliveryClass === undefined || message.deliveryClass === query.deliveryClass)
       .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))

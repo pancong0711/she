@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { InMemoryEventStore, InMemoryTaskRepository, SequentialIdGenerator } from '@she/control'
+import { InMemoryEventStore, InMemoryTaskRepository, InMemoryTaskWaitRepository, SequentialIdGenerator } from '@she/control'
 import type { Task } from '@she/core'
 import type { AgentInstanceView } from '@she/protocol'
 import { AgentWorkScheduler } from '../src/agent-work-scheduler.js'
@@ -30,7 +30,7 @@ function task(id: string, agentId: string, status: Task['status'], createdAt: nu
   }
 }
 
-async function setup() {
+async function setup(overrides: Partial<ConstructorParameters<typeof AgentWorkScheduler>[0]> = {}) {
   const tasks = new InMemoryTaskRepository()
   const events = new InMemoryEventStore()
   const ids = new SequentialIdGenerator()
@@ -51,8 +51,9 @@ async function setup() {
     ids,
     events,
     defaultConcurrency: 4,
+    ...overrides,
   })
-  return { scheduler, tasks, events }
+  return { scheduler, tasks, events, ids }
 }
 
 describe('AgentWorkScheduler', () => {
@@ -80,6 +81,28 @@ describe('AgentWorkScheduler', () => {
     expect((await events.readAfter(null)).events.map(item => item.event.type)).toEqual(expect.arrayContaining([
       'agent.work.started', 'agent.work.finished',
     ]))
+  })
+
+  it('exposes waiting tasks and durable waits without counting them as running slots, plus queue backpressure', async () => {
+    const taskWaits = new InMemoryTaskWaitRepository()
+    const { scheduler, tasks } = await setup({ taskWaits, maxQueuedTasks: 1 })
+    await tasks.save(task('task-queued', 'agent-a', 'queued', 1))
+    await tasks.save(task('task-queued-2', 'agent-a', 'queued', 2))
+    await tasks.save(task('task-waiting', 'agent-a', 'waiting_approval', 3))
+    await taskWaits.save({
+      id: 'wait-1', taskId: 'task-waiting', agentId: 'agent-a', agentSessionId: null,
+      kind: 'approval', refId: 'approval-1', sessionOccupied: true, status: 'active',
+      createdAt: 3, updatedAt: 3, deadlineAt: 100,
+    })
+    const work = await scheduler.work('agent-a')
+    expect(work).toMatchObject({
+      running: [],
+      waiting: [{ taskId: 'task-waiting', status: 'waiting_approval' }],
+      activeWaits: [{ id: 'wait-1', kind: 'approval', sessionOccupied: true }],
+      maxQueuedTasks: 1,
+      queueFull: true,
+    })
+    expect(work.queued.map(item => item.taskId)).toEqual(['task-queued', 'task-queued-2'])
   })
 
   it('falls back to the CPU-derived default for Agents without an override', async () => {

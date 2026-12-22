@@ -2,6 +2,13 @@
 
 import type { ArtifactId, Task, TaskId, TaskStatus, Topic, TopicStatus } from './domain.js'
 
+export const TASK_WAITING_STATUSES = new Set<TaskStatus>([
+  'waiting_reply',
+  'waiting_approval',
+  'waiting_resource',
+  'waiting_job',
+])
+
 export const TASK_TERMINAL_STATUSES = new Set<TaskStatus>([
   'succeeded',
   'failed',
@@ -10,13 +17,27 @@ export const TASK_TERMINAL_STATUSES = new Set<TaskStatus>([
   'cancelled',
 ])
 
+/** True when a task is waiting on an external event and not executing a turn. */
+export function isTaskWaitingStatus(status: TaskStatus): boolean {
+  return TASK_WAITING_STATUSES.has(status)
+}
+
 export const TOPIC_TERMINAL_STATUSES = new Set<TopicStatus>(['archived'])
 
 export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
   queued: ['dispatching', 'cancelled'],
+  // `ready` is promoted from a resolved wait; it is claimed before new queued work.
+  ready: ['dispatching', 'running', 'failed', 'needs_attention', 'cancelled'],
   dispatching: ['submitted', 'failed', 'needs_attention', 'cancelled'],
   submitted: ['running', 'failed', 'interrupted', 'cancelled'],
-  running: ['succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled'],
+  running: [
+    'waiting_reply', 'waiting_approval', 'waiting_resource', 'waiting_job',
+    'succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled',
+  ],
+  waiting_reply: ['ready', 'running', 'succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled'],
+  waiting_approval: ['ready', 'running', 'succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled'],
+  waiting_resource: ['ready', 'running', 'succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled'],
+  waiting_job: ['ready', 'running', 'succeeded', 'failed', 'interrupted', 'needs_attention', 'cancelled'],
   succeeded: [],
   failed: [],
   interrupted: [],

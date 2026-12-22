@@ -51,6 +51,34 @@ describe('CommunicationService', () => {
   })
 
 
+  it('stores a wake=false notice passively without acknowledging it', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    const clock = new SystemClock()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await communications.save(message('comm-passive', { kind: 'coordination.notice', wake: false, replyExpected: false }))
+    await service.claim('secretary-1', 1)
+    const stored = await service.storePassive('comm-passive')
+    expect(stored).toMatchObject({ state: 'delivered' })
+    expect(stored.ackedAt).toBeUndefined()
+    expect((await events.readAfter(null)).events.map(item => item.event.type)).toContain('communication.passive_stored')
+  })
+
+  it('consumes control-class messages without delivering them as LLM mailbox turns', async () => {
+    const communications = new InMemoryCommunicationRepository()
+    const events = new InMemoryEventStore()
+    const ids = new SequentialIdGenerator()
+    const clock = new SystemClock()
+    const service = new CommunicationService({ communications, events, ids, clock })
+    await communications.save(message('comm-control', { deliveryClass: 'control', kind: 'coordination.response', wake: false }))
+    await communications.save(message('comm-normal', { deliveryClass: 'inbox' }))
+    const consumed = await service.consumeControlClass(10)
+    expect(consumed).toBe(1)
+    expect(await communications.get('comm-control')).toMatchObject({ state: 'acked' })
+    expect(await communications.get('comm-normal')).toMatchObject({ state: 'queued' })
+  })
+
   it('requeues stale claims after a worker crash', async () => {
     const communications = new InMemoryCommunicationRepository()
     const events = new InMemoryEventStore()

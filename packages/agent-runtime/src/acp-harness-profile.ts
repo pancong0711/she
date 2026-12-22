@@ -77,9 +77,35 @@ function firstText(
   return undefined
 }
 
-function permissionActionKind(toolName: string, toolKind: string | undefined): AgentPermissionActionKind {
+const GENERIC_SHELL_TITLES = new Set([
+  'bash',
+  'shell',
+  'terminal',
+  'execute',
+  'run command',
+  'execute command',
+  'run shell command',
+  'mcp tool call approval',
+  'additional sandbox permissions',
+  'request_permissions',
+])
+
+function parseMcpToolName(value: string | undefined): { readonly server?: string; readonly tool?: string } {
+  if (value === undefined) return {}
+  const match = /^mcp__(.+?)(?:__|\.)(.+)$/.exec(value)
+  if (match?.[1] === undefined || match[2] === undefined) return {}
+  return { server: match[1], tool: match[2] }
+}
+
+function permissionActionKind(
+  toolName: string,
+  toolKind: string | undefined,
+  command: string | undefined,
+  mcpServer: string | undefined,
+): AgentPermissionActionKind {
   const value = `${toolKind ?? ''} ${toolName}`.toLowerCase()
-  if (/(?:mcp__|\bmcp\b|mcp-tool)/.test(value)) return 'mcp-tool'
+  if (mcpServer !== undefined || /(?:mcp__|\bmcp\b|mcp-tool)/.test(value)) return 'mcp-tool'
+  if (command !== undefined && command.trim() !== '') return 'shell'
   if (/(bash|powershell|shell|execute|terminal|command)/.test(value)) return 'shell'
   if (/(fetch|web|http|network|url)/.test(value)) return 'network'
   if (/(write|edit|patch|create|save|delete|move|rename|notebook)/.test(value)) return 'file-write'
@@ -92,29 +118,55 @@ function permissionActionKind(toolName: string, toolKind: string | undefined): A
  * tool call. ACP exposes the upstream tool name (`name`) separately from its
  * display `title`; use `name` first so Bash/Edit/Read reach the right policy
  * family, while still supporting harnesses that only populate title/kind.
+ *
+ * Command presence is authoritative for shell classification: some harnesses
+ * omit `kind` or put the raw command in `title`, which must not degrade a
+ * normal Bash approval into `permission.ask.unknown-tool` (risk high).
  */
 export function inferGenericAcpPermissionAction(
   toolCall: Readonly<Record<string, unknown>> | undefined,
 ): AgentPermissionAction {
-  const toolName = firstText(toolCall, ['name'])
+  const meta = objectValue(toolCall?._meta)
+  const metaToolName = firstText(meta, ['toolName', 'tool_name'])
+  const metaServer = firstText(meta, ['serverName', 'server_name', 'mcpServer'])
+  const metaMcpApproval = meta?.is_mcp_tool_approval === true
+  const explicitName = firstText(toolCall, ['name']) ?? metaToolName
+  const toolName = explicitName
     ?? firstText(toolCall, ['title'])
     ?? firstText(toolCall, ['kind'])
     ?? firstText(toolCall, ['toolCallId'])
     ?? 'tool'
   const toolKind = stringValue(toolCall?.kind)
   const rawInput = objectValue(toolCall?.rawInput) ?? objectValue(toolCall?.input)
-  const command = firstText(rawInput, ['command', 'cmd', 'shell', 'script'])
+  const rawServer = firstText(rawInput, ['serverName', 'server', 'mcpServer'])
+  const parsedMcp = parseMcpToolName(explicitName)
+  // A tool name prefix is authoritative. rawInput is model-controlled, so use
+  // its serverName only for host-generated MCP approval requests marked by
+  // trusted `_meta.is_mcp_tool_approval`.
+  const mcpServer = parsedMcp.server ?? metaServer ?? (metaMcpApproval ? rawServer : undefined)
+  const mcpTool = parsedMcp.tool
+    ?? firstText(meta, ['mcpTool', 'tool_name'])
+    ?? (metaMcpApproval ? firstText(rawInput, ['mcpTool', 'toolName']) : undefined)
+  const title = stringValue(toolCall?.title)
+  let command = firstText(rawInput, ['command', 'cmd', 'shell', 'script'])
   const path = firstText(rawInput, ['path', 'file_path', 'filePath', 'target', 'file', 'notebook_path', 'planFilePath'])
   const host = firstText(rawInput, ['host', 'url', 'endpoint', 'uri'])
-  const title = stringValue(toolCall?.title)
+  let kind = permissionActionKind(toolName, toolKind, command, mcpServer)
+  if (kind === 'shell' && command === undefined && title !== undefined
+    && !GENERIC_SHELL_TITLES.has(title.toLowerCase())) {
+    command = title
+    kind = 'shell'
+  }
   const detail = title !== undefined && title !== toolName ? title : undefined
   return {
-    kind: permissionActionKind(toolName, toolKind),
+    kind,
     toolName,
     ...(command === undefined ? {} : { command }),
     ...(path === undefined ? {} : { path }),
     ...(host === undefined ? {} : { hosts: [host] }),
     ...(detail === undefined ? {} : { detail }),
+    ...(mcpServer === undefined ? {} : { mcpServer }),
+    ...(mcpTool === undefined ? {} : { mcpTool }),
   }
 }
 

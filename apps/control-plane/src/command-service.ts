@@ -21,6 +21,7 @@ import type {
   AgentModelOptionView,
   AgentModelRef,
   AgentModelCatalogView,
+  AnyApprovalView,
   CommunicationMessageDetailView,
   CommunicationMessageView,
   GroupBackupJobView,
@@ -240,6 +241,21 @@ export interface SheCommandServiceDeps {
   readonly groupBackup?: GroupBackupCommandHandlers
   /** Owner/local-only companion update bridge (App Shell + Core). */
   readonly systemUpdate?: GatewaySystemUpdateCommands
+  /** Text-command fallback for approvals in connectors without rich cards. */
+  readonly approvals?: GatewayApprovalCommands
+}
+
+export interface GatewayApprovalCommands {
+  list(
+    command: GatewayCommandInvocation,
+    access?: GatewayAccessContext,
+  ): Promise<readonly AnyApprovalView[]>
+  resolve(
+    command: GatewayCommandInvocation,
+    approvalId: string,
+    decision: 'approve' | 'reject',
+    access?: GatewayAccessContext,
+  ): Promise<AnyApprovalView>
 }
 
 export interface GroupBackupCommandHandlers {
@@ -330,6 +346,12 @@ const HELP_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   backup: 'backup',
   team: 'backup',
   'team-backup': 'backup',
+  approval: 'approvals',
+  approvals: 'approvals',
+  approve: 'approvals',
+  reject: 'approvals',
+  grant: 'approvals',
+  grants: 'approvals',
   general: 'general',
   help: 'general',
 }
@@ -364,6 +386,7 @@ const PLATFORM_MEDIA_PLACEHOLDER = /<(?:file|image|audio|video|sticker)\s+[^>]*k
 const RESERVED_AGENT_ALIASES = new Set([
   'agent', 'agents', 'alias', 'aliases', 'all', 'backup', 'cancel', 'clear',
   'connect', 'delete', 'dev', 'effort', 'help', 'list', 'mail', 'mailbox', 'mode', 'model', 'new',
+  'approval', 'approvals', 'approve', 'reject', 'grant', 'grants',
   'pick', 'remove', 'select', 'session', 'sessions', 'stable', 'status', 'stop',
   'submit', 'update',
 ])
@@ -549,6 +572,15 @@ export class SheCommandService implements ControlPlaneHandlers {
       }
       return this.model(command, renderId, args.slice('model'.length).trim())
     }
+    if (args === 'approvals' || args.startsWith('approvals ')) {
+      return await this.approvalsCommand(command, renderId, access)
+    }
+    if (args.startsWith('approve ')) {
+      return await this.approvalDecisionCommand(command, renderId, 'approve', args.slice('approve '.length).trim(), access)
+    }
+    if (args.startsWith('reject ')) {
+      return await this.approvalDecisionCommand(command, renderId, 'reject', args.slice('reject '.length).trim(), access)
+    }
     if (args === 'backup' || args.startsWith('backup ')) return this.backup(command, renderId, args.slice('backup'.length).trim(), access)
     if (args === 'update' || args.startsWith('update ')) return await this.updateCommand(command, renderId, args.slice('update'.length).trim(), access)
     if (args === 'connect') return this.ownerConnect(command, renderId, '', access)
@@ -631,6 +663,88 @@ export class SheCommandService implements ControlPlaneHandlers {
       generatedAt: this.deps.clock.now(),
       cursor: bounds.newestSequence === null ? null : `evt:${bounds.newestSequence}`,
       tasks: tasks.map(taskSnapshotOf),
+    }
+  }
+
+  private async approvalsCommand(
+    command: GatewayCommandInvocation,
+    renderId: string,
+    access?: GatewayAccessContext,
+  ): Promise<GatewayCommandResult> {
+    if (access?.kind === 'user' || (access === undefined && (command.connectorId?.trim() ?? '') !== '')) {
+      return this.error(command.requestId, renderId, 'forbidden', '普通 user 或未解析 principal 的 Connector 不能查看或处理 Owner 审批。')
+    }
+    if (this.deps.approvals === undefined) {
+      return this.error(command.requestId, renderId, 'unavailable', '审批文字命令未配置。')
+    }
+    try {
+      const approvals = await this.deps.approvals.list(command, access)
+      if (approvals.length === 0) {
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: { renderIntents: [textRender(renderId, '当前没有待处理审批。')] },
+        }
+      }
+      const lines = ['待处理审批：']
+      for (const approval of approvals) {
+        const routing = approval.request.routing
+        const parts = [
+          `- ${approval.request.approvalId}`,
+          approval.request.kind,
+          `risk=${approval.request.risk}`,
+          approval.status,
+          ...(routing === undefined ? [] : [`routed=${routing.target}`, `reason=${routing.reason}`]),
+          ...(routing?.grantId === undefined ? [] : [`grant=${routing.grantId}`]),
+          ...(approval.request.context?.taskId === undefined ? [] : [`task=${approval.request.context.taskId}`]),
+        ]
+        lines.push(parts.join(' · '))
+        lines.push(`  ${approval.request.summary}`)
+        if (routing?.detail !== undefined && routing.detail.trim() !== '') lines.push(`  note: ${routing.detail}`)
+        lines.push(`  approve: /approve ${approval.request.approvalId} · reject: /reject ${approval.request.approvalId}`)
+      }
+      lines.push('', 'ApprovalGrant 是 Coordinator 代批 Worker 工具权限的授权；TeamLeadGrant 与 TaskExecutionGrant 不能替代。可用 /help approvals 查看说明。')
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, lines.join('\n'))] },
+      }
+    } catch (error) {
+      return this.error(command.requestId, renderId, 'conflict', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  private async approvalDecisionCommand(
+    command: GatewayCommandInvocation,
+    renderId: string,
+    decision: 'approve' | 'reject',
+    rawApprovalId: string,
+    access?: GatewayAccessContext,
+  ): Promise<GatewayCommandResult> {
+    if (access?.kind === 'user' || (access === undefined && (command.connectorId?.trim() ?? '') !== '')) {
+      return this.error(command.requestId, renderId, 'forbidden', '普通 user 或未解析 principal 的 Connector 不能处理 Owner 审批。')
+    }
+    const approvalId = rawApprovalId.split(/\s+/)[0]?.trim() ?? ''
+    if (approvalId === '') {
+      return this.invalid(command.requestId, renderId, `/${decision} <approval-id>`)
+    }
+    if (this.deps.approvals === undefined) {
+      return this.error(command.requestId, renderId, 'unavailable', '审批文字命令未配置。')
+    }
+    try {
+      const view = await this.deps.approvals.resolve(command, approvalId, decision, access)
+      const summary = view.resolution === undefined
+        ? view.status
+        : `${view.status} (${view.resolution.decision}, option ${view.resolution.optionId})`
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: {
+          renderIntents: [textRender(renderId, `审批 ${approvalId} 已处理：${summary}`)],
+        },
+      }
+    } catch (error) {
+      return this.error(command.requestId, renderId, 'conflict', error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -1000,7 +1114,16 @@ export class SheCommandService implements ControlPlaneHandlers {
       .filter(task => access?.kind !== 'user' || task.agentId === access.boundAgentId)
     const active = [...tasks]
       .sort((left, right) => right.seq - left.seq)
-      .find(task => task.status === 'queued' || task.status === 'submitted' || task.status === 'running')
+      .find(task =>
+        task.status === 'queued'
+        || task.status === 'ready'
+        || task.status === 'dispatching'
+        || task.status === 'submitted'
+        || task.status === 'running'
+        || task.status === 'waiting_reply'
+        || task.status === 'waiting_approval'
+        || task.status === 'waiting_resource'
+        || task.status === 'waiting_job')
     if (active === undefined) {
       return {
         accepted: false,

@@ -45,6 +45,9 @@ export function communicationView(message: CommunicationMessage): CommunicationM
     ...(message.expiresAt === undefined ? {} : { expiresAt: message.expiresAt }),
     ...(message.deliveredAt === undefined ? {} : { deliveredAt: message.deliveredAt }),
     ...(message.ackedAt === undefined ? {} : { ackedAt: message.ackedAt }),
+    ...(message.wake === undefined ? {} : { wake: message.wake }),
+    ...(message.replyExpected === undefined ? {} : { replyExpected: message.replyExpected }),
+    ...(message.batchable === undefined ? {} : { batchable: message.batchable }),
   }
 }
 

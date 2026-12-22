@@ -4,8 +4,16 @@ import { ApprovalError } from './errors.js'
 import type { ApprovalKernel, ApprovalListFilter, CancelApprovalInput, ResolveApprovalInput } from './kernel.js'
 import type { ApprovalKind, ApprovalPrincipal, ApprovalRecord, ApprovalRequest } from './types.js'
 
+export type ApprovalSettlementOutcome = 'resolved' | 'cancelled' | 'expired'
+
 export interface ApprovalServiceOptions {
   readonly kernel: ApprovalKernel
+  /**
+   * Host observer for the control path. Runs after the durable approval state
+   * transition and before any runtime reply, so waiting tasks can be woken
+   * without entering an ordinary mailbox/task queue.
+   */
+  readonly onSettled?: (record: ApprovalRecord, outcome: ApprovalSettlementOutcome) => Promise<void> | void
 }
 
 export type ApprovalReplyHandler = (record: ApprovalRecord) => Promise<void>
@@ -18,9 +26,15 @@ export interface ApprovalReplyResult {
 
 export class ApprovalService {
   private readonly kernel: ApprovalKernel
+  private readonly onSettled: ApprovalServiceOptions['onSettled']
 
   constructor(options: ApprovalServiceOptions) {
     this.kernel = options.kernel
+    this.onSettled = options.onSettled
+  }
+
+  private async notifySettled(record: ApprovalRecord, outcome: ApprovalSettlementOutcome): Promise<void> {
+    await this.onSettled?.(record, outcome)
   }
 
   async create(request: ApprovalRequest): Promise<ApprovalRecord> {
@@ -40,11 +54,15 @@ export class ApprovalService {
   }
 
   async resolve(approvalId: string, input: ResolveApprovalInput): Promise<ApprovalRecord> {
-    return await this.kernel.resolve(approvalId, input)
+    const record = await this.kernel.resolve(approvalId, input)
+    await this.notifySettled(record, 'resolved')
+    return record
   }
 
   async cancel(approvalId: string, input: CancelApprovalInput): Promise<ApprovalRecord> {
-    return await this.kernel.cancel(approvalId, input)
+    const record = await this.kernel.cancel(approvalId, input)
+    await this.notifySettled(record, 'cancelled')
+    return record
   }
 
   /**
@@ -58,6 +76,7 @@ export class ApprovalService {
     reply: ApprovalReplyHandler,
   ): Promise<ApprovalReplyResult> {
     const resolved = await this.kernel.resolve(approvalId, input)
+    await this.notifySettled(resolved, 'resolved')
     return await this.deliver(approvalId, resolved, reply)
   }
 
@@ -78,6 +97,7 @@ export class ApprovalService {
       ?? record.request.options.find(item => item.effect === 'cancel')
     if (option === undefined) {
       const cancelled = await this.kernel.cancel(approvalId, input)
+      await this.notifySettled(cancelled, 'cancelled')
       return { record: cancelled, replied: false, error: 'no reject or cancel option available' }
     }
     const resolved = await this.kernel.resolve(approvalId, {
@@ -86,6 +106,7 @@ export class ApprovalService {
       resolvedBy: input.by,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
     })
+    await this.notifySettled(resolved, 'resolved')
     return await this.deliver(approvalId, resolved, reply)
   }
 
@@ -110,16 +131,20 @@ export class ApprovalService {
     const pending = await this.kernel.list({ status: 'pending', taskId })
     const cancelled: ApprovalRecord[] = []
     for (const record of pending) {
-      cancelled.push(await this.kernel.cancel(record.request.approvalId, {
+      const settled = await this.kernel.cancel(record.request.approvalId, {
         by,
         ...(reason === undefined ? {} : { reason }),
-      }))
+      })
+      await this.notifySettled(settled, 'cancelled')
+      cancelled.push(settled)
     }
     return cancelled
   }
 
   async expireDue(now?: number): Promise<readonly ApprovalRecord[]> {
-    return now === undefined ? await this.kernel.expireDue() : await this.kernel.expireDue(now)
+    const expired = now === undefined ? await this.kernel.expireDue() : await this.kernel.expireDue(now)
+    for (const record of expired) await this.notifySettled(record, 'expired')
+    return expired
   }
 
   async markReplyFailed(approvalId: string, detail: string): Promise<ApprovalRecord> {

@@ -106,6 +106,87 @@ describe('SheCommandService', () => {
     expect(unknown.commandResult?.renderIntents[0]).toMatchObject({ kind: 'text' })
   })
 
+  it('offers /approvals, /approve and /reject text fallback with routing guidance and owner guard', async () => {
+    const view = {
+      request: {
+        approvalId: 'approval-text-1',
+        kind: 'permission',
+        subject: { kind: 'permission', id: 'perm-1', version: 'v1' },
+        context: { taskId: 'task-1' },
+        summary: 'Run shell command',
+        risk: 'medium',
+        requestedBy: { kind: 'system', id: 'qwen-code-0' },
+        requestedAt: 1_000,
+        options: [
+          { optionId: 'allow', effect: 'approve', scope: 'once', label: 'Allow' },
+          { optionId: 'deny', effect: 'reject', scope: 'once', label: 'Deny' },
+        ],
+        payload: {
+          permissionId: 'perm-1', requestHash: 'hash', agentId: 'worker-1', agentSessionId: 'session-1',
+          runtimeId: 'qwen-code-0', toolName: 'Bash', action: { kind: 'shell', toolName: 'Bash', command: 'ls' },
+          actionPreview: 'ls',
+        },
+        routing: {
+          target: 'owner',
+          reason: 'no_approval_grant',
+          detail: 'Coordinator has no covering ApprovalGrant; create one or approve this request directly.',
+        },
+      },
+      status: 'pending',
+      updatedAt: 1_000,
+    } as unknown as import('@she/protocol').AnyApprovalView
+    const calls: string[] = []
+    const { service } = createService(undefined, {
+      approvals: {
+        list: async () => [view],
+        resolve: async (_command, approvalId, decision) => {
+          calls.push(`${approvalId}:${decision}`)
+          return {
+            ...view,
+            status: decision === 'approve' ? 'approved' : 'denied',
+            resolution: {
+              approvalId, decision, optionId: decision === 'approve' ? 'allow' : 'deny',
+              resolvedBy: { kind: 'user', id: 'owner-1' }, resolvedAt: 1_001,
+            },
+          } as unknown as import('@she/protocol').AnyApprovalView
+        },
+      },
+    })
+    const list = await service.command(createCommand('/approvals', 'req-approvals'))
+    expect(list.accepted).toBe(true)
+    const text = list.commandResult?.renderIntents[0]
+    if (text?.kind !== 'text') throw new Error('text render expected')
+    expect(text.text).toContain('approval-text-1')
+    expect(text.text).toContain('no_approval_grant')
+    expect(text.text).toContain('ApprovalGrant')
+    expect(text.text).toContain('/approve approval-text-1')
+    expect(text.text).toContain('/reject approval-text-1')
+
+    const approved = await service.command(createCommand('/approve approval-text-1', 'req-approve'))
+    expect(approved.accepted).toBe(true)
+    expect(calls).toEqual(['approval-text-1:approve'])
+
+    const userRestricted = createService(undefined, {
+      resolveCommandRoute: async () => ({
+        access: { kind: 'user', principalId: 'user-1', connectorId: 'connector-user' },
+      }),
+      approvals: {
+        list: async () => [view],
+        resolve: async () => view,
+      },
+    })
+    const denied = await userRestricted.service.command(createCommand('/approvals', 'req-approvals-user'))
+    expect(denied.accepted).toBe(false)
+    expect(JSON.stringify(denied.commandResult)).toContain('Owner')
+
+    const unresolvedConnector = await service.command({
+      ...createCommand('/approvals', 'req-approvals-unresolved'),
+      connectorId: 'connector-unresolved',
+    })
+    expect(unresolvedConnector.accepted).toBe(false)
+    expect(JSON.stringify(unresolvedConnector.commandResult)).toContain('principal')
+  })
+
   it('keeps /help xx and /xx help identical and gives bare /status a visible result', async () => {
     const { service } = createService()
     for (const [command, category] of [

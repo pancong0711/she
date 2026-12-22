@@ -173,6 +173,10 @@ export interface AgentPermissionAction {
   readonly path?: string
   readonly hosts?: readonly string[]
   readonly detail?: string
+  /** Host-mediated MCP server identity, when the runtime exposes it. */
+  readonly mcpServer?: string
+  /** Upstream MCP tool name inside `mcpServer`, when known. */
+  readonly mcpTool?: string
 }
 
 /**

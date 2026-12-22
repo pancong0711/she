@@ -449,6 +449,25 @@ describe('TaskSubmissionService', () => {
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 
+  it('applies per-Agent queued-task backpressure with agent_queue_full and retryAfterMs', async () => {
+    const { service } = harness()
+    for (let index = 0; index < 5; index += 1) {
+      const accepted = await service.submit({
+        request: `queued task ${String(index)}`,
+        conversationKey: 'pwa:queue-full',
+        agentId: sandboxAgent.id,
+        sessionMode: 'new',
+      })
+      expect(accepted.deduplicated).toBe(false)
+    }
+    await expect(service.submit({
+      request: 'one too many',
+      conversationKey: 'pwa:queue-full',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    })).rejects.toThrow(/agent_queue_full.*retryAfterMs=1000/)
+  })
+
   it('routes a public worker pool only when the user opts in with a valid grant', async () => {
     const { service, groups, workerGrants, tasks, events } = harness()
     await groups.save({

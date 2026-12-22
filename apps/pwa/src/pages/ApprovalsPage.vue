@@ -13,6 +13,10 @@ import {
 } from '../api'
 import { upsertApprovalInbox } from '../approval-inbox'
 
+const emit = defineEmits<{
+  openAuthorizations: []
+}>()
+
 const kind = ref<'' | 'permission' | 'task_execution'>('')
 const status = ref<'' | 'pending' | 'approved' | 'denied' | 'expired' | 'cancelled' | 'reply_failed'>('pending')
 const topicId = ref('')
@@ -31,6 +35,11 @@ let proposalPollTimer: ReturnType<typeof setInterval> | undefined
 
 const selected = computed(() => approvals.value.find(item => item.request.approvalId === selectedId.value) ?? approvals.value[0])
 const pending = computed(() => selected.value?.status === 'pending')
+const ownerGrantHint = computed(() => {
+  const approval = selected.value
+  if (approval === undefined || approval.status !== 'pending') return false
+  return approval.request.kind === 'permission' && approval.request.routing?.target === 'owner'
+})
 
 function query(): ApprovalListQuery {
   return {
@@ -269,6 +278,30 @@ onBeforeUnmount(() => {
           <div v-if="selected.request.context?.taskId"><span>Task</span><strong>{{ selected.request.context.taskId }}</strong></div>
           <div v-if="selected.request.context?.teamGroupId"><span>Team</span><strong>{{ selected.request.context.teamGroupId }}</strong></div>
           <div v-if="selected.request.context?.delegatedByAgentId"><span>委派者</span><strong>{{ selected.request.context.delegatedByAgentId }}</strong></div>
+          <div v-if="selected.request.routing"><span>路由</span><strong>{{ selected.request.routing.target }} · {{ selected.request.routing.reason }}</strong></div>
+          <div v-if="selected.request.routing?.coordinatorAgentId"><span>Coordinator</span><strong>{{ selected.request.routing.coordinatorAgentId }}</strong></div>
+          <div v-if="selected.request.routing?.grantId"><span>Grant</span><strong>{{ selected.request.routing.grantId }}</strong></div>
+        </div>
+        <p v-if="selected.request.routing?.detail" class="muted small-note">{{ selected.request.routing.detail }}</p>
+        <div v-if="ownerGrantHint" class="card owner-grant-hint">
+          <p class="small-note">
+            该请求由 Owner 处理。若希望 Coordinator 以后在 Team 内代批 Worker 的工具权限，请在 Authorizations 中为当前 Coordinator 配置覆盖对应 tool kind 与风险等级的 ApprovalGrant（仅支持 low / medium）。
+            <template v-if="selected.request.routing?.reason === 'risk_not_allowed'">
+              当前请求风险为 {{ selected.request.risk }}，超过 ApprovalGrant 的 maxRisk 上限，因此不能由 Coordinator 代批。
+            </template>
+            <template v-else-if="selected.request.routing?.reason === 'no_approval_grant'">
+              当前 Coordinator 没有有效的工具代批授权。
+            </template>
+          </p>
+          <button class="secondary small" @click="emit('openAuthorizations')">打开 Authorizations 配置 Grant</button>
+        </div>
+
+        <div v-if="selected.request.kind === 'task_execution' && pending" class="card owner-grant-hint">
+          <p class="small-note">
+            若希望 Coordinator 在关联 Topic 中自动推进 WorkTask 提案，请在 Authorizations 配置 TaskExecutionGrant。
+            TaskExecutionGrant 只影响任务推进，不用于 Bash / 文件等工具权限审批。
+          </p>
+          <button class="secondary small" @click="emit('openAuthorizations')">打开 Authorizations 配置 Grant</button>
         </div>
 
         <div v-if="selected.request.kind === 'permission'" class="approval-body">

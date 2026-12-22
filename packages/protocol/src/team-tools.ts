@@ -88,8 +88,14 @@ export interface TeamToolMemberView {
   readonly alias?: string
   readonly role: TeamToolRole
   readonly enabled: boolean
+  /** Runtime routing health only; does not imply a deliverable Team session. */
   readonly online: boolean
+  /** True when the agent has any non-closed SHE AgentSession. */
   readonly hasActiveSession: boolean
+  /** True when the agent has a non-closed session in this Team's Topic. */
+  readonly hasTeamTopicSession: boolean
+  /** True when one of the agent's sessions is currently busy/occupied by a turn. */
+  readonly busy: boolean
 }
 
 export interface TeamToolListMembersInput {
@@ -112,12 +118,18 @@ export interface TeamToolSendMessageInput {
   readonly kind: 'coordination.request' | 'coordination.response' | 'coordination.notice'
   readonly text: string
   readonly replyToMessageId?: string
+  /** Defaults: request/response=true, notice=false. */
+  readonly wake?: boolean
+  /** Defaults: request=true, response/notice=false. */
+  readonly replyExpected?: boolean
 }
 
 export interface TeamToolReplyMessageInput {
   readonly messageId: string
   readonly text: string
   readonly kind?: 'coordination.request' | 'coordination.response' | 'coordination.notice'
+  readonly wake?: boolean
+  readonly replyExpected?: boolean
 }
 
 export interface TeamToolSkippedRecipientView {
@@ -144,6 +156,9 @@ export interface TeamToolSendFileInput {
   /** Optional note prepended to the recipient notification message. */
   readonly note?: string
   readonly kind?: 'coordination.request' | 'coordination.response' | 'coordination.notice'
+  /** File notifications wake by default because the recipient must inspect the inbox. */
+  readonly wake?: boolean
+  readonly replyExpected?: boolean
 }
 
 export interface TeamToolFileTransferView {
@@ -200,6 +215,10 @@ export interface TeamToolListMessagesInput {
   readonly direction?: 'inbox' | 'outbox' | 'all'
   readonly state?: string
   readonly threadId?: string
+  /** Return only messages newer than this message id, oldest-first. */
+  readonly after?: string
+  /** Return only queued/claimed/delivered (not yet acknowledged) messages. */
+  readonly unreadOnly?: boolean
   readonly limit?: number
 }
 
@@ -217,11 +236,17 @@ export interface TeamToolMessageView {
   readonly attempt: number
   readonly lastError?: string
   readonly createdAt: number
+  readonly wake?: boolean
+  readonly replyExpected?: boolean
 }
 
 export interface TeamToolListMessagesResult {
   readonly teamId: string
   readonly messages: readonly TeamToolMessageView[]
+  /** Latest message id in this page; pass as `after` for incremental reads. */
+  readonly nextCursor?: string
+  readonly hasMore?: boolean
+  readonly unreadCount?: number
 }
 
 export interface TeamToolMessageDetailView extends CommunicationMessageDetailView {

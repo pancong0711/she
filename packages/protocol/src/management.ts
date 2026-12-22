@@ -309,6 +309,92 @@ export interface DeferredCommunicationStatusView {
   readonly lastError?: string
 }
 
+/** Runtime counters for the mailbox delivery worker (batching, passive notices, dedupe). */
+export interface CommunicationDeliveryStatusView {
+  readonly state: string
+  readonly maxBatchSize: number
+  readonly batchWindowMs: number
+  readonly batchesDelivered: number
+  readonly mailboxTurns: number
+  readonly messagesDelivered: number
+  readonly passiveMessagesStored: number
+  readonly duplicateReportsSuppressed: number
+  readonly controlMessagesDelivered: number
+  readonly lastBatchSize?: number
+  readonly lastCommunicationId?: string
+  readonly lastError?: string
+}
+
+export interface CommunicationTotalsView {
+  readonly messages: number
+  readonly bytes: number
+  readonly taskReports: number
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly totalTokens: number
+}
+
+export interface CommunicationTaskMetricsView {
+  readonly taskId: string
+  readonly messages: number
+  readonly reports: number
+  readonly bytes: number
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly totalTokens: number
+  readonly lastActivityAt: number
+}
+
+export interface CommunicationThreadMetricsView {
+  readonly threadId: string
+  readonly messages: number
+  readonly bytes: number
+  readonly agents: readonly string[]
+  readonly lastMessageAt: number
+}
+
+export interface CommunicationAgentMetricsView {
+  readonly agentId: string
+  readonly sent: number
+  readonly received: number
+  readonly bytes: number
+  readonly lastActivityAt: number
+}
+
+export interface CommunicationWaitMetricsView {
+  readonly active: number
+  readonly resolved: number
+  readonly expired: number
+  readonly cancelled: number
+  readonly averageWaitMs: number
+  readonly byKind: Readonly<Record<'reply' | 'approval' | 'resource' | 'job', {
+    readonly active: number
+    readonly resolved: number
+    readonly expired: number
+    readonly cancelled: number
+    readonly averageWaitMs: number
+  }>>
+}
+
+export interface CommunicationMetricsView {
+  readonly generatedAt: number
+  readonly scannedMessages: number
+  readonly totals: CommunicationTotalsView
+  readonly topTasks: readonly CommunicationTaskMetricsView[]
+  readonly topThreads: readonly CommunicationThreadMetricsView[]
+  readonly topAgents: readonly CommunicationAgentMetricsView[]
+  readonly delivery?: CommunicationDeliveryStatusView
+  /** Durable task waiting/control-path metrics. */
+  readonly waits?: CommunicationWaitMetricsView
+  /** Optional global model-proxy totals; cannot be attributed to a single task yet. */
+  readonly modelProxy?: {
+    readonly capabilities: number
+    readonly requests: number
+    readonly totalTokens: number
+    readonly estimatedCostUsd: number
+  }
+}
+
 export interface CommunicationMessageView {
   readonly id: string
   readonly kind: string
@@ -331,6 +417,10 @@ export interface CommunicationMessageView {
   readonly expiresAt?: number
   readonly deliveredAt?: number
   readonly ackedAt?: number
+  /** Wake/reply/batching semantics persisted on the communication. */
+  readonly wake?: boolean
+  readonly replyExpected?: boolean
+  readonly batchable?: boolean
 }
 
 /** Full Communication Log item for inbox / coordination message inspection. */
@@ -855,6 +945,12 @@ export interface SendCoordinationRequest {
   readonly replyToMessageId?: string
   /** Explicit thread id. Replies inherit the parent thread by default. */
   readonly threadId?: string
+  /** Whether delivery should wake the recipient into an LLM turn. Defaults by kind. */
+  readonly wake?: boolean
+  /** Whether the recipient is expected to reply. Defaults to true for coordination.request. */
+  readonly replyExpected?: boolean
+  /** Control events with false bypass mailbox batching. */
+  readonly batchable?: boolean
 }
 
 export interface CoordinationSkippedRecipientView {
@@ -962,12 +1058,34 @@ export interface AgentWorkItemView {
   readonly finishedAt?: number
 }
 
+/** One durable waiting registration visible in Agent work inspection. */
+export interface TaskWaitView {
+  readonly id: string
+  readonly taskId: string
+  readonly agentId: string
+  readonly agentSessionId?: string
+  readonly kind: 'reply' | 'approval' | 'resource' | 'job'
+  readonly refId: string
+  readonly threadId?: string
+  readonly reason?: string
+  readonly sessionOccupied: boolean
+  readonly status: 'active' | 'resolved' | 'expired' | 'cancelled'
+  readonly createdAt: number
+  readonly deadlineAt?: number
+  readonly resolvedAt?: number
+}
+
 export interface AgentWorkView {
   readonly agentId: string
   readonly configuredConcurrency: number
   readonly effectiveConcurrency: number
   readonly running: readonly AgentWorkItemView[]
   readonly queued: readonly AgentWorkItemView[]
+  /** Tasks in waiting_* states; they keep the Session but release the Agent slot. */
+  readonly waiting?: readonly AgentWorkItemView[]
+  readonly activeWaits?: readonly TaskWaitView[]
+  readonly maxQueuedTasks?: number
+  readonly queueFull?: boolean
   readonly recent: readonly AgentWorkItemView[]
   readonly updatedAt: number
 }

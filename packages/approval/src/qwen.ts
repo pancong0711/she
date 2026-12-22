@@ -14,8 +14,11 @@ export interface QwenRawPermissionOption {
 export interface QwenRawToolCall {
   readonly title?: string
   readonly kind?: string
+  readonly name?: string
   readonly rawInput?: unknown
   readonly input?: unknown
+  /** Harness-generated ACP metadata; never treated as model input. */
+  readonly _meta?: unknown
 }
 
 export interface QwenPermissionRequestInput {
@@ -77,30 +80,65 @@ function firstString(record: Record<string, unknown> | undefined, keys: readonly
   return undefined
 }
 
-function actionKind(toolName: string, rawKind: string | undefined): PermissionActionKind {
+function actionKind(
+  toolName: string,
+  rawKind: string | undefined,
+  command: string | undefined,
+  mcpServer: string | undefined,
+): PermissionActionKind {
   const value = `${rawKind ?? ''} ${toolName}`.toLowerCase()
+  if (mcpServer !== undefined || /(?:mcp__|\bmcp\b|mcp-tool|team_)/.test(value)) return 'mcp-tool'
+  if (command !== undefined && command.trim() !== '') return 'shell'
   if (/(bash|shell|execute|terminal|command)/.test(value)) return 'shell'
   if (/(fetch|web|http|network|url)/.test(value)) return 'network'
   if (/(write|edit|patch|create|save)/.test(value)) return 'file-write'
   if (/(read|view|open|cat)/.test(value)) return 'file-read'
-  if (/(mcp|team_|tool_call)/.test(value)) return 'mcp-tool'
   return 'unknown'
 }
 
+function parseMcpName(value: string | undefined): { readonly server?: string; readonly tool?: string } {
+  if (value === undefined) return {}
+  const match = /^mcp__(.+?)(?:__|\.)(.+)$/.exec(value)
+  if (match?.[1] === undefined || match[2] === undefined) return {}
+  return { server: match[1], tool: match[2] }
+}
+
 export function inferQwenPermissionAction(toolCall: QwenRawToolCall | undefined): PermissionAction {
-  const toolName = toolCall?.title ?? toolCall?.kind ?? 'tool'
-  const kind = actionKind(toolName, toolCall?.kind)
   const raw = objectValue(toolCall?.rawInput) ?? objectValue(toolCall?.input)
+  const meta = objectValue(toolCall?._meta)
+  const metaToolName = firstString(meta, ['toolName', 'tool_name'])
+  const metaServer = firstString(meta, ['serverName', 'server_name', 'mcpServer'])
+  const metaMcpApproval = meta?.is_mcp_tool_approval === true
+  const rawName = firstString(raw, ['name', 'toolName'])
+  const explicitName = toolCall?.name ?? metaToolName
+  const toolName = explicitName ?? rawName ?? toolCall?.title ?? toolCall?.kind ?? 'tool'
+  const parsed = parseMcpName(explicitName)
+  // rawInput is model-controlled. Trust a server identity from it only when
+  // the harness explicitly marks the request as a host-generated MCP approval.
+  const rawServer = firstString(raw, ['serverName', 'server', 'mcpServer'])
+  const mcpServer = parsed.server ?? metaServer ?? (metaMcpApproval ? rawServer : undefined)
   const command = firstString(raw, ['command', 'cmd', 'shell', 'script'])
   const path = firstString(raw, ['path', 'file_path', 'filePath', 'target', 'file'])
   const host = firstString(raw, ['host', 'url', 'endpoint'])
+  const mcpTool = parsed.tool
+    ?? firstString(meta, ['mcpTool', 'tool_name'])
+    ?? (metaMcpApproval ? firstString(raw, ['mcpTool', 'toolName']) : undefined)
+  const kind = actionKind(toolName, toolCall?.kind, command, mcpServer)
+  let resolvedCommand = command
+  const title = toolCall?.title?.trim()
+  if (kind === 'shell' && resolvedCommand === undefined && title !== undefined
+    && !['bash', 'shell', 'terminal', 'execute', 'run command', 'execute command', 'run shell command'].includes(title.toLowerCase())) {
+    resolvedCommand = title
+  }
   return {
     kind,
     toolName,
-    ...(command === undefined ? {} : { command }),
+    ...(resolvedCommand === undefined ? {} : { command: resolvedCommand }),
     ...(path === undefined ? {} : { path }),
     ...(host === undefined ? {} : { hosts: [host] }),
     ...(toolCall?.kind === undefined ? {} : { detail: toolCall.kind }),
+    ...(mcpServer === undefined ? {} : { mcpServer }),
+    ...(mcpTool === undefined ? {} : { mcpTool }),
   }
 }
 

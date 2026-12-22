@@ -1,7 +1,7 @@
 # 待开发：同一 AgentSession 并发 Prompt 冲突（session already has an active prompt）
 
 > 日期：2026-12-21
-> 状态：待开发（记录问题与规避方式；尚未修复）
+> 状态：**已修复（2026-12-22）**：per-AgentSession 锁、等待队列与控制路径已落地，见 `docs/20261222-任务需求-Team协作审批、队列与通信治理.md` §8
 > 关联：
 > - `docs/TASKS.md`（M10 / MX3.3）
 > - `docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`
@@ -86,7 +86,7 @@ session already has an active prompt
 
 ## 5. 待开发修复项
 
-> 状态：以下均未实现，待排期开发。
+> 状态：以下已在 2026-12-22 的 M11.6 中实现（宿主 Session 串行锁、等待登记、control path 与测试），真实多进程压力验证仍待补。
 
 ### PC-01 per-AgentSession 串行锁（P0）
 

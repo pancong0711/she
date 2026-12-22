@@ -1,7 +1,7 @@
 /** Maps a resolved permission approval back to the owning agent runtime. */
 
 import type { ApprovalRecord, PermissionReplyTarget } from '@she/approval'
-import { permissionReplyTarget } from '@she/approval'
+import { permissionCancellationReplyTarget, permissionReplyTarget } from '@she/approval'
 import type { AgentAdapter } from '@she/agent-sdk'
 import type { AgentSessionRepository } from '@she/core'
 
@@ -14,11 +14,11 @@ export interface PermissionRuntimeReplyDeps {
  * Delivers the selected permission option to the runtime session. Throws on
  * any missing/mismatched target so ApprovalService can mark reply_failed.
  */
-export async function replyPermissionToRuntime(
+async function sendPermissionReply(
+  target: PermissionReplyTarget | undefined,
   record: ApprovalRecord,
   deps: PermissionRuntimeReplyDeps,
 ): Promise<PermissionReplyTarget> {
-  const target = permissionReplyTarget(record)
   if (target === undefined) throw new Error(`approval ${record.request.approvalId} has no runtime permission reply target`)
   const session = await deps.sessions.get(target.agentSessionId)
   if (session === undefined) {
@@ -38,4 +38,20 @@ export async function replyPermissionToRuntime(
     optionId: target.optionId,
   })
   return target
+}
+
+/** Deliver an approval or denial decision to the runtime. */
+export async function replyPermissionToRuntime(
+  record: ApprovalRecord,
+  deps: PermissionRuntimeReplyDeps,
+): Promise<PermissionReplyTarget> {
+  return await sendPermissionReply(permissionReplyTarget(record), record, deps)
+}
+
+/** Deliver a reject/cancel result after approval expiry so the runtime is released. */
+export async function replyPermissionCancellationToRuntime(
+  record: ApprovalRecord,
+  deps: PermissionRuntimeReplyDeps,
+): Promise<PermissionReplyTarget> {
+  return await sendPermissionReply(permissionCancellationReplyTarget(record), record, deps)
 }

@@ -264,4 +264,60 @@ describe('she CLI', () => {
     expect(JSON.parse(revoked.stdout)).toMatchObject({ ok: true, command: 'proxy.revoke', data: { revoked: true } })
   })
 
+  it('reads communication metrics and delivery status through the CLI', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-cli-comms-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const socketPath = join(root, 'control.sock')
+    const metrics = {
+      generatedAt: 10,
+      scannedMessages: 3,
+      totals: { messages: 3, bytes: 42, taskReports: 1, inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      topTasks: [{ taskId: 'task-1', messages: 2, reports: 1, bytes: 20, inputTokens: 10, outputTokens: 5, totalTokens: 15, lastActivityAt: 10 }],
+      topThreads: [{ threadId: 'task:task-1', messages: 2, bytes: 20, agents: ['worker-1', 'secretary-1'], lastMessageAt: 10 }],
+      topAgents: [{ agentId: 'worker-1', sent: 2, received: 0, bytes: 20, lastActivityAt: 10 }],
+    }
+    const delivery = {
+      state: 'idle', maxBatchSize: 20, batchWindowMs: 25,
+      batchesDelivered: 2, mailboxTurns: 2, messagesDelivered: 3,
+      passiveMessagesStored: 1, duplicateReportsSuppressed: 1, controlMessagesDelivered: 0,
+    }
+    const server = new ControlPlaneServer({
+      socketPath,
+      serverVersion: 'test',
+      handlers: {
+        async command() { throw new Error('not used') },
+        async message() { throw new Error('not used') },
+        async interaction() { throw new Error('not used') },
+        async snapshot() { return { protocolVersion: 'gateway.v1', generatedAt: 1, cursor: null, tasks: [] } },
+      },
+      eventStore: new InMemoryEventStore(),
+      communications: {
+        async list() { return [] },
+        async get() { return undefined },
+        async claim() { return [] },
+        async deliver() { throw new Error('not used') },
+        async ack() { throw new Error('not used') },
+        async fail() { throw new Error('not used') },
+        async retry() { throw new Error('not used') },
+        deliveryStatus: () => delivery,
+        metrics: query => ({ ...metrics, scannedMessages: query.limit }),
+      },
+    })
+    await server.start()
+    cleanup.push(() => server.close())
+
+    const metricsResult = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json', 'communications', 'metrics', '--limit', '7',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(metricsResult.stdout)).toMatchObject({
+      schema: 'she.cli.v1', ok: true, command: 'communications.metrics', data: { scannedMessages: 7, totals: { totalTokens: 15 } },
+    })
+    const deliveryResult = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json', 'communications', 'delivery',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(deliveryResult.stdout)).toMatchObject({
+      schema: 'she.cli.v1', ok: true, command: 'communications.delivery', data: { batchesDelivered: 2, duplicateReportsSuppressed: 1 },
+    })
+  })
+
 })
