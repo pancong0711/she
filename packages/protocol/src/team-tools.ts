@@ -118,6 +118,8 @@ export interface TeamToolSendMessageInput {
   readonly recipient: TeamToolRecipient
   readonly kind: 'coordination.request' | 'coordination.response' | 'coordination.notice'
   readonly text: string
+  /** Broker-managed shared workspace ids the recipient can read directly under /shared/<id>. */
+  readonly sharedWorkspaces?: readonly string[]
   readonly replyToMessageId?: string
   /** Defaults: request/response=true, notice=false. */
   readonly wake?: boolean
@@ -260,6 +262,8 @@ export interface TeamToolDelegateTaskInput {
   readonly workerAgentId: string
   readonly request: string
   readonly title?: string
+  /** Broker-managed shared workspace ids the Worker must already have mounted. */
+  readonly sharedWorkspaces?: readonly string[]
 }
 
 export interface TeamToolDelegateTaskResult {

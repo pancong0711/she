@@ -73,6 +73,7 @@ export async function createQoderTeamToolServer(
       ]),
       kind: z.enum(['coordination.request', 'coordination.response', 'coordination.notice']),
       text: z.string(),
+      sharedWorkspaces: z.array(z.string()).max(16).optional(),
       replyToMessageId: z.string().optional(),
     }, async input => await invoke('team_send_message', input)),
     tool('team_send_file', 'Transfer files from this sandbox /outbox to a TeamGroup recipient read-only /inbox.', {
@@ -125,6 +126,7 @@ export async function createQoderTeamToolServer(
       workerAgentId: z.string(),
       request: z.string(),
       title: z.string().optional(),
+      sharedWorkspaces: z.array(z.string()).max(16).optional(),
     }, async input => await invoke('team_delegate_task', input)),
     tool('team_escalate_to_coordinator', 'Escalate a user-origin request to the current Coordinator.', {
       teamId: z.string(),

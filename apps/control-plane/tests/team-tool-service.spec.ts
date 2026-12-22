@@ -252,7 +252,7 @@ async function setup(
     },
   })
   return {
-    service, groups, communications, events, tasks, taskSubmission, federation, federationLinks, sessions, topics,
+    service, groups, communications, events, tasks, requests, taskSubmission, federation, federationLinks, sessions, topics,
     teamLeadGrantService, approvals, approvalGrants, fileTransfers, publishedArtifacts,
     repliedPermission: () => repliedPermission,
     advance: (ms: number) => { now += ms },
@@ -1332,5 +1332,56 @@ describe('TeamToolService delegated permission approvals', () => {
     expect(revokes).toEqual([
       { resourceId: 'team-shared', agentId: workerB.id, rebind: true },
     ])
+  })
+
+  it('appends mounted shared workspace references to delegated tasks and Team messages', async () => {
+    const workspace: SharedWorkspaceView = {
+      id: 'team-shared',
+      name: 'Team Shared',
+      ownerAgentId: secretary.id,
+      mountPath: '/shared/team-shared',
+      createdAt: 1,
+      updatedAt: 1,
+      bindings: [
+        { agentId: secretary.id, sandboxName: secretary.sandboxName!, mode: 'rw', sandboxStatus: 'running' },
+        { agentId: workerB.id, sandboxName: workerB.sandboxName!, mode: 'ro', sandboxStatus: 'running' },
+      ],
+    }
+    const sharedWorkspaces: TeamToolSharedWorkspaceAccess = {
+      list: async () => [workspace],
+      bind: async () => workspace,
+      unbind: async () => workspace,
+    }
+    const { service, communications, requests } = await setup(undefined, undefined, undefined, sharedWorkspaces)
+
+    const delegated = await service.execute('team_delegate_task', actor(secretary.id, 'tool-shared-delegate'), {
+      teamId: 'team-alpha',
+      workerAgentId: workerB.id,
+      request: 'Inspect the prepared workspace.',
+      sharedWorkspaces: ['team-shared'],
+    }) as { task: { taskId: string } }
+    expect(await requests.get(delegated.task.taskId)).toContain('[SHE shared workspaces]')
+    expect(await requests.get(delegated.task.taskId)).toContain('/shared/team-shared')
+
+    const sent = await service.execute('team_send_message', actor(secretary.id, 'tool-shared-send'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerB.id },
+      kind: 'coordination.request',
+      text: 'Read the shared input.',
+      sharedWorkspaces: ['team-shared'],
+    }) as { messages: readonly { id: string }[] }
+    const message = await communications.get(sent.messages[0]!.id)
+    expect(message?.payload).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('/shared/team-shared'),
+    })
+
+    await expect(service.execute('team_send_message', actor(secretary.id, 'tool-shared-unmounted'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'agent', agentId: workerA.id },
+      kind: 'coordination.request',
+      text: 'Read the shared input.',
+      sharedWorkspaces: ['team-shared'],
+    })).rejects.toMatchObject({ code: 'conflict' })
   })
 })

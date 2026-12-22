@@ -181,6 +181,21 @@ function optionalBoolean(value: unknown, field: string): boolean | undefined {
   return value
 }
 
+function optionalStringArray(value: unknown, field: string): readonly string[] | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw new TopicManagementError('invalid_request', `${field} must be an array of strings`)
+  if (value.length > 16) throw new TopicManagementError('invalid_request', `${field} must contain at most 16 entries`)
+  const result: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || item.trim() === '') {
+      throw new TopicManagementError('invalid_request', `${field} entries must be non-empty strings`)
+    }
+    const normalized = item.trim()
+    if (!result.includes(normalized)) result.push(normalized)
+  }
+  return result
+}
+
 function record(value: unknown, field: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TopicManagementError('invalid_request', `${field} must be an object`)
@@ -318,11 +333,13 @@ export class TeamToolService {
     }
     const body = text(raw.text, 'text')
     this.assertTextSize(body)
+    const sharedWorkspaces = optionalStringArray(raw.sharedWorkspaces, 'sharedWorkspaces')
     return {
       teamId: text(raw.teamId, 'teamId'),
       recipient: recipientOf(raw.recipient),
       kind,
       text: body,
+      ...(sharedWorkspaces === undefined ? {} : { sharedWorkspaces }),
       ...(optionalText(raw.replyToMessageId, 'replyToMessageId') === undefined
         ? {}
         : { replyToMessageId: optionalText(raw.replyToMessageId, 'replyToMessageId') as string }),
@@ -471,11 +488,13 @@ export class TeamToolService {
 
   private parseDelegateTask(input: unknown): TeamToolDelegateTaskInput {
     const raw = record(input, 'input')
+    const sharedWorkspaces = optionalStringArray(raw.sharedWorkspaces, 'sharedWorkspaces')
     return {
       teamId: text(raw.teamId, 'teamId'),
       workerAgentId: text(raw.workerAgentId, 'workerAgentId'),
       request: text(raw.request, 'request'),
       ...(optionalText(raw.title, 'title') === undefined ? {} : { title: optionalText(raw.title, 'title') as string }),
+      ...(sharedWorkspaces === undefined ? {} : { sharedWorkspaces }),
     }
   }
 
@@ -747,6 +766,34 @@ export class TeamToolService {
     return { teamId, members }
   }
 
+  private async sharedWorkspaceReferenceText(
+    resourceIds: readonly string[] | undefined,
+    recipientAgentIds: readonly string[],
+  ): Promise<string | undefined> {
+    if (resourceIds === undefined || resourceIds.length === 0) return undefined
+    if (this.deps.sharedWorkspaces === undefined) {
+      throw new TopicManagementError('conflict', 'team shared workspace management is not configured')
+    }
+    const available = await this.deps.sharedWorkspaces.list()
+    const lines: string[] = []
+    for (const resourceId of resourceIds) {
+      const workspace = available.find(item => item.id === resourceId)
+      if (workspace === undefined) {
+        throw new TopicManagementError('not_found', `shared workspace not found: ${resourceId}`)
+      }
+      for (const recipientAgentId of recipientAgentIds) {
+        if (!workspace.bindings.some(binding => binding.agentId === recipientAgentId)) {
+          throw new TopicManagementError(
+            'conflict',
+            `recipient ${recipientAgentId} does not have shared workspace ${resourceId} mounted; call team_shared_workspace grant first`,
+          )
+        }
+      }
+      lines.push(`- ${workspace.id}: ${workspace.mountPath} (read directly; copy only when modifying)`)
+    }
+    return ['[SHE shared workspaces]', ...lines].join('\n')
+  }
+
   async sendMessage(actor: TeamToolActorContext, input: TeamToolSendMessageInput): Promise<TeamToolSendMessageResult> {
     const membership = await this.membership(actor, input.teamId)
     if (membership.actorRole === 'secretary') {
@@ -756,6 +803,9 @@ export class TeamToolService {
     this.assertRateLimit(actor.agentId)
     const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
     const senderSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
+    const resourceText = await this.sharedWorkspaceReferenceText(input.sharedWorkspaces, targets.map(target => target.id))
+    const messageText = resourceText === undefined ? input.text : `${input.text}\n\n${resourceText}`
+    this.assertTextSize(messageText)
     const messages: CommunicationMessageView[] = []
     const skipped: TeamToolSendMessageResult['skipped'][number][] = []
     for (const target of targets) {
@@ -766,7 +816,7 @@ export class TeamToolService {
         groupId: membership.group.id,
         target: { kind: 'agent', agentId: target.id },
         kind: input.kind,
-        text: input.text,
+        text: messageText,
         ...(membership.group.topicId === undefined ? {} : { topicId: membership.group.topicId }),
         ...(actor.taskId === undefined ? {} : { taskId: actor.taskId }),
         ...(input.replyToMessageId === undefined ? {} : { replyToMessageId: input.replyToMessageId }),
@@ -1061,6 +1111,8 @@ export class TeamToolService {
     const worker = await this.deps.getAgent(workerAgentId)
     if (worker === undefined || !worker.enabled) throw new TopicManagementError('conflict', `worker agent is unavailable: ${workerAgentId}`)
     if (worker.id === actor.agentId) throw new TopicManagementError('conflict', 'cannot delegate a task to the same agent')
+    const resourceText = await this.sharedWorkspaceReferenceText(input.sharedWorkspaces, [worker.id])
+    const requestText = resourceText === undefined ? input.request : `${input.request}\n\n${resourceText}`
 
     let parentTask: Task | undefined
     let delegationDepth = 1
@@ -1107,7 +1159,7 @@ export class TeamToolService {
     const createdByAgentSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
     const submitted = await taskServices.taskSubmission.submit({
       topicId: membership.group.topicId,
-      request: input.request,
+      request: requestText,
       ...(input.title === undefined ? {} : { title: input.title }),
       target: { kind: 'agent', agentId: worker.id },
       sessionMode: 'new',
