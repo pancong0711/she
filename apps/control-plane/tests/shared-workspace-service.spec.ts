@@ -339,4 +339,19 @@ describe('SharedWorkspaceService', () => {
     const view = await ctx.service.create({ id: 'shared-ttl', expiresAt: 123_456 })
     expect(view.expiresAt).toBe(123_456)
   })
+
+  it('rejects a second read-write binding before stopping the target sandbox', async () => {
+    const ctx = await setup({
+      agents: [agentView('agent-a', 'sbx-a'), agentView('agent-b', 'sbx-b')],
+      sandboxes: [
+        sandboxView('sbx-a', 'agent-a', { status: 'running' }),
+        sandboxView('sbx-b', 'agent-b', { status: 'running' }),
+      ],
+      sharedMounts: { 'sbx-a': [{ resourceId: 'one-writer', readOnly: false }] },
+    })
+    await ctx.addResource('one-writer')
+    await expect(ctx.service.bind('one-writer', 'agent-b', { mode: 'rw', rebind: true }))
+      .rejects.toMatchObject({ code: 'conflict' })
+    expect(ctx.calls).toEqual([])
+  })
 })

@@ -156,11 +156,20 @@ export class SharedWorkspaceService {
     if (sandboxName === '') {
       throw new TopicManagementError('conflict', `agent ${agentId} has no sandbox-backed workspace to bind`)
     }
-    if (mode === 'rw' && resource.ownerAgentId !== undefined && resource.ownerAgentId !== agentId) {
-      throw new TopicManagementError(
-        'forbidden',
-        `shared workspace ${resourceId} is owned by agent ${resource.ownerAgentId}; ${agentId} may only bind it read-only`,
-      )
+    if (mode === 'rw') {
+      if (resource.ownerAgentId !== undefined && resource.ownerAgentId !== agentId) {
+        throw new TopicManagementError(
+          'forbidden',
+          `shared workspace ${resourceId} is owned by agent ${resource.ownerAgentId}; ${agentId} may only bind it read-only`,
+        )
+      }
+      const otherWriter = resource.mounts.find(mount => !mount.readOnly && mount.agentId !== agentId)
+      if (otherWriter !== undefined) {
+        throw new TopicManagementError(
+          'conflict',
+          `shared workspace ${resourceId} already has a read-write mount in sandbox ${otherWriter.sandboxName}`,
+        )
+      }
     }
 
     await this.runSandboxExclusive(sandboxName, async () => {

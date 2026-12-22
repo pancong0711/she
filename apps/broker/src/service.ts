@@ -798,8 +798,8 @@ export class SandboxBrokerService implements SandboxProvider {
     try {
       const existing = await realpath(candidate)
       const rel = relative(realRoot, existing)
-      if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
-        throw new BrokerError('forbidden', `shared resource path escapes the broker shared root: ${id}`)
+      if (rel !== id) {
+        throw new BrokerError('forbidden', `shared resource path is not a direct child of the broker shared root: ${id}`)
       }
       const info = await stat(existing)
       if (!info.isDirectory()) throw new BrokerError('conflict', `shared resource path is not a directory: ${id}`)
@@ -904,6 +904,14 @@ export class SandboxBrokerService implements SandboxProvider {
       throw new BrokerError('invalid_request', 'shared resource publish input is required')
     }
     const record = this.requireSharedResource(String(input.resourceId ?? ''))
+    const sourceNameNormalized = assertSandboxName(sourceName)
+    const sourceRecord = this.requireRecord(sourceNameNormalized)
+    if (!sourceRecord.spec.sharedMounts?.some(mount => mount.resourceId === record.id && mount.readOnly === false)) {
+      throw new BrokerError(
+        'forbidden',
+        `sandbox ${sourceNameNormalized} requires a read-write mount of shared resource ${record.id} to publish files`,
+      )
+    }
     const fromOutbox = assertSafeRelative(String(input.fromOutbox ?? ''), 'fromOutbox')
     const resourcePath = assertSafeRelative(String(input.toResourcePath ?? ''), 'toResourcePath')
     const expectedSha256 = typeof input.expectedSha256 === 'string' && input.expectedSha256.trim() !== ''

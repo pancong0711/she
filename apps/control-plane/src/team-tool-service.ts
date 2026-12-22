@@ -638,8 +638,7 @@ export class TeamToolService {
         if (membership.actorRole === 'worker') {
           return workspace.bindings.some(binding => binding.agentId === actor.agentId)
         }
-        if (workspace.ownerAgentId === undefined) return true
-        if (memberIds.has(workspace.ownerAgentId)) return true
+        if (workspace.ownerAgentId !== undefined && memberIds.has(workspace.ownerAgentId)) return true
         return workspace.bindings.some(binding => memberIds.has(binding.agentId))
       })
       return { teamId: input.teamId, action: 'list', workspaces: visible.map(toView) }
@@ -663,7 +662,9 @@ export class TeamToolService {
     const workspaces = await this.deps.sharedWorkspaces.list()
     const resource = workspaces.find(workspace => workspace.id === resourceId)
     if (resource === undefined) throw new TopicManagementError('not_found', `shared workspace not found: ${resourceId}`)
-    if (resource.ownerAgentId !== undefined && !memberIds.has(resource.ownerAgentId)) {
+    const teamRelevant = (resource.ownerAgentId !== undefined && memberIds.has(resource.ownerAgentId))
+      || resource.bindings.some(binding => memberIds.has(binding.agentId))
+    if (!teamRelevant) {
       throw new TopicManagementError('forbidden', `shared workspace ${resourceId} belongs to another team`)
     }
 
@@ -881,10 +882,10 @@ export class TeamToolService {
       if (shared === undefined) {
         throw new TopicManagementError('not_found', `shared workspace not found: ${input.sharedWorkspaceId}`)
       }
-      if (!shared.bindings.some(binding => binding.agentId === actor.agentId)) {
+      if (!shared.bindings.some(binding => binding.agentId === actor.agentId && binding.mode === 'rw')) {
         throw new TopicManagementError(
           'conflict',
-          `sender ${actor.agentId} does not have shared workspace ${shared.id} mounted`,
+          `sender ${actor.agentId} requires read-write access to shared workspace ${shared.id} to publish files`,
         )
       }
       const eligible: typeof targets[number][] = []

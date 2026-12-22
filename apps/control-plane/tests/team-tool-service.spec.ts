@@ -1278,10 +1278,18 @@ describe('TeamToolService delegated permission approvals', () => {
       updatedAt: 1,
       bindings: [{ agentId: 'outsider', sandboxName: 'sbx-outsider', mode: 'rw', sandboxStatus: 'stopped' }],
     }
+    const ownerlessForeign: SharedWorkspaceView = {
+      id: 'ownerless-foreign',
+      name: 'Ownerless Foreign',
+      mountPath: '/shared/ownerless-foreign',
+      createdAt: 1,
+      updatedAt: 1,
+      bindings: [{ agentId: 'outsider', sandboxName: 'sbx-outsider', mode: 'ro', sandboxStatus: 'stopped' }],
+    }
     const grants: Array<{ readonly resourceId: string; readonly agentId: string; readonly mode: string; readonly rebind: boolean }> = []
     const revokes: Array<{ readonly resourceId: string; readonly agentId: string; readonly rebind?: boolean }> = []
     const sharedWorkspaces: TeamToolSharedWorkspaceAccess = {
-      list: async () => [teamShared, foreignShared],
+      list: async () => [teamShared, foreignShared, ownerlessForeign],
       bind: async (resourceId, agentId, input) => {
         grants.push({ resourceId, agentId, mode: input.mode, rebind: input.rebind === true })
         return {
@@ -1304,6 +1312,13 @@ describe('TeamToolService delegated permission approvals', () => {
       action: 'list',
     }) as { workspaces: readonly { resourceId: string }[] }
     expect(coordinatorList.workspaces.map(item => item.resourceId)).toEqual(['team-shared'])
+    await expect(service.execute('team_shared_workspace', actor(secretary.id, 'tool-shared-foreign-grant'), {
+      teamId: 'team-alpha',
+      action: 'grant',
+      resourceId: 'ownerless-foreign',
+      targetAgentId: workerB.id,
+      mode: 'ro',
+    })).rejects.toMatchObject({ code: 'forbidden' })
 
     const workerList = await service.execute('team_shared_workspace', actor(workerB.id, 'tool-shared-worker-list'), {
       teamId: 'team-alpha',
@@ -1454,6 +1469,13 @@ describe('TeamToolService delegated permission approvals', () => {
     await expect(service.execute('team_send_file', actor(secretary.id, 'tool-shared-send-unmounted'), {
       teamId: 'team-alpha',
       recipient: { kind: 'agent', agentId: workerA.id },
+      files: [{ fromOutbox: 'src/app.ts' }],
+      sharedWorkspaceId: 'team-shared',
+    })).rejects.toMatchObject({ code: 'conflict' })
+
+    await expect(service.execute('team_send_file', actor(workerB.id, 'tool-shared-send-ro'), {
+      teamId: 'team-alpha',
+      recipient: { kind: 'coordinator' },
       files: [{ fromOutbox: 'src/app.ts' }],
       sharedWorkspaceId: 'team-shared',
     })).rejects.toMatchObject({ code: 'conflict' })

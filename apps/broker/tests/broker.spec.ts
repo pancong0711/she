@@ -1917,7 +1917,9 @@ describe('broker-managed shared resources', () => {
   it('publishes one outbox file into a shared resource for multi-reader handoff', async () => {
     const { dir, service } = await harness()
     await service.createSharedResource({ id: 'shared-publish' })
-    await service.create(sandboxSpec('sbx-publish-src'))
+    await service.create(sandboxSpec('sbx-publish-src', {
+      sharedMounts: [{ resourceId: 'shared-publish', readOnly: false }],
+    }))
     const outboxDir = join(dir, 'sandboxes', 'sbx-publish-src', 'outbox')
     await mkdir(outboxDir, { recursive: true })
     const bytes = Buffer.from('prepared report\n', 'utf8')
@@ -1944,6 +1946,19 @@ describe('broker-managed shared resources', () => {
       fromOutbox: 'report.md',
       toResourcePath: '../escape.md',
     })).rejects.toMatchObject({ code: 'path_escape' })
+
+    await service.create(sandboxSpec('sbx-publish-reader', {
+      agentId: 'reader-agent',
+      sharedMounts: [{ resourceId: 'shared-publish', readOnly: true }],
+    }))
+    const readerOutbox = join(dir, 'sandboxes', 'sbx-publish-reader', 'outbox')
+    await mkdir(readerOutbox, { recursive: true })
+    await writeFile(join(readerOutbox, 'inject.md'), 'nope', 'utf8')
+    await expect(service.publishOutboxFileToSharedResource('sbx-publish-reader', {
+      resourceId: 'shared-publish',
+      fromOutbox: 'inject.md',
+      toResourcePath: 'published/inject.md',
+    })).rejects.toMatchObject({ code: 'forbidden' })
   })
 
   it('writes files into a shared resource and rejects symlink escapes', async () => {
