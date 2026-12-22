@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type {
   AgentInstanceView,
@@ -123,6 +124,16 @@ async function setup(input: {
     deleteSharedResource: async (id, options) => {
       calls.push(`resource-delete:${id}:${String(options?.purge === true)}`)
       resources.delete(id)
+    },
+    writeSharedResourceFile: async (id, input) => {
+      calls.push(`file-write:${id}:${input.relativePath}`)
+      const bytes = Buffer.from(input.bytesBase64, 'base64')
+      return {
+        resourceId: id,
+        relativePath: input.relativePath,
+        bytes: bytes.byteLength,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      }
     },
     list: async () => [...sandboxes.values()],
     inspect: async name => sandboxes.get(name),
@@ -303,5 +314,19 @@ describe('SharedWorkspaceService', () => {
     const ctx = await setup()
     await expect(ctx.service.create({ id: 'shared-x', ownerAgentId: 'missing-agent' }))
       .rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('uploads user files into a shared workspace through the broker', async () => {
+    const ctx = await setup()
+    await ctx.addResource('downloads')
+    const bytes = Buffer.from('user file', 'utf8')
+    const view = await ctx.service.uploadFile('downloads', { relativePath: 'specs/input.txt', bytes })
+    expect(view).toEqual({
+      resourceId: 'downloads',
+      relativePath: 'specs/input.txt',
+      bytes: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    })
+    expect(ctx.calls).toContain('file-write:downloads:specs/input.txt')
   })
 })

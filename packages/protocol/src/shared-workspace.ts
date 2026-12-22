@@ -31,6 +31,13 @@ export interface SharedWorkspaceBindingView {
   readonly sandboxStatus: SandboxStatus
 }
 
+export interface SharedWorkspaceFileView {
+  readonly resourceId: string
+  readonly relativePath: string
+  readonly bytes: number
+  readonly sha256: string
+}
+
 export interface SharedWorkspaceView {
   readonly id: string
   readonly name: string

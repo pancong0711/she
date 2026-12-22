@@ -9,6 +9,7 @@ import type {
   SandboxSharedResourceView,
   SandboxView,
   SharedWorkspaceBindingView,
+  SharedWorkspaceFileView,
   SharedWorkspaceMountMode,
   SharedWorkspaceView,
   UpdateSharedWorkspaceBindingRequest,
@@ -19,6 +20,7 @@ export type SharedWorkspaceBroker = Pick<
   | 'listSharedResources'
   | 'inspectSharedResource'
   | 'createSharedResource'
+  | 'writeSharedResourceFile'
   | 'deleteSharedResource'
   | 'list'
   | 'inspect'
@@ -110,6 +112,24 @@ export class SharedWorkspaceService {
 
   async delete(resourceId: string, options: { readonly purge?: boolean } = {}): Promise<void> {
     await this.deps.broker.deleteSharedResource(resourceId, options)
+  }
+
+  async uploadFile(
+    resourceId: string,
+    input: { readonly relativePath: string; readonly bytes: Uint8Array },
+  ): Promise<SharedWorkspaceFileView> {
+    const relativePath = input.relativePath.trim()
+    if (relativePath === '') throw new TopicManagementError('invalid_request', 'relativePath is required')
+    const receipt = await this.deps.broker.writeSharedResourceFile(resourceId, {
+      relativePath,
+      bytesBase64: Buffer.from(input.bytes).toString('base64'),
+    })
+    return {
+      resourceId: receipt.resourceId,
+      relativePath: receipt.relativePath,
+      bytes: receipt.bytes,
+      sha256: receipt.sha256,
+    }
   }
 
   async bind(

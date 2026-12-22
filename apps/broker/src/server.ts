@@ -241,6 +241,14 @@ export class BrokerServer {
           jsonWrite(response, 200, resultOk(null))
           return
         }
+        if (parts.length === 4 && parts[3] === 'files' && request.method === 'POST') {
+          const body = await readJson(request, this.maxInboxBodyBytes)
+          jsonWrite(response, 200, resultOk(await this.service.writeSharedResourceFile(
+            resourceId,
+            body as unknown as import('@she/protocol').SandboxSharedResourceFileWriteRequest,
+          )))
+          return
+        }
       }
       if (parts[0] === 'v1' && parts[1] === 'sandboxes' && parts[2] !== undefined) {
         const name = parts[2]

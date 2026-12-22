@@ -3,10 +3,11 @@
 import { sheError } from '@she/protocol'
 import type {
   CreateSharedWorkspaceRequest,
+  SharedWorkspaceFileView,
   SharedWorkspaceView,
   UpdateSharedWorkspaceBindingRequest,
 } from '@she/protocol'
-import { domainErrorToHttp } from '../http/errors.js'
+import { ControlPlaneHttpError, domainErrorToHttp } from '../http/errors.js'
 import { jsonWrite, resultErr, resultOk } from '../http/respond.js'
 import type { RouteContext } from './types.js'
 
@@ -15,6 +16,7 @@ export interface SharedWorkspaceRouteHandlers {
   get(resourceId: string): Promise<SharedWorkspaceView | undefined>
   create(input: CreateSharedWorkspaceRequest): Promise<SharedWorkspaceView>
   delete(resourceId: string, options: { readonly purge?: boolean }): Promise<void>
+  uploadFile(resourceId: string, input: { readonly relativePath: string; readonly bytes: Uint8Array }): Promise<SharedWorkspaceFileView>
   bind(resourceId: string, agentId: string, input: UpdateSharedWorkspaceBindingRequest): Promise<SharedWorkspaceView>
   unbind(resourceId: string, agentId: string, options: { readonly rebind?: boolean }): Promise<SharedWorkspaceView>
 }
@@ -30,6 +32,24 @@ function optionalText(value: unknown): string | undefined | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   return trimmed === '' ? undefined : trimmed
+}
+
+async function readRawBody(request: RouteContext['request'], maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(request.headers['content-length'] ?? '0')
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new ControlPlaneHttpError(413, sheError('invalid_request', `file exceeds maximum size ${String(maxBytes)} bytes`))
+  }
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request) {
+    const buffer = Buffer.from(chunk)
+    size += buffer.byteLength
+    if (size > maxBytes) {
+      throw new ControlPlaneHttpError(413, sheError('invalid_request', `file exceeds maximum size ${String(maxBytes)} bytes`))
+    }
+    chunks.push(buffer)
+  }
+  return Buffer.concat(chunks)
 }
 
 function createRequest(value: unknown): CreateSharedWorkspaceRequest | undefined {
@@ -60,6 +80,7 @@ function bindingRequest(value: unknown): UpdateSharedWorkspaceBindingRequest | u
 export async function handleSharedWorkspaceRoutes(
   context: RouteContext,
   handlers: SharedWorkspaceRouteHandlers | undefined,
+  maxUploadBytes = 10 * 1024 * 1024,
 ): Promise<boolean> {
   const { request, response, url, readJson } = context
   if (!url.pathname.startsWith('/v1/shared-workspaces')) return false
@@ -84,6 +105,23 @@ export async function handleSharedWorkspaceRoutes(
         return true
       }
       jsonWrite(response, 201, resultOk(await handlers.create(body)))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const fileMatch = /^\/v1\/shared-workspaces\/([^/]+)\/files$/.exec(url.pathname)
+  if (fileMatch !== null && request.method === 'POST') {
+    const resourceId = decodeURIComponent(fileMatch[1] ?? '')
+    const relativePath = url.searchParams.get('relativePath')?.trim() ?? ''
+    if (relativePath === '') {
+      jsonWrite(response, 400, resultErr(sheError('invalid_request', 'relativePath query parameter is required')))
+      return true
+    }
+    try {
+      const bytes = await readRawBody(request, maxUploadBytes)
+      jsonWrite(response, 200, resultOk(await handlers.uploadFile(resourceId, { relativePath, bytes })))
     } catch (error) {
       writeError(error)
     }

@@ -1,7 +1,7 @@
 /** Policy-enforcing sandbox broker service. */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { access, chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
 import type { SandboxProvider } from '@she/sandbox-sdk'
@@ -38,6 +38,8 @@ import type {
   SandboxLogView,
   SandboxSharedMount,
   SandboxSharedMountView,
+  SandboxSharedResourceFileWriteReceipt,
+  SandboxSharedResourceFileWriteRequest,
   SandboxSharedResourceView,
   CreateSandboxSharedResourceRequest,
   SandboxSpec,
@@ -816,6 +818,67 @@ export class SandboxBrokerService implements SandboxProvider {
     await this.store.save(this.registry)
     await this.audit.append('shared_resource.created', { id, name, ...(ownerAgentId === undefined ? {} : { ownerAgentId }) }, now)
     return this.sharedResourceView(record)
+  }
+
+  async writeSharedResourceFile(
+    id: string,
+    input: SandboxSharedResourceFileWriteRequest,
+  ): Promise<SandboxSharedResourceFileWriteReceipt> {
+    const record = this.requireSharedResource(id)
+    if (input === null || typeof input !== 'object') {
+      throw new BrokerError('invalid_request', 'shared resource file input is required')
+    }
+    const relativePath = assertSafeRelative(String(input.relativePath ?? ''), 'relativePath')
+    if (typeof input.bytesBase64 !== 'string') {
+      throw new BrokerError('invalid_request', 'bytesBase64 must be a string')
+    }
+    const bytes = Buffer.from(input.bytesBase64, 'base64')
+    if (bytes.byteLength > this.maxInboxFileBytes) {
+      throw new BrokerError('too_large', `shared resource file exceeds maximum size ${String(this.maxInboxFileBytes)} bytes`)
+    }
+    const digest = sha256(bytes)
+    if (typeof input.sha256 === 'string' && input.sha256.trim() !== ''
+      && input.sha256.trim().toLowerCase() !== digest) {
+      throw new BrokerError('invalid_request', 'shared resource file sha256 does not match bytes')
+    }
+
+    const realRoot = await realpath(this.sharedRoot).catch(() => undefined)
+    if (realRoot === undefined) throw new BrokerError('unavailable', 'shared resource root is unavailable')
+    const resourceDir = await realpath(resolve(realRoot, record.id)).catch(() => undefined)
+    if (resourceDir === undefined) throw new BrokerError('not_found', `shared resource directory does not exist: ${record.id}`)
+    const resourceRel = relative(realRoot, resourceDir)
+    if (resourceRel === '' || resourceRel.startsWith('..') || isAbsolute(resourceRel)) {
+      throw new BrokerError('forbidden', `shared resource escapes the broker shared root: ${record.id}`)
+    }
+    const desired = safeJoin(resourceDir, relativePath, 'relativePath')
+    const parent = dirname(desired)
+    await mkdir(parent, { recursive: true, mode: 0o700 })
+    const realParent = await realpath(parent)
+    const parentRel = relative(resourceDir, realParent)
+    if (parentRel.startsWith('..') || isAbsolute(parentRel)) {
+      throw new BrokerError('forbidden', 'shared resource file path escapes the resource root')
+    }
+    const finalPath = join(realParent, basename(desired))
+    const temporary = join(realParent, `.she-upload-${randomUUID()}.tmp`)
+    await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' })
+    try {
+      await rename(temporary, finalPath)
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined)
+      throw error
+    }
+    await this.audit.append('shared_resource.file_written', {
+      id: record.id,
+      relativePath,
+      bytes: bytes.byteLength,
+      sha256: digest,
+    }, this.now())
+    return {
+      resourceId: record.id,
+      relativePath,
+      bytes: bytes.byteLength,
+      sha256: digest,
+    }
   }
 
   async deleteSharedResource(id: string, options: { readonly purge?: boolean } = {}): Promise<void> {

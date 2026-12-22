@@ -27,6 +27,8 @@ import type {
   SandboxOutboxFileTransferRequest,
   SandboxModelProxyConversionRequest,
   SandboxModelProxyHealthView,
+  SandboxSharedResourceFileWriteReceipt,
+  SandboxSharedResourceFileWriteRequest,
   SandboxSharedResourceView,
   CreateSandboxSharedResourceRequest,
   SandboxSpec,
@@ -187,6 +189,20 @@ export class SandboxBrokerClient {
     return unwrapResult(
       await this.requestJson<unknown>('POST', '/v1/shared-resources', input),
       'createSharedResource',
+    )
+  }
+
+  async writeSharedResourceFile(
+    id: string,
+    input: SandboxSharedResourceFileWriteRequest,
+  ): Promise<SandboxSharedResourceFileWriteReceipt> {
+    return unwrapResult(
+      await this.requestJson<unknown>(
+        'POST',
+        `/v1/shared-resources/${encodeURIComponent(id)}/files`,
+        input,
+      ),
+      'writeSharedResourceFile',
     )
   }
 

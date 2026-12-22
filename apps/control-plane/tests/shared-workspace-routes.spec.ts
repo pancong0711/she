@@ -61,6 +61,31 @@ async function jsonRequest(
   }
 }
 
+async function rawRequest(
+  socketPath: string,
+  method: 'POST',
+  path: string,
+  body: Buffer,
+): Promise<{ readonly status: number; readonly json: Record<string, unknown> }> {
+  const response = await new Promise<IncomingMessage>((resolvePromise, rejectPromise) => {
+    const req = httpRequest({
+      socketPath,
+      path,
+      method,
+      headers: { accept: 'application/json', 'content-length': String(body.byteLength) },
+    }, resolvePromise)
+    req.on('error', rejectPromise)
+    req.write(body)
+    req.end()
+  })
+  const chunks: Buffer[] = []
+  for await (const chunk of response) chunks.push(Buffer.from(chunk))
+  return {
+    status: response.statusCode ?? 0,
+    json: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
+  }
+}
+
 const view: SharedWorkspaceView = {
   id: 'team-shared',
   name: 'Team Shared',
@@ -86,6 +111,10 @@ describe('shared workspace control-plane routes', () => {
         return view
       },
       delete: async (id, options) => { calls.push(`delete:${id}:${String(options.purge === true)}`) },
+      uploadFile: async (id, input) => {
+        calls.push(`upload:${id}:${input.relativePath}:${String(input.bytes.byteLength)}`)
+        return { resourceId: id, relativePath: input.relativePath, bytes: input.bytes.byteLength, sha256: '0'.repeat(64) }
+      },
       bind: async (id, agentId, input: UpdateSharedWorkspaceBindingRequest) => {
         calls.push(`bind:${id}:${agentId}:${input.mode}:${String(input.rebind === true)}`)
         return view
@@ -114,6 +143,18 @@ describe('shared workspace control-plane routes', () => {
     const unbound = await jsonRequest(socketPath, 'DELETE', '/v1/shared-workspaces/team-shared/bindings/agent-b?rebind=true')
     expect(unbound.status).toBe(200)
 
+    const uploaded = await rawRequest(
+      socketPath,
+      'POST',
+      '/v1/shared-workspaces/team-shared/files?relativePath=uploads/notes.txt',
+      Buffer.from('hello', 'utf8'),
+    )
+    expect(uploaded.status).toBe(200)
+    expect(uploaded.json).toMatchObject({
+      ok: true,
+      value: { resourceId: 'team-shared', relativePath: 'uploads/notes.txt', bytes: 5 },
+    })
+
     const listed = await jsonRequest(socketPath, 'GET', '/v1/shared-workspaces')
     expect(listed.status).toBe(200)
     expect((listed.json.value as SharedWorkspaceView[])[0]?.id).toBe('team-shared')
@@ -122,6 +163,7 @@ describe('shared workspace control-plane routes', () => {
       'create:team-shared:agent-a',
       'bind:team-shared:agent-b:ro:true',
       'unbind:team-shared:agent-b:true',
+      'upload:team-shared:uploads/notes.txt:5',
     ])
   })
 
@@ -131,6 +173,7 @@ describe('shared workspace control-plane routes', () => {
       get: async () => undefined,
       create: async () => view,
       delete: async () => undefined,
+      uploadFile: async () => { throw new TopicManagementError('not_found', 'not used') },
       bind: async () => { throw new TopicManagementError('conflict', 'sandbox is running') },
       unbind: async () => view,
     })

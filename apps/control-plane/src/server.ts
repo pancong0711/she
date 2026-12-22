@@ -840,7 +840,7 @@ export class ControlPlaneServer {
       if (await handleTaskExecutionGrantRoutes(routeContext, this.taskExecutionGrants)) return
       if (await handleConversationEntryRouteRoutes(routeContext, this.conversationEntryRoutes)) return
       if (await handleUserAgentGrantRoutes(routeContext, this.userAgentGrants)) return
-      if (await handleSharedWorkspaceRoutes(routeContext, this.sharedWorkspaces)) return
+      if (await handleSharedWorkspaceRoutes(routeContext, this.sharedWorkspaces, this.attachmentMaxBytes)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
 
       if (request.method === 'GET' && url.pathname === '/v1/agents') {

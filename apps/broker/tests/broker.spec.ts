@@ -1894,6 +1894,34 @@ describe('broker-managed shared resources', () => {
     expect(docker.containers.get('she-sbx-rebind')?.extraMounts ?? []).toEqual([])
   })
 
+  it('writes files into a shared resource and rejects symlink escapes', async () => {
+    const { dir, service } = await harness()
+    await service.createSharedResource({ id: 'shared-upload' })
+    const bytes = Buffer.from('hello shared\n', 'utf8')
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    const receipt = await service.writeSharedResourceFile('shared-upload', {
+      relativePath: 'downloads/spec.txt',
+      bytesBase64: bytes.toString('base64'),
+      sha256: digest,
+    })
+    expect(receipt).toEqual({
+      resourceId: 'shared-upload',
+      relativePath: 'downloads/spec.txt',
+      bytes: bytes.byteLength,
+      sha256: digest,
+    })
+    expect(await readFile(join(dir, 'shared', 'shared-upload', 'downloads', 'spec.txt'), 'utf8'))
+      .toBe('hello shared\n')
+
+    const outside = join(dir, 'outside')
+    await mkdir(outside, { recursive: true })
+    await symlink(outside, join(dir, 'shared', 'shared-upload', 'escape'))
+    await expect(service.writeSharedResourceFile('shared-upload', {
+      relativePath: 'escape/spec.txt',
+      bytesBase64: bytes.toString('base64'),
+    })).rejects.toMatchObject({ code: 'forbidden' })
+  })
+
   it('refuses deletion while mounted and purges the directory after detach', async () => {
     const { dir, service } = await harness()
     await service.createSharedResource({ id: 'shared-cleanup' })

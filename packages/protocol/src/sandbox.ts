@@ -110,6 +110,20 @@ export interface SandboxSharedMountBindingView {
   readonly readOnly: boolean
 }
 
+export interface SandboxSharedResourceFileWriteRequest {
+  /** Path relative to the shared resource root, e.g. downloads/spec.pdf. */
+  readonly relativePath: string
+  readonly bytesBase64: string
+  readonly sha256?: string
+}
+
+export interface SandboxSharedResourceFileWriteReceipt {
+  readonly resourceId: string
+  readonly relativePath: string
+  readonly bytes: number
+  readonly sha256: string
+}
+
 export interface SandboxSharedResourceView {
   readonly id: string
   readonly name: string
@@ -694,6 +708,7 @@ export interface SandboxApi {
   listSharedResources(): Promise<readonly SandboxSharedResourceView[]>
   inspectSharedResource(id: string): Promise<SandboxSharedResourceView | undefined>
   createSharedResource(input: CreateSandboxSharedResourceRequest): Promise<SandboxSharedResourceView>
+  writeSharedResourceFile(id: string, input: SandboxSharedResourceFileWriteRequest): Promise<SandboxSharedResourceFileWriteReceipt>
   deleteSharedResource(id: string, options?: { readonly purge?: boolean }): Promise<void>
   start(name: string): Promise<SandboxView>
   stop(name: string): Promise<SandboxView>
