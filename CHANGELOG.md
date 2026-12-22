@@ -1,3 +1,35 @@
+## 0.8.58-dev.1 (2026-12-22)
+
+**Team 协作审批、等待队列、Session 串行化与通信治理（M11.1–M11.8）**
+
+### Added
+
+- `she_team` MCP 权限自动放行与可信身份透传：ACP/Qwen 权限事件读取 `name`、`_meta.toolName`、`_meta.is_mcp_tool_approval` 与工具名前缀，仅对可信 `she_team` MCP 返回 `allow`（`permission.allow.team-mcp`）；外部/未知 MCP 继续 `ask`；模型可控 `rawInput.serverName` 不能冒充可信 server。
+- 权限审批 Grant 路由：`ApprovalRouting`（`policy | coordinator | owner` + reason/coordinator/grant/detail）持久化到 approval request/view；仅当任务由当前 Coordinator 委派且存在覆盖风险的 `ApprovalGrant` 时路由 Coordinator；无 Grant、超 maxRisk、scope 不匹配、非 Coordinator 委派或自批直接路由 Owner 并写明原因。
+- PWA Approvals/Authorizations 展示路由、原因、Grant 与一键跳转；Team 有 Worker 但 Coordinator 缺 `ApprovalGrant` 时显示非阻塞提示；Gateway 新增 `/approvals`、`/approve <id>`、`/reject <id>` 文字命令兜底（Owner/本机）。
+- SQLite schema v30：新增持久化 `task_waits` 等待登记表。Task 状态机新增 `ready` 与 `waiting_reply / waiting_approval / waiting_resource / waiting_job`。
+- 等待态执行控制：审批等待先持久化等待、切换 `waiting_approval` 并释放 per-Agent turn 执行槽，同时保留 per-AgentSession 锁与 Session 占用；审批 resolve/cancel/expire 通过 ApprovalService control observer 在回送 runtime 前唤醒任务并重新取得 Agent 槽。
+- 回复等待与恢复：`team_send_message`/`team_send_file` 的 `replyExpected` 请求登记 reply wait；agent turn 结束仍在等待时进入 `waiting_reply`；correlation response 命中等待时以 `deliveryClass=control` 落库，任务升为 `ready` 并由 TopicQueue 优先 claim，在原 AgentSession 使用回复上下文恢复；普通 mailbox 不再二次唤醒。
+- 每 Agent queued 任务默认上限 `5`（`SHE_AGENT_MAX_QUEUED_TASKS`，0=不限），超限返回 `agent_queue_full` 与 `retryAfterMs=1000`；`AgentWorkView` 增加 `waiting`、`activeWaits`、`maxQueuedTasks`、`queueFull`。
+- `team_list_members` 拆分 `online`、`hasActiveSession`、`hasTeamTopicSession`、`busy`；`team_send_message` 对无 Team Session 的 Worker 不再静默产生 deferred，直接返回 `no_active_team_session` skipped 并提示先 `team_delegate_task`。
+- 通信治理：mailbox 同 recipient/session 批处理（最多 20 条/批、25ms 合并窗口）、wake/reply/batchable 语义、passive notice、`task.report` 单一权威与重复协调消息抑制、线程消息/字节预算与 agent-agent 回路保护、`team_list_messages` after/unreadOnly 游标、精简 mailbox Team context。
+- 观测：`GET /v1/communications/delivery/status`、`GET /v1/communications/metrics`（任务/线程/Agent 消息量与 token、批处理/passive/dup/control 计数、等待统计与全局 model-proxy token/估算费用）；PWA Teams/Agents 与 CLI `communications metrics|delivery`。
+
+### Fixed
+
+- 普通 Bash/未知 shell 归一化为 `shell`（medium）而非误判 `unknown-tool` high；真正 high/critical 与危险命令继续 fail-closed；shell command 缺失时返回 `permission.ask.shell-command-unavailable`。
+- 审批过期/取消会回送 reject/cancel 到 runtime 并累计 `repliesFailed`，释放 Worker 的 active prompt；取消等待与 mailbox Session 占用时不会并发 prompt。
+- 同一 AgentSession 的 Task turn 与 mailbox turn 统一经 per-AgentSession 锁串行；等待中的 Session 会令 mailbox claim 释放而不消耗重试次数；TopicQueue 优先调度 `ready` 恢复任务。
+- `TaskService` 状态迁移前重新读取最新持久化 Task，避免等待/控制路径更新被 TaskRunner 旧快照覆盖。
+
+### Compatibility
+
+- SQLite schema 升至 v30（新增 `task_waits`，不破坏既有表）；需重启 control-plane 自动迁移。
+- 旧 dormant/legacy `team_send_message` deferred 行为在 Team 工具路径改为明确 skipped；`CoordinationService` 兼容选项 `deferNoSession` 仍保留给联邦/内部路径。
+- `ApprovalService.onSettled`、`AgentWorkView` 扩展字段与 `TeamToolMemberView` 新字段均为向后兼容增量。
+- 本版同时更新 companion `0.8.58-dev.1` 与 core `0.4.55-dev.1`。
+- M11.9 Sandbox 多 API Key 聚合 Route（Codex / Claude Code）不在本版范围。
+
 ## 0.8.57-dev.1 (2026-12-21)
 
 **Team MCP 工具按角色加载，User Connector 支持独立 Session 管理**
