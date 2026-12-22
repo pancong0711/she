@@ -63,8 +63,8 @@ export async function resolveSharedMounts(
       throw new BrokerError('not_found', `shared resource directory does not exist: ${id}`)
     })
     const rel = relative(realRoot, realSource)
-    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
-      throw new BrokerError('forbidden', `shared resource escapes the broker shared root: ${id}`)
+    if (rel !== id) {
+      throw new BrokerError('forbidden', `shared resource path is not a direct child of the broker shared root: ${id}`)
     }
     const info = await stat(realSource)
     if (!info.isDirectory()) throw new BrokerError('invalid_request', `shared resource is not a directory: ${id}`)

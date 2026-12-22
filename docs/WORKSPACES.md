@@ -173,3 +173,18 @@ Broker 会再次 realpath 校验后挂载；未选择时 `/workspace` 是 sandbo
 - 删除被引用 Grant 时显示受影响 sandbox；
 - 增加同一目录多 writer 警告或排他策略；
 - 将 Grant 审批、挂载和生命周期审计统一到 Topic/Agent 资源模型。
+
+
+## 10. Team 共享工作区（2026-12-22）
+
+除用户授权的 Workspace Grant 外，broker 现在支持受控的 Team 共享工作区：
+
+- 资源由 broker 管理，容器内固定路径为 `/shared/<resourceId>`；
+- 同一资源最多一个 sandbox 以 rw 挂载，其他授权 sandbox 以 ro 挂载；
+- 创建 sandbox 时通过 `SandboxSpec.sharedMounts` 绑定，或停止后通过 `recreate({ sharedMounts })` 重绑；
+- 控制面提供 `/v1/shared-workspaces` API 与 Agent 工具 `team_shared_workspace`；
+- 控制面 rebind 需要 Agent 空闲，忙碌时 fail closed；
+- 用户可通过 `POST /v1/shared-workspaces/:id/files` 写入共享输入（例如 downloads）；
+- Coordinator 可通过 `team_shared_workspace` 向同 Team 成员授权，并在 `team_delegate_task` / `team_send_message` 中附带 `sharedWorkspaces` 引用。
+
+设计细节与实施记录见 `docs/20261222-设计-Team共享工作区与文件交接.md`。

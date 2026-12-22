@@ -847,8 +847,8 @@ export class SandboxBrokerService implements SandboxProvider {
     const resourceDir = await realpath(resolve(realRoot, record.id)).catch(() => undefined)
     if (resourceDir === undefined) throw new BrokerError('not_found', `shared resource directory does not exist: ${record.id}`)
     const resourceRel = relative(realRoot, resourceDir)
-    if (resourceRel === '' || resourceRel.startsWith('..') || isAbsolute(resourceRel)) {
-      throw new BrokerError('forbidden', `shared resource escapes the broker shared root: ${record.id}`)
+    if (resourceRel !== record.id) {
+      throw new BrokerError('forbidden', `shared resource path is not a direct child of the broker shared root: ${record.id}`)
     }
     const desired = safeJoin(resourceDir, relativePath, 'relativePath')
     const parent = dirname(desired)
