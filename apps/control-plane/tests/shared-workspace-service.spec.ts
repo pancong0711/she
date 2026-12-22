@@ -70,6 +70,7 @@ async function setup(input: {
     id: string
     name: string
     ownerAgentId?: string
+    expiresAt?: number
     createdAt: number
     updatedAt: number
   }>()
@@ -85,6 +86,7 @@ async function setup(input: {
     id: string
     name: string
     ownerAgentId?: string
+    expiresAt?: number
     createdAt: number
     updatedAt: number
   }): SandboxSharedResourceView => ({
@@ -94,6 +96,7 @@ async function setup(input: {
     mountPath: `/shared/${resource.id}`,
     createdAt: resource.createdAt,
     updatedAt: resource.updatedAt,
+    ...(resource.expiresAt === undefined ? {} : { expiresAt: resource.expiresAt }),
     mounts: [...sandboxes.values()].flatMap(sandbox => {
       const mount = sandbox.sharedMounts?.find(item => item.resourceId === resource.id)
       return mount === undefined
@@ -115,6 +118,7 @@ async function setup(input: {
         id,
         name: request.name ?? id,
         ...(request.ownerAgentId === undefined ? {} : { ownerAgentId: request.ownerAgentId }),
+        ...(request.expiresAt === undefined ? {} : { expiresAt: request.expiresAt }),
         createdAt: now,
         updatedAt: now,
       })
@@ -328,5 +332,11 @@ describe('SharedWorkspaceService', () => {
       sha256: createHash('sha256').update(bytes).digest('hex'),
     })
     expect(ctx.calls).toContain('file-write:downloads:specs/input.txt')
+  })
+
+  it('passes an optional expiresAt through when creating a shared workspace', async () => {
+    const ctx = await setup()
+    const view = await ctx.service.create({ id: 'shared-ttl', expiresAt: 123_456 })
+    expect(view.expiresAt).toBe(123_456)
   })
 })

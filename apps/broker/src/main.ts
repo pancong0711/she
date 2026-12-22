@@ -201,9 +201,25 @@ async function main(): Promise<void> {
   }, 5_000)
   modelProxyReconcileTimer.unref()
 
+  let pruningSharedResources = false
+  const sharedResourceGcTimer = setInterval(() => {
+    if (pruningSharedResources) return
+    pruningSharedResources = true
+    void service.pruneExpiredSharedResources()
+      .then(result => {
+        for (const id of result.pruned) process.stdout.write(`she-broker shared resource expired: ${id}\n`)
+      })
+      .catch(error => {
+        process.stderr.write(`she-broker shared resource cleanup failed: ${error instanceof Error ? error.message : String(error)}\n`)
+      })
+      .finally(() => { pruningSharedResources = false })
+  }, 60_000)
+  sharedResourceGcTimer.unref()
+
   const shutdown = async (signal: string) => {
     process.stdout.write(`she-broker shutting down (${signal})\n`)
     clearInterval(modelProxyReconcileTimer)
+    clearInterval(sharedResourceGcTimer)
     await server.close()
     process.exit(0)
   }

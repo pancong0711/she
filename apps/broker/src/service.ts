@@ -705,6 +705,7 @@ export class SandboxBrokerService implements SandboxProvider {
       mountPath: sharedResourceMountPath(record.id),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
+      ...(record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt }),
       mounts,
     }
   }
@@ -786,6 +787,10 @@ export class SandboxBrokerService implements SandboxProvider {
     const ownerAgentId = typeof input.ownerAgentId === 'string' && input.ownerAgentId.trim() !== ''
       ? input.ownerAgentId.trim()
       : undefined
+    const expiresAt = input.expiresAt === undefined ? undefined : Number(input.expiresAt)
+    if (expiresAt !== undefined && (!Number.isFinite(expiresAt) || expiresAt <= 0)) {
+      throw new BrokerError('invalid_request', 'expiresAt must be a positive epoch millisecond timestamp')
+    }
 
     await mkdir(this.sharedRoot, { recursive: true, mode: 0o700 })
     const realRoot = await realpath(this.sharedRoot)
@@ -811,6 +816,7 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
       createdAt: now,
       updatedAt: now,
+      ...(expiresAt === undefined ? {} : { expiresAt }),
     }
     this.registry = {
       ...this.registry,
@@ -938,20 +944,7 @@ export class SandboxBrokerService implements SandboxProvider {
         `shared resource ${normalized} is still mounted by: ${mountedBy.map(item => item.name).join(', ')}`,
       )
     }
-    if (options.purge === true) {
-      const realRoot = await realpath(this.sharedRoot).catch(() => undefined)
-      if (realRoot !== undefined) {
-        const candidate = resolve(realRoot, normalized)
-        const existing = await realpath(candidate).catch(() => undefined)
-        if (existing !== undefined) {
-          const rel = relative(realRoot, existing)
-          if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
-            throw new BrokerError('forbidden', `shared resource path escapes the broker shared root: ${normalized}`)
-          }
-          await rm(existing, { recursive: true, force: true })
-        }
-      }
-    }
+    if (options.purge === true) await this.purgeSharedResourceDirectory(normalized)
     const now = this.now()
     this.registry = {
       ...this.registry,
@@ -960,6 +953,52 @@ export class SandboxBrokerService implements SandboxProvider {
     }
     await this.store.save(this.registry)
     await this.audit.append('shared_resource.deleted', { id: normalized, purged: options.purge === true }, now)
+  }
+
+  private async purgeSharedResourceDirectory(id: string): Promise<void> {
+    const realRoot = await realpath(this.sharedRoot).catch(() => undefined)
+    if (realRoot === undefined) return
+    const existing = await realpath(resolve(realRoot, id)).catch(() => undefined)
+    if (existing === undefined) return
+    const rel = relative(realRoot, existing)
+    if (rel !== id) {
+      throw new BrokerError('forbidden', `shared resource path is not a direct child of the broker shared root: ${id}`)
+    }
+    await rm(existing, { recursive: true, force: true })
+  }
+
+  /** Purge expired shared resources that are no longer mounted by any sandbox. */
+  async pruneExpiredSharedResources(
+    now = this.now(),
+  ): Promise<{ readonly pruned: readonly string[]; readonly skipped: readonly { readonly id: string; readonly reason: string }[] }> {
+    const due = this.sharedResourceRecords()
+      .filter(record => record.expiresAt !== undefined && record.expiresAt <= now)
+    if (due.length === 0) return { pruned: [], skipped: [] }
+    const pruned: string[] = []
+    const skipped: Array<{ readonly id: string; readonly reason: string }> = []
+    for (const record of due) {
+      const mountedBy = this.registry.sandboxes.filter(sandbox =>
+        sandbox.spec.sharedMounts?.some(item => item.resourceId === record.id))
+      if (mountedBy.length > 0) {
+        skipped.push({ id: record.id, reason: `mounted by ${mountedBy.map(item => item.name).join(', ')}` })
+        continue
+      }
+      await this.purgeSharedResourceDirectory(record.id)
+      pruned.push(record.id)
+      await this.audit.append('shared_resource.expired', {
+        id: record.id,
+        expiresAt: record.expiresAt,
+      }, now)
+    }
+    if (pruned.length === 0) return { pruned, skipped }
+    const removed = new Set(pruned)
+    this.registry = {
+      ...this.registry,
+      sharedResources: this.sharedResourceRecords().filter(item => !removed.has(item.id)),
+      updatedAt: now,
+    }
+    await this.store.save(this.registry)
+    return { pruned, skipped }
   }
 
   async list(): Promise<readonly SandboxView[]> {

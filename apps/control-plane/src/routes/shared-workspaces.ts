@@ -59,10 +59,14 @@ function createRequest(value: unknown): CreateSharedWorkspaceRequest | undefined
   const name = optionalText(input.name)
   const ownerAgentId = optionalText(input.ownerAgentId)
   if (id === null || name === null || ownerAgentId === null) return undefined
+  if (input.expiresAt !== undefined && (typeof input.expiresAt !== 'number' || !Number.isFinite(input.expiresAt) || input.expiresAt <= 0)) {
+    return undefined
+  }
   return {
     ...(id === undefined ? {} : { id }),
     ...(name === undefined ? {} : { name }),
     ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
+    ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
   }
 }
 

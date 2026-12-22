@@ -98,6 +98,9 @@ export class SharedWorkspaceService {
     const ownerAgentId = typeof input.ownerAgentId === 'string' && input.ownerAgentId.trim() !== ''
       ? input.ownerAgentId.trim()
       : undefined
+    if (input.expiresAt !== undefined && (typeof input.expiresAt !== 'number' || !Number.isFinite(input.expiresAt) || input.expiresAt <= 0)) {
+      throw new TopicManagementError('invalid_request', 'expiresAt must be a positive epoch millisecond timestamp')
+    }
     if (ownerAgentId !== undefined) {
       const owner = await this.deps.getAgent(ownerAgentId)
       if (owner === undefined) throw new TopicManagementError('not_found', `owner agent not found: ${ownerAgentId}`)
@@ -106,6 +109,7 @@ export class SharedWorkspaceService {
       ...(typeof input.id === 'string' && input.id.trim() !== '' ? { id: input.id.trim() } : {}),
       ...(typeof input.name === 'string' && input.name.trim() !== '' ? { name: input.name.trim() } : {}),
       ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
+      ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
     })
     return await this.viewAfterMutation(created.id)
   }
@@ -261,6 +265,7 @@ export class SharedWorkspaceService {
       mountPath: resource.mountPath,
       createdAt: resource.createdAt,
       updatedAt: resource.updatedAt,
+      ...(resource.expiresAt === undefined ? {} : { expiresAt: resource.expiresAt }),
       bindings,
     }
   }

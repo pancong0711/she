@@ -12,6 +12,8 @@ export interface CreateSharedWorkspaceRequest {
   readonly name?: string
   /** When set, only this Agent may mount the workspace read-write. */
   readonly ownerAgentId?: string
+  /** Optional absolute epoch milliseconds for automatic cleanup once unmounted. */
+  readonly expiresAt?: number
 }
 
 export interface UpdateSharedWorkspaceBindingRequest {
@@ -46,5 +48,6 @@ export interface SharedWorkspaceView {
   readonly mountPath: string
   readonly createdAt: number
   readonly updatedAt: number
+  readonly expiresAt?: number
   readonly bindings: readonly SharedWorkspaceBindingView[]
 }

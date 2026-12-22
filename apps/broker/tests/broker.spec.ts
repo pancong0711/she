@@ -1894,6 +1894,26 @@ describe('broker-managed shared resources', () => {
     expect(docker.containers.get('she-sbx-rebind')?.extraMounts ?? []).toEqual([])
   })
 
+  it('prunes expired unmounted shared resources and skips mounted ones', async () => {
+    const { service } = await harness()
+    await service.createSharedResource({ id: 'shared-ttl', expiresAt: 1_700_000_000_100 })
+    await service.create(sandboxSpec('sbx-ttl', {
+      sharedMounts: [{ resourceId: 'shared-ttl', readOnly: true }],
+    }))
+    const mounted = await service.pruneExpiredSharedResources(1_700_000_000_100)
+    expect(mounted).toEqual({
+      pruned: [],
+      skipped: [{ id: 'shared-ttl', reason: 'mounted by sbx-ttl' }],
+    })
+    expect((await service.inspectSharedResource('shared-ttl'))?.expiresAt).toBe(1_700_000_000_100)
+
+    await service.stop('sbx-ttl')
+    await service.recreate('sbx-ttl', { sharedMounts: [] })
+    const pruned = await service.pruneExpiredSharedResources(1_700_000_000_100)
+    expect(pruned).toEqual({ pruned: ['shared-ttl'], skipped: [] })
+    expect(await service.inspectSharedResource('shared-ttl')).toBeUndefined()
+  })
+
   it('publishes one outbox file into a shared resource for multi-reader handoff', async () => {
     const { dir, service } = await harness()
     await service.createSharedResource({ id: 'shared-publish' })

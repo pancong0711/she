@@ -48,6 +48,7 @@ export interface BrokerSharedResourceRecord {
   readonly ownerAgentId?: string
   readonly createdAt: number
   readonly updatedAt: number
+  readonly expiresAt?: number
 }
 
 export interface BrokerRegistry {

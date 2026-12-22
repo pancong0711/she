@@ -102,6 +102,8 @@ export interface CreateSandboxSharedResourceRequest {
   readonly name?: string
   /** When set, only a sandbox carrying this agentId may mount the resource read-write. */
   readonly ownerAgentId?: string
+  /** Optional absolute epoch milliseconds after which the broker may purge an unmounted resource. */
+  readonly expiresAt?: number
 }
 
 export interface SandboxSharedMountBindingView {
@@ -149,6 +151,8 @@ export interface SandboxSharedResourceView {
   readonly mountPath: string
   readonly createdAt: number
   readonly updatedAt: number
+  /** Absolute epoch milliseconds when an unmounted resource becomes eligible for broker cleanup. */
+  readonly expiresAt?: number
   /** Sandboxes currently mounting this resource. */
   readonly mounts: readonly SandboxSharedMountBindingView[]
 }
