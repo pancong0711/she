@@ -27,6 +27,8 @@ import type {
   SandboxOutboxFileTransferRequest,
   SandboxModelProxyConversionRequest,
   SandboxModelProxyHealthView,
+  SandboxSharedResourceView,
+  CreateSandboxSharedResourceRequest,
   SandboxSpec,
   SandboxStats,
   SandboxView,
@@ -160,6 +162,42 @@ export class SandboxBrokerClient {
 
   async create(spec: SandboxSpec): Promise<SandboxView> {
     return unwrapResult(await this.requestJson<unknown>('POST', '/v1/sandboxes', spec), 'create')
+  }
+
+  async listSharedResources(): Promise<readonly SandboxSharedResourceView[]> {
+    return unwrapResult(
+      await this.requestJson<unknown>('GET', '/v1/shared-resources'),
+      'listSharedResources',
+    )
+  }
+
+  async inspectSharedResource(id: string): Promise<SandboxSharedResourceView | undefined> {
+    try {
+      return unwrapResult<SandboxSharedResourceView>(
+        await this.requestJson<unknown>('GET', `/v1/shared-resources/${encodeURIComponent(id)}`),
+        'inspectSharedResource',
+      )
+    } catch (error) {
+      if (error instanceof SheClientError && error.code === 'not_found') return undefined
+      throw error
+    }
+  }
+
+  async createSharedResource(input: CreateSandboxSharedResourceRequest): Promise<SandboxSharedResourceView> {
+    return unwrapResult(
+      await this.requestJson<unknown>('POST', '/v1/shared-resources', input),
+      'createSharedResource',
+    )
+  }
+
+  async deleteSharedResource(id: string, options: { readonly purge?: boolean } = {}): Promise<void> {
+    unwrapResult(
+      await this.requestJson<unknown>(
+        'DELETE',
+        `/v1/shared-resources/${encodeURIComponent(id)}?purge=${String(options.purge === true)}`,
+      ),
+      'deleteSharedResource',
+    )
   }
 
   async start(name: string): Promise<SandboxView> {

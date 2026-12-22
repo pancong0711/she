@@ -111,7 +111,7 @@ export class BrokerServer {
     this.capabilities = options.capabilities ?? makeCapabilitySet([
       'sandbox.create', 'sandbox.start', 'sandbox.stop', 'sandbox.restart',
       'sandbox.destroy', 'sandbox.inspect', 'sandbox.stats', 'sandbox.message', 'sandbox.inbox_file',
-      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.command', 'sandbox.exec', 'sandbox.scrub', 'image.pull',
+      'sandbox.registry', 'sandbox.audit', 'sandbox.host-mount', 'sandbox.shared-mount', 'sandbox.command', 'sandbox.exec', 'sandbox.scrub', 'image.pull',
     ])
     this.maxBodyBytes = options.maxBodyBytes ?? 20 * 1024 * 1024
     this.maxInboxBodyBytes = options.maxInboxBodyBytes ?? this.maxBodyBytes
@@ -172,6 +172,17 @@ export class BrokerServer {
         jsonWrite(response, 200, resultOk(await this.service.list()))
         return
       }
+      if (request.method === 'GET' && url.pathname === '/v1/shared-resources') {
+        jsonWrite(response, 200, resultOk(await this.service.listSharedResources()))
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/shared-resources') {
+        const body = await readJson(request, this.maxBodyBytes)
+        jsonWrite(response, 201, resultOk(await this.service.createSharedResource(
+          body as unknown as import('@she/protocol').CreateSandboxSharedResourceRequest,
+        )))
+        return
+      }
       if (request.method === 'GET' && url.pathname === '/v1/model-proxy/audit') {
         const rawLimit = url.searchParams.get('limit')
         const limit = rawLimit === null ? 100 : Number(rawLimit)
@@ -213,6 +224,24 @@ export class BrokerServer {
         return
       }
       const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
+      if (parts[0] === 'v1' && parts[1] === 'shared-resources' && parts[2] !== undefined) {
+        const resourceId = parts[2]
+        if (parts.length === 3 && request.method === 'GET') {
+          const resource = await this.service.inspectSharedResource(resourceId)
+          if (resource === undefined) {
+            jsonWrite(response, 404, resultErr(`shared resource not found: ${resourceId}`, 'not_found', 404).body)
+          } else {
+            jsonWrite(response, 200, resultOk(resource))
+          }
+          return
+        }
+        if (parts.length === 3 && request.method === 'DELETE') {
+          const purge = url.searchParams.get('purge') === 'true'
+          await this.service.deleteSharedResource(resourceId, { purge })
+          jsonWrite(response, 200, resultOk(null))
+          return
+        }
+      }
       if (parts[0] === 'v1' && parts[1] === 'sandboxes' && parts[2] !== undefined) {
         const name = parts[2]
         if (parts.length === 3 && request.method === 'GET') {
@@ -350,10 +379,22 @@ export class BrokerServer {
       if (error instanceof BrokerError) {
         jsonWrite(response, brokerErrorStatus(error), {
           ok: false,
-          error: sheError(error.code === 'unavailable' ? 'unavailable' : error.code === 'not_found' ? 'not_found' : error.code === 'forbidden' ? 'forbidden' : 'invalid_request', error.message, {
-            retryable: error.code === 'unavailable' || error.code === 'docker_failed',
-            details: { brokerCode: error.code },
-          }),
+          error: sheError(
+            error.code === 'unavailable'
+              ? 'unavailable'
+              : error.code === 'not_found'
+                ? 'not_found'
+                : error.code === 'forbidden'
+                  ? 'forbidden'
+                  : error.code === 'conflict'
+                    ? 'conflict'
+                    : 'invalid_request',
+            error.message,
+            {
+              retryable: error.code === 'unavailable' || error.code === 'docker_failed',
+              details: { brokerCode: error.code },
+            },
+          ),
         })
         return
       }

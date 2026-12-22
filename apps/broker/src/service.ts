@@ -36,13 +36,17 @@ import type {
   SandboxInboxFileReceipt,
   SandboxInboxFileRequest,
   SandboxLogView,
+  SandboxSharedMount,
+  SandboxSharedMountView,
+  SandboxSharedResourceView,
+  CreateSandboxSharedResourceRequest,
   SandboxSpec,
   SandboxStats,
   SandboxView,
 } from '@she/protocol'
 import { BrokerError } from './errors.js'
-import { resolveHostMounts, type ResolvedHostMounts } from './host-mounts.js'
-import { BrokerAuditLog, BrokerRegistryStore, type BrokerModelProxyRouteRecord, type BrokerRegistry, type BrokerSandboxRecord } from './registry.js'
+import { assertSharedResourceId, resolveHostMounts, resolveSharedMounts as resolveSharedMountList, sharedResourceMountPath, type ResolvedHostMounts } from './host-mounts.js'
+import { BrokerAuditLog, BrokerRegistryStore, type BrokerModelProxyRouteRecord, type BrokerRegistry, type BrokerSandboxRecord, type BrokerSharedResourceRecord } from './registry.js'
 import type { DockerContainerSpec, DockerExtraMount, DockerImagePullResult, DockerInspectResult, DockerRuntime } from './docker-runtime.js'
 import { relativeTo, sandboxPaths, safeJoin, assertSafeRelative, assertSandboxName } from './paths.js'
 import type { ModelProxyCapabilityProvision, ModelProxyProvisioner } from './model-proxy-provisioner.js'
@@ -70,6 +74,8 @@ export interface BrokerModelProxyOptions {
 
 export interface BrokerServiceOptions {
   readonly dataRoot: string
+  /** Broker-managed shared resource root. Defaults to `<dataRoot>/../shared`. */
+  readonly sharedRoot?: string
   readonly registryPath: string
   readonly auditPath: string
   readonly docker: DockerRuntime
@@ -328,7 +334,7 @@ function assertExecRequest(request: SandboxExecRequest): { readonly command: rea
   }
   const normalized = cwd.replace(/\/+/g, '/').replace(/\/$/, '') || '/'
   if (normalized.split('/').includes('..')) throw new BrokerError('invalid_request', 'exec cwd must not contain ..')
-  const allowedRoots = ['/workspace', '/home/agent', '/cache', '/tmp', '/outbox', '/legacy']
+  const allowedRoots = ['/workspace', '/home/agent', '/cache', '/tmp', '/outbox', '/legacy', '/shared']
   if (!allowedRoots.some(root => normalized === root || normalized.startsWith(`${root}/`))) {
     throw new BrokerError('invalid_request', `exec cwd must be under one of: ${allowedRoots.join(', ')}`)
   }
@@ -363,10 +369,12 @@ export class SandboxBrokerService implements SandboxProvider {
   private registry: BrokerRegistry
 
   private readonly maxInboxFileBytes: number
+  private readonly sharedRoot: string
 
   constructor(private readonly options: BrokerServiceOptions) {
     this.now = options.now ?? (() => Date.now())
     this.maxInboxFileBytes = options.maxInboxFileBytes ?? 10 * 1024 * 1024
+    this.sharedRoot = resolve(options.sharedRoot ?? join(dirname(options.dataRoot), 'shared'))
     this.store = new BrokerRegistryStore(options.registryPath)
     this.audit = new BrokerAuditLog(options.auditPath)
     this.registry = { schema: 1, mainActorId: options.mainActorId, sandboxes: [], updatedAt: this.now() }
@@ -667,6 +675,183 @@ export class SandboxBrokerService implements SandboxProvider {
       ...(health.version === undefined ? {} : { detail: `docker ${health.version}` }),
       checkedAt: this.now(),
     }
+  }
+
+  private sharedResourceRecords(): readonly BrokerSharedResourceRecord[] {
+    return this.registry.sharedResources ?? []
+  }
+
+  private requireSharedResource(id: string): BrokerSharedResourceRecord {
+    const normalized = assertSharedResourceId(id)
+    const record = this.sharedResourceRecords().find(item => item.id === normalized)
+    if (record === undefined) throw new BrokerError('not_found', `shared resource not found: ${normalized}`)
+    return record
+  }
+
+  private sharedResourceView(record: BrokerSharedResourceRecord): SandboxSharedResourceView {
+    const mounts = this.registry.sandboxes.flatMap(sandbox => {
+      const mount = sandbox.spec.sharedMounts?.find(item => item.resourceId === record.id)
+      if (mount === undefined) return []
+      return [{ sandboxName: sandbox.name, agentId: sandbox.agentId, readOnly: mount.readOnly !== false }]
+    })
+    return {
+      id: record.id,
+      name: record.name,
+      ...(record.ownerAgentId === undefined ? {} : { ownerAgentId: record.ownerAgentId }),
+      mountPath: sharedResourceMountPath(record.id),
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      mounts,
+    }
+  }
+
+  private normalizeSharedMounts(
+    mounts: readonly SandboxSharedMount[] | undefined,
+  ): readonly SandboxSharedMount[] | undefined {
+    if (mounts === undefined) return undefined
+    if (!Array.isArray(mounts)) throw new BrokerError('invalid_request', 'sharedMounts must be an array')
+    if (mounts.length > 16) throw new BrokerError('invalid_request', 'too many shared mounts')
+    const seen = new Set<string>()
+    return mounts.map(item => {
+      if (item === null || typeof item !== 'object') {
+        throw new BrokerError('invalid_request', 'shared mount entry is invalid')
+      }
+      const resourceId = assertSharedResourceId(String(item.resourceId ?? ''))
+      if (seen.has(resourceId)) throw new BrokerError('invalid_request', `duplicate shared mount: ${resourceId}`)
+      seen.add(resourceId)
+      if (item.readOnly !== undefined && typeof item.readOnly !== 'boolean') {
+        throw new BrokerError('invalid_request', 'shared mount readOnly must be a boolean')
+      }
+      return { resourceId, readOnly: item.readOnly !== false }
+    })
+  }
+
+  private assertSharedMountPolicy(spec: SandboxSpec, currentSandboxName?: string): void {
+    for (const mount of spec.sharedMounts ?? []) {
+      const resource = this.requireSharedResource(mount.resourceId)
+      if (mount.readOnly === false) {
+        if (resource.ownerAgentId !== undefined && resource.ownerAgentId !== spec.agentId) {
+          throw new BrokerError(
+            'forbidden',
+            `shared resource ${resource.id} is owned by agent ${resource.ownerAgentId}; ${spec.agentId} may only mount it read-only`,
+          )
+        }
+        const otherWriter = this.registry.sandboxes.find(sandbox =>
+          sandbox.name !== currentSandboxName
+          && sandbox.spec.sharedMounts?.some(item => item.resourceId === mount.resourceId && item.readOnly === false))
+        if (otherWriter !== undefined) {
+          throw new BrokerError(
+            'conflict',
+            `shared resource ${resource.id} already has a read-write mount in sandbox ${otherWriter.name}`,
+          )
+        }
+      }
+    }
+  }
+
+  private async resolveSandboxMounts(spec: SandboxSpec, scratch: string): Promise<ResolvedHostMounts> {
+    const hostMounts = await resolveHostMounts(spec.hostMounts, scratch, this.options.homeDir ?? homedir())
+    const sharedMounts = await resolveSharedMountList(spec.sharedMounts, this.sharedResourceRecords(), this.sharedRoot)
+    return {
+      ...hostMounts,
+      extraMounts: [...hostMounts.extraMounts, ...sharedMounts],
+    }
+  }
+
+  async listSharedResources(): Promise<readonly SandboxSharedResourceView[]> {
+    return this.sharedResourceRecords().map(record => this.sharedResourceView(record))
+  }
+
+  async inspectSharedResource(id: string): Promise<SandboxSharedResourceView | undefined> {
+    const normalized = assertSharedResourceId(id)
+    const record = this.sharedResourceRecords().find(item => item.id === normalized)
+    return record === undefined ? undefined : this.sharedResourceView(record)
+  }
+
+  async createSharedResource(input: CreateSandboxSharedResourceRequest): Promise<SandboxSharedResourceView> {
+    if (input === null || typeof input !== 'object') throw new BrokerError('invalid_request', 'shared resource input is required')
+    const id = input.id === undefined || String(input.id).trim() === ''
+      ? `shr-${randomUUID().slice(0, 12)}`
+      : assertSharedResourceId(String(input.id))
+    if (this.sharedResourceRecords().some(item => item.id === id)) {
+      throw new BrokerError('conflict', `shared resource already exists: ${id}`)
+    }
+    const name = typeof input.name === 'string' && input.name.trim() !== ''
+      ? input.name.trim().slice(0, 120)
+      : id
+    const ownerAgentId = typeof input.ownerAgentId === 'string' && input.ownerAgentId.trim() !== ''
+      ? input.ownerAgentId.trim()
+      : undefined
+
+    await mkdir(this.sharedRoot, { recursive: true, mode: 0o700 })
+    const realRoot = await realpath(this.sharedRoot)
+    const candidate = resolve(realRoot, id)
+    try {
+      const existing = await realpath(candidate)
+      const rel = relative(realRoot, existing)
+      if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+        throw new BrokerError('forbidden', `shared resource path escapes the broker shared root: ${id}`)
+      }
+      const info = await stat(existing)
+      if (!info.isDirectory()) throw new BrokerError('conflict', `shared resource path is not a directory: ${id}`)
+    } catch (error) {
+      if (error instanceof BrokerError) throw error
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      await mkdir(candidate, { recursive: true, mode: 0o700 })
+    }
+
+    const now = this.now()
+    const record: BrokerSharedResourceRecord = {
+      id,
+      name,
+      ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.registry = {
+      ...this.registry,
+      sharedResources: [...this.sharedResourceRecords(), record],
+      updatedAt: now,
+    }
+    await this.store.save(this.registry)
+    await this.audit.append('shared_resource.created', { id, name, ...(ownerAgentId === undefined ? {} : { ownerAgentId }) }, now)
+    return this.sharedResourceView(record)
+  }
+
+  async deleteSharedResource(id: string, options: { readonly purge?: boolean } = {}): Promise<void> {
+    const normalized = assertSharedResourceId(id)
+    const record = this.sharedResourceRecords().find(item => item.id === normalized)
+    if (record === undefined) throw new BrokerError('not_found', `shared resource not found: ${normalized}`)
+    const mountedBy = this.registry.sandboxes.filter(sandbox =>
+      sandbox.spec.sharedMounts?.some(item => item.resourceId === normalized))
+    if (mountedBy.length > 0) {
+      throw new BrokerError(
+        'conflict',
+        `shared resource ${normalized} is still mounted by: ${mountedBy.map(item => item.name).join(', ')}`,
+      )
+    }
+    if (options.purge === true) {
+      const realRoot = await realpath(this.sharedRoot).catch(() => undefined)
+      if (realRoot !== undefined) {
+        const candidate = resolve(realRoot, normalized)
+        const existing = await realpath(candidate).catch(() => undefined)
+        if (existing !== undefined) {
+          const rel = relative(realRoot, existing)
+          if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+            throw new BrokerError('forbidden', `shared resource path escapes the broker shared root: ${normalized}`)
+          }
+          await rm(existing, { recursive: true, force: true })
+        }
+      }
+    }
+    const now = this.now()
+    this.registry = {
+      ...this.registry,
+      sharedResources: this.sharedResourceRecords().filter(item => item.id !== normalized),
+      updatedAt: now,
+    }
+    await this.store.save(this.registry)
+    await this.audit.append('shared_resource.deleted', { id: normalized, purged: options.purge === true }, now)
   }
 
   async list(): Promise<readonly SandboxView[]> {
@@ -1001,7 +1186,12 @@ export class SandboxBrokerService implements SandboxProvider {
     }
     const command = assertCommand(spec.command)
     const paths = sandboxPaths(this.options.dataRoot, name)
-    const hostMounts = await resolveHostMounts(spec.hostMounts, paths.scratch, this.options.homeDir ?? homedir())
+    const normalizedSharedMounts = this.normalizeSharedMounts(spec.sharedMounts)
+    const mountSpec: SandboxSpec = normalizedSharedMounts === undefined
+      ? spec
+      : { ...spec, sharedMounts: normalizedSharedMounts }
+    this.assertSharedMountPolicy(mountSpec)
+    const hostMounts = await this.resolveSandboxMounts(mountSpec, paths.scratch)
     const allowedCallers = spec.allowedCallers ?? ['main']
     const allowedTargets = spec.allowedTargets ?? []
     for (const value of [...allowedCallers, ...allowedTargets]) {
@@ -1013,6 +1203,7 @@ export class SandboxBrokerService implements SandboxProvider {
     const agentImagePin = normalizeAgentImagePin(spec.agentImage)
     const normalizedSpec: SandboxSpec = {
       ...spec,
+      ...(normalizedSharedMounts === undefined ? {} : { sharedMounts: normalizedSharedMounts }),
       ...(spec.agentRuntime === undefined
         ? {}
         : {
@@ -1083,7 +1274,7 @@ export class SandboxBrokerService implements SandboxProvider {
     }
     try {
       if (isCredentialProxyMode(spec.networkMode)) await this.options.docker.createNetwork(networkName, { internal: spec.networkMode === 'model-proxy' })
-      await this.options.docker.createContainer(this.mainContainerSpec(name, spec, paths, hostMounts, command))
+      await this.options.docker.createContainer(this.mainContainerSpec(name, mountSpec, paths, hostMounts, command))
       if (usesModelProxy) {
         for (const route of proxyRoutes) {
           const issued = await this.options.modelProxyProvisioner!.issue({
@@ -1291,7 +1482,8 @@ export class SandboxBrokerService implements SandboxProvider {
     }
     assertModelProxySpec(nextSpec)
     const command = assertCommand(nextSpec.command)
-    const hostMounts = await resolveHostMounts(nextSpec.hostMounts, record.paths.scratch, this.options.homeDir ?? homedir())
+    this.assertSharedMountPolicy(nextSpec, name)
+    const hostMounts = await this.resolveSandboxMounts(nextSpec, record.paths.scratch)
 
     const state = await this.options.docker.inspect(record.containerName)
     if (state.state === 'running') {
@@ -1485,7 +1677,7 @@ export class SandboxBrokerService implements SandboxProvider {
       }
       // Best-effort restore of the original egress container. Persistent data was never deleted.
       try {
-        const previousMounts = await resolveHostMounts(record.spec.hostMounts, record.paths.scratch, this.options.homeDir ?? homedir())
+        const previousMounts = await this.resolveSandboxMounts(record.spec, record.paths.scratch)
         const previousCommand = assertCommand(record.spec.command)
         await this.options.docker.createContainer(
           this.mainContainerSpec(name, record.spec, record.paths, previousMounts, previousCommand, record.spec.networkMode),
@@ -1540,13 +1732,18 @@ export class SandboxBrokerService implements SandboxProvider {
     if (imagePinIssues.length > 0) {
       throw new BrokerError('invalid_request', `agent image identity check failed: ${imagePinIssues.join('; ')}`)
     }
+    const sharedMounts = input.sharedMounts === undefined
+      ? record.spec.sharedMounts
+      : this.normalizeSharedMounts(input.sharedMounts)
     const nextSpec: SandboxSpec = {
       ...specWithoutAgentImage(record.spec),
       image,
+      ...(sharedMounts === undefined ? {} : { sharedMounts }),
       ...(agentImagePin === undefined ? {} : { agentImage: agentImagePin }),
     }
     const command = assertCommand(nextSpec.command)
-    const hostMounts = await resolveHostMounts(nextSpec.hostMounts, record.paths.scratch, this.options.homeDir ?? homedir())
+    this.assertSharedMountPolicy(nextSpec, name)
+    const hostMounts = await this.resolveSandboxMounts(nextSpec, record.paths.scratch)
     const state = await this.options.docker.inspect(record.containerName)
     if (state.state === 'running') throw new BrokerError('conflict', `stop sandbox before recreating its container: ${name}`)
     if (state.state === 'unknown') throw new BrokerError('unavailable', `cannot inspect sandbox container before recreate: ${name}`)
@@ -1648,6 +1845,7 @@ export class SandboxBrokerService implements SandboxProvider {
       await this.audit.append('sandbox.container_recreated', {
         name,
         image: nextSpec.image,
+        sharedMounts: (nextSpec.sharedMounts ?? []).map(mount => ({ resourceId: mount.resourceId, readOnly: mount.readOnly !== false })),
         ...(expectedBinary === undefined ? {} : { expectedBinary }),
         ...(resolvedAgentImage?.imageId === undefined ? {} : { agentImageId: resolvedAgentImage.imageId }),
         ...(resolvedAgentImage?.agentVersion === undefined ? {} : { agentImageVersion: resolvedAgentImage.agentVersion }),
@@ -2936,6 +3134,15 @@ export class SandboxBrokerService implements SandboxProvider {
           },
         }
       })(),
+      ...(record.spec.sharedMounts === undefined || record.spec.sharedMounts.length === 0
+        ? {}
+        : {
+            sharedMounts: record.spec.sharedMounts.map((mount): SandboxSharedMountView => ({
+              resourceId: mount.resourceId,
+              mountPath: sharedResourceMountPath(mount.resourceId),
+              readOnly: mount.readOnly !== false,
+            })),
+          }),
       ...(!isCredentialProxyMode(record.spec.networkMode) ? {} : (() => {
         const routes = modelProxyRoutesOf(record.spec.modelProxy)
         const routeViews = record.modelProxyRoutes?.map(item => {

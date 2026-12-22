@@ -2,7 +2,7 @@
 
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, parse, relative, resolve } from 'node:path'
-import type { SandboxHostMount } from '@she/protocol'
+import type { SandboxHostMount, SandboxSharedMount } from '@she/protocol'
 import { BrokerError } from './errors.js'
 import type { DockerExtraMount } from './docker-runtime.js'
 import { assertSafeRelative } from './paths.js'
@@ -11,6 +11,70 @@ export interface ResolvedHostMounts {
   readonly workspacePath: string
   readonly workspaceReadOnly: boolean
   readonly extraMounts: readonly DockerExtraMount[]
+}
+
+export interface SharedResourceLocation {
+  readonly id: string
+}
+
+const SHARED_RESOURCE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
+
+export function assertSharedResourceId(value: string): string {
+  const id = value.trim()
+  if (!SHARED_RESOURCE_ID_PATTERN.test(id)) {
+    throw new BrokerError('invalid_request', 'shared resource id must match [a-z0-9][a-z0-9._-]{0,63}')
+  }
+  return id
+}
+
+export function sharedResourceMountPath(id: string): string {
+  return `/shared/${assertSharedResourceId(id)}`
+}
+
+/**
+ * Resolve broker-managed shared resources into extra Docker bind mounts.
+ * Every source is realpath-checked and must stay under the broker's shared
+ * root; callers never pass a host path. Mount destinations are fixed to
+ * `/shared/<resourceId>`.
+ */
+export async function resolveSharedMounts(
+  mounts: readonly SandboxSharedMount[] | undefined,
+  resources: readonly SharedResourceLocation[],
+  sharedRoot: string,
+): Promise<readonly DockerExtraMount[]> {
+  if (mounts === undefined || mounts.length === 0) return []
+  if (mounts.length > 16) throw new BrokerError('invalid_request', 'too many shared mounts')
+  const available = new Set(resources.map(item => item.id))
+  const realRoot = await realpath(sharedRoot).catch(() => {
+    throw new BrokerError('unavailable', `shared resource root is unavailable: ${sharedRoot}`)
+  })
+  const seen = new Set<string>()
+  const extraMounts: DockerExtraMount[] = []
+  for (const mount of mounts) {
+    if (mount === null || typeof mount !== 'object') {
+      throw new BrokerError('invalid_request', 'shared mount entry is invalid')
+    }
+    const id = assertSharedResourceId(String(mount.resourceId ?? ''))
+    if (seen.has(id)) throw new BrokerError('invalid_request', `duplicate shared mount: ${id}`)
+    seen.add(id)
+    if (!available.has(id)) throw new BrokerError('not_found', `shared resource not found: ${id}`)
+    const candidate = resolve(realRoot, id)
+    const realSource = await realpath(candidate).catch(() => {
+      throw new BrokerError('not_found', `shared resource directory does not exist: ${id}`)
+    })
+    const rel = relative(realRoot, realSource)
+    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+      throw new BrokerError('forbidden', `shared resource escapes the broker shared root: ${id}`)
+    }
+    const info = await stat(realSource)
+    if (!info.isDirectory()) throw new BrokerError('invalid_request', `shared resource is not a directory: ${id}`)
+    const destination = sharedResourceMountPath(id)
+    if (extraMounts.some(item => item.destination === destination)) {
+      throw new BrokerError('invalid_request', `duplicate shared mount destination: ${destination}`)
+    }
+    extraMounts.push({ source: realSource, destination, readOnly: mount.readOnly !== false })
+  }
+  return extraMounts
 }
 
 const FORBIDDEN_SYSTEM_PATHS = [

@@ -42,15 +42,25 @@ export interface BrokerSandboxRecord {
   readonly agentImage?: SandboxAgentImageMetadataView
 }
 
+export interface BrokerSharedResourceRecord {
+  readonly id: string
+  readonly name: string
+  readonly ownerAgentId?: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
 export interface BrokerRegistry {
   readonly schema: 1
   readonly mainActorId: string
   readonly sandboxes: readonly BrokerSandboxRecord[]
+  /** Broker-managed shared directories exposed at /shared/<id>. */
+  readonly sharedResources?: readonly BrokerSharedResourceRecord[]
   readonly updatedAt: number
 }
 
 export function emptyRegistry(mainActorId: string, now: number): BrokerRegistry {
-  return { schema: 1, mainActorId, sandboxes: [], updatedAt: now }
+  return { schema: 1, mainActorId, sandboxes: [], sharedResources: [], updatedAt: now }
 }
 
 export class BrokerRegistryStore {
@@ -63,12 +73,22 @@ export class BrokerRegistryStore {
       if (parsed.schema !== 1 || !Array.isArray(parsed.sandboxes)) {
         throw new BrokerError('invalid_request', `invalid broker registry: ${this.path}`)
       }
+      const sharedResources = Array.isArray(parsed.sharedResources)
+        ? parsed.sharedResources.filter((item): item is BrokerSharedResourceRecord =>
+            typeof item === 'object' && item !== null
+            && typeof (item as BrokerSharedResourceRecord).id === 'string'
+            && (item as BrokerSharedResourceRecord).id !== ''
+            && typeof (item as BrokerSharedResourceRecord).name === 'string'
+            && typeof (item as BrokerSharedResourceRecord).createdAt === 'number'
+            && typeof (item as BrokerSharedResourceRecord).updatedAt === 'number')
+        : []
       return {
         schema: 1,
         mainActorId: typeof parsed.mainActorId === 'string' && parsed.mainActorId !== ''
           ? parsed.mainActorId
           : mainActorId,
         sandboxes: parsed.sandboxes,
+        sharedResources,
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now,
       }
     } catch (error) {

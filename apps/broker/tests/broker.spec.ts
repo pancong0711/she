@@ -349,6 +349,7 @@ describe('sandbox broker configuration', () => {
     const config = resolveBrokerConfig({ SHE_HOME: '/srv/she', SHE_RUNTIME_DIR: '/run/she' })
     expect(config.socketPath).toBe('/run/she/broker.sock')
     expect(config.dataRoot).toBe('/srv/she/sandboxes')
+    expect(config.sharedRoot).toBe('/srv/she/shared')
     expect(config.registryPath).toBe('/srv/she/state/broker/registry.json')
     expect(config.auditPath).toBe('/srv/she/state/broker/audit.jsonl')
     expect(config.tokenFile).toBe('/srv/she/config/broker-token')
@@ -1804,3 +1805,109 @@ describe('sandbox broker service', () => {
   })
 
 })
+
+describe('broker-managed shared resources', () => {
+  it('mounts a shared resource read-write to its owner and read-only to readers while enforcing one writer', async () => {
+    const { dir, docker, service } = await harness()
+    const resource = await service.createSharedResource({
+      id: 'team-shared',
+      name: 'Team Shared',
+      ownerAgentId: 'worker-a',
+    })
+    expect(resource).toMatchObject({
+      id: 'team-shared',
+      name: 'Team Shared',
+      ownerAgentId: 'worker-a',
+      mountPath: '/shared/team-shared',
+      mounts: [],
+    })
+
+    const owner = await service.create(sandboxSpec('sbx-owner-a', {
+      agentId: 'worker-a',
+      sharedMounts: [{ resourceId: 'team-shared', readOnly: false }],
+    }))
+    expect(owner.sharedMounts).toEqual([
+      { resourceId: 'team-shared', mountPath: '/shared/team-shared', readOnly: false },
+    ])
+    const sharedDir = await realpath(join(dir, 'shared', 'team-shared'))
+    expect(docker.containers.get('she-sbx-owner-a')?.extraMounts).toContainEqual({
+      source: sharedDir,
+      destination: '/shared/team-shared',
+      readOnly: false,
+    })
+
+    const reader = await service.create(sandboxSpec('sbx-reader-b', {
+      agentId: 'worker-b',
+      sharedMounts: [{ resourceId: 'team-shared', readOnly: true }],
+    }))
+    expect(reader.sharedMounts).toEqual([
+      { resourceId: 'team-shared', mountPath: '/shared/team-shared', readOnly: true },
+    ])
+    expect(docker.containers.get('she-sbx-reader-b')?.extraMounts).toContainEqual({
+      source: sharedDir,
+      destination: '/shared/team-shared',
+      readOnly: true,
+    })
+
+    await expect(service.create(sandboxSpec('sbx-writer-c', {
+      agentId: 'worker-c',
+      sharedMounts: [{ resourceId: 'team-shared', readOnly: false }],
+    }))).rejects.toMatchObject({ code: 'forbidden' })
+
+    const inspect = await service.inspectSharedResource('team-shared')
+    expect(inspect?.mounts).toEqual([
+      { sandboxName: 'sbx-owner-a', agentId: 'worker-a', readOnly: false },
+      { sandboxName: 'sbx-reader-b', agentId: 'worker-b', readOnly: true },
+    ])
+  })
+
+  it('rejects shared mounts for unknown resources and duplicate bindings', async () => {
+    const { service } = await harness()
+    await expect(service.create(sandboxSpec('sbx-missing-shared', {
+      sharedMounts: [{ resourceId: 'does-not-exist' }],
+    }))).rejects.toMatchObject({ code: 'not_found' })
+
+    await service.createSharedResource({ id: 'shared-one' })
+    await expect(service.create(sandboxSpec('sbx-duplicate-shared', {
+      sharedMounts: [{ resourceId: 'shared-one' }, { resourceId: 'shared-one', readOnly: false }],
+    }))).rejects.toMatchObject({ code: 'invalid_request' })
+  })
+
+  it('recreates a stopped sandbox with changed shared mounts and detaches with an empty list', async () => {
+    const { docker, service } = await harness()
+    await service.createSharedResource({ id: 'shared-rebind' })
+    await service.create(sandboxSpec('sbx-rebind', { agentId: 'worker-rebind' }))
+    await service.stop('sbx-rebind')
+
+    const mounted = await service.recreate('sbx-rebind', {
+      sharedMounts: [{ resourceId: 'shared-rebind', readOnly: true }],
+    })
+    expect(mounted.sharedMounts).toEqual([
+      { resourceId: 'shared-rebind', mountPath: '/shared/shared-rebind', readOnly: true },
+    ])
+    expect(docker.containers.get('she-sbx-rebind')?.extraMounts).toEqual([
+      expect.objectContaining({ destination: '/shared/shared-rebind', readOnly: true }),
+    ])
+
+    const detached = await service.recreate('sbx-rebind', { sharedMounts: [] })
+    expect(detached.sharedMounts).toBeUndefined()
+    expect(docker.containers.get('she-sbx-rebind')?.extraMounts ?? []).toEqual([])
+  })
+
+  it('refuses deletion while mounted and purges the directory after detach', async () => {
+    const { dir, service } = await harness()
+    await service.createSharedResource({ id: 'shared-cleanup' })
+    await service.create(sandboxSpec('sbx-cleanup-user', {
+      sharedMounts: [{ resourceId: 'shared-cleanup', readOnly: true }],
+    }))
+    await expect(service.deleteSharedResource('shared-cleanup', { purge: true }))
+      .rejects.toMatchObject({ code: 'conflict' })
+
+    await service.stop('sbx-cleanup-user')
+    await service.recreate('sbx-cleanup-user', { sharedMounts: [] })
+    await service.deleteSharedResource('shared-cleanup', { purge: true })
+    await expect(service.inspectSharedResource('shared-cleanup')).resolves.toBeUndefined()
+    await expect(readFile(join(dir, 'shared', 'shared-cleanup', 'probe.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
+

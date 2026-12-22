@@ -26,6 +26,7 @@ export type KnownSandboxCapability =
   | 'sandbox.registry'
   | 'sandbox.audit'
   | 'sandbox.host-mount'
+  | 'sandbox.shared-mount'
   | 'sandbox.command'
   | 'sandbox.exec'
   | 'image.pull'
@@ -76,6 +77,56 @@ export interface SandboxHostMount {
   readonly target: SandboxHostMountTarget
   /** Defaults to true. Workspace mounts are normally read-write. */
   readonly readOnly?: boolean
+}
+
+/**
+ * A broker-managed shared directory mounted into a sandbox.
+ *
+ * Shared resources are created through the broker API and live under a
+ * broker-owned host root, never inside another sandbox's private data tree.
+ * At most one sandbox may mount a resource read-write; other authorized
+ * sandboxes mount it read-only. The broker derives the container path
+ * (`/shared/<resourceId>`) and does not accept host paths here.
+ */
+export interface SandboxSharedMount {
+  /** Shared resource id previously created through the broker. */
+  readonly resourceId: string
+  /** Defaults to true (read-only). Only the resource owner may request rw. */
+  readonly readOnly?: boolean
+}
+
+export interface CreateSandboxSharedResourceRequest {
+  /** Optional stable id; generated when omitted. */
+  readonly id?: string
+  /** Human-readable resource name. */
+  readonly name?: string
+  /** When set, only a sandbox carrying this agentId may mount the resource read-write. */
+  readonly ownerAgentId?: string
+}
+
+export interface SandboxSharedMountBindingView {
+  readonly sandboxName: string
+  readonly agentId: string
+  readonly readOnly: boolean
+}
+
+export interface SandboxSharedResourceView {
+  readonly id: string
+  readonly name: string
+  readonly ownerAgentId?: string
+  /** Container-visible mount path used when the resource is bound. */
+  readonly mountPath: string
+  readonly createdAt: number
+  readonly updatedAt: number
+  /** Sandboxes currently mounting this resource. */
+  readonly mounts: readonly SandboxSharedMountBindingView[]
+}
+
+/** Container-visible shared mount on one sandbox. */
+export interface SandboxSharedMountView {
+  readonly resourceId: string
+  readonly mountPath: string
+  readonly readOnly: boolean
 }
 
 /** API protocol a model-proxy Provider Route is known to speak. */
@@ -262,6 +313,11 @@ export interface SandboxSpec {
    */
   readonly hostMounts?: readonly SandboxHostMount[]
   /**
+   * Broker-managed shared directories mounted at `/shared/<resourceId>`.
+   * The resource must already exist; at most one sandbox may mount it rw.
+   */
+  readonly sharedMounts?: readonly SandboxSharedMount[]
+  /**
    * Optional automatic model-proxy capability provisioning. Requires
    * `networkMode: 'model-proxy'`; the broker issues/revokes the opaque token
    * and injects it into the sidecar without writing it to the registry.
@@ -342,6 +398,8 @@ export interface SandboxView {
     readonly authorizationId?: string
     readonly label?: string
   }
+  /** Broker-managed shared directories currently mounted in the container. */
+  readonly sharedMounts?: readonly SandboxSharedMountView[]
   /** Present when the sandbox is attached only to an internal model-proxy network. */
   readonly modelProxy?: {
     readonly endpoint: string
@@ -462,6 +520,13 @@ export interface SandboxRecreateRequest {
   readonly expectedBinary?: string
   /** Optional image identity pin for the replacement image. */
   readonly agentImage?: SandboxAgentImagePin
+  /**
+   * Optional replacement shared-mount bindings. Omit to preserve the current
+   * bindings; pass `[]` to detach all shared mounts. The sandbox container
+   * must be stopped before recreating, and active work must be drained by the
+   * caller.
+   */
+  readonly sharedMounts?: readonly SandboxSharedMount[]
 }
 
 export interface SandboxDiagnosticsView {
@@ -626,6 +691,10 @@ export interface SandboxApi {
   list(): Promise<readonly SandboxView[]>
   inspect(name: string): Promise<SandboxView | undefined>
   create(spec: SandboxSpec): Promise<SandboxView>
+  listSharedResources(): Promise<readonly SandboxSharedResourceView[]>
+  inspectSharedResource(id: string): Promise<SandboxSharedResourceView | undefined>
+  createSharedResource(input: CreateSandboxSharedResourceRequest): Promise<SandboxSharedResourceView>
+  deleteSharedResource(id: string, options?: { readonly purge?: boolean }): Promise<void>
   start(name: string): Promise<SandboxView>
   stop(name: string): Promise<SandboxView>
   restart(name: string): Promise<SandboxView>

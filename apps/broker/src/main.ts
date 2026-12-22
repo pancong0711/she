@@ -13,6 +13,8 @@ import { BrokerServer, inboxFileRequestBodyLimit } from './server.js'
 export interface BrokerConfig {
   readonly socketPath: string
   readonly dataRoot: string
+  /** Broker-managed shared resources exposed at /shared/<id>. */
+  readonly sharedRoot: string
   readonly registryPath: string
   readonly auditPath: string
   readonly tokenFile: string
@@ -94,6 +96,7 @@ export function resolveBrokerConfig(env: NodeJS.ProcessEnv = process.env): Broke
   return {
     socketPath: env.SHE_BROKER_SOCKET?.trim() || join(runtimeDir, 'broker.sock'),
     dataRoot: env.SHE_SANDBOX_ROOT?.trim() || join(sheHome, 'sandboxes'),
+    sharedRoot: env.SHE_SHARED_ROOT?.trim() || join(sheHome, 'shared'),
     registryPath: env.SHE_BROKER_REGISTRY?.trim() || join(stateHome, 'broker', 'registry.json'),
     auditPath: env.SHE_BROKER_AUDIT?.trim() || join(stateHome, 'broker', 'audit.jsonl'),
     tokenFile: env.SHE_BROKER_TOKEN_FILE?.trim() || join(configHome, 'broker-token'),
@@ -144,6 +147,7 @@ async function main(): Promise<void> {
   const modelProxyBridgePath = await findModelProxyBridgePath(process.env.SHE_MODEL_PROXY_BRIDGE?.trim())
   const service = new SandboxBrokerService({
     dataRoot: config.dataRoot,
+    sharedRoot: config.sharedRoot,
     registryPath: config.registryPath,
     auditPath: config.auditPath,
     docker: new DockerCliRuntime(),
