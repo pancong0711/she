@@ -185,6 +185,9 @@ Broker 会再次 realpath 校验后挂载；未选择时 `/workspace` 是 sandbo
 - 控制面提供 `/v1/shared-workspaces` API 与 Agent 工具 `team_shared_workspace`；
 - 控制面 rebind 需要 Agent 空闲，忙碌时 fail closed；
 - 用户可通过 `POST /v1/shared-workspaces/:id/files` 写入共享输入（例如 downloads）；
-- Coordinator 可通过 `team_shared_workspace` 向同 Team 成员授权，并在 `team_delegate_task` / `team_send_message` 中附带 `sharedWorkspaces` 引用。
+- Coordinator 可通过 `team_shared_workspace` 向同 Team 成员授权，并在 `team_delegate_task` / `team_send_message` 中附带 `sharedWorkspaces` 引用；
+- `team_send_file` 可携带 `sharedWorkspaceId`，文件只发布一次到共享资源，接收方按 `/shared/<id>/published/...` 直读；
+- 共享资源支持可选 `expiresAt` TTL，broker 会清理到期且未挂载的资源；
+- PWA Workspaces 页面提供创建、绑定、上传与 TTL 展示。
 
 设计细节与实施记录见 `docs/20261222-设计-Team共享工作区与文件交接.md`。
