@@ -4,7 +4,7 @@
 > Companion: `0.8.58-dev.1`
 > Core: `0.4.55-dev.1`
 > 主题：Team 协作审批、等待队列、Session 串行化与通信治理（M11.1–M11.8）
-> 状态：本地构建与校验完成；待推送、GitHub Release `dev` 上传与 Pages 在线复核。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke / Pages workflow 均通过。
 
 ## 发布内容
 
@@ -94,7 +94,11 @@ https://github.com/pancong0711/she/releases/tag/dev
 
 ## 发布状态
 
-- 待构建与线上发布。
+- 本地构建与校验完成：core/companion bundle smoke、companion bundle verify、PWA build 与 release hygiene（1451 files）通过；
+- GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.58-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.58-dev.1.md` 与 `DEV-RELEASE.md`；Release asset digest 与本地 staging 一致；
+- Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.55-dev.1` / `0.8.58-dev.1`（buildId `20261222150520`，source commit `3171589`），在线 core/companion bundle 与 launcher SHA-256 均与下方校验值一致；
+- GitHub Actions（发布提交 `fb8013f`）：CI run `50998123975` success（Node 22 headless Chrome 启动失败后重跑通过）、Platform Smoke run `50998124032` success、Pages run `50998123978` success；
+- 本次发布已完成去敏检查：tracked + generated release hygiene 通过；提交 diff、发布说明与 bundle 解压文本未发现真实凭据、租户 ID、附件 ID 或开发者本地路径。
 
 ## 兼容性
 
