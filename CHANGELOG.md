@@ -1,3 +1,21 @@
+## 0.8.60-dev.1 (2026-12-22)
+
+**Kimi Code Bash 审批归一化、ACP ToolCallUpdate 合并与 Codex/Qwen 权限识别修正**
+
+### Fixed
+
+- 修复 Kimi Code Bash 审批 risk 误判为 high：ACP `session/request_permission` 的 `toolCall` 按规范作为 `ToolCallUpdate` 与此前 `session/update` 合并；Kimi 仅通过展示 `content` 提供命令时也能恢复实际 command，未知命令为 `ask` medium，危险命令继续 `deny` high/critical。
+- 修复 Codex 过度归一化：MCP 识别不再因 shell 命令标题包含 `mcp` 而覆盖 shell 判定；支持 Codex 请求级 `_meta.is_mcp_tool_approval` 与关联 MCP 审批的 server/tool 透传；`DENIED_TOOLS` 不再误伤 shell action。
+- 修复 DSH/Codex MCP 等只发送部分 `ToolCallUpdate` 字段的权限请求丢失 tool kind/rawInput/command 的问题；共享 ACP backend 按 `toolCallId` 合并并限制缓存数量。
+- 修复 Qwen 权限归一化信任模型可控 `rawInput.name` 的问题，并同步修正 MCP/shell 判定顺序、请求级 `_meta` 与展示 `content` 命令回退。
+- 新增 Kimi、Codex、DSH/ACP partial update、Qwen 与 policy 回归测试；不修改 SQLite schema、gateway.v1 协议或 ApprovalGrant `maxRisk` 限制。
+
+### Compatibility
+
+- 不修改 SQLite schema、gateway.v1 既有必填字段、ApprovalGrant 风险上限或既有审批 wire schema。
+- ACP 权限事件仍输出既有 `permission-request` 结构；`inferGenericAcpPermissionAction` 新增可选请求级 `_meta` 参数，Qwen raw tool call 新增可选 `content` 字段，均为向后兼容增量。
+- 本版同时更新 companion `0.8.60-dev.1` 与 core `0.4.57-dev.1`。
+
 ## 0.8.59-dev.1 (2026-12-22)
 
 **Team 共享工作区、一写多读挂载、publish-first 文件交接与 PWA 管理面板**
