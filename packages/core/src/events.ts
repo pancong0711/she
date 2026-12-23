@@ -26,6 +26,8 @@ export interface TaskEnqueuedPayload {
   readonly topicId: string
   /** Additive hard project/file scope. */
   readonly workspaceId?: string
+  /** Optional Team collaboration scope for delegated tasks. */
+  readonly teamGroupId?: string
   readonly seq: number
   readonly priority: TaskPriority
   readonly queuePosition: number
@@ -36,6 +38,7 @@ export interface TaskStatusChangedPayload {
   readonly taskId: string
   readonly topicId: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
   readonly from: TaskStatus
   readonly to: TaskStatus
   readonly reason?: string
@@ -53,6 +56,9 @@ export interface ArtifactCreatedPayload {
   readonly artifactId: string
   readonly taskId: string
   readonly topicId: string
+  /** Additive hard scopes copied from the task when available. */
+  readonly workspaceId?: string
+  readonly teamGroupId?: string
   readonly kind: 'report' | 'output' | 'diff'
   readonly fileName: string
   readonly bytes: number
@@ -124,6 +130,7 @@ export interface TaskAgentEventPayload {
   readonly taskId: string
   readonly topicId: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
   readonly agentSessionId?: string
   readonly event: AgentEvent
 }
@@ -132,6 +139,7 @@ export interface TaskUserMessagePayload {
   readonly taskId: string
   readonly topicId: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
   readonly agentSessionId?: string
   readonly agentId?: string
   readonly text: string
@@ -141,6 +149,7 @@ export interface TaskInteractionRepliedPayload {
   readonly taskId: string
   readonly topicId: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
   readonly agentSessionId?: string
   readonly interactionId: string
 }
@@ -149,6 +158,7 @@ export interface TaskWorkerSelectedPayload {
   readonly taskId: string
   readonly topicId: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
   readonly requestedTarget:
     | { readonly kind: 'agent'; readonly agentId: string }
     | {

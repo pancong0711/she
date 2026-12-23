@@ -194,6 +194,12 @@ export interface TopicTaskSummary {
 
 export interface TaskListQuery {
   readonly topicId?: TopicId
+  /** Hard project/file scope; Topic remains an optional filter label. */
+  readonly workspaceId?: WorkspaceId
+  /** Team collaboration scope for delegated/team tasks. */
+  readonly teamGroupId?: AgentGroupId
+  /** Direct transcript/history lookup by execution context. */
+  readonly agentSessionId?: string
   readonly status?: Task['status']
   readonly limit: number
   readonly offset: number
@@ -209,6 +215,8 @@ export interface TaskRepository {
   get(id: TaskId): Promise<Task | undefined>
   findByIdempotencyKey(key: string): Promise<Task | undefined>
   listByTopic(topicId: TopicId): Promise<readonly Task[]>
+  /** Transcript/history source keyed by the hard AgentSession scope. */
+  listByAgentSession(agentSessionId: string): Promise<readonly Task[]>
   listByWorkspace?(workspaceId: WorkspaceId): Promise<readonly Task[]>
   /** Optional status-filtered queue scan; avoids loading terminal history. */
   listByStatuses?(statuses: readonly Task['status'][]): Promise<readonly Task[]>

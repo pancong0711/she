@@ -114,6 +114,15 @@ export class SqliteTaskRepository implements TaskRepository {
   
     })}
 
+  async listByAgentSession(agentSessionId: string): Promise<readonly Task[]> {
+    return await this.executor.read(async () => {
+      const rows = this.db.prepare(
+        'SELECT * FROM tasks WHERE agent_session_id = ? ORDER BY created_at ASC, id ASC',
+      ).all(agentSessionId) as unknown as TaskRow[]
+      return rows.map(taskOf)
+    })
+  }
+
   async listByWorkspace(workspaceId: string): Promise<readonly Task[]> {
     return await this.executor.read(async () => {
       const rows = this.db.prepare('SELECT * FROM tasks WHERE workspace_id = ? ORDER BY created_at ASC, seq ASC')
@@ -141,11 +150,14 @@ export class SqliteTaskRepository implements TaskRepository {
   
     })}
 
-  async listPage(query: { readonly topicId?: string; readonly status?: TaskStatus; readonly limit: number; readonly offset: number }): Promise<readonly Task[]> {
+  async listPage(query: { readonly topicId?: string; readonly workspaceId?: string; readonly teamGroupId?: string; readonly agentSessionId?: string; readonly status?: TaskStatus; readonly limit: number; readonly offset: number }): Promise<readonly Task[]> {
     return await this.executor.read(async () => {
     const clauses: string[] = []
     const params: SqlValue[] = []
     if (query.topicId !== undefined) { clauses.push('topic_id = ?'); params.push(query.topicId) }
+    if (query.workspaceId !== undefined) { clauses.push('workspace_id = ?'); params.push(query.workspaceId) }
+    if (query.teamGroupId !== undefined) { clauses.push('team_group_id = ?'); params.push(query.teamGroupId) }
+    if (query.agentSessionId !== undefined) { clauses.push('agent_session_id = ?'); params.push(query.agentSessionId) }
     if (query.status !== undefined) { clauses.push('status = ?'); params.push(query.status) }
     const where = clauses.length === 0 ? '' : `WHERE ${clauses.join(' AND ')}`
     const rows = this.db.prepare(

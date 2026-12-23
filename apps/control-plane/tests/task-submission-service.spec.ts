@@ -11,6 +11,7 @@ import {
   InMemoryTopicAgentSessionPreferenceRepository,
   InMemoryTopicRepository,
   InMemoryWorkerGrantRepository,
+  InMemoryWorkspaceRepository,
   SequentialIdGenerator,
   SystemClock,
   TaskService,
@@ -19,6 +20,7 @@ import {
 import type { AgentInstanceView } from '@she/protocol'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
 import { WorkerGroupRouter } from '../src/worker-group-router.js'
+import { ensureUnfiledTopic } from '../src/unfiled-topic.js'
 
 const workerAgent: AgentInstanceView = {
   id: 'sandbox:sbx-worker:opencode',
@@ -119,6 +121,7 @@ function harness(overrides: TaskSubmissionOverrides = {}) {
   const communications = new InMemoryCommunicationRepository()
   const groups = new InMemoryAgentGroupRepository()
   const workerGrants = new InMemoryWorkerGrantRepository()
+  const workspaces = new InMemoryWorkspaceRepository()
   const getAgent = async (agentId: string) => [sandboxAgent, workerAgent, groupWorkerA, groupWorkerB, dshAcpAgent].find(agent => agent.id === agentId)
   const workerGroupRouter = new WorkerGroupRouter({ groups, tasks, workerGrants, getAgent, now: () => clock.now() })
   const commands = new TaskService({ clock, ids, topics, tasks, artifacts, requests, events })
@@ -136,9 +139,16 @@ function harness(overrides: TaskSubmissionOverrides = {}) {
     communications,
     ids,
     events,
+    workspaces,
+    ensureUnfiledTopicId: async () => (await ensureUnfiledTopic({
+      clock,
+      ids,
+      topics,
+      events,
+    })).id,
     ...overrides,
   })
-  return { service, topics, tasks, sessions, bindings, preferences, topicManagement, communications, events, groups, workerGrants }
+  return { service, topics, tasks, sessions, bindings, preferences, topicManagement, communications, events, groups, workerGrants, workspaces }
 }
 
 describe('TaskSubmissionService', () => {
@@ -497,22 +507,29 @@ describe('TaskSubmissionService', () => {
     expect(selected?.event.payload).toMatchObject({ workerGrantId: 'grant-public', selectedAgentId: groupWorkerA.id })
   })
 
-  it('rejects new tasks when the explicit topic is paused or archived', async () => {
-    const { service, topics, tasks } = harness()
+  it('treats paused or archived Topics as labels for all interactive submits', async () => {
+    const { service, topics, tasks, workspaces } = harness()
+    await workspaces.save({
+      id: 'workspace-1', name: 'Workspace 1', ownerPrincipalId: 'owner',
+      status: 'active', createdAt: 1, updatedAt: 1,
+    })
     const first = await service.submit({
       request: 'first', conversationKey: 'pwa:local', agentId: sandboxAgent.id, sessionMode: 'new',
     })
     const topic = await topics.get(first.topicId)
     await topics.save({ ...topic!, status: 'paused' })
-    await expect(service.submit({
-      request: 'paused', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
-    })).rejects.toMatchObject({ code: 'conflict' })
+    const paused = await service.submit({
+      request: 'paused label', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
+    })
+    expect(await tasks.get(paused.task.taskId)).toMatchObject({ topicId: first.topicId, status: 'queued' })
+
     await topics.save({ ...topic!, status: 'archived' })
-    await expect(service.submit({
-      request: 'archived', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
-    })).rejects.toMatchObject({ code: 'conflict' })
-    // Explicit Schedule and approved WorkTask dispatches treat Topic as a
-    // label only and may still execute under an archived Topic.
+    const archived = await service.submit({
+      request: 'archived label', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
+    })
+    expect(await tasks.get(archived.task.taskId)).toMatchObject({ topicId: first.topicId, status: 'queued' })
+
+    // Explicit Schedule and approved WorkTask dispatches remain supported too.
     const workTaskExecution = await service.submit({
       request: 'execute approved work task',
       topicId: first.topicId,
@@ -588,7 +605,11 @@ describe('TaskSubmissionService', () => {
   })
 
   it('persists explicit and delegated Workspace write intent', async () => {
-    const { service, tasks } = harness()
+    const { service, tasks, workspaces } = harness()
+    await workspaces.save({
+      id: 'workspace-1', name: 'Workspace 1', ownerPrincipalId: 'owner',
+      status: 'active', createdAt: 1, updatedAt: 1,
+    })
     const explicit = await service.submit({
       request: 'write personal folder',
       conversationKey: 'pwa:write-intent-explicit',
@@ -705,4 +726,83 @@ describe('TaskSubmissionService', () => {
     expect(byTopic.topicId).toBe(byConversation.topicId)
     expect(byTopic.task.topicId).toBe(byConversation.topicId)
   })
+
+  it('submits a Workspace-scoped task without creating a user-visible Topic', async () => {
+    const { service, topics, tasks, workspaces } = harness()
+    await workspaces.save({
+      id: 'workspace-1', name: 'Project One', ownerPrincipalId: 'owner',
+      defaultAgentId: sandboxAgent.id, status: 'active', createdAt: 1, updatedAt: 1,
+    })
+    const result = await service.submit({
+      request: 'workspace-only task',
+      workspaceId: 'workspace-1',
+      sessionMode: 'new',
+    })
+    expect(result.topicId).toBe('topic-system-unfiled')
+    expect(result.task).toMatchObject({ workspaceId: 'workspace-1', taskId: result.task.taskId })
+    expect(await topics.get('topic-system-unfiled')).toMatchObject({ status: 'active' })
+    expect(await topics.listAll()).toHaveLength(1)
+    expect(await tasks.get(result.task.taskId)).toMatchObject({ workspaceId: 'workspace-1' })
+  })
+
+  it('reuses one AgentSession across different Topic labels inside the same Workspace', async () => {
+    const { service, topics, sessions, workspaces } = harness()
+    await workspaces.save({
+      id: 'ws-shared', name: 'Shared Workspace', ownerPrincipalId: 'owner',
+      status: 'active', createdAt: 1, updatedAt: 1,
+    })
+    await topics.save({
+      id: 'topic-label-a', conversationKey: 'pwa:label-a', displayNo: '1', title: 'Label A',
+      workspaceKey: 'default', status: 'archived', activeTaskId: null,
+      createdAt: 1, updatedAt: 1, lastActiveAt: 1,
+    })
+    await topics.save({
+      id: 'topic-label-b', conversationKey: 'pwa:label-b', displayNo: '2', title: 'Label B',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: 2, updatedAt: 2, lastActiveAt: 2,
+    })
+    const first = await service.submit({
+      request: 'first label', topicId: 'topic-label-a', workspaceId: 'ws-shared',
+      agentId: sandboxAgent.id, sessionMode: 'new',
+    })
+    const second = await service.submit({
+      request: 'second label', topicId: 'topic-label-b', workspaceId: 'ws-shared',
+      agentId: sandboxAgent.id, agentSessionId: first.agentSessionId, sessionMode: 'reuse',
+    })
+    expect(second.agentSessionId).toBe(first.agentSessionId)
+    expect(second.task.topicId).toBe('topic-label-b')
+    expect(await sessions.listByWorkspace('ws-shared')).toHaveLength(1)
+  })
+
+  it('allows a child task inside the same Workspace even when the parent carries another Topic label', async () => {
+    const { service, tasks, workspaces, topics } = harness()
+    await workspaces.save({
+      id: 'ws-shared', name: 'Shared Workspace', ownerPrincipalId: 'owner',
+      status: 'active', createdAt: 1, updatedAt: 1,
+    })
+    await topics.save({
+      id: 'topic-parent', conversationKey: 'pwa:parent-label', displayNo: '1', title: 'Parent Label',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: 1, updatedAt: 1, lastActiveAt: 1,
+    })
+    await topics.save({
+      id: 'topic-child', conversationKey: 'pwa:child-label', displayNo: '2', title: 'Child Label',
+      workspaceKey: 'default', status: 'archived', activeTaskId: null,
+      createdAt: 2, updatedAt: 2, lastActiveAt: 2,
+    })
+    const parent = await service.submit({
+      request: 'parent task', topicId: 'topic-parent', workspaceId: 'ws-shared',
+      agentId: sandboxAgent.id, sessionMode: 'new',
+    })
+    const child = await service.submit({
+      request: 'child task', topicId: 'topic-child', workspaceId: 'ws-shared',
+      agentId: workerAgent.id, sessionMode: 'new', parentTaskId: parent.task.taskId,
+    })
+    expect(await tasks.get(child.task.taskId)).toMatchObject({
+      parentTaskId: parent.task.taskId,
+      rootTaskId: parent.task.taskId,
+      workspaceId: 'ws-shared',
+    })
+  })
+
 })

@@ -73,9 +73,10 @@ export class SessionTranscriptService {
     const session = await this.deps.sessions.get(sessionId)
     if (session === undefined) return undefined
     const limit = boundedLimit(options.limit)
-    const allTasks = (await this.deps.tasks.listByTopic(session.topicId))
-      .filter(task => task.agentSessionId === session.id)
-      .sort((left, right) => left.seq - right.seq)
+    // Transcript is keyed by the hard execution context (AgentSession), not
+    // by Topic. A session may own tasks whose Topic labels differ or are absent.
+    const allTasks = [...await this.deps.tasks.listByAgentSession(session.id)]
+      .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
     const selectedTasks = allTasks.slice(-limit)
     const messages: MutableSessionMessage[] = []
     const clearedAt = Number(session.metadata?.historyClearedAt)
@@ -98,7 +99,7 @@ export class SessionTranscriptService {
             messages.push({
               id: `user:${stored.event.eventId}`,
               sessionId: session.id,
-              topicId: session.topicId,
+              topicId: task.topicId,
               taskId: task.id,
               role: 'user',
               text,
@@ -123,7 +124,7 @@ export class SessionTranscriptService {
           messages.push({
             id: `tool:${stored.event.eventId}`,
             sessionId: session.id,
-            topicId: session.topicId,
+            topicId: task.topicId,
             taskId: task.id,
             role: 'tool',
             text: `${agentEvent.toolName}: ${agentEvent.status}${agentEvent.detail === undefined ? '' : ` · ${agentEvent.detail}`}`,
@@ -136,7 +137,7 @@ export class SessionTranscriptService {
           messages.push({
             id: `interaction:${stored.event.eventId}`,
             sessionId: session.id,
-            topicId: session.topicId,
+            topicId: task.topicId,
             taskId: task.id,
             role: 'interaction',
             text: agentEvent.title,
@@ -157,7 +158,7 @@ export class SessionTranscriptService {
         messages.push({
           id: `approval:${approval.request.approvalId}`,
           sessionId: session.id,
-          topicId: session.topicId,
+          topicId: task.topicId,
           taskId: task.id,
           role: 'approval',
           text: approval.request.summary,
@@ -170,7 +171,7 @@ export class SessionTranscriptService {
         messages.push({
           id: `assistant:${task.id}`,
           sessionId: session.id,
-          topicId: session.topicId,
+          topicId: task.topicId,
           taskId: task.id,
           role: 'assistant',
           text: assistantText.trim(),
@@ -183,7 +184,7 @@ export class SessionTranscriptService {
         messages.push({
           id: `user:excerpt:${task.id}`,
           sessionId: session.id,
-          topicId: session.topicId,
+          topicId: task.topicId,
           taskId: task.id,
           role: 'user',
           text: textOfTask(task),
@@ -203,7 +204,7 @@ export class SessionTranscriptService {
         messages.push({
           id: `system:${task.id}:${task.status}`,
           sessionId: session.id,
-          topicId: session.topicId,
+          topicId: task.topicId,
           taskId: task.id,
           role: 'system',
           text: status,

@@ -111,4 +111,5 @@ export type {
   TopicSummaryView,
   UpdateScheduleRequest,
   UpdateTopicRequest,
+  WorkspaceView,
 } from '@she/protocol'

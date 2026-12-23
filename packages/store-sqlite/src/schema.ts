@@ -1106,5 +1106,13 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON tasks(workspace_id, workspace_write_intent, status);
     `,
   },
+  {
+    version: 35,
+    name: 'task agent session transcript lookup',
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_tasks_agent_session_created
+        ON tasks(agent_session_id, created_at, id);
+    `,
+  },
 
 ]

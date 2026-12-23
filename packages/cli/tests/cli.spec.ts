@@ -173,6 +173,81 @@ describe('she CLI', () => {
     })
   })
 
+  it('submits and lists tasks by Workspace/Team without requiring a Topic', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'she-cli-task-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    const socketPath = join(root, 'control.sock')
+    let submitted: Record<string, unknown> | undefined
+    let listUrl = ''
+    const snapshot = {
+      taskId: 'task-cli-1', topicId: 'topic-system-unfiled', workspaceId: 'ws-1',
+      seq: 1, status: 'queued', priority: 'interactive', risk: 'workspace-write',
+      excerpt: 'do work', createdAt: 1, updatedAt: 1,
+    }
+    const server = new ControlPlaneServer({
+      socketPath,
+      serverVersion: 'test',
+      handlers: {
+        async command() { throw new Error('not used') },
+        async message() { throw new Error('not used') },
+        async interaction() { throw new Error('not used') },
+        async snapshot() { return { protocolVersion: 'gateway.v1', generatedAt: 1, cursor: null, tasks: [] } },
+      },
+      agentTasks: {
+        async listAgents() { return [] },
+        async updateAgent() { return undefined },
+        async refreshAgentHealth() { return undefined },
+        async getAgentDiagnostics() { return undefined },
+        async listTasks(query) {
+          listUrl = `ws=${query.workspaceId ?? ''}&team=${query.teamGroupId ?? ''}`
+          return [snapshot]
+        },
+        async getTask() { return undefined },
+        async cancelTask() { throw new Error('not used') },
+        async retryTask() { throw new Error('not used') },
+        async clarifyTask() { throw new Error('not used') },
+        async submitTask(input) {
+          submitted = input as unknown as Record<string, unknown>
+          return {
+            task: { ...snapshot, taskId: 'task-cli-created' },
+            topicId: 'topic-system-unfiled',
+            agentSessionId: 'session-cli-1',
+            sessionMode: 'new',
+            deduplicated: false,
+          }
+        },
+        async listSessions() { return [] },
+      },
+      eventStore: new InMemoryEventStore(),
+    })
+    await server.start()
+    cleanup.push(() => server.close())
+
+    const submittedOutput = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json',
+      'task', 'submit', '--workspace', 'ws-1', '--agent', 'agent-1', '--prompt', 'do work',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(submittedOutput.stdout)).toMatchObject({
+      ok: true,
+      command: 'task.submit',
+      data: { task: { taskId: 'task-cli-created', workspaceId: 'ws-1' } },
+    })
+    expect(submitted).toMatchObject({ request: 'do work', workspaceId: 'ws-1', agentId: 'agent-1' })
+    expect(submitted?.topicId).toBeUndefined()
+    expect(submitted?.conversationKey).toBeUndefined()
+
+    const listedOutput = await execFileAsync(process.execPath, [
+      'packages/cli/dist/index.js', '--socket', socketPath, '--json',
+      'task', 'list', '--workspace', 'ws-1', '--team', 'team-1',
+    ], { cwd: process.cwd(), timeout: 10_000 })
+    expect(JSON.parse(listedOutput.stdout)).toMatchObject({
+      ok: true,
+      command: 'task.list',
+      data: [{ taskId: 'task-cli-1' }],
+    })
+    expect(listUrl).toBe('ws=ws-1&team=team-1')
+  })
+
   it('manages host credentials without exposing secret values', async () => {
     const root = await mkdtemp(join(tmpdir(), 'she-cli-credential-'))
     cleanup.push(() => rm(root, { recursive: true, force: true }))

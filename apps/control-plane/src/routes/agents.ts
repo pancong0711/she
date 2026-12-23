@@ -27,7 +27,7 @@ export interface AgentRouteHandlers {
   getAgentModels?(agentId: string): Promise<AgentModelCatalogView | undefined>
   setAgentModel?(agentId: string, input: SetAgentModelRequest): Promise<AgentModelCatalogView | undefined>
   listAgentTasks?(agentId: string, query: { readonly limit?: number; readonly offset?: number }): Promise<readonly import('@she/protocol').GatewayTaskSnapshot[]>
-  listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
+  listSessions(query: { readonly topicId?: string; readonly workspaceId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
   getSessionTranscript?(sessionId: string, limit?: number): Promise<SessionTranscriptView | undefined>
   replySessionInteraction?(
     sessionId: string,
@@ -187,10 +187,12 @@ export async function handleAgentRoutes(context: RouteContext, handlers: AgentRo
       return true
     }
     const topicId = url.searchParams.get('topicId') ?? undefined
+    const workspaceId = url.searchParams.get('workspaceId') ?? undefined
     const agentId = url.searchParams.get('agentId') ?? undefined
     const conversationKey = url.searchParams.get('conversationKey') ?? undefined
     jsonWrite(response, 200, resultOk(await handlers.listSessions({
       ...(topicId === undefined ? {} : { topicId }),
+      ...(workspaceId === undefined ? {} : { workspaceId }),
       ...(agentId === undefined ? {} : { agentId }),
       ...(conversationKey === undefined ? {} : { conversationKey }),
     })))

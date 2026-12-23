@@ -3,6 +3,7 @@
 import type {
   ExecuteWorkTaskRequest,
   ExecuteWorkTaskResponse,
+  ProposalListItemView,
   TaskProposalView,
   WorkTaskResultItemView,
   WorkTaskStatusView,
@@ -27,10 +28,38 @@ export async function executeWorkTask(
 }
 
 export interface WorkTaskResultQuery {
-  readonly topicId: string
+  /** Optional legacy Topic label filter. */
+  readonly topicId?: string
+  /** Primary hard project/file scope filter. */
+  readonly workspaceId?: string
+  /** Primary Team collaboration scope filter. */
+  readonly teamGroupId?: string
   readonly query?: string
   readonly statuses?: readonly WorkTaskStatusView[]
   readonly includeChildTasks?: boolean
+}
+
+export interface ProposalListQuery {
+  readonly topicId?: string
+  readonly workspaceId?: string
+  readonly teamGroupId?: string
+  readonly query?: string
+  readonly statuses?: readonly string[]
+}
+
+/** List TaskProposals by Workspace/Team hard scopes (Topic is an optional label). */
+export async function loadProposals(
+  query: ProposalListQuery = {},
+  signal?: AbortSignal,
+): Promise<readonly ProposalListItemView[]> {
+  const params = new URLSearchParams()
+  if (query.topicId !== undefined && query.topicId.trim() !== '') params.set('topicId', query.topicId)
+  if (query.workspaceId !== undefined && query.workspaceId.trim() !== '') params.set('workspaceId', query.workspaceId)
+  if (query.teamGroupId !== undefined && query.teamGroupId.trim() !== '') params.set('teamGroupId', query.teamGroupId)
+  if (query.query !== undefined && query.query.trim() !== '') params.set('query', query.query)
+  for (const status of query.statuses ?? []) params.append('status', status)
+  const suffix = params.size === 0 ? '' : `?${params.toString()}`
+  return await getResult<readonly ProposalListItemView[]>(`/v1/proposals${suffix}`, signal)
 }
 
 /** Read the approved WorkTask/result projection for one topic. */
@@ -49,7 +78,10 @@ export async function loadWorkTaskResults(
   query: WorkTaskResultQuery,
   signal?: AbortSignal,
 ): Promise<readonly WorkTaskResultItemView[]> {
-  const params = new URLSearchParams({ topicId: query.topicId })
+  const params = new URLSearchParams()
+  if (query.topicId !== undefined && query.topicId.trim() !== '') params.set('topicId', query.topicId)
+  if (query.workspaceId !== undefined && query.workspaceId.trim() !== '') params.set('workspaceId', query.workspaceId)
+  if (query.teamGroupId !== undefined && query.teamGroupId.trim() !== '') params.set('teamGroupId', query.teamGroupId)
   if (query.query !== undefined && query.query.trim() !== '') params.set('query', query.query)
   for (const status of query.statuses ?? []) params.append('status', status)
   if (query.includeChildTasks === true) params.set('includeChildTasks', '1')

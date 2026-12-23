@@ -249,3 +249,47 @@ describe('SessionTranscriptService approval terminal statuses', () => {
     ])
   })
 })
+
+describe('SessionTranscriptService hard-session query', () => {
+  it('loads tasks by agentSessionId across Topic labels and excludes other sessions in the same Topic', async () => {
+    const sessions = new InMemoryAgentSessionRepository()
+    const tasks = new InMemoryTaskRepository()
+    const events = new InMemoryEventStore()
+    await sessions.save({
+      id: 'session-1', topicId: 'topic-1', workspaceId: 'ws-1',
+      agentId: 'sandbox:sbx-test:opencode', adapterId: 'opencode', sandboxName: 'sbx-test',
+      workspaceKey: 'workspace', state: 'idle', createdAt: 1_000, updatedAt: 3_000,
+    })
+    await sessions.save({
+      id: 'session-2', topicId: 'topic-1', workspaceId: 'ws-1',
+      agentId: 'sandbox:sbx-test:opencode', adapterId: 'opencode', sandboxName: 'sbx-test',
+      workspaceKey: 'workspace', state: 'idle', createdAt: 2_000, updatedAt: 3_000,
+    })
+    await tasks.save(task({ id: 'task-a', topicId: 'topic-1', agentSessionId: 'session-1', createdAt: 1_100, updatedAt: 1_200 }))
+    await tasks.save(task({ id: 'task-b', topicId: 'topic-other', seq: 2, agentSessionId: 'session-1', createdAt: 2_100, updatedAt: 2_200 }))
+    await tasks.save(task({ id: 'task-c', topicId: 'topic-1', seq: 3, agentSessionId: 'session-2', createdAt: 3_100, updatedAt: 3_200 }))
+    await events.append([
+      {
+        eventId: 'evt-a', aggregateType: 'task', aggregateId: 'task-a', type: 'task.user_message', occurredAt: 1_150,
+        payload: { taskId: 'task-a', topicId: 'topic-1', agentSessionId: 'session-1', text: 'session one label one' },
+      },
+      {
+        eventId: 'evt-b', aggregateType: 'task', aggregateId: 'task-b', type: 'task.user_message', occurredAt: 2_150,
+        payload: { taskId: 'task-b', topicId: 'topic-other', agentSessionId: 'session-1', text: 'session one label two' },
+      },
+      {
+        eventId: 'evt-c', aggregateType: 'task', aggregateId: 'task-c', type: 'task.user_message', occurredAt: 3_150,
+        payload: { taskId: 'task-c', topicId: 'topic-1', agentSessionId: 'session-2', text: 'session two must not leak' },
+      },
+    ])
+    const transcript = await new SessionTranscriptService({ sessions, tasks, events }).get('session-1')
+    expect(transcript?.tasks.map(item => item.taskId)).toEqual(['task-a', 'task-b'])
+    expect(transcript?.messages.map(message => message.text)).toEqual([
+      'session one label one',
+      'session one label two',
+      '任务完成',
+      '任务完成',
+    ])
+    expect(JSON.stringify(transcript)).not.toContain('session two must not leak')
+  })
+})

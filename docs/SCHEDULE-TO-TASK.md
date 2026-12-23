@@ -183,7 +183,7 @@ she schedule runs <schedule-id>
 新增 **Schedules** 页面：
 
 - 创建 cron / interval / once schedule；
-- 选择 Workspace / 可选 Topic 标签 / Agent / sessionMode 和 missedRunPolicy（PWA 主筛选切换见 TP3.3）；
+- 选择 Workspace / 可选 Team / 可选 Topic 标签 / Agent / sessionMode 和 missedRunPolicy（主筛选与创建目标已切到 Workspace/Team，见 TP3.3）；
 - 查看状态、next/last run、last task、last task status 和 last error；
 - pause/resume/run-now；
 - 查看每次 occurrence 的 run history，显示 Task 当前状态，并可跳转 Task 详情。
@@ -192,7 +192,7 @@ she schedule runs <schedule-id>
 
 - runner 只负责派发标准 Task，不跟踪 Task 最终成功/失败；以 taskId 跳转 Task 详情查看执行结果；
 - Topic 仅作标签/筛选，pause/archive 不级联暂停 Schedule；显式 `pause` 仍是唯一暂停来源；
-- 显式 Schedule/WorkTask 派发可在 archived Topic 标签下运行；直接交互提交的旧 active-Topic 门禁将在 TP3.3 收口；
+- 所有 Task 提交均将 Topic 视为标签：paused/archived Topic 不阻断直接交互提交，也不阻断 Schedule/WorkTask 派发；
 - cron 解析为 SHE 内置实现，不支持秒级字段和 cron 扩展宏（`@daily` 等）；
 - 多 host 部署依赖共享 SQLite；更大规模应换成独立调度协调存储；
 - Schedule prompt 需要持久化，因此不像一次性 task request 一样在消费后删除；

@@ -54,11 +54,22 @@ export class TaskLifecycleService {
     return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
   }
 
-  async list(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}): Promise<readonly GatewayTaskSnapshot[]> {
+  async list(query: {
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly agentSessionId?: string
+    readonly status?: string
+    readonly limit?: number
+    readonly offset?: number
+  } = {}): Promise<readonly GatewayTaskSnapshot[]> {
     const limit = query.limit ?? 200
     const offset = query.offset ?? 0
     const tasks = await this.deps.tasks.listPage({
       ...(query.topicId === undefined ? {} : { topicId: query.topicId }),
+      ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
+      ...(query.teamGroupId === undefined ? {} : { teamGroupId: query.teamGroupId }),
+      ...(query.agentSessionId === undefined ? {} : { agentSessionId: query.agentSessionId }),
       ...(query.status === undefined ? {} : { status: query.status as import('@she/core').Task['status'] }),
       limit,
       offset,

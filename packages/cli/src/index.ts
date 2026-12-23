@@ -720,6 +720,7 @@ async function main(): Promise<void> {
       }
       const route = await client.putConversationRoute(options.connector, args[3], {
         ...(options.topic === undefined ? {} : { topicId: options.topic }),
+        ...(options.workspace === undefined ? {} : { workspaceId: options.workspace }),
         agentId: options.agent.trim(),
         ...(options.session === undefined ? {} : { agentSessionId: options.session }),
         selectedBy: { kind: 'user', id: 'cli' },
@@ -734,11 +735,14 @@ async function main(): Promise<void> {
     }
     if (args[0] === 'session' && args[1] === 'list') {
       const topicId = options.topic ?? args[2]
-      if (topicId === undefined && options.agent === undefined) {
-        throw new SheClientError('invalid_request', 'session list requires --topic <topic-id> or --agent <agent-id>')
+      if (topicId === undefined && options.agent === undefined && options.workspace === undefined) {
+        throw new SheClientError('invalid_request', 'session list requires --workspace <workspace-id>, --topic <topic-id> or --agent <agent-id>')
       }
       const sessions = topicId === undefined
-        ? await client.agentSessions(options.agent === undefined ? {} : { agentId: options.agent })
+        ? await client.agentSessions({
+            ...(options.workspace === undefined ? {} : { workspaceId: options.workspace }),
+            ...(options.agent === undefined ? {} : { agentId: options.agent }),
+          })
         : await client.topicSessions(topicId)
       output(options, 'session.list', options.json ? sessions : printHumanSessions(sessions))
       return
@@ -942,8 +946,8 @@ async function main(): Promise<void> {
       if (options.prompt === undefined || options.prompt.trim() === '') {
         throw new SheClientError('invalid_request', 'task submit requires --prompt <text>')
       }
-      if (options.topic === undefined && options.conversation === undefined) {
-        throw new SheClientError('invalid_request', 'task submit requires --topic <topic-id> or --conversation <key>')
+      if (options.topic === undefined && options.conversation === undefined && options.workspace === undefined) {
+        throw new SheClientError('invalid_request', 'task submit requires --workspace <workspace-id>, --topic <topic-id> or --conversation <key>')
       }
       const sessionMode = options.mode === undefined
         ? (options.session === undefined ? 'new' : 'reuse')
@@ -955,6 +959,7 @@ async function main(): Promise<void> {
         request: options.prompt,
         ...(options.topic === undefined ? {} : { topicId: options.topic }),
         ...(options.conversation === undefined ? {} : { conversationKey: options.conversation }),
+        ...(options.workspace === undefined ? {} : { workspaceId: options.workspace }),
         ...(options.agent === undefined ? {} : { agentId: options.agent }),
         ...(options.session === undefined ? {} : { agentSessionId: options.session }),
         sessionMode,
@@ -973,6 +978,8 @@ async function main(): Promise<void> {
       }
       const tasks = await client.tasks({
         ...(options.topic === undefined ? {} : { topicId: options.topic }),
+        ...(options.workspace === undefined ? {} : { workspaceId: options.workspace }),
+        ...(options.team === undefined ? {} : { teamGroupId: options.team }),
         limit,
         offset,
       })

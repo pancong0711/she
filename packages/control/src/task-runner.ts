@@ -281,6 +281,7 @@ export class TaskRunner {
             taskId: running.task.id,
             topicId: running.task.topicId,
             ...(running.task.workspaceId === undefined ? {} : { workspaceId: running.task.workspaceId }),
+            ...(running.task.teamGroupId === undefined ? {} : { teamGroupId: running.task.teamGroupId }),
             ...(running.task.agentSessionId === null ? {} : { agentSessionId: running.task.agentSessionId }),
             ...(running.task.agentId === undefined ? {} : { agentId: running.task.agentId }),
             text: requestText,
@@ -792,6 +793,8 @@ export class TaskRunner {
             artifactId: artifact.id,
             taskId: artifact.taskId,
             topicId: task.topicId,
+            ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+            ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
             kind: artifact.kind,
             fileName: artifact.fileName,
             bytes: artifact.bytes,
@@ -848,6 +851,7 @@ export class TaskRunner {
       taskId: task.id,
       topicId: task.topicId,
       ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+      ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
       agentSessionId: sheSessionId,
     }
     try {
@@ -882,6 +886,7 @@ export class TaskRunner {
               taskId: task.id,
               topicId: task.topicId,
               ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+              ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
               ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
               event: envelope.event,
             },

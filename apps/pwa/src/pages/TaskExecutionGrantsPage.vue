@@ -2,19 +2,23 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   createTaskExecutionGrant,
+  loadAgentGroups,
   loadAgentRegistry,
+  loadManagedWorkspaces,
   loadTaskExecutionGrants,
-  loadTopics,
   revokeTaskExecutionGrant,
+  type AgentGroupView,
   type AgentInstanceView,
   type TaskExecutionGrantView,
-  type TopicSummaryView,
+  type WorkspaceView,
 } from '../api'
 
-const topics = ref<readonly TopicSummaryView[]>([])
+const workspaces = ref<readonly WorkspaceView[]>([])
+const teams = ref<readonly AgentGroupView[]>([])
 const agents = ref<readonly AgentInstanceView[]>([])
 const grants = ref<readonly TaskExecutionGrantView[]>([])
-const topicId = ref('')
+const workspaceId = ref('')
+const teamGroupId = ref('')
 const includeRevoked = ref(false)
 const loading = ref(false)
 const busy = ref('')
@@ -29,7 +33,8 @@ const maxUses = ref('')
 const expiresAt = ref('')
 const reason = ref('')
 
-const selectedTopic = computed(() => topics.value.find(topic => topic.id === topicId.value))
+const selectedWorkspace = computed(() => workspaces.value.find(workspace => workspace.id === workspaceId.value))
+const selectedTeam = computed(() => teams.value.find(team => team.id === teamGroupId.value))
 
 function defaultExpiry(): string {
   const date = new Date(Date.now() + 24 * 60 * 60_000)
@@ -43,10 +48,15 @@ function optionalNumber(value: string): number | undefined {
 }
 
 async function loadReferences(): Promise<void> {
-  const [topicRows, agentRows] = await Promise.all([loadTopics(), loadAgentRegistry()])
-  topics.value = topicRows
+  const [workspaceRows, groupRows, agentRows] = await Promise.all([
+    loadManagedWorkspaces(),
+    loadAgentGroups(),
+    loadAgentRegistry(),
+  ])
+  workspaces.value = workspaceRows
+  teams.value = groupRows.filter(group => group.kind === 'team' && group.archivedAt === undefined)
   agents.value = agentRows
-  if (topicId.value === '') topicId.value = topicRows[0]?.id ?? ''
+  if (workspaceId.value === '') workspaceId.value = workspaceRows[0]?.id ?? ''
   if (granteeAgentId.value === '') granteeAgentId.value = agentRows[0]?.id ?? ''
 }
 
@@ -55,7 +65,8 @@ async function refresh(): Promise<void> {
   error.value = ''
   try {
     grants.value = await loadTaskExecutionGrants({
-      ...(topicId.value === '' ? {} : { topicId: topicId.value }),
+      ...(workspaceId.value === '' ? {} : { workspaceId: workspaceId.value }),
+      ...(teamGroupId.value === '' ? {} : { teamGroupId: teamGroupId.value }),
       includeRevoked: includeRevoked.value,
     })
   } catch (cause) {
@@ -67,7 +78,11 @@ async function refresh(): Promise<void> {
 }
 
 async function createGrant(): Promise<void> {
-  if (topicId.value === '' || granteeAgentId.value === '') return
+  if (granteeAgentId.value === '') return
+  if (workspaceId.value === '' && teamGroupId.value === '') {
+    error.value = '请选择 Workspace 或 Team 范围。'
+    return
+  }
   busy.value = 'create'
   error.value = ''
   try {
@@ -77,7 +92,8 @@ async function createGrant(): Promise<void> {
     const maxUsesValue = optionalNumber(maxUses.value)
     await createTaskExecutionGrant({
       granteeAgentId: granteeAgentId.value,
-      topicId: topicId.value,
+      ...(workspaceId.value === '' ? {} : { workspaceId: workspaceId.value }),
+      ...(teamGroupId.value === '' ? {} : { teamGroupId: teamGroupId.value }),
       allowedRisk: allowedRisk.value,
       ...(maxBudgetValue === undefined ? {} : { maxBudget: maxBudgetValue }),
       ...(maxChildTasksValue === undefined ? {} : { maxChildTasks: maxChildTasksValue }),
@@ -112,7 +128,17 @@ function formatTime(value: number): string {
   return new Date(value).toLocaleString()
 }
 
-watch([topicId, includeRevoked], () => { void refresh() })
+function workspaceLabel(id: string | undefined): string {
+  if (id === undefined || id === '') return '未绑定 Workspace'
+  return workspaces.value.find(workspace => workspace.id === id)?.name ?? id
+}
+
+function teamLabel(id: string | undefined): string {
+  if (id === undefined || id === '') return '全部 Team'
+  return teams.value.find(team => team.id === id)?.name ?? id
+}
+
+watch([workspaceId, teamGroupId, includeRevoked], () => { void refresh() })
 onMounted(async () => {
   expiresAt.value = defaultExpiry()
   try {
@@ -130,7 +156,7 @@ onMounted(async () => {
       <div>
         <h2>TaskExecutionGrants</h2>
         <p class="muted">
-          用户授予 Leader 在指定 Topic、风险与预算内自动批准 Proposal/计划修订的预授权。
+          用户授予 Leader 在指定 Workspace / Team 与预算内自动批准 Proposal/计划修订的预授权。
           它不替代 permission 的 ApprovalGrant，也不要求用户已批准的 Proposal 再走 grant。
         </p>
       </div>
@@ -143,10 +169,16 @@ onMounted(async () => {
       <div class="card">
         <h3>新建执行额度</h3>
         <div class="exec-form">
-          <label>Topic
-            <select v-model="topicId">
-              <option value="">选择 Topic</option>
-              <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.title || topic.id }}</option>
+          <label>Workspace
+            <select v-model="workspaceId">
+              <option value="">不指定（使用 Team 范围）</option>
+              <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">{{ workspace.name }} · {{ workspace.id }}</option>
+            </select>
+          </label>
+          <label>Team（可选）
+            <select v-model="teamGroupId">
+              <option value="">不指定 Team</option>
+              <option v-for="team in teams" :key="team.id" :value="team.id">{{ team.name }} · {{ team.id }}</option>
             </select>
           </label>
           <label>Leader / Grantee
@@ -186,7 +218,9 @@ onMounted(async () => {
         <div class="section-head compact">
           <div>
             <h3>执行额度</h3>
-            <p class="muted small-note">{{ selectedTopic?.title ?? '全部 Topic' }}</p>
+            <p class="muted small-note">
+              {{ selectedWorkspace?.name ?? '全部 Workspace' }} · {{ selectedTeam?.name ?? '全部 Team' }}
+            </p>
           </div>
           <label class="inline-check">
             <input v-model="includeRevoked" type="checkbox" />
@@ -206,7 +240,9 @@ onMounted(async () => {
             </span>
           </div>
           <div class="exec-meta">
-            <span>Topic: {{ grant.topicId }}</span>
+            <span>Workspace: {{ workspaceLabel(grant.workspaceId) }}</span>
+            <span>Team: {{ teamLabel(grant.teamGroupId) }}</span>
+            <span v-if="grant.topicId">标签: {{ grant.topicId }}</span>
             <span>Risk ≤ {{ grant.allowedRisk }}</span>
             <span>Uses: {{ grant.usedCount }}{{ grant.maxUses === undefined ? '' : ` / ${grant.maxUses}` }}</span>
             <span>Expires: {{ formatTime(grant.expiresAt) }}</span>
@@ -238,9 +274,4 @@ onMounted(async () => {
 .exec-card { border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
 .exec-card.revoked { opacity: .7; }
 .exec-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-.exec-head h4 { margin: 2px 0 0; }
-.exec-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
-.revoke-row { display: flex; gap: 8px; }
-.revoke-row input { flex: 1; }
-@media (max-width: 1000px) { .exec-layout { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -14,7 +14,7 @@ import {
 import type { RouteContext } from './types.js'
 
 export interface TaskRouteHandlers {
-  listTasks(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly GatewayTaskSnapshot[]>
+  listTasks(query: { readonly topicId?: string; readonly workspaceId?: string; readonly teamGroupId?: string; readonly agentSessionId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly GatewayTaskSnapshot[]>
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
   retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
@@ -35,11 +35,17 @@ export async function handleTaskRoutes(context: RouteContext, handlers: TaskRout
     }
     if (request.method === 'GET') {
       const topicId = url.searchParams.get('topicId') ?? undefined
+      const workspaceId = url.searchParams.get('workspaceId') ?? undefined
+      const teamGroupId = url.searchParams.get('teamGroupId') ?? undefined
+      const agentSessionId = url.searchParams.get('agentSessionId') ?? url.searchParams.get('sessionId') ?? undefined
       const status = url.searchParams.get('status') ?? undefined
       const limit = parseBoundedInt(url.searchParams.get('limit'), 'limit', 200, 1, 500)
       const offset = parseBoundedInt(url.searchParams.get('offset'), 'offset', 0, 0, 100_000)
       jsonWrite(response, 200, resultOk(await handlers.listTasks({
         ...(topicId === undefined ? {} : { topicId }),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(teamGroupId === undefined ? {} : { teamGroupId }),
+        ...(agentSessionId === undefined ? {} : { agentSessionId }),
         ...(status === undefined ? {} : { status }),
         limit,
         offset,

@@ -1146,6 +1146,8 @@ async function main(): Promise<void> {
     diagnostics: migrationDiagnostics,
     sessionPreferences: store.agentSessionPreferences,
     workspaceIdForTopic: workspaceRuntime.workspaceIdForTopic,
+    workspaces: store.workspaces,
+    ensureUnfiledTopicId,
   })
   taskSubmissionForWorkTask = taskSubmission
 
@@ -1976,15 +1978,19 @@ async function main(): Promise<void> {
       const bound = await resolveBoundConnectorRoute(command)
       if (bound !== undefined && 'access' in bound && bound.access.kind === 'user') return
       const connectorId = command.connectorId?.trim() || undefined
+      const stored = await store.tasks.get(result.taskId)
       const previous = await conversationRouteService.get(connectorId, command.conversation.id)
+      const workspaceId = result.workspaceId ?? stored?.workspaceId ?? previous?.workspaceId
+      const agentSessionId = result.agentSessionId
+        ?? (stored?.agentSessionId === null ? undefined : stored?.agentSessionId)
+        ?? (previous?.activeAgentId === result.agentId.trim() ? previous.activeAgentSessionId : undefined)
       await conversationRouteService.remember({
         ...(connectorId === undefined ? {} : { connectorId }),
         conversationKey: command.conversation.id,
         topicId: result.topicId,
+        ...(workspaceId === undefined ? {} : { workspaceId }),
         agentId: result.agentId.trim(),
-        ...(previous?.activeAgentId === result.agentId.trim() && previous.activeAgentSessionId !== undefined
-          ? { agentSessionId: previous.activeAgentSessionId }
-          : {}),
+        ...(agentSessionId === undefined ? {} : { agentSessionId }),
         selectedBy: { kind: 'system', id: 'gateway-command' },
       })
     },
@@ -2014,6 +2020,7 @@ async function main(): Promise<void> {
             : { connectorId: message.connectorId.trim() }),
           conversationKey: message.conversation.id,
           topicId: submitted.topicId,
+          ...(submitted.task.workspaceId === undefined ? {} : { workspaceId: submitted.task.workspaceId }),
           agentId: route.agentId.trim(),
           ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
           selectedBy: { kind: 'system', id: 'gateway-message' },
@@ -2029,6 +2036,8 @@ async function main(): Promise<void> {
       const userQuota = userConcurrencyQuotaFor(route)
       const attachments = await resolveTaskAttachments(command.attachments, attachmentConnectorScope(auth))
       const submitted = await taskSubmission.submit({
+        ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
+        ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
         conversationKey: route.conversationKey ?? command.conversation.id,
         workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
         request,
@@ -2265,7 +2274,15 @@ async function main(): Promise<void> {
             .slice(offset, offset + limit)
       return tasks.map(topicTaskView)
     },
-    listTasks: (query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }) => taskLifecycle.list(query),
+    listTasks: (query: {
+      readonly topicId?: string
+      readonly workspaceId?: string
+      readonly teamGroupId?: string
+      readonly agentSessionId?: string
+      readonly status?: string
+      readonly limit?: number
+      readonly offset?: number
+    }) => taskLifecycle.list(query),
     getTask: (taskId: string) => taskLifecycle.get(taskId),
     cancelTask: (taskId: string, input: CancelTaskRequest) => taskLifecycle.cancel(taskId, input),
     retryTask: (taskId: string, input: RetryTaskRequest) => taskLifecycle.retry(taskId, input),
@@ -2277,15 +2294,22 @@ async function main(): Promise<void> {
         ...(attachments === undefined ? {} : { attachments }),
       })
     },
-    listSessions: async (query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }) => {
+    listSessions: async (query: {
+      readonly topicId?: string
+      readonly workspaceId?: string
+      readonly agentId?: string
+      readonly conversationKey?: string
+    }) => {
       const topicId = query.topicId ?? (query.conversationKey === undefined
         ? undefined
         : (await store.topics.findActiveByConversation(query.conversationKey))?.id)
-      let sessions = topicId === undefined
-        ? query.agentId === undefined
-          ? await store.agentSessions.listAll()
-          : await store.agentSessions.listByAgent(query.agentId)
-        : await store.agentSessions.listByTopic(topicId)
+      let sessions = query.workspaceId !== undefined && store.agentSessions.listByWorkspace !== undefined
+        ? await store.agentSessions.listByWorkspace(query.workspaceId)
+        : topicId === undefined
+          ? query.agentId === undefined
+            ? await store.agentSessions.listAll()
+            : await store.agentSessions.listByAgent(query.agentId)
+          : await store.agentSessions.listByTopic(topicId)
       if (query.agentId !== undefined) sessions = sessions.filter(session => session.agentId === query.agentId)
       return sessions.map(topicSessionView)
     },
@@ -2749,6 +2773,9 @@ async function main(): Promise<void> {
     topics: store.topics,
     entryRoutes: store.conversationEntryRoutes,
     routes: conversationRouteService,
+    tasks: store.tasks,
+    sessions: store.agentSessions,
+    connectors: () => connectorRegistry.connectors,
   })
   const server = new ControlPlaneServer({
     teamLeadGrants: {
@@ -2779,6 +2806,7 @@ async function main(): Promise<void> {
     eventStreamDefaultTail: 'latest',
     scopedTokens: () => loadScopedConnectorTokens(config.connectorTokensPath),
     eventScopeFor: eventAccess.eventScopeFor,
+    eventAuthorization: eventAccess.eventAuthorization,
     eventTopicAuthorization: eventAccess.eventTopicAuthorization,
     eventScopeMetadata: eventAccess.eventScopeMetadata,
     handlers: service,
@@ -2902,7 +2930,13 @@ async function main(): Promise<void> {
       if (taskId === undefined) return false
       const task = await store.tasks.get(taskId)
       if (task === undefined) return false
-      return await eventAccess.eventTopicAuthorization(auth, task.topicId)
+      return await eventAccess.eventAuthorization(auth, {
+        topicId: task.topicId,
+        taskId: task.id,
+        ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+        ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+        ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
+      })
     },
     attachments: {
       upload: async input => (await attachmentStore.put(input)).ref,

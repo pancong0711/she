@@ -146,13 +146,21 @@ export interface AgentTaskManagementHandlers {
   getAgentDiagnostics(agentId: string): Promise<AgentDiagnosticsView | undefined>
   getAgentWork?(agentId: string): Promise<AgentWorkView | undefined>
   listAgentTasks?(agentId: string, query: { readonly limit?: number; readonly offset?: number }): Promise<readonly GatewayTaskSnapshot[]>
-  listTasks(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly GatewayTaskSnapshot[]>
+  listTasks(query: {
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly agentSessionId?: string
+    readonly status?: string
+    readonly limit?: number
+    readonly offset?: number
+  }): Promise<readonly GatewayTaskSnapshot[]>
   getTask(taskId: string): Promise<TaskDetailView | undefined>
   cancelTask(taskId: string, input: CancelTaskRequest): Promise<TaskDetailView>
   retryTask(taskId: string, input: RetryTaskRequest): Promise<SubmitTaskResponse>
   clarifyTask(taskId: string, input: import('@she/protocol').ClarifyTaskRequest): Promise<TaskDetailView>
   submitTask(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
-  listSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
+  listSessions(query: { readonly topicId?: string; readonly workspaceId?: string; readonly agentId?: string; readonly conversationKey?: string }): Promise<readonly AgentSessionView[]>
   getSessionTranscript?(sessionId: string, limit?: number): Promise<SessionTranscriptView | undefined>
   replySessionInteraction?(
     sessionId: string,
@@ -192,8 +200,20 @@ export interface ControlPlaneScopedToken {
 export interface EventStreamScope {
   readonly topicIds?: ReadonlySet<string>
   readonly taskIds?: ReadonlySet<string>
+  readonly workspaceIds?: ReadonlySet<string>
+  readonly teamGroupIds?: ReadonlySet<string>
+  readonly agentSessionIds?: ReadonlySet<string>
   /** Omit user-authored text while keeping task ids/status available. */
   readonly redactUserMessageText?: boolean
+}
+
+/** Hard-scope context used for dynamic event authorization. */
+export interface EventAuthorizationInput {
+  readonly topicId?: string
+  readonly taskId?: string
+  readonly workspaceId?: string
+  readonly teamGroupId?: string
+  readonly agentSessionId?: string
 }
 
 interface EventStreamSubscriber {
@@ -243,13 +263,22 @@ export interface ControlPlaneServerOptions {
   /** Optional scope metadata stamped onto delivered task/approval events. */
   readonly eventScopeMetadata?: (
     auth: ControlPlaneAuthContext,
-    topicId: string | undefined,
+    input: EventAuthorizationInput,
   ) => Promise<{ readonly connectorId?: string; readonly principalId?: string; readonly conversationKey?: string } | undefined>
     | { readonly connectorId?: string; readonly principalId?: string; readonly conversationKey?: string }
     | undefined
   /**
-   * Dynamic per-event topic authorization. Unlike a connection-time topic id
-   * snapshot, this covers topics/routes created while the stream is open.
+   * Dynamic per-event authorization. Authorization is derived from
+   * Principal/Connector/Session/Task/Team/Workspace ownership; Topic is only
+   * an optional legacy fallback/filter.
+   */
+  readonly eventAuthorization?: (
+    auth: ControlPlaneAuthContext,
+    input: EventAuthorizationInput,
+  ) => Promise<boolean> | boolean
+  /**
+   * Legacy Topic-only authorization callback. Used only when the host does not
+   * configure `eventAuthorization`.
    */
   readonly eventTopicAuthorization?: (
     auth: ControlPlaneAuthContext,
@@ -328,13 +357,45 @@ function eventTaskId(event: GatewayServerEvent): string | undefined {
   return event.type === 'task' || event.type === 'approval' ? event.event.taskId : undefined
 }
 
+function eventAuthorizationInput(event: GatewayServerEvent): EventAuthorizationInput {
+  if (event.type !== 'task' && event.type !== 'approval') return {}
+  const payload = event.event as {
+    readonly topicId?: string
+    readonly taskId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly agentSessionId?: string
+  }
+  return {
+    ...(payload.topicId === undefined || payload.topicId === '' ? {} : { topicId: payload.topicId }),
+    ...(payload.taskId === undefined || payload.taskId === '' ? {} : { taskId: payload.taskId }),
+    ...(payload.workspaceId === undefined || payload.workspaceId === '' ? {} : { workspaceId: payload.workspaceId }),
+    ...(payload.teamGroupId === undefined || payload.teamGroupId === '' ? {} : { teamGroupId: payload.teamGroupId }),
+    ...(payload.agentSessionId === undefined || payload.agentSessionId === '' ? {} : { agentSessionId: payload.agentSessionId }),
+  }
+}
+
 function eventMatchesScope(event: GatewayServerEvent, scope: EventStreamScope | undefined): boolean {
   if (scope === undefined) return true
+  const hasFilters = scope.topicIds !== undefined
+    || scope.taskIds !== undefined
+    || scope.workspaceIds !== undefined
+    || scope.teamGroupIds !== undefined
+    || scope.agentSessionIds !== undefined
+  if (!hasFilters) return true
   if (event.type !== 'task' && event.type !== 'approval') return false
-  const topicId = event.event.topicId
-  const taskId = event.event.taskId
-  if (scope.topicIds !== undefined && (topicId === undefined || !scope.topicIds.has(topicId))) return false
-  if (scope.taskIds !== undefined && (taskId === undefined || !scope.taskIds.has(taskId))) return false
+  const payload = event.event as {
+    readonly topicId?: string
+    readonly taskId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly agentSessionId?: string
+  }
+  if (scope.topicIds !== undefined && (payload.topicId === undefined || !scope.topicIds.has(payload.topicId))) return false
+  if (scope.taskIds !== undefined && (payload.taskId === undefined || !scope.taskIds.has(payload.taskId))) return false
+  if (scope.workspaceIds !== undefined && (payload.workspaceId === undefined || !scope.workspaceIds.has(payload.workspaceId))) return false
+  if (scope.teamGroupIds !== undefined && (payload.teamGroupId === undefined || !scope.teamGroupIds.has(payload.teamGroupId))) return false
+  if (scope.agentSessionIds !== undefined && (payload.agentSessionId === undefined || !scope.agentSessionIds.has(payload.agentSessionId))) return false
   return true
 }
 
@@ -380,6 +441,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       seq: number
       queuePosition: number
       workspaceId?: string
+      teamGroupId?: string
       agentSessionId?: string
     }
     return {
@@ -391,6 +453,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         taskId: payload.taskId,
         topicId: payload.topicId,
         ...(payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }),
+        ...(payload.teamGroupId === undefined ? {} : { teamGroupId: payload.teamGroupId }),
         taskRef: String(payload.seq),
         queuePosition: payload.queuePosition,
       },
@@ -404,11 +467,13 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       to: 'queued' | 'dispatching' | 'submitted' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'needs_attention' | 'cancelled'
       reason?: string
       workspaceId?: string
+      teamGroupId?: string
       agentSessionId?: string
       error?: { code: string; message: string; retryable?: boolean }
     }
     const sessionRef = payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }
     const workspaceRef = payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }
+    const teamRef = payload.teamGroupId === undefined ? {} : { teamGroupId: payload.teamGroupId }
     if (payload.to === 'succeeded') {
       return {
         type: 'task',
@@ -416,6 +481,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           ...base,
           ...sessionRef,
           ...workspaceRef,
+          ...teamRef,
           type: 'task.completed',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -438,6 +504,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           ...base,
           ...sessionRef,
           ...workspaceRef,
+          ...teamRef,
           type: 'task.failed',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -451,7 +518,9 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       type: 'task',
       event: {
         ...base,
+        ...sessionRef,
         ...workspaceRef,
+        ...teamRef,
         type: 'task.progress',
         taskId: payload.taskId,
         topicId: payload.topicId,
@@ -465,6 +534,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       taskId: string
       topicId: string
       workspaceId?: string
+      teamGroupId?: string
       agentSessionId?: string
       event:
         | { kind: 'text-delta'; text: string }
@@ -482,6 +552,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
     const agentEvent = payload.event
     const eventSessionRef = payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }
     const eventWorkspaceRef = payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }
+    const eventTeamRef = payload.teamGroupId === undefined ? {} : { teamGroupId: payload.teamGroupId }
     if (agentEvent.kind === 'text-delta') {
       return {
         type: 'task',
@@ -489,6 +560,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           ...base,
           ...eventSessionRef,
           ...eventWorkspaceRef,
+          ...eventTeamRef,
           type: 'agent.delta',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -504,6 +576,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           ...base,
           ...eventSessionRef,
           ...eventWorkspaceRef,
+          ...eventTeamRef,
           type: 'agent.delta',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -519,6 +592,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           ...base,
           ...eventSessionRef,
           ...eventWorkspaceRef,
+          ...eventTeamRef,
           type: 'tool.call',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -535,6 +609,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
           ...base,
           ...eventSessionRef,
           ...eventWorkspaceRef,
+          ...eventTeamRef,
           type: 'interaction.requested',
           taskId: payload.taskId,
           topicId: payload.topicId,
@@ -552,6 +627,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       taskId: string
       topicId: string
       workspaceId?: string
+      teamGroupId?: string
       agentSessionId?: string
       agentId?: string
       text: string
@@ -562,6 +638,7 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         ...base,
         ...(payload.agentSessionId === undefined ? {} : { agentSessionId: payload.agentSessionId }),
         ...(payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }),
+        ...(payload.teamGroupId === undefined ? {} : { teamGroupId: payload.teamGroupId }),
         type: 'user.message',
         taskId: payload.taskId,
         topicId: payload.topicId,
@@ -597,6 +674,8 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
       artifactId: string
       taskId: string
       topicId?: string
+      workspaceId?: string
+      teamGroupId?: string
       kind: 'report' | 'output' | 'diff'
       fileName: string
       bytes: number
@@ -613,6 +692,8 @@ export function mapDomainEventToGateway(stored: StoredEvent<SheDomainEvent>): Ga
         type: 'artifact.created',
         taskId: payload.taskId,
         topicId: payload.topicId ?? '',
+        ...(payload.workspaceId === undefined ? {} : { workspaceId: payload.workspaceId }),
+        ...(payload.teamGroupId === undefined ? {} : { teamGroupId: payload.teamGroupId }),
         artifact: {
           id: payload.artifactId,
           fileName: payload.fileName,
@@ -671,6 +752,7 @@ export class ControlPlaneServer {
   private readonly eventStreamDefaultTail: 'latest' | 'earliest'
   private readonly scopedTokens: (() => Promise<readonly ControlPlaneScopedToken[]> | readonly ControlPlaneScopedToken[]) | undefined
   private readonly eventScopeFor: ControlPlaneServerOptions['eventScopeFor']
+  private readonly eventAuthorization: ControlPlaneServerOptions['eventAuthorization']
   private readonly eventTopicAuthorization: ControlPlaneServerOptions['eventTopicAuthorization']
   private readonly eventScopeMetadata: ControlPlaneServerOptions['eventScopeMetadata']
   private readonly eventPollIntervalMs: number
@@ -740,6 +822,7 @@ export class ControlPlaneServer {
     this.eventStreamDefaultTail = options.eventStreamDefaultTail ?? 'earliest'
     this.scopedTokens = options.scopedTokens
     this.eventScopeFor = options.eventScopeFor
+    this.eventAuthorization = options.eventAuthorization
     this.eventTopicAuthorization = options.eventTopicAuthorization
     this.eventScopeMetadata = options.eventScopeMetadata
     this.eventPollIntervalMs = options.eventPollIntervalMs ?? 500
@@ -912,9 +995,18 @@ export class ControlPlaneServer {
         const snapshot = await this.handlers.snapshot()
         const allowedTasks: GatewaySnapshot['tasks'][number][] = []
         for (const task of snapshot.tasks) {
-          const allowed = this.eventTopicAuthorization === undefined
-            ? false
-            : await this.eventTopicAuthorization(auth, task.topicId, task.taskId)
+          const input: EventAuthorizationInput = {
+            topicId: task.topicId,
+            taskId: task.taskId,
+            ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+            ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
+            ...(task.agentSessionId === undefined ? {} : { agentSessionId: task.agentSessionId }),
+          }
+          const allowed = this.eventAuthorization !== undefined
+            ? await this.eventAuthorization(auth, input)
+            : this.eventTopicAuthorization === undefined
+              ? false
+              : await this.eventTopicAuthorization(auth, task.topicId, task.taskId)
           if (allowed) allowedTasks.push(task)
         }
         jsonWrite(response, 200, resultOk({ ...snapshot, tasks: allowedTasks }))
@@ -984,10 +1076,18 @@ export class ControlPlaneServer {
     } else {
       const topicIds = url.searchParams.getAll('topicId').map(value => value.trim()).filter(Boolean)
       const taskIds = url.searchParams.getAll('taskId').map(value => value.trim()).filter(Boolean)
-      if (topicIds.length > 0 || taskIds.length > 0) {
+      const workspaceIds = url.searchParams.getAll('workspaceId').map(value => value.trim()).filter(Boolean)
+      const teamGroupIds = url.searchParams.getAll('teamGroupId').map(value => value.trim()).filter(Boolean)
+      const agentSessionIds = [...url.searchParams.getAll('agentSessionId'), ...url.searchParams.getAll('sessionId')]
+        .map(value => value.trim())
+        .filter(Boolean)
+      if (topicIds.length > 0 || taskIds.length > 0 || workspaceIds.length > 0 || teamGroupIds.length > 0 || agentSessionIds.length > 0) {
         scope = {
           ...(topicIds.length === 0 ? {} : { topicIds: new Set(topicIds) }),
           ...(taskIds.length === 0 ? {} : { taskIds: new Set(taskIds) }),
+          ...(workspaceIds.length === 0 ? {} : { workspaceIds: new Set(workspaceIds) }),
+          ...(teamGroupIds.length === 0 ? {} : { teamGroupIds: new Set(teamGroupIds) }),
+          ...(agentSessionIds.length === 0 ? {} : { agentSessionIds: new Set(agentSessionIds) }),
         }
       } else if (auth.kind === 'connector') {
         // Fail closed: a scoped connector token must never receive the global
@@ -1019,13 +1119,17 @@ export class ControlPlaneServer {
       lastSentSequence = Math.max(lastSentSequence, item.sequence)
       const mapped = this.eventMapper(item)
       if (mapped === undefined || !eventMatchesScope(mapped, scope)) return
-      if (this.eventTopicAuthorization !== undefined) {
+      const authorizationInput = eventAuthorizationInput(mapped)
+      if (this.eventAuthorization !== undefined) {
+        const allowed = await this.eventAuthorization(auth, authorizationInput)
+        if (!allowed || closed) return
+      } else if (this.eventTopicAuthorization !== undefined) {
         const allowed = await this.eventTopicAuthorization(auth, eventTopicId(mapped), eventTaskId(mapped))
         if (!allowed || closed) return
       }
       let scoped = eventForScope(mapped, scope)
       if (this.eventScopeMetadata !== undefined && (scoped.type === 'task' || scoped.type === 'approval')) {
-        const metadata = await this.eventScopeMetadata(auth, eventTopicId(scoped))
+        const metadata = await this.eventScopeMetadata(auth, authorizationInput)
         if (metadata !== undefined) scoped = applyEventScopeMetadata(scoped, metadata)
       }
       response.write(`${JSON.stringify(scoped)}\n`)

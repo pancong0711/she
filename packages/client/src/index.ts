@@ -132,6 +132,12 @@ export interface SubscribeOptions {
   readonly cursor?: string
   /** Explicit replay behavior when no cursor is supplied. */
   readonly tail?: 'latest' | 'earliest'
+  /** Optional server-side event scope filters. Topic is only a label filter. */
+  readonly topicId?: string
+  readonly taskId?: string
+  readonly workspaceId?: string
+  readonly teamGroupId?: string
+  readonly agentSessionId?: string
   readonly signal?: AbortSignal
 }
 
@@ -723,9 +729,15 @@ export class SheClient {
     return unwrapResult<AgentDiagnosticsView>(response, 'agent diagnostics failed')
   }
 
-  async agentSessions(query: { readonly topicId?: string; readonly agentId?: string; readonly conversationKey?: string } = {}, signal?: AbortSignal): Promise<readonly AgentSessionView[]> {
+  async agentSessions(query: {
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly agentId?: string
+    readonly conversationKey?: string
+  } = {}, signal?: AbortSignal): Promise<readonly AgentSessionView[]> {
     const params = new URLSearchParams()
     if (query.topicId !== undefined) params.set('topicId', query.topicId)
+    if (query.workspaceId !== undefined) params.set('workspaceId', query.workspaceId)
     if (query.agentId !== undefined) params.set('agentId', query.agentId)
     if (query.conversationKey !== undefined) params.set('conversationKey', query.conversationKey)
     const suffix = params.size === 0 ? '' : `?${params.toString()}`
@@ -883,9 +895,20 @@ export class SheClient {
     return unwrapResult<SubmitTaskResponse>(response, 'task submit failed')
   }
 
-  async tasks(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}, signal?: AbortSignal): Promise<readonly GatewayTaskSnapshot[]> {
+  async tasks(query: {
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly agentSessionId?: string
+    readonly status?: string
+    readonly limit?: number
+    readonly offset?: number
+  } = {}, signal?: AbortSignal): Promise<readonly GatewayTaskSnapshot[]> {
     const params = new URLSearchParams()
     if (query.topicId !== undefined) params.set('topicId', query.topicId)
+    if (query.workspaceId !== undefined) params.set('workspaceId', query.workspaceId)
+    if (query.teamGroupId !== undefined) params.set('teamGroupId', query.teamGroupId)
+    if (query.agentSessionId !== undefined) params.set('agentSessionId', query.agentSessionId)
     if (query.status !== undefined) params.set('status', query.status)
     if (query.limit !== undefined) params.set('limit', String(query.limit))
     if (query.offset !== undefined) params.set('offset', String(query.offset))
@@ -1129,6 +1152,11 @@ export class SheClient {
     const query = new URLSearchParams({ protocolVersion: GATEWAY_PROTOCOL_VERSION })
     if (options.cursor !== undefined) query.set('cursor', options.cursor)
     if (options.tail !== undefined) query.set('tail', options.tail)
+    if (options.topicId !== undefined && options.topicId.trim() !== '') query.set('topicId', options.topicId)
+    if (options.taskId !== undefined && options.taskId.trim() !== '') query.set('taskId', options.taskId)
+    if (options.workspaceId !== undefined && options.workspaceId.trim() !== '') query.set('workspaceId', options.workspaceId)
+    if (options.teamGroupId !== undefined && options.teamGroupId.trim() !== '') query.set('teamGroupId', options.teamGroupId)
+    if (options.agentSessionId !== undefined && options.agentSessionId.trim() !== '') query.set('agentSessionId', options.agentSessionId)
     const response = await this.openRequest(
       'GET',
       `/v1/events?${query.toString()}`,

@@ -120,6 +120,9 @@ export class ConversationRouteService {
       throw new TopicManagementError('conflict', `agent ${agentId} does not declare agent.prompt`)
     }
 
+    const workspaceId = input.workspaceId?.trim()
+      || previous?.workspaceId
+      || await this.deps.workspaceIdForTopicId?.(topicId)
     const requestedSessionId = input.agentSessionId === null ? undefined : input.agentSessionId?.trim() || undefined
     const sessionId = requestedSessionId
       ?? (previous !== undefined && previous.activeAgentId === agentId && previous.topicId === topicId
@@ -128,7 +131,15 @@ export class ConversationRouteService {
     if (sessionId !== undefined) {
       const session = await this.deps.sessions.get(sessionId)
       if (session === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)
-      if (session.topicId !== topicId) throw new TopicManagementError('conflict', `agent session belongs to another Topic: ${sessionId}`)
+      // Workspace is the hard scope. Topic label equality is only a legacy
+      // fallback when neither side carries a Workspace.
+      if (workspaceId !== undefined && session.workspaceId !== undefined) {
+        if (session.workspaceId !== workspaceId) {
+          throw new TopicManagementError('conflict', `agent session belongs to another Workspace: ${sessionId}`)
+        }
+      } else if (session.topicId !== topicId) {
+        throw new TopicManagementError('conflict', `agent session belongs to another Topic: ${sessionId}`)
+      }
       if (session.agentId !== agentId) throw new TopicManagementError('conflict', `agent session belongs to ${session.agentId}, not ${agentId}`)
     }
 
@@ -136,7 +147,7 @@ export class ConversationRouteService {
       ...(connectorId === undefined || connectorId.trim() === '' ? {} : { connectorId: connectorId.trim() }),
       conversationKey: key,
       topicId,
-      ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
+      ...(workspaceId === undefined ? {} : { workspaceId }),
       agentId,
       ...(sessionId === undefined ? {} : { agentSessionId: sessionId }),
       selectedBy: input.selectedBy ?? { kind: 'user' },

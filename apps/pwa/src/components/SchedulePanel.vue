@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { AgentInstanceView, CreateScheduleRequest, ScheduleDetailView, ScheduleTriggerView, ScheduleView, TopicSummaryView } from '../api'
+import type { AgentGroupView, AgentInstanceView, CreateScheduleRequest, ScheduleDetailView, ScheduleTriggerView, ScheduleView, TopicSummaryView, WorkspaceView } from '../api'
 import {
   createSchedule,
+  loadAgentGroups,
+  loadManagedWorkspaces,
   loadSchedule,
   loadSchedules,
   pauseSchedule,
@@ -22,8 +24,12 @@ const emit = defineEmits<{
   closeSchedule: []
 }>()
 
+const workspaces = ref<readonly WorkspaceView[]>([])
+const teams = ref<readonly AgentGroupView[]>([])
 const schedules = ref<readonly ScheduleView[]>([])
 const selected = ref<ScheduleDetailView | null>(null)
+const filterWorkspaceId = ref('')
+const filterTeamGroupId = ref('')
 const loading = ref(false)
 const busy = ref('')
 const error = ref('')
@@ -32,6 +38,9 @@ const formOpen = ref(false)
 let liveTimer: ReturnType<typeof setInterval> | undefined
 
 const draft = ref({
+  workspaceId: '',
+  teamGroupId: '',
+  /** Optional Topic label only; never required for scheduling. */
   topicId: '',
   title: '',
   request: '',
@@ -46,6 +55,8 @@ const draft = ref({
 })
 
 const availableAgents = computed(() => props.agents.filter(agent => agent.enabled))
+const selectedWorkspace = computed(() => workspaces.value.find(workspace => workspace.id === draft.value.workspaceId))
+const selectedTeam = computed(() => teams.value.find(team => team.id === draft.value.teamGroupId))
 
 function scheduleAgentLabel(agentId: string | undefined): string {
   return agentReferenceForId(agentId, props.agents, 'topic default')
@@ -56,7 +67,11 @@ async function refresh(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    schedules.value = await loadSchedules()
+    schedules.value = await loadSchedules({
+      ...(filterWorkspaceId.value === '' ? {} : { workspaceId: filterWorkspaceId.value }),
+      ...(filterTeamGroupId.value === '' ? {} : { teamGroupId: filterTeamGroupId.value }),
+      limit: 200,
+    })
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -67,7 +82,11 @@ async function refresh(): Promise<void> {
 async function refreshLive(): Promise<void> {
   if (document.visibilityState === 'hidden' || busy.value !== '') return
   try {
-    schedules.value = await loadSchedules({ limit: 100 })
+    schedules.value = await loadSchedules({
+      ...(filterWorkspaceId.value === '' ? {} : { workspaceId: filterWorkspaceId.value }),
+      ...(filterTeamGroupId.value === '' ? {} : { teamGroupId: filterTeamGroupId.value }),
+      limit: 200,
+    })
     if (selected.value !== null) selected.value = await loadSchedule(selected.value.schedule.id)
   } catch {
     // Keep the last successful snapshot; the manual refresh path reports errors.
@@ -119,10 +138,14 @@ async function submitCreate(): Promise<void> {
   error.value = ''
   message.value = ''
   try {
-    if (draft.value.topicId === '') throw new Error('请选择 Topic')
+    if (draft.value.workspaceId === '' && draft.value.topicId === '') {
+      throw new Error('请选择 Workspace（Topic 只作可选标签）')
+    }
     if (draft.value.request.trim() === '') throw new Error('Prompt 不能为空')
     const input: CreateScheduleRequest = {
-      topicId: draft.value.topicId,
+      ...(draft.value.workspaceId === '' ? {} : { workspaceId: draft.value.workspaceId }),
+      ...(draft.value.teamGroupId === '' ? {} : { teamGroupId: draft.value.teamGroupId }),
+      ...(draft.value.topicId.trim() === '' ? {} : { topicId: draft.value.topicId.trim() }),
       title: draft.value.title.trim() || defaultTitle(),
       request: draft.value.request.trim(),
       trigger: triggerFromDraft(),
@@ -176,18 +199,32 @@ function triggerLabel(schedule: ScheduleView): string {
   return `cron ${trigger.expression} · ${trigger.timezone}`
 }
 
+async function loadReferences(): Promise<void> {
+  try {
+    const [workspaceRows, groupRows] = await Promise.all([loadManagedWorkspaces(), loadAgentGroups()])
+    workspaces.value = workspaceRows
+    teams.value = groupRows.filter(group => group.kind === 'team' && group.archivedAt === undefined)
+    if (draft.value.workspaceId === '') draft.value.workspaceId = workspaceRows[0]?.id ?? ''
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
 onMounted(() => {
   if (props.agents.length > 0) draft.value.agentId = availableAgents.value[0]?.id ?? ''
-  if (props.topics.length > 0) draft.value.topicId = props.topics[0]?.id ?? ''
-  void refresh().then(() => {
-    if (props.initialScheduleId !== undefined && props.initialScheduleId !== '') void openDetail(props.initialScheduleId)
-  })
+  void (async () => {
+    await loadReferences()
+    await refresh()
+    if (props.initialScheduleId !== undefined && props.initialScheduleId !== '') await openDetail(props.initialScheduleId)
+  })()
   liveTimer = setInterval(() => void refreshLive(), 5_000)
 })
 
 onBeforeUnmount(() => {
   if (liveTimer !== undefined) clearInterval(liveTimer)
 })
+
+watch([filterWorkspaceId, filterTeamGroupId], () => { void refresh() })
 
 watch(() => props.initialScheduleId, scheduleId => {
   if (scheduleId === undefined || scheduleId === '') {
@@ -212,9 +249,21 @@ watch(() => props.initialScheduleId, scheduleId => {
       <p v-if="message" class="success-text">{{ message }}</p>
 
       <div v-if="formOpen" class="schedule-form">
-        <label>Topic
+        <label>Workspace
+          <select v-model="draft.workspaceId">
+            <option value="">选择 Workspace</option>
+            <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">{{ workspace.name }} · {{ workspace.id }}</option>
+          </select>
+        </label>
+        <label>Team（可选）
+          <select v-model="draft.teamGroupId">
+            <option value="">不指定 Team</option>
+            <option v-for="team in teams" :key="team.id" :value="team.id">{{ team.name }} · {{ team.id }}</option>
+          </select>
+        </label>
+        <label>Topic 标签（可选）
           <select v-model="draft.topicId">
-            <option value="" disabled>选择 Topic</option>
+            <option value="">不归类 / 隐藏占位</option>
             <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.title }} · {{ topic.id }}</option>
           </select>
         </label>
@@ -251,7 +300,7 @@ watch(() => props.initialScheduleId, scheduleId => {
         </template>
         <label>Agent
           <select v-model="draft.agentId">
-            <option value="">Topic 默认 Agent</option>
+            <option value="">Workspace 默认 Agent</option>
             <option v-for="agent in availableAgents" :key="agent.id" :value="agent.id">{{ agent.displayName }} ({{ agent.id }}) · {{ agent.runtime }}</option>
           </select>
         </label>
@@ -270,12 +319,31 @@ watch(() => props.initialScheduleId, scheduleId => {
         </label>
         <div class="wide schedule-form-actions">
           <button class="primary" :disabled="busy === 'create'" @click="submitCreate">{{ busy === 'create' ? '创建中…' : '创建 Schedule' }}</button>
-          <span v-if="selectedTopic" class="muted">{{ selectedTopic.title }} · {{ selectedTopic.workspaceKey }}</span>
+          <span v-if="selectedWorkspace || selectedTeam || selectedTopic" class="muted">
+            {{ selectedWorkspace?.name ?? '未选择 Workspace' }}
+            <template v-if="selectedTeam"> · {{ selectedTeam.name }}</template>
+            <template v-if="selectedTopic"> · 标签 {{ selectedTopic.title }}</template>
+          </span>
         </div>
       </div>
 
+      <div class="schedule-filters">
+        <label>筛选 Workspace
+          <select v-model="filterWorkspaceId">
+            <option value="">全部 Workspace</option>
+            <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">{{ workspace.name }} · {{ workspace.id }}</option>
+          </select>
+        </label>
+        <label>筛选 Team
+          <select v-model="filterTeamGroupId">
+            <option value="">全部 Team</option>
+            <option v-for="team in teams" :key="team.id" :value="team.id">{{ team.name }} · {{ team.id }}</option>
+          </select>
+        </label>
+      </div>
+
       <p v-if="loading" class="muted">加载中…</p>
-      <p v-else-if="schedules.length === 0" class="muted">还没有 Schedule。创建后会由 scheduler leader 派发任务。</p>
+      <p v-else-if="schedules.length === 0" class="muted">当前 Workspace / Team 筛选下没有 Schedule。创建后会由 scheduler leader 派发任务。</p>
       <div v-else class="support-table-wrap">
         <table class="support-table">
           <thead><tr><th>Schedule</th><th>状态</th><th>触发</th><th>下次运行</th><th>目标</th><th>操作</th></tr></thead>
@@ -285,7 +353,10 @@ watch(() => props.initialScheduleId, scheduleId => {
               <td><span class="pill" :class="schedule.status">{{ schedule.status }}</span></td>
               <td>{{ triggerLabel(schedule) }}</td>
               <td>{{ fmt(schedule.nextRunAt) }}</td>
-              <td>{{ scheduleAgentLabel(schedule.agentId) }}<br /><small class="muted">{{ schedule.sessionMode }}</small></td>
+              <td>
+                {{ scheduleAgentLabel(schedule.agentId) }}
+                <br /><small class="muted">{{ schedule.workspaceId ?? selectedWorkspace?.id ?? 'no workspace' }} · {{ schedule.teamGroupId ?? 'no team' }} · {{ schedule.sessionMode }}</small>
+              </td>
               <td class="schedule-actions">
                 <button class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'run-now')">立即运行</button>
                 <button v-if="schedule.status === 'active'" class="secondary" :disabled="busy !== ''" @click="action(schedule.id, 'pause')">暂停</button>
@@ -307,7 +378,8 @@ watch(() => props.initialScheduleId, scheduleId => {
       </div>
       <div class="support-grid">
         <div><span>status</span><b>{{ selected.schedule.status }}</b></div>
-        <div><span>topic</span><b>{{ selected.schedule.topicTitle ?? selected.schedule.topicId }}</b></div>
+        <div><span>workspace / team</span><b>{{ selected.schedule.workspaceId ?? '-' }} / {{ selected.schedule.teamGroupId ?? '-' }}</b></div>
+        <div><span>topic 标签</span><b>{{ selected.schedule.topicTitle ?? selected.schedule.topicId }}</b></div>
         <div><span>agent</span><b>{{ scheduleAgentLabel(selected.schedule.agentId) }}</b></div>
         <div><span>session</span><b>{{ selected.schedule.agentSessionId ?? '-' }} · {{ selected.schedule.sessionMode }}</b></div>
         <div><span>next / last</span><b>{{ fmt(selected.schedule.nextRunAt) }} / {{ fmt(selected.schedule.lastRunAt) }}</b></div>
@@ -352,6 +424,8 @@ watch(() => props.initialScheduleId, scheduleId => {
 .schedule-form label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; }
 .schedule-form .wide { grid-column: 1 / -1; }
 .schedule-form-actions { display: flex; gap: 0.75rem; align-items: center; }
+.schedule-filters { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0.75rem 0; }
+.schedule-filters label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; color: var(--muted); }
 .schedule-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .link-button { border: 0; padding: 0; background: transparent; color: var(--accent); cursor: pointer; text-align: left; }
 @media (max-width: 720px) { .schedule-form { grid-template-columns: 1fr; } }

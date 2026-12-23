@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import {
   executeWorkTask,
-  loadTopics,
+  loadAgentGroups,
+  loadManagedWorkspaces,
   loadWorkTaskResults,
-  type TopicSummaryView,
+  type AgentGroupView,
   type WorkTaskResultItemView,
   type WorkTaskStatusView,
+  type WorkspaceView,
 } from '../api'
 
-const topics = ref<readonly TopicSummaryView[]>([])
-const topicId = ref('')
+const workspaces = ref<readonly WorkspaceView[]>([])
+const teams = ref<readonly AgentGroupView[]>([])
+const workspaceId = ref('')
+const teamGroupId = ref('')
 const status = ref<'' | WorkTaskStatusView>('')
 const query = ref('')
 const includeChildTasks = ref(false)
@@ -19,27 +23,23 @@ const loading = ref(false)
 const executingId = ref('')
 const error = ref('')
 
-const selectedTopic = computed(() => topics.value.find(topic => topic.id === topicId.value))
-
-async function loadTopicList(): Promise<void> {
+async function loadReferences(): Promise<void> {
   try {
-    topics.value = await loadTopics()
-    if (topicId.value === '') topicId.value = topics.value[0]?.id ?? ''
+    const [workspaceRows, groupRows] = await Promise.all([loadManagedWorkspaces(), loadAgentGroups()])
+    workspaces.value = workspaceRows
+    teams.value = groupRows.filter(group => group.kind === 'team' && group.archivedAt === undefined)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
 
 async function refresh(): Promise<void> {
-  if (topicId.value === '') {
-    results.value = []
-    return
-  }
   loading.value = true
   error.value = ''
   try {
     results.value = await loadWorkTaskResults({
-      topicId: topicId.value,
+      ...(workspaceId.value === '' ? {} : { workspaceId: workspaceId.value }),
+      ...(teamGroupId.value === '' ? {} : { teamGroupId: teamGroupId.value }),
       ...(query.value.trim() === '' ? {} : { query: query.value.trim() }),
       ...(status.value === '' ? {} : { statuses: [status.value] }),
       includeChildTasks: includeChildTasks.value,
@@ -75,10 +75,19 @@ function proposalProgressText(item: WorkTaskResultItemView): string {
   return `任务 ${progress.linkedTasks.succeeded}/${progress.linkedTasks.total} · 验收 ${progress.acceptance.met}/${progress.acceptance.total}`
 }
 
-watch(topicId, () => { void refresh() })
-watch([status, includeChildTasks], () => { void refresh() })
+function workspaceLabel(id: string | undefined): string {
+  if (id === undefined || id === '') return '未绑定 Workspace'
+  return workspaces.value.find(item => item.id === id)?.name ?? id
+}
+
+function teamLabel(id: string | undefined): string {
+  if (id === undefined || id === '') return '无 Team'
+  return teams.value.find(item => item.id === id)?.name ?? id
+}
+
+watch([workspaceId, teamGroupId, status, includeChildTasks], () => { void refresh() })
 onMounted(async () => {
-  await loadTopicList()
+  await loadReferences()
   await refresh()
 })
 </script>
@@ -88,13 +97,20 @@ onMounted(async () => {
     <div class="card work-toolbar">
       <div>
         <h2>WorkTask 结果</h2>
-        <p class="muted">已批准 Proposal 物化出的 WorkTask、执行进度与结果摘要。</p>
+        <p class="muted">已批准 Proposal 物化出的 WorkTask、执行进度与结果摘要；主筛选为 Workspace / Team，Topic 仅作可选标签。</p>
       </div>
       <label>
-        Topic
-        <select v-model="topicId">
-          <option value="">选择 Topic</option>
-          <option v-for="topic in topics" :key="topic.id" :value="topic.id">{{ topic.title || topic.id }}</option>
+        Workspace
+        <select v-model="workspaceId">
+          <option value="">全部 Workspace</option>
+          <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">{{ workspace.name }} · {{ workspace.id }}</option>
+        </select>
+      </label>
+      <label>
+        Team
+        <select v-model="teamGroupId">
+          <option value="">全部 Team</option>
+          <option v-for="team in teams" :key="team.id" :value="team.id">{{ team.name }} · {{ team.id }}</option>
         </select>
       </label>
       <label>
@@ -122,10 +138,12 @@ onMounted(async () => {
     </div>
 
     <p v-if="error" class="error-text">{{ error }}</p>
-    <p v-if="selectedTopic" class="muted small-note">topic: <code>{{ selectedTopic.id }}</code></p>
+    <p v-else class="muted small-note">
+      {{ workspaceId === '' ? '全部 Workspace' : workspaceLabel(workspaceId) }} · {{ teamGroupId === '' ? '全部 Team' : teamLabel(teamGroupId) }}
+    </p>
 
     <div class="card result-list">
-      <p v-if="!loading && results.length === 0" class="muted">当前 Topic 和筛选条件下没有 WorkTask。</p>
+      <p v-if="!loading && results.length === 0" class="muted">当前 Workspace / Team 筛选条件下没有 WorkTask。</p>
       <article v-for="item in results" :key="item.task.taskId" class="work-result">
         <div class="result-head">
           <div>
@@ -136,6 +154,9 @@ onMounted(async () => {
         </div>
         <div class="work-meta">
           <span v-if="item.primaryProposalTitle">Proposal：{{ item.primaryProposalTitle }}</span>
+          <span>Workspace：{{ workspaceLabel(item.task.workspaceId) }}</span>
+          <span>Team：{{ teamLabel(item.task.teamGroupId) }}</span>
+          <span v-if="item.task.topicId">标签：{{ item.task.topicId }}</span>
           <span>Plan v{{ item.task.approvedPlanVersion }}</span>
           <span>{{ proposalProgressText(item) }}</span>
           <span v-if="item.task.artifactCount !== undefined">Artifacts：{{ item.task.artifactCount }}</span>

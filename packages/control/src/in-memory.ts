@@ -631,6 +631,12 @@ export class InMemoryTaskRepository implements TaskRepository {
       .sort((left, right) => left.seq - right.seq)
   }
 
+  async listByAgentSession(agentSessionId: string): Promise<readonly Task[]> {
+    return [...this.tasks.values()]
+      .filter(task => task.agentSessionId === agentSessionId)
+      .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+  }
+
   async listByWorkspace(workspaceId: string): Promise<readonly Task[]> {
     return [...this.tasks.values()]
       .filter(task => task.workspaceId === workspaceId)
@@ -648,9 +654,12 @@ export class InMemoryTaskRepository implements TaskRepository {
     return [...this.tasks.values()].sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
   }
 
-  async listPage(query: { readonly topicId?: string; readonly status?: Task['status']; readonly limit: number; readonly offset: number }): Promise<readonly Task[]> {
+  async listPage(query: { readonly topicId?: string; readonly workspaceId?: string; readonly teamGroupId?: string; readonly agentSessionId?: string; readonly status?: Task['status']; readonly limit: number; readonly offset: number }): Promise<readonly Task[]> {
     return [...this.tasks.values()]
       .filter(task => query.topicId === undefined || task.topicId === query.topicId)
+      .filter(task => query.workspaceId === undefined || task.workspaceId === query.workspaceId)
+      .filter(task => query.teamGroupId === undefined || task.teamGroupId === query.teamGroupId)
+      .filter(task => query.agentSessionId === undefined || task.agentSessionId === query.agentSessionId)
       .filter(task => query.status === undefined || task.status === query.status)
       .sort((left, right) => right.createdAt - left.createdAt || right.seq - left.seq)
       .slice(query.offset, query.offset + query.limit)

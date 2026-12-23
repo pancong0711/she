@@ -62,7 +62,7 @@ describe('SQLite store', () => {
       workspaceWriteIntent: 'personal-shared-folder',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(34)
+    expect(first.schemaVersion()).toBe(35)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -80,7 +80,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(34)
+    expect(second.schemaVersion()).toBe(35)
     second.close()
   })
 
@@ -234,7 +234,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(34)
+    expect(store.schemaVersion()).toBe(35)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -960,6 +960,56 @@ describe('SQLite store', () => {
     second.close()
   })
 
+  it('queries tasks by agentSessionId and Workspace/Team/session filters across reopen', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    await first.topics.save({
+      id: 'topic-filter', conversationKey: 'filter', displayNo: '1', title: 'Filter',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: 1_000, updatedAt: 1_000, lastActiveAt: 1_000,
+    })
+    for (const [id, name] of [['ws-a', 'Workspace A'], ['ws-b', 'Workspace B']] as const) {
+      await first.workspaces.save({
+        id, name, ownerPrincipalId: 'owner', status: 'active', createdAt: 1_000, updatedAt: 1_000,
+      })
+    }
+    const baseTask = {
+      topicId: 'topic-filter', status: 'succeeded' as const, priority: 'interactive' as const,
+      risk: 'workspace-write' as const, requestHash: 'f'.repeat(64), requestExcerpt: 'filtered',
+      idempotencyKey: null, attachments: [], originMessageId: null, lastReportMessageId: null,
+      sandboxName: null, reportArtifactId: null, error: null,
+      startedAt: null, finishedAt: null,
+    }
+    await first.tasks.save({
+      ...baseTask, id: 'task-filter-a', seq: 1, agentSessionId: 'session-a',
+      workspaceId: 'ws-a', teamGroupId: 'team-a', createdAt: 1_000, updatedAt: 1_000,
+    })
+    await first.tasks.save({
+      ...baseTask, id: 'task-filter-b', seq: 2, agentSessionId: 'session-a',
+      workspaceId: 'ws-a', teamGroupId: 'team-b', createdAt: 2_000, updatedAt: 2_000,
+    })
+    await first.tasks.save({
+      ...baseTask, id: 'task-filter-c', seq: 3, agentSessionId: 'session-b',
+      workspaceId: 'ws-b', teamGroupId: 'team-a', createdAt: 3_000, updatedAt: 3_000,
+    })
+    first.close()
+
+    const second = SqliteStore.open(path)
+    expect((await second.tasks.listByAgentSession('session-a')).map(task => task.id)).toEqual([
+      'task-filter-a', 'task-filter-b',
+    ])
+    expect((await second.tasks.listPage({ workspaceId: 'ws-a', limit: 10, offset: 0 })).map(task => task.id)).toEqual([
+      'task-filter-b', 'task-filter-a',
+    ])
+    expect((await second.tasks.listPage({ teamGroupId: 'team-a', limit: 10, offset: 0 })).map(task => task.id)).toEqual([
+      'task-filter-c', 'task-filter-a',
+    ])
+    expect((await second.tasks.listPage({ agentSessionId: 'session-a', limit: 10, offset: 0 })).map(task => task.id)).toEqual([
+      'task-filter-b', 'task-filter-a',
+    ])
+    second.close()
+  })
+
   it('persists proposals, work tasks, links and task execution grants across reopen', async () => {
     const path = await databasePath()
     const first = SqliteStore.open(path)
@@ -1253,7 +1303,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(34)
+    expect(reopened.schemaVersion()).toBe(35)
     reopened.close()
   })
 
@@ -1273,7 +1323,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(34)
+    expect(store.schemaVersion()).toBe(35)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -1311,7 +1361,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(34)
+    expect(store.schemaVersion()).toBe(35)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1367,7 +1417,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(34)
+    expect(store.schemaVersion()).toBe(35)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

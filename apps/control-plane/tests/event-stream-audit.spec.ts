@@ -195,4 +195,57 @@ describe('event stream audit fixes', () => {
     await iterator.return?.()
   })
 
+
+  it('authorizes and filters task events by Workspace/Team/Session hard scopes without relying on Topic', async () => {
+    const store = new InMemoryEventStore()
+    const connectorToken = 'connector-hard-scope-token'
+    const scopedTaskEvent = (id: string, sequence: number, workspaceId: string, teamGroupId: string, agentSessionId: string): SheDomainEvent => ({
+      eventId: id,
+      aggregateType: 'task',
+      aggregateId: `task-${sequence}`,
+      type: 'task.user_message',
+      occurredAt: 1_700_000_000_000 + sequence,
+      payload: {
+        taskId: `task-${sequence}`,
+        topicId: 'shared-topic-label',
+        workspaceId,
+        teamGroupId,
+        agentSessionId,
+        text: `secret-${sequence}`,
+      },
+    })
+    await store.append([
+      scopedTaskEvent('evt-allowed', 1, 'ws-1', 'team-1', 'session-1'),
+      scopedTaskEvent('evt-denied', 2, 'ws-2', 'team-2', 'session-2'),
+    ])
+    const { socketPath } = await server(store, {
+      token: 'owner-token',
+      scopedTokens: [{ tokenHash: createHash('sha256').update(connectorToken).digest('hex'), connectorId: 'feishu-1' }],
+      eventScopeFor: (_auth, url) => {
+        const workspaceId = url.searchParams.get('workspaceId')
+        return {
+          redactUserMessageText: true,
+          ...(workspaceId === null ? {} : { workspaceIds: new Set([workspaceId]) }),
+        }
+      },
+      eventAuthorization: async (_auth, input) => input.workspaceId === 'ws-1'
+        && input.teamGroupId === 'team-1'
+        && input.agentSessionId === 'session-1',
+    })
+    const connector = new SheClient({ socketPath, token: connectorToken, timeoutMs: 1_000 })
+    const iterator = connector.events({ tail: 'earliest', workspaceId: 'ws-1' })[Symbol.asyncIterator]()
+    const first = await iterator.next()
+    expect(first.value).toMatchObject({
+      type: 'task',
+      event: {
+        cursor: 'evt:1',
+        workspaceId: 'ws-1',
+        teamGroupId: 'team-1',
+        agentSessionId: 'session-1',
+        text: '',
+      },
+    })
+    await iterator.return?.()
+  })
+
 })

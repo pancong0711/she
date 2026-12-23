@@ -314,6 +314,8 @@ export interface GatewayTaskEventBase {
   readonly topicId: string
   /** Additive hard project/file scope; Topic is only a tag. */
   readonly workspaceId?: string
+  /** Optional Team collaboration scope for delegated tasks. */
+  readonly teamGroupId?: string
   /** Delivery scope metadata, when the host can resolve it. */
   readonly connectorId?: string
   readonly principalId?: string
@@ -433,7 +435,9 @@ export interface GatewayApprovalEventBase {
   readonly approvalKind: ApprovalKindView
   readonly taskId?: string
   readonly topicId?: string
+  readonly workspaceId?: string
   readonly teamGroupId?: string
+  readonly agentSessionId?: string
   /** Delivery scope metadata, when the host can resolve it. */
   readonly connectorId?: string
   readonly principalId?: string

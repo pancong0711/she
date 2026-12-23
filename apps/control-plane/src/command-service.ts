@@ -229,7 +229,13 @@ export interface SheCommandServiceDeps {
   /** Persist the resolved Agent/Topic after a write command creates a task. */
   readonly rememberCommandTask?: (
     command: GatewayCommandInvocation,
-    result: { readonly taskId: string; readonly topicId: string; readonly agentId?: string },
+    result: {
+      readonly taskId: string
+      readonly topicId: string
+      readonly agentId?: string
+      readonly workspaceId?: string
+      readonly agentSessionId?: string
+    },
   ) => Promise<void>
   /** TeamGroups for the connector-bound Agent, used by /agent and /model agent listings. */
   readonly resolveTeamAgentGroups?: (command: GatewayCommandInvocation) => Promise<readonly GatewayTeamAgentGroupView[] | undefined>
@@ -1157,6 +1163,8 @@ export class SheCommandService implements ControlPlaneHandlers {
     try {
       const submitted = this.deps.submitCommand === undefined
         ? await this.deps.commands.submit({
+            ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
+            ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
             conversationKey: route.conversationKey ?? command.conversation.id,
             workspaceKey: route.workspaceKey?.trim() || command.workspaceKey?.trim() || 'default',
             request: requestText,
@@ -1165,16 +1173,31 @@ export class SheCommandService implements ControlPlaneHandlers {
               ? {}
               : { attachments: command.attachments }),
             ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
-          }).then(result => ({ taskId: result.task.id, topicId: result.topic.id, seq: result.task.seq }))
-        : await this.deps.submitCommand(command, route, requestText, auth).then(async result => ({
-            taskId: result.taskId,
-            topicId: result.topicId,
-            seq: (await this.deps.tasks.get(result.taskId))?.seq,
+          }).then(result => ({
+            taskId: result.task.id,
+            topicId: result.topic.id,
+            seq: result.task.seq,
+            ...(result.task.workspaceId === undefined ? {} : { workspaceId: result.task.workspaceId }),
+            ...(route.agentSessionId === undefined ? {} : { agentSessionId: route.agentSessionId }),
           }))
+        : await this.deps.submitCommand(command, route, requestText, auth).then(async result => {
+            const stored = await this.deps.tasks.get(result.taskId)
+            return {
+              taskId: result.taskId,
+              topicId: result.topicId,
+              seq: stored?.seq,
+              ...(stored?.workspaceId === undefined ? {} : { workspaceId: stored.workspaceId }),
+              ...(result.agentSessionId === undefined && stored?.agentSessionId === null
+                ? {}
+                : { agentSessionId: result.agentSessionId ?? stored?.agentSessionId ?? undefined }),
+            }
+          })
       await this.deps.rememberCommandTask?.(command, {
         taskId: submitted.taskId,
         topicId: submitted.topicId,
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
+        ...(submitted.workspaceId === undefined ? {} : { workspaceId: submitted.workspaceId }),
+        ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
       })
       return {
         accepted: true,

@@ -186,6 +186,28 @@ describe('@she/client', () => {
     await client.close()
   })
 
+  it('serializes Workspace/Team/Session hard-scope query filters', async () => {
+    const seen: string[] = []
+    const socketPath = await startServer((request, response) => {
+      seen.push(request.url ?? '')
+      json(response, 200, { ok: true, value: [] })
+    })
+    const client = new SheClient({ socketPath })
+    await client.tasks({ workspaceId: 'ws-1', teamGroupId: 'team-1', agentSessionId: 'session-1' })
+    await client.agentSessions({ workspaceId: 'ws-1' })
+    await client.proposals({ workspaceId: 'ws-1', teamGroupId: 'team-1' })
+    await client.workTaskResults({ workspaceId: 'ws-1', teamGroupId: 'team-1' })
+    await client.schedules({ workspaceId: 'ws-1', teamGroupId: 'team-1' })
+    expect(seen).toEqual([
+      '/v1/tasks?workspaceId=ws-1&teamGroupId=team-1&agentSessionId=session-1',
+      '/v1/sessions?workspaceId=ws-1',
+      '/v1/proposals?workspaceId=ws-1&teamGroupId=team-1',
+      '/v1/work-tasks?workspaceId=ws-1&teamGroupId=team-1',
+      '/v1/schedules?workspaceId=ws-1&teamGroupId=team-1',
+    ])
+    await client.close()
+  })
+
   it('converts structured server errors and transport failures', async () => {
     const socketPath = await startServer((_request, response) => {
       json(response, 503, {
