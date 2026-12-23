@@ -98,6 +98,7 @@ import { createTaskAttachmentMaterializer } from './task-attachment-materializer
 import { SharedWorkspaceService } from './shared-workspace-service.js'
 import { MigrationDiagnostics } from './migration-diagnostics.js'
 import { TopicMigrationDryRunService } from './topic-migration-dry-run-service.js'
+import { createWorkspaceRuntime } from './workspace-runtime.js'
 
 export { resolveControlPlaneConfig, resolveSheHome, type ControlPlaneConfig } from './config.js'
 
@@ -189,8 +190,38 @@ async function main(): Promise<void> {
   if (migratedTaskRecords > 0) {
     process.stdout.write(`she-control-plane migrated ${String(migratedTaskRecords)} legacy proposal/work-task/grant records into SQLite\n`)
   }
+  const workspaceRuntime = createWorkspaceRuntime({
+    clock,
+    ids,
+    workspaces: store.workspaces,
+    topics: store.topics,
+    sessions: store.agentSessions,
+    tasks: store.tasks,
+    schedules: store.schedules,
+    proposals: store.proposals,
+    workTasks: store.workTasks,
+    executionGrants: store.taskExecutionGrants,
+    routes: store.conversationRoutes,
+  })
+  const workspaceBackfill = await workspaceRuntime.backfill()
+  const workspaceBackfillCount = workspaceBackfill.workspacesEnsured
+    + workspaceBackfill.sessionsUpdated
+    + workspaceBackfill.tasksUpdated
+    + workspaceBackfill.schedulesUpdated
+    + workspaceBackfill.proposalsUpdated
+    + workspaceBackfill.workTasksUpdated
+    + workspaceBackfill.executionGrantsUpdated
+    + workspaceBackfill.conversationRoutesUpdated
+  if (workspaceBackfillCount > 0) {
+    process.stdout.write(`she-control-plane workspace backfill: workspaces=${String(workspaceBackfill.workspacesEnsured)} sessions=${String(workspaceBackfill.sessionsUpdated)} tasks=${String(workspaceBackfill.tasksUpdated)} schedules=${String(workspaceBackfill.schedulesUpdated)} proposals=${String(workspaceBackfill.proposalsUpdated)} workTasks=${String(workspaceBackfill.workTasksUpdated)} grants=${String(workspaceBackfill.executionGrantsUpdated)} routes=${String(workspaceBackfill.conversationRoutesUpdated)}\n`)
+  }
   const proposalRepository = store.proposals
-  const taskProposalService = new TaskProposalService({ proposals: proposalRepository, clock, ids })
+  const taskProposalService = new TaskProposalService({
+    proposals: proposalRepository,
+    clock,
+    ids,
+    resolveWorkspaceId: workspaceRuntime.resolveWorkspaceIdForTopicId,
+  })
   const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
   const approvalGrantStore = approvalStore.grantRepository()
   if ((await approvalGrantStore.listAll()).length === 0 && existsSync(config.approvalGrantsPath)) {
@@ -228,6 +259,7 @@ async function main(): Promise<void> {
     proposals: proposalRepository,
     clock,
     ids,
+    resolveWorkspaceId: workspaceRuntime.resolveWorkspaceIdForTopicId,
     onAudit: async ({ type, grant, at }) => {
       await store.events.append([{
         eventId: ids.next('event'),
@@ -560,6 +592,7 @@ async function main(): Promise<void> {
     events: store.events,
     schedules: store.schedules,
     unitOfWork: store,
+    workspaceIdForTopic: workspaceRuntime.workspaceIdForTopic,
   })
   let unfiledTopicId: string | undefined
   const ensureUnfiledTopicId = async (): Promise<string> => {
@@ -1082,6 +1115,7 @@ async function main(): Promise<void> {
     modelReadiness: agentId => agentRuntime.modelReadiness(agentId),
     maxQueuedTasksPerAgent: config.agentMaxQueuedTasks,
     diagnostics: migrationDiagnostics,
+    workspaceIdForTopic: workspaceRuntime.workspaceIdForTopic,
   })
   taskSubmissionForWorkTask = taskSubmission
 
@@ -1093,6 +1127,7 @@ async function main(): Promise<void> {
     clock,
     ids,
     events: store.events,
+    workspaceIdForTopicId: workspaceRuntime.resolveWorkspaceIdForTopicId,
   })
   const authorizeAgentModelManagement = async (connectorId: string | undefined, agentId: string): Promise<void> => {
     if (connectorId === undefined || connectorId.trim() === '') return
@@ -1983,6 +2018,7 @@ async function main(): Promise<void> {
     events: store.events,
     dispatcher: taskSubmission,
     unitOfWork: store,
+    workspaceIdForTopic: workspaceRuntime.workspaceIdForTopic,
   })
   const scheduler = config.schedulerEnabled
     ? new SchedulerLoop(scheduleService, store.schedulerLeases, clock, {
@@ -2660,6 +2696,7 @@ async function main(): Promise<void> {
           ...(route.connectorId === undefined ? {} : { connectorId: route.connectorId }),
           conversationKey: route.conversationKey,
           topicId: route.topicId,
+          ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
           activeAgentId: route.activeAgentId,
           ...(route.activeAgentSessionId === undefined ? {} : { activeAgentSessionId: route.activeAgentSessionId }),
           selectedBy: route.selectedBy,
@@ -2719,6 +2756,7 @@ async function main(): Promise<void> {
       bind: (resourceId, agentId, input) => sharedWorkspaceService.bind(resourceId, agentId, input),
       unbind: (resourceId, agentId, options) => sharedWorkspaceService.unbind(resourceId, agentId, options),
     },
+    workspaces: workspaceRuntime.routeHandlers,
     communications: {
       list: async query => {
         const rows = await communicationService.list({
