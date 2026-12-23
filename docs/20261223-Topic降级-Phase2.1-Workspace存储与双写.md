@@ -1,7 +1,7 @@
 # Topic 降级 Phase 2.1：Workspace 存储、additive workspaceId 与双写/回填
 
 > 日期：2026-12-23  
-> 状态：核心存储/服务/API/客户端/CLI 已完成；`main.ts` 组合根接线因 SharedFolder 线正在并发修改同一文件，留待对方提交后做最小接线  
+> 状态：已完成（存储/服务/API/客户端/CLI/组合根接线）  
 > 关联任务：`TP2.1`（`docs/TASKS.md` M12）  
 > 上游设计：`docs/20261223-设计-共享目录与Topic降级协同迁移.md`  
 > Phase 0 合同：`docs/20261223-Phase0-Topic降级语义冻结与兼容契约.md`
@@ -96,7 +96,7 @@ Migration v31 的 `apply` 会：
 3. 把两个 resolver 传给 TopicManagement/TaskSubmission/Schedule/Proposal/Grant 服务；
 4. 把 `workspaceRuntime.routeHandlers` 传给 `ControlPlaneServer` 的 `workspaces` 选项。
 
-> 冲突管理：`main.ts` 当前正被 SharedFolder/share2x 线并发修改。本线已将所有新增逻辑收敛到新文件 `workspace-runtime.ts`，未触碰对方正在改的 Team/SharedFolder 代码；待对方提交后再做上述 4 处最小接线。
+> 冲突管理：`main.ts` 接线通过独立 patch 只提交本线 hunk，SharedFolder 线在 `main.ts` 中的未提交改动保持原样；两边逻辑分别收敛在 `workspace-runtime.ts` 与 `agent-shared-folder-service.ts`，互不覆盖。
 
 ## 4. API / Client / CLI
 
@@ -172,6 +172,6 @@ pnpm exec vitest run packages/client/tests/client.spec.ts packages/cli/tests/cli
 
 ## 7. 后续
 
-1. 对方提交后完成 `main.ts` 最小接线与启动回填；
-2. 全量 `pnpm typecheck` / `pnpm test`；
-3. 进入 `TP2.2`：ConversationRoute 收口、`/session new` 无 Topic、preferred Session 新键。
+1. 进入 `TP2.2`：ConversationRoute 收口、`/session new` 无 Topic、preferred Session 新键；
+2. 进入 `TP3.x`：TaskQueue v2、Schedule/Proposal/Grant 范围迁移、UI/CLI/Gateway 去 Topic 强依赖；
+3. 与 SharedFolder 线在 `Workspace.root.kind='shared-folder'` 的 resourceId 上做端到端联调。
