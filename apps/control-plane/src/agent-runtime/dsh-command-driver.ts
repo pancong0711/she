@@ -43,8 +43,16 @@ export class DshCommandSandboxDriver implements SandboxAgentRuntimeDriver {
 
   private commandAdapter(context: SandboxDriverContext): DshAgentAdapter {
     const broker = context.broker
+    // DSH's internal Landlock/bwrap policy only permits the session workspace,
+    // /outbox and explicit extra roots. Pass each read-write shared mount
+    // explicitly so DSH tools can write the Agent's own shared folder while
+    // ro mounts remain enforced by Docker.
+    const writableSharedMounts = (context.sandbox.sharedMounts ?? [])
+      .filter(mount => !mount.readOnly)
+      .map(mount => mount.mountPath)
     return new DshAgentAdapter({
       exec: async (request): Promise<SandboxExecResult> => await broker.exec(context.sandbox.name, request),
+      additionalWritableRoots: ['/outbox', ...writableSharedMounts],
     })
   }
 

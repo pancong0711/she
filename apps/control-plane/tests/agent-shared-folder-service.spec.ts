@@ -15,7 +15,11 @@ import {
   personalSharedMountPath,
   personalSharedResourceId,
   personalTaskDir,
+  personalTaskDirAtMountPath,
   personalTaskRoot,
+  personalTaskRootAtMountPath,
+  resolveAgentSharedMount,
+  resolveAgentSharedMountPath,
 } from '../src/agent-shared-folder-service.js'
 import { SharedWorkspaceService, type SharedWorkspaceBroker } from '../src/shared-workspace-service.js'
 
@@ -243,6 +247,75 @@ describe('AgentSharedFolderService', () => {
     expect(personalTaskDir(agentId, 'task-1')).toBe(`${base}/tasks/task-1`)
     expect(personalTaskDir(agentId, 'task-1', 'ws-1')).toBe(`${base}/projects/ws-1/tasks/task-1`)
     expect(personalTaskDir(agentId, 'task-1', '  ')).toBe(`${base}/tasks/task-1`)
+    expect(personalTaskRootAtMountPath('/shared/shr-test-shared-01', 'ws-1'))
+      .toBe('/shared/shr-test-shared-01/projects/ws-1/tasks')
+    expect(personalTaskDirAtMountPath('/shared/shr-test-shared-01', 'task-1'))
+      .toBe('/shared/shr-test-shared-01/tasks/task-1')
+  })
+
+  it('resolves the actual mounted shared folder path instead of guessing the deterministic id', () => {
+    const agentId = 'sandbox:sbx-a:dsh'
+    const workspace = (
+      id: string,
+      bindings: SharedWorkspaceView['bindings'],
+      ownerAgentId?: string,
+    ): SharedWorkspaceView => ({
+      id,
+      name: id,
+      ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
+      mountPath: `/shared/${id}`,
+      createdAt: 1,
+      updatedAt: 1,
+      bindings,
+    })
+    const manual = workspace('shr-test-shared-01', [{
+      agentId,
+      sandboxName: 'sbx-a',
+      mode: 'rw',
+      sandboxStatus: 'running',
+    }], agentId)
+    expect(resolveAgentSharedMountPath(agentId, [manual])).toBe('/shared/shr-test-shared-01')
+
+    const ownerless = workspace('shr-ownerless', [{
+      agentId,
+      sandboxName: 'sbx-a',
+      mode: 'rw',
+      sandboxStatus: 'running',
+    }])
+    expect(resolveAgentSharedMountPath(agentId, [manual, ownerless])).toBe('/shared/shr-test-shared-01')
+    expect(resolveAgentSharedMountPath(agentId, [ownerless])).toBe('/shared/shr-ownerless')
+
+    const deterministicId = personalSharedResourceId(agentId)
+    const deterministic = workspace(deterministicId, [{
+      agentId,
+      sandboxName: 'sbx-a',
+      mode: 'rw',
+      sandboxStatus: 'running',
+    }], agentId)
+    expect(resolveAgentSharedMountPath(agentId, [manual, deterministic])).toBe(`/shared/${deterministicId}`)
+
+    // A canonical resource that is not yet mounted must not mask the folder
+    // that is actually present in the sandbox.
+    const unmountedDeterministic = workspace(deterministicId, [], agentId)
+    expect(resolveAgentSharedMountPath(agentId, [manual, unmountedDeterministic])).toBe('/shared/shr-test-shared-01')
+    expect(resolveAgentSharedMount(agentId, [manual])).toEqual({
+      resourceId: 'shr-test-shared-01',
+      mountPath: '/shared/shr-test-shared-01',
+      readOnly: false,
+      mounted: true,
+    })
+
+    const readOnlyManual = workspace('shr-readonly', [{
+      agentId,
+      sandboxName: 'sbx-a',
+      mode: 'ro',
+      sandboxStatus: 'running',
+    }], agentId)
+    expect(resolveAgentSharedMount(agentId, [readOnlyManual])).toMatchObject({
+      mountPath: '/shared/shr-readonly',
+      readOnly: true,
+      mounted: true,
+    })
   })
 
   it('rejects unsafe workspaceId or taskId path segments', () => {
@@ -299,6 +372,29 @@ describe('AgentSharedFolderService', () => {
     ])
     expect(ctx.calls.filter(call => call.startsWith('stop:'))).toEqual(['stop:sbx-a', 'stop:sbx-b'])
     expect(ctx.calls.filter(call => call.startsWith('start:'))).toEqual(['start:sbx-a', 'start:sbx-b'])
+  })
+
+  it('reuses existing personal folders on repeated Team sync without deleting or recreating them', async () => {
+    const coord = agentView('sandbox:sbx-a:dsh', 'sbx-a')
+    const worker = agentView('sandbox:sbx-b:dsh', 'sbx-b')
+    const ctx = await setup({ agents: [coord, worker] })
+
+    await ctx.service.syncTeam(ctx.teamGroupId)
+    const resourceIds = [...ctx.resources.keys()]
+    expect(resourceIds).toEqual(expect.arrayContaining([
+      personalSharedResourceId(coord.id),
+      personalSharedResourceId(worker.id),
+    ]))
+    ctx.calls.length = 0
+    ctx.recreateCalls.length = 0
+
+    const second = await ctx.service.syncTeam(ctx.teamGroupId)
+
+    expect(second.results.every(item => item.status === 'ok')).toBe(true)
+    expect(second.results.every(item => item.changed === false && item.folderCreated === false)).toBe(true)
+    expect(ctx.calls.filter(call => call.startsWith('resource-create:') || call.startsWith('resource-delete:'))).toEqual([])
+    expect(ctx.recreateCalls).toEqual([])
+    expect([...ctx.resources.keys()]).toEqual(expect.arrayContaining(resourceIds))
   })
 
   it('skips a busy member instead of interrupting active work', async () => {

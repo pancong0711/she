@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentGroup, AgentGroupMember } from '@she/core'
-import type { AgentInstanceView } from '@she/protocol'
+import type { AgentInstanceView, SharedWorkspaceView } from '@she/protocol'
 import { buildMailboxTeamPromptContext, buildTaskFileDeliveryPromptContext, buildTaskTeamPromptContext } from '../src/team-prompt-context.js'
 
 function agent(id: string, capability: 'coordinator' | 'worker' | 'degraded', legacyRole?: AgentInstanceView['agentRole']): AgentInstanceView {
@@ -27,12 +27,29 @@ function agent(id: string, capability: 'coordinator' | 'worker' | 'degraded', le
   }
 }
 
+function sharedWorkspace(
+  id: string,
+  ownerAgentId: string,
+  bindings: readonly { readonly agentId: string; readonly sandboxName: string; readonly mode: 'ro' | 'rw' }[],
+): SharedWorkspaceView {
+  return {
+    id,
+    name: id,
+    ownerAgentId,
+    mountPath: `/shared/${id}`,
+    createdAt: 1,
+    updatedAt: 1,
+    bindings: bindings.map(binding => ({ ...binding, sandboxStatus: 'running' as const })),
+  }
+}
+
 async function buildFor(
   actorId: string,
   coordinatorId: string | undefined,
   taskId: string | null = 'task-1',
   aliases?: ReadonlyMap<string, string>,
   workspaceId?: string,
+  sharedWorkspaces?: readonly SharedWorkspaceView[],
 ): Promise<string | undefined> {
   const agents = new Map([
     ['coord', agent('coord', 'coordinator', 'secretary')],
@@ -71,6 +88,7 @@ async function buildFor(
     listMembers: async () => members,
     getAgent: async agentId => agents.get(agentId),
     ...(aliases === undefined ? {} : { aliasOf: (agentId: string) => aliases.get(agentId) }),
+    ...(sharedWorkspaces === undefined ? {} : { listSharedWorkspaces: () => sharedWorkspaces }),
   })
 }
 
@@ -96,6 +114,44 @@ describe('task Team prompt context', () => {
     const workerContext = await buildFor('worker', 'coord', 'task-1', undefined, 'ws-1')
     expect(workerContext).toContain('/projects/ws-1/tasks/task-1/result.md')
     expect(workerContext).toContain('<workerSharedId>/projects/ws-1/tasks/task-1/{result.md,result/}')
+  })
+
+  it('reports actual mounted shared-folder paths from broker-authoritative workspaces', async () => {
+    const sharedWorkspaces = [
+      sharedWorkspace('shr-test-shared-01', 'coord', [
+        { agentId: 'coord', sandboxName: 'sbx-coord', mode: 'rw' },
+      ]),
+      sharedWorkspace('shr-worker-folder', 'worker', [
+        { agentId: 'worker', sandboxName: 'sbx-worker', mode: 'rw' },
+        { agentId: 'coord', sandboxName: 'sbx-coord', mode: 'ro' },
+      ]),
+    ]
+    const coordinatorContext = await buildFor(
+      'coord', 'coord', 'task-1', undefined, 'ws-1', sharedWorkspaces,
+    )
+    expect(coordinatorContext).toContain('Your personal shared folder: /shared/shr-test-shared-01 (read-write)')
+    expect(coordinatorContext).toContain('/shared/shr-test-shared-01/projects/ws-1/tasks/task-1/')
+    expect(coordinatorContext).toContain('Display worker | worker | worker | enabled | shared /shared/shr-worker-folder')
+    expect(coordinatorContext).not.toContain('Your personal shared folder: /shared/agent-')
+
+    const workerContext = await buildFor(
+      'worker', 'coord', 'task-1', undefined, 'ws-1', sharedWorkspaces,
+    )
+    expect(workerContext).toContain('Your personal shared folder: /shared/shr-worker-folder (read-write)')
+    expect(workerContext).toContain('/shared/shr-worker-folder/projects/ws-1/tasks/task-1/result.md')
+    expect(workerContext).toContain('Current Coordinator: Display coord | coord | shared /shared/shr-test-shared-01')
+  })
+
+  it('does not claim read-write access when the Agent is mounted read-only', async () => {
+    const sharedWorkspaces = [
+      sharedWorkspace('shr-readonly', 'worker', [
+        { agentId: 'worker', sandboxName: 'sbx-worker', mode: 'ro' },
+      ]),
+    ]
+    const workerContext = await buildFor(
+      'worker', 'coord', 'task-1', undefined, undefined, sharedWorkspaces,
+    )
+    expect(workerContext).toContain('Your personal shared folder: /shared/shr-readonly (read-only; rebind this Agent rw before writing)')
   })
 
   it('exposes member aliases to the Coordinator but not to Workers', async () => {
@@ -179,6 +235,27 @@ describe('task file delivery prompt context', () => {
   it('omits the hint outside a task turn', () => {
     expect(buildTaskFileDeliveryPromptContext({})).toBeUndefined()
   })
+  it('uses the actual mounted personal folder path in mailbox context', async () => {
+    const agents = new Map([
+      ['coord', agent('coord', 'coordinator', 'secretary')],
+    ])
+    const group: AgentGroup = {
+      id: 'team-a', schema: 1, name: 'Team A', kind: 'team', scope: { kind: 'owner' },
+      visibility: 'private', capabilities: [], enabled: true, coordinatorAgentId: 'coord',
+      createdBy: 'owner', createdAt: 1, updatedAt: 1,
+    }
+    const context = await buildMailboxTeamPromptContext({ actorAgentId: 'coord' }, {
+      listGroupsForAgent: async () => [group],
+      listMembers: async () => [],
+      getAgent: async agentId => agents.get(agentId),
+      listSharedWorkspaces: async () => [sharedWorkspace('shr-test-shared-01', 'coord', [
+        { agentId: 'coord', sandboxName: 'sbx-coord', mode: 'rw' },
+      ])],
+    })
+    expect(context).toContain('your personal folder is /shared/shr-test-shared-01')
+    expect(context).not.toContain('your personal folder is /shared/agent-')
+  })
+
   it('builds a minimal mailbox context without member lists or file handoff instructions', async () => {
     const agents = new Map([
       ['coord', agent('coord', 'coordinator', 'secretary')],

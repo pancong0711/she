@@ -50,6 +50,13 @@ export interface AcpHarnessProfile {
      * `agentPreset` is then rejected rather than silently stored as effective.
      */
     readonly officialPresets?: readonly string[]
+    /**
+     * Expose existing SHE sandbox-adjacent mounts (`/shared`, `/outbox`,
+     * `/inbox`) as ACP `additionalDirectories` so harness tool policies do not
+     * classify them as unauthorized external paths. Docker mount modes remain
+     * authoritative: read-only mounts stay kernel-enforced read-only.
+     */
+    readonly workspaceAdditionalDirectories?: boolean
   }
   readonly models?: {
     readonly parseValue?: AcpModelValueParser

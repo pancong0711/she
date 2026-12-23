@@ -15,6 +15,7 @@ export const MCODE_ACP_PROFILE: AcpHarnessProfile = {
     maxConcurrentPrompts: 2,
   },
   session: {
+    workspaceAdditionalDirectories: true,
     resumeMethod: 'session/resume',
     closeOnDispose: true,
     closeCatalogSession: true,

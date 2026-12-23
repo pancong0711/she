@@ -100,6 +100,33 @@ describe('AcpSessionBackend shared contract', () => {
     await backend.close()
   })
 
+  it('forwards opt-in workspace additionalDirectories to session/new and resume', async () => {
+    const profile: AcpHarnessProfile = {
+      ...TEST_PROFILE,
+      session: {
+        ...TEST_PROFILE.session,
+        workspaceAdditionalDirectories: true,
+      },
+    }
+    const child = new FakeAcpProcess()
+    const backend = new AcpSessionBackend({
+      profile,
+      options: {
+        spawnImpl: fakeAcpSpawn(child),
+        additionalDirectories: ['/shared', '/outbox', '/inbox'],
+      },
+    })
+    await backend.createSession({
+      sessionKey: 'topic-shared',
+      workspace: { key: 'workspace', path: '/workspace' },
+    })
+    const created = child.received.filter(item => item.method === 'session/new').at(-1)
+    expect(created?.params).toMatchObject({
+      additionalDirectories: ['/shared', '/outbox', '/inbox'],
+    })
+    await backend.close()
+  })
+
   it('completes a Kimi partial permission update from display content', async () => {
     const child = new FakeAcpProcess({
       withPermission: true,

@@ -255,9 +255,32 @@ sandbox Agent 要给当前任务的人类用户回传文件时，不直接接触
 broker 不接受宿主目标路径，也不把文件内容塞进 Team 文本消息。
 
 DSH 的 `workspace-write` 沙箱默认只允许写 session workspace，因此 dsh worker
-镜像额外加载 `acp-outbox.cordis.patch.yml`（ACP）或追加
-`--add-dir /outbox`（headless command runtime），把 `/outbox` 加入
-`@deepseek-ai/dsh-sandbox-policy` 的 `additionalWritableRoots`。
+镜像额外加载 `acp-outbox.cordis.patch.yml`（ACP），把 `/outbox` 与 `/shared`
+加入 `@deepseek-ai/dsh-sandbox-policy` 的 `additionalWritableRoots`；
+headless command runtime 则通过 `--add-dir` 追加 `/outbox` 及该 sandbox 实际
+rw 挂载的 `/shared/<id>` 路径。`/shared` 的 DSH 放行不绕过 Docker 挂载权限：
+ro 共享目录在容器层仍不可写，只有本人 rw 共享目录可写。
+
+### 6.3 Sandbox-Agent 内部权限约定
+
+容器仍是最终安全边界：rootfs 只读、无 capabilities、`no-new-privileges`，
+可写范围由 Docker 挂载决定（`/workspace`、`/outbox`、`/home/agent`、`/cache`、
+`/tmp` 及 broker binding 为 `rw` 的 `/shared/<id>`）。Agent harness 自身的
+工具权限/文件沙箱必须与该挂载约定对齐，但不得放宽 Docker ro 挂载：
+
+- **DSH**：内部 Landlock/bwrap `workspace-write` 策略通过 ACP overlay 放行
+  `/outbox` 与 `/shared`；headless command 通过 `--add-dir` 仅放行实际 rw 挂载路径。
+- **OpenCode**：`external_directory` 默认 deny，但显式允许 `/shared`、`/outbox`、
+  `/inbox` 下的文件工具访问；其他容器外路径继续拒绝。
+- **Claude Code / Codex / Kimi / Qwen / MCode（ACP）**：创建/恢复 Session 时，
+  把 sandbox 内实际存在的 `/shared`、`/outbox`、`/inbox` 作为 ACP
+  `additionalDirectories` 下发，避免被 harness 视为外部目录；编辑/命令仍需
+  经过各自 permission mode 与 SHE 审批路由。
+- **Codex**：额外使用内置 Auto review（Guardian）与 `review_model = 首个 allowedModel`；
+  其他 harness 的等价 LLM reviewer 能力不同，不能假设同样默认启用。
+
+任何 Agent 型 runtime 都不应要求控制面通过关闭 Docker 只读挂载或把宿主目录
+直接暴露给模型来“解决权限问题”。
 
 ## 7. Client
 

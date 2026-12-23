@@ -40,6 +40,71 @@ export function personalSharedMountPath(agentId: string): string {
   return `/shared/${personalSharedResourceId(agentId)}`
 }
 
+export interface ResolvedAgentSharedMount {
+  readonly resourceId: string
+  readonly mountPath: string
+  readonly readOnly: boolean
+  /** False when the canonical personal resource exists but is not yet bound. */
+  readonly mounted: boolean
+}
+
+/**
+ * Resolve the shared folder an Agent is actually using, including its mount
+ * mode. The deterministic `agent-<hash>-shared` resource remains the canonical
+ * personal folder, but shared resources may also be created manually through
+ * the PWA/API with generated ids (for example `shr-...`). Team prompts must
+ * point at the real container mount rather than a guessed path when an Agent
+ * has an owner-bound or read-write mounted shared folder.
+ */
+export function resolveAgentSharedMount(
+  agentId: string,
+  workspaces: readonly SharedWorkspaceView[],
+): ResolvedAgentSharedMount | undefined {
+  const normalized = agentId.trim()
+  if (normalized === '') return undefined
+  const personalId = personalSharedResourceId(normalized)
+  const personal = workspaces.find(workspace => workspace.id === personalId)
+  const bindingFor = (workspace: SharedWorkspaceView) =>
+    workspace.bindings.find(binding => binding.agentId === normalized)
+  const mounted = workspaces.filter(workspace => bindingFor(workspace) !== undefined)
+  const resolveMounted = (workspace: SharedWorkspaceView): ResolvedAgentSharedMount => ({
+    resourceId: workspace.id,
+    mountPath: workspace.mountPath,
+    readOnly: bindingFor(workspace)?.mode !== 'rw',
+    mounted: true,
+  })
+
+  const mountedPersonal = personal === undefined ? undefined : mounted.find(workspace => workspace.id === personal.id)
+  if (mountedPersonal !== undefined) return resolveMounted(mountedPersonal)
+
+  const mountedOwnedRw = mounted.find(workspace =>
+    workspace.ownerAgentId === normalized && bindingFor(workspace)?.mode === 'rw')
+  if (mountedOwnedRw !== undefined) return resolveMounted(mountedOwnedRw)
+  const mountedRw = mounted.find(workspace => bindingFor(workspace)?.mode === 'rw')
+  if (mountedRw !== undefined) return resolveMounted(mountedRw)
+  const mountedOwned = mounted.find(workspace => workspace.ownerAgentId === normalized)
+  if (mountedOwned !== undefined) return resolveMounted(mountedOwned)
+  // Projection fallback: a canonical personal resource may exist while its
+  // sandbox binding is pending reconciliation.
+  if (personal !== undefined) {
+    return {
+      resourceId: personal.id,
+      mountPath: personal.mountPath,
+      readOnly: false,
+      mounted: false,
+    }
+  }
+  return undefined
+}
+
+/** Resolve only the shared folder mount path an Agent is actually using. */
+export function resolveAgentSharedMountPath(
+  agentId: string,
+  workspaces: readonly SharedWorkspaceView[],
+): string | undefined {
+  return resolveAgentSharedMount(agentId, workspaces)?.mountPath
+}
+
 function pathSegment(value: string, field: string): string {
   const normalized = value.trim()
   if (normalized === '' || normalized === '.' || normalized === '..' || /[/\\\0]/.test(normalized)) {
@@ -48,24 +113,46 @@ function pathSegment(value: string, field: string): string {
   return normalized
 }
 
+function sharedMountBasePath(mountPath: string): string {
+  const normalized = mountPath.trim().replace(/\/+$/, '')
+  if (normalized === '' || !normalized.startsWith('/')) {
+    throw new TopicManagementError('invalid_request', 'shared mount path must be an absolute path')
+  }
+  return normalized
+}
+
 /**
- * Directory holding task subdirectories inside one Agent's personal shared
- * folder. Workspace-scoped tasks use a stable project namespace:
+ * Directory holding task subdirectories inside one shared folder mount.
+ * Workspace-scoped tasks use a stable project namespace:
  *
  *   /shared/<agentSharedId>/projects/<workspaceId>/tasks/
  *
  * Legacy tasks without a Workspace keep `/shared/<agentSharedId>/tasks/`.
  */
-export function personalTaskRoot(agentId: string, workspaceId?: string): string {
-  const base = personalSharedMountPath(agentId)
+export function personalTaskRootAtMountPath(mountPath: string, workspaceId?: string): string {
+  const base = sharedMountBasePath(mountPath)
   const normalizedWorkspaceId = workspaceId?.trim()
   if (normalizedWorkspaceId === undefined || normalizedWorkspaceId === '') return `${base}/tasks`
   return `${base}/projects/${pathSegment(normalizedWorkspaceId, 'workspaceId')}/tasks`
 }
 
+/** Conventional task directory inside one Agent's deterministic shared folder. */
+export function personalTaskRoot(agentId: string, workspaceId?: string): string {
+  return personalTaskRootAtMountPath(personalSharedMountPath(agentId), workspaceId)
+}
+
+/** Conventional task directory inside an already-resolved shared folder mount. */
+export function personalTaskDirAtMountPath(
+  mountPath: string,
+  taskId: string,
+  workspaceId?: string,
+): string {
+  return `${personalTaskRootAtMountPath(mountPath, workspaceId)}/${pathSegment(taskId, 'taskId')}`
+}
+
 /** Conventional task directory inside one Agent's personal shared folder. */
 export function personalTaskDir(agentId: string, taskId: string, workspaceId?: string): string {
-  return `${personalTaskRoot(agentId, workspaceId)}/${pathSegment(taskId, 'taskId')}`
+  return personalTaskDirAtMountPath(personalSharedMountPath(agentId), taskId, workspaceId)
 }
 
 export interface AgentSharedFolderResult {

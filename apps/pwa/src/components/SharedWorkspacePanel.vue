@@ -35,7 +35,7 @@ const newName = ref('')
 const newOwnerAgentId = ref('')
 const newTtlHours = ref('')
 
-const bindAgent = ref<Record<string, string>>({})
+const bindAgents = ref<Record<string, readonly string[]>>({})
 const bindMode = ref<Record<string, SharedWorkspaceMountMode>>({})
 const rebind = ref<Record<string, boolean>>({})
 const uploadPath = ref<Record<string, string>>({})
@@ -155,10 +155,9 @@ function expiryText(workspace: SharedWorkspaceView): string {
   return `到期 ${new Date(workspace.expiresAt).toLocaleString()}`
 }
 
-function selectedAgent(workspace: SharedWorkspaceView): string {
-  const current = bindAgent.value[workspace.id] ?? ''
-  if (current !== '' && availableAgents(workspace).some(agent => agent.id === current)) return current
-  return availableAgents(workspace)[0]?.id ?? ''
+function selectedAgents(workspace: SharedWorkspaceView): readonly string[] {
+  const available = new Set(availableAgents(workspace).map(agent => agent.id))
+  return (bindAgents.value[workspace.id] ?? []).filter(agentId => available.has(agentId))
 }
 
 function selectedMode(workspace: SharedWorkspaceView): SharedWorkspaceMountMode {
@@ -169,16 +168,31 @@ function shouldRebind(workspace: SharedWorkspaceView): boolean {
   return rebind.value[workspace.id] ?? true
 }
 
-function setAgent(workspaceId: string, event: Event): void {
-  const value = (event.target as HTMLSelectElement).value
-  bindAgent.value = { ...bindAgent.value, [workspaceId]: value }
+function toggleAgent(workspaceId: string, agentId: string, event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked
+  const current = bindAgents.value[workspaceId] ?? []
+  if (checked && (bindMode.value[workspaceId] ?? 'ro') === 'rw') {
+    // The broker allows at most one read-write mount per shared resource.
+    bindAgents.value = { ...bindAgents.value, [workspaceId]: [agentId] }
+    return
+  }
+  const next = checked
+    ? [...new Set([...current, agentId])]
+    : current.filter(item => item !== agentId)
+  bindAgents.value = { ...bindAgents.value, [workspaceId]: next }
 }
 
 function setMode(workspaceId: string, event: Event): void {
-  bindMode.value = {
-    ...bindMode.value,
-    [workspaceId]: (event.target as HTMLSelectElement).value === 'rw' ? 'rw' : 'ro',
+  const mode: SharedWorkspaceMountMode = (event.target as HTMLSelectElement).value === 'rw' ? 'rw' : 'ro'
+  bindMode.value = { ...bindMode.value, [workspaceId]: mode }
+  if (mode === 'rw') {
+    const current = bindAgents.value[workspaceId] ?? []
+    bindAgents.value = { ...bindAgents.value, [workspaceId]: current.slice(0, 1) }
   }
+}
+
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause)
 }
 
 function setRebind(workspaceId: string, event: Event): void {
@@ -199,53 +213,75 @@ function chooseFile(workspaceId: string, event: Event): void {
 
 async function bind(workspace: SharedWorkspaceView): Promise<void> {
   if (busy.value !== '') return
-  const agentId = selectedAgent(workspace)
-  if (agentId === '') {
+  const agentIds = selectedAgents(workspace)
+  if (agentIds.length === 0) {
     error.value = '没有可绑定的 sandbox Agent。'
+    return
+  }
+  const mode = selectedMode(workspace)
+  if (mode === 'rw' && agentIds.length > 1) {
+    error.value = 'rw 同一共享区最多只能绑定 1 个 Agent；如需给多个 Agent 授权请选择 ro。'
     return
   }
   busy.value = workspace.id
   error.value = ''
   message.value = ''
-  try {
-    const mode = selectedMode(workspace)
-    const updated = await bindSharedWorkspace(workspace.id, agentId, {
-      mode,
-      rebind: shouldRebind(workspace),
-    })
-    message.value = `已将 ${workspace.id} 以 ${mode} 绑定给 ${agentName(agentId)}。`
-    workspaces.value = workspaces.value.map(item => item.id === updated.id ? updated : item)
-    bindAgent.value = { ...bindAgent.value, [workspace.id]: '' }
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    busy.value = ''
+  const failed: string[] = []
+  let succeeded = 0
+  for (const agentId of agentIds) {
+    try {
+      await bindSharedWorkspace(workspace.id, agentId, {
+        mode,
+        rebind: shouldRebind(workspace),
+      })
+      succeeded += 1
+    } catch (cause) {
+      failed.push(`${agentName(agentId)}：${errorText(cause)}`)
+    }
   }
+  bindAgents.value = { ...bindAgents.value, [workspace.id]: [] }
+  if (succeeded > 0) await refresh()
+  if (succeeded > 0) {
+    message.value = `已将 ${workspace.id} 以 ${mode} 绑定给 ${String(succeeded)} 个 Agent。`
+  }
+  if (failed.length > 0) {
+    error.value = `部分 Agent 绑定失败：${failed.join('；')}`
+  }
+  busy.value = ''
 }
 
 async function sharePersonal(workspace: SharedWorkspaceView): Promise<void> {
   if (busy.value !== '' || !isPersonalFolder(workspace)) return
-  const agentId = selectedAgent(workspace)
-  if (agentId === '') {
+  const agentIds = selectedAgents(workspace)
+  if (agentIds.length === 0) {
     error.value = '没有可共享的 sandbox Agent。'
     return
   }
   busy.value = workspace.id
   error.value = ''
   message.value = ''
-  try {
-    const updated = await sharePersonalSharedWorkspace(workspace.id, {
-      targetAgentId: agentId,
-      rebind: shouldRebind(workspace),
-    })
-    workspaces.value = workspaces.value.map(item => item.id === updated.id ? updated : item)
-    bindAgent.value = { ...bindAgent.value, [workspace.id]: '' }
-    message.value = `已将 ${workspace.id} 以只读方式共享给 ${agentName(agentId)}（share2x）。`
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    busy.value = ''
+  const failed: string[] = []
+  let succeeded = 0
+  for (const agentId of agentIds) {
+    try {
+      await sharePersonalSharedWorkspace(workspace.id, {
+        targetAgentId: agentId,
+        rebind: shouldRebind(workspace),
+      })
+      succeeded += 1
+    } catch (cause) {
+      failed.push(`${agentName(agentId)}：${errorText(cause)}`)
+    }
   }
+  bindAgents.value = { ...bindAgents.value, [workspace.id]: [] }
+  if (succeeded > 0) await refresh()
+  if (succeeded > 0) {
+    message.value = `已将 ${workspace.id} 以只读方式共享给 ${String(succeeded)} 个 Agent（share2x）。`
+  }
+  if (failed.length > 0) {
+    error.value = `部分 Agent 共享失败：${failed.join('；')}`
+  }
+  busy.value = ''
 }
 
 async function unbind(workspace: SharedWorkspaceView, binding: SharedWorkspaceBindingView): Promise<void> {
@@ -344,11 +380,12 @@ onMounted(refresh)
   </div>
 
   <div class="card">
-    <h2>Team shared-folder 自动同步</h2>
+    <h2>一键准备 / 同步 Team 个人共享区</h2>
     <p class="muted small-note">
-      成员新增/移除会自动展开 per-Agent shared folder 挂载；忙碌 sandbox 会跳过并写
-      <code>agent_group.shared_folders_pending_rebind</code> 审计。可在这里显式重试。
-      每 sandbox 最多 16 个 shared mount，超限 fail-closed。
+      为 Team 内每个已启用 Agent 创建或复用唯一的 personal shared folder：本人 <strong>rw</strong>，
+      Team 其他成员（含当前 Coordinator）<strong>ro</strong>。重复执行只补缺失挂载，不删除、不重建已有目录和文件；
+      更换 Coordinator 后无需重建共享区，若成员变化再点一次同步即可。
+      忙碌 sandbox 会跳过并写 <code>agent_group.shared_folders_pending_rebind</code> 审计；每 sandbox 最多 16 个 shared mount，超限 fail-closed。
     </p>
     <div class="shared-controls">
       <label>
@@ -363,7 +400,7 @@ onMounted(refresh)
         允许对空闲运行中 sandbox stop/recreate/start
       </label>
       <button class="primary" :disabled="syncBusy || busy !== '' || teamSyncId === ''" @click="runTeamSync">
-        {{ syncBusy ? '同步中…' : '同步 Team 挂载' }}
+        {{ syncBusy ? '处理中…' : '一键准备 / 同步个人共享区' }}
       </button>
     </div>
     <p v-if="syncError" class="error-text">{{ syncError }}</p>
@@ -435,24 +472,28 @@ onMounted(refresh)
         </div>
 
         <div class="shared-controls">
-          <label>
-            {{ isPersonalFolder(workspace) ? '共享给 Agent（share2x · 只读）' : '绑定 Agent' }}
-            <select
-              :value="selectedAgent(workspace)"
-              :disabled="availableAgents(workspace).length === 0 || busy === workspace.id"
-              @change="setAgent(workspace.id, $event)"
-            >
-              <option v-if="availableAgents(workspace).length === 0" value="">无可用 sandbox Agent</option>
-              <option v-for="agent in availableAgents(workspace)" :key="agent.id" :value="agent.id">
-                {{ agent.displayName }} · {{ agent.id }}
-              </option>
-            </select>
-          </label>
+          <div class="agent-picker-field">
+            <span class="field-label">
+              {{ isPersonalFolder(workspace) ? '共享给 Agent（share2x · 只读，可多选）' : '绑定 Agent（可多选；rw 仅 1 个）' }}
+            </span>
+            <p v-if="availableAgents(workspace).length === 0" class="muted small-note">无可用 sandbox Agent</p>
+            <div v-else class="agent-picker">
+              <label v-for="agent in availableAgents(workspace)" :key="agent.id" class="agent-option">
+                <input
+                  type="checkbox"
+                  :checked="selectedAgents(workspace).includes(agent.id)"
+                  :disabled="busy === workspace.id"
+                  @change="toggleAgent(workspace.id, agent.id, $event)"
+                />
+                <span>{{ agent.displayName }} · {{ agent.id }}</span>
+              </label>
+            </div>
+          </div>
           <label v-if="!isPersonalFolder(workspace)">
             权限
             <select :value="selectedMode(workspace)" :disabled="busy === workspace.id" @change="setMode(workspace.id, $event)">
-              <option value="ro">ro（只读）</option>
-              <option value="rw">rw（读写，仅 owner）</option>
+              <option value="ro">ro（只读，可多选）</option>
+              <option value="rw">rw（读写，仅 owner，单个）</option>
             </select>
           </label>
           <label class="inline-check">
@@ -461,10 +502,16 @@ onMounted(refresh)
           </label>
           <button
             class="primary"
-            :disabled="busy === workspace.id || availableAgents(workspace).length === 0"
+            :disabled="busy === workspace.id || selectedAgents(workspace).length === 0"
             @click="isPersonalFolder(workspace) ? sharePersonal(workspace) : bind(workspace)"
           >
-            {{ busy === workspace.id ? '处理中…' : isPersonalFolder(workspace) ? '共享（只读）' : '绑定' }}
+            {{
+              busy === workspace.id
+                ? '处理中…'
+                : isPersonalFolder(workspace)
+                  ? `共享（只读${selectedAgents(workspace).length > 0 ? ` · ${String(selectedAgents(workspace).length)}` : ''}）`
+                  : `绑定${selectedAgents(workspace).length > 0 ? ` · ${String(selectedAgents(workspace).length)}` : ''}`
+            }}
           </button>
         </div>
         <p v-if="isPersonalFolder(workspace)" class="muted small-note">
@@ -516,6 +563,11 @@ onMounted(refresh)
 .binding-row > span:first-child { min-width: 0; flex: 1 1 220px; display: grid; gap: 2px; }
 .binding-row small { color: #64748b; overflow-wrap: anywhere; }
 .shared-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; align-items: end; padding-top: 10px; border-top: 1px dashed #1e293b; }
+.agent-picker-field { display: grid; gap: 6px; grid-column: 1 / -1; min-width: 0; }
+.field-label { font-size: 13px; color: #cbd5e1; }
+.agent-picker { display: flex; flex-wrap: wrap; gap: 8px; max-height: 128px; overflow: auto; padding: 8px; border: 1px solid #1e293b; border-radius: 10px; background: #02061788; }
+.agent-option { display: inline-flex !important; align-items: center; gap: 6px; min-width: 0; padding: 4px 8px; border: 1px solid #1e293b; border-radius: 999px; font-size: 12px; color: #cbd5e1; cursor: pointer; }
+.agent-option span { overflow-wrap: anywhere; }
 .upload-controls { border-top-color: #334155; }
 .inline-check { display: flex !important; align-items: center; gap: 8px; font-size: 12px; color: #94a3b8; }
 .inline-check input { width: auto; }

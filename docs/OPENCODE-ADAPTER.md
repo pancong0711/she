@@ -88,7 +88,8 @@ session outcome + active map + messages
 
 `SHE_OPENCODE_PERMISSION_RULES` 是 OpenCode session 级规则，包含：
 
-- 拒绝 `external_directory`；
+- 拒绝 `external_directory`，但显式放行 sandbox 内的 `/shared`、`/outbox`、
+  `/inbox`（实际写权限仍由 Docker ro/rw 挂载决定）；
 - 拒绝 `webfetch` / `websearch` / `subagent` / `task`；
 - 拒绝读取 `.env`、`.pem`、`.key`；
 - 拒绝常见危险 shell：

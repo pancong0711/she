@@ -125,7 +125,7 @@ function runtimeWorkerDockerfile(recipe, baseImage) {
     'ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin',
     `ENV NPM_CONFIG_PREFIX=/opt/she/agents/${recipe.id}/${recipe.version}`,
     'ENV NPM_CONFIG_REGISTRY=https://registry.npmmirror.com/',
-    `RUN mkdir -p /opt/she/agents/${recipe.id}/${recipe.version} ${spec.runtimeDir} /usr/local/bin /home/agent /cache/npm`,
+    `RUN mkdir -p /opt/she/agents/${recipe.id}/${recipe.version} ${spec.runtimeDir} /usr/local/bin /home/agent /cache/npm${recipe.runtime?.kind === 'dsh' ? ' /shared' : ''}`,
     'COPY she-agent-install.sh /tmp/she-agent-install.sh',
     'RUN sh /tmp/she-agent-install.sh && rm -f /tmp/she-agent-install.sh',
     `COPY ${spec.sidecarAsset} ${spec.sidecarDestination}`,

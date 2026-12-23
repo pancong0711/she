@@ -78,11 +78,11 @@ describe('acp-outbox dsh overlay', () => {
   const document = parseDocument(outboxOverlayText)
   const entries = document.contents.toJSON() as Record<string, unknown>[]
 
-  it('grants /outbox as an additional workspace-write root while preserving defaults', () => {
+  it('grants /outbox and /shared as additional workspace-write roots while preserving defaults', () => {
     expect(document.errors).toEqual([])
     const policy = entries.find(entry => entry.id === 'sandbox-policy') as Record<string, any>
     expect(policy).toBeDefined()
-    expect(policy.config.additionalWritableRoots).toEqual(['/outbox'])
+    expect(policy.config.additionalWritableRoots).toEqual(['/outbox', '/shared'])
     expect(policy.config.mode).toContain('workspace-write')
     expect(policy.config.workspaceRoot).toContain('process.cwd()')
   })

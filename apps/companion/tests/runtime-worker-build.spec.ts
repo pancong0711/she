@@ -46,6 +46,8 @@ describe('standalone runtime-worker build helper', () => {
     expect(overlay).toContain('SHE acp-minimal overlay')
     expect(outboxOverlay).toContain('additionalWritableRoots')
     expect(outboxOverlay).toContain('/outbox')
+    expect(outboxOverlay).toContain('/shared')
+    expect(dockerfile).toContain('/shared')
     expect(dockerfile).toContain('ENV SHE_DSH_MAX_CONCURRENT_PROMPTS=2')
     expect(dockerfile).not.toContain('/opt/she/dsh/dsh-sidecar.mjs')
   })
@@ -65,6 +67,7 @@ describe('standalone runtime-worker build helper', () => {
     expect(launcher).toContain('SHE_DSH_PATCH_FILES:-/opt/she/dsh-acp/acp-outbox.cordis.patch.yml')
     expect(overlay).toContain('SHE acp-minimal overlay')
     expect(outboxOverlay).toContain('/outbox')
+    expect(outboxOverlay).toContain('/shared')
   })
 
   it('uses the canonical Qwen Code 0 paths and launcher from Companion recipes', async () => {

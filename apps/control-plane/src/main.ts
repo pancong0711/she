@@ -35,7 +35,7 @@ import {
   workTaskView,
 } from '@she/control'
 import { SandboxBrokerClient } from '@she/client'
-import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type AttachmentRef, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayCommandInvocation, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
+import { isAgentCoordinatorCapable, isAgentEntryCapable, isAgentWorkerOnly, type AgentModelRef, type AgentRuntimeStatus, type AttachmentRef, type CancelTaskRequest, type CreateAgentSessionRequest, type CreateConversationBindingRequest, type CreateScheduleRequest, type CreateTopicRequest, type GatewayCommandInvocation, type GatewayWorkerHealth, type ModelProxyStatusView, type RetryTaskRequest, type ScheduleDetailView, type ScheduleRunView, type ScheduleView, type SharedWorkspaceView, type SubmitTaskRequest, type SubmitTaskResponse, type UpdateAgentRegistrationRequest, type UpdateScheduleRequest, type UpdateTopicRequest, type WorkspaceAccessView } from '@she/protocol'
 import { SqliteStore, pruneBackups } from '@she/store-sqlite'
 import { ControlPlaneServer } from './server.js'
 import { SheCommandService, type GatewayAgentModeView, type GatewayAgentSessionList, type GatewayAgentSessionView, type GatewaySystemUpdateStartResult, type GatewaySystemUpdateStatus, type GatewayTeamAgentGroupView } from './command-service.js'
@@ -195,6 +195,9 @@ async function main(): Promise<void> {
   // Wired after SharedWorkspaceService construction; validation is only used
   // by workspace routes, which are not served until startup has completed.
   let resolveSharedFolderResource: ((resourceId: string) => Promise<{ readonly mountPath?: string } | undefined>) | undefined
+  // Wired after SharedWorkspaceService construction; Team prompt context is
+  // only built after startup, so it always observes the live mount list.
+  let listSharedWorkspaceViews: (() => Promise<readonly SharedWorkspaceView[]>) | undefined
   const workspaceRuntime = createWorkspaceRuntime({
     clock,
     ids,
@@ -1435,6 +1438,7 @@ async function main(): Promise<void> {
       getAgent: agentId => agentRuntime.get(agentId),
       aliasOf: agentId => aliases.get(agentId),
       resolveCoordinator: groupId => teamLeadGrantService.coordinatorAgentId(groupId),
+      ...(listSharedWorkspaceViews === undefined ? {} : { listSharedWorkspaces: listSharedWorkspaceViews }),
     })
     const agent = await agentRuntime.get(actorAgentId)
     const fileDeliveryContext = agent?.sandboxName !== undefined
@@ -1459,6 +1463,7 @@ async function main(): Promise<void> {
       getAgent: agentId => agentRuntime.get(agentId),
       aliasOf: agentId => aliases.get(agentId),
       resolveCoordinator: groupId => teamLeadGrantService.coordinatorAgentId(groupId),
+      ...(listSharedWorkspaceViews === undefined ? {} : { listSharedWorkspaces: listSharedWorkspaceViews }),
     })
   }
   const modelContextForCommand = async (command: import('@she/protocol').GatewayCommandInvocation) => {
@@ -2215,6 +2220,7 @@ async function main(): Promise<void> {
     hasActiveAgentWork,
     sandboxLock: sandboxLifecycleLock,
   })
+  listSharedWorkspaceViews = () => sharedWorkspaceService.list()
   resolveSharedFolderResource = async resourceId => {
     const shared = await sharedWorkspaceService.get(resourceId)
     return shared === undefined ? undefined : { mountPath: shared.mountPath }

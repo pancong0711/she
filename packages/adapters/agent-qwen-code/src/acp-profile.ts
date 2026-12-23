@@ -57,6 +57,7 @@ export const QWEN_CODE0_ACP_PROFILE: AcpHarnessProfile = {
     maxConcurrentPrompts: 2,
   },
   session: {
+    workspaceAdditionalDirectories: true,
     resumeMethod: 'session/load',
     // A real `qwen --acp` 0.29.5 stdio ACP probe returns -32601 for
     // session/close (the qwen serve HTTP dispatcher has a different method

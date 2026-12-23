@@ -30,6 +30,7 @@ export const CLAUDE_CODE_ACP_PROFILE: AcpHarnessProfile = {
     maxConcurrentPrompts: 2,
   },
   session: {
+    workspaceAdditionalDirectories: true,
     resumeMethod: 'session/resume',
     // The pinned adapter implements session/close and session/set_config_option.
     closeOnDispose: true,

@@ -32,9 +32,10 @@ export interface DshAgentAdapterOptions {
   readonly maxPromptBytes?: number
   /**
    * Additional absolute directories dsh may write under `workspace-write`.
-   * SHE sandboxes mount the writable handoff directory at `/outbox`; without
-   * an explicit `--add-dir` grant dsh's Landlock/bwrap file sandbox fences
-   * writes to the session workspace and rejects `/outbox` with EACCES.
+   * SHE sandboxes mount the writable handoff directory at `/outbox` and
+   * broker-managed shared folders under `/shared`; without an explicit grant
+   * dsh's Landlock/bwrap file sandbox fences writes to the session workspace
+   * and rejects those bind mounts with EACCES even when Docker mounts them rw.
    */
   readonly additionalWritableRoots?: readonly string[]
 }

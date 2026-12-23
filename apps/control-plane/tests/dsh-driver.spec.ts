@@ -83,6 +83,47 @@ describe('dsh sandbox command driver diagnostics', () => {
   })
 })
 
+describe('dsh sandbox command driver shared folders', () => {
+  it('passes read-write shared mount paths to dsh while keeping ro mounts out of the writable roots', async () => {
+    const requests: SandboxExecRequest[] = []
+    const broker = {
+      exec: async (_name: string, request: SandboxExecRequest) => {
+        requests.push(request)
+        if (request.command.some(value => value.includes('cat >'))) return execResult()
+        if (request.command[2] === 'rm -f "$1"') return execResult()
+        return execResult({ stdout: 'ok' })
+      },
+    } as unknown as SandboxBrokerClient
+    const sandbox = {
+      name: 'sbx-dsh-shared',
+      role: 'worker',
+      agentId: 'dsh',
+      status: 'running',
+      networkMode: 'none',
+      agentRuntime: { kind: 'dsh', mode: 'command', state: 'running' },
+      sharedMounts: [
+        { resourceId: 'own', mountPath: '/shared/own-rw', readOnly: false },
+        { resourceId: 'peer', mountPath: '/shared/peer-ro', readOnly: true },
+      ],
+    } as SandboxView
+    const adapter = await new DshCommandSandboxDriver().createAdapter({ sandbox, broker })
+    const session = await adapter.createSession({
+      adapterId: 'dsh',
+      sessionKey: 'shared-test',
+      workspace: { key: 'workspace', path: '/workspace' },
+    })
+    for await (const _event of adapter.prompt({ promptId: 'p1', sessionId: session.sessionId, text: 'write file' })) {
+      // drain
+    }
+    const headless = requests.find(request => request.command.some(value => value.includes('--profile headless')))
+    expect(headless?.command).toEqual(expect.arrayContaining([
+      '--add-dir', '/outbox',
+      '--add-dir', '/shared/own-rw',
+    ]))
+    expect(headless?.command).not.toContain('/shared/peer-ro')
+  })
+})
+
 describe('dsh ACP sidecar driver diagnostics', () => {
   it('advertises whether the sidecar supports per-session standard/minimal presets', async () => {
     let includePresetCapability = true

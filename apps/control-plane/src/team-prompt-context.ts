@@ -1,8 +1,13 @@
 /** Minimal, role-scoped Team context injected into task prompts. */
 
 import type { AgentGroup, AgentGroupMember } from '@she/core'
-import { isAgentCoordinatorCapable, type AgentInstanceView } from '@she/protocol'
-import { personalSharedMountPath, personalTaskDir, personalTaskRoot } from './agent-shared-folder-service.js'
+import { isAgentCoordinatorCapable, type AgentInstanceView, type SharedWorkspaceView } from '@she/protocol'
+import {
+  personalSharedMountPath,
+  personalTaskDirAtMountPath,
+  personalTaskRootAtMountPath,
+  resolveAgentSharedMount,
+} from './agent-shared-folder-service.js'
 
 export interface TeamPromptContextDeps {
   readonly listGroupsForAgent: (agentId: string) => Promise<readonly AgentGroup[]>
@@ -12,6 +17,12 @@ export interface TeamPromptContextDeps {
   readonly aliasOf?: (agentId: string) => Promise<string | undefined> | string | undefined
   /** Optional single authority for the current Coordinator (group field fallback for tests). */
   readonly resolveCoordinator?: (groupId: string) => Promise<string | undefined> | string | undefined
+  /**
+   * Optional broker-authoritative shared workspace views. When supplied, Team
+   * context reports the actual mounted `/shared/<resourceId>` path instead of
+   * assuming the deterministic personal-folder id is what was mounted.
+   */
+  readonly listSharedWorkspaces?: () => Promise<readonly SharedWorkspaceView[]> | readonly SharedWorkspaceView[]
 }
 
 /**
@@ -22,12 +33,19 @@ export interface TeamPromptContextDeps {
  * Coordinator) receives only its own identity, the current Coordinator and the
  * current task — never other workers or model metadata.
  */
-function taskDirOf(agentId: string, taskId: string | undefined, workspaceId: string | undefined): string {
+function taskDirOf(sharedMountPath: string, taskId: string | undefined, workspaceId: string | undefined): string {
   const normalizedTaskId = taskId?.trim()
   if (normalizedTaskId !== undefined && normalizedTaskId !== '') {
-    return personalTaskDir(agentId, normalizedTaskId, workspaceId)
+    return personalTaskDirAtMountPath(sharedMountPath, normalizedTaskId, workspaceId)
   }
-  return `${personalTaskRoot(agentId, workspaceId)}/<taskId>`
+  return `${personalTaskRootAtMountPath(sharedMountPath, workspaceId)}/<taskId>`
+}
+
+async function loadSharedWorkspaceViews(
+  deps: TeamPromptContextDeps,
+): Promise<readonly SharedWorkspaceView[] | undefined> {
+  if (deps.listSharedWorkspaces === undefined) return undefined
+  return await Promise.resolve(deps.listSharedWorkspaces()).catch(() => undefined)
 }
 
 export async function buildTaskTeamPromptContext(
@@ -39,9 +57,41 @@ export async function buildTaskTeamPromptContext(
     .sort((left, right) => left.name.localeCompare(right.name))
   if (groups.length === 0) return undefined
   const actorAgent = await deps.getAgent(input.actorAgentId)
+  const workspaceViews = await loadSharedWorkspaceViews(deps)
+  interface SharedFolderRef {
+    readonly path: string
+    readonly access: string
+    readonly mounted?: boolean
+    readonly readOnly?: boolean
+  }
+  const sharedFolderOf = (agentId: string): SharedFolderRef => {
+    const resolved = workspaceViews === undefined ? undefined : resolveAgentSharedMount(agentId, workspaceViews)
+    if (resolved === undefined) {
+      return { path: personalSharedMountPath(agentId), access: '(read-write)' }
+    }
+    if (!resolved.mounted) {
+      return {
+        path: resolved.mountPath,
+        access: '(not mounted yet; run Team shared-folder sync)',
+        mounted: false,
+        readOnly: true,
+      }
+    }
+    return resolved.readOnly
+      ? {
+          path: resolved.mountPath,
+          access: '(read-only; rebind this Agent rw before writing)',
+          mounted: true,
+          readOnly: true,
+        }
+      : { path: resolved.mountPath, access: '(read-write)', mounted: true, readOnly: false }
+  }
+  const sharedPathOf = (agentId: string): string => sharedFolderOf(agentId).path
   const workspaceId = input.workspaceId?.trim()
   const normalizedWorkspaceId = workspaceId === undefined || workspaceId === '' ? undefined : workspaceId
-  const ownTaskDir = taskDirOf(input.actorAgentId, input.taskId, normalizedWorkspaceId)
+  const ownFolder = sharedFolderOf(input.actorAgentId)
+  const ownSharedPath = ownFolder.path
+  const ownTaskDir = taskDirOf(ownSharedPath, input.taskId, normalizedWorkspaceId)
   const taskTree = normalizedWorkspaceId === undefined
     ? 'tasks/<taskId>'
     : 'projects/<workspaceId>/tasks/<taskId>'
@@ -64,11 +114,10 @@ export async function buildTaskTeamPromptContext(
     const isCoordinator = coordinatorAgentId === input.actorAgentId
       && actorAgent !== undefined
       && isAgentCoordinatorCapable(actorAgent)
-    const ownSharedPath = personalSharedMountPath(input.actorAgentId)
     const memberships = await deps.listMembers(group.id)
     if (isCoordinator) {
       lines.push('- You are the current Team Coordinator.')
-      lines.push(`- Your personal shared folder: ${ownSharedPath} (read-write). Other members' shared folders are mounted read-only. Put task briefs, inputs and notes under ${ownTaskDir}/ and read Worker results directly from each Worker's folder at the same relative path.`)
+      lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. Other members' shared folders are mounted read-only. Put task briefs, inputs and notes under ${ownTaskDir}/ and read Worker results directly from each Worker's folder at the same relative path.`)
       if (memberships.length === 0) {
         lines.push('- no members')
       } else {
@@ -79,18 +128,23 @@ export async function buildTaskTeamPromptContext(
             ? 'coordinator'
             : 'worker'
           const alias = deps.aliasOf === undefined ? undefined : await deps.aliasOf(membership.agentId)
-          const sharedPath = personalSharedMountPath(membership.agentId)
-          lines.push(`  - ${agent?.displayName ?? membership.agentId} | ${membership.agentId}${alias === undefined || alias === '' ? '' : ` | alias ${alias}`} | ${role} | ${membership.enabled && agent?.enabled === true ? 'enabled' : 'disabled'} | shared ${sharedPath}`)
+          const memberFolder = sharedFolderOf(membership.agentId)
+          const modeNote = memberFolder.mounted === false
+            ? ' (not mounted)'
+            : memberFolder.readOnly === true
+              ? ' (ro; cannot self-write)'
+              : ''
+          lines.push(`  - ${agent?.displayName ?? membership.agentId} | ${membership.agentId}${alias === undefined || alias === '' ? '' : ` | alias ${alias}`} | ${role} | ${membership.enabled && agent?.enabled === true ? 'enabled' : 'disabled'} | shared ${memberFolder.path}${modeNote}`)
         }
       }
     } else {
       lines.push(`- You are: ${actorAgent?.displayName ?? input.actorAgentId} | ${input.actorAgentId} | worker`)
-      lines.push(`- Your personal shared folder: ${ownSharedPath} (read-write). Other Team members' folders are mounted read-only. Write your result to ${ownTaskDir}/result.md and artifacts under ${ownTaskDir}/result/.`)
+      lines.push(`- Your personal shared folder: ${ownSharedPath} ${ownFolder.access}. Other Team members' folders are mounted read-only. Write your result to ${ownTaskDir}/result.md and artifacts under ${ownTaskDir}/result/.`)
       if (coordinatorAgentId === undefined) {
         lines.push('- Current Coordinator: none configured')
       } else {
         const coordinator = await deps.getAgent(coordinatorAgentId)
-        lines.push(`- Current Coordinator: ${coordinator?.displayName ?? coordinatorAgentId} | ${coordinatorAgentId} | shared ${personalSharedMountPath(coordinatorAgentId)}`)
+        lines.push(`- Current Coordinator: ${coordinator?.displayName ?? coordinatorAgentId} | ${coordinatorAgentId} | shared ${sharedPathOf(coordinatorAgentId)}`)
         lines.push('- To contact the current Coordinator, use team_send_message with recipient {"kind":"coordinator"} or team_escalate_to_coordinator. Do not reuse an old coordinator agent id from previous turns.')
       }
     }
@@ -141,6 +195,14 @@ export async function buildMailboxTeamPromptContext(
     .sort((left, right) => left.name.localeCompare(right.name))
   if (groups.length === 0) return undefined
   const actorAgent = await deps.getAgent(input.actorAgentId)
+  const workspaceViews = await loadSharedWorkspaceViews(deps)
+  const resolvedOwn = workspaceViews === undefined ? undefined : resolveAgentSharedMount(input.actorAgentId, workspaceViews)
+  const ownSharedPath = resolvedOwn?.mountPath ?? personalSharedMountPath(input.actorAgentId)
+  const ownAccess = resolvedOwn === undefined
+    ? '(read-write)'
+    : resolvedOwn.mounted
+      ? (resolvedOwn.readOnly ? '(read-only; rebind rw before writing)' : '(read-write)')
+      : '(not mounted yet; run Team shared-folder sync)'
   const lines = [
     '[SHE mailbox team context]',
     `Agent: ${actorAgent?.displayName ?? input.actorAgentId} | ${input.actorAgentId}`,
@@ -159,7 +221,7 @@ export async function buildMailboxTeamPromptContext(
       : `${(await deps.getAgent(coordinatorAgentId))?.displayName ?? coordinatorAgentId} | ${coordinatorAgentId}`
     lines.push(`Team: ${group.name} (${group.id}) · role ${role} · current Coordinator: ${coordinator}`)
   }
-  lines.push(`Shared-folder pointers: your personal folder is ${personalSharedMountPath(input.actorAgentId)} (read-write); other Team members' folders are read-only. Write files to the folder and use team_send_message only for short taskId/status/path pointers.`)
+  lines.push(`Shared-folder pointers: your personal folder is ${ownSharedPath} ${ownAccess}; other Team members' folders are read-only. Write files to the folder and use team_send_message only for short taskId/status/path pointers.`)
   lines.push('Use team_context only when the full member list or allowed actions are needed. team_send_message only reaches recipients with an active Team session; if a recipient is skipped, the Coordinator must activate it with team_delegate_task. Final task results are returned automatically as task.report; do not duplicate them with team_send_message. Notices with wake=false are informational.')
   lines.push('[/SHE mailbox team context]')
   return lines.join('\n')

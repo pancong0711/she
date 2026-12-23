@@ -1,6 +1,7 @@
 /** Shared ACP session state machine used by dsh, Qwen, Kimi and MCode harnesses. */
 
 import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
 import { AcpProcessTransport, type AcpSpawn } from './acp-transport.js'
 import {
   acpPermissionOptionForAnswer,
@@ -51,6 +52,19 @@ const DEFAULT_PROMPT_TIMEOUT_MS = 30 * 60_000
 const DEFAULT_CLOSE_TIMEOUT_MS = 5_000
 const DEFAULT_SENSITIVE_ENV_KEYS = ['SHE_MODEL_PROXY_API_KEY'] as const
 const MAX_TRACKED_TOOL_CALLS = 256
+const SHE_WORKSPACE_ADDITIONAL_DIRECTORIES = ['/shared', '/outbox', '/inbox'] as const
+
+function existingDirectories(candidates: readonly string[]): readonly string[] {
+  const result: string[] = []
+  for (const candidate of candidates) {
+    try {
+      if (statSync(candidate).isDirectory()) result.push(candidate)
+    } catch {
+      // Missing mount roots are expected in standalone non-Team sandboxes.
+    }
+  }
+  return result
+}
 
 /**
  * Merge an ACP `ToolCallUpdate` into the last known `ToolCall` for the same
@@ -148,6 +162,12 @@ export interface AcpRuntimeBackendOptions {
   readonly sessionStatePath?: string
   /** Optional ACP session `_meta` forwarded to session/new and session/resume. */
   readonly acpSessionMeta?: Readonly<Record<string, unknown>>
+  /**
+   * Explicit ACP `additionalDirectories` override. When omitted, harnesses
+   * that opt in via `session.workspaceAdditionalDirectories` receive existing
+   * `/shared`, `/outbox` and `/inbox` mounts automatically.
+   */
+  readonly additionalDirectories?: readonly string[]
 }
 
 export interface AcpSessionBackendConfig {
@@ -186,6 +206,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
   private readonly promptLimiter: PromptConcurrencyLimiter
   private readonly transport: AcpProcessTransport
   private readonly modelParser: AcpModelValueParser
+  private readonly additionalDirectories: readonly string[]
   private mcpServerUrl: string | undefined
   private exitDetail: string | undefined
   private modelCatalog: readonly AcpModelChoice[] | undefined
@@ -203,6 +224,16 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       : Math.max(1, Math.min(32, Math.trunc(this.options.maxConcurrentPrompts)))
     this.mcpServerUrl = this.options.mcpServerUrl
     this.modelParser = this.profile.models?.parseValue ?? parseAcpModelValue
+    this.additionalDirectories = this.options.additionalDirectories !== undefined
+      ? [...new Set(this.options.additionalDirectories.map(path => path.trim()).filter(path => path !== ''))]
+      : this.profile.session.workspaceAdditionalDirectories === true
+        ? existingDirectories(SHE_WORKSPACE_ADDITIONAL_DIRECTORIES)
+        : []
+    for (const directory of this.additionalDirectories) {
+      if (!directory.startsWith('/') || directory.includes('\0')) {
+        throw new Error('ACP additionalDirectories must be absolute paths without NUL bytes')
+      }
+    }
     this.sessionStore = new RuntimeSessionStore(this.options.sessionStatePath)
     this.promptLimiter = new PromptConcurrencyLimiter(this.maxConcurrentPrompts)
     this.transport = new AcpProcessTransport({
@@ -369,6 +400,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
     const result = await this.request('session/new', {
       cwd: this.options.defaultWorkspacePath ?? '/workspace',
       mcpServers: [],
+      ...(this.additionalDirectories.length === 0 ? {} : { additionalDirectories: [...this.additionalDirectories] }),
       ...(this.options.acpSessionMeta === undefined ? {} : { _meta: this.options.acpSessionMeta }),
     })
     const record = objectValue(result)
@@ -405,6 +437,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
       result = await this.request('session/new', {
         cwd,
         mcpServers: this.mcpServers(pendingToolToken),
+        ...(this.additionalDirectories.length === 0 ? {} : { additionalDirectories: [...this.additionalDirectories] }),
         ...(this.options.acpSessionMeta === undefined ? {} : { _meta: this.options.acpSessionMeta }),
       })
     } catch (error) {
@@ -502,6 +535,7 @@ export class AcpSessionBackend implements SessionTeamToolBackend {
         sessionId,
         cwd,
         mcpServers: this.mcpServers(pendingToolToken),
+        ...(this.additionalDirectories.length === 0 ? {} : { additionalDirectories: [...this.additionalDirectories] }),
         ...(this.options.acpSessionMeta === undefined ? {} : { _meta: this.options.acpSessionMeta }),
       })
     } catch (error) {
