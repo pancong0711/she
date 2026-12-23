@@ -137,7 +137,7 @@ export interface ConversationRoute {
   readonly connectorId?: string
   readonly conversationKey: string
   /** Optional Topic label for compatibility; Topic is not a routing/permission boundary. */
-  readonly topicId: TopicId
+  readonly topicId?: TopicId
   /** Additive project/file scope. Absent on legacy rows until backfill. */
   readonly workspaceId?: WorkspaceId
   readonly activeAgentId: string
@@ -376,8 +376,8 @@ export interface AgentSessionPreference {
 /** A durable agent session scoped to one Topic. */
 export interface AgentSession {
   readonly id: string
-  /** Legacy Topic label; additive workspaceId is the target hard scope. */
-  readonly topicId: TopicId
+  /** Optional Topic label; additive workspaceId is the target hard scope. */
+  readonly topicId?: TopicId
   readonly workspaceId?: WorkspaceId
   readonly agentId: string
   readonly adapterId: string
@@ -511,9 +511,9 @@ export type TaskWorkspaceWriteIntent = 'workspace-root' | 'personal-shared-folde
 
 export interface Task {
   readonly id: TaskId
-  /** Legacy Topic label snapshot; never used for authorization or queue correctness. */
-  readonly topicId: TopicId
-  /** Additive hard project/file scope. Absent on legacy rows until backfill. */
+  /** Optional Topic label snapshot; never used for authorization or queue correctness. */
+  readonly topicId?: TopicId
+  /** Hard project/file scope. Absent on legacy rows until backfill. */
   readonly workspaceId?: WorkspaceId
   /**
    * Explicit write scope for Workspace scheduling. Absent or `workspace-root`
@@ -648,8 +648,8 @@ export type ScheduleTrigger = ScheduleOnceTrigger | ScheduleIntervalTrigger | Sc
 /** A durable schedule that dispatches standard SHE tasks. */
 export interface Schedule {
   readonly id: ScheduleId
-  /** Legacy Topic label snapshot; filtering/display only. */
-  readonly topicId: TopicId
+  /** Optional Topic label snapshot; filtering/display only. */
+  readonly topicId?: TopicId
   /** Hard project/file scope. Legacy rows are backfilled from topicId. */
   readonly workspaceId?: WorkspaceId
   /** Optional TeamGroup collaboration scope. */

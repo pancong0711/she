@@ -107,6 +107,7 @@ async function harness(accessKind: 'owner' | 'user' = 'owner') {
   const resolveBoundRoute = async (_invocation: GatewayCommandInvocation): Promise<GatewayMessageRoute | undefined> => accessKind === 'user'
     ? {
         agentId: worker.id,
+        workspaceId: 'workspace-1',
         connectorId: 'conn-1',
         conversationKey: userConversationKey,
         routeId: 'connector:conn-1',
@@ -114,6 +115,7 @@ async function harness(accessKind: 'owner' | 'user' = 'owner') {
       }
     : {
         agentId: worker.id,
+        workspaceId: 'workspace-1',
         connectorId: 'conn-owner',
         conversationKey: 'chat-no-topic',
         routeId: 'connector:conn-owner',
@@ -143,23 +145,23 @@ async function harness(accessKind: 'owner' | 'user' = 'owner') {
 }
 
 describe('GatewaySessionCommandService without a Topic', () => {
-  it('creates, lists, uses and resumes sessions using the hidden unfiled Topic plus Workspace scope', async () => {
+  it('creates, lists, uses and resumes sessions using Workspace scope with no Topic label', async () => {
     const setup = await harness()
     const first = await setup.service.create(command('owner-1', 'req-create-1'))
     expect(first).toMatchObject({
-      topicId: 'topic-system-unfiled',
-      workspaceId: 'workspace-legacy-topic-system-unfiled',
+      workspaceId: 'workspace-1',
       agentId: worker.id,
       state: 'idle',
       preferred: true,
     })
+    expect(first.topicId).toBeUndefined()
     expect(await setup.routeRepo.get('conn-owner', 'chat-no-topic')).toMatchObject({
-      topicId: 'topic-system-unfiled',
-      workspaceId: 'workspace-legacy-topic-system-unfiled',
+      workspaceId: 'workspace-1',
       activeAgentId: worker.id,
       activeAgentSessionId: first.sessionId,
     })
-    expect(await setup.topics.get('topic-system-unfiled')).toMatchObject({ conversationKey: '__unfiled__' })
+    expect((await setup.routeRepo.get('conn-owner', 'chat-no-topic'))?.topicId).toBeUndefined()
+    expect(await setup.topics.get('topic-system-unfiled')).toBeUndefined()
 
     const second = await setup.service.create(command('owner-1', 'req-create-2'))
     expect(second.sessionId).not.toBe(first.sessionId)
@@ -167,11 +169,11 @@ describe('GatewaySessionCommandService without a Topic', () => {
 
     const listed = await setup.service.list(command('owner-1', 'req-list'))
     expect(listed).toMatchObject({
-      topicId: 'topic-system-unfiled',
-      workspaceId: 'workspace-legacy-topic-system-unfiled',
+      workspaceId: 'workspace-1',
       agentId: worker.id,
       preferredSessionId: second.sessionId,
     })
+    expect(listed.topicId).toBeUndefined()
     expect(listed.sessions.map(session => session.sessionId).sort()).toEqual([first.sessionId, second.sessionId].sort())
 
     const used = await setup.service.use(command('owner-1', 'req-use'), first.sessionId)
@@ -182,13 +184,10 @@ describe('GatewaySessionCommandService without a Topic', () => {
     const resumed = await setup.service.resume(command('owner-1', 'req-resume'), first.sessionId)
     expect(resumed).toMatchObject({ sessionId: first.sessionId, state: 'idle', preferred: true })
 
-    // Topic is a soft label: archiving the hidden placeholder does not block
-    // an already-created ConversationRoute from resolving its Agent.
-    const unfiled = await setup.topics.get('topic-system-unfiled')
-    await setup.topics.save({ ...unfiled!, status: 'archived', updatedAt: setup.clock.now() })
+    // Workspace scope alone keeps the route resolvable with no Topic label.
     await expect(setup.routes.resolve('conn-owner', 'chat-no-topic')).resolves.toMatchObject({
       activeAgentId: worker.id,
-      workspaceId: 'workspace-legacy-topic-system-unfiled',
+      workspaceId: 'workspace-1',
     })
   })
 
@@ -196,21 +195,21 @@ describe('GatewaySessionCommandService without a Topic', () => {
     const setup = await harness('user')
     const created = await setup.service.create(command('user-a', 'req-user-create', 'conn-1'))
     expect(created).toMatchObject({
-      topicId: 'topic-system-unfiled',
-      workspaceId: 'workspace-legacy-topic-system-unfiled',
+      workspaceId: 'workspace-1',
       agentId: worker.id,
       preferred: true,
     })
+    expect(created.topicId).toBeUndefined()
     expect(await setup.routeRepo.get('conn-1', setup.userConversationKey)).toMatchObject({
-      topicId: 'topic-system-unfiled',
-      workspaceId: 'workspace-legacy-topic-system-unfiled',
+      workspaceId: 'workspace-1',
       activeAgentId: worker.id,
       activeAgentSessionId: created.sessionId,
     })
+    expect((await setup.routeRepo.get('conn-1', setup.userConversationKey))?.topicId).toBeUndefined()
     expect(await setup.routeRepo.get('conn-1', 'chat-no-topic')).toBeUndefined()
-    expect((await setup.sessionPreferences.get(worker.id, 'workspace-legacy-topic-system-unfiled'))?.sessionId)
+    expect((await setup.sessionPreferences.get(worker.id, 'workspace-1'))?.sessionId)
       .toBe(created.sessionId)
-    expect((await setup.preferences.get('topic-system-unfiled', worker.id))?.sessionId).toBe(created.sessionId)
+    expect(await setup.preferences.listByTopic('topic-system-unfiled')).toEqual([])
 
     const listed = await setup.service.list(command('user-a', 'req-user-list', 'conn-1'))
     expect(listed.sessions).toEqual([expect.objectContaining({ sessionId: created.sessionId, preferred: true })])

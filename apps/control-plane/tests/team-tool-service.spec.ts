@@ -813,7 +813,7 @@ describe('TeamToolService', () => {
     })
   })
 
-  it('uses the reserved unfiled Topic when delegation has neither parent nor TeamGroup Topic labels', async () => {
+  it('keeps the Topic label absent when delegation has neither parent nor TeamGroup Topic labels', async () => {
     const { service, groups, tasks, sessions } = await setup()
     const group = await groups.get('team-alpha')
     const groupWithoutTopic = { ...group! }
@@ -824,9 +824,10 @@ describe('TeamToolService', () => {
       teamId: 'team-alpha',
       workerAgentId: workerA.id,
       request: 'start with no Topic label',
-    }) as { task: { taskId: string; topicId: string } }
-    expect(delegated.task.topicId).toBe('topic-system-unfiled')
-    expect((await tasks.get(delegated.task.taskId))?.topicId).toBe('topic-system-unfiled')
+    }) as { task: { taskId: string; topicId?: string } }
+    expect(delegated.task.topicId).toBeUndefined()
+    expect((await tasks.get(delegated.task.taskId))?.topicId).toBeUndefined()
+    expect((await tasks.get(delegated.task.taskId))?.teamGroupId).toBe('team-alpha')
     const workerSessions = await sessions.listByAgent(workerA.id)
     expect(workerSessions.some(session => session.metadata?.teamGroupId === 'team-alpha')).toBe(true)
   })

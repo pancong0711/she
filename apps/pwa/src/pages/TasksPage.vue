@@ -36,12 +36,17 @@ const clarificationBusy = ref(false)
 let timer: ReturnType<typeof setInterval> | undefined
 
 const activeLanes = computed(() => {
-  const groups = new Map<string, { topicId: string; laneKey: string; statuses: string[]; tasks: string[] }>()
+  const groups = new Map<string, { topicId?: string; laneKey: string; statuses: string[]; tasks: string[] }>()
   for (const task of tasks.value) {
     if (!['queued', 'dispatching', 'submitted', 'running'].includes(task.status)) continue
     const laneKey = task.laneKey ?? 'serial'
-    const key = `${task.topicId}:${laneKey}`
-    const item = groups.get(key) ?? { topicId: task.topicId, laneKey, statuses: [], tasks: [] }
+    const key = `${task.topicId ?? 'unlabeled'}:${laneKey}`
+    const item = groups.get(key) ?? {
+      ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
+      laneKey,
+      statuses: [],
+      tasks: [],
+    }
     item.statuses.push(task.status)
     item.tasks.push(task.taskId)
     groups.set(key, item)
@@ -197,9 +202,9 @@ watch(() => props.initialTaskId, taskId => {
       <div v-if="activeLanes.length > 0" class="card wide lane-summary">
         <h3>Active lanes</h3>
         <div class="lane-grid">
-          <div v-for="lane in activeLanes" :key="`${lane.topicId}:${lane.laneKey}`" class="lane-card">
+          <div v-for="lane in activeLanes" :key="`${lane.topicId ?? 'unlabeled'}:${lane.laneKey}`" class="lane-card">
             <code>{{ lane.laneKey }}</code>
-            <small>{{ lane.topicId }}</small>
+            <small>{{ lane.topicId ?? '未标注 Topic' }}</small>
             <span class="pill running">{{ lane.statuses.join(' / ') }}</span>
             <small>{{ lane.tasks.join(', ') }}</small>
           </div>

@@ -530,11 +530,11 @@ describe('Topic-free Team runtime E2E', () => {
     expect(delegatedTaskId).toBeTruthy()
     const delegatedTask = await tasks.get(delegatedTaskId!)
     expect(delegatedTask).toMatchObject({
-      topicId: 'topic-system-unfiled',
       teamGroupId: 'team-alpha',
       createdByAgentId: coordinatorAgent.id,
       createdByAgentSessionId: coordinatorSession.id,
     })
+    expect(delegatedTask?.topicId).toBeUndefined()
     const workerSession = await sessions.get(delegatedTask!.agentSessionId!)
     expect(workerSession?.metadata?.teamGroupId).toBe('team-alpha')
 
@@ -663,7 +663,6 @@ describe('Topic-free Team runtime E2E', () => {
         context: {
           teamGroupId: 'team-alpha',
           delegatedByAgentId: coordinatorAgent.id,
-          topicId: 'topic-system-unfiled',
         },
       },
     })
@@ -676,7 +675,7 @@ describe('Topic-free Team runtime E2E', () => {
     expect(messages.find(message => message.kind === 'system.notice')).toMatchObject({
       kind: 'system.notice',
       recipient: { agentId: coordinatorAgent.id, sessionId: coordinatorSession.id },
-      correlation: { taskId: delegatedTaskId, topicId: 'topic-system-unfiled' },
+      correlation: { taskId: delegatedTaskId },
     })
     expect(messages.find(message => message.kind === 'task.report')).toMatchObject({
       kind: 'task.report',

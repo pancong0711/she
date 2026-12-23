@@ -22,14 +22,15 @@ export interface ConversationRouteServiceDeps {
   readonly events?: EventStore
   /** Optional dual-write resolver for additive ConversationRoute.workspaceId. */
   readonly workspaceIdForTopicId?: (topicId: string) => Promise<string | undefined> | string | undefined
-  /** Transitional hidden Topic used when a route is created without a user Topic label. */
+  /** @deprecated Topic labels are optional; no placeholder is written. */
   readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 export interface RememberConversationRouteInput {
   readonly connectorId?: string
   readonly conversationKey: string
-  readonly topicId: string
+  /** Optional Topic label; omitted when the route is workspace/session scoped only. */
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly agentId: string
   readonly agentSessionId?: string
@@ -41,7 +42,7 @@ export function conversationRouteView(route: ConversationRoute): ConversationRou
   return {
     ...(route.connectorId === undefined || route.connectorId === '' ? {} : { connectorId: route.connectorId }),
     conversationKey: route.conversationKey,
-    topicId: route.topicId,
+    ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
     ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
     activeAgentId: route.activeAgentId,
     ...(route.activeAgentSessionId === undefined ? {} : { activeAgentSessionId: route.activeAgentSessionId }),
@@ -99,19 +100,18 @@ export class ConversationRouteService {
     if (agentId === '') throw new TopicManagementError('invalid_request', 'agentId must not be empty')
 
     const previous = await this.deps.routes.get(connectorId, key)
-    let topicId = input.topicId?.trim()
-      || previous?.topicId
-      || (await this.deps.topics.findActiveByConversation(key))?.id
-    if (topicId === undefined) {
-      // Transitional fallback while conversation_routes.topic_id remains NOT
-      // NULL. The hidden unfiled Topic is a label placeholder only.
-      topicId = await this.deps.ensureUnfiledTopicId?.()
+    // Preserve an explicit label, then the existing route label, then a legacy
+    // active conversation binding. A route may have no Topic label at all.
+    // The existing route is authoritative. Only a store without a route may
+    // fall back to a legacy conversation binding for its initial label.
+    let topicId = input.topicId?.trim() || previous?.topicId
+    if (topicId === undefined && previous === undefined) {
+      topicId = (await this.deps.topics.findActiveByConversation(key))?.id
     }
-    if (topicId === undefined) {
-      throw new TopicManagementError('not_found', `no active Topic for conversation: ${key}`)
+    if (topicId !== undefined) {
+      const topic = await this.deps.topics.get(topicId)
+      if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${topicId}`)
     }
-    const topic = await this.deps.topics.get(topicId)
-    if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${topicId}`)
 
     const agent = await this.deps.getAgent(agentId)
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)
@@ -122,10 +122,11 @@ export class ConversationRouteService {
 
     const workspaceId = input.workspaceId?.trim()
       || previous?.workspaceId
-      || await this.deps.workspaceIdForTopicId?.(topicId)
+      || (topicId === undefined ? undefined : await this.deps.workspaceIdForTopicId?.(topicId))
     const requestedSessionId = input.agentSessionId === null ? undefined : input.agentSessionId?.trim() || undefined
     const sessionId = requestedSessionId
-      ?? (previous !== undefined && previous.activeAgentId === agentId && previous.topicId === topicId
+      ?? (previous !== undefined && previous.activeAgentId === agentId
+        && previous.topicId === topicId && previous.workspaceId === workspaceId
         ? previous.activeAgentSessionId
         : undefined)
     if (sessionId !== undefined) {
@@ -137,7 +138,7 @@ export class ConversationRouteService {
         if (session.workspaceId !== workspaceId) {
           throw new TopicManagementError('conflict', `agent session belongs to another Workspace: ${sessionId}`)
         }
-      } else if (session.topicId !== topicId) {
+      } else if (topicId !== undefined && session.topicId !== undefined && session.topicId !== topicId) {
         throw new TopicManagementError('conflict', `agent session belongs to another Topic: ${sessionId}`)
       }
       if (session.agentId !== agentId) throw new TopicManagementError('conflict', `agent session belongs to ${session.agentId}, not ${agentId}`)
@@ -146,7 +147,7 @@ export class ConversationRouteService {
     return await this.remember({
       ...(connectorId === undefined || connectorId.trim() === '' ? {} : { connectorId: connectorId.trim() }),
       conversationKey: key,
-      topicId,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
       agentId,
       ...(sessionId === undefined ? {} : { agentSessionId: sessionId }),
@@ -158,10 +159,10 @@ export class ConversationRouteService {
   async remember(input: RememberConversationRouteInput): Promise<ConversationRouteView> {
     const conversationKey = input.conversationKey.trim()
     if (conversationKey === '') throw new TopicManagementError('invalid_request', 'conversationKey must not be empty')
-    const topicId = input.topicId.trim()
+    const topicId = input.topicId?.trim() || undefined
     const agentId = input.agentId.trim()
-    if (topicId === '' || agentId === '') {
-      throw new TopicManagementError('invalid_request', 'topicId and agentId must not be empty')
+    if (agentId === '') {
+      throw new TopicManagementError('invalid_request', 'agentId must not be empty')
     }
     const previous = await this.deps.routes.get(input.connectorId, conversationKey)
     const normalizedSessionId = input.agentSessionId === undefined || input.agentSessionId.trim() === ''
@@ -169,7 +170,7 @@ export class ConversationRouteService {
       : input.agentSessionId.trim()
     const workspaceId = input.workspaceId?.trim()
       || previous?.workspaceId
-      || await this.deps.workspaceIdForTopicId?.(topicId)
+      || (topicId === undefined ? undefined : await this.deps.workspaceIdForTopicId?.(topicId))
     if (
       previous !== undefined
       && previous.topicId === topicId
@@ -184,7 +185,7 @@ export class ConversationRouteService {
     const route: ConversationRoute = {
       ...(input.connectorId === undefined || input.connectorId.trim() === '' ? {} : { connectorId: input.connectorId.trim() }),
       conversationKey,
-      topicId,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
       activeAgentId: agentId,
       ...(normalizedSessionId === undefined ? {} : { activeAgentSessionId: normalizedSessionId }),
@@ -202,7 +203,7 @@ export class ConversationRouteService {
         payload: {
           ...(route.connectorId === undefined ? {} : { connectorId: route.connectorId }),
           conversationKey: route.conversationKey,
-          topicId: route.topicId,
+          ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
           ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
           ...(previous?.activeAgentId === undefined ? {} : { previousAgentId: previous.activeAgentId }),
           activeAgentId: route.activeAgentId,

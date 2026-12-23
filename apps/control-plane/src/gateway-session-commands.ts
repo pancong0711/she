@@ -62,7 +62,8 @@ export interface GatewaySessionCommandDeps {
 }
 
 interface RequiredSessionTarget extends GatewaySessionCommandTarget {
-  readonly topic: import('@she/core').Topic
+  /** Present only when the command target carries a Topic label. */
+  readonly topic?: import('@she/core').Topic
   readonly agent: AgentInstanceView
 }
 
@@ -72,7 +73,7 @@ function sessionView(
 ): GatewayAgentSessionView {
   return {
     sessionId: session.id,
-    topicId: session.topicId,
+    ...(session.topicId === undefined ? {} : { topicId: session.topicId }),
     ...(session.workspaceId === undefined ? {} : { workspaceId: session.workspaceId }),
     agentId: session.agentId,
     state: session.state,
@@ -134,12 +135,12 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
           ...(target.agent.agentPreset === undefined ? {} : { agent: target.agent.agentPreset }),
         })
       : undefined
-    const session = await this.deps.topicManagement.createSession(target.topic.id, {
+    const session = await this.deps.topicManagement.createSession(target.topic?.id, {
       agentId: target.agent.id,
       ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
       adapterId: target.agent.adapterId,
       ...(target.agent.sandboxName === undefined ? {} : { sandboxName: target.agent.sandboxName }),
-      workspaceKey: target.agent.workspaceKey ?? target.topic.workspaceKey,
+      workspaceKey: target.agent.workspaceKey ?? target.topic?.workspaceKey ?? target.workspaceId ?? 'default',
       state: 'idle',
       ...(agentPreset === undefined ? {} : { agentPreset }),
     })
@@ -188,12 +189,17 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     const routeKey = userScoped ? conversationKey : command.conversation.id
     const route = await this.deps.routes.get(connectorId, routeKey)
     const agentId = route?.activeAgentId ?? bound?.agentId?.trim()
-    const topic = await this.deps.topics.findActiveByConversation(conversationKey)
-    const topicId = route?.topicId ?? topic?.id
+    // An existing route is authoritative even when its Topic label is absent.
+    // Only legacy stores without a route fall back to a conversation binding.
+    const topic = route === undefined
+      ? await this.deps.topics.findActiveByConversation(conversationKey)
+      : undefined
+    const topicId = route !== undefined ? route.topicId : topic?.id
     if (topicId !== undefined) this.deps.diagnostics?.increment('legacy_topic_reads')
     const workspaceId = route?.workspaceId
+      ?? bound?.workspaceId
       ?? (topicId === undefined ? undefined : await this.deps.workspaceIdForTopicId?.(topicId))
-    let sessionId = route?.activeAgentSessionId
+    let sessionId = route?.activeAgentSessionId ?? bound?.agentSessionId
     if (userScoped && sessionId === undefined && agentId !== undefined && agentId !== '') {
       // Compatibility fallback for stores that have not written a route yet.
       const byWorkspace = workspaceId === undefined
@@ -218,27 +224,24 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     if (target.agentId === undefined) {
       throw new TopicManagementError('conflict', 'This connector is not bound to an Agent.')
     }
-    let topicId = target.topicId
-    if (topicId === undefined) {
-      // `/session new` without a Topic label uses the hidden transitional
-      // unfiled Topic while Workspace/Agent remain the hard scope.
-      topicId = await this.deps.ensureUnfiledTopicId?.()
+    const topicId = target.topicId
+    const topic = topicId === undefined ? undefined : await this.deps.topics.get(topicId)
+    if (topicId !== undefined && topic === undefined) {
+      throw new TopicManagementError('not_found', `topic not found: ${topicId}`)
     }
-    if (topicId === undefined) {
-      throw new TopicManagementError('not_found', 'No active Topic for this conversation. Send a normal message first.')
-    }
-    const topic = await this.deps.topics.get(topicId)
-    if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${topicId}`)
     const agent = await this.deps.getAgent(target.agentId)
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${target.agentId}`)
     if (!agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${agent.displayName}`)
     const workspaceId = target.workspaceId
-      ?? await this.deps.workspaceIdForTopicId?.(topic.id)
+      ?? (topic === undefined ? undefined : await this.deps.workspaceIdForTopicId?.(topic.id))
+    if (topic === undefined && workspaceId === undefined) {
+      throw new TopicManagementError('not_found', 'No Workspace or Topic label for this conversation. Select a Workspace or send a normal message first.')
+    }
     return {
       ...target,
-      topicId: topic.id,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
-      topic,
+      ...(topic === undefined ? {} : { topic }),
       agent,
     }
   }
@@ -247,7 +250,11 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     if (target.workspaceId !== undefined && session.workspaceId !== undefined) {
       return session.workspaceId === target.workspaceId
     }
-    return session.topicId === target.topic.id
+    if (target.topicId !== undefined && session.topicId !== undefined) {
+      return session.topicId === target.topicId
+    }
+    // Migration compatibility: one side may predate Workspace/Topic backfill.
+    return true
   }
 
   private async authorize(command: GatewayCommandInvocation, target: GatewaySessionCommandTarget): Promise<void> {
@@ -274,16 +281,18 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
           updatedAt: this.deps.clock.now(),
         })
       }
-      // Legacy compatibility writes; ConversationRoute remains authoritative.
-      await this.deps.preferences.save({
-        topicId: target.topic.id,
-        agentId: target.agent.id,
-        sessionId,
-        updatedAt: this.deps.clock.now(),
-      })
+      if (target.topic !== undefined) {
+        // Legacy compatibility writes; ConversationRoute remains authoritative.
+        await this.deps.preferences.save({
+          topicId: target.topic.id,
+          agentId: target.agent.id,
+          sessionId,
+          updatedAt: this.deps.clock.now(),
+        })
+      }
       if (target.connectorId !== undefined) {
         await this.deps.routes.switch(target.connectorId, target.conversationKey, {
-          topicId: target.topic.id,
+          ...(target.topic === undefined ? {} : { topicId: target.topic.id }),
           ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
           agentId: target.agent.id,
           agentSessionId: sessionId,
@@ -293,7 +302,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
       return
     }
     const input: PutConversationRouteRequest = {
-      topicId: target.topic.id,
+      ...(target.topic === undefined ? {} : { topicId: target.topic.id }),
       ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
       agentId: target.agent.id,
       agentSessionId: sessionId,

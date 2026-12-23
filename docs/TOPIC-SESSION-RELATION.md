@@ -1,8 +1,8 @@
 # Topic、AgentSession 与 Task 的关系
 
-> 日期：2026-11-30（2026-12-23 Topic 降级后更新）
+> 日期：2026-11-30（2026-12-23 Topic 降级 Phase 4.1b 后更新）
 > 关联：`docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`、`docs/TOPIC-MANAGEMENT-API.md`、`docs/20261223-Topic降级-Phase3.3-ChatWorkspace入口与Tag命令.md`
-> 注：Topic 已降级为可选归类标签；AgentSession 与 Task 的硬范围是 Workspace，Session 查询主键是 `workspaceId` / `agentSessionId`。
+> 注：Topic 已降级为可选归类标签；AgentSession 与 Task 的硬范围是 Workspace/Team/TaskTree，Session 查询主键是 `workspaceId` / `agentSessionId`。新写入未选标签时 `topicId` 为空，不再写隐藏占位。
 
 ## 1. 结论
 
@@ -44,7 +44,8 @@ Topic {
 ```ts
 AgentSession {
   id                 // SHE 内部 session id
-  topicId            // 必填；session 永远属于一个 Topic
+  topicId?           // 可选 Topic 标签；不为空时仅作归类/显示
+  workspaceId?       // 硬项目/文件范围（新写入优先）
   agentId            // 具体 Agent 实例
   adapterId
   sandboxName?
@@ -59,7 +60,9 @@ AgentSession {
 
 ```ts
 Task {
-  topicId
+  topicId?           // 可选 Topic 标签快照
+  workspaceId?       // 硬项目/文件范围
+  teamGroupId?       // Team 协作范围
   agentId?
   agentSessionId
   sessionMode?: 'new' | 'reuse' | 'resume'
@@ -67,7 +70,7 @@ Task {
 }
 ```
 
-Task 的 `agentSessionId` 是不可变历史事实；不会因为 Topic 以后选择另一个默认 session 而改变。
+Task 的 `agentSessionId` 是不可变历史事实；不会因为 Topic 以后选择另一个默认 session 而改变。Topic 标签也不再参与 Task 的执行、权限或队列判断。
 
 ## 3. 写入流程
 
@@ -76,7 +79,8 @@ PWA Chat 提交：
 ```ts
 {
   request,
-  conversationKey: 'pwa:local',  // 或 topicId
+  workspaceId: 'workspace-1',       // 硬范围
+  topicId?: 'topic-optional-tag',   // 可选标签
   agentId,
   agentSessionId?: string,
   sessionMode: 'new' | 'reuse' | 'resume'
@@ -85,13 +89,13 @@ PWA Chat 提交：
 
 `TaskSubmissionService`：
 
-1. 按 `topicId` 或 active `conversationKey` 找到 Topic；
-2. 没找到 Topic 时创建 Topic 和 ConversationBinding；
-3. 校验显式 `agentSessionId` 属于该 Topic 且属于该 Agent；
+1. 优先按显式 `workspaceId` / `teamGroupId` / `parentTaskId` 解析硬范围；`topicId` 仅作可选标签；
+2. 仅在旧 `conversationKey`-only 且无 Workspace 的兼容入口中自动建 Topic；Workspace/Team 范围未选标签时保存 `topicId = null`；
+3. 校验显式 `agentSessionId` 优先属于同一 Workspace，只有双方都无 Workspace 时才用 Topic 标签作 legacy fallback；
 4. 没有显式 session 时：
    - `new`：创建新的 AgentSession；
-   - `reuse` / `resume`：选择该 Topic + Agent 最近的 session；
-5. 创建 Task 并写入 `topicId + agentSessionId`。
+   - `reuse` / `resume`：优先按 `(agentId, workspaceId)` preference 与 Workspace 内 session 选择，旧 Topic preference 仅作 fallback；
+5. 创建 Task 并写入 `workspaceId/teamGroupId + agentSessionId`，以及可选的 `topicId` 标签。
 
 Worker 执行时：
 
@@ -116,15 +120,15 @@ Task detail 同时返回 Task 和其 `agentSessionId` 对应的 AgentSession。
 
 - Chat 主入口为 Workspace：`#/chat/<workspaceId>`，顶部提供 Workspace 选择/新建与可选 Topic 标签；
 - Session 按 Workspace 加载，自动选择当前 Agent 最近的未关闭 Session；
-- 提交任务发送 `workspaceId` + 可选 `topicId` 标签；未选标签时使用迁移期隐藏占位，不自动创建用户可见 Topic；
+- 提交任务发送 `workspaceId` + 可选 `topicId` 标签；未选标签时 `topicId` 为空（SQLite `NULL`），不创建用户可见或隐藏占位 Topic；
 - 旧 `#/chat/<topicId>` 深链仍兼容：Topic id 被解释为可选标签，并尝试从历史 Session 恢复 Workspace；
 - Topics 页面保留标签管理与“在 Chat 中继续”（会把已知 `session.workspaceId` 一并传入）；
 - Chat 消息会显示 task、workspace、可选 tag、session id；
-- Gateway 会话可使用 `/tag [<topic-id>|clear|list]` 调整可选标签；标签不改变 Workspace/Session/权限。
+- Gateway 会话可使用 `/tag [<topic-id>|clear|list]` 调整可选标签；`/tag clear` 写空标签并保留 Workspace/Session，标签不改变执行/权限边界。
 
 ## 6. 持久化 preferred session
 
-SQLite schema v7 增加：
+SQLite schema v7 增加 legacy 表：
 
 ```text
 topic_agent_session_preferences
@@ -135,13 +139,24 @@ topic_agent_session_preferences
   PRIMARY KEY(topic_id, agent_id)
 ```
 
+v32 起新增 Workspace 维度权威 preference：
+
+```text
+agent_session_preferences
+  agent_id
+  workspace_id
+  session_id
+  updated_at
+  PRIMARY KEY(agent_id, workspace_id)
+```
+
 规则：
 
-- 每个 Topic + Agent 最多一个 preferred session；
-- trigger 强制该 session 必须属于同一个 Topic 和 Agent；
-- 每次任务解析出实际 session 后，会更新 preference；
+- 每个 `(agentId, workspaceId)` 最多一个 preferred session，是 Workspace 范围的首选键；
+- 旧 `(topicId, agentId)` preference 在带 Topic 标签的 legacy 任务上继续双写/回退读取；
+- 每次任务解析出实际 session 后，会更新对应的 workspace preference（仅当 Task 带 Topic 标签时才同时写 legacy key）；
 - `sessionMode=reuse/resume` 且未显式指定 session 时，优先使用 preference；
-- preference 失效或状态不满足时，回退到该 Topic + Agent 最近的 session；
+- preference 失效或状态不满足时，回退到同一 Workspace + Agent 最近的 session（legacy fallback 才用 Topic + Agent）；
 - 新建 session 后，preference 指向新 session；
 - 历史 Task 的 `agentSessionId` 永不因 preference 更新而改变。
 

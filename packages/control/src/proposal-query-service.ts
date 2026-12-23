@@ -110,7 +110,7 @@ export function proposalTaskLinkView(link: ProposalTaskLink): ProposalTaskLinkVi
 export function taskProposalView(proposal: TaskProposal): TaskProposalView {
   return {
     proposalId: proposal.proposalId,
-    topicId: proposal.topicId,
+    ...(proposal.topicId === undefined ? {} : { topicId: proposal.topicId }),
     ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
     ...(proposal.teamGroupId === undefined ? {} : { teamGroupId: proposal.teamGroupId }),
     ...(proposal.parentTaskId === undefined ? {} : { parentTaskId: proposal.parentTaskId }),
@@ -182,7 +182,7 @@ export function workTaskView(
 ): WorkTaskView {
   return {
     taskId: task.taskId,
-    topicId: task.topicId,
+    ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
     ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
     ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
     title: task.title,
@@ -213,7 +213,7 @@ export function proposalProgressView(
 export function proposalListItemView(proposal: TaskProposal): ProposalListItemView {
   return {
     proposalId: proposal.proposalId,
-    topicId: proposal.topicId,
+    ...(proposal.topicId === undefined ? {} : { topicId: proposal.topicId }),
     ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
     ...(proposal.teamGroupId === undefined ? {} : { teamGroupId: proposal.teamGroupId }),
     title: proposal.title,

@@ -55,7 +55,7 @@ export interface GatewayMessageRoute {
 
 export interface GatewayMessageSubmission {
   readonly taskId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly agentSessionId?: string
 }
 
@@ -93,7 +93,7 @@ export interface GatewayTeamAgentGroupView {
 
 export interface GatewayAgentSessionView {
   readonly sessionId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly agentId: string
   readonly state: string
@@ -240,13 +240,13 @@ export interface SheCommandServiceDeps {
   readonly switchConversationAgent?: (
     command: GatewayCommandInvocation,
     input: { readonly agentId: string; readonly newSession: boolean },
-  ) => Promise<{ readonly agentId: string; readonly topicId: string; readonly sessionId?: string }>
+  ) => Promise<{ readonly agentId: string; readonly topicId?: string; readonly sessionId?: string }>
   /** Persist the resolved Agent/Topic after a write command creates a task. */
   readonly rememberCommandTask?: (
     command: GatewayCommandInvocation,
     result: {
       readonly taskId: string
-      readonly topicId: string
+      readonly topicId?: string
       readonly agentId?: string
       readonly workspaceId?: string
       readonly agentSessionId?: string
@@ -554,10 +554,10 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args === 'list') return this.list(command, renderId, access, conversationKey)
     if (args === 'stop') return this.stopLatest(command, renderId, access, conversationKey)
     if (args === 'status' || args.startsWith('status ')) {
-      return this.status(command.requestId, renderId, args === 'status' ? '' : args.slice('status '.length).trim(), access, conversationKey)
+      return this.status(command.requestId, renderId, args === 'status' ? '' : args.slice('status '.length).trim(), access, conversationKey, route)
     }
     if (args.startsWith('submit ')) return this.submit(command, renderId, args.slice('submit '.length), route, auth)
-    if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim(), access, conversationKey)
+    if (args.startsWith('cancel ')) return this.cancel(command.requestId, renderId, args.slice('cancel '.length).trim(), access, conversationKey, route)
     if (args === 'agent' || args === 'model agent') {
       if (access?.kind === 'user') {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能查看整个 TeamGroup 或切换 Agent。')
@@ -658,7 +658,7 @@ export class SheCommandService implements ControlPlaneHandlers {
         accepted: true,
         requestId: message.requestId,
         taskId: submitted.taskId,
-        topicId: submitted.topicId,
+        ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
       }
     }
     const result = await this.deps.commands.submit({
@@ -673,7 +673,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       accepted: true,
       requestId: message.requestId,
       taskId: result.task.id,
-      topicId: result.topic.id,
+      ...(result.topic === undefined ? {} : { topicId: result.topic.id }),
     }
   }
 
@@ -1175,7 +1175,14 @@ export class SheCommandService implements ControlPlaneHandlers {
     return { accepted: true, requestId: command.requestId, commandResult: { renderIntents: [card] } }
   }
 
-  private async status(requestId: string, renderId: string, taskId: string, access: GatewayAccessContext | undefined, conversationKey: string): Promise<GatewayCommandResult> {
+  private async status(
+    requestId: string,
+    renderId: string,
+    taskId: string,
+    access: GatewayAccessContext | undefined,
+    conversationKey: string,
+    route: GatewayMessageRoute,
+  ): Promise<GatewayCommandResult> {
     if (taskId === '') {
       // Bare `/status` is intentionally functional: Feishu owners often use it
       // to inspect the current conversation instead of copying a long task id.
@@ -1212,7 +1219,7 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
     const task = await this.deps.commands.getTask(taskId)
     if (task === undefined) return this.notFound(requestId, renderId, taskId)
-    const denied = await this.userTaskAccessDenied(task, access, conversationKey, '查看')
+    const denied = await this.userTaskAccessDenied(task, access, route, '查看')
     if (denied !== undefined) return this.error(requestId, renderId, 'forbidden', denied)
     const error = taskErrorOf(task)
     const card: CardRenderIntent = {
@@ -1265,7 +1272,7 @@ export class SheCommandService implements ControlPlaneHandlers {
       accepted: true,
       requestId: command.requestId,
       taskId: result.task.id,
-      topicId: result.task.topicId,
+      ...(result.task.topicId === undefined ? {} : { topicId: result.task.topicId }),
       commandResult: { renderIntents: [textRender(renderId, `Task cancelled: \`${result.task.id}\`.`)] },
     }
   }
@@ -1293,7 +1300,7 @@ export class SheCommandService implements ControlPlaneHandlers {
             ...(command.idempotencyKey === undefined ? {} : { idempotencyKey: command.idempotencyKey }),
           }).then(result => ({
             taskId: result.task.id,
-            topicId: result.topic.id,
+            ...(result.topic === undefined ? {} : { topicId: result.topic.id }),
             seq: result.task.seq,
             ...(result.task.workspaceId === undefined ? {} : { workspaceId: result.task.workspaceId }),
             ...(route.agentSessionId === undefined ? {} : { agentSessionId: route.agentSessionId }),
@@ -1302,7 +1309,7 @@ export class SheCommandService implements ControlPlaneHandlers {
             const stored = await this.deps.tasks.get(result.taskId)
             return {
               taskId: result.taskId,
-              topicId: result.topicId,
+              ...(result.topicId === undefined ? {} : { topicId: result.topicId }),
               seq: stored?.seq,
               ...(stored?.workspaceId === undefined ? {} : { workspaceId: stored.workspaceId }),
               ...(result.agentSessionId === undefined && stored?.agentSessionId === null
@@ -1312,7 +1319,7 @@ export class SheCommandService implements ControlPlaneHandlers {
           })
       await this.deps.rememberCommandTask?.(command, {
         taskId: submitted.taskId,
-        topicId: submitted.topicId,
+        ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
         ...(submitted.workspaceId === undefined ? {} : { workspaceId: submitted.workspaceId }),
         ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
@@ -1321,7 +1328,7 @@ export class SheCommandService implements ControlPlaneHandlers {
         accepted: true,
         requestId: command.requestId,
         taskId: submitted.taskId,
-        topicId: submitted.topicId,
+        ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
         commandResult: {
           renderIntents: [textRender(
             renderId,
@@ -1337,19 +1344,26 @@ export class SheCommandService implements ControlPlaneHandlers {
     }
   }
 
-  private async cancel(requestId: string, renderId: string, taskId: string, access: GatewayAccessContext | undefined, conversationKey: string): Promise<GatewayCommandResult> {
+  private async cancel(
+    requestId: string,
+    renderId: string,
+    taskId: string,
+    access: GatewayAccessContext | undefined,
+    conversationKey: string,
+    route: GatewayMessageRoute,
+  ): Promise<GatewayCommandResult> {
     if (taskId === '') return this.invalid(requestId, renderId, '/cancel <task-id>')
     try {
       const task = await this.deps.commands.getTask(taskId)
       if (task === undefined) return this.notFound(requestId, renderId, taskId)
-      const denied = await this.userTaskAccessDenied(task, access, conversationKey, '取消')
+      const denied = await this.userTaskAccessDenied(task, access, route, '取消')
       if (denied !== undefined) return this.error(requestId, renderId, 'forbidden', denied)
       const result = await this.deps.commands.cancelTask(taskId, 'gateway request')
       return {
         accepted: true,
         requestId,
         taskId,
-        topicId: result.task.topicId,
+        ...(result.task.topicId === undefined ? {} : { topicId: result.task.topicId }),
         commandResult: { renderIntents: [textRender(renderId, `Task cancelled: \`${taskId}\`.`)] },
       }
     } catch (error) {
@@ -2715,18 +2729,22 @@ export class SheCommandService implements ControlPlaneHandlers {
   private async userTaskAccessDenied(
     task: Task,
     access: GatewayAccessContext | undefined,
-    conversationKey: string,
+    route: GatewayMessageRoute,
     action: '查看' | '取消',
   ): Promise<string | undefined> {
     if (access?.kind !== 'user') return undefined
     if (task.agentId !== access.boundAgentId) {
       return `普通 user 只能${action}自己绑定 Agent 的任务。`
     }
-    const topic = await this.deps.commands.getTopic(task.topicId)
-    if (topic === undefined || topic.conversationKey !== conversationKey) {
-      return `普通 user 只能${action}自己会话中的任务。`
+    // Hard scopes first: the principal-scoped ConversationRoute carries the
+    // Workspace/Session that owns this user's conversation.
+    if (route.workspaceId !== undefined && task.workspaceId === route.workspaceId) return undefined
+    if (route.agentSessionId !== undefined && task.agentSessionId === route.agentSessionId) return undefined
+    if (task.topicId !== undefined) {
+      const topic = await this.deps.commands.getTopic(task.topicId)
+      if (topic !== undefined && topic.conversationKey === (route.conversationKey ?? '')) return undefined
     }
-    return undefined
+    return `普通 user 只能${action}自己会话中的任务。`
   }
 
   private invalid(requestId: string, renderId: string, usage: string): GatewayCommandResult {

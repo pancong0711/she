@@ -196,7 +196,7 @@ export function taskSnapshotOf(task: Task): GatewayTaskSnapshot {
   const error = taskErrorOf(task)
   return {
     taskId: task.id,
-    topicId: task.topicId,
+    ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
     seq: task.seq,
     status: task.status,
     priority: task.priority,

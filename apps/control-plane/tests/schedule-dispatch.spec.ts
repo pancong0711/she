@@ -110,25 +110,25 @@ describe('Schedule -> standard Task integration', () => {
       agentId: agent.id,
     })
     expect(detail.schedule).toMatchObject({
-      topicId: 'topic-system-unfiled',
       workspaceId: 'workspace-1',
       teamGroupId: 'team-1',
     })
+    expect(detail.schedule.topicId).toBeUndefined()
     clock.advance(detail.schedule.nextRunAt! - clock.now())
     expect((await service.tickDue()).dispatched).toBe(1)
     const run = (await runs.listBySchedule(detail.schedule.id))[0]
     const task = await tasks.get(run!.taskId!)
     expect(task).toMatchObject({
-      topicId: 'topic-system-unfiled',
       workspaceId: 'workspace-1',
       teamGroupId: 'team-1',
       scheduleId: detail.schedule.id,
     })
+    expect(task?.topicId).toBeUndefined()
     expect((await sessions.get(task!.agentSessionId!))?.workspaceId).toBe('workspace-1')
     const enqueued = await events.listByAggregate('task', task!.id)
     expect(enqueued[0]?.event).toMatchObject({
       type: 'task.enqueued',
-      payload: { workspaceId: 'workspace-1', topicId: 'topic-system-unfiled' },
+      payload: { workspaceId: 'workspace-1' },
     })
   })
 

@@ -7,7 +7,7 @@ import type { LeaseRepository, TaskLease } from '@she/core'
 interface LeaseRow {
   id: string
   task_id: string
-  topic_id: string
+  topic_id: string | null
   owner_id: string
   acquired_at: number
   heartbeat_at: number
@@ -19,7 +19,7 @@ function leaseOf(row: LeaseRow): TaskLease {
   return {
     id: row.id,
     taskId: row.task_id,
-    topicId: row.topic_id,
+    ...(row.topic_id === null ? {} : { topicId: row.topic_id }),
     ownerId: row.owner_id,
     acquiredAt: row.acquired_at,
     heartbeatAt: row.heartbeat_at,
@@ -71,7 +71,7 @@ export class SqliteLeaseRepository implements LeaseRepository {
     `).run(
       lease.id,
       lease.taskId,
-      lease.topicId,
+      lease.topicId ?? null,
       lease.ownerId,
       lease.acquiredAt,
       lease.heartbeatAt,

@@ -35,7 +35,7 @@ const RUNNING_TASK_STATUSES = new Set(['dispatching', 'submitted', 'running'])
 export function topicTaskView(task: Task): GatewayTaskSnapshot {
   return {
     taskId: task.id,
-    topicId: task.topicId,
+    ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
     ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
     ...(task.workspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: task.workspaceWriteIntent }),
     seq: task.seq,
@@ -88,7 +88,7 @@ export function topicBindingView(binding: ConversationBinding): ConversationBind
 export function topicSessionView(session: AgentSession): AgentSessionView {
   return {
     id: session.id,
-    topicId: session.topicId,
+    ...(session.topicId === undefined ? {} : { topicId: session.topicId }),
     ...(session.workspaceId === undefined ? {} : { workspaceId: session.workspaceId }),
     agentId: session.agentId,
     adapterId: session.adapterId,

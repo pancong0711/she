@@ -27,7 +27,7 @@ export interface TaskExecutionGrantServiceOptions {
   readonly validateGrant?: (input: CreateTaskExecutionGrantInput) => Promise<void> | void
   /** Optional dual-write resolver for additive TaskExecutionGrant.workspaceId. */
   readonly resolveWorkspaceId?: (topicId: string) => Promise<string | undefined> | string | undefined
-  /** Resolve the reserved unfiled Topic while topic_id remains NOT NULL. */
+  /** @deprecated Topic labels are optional; no placeholder is written. */
   readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
@@ -134,16 +134,13 @@ export class TaskExecutionGrantService {
       && teamGroupId === undefined && rootTaskId === undefined) {
       throw Object.assign(new Error('topicId, workspaceId, teamGroupId or rootTaskId is required'), { code: 'invalid_request' })
     }
-    // topic_id is still NOT NULL in the Expand phase; use the hidden unfiled
-    // placeholder when the grant is scoped only by Workspace/Team/TaskTree.
-    const topicId = explicitTopicId ?? await this.options.ensureUnfiledTopicId?.()
-    if (topicId === undefined || topicId === '') {
-      throw Object.assign(new Error('topicId is required until the unfiled Topic is available'), { code: 'invalid_request' })
-    }
-    const workspaceId = explicitWorkspaceId ?? await this.options.resolveWorkspaceId?.(topicId)
+    // Topic is an optional label; Workspace/Team/TaskTree are the hard scopes.
+    const topicId = explicitTopicId
+    const workspaceId = explicitWorkspaceId
+      ?? (topicId === undefined ? undefined : await this.options.resolveWorkspaceId?.(topicId))
     const resolvedInput: CreateTaskExecutionGrantInput = {
       ...input,
-      topicId,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
       ...(teamGroupId === undefined ? {} : { teamGroupId }),
       ...(rootTaskId === undefined ? {} : { rootTaskId }),
@@ -152,7 +149,7 @@ export class TaskExecutionGrantService {
     const grant: TaskExecutionGrant = {
       grantId: this.options.ids.next('task-execution-grant'),
       granteeAgentId: requiredText(input.granteeAgentId, 'granteeAgentId'),
-      topicId,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined || workspaceId === '' ? {} : { workspaceId }),
       ...(teamGroupId === undefined ? {} : { teamGroupId }),
       ...(rootTaskId === undefined ? {} : { rootTaskId }),

@@ -46,7 +46,7 @@ export interface ConversationBindingView {
 export interface ConversationRouteView {
   readonly connectorId?: string
   readonly conversationKey: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly activeAgentId: string
   readonly activeAgentSessionId?: string
@@ -72,8 +72,8 @@ export interface PutConversationRouteRequest {
 
 export interface AgentSessionView {
   readonly id: string
-  readonly topicId: string
-  /** Additive hard project/file scope; absent on legacy rows before backfill. */
+  readonly topicId?: string
+  /** Hard project/file scope; absent on legacy rows before backfill. */
   readonly workspaceId?: string
   readonly agentId: string
   readonly adapterId: string
@@ -103,7 +103,7 @@ export interface SessionInteractionView {
 export interface SessionMessageView {
   readonly id: string
   readonly sessionId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly taskId?: string
   readonly role: 'user' | 'assistant' | 'tool' | 'system' | 'interaction' | 'approval'
   readonly text: string
@@ -1188,7 +1188,7 @@ export interface UpdateAgentRegistrationRequest {
 
 export interface AgentWorkItemView {
   readonly taskId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly status: string
   readonly agentId: string
   readonly agentSessionId?: string
@@ -1233,7 +1233,7 @@ export interface AgentWorkView {
 
 export interface SubmitTaskResponse {
   readonly task: GatewayTaskSnapshot
-  readonly topicId: string
+  readonly topicId?: string
   readonly agentSessionId?: string
   readonly sessionMode: 'new' | 'reuse' | 'resume'
   readonly deduplicated: boolean
@@ -1347,8 +1347,8 @@ export type ScheduleTriggerView = ScheduleOnceTriggerView | ScheduleIntervalTrig
 
 export interface ScheduleView {
   readonly id: string
-  /** Legacy Topic label snapshot; filtering/display only. */
-  readonly topicId: string
+  /** Optional Topic label snapshot; filtering/display only. */
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly topicTitle?: string
@@ -1408,7 +1408,7 @@ export interface CreateScheduleRequest {
 
 /** Patch fields; `null` clears optional target fields. */
 export interface UpdateScheduleRequest {
-  /** `null` clears the Topic label to the hidden unfiled placeholder during migration. */
+  /** `null` clears the optional Topic label. */
   readonly topicId?: string | null
   /** `null` clears the optional Workspace scope. */
   readonly workspaceId?: string | null

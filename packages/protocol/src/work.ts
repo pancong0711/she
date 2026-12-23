@@ -63,7 +63,8 @@ export interface ProposalWorkTaskMaterializationView {
 
 export interface TaskProposalView {
   readonly proposalId: string
-  readonly topicId: string
+  /** Optional Topic label; Workspace/Team/TaskTree are hard scopes. */
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly parentTaskId?: string
@@ -124,7 +125,8 @@ export type WorkTaskStatusView =
 
 export interface WorkTaskView {
   readonly taskId: string
-  readonly topicId: string
+  /** Optional Topic label; Workspace/Team/TaskTree are hard scopes. */
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly title: string
@@ -191,7 +193,7 @@ export interface WorkTaskResultItemView {
 
 export interface ProposalListItemView {
   readonly proposalId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly title: string

@@ -5,8 +5,8 @@ import type { ProposalRiskView } from './work.js'
 export interface TaskExecutionGrantView {
   readonly grantId: string
   readonly granteeAgentId: string
-  /** Legacy Topic label; filtering only. */
-  readonly topicId: string
+  /** Optional Topic label; filtering only. */
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly rootTaskId?: string

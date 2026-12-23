@@ -7,7 +7,7 @@ import type { SqliteDatabaseExecutor } from '../executor.js'
 interface ConversationRouteRow {
   connector_id: string
   conversation_key: string
-  topic_id: string
+  topic_id: string | null
   workspace_id: string | null
   active_agent_id: string
   active_agent_session_id: string | null
@@ -20,7 +20,7 @@ function routeOf(row: ConversationRouteRow): ConversationRoute {
   return {
     ...(row.connector_id === '' ? {} : { connectorId: row.connector_id }),
     conversationKey: row.conversation_key,
-    topicId: row.topic_id,
+    ...(row.topic_id === null ? {} : { topicId: row.topic_id }),
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
     activeAgentId: row.active_agent_id,
     ...(row.active_agent_session_id === null ? {} : { activeAgentSessionId: row.active_agent_session_id }),
@@ -88,7 +88,7 @@ export class SqliteConversationRouteRepository implements ConversationRouteRepos
       `).run(
         route.connectorId?.trim() ?? '',
         route.conversationKey,
-        route.topicId,
+        route.topicId ?? null,
         route.workspaceId ?? null,
         route.activeAgentId,
         route.activeAgentSessionId ?? null,

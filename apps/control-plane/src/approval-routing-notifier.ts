@@ -23,7 +23,7 @@ export interface ApprovalRoutingNotifierDeps {
 export interface QueueCoordinatorApprovalNoticeInput {
   readonly task: {
     readonly id: string
-    readonly topicId: string
+    readonly topicId?: string
     readonly createdByAgentSessionId?: string
   }
   readonly approvalId: string
@@ -91,7 +91,7 @@ export async function queueCoordinatorApprovalNotice(
     recipient: { agentId: coordinatorAgentId, sessionId, role: 'secretary', groupId: teamGroupId },
     correlation: {
       taskId: input.task.id,
-      topicId: input.task.topicId,
+      ...(input.task.topicId === undefined ? {} : { topicId: input.task.topicId }),
       threadId: `approval:${input.approvalId}`,
     },
     idempotencyKey,
@@ -117,7 +117,7 @@ export async function queueCoordinatorApprovalNotice(
       deliveryClass: message.deliveryClass,
       recipientAgentId: coordinatorAgentId,
       taskId: input.task.id,
-      topicId: input.task.topicId,
+      ...(input.task.topicId === undefined ? {} : { topicId: input.task.topicId }),
       wake: true,
       replyExpected: false,
       batchable: false,

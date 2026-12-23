@@ -15,7 +15,14 @@ export interface LaneTaskRef {
  * AgentSession is never allowed to run two prompts concurrently, even under
  * `parallel`.
  */
-export function resolveTaskLane(topic: Topic, task: LaneTaskRef): string {
+export function resolveTaskLane(topic: Topic | undefined, task: LaneTaskRef): string {
+  if (topic === undefined) {
+    // Topic-free tasks no longer share a Topic lane. The hard serialization
+    // boundary is the AgentSession; laneKey remains audit metadata.
+    return task.agentSessionId === undefined || task.agentSessionId === null || task.agentSessionId === ''
+      ? `agent:${task.agentId?.trim() || 'unassigned'}`
+      : `session:${task.agentSessionId}`
+  }
   const policy = topic.concurrencyPolicy ?? 'serial'
   switch (policy) {
     case 'per-agent':
@@ -32,7 +39,7 @@ export function resolveTaskLane(topic: Topic, task: LaneTaskRef): string {
   }
 }
 
-export function taskLane(topic: Topic, task: Task): string {
+export function taskLane(topic: Topic | undefined, task: Task): string {
   return task.laneKey?.trim() || resolveTaskLane(topic, {
     taskId: task.id,
     ...(task.agentId === undefined ? {} : { agentId: task.agentId }),

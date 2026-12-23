@@ -1001,7 +1001,7 @@ export class ControlPlaneServer {
         const allowedTasks: GatewaySnapshot['tasks'][number][] = []
         for (const task of snapshot.tasks) {
           const input: EventAuthorizationInput = {
-            topicId: task.topicId,
+            ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
             taskId: task.taskId,
             ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
             ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),

@@ -258,7 +258,7 @@ export class TaskQueue {
             const lease: TaskLease = {
               id: this.deps.ids.next('lease'),
               taskId: currentRunnable.id,
-              topicId: currentRunnable.topicId,
+              ...(currentRunnable.topicId === undefined ? {} : { topicId: currentRunnable.topicId }),
               ownerId,
               acquiredAt: now,
               heartbeatAt: now,
@@ -269,7 +269,7 @@ export class TaskQueue {
             await this.deps.leases.save(lease)
             return {
               task: transitioned.task,
-              topic: await this.deps.topics.get(transitioned.task.topicId),
+              topic: transitioned.task.topicId === undefined ? undefined : await this.deps.topics.get(transitioned.task.topicId),
               lease,
               ...(selected.resumed ? { resumed: true } : {}),
             }
@@ -328,7 +328,7 @@ export class TaskQueue {
           recovered.push({
             lease: currentLease,
             task,
-            topic: await this.deps.topics.get(task.topicId),
+            topic: task.topicId === undefined ? undefined : await this.deps.topics.get(task.topicId),
             reason: 'task_not_active',
           })
           continue
@@ -344,7 +344,9 @@ export class TaskQueue {
         recovered.push({
           lease: currentLease,
           task: result.task,
-          topic: result.topic ?? await this.deps.topics.get(result.task.topicId),
+          topic: result.topic ?? (result.task.topicId === undefined
+            ? undefined
+            : await this.deps.topics.get(result.task.topicId)),
           reason: 'lease_expired',
         })
       }

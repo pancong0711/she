@@ -1577,6 +1577,41 @@ describe('resolveControlPlaneConfig', () => {
     expect((await tasks.get(submitted.task.id))?.status).toBe('queued')
   })
 
+  it('authorizes label-free user tasks by ConversationRoute Workspace/Session hard scope', async () => {
+    let routeWorkspaceId = 'workspace-user-a'
+    const { commands, service } = createService(undefined, {
+      resolveCommandRoute: () => ({
+        agentId: 'worker-1',
+        workspaceId: routeWorkspaceId,
+        conversationKey: 'connector:feishu-1:user:alice:conversation:chat-1',
+        access: { kind: 'user', principalId: 'alice', connectorId: 'feishu-1', boundAgentId: 'worker-1' },
+      }),
+    })
+    const first = await commands.submit({
+      workspaceId: 'workspace-user-a',
+      request: 'label-free work',
+      agentId: 'worker-1',
+    })
+    expect(first.task.topicId).toBeUndefined()
+    const visible = await service.command(createCommand(`/status ${first.task.id}`, 'req-label-free-status'))
+    expect(visible.accepted).toBe(true)
+    expect(JSON.stringify(visible.commandResult)).toContain(first.task.id)
+    const cancelled = await service.command(createCommand(`/cancel ${first.task.id}`, 'req-label-free-cancel'))
+    expect(cancelled.accepted).toBe(true)
+    expect(cancelled.topicId).toBeUndefined()
+    expect((await commands.getTask(first.task.id))?.status).toBe('cancelled')
+
+    const second = await commands.submit({
+      workspaceId: 'workspace-user-a',
+      request: 'still private',
+      agentId: 'worker-1',
+    })
+    routeWorkspaceId = 'workspace-user-b'
+    const denied = await service.command(createCommand(`/status ${second.task.id}`, 'req-wrong-workspace'))
+    expect(denied.accepted).toBe(false)
+    expect(JSON.stringify(denied.commandResult)).toContain('forbidden')
+  })
+
   it('denies team backup commands to external users', async () => {
     const calls: string[] = []
     const { service } = createService({

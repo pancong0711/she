@@ -109,7 +109,6 @@ describe('task execution grant HTTP API', () => {
       expiresAt: Date.now() + 60_000,
     }, undefined, { actor: owner, secret: actorSecret })
     expect(created).toMatchObject({
-      topicId: 'topic-system-unfiled',
       workspaceId: 'workspace-1',
       teamGroupId: 'team-1',
       rootTaskId: 'root-task-1',

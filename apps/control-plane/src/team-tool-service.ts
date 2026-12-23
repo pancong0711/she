@@ -141,7 +141,7 @@ export interface TeamToolServiceDeps {
   readonly sharedWorkspaces?: TeamToolSharedWorkspaceAccess
   /** Shared per-Team lock with TeamLeadGrantService coordinator mutations. */
   readonly teamLock?: TeamMutationLock
-  /** Reserved system Topic used when delegation has no inherited/Team Topic label. */
+  /** @deprecated Topic labels are optional; no placeholder is written. */
   readonly ensureUnfiledTopicId?: () => Promise<string> | string
 }
 
@@ -1003,14 +1003,12 @@ export class TeamToolService {
 
     const actorSession = actor.sessionId === '' ? undefined : await this.deps.sessions.get(actor.sessionId)
     const createdByAgentSessionId = actorSession?.agentId === actor.agentId ? actor.sessionId : undefined
+    // Topic is an optional label: inherit a parent/Team label when present but
+    // never force a hidden placeholder for Workspace/Team scoped delegation.
     const inheritedTopicId = parentTask?.topicId ?? membership.group.topicId
-    const delegatedTopicId = inheritedTopicId ?? (this.deps.ensureUnfiledTopicId === undefined ? undefined : await this.deps.ensureUnfiledTopicId())
-    if (delegatedTopicId === undefined) {
-      throw new TopicManagementError('conflict', 'delegation requires an inherited Topic label or a configured unfiled Topic')
-    }
     const inheritedWorkspaceId = parentTask?.workspaceId ?? actor.workspaceId
     const submitted = await taskServices.taskSubmission.submit({
-      topicId: delegatedTopicId,
+      ...(inheritedTopicId === undefined ? {} : { topicId: inheritedTopicId }),
       ...(inheritedWorkspaceId === undefined ? {} : { workspaceId: inheritedWorkspaceId }),
       request: requestText,
       ...(input.title === undefined ? {} : { title: input.title }),

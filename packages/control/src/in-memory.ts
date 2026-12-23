@@ -459,6 +459,7 @@ export class InMemoryAgentSessionRepository implements AgentSessionRepository {
   async summarizeByTopic(): Promise<readonly { topicId: string; sessions: number; agents: number }[]> {
     const grouped = new Map<string, { sessions: number; agents: Set<string> }>()
     for (const session of this.sessions.values()) {
+      if (session.topicId === undefined) continue
       const item = grouped.get(session.topicId) ?? { sessions: 0, agents: new Set<string>() }
       item.sessions += 1
       item.agents.add(session.agentId)
@@ -669,6 +670,7 @@ export class InMemoryTaskRepository implements TaskRepository {
     const running = new Set<Task['status']>(['dispatching', 'submitted', 'running'])
     const grouped = new Map<string, { total: number; running: number }>()
     for (const task of this.tasks.values()) {
+      if (task.topicId === undefined) continue
       const item = grouped.get(task.topicId) ?? { total: 0, running: 0 }
       item.total += 1
       if (running.has(task.status)) item.running += 1
@@ -743,8 +745,12 @@ export class InMemoryTaskRepository implements TaskRepository {
     return [...this.tasks.values()].filter(task => task.parentTaskId === parentTaskId && task.status !== 'cancelled').length
   }
 
-  async nextSeq(topicId: string): Promise<number> {
-    const tasks = await this.listByTopic(topicId)
+  async nextSeq(topicId?: string): Promise<number> {
+    // Topic-scoped sequence while a label is present; global fallback for
+    // label-free Tasks created in the Contract phase.
+    const tasks = topicId === undefined
+      ? [...this.tasks.values()]
+      : await this.listByTopic(topicId)
     return tasks.reduce((max, task) => Math.max(max, task.seq), 0) + 1
   }
 

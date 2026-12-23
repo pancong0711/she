@@ -705,6 +705,34 @@ describe('TaskSubmissionService', () => {
   })
 
 
+  it('charges the per-user concurrency quota through Workspace scope for label-free tasks', async () => {
+    const { service, tasks, workspaces } = harness()
+    await workspaces.save({
+      id: 'workspace-quota', name: 'Quota Workspace', ownerPrincipalId: 'owner',
+      status: 'active', createdAt: 1, updatedAt: 1,
+    })
+    const quota = {
+      conversationKeyPrefix: 'connector:feishu-1:user:alice:conversation:',
+      workspaceId: 'workspace-quota',
+      agentId: sandboxAgent.id,
+      maxConcurrentTasks: 1,
+    }
+    const first = await service.submit({
+      request: 'label-free quota first',
+      workspaceId: 'workspace-quota',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    }, { userConcurrencyQuota: quota })
+    const stored = await tasks.get(first.task.taskId)
+    await tasks.save({ ...stored!, status: 'running' })
+    await expect(service.submit({
+      request: 'label-free quota second',
+      workspaceId: 'workspace-quota',
+      agentId: sandboxAgent.id,
+      sessionMode: 'new',
+    }, { userConcurrencyQuota: quota })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
   it('keeps legacy conversationKey-only and topicId-only submissions working (Phase 0 contract)', async () => {
     const { service, topics } = harness()
     const byConversation = await service.submit({
@@ -728,7 +756,7 @@ describe('TaskSubmissionService', () => {
   })
 
   it('submits a Workspace-scoped task without creating a user-visible Topic', async () => {
-    const { service, topics, tasks, workspaces } = harness()
+    const { service, topics, tasks, sessions, workspaces } = harness()
     await workspaces.save({
       id: 'workspace-1', name: 'Project One', ownerPrincipalId: 'owner',
       defaultAgentId: sandboxAgent.id, status: 'active', createdAt: 1, updatedAt: 1,
@@ -738,11 +766,15 @@ describe('TaskSubmissionService', () => {
       workspaceId: 'workspace-1',
       sessionMode: 'new',
     })
-    expect(result.topicId).toBe('topic-system-unfiled')
+    expect(result.topicId).toBeUndefined()
     expect(result.task).toMatchObject({ workspaceId: 'workspace-1', taskId: result.task.taskId })
-    expect(await topics.get('topic-system-unfiled')).toMatchObject({ status: 'active' })
-    expect(await topics.listAll()).toHaveLength(1)
+    expect(result.task.topicId).toBeUndefined()
+    expect(await topics.get('topic-system-unfiled')).toBeUndefined()
+    expect(await topics.listAll()).toHaveLength(0)
     expect(await tasks.get(result.task.taskId)).toMatchObject({ workspaceId: 'workspace-1' })
+    const session = await sessions.get(result.agentSessionId!)
+    expect(session).toMatchObject({ workspaceId: 'workspace-1', agentId: sandboxAgent.id })
+    expect(session?.topicId).toBeUndefined()
   })
 
   it('reuses one AgentSession across different Topic labels inside the same Workspace', async () => {

@@ -51,7 +51,7 @@ function eventPayload(value: unknown): Record<string, unknown> {
 interface MutableSessionMessage {
   readonly id: string
   readonly sessionId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly taskId?: string
   readonly role: SessionMessageView['role']
   readonly text: string
@@ -99,7 +99,7 @@ export class SessionTranscriptService {
             messages.push({
               id: `user:${stored.event.eventId}`,
               sessionId: session.id,
-              topicId: task.topicId,
+              ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
               taskId: task.id,
               role: 'user',
               text,
@@ -124,7 +124,7 @@ export class SessionTranscriptService {
           messages.push({
             id: `tool:${stored.event.eventId}`,
             sessionId: session.id,
-            topicId: task.topicId,
+            ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
             taskId: task.id,
             role: 'tool',
             text: `${agentEvent.toolName}: ${agentEvent.status}${agentEvent.detail === undefined ? '' : ` · ${agentEvent.detail}`}`,
@@ -137,7 +137,7 @@ export class SessionTranscriptService {
           messages.push({
             id: `interaction:${stored.event.eventId}`,
             sessionId: session.id,
-            topicId: task.topicId,
+            ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
             taskId: task.id,
             role: 'interaction',
             text: agentEvent.title,
@@ -158,7 +158,7 @@ export class SessionTranscriptService {
         messages.push({
           id: `approval:${approval.request.approvalId}`,
           sessionId: session.id,
-          topicId: task.topicId,
+          ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
           taskId: task.id,
           role: 'approval',
           text: approval.request.summary,
@@ -171,7 +171,7 @@ export class SessionTranscriptService {
         messages.push({
           id: `assistant:${task.id}`,
           sessionId: session.id,
-          topicId: task.topicId,
+          ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
           taskId: task.id,
           role: 'assistant',
           text: assistantText.trim(),
@@ -184,7 +184,7 @@ export class SessionTranscriptService {
         messages.push({
           id: `user:excerpt:${task.id}`,
           sessionId: session.id,
-          topicId: task.topicId,
+          ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
           taskId: task.id,
           role: 'user',
           text: textOfTask(task),
@@ -204,7 +204,7 @@ export class SessionTranscriptService {
         messages.push({
           id: `system:${task.id}:${task.status}`,
           sessionId: session.id,
-          topicId: task.topicId,
+          ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
           taskId: task.id,
           role: 'system',
           text: status,

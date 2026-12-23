@@ -15,7 +15,7 @@ export interface TaskProposalServiceOptions {
   readonly ids: IdGenerator
   /** Optional dual-write resolver for additive TaskProposal.workspaceId. */
   readonly resolveWorkspaceId?: (topicId: string) => Promise<string | undefined> | string | undefined
-  /** Resolve the reserved unfiled Topic while topic_id remains NOT NULL. */
+  /** @deprecated Topic labels are optional; no placeholder is written. */
   readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
@@ -64,17 +64,13 @@ export class TaskProposalService {
       && teamGroupId === undefined && parentTaskId === undefined && rootTaskId === undefined) {
       throw new TaskProposalServiceError('invalid_request', 'topicId, workspaceId, teamGroupId or rootTaskId is required')
     }
-    // During the Expand phase topic_id remains NOT NULL. A Workspace/Team/Tree
-    // scoped proposal without a Topic label uses the hidden unfiled placeholder;
-    // Topic is never consulted for authorization or execution.
-    const topicId = explicitTopicId ?? await this.options.ensureUnfiledTopicId?.()
-    if (topicId === undefined || topicId === '') {
-      throw new TaskProposalServiceError('invalid_request', 'topicId is required until the unfiled Topic is available')
-    }
-    const workspaceId = explicitWorkspaceId ?? await this.options.resolveWorkspaceId?.(topicId)
+    // Topic is an optional label; Workspace/Team/TaskTree are the hard scopes.
+    const topicId = explicitTopicId
+    const workspaceId = explicitWorkspaceId
+      ?? (topicId === undefined ? undefined : await this.options.resolveWorkspaceId?.(topicId))
     const base: TaskProposal = {
       proposalId: this.options.ids.next('proposal'),
-      topicId,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
       ...(teamGroupId === undefined ? {} : { teamGroupId }),
       ...(parentTaskId === undefined ? {} : { parentTaskId }),

@@ -15,7 +15,8 @@ import type { TaskId, TopicId } from './domain.js'
 export interface TaskLease {
   readonly id: string
   readonly taskId: TaskId
-  readonly topicId: TopicId
+  /** Optional Topic label snapshot; never used as a lease barrier. */
+  readonly topicId?: TopicId
   readonly ownerId: string
   readonly acquiredAt: number
   readonly heartbeatAt: number

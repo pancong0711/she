@@ -192,7 +192,7 @@ export class TaskArtifactService {
           payload: {
             artifactId: item.artifact.id,
             taskId: task.id,
-            topicId: task.topicId,
+            ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
             kind: item.artifact.kind,
             fileName: item.artifact.fileName,
             bytes: item.artifact.bytes,

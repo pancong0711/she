@@ -17,7 +17,7 @@ export interface EventAccessTopic {
 export interface EventAccessRoute {
   readonly connectorId?: string
   readonly conversationKey: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly activeAgentId: string
   readonly activeAgentSessionId?: string
@@ -31,7 +31,7 @@ export interface EventAccessEntryRoute {
 
 export interface EventAccessTask {
   readonly id: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly agentId?: string
@@ -42,7 +42,7 @@ export interface EventAccessTask {
 
 export interface EventAccessSession {
   readonly id: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly agentId: string
 }
@@ -165,12 +165,12 @@ function legacyTopicAllowsAuth(
     : `connector:${encodeURIComponent(auth.connectorId)}:user:${encodeURIComponent(auth.principalId)}:conversation:`
   if (auth.principalId === undefined && topic.conversationKey.startsWith(userPrefix)) return true
   if (auth.principalId !== undefined && topic.conversationKey.startsWith(userPrefix)) return true
-  if (entryRoutes.some(route => route.topicId === topic.id && entryRouteAllowsAuth(auth, route, connector))) {
+  if (entryRoutes.some(route => route.topicId !== undefined && route.topicId === topic.id && entryRouteAllowsAuth(auth, route, connector))) {
     return true
   }
   // ConversationRoute is authoritative for new records; Topic on the route is
   // only a label, so this fallback is limited to records that lack hard scope.
-  return routes.some(route => route.topicId === topic.id && routeAllowsAuth(auth, route, connector))
+  return routes.some(route => route.topicId !== undefined && route.topicId === topic.id && routeAllowsAuth(auth, route, connector))
 }
 
 export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandlers {
@@ -212,7 +212,7 @@ export function createEventStreamAccess(deps: EventAccessDeps): EventAccessHandl
     for (const ancestorId of ancestors) {
       if (await authorizeTaskTree(auth, ancestorId, connector, routes, visited)) return true
     }
-    if (!hasHardScope) {
+    if (!hasHardScope && task.topicId !== undefined) {
       const topic = await deps.topics.get(task.topicId)
       if (topic !== undefined) {
         const entryRoutes = auth.connectorId === undefined ? [] : await deps.entryRoutes.listByConnector(auth.connectorId)

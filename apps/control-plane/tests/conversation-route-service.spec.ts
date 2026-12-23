@@ -133,6 +133,55 @@ describe('ConversationRouteService', () => {
     })
   })
 
+  it('creates and resolves a Workspace-scoped route without a Topic label', async () => {
+    const { service, routes } = await harness()
+    const route = await service.switch('feishu-owner', 'chat-no-topic', {
+      workspaceId: 'workspace-direct',
+      agentId: 'agent-a',
+    })
+    expect(route).toMatchObject({
+      connectorId: 'feishu-owner',
+      conversationKey: 'chat-no-topic',
+      workspaceId: 'workspace-direct',
+      activeAgentId: 'agent-a',
+    })
+    expect(route.topicId).toBeUndefined()
+    expect(await routes.get('feishu-owner', 'chat-no-topic')).toMatchObject({
+      workspaceId: 'workspace-direct',
+      activeAgentId: 'agent-a',
+    })
+    await expect(service.resolve('feishu-owner', 'chat-no-topic')).resolves.toMatchObject({
+      workspaceId: 'workspace-direct',
+      activeAgentId: 'agent-a',
+    })
+  })
+
+  it('clears a Topic label while preserving Workspace, Agent and Session', async () => {
+    const { service, routes } = await harness()
+    await service.remember({
+      conversationKey: 'chat-1',
+      topicId: 'topic-1',
+      workspaceId: 'workspace-legacy-topic-1',
+      agentId: 'agent-a',
+      agentSessionId: 'session-a',
+      selectedBy: { kind: 'user' },
+    })
+    const cleared = await service.remember({
+      conversationKey: 'chat-1',
+      workspaceId: 'workspace-legacy-topic-1',
+      agentId: 'agent-a',
+      agentSessionId: 'session-a',
+      selectedBy: { kind: 'user' },
+    })
+    expect(cleared.topicId).toBeUndefined()
+    expect(cleared).toMatchObject({
+      workspaceId: 'workspace-legacy-topic-1',
+      activeAgentId: 'agent-a',
+      activeAgentSessionId: 'session-a',
+    })
+    expect((await routes.get(undefined, 'chat-1'))?.topicId).toBeUndefined()
+  })
+
   it('rejects sessions that belong to another Agent', async () => {
     const { service } = await harness()
     await expect(service.switch(undefined, 'chat-1', {

@@ -7,7 +7,7 @@ export function taskExecutionGrantView(grant: TaskExecutionGrant): TaskExecution
   return {
     grantId: grant.grantId,
     granteeAgentId: grant.granteeAgentId,
-    topicId: grant.topicId,
+    ...(grant.topicId === undefined ? {} : { topicId: grant.topicId }),
     ...(grant.workspaceId === undefined ? {} : { workspaceId: grant.workspaceId }),
     ...(grant.teamGroupId === undefined ? {} : { teamGroupId: grant.teamGroupId }),
     ...(grant.rootTaskId === undefined ? {} : { rootTaskId: grant.rootTaskId }),

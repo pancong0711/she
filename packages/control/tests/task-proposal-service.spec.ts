@@ -54,12 +54,12 @@ describe('TaskProposalService', () => {
       risk: 'low',
     })
     expect(draft).toMatchObject({
-      topicId: 'topic-system-unfiled',
       workspaceId: 'workspace-1',
       teamGroupId: 'team-1',
       parentTaskId: 'parent-task-1',
       rootTaskId: 'root-task-1',
     })
+    expect(draft.topicId).toBeUndefined()
     expect(await service.list({ workspaceId: 'workspace-1' })).toHaveLength(1)
     expect(await service.list({ teamGroupId: 'team-1' })).toHaveLength(1)
     expect(await service.list({ topicId: 'topic-1' })).toHaveLength(0)

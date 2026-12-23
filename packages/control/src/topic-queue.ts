@@ -272,7 +272,7 @@ export class TopicQueue {
       }
       if (!ACTIVE_TASK_STATUSES.has(task.status)) {
         await this.deps.leases.delete(currentLease.id)
-        recovered.push({ lease: currentLease, task, topic: await this.deps.topics.get(task.topicId), reason: 'task_not_active' })
+        recovered.push({ lease: currentLease, task, topic: task.topicId === undefined ? undefined : await this.deps.topics.get(task.topicId), reason: 'task_not_active' })
         continue
       }
       const result = await this.taskService.transitionTask(task, 'needs_attention', 'lease_expired', {

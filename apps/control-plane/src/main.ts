@@ -69,7 +69,6 @@ import { TeamLeadGrantService, type TeamCoordinatorChangeInfo } from './team-lea
 import { TeamMutationLock } from './team-mutation-lock.js'
 import { isSessionStaleForTeam, markSessionStaleForTeam, teamSessionEpochMetadata } from './team-session-rotation.js'
 import { pickTeamSession, teamSessionGroupId } from './team-session-scope.js'
-import { ensureUnfiledTopic } from './unfiled-topic.js'
 import { AgentWorkScheduler } from './agent-work-scheduler.js'
 import { ModelControlService } from './model-control-service.js'
 import { migrateLegacyTeamLeadGrants } from './legacy-flat-team-migration.js'
@@ -193,13 +192,6 @@ async function main(): Promise<void> {
   if (migratedTaskRecords > 0) {
     process.stdout.write(`she-control-plane migrated ${String(migratedTaskRecords)} legacy proposal/work-task/grant records into SQLite\n`)
   }
-  let unfiledTopicId: string | undefined
-  const ensureUnfiledTopicId = async (): Promise<string> => {
-    if (unfiledTopicId !== undefined) return unfiledTopicId
-    const topic = await ensureUnfiledTopic({ clock, ids, topics: store.topics, events: store.events })
-    unfiledTopicId = topic.id
-    return topic.id
-  }
   // Wired after SharedWorkspaceService construction; validation is only used
   // by workspace routes, which are not served until startup has completed.
   let resolveSharedFolderResource: ((resourceId: string) => Promise<{ readonly mountPath?: string } | undefined>) | undefined
@@ -238,7 +230,6 @@ async function main(): Promise<void> {
     clock,
     ids,
     resolveWorkspaceId: workspaceRuntime.resolveWorkspaceIdForTopicId,
-    ensureUnfiledTopicId,
   })
   const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
   const approvalGrantStore = approvalStore.grantRepository()
@@ -278,7 +269,6 @@ async function main(): Promise<void> {
     clock,
     ids,
     resolveWorkspaceId: workspaceRuntime.resolveWorkspaceIdForTopicId,
-    ensureUnfiledTopicId,
     onAudit: async ({ type, grant, at }) => {
       await store.events.append([{
         eventId: ids.next('event'),
@@ -897,7 +887,7 @@ async function main(): Promise<void> {
               agentSessionId: task.agentSessionId,
               runtimeId: event.runtimeId ?? agent.descriptor.adapterId,
               taskId: task.id,
-              topicId: task.topicId,
+              ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
               ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
               ...(task.createdByAgentId === undefined ? {} : { delegatedByAgentId: task.createdByAgentId }),
             },
@@ -925,7 +915,7 @@ async function main(): Promise<void> {
           }, {
             task: {
               id: task.id,
-              topicId: task.topicId,
+              ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
               ...(task.createdByAgentSessionId === undefined ? {} : { createdByAgentSessionId: task.createdByAgentSessionId }),
             },
             approvalId: handled.approval.request.approvalId,
@@ -990,17 +980,17 @@ async function main(): Promise<void> {
         allowedTeamToolsForAgent: async agentId => (await teamToolSurfaceForAgent(agentId)).tools,
         resolveDeliverySession: async ({ session }) => {
           if (await isTeamSessionReusable(session)) return undefined
-          const topic = await store.topics.get(session.topicId)
-          if (topic === undefined) return undefined
+          if (session.topicId === undefined && session.workspaceId === undefined) return undefined
           const stampedTeamGroupId = teamSessionGroupId(session)
           const metadata = await teamSessionMetadataFor({
-            topicId: session.topicId,
+            ...(session.topicId === undefined ? {} : { topicId: session.topicId }),
             ...(stampedTeamGroupId === undefined ? {} : { teamGroupId: stampedTeamGroupId }),
             agentId: session.agentId,
           })
           const agentPreset = session.metadata?.agentPreset?.trim()
           return await topicManagement.createSession(session.topicId, {
             agentId: session.agentId,
+            ...(session.workspaceId === undefined ? {} : { workspaceId: session.workspaceId }),
             adapterId: session.adapterId,
             ...(session.sandboxName === undefined ? {} : { sandboxName: session.sandboxName }),
             workspaceKey: session.workspaceKey,
@@ -1150,7 +1140,6 @@ async function main(): Promise<void> {
     sessionPreferences: store.agentSessionPreferences,
     workspaceIdForTopic: workspaceRuntime.workspaceIdForTopic,
     workspaces: store.workspaces,
-    ensureUnfiledTopicId,
   })
   taskSubmissionForWorkTask = taskSubmission
 
@@ -1163,7 +1152,6 @@ async function main(): Promise<void> {
     ids,
     events: store.events,
     workspaceIdForTopicId: workspaceRuntime.resolveWorkspaceIdForTopicId,
-    ensureUnfiledTopicId,
   })
   const authorizeAgentModelManagement = async (connectorId: string | undefined, agentId: string): Promise<void> => {
     if (connectorId === undefined || connectorId.trim() === '') return
@@ -1434,7 +1422,6 @@ async function main(): Promise<void> {
     getAgent: agentId => agentRuntime.get(agentId),
     diagnostics: migrationDiagnostics,
     workspaceIdForTopicId: workspaceRuntime.resolveWorkspaceIdForTopicId,
-    ensureUnfiledTopicId,
   })
   async function promptContextForAgent(actorAgentId: string, taskId?: string, workspaceId?: string): Promise<string | undefined> {
     const aliases = await agentRuntime.agentAliasMap()
@@ -1571,8 +1558,17 @@ async function main(): Promise<void> {
     },
   }
   const userConcurrencyQuotaFor = (
-    route: { readonly access?: import('./gateway-principal-resolver.js').GatewayAccessContext },
-  ): { readonly conversationKeyPrefix: string; readonly maxConcurrentTasks: number } | undefined => {
+    route: {
+      readonly access?: import('./gateway-principal-resolver.js').GatewayAccessContext
+      readonly workspaceId?: string
+      readonly agentId?: string
+    },
+  ): {
+    readonly conversationKeyPrefix: string
+    readonly workspaceId?: string
+    readonly agentId?: string
+    readonly maxConcurrentTasks: number
+  } | undefined => {
     const access = route.access
     if (access?.kind !== 'user' || access.grantId === undefined || access.maxConcurrentTasks === undefined) return undefined
     return {
@@ -1584,6 +1580,8 @@ async function main(): Promise<void> {
         'conversation',
         '',
       ].join(':'),
+      ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
+      ...(route.agentId === undefined ? {} : { agentId: route.agentId }),
       maxConcurrentTasks: access.maxConcurrentTasks,
     }
   }
@@ -1735,7 +1733,7 @@ async function main(): Promise<void> {
     return { connectorId, bound, boundWorkspaceId, conversationKey, route }
   }
 
-  const rememberTopicTag = async (command: GatewayCommandInvocation, topicId: string): Promise<void> => {
+  const rememberTopicTag = async (command: GatewayCommandInvocation, topicId?: string): Promise<void> => {
     const { connectorId, bound, boundWorkspaceId, conversationKey, route } = await topicTagContext(command)
     const agentId = route?.activeAgentId ?? bound?.agentId?.trim()
     if (agentId === undefined || agentId === '') {
@@ -1745,7 +1743,7 @@ async function main(): Promise<void> {
     await conversationRouteService.remember({
       ...(connectorId === undefined ? {} : { connectorId }),
       conversationKey,
-      topicId,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
       agentId,
       ...(route?.activeAgentSessionId === undefined ? {} : { agentSessionId: route.activeAgentSessionId }),
@@ -1764,7 +1762,7 @@ async function main(): Promise<void> {
     topicTags: {
       show: async command => {
         const { route } = await topicTagContext(command)
-        return topicTagViewOf(route === undefined ? undefined : await store.topics.get(route.topicId))
+        return topicTagViewOf(route?.topicId === undefined ? undefined : await store.topics.get(route.topicId))
       },
       set: async (command, topicId) => {
         const trimmed = topicId.trim()
@@ -1778,11 +1776,9 @@ async function main(): Promise<void> {
         return topicTagViewOf(topic)
       },
       clear: async command => {
-        const unfiledId = await ensureUnfiledTopicId()
-        if (unfiledId === undefined || unfiledId === '') {
-          throw new TopicManagementError('conflict', 'unfiled Topic placeholder is unavailable')
-        }
-        await rememberTopicTag(command, unfiledId)
+        // Clearing a Topic label now writes NULL instead of the legacy hidden
+        // placeholder Topic. Workspace/Agent/Session remain unchanged.
+        await rememberTopicTag(command)
         return {}
       },
       list: async () => (await store.topics.listAll())
@@ -2001,11 +1997,12 @@ async function main(): Promise<void> {
       const connectorId = command.connectorId?.trim() || undefined
       await authorizeConnectorOwner(connectorId, command.actor.id)
       const currentRoute = await conversationRouteService.get(connectorId, command.conversation.id)
-      const topic = currentRoute === undefined
-        ? await store.topics.findActiveByConversation(command.conversation.id)
-        : await store.topics.get(currentRoute.topicId)
-      if (topic === undefined) {
-        throw new TopicManagementError('not_found', '当前会话还没有关联 Topic；请先发送一条普通消息。')
+      const topic = currentRoute?.topicId !== undefined
+        ? await store.topics.get(currentRoute.topicId)
+        : await store.topics.findActiveByConversation(command.conversation.id)
+      const workspaceId = currentRoute?.workspaceId
+      if (topic === undefined && workspaceId === undefined) {
+        throw new TopicManagementError('not_found', '当前会话还没有关联 Workspace 或 Topic 标签；请先发送一条普通消息。')
       }
       const target = await agentRuntime.get(input.agentId)
       if (target === undefined) throw new TopicManagementError('not_found', `agent not found: ${input.agentId}`)
@@ -2014,16 +2011,18 @@ async function main(): Promise<void> {
         throw new TopicManagementError('conflict', `agent ${input.agentId} does not declare agent.prompt`)
       }
       const session = input.newSession
-        ? await topicManagement.createSession(topic.id, {
+        ? await topicManagement.createSession(topic?.id, {
             agentId: target.id,
+            ...(workspaceId === undefined ? {} : { workspaceId }),
             adapterId: target.adapterId,
             ...(target.sandboxName === undefined ? {} : { sandboxName: target.sandboxName }),
-            workspaceKey: target.workspaceKey ?? topic.workspaceKey,
+            workspaceKey: target.workspaceKey ?? topic?.workspaceKey ?? workspaceId ?? 'default',
             state: 'idle',
           })
         : undefined
       const route = await conversationRouteService.switch(connectorId, command.conversation.id, {
-        topicId: topic.id,
+        ...(topic === undefined ? {} : { topicId: topic.id }),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
         agentId: target.id,
         ...(session !== undefined
           ? { agentSessionId: session.id }
@@ -2034,7 +2033,7 @@ async function main(): Promise<void> {
       })
       return {
         agentId: route.activeAgentId,
-        topicId: route.topicId,
+        ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
         ...(route.activeAgentSessionId === undefined ? {} : { sessionId: route.activeAgentSessionId }),
       }
     },
@@ -2058,7 +2057,7 @@ async function main(): Promise<void> {
       await conversationRouteService.remember({
         ...(connectorId === undefined ? {} : { connectorId }),
         conversationKey: command.conversation.id,
-        topicId: result.topicId,
+        ...(result.topicId === undefined ? {} : { topicId: result.topicId }),
         ...(workspaceId === undefined ? {} : { workspaceId }),
         agentId: result.agentId.trim(),
         ...(agentSessionId === undefined ? {} : { agentSessionId }),
@@ -2090,7 +2089,7 @@ async function main(): Promise<void> {
             ? {}
             : { connectorId: message.connectorId.trim() }),
           conversationKey: message.conversation.id,
-          topicId: submitted.topicId,
+          ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
           ...(submitted.task.workspaceId === undefined ? {} : { workspaceId: submitted.task.workspaceId }),
           agentId: route.agentId.trim(),
           ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
@@ -2099,7 +2098,7 @@ async function main(): Promise<void> {
       }
       return {
         taskId: submitted.task.taskId,
-        topicId: submitted.topicId,
+        ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
         ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
       }
     },
@@ -2124,7 +2123,7 @@ async function main(): Promise<void> {
       })
       return {
         taskId: submitted.task.taskId,
-        topicId: submitted.topicId,
+        ...(submitted.topicId === undefined ? {} : { topicId: submitted.topicId }),
         ...(submitted.agentSessionId === undefined ? {} : { agentSessionId: submitted.agentSessionId }),
       }
     },
@@ -2142,7 +2141,6 @@ async function main(): Promise<void> {
     workspaceIdForTopic: workspaceRuntime.workspaceIdForTopic,
     workspaces: workspaceRuntime.service,
     groups: store.agentGroups,
-    ensureUnfiledTopicId,
   })
   const scheduler = config.schedulerEnabled
     ? new SchedulerLoop(scheduleService, store.schedulerLeases, clock, {
@@ -2254,7 +2252,6 @@ async function main(): Promise<void> {
     teamLeadGrants: teamLeadGrantService,
     clock,
     ids,
-    ensureUnfiledTopicId,
     groups: store.agentGroups,
     sessions: store.agentSessions,
     communications: store.communications,
@@ -2430,7 +2427,7 @@ async function main(): Promise<void> {
           occurredAt: clock.now(),
           payload: {
             taskId: session.lastTaskId,
-            topicId: session.topicId,
+            ...(session.topicId === undefined ? {} : { topicId: session.topicId }),
             ...(session.workspaceId === undefined ? {} : { workspaceId: session.workspaceId }),
             agentSessionId: session.id,
             interactionId,
@@ -2921,7 +2918,7 @@ async function main(): Promise<void> {
         return route === undefined ? undefined : {
           ...(route.connectorId === undefined ? {} : { connectorId: route.connectorId }),
           conversationKey: route.conversationKey,
-          topicId: route.topicId,
+          ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
           ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
           activeAgentId: route.activeAgentId,
           ...(route.activeAgentSessionId === undefined ? {} : { activeAgentSessionId: route.activeAgentSessionId }),
@@ -3082,7 +3079,7 @@ async function main(): Promise<void> {
       const task = await store.tasks.get(taskId)
       if (task === undefined) return false
       return await eventAccess.eventAuthorization(auth, {
-        topicId: task.topicId,
+        ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
         taskId: task.id,
         ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
         ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),

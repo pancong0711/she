@@ -25,7 +25,7 @@ export interface AgentWorkSchedulerDeps {
 function workItem(task: Task, queuePosition?: number): AgentWorkItemView {
   return {
     taskId: task.id,
-    topicId: task.topicId,
+    ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
     status: task.status,
     agentId: task.agentId ?? '',
     ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
@@ -165,7 +165,7 @@ export class AgentWorkScheduler {
       payload: {
         agentId: task.agentId ?? '',
         taskId: task.id,
-        topicId: task.topicId,
+        ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
         state,
         running,
         limit,

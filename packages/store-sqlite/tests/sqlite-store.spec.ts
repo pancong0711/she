@@ -62,7 +62,7 @@ describe('SQLite store', () => {
       workspaceWriteIntent: 'personal-shared-folder',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(36)
+    expect(first.schemaVersion()).toBe(37)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -79,8 +79,9 @@ describe('SQLite store', () => {
       id: submitted.task.id,
     })
     const events = await second.events.readAfter(null)
-    expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(36)
+    expect(events.events.map(item => item.event.type)).toEqual(['task.enqueued'])
+    expect(submitted.task.topicId).toBeUndefined()
+    expect(second.schemaVersion()).toBe(37)
     second.close()
   })
 
@@ -234,7 +235,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(36)
+    expect(store.schemaVersion()).toBe(37)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -335,6 +336,48 @@ describe('SQLite store', () => {
     expect(await second.tasks.get(submittedTwo.task.id)).toMatchObject({ status: 'queued' })
     expect((await new TaskQueue(reopened).claimNext({ ownerId: 'worker-3' }))?.task.id).toBe(submittedTwo.task.id)
     second.close()
+  })
+
+  it('claims a label-free Workspace task without writing a placeholder Topic or lease label', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const clock = new FixedClock(1_000)
+    const ids = new SequentialIdGenerator()
+    const taskService = new TaskService({
+      clock, ids, topics: store.topics, tasks: store.tasks, artifacts: store.artifacts,
+      requests: store.requests, events: store.events, unitOfWork: store,
+    })
+    const submitted = await taskService.submit({
+      workspaceId: 'workspace-label-free',
+      request: 'claim without topic',
+      agentId: 'agent-label-free',
+      teamGroupId: 'team-label-free',
+    })
+    expect(submitted.task.topicId).toBeUndefined()
+    expect(await store.topics.listAll()).toEqual([])
+
+    const queue = new TaskQueue({
+      clock, ids, topics: store.topics, tasks: store.tasks, artifacts: store.artifacts,
+      requests: store.requests, events: store.events, leases: store.leases, unitOfWork: store,
+    })
+    const claimed = await queue.claimNext({ ownerId: 'worker-label-free' })
+    expect(claimed?.task.id).toBe(submitted.task.id)
+    expect(claimed?.task.topicId).toBeUndefined()
+    expect(claimed?.topic).toBeUndefined()
+    expect(claimed?.lease.topicId).toBeUndefined()
+    const raw = new DatabaseSync(path)
+    expect((raw.prepare('SELECT topic_id FROM tasks WHERE id = ?').get(submitted.task.id) as { topic_id: string | null }).topic_id)
+      .toBeNull()
+    expect((raw.prepare('SELECT topic_id FROM leases WHERE id = ?').get(claimed!.lease.id) as { topic_id: string | null }).topic_id)
+      .toBeNull()
+    raw.close()
+    store.close()
+
+    const reopened = SqliteStore.open(path)
+    const persistedLease = await reopened.leases.findByTaskId(submitted.task.id)
+    expect(persistedLease?.topicId).toBeUndefined()
+    expect((await reopened.tasks.get(submitted.task.id))?.topicId).toBeUndefined()
+    reopened.close()
   })
 
   it('rolls back TaskQueue v2 claims when lease persistence fails', async () => {
@@ -1340,10 +1383,14 @@ describe('SQLite store', () => {
       INSERT INTO conversation_routes (connector_id, conversation_key, topic_id, active_agent_id, selected_by_kind, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run('connector-v35', 'chat-v35', 'topic-v35', 'agent-v35', 'user', 1_000)
+    legacy.prepare(`
+      INSERT INTO leases (id, task_id, topic_id, owner_id, acquired_at, heartbeat_at, expires_at, ttl_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('lease-v35', 'task-v35', 'topic-v35', 'worker-v35', 1_000, 1_000, 9_999, 1_000)
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(36)
+    expect(store.schemaVersion()).toBe(37)
     expect(await store.tasks.get('task-v35')).toMatchObject({ id: 'task-v35', topicId: 'topic-v35', status: 'queued' })
     expect(await store.agentSessions.get('session-v35')).toMatchObject({ topicId: 'topic-v35', agentId: 'agent-v35' })
     expect(await store.schedules.get('schedule-v35')).toMatchObject({ topicId: 'topic-v35', title: 'V35 schedule' })
@@ -1352,6 +1399,9 @@ describe('SQLite store', () => {
     expect(await store.taskExecutionGrants.get('grant-v35')).toMatchObject({ grantId: 'grant-v35', topicId: 'topic-v35' })
     expect(await store.conversationRoutes.get('connector-v35', 'chat-v35')).toMatchObject({
       topicId: 'topic-v35', activeAgentId: 'agent-v35',
+    })
+    expect(await store.leases.findByTaskId('task-v35')).toMatchObject({
+      topicId: 'topic-v35', ownerId: 'worker-v35',
     })
     store.close()
 
@@ -1379,6 +1429,12 @@ describe('SQLite store', () => {
       INSERT INTO conversation_routes (connector_id, conversation_key, topic_id, active_agent_id, active_agent_session_id, selected_by_kind, updated_at, workspace_id)
       VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
     `).run('connector-null-topic', 'chat-null-topic', 'agent-null-topic', 'session-null-topic', 'system', 2_000, 'workspace-null-topic')
+    const leaseColumns = raw.prepare('PRAGMA table_info(leases)').all() as unknown as Array<{ name: string; notnull: number }>
+    expect(leaseColumns.find(row => row.name === 'topic_id')?.notnull).toBe(0)
+    raw.prepare(`
+      INSERT INTO leases (id, task_id, topic_id, owner_id, acquired_at, heartbeat_at, expires_at, ttl_ms)
+      VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
+    `).run('lease-null-topic', 'task-null-topic', 'owner-null-topic', 2_000, 2_000, 9_999, 1_000)
     expect(() => raw.prepare(`
       INSERT INTO tasks (id, topic_id, seq, status, priority, risk, request_hash, request_excerpt, attachments_json, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1396,6 +1452,7 @@ describe('SQLite store', () => {
     expect((await reopened.agentSessions.get('session-null-topic'))?.agentId).toBe('agent-null-topic')
     expect((await reopened.conversationRoutes.get('connector-null-topic', 'chat-null-topic'))?.activeAgentSessionId)
       .toBe('session-null-topic')
+    expect((await reopened.leases.findByTaskId('task-null-topic'))?.topicId).toBeUndefined()
     reopened.close()
   })
 
@@ -1416,7 +1473,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(36)
+    expect(reopened.schemaVersion()).toBe(37)
     reopened.close()
   })
 
@@ -1436,7 +1493,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(36)
+    expect(store.schemaVersion()).toBe(37)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -1474,7 +1531,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(36)
+    expect(store.schemaVersion()).toBe(37)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1530,7 +1587,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(36)
+    expect(store.schemaVersion()).toBe(37)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

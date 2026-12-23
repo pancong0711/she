@@ -27,7 +27,7 @@ export interface TaskSubmissionDeps {
   /** False when a cached AgentSession belongs to a stale Team Coordinator epoch. */
   readonly isSessionReusable?: (session: AgentSession) => Promise<boolean> | boolean
   /** Role-epoch metadata stamped onto newly created Team collaboration sessions. */
-  readonly teamSessionMetadata?: (input: { readonly topicId: string; readonly teamGroupId?: string; readonly agentId: string }) =>
+  readonly teamSessionMetadata?: (input: { readonly topicId?: string; readonly teamGroupId?: string; readonly agentId: string }) =>
     Promise<Readonly<Record<string, string>> | undefined> | Readonly<Record<string, string>> | undefined
   /** Optional model-readiness probe used to fail fast before a task is queued. */
   readonly modelReadiness?: (agentId: string) => Promise<TaskSubmissionModelReadiness | undefined> | TaskSubmissionModelReadiness | undefined
@@ -41,7 +41,7 @@ export interface TaskSubmissionDeps {
   readonly workspaceIdForTopic?: (topic: Topic) => Promise<string | undefined> | string | undefined
   /** Optional hard-scope Workspace lookup used for default Agent validation. */
   readonly workspaces?: Pick<WorkspaceRepository, 'get'>
-  /** Transitional hidden Topic used when a submit has Workspace but no Topic label. */
+  /** @deprecated Topic labels are optional; no placeholder is written. */
   readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
@@ -86,7 +86,12 @@ export interface InternalTaskSubmissionOptions {
   readonly connectorAgentPreset?: string
   /** Per-user task quota re-checked inside the submission transaction. */
   readonly userConcurrencyQuota?: {
+    /** Legacy conversation prefix retained until all entries are Workspace-scoped. */
     readonly conversationKeyPrefix: string
+    /** Hard Workspace scope for label-free user tasks. */
+    readonly workspaceId?: string
+    /** Optional Agent filter so quota is charged per bound Agent. */
+    readonly agentId?: string
     readonly maxConcurrentTasks: number
   }
   /** Used only to tailor model-readiness errors shown to gateway principal kinds. */
@@ -134,7 +139,7 @@ export class TaskSubmissionService {
   ): SubmitTaskResponse {
     return {
       task: topicTaskView(existing),
-      topicId: existing.topicId,
+      ...(existing.topicId === undefined ? {} : { topicId: existing.topicId }),
       ...(existing.agentSessionId === null ? {} : { agentSessionId: existing.agentSessionId }),
       sessionMode: existing.sessionMode ?? input.sessionMode ?? 'new',
       deduplicated: true,
@@ -154,20 +159,32 @@ export class TaskSubmissionService {
   }
 
   private async assertUserConcurrencyQuota(quota: NonNullable<InternalTaskSubmissionOptions['userConcurrencyQuota']>): Promise<void> {
-    const topics = (await this.deps.topics.listAll())
-      .filter(topic => topic.conversationKey.startsWith(quota.conversationKeyPrefix))
+    const charged = (task: Task): boolean =>
+      task.status === 'ready'
+      || task.status === 'dispatching'
+      || task.status === 'submitted'
+      || task.status === 'running'
+      || task.status === 'waiting_reply'
+      || task.status === 'waiting_approval'
+      || task.status === 'waiting_resource'
+      || task.status === 'waiting_job'
     let active = 0
-    for (const topic of topics) {
-      const topicTasks = await this.deps.tasks.listByTopic(topic.id)
-      active += topicTasks.filter(task =>
-        task.status === 'ready'
-        || task.status === 'dispatching'
-        || task.status === 'submitted'
-        || task.status === 'running'
-        || task.status === 'waiting_reply'
-        || task.status === 'waiting_approval'
-        || task.status === 'waiting_resource'
-        || task.status === 'waiting_job').length
+    if (quota.workspaceId !== undefined && quota.workspaceId.trim() !== ''
+      && this.deps.tasks.listByWorkspace !== undefined) {
+      // Label-free Tasks cannot be found through Topic conversation keys.
+      // Charge the principal-scoped route's hard Workspace (optionally one
+      // bound Agent) so quota cannot be bypassed by omitting a Topic label.
+      active = (await this.deps.tasks.listByWorkspace(quota.workspaceId.trim()))
+        .filter(task => quota.agentId === undefined || task.agentId === quota.agentId)
+        .filter(charged)
+        .length
+    } else {
+      const topics = (await this.deps.topics.listAll())
+        .filter(topic => topic.conversationKey.startsWith(quota.conversationKeyPrefix))
+      for (const topic of topics) {
+        const topicTasks = await this.deps.tasks.listByTopic(topic.id)
+        active += topicTasks.filter(charged).length
+      }
     }
     if (active >= quota.maxConcurrentTasks) {
       throw new TopicManagementError(
@@ -191,16 +208,23 @@ export class TaskSubmissionService {
     const explicitTopicId = input.topicId?.trim() || undefined
     const conversationKey = input.conversationKey?.trim() || undefined
     const explicitWorkspaceId = input.workspaceId?.trim() || undefined
-    if (explicitTopicId === undefined && conversationKey === undefined && explicitWorkspaceId === undefined) {
-      throw new TopicManagementError('invalid_request', 'workspaceId, topicId or conversationKey is required')
+    if (explicitTopicId === undefined && conversationKey === undefined
+      && explicitWorkspaceId === undefined && internal.teamGroupId === undefined) {
+      throw new TopicManagementError('invalid_request', 'workspaceId, topicId, teamGroupId or conversationKey is required')
     }
-    if (explicitWorkspaceId !== undefined && this.deps.workspaces !== undefined) {
-      const workspace = await this.deps.workspaces.get(explicitWorkspaceId)
-      if (workspace === undefined) throw new TopicManagementError('not_found', `workspace not found: ${explicitWorkspaceId}`)
+    const explicitWorkspace = explicitWorkspaceId !== undefined && this.deps.workspaces !== undefined
+      ? await this.deps.workspaces.get(explicitWorkspaceId)
+      : undefined
+    if (explicitWorkspaceId !== undefined && this.deps.workspaces !== undefined && explicitWorkspace === undefined) {
+      throw new TopicManagementError('not_found', `workspace not found: ${explicitWorkspaceId}`)
     }
-    const initialTopic: Topic | undefined = explicitTopicId === undefined
-      ? (conversationKey === undefined ? undefined : await this.deps.topics.findActiveByConversation(conversationKey))
-      : await this.deps.topics.get(explicitTopicId)
+    // Workspace-scoped input is authoritative and never re-derives a Topic
+    // label from a legacy conversation binding (for example after `/tag clear`).
+    const initialTopic: Topic | undefined = explicitTopicId !== undefined
+      ? await this.deps.topics.get(explicitTopicId)
+      : (conversationKey === undefined || explicitWorkspaceId !== undefined
+          ? undefined
+          : await this.deps.topics.findActiveByConversation(conversationKey))
     if (explicitTopicId !== undefined && initialTopic === undefined) {
       throw new TopicManagementError('not_found', `topic not found: ${explicitTopicId}`)
     }
@@ -235,9 +259,7 @@ export class TaskSubmissionService {
     } else if (input.target !== undefined) {
       throw new TopicManagementError('invalid_request', 'invalid task worker target')
     } else {
-      const workspaceDefaultAgentId = explicitWorkspaceId === undefined
-        ? undefined
-        : (await this.deps.workspaces?.get(explicitWorkspaceId))?.defaultAgentId
+      const workspaceDefaultAgentId = explicitWorkspace?.defaultAgentId
       requestedAgentId = input.agentId?.trim() || initialTopic?.defaultAgentId || workspaceDefaultAgentId || ''
       if (requestedAgentId === '') {
         throw new TopicManagementError('invalid_request', 'agentId is required when the topic or workspace has no defaultAgentId')
@@ -331,7 +353,8 @@ export class TaskSubmissionService {
       ? this.deps.ids.next('communication')
       : undefined
 
-    if (topic === undefined && conversationKey !== undefined) {
+    if (topic === undefined && conversationKey !== undefined
+      && explicitWorkspaceId === undefined && parentTask?.workspaceId === undefined) {
       // The preflight lookup ran outside the write transaction. Re-check here
       // so two concurrent first messages reuse one Topic instead of racing to
       // create duplicate bindings.
@@ -339,9 +362,9 @@ export class TaskSubmissionService {
       if (concurrentTopic !== undefined && concurrentTopic.status === 'active') topic = concurrentTopic
     }
     if (topic === undefined) {
-      // Legacy inputs that only carry conversationKey still materialize a
-      // conversation Topic until Phase 4. New Workspace-scoped inputs use the
-      // hidden unfiled Topic and never create a user-visible Topic implicitly.
+      // Legacy conversationKey-only inputs still materialize a conversation
+      // Topic until Phase 4 removes the entry path. Workspace-scoped inputs
+      // leave the Topic label absent instead of writing a hidden placeholder.
       if (conversationKey !== undefined && explicitWorkspaceId === undefined && parentTask?.workspaceId === undefined) {
         topic = await this.deps.topicManagement.createTopic({
           title: input.title?.trim() || commentExcerpt(request),
@@ -349,28 +372,27 @@ export class TaskSubmissionService {
           conversationKey,
           defaultAgentId: agent.id,
         })
-      } else {
-        const unfiledId = await this.deps.ensureUnfiledTopicId?.()
-        if (unfiledId === undefined || unfiledId === '') {
-          throw new TopicManagementError('conflict', 'a hidden unfiled Topic is required until Topic ids become nullable')
-        }
-        topic = await this.deps.topics.get(unfiledId)
-        if (topic === undefined) throw new TopicManagementError('not_found', `unfiled topic not found: ${unfiledId}`)
       }
     }
     const resolvedWorkspaceId = explicitWorkspaceId
       ?? parentTask?.workspaceId
-      ?? await this.deps.workspaceIdForTopic?.(topic)
+      ?? (topic === undefined ? undefined : await this.deps.workspaceIdForTopic?.(topic))
     if (parentTask !== undefined) {
       if (resolvedWorkspaceId !== undefined && parentTask.workspaceId !== undefined
         && parentTask.workspaceId !== resolvedWorkspaceId) {
         throw new TopicManagementError('conflict', 'parent task belongs to another workspace')
       }
-      // Legacy fallback only when both sides have no hard Workspace scope.
+      // Legacy fallback only when both sides have no hard Workspace scope and
+      // both still carry Topic labels.
       if (resolvedWorkspaceId === undefined && parentTask.workspaceId === undefined
+        && parentTask.topicId !== undefined && topic !== undefined
         && parentTask.topicId !== topic.id) {
         throw new TopicManagementError('conflict', 'parent task belongs to another topic')
       }
+    }
+    if (resolvedWorkspaceId === undefined && topic === undefined
+      && internal.teamGroupId === undefined && parentTask === undefined) {
+      throw new TopicManagementError('invalid_request', 'workspaceId, topicId, teamGroupId or parentTaskId is required')
     }
 
     let session = input.agentSessionId?.trim()
@@ -386,7 +408,13 @@ export class TaskSubmissionService {
       const sameWorkspace = session.workspaceId !== undefined
         && resolvedWorkspaceId !== undefined
         && session.workspaceId === resolvedWorkspaceId
-      if (!sameWorkspace && session.topicId !== topic.id) {
+      // Legacy sessions may still carry only a Topic label. A matching label
+      // is accepted for one-time Workspace migration below; a different known
+      // hard scope is rejected.
+      const legacySameTopic = session.workspaceId === undefined
+        && session.topicId !== undefined && topic !== undefined && session.topicId === topic.id
+      const sessionUnscoped = session.workspaceId === undefined && session.topicId === undefined
+      if (!sameWorkspace && !legacySameTopic && !sessionUnscoped) {
         throw new TopicManagementError('conflict', `agent session ${session.id} belongs to another workspace or topic`)
       }
       if (session.workspaceId !== undefined && resolvedWorkspaceId !== undefined
@@ -411,7 +439,9 @@ export class TaskSubmissionService {
       const preferredByWorkspace = resolvedWorkspaceId === undefined
         ? undefined
         : await this.deps.sessionPreferences?.get(agent.id, resolvedWorkspaceId)
-      const preferredByTopic = await this.deps.preferences?.get(topic.id, agent.id)
+      const preferredByTopic = topic === undefined
+        ? undefined
+        : await this.deps.preferences?.get(topic.id, agent.id)
       const preferredIds = [preferredByWorkspace?.sessionId, preferredByTopic?.sessionId]
         .filter((id): id is string => id !== undefined && id !== '')
       for (const preferredId of preferredIds) {
@@ -419,7 +449,7 @@ export class TaskSubmissionService {
         if (candidate === undefined || candidate.agentId !== agent.id) continue
         const sameScope = resolvedWorkspaceId !== undefined && candidate.workspaceId !== undefined
           ? candidate.workspaceId === resolvedWorkspaceId
-          : candidate.topicId === topic.id
+          : topic !== undefined && candidate.topicId === topic.id
         if (
           sameScope
           && (sessionMode === 'resume' || candidate.state !== 'closed')
@@ -433,14 +463,14 @@ export class TaskSubmissionService {
         const workspaceCandidates = resolvedWorkspaceId !== undefined && this.deps.sessions.listByWorkspace !== undefined
           ? await this.deps.sessions.listByWorkspace(resolvedWorkspaceId)
           : []
-        const topicCandidates = await this.deps.sessions.listByTopic(topic.id)
+        const topicCandidates = topic === undefined ? [] : await this.deps.sessions.listByTopic(topic.id)
         const byId = new Map<string, AgentSession>()
         for (const candidate of [...workspaceCandidates, ...topicCandidates]) byId.set(candidate.id, candidate)
         const candidates = [...byId.values()]
           .filter(item => item.agentId === agent!.id)
           .filter(item => resolvedWorkspaceId !== undefined && item.workspaceId !== undefined
             ? item.workspaceId === resolvedWorkspaceId
-            : item.topicId === topic.id)
+            : topic !== undefined && item.topicId === topic.id)
           .filter(item => sessionMode === 'resume' ? true : item.state !== 'closed')
           .sort((left, right) => right.updatedAt - left.updatedAt)
         for (const candidate of candidates) {
@@ -460,16 +490,16 @@ export class TaskSubmissionService {
         ...(agentDefaultPreset === undefined ? {} : { agent: agentDefaultPreset }),
       })
       const teamMetadata = await this.deps.teamSessionMetadata?.({
-        topicId: topic.id,
+        ...(topic === undefined ? {} : { topicId: topic.id }),
         ...(internal.teamGroupId === undefined ? {} : { teamGroupId: internal.teamGroupId }),
         agentId: agent.id,
       })
-      session = await this.deps.topicManagement.createSession(topic.id, {
+      session = await this.deps.topicManagement.createSession(topic?.id, {
         agentId: agent.id,
         ...(resolvedWorkspaceId === undefined ? {} : { workspaceId: resolvedWorkspaceId }),
         adapterId: agent.adapterId,
         ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
-        workspaceKey: agent.workspaceKey ?? topic.workspaceKey,
+        workspaceKey: agent.workspaceKey ?? topic?.workspaceKey ?? resolvedWorkspaceId ?? 'default',
         state: 'idle',
         ...(sessionPreset === undefined ? {} : { agentPreset: sessionPreset }),
         ...(teamMetadata === undefined || Object.keys(teamMetadata).length === 0 ? {} : { metadata: teamMetadata }),
@@ -483,18 +513,20 @@ export class TaskSubmissionService {
         updatedAt: this.deps.now(),
       })
     }
-    // Keep writing the legacy Topic key during the migration window so old
-    // readers and rollback paths continue to resolve the same Session.
-    await this.deps.preferences?.save({
-      topicId: topic.id,
-      agentId: agent.id,
-      sessionId: session.id,
-      updatedAt: this.deps.now(),
-    })
+    // Keep writing the legacy Topic key during the migration window only when
+    // the Task actually carries a Topic label.
+    if (topic !== undefined) {
+      await this.deps.preferences?.save({
+        topicId: topic.id,
+        agentId: agent.id,
+        sessionId: session.id,
+        updatedAt: this.deps.now(),
+      })
+    }
 
     const resolvedWorkspaceWriteIntent = input.workspaceWriteIntent ?? internal.workspaceWriteIntent
     const submitted = await this.deps.commands.submit({
-      topicId: topic.id,
+      ...(topic === undefined ? {} : { topicId: topic.id }),
       ...(resolvedWorkspaceId === undefined ? {} : { workspaceId: resolvedWorkspaceId }),
       ...(resolvedWorkspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: resolvedWorkspaceWriteIntent }),
       request,
@@ -540,7 +572,7 @@ export class TaskSubmissionService {
           role: createdByAgentId === undefined && targetGroupId === undefined ? 'secretary' : 'worker',
         },
         correlation: {
-          topicId: submitted.task.topicId,
+          ...(submitted.task.topicId === undefined ? {} : { topicId: submitted.task.topicId }),
           taskId: submitted.task.id,
           threadId: `task:${submitted.task.id}`,
         },
@@ -566,7 +598,7 @@ export class TaskSubmissionService {
           recipientAgentId: agent.id,
           ...(createdByAgentId === undefined ? {} : { senderAgentId: createdByAgentId }),
           taskId: submitted.task.id,
-          topicId: submitted.task.topicId,
+          ...(submitted.task.topicId === undefined ? {} : { topicId: submitted.task.topicId }),
         },
       }])
     }
@@ -583,7 +615,7 @@ export class TaskSubmissionService {
         occurredAt: this.deps.now(),
         payload: {
           taskId: submitted.task.id,
-          topicId: submitted.task.topicId,
+          ...(submitted.task.topicId === undefined ? {} : { topicId: submitted.task.topicId }),
           ...(submitted.task.workspaceId === undefined ? {} : { workspaceId: submitted.task.workspaceId }),
           ...(submitted.task.teamGroupId === undefined ? {} : { teamGroupId: submitted.task.teamGroupId }),
           requestedTarget: routing.requestedTarget,
@@ -599,7 +631,7 @@ export class TaskSubmissionService {
 
     return {
       task: topicTaskView(submitted.task),
-      topicId: submitted.task.topicId,
+      ...(submitted.task.topicId === undefined ? {} : { topicId: submitted.task.topicId }),
       agentSessionId: submitted.task.agentSessionId ?? session.id,
       sessionMode,
       deduplicated: submitted.deduplicated,

@@ -82,7 +82,7 @@ export function buildTaskExecutionApprovalRequest(
     kind: 'task_execution',
     subject,
     context: {
-      topicId: proposal.topicId,
+      ...(proposal.topicId === undefined ? {} : { topicId: proposal.topicId }),
       ...(input.taskId === undefined || input.taskId.trim() === '' ? {} : { taskId: input.taskId.trim() }),
       ...(teamGroupId === undefined || teamGroupId === '' ? {} : { teamGroupId }),
       ...(input.extensions === undefined ? {} : { extensions: input.extensions }),

@@ -53,7 +53,7 @@ export class SqliteTaskExecutionGrantRepository implements TaskExecutionGrantRep
           data_json = ?
         WHERE grant_id = ? AND data_json = ?
       `).run(
-        next.topicId,
+        next.topicId ?? null,
         next.workspaceId ?? null,
         next.granteeAgentId,
         next.expiresAt,
@@ -82,7 +82,7 @@ export class SqliteTaskExecutionGrantRepository implements TaskExecutionGrantRep
           data_json = excluded.data_json
       `).run(
         grant.grantId,
-        grant.topicId,
+        grant.topicId ?? null,
         grant.workspaceId ?? null,
         grant.granteeAgentId,
         grant.expiresAt,

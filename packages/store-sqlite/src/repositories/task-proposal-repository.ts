@@ -68,7 +68,7 @@ export class SqliteTaskProposalRepository implements TaskProposalRepository {
           updated_at = excluded.updated_at
       `).run(
         proposal.proposalId,
-        proposal.topicId,
+        proposal.topicId ?? null,
         proposal.workspaceId ?? null,
         proposal.status,
         proposal.planVersion,

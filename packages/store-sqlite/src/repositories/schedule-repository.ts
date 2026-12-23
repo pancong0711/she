@@ -16,7 +16,7 @@ import type { SqlValue } from './support.js'
 
 interface ScheduleRow {
   id: string
-  topic_id: string
+  topic_id: string | null
   workspace_id: string | null
   team_group_id: string | null
   title: string
@@ -80,7 +80,7 @@ function scheduleOf(row: ScheduleRow): Schedule {
         }
   return {
     id: row.id,
-    topicId: row.topic_id,
+    ...(row.topic_id === null ? {} : { topicId: row.topic_id }),
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
     ...(row.team_group_id === null ? {} : { teamGroupId: row.team_group_id }),
     title: row.title,
@@ -220,7 +220,7 @@ export class SqliteScheduleRepository implements ScheduleRepository {
         completed_at = excluded.completed_at
     `).run(
       schedule.id,
-      schedule.topicId,
+      schedule.topicId ?? null,
       schedule.workspaceId ?? null,
       schedule.teamGroupId ?? null,
       schedule.title,

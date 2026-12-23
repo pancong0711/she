@@ -325,12 +325,17 @@ export class TopicManagementService {
   
     })}
 
-  async createSession(topicId: string, input: CreateAgentSessionRequest): Promise<AgentSession> {
+  async createSession(topicId: string | undefined, input: CreateAgentSessionRequest): Promise<AgentSession> {
     return await this.atomic(async () => {
-    const topic = await this.requireTopic(topicId)
+    const topic = topicId === undefined ? undefined : await this.requireTopic(topicId)
     const agentId = requiredText(input.agentId, 'agentId')
     const adapterId = optionalText(input.adapterId) ?? agentId
-    const workspaceKey = optionalText(input.workspaceKey) ?? topic.workspaceKey
+    const requestedWorkspaceId = optionalText(input.workspaceId)
+    const workspaceId = requestedWorkspaceId ?? await this.deps.workspaceIdForTopic?.(topic!)
+    const workspaceKey = optionalText(input.workspaceKey) ?? topic?.workspaceKey ?? workspaceId
+    if (workspaceKey === undefined) {
+      throw new TopicManagementError('invalid_request', 'workspaceKey must not be empty')
+    }
     const state = input.state ?? 'idle'
     if (!SESSION_STATES.has(state)) {
       throw new TopicManagementError('invalid_request', `invalid session state: ${String(state)}`)
@@ -338,8 +343,6 @@ export class TopicManagementService {
     const now = this.deps.clock.now()
     const sandboxName = optionalText(input.sandboxName)
     const externalSessionId = optionalText(input.externalSessionId)
-    const requestedWorkspaceId = optionalText(input.workspaceId)
-    const workspaceId = requestedWorkspaceId ?? await this.deps.workspaceIdForTopic?.(topic)
     const agentPreset = optionalText(input.agentPreset)
     const metadata = {
       ...(input.metadata ?? {}),
@@ -347,7 +350,7 @@ export class TopicManagementService {
     }
     const session: AgentSession = {
       id: this.deps.ids.next('session'),
-      topicId: topic.id,
+      ...(topic === undefined ? {} : { topicId: topic.id }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
       agentId,
       adapterId,
@@ -360,15 +363,16 @@ export class TopicManagementService {
       ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
     }
     await this.deps.sessions.save(session)
+    const aggregateId = session.topicId ?? session.workspaceId ?? session.id
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'topic',
-      aggregateId: topic.id,
+      aggregateId,
       type: 'agent_session.changed',
       occurredAt: now,
       payload: {
         sessionId: session.id,
-        topicId: topic.id,
+        ...(session.topicId === undefined ? {} : { topicId: session.topicId }),
         ...(session.workspaceId === undefined ? {} : { workspaceId: session.workspaceId }),
         agentId,
         state,
@@ -417,10 +421,14 @@ export class TopicManagementService {
       await this.deps.events.append([{
         eventId: this.deps.ids.next('event'),
         aggregateType: 'topic',
-        aggregateId: session.topicId,
+        aggregateId: session.topicId ?? session.workspaceId ?? session.id,
         type: 'agent_session.history_cleared',
         occurredAt: now,
-        payload: { sessionId: session.id, topicId: session.topicId, clearedAt: now },
+        payload: {
+          sessionId: session.id,
+          ...(session.topicId === undefined ? {} : { topicId: session.topicId }),
+          clearedAt: now,
+        },
       }])
       return updated
     })
@@ -460,10 +468,15 @@ export class TopicManagementService {
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'topic',
-      aggregateId: session.topicId,
+      aggregateId: session.topicId ?? session.workspaceId ?? session.id,
       type: 'agent_session.changed',
       occurredAt: now,
-      payload: { sessionId: session.id, topicId: session.topicId, agentId: session.agentId, state },
+      payload: {
+        sessionId: session.id,
+        ...(session.topicId === undefined ? {} : { topicId: session.topicId }),
+        agentId: session.agentId,
+        state,
+      },
     }])
     return next
   }

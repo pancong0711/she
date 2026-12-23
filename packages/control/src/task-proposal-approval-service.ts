@@ -169,7 +169,7 @@ export class TaskProposalApprovalService {
     const pending = await this.options.approvals.list({
       kind: 'task_execution',
       status: 'pending',
-      topicId: proposal.topicId,
+      ...(proposal.topicId === undefined ? {} : { topicId: proposal.topicId }),
     })
     const existing = pending.find(record => sameApprovalSubject(record.request.subject, request.subject))
     if (existing !== undefined) {
@@ -185,7 +185,7 @@ export class TaskProposalApprovalService {
       const concurrent = (await this.options.approvals.list({
         kind: 'task_execution',
         status: 'pending',
-        topicId: proposal.topicId,
+        ...(proposal.topicId === undefined ? {} : { topicId: proposal.topicId }),
       })).find(record => sameApprovalSubject(record.request.subject, request.subject))
       if (concurrent === undefined) throw error
       return { proposal, approval: concurrent }

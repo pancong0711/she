@@ -241,7 +241,8 @@ export interface TaskRepository {
   findActiveByTeamGroup?(groupId: AgentGroupId, options?: { readonly parentOnly?: boolean }): Promise<Task | undefined>
   countNonCancelledByGroupCreator?(groupId: AgentGroupId, creatorAgentId: string): Promise<number>
   countNonCancelledByParent?(parentTaskId: TaskId): Promise<number>
-  nextSeq(topicId: TopicId): Promise<number>
+  /** Topic-scoped when a label is present; global fallback when omitted. */
+  nextSeq(topicId?: TopicId): Promise<number>
   save(task: Task): Promise<void>
 }
 

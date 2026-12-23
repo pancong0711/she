@@ -64,7 +64,7 @@ export class WorkTaskExecutionService {
 
     const idempotencyKey = input.idempotencyKey?.trim() || workTaskExecutionIdempotencyKey(workTask)
     const execution = await submission.submit({
-      topicId: workTask.topicId,
+      ...(workTask.topicId === undefined ? {} : { topicId: workTask.topicId }),
       ...(workTask.workspaceId === undefined ? {} : { workspaceId: workTask.workspaceId }),
       request: input.request?.trim() || `Execute approved WorkTask: ${workTask.title}`,
       workTaskId: workTask.taskId,

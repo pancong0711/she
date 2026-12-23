@@ -219,11 +219,11 @@ describe('TaskExecutionGrant authorizer and service', () => {
       expiresAt: 10_000,
     }, { kind: 'user', id: 'user-1' })
     expect(created).toMatchObject({
-      topicId: 'topic-system-unfiled',
       workspaceId: 'workspace-1',
       teamGroupId: 'team-1',
       rootTaskId: 'root-task-1',
     })
+    expect(created.topicId).toBeUndefined()
     await expect(service.list({ workspaceId: 'workspace-1' })).resolves.toHaveLength(1)
     await expect(service.list({ teamGroupId: 'team-1' })).resolves.toHaveLength(1)
     await expect(service.list({ rootTaskId: 'root-task-1' })).resolves.toHaveLength(1)

@@ -279,7 +279,7 @@ export class TaskRunner {
           occurredAt: runStartedAt,
           payload: {
             taskId: running.task.id,
-            topicId: running.task.topicId,
+            ...(running.task.topicId === undefined ? {} : { topicId: running.task.topicId }),
             ...(running.task.workspaceId === undefined ? {} : { workspaceId: running.task.workspaceId }),
             ...(running.task.teamGroupId === undefined ? {} : { teamGroupId: running.task.teamGroupId }),
             ...(running.task.agentSessionId === null ? {} : { agentSessionId: running.task.agentSessionId }),
@@ -398,8 +398,8 @@ export class TaskRunner {
       if (current !== undefined && !TASK_TERMINAL_STATUSES.has(current.status)) {
         final = await this.settleFailure(current, toDomainError(error), 'agent_execution_failed')
       } else if (current !== undefined) {
-        const topic = await this.deps.topics.get(current.topicId)
-        if (topic !== undefined) final = { task: current, topic }
+        const topic = current.topicId === undefined ? undefined : await this.deps.topics.get(current.topicId)
+        final = { task: current, topic }
       }
     } finally {
       try {
@@ -535,7 +535,7 @@ export class TaskRunner {
         ...(task.createdByAgentSessionId === undefined ? {} : { sessionId: task.createdByAgentSessionId }),
       },
       correlation: {
-        topicId: task.topicId,
+        ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
         taskId: task.id,
         threadId: `task:${task.id}`,
       },
@@ -570,7 +570,7 @@ export class TaskRunner {
           ...(senderAgentId === undefined ? {} : { senderAgentId }),
           recipientAgentId,
           taskId: task.id,
-          topicId: task.topicId,
+          ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
           wake: true,
           replyExpected: false,
           batchable: true,
@@ -626,9 +626,13 @@ export class TaskRunner {
       key: workspaceKey,
       ...(workspacePath === undefined ? {} : { path: workspacePath }),
     }
-    // Topic is a tag snapshot; the task's topicId remains the durable tag even
-    // when the Topic row no longer exists in v2 queue mode.
-    const metadata = { taskId: task.id, topicId: topic?.id ?? task.topicId }
+    // Topic is an optional tag snapshot; the task's topicId remains the durable
+    // label even when the Topic row no longer exists in v2 queue mode.
+    const scopeTopicId = topic?.id ?? task.topicId
+    const metadata = {
+      taskId: task.id,
+      ...(scopeTopicId === undefined ? {} : { topicId: scopeTopicId }),
+    }
     const surfaceAgentId = runtime.agentId ?? task.agentId ?? runtime.agent.descriptor.adapterId
     const allowedTeamTools = this.deps.allowedTeamToolsForAgent === undefined
       ? undefined
@@ -638,7 +642,7 @@ export class TaskRunner {
       return {
         ref: await runtime.agent.createSession({
           adapterId: runtime.agent.descriptor.adapterId,
-          sessionKey: topic?.id ?? task.topicId,
+          sessionKey: scopeTopicId ?? task.id,
           workspace,
           ...(model === undefined ? {} : { model }),
           ...(runtime.agentPreset === undefined ? {} : { agentPreset: runtime.agentPreset }),
@@ -661,8 +665,11 @@ export class TaskRunner {
     } else if (task.sessionMode === 'reuse' || task.sessionMode === 'resume') {
       const candidates = (task.workspaceId !== undefined && sessions.listByWorkspace !== undefined
         ? await sessions.listByWorkspace(task.workspaceId)
-        : await sessions.listByTopic(topic?.id ?? task.topicId))
+        : scopeTopicId !== undefined
+          ? await sessions.listByTopic(scopeTopicId)
+          : await sessions.listByAgent(surfaceAgentId))
         .filter(item => item.agentId === runtime.agentId && item.state !== 'closed')
+        .filter(item => task.workspaceId === undefined || item.workspaceId === undefined || item.workspaceId === task.workspaceId)
         .sort((left, right) => right.updatedAt - left.updatedAt)
       session = candidates[0]
     }
@@ -711,7 +718,7 @@ export class TaskRunner {
     const now = this.deps.clock.now()
     const created: AgentSession = {
       id: sheSessionId,
-      topicId: topic?.id ?? task.topicId,
+      ...(scopeTopicId === undefined ? {} : { topicId: scopeTopicId }),
       ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
       agentId: runtime.agentId ?? runtime.agent.descriptor.adapterId,
       adapterId: runtime.agent.descriptor.adapterId,
@@ -765,7 +772,15 @@ export class TaskRunner {
     if (text.trim() === '') return undefined
     try {
       const now = this.deps.clock.now()
-      const header = `# SHE task report\n\n- task: ${task.id}\n- topic: ${task.topicId}\n- generated: ${new Date(now).toISOString()}\n\n`
+      const header = [
+        '# SHE task report',
+        '',
+        `- task: ${task.id}`,
+        ...(task.topicId === undefined ? [] : [`- topic: ${task.topicId}`]),
+        `- generated: ${new Date(now).toISOString()}`,
+        '',
+        '',
+      ].join('\n')
       const bytes = Buffer.from(header + text, 'utf8').subarray(0, 1_048_576)
       const relative = join('.she', 'reports', `${task.id}.md`).replace(/\\/g, '/')
       const reportPath = join(workspacePath, '.she', 'reports', `${task.id}.md`)
@@ -792,7 +807,7 @@ export class TaskRunner {
           payload: {
             artifactId: artifact.id,
             taskId: artifact.taskId,
-            topicId: task.topicId,
+            ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
             ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
             ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
             kind: artifact.kind,
@@ -849,7 +864,7 @@ export class TaskRunner {
     const metadata: Record<string, string> = {
       ...(promptMetadata ?? {}),
       taskId: task.id,
-      topicId: task.topicId,
+      ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
       ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
       ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
       agentSessionId: sheSessionId,
@@ -884,7 +899,7 @@ export class TaskRunner {
             occurredAt: this.deps.clock.now(),
             payload: {
               taskId: task.id,
-              topicId: task.topicId,
+              ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
               ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
               ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
               ...(task.agentSessionId === null ? {} : { agentSessionId: task.agentSessionId }),
@@ -941,7 +956,9 @@ export class TaskRunner {
     patch: TaskTransitionPatch = {},
   ): Promise<{ readonly task: Task; readonly topic: Topic | undefined }> {
     const result = await this.taskService.transitionTask(task, to, reason, patch)
-    const topic = result.topic ?? await this.deps.topics.get(result.task.topicId)
+    const topic = result.topic ?? (result.task.topicId === undefined
+      ? undefined
+      : await this.deps.topics.get(result.task.topicId))
     // A missing Topic row is valid in v2: topicId is a tag snapshot only.
     return { task: result.task, topic }
   }

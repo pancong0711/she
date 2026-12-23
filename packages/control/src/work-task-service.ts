@@ -128,6 +128,7 @@ export class WorkTaskService {
     check('parentTaskId', 'task tree')
     check('rootTaskId', 'task tree')
     if (existing.workspaceId === undefined && proposal.workspaceId === undefined
+      && existing.topicId !== undefined && proposal.topicId !== undefined
       && existing.topicId !== proposal.topicId) {
       // Legacy rows without workspaceId preserve the old Topic compatibility
       // check until backfill; new rows are never scoped by Topic.
@@ -170,7 +171,7 @@ export class WorkTaskService {
       const task: WorkTask = existing === undefined
         ? {
             taskId,
-            topicId: proposal.topicId,
+            ...(proposal.topicId === undefined ? {} : { topicId: proposal.topicId }),
             ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
             ...(proposal.teamGroupId === undefined ? {} : { teamGroupId: proposal.teamGroupId }),
             ...(proposal.parentTaskId === undefined ? {} : { parentTaskId: proposal.parentTaskId }),

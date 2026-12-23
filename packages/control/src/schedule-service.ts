@@ -64,7 +64,7 @@ export interface ScheduleServiceDeps {
   readonly workspaces?: Pick<WorkspaceRepository, 'get'>
   /** Optional TeamGroup validation; absent in minimal unit harnesses. */
   readonly groups?: { get(id: string): Promise<{ readonly id: string } | undefined> }
-  /** Resolve the hidden unfiled Topic while topic_id remains NOT NULL. */
+  /** @deprecated Topic labels are optional; no placeholder is written. */
   readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
@@ -212,11 +212,9 @@ export class ScheduleService {
     // Topic is a label only: archived/paused Topics may still be attached and
     // schedules are never paused or rejected because of Topic status.
     const topicId = explicitTopicId
-      ?? await this.deps.ensureUnfiledTopicId?.()
-    if (topicId === undefined || topicId === '') {
-      throw new ScheduleServiceError('invalid_request', 'schedule requires a workspace/team target or an unfiled Topic placeholder')
+    if (topicId === undefined && requestedWorkspaceId === undefined && teamGroupId === undefined) {
+      throw new ScheduleServiceError('invalid_request', 'schedule requires topicId, workspaceId or teamGroupId')
     }
-    if (topic === undefined) topic = await this.deps.topics.get(topicId)
     if (requestedWorkspaceId !== undefined && this.deps.workspaces !== undefined) {
       if (await this.deps.workspaces.get(requestedWorkspaceId) === undefined) {
         throw new ScheduleServiceError('not_found', `workspace not found: ${requestedWorkspaceId}`)
@@ -244,7 +242,7 @@ export class ScheduleService {
     if (nextRunAt === null) throw new ScheduleServiceError('invalid_request', 'schedule has no future occurrence')
     const schedule: Schedule = {
       id: scheduleId,
-      topicId,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
       ...(teamGroupId === undefined ? {} : { teamGroupId }),
       title: validateTitle(input.title || excerpt(request)),
@@ -272,7 +270,7 @@ export class ScheduleService {
       occurredAt: now,
       payload: {
         scheduleId: schedule.id,
-        topicId: schedule.topicId,
+        ...(schedule.topicId === undefined ? {} : { topicId: schedule.topicId }),
         ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
         ...(schedule.teamGroupId === undefined ? {} : { teamGroupId: schedule.teamGroupId }),
         triggerKind: schedule.trigger.type,
@@ -292,11 +290,7 @@ export class ScheduleService {
     let topicId = current.topicId
     if (input.topicId !== undefined) {
       if (input.topicId === null) {
-        const unfiled = await this.deps.ensureUnfiledTopicId?.()
-        if (unfiled === undefined || unfiled === '') {
-          throw new ScheduleServiceError('invalid_request', 'cannot clear topicId until the unfiled Topic is available')
-        }
-        topicId = unfiled
+        topicId = undefined
       } else {
         const nextTopicId = input.topicId.trim()
         if (nextTopicId === '') throw new ScheduleServiceError('invalid_request', 'topicId must not be empty')
@@ -376,10 +370,10 @@ export class ScheduleService {
     const nextRunAt = shouldRecompute
       ? nextScheduleRunAt(trigger, now - 1, now)
       : current.nextRunAt
-    const { workspaceId: _previousWorkspaceId, teamGroupId: _previousTeamGroupId, ...currentBase } = current
+    const { topicId: _previousTopicId, workspaceId: _previousWorkspaceId, teamGroupId: _previousTeamGroupId, ...currentBase } = current
     const updated: Schedule = {
       ...currentBase,
-      topicId,
+      ...(topicId === undefined ? {} : { topicId }),
       ...(workspaceId === undefined ? {} : { workspaceId }),
       ...(teamGroupId === undefined ? {} : { teamGroupId }),
       title,
@@ -402,7 +396,7 @@ export class ScheduleService {
       occurredAt: now,
       payload: {
         scheduleId: updated.id,
-        topicId: updated.topicId,
+        ...(updated.topicId === undefined ? {} : { topicId: updated.topicId }),
         ...(updated.workspaceId === undefined ? {} : { workspaceId: updated.workspaceId }),
         ...(updated.teamGroupId === undefined ? {} : { teamGroupId: updated.teamGroupId }),
         status: updated.status,
@@ -514,7 +508,7 @@ export class ScheduleService {
     try {
       const submitted = await this.deps.dispatcher.submit({
         request: schedule.request,
-        topicId: schedule.topicId,
+        ...(schedule.topicId === undefined ? {} : { topicId: schedule.topicId }),
         ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
         ...(schedule.agentId === undefined ? {} : { agentId: schedule.agentId }),
         ...(schedule.agentSessionId === undefined ? {} : { agentSessionId: schedule.agentSessionId }),
@@ -632,7 +626,7 @@ export class ScheduleService {
       occurredAt: now,
       payload: {
         scheduleId: schedule.id,
-        topicId: schedule.topicId,
+        ...(schedule.topicId === undefined ? {} : { topicId: schedule.topicId }),
         ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
         ...(schedule.teamGroupId === undefined ? {} : { teamGroupId: schedule.teamGroupId }),
         status,
@@ -671,12 +665,12 @@ export class ScheduleService {
 
   private async toView(schedule: Schedule): Promise<ScheduleView> {
     const [topic, lastTask] = await Promise.all([
-      this.deps.topics.get(schedule.topicId),
+      schedule.topicId === undefined ? Promise.resolve(undefined) : this.deps.topics.get(schedule.topicId),
       schedule.lastTaskId === null ? Promise.resolve(undefined) : this.deps.tasks.get(schedule.lastTaskId),
     ])
     return {
       id: schedule.id,
-      topicId: schedule.topicId,
+      ...(schedule.topicId === undefined ? {} : { topicId: schedule.topicId }),
       ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
       ...(schedule.teamGroupId === undefined ? {} : { teamGroupId: schedule.teamGroupId }),
       ...(topic === undefined ? {} : { topicTitle: topic.title }),

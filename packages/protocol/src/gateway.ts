@@ -311,8 +311,9 @@ export interface GatewayTaskEventBase {
   readonly cursor: string
   readonly emittedAt: number
   readonly taskId: string
-  readonly topicId: string
-  /** Additive hard project/file scope; Topic is only a tag. */
+  /** Optional Topic label; Topic is only a tag. */
+  readonly topicId?: string
+  /** Hard project/file scope. */
   readonly workspaceId?: string
   /** Optional Team collaboration scope for delegated tasks. */
   readonly teamGroupId?: string
@@ -549,8 +550,9 @@ export interface GatewayInteractionResult {
 
 export interface GatewayTaskSnapshot {
   readonly taskId: string
-  readonly topicId: string
-  /** Additive hard project/file scope; absent on legacy rows before backfill. */
+  /** Optional Topic label; absent when the task is workspace-scoped only. */
+  readonly topicId?: string
+  /** Hard project/file scope; absent on legacy rows before backfill. */
   readonly workspaceId?: string
   /** Explicit Workspace write intent; omitted means workspace-root compatibility. */
   readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'

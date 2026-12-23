@@ -7,7 +7,7 @@ import { parseJson } from './support.js'
 
 interface AgentSessionRow {
   id: string
-  topic_id: string
+  topic_id: string | null
   workspace_id: string | null
   agent_id: string
   adapter_id: string
@@ -25,7 +25,7 @@ interface AgentSessionRow {
 function agentSessionOf(row: AgentSessionRow): AgentSession {
   return {
     id: row.id,
-    topicId: row.topic_id,
+    ...(row.topic_id === null ? {} : { topicId: row.topic_id }),
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
     agentId: row.agent_id,
     adapterId: row.adapter_id,
@@ -100,6 +100,7 @@ export class SqliteAgentSessionRepository implements AgentSessionRepository {
     const rows = this.db.prepare(`
       SELECT topic_id, COUNT(*) AS sessions, COUNT(DISTINCT agent_id) AS agents
       FROM agent_sessions
+      WHERE topic_id IS NOT NULL
       GROUP BY topic_id
     `).all() as unknown as { topic_id: string; sessions: number; agents: number }[]
     return rows.map(row => ({ topicId: row.topic_id, sessions: row.sessions, agents: row.agents }))
@@ -129,7 +130,7 @@ export class SqliteAgentSessionRepository implements AgentSessionRepository {
         metadata_json = excluded.metadata_json
     `).run(
       session.id,
-      session.topicId,
+      session.topicId ?? null,
       session.workspaceId ?? null,
       session.agentId,
       session.adapterId,

@@ -23,7 +23,7 @@ export interface StoredEvent<TEvent extends DomainEvent = DomainEvent> {
 
 export interface TaskEnqueuedPayload {
   readonly taskId: string
-  readonly topicId: string
+  readonly topicId?: string
   /** Additive hard project/file scope. */
   readonly workspaceId?: string
   /** Optional Team collaboration scope for delegated tasks. */
@@ -36,7 +36,7 @@ export interface TaskEnqueuedPayload {
 
 export interface TaskStatusChangedPayload {
   readonly taskId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly from: TaskStatus
@@ -55,7 +55,8 @@ export interface TopicCreatedPayload {
 export interface ArtifactCreatedPayload {
   readonly artifactId: string
   readonly taskId: string
-  readonly topicId: string
+  /** Optional Topic label snapshot; artifacts remain scoped by Task/Workspace. */
+  readonly topicId?: string
   /** Additive hard scopes copied from the task when available. */
   readonly workspaceId?: string
   readonly teamGroupId?: string
@@ -88,7 +89,7 @@ export interface ConversationBindingChangedPayload {
 export interface ConversationRouteChangedPayload {
   readonly connectorId?: string
   readonly conversationKey: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly previousAgentId?: string
   readonly activeAgentId: string
   readonly activeAgentSessionId?: string
@@ -98,7 +99,7 @@ export interface ConversationRouteChangedPayload {
 
 export interface AgentSessionChangedPayload {
   readonly sessionId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly agentId: string
   readonly state: string
 }
@@ -116,7 +117,7 @@ export interface AgentSessionCommandAuditPayload {
 
 export interface AgentSessionHistoryClearedPayload {
   readonly sessionId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly clearedAt: number
 }
 
@@ -128,7 +129,7 @@ export interface TopicHistoryClearedPayload {
 
 export interface TaskAgentEventPayload {
   readonly taskId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly agentSessionId?: string
@@ -137,7 +138,7 @@ export interface TaskAgentEventPayload {
 
 export interface TaskUserMessagePayload {
   readonly taskId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly agentSessionId?: string
@@ -147,7 +148,7 @@ export interface TaskUserMessagePayload {
 
 export interface TaskInteractionRepliedPayload {
   readonly taskId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly agentSessionId?: string
@@ -156,7 +157,7 @@ export interface TaskInteractionRepliedPayload {
 
 export interface TaskWorkerSelectedPayload {
   readonly taskId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly workspaceId?: string
   readonly teamGroupId?: string
   readonly requestedTarget:
@@ -178,14 +179,14 @@ export interface TaskWorkerSelectedPayload {
 
 export interface ScheduleCreatedPayload {
   readonly scheduleId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly triggerKind: string
   readonly nextRunAt: number | null
 }
 
 export interface ScheduleUpdatedPayload {
   readonly scheduleId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly status: string
   readonly changedFields: readonly string[]
 }
@@ -327,7 +328,7 @@ export interface TaskWaitEventPayload {
 export interface AgentWorkChangedPayload {
   readonly agentId: string
   readonly taskId: string
-  readonly topicId: string
+  readonly topicId?: string
   readonly state: 'started' | 'finished'
   readonly running: number
   readonly limit: number

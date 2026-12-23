@@ -43,10 +43,11 @@ export class TaskServiceError extends Error {
 }
 
 export interface SubmitTaskInput {
-  /** Submit into an existing project/topic without deriving it from a conversation. */
+  /** Optional Topic label. Omitted for Workspace/Team/Session scoped tasks. */
   readonly topicId?: string
+  /** Legacy conversation key; only used to resolve or auto-create a Topic label. */
   readonly conversationKey?: string
-  /** Additive hard project/file scope. Legacy callers may omit it. */
+  /** Hard project/file scope. */
   readonly workspaceId?: string
   /** Explicit Workspace write intent; omitted keeps workspace-root behavior. */
   readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'
@@ -88,7 +89,8 @@ export interface SubmitTaskInput {
 }
 
 export interface SubmitTaskResult {
-  readonly topic: Topic
+  /** Present only when the Task carries a Topic label. */
+  readonly topic?: Topic
   readonly task: Task
   readonly events: readonly StoredEvent[]
   readonly deduplicated: boolean
@@ -132,34 +134,45 @@ export class TaskService {
     if (request.trim() === '') throw new TaskServiceError('invalid_request', 'task request must not be empty')
     const explicitTopicId = input.topicId?.trim() || undefined
     const conversationKey = input.conversationKey?.trim() || ''
-    if (explicitTopicId === undefined && conversationKey === '') {
-      throw new TaskServiceError('invalid_request', 'topicId or conversationKey is required')
+    const explicitWorkspaceId = input.workspaceId?.trim() || undefined
+    const explicitTeamGroupId = input.teamGroupId?.trim() || undefined
+    if (explicitTopicId === undefined && conversationKey === '' && explicitWorkspaceId === undefined
+      && explicitTeamGroupId === undefined) {
+      throw new TaskServiceError('invalid_request', 'topicId, workspaceId, teamGroupId or conversationKey is required')
     }
 
     const idempotencyKey = input.idempotencyKey?.trim() || undefined
     if (idempotencyKey !== undefined) {
       const existing = await this.deps.tasks.findByIdempotencyKey(idempotencyKey)
       if (existing !== undefined) {
-        const existingTopic = await this.deps.topics.get(existing.topicId)
-        if (existingTopic === undefined) {
-          throw new TaskServiceError('conflict', `topic ${existing.topicId} is missing for task ${existing.id}`)
+        const existingTopic = existing.topicId === undefined
+          ? undefined
+          : await this.deps.topics.get(existing.topicId)
+        return {
+          ...(existingTopic === undefined ? {} : { topic: existingTopic }),
+          task: existing,
+          events: [],
+          deduplicated: true,
         }
-        return { topic: existingTopic, task: existing, events: [], deduplicated: true }
       }
     }
 
     const now = this.deps.clock.now()
-    let topic = explicitTopicId === undefined
-      ? await this.deps.topics.findActiveByConversation(conversationKey)
-      : await this.deps.topics.get(explicitTopicId)
+    let topic = explicitTopicId !== undefined
+      ? await this.deps.topics.get(explicitTopicId)
+      : (conversationKey === '' || explicitWorkspaceId !== undefined
+          ? undefined
+          : await this.deps.topics.findActiveByConversation(conversationKey))
     if (explicitTopicId !== undefined && topic === undefined) {
       throw new TaskServiceError('not_found', `topic not found: ${explicitTopicId}`)
     }
     const workspaceKey = input.workspaceKey?.trim() || topic?.workspaceKey || ''
-    if (workspaceKey === '') throw new TaskServiceError('invalid_request', 'workspaceKey must not be empty')
     const events: Parameters<EventStore['append']>[0][number][] = []
-    let topicCreated = false
-    if (topic === undefined) {
+    if (topic === undefined && conversationKey !== '' && explicitWorkspaceId === undefined) {
+      // Legacy conversationKey-only callers retain automatic Topic creation
+      // until Phase 4 removes the legacy queue and entry path. Workspace-scoped
+      // callers never create a Topic implicitly.
+      if (workspaceKey === '') throw new TaskServiceError('invalid_request', 'workspaceKey must not be empty')
       const displayNo = await this.deps.topics.nextDisplayNo(conversationKey)
       topic = {
         id: this.deps.ids.next('topic'),
@@ -174,7 +187,6 @@ export class TaskService {
         lastActiveAt: now,
       }
       await this.deps.topics.save(topic)
-      topicCreated = true
       events.push({
         eventId: this.deps.ids.next('event'),
         aggregateType: 'topic',
@@ -190,9 +202,9 @@ export class TaskService {
       })
     }
 
-    const seq = await this.deps.tasks.nextSeq(topic.id)
-    const existingTasks = await this.deps.tasks.listByTopic(topic.id)
-    const resolvedAgentId = input.agentId?.trim() || topic.defaultAgentId
+    const seq = await this.deps.tasks.nextSeq(topic?.id)
+    const existingTasks = topic === undefined ? [] : await this.deps.tasks.listByTopic(topic.id)
+    const resolvedAgentId = input.agentId?.trim() || topic?.defaultAgentId
     const resolvedTargetGroupId = input.targetGroupId?.trim()
     const resolvedWorkerGrantId = input.workerGrantId?.trim()
     const resolvedWorkTaskId = input.workTaskId?.trim()
@@ -227,7 +239,7 @@ export class TaskService {
     const queuePosition = existingTasks.filter(task => task.status === 'queued').length + 1
     const task: Task = {
       id: taskId,
-      topicId: topic.id,
+      ...(topic === undefined ? {} : { topicId: topic.id }),
       ...(resolvedWorkspaceId === undefined || resolvedWorkspaceId === '' ? {} : { workspaceId: resolvedWorkspaceId }),
       ...(resolvedWorkspaceWriteIntent === undefined ? {} : { workspaceWriteIntent: resolvedWorkspaceWriteIntent }),
       seq,
@@ -274,7 +286,7 @@ export class TaskService {
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       payload: {
         taskId: task.id,
-        topicId: topic.id,
+        ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
         ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
         ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
         seq,
@@ -285,7 +297,7 @@ export class TaskService {
     })
     const stored = await this.deps.events.append(events)
     return {
-      topic: topicCreated ? topic : topic,
+      ...(topic === undefined ? {} : { topic }),
       task,
       events: stored,
       deduplicated: false,
@@ -348,7 +360,7 @@ export class TaskService {
       occurredAt: now,
       payload: {
         taskId: next.id,
-        topicId: next.topicId,
+        ...(next.topicId === undefined ? {} : { topicId: next.topicId }),
         ...(next.workspaceId === undefined ? {} : { workspaceId: next.workspaceId }),
         ...(next.teamGroupId === undefined ? {} : { teamGroupId: next.teamGroupId }),
         from: task.status,
@@ -359,9 +371,10 @@ export class TaskService {
       },
     }
     const stored = await this.deps.events.append([event])
-    const topic = await this.deps.topics.get(next.topicId)
+    const topic = next.topicId === undefined ? undefined : await this.deps.topics.get(next.topicId)
     let updatedTopic = topic
-    if (topic !== undefined && (to === 'succeeded' || to === 'failed' || to === 'interrupted' || to === 'needs_attention' || to === 'cancelled')) {
+    if (topic !== undefined && next.topicId !== undefined
+      && (to === 'succeeded' || to === 'failed' || to === 'interrupted' || to === 'needs_attention' || to === 'cancelled')) {
       const activeTasks = (await this.deps.tasks.listByTopic(next.topicId))
         .filter(item => ['dispatching', 'submitted', 'running'].includes(item.status))
         .sort((left, right) => left.seq - right.seq)

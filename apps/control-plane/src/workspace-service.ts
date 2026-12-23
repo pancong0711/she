@@ -216,43 +216,43 @@ export class WorkspaceService {
 
     let sessionsUpdated = 0
     for (const session of await this.deps.sessions?.listAll() ?? []) {
-      if (session.workspaceId !== undefined) continue
+      if (session.workspaceId !== undefined || session.topicId === undefined) continue
       await this.deps.sessions!.save({ ...session, workspaceId: workspaceIdFor(session.topicId) })
       sessionsUpdated += 1
     }
     let tasksUpdated = 0
     for (const task of await this.deps.tasks?.listAll() ?? []) {
-      if (task.workspaceId !== undefined) continue
+      if (task.workspaceId !== undefined || task.topicId === undefined) continue
       await this.deps.tasks!.save({ ...task, workspaceId: workspaceIdFor(task.topicId) })
       tasksUpdated += 1
     }
     let schedulesUpdated = 0
     for (const schedule of await this.deps.schedules?.listAll() ?? []) {
-      if (schedule.workspaceId !== undefined) continue
+      if (schedule.workspaceId !== undefined || schedule.topicId === undefined) continue
       await this.deps.schedules!.save({ ...schedule, workspaceId: workspaceIdFor(schedule.topicId) })
       schedulesUpdated += 1
     }
     let proposalsUpdated = 0
     for (const proposal of await this.deps.proposals?.listAll() ?? []) {
-      if (proposal.workspaceId !== undefined) continue
+      if (proposal.workspaceId !== undefined || proposal.topicId === undefined) continue
       await this.deps.proposals!.save({ ...proposal, workspaceId: workspaceIdFor(proposal.topicId) })
       proposalsUpdated += 1
     }
     let workTasksUpdated = 0
     for (const task of await this.deps.workTasks?.listAll() ?? []) {
-      if (task.workspaceId !== undefined) continue
+      if (task.workspaceId !== undefined || task.topicId === undefined) continue
       await this.deps.workTasks!.save({ ...task, workspaceId: workspaceIdFor(task.topicId) })
       workTasksUpdated += 1
     }
     let executionGrantsUpdated = 0
     for (const grant of await this.deps.executionGrants?.listAll() ?? []) {
-      if (grant.workspaceId !== undefined) continue
+      if (grant.workspaceId !== undefined || grant.topicId === undefined) continue
       await this.deps.executionGrants!.save({ ...grant, workspaceId: workspaceIdFor(grant.topicId) })
       executionGrantsUpdated += 1
     }
     let conversationRoutesUpdated = 0
     for (const route of await this.deps.routes?.listAll() ?? []) {
-      if (route.workspaceId !== undefined) continue
+      if (route.workspaceId !== undefined || route.topicId === undefined) continue
       await this.deps.routes!.save({ ...route, workspaceId: workspaceIdFor(route.topicId) })
       conversationRoutesUpdated += 1
     }
@@ -288,9 +288,12 @@ export class WorkspaceService {
     const check = (
       entity: WorkspaceMigrationShadowDiffView['entity'],
       recordId: string,
-      topicId: string,
+      topicId: string | undefined,
       actualWorkspaceId: string | undefined,
     ): void => {
+      // Label-free rows are out of scope for the legacy Topic -> Workspace
+      // shadow check; they already carry Workspace/Team/TaskTree scopes.
+      if (topicId === undefined) return
       checkedRecords += 1
       const expectedWorkspaceId = expectedByTopic.get(topicId) ?? legacyWorkspaceIdForTopic(topicId)
       if (actualWorkspaceId === expectedWorkspaceId) return

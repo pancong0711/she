@@ -76,7 +76,7 @@ export class SqliteWorkTaskRepository implements WorkTaskRepository {
           updated_at = excluded.updated_at
       `).run(
         task.taskId,
-        task.topicId,
+        task.topicId ?? null,
         task.workspaceId ?? null,
         task.status,
         task.parentTaskId ?? null,

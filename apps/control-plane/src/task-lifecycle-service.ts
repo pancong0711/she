@@ -81,7 +81,7 @@ export class TaskLifecycleService {
     const task = await this.deps.tasks.get(taskId)
     if (task === undefined) return undefined
     const [topic, session, lease, artifacts, events] = await Promise.all([
-      this.deps.topics.get(task.topicId),
+      task.topicId === undefined ? Promise.resolve(undefined) : this.deps.topics.get(task.topicId),
       task.agentSessionId === null ? Promise.resolve(undefined) : this.deps.sessions.get(task.agentSessionId),
       this.deps.leases.findByTaskId(task.id),
       this.deps.artifacts.listByTask(task.id),
@@ -174,7 +174,7 @@ export class TaskLifecycleService {
           ...(task.agentSessionId === null ? {} : { sessionId: task.agentSessionId }),
         },
         correlation: {
-          topicId: task.topicId,
+          ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
           taskId: task.id,
           threadId: `task:${task.id}`,
           ...(task.lastReportMessageId === null ? {} : { parentMessageId: task.lastReportMessageId }),
@@ -200,7 +200,7 @@ export class TaskLifecycleService {
           ...(task.createdByAgentId === undefined ? {} : { senderAgentId: task.createdByAgentId }),
           recipientAgentId: task.agentId,
           taskId: task.id,
-          topicId: task.topicId,
+          ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
         },
       }])
       await this.deps.requests.put(task.id, `${original.trimEnd()}\n\n[SHE task clarification]\n${text}`)
@@ -225,7 +225,8 @@ export class TaskLifecycleService {
     const agentId = input.agentId?.trim() || task.agentId
     return await this.deps.taskSubmission.submit({
       request,
-      topicId: task.topicId,
+      ...(task.topicId === undefined ? {} : { topicId: task.topicId }),
+      ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
       ...(agentId === undefined ? {} : { agentId }),
       ...(input.agentSessionId === undefined ? {} : { agentSessionId: input.agentSessionId }),
       sessionMode: input.sessionMode ?? 'new',

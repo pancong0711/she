@@ -7,7 +7,7 @@ import { parseJson, type SqlValue } from './support.js'
 
 interface TaskRow {
   id: string
-  topic_id: string
+  topic_id: string | null
   workspace_id: string | null
   workspace_write_intent: string | null
   seq: number
@@ -46,7 +46,7 @@ interface TaskRow {
 function taskOf(row: TaskRow): Task {
   return {
     id: row.id,
-    topicId: row.topic_id,
+    ...(row.topic_id === null ? {} : { topicId: row.topic_id }),
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
     ...(row.workspace_write_intent === null
       ? {}
@@ -173,6 +173,7 @@ export class SqliteTaskRepository implements TaskRepository {
       SELECT topic_id, COUNT(*) AS total,
         SUM(CASE WHEN status IN ('dispatching', 'submitted', 'running') THEN 1 ELSE 0 END) AS running
       FROM tasks
+      WHERE topic_id IS NOT NULL
       GROUP BY topic_id
     `).all() as unknown as { topic_id: string; total: number; running: number }[]
     return rows.map(row => ({ topicId: row.topic_id, total: row.total, running: row.running }))
@@ -298,14 +299,14 @@ export class SqliteTaskRepository implements TaskRepository {
     })
   }
 
-  async nextSeq(topicId: string): Promise<number> {
+  async nextSeq(topicId?: string): Promise<number> {
     return await this.executor.read(async () => {
-    const row = this.db.prepare(
-      'SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM tasks WHERE topic_id = ?',
-    ).get(topicId) as { next: number }
-    return row.next
-  
-    })}
+      const row = topicId === undefined
+        ? this.db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM tasks').get()
+        : this.db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM tasks WHERE topic_id = ?').get(topicId)
+      return (row as { next: number }).next
+    })
+  }
 
   async save(task: Task): Promise<void> {
     return await this.executor.write(async () => {
@@ -347,7 +348,7 @@ export class SqliteTaskRepository implements TaskRepository {
         session_mode = excluded.session_mode
     `).run(
       task.id,
-      task.topicId,
+      task.topicId ?? null,
       task.workspaceId ?? null,
       task.workspaceWriteIntent ?? null,
       task.seq,

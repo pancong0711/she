@@ -334,7 +334,6 @@ describe('proposal and approval HTTP API', () => {
       rootTaskId: 'root-task-1',
     })
     expect(created).toMatchObject({
-      topicId: 'topic-system-unfiled',
       workspaceId: 'workspace-project-1',
       teamGroupId: 'team-group-1',
       parentTaskId: 'parent-task-1',
@@ -353,7 +352,6 @@ describe('proposal and approval HTTP API', () => {
     })
     await client.resolveApproval(requested.approval.request.approvalId, { decision: 'approve' })
     await expect(workTaskStore.get('worktask-scoped-1')).resolves.toMatchObject({
-      topicId: 'topic-system-unfiled',
       workspaceId: 'workspace-project-1',
       teamGroupId: 'team-group-1',
       parentTaskId: 'parent-task-1',

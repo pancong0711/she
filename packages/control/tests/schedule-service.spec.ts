@@ -250,18 +250,11 @@ describe('ScheduleService', () => {
       id: 'workspace-1', name: 'Project', ownerPrincipalId: 'local-owner',
       status: 'active', createdAt: now, updatedAt: now,
     })
-    const unfiled: Topic = {
-      id: 'topic-system-unfiled', conversationKey: '__unfiled__', displayNo: null,
-      title: '未归类', workspaceKey: 'default', status: 'active', activeTaskId: null,
-      concurrencyPolicy: 'per-session', createdAt: now, updatedAt: now, lastActiveAt: now,
-    }
     const { service, topics, submitted, internals, schedules } = await harness({
       workspaces,
       groups: { get: async id => id === 'team-1' ? { id } : undefined },
-      ensureUnfiledTopicId: () => unfiled.id,
-      workspaceIdForTopic: topic => topic.id === unfiled.id ? 'workspace-unfiled' : 'workspace-1',
+      workspaceIdForTopic: () => 'workspace-1',
     })
-    await topics.save(unfiled)
     const detail = await service.create({
       workspaceId: 'workspace-1',
       teamGroupId: 'team-1',
@@ -271,10 +264,10 @@ describe('ScheduleService', () => {
       agentId: 'agent-1',
     })
     expect(detail.schedule).toMatchObject({
-      topicId: 'topic-system-unfiled',
       workspaceId: 'workspace-1',
       teamGroupId: 'team-1',
     })
+    expect(detail.schedule.topicId).toBeUndefined()
     expect(await service.list({ workspaceId: 'workspace-1' })).toHaveLength(1)
     expect(await service.list({ teamGroupId: 'team-1' })).toHaveLength(1)
     expect(await service.list({ topicId: 'topic-1' })).toHaveLength(0)
@@ -282,10 +275,8 @@ describe('ScheduleService', () => {
     const clock = (service as unknown as { deps: { clock: FixedClock } }).deps.clock
     clock.advance(dueAt - clock.now())
     await service.tickDue()
-    expect(submitted[0]).toMatchObject({
-      topicId: 'topic-system-unfiled',
-      workspaceId: 'workspace-1',
-    })
+    expect(submitted[0]).toMatchObject({ workspaceId: 'workspace-1' })
+    expect(submitted[0]?.topicId).toBeUndefined()
     expect(internals[0]).toEqual({ teamGroupId: 'team-1' })
     expect((await schedules.get(detail.schedule.id))?.workspaceId).toBe('workspace-1')
   })
@@ -315,7 +306,7 @@ describe('ScheduleService', () => {
       workspaceId: null,
       teamGroupId: null,
     })
-    expect(updated.schedule.topicId).toBe('topic-system-unfiled')
+    expect(updated.schedule.topicId).toBeUndefined()
     expect(updated.schedule.workspaceId).toBeUndefined()
     expect(updated.schedule.teamGroupId).toBeUndefined()
     expect((await schedules.get(detail.schedule.id))?.updatedAt).toBe(clock.now())

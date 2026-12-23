@@ -61,11 +61,12 @@ store.close()
 - 失败 rollback 并抛错；
 - `schemaVersion()` 可用于 `she doctor` / 健康检查输出。
 
-当前 schema version：`36`。
+当前 schema version：`37`。
 
 v2 新增 `task_requests`，作为短生命周期原文 spool；任务 terminal 后由 `TaskRunner` 删除。
 v7 新增 `topic_agent_session_preferences`，为 Topic + Agent 持久化默认继续的 AgentSession。
 v36 将 Task/Session/Schedule/Proposal/WorkTask/Grant/Route 的 `topic_id` 放宽为可空，并保留 v35 全部列与数据（Topic 降级 Phase 4.1a）。
+v37 将 `leases.topic_id` 放宽为可空，支持 Workspace/Team 硬范围 TaskQueue v2 的无标签租赁（Topic 降级 Phase 4.1b）。
 
 ## 3. 表结构
 

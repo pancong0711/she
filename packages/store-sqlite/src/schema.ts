@@ -1253,4 +1253,42 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     },
   },
 
+  {
+    version: 37,
+    name: 'nullable lease topic_id contract stage 2',
+    sql: '',
+    apply: (db) => {
+      // Leases derive from Tasks; a label-free Task must not force a sentinel
+      // Topic id back into an otherwise scope-based queue. Keep all existing
+      // columns, rows, indexes and triggers.
+      const row = db.prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'leases'",
+      ).get() as { sql?: string } | undefined
+      const createSql = row?.sql
+      if (createSql === undefined || !/\btopic_id\s+TEXT\s+NOT\s+NULL\b/i.test(createSql)) return
+      const triggers = db.prepare(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND sql IS NOT NULL",
+      ).all() as unknown as Array<{ name: string; sql: string }>
+      for (const trigger of triggers) db.exec(`DROP TRIGGER IF EXISTS ${trigger.name}`)
+      const indexSql = (
+        db.prepare(
+          "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'leases' AND sql IS NOT NULL",
+        ).all() as unknown as Array<{ sql: string }>
+      ).map(item => item.sql)
+      const columns = (db.prepare('PRAGMA table_info(leases)').all() as unknown as Array<{ name: string }>)
+        .map(item => item.name)
+      const temp = 'leases__v37'
+      db.exec(`DROP TABLE IF EXISTS ${temp}`)
+      db.exec(createSql
+        .replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*/i, `CREATE TABLE ${temp}`)
+        .replace(/\btopic_id\s+TEXT\s+NOT\s+NULL\b/i, 'topic_id TEXT'))
+      const list = columns.map(column => `"${column.replaceAll('"', '""')}"`).join(', ')
+      db.exec(`INSERT INTO ${temp} (${list}) SELECT ${list} FROM leases`)
+      db.exec('DROP TABLE leases')
+      db.exec(`ALTER TABLE ${temp} RENAME TO leases`)
+      for (const sql of indexSql) db.exec(sql)
+      for (const trigger of triggers) db.exec(trigger.sql)
+    },
+  },
+
 ]
