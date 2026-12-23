@@ -95,6 +95,9 @@ import { createFullStateBackup, loadScopedConnectorTokens, migrateLegacyTaskStor
 import { createEventStreamAccess } from './event-access.js'
 import { AttachmentStore, AttachmentStoreError, attachmentConnectorScope } from './attachment-store.js'
 import { createTaskAttachmentMaterializer } from './task-attachment-materializer.js'
+import { AgentSharedFolderService, personalSharedResourceId } from './agent-shared-folder-service.js'
+import { SandboxBatchLifecycleService } from './sandbox-batch-lifecycle-service.js'
+import { KeyedAsyncLock } from './keyed-async-lock.js'
 import { SharedWorkspaceService } from './shared-workspace-service.js'
 import { MigrationDiagnostics } from './migration-diagnostics.js'
 import { TopicMigrationDryRunService } from './topic-migration-dry-run-service.js'
@@ -1433,11 +1436,12 @@ async function main(): Promise<void> {
     workspaceIdForTopicId: workspaceRuntime.resolveWorkspaceIdForTopicId,
     ensureUnfiledTopicId,
   })
-  async function promptContextForAgent(actorAgentId: string, taskId?: string): Promise<string | undefined> {
+  async function promptContextForAgent(actorAgentId: string, taskId?: string, workspaceId?: string): Promise<string | undefined> {
     const aliases = await agentRuntime.agentAliasMap()
     const teamContext = await buildTaskTeamPromptContext({
       actorAgentId,
       ...(taskId === undefined || taskId === '' ? {} : { taskId }),
+      ...(workspaceId === undefined || workspaceId.trim() === '' ? {} : { workspaceId }),
     }, {
       listGroupsForAgent: agent => store.agentGroups.listGroupsForAgent(agent),
       listMembers: groupId => store.agentGroups.listMembers(groupId),
@@ -1448,14 +1452,17 @@ async function main(): Promise<void> {
     const agent = await agentRuntime.get(actorAgentId)
     const fileDeliveryContext = agent?.sandboxName !== undefined
       && (agent.capabilityProfile === undefined || agent.capabilityProfile.teamTools !== 'none')
-      ? buildTaskFileDeliveryPromptContext({ ...(taskId === undefined ? {} : { taskId }) })
+      ? buildTaskFileDeliveryPromptContext({
+          ...(taskId === undefined ? {} : { taskId }),
+          ...(workspaceId === undefined || workspaceId.trim() === '' ? {} : { workspaceId }),
+        })
       : undefined
     return [teamContext, fileDeliveryContext]
       .filter((value): value is string => value !== undefined && value !== '')
       .join('\n\n') || undefined
   }
   async function promptContextForTask(task: import('@she/core').Task, agentId: string): Promise<string | undefined> {
-    return await promptContextForAgent(task.agentId ?? agentId, task.id)
+    return await promptContextForAgent(task.agentId ?? agentId, task.id, task.workspaceId)
   }
   async function promptContextForMailbox(actorAgentId: string): Promise<string | undefined> {
     const aliases = await agentRuntime.agentAliasMap()
@@ -2145,18 +2152,35 @@ async function main(): Promise<void> {
     if (activeTask !== undefined) return { active: true, detail: `active task ${activeTask.id}` }
     return { active: false }
   }
+  const sandboxLifecycleLock = new KeyedAsyncLock()
   const sharedWorkspaceService = new SharedWorkspaceService({
     broker: brokerClient,
     getAgent: agentId => agentRuntime.get(agentId),
     hasActiveAgentWork,
+    sandboxLock: sandboxLifecycleLock,
   })
   resolveSharedFolderResource = async resourceId => {
     const shared = await sharedWorkspaceService.get(resourceId)
     return shared === undefined ? undefined : { mountPath: shared.mountPath }
   }
+  const agentSharedFolderService = new AgentSharedFolderService({
+    sharedWorkspaces: sharedWorkspaceService,
+    groups: store.agentGroups,
+    getAgent: agentId => agentRuntime.get(agentId),
+  })
+  const sandboxBatchLifecycleService = new SandboxBatchLifecycleService({
+    broker: brokerClient,
+    groups: store.agentGroups,
+    getAgent: agentId => agentRuntime.get(agentId),
+    hasActiveAgentWork,
+    resolveSharedMounts: async input => await agentSharedFolderService.planAgentMounts(input.agentId),
+    events: store.events,
+    ids,
+    clock,
+    sandboxLock: sandboxLifecycleLock,
+  })
   const teamToolService = new TeamToolService({
     teamLock: teamMutationLock,
-    broker: brokerClient,
     publishTaskArtifact: async input => await taskArtifactService.publish(input),
     sharedWorkspaces: {
       list: () => sharedWorkspaceService.list(),
@@ -2363,9 +2387,53 @@ async function main(): Promise<void> {
       const topic = await store.topics.get(topicId)
       return topic === undefined ? undefined : { id: topic.id, status: topic.status }
     },
+    onTeamMembershipChanged: async change => {
+      try {
+        const result = change.action === 'added'
+          ? await agentSharedFolderService.syncTeam(change.groupId)
+          : await agentSharedFolderService.reconcileAfterMemberRemoved(change.groupId, change.agentId)
+        const incomplete = result.results.filter(item => item.status !== 'ok')
+        if (incomplete.length > 0) {
+          await store.events.append([{
+            eventId: ids.next('event'),
+            aggregateType: 'agent_group',
+            aggregateId: change.groupId,
+            type: 'agent_group.shared_folders_pending_rebind',
+            occurredAt: clock.now(),
+            payload: {
+              action: change.action,
+              agentId: change.agentId,
+              pending: incomplete.map(item => ({
+                agentId: item.agentId,
+                status: item.status,
+                ...(item.reason === undefined ? {} : { reason: item.reason }),
+              })),
+            },
+          }]).catch(() => undefined)
+        }
+      } catch (error) {
+        await store.events.append([{
+          eventId: ids.next('event'),
+          aggregateType: 'agent_group',
+          aggregateId: change.groupId,
+          type: 'agent_group.shared_folders_sync_failed',
+          occurredAt: clock.now(),
+          payload: {
+            action: change.action,
+            agentId: change.agentId,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        }]).catch(() => undefined)
+      }
+    },
   })
   const teamAgentProvisioningService = new TeamAgentProvisioningService({
     broker: brokerClient,
+    prepareSharedMounts: async input => await agentSharedFolderService.prepareTeamAgentMounts({
+      teamGroupId: input.teamGroupId,
+      agentId: input.agentId,
+      existingMounts: input.existingMounts,
+    }),
     probeAgent: agentId => agentRuntime.refreshHealth(agentId),
     updateAgent: (agentId, input) => agentRuntime.update(agentId, input),
     groups: store.agentGroups,
@@ -2850,6 +2918,25 @@ async function main(): Promise<void> {
       uploadFile: (resourceId, input) => sharedWorkspaceService.uploadFile(resourceId, input),
       bind: (resourceId, agentId, input) => sharedWorkspaceService.bind(resourceId, agentId, input),
       unbind: (resourceId, agentId, options) => sharedWorkspaceService.unbind(resourceId, agentId, options),
+      syncTeam: input => agentSharedFolderService.syncTeam(input.teamGroupId, {
+        ...(input.rebind === undefined ? {} : { rebind: input.rebind }),
+      }),
+      sharePersonal: async (resourceId, input) => {
+        const current = await sharedWorkspaceService.get(resourceId)
+        if (current === undefined) throw new TopicManagementError('not_found', `shared workspace not found: ${resourceId}`)
+        if (current.ownerAgentId === undefined) {
+          throw new TopicManagementError('conflict', 'only an owner-bound Agent personal shared folder can be shared with this endpoint')
+        }
+        if (current.id !== personalSharedResourceId(current.ownerAgentId)) {
+          throw new TopicManagementError('conflict', `shared workspace ${resourceId} is not an Agent personal shared folder`)
+        }
+        return await agentSharedFolderService.sharePersonalFolderWithAgent(current.ownerAgentId, input.targetAgentId, {
+          rebind: input.rebind ?? true,
+        })
+      },
+    },
+    sandboxes: {
+      batchLifecycle: input => sandboxBatchLifecycleService.run(input),
     },
     workspaces: workspaceRuntime.routeHandlers,
     communications: {

@@ -186,6 +186,35 @@ describe('@she/client', () => {
     await client.close()
   })
 
+  it('sends Team shared-folder sync and validates the wrapped result', async () => {
+    let received: unknown
+    const socketPath = await startServer((request, response, body) => {
+      expect(request.url).toBe('/v1/shared-workspaces/team-sync')
+      expect(request.method).toBe('POST')
+      received = JSON.parse(body)
+      json(response, 200, {
+        ok: true,
+        value: {
+          teamGroupId: 'team-1',
+          memberCount: 2,
+          results: [{
+            agentId: 'agent-a',
+            resourceId: 'agent-0123456789abcdef-shared',
+            mountPath: '/shared/agent-0123456789abcdef-shared',
+            status: 'ok',
+          }],
+        },
+      })
+    })
+
+    const client = new SheClient({ socketPath })
+    const result = await client.syncTeamSharedFolders({ teamGroupId: 'team-1', rebind: true })
+    expect(received).toEqual({ teamGroupId: 'team-1', rebind: true })
+    expect(result.memberCount).toBe(2)
+    expect(result.results[0]).toMatchObject({ agentId: 'agent-a', status: 'ok' })
+    await client.close()
+  })
+
   it('serializes Workspace/Team/Session hard-scope query filters', async () => {
     const seen: string[] = []
     const socketPath = await startServer((request, response) => {

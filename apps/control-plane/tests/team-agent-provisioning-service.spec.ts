@@ -7,7 +7,7 @@ import {
   InMemoryWorkerGrantRepository,
   SequentialIdGenerator,
 } from '@she/control'
-import type { SandboxSpec, SandboxView, AgentInstanceView } from '@she/protocol'
+import type { SandboxSharedMount, SandboxSpec, SandboxView, AgentInstanceView } from '@she/protocol'
 import { AgentGroupService } from '../src/agent-group-service.js'
 import { TeamAgentProvisioningService } from '../src/team-agent-provisioning-service.js'
 import { TeamLeadGrantService } from '../src/team-lead-grant-service.js'
@@ -57,6 +57,7 @@ async function setup(options: {
   readonly policy?: 'worker' | 'coordinator'
   readonly probe?: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly setCoordinator?: (teamId: string, agentId: string, actorId: string) => Promise<{ teamGroupId: string; coordinatorAgentId: string }>
+  readonly prepareSharedMounts?: (input: { readonly teamGroupId: string; readonly agentId: string; readonly existingMounts: readonly SandboxSharedMount[] }) => Promise<readonly SandboxSharedMount[]>
 } = {}) {
   const groups = new InMemoryAgentGroupRepository()
   const tasks = new InMemoryTaskRepository()
@@ -94,6 +95,7 @@ async function setup(options: {
   let probeCalls = 0
   const policy = options.policy ?? 'coordinator'
   const service = new TeamAgentProvisioningService({
+    ...(options.prepareSharedMounts === undefined ? {} : { prepareSharedMounts: options.prepareSharedMounts }),
     broker: {
       create: async spec => {
         created.push(spec)
@@ -206,5 +208,35 @@ describe('TeamAgentProvisioningService', () => {
     }, 'owner')).rejects.toThrow('active team task blocks switch')
     expect(await groups.listMembers('team-a')).toEqual([])
     expect(destroyed).toEqual([{ name: 'sbx-team-a', preserveData: true }])
+  })
+
+  it('creates the team Agent sandbox with the shared-folder mount plan', async () => {
+    const prepareCalls: Array<{ readonly teamGroupId: string; readonly agentId: string; readonly existingMounts: readonly SandboxSharedMount[] }> = []
+    const prepared: readonly SandboxSharedMount[] = [
+      { resourceId: 'agent-aaaaaaaaaaaaaaaa-shared', readOnly: false },
+      { resourceId: 'agent-bbbbbbbbbbbbbbbb-shared', readOnly: true },
+    ]
+    const { service, created } = await setup({
+      prepareSharedMounts: async input => {
+        prepareCalls.push(input)
+        return prepared
+      },
+    })
+
+    await service.createTeamAgent('team-a', {
+      sandbox: sandboxSpec({ sharedMounts: [{ resourceId: 'user-shared', readOnly: true }] }),
+      makeCoordinator: true,
+    }, 'owner')
+
+    expect(prepareCalls).toEqual([{
+      teamGroupId: 'team-a',
+      agentId: 'sandbox:sbx-team-a:dsh',
+      existingMounts: [{ resourceId: 'user-shared', readOnly: true }],
+    }])
+    expect(created[0]?.sharedMounts).toEqual(prepared)
+    expect(created[0]?.labels).toMatchObject({
+      'she.team.groupId': 'team-a',
+      'she.team.managed': 'true',
+    })
   })
 })

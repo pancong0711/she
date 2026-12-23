@@ -83,6 +83,8 @@ import type {
   UpdateScheduleRequest,
   UpdateTopicRequest,
   UpdateWorkspaceRequest,
+  SandboxBatchLifecycleRequest,
+  SandboxBatchLifecycleResult,
   AnyApprovalView,
   ApprovalGrantListQuery,
   ApprovalGrantView,
@@ -107,6 +109,10 @@ import type {
   WorkTaskResultItemView,
   WorkTaskStatusView,
   WorkTaskView,
+  SharePersonalSharedFolderRequest,
+  SharedWorkspaceView,
+  SyncTeamSharedFoldersRequest,
+  TeamSharedFolderSyncView,
 } from '@she/protocol'
 import { SHE_CLIENT_VERSION, SheClientError, type SheClientErrorCode } from './errors.js'
 import { approvalActorHeaders, type SheApprovalActorAuth } from './approval-actor.js'
@@ -628,6 +634,36 @@ export class SheClient {
   async updateWorkspace(workspaceId: string, input: UpdateWorkspaceRequest, signal?: AbortSignal): Promise<WorkspaceView> {
     const response = await this.requestJson<unknown>('PATCH', `/v1/workspaces/${encodeURIComponent(workspaceId)}`, input, signal)
     return unwrapResult<WorkspaceView>(response, 'workspace update failed')
+  }
+
+  /** Control-plane batch restart/recreate across all, Team or explicit Agents. */
+  async batchSandboxLifecycle(input: SandboxBatchLifecycleRequest, signal?: AbortSignal): Promise<SandboxBatchLifecycleResult> {
+    const response = await this.requestJson<unknown>('POST', '/v1/sandboxes/batch-lifecycle', input, signal)
+    return unwrapResult<SandboxBatchLifecycleResult>(response, 'sandbox batch lifecycle failed')
+  }
+
+  /** Owner/admin-only share2x for one Agent personal shared folder. */
+  async sharePersonalSharedFolder(
+    resourceId: string,
+    input: SharePersonalSharedFolderRequest,
+    signal?: AbortSignal,
+  ): Promise<SharedWorkspaceView> {
+    const response = await this.requestJson<unknown>(
+      'POST',
+      `/v1/shared-workspaces/${encodeURIComponent(resourceId)}/share`,
+      input,
+      signal,
+    )
+    return unwrapResult<SharedWorkspaceView>(response, 'personal shared folder share failed')
+  }
+
+  /** Reconcile automatic per-Agent Team shared folders; retry after busy skips. */
+  async syncTeamSharedFolders(
+    input: SyncTeamSharedFoldersRequest,
+    signal?: AbortSignal,
+  ): Promise<TeamSharedFolderSyncView> {
+    const response = await this.requestJson<unknown>('POST', '/v1/shared-workspaces/team-sync', input, signal)
+    return unwrapResult<TeamSharedFolderSyncView>(response, 'team shared folders sync failed')
   }
 
   async workspaceMigrationShadow(signal?: AbortSignal): Promise<WorkspaceMigrationShadowReportView> {

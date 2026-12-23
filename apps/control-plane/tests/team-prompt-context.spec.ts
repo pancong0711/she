@@ -32,6 +32,7 @@ async function buildFor(
   coordinatorId: string | undefined,
   taskId: string | null = 'task-1',
   aliases?: ReadonlyMap<string, string>,
+  workspaceId?: string,
 ): Promise<string | undefined> {
   const agents = new Map([
     ['coord', agent('coord', 'coordinator', 'secretary')],
@@ -64,6 +65,7 @@ async function buildFor(
   return await buildTaskTeamPromptContext({
     actorAgentId: actorId,
     ...(taskId === null ? {} : { taskId }),
+    ...(workspaceId === undefined ? {} : { workspaceId }),
   }, {
     listGroupsForAgent: async () => [group],
     listMembers: async () => members,
@@ -79,6 +81,21 @@ describe('task Team prompt context', () => {
     expect(context).toContain('Display coord | coord | coordinator')
     expect(context).toContain('Display worker-capable | worker-capable | worker')
     expect(context).toContain('Display worker | worker | worker')
+    expect(context).toContain('Your personal shared folder: /shared/agent-')
+    expect(context).toContain('shared /shared/agent-')
+    expect(context).toContain('tasks/<taskId>')
+  })
+
+  it('uses workspace-scoped shared-folder task paths when the task has a Workspace', async () => {
+    const coordinatorContext = await buildFor('coord', 'coord', 'task-1', undefined, 'ws-1')
+    expect(coordinatorContext).toContain('/projects/ws-1/tasks/task-1/')
+    expect(coordinatorContext).toContain('Current Workspace: ws-1')
+    expect(coordinatorContext).toContain('/shared/<agentSharedId>/projects/ws-1/tasks/task-1/{brief.md,inputs/,notes/}')
+    expect(coordinatorContext).not.toContain('Current Workspace: undefined')
+
+    const workerContext = await buildFor('worker', 'coord', 'task-1', undefined, 'ws-1')
+    expect(workerContext).toContain('/projects/ws-1/tasks/task-1/result.md')
+    expect(workerContext).toContain('<workerSharedId>/projects/ws-1/tasks/task-1/{result.md,result/}')
   })
 
   it('exposes member aliases to the Coordinator but not to Workers', async () => {
@@ -101,6 +118,8 @@ describe('task Team prompt context', () => {
     expect(context).not.toContain('model ')
     expect(context).toContain('recipient {"kind":"coordinator"}')
     expect(context).toContain('Current task: task-1')
+    expect(context).toContain('Your personal shared folder: /shared/agent-')
+    expect(context).toContain('result.md')
   })
 
   it('omits the task line for mailbox-only delivery context', async () => {
@@ -147,7 +166,14 @@ describe('task file delivery prompt context', () => {
     expect(context).toContain('task_publish_artifact')
     expect(context).toContain('/outbox')
     expect(context).toContain('Never accept or invent a user, chat, or connector identifier')
-    expect(context).toContain('team_send_file only for Agent-to-Agent handoff')
+    expect(context).toContain('personal shared folder under /shared/<agentSharedId>')
+    expect(context).not.toContain('team_send_file')
+  })
+
+  it('includes the workspace-scoped Team shared-folder handoff in task hints', () => {
+    const context = buildTaskFileDeliveryPromptContext({ taskId: 'task-1', workspaceId: 'ws-1' })
+    expect(context).toContain('personal shared folder under /shared/<agentSharedId>/projects/<workspaceId>/tasks/<taskId>')
+    expect(context).toContain('/outbox')
   })
 
   it('omits the hint outside a task turn', () => {
@@ -175,6 +201,7 @@ describe('task file delivery prompt context', () => {
     expect(context).toContain('Team: Team A (team-a)')
     expect(context).toContain('current Coordinator: Display coord | coord')
     expect(context).toContain('task.report')
+    expect(context).toContain('Shared-folder pointers')
     expect(context).not.toContain('Members (Coordinator-only visibility)')
     expect(context).not.toContain('File handoff')
     expect(context).not.toContain('/outbox')

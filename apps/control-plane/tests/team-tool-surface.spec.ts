@@ -79,7 +79,7 @@ describe('resolveAgentTeamToolSurface', () => {
       tools: expect.arrayContaining(['team_context', 'team_list_messages', 'team_get_message', 'team_escalate_to_coordinator']),
     })
     const workerSurface = await resolveAgentTeamToolSurface(worker.id, deps)
-    expect(workerSurface.tools).toHaveLength(10)
+    expect(workerSurface.tools).toHaveLength(9)
     expect(workerSurface.tools).not.toContain('team_list_members')
     expect(workerSurface.tools).not.toContain('team_decide_permission')
 

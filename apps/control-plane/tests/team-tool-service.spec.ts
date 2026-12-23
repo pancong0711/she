@@ -14,11 +14,12 @@ import {
   InMemoryTeamLeadGrantRepository,
   InMemoryTopicRepository,
   SequentialIdGenerator,
+  TaskQueue,
   TaskService,
   TopicManagementService,
   approvalRecordToView,
 } from '@she/control'
-import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, SandboxOutboxFileTransferRequest, SandboxSharedResourcePublishRequest, SharedWorkspaceView, TeamToolActorContext } from '@she/protocol'
+import type { AgentInstanceView, GroupBackupJobView, GroupBackupPreviewView, SharedWorkspaceView, TeamToolActorContext } from '@she/protocol'
 import { PERMISSION_APPROVAL_FIXTURE } from '@she/protocol'
 import { CoordinationService } from '../src/coordination-service.js'
 import { FederationService } from '../src/federation-service.js'
@@ -172,8 +173,6 @@ async function setup(
     ids,
     clock: { now: () => now },
   })
-  const fileTransfers: Array<{ readonly targetSandbox: string; readonly request: SandboxOutboxFileTransferRequest }> = []
-  const publishedFiles: Array<{ readonly sourceSandbox: string; readonly request: SandboxSharedResourcePublishRequest }> = []
   const publishedArtifacts: Array<{
     readonly taskId: string
     readonly agentId: string
@@ -181,32 +180,6 @@ async function setup(
     readonly caption?: string
     readonly delivery?: 'auto' | 'inline' | 'on-demand'
   }> = []
-  const broker = {
-    async publishOutboxFileToSharedResource(sourceSandbox: string, request: SandboxSharedResourcePublishRequest) {
-      publishedFiles.push({ sourceSandbox, request })
-      return {
-        resourceId: request.resourceId,
-        fromOutbox: request.fromOutbox,
-        resourcePath: request.toResourcePath,
-        containerPath: `/shared/${request.resourceId}/${request.toResourcePath}`,
-        bytes: 42,
-        sha256: 'c'.repeat(64),
-      }
-    },
-    async transferOutboxFile(targetSandbox: string, request: SandboxOutboxFileTransferRequest) {
-      fileTransfers.push({ targetSandbox, request })
-      return {
-        fromSandbox: request.fromSandbox,
-        fromOutbox: request.fromOutbox,
-        toInbox: request.toInbox,
-        containerPath: `/inbox/${request.toInbox}`,
-        hostRelativePath: request.toInbox,
-        fileName: request.toInbox.split('/').pop() ?? request.toInbox,
-        bytes: 42,
-        sha256: 'a'.repeat(64),
-      }
-    },
-  }
   const approvals = new ApprovalService({
     kernel: new ApprovalKernel({ clock: () => now, store: new InMemoryApprovalStore() }),
   })
@@ -252,7 +225,6 @@ async function setup(
     ...(limits === undefined ? {} : { limits }),
     ...(groupBackup === undefined ? {} : { groupBackup }),
     ...(aliases === undefined ? {} : { agentAliasMap: async () => aliases }),
-    broker,
     ...(sharedWorkspaces === undefined ? {} : { sharedWorkspaces }),
     publishTaskArtifact: async input => {
       publishedArtifacts.push(input)
@@ -272,7 +244,8 @@ async function setup(
   })
   return {
     service, groups, communications, events, tasks, requests, taskSubmission, federation, federationLinks, sessions, topics,
-    teamLeadGrantService, approvals, approvalGrants, fileTransfers, publishedFiles, publishedArtifacts,
+    teamLeadGrantService, approvals, approvalGrants, publishedArtifacts,
+    artifacts, leases, ids,
     repliedPermission: () => repliedPermission,
     advance: (ms: number) => { now += ms },
   }
@@ -541,71 +514,6 @@ describe('TeamToolService', () => {
     expect(page.hasMore).toBe(true)
   })
 
-  it('transfers outbox files through the broker into a team recipient inbox', async () => {
-    const { service, communications, fileTransfers } = await setup()
-    const result = await service.execute('team_send_file', actor(workerB.id, 'tool-send-file'), {
-      teamId: 'team-alpha',
-      recipient: { kind: 'coordinator' },
-      files: [
-        { fromOutbox: 'src/app.ts' },
-        { fromOutbox: 'templates/report.bin', as: 'templates/report.bin' },
-      ],
-      note: 'delivery ready',
-    }) as {
-      transfers: readonly { recipientAgentId: string; inboxPath: string; fileName: string; bytes: number; sha256: string }[]
-      messages: readonly { id: string }[]
-      skipped: readonly unknown[]
-    }
-
-    expect(fileTransfers).toHaveLength(2)
-    expect(fileTransfers[0]).toEqual({
-      targetSandbox: 'sbx-secretary-a',
-      request: {
-        fromSandbox: 'sbx-worker-b',
-        fromOutbox: 'src/app.ts',
-        toInbox: expect.stringMatching(/^team-files\/[^/]+\/src\/app\.ts$/),
-      },
-    })
-    expect(fileTransfers[1]?.request.fromOutbox).toBe('templates/report.bin')
-    expect(result.transfers).toHaveLength(2)
-    expect(result.transfers[0]).toMatchObject({
-      recipientAgentId: secretary.id,
-      fileName: 'app.ts',
-      bytes: 42,
-      sha256: 'a'.repeat(64),
-    })
-    expect(result.transfers[0]?.inboxPath).toMatch(/^\/inbox\/team-files\/[^/]+\/src\/app\.ts$/)
-    expect(result.messages).toHaveLength(1)
-    const message = await communications.get(result.messages[0]!.id)
-    expect(message?.payload).toMatchObject({ type: 'text' })
-    if (message?.payload.type === 'text') {
-      expect(message.payload.text).toContain('delivery ready')
-      expect(message.payload.text).toContain('/inbox/team-files/')
-      expect(message.payload.text).toContain('src/app.ts')
-      expect(message.payload.text).toContain('templates/report.bin')
-    }
-  })
-
-  it('rejects worker-to-worker and escaped team_send_file requests', async () => {
-    const { service, fileTransfers } = await setup()
-    await expect(service.execute('team_send_file', actor(workerB.id, 'tool-file-worker'), {
-      teamId: 'team-alpha',
-      recipient: { kind: 'agent', agentId: workerA.id },
-      files: [{ fromOutbox: 'result.txt' }],
-    })).rejects.toThrow('worker can only message the current Coordinator')
-    await expect(service.execute('team_send_file', actor(workerB.id, 'tool-file-escape'), {
-      teamId: 'team-alpha',
-      recipient: { kind: 'coordinator' },
-      files: [{ fromOutbox: '../outside.txt' }],
-    })).rejects.toThrow('unsafe path segment')
-    await expect(service.execute('team_send_file', actor(workerB.id, 'tool-file-absolute'), {
-      teamId: 'team-alpha',
-      recipient: { kind: 'coordinator' },
-      files: [{ fromOutbox: '/etc/passwd' }],
-    })).rejects.toThrow('must be a relative path')
-    expect(fileTransfers).toHaveLength(0)
-  })
-
   it('publishes user-facing artifacts from the current task without a Team recipient', async () => {
     const { service, publishedArtifacts, events } = await setup()
     const result = await service.execute(
@@ -801,6 +709,108 @@ describe('TeamToolService', () => {
       { teamId: 'team-alpha', workerAgentId: workerA.id, request: 'inherit parent workspace' },
     ) as { task: { taskId: string } }
     expect((await tasks.get(fromParent.task.taskId))?.workspaceId).toBe('workspace-parent')
+  })
+
+  it('delegates Worker tasks as personal-shared-folder writes so they do not hold the Workspace root lock', async () => {
+    const {
+      service, tasks, taskSubmission, topics, requests, events, artifacts, leases, ids,
+    } = await setup()
+    const root = await taskSubmission.submit({
+      topicId: 'topic-alpha',
+      workspaceId: 'workspace-team',
+      request: 'coordinate project root work',
+      agentId: secretary.id,
+      sessionMode: 'new',
+    })
+    await tasks.save({ ...(await tasks.get(root.task.taskId))!, teamGroupId: 'team-alpha' })
+    const competingRoot = await taskSubmission.submit({
+      topicId: 'topic-alpha',
+      workspaceId: 'workspace-team',
+      request: 'another project root writer',
+      agentId: secretaryB.id,
+      sessionMode: 'new',
+      workspaceWriteIntent: 'workspace-root',
+    })
+    const queue = new TaskQueue({
+      clock: { now: () => 1_000 },
+      ids,
+      topics,
+      tasks,
+      artifacts,
+      requests,
+      events,
+      leases,
+    })
+    expect((await queue.claimNext({ ownerId: 'dispatcher-root' }))?.task.id).toBe(root.task.taskId)
+
+    const delegated = await service.execute('team_delegate_task', actor(secretary.id, 'tool-write-intent', {
+      taskId: root.task.taskId,
+      workspaceId: 'workspace-team',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'write result.md in your personal shared folder',
+    }) as { task: { taskId: string; workspaceId?: string; workspaceWriteIntent?: string } }
+    expect(delegated.task).toMatchObject({
+      workspaceId: 'workspace-team',
+      workspaceWriteIntent: 'personal-shared-folder',
+    })
+    expect(await tasks.get(delegated.task.taskId)).toMatchObject({
+      workspaceId: 'workspace-team',
+      workspaceWriteIntent: 'personal-shared-folder',
+    })
+
+    // The Workspace root task still holds the write lock, yet the Worker
+    // personal-folder task can be claimed on its own AgentSession.
+    const claimedWorker = await queue.claimNext({ ownerId: 'dispatcher-worker' })
+    expect(claimedWorker?.task.id).toBe(delegated.task.taskId)
+    expect(claimedWorker?.task.workspaceWriteIntent).toBe('personal-shared-folder')
+    expect(await queue.claimNext({ ownerId: 'dispatcher-root-2' })).toBeUndefined()
+    expect((await tasks.get(competingRoot.task.taskId))?.status).toBe('queued')
+
+    // Releasing the root writer lets the queued workspace-root task proceed.
+    await tasks.save({ ...(await tasks.get(root.task.taskId))!, status: 'failed' })
+    expect((await queue.claimNext({ ownerId: 'dispatcher-root-3' }))?.task.id).toBe(competingRoot.task.taskId)
+  })
+
+  it('lets delegation override write intent only with the controlled enum', async () => {
+    const { service, tasks } = await setup()
+    const explicit = await service.execute('team_delegate_task', actor(secretary.id, 'tool-write-intent-root', {
+      workspaceId: 'workspace-contract',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'intentional Workspace root write',
+      workspaceWriteIntent: 'workspace-root',
+    }) as { task: { taskId: string } }
+    expect(await tasks.get(explicit.task.taskId)).toMatchObject({
+      workspaceId: 'workspace-contract',
+      workspaceWriteIntent: 'workspace-root',
+    })
+
+    const defaulted = await service.execute('team_delegate_task', actor(secretary.id, 'tool-write-intent-default', {
+      workspaceId: 'workspace-contract',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'write result in personal shared folder',
+    }) as { task: { taskId: string } }
+    expect(await tasks.get(defaulted.task.taskId)).toMatchObject({
+      workspaceId: 'workspace-contract',
+      workspaceWriteIntent: 'personal-shared-folder',
+    })
+
+    await expect(service.execute('team_delegate_task', actor(secretary.id, 'tool-write-intent-invalid', {
+      workspaceId: 'workspace-contract',
+    }), {
+      teamId: 'team-alpha',
+      workerAgentId: workerA.id,
+      request: 'invalid write intent',
+      workspaceWriteIntent: 'read-only-ish',
+    })).rejects.toMatchObject({
+      code: 'invalid_request',
+      message: expect.stringContaining('workspaceWriteIntent'),
+    })
   })
 
   it('uses the reserved unfiled Topic when delegation has neither parent nor TeamGroup Topic labels', async () => {
@@ -1522,72 +1532,4 @@ describe('TeamToolService delegated permission approvals', () => {
     })).rejects.toMatchObject({ code: 'conflict' })
   })
 
-  it('publishes team_send_file once into a shared workspace instead of copying into each inbox', async () => {
-    const workspace: SharedWorkspaceView = {
-      id: 'team-shared',
-      name: 'Team Shared',
-      ownerAgentId: secretary.id,
-      mountPath: '/shared/team-shared',
-      createdAt: 1,
-      updatedAt: 1,
-      bindings: [
-        { agentId: secretary.id, sandboxName: secretary.sandboxName!, mode: 'rw', sandboxStatus: 'running' },
-        { agentId: workerB.id, sandboxName: workerB.sandboxName!, mode: 'ro', sandboxStatus: 'running' },
-      ],
-    }
-    const sharedWorkspaces: TeamToolSharedWorkspaceAccess = {
-      list: async () => [workspace],
-      bind: async () => workspace,
-      unbind: async () => workspace,
-    }
-    const { service, fileTransfers, publishedFiles, communications } = await setup(
-      undefined, undefined, undefined, sharedWorkspaces,
-    )
-
-    const result = await service.execute('team_send_file', actor(secretary.id, 'tool-shared-send-file'), {
-      teamId: 'team-alpha',
-      recipient: { kind: 'agent', agentId: workerB.id },
-      files: [{ fromOutbox: 'src/app.ts', as: 'handoff/app.ts' }],
-      sharedWorkspaceId: 'team-shared',
-      note: 'Prepared source',
-    }) as {
-      transfers: readonly { sharedWorkspaceId?: string; sharedPath?: string; inboxPath?: string }[]
-      messages: readonly { id: string }[]
-    }
-
-    expect(fileTransfers).toEqual([])
-    expect(publishedFiles).toEqual([{
-      sourceSandbox: secretary.sandboxName,
-      request: {
-        resourceId: 'team-shared',
-        fromOutbox: 'src/app.ts',
-        toResourcePath: expect.stringMatching(/^published\/team-files\/[^/]+\/handoff\/app\.ts$/),
-      },
-    }])
-    expect(result.transfers).toHaveLength(1)
-    expect(result.transfers[0]).toMatchObject({
-      sharedWorkspaceId: 'team-shared',
-      sharedPath: expect.stringMatching(/^\/shared\/team-shared\/published\/team-files\/[^/]+\/handoff\/app\.ts$/),
-    })
-    expect(result.transfers[0]?.inboxPath).toBeUndefined()
-    const message = await communications.get(result.messages[0]!.id)
-    expect(message?.payload).toMatchObject({
-      type: 'text',
-      text: expect.stringContaining('/shared/team-shared/published/team-files/'),
-    })
-
-    await expect(service.execute('team_send_file', actor(secretary.id, 'tool-shared-send-unmounted'), {
-      teamId: 'team-alpha',
-      recipient: { kind: 'agent', agentId: workerA.id },
-      files: [{ fromOutbox: 'src/app.ts' }],
-      sharedWorkspaceId: 'team-shared',
-    })).rejects.toMatchObject({ code: 'conflict' })
-
-    await expect(service.execute('team_send_file', actor(workerB.id, 'tool-shared-send-ro'), {
-      teamId: 'team-alpha',
-      recipient: { kind: 'coordinator' },
-      files: [{ fromOutbox: 'src/app.ts' }],
-      sharedWorkspaceId: 'team-shared',
-    })).rejects.toMatchObject({ code: 'conflict' })
-  })
 })

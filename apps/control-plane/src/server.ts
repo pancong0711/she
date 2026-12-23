@@ -109,6 +109,7 @@ import { handleTaskExecutionGrantRoutes, type TaskExecutionGrantRouteHandlers } 
 import { handleConversationEntryRouteRoutes, type ConversationEntryRouteRouteHandlers } from './routes/conversation-entry-routes.js'
 import { handleUserAgentGrantRoutes, type UserAgentGrantRouteHandlers } from './routes/user-agent-grants.js'
 import { handleSharedWorkspaceRoutes, type SharedWorkspaceRouteHandlers } from './routes/shared-workspaces.js'
+import { handleSandboxRoutes, type SandboxRouteHandlers } from './routes/sandboxes.js'
 import { handleWorkspaceRoutes, type WorkspaceRouteHandlers } from './routes/workspaces.js'
 
 export { ControlPlaneHttpError } from './http/errors.js'
@@ -247,6 +248,7 @@ export interface ControlPlaneServerOptions {
   readonly conversationEntryRoutes?: ConversationEntryRouteRouteHandlers
   readonly userAgentGrants?: UserAgentGrantRouteHandlers
   readonly sharedWorkspaces?: SharedWorkspaceRouteHandlers
+  readonly sandboxes?: SandboxRouteHandlers
   readonly workspaces?: WorkspaceRouteHandlers
   readonly eventStore: EventStore
   readonly eventMapper?: GatewayEventMapper
@@ -746,6 +748,7 @@ export class ControlPlaneServer {
   private readonly conversationEntryRoutes: ConversationEntryRouteRouteHandlers | undefined
   private readonly userAgentGrants: UserAgentGrantRouteHandlers | undefined
   private readonly sharedWorkspaces: SharedWorkspaceRouteHandlers | undefined
+  private readonly sandboxes: SandboxRouteHandlers | undefined
   private readonly workspaces: WorkspaceRouteHandlers | undefined
   private readonly eventStore: EventStore
   private readonly eventMapper: GatewayEventMapper
@@ -816,6 +819,7 @@ export class ControlPlaneServer {
     this.conversationEntryRoutes = options.conversationEntryRoutes
     this.userAgentGrants = options.userAgentGrants
     this.sharedWorkspaces = options.sharedWorkspaces
+    this.sandboxes = options.sandboxes
     this.workspaces = options.workspaces
     this.eventStore = options.eventStore
     this.eventMapper = options.eventMapper ?? mapDomainEventToGateway
@@ -954,6 +958,7 @@ export class ControlPlaneServer {
       if (await handleConversationEntryRouteRoutes(routeContext, this.conversationEntryRoutes)) return
       if (await handleUserAgentGrantRoutes(routeContext, this.userAgentGrants)) return
       if (await handleSharedWorkspaceRoutes(routeContext, this.sharedWorkspaces, this.attachmentMaxBytes)) return
+      if (await handleSandboxRoutes(routeContext, this.sandboxes)) return
       if (await handleWorkspaceRoutes(routeContext, this.workspaces)) return
       if (await handleTaskRoutes(routeContext, this.agentTasks)) return
 

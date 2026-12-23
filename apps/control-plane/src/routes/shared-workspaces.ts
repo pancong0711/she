@@ -3,8 +3,11 @@
 import { sheError } from '@she/protocol'
 import type {
   CreateSharedWorkspaceRequest,
+  SharePersonalSharedFolderRequest,
   SharedWorkspaceFileView,
   SharedWorkspaceView,
+  SyncTeamSharedFoldersRequest,
+  TeamSharedFolderSyncView,
   UpdateSharedWorkspaceBindingRequest,
 } from '@she/protocol'
 import { ControlPlaneHttpError, domainErrorToHttp } from '../http/errors.js'
@@ -19,6 +22,10 @@ export interface SharedWorkspaceRouteHandlers {
   uploadFile(resourceId: string, input: { readonly relativePath: string; readonly bytes: Uint8Array }): Promise<SharedWorkspaceFileView>
   bind(resourceId: string, agentId: string, input: UpdateSharedWorkspaceBindingRequest): Promise<SharedWorkspaceView>
   unbind(resourceId: string, agentId: string, options: { readonly rebind?: boolean }): Promise<SharedWorkspaceView>
+  /** Reconcile automatic per-Agent personal shared folders for one Team. */
+  syncTeam?(input: SyncTeamSharedFoldersRequest): Promise<TeamSharedFolderSyncView>
+  /** Owner/admin-only share2x for an Agent personal shared folder. */
+  sharePersonal?(resourceId: string, input: SharePersonalSharedFolderRequest): Promise<SharedWorkspaceView>
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -109,6 +116,56 @@ export async function handleSharedWorkspaceRoutes(
         return true
       }
       jsonWrite(response, 201, resultOk(await handlers.create(body)))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  if (url.pathname === '/v1/shared-workspaces/team-sync' && request.method === 'POST') {
+    if (handlers.syncTeam === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'team shared-folder sync is not configured')))
+      return true
+    }
+    try {
+      const body = record(await readJson())
+      const teamGroupId = body === undefined ? undefined : optionalText(body.teamGroupId)
+      if (body === undefined || teamGroupId === null || teamGroupId === undefined
+        || (body.rebind !== undefined && typeof body.rebind !== 'boolean')) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'invalid team shared-folder sync request')))
+        return true
+      }
+      jsonWrite(response, 200, resultOk(await handlers.syncTeam({
+        teamGroupId,
+        ...(body.rebind === undefined ? {} : { rebind: body.rebind }),
+      })))
+    } catch (error) {
+      writeError(error)
+    }
+    return true
+  }
+
+  const shareMatch = /^\/v1\/shared-workspaces\/([^/]+)\/share$/.exec(url.pathname)
+  if (shareMatch !== null && request.method === 'POST') {
+    if (handlers.sharePersonal === undefined) {
+      jsonWrite(response, 404, resultErr(sheError('not_found', 'personal shared-folder share is not configured')))
+      return true
+    }
+    try {
+      const body = record(await readJson())
+      const targetAgentId = body === undefined ? undefined : optionalText(body.targetAgentId)
+      if (body === undefined || targetAgentId === null || targetAgentId === undefined
+        || (body.rebind !== undefined && typeof body.rebind !== 'boolean')) {
+        jsonWrite(response, 400, resultErr(sheError('invalid_request', 'share requires targetAgentId and optional boolean rebind')))
+        return true
+      }
+      jsonWrite(response, 200, resultOk(await handlers.sharePersonal(
+        decodeURIComponent(shareMatch[1] ?? ''),
+        {
+          targetAgentId,
+          ...(body.rebind === undefined ? {} : { rebind: body.rebind }),
+        },
+      )))
     } catch (error) {
       writeError(error)
     }

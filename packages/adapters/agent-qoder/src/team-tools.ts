@@ -64,7 +64,7 @@ export async function createQoderTeamToolServer(
     tool('team_list_members', 'List members of one accessible TeamGroup.', {
       teamId: z.string().optional(),
     }, async input => await invoke('team_list_members', input)),
-    tool('team_send_message', 'Send a coordination message inside the current TeamGroup.', {
+    tool('team_send_message', 'Send a short coordination pointer (taskId, status, /shared/... paths; workspace tasks use projects/<workspaceId>/tasks/<taskId>/) inside the current TeamGroup.', {
       teamId: z.string(),
       recipient: z.union([
         z.object({ kind: z.literal('agent'), agentId: z.string() }),
@@ -76,22 +76,7 @@ export async function createQoderTeamToolServer(
       sharedWorkspaces: z.array(z.string()).max(16).optional(),
       replyToMessageId: z.string().optional(),
     }, async input => await invoke('team_send_message', input)),
-    tool('team_send_file', 'Transfer files from this sandbox /outbox to a TeamGroup recipient read-only /inbox.', {
-      teamId: z.string(),
-      sharedWorkspaceId: z.string().optional(),
-      recipient: z.union([
-        z.object({ kind: z.literal('agent'), agentId: z.string() }),
-        z.object({ kind: z.literal('coordinator') }),
-        z.object({ kind: z.literal('workers') }),
-      ]),
-      files: z.array(z.object({
-        fromOutbox: z.string(),
-        as: z.string().optional(),
-      })).min(1).max(32),
-      kind: z.enum(['coordination.request', 'coordination.response', 'coordination.notice']).optional(),
-      note: z.string().optional(),
-    }, async input => await invoke('team_send_file', input)),
-    tool('team_shared_workspace', 'List or grant/revoke broker-managed shared workspaces for the Team.', {
+    tool('team_shared_workspace', 'List or grant/revoke broker-managed shared folders/workspaces for the Team; every Agent already has an automatic personal folder.', {
       teamId: z.string(),
       action: z.enum(['list', 'grant', 'revoke']),
       resourceId: z.string().optional(),
@@ -122,12 +107,13 @@ export async function createQoderTeamToolServer(
     tool('team_get_message', 'Read one TeamGroup message visible to this agent.', {
       messageId: z.string(),
     }, async input => await invoke('team_get_message', input)),
-    tool('team_delegate_task', 'Delegate a child task to a Worker in the current TeamGroup.', {
+    tool('team_delegate_task', 'Delegate a child task to a Worker in the current TeamGroup. Write briefs under your personal shared folder task directory (projects/<workspaceId>/tasks/<taskId>/ when workspace-scoped, otherwise tasks/<taskId>/).', {
       teamId: z.string(),
       workerAgentId: z.string(),
       request: z.string(),
       title: z.string().optional(),
       sharedWorkspaces: z.array(z.string()).max(16).optional(),
+      workspaceWriteIntent: z.enum(['workspace-root', 'personal-shared-folder']).optional(),
     }, async input => await invoke('team_delegate_task', input)),
     tool('team_escalate_to_coordinator', 'Escalate a user-origin request to the current Coordinator.', {
       teamId: z.string(),
@@ -138,7 +124,7 @@ export async function createQoderTeamToolServer(
     tool('team_get_task', 'Read a TeamGroup delegated task visible to this agent.', {
       taskId: z.string(),
     }, async input => await invoke('team_get_task', input)),
-    tool('team_read_result', 'Read the status, reports and artifacts of a TeamGroup delegated task.', {
+    tool('team_read_result', 'Read the status, reports and artifacts of a TeamGroup delegated task; result files are read directly from the shared folder paths named in the task/report.', {
       taskId: z.string(),
     }, async input => await invoke('team_read_result', input)),
     tool('team_cancel_child_task', 'Cancel a child task delegated by the current secretary.', {

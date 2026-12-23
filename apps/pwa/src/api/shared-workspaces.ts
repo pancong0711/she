@@ -2,8 +2,11 @@
 
 import type {
   CreateSharedWorkspaceRequest,
+  SharePersonalSharedFolderRequest,
   SharedWorkspaceFileView,
   SharedWorkspaceView,
+  SyncTeamSharedFoldersRequest,
+  TeamSharedFolderSyncView,
   UpdateSharedWorkspaceBindingRequest,
 } from '@she/protocol'
 import { apiBase, getResult, invalidateQueries, localActionHeaders, mutateResult } from './http.js'
@@ -14,6 +17,9 @@ export type {
   SharedWorkspaceFileView,
   SharedWorkspaceMountMode,
   SharedWorkspaceView,
+  SharePersonalSharedFolderRequest,
+  SyncTeamSharedFoldersRequest,
+  TeamSharedFolderSyncView,
   UpdateSharedWorkspaceBindingRequest,
 } from '@she/protocol'
 
@@ -53,6 +59,24 @@ export async function unbindSharedWorkspace(
     'DELETE',
     `/v1/shared-workspaces/${encodeURIComponent(resourceId)}/bindings/${encodeURIComponent(agentId)}?rebind=${String(rebind)}`,
   )
+}
+
+/** Owner/admin-only explicit share2x for one Agent personal shared folder. */
+export async function sharePersonalSharedWorkspace(
+  resourceId: string,
+  input: SharePersonalSharedFolderRequest,
+): Promise<SharedWorkspaceView> {
+  return await mutateResult<SharedWorkspaceView>(
+    'POST',
+    `/v1/shared-workspaces/${encodeURIComponent(resourceId)}/share`,
+    input,
+  )
+}
+
+export async function syncTeamSharedFolders(
+  input: SyncTeamSharedFoldersRequest,
+): Promise<TeamSharedFolderSyncView> {
+  return await mutateResult<TeamSharedFolderSyncView>('POST', '/v1/shared-workspaces/team-sync', input)
 }
 
 export async function uploadSharedWorkspaceFile(

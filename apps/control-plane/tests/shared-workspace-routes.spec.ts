@@ -123,6 +123,14 @@ describe('shared workspace control-plane routes', () => {
         calls.push(`unbind:${id}:${agentId}:${String(options.rebind === true)}`)
         return view
       },
+      syncTeam: async input => {
+        calls.push(`sync-team:${input.teamGroupId}:${String(input.rebind === true)}`)
+        return { teamGroupId: input.teamGroupId, memberCount: 2, results: [] }
+      },
+      sharePersonal: async (id, input) => {
+        calls.push(`share:${id}:${input.targetAgentId}:${String(input.rebind === true)}`)
+        return view
+      },
     })
 
     const created = await jsonRequest(socketPath, 'POST', '/v1/shared-workspaces', {
@@ -159,11 +167,30 @@ describe('shared workspace control-plane routes', () => {
     expect(listed.status).toBe(200)
     expect((listed.json.value as SharedWorkspaceView[])[0]?.id).toBe('team-shared')
 
+    const shared = await jsonRequest(socketPath, 'POST', '/v1/shared-workspaces/team-shared/share', {
+      targetAgentId: 'agent-c',
+      rebind: true,
+    })
+    expect(shared.status).toBe(200)
+    expect(shared.json).toMatchObject({ ok: true, value: view })
+
+    const synced = await jsonRequest(socketPath, 'POST', '/v1/shared-workspaces/team-sync', {
+      teamGroupId: 'team-alpha',
+      rebind: true,
+    })
+    expect(synced.status).toBe(200)
+    expect(synced.json).toMatchObject({
+      ok: true,
+      value: { teamGroupId: 'team-alpha', memberCount: 2, results: [] },
+    })
+
     expect(calls).toEqual([
       'create:team-shared:agent-a',
       'bind:team-shared:agent-b:ro:true',
       'unbind:team-shared:agent-b:true',
       'upload:team-shared:uploads/notes.txt:5',
+      'share:team-shared:agent-c:true',
+      'sync-team:team-alpha:true',
     ])
   })
 
@@ -176,6 +203,7 @@ describe('shared workspace control-plane routes', () => {
       uploadFile: async () => { throw new TopicManagementError('not_found', 'not used') },
       bind: async () => { throw new TopicManagementError('conflict', 'sandbox is running') },
       unbind: async () => view,
+      sharePersonal: async () => view,
     })
 
     const conflict = await jsonRequest(socketPath, 'PUT', '/v1/shared-workspaces/team-shared/bindings/agent-b', {
@@ -189,5 +217,11 @@ describe('shared workspace control-plane routes', () => {
     })
     expect(invalid.status).toBe(400)
     expect(invalid.json).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+
+    const invalidShare = await jsonRequest(socketPath, 'POST', '/v1/shared-workspaces/team-shared/share', {
+      targetAgentId: '',
+    })
+    expect(invalidShare.status).toBe(400)
+    expect(invalidShare.json).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
   })
 })

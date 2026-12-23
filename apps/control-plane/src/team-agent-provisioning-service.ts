@@ -8,6 +8,7 @@ import {
   type AgentInstanceView,
   type AgentGroupMemberView,
   type CreateTeamAgentRequest,
+  type SandboxSharedMount,
   type SandboxSpec,
   type SandboxView,
   type TeamAgentCreateResultView,
@@ -20,6 +21,15 @@ const SANDBOX_NAME_PATTERN = /^sbx-[a-z0-9][a-z0-9-]{0,59}$/
 
 export interface TeamAgentProvisioningDeps {
   readonly broker: Pick<SandboxBrokerClient, 'create' | 'destroy'>
+  /**
+   * Optional per-Agent shared-folder hook. Must return the complete mount list
+   * for the new sandbox (own personal folder rw plus existing Team folders ro).
+   */
+  readonly prepareSharedMounts?: (input: {
+    readonly teamGroupId: string
+    readonly agentId: string
+    readonly existingMounts: readonly SandboxSharedMount[]
+  }) => Promise<readonly SandboxSharedMount[]>
   /** Fresh runtime probe; must bypass the AgentRuntimeManager health cache. */
   readonly probeAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly updateAgent?: (agentId: string, input: UpdateAgentRegistrationRequest) => Promise<AgentInstanceView | undefined>
@@ -76,10 +86,22 @@ export class TeamAgentProvisioningService {
       )
     }
     const agentId = `sandbox:${spec.name}:${runtime.kind}`
+    let sharedMounts = spec.sharedMounts
+    if (this.deps.prepareSharedMounts !== undefined) {
+      const prepared = await this.deps.prepareSharedMounts({
+        teamGroupId,
+        agentId,
+        existingMounts: spec.sharedMounts ?? [],
+      })
+      sharedMounts = prepared.length === 0 ? undefined : [...prepared]
+    }
 
     let sandbox: SandboxView
     try {
-      sandbox = await this.deps.broker.create(sandboxSpecWithTeamLabels(spec, teamGroupId))
+      sandbox = await this.deps.broker.create(sandboxSpecWithTeamLabels({
+        ...spec,
+        ...(sharedMounts === undefined ? {} : { sharedMounts }),
+      }, teamGroupId))
     } catch (error) {
       throw new TopicManagementError(
         'conflict',

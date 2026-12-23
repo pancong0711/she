@@ -14,7 +14,6 @@ export const SHE_TEAM_TOOL_NAMES = [
   'team_context',
   'team_list_members',
   'team_send_message',
-  'team_send_file',
   'team_shared_workspace',
   'task_publish_artifact',
   'team_reply_message',
@@ -149,52 +148,6 @@ export interface TeamToolSendMessageResult {
   readonly skipped: readonly TeamToolSkippedRecipientView[]
 }
 
-export interface TeamToolSendFileInputItem {
-  /** Relative path inside the sender Sandbox's writable `/outbox`. */
-  readonly fromOutbox: string
-  /** Optional relative destination path inside the recipient's inbox transfer directory. */
-  readonly as?: string
-}
-
-export interface TeamToolSendFileInput {
-  readonly teamId: string
-  readonly recipient: TeamToolRecipient
-  readonly files: readonly TeamToolSendFileInputItem[]
-  /**
-   * Optional broker-managed shared workspace id. When supplied, files are
-   * published once into the shared workspace and recipients read them
-   * directly instead of per-recipient /inbox copies.
-   */
-  readonly sharedWorkspaceId?: string
-  /** Optional note prepended to the recipient notification message. */
-  readonly note?: string
-  readonly kind?: 'coordination.request' | 'coordination.response' | 'coordination.notice'
-  /** File notifications wake by default because the recipient must inspect the inbox. */
-  readonly wake?: boolean
-  readonly replyExpected?: boolean
-}
-
-export interface TeamToolFileTransferView {
-  readonly transferId: string
-  readonly recipientAgentId: string
-  readonly fileName: string
-  readonly fromOutbox: string
-  /** Container-visible read-only path under the recipient's `/inbox` (fallback copy mode). */
-  readonly inboxPath?: string
-  /** Shared workspace used for publish-first handoff, when applicable. */
-  readonly sharedWorkspaceId?: string
-  /** Container-visible path under `/shared/<id>` in a shared workspace. */
-  readonly sharedPath?: string
-  readonly bytes: number
-  readonly sha256: string
-}
-
-export interface TeamToolSendFileResult {
-  readonly transfers: readonly TeamToolFileTransferView[]
-  readonly messages: readonly CommunicationMessageView[]
-  readonly skipped: readonly TeamToolSkippedRecipientView[]
-}
-
 /** One file exported from the sender sandbox `/outbox` as a user-facing task artifact. */
 export interface TaskPublishArtifactFileInput {
   /** Relative path inside the sender Sandbox's writable `/outbox`. */
@@ -278,6 +231,12 @@ export interface TeamToolDelegateTaskInput {
   readonly title?: string
   /** Broker-managed shared workspace ids the Worker must already have mounted. */
   readonly sharedWorkspaces?: readonly string[]
+  /**
+   * Controlled Workspace write scope for the delegated Worker task.
+   * Defaults to `personal-shared-folder`; set `workspace-root` only when the
+   * Worker intentionally writes the shared Workspace project root.
+   */
+  readonly workspaceWriteIntent?: 'workspace-root' | 'personal-shared-folder'
 }
 
 export interface TeamToolDelegateTaskResult {

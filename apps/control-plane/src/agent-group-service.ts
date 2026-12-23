@@ -35,6 +35,14 @@ export interface AgentGroupAgentLookupView {
 
 export type AgentGroupAgentLookup = (agentId: string) => Promise<AgentGroupAgentLookupView | undefined> | AgentGroupAgentLookupView | undefined
 
+/** Host-side reconciliation hook fired after a Team membership mutation commits. */
+export interface AgentGroupMembershipChange {
+  readonly action: 'added' | 'removed'
+  readonly groupId: string
+  readonly agentId: string
+}
+
+
 export interface AgentGroupServiceDeps {
   readonly clock: Clock
   readonly ids: IdGenerator
@@ -44,6 +52,8 @@ export interface AgentGroupServiceDeps {
   readonly getAgent: AgentGroupAgentLookup
   /** Topic lookup used to validate TeamGroup → Topic associations. */
   readonly getTopic: (topicId: string) => Promise<{ readonly id: string; readonly status: string } | undefined>
+  /** Optional post-commit Team shared-folder mount reconciliation. */
+  readonly onTeamMembershipChanged?: (change: AgentGroupMembershipChange) => Promise<void> | void
 }
 
 function requiredText(value: string | undefined, field: string, max = 200): string {
@@ -409,6 +419,20 @@ export class AgentGroupService {
             : {}),
           ...(typeof payload.errorCode !== 'string' ? {} : { errorCode: payload.errorCode }),
           ...(typeof payload.error !== 'string' ? {} : { error: payload.error }),
+          ...(Array.isArray(payload.pending)
+            ? {
+                pending: payload.pending.flatMap(item => {
+                  if (typeof item !== 'object' || item === null) return []
+                  const pending = item as Record<string, unknown>
+                  if (typeof pending.agentId !== 'string' || typeof pending.status !== 'string') return []
+                  return [{
+                    agentId: pending.agentId,
+                    status: pending.status,
+                    ...(typeof pending.reason === 'string' ? { reason: pending.reason } : {}),
+                  }]
+                }),
+              }
+            : {}),
         }
       })
   }
@@ -467,11 +491,15 @@ export class AgentGroupService {
       occurredAt: now,
       payload: { groupId, agentId, actorId: requiredText(addedBy, 'addedBy') },
     } satisfies SheDomainEvent])
+    if (group.kind === 'team' && this.deps.onTeamMembershipChanged !== undefined) {
+      await this.deps.onTeamMembershipChanged({ action: 'added', groupId, agentId })
+    }
     return memberView(member)
   }
 
   async removeMember(groupId: string, agentId: string, removedBy?: string): Promise<boolean> {
-    if (await this.deps.groups.get(groupId) === undefined) throw new TopicManagementError('not_found', `agent group not found: ${groupId}`)
+    const group = await this.deps.groups.get(groupId)
+    if (group === undefined) throw new TopicManagementError('not_found', `agent group not found: ${groupId}`)
     const removed = await this.deps.groups.deleteMember(groupId, agentId)
     if (removed) {
       await this.deps.events.append([{
@@ -482,6 +510,9 @@ export class AgentGroupService {
         occurredAt: this.deps.clock.now(),
         payload: { groupId, agentId, ...(removedBy === undefined ? {} : { actorId: removedBy }) },
       } satisfies SheDomainEvent])
+      if (group.kind === 'team' && this.deps.onTeamMembershipChanged !== undefined) {
+        await this.deps.onTeamMembershipChanged({ action: 'removed', groupId, agentId })
+      }
     }
     return removed
   }

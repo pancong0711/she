@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type {
+  AgentGroupView,
   SandboxAgentImagePin,
+  SandboxBatchLifecycleResult,
   SandboxBrokerHealth,
   SandboxDiagnosticsView,
   SandboxImageSource,
@@ -19,11 +21,13 @@ import type {
 import {
   BROKER_COMMANDS,
   checkSandboxAgentImage,
+  batchLifecycleSandboxes,
   checkSandboxModelProxyHealth,
   convertSandboxToModelProxy,
   createSandbox,
   destroySandbox,
   execSandbox,
+  loadAgentGroups,
   loadHostCredentials,
   loadSandboxAgentRecipes,
   loadSandboxDiagnostics,
@@ -83,6 +87,18 @@ const sandboxError = ref('')
 const refreshing = ref(false)
 const sandboxCreateOpen = ref(false)
 const sandboxLifecycleBusy = ref('')
+const sandboxBatchOpen = ref(false)
+const sandboxBatchRunning = ref(false)
+const sandboxBatchMode = ref<'restart' | 'recreate'>('restart')
+const sandboxBatchScope = ref<'all' | 'team'>('all')
+const sandboxBatchTeamGroupId = ref('')
+const sandboxBatchBusyPolicy = ref<'skip' | 'wait' | 'force'>('skip')
+const sandboxBatchRefreshSharedMounts = ref(true)
+const sandboxBatchStartAfterRecreate = ref(true)
+const sandboxBatchConfirmForce = ref(false)
+const sandboxBatchError = ref('')
+const sandboxBatchResult = ref<SandboxBatchLifecycleResult | null>(null)
+const sandboxTeamGroups = ref<readonly AgentGroupView[]>([])
 const sandboxDeleteTarget = ref('')
 const sandboxDeletePurge = ref(false)
 const sandboxCreating = ref(false)
@@ -287,6 +303,7 @@ function removeConvertModelProxyHeaderAt(index: number): void {
 }
 
 function openSandboxConvert(sandbox: SandboxView): void {
+  if (sandboxBatchRunning.value) return
   if (sandbox.status === 'running') {
     sandboxError.value = '请先 Stop sandbox，再执行 model-proxy 转换。'
     return
@@ -328,7 +345,7 @@ function buildConvertModelProxySpec(sandbox: SandboxView): NonNullable<SandboxSp
 }
 
 async function confirmSandboxConvert(sandbox: SandboxView): Promise<void> {
-  if (sandboxLifecycleBusy.value !== '' || sandboxConverting.value) return
+  if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value || sandboxConverting.value) return
   sandboxConvertError.value = ''
   let modelProxy: NonNullable<SandboxSpec['modelProxy']>
   try {
@@ -359,6 +376,7 @@ async function confirmSandboxConvert(sandbox: SandboxView): Promise<void> {
   }
 }
 function openSandboxRecreate(sandbox: SandboxView): void {
+  if (sandboxBatchRunning.value) return
   if (sandbox.status === 'running') {
     sandboxError.value = '请先 Stop sandbox，再重建容器。'
     return
@@ -374,7 +392,7 @@ function openSandboxRecreate(sandbox: SandboxView): void {
 }
 
 async function confirmSandboxRecreate(sandbox: SandboxView): Promise<void> {
-  if (sandboxLifecycleBusy.value !== '' || sandboxRecreating.value) return
+  if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value || sandboxRecreating.value) return
   const image = sandboxRecreateDraft.value.image.trim()
   if (image === '') {
     sandboxRecreateError.value = '镜像不能为空。'
@@ -674,8 +692,70 @@ async function monitorAgentBootstrap(sandboxName: string, recipe: SandboxAgentRe
   sandboxError.value = `Agent ${recipe.label}@${version} 安装验证超时（${Math.round((recipe.bootstrap.timeoutMs + 60_000) / 1000)}s）。`
 }
 
+async function openSandboxBatch(mode: 'restart' | 'recreate'): Promise<void> {
+  if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value) return
+  sandboxBatchMode.value = mode
+  sandboxBatchScope.value = 'all'
+  sandboxBatchTeamGroupId.value = ''
+  sandboxBatchBusyPolicy.value = 'skip'
+  sandboxBatchRefreshSharedMounts.value = mode === 'recreate'
+  sandboxBatchStartAfterRecreate.value = true
+  sandboxBatchConfirmForce.value = false
+  sandboxBatchError.value = ''
+  sandboxBatchResult.value = null
+  sandboxBatchOpen.value = true
+  try {
+    sandboxTeamGroups.value = (await loadAgentGroups()).filter(group => group.kind === 'team')
+  } catch {
+    sandboxTeamGroups.value = []
+  }
+}
+
+async function runSandboxBatch(): Promise<void> {
+  if (sandboxBatchRunning.value) return
+  if (sandboxBatchScope.value === 'team' && sandboxBatchTeamGroupId.value.trim() === '') {
+    sandboxBatchError.value = '请选择 Team。'
+    return
+  }
+  if (sandboxBatchBusyPolicy.value === 'force' && !sandboxBatchConfirmForce.value) {
+    sandboxBatchError.value = 'force 会中断忙碌 Agent 的当前工作，请先勾选二次确认。'
+    return
+  }
+  const modeLabel = sandboxBatchMode.value === 'restart' ? '重启' : '重建'
+  const scopeLabel = sandboxBatchScope.value === 'all'
+    ? '全部 sandbox'
+    : `Team ${sandboxTeamGroups.value.find(group => group.id === sandboxBatchTeamGroupId.value)?.name ?? sandboxBatchTeamGroupId.value}`
+  if (!window.confirm(`${modeLabel}${scopeLabel}？\n\nbusyPolicy=${sandboxBatchBusyPolicy.value}${sandboxBatchMode.value === 'recreate' ? `；刷新 shared mounts=${String(sandboxBatchRefreshSharedMounts.value)}` : ''}。\n单条失败不会中断其他 sandbox。`)) {
+    return
+  }
+  sandboxBatchRunning.value = true
+  sandboxBatchError.value = ''
+  sandboxBatchResult.value = null
+  try {
+    sandboxBatchResult.value = await batchLifecycleSandboxes({
+      mode: sandboxBatchMode.value,
+      scope: sandboxBatchScope.value === 'all'
+        ? { kind: 'all' }
+        : { kind: 'team', teamGroupId: sandboxBatchTeamGroupId.value.trim() },
+      busyPolicy: sandboxBatchBusyPolicy.value,
+      ...(sandboxBatchMode.value === 'recreate'
+        ? {
+            refreshSharedMounts: sandboxBatchRefreshSharedMounts.value,
+            startAfterRecreate: sandboxBatchStartAfterRecreate.value,
+          }
+        : {}),
+      ...(sandboxBatchBusyPolicy.value === 'force' ? { confirmForce: true } : {}),
+    })
+    await refresh()
+  } catch (cause) {
+    sandboxBatchError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sandboxBatchRunning.value = false
+  }
+}
+
 async function sandboxLifecycle(sandbox: SandboxView, action: 'start' | 'stop' | 'restart'): Promise<void> {
-  if (sandboxLifecycleBusy.value !== '') return
+  if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value) return
   sandboxLifecycleBusy.value = `${action}:${sandbox.name}`
   sandboxError.value = ''
   try {
@@ -691,13 +771,14 @@ async function sandboxLifecycle(sandbox: SandboxView, action: 'start' | 'stop' |
 }
 
 function openSandboxDelete(sandbox: SandboxView): void {
+  if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value) return
   sandboxDeleteTarget.value = sandbox.name
   sandboxDeletePurge.value = false
   sandboxError.value = ''
 }
 
 async function confirmSandboxDelete(sandbox: SandboxView): Promise<void> {
-  if (sandboxLifecycleBusy.value !== '') return
+  if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value) return
   const purge = sandboxDeletePurge.value
   const warning = purge
     ? `永久删除 sandbox ${sandbox.name} 及其持久数据？容器、网络和 SHE_HOME/sandboxes/${sandbox.name} 都会被删除。外部 Workspace 不会删除。`
@@ -1017,7 +1098,7 @@ async function submitSandbox(): Promise<void> {
 }
 
 async function checkModelProxyHealth(sandbox: SandboxView): Promise<void> {
-  if (sandboxLifecycleBusy.value !== '') return
+  if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value) return
   sandboxLifecycleBusy.value = `health:${sandbox.name}`
   sandboxError.value = ''
   try {
@@ -1031,7 +1112,7 @@ async function checkModelProxyHealth(sandbox: SandboxView): Promise<void> {
 }
 
 async function rotateModelProxyCapability(sandbox: SandboxView): Promise<void> {
-  if (sandboxLifecycleBusy.value !== '') return
+  if (sandboxLifecycleBusy.value !== '' || sandboxBatchRunning.value) return
   if (!window.confirm(`轮换 ${sandbox.name} 的 model proxy capability？旧 token 会立即失效，sidecar 会自动读取新 token。`)) return
   sandboxLifecycleBusy.value = `rotate:${sandbox.name}`
   sandboxError.value = ''
@@ -1230,7 +1311,76 @@ onBeforeUnmount(() => {
             </div>
             <div class="job-actions">
               <button class="primary" @click="toggleSandboxCreateForm">{{ sandboxCreateOpen ? '取消创建' : '新建 Sandbox' }}</button>
+              <button class="secondary" :disabled="!brokerOnline || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxBatch('restart')">重启全部</button>
+              <button class="secondary" :disabled="!brokerOnline || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxBatch('recreate')">重建全部</button>
               <button class="secondary" :disabled="refreshing" @click="refresh">{{ refreshing ? '刷新中…' : '刷新' }}</button>
+            </div>
+          </div>
+          <div v-if="sandboxBatchOpen" class="sandbox-delete-panel">
+            <strong>批量{{ sandboxBatchMode === 'restart' ? '重启' : '重建' }} Sandbox</strong>
+            <p class="muted small-note">
+              控制面执行逐项忙碌检查、全局锁与审计；单个失败不会中断整批。
+              restart 保持镜像/env；recreate 使用当前镜像重建 main container 并可刷新 shared mounts。
+              model-proxy capability/sidecar 会随 start/restart 自动核验。
+            </p>
+            <div class="settings-grid">
+              <label>
+                范围
+                <select v-model="sandboxBatchScope" :disabled="sandboxBatchRunning">
+                  <option value="all">全部 sandbox</option>
+                  <option value="team">指定 Team 成员</option>
+                </select>
+              </label>
+              <label v-if="sandboxBatchScope === 'team'">
+                Team
+                <select v-model="sandboxBatchTeamGroupId" :disabled="sandboxBatchRunning">
+                  <option value="">选择 Team</option>
+                  <option v-for="group in sandboxTeamGroups" :key="group.id" :value="group.id">{{ group.name }} · {{ group.id }}</option>
+                </select>
+              </label>
+              <label>
+                忙碌策略
+                <select v-model="sandboxBatchBusyPolicy" :disabled="sandboxBatchRunning">
+                  <option value="skip">skip · 跳过忙碌 Agent</option>
+                  <option value="wait">wait · 等待空闲</option>
+                  <option value="force">force · 强制（需二次确认）</option>
+                </select>
+              </label>
+            </div>
+            <template v-if="sandboxBatchMode === 'recreate'">
+              <label class="check-row"><input v-model="sandboxBatchRefreshSharedMounts" type="checkbox" :disabled="sandboxBatchRunning" /> 重建前按当前 Team 关系刷新 per-Agent shared mounts</label>
+              <label class="check-row"><input v-model="sandboxBatchStartAfterRecreate" type="checkbox" :disabled="sandboxBatchRunning" /> 原本 stopped 的 sandbox 重建后启动（原本 running 的始终恢复运行）</label>
+            </template>
+            <label v-if="sandboxBatchBusyPolicy === 'force'" class="check-row">
+              <input v-model="sandboxBatchConfirmForce" type="checkbox" :disabled="sandboxBatchRunning" />
+              我已知晓 force 会中断忙碌 Agent 的当前任务
+            </label>
+            <p v-if="sandboxBatchError" class="error-text">{{ sandboxBatchError }}</p>
+            <div class="job-actions">
+              <button class="primary" :disabled="sandboxBatchRunning" @click="runSandboxBatch">
+                {{ sandboxBatchRunning ? '批量执行中…' : `确认${sandboxBatchMode === 'restart' ? '重启' : '重建'}` }}
+              </button>
+              <button class="secondary" :disabled="sandboxBatchRunning" @click="sandboxBatchOpen = false">关闭</button>
+            </div>
+            <div v-if="sandboxBatchResult" class="wide-label">
+              <p class="muted small-note">
+                batch <code>{{ sandboxBatchResult.batchId }}</code> ·
+                ok {{ sandboxBatchResult.results.filter(item => item.status === 'ok').length }} ·
+                skipped {{ sandboxBatchResult.results.filter(item => item.status === 'skipped').length }} ·
+                failed {{ sandboxBatchResult.results.filter(item => item.status === 'failed').length }}
+              </p>
+              <ul class="muted small-note">
+                <li v-for="item in sandboxBatchResult.results" :key="`${item.sandboxName}:${item.agentId ?? ''}`">
+                  <span :class="['pill', item.status === 'ok' ? 'succeeded' : item.status === 'failed' ? 'failed' : 'running']">{{ item.status }}</span>
+                  <b>{{ item.sandboxName || '(no sandbox)' }}</b>
+                  <template v-if="item.agentId"> · <code>{{ item.agentId }}</code></template>
+                  <template v-if="item.action"> · {{ item.action }}</template>
+                  <template v-if="item.forced"> · forced</template>
+                  <template v-if="item.sharedMountsRefreshed"> · mounts refreshed</template>
+                  <template v-if="item.startedAfterRecreate !== undefined"> · started={{ String(item.startedAfterRecreate) }}</template>
+                  <template v-if="item.reason"> · {{ item.reason }}</template>
+                </li>
+              </ul>
             </div>
           </div>
           <div v-if="sandboxCreateOpen" class="sandbox-create-form">
@@ -1618,19 +1768,19 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div class="job-actions sandbox-lifecycle-actions">
-                <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed' || sandbox.status === 'unknown'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'start')">启动</button>
-                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'stop')">停止</button>
-                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxLifecycle(sandbox, 'restart')">重启</button>
-                <button v-if="sandbox.networkMode === 'egress' && sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxConvert(sandbox)">
+                <button v-if="sandbox.status === 'stopped' || sandbox.status === 'failed' || sandbox.status === 'unknown'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="sandboxLifecycle(sandbox, 'start')">启动</button>
+                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="sandboxLifecycle(sandbox, 'stop')">停止</button>
+                <button v-if="sandbox.status === 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="sandboxLifecycle(sandbox, 'restart')">重启</button>
+                <button v-if="sandbox.networkMode === 'egress' && sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxConvert(sandbox)">
                   {{ sandboxLifecycleBusy === `convert:${sandbox.name}` ? '转换中…' : '转换为 model-proxy' }}
                 </button>
-                <button v-if="sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxRecreate(sandbox)">
+                <button v-if="sandbox.status !== 'running'" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxRecreate(sandbox)">
                   {{ sandboxLifecycleBusy === `recreate:${sandbox.name}` ? '重建中…' : '用当前镜像重建容器' }}
                 </button>
-                <button v-if="sandbox.modelProxy?.capabilityId" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="rotateModelProxyCapability(sandbox)">
+                <button v-if="sandbox.modelProxy?.capabilityId" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="rotateModelProxyCapability(sandbox)">
                   {{ sandboxLifecycleBusy === `rotate:${sandbox.name}` ? '轮换中…' : '轮换 Proxy Token' }}
                 </button>
-                <button v-if="sandbox.modelProxy" class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="checkModelProxyHealth(sandbox)">
+                <button v-if="sandbox.modelProxy" class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="checkModelProxyHealth(sandbox)">
                   {{ sandboxLifecycleBusy === `health:${sandbox.name}` ? '检查中…' : '检查 Proxy 健康' }}
                 </button>
                 <button v-if="sandbox.modelProxy" class="secondary" @click="toggleModelProxyAudit(sandbox)">
@@ -1642,15 +1792,15 @@ onBeforeUnmount(() => {
                 <button class="secondary" @click="toggleSandboxDiagnostics(sandbox)">
                   {{ sandboxDiagnosticsOpen[sandbox.name] ? '收起诊断' : '诊断 / 修复' }}
                 </button>
-                <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="openSandboxDelete(sandbox)">删除 Sandbox</button>
+                <button class="secondary danger" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="openSandboxDelete(sandbox)">删除 Sandbox</button>
               </div>
               <div v-if="sandboxDeleteTarget === sandbox.name" class="sandbox-delete-panel">
                 <strong>删除 {{ sandbox.name }}</strong>
                 <label class="check-row"><input v-model="sandboxDeletePurge" type="checkbox" /> 同时永久删除 sandbox 持久数据目录</label>
                 <p class="muted small-note">默认保留数据，便于以后排查或重建。外部 Workspace 授权目录不会删除。</p>
                 <div class="job-actions">
-                  <button class="secondary danger" :disabled="sandboxLifecycleBusy !== ''" @click="confirmSandboxDelete(sandbox)">{{ sandboxDeletePurge ? '永久删除' : '删除并保留数据' }}</button>
-                  <button class="secondary" :disabled="sandboxLifecycleBusy !== ''" @click="sandboxDeleteTarget = ''">取消</button>
+                  <button class="secondary danger" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="confirmSandboxDelete(sandbox)">{{ sandboxDeletePurge ? '永久删除' : '删除并保留数据' }}</button>
+                  <button class="secondary" :disabled="sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="sandboxDeleteTarget = ''">取消</button>
                 </div>
               </div>
               <div v-if="sandboxRecreateTarget === sandbox.name" class="sandbox-delete-panel">
@@ -1673,7 +1823,7 @@ onBeforeUnmount(() => {
                 </p>
                 <p v-if="sandboxRecreateError" class="error-text">{{ sandboxRecreateError }}</p>
                 <div class="job-actions">
-                  <button class="secondary danger" :disabled="sandboxRecreating || sandboxLifecycleBusy !== ''" @click="confirmSandboxRecreate(sandbox)">
+                  <button class="secondary danger" :disabled="sandboxRecreating || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="confirmSandboxRecreate(sandbox)">
                     {{ sandboxRecreating ? '重建中…' : '确认重建容器' }}
                   </button>
                   <button class="secondary" :disabled="sandboxRecreating" @click="sandboxRecreateTarget = ''">取消</button>
@@ -1717,7 +1867,7 @@ onBeforeUnmount(() => {
                 </label>
                 <p v-if="sandboxConvertError" class="error-text">{{ sandboxConvertError }}</p>
                 <div class="job-actions">
-                  <button class="secondary danger" :disabled="sandboxConverting || sandboxLifecycleBusy !== ''" @click="confirmSandboxConvert(sandbox)">
+                  <button class="secondary danger" :disabled="sandboxConverting || sandboxLifecycleBusy !== '' || sandboxBatchRunning" @click="confirmSandboxConvert(sandbox)">
                     {{ sandboxConverting ? '转换中…' : '确认转换' }}
                   </button>
                   <button class="secondary" :disabled="sandboxConverting" @click="sandboxConvertTarget = ''">取消</button>

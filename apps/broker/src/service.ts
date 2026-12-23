@@ -366,6 +366,28 @@ async function resetSandboxDirectory(path: string): Promise<void> {
  * runtime. It owns the registry, fixed sandbox path template, lifecycle policy
  * and inbox/outbox routing.
  */
+/**
+ * Agent identity used by the control plane is `sandbox:<name>:<runtimeKind>`,
+ * while SandboxSpec.agentId may still hold the recipe/legacy key. Shared
+ * resource ownership must accept either spelling so control-plane-created
+ * personal shared folders can be mounted read-write without changing schema.
+ */
+function sandboxAgentIdCandidates(spec: SandboxSpec): readonly string[] {
+  const ids = new Set<string>()
+  if (typeof spec.agentId === 'string' && spec.agentId.trim() !== '') ids.add(spec.agentId.trim())
+  if (spec.agentRuntime !== undefined && typeof spec.agentRuntime.kind === 'string' && spec.agentRuntime.kind.trim() !== '') {
+    ids.add(`sandbox:${spec.name}:${spec.agentRuntime.kind.trim()}`)
+  }
+  return [...ids]
+}
+
+function sandboxControlPlaneAgentId(sandbox: BrokerSandboxRecord): string {
+  const runtimeKind = sandbox.spec.agentRuntime?.kind?.trim()
+  return runtimeKind === undefined || runtimeKind === ''
+    ? sandbox.agentId
+    : `sandbox:${sandbox.name}:${runtimeKind}`
+}
+
 export class SandboxBrokerService implements SandboxProvider {
   private readonly now: () => number
   private readonly store: BrokerRegistryStore
@@ -696,7 +718,7 @@ export class SandboxBrokerService implements SandboxProvider {
     const mounts = this.registry.sandboxes.flatMap(sandbox => {
       const mount = sandbox.spec.sharedMounts?.find(item => item.resourceId === record.id)
       if (mount === undefined) return []
-      return [{ sandboxName: sandbox.name, agentId: sandbox.agentId, readOnly: mount.readOnly !== false }]
+      return [{ sandboxName: sandbox.name, agentId: sandboxControlPlaneAgentId(sandbox), readOnly: mount.readOnly !== false }]
     })
     return {
       id: record.id,
@@ -735,7 +757,8 @@ export class SandboxBrokerService implements SandboxProvider {
     for (const mount of spec.sharedMounts ?? []) {
       const resource = this.requireSharedResource(mount.resourceId)
       if (mount.readOnly === false) {
-        if (resource.ownerAgentId !== undefined && resource.ownerAgentId !== spec.agentId) {
+        const candidates = sandboxAgentIdCandidates(spec)
+        if (resource.ownerAgentId !== undefined && !candidates.includes(resource.ownerAgentId)) {
           throw new BrokerError(
             'forbidden',
             `shared resource ${resource.id} is owned by agent ${resource.ownerAgentId}; ${spec.agentId} may only mount it read-only`,

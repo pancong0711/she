@@ -4,6 +4,8 @@ import type {
   SandboxAgentImageCheckRequest,
   SandboxAgentImageCheckResult,
   SandboxAgentImagePin,
+  SandboxBatchLifecycleRequest,
+  SandboxBatchLifecycleResult,
   SandboxBrokerHealth,
   SandboxDiagnosticsView,
   SandboxExecRequest,
@@ -25,6 +27,8 @@ import { apiBase, brokerBase, getJson, getResult, localActionHeaders, mutateResu
 export type {
   SandboxAgentImageCheckRequest,
   SandboxAgentImagePin,
+  SandboxBatchLifecycleRequest,
+  SandboxBatchLifecycleResult,
   SandboxLogView,
   SandboxAgentImageCheckResult,
   SandboxDiagnosticsView,
@@ -73,6 +77,17 @@ export async function stopSandbox(name: string): Promise<SandboxView> {
 
 export async function restartSandbox(name: string): Promise<SandboxView> {
   return await mutateResult<SandboxView>('POST', `${brokerBase()}/v1/sandboxes/${encodeURIComponent(name)}/restart`, {})
+}
+
+/** Control-plane batch restart/recreate across all, Team or explicit Agents. */
+export async function batchLifecycleSandboxes(
+  input: SandboxBatchLifecycleRequest,
+): Promise<SandboxBatchLifecycleResult> {
+  return await mutateResult<SandboxBatchLifecycleResult>(
+    'POST',
+    '/v1/sandboxes/batch-lifecycle',
+    input,
+  )
 }
 
 export async function rotateSandboxModelProxy(name: string): Promise<SandboxView> {

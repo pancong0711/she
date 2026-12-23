@@ -88,6 +88,12 @@ SHE_SCHEDULER_LEASE_TTL_MS
 | GET | `/v1/sessions` | 按 topicId/agentId/conversationKey 查询 AgentSession |
 | GET | `/v1/artifacts?taskId=...` | 任务报告/产物元数据 |
 | GET | `/v1/artifacts/:id/download` | 下载任务报告/产物 |
+| GET/POST | `/v1/shared-workspaces` | 列出/创建 broker 共享目录 |
+| PUT/DELETE | `/v1/shared-workspaces/:id/bindings/:agentId` | 为指定 Agent 绑定/解绑共享目录（ro/rw，可选 rebind） |
+| POST | `/v1/shared-workspaces/:id/files` | 上传文件到共享目录 |
+| POST | `/v1/shared-workspaces/team-sync` | 按 Team 当前成员重算/重试 per-agent shared folder 挂载 |
+| POST | `/v1/shared-workspaces/:id/share` | owner/admin 专用 share2x：将 Agent personal shared folder 只读绑定给目标 Agent（可选 rebind） |
+| POST | `/v1/sandboxes/batch-lifecycle` | 批量重启/重建 sandbox（all/team/agents、busyPolicy、shared mount 刷新、锁与审计） |
 | GET | `/v1/admin/store-integrity` | SQLite 孤儿关系只读诊断 |
 | GET | `/v1/admin/events` | Event Inspector 只读事件查询 |
 | GET | `/v1/admin/store-stats` | SQLite 事务统计与慢事务计数 |
@@ -95,6 +101,26 @@ SHE_SCHEDULER_LEASE_TTL_MS
 | GET | `/v1/admin/topic-migration-dry-run` | Topic→Workspace/Tag 迁移只读 dry-run 与诊断计数 |
 | POST | `/v1/admin/shutdown` | 受 bearer token 保护的优雅停止；供 companion 接管外部/遗留 core |
 | GET | `/v1/events?cursor=evt:N` | NDJSON 事件流 |
+
+### 3.1 批量 Sandbox 生命周期
+
+`POST /v1/sandboxes/batch-lifecycle` 由控制面编排而非直接透传 broker：
+
+```json
+{
+  "mode": "recreate",
+  "scope": { "kind": "all" },
+  "busyPolicy": "skip",
+  "refreshSharedMounts": true,
+  "startAfterRecreate": true
+}
+```
+
+- `scope` 支持 `all`、`team`、`agents`；
+- `busyPolicy=force` 必须同时传 `confirmForce: true`；
+- `refreshSharedMounts=true` 仅允许 `mode=recreate`；
+- 响应逐项返回 `ok/skipped/failed`、`reason`、`action` 等；
+- 审计事件：`sandbox.batch_lifecycle.started`、`sandbox.batch_lifecycle.item`、`sandbox.batch_lifecycle.finished`，可通过 `/v1/admin/events?aggregateType=sandbox&aggregateId=<batchId>` 查询。
 
 认证：配置 token 时，所有请求都需要：
 

@@ -3,7 +3,7 @@
 import type { TaskPriority, TaskStatus } from './domain.js'
 import type { AgentEvent, AnyApprovalView } from '@she/protocol'
 
-export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool' | 'team_federation' | 'conversation_route' | 'team_lead_grant' | 'agent_work' | 'approval' | 'approval_grant' | 'task_execution_grant'
+export type DomainAggregateType = 'topic' | 'task' | 'artifact' | 'schedule' | 'communication' | 'agent_group' | 'worker_grant' | 'worker_data' | 'team_tool' | 'team_federation' | 'conversation_route' | 'team_lead_grant' | 'agent_work' | 'approval' | 'approval_grant' | 'task_execution_grant' | 'sandbox'
 
 export interface DomainEvent<TType extends string = string, TPayload = unknown> {
   readonly eventId: string
@@ -263,6 +263,52 @@ export interface AgentGroupMemberChangedPayload {
   readonly actorId?: string
 }
 
+/** Audit payload for Team shared-folder mount reconciliation. */
+export interface AgentGroupSharedFolderSyncPayload {
+  readonly action: 'added' | 'removed'
+  readonly agentId: string
+  /** Members whose mounts could not be reconciled immediately (e.g. busy). */
+  readonly pending?: readonly {
+    readonly agentId: string
+    readonly status: string
+    readonly reason?: string
+  }[]
+  readonly error?: string
+}
+
+/** Audit payload for a bulk sandbox restart/recreate batch. */
+export interface SandboxBatchLifecycleEventPayload {
+  readonly batchId: string
+  readonly mode: 'restart' | 'recreate'
+  readonly scopeKind: 'all' | 'team' | 'agents'
+  readonly teamGroupId?: string
+  readonly agentIds?: readonly string[]
+  readonly targetCount: number
+  readonly busyPolicy: 'skip' | 'wait' | 'force'
+  readonly refreshSharedMounts: boolean
+  readonly startAfterRecreate: boolean
+  readonly startedAt: number
+  readonly finishedAt?: number
+  readonly okCount?: number
+  readonly skippedCount?: number
+  readonly failedCount?: number
+}
+
+/** Per-sandbox audit payload for a bulk lifecycle item. */
+export interface SandboxBatchLifecycleItemEventPayload {
+  readonly batchId: string
+  readonly mode: 'restart' | 'recreate'
+  readonly sandboxName: string
+  readonly agentId?: string
+  readonly status: 'ok' | 'skipped' | 'failed'
+  readonly action?: 'restart' | 'recreate'
+  readonly reason?: string
+  readonly busy?: boolean
+  readonly forced?: boolean
+  readonly sharedMountsRefreshed?: boolean
+  readonly startedAfterRecreate?: boolean
+}
+
 export interface TaskWaitEventPayload {
   readonly waitId: string
   readonly taskId: string
@@ -396,6 +442,12 @@ export type AgentGroupEvent =
   | DomainEvent<'agent_group.changed', AgentGroupChangedPayload>
   | DomainEvent<'agent_group.member_added', AgentGroupMemberChangedPayload>
   | DomainEvent<'agent_group.member_removed', AgentGroupMemberChangedPayload>
+  | DomainEvent<'agent_group.shared_folders_pending_rebind', AgentGroupSharedFolderSyncPayload>
+  | DomainEvent<'agent_group.shared_folders_sync_failed', AgentGroupSharedFolderSyncPayload>
+export type SandboxLifecycleEvent =
+  | DomainEvent<'sandbox.batch_lifecycle.started', SandboxBatchLifecycleEventPayload>
+  | DomainEvent<'sandbox.batch_lifecycle.item', SandboxBatchLifecycleItemEventPayload>
+  | DomainEvent<'sandbox.batch_lifecycle.finished', SandboxBatchLifecycleEventPayload>
 export type TeamFederationEvent =
   | DomainEvent<'team_federation.changed', TeamFederationChangedPayload>
   | DomainEvent<'team_federation.revoked', TeamFederationChangedPayload>
@@ -419,7 +471,7 @@ export type ScheduleEvent =
   | DomainEvent<'schedule.created', ScheduleCreatedPayload>
   | DomainEvent<'schedule.updated', ScheduleUpdatedPayload>
   | DomainEvent<'schedule.run', ScheduleRunEventPayload>
-export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ApprovalEvent | ApprovalGrantAuditEvent | TaskExecutionGrantAuditEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent | TeamFederationEvent | TeamLeadGrantEvent | AgentWorkEvent
+export type SheDomainEvent = TaskEvent | TopicEvent | ArtifactEvent | ApprovalEvent | ApprovalGrantAuditEvent | TaskExecutionGrantAuditEvent | ScheduleEvent | CommunicationEvent | AgentGroupEvent | WorkerGrantEvent | WorkerDataEvent | TeamToolEvent | TeamFederationEvent | TeamLeadGrantEvent | AgentWorkEvent | SandboxLifecycleEvent
 
 export interface ApprovalGrantAuditPayload {
   readonly grantId: string

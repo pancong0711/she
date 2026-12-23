@@ -229,17 +229,18 @@ DELETE /v1/sandboxes/:name?preserveData=true|false
 - 未授权 sender；
 - message id 重复。
 
-### 6.1 Team 文件交付
+### 6.1 Team 文件交付（Shared Folder 优先，2026-12-23）
 
-Team Agent 通过 `team_send_file` 交付文件：
+Team MCP 已移除 `team_send_file`。Team 内文件交接改为：
 
-1. 发送方先把文件写到自己的 `/outbox/<relative-path>`；
-2. 控制面按 Team 成员关系和 Coordinator/Worker 方向校验收件人；
-3. broker 把文件从发送方 outbox 复制到收件人 inbox：
-   `team-files/<transferId>/<relative-path>`；
-4. 控制面发送一条普通 Team 协调消息，正文只包含收件人可见的
-   `/inbox/team-files/...` 路径、字节数和 SHA-256；
-5. 收件人从只读 `/inbox` 读取，不再需要 base64 或分片消息。
+1. 每个 Team Agent 有一个稳定的 personal shared folder，挂载为 `/shared/<agentSharedId>`（owner rw，其他成员 ro）；
+2. Agent 将 `brief.md`、输入、笔记与结果写到自己的 shared folder，例如
+   `/shared/<agentSharedId>/projects/<workspaceId>/tasks/<taskId>/result.md`（无 Workspace 时回退 `/shared/<agentSharedId>/tasks/<taskId>/result.md`）；
+3. 其他成员通过只读挂载直接读取，不产生 outbox→inbox 拷贝；
+4. `team_send_message` 只传 `taskId`、状态与路径指针，不传文件内容或 base64；
+5. 跨主机/federation/非挂载场景才由控制面内部调用 broker 的
+   `transferOutboxFile` / `publishOutboxFileToSharedResource` 作为 fallback；这些能力不再作为 Team MCP 工具暴露给模型；
+6. 同 broker 跨 Team 由控制面 owner/admin 通过 `POST /v1/shared-workspaces/:id/share` 显式绑定 ro；批量重建可用 `POST /v1/sandboxes/batch-lifecycle` 并开启 `refreshSharedMounts=true` 一次应用新挂载。
 
 ### 6.2 用户出站文件导出
 
@@ -300,7 +301,7 @@ client 只依赖 `@she/protocol` + Node 标准库。
 - 事件订阅 `subscribe()` 目前为空实现，后续补 broker event stream；
 - 资源限额/挂载模板需要真机安全验收；
 - host mount 首版只支持目录，不支持单文件凭据或隐藏路径；
-- 不提供跨 sandbox 的团队共享挂载；跨 Agent 文件交付通过 `team_send_file` 调用 broker `outbox-transfers` 复制到收件人只读 `/inbox/team-files/<transferId>/`，不把文件内容塞进消息正文；
+- 每个 sandbox 最多 16 个 shared mount；Team 内文件交接走 `/shared/<resourceId>` 直读，`team_send_file` 已从模型工具面移除；broker `outbox-transfers` 仅保留为跨主机/federation fallback；
 - 多 broker 实例共享同一 registry/数据根不支持；
 - model-proxy sidecar 的 Unix socket bind mount 已在 Linux rootless Docker 验证，仍需 Windows/macOS 真机验收；
 - staging agent provider 配置只保证 OpenCode/Qwen 文件格式，真实 agent runtime smoke test 仍需继续；

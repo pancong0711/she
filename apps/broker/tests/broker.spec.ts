@@ -1861,6 +1861,31 @@ describe('broker-managed shared resources', () => {
     ])
   })
 
+  it('matches canonical control-plane Agent ids for shared resource ownership and mount views', async () => {
+    const { service } = await harness()
+    const canonicalAgentId = 'sandbox:sbx-owner-agent:opencode'
+    await service.createSharedResource({
+      id: 'agent-personal-shared',
+      name: 'Agent shared folder',
+      ownerAgentId: canonicalAgentId,
+    })
+
+    const owner = await service.create(sandboxSpec('sbx-owner-agent', {
+      agentId: 'opencode',
+      networkMode: 'egress',
+      agentRuntime: { kind: 'opencode', containerPort: 4096 },
+      sharedMounts: [{ resourceId: 'agent-personal-shared', readOnly: false }],
+    }))
+    expect(owner.sharedMounts).toEqual([
+      { resourceId: 'agent-personal-shared', mountPath: '/shared/agent-personal-shared', readOnly: false },
+    ])
+    const inspect = await service.inspectSharedResource('agent-personal-shared')
+    expect(inspect?.ownerAgentId).toBe(canonicalAgentId)
+    expect(inspect?.mounts).toEqual([
+      { sandboxName: 'sbx-owner-agent', agentId: canonicalAgentId, readOnly: false },
+    ])
+  })
+
   it('rejects shared mounts for unknown resources and duplicate bindings', async () => {
     const { service } = await harness()
     await expect(service.create(sandboxSpec('sbx-missing-shared', {

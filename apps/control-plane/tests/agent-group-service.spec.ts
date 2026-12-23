@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { SequentialIdGenerator } from '@she/control'
 import { SqliteStore } from '@she/store-sqlite'
-import { AgentGroupService, type AgentGroupAgentLookupView } from '../src/agent-group-service.js'
+import { AgentGroupService, type AgentGroupAgentLookupView, type AgentGroupMembershipChange } from '../src/agent-group-service.js'
 
-function setup() {
+function setup(options: { readonly onTeamMembershipChanged?: (change: AgentGroupMembershipChange) => Promise<void> | void } = {}) {
   const store = SqliteStore.open(':memory:')
   let now = 1_000
   const ids = new SequentialIdGenerator()
@@ -31,6 +31,7 @@ function setup() {
     events: store.events,
     getAgent: agentId => agents.get(agentId),
     getTopic: async topicId => topics.get(topicId),
+    ...(options.onTeamMembershipChanged === undefined ? {} : { onTeamMembershipChanged: options.onTeamMembershipChanged }),
   })
   return { store, service, advance: (ms: number) => { now += ms } }
 }
@@ -275,6 +276,38 @@ describe('AgentGroupService', () => {
     }, 'owner')).rejects.toMatchObject({ code: 'invalid_request' })
   })
 
+  it('maps automatic shared-folder pending items into TeamGroup audit views', async () => {
+    const { service, store } = setup()
+    const team = await service.createGroup({
+      name: 'Sync Team',
+      kind: 'team',
+      scope: { kind: 'owner' },
+      capabilities: [],
+    }, 'owner')
+    await store.events.append([{
+      eventId: 'event-shared-folder-pending',
+      aggregateType: 'agent_group',
+      aggregateId: team.id,
+      type: 'agent_group.shared_folders_pending_rebind',
+      occurredAt: 2_000,
+      payload: {
+        action: 'added',
+        agentId: 'worker-a',
+        pending: [
+          { agentId: 'worker-a', status: 'skipped', reason: 'agent is not idle' },
+          { agentId: 'worker-b', status: 'failed' },
+        ],
+      },
+    }])
+    const audit = await service.listAudit(team.id, 100)
+    expect(audit.find(item => item.type === 'agent_group.shared_folders_pending_rebind')).toMatchObject({
+      pending: [
+        { agentId: 'worker-a', status: 'skipped', reason: 'agent is not idle' },
+        { agentId: 'worker-b', status: 'failed' },
+      ],
+    })
+  })
+
   it('archives, restores and exposes an actor-aware TeamGroup audit trail', async () => {
     const { service, advance } = setup()
     const team = await service.createGroup({
@@ -326,6 +359,30 @@ describe('AgentGroupService', () => {
     expect(audit.filter(item => item.type === 'agent_group.member_added')).toHaveLength(2)
     expect(audit.find(item => item.type === 'agent_group.member_added')).toMatchObject({ actorId: 'owner' })
     await expect(service.listAudit('missing')).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('fires the Team membership reconciliation hook only for team groups', async () => {
+    const changes: AgentGroupMembershipChange[] = []
+    const { service } = setup({ onTeamMembershipChanged: change => { changes.push(change) } })
+    const team = await service.createGroup({
+      name: 'Hooked Team',
+      kind: 'team',
+      scope: { kind: 'owner' },
+    }, 'owner')
+    const workers = await service.createGroup({
+      name: 'Unhooked Workers',
+      kind: 'worker',
+      scope: { kind: 'owner' },
+    }, 'owner')
+
+    await service.addMember(team.id, { agentId: 'secretary-a' }, 'owner')
+    await service.removeMember(team.id, 'secretary-a', 'owner')
+    await service.addMember(workers.id, { agentId: 'worker-a' }, 'owner')
+
+    expect(changes).toEqual([
+      { action: 'added', groupId: team.id, agentId: 'secretary-a' },
+      { action: 'removed', groupId: team.id, agentId: 'secretary-a' },
+    ])
   })
 
   it('rejects invalid group scopes and duplicate names', async () => {

@@ -5,21 +5,30 @@ import {
   createSharedWorkspace,
   deleteSharedWorkspace,
   loadSharedWorkspaces,
+  sharePersonalSharedWorkspace,
+  syncTeamSharedFolders,
   unbindSharedWorkspace,
   uploadSharedWorkspaceFile,
   type SharedWorkspaceBindingView,
   type SharedWorkspaceMountMode,
   type SharedWorkspaceView,
 } from '../api/shared-workspaces.js'
-import { loadAgentRegistry } from '../api/core.js'
-import type { AgentInstanceView } from '@she/protocol'
+import { loadAgentGroups, loadAgentRegistry } from '../api/core.js'
+import type { AgentGroupView, AgentInstanceView, TeamSharedFolderSyncView } from '@she/protocol'
 
 const workspaces = ref<readonly SharedWorkspaceView[]>([])
 const agents = ref<readonly AgentInstanceView[]>([])
+const teams = ref<readonly AgentGroupView[]>([])
 const loading = ref(false)
 const busy = ref('')
 const error = ref('')
 const message = ref('')
+const teamSyncId = ref('')
+const teamSyncRebind = ref(true)
+const syncBusy = ref(false)
+const syncError = ref('')
+const syncMessage = ref('')
+const syncResult = ref<TeamSharedFolderSyncView | null>(null)
 
 const newId = ref('')
 const newName = ref('')
@@ -37,12 +46,17 @@ const rwCount = computed(() => workspaces.value.reduce(
   (sum, item) => sum + item.bindings.filter(binding => binding.mode === 'rw').length,
   0,
 ))
+const personalFolderCount = computed(() => workspaces.value.filter(item => isPersonalFolder(item)).length)
 
 async function refresh(): Promise<void> {
   if (loading.value) return
   loading.value = true
   error.value = ''
-  const [workspaceResult, agentResult] = await Promise.allSettled([loadSharedWorkspaces(), loadAgentRegistry()])
+  const [workspaceResult, agentResult, teamResult] = await Promise.allSettled([
+    loadSharedWorkspaces(),
+    loadAgentRegistry(),
+    loadAgentGroups(),
+  ])
   if (workspaceResult.status === 'fulfilled') {
     workspaces.value = workspaceResult.value
   } else {
@@ -53,6 +67,14 @@ async function refresh(): Promise<void> {
     agents.value = agentResult.value
   } else {
     agents.value = []
+  }
+  if (teamResult.status === 'fulfilled') {
+    teams.value = teamResult.value.filter(group => group.kind === 'team' && group.enabled)
+    if (teamSyncId.value !== '' && !teams.value.some(group => group.id === teamSyncId.value)) {
+      teamSyncId.value = ''
+    }
+  } else {
+    teams.value = []
   }
   loading.value = false
 }
@@ -85,9 +107,42 @@ async function create(): Promise<void> {
   }
 }
 
+async function runTeamSync(): Promise<void> {
+  if (syncBusy.value || busy.value !== '') return
+  const teamGroupId = teamSyncId.value.trim()
+  if (teamGroupId === '') {
+    syncError.value = '请选择要同步的 Team。'
+    return
+  }
+  syncBusy.value = true
+  syncError.value = ''
+  syncMessage.value = ''
+  syncResult.value = null
+  try {
+    const result = await syncTeamSharedFolders({ teamGroupId, rebind: teamSyncRebind.value })
+    syncResult.value = result
+    const ok = result.results.filter(item => item.status === 'ok').length
+    const skipped = result.results.filter(item => item.status === 'skipped').length
+    const failed = result.results.filter(item => item.status === 'failed').length
+    syncMessage.value = `Team ${teamGroupId} 同步完成：${String(ok)} ok · ${String(skipped)} skipped · ${String(failed)} failed（成员 ${String(result.memberCount)}）。`
+    await refresh()
+  } catch (cause) {
+    syncError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+function isPersonalFolder(workspace: SharedWorkspaceView): boolean {
+  return workspace.ownerAgentId !== undefined && /^agent-[0-9a-f]{16}-shared$/.test(workspace.id)
+}
+
 function availableAgents(workspace: SharedWorkspaceView): readonly AgentInstanceView[] {
   const bound = new Set(workspace.bindings.map(binding => binding.agentId))
-  return agents.value.filter(agent => !bound.has(agent.id) && agent.sandboxName !== undefined)
+  return agents.value.filter(agent =>
+    !bound.has(agent.id)
+    && agent.sandboxName !== undefined
+    && !(isPersonalFolder(workspace) && agent.id === workspace.ownerAgentId))
 }
 
 function agentName(agentId: string): string {
@@ -161,6 +216,31 @@ async function bind(workspace: SharedWorkspaceView): Promise<void> {
     message.value = `已将 ${workspace.id} 以 ${mode} 绑定给 ${agentName(agentId)}。`
     workspaces.value = workspaces.value.map(item => item.id === updated.id ? updated : item)
     bindAgent.value = { ...bindAgent.value, [workspace.id]: '' }
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function sharePersonal(workspace: SharedWorkspaceView): Promise<void> {
+  if (busy.value !== '' || !isPersonalFolder(workspace)) return
+  const agentId = selectedAgent(workspace)
+  if (agentId === '') {
+    error.value = '没有可共享的 sandbox Agent。'
+    return
+  }
+  busy.value = workspace.id
+  error.value = ''
+  message.value = ''
+  try {
+    const updated = await sharePersonalSharedWorkspace(workspace.id, {
+      targetAgentId: agentId,
+      rebind: shouldRebind(workspace),
+    })
+    workspaces.value = workspaces.value.map(item => item.id === updated.id ? updated : item)
+    bindAgent.value = { ...bindAgent.value, [workspace.id]: '' }
+    message.value = `已将 ${workspace.id} 以只读方式共享给 ${agentName(agentId)}（share2x）。`
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -255,11 +335,51 @@ onMounted(refresh)
     </div>
     <div class="workspace-stats">
       <span class="pill">{{ workspaces.length }} resources</span>
+      <span class="pill">{{ personalFolderCount }} personal folder</span>
       <span class="pill">{{ mountedCount }} bindings</span>
       <span class="pill">{{ rwCount }} read-write</span>
     </div>
     <p v-if="error" class="error-text">{{ error }}</p>
     <p v-if="message" class="success-text">{{ message }}</p>
+  </div>
+
+  <div class="card">
+    <h2>Team shared-folder 自动同步</h2>
+    <p class="muted small-note">
+      成员新增/移除会自动展开 per-Agent shared folder 挂载；忙碌 sandbox 会跳过并写
+      <code>agent_group.shared_folders_pending_rebind</code> 审计。可在这里显式重试。
+      每 sandbox 最多 16 个 shared mount，超限 fail-closed。
+    </p>
+    <div class="shared-controls">
+      <label>
+        Team
+        <select v-model="teamSyncId" :disabled="syncBusy || busy !== ''">
+          <option value="">选择 Team</option>
+          <option v-for="team in teams" :key="team.id" :value="team.id">{{ team.name }} · {{ team.id }}</option>
+        </select>
+      </label>
+      <label class="inline-check">
+        <input v-model="teamSyncRebind" type="checkbox" :disabled="syncBusy || busy !== ''" />
+        允许对空闲运行中 sandbox stop/recreate/start
+      </label>
+      <button class="primary" :disabled="syncBusy || busy !== '' || teamSyncId === ''" @click="runTeamSync">
+        {{ syncBusy ? '同步中…' : '同步 Team 挂载' }}
+      </button>
+    </div>
+    <p v-if="syncError" class="error-text">{{ syncError }}</p>
+    <p v-if="syncMessage" class="success-text">{{ syncMessage }}</p>
+    <div v-if="syncResult" class="wide-label">
+      <ul class="muted small-note sync-result-list">
+        <li v-for="item in syncResult.results" :key="item.agentId">
+          <span :class="['pill', item.status === 'ok' ? 'running' : '']">{{ item.status }}</span>
+          <code>{{ item.agentId }}</code> · {{ item.mountPath }}
+          <template v-if="item.sandboxName"> · {{ item.sandboxName }}</template>
+          <template v-if="item.changed"> · changed</template>
+          <template v-if="item.folderCreated"> · folder created</template>
+          <template v-if="item.reason"> · {{ item.reason }}</template>
+        </li>
+      </ul>
+    </div>
   </div>
 
   <div class="card">
@@ -294,7 +414,9 @@ onMounted(refresh)
             <strong>{{ workspace.name }}</strong>
             <small>{{ workspace.id }} · {{ workspace.mountPath }}</small>
           </div>
-          <span class="pill">{{ workspace.bindings.length }} mounted · {{ expiryText(workspace) }}</span>
+          <span class="pill">
+            <template v-if="isPersonalFolder(workspace)">personal · </template>{{ workspace.bindings.length }} mounted · {{ expiryText(workspace) }}
+          </span>
         </div>
         <p class="muted small-note">
           owner: <strong>{{ workspace.ownerAgentId === undefined ? '未指定（单 writer 由 broker 保证）' : agentName(workspace.ownerAgentId) }}</strong>
@@ -314,7 +436,7 @@ onMounted(refresh)
 
         <div class="shared-controls">
           <label>
-            绑定 Agent
+            {{ isPersonalFolder(workspace) ? '共享给 Agent（share2x · 只读）' : '绑定 Agent' }}
             <select
               :value="selectedAgent(workspace)"
               :disabled="availableAgents(workspace).length === 0 || busy === workspace.id"
@@ -326,7 +448,7 @@ onMounted(refresh)
               </option>
             </select>
           </label>
-          <label>
+          <label v-if="!isPersonalFolder(workspace)">
             权限
             <select :value="selectedMode(workspace)" :disabled="busy === workspace.id" @change="setMode(workspace.id, $event)">
               <option value="ro">ro（只读）</option>
@@ -337,10 +459,19 @@ onMounted(refresh)
             <input type="checkbox" :checked="shouldRebind(workspace)" :disabled="busy === workspace.id" @change="setRebind(workspace.id, $event)" />
             空闲时自动停止/重建目标容器
           </label>
-          <button class="primary" :disabled="busy === workspace.id || availableAgents(workspace).length === 0" @click="bind(workspace)">
-            {{ busy === workspace.id ? '处理中…' : '绑定' }}
+          <button
+            class="primary"
+            :disabled="busy === workspace.id || availableAgents(workspace).length === 0"
+            @click="isPersonalFolder(workspace) ? sharePersonal(workspace) : bind(workspace)"
+          >
+            {{ busy === workspace.id ? '处理中…' : isPersonalFolder(workspace) ? '共享（只读）' : '绑定' }}
           </button>
         </div>
+        <p v-if="isPersonalFolder(workspace)" class="muted small-note">
+          个人共享目录：owner 在自己的 sandbox 中 rw，其他 Agent 通过同 Team 自动 ro 或本入口显式 share2x 只读直读。
+          任务目录：<code>/shared/&lt;id&gt;/projects/&lt;workspaceId&gt;/tasks/&lt;taskId&gt;/</code>（无 Workspace 时 <code>/shared/&lt;id&gt;/tasks/&lt;taskId&gt;/</code>）。
+          跨 Team 同 broker 由控制面 owner/admin 授权；跨主机/federation 不挂载，需由控制面内部走 broker transfer/export fallback，不向模型暴露文件传输工具。
+        </p>
 
         <div class="shared-controls upload-controls">
           <label>
@@ -389,6 +520,8 @@ onMounted(refresh)
 .inline-check { display: flex !important; align-items: center; gap: 8px; font-size: 12px; color: #94a3b8; }
 .inline-check input { width: auto; }
 .shared-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sync-result-list { display: grid; gap: 6px; margin: 10px 0 0; padding-left: 18px; }
+.sync-result-list li { overflow-wrap: anywhere; }
 .small { padding: 5px 9px; font-size: 12px; }
 .danger { border-color: #7f1d1d; color: #fca5a5; }
 .success-text { color: #86efac; }

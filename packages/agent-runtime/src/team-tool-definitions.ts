@@ -12,7 +12,6 @@ export type TeamToolSurfaceKind = 'coordinator' | 'worker' | 'unassigned'
 export const SHE_WORKER_TEAM_TOOL_NAMES = [
   'team_context',
   'team_send_message',
-  'team_send_file',
   'task_publish_artifact',
   'team_reply_message',
   'team_list_messages',
@@ -48,7 +47,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_send_message',
-    description: 'Send TeamGroup coordination to an EXISTING active Team session. To activate a Worker for new work, call team_delegate_task first; team_send_message does not create a Worker Session and unsendable recipients are returned as skipped. Final results use automatic task.report; do not duplicate them. notice defaults wake=false (passive).',
+    description: 'Send a short coordination pointer to an EXISTING active Team session. Use it for taskId, status and /shared/... paths (workspace-scoped tasks use /shared/<agentSharedId>/projects/<workspaceId>/tasks/<taskId>/...); put details in brief.md/result.md rather than pasting content. To activate a Worker for new work, call team_delegate_task first; unsendable recipients are returned as skipped. Final results use automatic task.report. notice defaults wake=false (passive).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -81,7 +80,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
           type: 'array',
           maxItems: 16,
           items: { type: 'string' },
-          description: 'Mounted shared workspace ids; paths are appended as /shared/<id>.',
+          description: 'Mounted shared workspace/folder ids; paths are appended as /shared/<id>. Prefer the personal/team shared folder paths already mounted; do not pass file contents.',
         },
         replyToMessageId: { type: 'string' },
         wake: { type: 'boolean', description: 'Default: request/response true, notice false.' },
@@ -92,61 +91,8 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
     },
   },
   {
-    name: 'team_send_file',
-    description: 'Transfer files from /outbox to a recipient with an active Team session. Prefer sharedWorkspaceId for mounted shared workspaces: publish once and read at /shared/<id>. Otherwise the broker copies to read-only /inbox. Never base64 or chunk file content.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        teamId: { type: 'string' },
-        sharedWorkspaceId: { type: 'string', description: 'Optional shared workspace id for publish-once handoff.' },
-        recipient: {
-          oneOf: [
-            {
-              type: 'object',
-              properties: { kind: { const: 'agent' }, agentId: { type: 'string' } },
-              required: ['kind', 'agentId'],
-              additionalProperties: false,
-            },
-            {
-              type: 'object',
-              properties: { kind: { const: 'coordinator' } },
-              required: ['kind'],
-              additionalProperties: false,
-            },
-            {
-              type: 'object',
-              properties: { kind: { const: 'workers' } },
-              required: ['kind'],
-              additionalProperties: false,
-            },
-          ],
-        },
-        files: {
-          type: 'array',
-          minItems: 1,
-          maxItems: 32,
-          items: {
-            type: 'object',
-            properties: {
-              fromOutbox: { type: 'string', description: 'Path relative to the sender /outbox, e.g. dist/report.pdf' },
-              as: { type: 'string', description: 'Optional relative path under the recipient inbox transfer directory' },
-            },
-            required: ['fromOutbox'],
-            additionalProperties: false,
-          },
-        },
-        kind: coordinationKind,
-        note: { type: 'string' },
-        wake: { type: 'boolean' },
-        replyExpected: { type: 'boolean' },
-      },
-      required: ['teamId', 'recipient', 'files'],
-      additionalProperties: false,
-    },
-  },
-  {
     name: 'team_shared_workspace',
-    description: 'List broker-managed shared workspaces available to this Team, or let the Coordinator grant/revoke read-only access for one Team member. Shared content lives at /shared/<resourceId> and is read directly without copying. grant/revoke may stop and recreate an idle target sandbox; a busy target is rejected. Only the Coordinator may grant or revoke.',
+    description: 'List broker-managed shared folders/workspaces available to this Team, or let the Coordinator grant/revoke read-only access for one Team member. Each Agent already has an automatic personal folder at /shared/<agentSharedId> (owner rw, Team members ro); list to discover paths. Shared content is read directly without copying. grant/revoke is for extra resources or explicit fixes and may stop/recreate an idle target sandbox; a busy target is rejected.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -234,7 +180,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_delegate_task',
-    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates the Worker task and Team session, then the Worker reports through the automatic task.report.',
+    description: 'Delegate a child task to a Worker in the current TeamGroup. This is the standard first-activation path: it creates the Worker task and Team session. Put detailed requirements under your own shared folder task directory (projects/<workspaceId>/tasks/<taskId>/ when the task has a Workspace, otherwise tasks/<taskId>/) and tell the Worker the path; the Worker writes result.md into its own shared folder at the same relative path and reports through automatic task.report.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -247,6 +193,11 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
           maxItems: 16,
           items: { type: 'string' },
           description: 'Mounted shared workspace ids; paths are appended as /shared/<id>.',
+        },
+        workspaceWriteIntent: {
+          type: 'string',
+          enum: ['workspace-root', 'personal-shared-folder'],
+          description: 'Optional controlled Workspace write scope for the Worker task. Defaults to personal-shared-folder (does not hold the Workspace root write lock); set workspace-root only when the Worker must write the shared Workspace root.',
         },
       },
       required: ['teamId', 'workerAgentId', 'request'],
@@ -265,7 +216,7 @@ export const SHE_TEAM_TOOL_DEFINITIONS: readonly SheTeamToolDefinition[] = [
   },
   {
     name: 'team_read_result',
-    description: 'Read the status, reports and artifacts of a TeamGroup delegated task.',
+    description: 'Read the status, reports and artifacts of a TeamGroup delegated task. Result files are read directly from shared folder paths (for example <workerSharedId>/projects/<workspaceId>/tasks/<taskId>/result.md when workspace-scoped, otherwise <workerSharedId>/tasks/<taskId>/result.md) named in the task/report; this tool does not copy files.',
     inputSchema: {
       type: 'object',
       properties: { taskId: { type: 'string' } },

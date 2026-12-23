@@ -564,6 +564,60 @@ export interface SandboxRecreateRequest {
   readonly sharedMounts?: readonly SandboxSharedMount[]
 }
 
+/** Batch lifecycle mode for control-plane sandbox operations. */
+export type SandboxBatchLifecycleMode = 'restart' | 'recreate'
+
+/** How a batch lifecycle operation treats an Agent with active work. */
+export type SandboxBatchBusyPolicy = 'skip' | 'wait' | 'force'
+
+/** Target selection for one batch sandbox lifecycle operation. */
+export type SandboxBatchLifecycleScope =
+  | { readonly kind: 'all' }
+  | { readonly kind: 'team'; readonly teamGroupId: string }
+  | { readonly kind: 'agents'; readonly agentIds: readonly string[] }
+
+export interface SandboxBatchLifecycleRequest {
+  readonly mode: SandboxBatchLifecycleMode
+  readonly scope: SandboxBatchLifecycleScope
+  /** Defaults to `skip`. `force` requires `confirmForce: true`. */
+  readonly busyPolicy?: SandboxBatchBusyPolicy
+  /** Recreate only: recompute per-Agent shared mounts before recreating. */
+  readonly refreshSharedMounts?: boolean
+  /** Recreate only: start an originally stopped sandbox after recreation. Defaults to true. */
+  readonly startAfterRecreate?: boolean
+  /** Explicit second confirmation required for busyPolicy=force. */
+  readonly confirmForce?: boolean
+  /** Maximum time busyPolicy=wait waits per sandbox. Defaults to 5 minutes. */
+  readonly waitTimeoutMs?: number
+  /** Bounded serial/parallel execution; defaults to 1. */
+  readonly concurrency?: number
+}
+
+export interface SandboxBatchLifecycleItemResult {
+  readonly sandboxName: string
+  readonly agentId?: string
+  readonly status: 'ok' | 'skipped' | 'failed'
+  readonly action?: 'restart' | 'recreate'
+  readonly reason?: string
+  readonly busy?: boolean
+  readonly forced?: boolean
+  readonly sharedMountsRefreshed?: boolean
+  /** True when a recreated sandbox was started afterwards. */
+  readonly startedAfterRecreate?: boolean
+}
+
+export interface SandboxBatchLifecycleResult {
+  readonly batchId: string
+  readonly mode: SandboxBatchLifecycleMode
+  readonly busyPolicy: SandboxBatchBusyPolicy
+  readonly scope: SandboxBatchLifecycleScope
+  readonly refreshSharedMounts: boolean
+  readonly startAfterRecreate: boolean
+  readonly startedAt: number
+  readonly finishedAt: number
+  readonly results: readonly SandboxBatchLifecycleItemResult[]
+}
+
 export interface SandboxDiagnosticsView {
   readonly name: string
   readonly checkedAt: number

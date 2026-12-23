@@ -2,6 +2,7 @@
 
 import type { AgentGroup, AgentGroupMember } from '@she/core'
 import { isAgentCoordinatorCapable, type AgentInstanceView } from '@she/protocol'
+import { personalSharedMountPath, personalTaskDir, personalTaskRoot } from './agent-shared-folder-service.js'
 
 export interface TeamPromptContextDeps {
   readonly listGroupsForAgent: (agentId: string) => Promise<readonly AgentGroup[]>
@@ -21,8 +22,16 @@ export interface TeamPromptContextDeps {
  * Coordinator) receives only its own identity, the current Coordinator and the
  * current task — never other workers or model metadata.
  */
+function taskDirOf(agentId: string, taskId: string | undefined, workspaceId: string | undefined): string {
+  const normalizedTaskId = taskId?.trim()
+  if (normalizedTaskId !== undefined && normalizedTaskId !== '') {
+    return personalTaskDir(agentId, normalizedTaskId, workspaceId)
+  }
+  return `${personalTaskRoot(agentId, workspaceId)}/<taskId>`
+}
+
 export async function buildTaskTeamPromptContext(
-  input: { readonly taskId?: string; readonly actorAgentId: string },
+  input: { readonly taskId?: string; readonly workspaceId?: string; readonly actorAgentId: string },
   deps: TeamPromptContextDeps,
 ): Promise<string | undefined> {
   const groups = (await deps.listGroupsForAgent(input.actorAgentId))
@@ -30,6 +39,19 @@ export async function buildTaskTeamPromptContext(
     .sort((left, right) => left.name.localeCompare(right.name))
   if (groups.length === 0) return undefined
   const actorAgent = await deps.getAgent(input.actorAgentId)
+  const workspaceId = input.workspaceId?.trim()
+  const normalizedWorkspaceId = workspaceId === undefined || workspaceId === '' ? undefined : workspaceId
+  const ownTaskDir = taskDirOf(input.actorAgentId, input.taskId, normalizedWorkspaceId)
+  const taskTree = normalizedWorkspaceId === undefined
+    ? 'tasks/<taskId>'
+    : 'projects/<workspaceId>/tasks/<taskId>'
+  const assignedTask = input.taskId?.trim()
+  const sharedTaskTree = normalizedWorkspaceId === undefined
+    ? '/shared/<agentSharedId>/tasks/<taskId>'
+    : `/shared/<agentSharedId>/projects/${normalizedWorkspaceId}/tasks/${assignedTask === undefined || assignedTask === '' ? '<taskId>' : assignedTask}`
+  const workerTaskTree = normalizedWorkspaceId === undefined
+    ? '<workerSharedId>/tasks/<taskId>'
+    : `<workerSharedId>/projects/${normalizedWorkspaceId}/tasks/${assignedTask === undefined || assignedTask === '' ? '<taskId>' : assignedTask}`
   const lines = [
     '[SHE host Team context]',
     'This TeamGroup membership comes from the SHE control plane and is authoritative.',
@@ -42,9 +64,11 @@ export async function buildTaskTeamPromptContext(
     const isCoordinator = coordinatorAgentId === input.actorAgentId
       && actorAgent !== undefined
       && isAgentCoordinatorCapable(actorAgent)
+    const ownSharedPath = personalSharedMountPath(input.actorAgentId)
     const memberships = await deps.listMembers(group.id)
     if (isCoordinator) {
       lines.push('- You are the current Team Coordinator.')
+      lines.push(`- Your personal shared folder: ${ownSharedPath} (read-write). Other members' shared folders are mounted read-only. Put task briefs, inputs and notes under ${ownTaskDir}/ and read Worker results directly from each Worker's folder at the same relative path.`)
       if (memberships.length === 0) {
         lines.push('- no members')
       } else {
@@ -55,24 +79,29 @@ export async function buildTaskTeamPromptContext(
             ? 'coordinator'
             : 'worker'
           const alias = deps.aliasOf === undefined ? undefined : await deps.aliasOf(membership.agentId)
-          lines.push(`  - ${agent?.displayName ?? membership.agentId} | ${membership.agentId}${alias === undefined || alias === '' ? '' : ` | alias ${alias}`} | ${role} | ${membership.enabled && agent?.enabled === true ? 'enabled' : 'disabled'}`)
+          const sharedPath = personalSharedMountPath(membership.agentId)
+          lines.push(`  - ${agent?.displayName ?? membership.agentId} | ${membership.agentId}${alias === undefined || alias === '' ? '' : ` | alias ${alias}`} | ${role} | ${membership.enabled && agent?.enabled === true ? 'enabled' : 'disabled'} | shared ${sharedPath}`)
         }
       }
     } else {
       lines.push(`- You are: ${actorAgent?.displayName ?? input.actorAgentId} | ${input.actorAgentId} | worker`)
+      lines.push(`- Your personal shared folder: ${ownSharedPath} (read-write). Other Team members' folders are mounted read-only. Write your result to ${ownTaskDir}/result.md and artifacts under ${ownTaskDir}/result/.`)
       if (coordinatorAgentId === undefined) {
         lines.push('- Current Coordinator: none configured')
       } else {
         const coordinator = await deps.getAgent(coordinatorAgentId)
-        lines.push(`- Current Coordinator: ${coordinator?.displayName ?? coordinatorAgentId} | ${coordinatorAgentId}`)
+        lines.push(`- Current Coordinator: ${coordinator?.displayName ?? coordinatorAgentId} | ${coordinatorAgentId} | shared ${personalSharedMountPath(coordinatorAgentId)}`)
         lines.push('- To contact the current Coordinator, use team_send_message with recipient {"kind":"coordinator"} or team_escalate_to_coordinator. Do not reuse an old coordinator agent id from previous turns.')
       }
     }
   }
   lines.push('', 'Use this context when asked who you are or who the current Coordinator is. Team messaging, delegation and approvals still require the available team_* MCP tools and their normal permissions.')
   lines.push('Worker activation: use team_delegate_task as the standard first path to activate a Worker; team_send_message only reaches Workers that already have a Team session. Communication hygiene: final task results are returned automatically as task.report; do not duplicate the same final result with team_send_message. Notices are passive by default (wake=false); do not reply to acks/notices unless action is required. When reading messages, reuse team_list_messages nextCursor via after instead of repeatedly polling the same page. Prefer team_delegate_task for new work over broadcasting to all workers.')
-  lines.push('File handoff: for large/multi-file/code handoff, prefer a broker-managed shared workspace under /shared/<resourceId>. The Coordinator can list resources and grant read-only access with team_shared_workspace; recipients read /shared/... directly without copying. When calling team_send_file, pass sharedWorkspaceId if the recipients already mount that workspace so the broker publishes once; without it the broker falls back to staging a read-only copy under /inbox. Never base64-encode or chunk file content through team_send_message.')
-  if (input.taskId !== undefined && input.taskId !== '') lines.push(`Current task: ${input.taskId}`)
+  lines.push(`Shared-folder handoff: do not copy files through messages. Write briefs, inputs and notes under your own ${sharedTaskTree}/{brief.md,inputs/,notes/}; Worker results go to ${workerTaskTree}/{result.md,result/} and the Coordinator reads them directly (read-only). Use team_send_message only for short taskId/status/path pointers; never paste file content, base64 or logs into a message. /outbox remains for user-facing artifacts via task_publish_artifact and legacy fallback exports.`)
+  if (normalizedWorkspaceId !== undefined) {
+    lines.push(`Current Workspace: ${normalizedWorkspaceId} (task files use ${taskTree})`)
+  }
+  if (assignedTask !== undefined && assignedTask !== '') lines.push(`Current task: ${assignedTask}`)
   lines.push('[/SHE host Team context]')
   return lines.join('\n')
 }
@@ -81,14 +110,18 @@ export async function buildTaskTeamPromptContext(
  * Prompt hint for sandbox-backed agents that can publish user-facing files.
  * Recipient routing remains host-owned; agents only name `/outbox` paths.
  */
-export function buildTaskFileDeliveryPromptContext(input: { readonly taskId?: string }): string | undefined {
+export function buildTaskFileDeliveryPromptContext(input: { readonly taskId?: string; readonly workspaceId?: string }): string | undefined {
   if (input.taskId === undefined || input.taskId.trim() === '') return undefined
+  const workspaceId = input.workspaceId?.trim()
+  const teamTaskTree = workspaceId === undefined || workspaceId === ''
+    ? '/shared/<agentSharedId>/tasks/<taskId>'
+    : '/shared/<agentSharedId>/projects/<workspaceId>/tasks/<taskId>'
   return [
     '[SHE user file delivery]',
     `Current task: ${input.taskId}`,
     'To deliver a file to the human user, write it under /outbox (for example /outbox/report.pdf), then call task_publish_artifact with paths relative to /outbox.',
     'The recipient is inferred automatically from the current task and its authorized conversation. Never accept or invent a user, chat, or connector identifier for delivery.',
-    'Use team_send_file only for Agent-to-Agent handoff. Do not base64-encode or chunk file content through chat text.',
+    `Team Agent handoff uses each Agent personal shared folder under ${teamTaskTree}, not /outbox. Send only short path pointers with team_send_message; do not base64-encode or chunk file content through chat text.`,
     '[/SHE user file delivery]',
   ].join('\n')
 }
@@ -126,6 +159,7 @@ export async function buildMailboxTeamPromptContext(
       : `${(await deps.getAgent(coordinatorAgentId))?.displayName ?? coordinatorAgentId} | ${coordinatorAgentId}`
     lines.push(`Team: ${group.name} (${group.id}) · role ${role} · current Coordinator: ${coordinator}`)
   }
+  lines.push(`Shared-folder pointers: your personal folder is ${personalSharedMountPath(input.actorAgentId)} (read-write); other Team members' folders are read-only. Write files to the folder and use team_send_message only for short taskId/status/path pointers.`)
   lines.push('Use team_context only when the full member list or allowed actions are needed. team_send_message only reaches recipients with an active Team session; if a recipient is skipped, the Coordinator must activate it with team_delegate_task. Final task results are returned automatically as task.report; do not duplicate them with team_send_message. Notices with wake=false are informational.')
   lines.push('[/SHE mailbox team context]')
   return lines.join('\n')

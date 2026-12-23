@@ -51,3 +51,34 @@ export interface SharedWorkspaceView {
   readonly expiresAt?: number
   readonly bindings: readonly SharedWorkspaceBindingView[]
 }
+
+/** Trigger on-demand reconciliation of automatic per-Agent Team shared folders. */
+export interface SyncTeamSharedFoldersRequest {
+  readonly teamGroupId: string
+  /** Allow stop/recreate/start of idle running sandboxes. Defaults to true. */
+  readonly rebind?: boolean
+}
+
+export interface AgentSharedFolderMountResultView {
+  readonly agentId: string
+  readonly resourceId: string
+  readonly mountPath: string
+  readonly sandboxName?: string
+  readonly status: 'ok' | 'skipped' | 'failed'
+  readonly changed?: boolean
+  readonly folderCreated?: boolean
+  readonly reason?: string
+}
+
+export interface TeamSharedFolderSyncView {
+  readonly teamGroupId: string
+  readonly memberCount: number
+  readonly results: readonly AgentSharedFolderMountResultView[]
+}
+
+/** Owner/admin-only explicit share2x for one Agent's personal shared folder. */
+export interface SharePersonalSharedFolderRequest {
+  readonly targetAgentId: string
+  /** Allow stop/recreate/start of an idle running sandbox. Defaults to true. */
+  readonly rebind?: boolean
+}

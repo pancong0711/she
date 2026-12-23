@@ -123,6 +123,23 @@ docker rm
 保留 home/cache/workspace、capability 与 credential 分配。适用于重新构建 image tag 后，
 旧容器 rootfs 不会自动更新的场景。详见 `docs/SANDBOX-CONTAINER-RECREATE.md`。
 
+### 批量重启 / 重建全部 sandbox
+
+控制面提供 `POST /v1/sandboxes/batch-lifecycle`，用于 Core/工具面/镜像/shared mount 策略变更后的批量刷新：
+
+- `mode=restart`：仅重启 running sandbox；broker 会先核验 model-proxy capability/token，并 reconcile sidecar，再重启 sidecar 与 main container；stopped sandbox 跳过；
+- `mode=recreate`：对 running sandbox 执行 stop→recreate→start；对 stopped sandbox 执行 recreate，且 `startAfterRecreate` 默认 true；
+- `scope`：`{kind:'all'}`、`{kind:'team',teamGroupId}` 或 `{kind:'agents',agentIds}`；
+- `busyPolicy`：`skip`（默认，跳过忙碌 Agent）、`wait`（有界等待空闲，默认 5 分钟，可配 `waitTimeoutMs`）、`force`（必须同时传 `confirmForce:true`）；
+- `refreshSharedMounts`（仅 recreate）：按 Agent 当前所有启用 Team 成员关系重算 per-Agent shared folder 挂载，并在 broker.recreate 时一并生效；显式跨 Team / 非个人挂载保留；
+- `startAfterRecreate`（仅 recreate）：原本 stopped 的 sandbox 重建后是否启动；原本 running 的始终恢复运行；
+- `concurrency`：默认 1（串行），可设 1–4；
+- 全局批次锁防止重复点击；per-sandbox 锁与 shared workspace rebind 共用控制面 `KeyedAsyncLock`；
+- 单项失败不中断整批，响应返回每项 `ok/skipped/failed`、`reason`、`action`、`forced`、`sharedMountsRefreshed` 等字段；
+- 审计写入 `sandbox.batch_lifecycle.started` / `.item` / `.finished` 事件。
+
+注意：restart 不改变镜像/env；recreate 保留 home/cache/inbox/outbox/workspace、capability 与 credential 分配，但不自动重写 Agent 持久化配置文件。model-proxy credential assignment 保存在 broker registry 的 spec 中，recreate/start/restart 会继续沿用并核验 capability/sidecar。
+
 ### Egress → model-proxy 转换
 
 已停止的 egress sandbox 可以通过 broker `/model-proxy/convert` 或 PWA“转换为 model-proxy”

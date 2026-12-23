@@ -223,6 +223,14 @@ function auditLabel(event: AgentGroupAuditEventView): string {
   if (event.type === 'team_tool.failed') return `MCP tool 失败：${event.toolName ?? 'unknown'}`
   if (event.type === 'agent_group.member_added') return `成员加入：${agentLabel(event.agentId)}`
   if (event.type === 'agent_group.member_removed') return `成员移出：${agentLabel(event.agentId)}`
+  if (event.type === 'agent_group.shared_folders_pending_rebind') {
+    const pending = (event.pending ?? []).map(item =>
+      `${agentLabel(item.agentId)} (${item.status}${item.reason === undefined ? '' : `: ${item.reason}`})`).join('，')
+    return `shared folder 待重绑${pending === '' ? '' : `：${pending}`}`
+  }
+  if (event.type === 'agent_group.shared_folders_sync_failed') {
+    return `shared folder 同步失败${event.error === undefined ? '' : `：${event.error}`}`
+  }
   const fields = event.changedFields?.join(', ') ?? ''
   if (event.changedFields?.includes('coordinatorAgentId')) return 'Team Coordinator 已变更'
   if (event.changedFields?.includes('archived')) return `TeamGroup 已归档${event.reason ? `：${event.reason}` : ''}`
