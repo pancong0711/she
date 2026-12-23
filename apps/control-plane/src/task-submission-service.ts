@@ -34,6 +34,8 @@ export interface TaskSubmissionDeps {
    */
   readonly maxQueuedTasksPerAgent?: number
   readonly diagnostics?: { increment(name: string, by?: number): void }
+  /** Optional dual-write resolver for additive workspaceId on Sessions and Tasks. */
+  readonly workspaceIdForTopic?: (topic: Topic) => Promise<string | undefined> | string | undefined
 }
 
 export interface TaskSubmissionModelReadiness {
@@ -330,6 +332,8 @@ export class TaskSubmissionService {
         defaultAgentId: agent.id,
       })
     }
+    const requestedWorkspaceId = input.workspaceId?.trim() || undefined
+    const resolvedWorkspaceId = requestedWorkspaceId ?? await this.deps.workspaceIdForTopic?.(topic)
 
     let session = input.agentSessionId?.trim()
       ? await this.deps.sessions.get(input.agentSessionId.trim())
@@ -346,6 +350,10 @@ export class TaskSubmissionService {
       }
       if (sessionMode === 'new') {
         throw new TopicManagementError('invalid_request', 'sessionMode=new cannot be combined with agentSessionId')
+      }
+      if (session.workspaceId === undefined && resolvedWorkspaceId !== undefined) {
+        session = { ...session, workspaceId: resolvedWorkspaceId }
+        await this.deps.sessions.save(session)
       }
       // A Coordinator switch invalidates old collaboration sessions. Rotate
       // lazily instead of resuming stale role/Coordinator context.
@@ -395,6 +403,7 @@ export class TaskSubmissionService {
       })
       session = await this.deps.topicManagement.createSession(topic.id, {
         agentId: agent.id,
+        ...(resolvedWorkspaceId === undefined ? {} : { workspaceId: resolvedWorkspaceId }),
         adapterId: agent.adapterId,
         ...(agent.sandboxName === undefined ? {} : { sandboxName: agent.sandboxName }),
         workspaceKey: agent.workspaceKey ?? topic.workspaceKey,
@@ -412,6 +421,7 @@ export class TaskSubmissionService {
 
     const submitted = await this.deps.commands.submit({
       topicId: topic.id,
+      ...(resolvedWorkspaceId === undefined ? {} : { workspaceId: resolvedWorkspaceId }),
       request,
       agentId: agent.id,
       ...(input.attachments === undefined || input.attachments.length === 0 ? {} : { attachments: input.attachments }),

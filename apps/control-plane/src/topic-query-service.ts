@@ -36,6 +36,7 @@ export function topicTaskView(task: Task): GatewayTaskSnapshot {
   return {
     taskId: task.id,
     topicId: task.topicId,
+    ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
     seq: task.seq,
     status: task.status,
     priority: task.priority,
@@ -87,6 +88,7 @@ export function topicSessionView(session: AgentSession): AgentSessionView {
   return {
     id: session.id,
     topicId: session.topicId,
+    ...(session.workspaceId === undefined ? {} : { workspaceId: session.workspaceId }),
     agentId: session.agentId,
     adapterId: session.adapterId,
     ...(session.sandboxName === undefined ? {} : { sandboxName: session.sandboxName }),
