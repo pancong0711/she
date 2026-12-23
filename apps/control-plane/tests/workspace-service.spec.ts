@@ -28,6 +28,7 @@ import {
 } from '@she/control'
 import type { AgentInstanceView, CreateScheduleRequest } from '@she/protocol'
 import { TaskSubmissionService } from '../src/task-submission-service.js'
+import { createWorkspaceRuntime } from '../src/workspace-runtime.js'
 import { WorkspaceService } from '../src/workspace-service.js'
 
 const agent: AgentInstanceView = {
@@ -124,6 +125,24 @@ function harness() {
 }
 
 describe('WorkspaceService', () => {
+  it('composes route handlers and topic resolvers through the runtime helper', async () => {
+    const {
+      clock, ids, topics, workspaces, sessions, tasks, schedules, routes, proposals,
+      workTasks, executionGrants, topicManagement,
+    } = harness()
+    const runtime = createWorkspaceRuntime({
+      clock, ids, workspaces, topics, sessions, tasks, schedules, proposals,
+      workTasks, executionGrants, routes,
+    })
+    const created = await runtime.routeHandlers.create({ name: 'Runtime Project' })
+    expect(created).toMatchObject({ name: 'Runtime Project', status: 'active' })
+    expect(await runtime.routeHandlers.list()).toHaveLength(1)
+    expect(await runtime.routeHandlers.get(created.id)).toMatchObject({ id: created.id })
+    const topic = await topicManagement.createTopic({ title: 'Runtime Topic', workspaceKey: 'default', defaultAgentId: agent.id })
+    expect(await runtime.resolveWorkspaceIdForTopicId(topic.id)).toBe(`workspace-legacy-${topic.id}`)
+    expect((await runtime.routeHandlers.migrationShadow()).summary.missingDerivedWorkspaces).toBe(0)
+  })
+
   it('creates, reads and updates a Workspace with an explicit root', async () => {
     const { workspaceService } = harness()
     const created = await workspaceService.create({
