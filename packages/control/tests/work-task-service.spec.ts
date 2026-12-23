@@ -82,6 +82,52 @@ describe('WorkTaskService', () => {
     await expect(service.recordResult('worktask-result', {})).rejects.toBeInstanceOf(WorkTaskServiceError)
   })
 
+  it('uses Workspace/Team/TaskTree as the reuse boundary and carries them into WorkTasks', async () => {
+    const { service, workTasks, links } = setup()
+    const first = await service.materializeFromProposal({
+      ...proposal(),
+      proposalId: 'proposal-scope-1',
+      topicId: 'topic-1',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      parentTaskId: 'task-parent-1',
+      rootTaskId: 'task-root-1',
+    }, { workTaskIds: ['worktask-scope'] })
+    expect(first.tasks[0]).toMatchObject({
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      parentTaskId: 'task-parent-1',
+      rootTaskId: 'task-root-1',
+    })
+
+    // Same Workspace/Team/Tree in a different Topic label reuses the task.
+    const second = await service.materializeFromProposal({
+      ...proposal(),
+      proposalId: 'proposal-scope-2',
+      topicId: 'topic-2',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      parentTaskId: 'task-parent-1',
+      rootTaskId: 'task-root-1',
+    }, { workTaskIds: ['worktask-scope'], role: 'contributes' })
+    expect(second.tasks).toHaveLength(1)
+    expect(await links.listByTask('worktask-scope')).toHaveLength(2)
+
+    await expect(service.materializeFromProposal({
+      ...proposal(),
+      proposalId: 'proposal-scope-3',
+      topicId: 'topic-1',
+      workspaceId: 'workspace-2',
+    }, { workTaskIds: ['worktask-scope'] })).rejects.toBeInstanceOf(WorkTaskServiceError)
+    await expect(service.materializeFromProposal({
+      ...proposal(),
+      proposalId: 'proposal-scope-4',
+      topicId: 'topic-1',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-2',
+    }, { workTaskIds: ['worktask-scope'] })).rejects.toBeInstanceOf(WorkTaskServiceError)
+  })
+
   it('rejects unapproved proposals and cross-topic task reuse', async () => {
     const { service } = setup()
     await expect(service.materializeFromProposal(proposal('draft'))).rejects.toBeInstanceOf(WorkTaskServiceError)

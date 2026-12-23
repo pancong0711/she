@@ -213,7 +213,9 @@ function isScheduleTrigger(value: unknown): value is CreateScheduleRequest['trig
 
 export function isCreateScheduleRequest(value: unknown): value is CreateScheduleRequest {
   if (!isRecord(value)) return false
-  return typeof value.topicId === 'string' && value.topicId.trim() !== ''
+  return (value.topicId === undefined || (typeof value.topicId === 'string' && value.topicId.trim() !== ''))
+    && (value.workspaceId === undefined || typeof value.workspaceId === 'string')
+    && (value.teamGroupId === undefined || typeof value.teamGroupId === 'string')
     && typeof value.title === 'string'
     && typeof value.request === 'string' && value.request.trim() !== ''
     && isScheduleTrigger(value.trigger)
@@ -227,7 +229,10 @@ export function isCreateScheduleRequest(value: unknown): value is CreateSchedule
 
 export function isUpdateScheduleRequest(value: unknown): value is UpdateScheduleRequest {
   if (!isRecord(value)) return false
-  return (value.title === undefined || typeof value.title === 'string')
+  return (value.topicId === undefined || value.topicId === null || typeof value.topicId === 'string')
+    && (value.workspaceId === undefined || value.workspaceId === null || typeof value.workspaceId === 'string')
+    && (value.teamGroupId === undefined || value.teamGroupId === null || typeof value.teamGroupId === 'string')
+    && (value.title === undefined || typeof value.title === 'string')
     && (value.request === undefined || typeof value.request === 'string')
     && (value.trigger === undefined || isScheduleTrigger(value.trigger))
     && (value.missedRunPolicy === undefined || value.missedRunPolicy === 'skip' || value.missedRunPolicy === 'run_once')

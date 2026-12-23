@@ -23,7 +23,10 @@ function isCreateInput(value: unknown): value is CreateTaskExecutionGrantRequest
   if (typeof value !== 'object' || value === null) return false
   const input = value as Partial<CreateTaskExecutionGrantRequest>
   return typeof input.granteeAgentId === 'string'
-    && typeof input.topicId === 'string'
+    && (input.topicId === undefined || typeof input.topicId === 'string')
+    && (input.workspaceId === undefined || typeof input.workspaceId === 'string')
+    && (input.teamGroupId === undefined || typeof input.teamGroupId === 'string')
+    && (input.rootTaskId === undefined || typeof input.rootTaskId === 'string')
     && (input.allowedRisk === 'low' || input.allowedRisk === 'medium')
     && typeof input.expiresAt === 'number'
     && (input.maxBudget === undefined || typeof input.maxBudget === 'number')
@@ -55,10 +58,16 @@ export async function handleTaskExecutionGrantRoutes(
   if (request.method === 'GET' && url.pathname === '/v1/task-execution-grants') {
     if (handlers === undefined) { notConfigured(); return true }
     const topicId = url.searchParams.get('topicId')?.trim() || undefined
+    const workspaceId = url.searchParams.get('workspaceId')?.trim() || undefined
+    const teamGroupId = url.searchParams.get('teamGroupId')?.trim() || undefined
+    const rootTaskId = url.searchParams.get('rootTaskId')?.trim() || undefined
     const granteeAgentId = url.searchParams.get('granteeAgentId')?.trim() || undefined
     try {
       jsonWrite(response, 200, resultOk(await handlers.listGrants({
         ...(topicId === undefined ? {} : { topicId }),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(teamGroupId === undefined ? {} : { teamGroupId }),
+        ...(rootTaskId === undefined ? {} : { rootTaskId }),
         ...(granteeAgentId === undefined ? {} : { granteeAgentId }),
         includeRevoked: url.searchParams.get('includeRevoked') === '1',
       })))

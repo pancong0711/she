@@ -15,6 +15,14 @@ export interface TaskProposalServiceOptions {
   readonly ids: IdGenerator
   /** Optional dual-write resolver for additive TaskProposal.workspaceId. */
   readonly resolveWorkspaceId?: (topicId: string) => Promise<string | undefined> | string | undefined
+  /** Resolve the reserved unfiled Topic while topic_id remains NOT NULL. */
+  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
+}
+
+export interface TaskProposalScopeQuery {
+  readonly topicId?: string
+  readonly workspaceId?: string
+  readonly teamGroupId?: string
 }
 
 export class TaskProposalServiceError extends Error {
@@ -47,12 +55,30 @@ export class TaskProposalService {
     const createdByAgentId = optionalText(input.createdByAgentId)
     const createdByAgentSessionId = optionalText(input.createdByAgentSessionId)
     const sourceSessionId = optionalText(input.sourceSessionId)
-    const topicId = requiredText(input.topicId, 'topicId')
-    const workspaceId = optionalText(input.workspaceId) ?? await this.options.resolveWorkspaceId?.(topicId)
+    const explicitTopicId = optionalText(input.topicId)
+    const explicitWorkspaceId = optionalText(input.workspaceId)
+    const teamGroupId = optionalText(input.teamGroupId)
+    const parentTaskId = optionalText(input.parentTaskId)
+    const rootTaskId = optionalText(input.rootTaskId)
+    if (explicitTopicId === undefined && explicitWorkspaceId === undefined
+      && teamGroupId === undefined && parentTaskId === undefined && rootTaskId === undefined) {
+      throw new TaskProposalServiceError('invalid_request', 'topicId, workspaceId, teamGroupId or rootTaskId is required')
+    }
+    // During the Expand phase topic_id remains NOT NULL. A Workspace/Team/Tree
+    // scoped proposal without a Topic label uses the hidden unfiled placeholder;
+    // Topic is never consulted for authorization or execution.
+    const topicId = explicitTopicId ?? await this.options.ensureUnfiledTopicId?.()
+    if (topicId === undefined || topicId === '') {
+      throw new TaskProposalServiceError('invalid_request', 'topicId is required until the unfiled Topic is available')
+    }
+    const workspaceId = explicitWorkspaceId ?? await this.options.resolveWorkspaceId?.(topicId)
     const base: TaskProposal = {
       proposalId: this.options.ids.next('proposal'),
       topicId,
       ...(workspaceId === undefined ? {} : { workspaceId }),
+      ...(teamGroupId === undefined ? {} : { teamGroupId }),
+      ...(parentTaskId === undefined ? {} : { parentTaskId }),
+      ...(rootTaskId === undefined ? {} : { rootTaskId }),
       title: requiredText(input.title, 'title'),
       motivation: requiredText(input.motivation, 'motivation'),
       goal: requiredText(input.goal, 'goal'),
@@ -99,7 +125,26 @@ export class TaskProposalService {
     return await this.options.proposals.get(requiredText(proposalId, 'proposalId'))
   }
 
+  /**
+   * Scope-filtered proposal list. Topic is an optional legacy label; Workspace
+   * and TeamGroup are the hard scopes. No filter returns all proposals for
+   * trusted internal/read-model callers.
+   */
+  async list(query: TaskProposalScopeQuery = {}): Promise<readonly TaskProposal[]> {
+    const topicId = optionalText(query.topicId)
+    const workspaceId = optionalText(query.workspaceId)
+    const teamGroupId = optionalText(query.teamGroupId)
+    if (topicId === undefined && workspaceId === undefined && teamGroupId === undefined) {
+      return await this.options.proposals.listAll()
+    }
+    return (await this.options.proposals.listAll())
+      .filter(proposal => topicId === undefined || proposal.topicId === topicId)
+      .filter(proposal => workspaceId === undefined || proposal.workspaceId === workspaceId)
+      .filter(proposal => teamGroupId === undefined || proposal.teamGroupId === teamGroupId)
+  }
+
+  /** @deprecated Legacy Topic-filtered alias; prefer list({ topicId }). */
   async listByTopic(topicId: string): Promise<readonly TaskProposal[]> {
-    return await this.options.proposals.listByTopic(requiredText(topicId, 'topicId'))
+    return await this.list({ topicId: requiredText(topicId, 'topicId') })
   }
 }

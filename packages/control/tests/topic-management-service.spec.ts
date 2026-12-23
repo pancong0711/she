@@ -161,7 +161,7 @@ describe('TopicManagementService', () => {
     await expect(service.closeSession('missing'))
       .rejects.toMatchObject({ code: 'not_found' })
   })
-  it('pauses active schedules when the topic is paused or archived', async () => {
+  it('does not cascade Topic pause/archive into active schedules', async () => {
     const { service, schedules } = harness()
     const topic = await service.createTopic({ title: 'Scheduled project', workspaceKey: 'default' })
     const now = Date.now()
@@ -172,7 +172,9 @@ describe('TopicManagementService', () => {
       lastRunAt: null, lastTaskId: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
     })
     await service.updateTopic(topic.id, { status: 'paused' })
-    expect(await schedules.get('schedule-1')).toMatchObject({ status: 'paused', lastError: 'topic paused' })
+    expect(await schedules.get('schedule-1')).toMatchObject({ status: 'active', lastError: null })
+    await service.archiveTopic(topic.id)
+    expect(await schedules.get('schedule-1')).toMatchObject({ status: 'active', lastError: null })
   })
 
 })

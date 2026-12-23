@@ -14,6 +14,9 @@ export async function loadTaskExecutionGrants(
 ): Promise<readonly TaskExecutionGrantView[]> {
   const params = new URLSearchParams()
   if (query.topicId !== undefined && query.topicId.trim() !== '') params.set('topicId', query.topicId)
+  if (query.workspaceId !== undefined && query.workspaceId.trim() !== '') params.set('workspaceId', query.workspaceId)
+  if (query.teamGroupId !== undefined && query.teamGroupId.trim() !== '') params.set('teamGroupId', query.teamGroupId)
+  if (query.rootTaskId !== undefined && query.rootTaskId.trim() !== '') params.set('rootTaskId', query.rootTaskId)
   if (query.granteeAgentId !== undefined && query.granteeAgentId.trim() !== '') params.set('granteeAgentId', query.granteeAgentId)
   if (query.includeRevoked === true) params.set('includeRevoked', '1')
   const suffix = params.size === 0 ? '' : `?${params.toString()}`

@@ -76,6 +76,7 @@ export function buildTaskExecutionApprovalRequest(
     planVersion: proposal.planVersion,
     planDigest: currentDigest,
   })
+  const teamGroupId = input.teamGroupId?.trim() || proposal.teamGroupId
   return {
     approvalId,
     kind: 'task_execution',
@@ -83,7 +84,7 @@ export function buildTaskExecutionApprovalRequest(
     context: {
       topicId: proposal.topicId,
       ...(input.taskId === undefined || input.taskId.trim() === '' ? {} : { taskId: input.taskId.trim() }),
-      ...(input.teamGroupId === undefined || input.teamGroupId.trim() === '' ? {} : { teamGroupId: input.teamGroupId.trim() }),
+      ...(teamGroupId === undefined || teamGroupId === '' ? {} : { teamGroupId }),
       ...(input.extensions === undefined ? {} : { extensions: input.extensions }),
     },
     summary: input.summary?.trim() || `Approve TaskProposal plan v${String(proposal.planVersion)}: ${proposal.title}`,

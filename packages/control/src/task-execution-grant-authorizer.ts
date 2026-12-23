@@ -4,6 +4,10 @@ import type { TaskExecutionGrant, TaskProposal } from '@she/core'
 
 export type TaskExecutionGrantDenialCode =
   | 'grantee_mismatch'
+  | 'different_workspace'
+  | 'different_team'
+  | 'different_task_tree'
+  /** Legacy compatibility when the grant has no Workspace/Team/TaskTree scope. */
   | 'different_topic'
   | 'revoked'
   | 'expired'
@@ -39,8 +43,23 @@ export function checkTaskExecutionGrant(input: CheckTaskExecutionGrantInput): Ta
   if (grant.granteeAgentId !== input.leaderAgentId) {
     return { allowed: false, code: 'grantee_mismatch', reason: 'Grant is issued to another leader.' }
   }
-  if (grant.topicId !== proposal.topicId) {
-    return { allowed: false, code: 'different_topic', reason: 'Proposal is outside the grant topic.' }
+  // Workspace / TeamGroup / TaskTree are the hard grant scopes. Topic is only
+  // a label and is consulted as a legacy fallback when the grant has no
+  // migrated hard scope yet.
+  const hasHardScope = grant.workspaceId !== undefined
+    || grant.teamGroupId !== undefined
+    || grant.rootTaskId !== undefined
+  if (grant.workspaceId !== undefined && grant.workspaceId !== proposal.workspaceId) {
+    return { allowed: false, code: 'different_workspace', reason: 'Proposal is outside the grant workspace.' }
+  }
+  if (grant.teamGroupId !== undefined && grant.teamGroupId !== proposal.teamGroupId) {
+    return { allowed: false, code: 'different_team', reason: 'Proposal is outside the grant team.' }
+  }
+  if (grant.rootTaskId !== undefined && grant.rootTaskId !== proposal.rootTaskId) {
+    return { allowed: false, code: 'different_task_tree', reason: 'Proposal is outside the grant task tree.' }
+  }
+  if (!hasHardScope && grant.topicId !== proposal.topicId) {
+    return { allowed: false, code: 'different_topic', reason: 'Legacy grant has no workspace scope and the proposal is outside its Topic label.' }
   }
   if (grant.revokedAt !== undefined) {
     return { allowed: false, code: 'revoked', reason: 'Grant has been revoked.' }

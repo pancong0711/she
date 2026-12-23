@@ -73,6 +73,32 @@ describe('TaskExecutionGrant authorizer and service', () => {
       .toMatchObject({ allowed: false, code: 'risk_not_allowed' })
     expect(checkTaskExecutionGrant({ proposal: { ...current, topicId: 'topic-2' }, grant: grant(), leaderAgentId: 'leader-1', now: 2_000 }))
       .toMatchObject({ allowed: false, code: 'different_topic' })
+    // Hard scopes replace the Topic label when present: same Workspace with a
+    // different Topic label is allowed; a different Workspace/Team/Tree fails.
+    expect(checkTaskExecutionGrant({
+      proposal: { ...current, topicId: 'topic-2', workspaceId: 'workspace-1' },
+      grant: grant({ workspaceId: 'workspace-1' }),
+      leaderAgentId: 'leader-1',
+      now: 2_000,
+    })).toEqual({ allowed: true, grantId: 'teg-1' })
+    expect(checkTaskExecutionGrant({
+      proposal: { ...current, topicId: 'topic-1', workspaceId: 'workspace-2' },
+      grant: grant({ workspaceId: 'workspace-1' }),
+      leaderAgentId: 'leader-1',
+      now: 2_000,
+    })).toMatchObject({ allowed: false, code: 'different_workspace' })
+    expect(checkTaskExecutionGrant({
+      proposal: { ...current, workspaceId: 'workspace-1', teamGroupId: 'team-2' },
+      grant: grant({ workspaceId: 'workspace-1', teamGroupId: 'team-1' }),
+      leaderAgentId: 'leader-1',
+      now: 2_000,
+    })).toMatchObject({ allowed: false, code: 'different_team' })
+    expect(checkTaskExecutionGrant({
+      proposal: { ...current, workspaceId: 'workspace-1', rootTaskId: 'root-task-2' },
+      grant: grant({ workspaceId: 'workspace-1', rootTaskId: 'root-task-1' }),
+      leaderAgentId: 'leader-1',
+      now: 2_000,
+    })).toMatchObject({ allowed: false, code: 'different_task_tree' })
     expect(checkTaskExecutionGrant({ proposal: { ...current, budget: { maxCost: 20 } }, grant: grant(), leaderAgentId: 'leader-1', now: 2_000 }))
       .toMatchObject({ allowed: false, code: 'budget_not_allowed' })
     expect(checkTaskExecutionGrant({ proposal: current, grant: grant({ revokedAt: 1_500 }), leaderAgentId: 'leader-1', now: 2_000 }))
@@ -170,6 +196,52 @@ describe('TaskExecutionGrant authorizer and service', () => {
       proposalId: 'proposal-1',
       leader: { kind: 'leader', id: 'leader-1', grantId: 'x' },
     })).resolves.toMatchObject({ allowed: false, code: 'grant_denied' })
+  })
+
+  it('creates and lists Workspace/Team/TaskTree scoped grants without a Topic', async () => {
+    const clock = new FixedClock(1_000)
+    const grants = new InMemoryTaskExecutionGrantStore()
+    const proposals = new InMemoryTaskProposalRepository()
+    const service = new TaskExecutionGrantService({
+      grants,
+      proposals,
+      clock,
+      ids: new SequentialIdGenerator(),
+      ensureUnfiledTopicId: async () => 'topic-system-unfiled',
+    })
+    const created = await service.create({
+      granteeAgentId: 'leader-1',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      rootTaskId: 'root-task-1',
+      allowedRisk: 'medium',
+      maxUses: 2,
+      expiresAt: 10_000,
+    }, { kind: 'user', id: 'user-1' })
+    expect(created).toMatchObject({
+      topicId: 'topic-system-unfiled',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      rootTaskId: 'root-task-1',
+    })
+    await expect(service.list({ workspaceId: 'workspace-1' })).resolves.toHaveLength(1)
+    await expect(service.list({ teamGroupId: 'team-1' })).resolves.toHaveLength(1)
+    await expect(service.list({ rootTaskId: 'root-task-1' })).resolves.toHaveLength(1)
+    await expect(service.list({ topicId: 'topic-1' })).resolves.toEqual([])
+
+    // A proposal in the same Workspace/Team/Tree but a different Topic label
+    // is in scope and can be auto-approved.
+    await proposals.save(proposal({
+      topicId: 'topic-other',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      rootTaskId: 'root-task-1',
+    }))
+    const authorized = await service.authorizeProposal({
+      proposalId: 'proposal-1',
+      leader: { kind: 'leader', id: 'leader-1', grantId: created.grantId },
+    })
+    expect(authorized).toMatchObject({ allowed: true, grant: { grantId: created.grantId } })
   })
 
   it('serializes concurrent grant consumption and never exceeds maxUses', async () => {

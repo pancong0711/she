@@ -76,9 +76,11 @@ export interface SnapshotResult {
   readonly snapshot: GatewaySnapshot
 }
 
-export async function loadSchedules(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {
+export async function loadSchedules(query: { readonly topicId?: string; readonly workspaceId?: string; readonly teamGroupId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {
   const params = new URLSearchParams()
   if (query.topicId !== undefined && query.topicId !== '') params.set('topicId', query.topicId)
+  if (query.workspaceId !== undefined && query.workspaceId !== '') params.set('workspaceId', query.workspaceId)
+  if (query.teamGroupId !== undefined && query.teamGroupId !== '') params.set('teamGroupId', query.teamGroupId)
   if (query.status !== undefined && query.status !== '') params.set('status', query.status)
   if (query.limit !== undefined) params.set('limit', String(query.limit))
   if (query.offset !== undefined) params.set('offset', String(query.offset))

@@ -46,7 +46,10 @@ export interface TopicManagementDeps {
   readonly sessions: AgentSessionRepository
   readonly topicSessionPreferences?: TopicAgentSessionPreferenceRepository
   readonly events: EventStore
-  /** Optional schedule dependency; when present, pausing/archiving a topic also pauses its active schedules. */
+  /**
+   * @deprecated Topic status no longer cascades to Schedule. Kept optional for
+   * constructor compatibility during the Expand migration window.
+   */
   readonly schedules?: ScheduleRepository
   readonly unitOfWork?: UnitOfWork
   /** Optional dual-write resolver for additive AgentSession.workspaceId. */
@@ -212,9 +215,8 @@ export class TopicManagementService {
       lastActiveAt: input.status === 'active' ? now : current.lastActiveAt,
     }
     await this.deps.topics.save(persisted)
-    if (persisted.status !== 'active' && current.status === 'active') {
-      await this.pauseSchedulesForTopic(persisted.id, `topic ${persisted.status}`, now)
-    }
+    // Topic pause/archive is a soft label change; schedules bind to
+    // Workspace/Team and are not cascaded or paused here.
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'topic',
@@ -239,7 +241,6 @@ export class TopicManagementService {
       updatedAt: now,
     }
     await this.deps.topics.save(next)
-    await this.pauseSchedulesForTopic(next.id, 'topic archived', now)
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'topic',
@@ -251,34 +252,6 @@ export class TopicManagementService {
     return next
   
     })}
-
-  private async pauseSchedulesForTopic(topicId: string, reason: string, now: number): Promise<void> {
-    const schedules = this.deps.schedules
-    if (schedules === undefined) return
-    const activeSchedules = (await schedules.listByTopic(topicId)).filter(schedule => schedule.status === 'active')
-    for (const schedule of activeSchedules) {
-      await schedules.save({
-        ...schedule,
-        status: 'paused',
-        nextRunAt: schedule.nextRunAt,
-        lastError: reason,
-        updatedAt: now,
-      })
-      await this.deps.events.append([{
-        eventId: this.deps.ids.next('event'),
-        aggregateType: 'schedule',
-        aggregateId: schedule.id,
-        type: 'schedule.updated',
-        occurredAt: now,
-        payload: {
-          scheduleId: schedule.id,
-          topicId,
-          status: 'paused',
-          changedFields: ['status'],
-        },
-      }])
-    }
-  }
 
   async createBinding(topicId: string, input: CreateConversationBindingRequest): Promise<ConversationBinding> {
     return await this.atomic(async () => {

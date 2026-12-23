@@ -190,6 +190,13 @@ async function main(): Promise<void> {
   if (migratedTaskRecords > 0) {
     process.stdout.write(`she-control-plane migrated ${String(migratedTaskRecords)} legacy proposal/work-task/grant records into SQLite\n`)
   }
+  let unfiledTopicId: string | undefined
+  const ensureUnfiledTopicId = async (): Promise<string> => {
+    if (unfiledTopicId !== undefined) return unfiledTopicId
+    const topic = await ensureUnfiledTopic({ clock, ids, topics: store.topics, events: store.events })
+    unfiledTopicId = topic.id
+    return topic.id
+  }
   // Wired after SharedWorkspaceService construction; validation is only used
   // by workspace routes, which are not served until startup has completed.
   let resolveSharedFolderResource: ((resourceId: string) => Promise<{ readonly mountPath?: string } | undefined>) | undefined
@@ -228,6 +235,7 @@ async function main(): Promise<void> {
     clock,
     ids,
     resolveWorkspaceId: workspaceRuntime.resolveWorkspaceIdForTopicId,
+    ensureUnfiledTopicId,
   })
   const approvalStore = SqliteApprovalStore.open(config.approvalDatabasePath)
   const approvalGrantStore = approvalStore.grantRepository()
@@ -267,6 +275,7 @@ async function main(): Promise<void> {
     clock,
     ids,
     resolveWorkspaceId: workspaceRuntime.resolveWorkspaceIdForTopicId,
+    ensureUnfiledTopicId,
     onAudit: async ({ type, grant, at }) => {
       await store.events.append([{
         eventId: ids.next('event'),
@@ -279,8 +288,19 @@ async function main(): Promise<void> {
       }])
     },
     validateGrant: async input => {
-      const topic = await store.topics.get(input.topicId)
-      if (topic === undefined) throw Object.assign(new Error(`topic not found: ${input.topicId}`), { code: 'not_found' })
+      // Topic remains an optional legacy label; hard scopes are validated when present.
+      if (input.topicId !== undefined && await store.topics.get(input.topicId) === undefined) {
+        throw Object.assign(new Error(`topic not found: ${input.topicId}`), { code: 'not_found' })
+      }
+      if (input.workspaceId !== undefined && await workspaceRuntime.service.get(input.workspaceId) === undefined) {
+        throw Object.assign(new Error(`workspace not found: ${input.workspaceId}`), { code: 'not_found' })
+      }
+      if (input.teamGroupId !== undefined && await store.agentGroups.get(input.teamGroupId) === undefined) {
+        throw Object.assign(new Error(`team group not found: ${input.teamGroupId}`), { code: 'not_found' })
+      }
+      if (input.rootTaskId !== undefined && await store.tasks.get(input.rootTaskId) === undefined) {
+        throw Object.assign(new Error(`task tree root not found: ${input.rootTaskId}`), { code: 'not_found' })
+      }
       const agent = await agentRuntime.get(input.granteeAgentId)
       if (agent === undefined || !agent.enabled) throw Object.assign(new Error(`grantee agent is unavailable: ${input.granteeAgentId}`), { code: 'conflict' })
       if (!isAgentCoordinatorCapable(agent)) throw Object.assign(new Error(`grantee agent is not coordinator-capable: ${input.granteeAgentId}`), { code: 'conflict' })
@@ -349,12 +369,14 @@ async function main(): Promise<void> {
     },
   })
   const proposalQueryService = new ProposalQueryService({
-    listProposals: async topicId => await proposalRepository.listByTopic(topicId),
-    listProposalLinks: async topicId => {
-      const tasks = await store.workTasks.listByTopic(topicId)
+    // Scope filtering is performed by ProposalQueryService so API queries can
+    // combine optional Topic label with Workspace/TeamGroup hard scopes.
+    listProposals: async () => await proposalRepository.listAll(),
+    listProposalLinks: async () => {
+      const tasks = await store.workTasks.listAll()
       return (await Promise.all(tasks.map(task => store.proposalTaskLinks.listByTask(task.taskId)))).flat()
     },
-    listWorkTasks: async topicId => await store.workTasks.listByTopic(topicId),
+    listWorkTasks: async () => await store.workTasks.listAll(),
     listAgentRuns: async taskId => await store.agentRuns.listByTask(taskId),
   })
   let taskSubmissionForWorkTask: TaskSubmissionService | undefined
@@ -367,11 +389,16 @@ async function main(): Promise<void> {
   })
   const workTaskHandlers = {
     listWorkTaskResults: async (query: {
-      readonly topicId: string
+      readonly topicId?: string
+      readonly workspaceId?: string
+      readonly teamGroupId?: string
       readonly query?: string
       readonly statuses?: readonly import('@she/protocol').WorkTaskStatusView[]
       readonly includeChildTasks?: boolean
-    }) => await proposalQueryService.listWorkTaskResults(query.topicId, {
+    }) => await proposalQueryService.listWorkTaskResults({
+      ...(query.topicId === undefined ? {} : { topicId: query.topicId }),
+      ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
+      ...(query.teamGroupId === undefined ? {} : { teamGroupId: query.teamGroupId }),
       ...(query.query === undefined ? {} : { query: query.query }),
       ...(query.statuses === undefined ? {} : { statuses: query.statuses }),
       includeChildTasks: query.includeChildTasks === true,
@@ -601,13 +628,6 @@ async function main(): Promise<void> {
     unitOfWork: store,
     workspaceIdForTopic: workspaceRuntime.workspaceIdForTopic,
   })
-  let unfiledTopicId: string | undefined
-  const ensureUnfiledTopicId = async (): Promise<string> => {
-    if (unfiledTopicId !== undefined) return unfiledTopicId
-    const topic = await ensureUnfiledTopic({ clock, ids, topics: store.topics, events: store.events })
-    unfiledTopicId = topic.id
-    return topic.id
-  }
   const resolveTeamSessionForGroup = async (teamGroupId: string, agentId: string): Promise<string | undefined> => {
     const group = await store.agentGroups.get(teamGroupId)
     if (group === undefined || group.kind !== 'team') return undefined
@@ -2040,6 +2060,9 @@ async function main(): Promise<void> {
     dispatcher: taskSubmission,
     unitOfWork: store,
     workspaceIdForTopic: workspaceRuntime.workspaceIdForTopic,
+    workspaces: workspaceRuntime.service,
+    groups: store.agentGroups,
+    ensureUnfiledTopicId,
   })
   const scheduler = config.schedulerEnabled
     ? new SchedulerLoop(scheduleService, store.schedulerLeases, clock, {
@@ -2394,10 +2417,21 @@ async function main(): Promise<void> {
   const localActorId = 'pwa:local-user'
   const proposalHandlers = {
     resolvePrincipal: currentApprovalPrincipal,
-    listProposals: async (query: { readonly topicId?: string; readonly query?: string; readonly statuses?: readonly string[] }) => {
-      const topicId = query.topicId?.trim() || ''
-      if (topicId === '') throw new TopicManagementError('invalid_request', 'topicId is required')
-      const proposals = await taskProposalService.listByTopic(topicId)
+    listProposals: async (query: {
+      readonly topicId?: string
+      readonly workspaceId?: string
+      readonly teamGroupId?: string
+      readonly query?: string
+      readonly statuses?: readonly string[]
+    }) => {
+      const topicId = query.topicId?.trim() || undefined
+      const workspaceId = query.workspaceId?.trim() || undefined
+      const teamGroupId = query.teamGroupId?.trim() || undefined
+      const proposals = await taskProposalService.list({
+        ...(topicId === undefined ? {} : { topicId }),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(teamGroupId === undefined ? {} : { teamGroupId }),
+      })
       const statuses = query.statuses === undefined ? undefined : new Set(query.statuses)
       const search = query.query?.trim().toLowerCase()
       return proposals
@@ -2693,7 +2727,14 @@ async function main(): Promise<void> {
       modelControlService.setGroupModels(groupId, input),
   }
   const scheduleHandlers = {
-    listSchedules: (query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly ScheduleView[]> =>
+    listSchedules: (query: {
+      readonly topicId?: string
+      readonly workspaceId?: string
+      readonly teamGroupId?: string
+      readonly status?: string
+      readonly limit?: number
+      readonly offset?: number
+    }): Promise<readonly ScheduleView[]> =>
       scheduleService.list(query),
     getSchedule: (scheduleId: string): Promise<ScheduleDetailView | undefined> => scheduleService.get(scheduleId),
     createSchedule: (input: CreateScheduleRequest): Promise<ScheduleDetailView> => scheduleService.create(input),

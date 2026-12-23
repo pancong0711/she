@@ -163,7 +163,14 @@ export interface AgentTaskManagementHandlers {
 }
 
 export interface ScheduleManagementHandlers {
-  listSchedules(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly ScheduleView[]>
+  listSchedules(query: {
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly status?: string
+    readonly limit?: number
+    readonly offset?: number
+  }): Promise<readonly ScheduleView[]>
   getSchedule(scheduleId: string): Promise<ScheduleDetailView | undefined>
   createSchedule(input: CreateScheduleRequest): Promise<ScheduleDetailView>
   updateSchedule(scheduleId: string, input: UpdateScheduleRequest): Promise<ScheduleDetailView>

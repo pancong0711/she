@@ -25,6 +25,7 @@ interface CliOptions {
   readonly title?: string
   readonly description?: string
   readonly workspace?: string
+  readonly team?: string
   readonly agent?: string
   readonly adapter?: string
   readonly sandbox?: string
@@ -123,6 +124,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     title?: string
     description?: string
     workspace?: string
+    team?: string
     agent?: string
     adapter?: string
     sandbox?: string
@@ -196,6 +198,7 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--title') { options.title = value(); continue }
     if (arg === '--description') { options.description = value(); continue }
     if (arg === '--workspace') { options.workspace = value(); continue }
+    if (arg === '--team') { options.team = value(); continue }
     if (arg === '--agent') { options.agent = value(); continue }
     if (arg === '--adapter') { options.adapter = value(); continue }
     if (arg === '--sandbox') { options.sandbox = value(); continue }
@@ -816,7 +819,11 @@ async function main(): Promise<void> {
       return
     }
     if (args[0] === 'schedule' && args[1] === 'list') {
-      const schedules = await client.schedules(options.topic === undefined ? {} : { topicId: options.topic })
+      const schedules = await client.schedules({
+        ...(options.topic === undefined ? {} : { topicId: options.topic }),
+        ...(options.workspace === undefined ? {} : { workspaceId: options.workspace }),
+        ...(options.team === undefined ? {} : { teamGroupId: options.team }),
+      })
       output(options, 'schedule.list', options.json ? schedules : printHumanSchedules(schedules))
       return
     }
@@ -825,7 +832,6 @@ async function main(): Promise<void> {
       return
     }
     if (args[0] === 'schedule' && args[1] === 'create') {
-      if (options.topic === undefined) throw new SheClientError('invalid_request', 'schedule create requires --topic <topic-id>')
       if (options.prompt === undefined || options.prompt.trim() === '') throw new SheClientError('invalid_request', 'schedule create requires --prompt <text>')
       const trigger = parseScheduleTrigger(options)
       if (trigger === undefined) throw new SheClientError('invalid_request', 'schedule create requires --at, --every or --cron')
@@ -837,7 +843,9 @@ async function main(): Promise<void> {
         throw new SheClientError('invalid_request', `invalid session mode: ${sessionMode}`)
       }
       const input: CreateScheduleRequest = {
-        topicId: options.topic,
+        ...(options.topic === undefined ? {} : { topicId: options.topic }),
+        ...(options.workspace === undefined ? {} : { workspaceId: options.workspace }),
+        ...(options.team === undefined ? {} : { teamGroupId: options.team }),
         title: options.title?.trim() || options.prompt.trim().slice(0, 40),
         request: options.prompt,
         trigger,
@@ -857,6 +865,9 @@ async function main(): Promise<void> {
       const priority = parsePriority(options.priority)
       const risk = parseRisk(options.risk)
       const patch = {
+        ...(options.topic === undefined ? {} : { topicId: options.topic }),
+        ...(options.workspace === undefined ? {} : { workspaceId: options.workspace }),
+        ...(options.team === undefined ? {} : { teamGroupId: options.team }),
         ...(options.title === undefined ? {} : { title: options.title }),
         ...(options.prompt === undefined ? {} : { request: options.prompt }),
         ...(trigger === undefined ? {} : { trigger }),

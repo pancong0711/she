@@ -49,6 +49,7 @@ async function harness(options: {
   const dir = await mkdtemp(join(tmpdir(), 'she-server-'))
   const socketPath = join(dir, 'control.sock')
   const eventStore = new InMemoryEventStore()
+  const scheduleListQueries: unknown[] = []
   let shutdownCalls = 0
   const artifacts = new InMemoryArtifactRepository()
   const attachmentStore = new AttachmentStore({ root: join(dir, 'attachments'), maxBytes: 1024 * 1024 })
@@ -378,7 +379,8 @@ async function harness(options: {
       },
     },
     schedules: {
-      async listSchedules() {
+      async listSchedules(query?: unknown) {
+        if (query !== undefined) scheduleListQueries.push(query)
         return [{
           id: 'schedule-1', topicId: 'topic-1', topicTitle: 'Topic 1', title: 'Daily', request: 'do it',
           status: 'active' as const,
@@ -517,7 +519,7 @@ async function harness(options: {
     await server.close()
     await rm(dir, { recursive: true, force: true })
   })
-  return { dir, socketPath, eventStore, artifacts, artifactRoot, artifactFilesRoot, attachmentStore, get shutdownCalls() { return shutdownCalls }, client: new SheClient({ socketPath, token: 'test-token', timeoutMs: 1_000 }) }
+  return { dir, socketPath, eventStore, artifacts, artifactRoot, artifactFilesRoot, attachmentStore, scheduleListQueries, get shutdownCalls() { return shutdownCalls }, client: new SheClient({ socketPath, token: 'test-token', timeoutMs: 1_000 }) }
 }
 
 afterEach(async () => {
@@ -1207,9 +1209,20 @@ describe('control-plane gateway.v1 server', () => {
     await iterator.return?.()
   })
   it('serves schedule management and run history through the client', async () => {
-    const { client } = await harness()
-    const schedules = await client.schedules()
+    const { client, scheduleListQueries } = await harness()
+    const schedules = await client.schedules({
+      topicId: 'topic-1',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+    })
     expect(schedules).toMatchObject([{ id: 'schedule-1', title: 'Daily' }])
+    expect(scheduleListQueries.at(-1)).toEqual({
+      topicId: 'topic-1',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      limit: 100,
+      offset: 0,
+    })
     const detail = await client.schedule('schedule-1')
     expect(detail.runs).toMatchObject([{ id: 'run-1', taskId: 'task-1', status: 'dispatched' }])
     const created = await client.createSchedule({

@@ -307,9 +307,18 @@ export class SheClient {
     return unwrapResult<GatewayAttachmentUploadResult>(parsed, 'attachment upload failed').attachment
   }
 
-  /** List TaskProposals for a topic. */
-  async proposals(query: { readonly topicId: string; readonly query?: string; readonly statuses?: readonly string[] }, signal?: AbortSignal): Promise<readonly ProposalListItemView[]> {
-    const search = new URLSearchParams({ topicId: query.topicId })
+  /** List TaskProposals by optional Topic label and/or Workspace/Team hard scope. */
+  async proposals(query: {
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly query?: string
+    readonly statuses?: readonly string[]
+  } = {}, signal?: AbortSignal): Promise<readonly ProposalListItemView[]> {
+    const search = new URLSearchParams()
+    if (query.topicId !== undefined && query.topicId.trim() !== '') search.set('topicId', query.topicId)
+    if (query.workspaceId !== undefined && query.workspaceId.trim() !== '') search.set('workspaceId', query.workspaceId)
+    if (query.teamGroupId !== undefined && query.teamGroupId.trim() !== '') search.set('teamGroupId', query.teamGroupId)
     if (query.query !== undefined && query.query.trim() !== '') search.set('query', query.query)
     for (const status of query.statuses ?? []) search.append('status', status)
     const response = await this.requestJson<unknown>('GET', `/v1/proposals?${search.toString()}`, undefined, signal)
@@ -354,12 +363,17 @@ export class SheClient {
   }
 
   async workTaskResults(query: {
-    readonly topicId: string
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
     readonly query?: string
     readonly statuses?: readonly WorkTaskStatusView[]
     readonly includeChildTasks?: boolean
-  }, signal?: AbortSignal): Promise<readonly WorkTaskResultItemView[]> {
-    const search = new URLSearchParams({ topicId: query.topicId })
+  } = {}, signal?: AbortSignal): Promise<readonly WorkTaskResultItemView[]> {
+    const search = new URLSearchParams()
+    if (query.topicId !== undefined && query.topicId.trim() !== '') search.set('topicId', query.topicId)
+    if (query.workspaceId !== undefined && query.workspaceId.trim() !== '') search.set('workspaceId', query.workspaceId)
+    if (query.teamGroupId !== undefined && query.teamGroupId.trim() !== '') search.set('teamGroupId', query.teamGroupId)
     if (query.query !== undefined && query.query.trim() !== '') search.set('query', query.query)
     for (const status of query.statuses ?? []) search.append('status', status)
     if (query.includeChildTasks === true) search.set('includeChildTasks', '1')
@@ -458,6 +472,9 @@ export class SheClient {
   async taskExecutionGrants(query: TaskExecutionGrantListQuery = {}, signal?: AbortSignal): Promise<readonly TaskExecutionGrantView[]> {
     const search = new URLSearchParams()
     if (query.topicId !== undefined && query.topicId.trim() !== '') search.set('topicId', query.topicId)
+    if (query.workspaceId !== undefined && query.workspaceId.trim() !== '') search.set('workspaceId', query.workspaceId)
+    if (query.teamGroupId !== undefined && query.teamGroupId.trim() !== '') search.set('teamGroupId', query.teamGroupId)
+    if (query.rootTaskId !== undefined && query.rootTaskId.trim() !== '') search.set('rootTaskId', query.rootTaskId)
     if (query.granteeAgentId !== undefined && query.granteeAgentId.trim() !== '') search.set('granteeAgentId', query.granteeAgentId)
     if (query.includeRevoked === true) search.set('includeRevoked', '1')
     const suffix = search.size === 0 ? '' : `?${search.toString()}`
@@ -806,9 +823,18 @@ export class SheClient {
     return unwrapResult<{ readonly replied: true }>(response, 'session interaction reply failed')
   }
 
-  async schedules(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {
+  async schedules(query: {
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly status?: string
+    readonly limit?: number
+    readonly offset?: number
+  } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {
     const params = new URLSearchParams()
     if (query.topicId !== undefined) params.set('topicId', query.topicId)
+    if (query.workspaceId !== undefined) params.set('workspaceId', query.workspaceId)
+    if (query.teamGroupId !== undefined) params.set('teamGroupId', query.teamGroupId)
     if (query.status !== undefined) params.set('status', query.status)
     if (query.limit !== undefined) params.set('limit', String(query.limit))
     if (query.offset !== undefined) params.set('offset', String(query.offset))

@@ -639,9 +639,12 @@ export type ScheduleTrigger = ScheduleOnceTrigger | ScheduleIntervalTrigger | Sc
 /** A durable schedule that dispatches standard SHE tasks. */
 export interface Schedule {
   readonly id: ScheduleId
-  /** Legacy Topic label; Schedule execution scope moves to Workspace/Agent/Team. */
+  /** Legacy Topic label snapshot; filtering/display only. */
   readonly topicId: TopicId
+  /** Hard project/file scope. Legacy rows are backfilled from topicId. */
   readonly workspaceId?: WorkspaceId
+  /** Optional TeamGroup collaboration scope. */
+  readonly teamGroupId?: AgentGroupId
   readonly title: string
   /** Full prompt retained because it must be replayed on every scheduled run. */
   readonly request: string

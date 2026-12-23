@@ -70,8 +70,15 @@ export interface WorkTaskMaterialization {
 /** A structured task design that can be discussed, revised and approved. */
 export interface TaskProposal {
   readonly proposalId: string
+  /** Legacy Topic label snapshot; filtering/display only. */
   readonly topicId: string
+  /** Hard project/file scope. Legacy rows are backfilled from topicId. */
   readonly workspaceId?: string
+  /** Optional TeamGroup collaboration scope. */
+  readonly teamGroupId?: string
+  /** Optional TaskTree scope for proposals raised inside a delegated task tree. */
+  readonly parentTaskId?: string
+  readonly rootTaskId?: string
   readonly title: string
 
   readonly motivation: string
@@ -121,8 +128,11 @@ export type ProposalTaskRole = 'implements' | 'contributes' | 'supports' | 'trac
 export interface TaskExecutionGrant {
   readonly grantId: string
   readonly granteeAgentId: string
+  /** Legacy Topic label; never used as the hard scope when workspace/team/tree is set. */
   readonly topicId: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
+  readonly rootTaskId?: string
   readonly allowedRisk: 'low' | 'medium'
   /** Mirrors ProposalBudget.maxCost. */
   readonly maxBudget?: number
@@ -161,6 +171,7 @@ export interface WorkTask {
   readonly taskId: string
   readonly topicId: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
   readonly title: string
   readonly status: WorkTaskStatus
   readonly parentTaskId?: string

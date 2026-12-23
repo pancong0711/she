@@ -18,6 +18,7 @@ interface ScheduleRow {
   id: string
   topic_id: string
   workspace_id: string | null
+  team_group_id: string | null
   title: string
   request_text: string
   status: string
@@ -81,6 +82,7 @@ function scheduleOf(row: ScheduleRow): Schedule {
     id: row.id,
     topicId: row.topic_id,
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
+    ...(row.team_group_id === null ? {} : { teamGroupId: row.team_group_id }),
     title: row.title,
     request: row.request_text,
     status: row.status as Schedule['status'],
@@ -156,11 +158,13 @@ export class SqliteScheduleRepository implements ScheduleRepository {
   
     })}
 
-  async listPage(query: { readonly topicId?: string; readonly status?: Schedule['status']; readonly limit: number; readonly offset: number }): Promise<readonly Schedule[]> {
+  async listPage(query: { readonly topicId?: string; readonly workspaceId?: string; readonly teamGroupId?: string; readonly status?: Schedule['status']; readonly limit: number; readonly offset: number }): Promise<readonly Schedule[]> {
     return await this.executor.read(async () => {
     const clauses: string[] = []
     const params: SqlValue[] = []
     if (query.topicId !== undefined) { clauses.push('topic_id = ?'); params.push(query.topicId) }
+    if (query.workspaceId !== undefined) { clauses.push('workspace_id = ?'); params.push(query.workspaceId) }
+    if (query.teamGroupId !== undefined) { clauses.push('team_group_id = ?'); params.push(query.teamGroupId) }
     if (query.status !== undefined) { clauses.push('status = ?'); params.push(query.status) }
     const where = clauses.length === 0 ? '' : `WHERE ${clauses.join(' AND ')}`
     const rows = this.db.prepare(
@@ -184,13 +188,15 @@ export class SqliteScheduleRepository implements ScheduleRepository {
     const trigger = schedule.trigger
     this.db.prepare(`
       INSERT INTO schedules (
-        id, topic_id, workspace_id, title, request_text, status, trigger_kind, cron_expression,
+        id, topic_id, workspace_id, team_group_id, title, request_text, status, trigger_kind, cron_expression,
         timezone, interval_ms, run_at, start_at, missed_run_policy, agent_id,
         agent_session_id, session_mode, priority, risk, next_run_at, last_run_at,
         last_task_id, last_error, created_at, updated_at, completed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
+        topic_id = excluded.topic_id,
         workspace_id = excluded.workspace_id,
+        team_group_id = excluded.team_group_id,
         title = excluded.title,
         request_text = excluded.request_text,
         status = excluded.status,
@@ -216,6 +222,7 @@ export class SqliteScheduleRepository implements ScheduleRepository {
       schedule.id,
       schedule.topicId,
       schedule.workspaceId ?? null,
+      schedule.teamGroupId ?? null,
       schedule.title,
       schedule.request,
       schedule.status,

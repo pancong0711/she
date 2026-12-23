@@ -60,7 +60,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(32)
+    expect(first.schemaVersion()).toBe(33)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -76,7 +76,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(32)
+    expect(second.schemaVersion()).toBe(33)
     second.close()
   })
 
@@ -230,7 +230,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(32)
+    expect(store.schemaVersion()).toBe(33)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -540,6 +540,8 @@ describe('SQLite store', () => {
     await first.schedules.save({
       id: 'schedule-1',
       topicId: 'topic-1',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
       title: 'Daily report',
       request: 'write report',
       status: 'active',
@@ -594,9 +596,17 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(path)
     expect(await reopened.schedules.get('schedule-1')).toMatchObject({
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
       title: 'Daily report',
       trigger: { type: 'cron', expression: '0 9 * * *', timezone: 'Asia/Shanghai' },
     })
+    expect(await reopened.schedules.listPage({
+      workspaceId: 'workspace-1', teamGroupId: 'team-1', limit: 10, offset: 0,
+    })).toMatchObject([{ id: 'schedule-1' }])
+    expect(await reopened.schedules.listPage({
+      workspaceId: 'workspace-1', teamGroupId: 'team-other', limit: 10, offset: 0,
+    })).toEqual([])
     expect(await reopened.scheduleRuns.findByOccurrence('schedule-1', now + 60_000)).toMatchObject({
       id: 'run-1', status: 'dispatched', taskId: 'task-1',
     })
@@ -1065,6 +1075,7 @@ describe('SQLite store', () => {
     })
     await store.schedules.save({
       id: 'schedule-workspace', topicId: 'topic-workspace', workspaceId: 'workspace-explicit',
+      teamGroupId: 'team-1',
       title: 'Workspace schedule', request: 'work', status: 'active',
       trigger: { type: 'interval', everyMs: 60_000 }, missedRunPolicy: 'run_once',
       sessionMode: 'new', priority: 'background', risk: 'workspace-write',
@@ -1078,6 +1089,7 @@ describe('SQLite store', () => {
     })
     const proposal: TaskProposal = {
       proposalId: 'proposal-workspace', topicId: 'topic-workspace', workspaceId: 'workspace-explicit',
+      teamGroupId: 'team-1', parentTaskId: 'parent-1', rootTaskId: 'root-1',
       title: 'Workspace proposal', motivation: 'm', goal: 'g', scope: 's',
       acceptanceCriteria: [], expectedOutputs: [], plan: [], risk: 'low', origin: 'user',
       sourceTurnIds: [], planVersion: 1, planDigest: 'sha256:workspace', status: 'draft',
@@ -1086,12 +1098,14 @@ describe('SQLite store', () => {
     await store.proposals.save(proposal)
     await store.workTasks.save({
       taskId: 'worktask-workspace', topicId: 'topic-workspace', workspaceId: 'workspace-explicit',
+      teamGroupId: 'team-1', parentTaskId: 'parent-1', rootTaskId: 'root-1',
       title: 'Workspace work task', status: 'approved', createdFromTurnIds: [],
       approvedPlanVersion: 1, createdAt: now, updatedAt: now,
     })
     await store.taskExecutionGrants.save({
       grantId: 'grant-workspace', granteeAgentId: 'agent-1', topicId: 'topic-workspace',
-      workspaceId: 'workspace-explicit', allowedRisk: 'low', expiresAt: now + 60_000,
+      workspaceId: 'workspace-explicit', teamGroupId: 'team-1', rootTaskId: 'root-1',
+      allowedRisk: 'low', expiresAt: now + 60_000,
       createdBy: 'owner', createdAt: now,
     })
     store.close()
@@ -1101,11 +1115,22 @@ describe('SQLite store', () => {
     expect(await reopened.tasks.get(submitted.task.id)).toMatchObject({ workspaceId: 'workspace-explicit' })
     expect(await reopened.tasks.listByWorkspace?.('workspace-explicit')).toMatchObject([{ id: submitted.task.id }])
     expect(await reopened.agentSessions.listByWorkspace?.('workspace-explicit')).toMatchObject([{ id: 'session-workspace' }])
-    expect(await reopened.schedules.get('schedule-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
+    expect(await reopened.schedules.get('schedule-workspace')).toMatchObject({
+      workspaceId: 'workspace-explicit', teamGroupId: 'team-1',
+    })
+    expect(await reopened.schedules.listPage({
+      workspaceId: 'workspace-explicit', teamGroupId: 'team-1', limit: 10, offset: 0,
+    })).toMatchObject([{ id: 'schedule-workspace' }])
     expect(await reopened.conversationRoutes.get('connector-1', 'chat-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
-    expect(await reopened.proposals.get('proposal-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
-    expect(await reopened.workTasks.get('worktask-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
-    expect(await reopened.taskExecutionGrants.get('grant-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
+    expect(await reopened.proposals.get('proposal-workspace')).toMatchObject({
+      workspaceId: 'workspace-explicit', teamGroupId: 'team-1', parentTaskId: 'parent-1', rootTaskId: 'root-1',
+    })
+    expect(await reopened.workTasks.get('worktask-workspace')).toMatchObject({
+      workspaceId: 'workspace-explicit', teamGroupId: 'team-1', parentTaskId: 'parent-1', rootTaskId: 'root-1',
+    })
+    expect(await reopened.taskExecutionGrants.get('grant-workspace')).toMatchObject({
+      workspaceId: 'workspace-explicit', teamGroupId: 'team-1', rootTaskId: 'root-1',
+    })
     expect(reopened.integrityReport()).toMatchObject({ ok: true, issues: [] })
     reopened.close()
   })
@@ -1224,7 +1249,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(32)
+    expect(reopened.schemaVersion()).toBe(33)
     reopened.close()
   })
 
@@ -1244,7 +1269,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(32)
+    expect(store.schemaVersion()).toBe(33)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -1282,7 +1307,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(32)
+    expect(store.schemaVersion()).toBe(33)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1338,7 +1363,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(32)
+    expect(store.schemaVersion()).toBe(33)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

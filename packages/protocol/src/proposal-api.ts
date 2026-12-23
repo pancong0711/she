@@ -16,8 +16,12 @@ import type {
 } from './work.js'
 
 export interface CreateTaskProposalRequest {
-  readonly topicId: string
+  /** Optional Topic label. Omit when creating by Workspace/Team/TaskTree scope. */
+  readonly topicId?: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
+  readonly parentTaskId?: string
+  readonly rootTaskId?: string
   readonly title: string
   readonly motivation: string
   readonly goal: string

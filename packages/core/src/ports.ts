@@ -283,7 +283,10 @@ export interface CommunicationRepository {
 }
 
 export interface ScheduleListQuery {
+  /** Legacy Topic label filter; never a hard scope. */
   readonly topicId?: TopicId
+  readonly workspaceId?: WorkspaceId
+  readonly teamGroupId?: AgentGroupId
   readonly status?: Schedule['status']
   readonly limit: number
   readonly offset: number

@@ -1086,5 +1086,16 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON agent_session_preferences(session_id);
     `,
   },
+  {
+    version: 33,
+    name: 'schedule team group scope',
+    sql: `
+      ALTER TABLE schedules ADD COLUMN team_group_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_schedules_workspace_updated
+        ON schedules(workspace_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_schedules_team_updated
+        ON schedules(team_group_id, updated_at);
+    `,
+  },
 
 ]

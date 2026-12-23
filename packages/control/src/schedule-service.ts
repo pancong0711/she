@@ -13,6 +13,7 @@ import type {
   TaskRepository,
   TopicRepository,
   UnitOfWork,
+  WorkspaceRepository,
 } from '@she/core'
 import type {
   CreateScheduleRequest,
@@ -39,7 +40,10 @@ export class ScheduleServiceError extends Error {
 }
 
 export interface ScheduleTaskDispatcher {
-  submit(input: SubmitTaskRequest): Promise<SubmitTaskResponse>
+  submit(
+    input: SubmitTaskRequest,
+    internal?: { readonly teamGroupId?: string },
+  ): Promise<SubmitTaskResponse>
 }
 
 export interface ScheduleServiceDeps {
@@ -56,6 +60,12 @@ export interface ScheduleServiceDeps {
   readonly unitOfWork?: UnitOfWork
   /** Optional dual-write resolver for additive Schedule.workspaceId. */
   readonly workspaceIdForTopic?: (topic: import('@she/core').Topic) => Promise<string | undefined> | string | undefined
+  /** Optional hard-scope validation; absent in minimal unit harnesses. */
+  readonly workspaces?: Pick<WorkspaceRepository, 'get'>
+  /** Optional TeamGroup validation; absent in minimal unit harnesses. */
+  readonly groups?: { get(id: string): Promise<{ readonly id: string } | undefined> }
+  /** Resolve the hidden unfiled Topic while topic_id remains NOT NULL. */
+  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 export interface TickScheduleResult {
@@ -149,11 +159,23 @@ export class ScheduleService {
     return this.deps.unitOfWork === undefined ? await fn() : await this.deps.unitOfWork.run(fn)
   }
 
-  async list(filter: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}): Promise<readonly ScheduleView[]> {
+  async list(filter: {
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly status?: string
+    readonly limit?: number
+    readonly offset?: number
+  } = {}): Promise<readonly ScheduleView[]> {
     const limit = filter.limit ?? 100
     const offset = filter.offset ?? 0
+    const topicId = filter.topicId?.trim()
+    const workspaceId = filter.workspaceId?.trim()
+    const teamGroupId = filter.teamGroupId?.trim()
     const schedules = await this.deps.schedules.listPage({
-      ...(filter.topicId === undefined ? {} : { topicId: filter.topicId }),
+      ...(topicId === undefined || topicId === '' ? {} : { topicId }),
+      ...(workspaceId === undefined || workspaceId === '' ? {} : { workspaceId }),
+      ...(teamGroupId === undefined || teamGroupId === '' ? {} : { teamGroupId }),
       ...(filter.status === undefined ? {} : { status: filter.status as Schedule['status'] }),
       limit,
       offset,
@@ -180,12 +202,30 @@ export class ScheduleService {
 
   async create(input: CreateScheduleRequest): Promise<ScheduleDetailView> {
     return await this.atomic(async () => {
-    const topicId = input.topicId.trim()
-    if (topicId === '') throw new ScheduleServiceError('invalid_request', 'topicId must not be empty')
-    const topic = await this.deps.topics.get(topicId)
-    if (topic === undefined) throw new ScheduleServiceError('not_found', `topic not found: ${topicId}`)
-    if (topic.status !== 'active') {
-      throw new ScheduleServiceError('conflict', `topic ${topic.id} is ${topic.status}; schedules require an active topic`)
+    const explicitTopicId = input.topicId?.trim() || undefined
+    const requestedWorkspaceId = input.workspaceId?.trim() || undefined
+    const teamGroupId = input.teamGroupId?.trim() || undefined
+    let topic = explicitTopicId === undefined ? undefined : await this.deps.topics.get(explicitTopicId)
+    if (explicitTopicId !== undefined && topic === undefined) {
+      throw new ScheduleServiceError('not_found', `topic not found: ${explicitTopicId}`)
+    }
+    // Topic is a label only: archived/paused Topics may still be attached and
+    // schedules are never paused or rejected because of Topic status.
+    const topicId = explicitTopicId
+      ?? await this.deps.ensureUnfiledTopicId?.()
+    if (topicId === undefined || topicId === '') {
+      throw new ScheduleServiceError('invalid_request', 'schedule requires a workspace/team target or an unfiled Topic placeholder')
+    }
+    if (topic === undefined) topic = await this.deps.topics.get(topicId)
+    if (requestedWorkspaceId !== undefined && this.deps.workspaces !== undefined) {
+      if (await this.deps.workspaces.get(requestedWorkspaceId) === undefined) {
+        throw new ScheduleServiceError('not_found', `workspace not found: ${requestedWorkspaceId}`)
+      }
+    }
+    if (teamGroupId !== undefined && this.deps.groups !== undefined) {
+      if (await this.deps.groups.get(teamGroupId) === undefined) {
+        throw new ScheduleServiceError('not_found', `team group not found: ${teamGroupId}`)
+      }
     }
     const request = validateRequestValue(input.request)
     const now = this.deps.clock.now()
@@ -197,8 +237,8 @@ export class ScheduleService {
       throw error
     }
     const target = validateTarget(input)
-    const requestedWorkspaceId = input.workspaceId?.trim() || undefined
-    const workspaceId = requestedWorkspaceId ?? await this.deps.workspaceIdForTopic?.(topic)
+    const workspaceId = requestedWorkspaceId
+      ?? (topic === undefined ? undefined : await this.deps.workspaceIdForTopic?.(topic))
     const scheduleId = this.deps.ids.next('schedule')
     const nextRunAt = nextScheduleRunAt(trigger, now - 1, now)
     if (nextRunAt === null) throw new ScheduleServiceError('invalid_request', 'schedule has no future occurrence')
@@ -206,6 +246,7 @@ export class ScheduleService {
       id: scheduleId,
       topicId,
       ...(workspaceId === undefined ? {} : { workspaceId }),
+      ...(teamGroupId === undefined ? {} : { teamGroupId }),
       title: validateTitle(input.title || excerpt(request)),
       request,
       status: 'active',
@@ -233,6 +274,7 @@ export class ScheduleService {
         scheduleId: schedule.id,
         topicId: schedule.topicId,
         ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
+        ...(schedule.teamGroupId === undefined ? {} : { teamGroupId: schedule.teamGroupId }),
         triggerKind: schedule.trigger.type,
         nextRunAt: schedule.nextRunAt,
       },
@@ -247,6 +289,52 @@ export class ScheduleService {
     if (current === undefined) throw new ScheduleServiceError('not_found', `schedule not found: ${scheduleId}`)
     const now = this.deps.clock.now()
     const changedFields: string[] = []
+    let topicId = current.topicId
+    if (input.topicId !== undefined) {
+      if (input.topicId === null) {
+        const unfiled = await this.deps.ensureUnfiledTopicId?.()
+        if (unfiled === undefined || unfiled === '') {
+          throw new ScheduleServiceError('invalid_request', 'cannot clear topicId until the unfiled Topic is available')
+        }
+        topicId = unfiled
+      } else {
+        const nextTopicId = input.topicId.trim()
+        if (nextTopicId === '') throw new ScheduleServiceError('invalid_request', 'topicId must not be empty')
+        if (await this.deps.topics.get(nextTopicId) === undefined) {
+          throw new ScheduleServiceError('not_found', `topic not found: ${nextTopicId}`)
+        }
+        topicId = nextTopicId
+      }
+      if (topicId !== current.topicId) changedFields.push('topicId')
+    }
+    let workspaceId = current.workspaceId
+    if (input.workspaceId !== undefined) {
+      if (input.workspaceId === null) {
+        workspaceId = undefined
+      } else {
+        const nextWorkspaceId = input.workspaceId.trim()
+        if (nextWorkspaceId === '') throw new ScheduleServiceError('invalid_request', 'workspaceId must not be empty')
+        if (this.deps.workspaces !== undefined && await this.deps.workspaces.get(nextWorkspaceId) === undefined) {
+          throw new ScheduleServiceError('not_found', `workspace not found: ${nextWorkspaceId}`)
+        }
+        workspaceId = nextWorkspaceId
+      }
+      if (workspaceId !== current.workspaceId) changedFields.push('workspaceId')
+    }
+    let teamGroupId = current.teamGroupId
+    if (input.teamGroupId !== undefined) {
+      if (input.teamGroupId === null) {
+        teamGroupId = undefined
+      } else {
+        const nextTeamGroupId = input.teamGroupId.trim()
+        if (nextTeamGroupId === '') throw new ScheduleServiceError('invalid_request', 'teamGroupId must not be empty')
+        if (this.deps.groups !== undefined && await this.deps.groups.get(nextTeamGroupId) === undefined) {
+          throw new ScheduleServiceError('not_found', `team group not found: ${nextTeamGroupId}`)
+        }
+        teamGroupId = nextTeamGroupId
+      }
+      if (teamGroupId !== current.teamGroupId) changedFields.push('teamGroupId')
+    }
     let trigger = current.trigger
     if (input.trigger !== undefined) {
       trigger = triggerOf(input.trigger)
@@ -288,8 +376,12 @@ export class ScheduleService {
     const nextRunAt = shouldRecompute
       ? nextScheduleRunAt(trigger, now - 1, now)
       : current.nextRunAt
+    const { workspaceId: _previousWorkspaceId, teamGroupId: _previousTeamGroupId, ...currentBase } = current
     const updated: Schedule = {
-      ...current,
+      ...currentBase,
+      topicId,
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+      ...(teamGroupId === undefined ? {} : { teamGroupId }),
       title,
       request,
       trigger,
@@ -311,6 +403,8 @@ export class ScheduleService {
       payload: {
         scheduleId: updated.id,
         topicId: updated.topicId,
+        ...(updated.workspaceId === undefined ? {} : { workspaceId: updated.workspaceId }),
+        ...(updated.teamGroupId === undefined ? {} : { teamGroupId: updated.teamGroupId }),
         status: updated.status,
         changedFields,
       },
@@ -327,7 +421,7 @@ export class ScheduleService {
     if (schedule.status === 'paused') return await this.requireDetail(scheduleId)
     const now = this.deps.clock.now()
     await this.deps.schedules.save({ ...schedule, status: 'paused', updatedAt: now })
-    await this.eventsUpdated(schedule.id, schedule.topicId, 'paused', ['status'], now)
+    await this.eventsUpdated(schedule, 'paused', ['status'], now)
     return await this.requireDetail(scheduleId)
   
     })}
@@ -343,7 +437,7 @@ export class ScheduleService {
       : nextScheduleRunAt(schedule.trigger, now - 1, now)
     if (nextRunAt === null) throw new ScheduleServiceError('conflict', 'schedule has no future occurrence')
     await this.deps.schedules.save({ ...schedule, status: 'active', nextRunAt, updatedAt: now })
-    await this.eventsUpdated(schedule.id, schedule.topicId, 'active', ['status'], now)
+    await this.eventsUpdated(schedule, 'active', ['status'], now)
     return await this.requireDetail(scheduleId)
   
     })}
@@ -353,11 +447,6 @@ export class ScheduleService {
     const schedule = await this.deps.schedules.get(scheduleId)
     if (schedule === undefined) throw new ScheduleServiceError('not_found', `schedule not found: ${scheduleId}`)
     if (schedule.status === 'completed') throw new ScheduleServiceError('conflict', 'completed schedules cannot be run manually')
-    const topic = await this.deps.topics.get(schedule.topicId)
-    if (topic === undefined) throw new ScheduleServiceError('not_found', `topic not found: ${schedule.topicId}`)
-    if (topic.status !== 'active') {
-      throw new ScheduleServiceError('conflict', `topic ${topic.id} is ${topic.status}; resume the topic before running the schedule`)
-    }
     const now = this.deps.clock.now()
     let scheduledFor = now
     let claimed = await this.claimManualRun(schedule, scheduledFor, now)
@@ -379,21 +468,8 @@ export class ScheduleService {
     let failed = 0
     let paused = 0
     for (const schedule of due) {
-      const topic = await this.deps.topics.get(schedule.topicId)
-      if (topic === undefined || topic.status !== 'active') {
-        const reason = topic === undefined
-          ? `topic not found: ${schedule.topicId}`
-          : `topic is ${topic.status}`
-        await this.deps.schedules.save({
-          ...schedule,
-          status: 'paused',
-          lastError: reason,
-          updatedAt: now,
-        })
-        await this.eventsUpdated(schedule.id, schedule.topicId, 'paused', ['status'], now)
-        paused += 1
-        continue
-      }
+      // Topic pause/archive is a soft label operation and never gates due
+      // schedule dispatch. Explicit pause/resume remains the only pause path.
       const scheduledFor = schedule.nextRunAt
       if (scheduledFor === null) continue
       const recurring = schedule.trigger.type !== 'once'
@@ -439,12 +515,13 @@ export class ScheduleService {
       const submitted = await this.deps.dispatcher.submit({
         request: schedule.request,
         topicId: schedule.topicId,
+        ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
         ...(schedule.agentId === undefined ? {} : { agentId: schedule.agentId }),
         ...(schedule.agentSessionId === undefined ? {} : { agentSessionId: schedule.agentSessionId }),
         sessionMode: schedule.sessionMode,
         idempotencyKey,
         scheduleId: schedule.id,
-      })
+      }, schedule.teamGroupId === undefined ? {} : { teamGroupId: schedule.teamGroupId })
       const dispatchedRun: ScheduleRun = {
         ...run,
         status: 'dispatched',
@@ -541,14 +618,26 @@ export class ScheduleService {
     })
   }
 
-  private async eventsUpdated(scheduleId: string, topicId: string, status: string, changedFields: readonly string[], now: number): Promise<void> {
+  private async eventsUpdated(
+    schedule: Pick<Schedule, 'id' | 'topicId' | 'workspaceId' | 'teamGroupId'>,
+    status: string,
+    changedFields: readonly string[],
+    now: number,
+  ): Promise<void> {
     await this.deps.events.append([{
       eventId: this.deps.ids.next('event'),
       aggregateType: 'schedule',
-      aggregateId: scheduleId,
+      aggregateId: schedule.id,
       type: 'schedule.updated',
       occurredAt: now,
-      payload: { scheduleId, topicId, status, changedFields },
+      payload: {
+        scheduleId: schedule.id,
+        topicId: schedule.topicId,
+        ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
+        ...(schedule.teamGroupId === undefined ? {} : { teamGroupId: schedule.teamGroupId }),
+        status,
+        changedFields,
+      },
     }])
   }
 
@@ -589,6 +678,7 @@ export class ScheduleService {
       id: schedule.id,
       topicId: schedule.topicId,
       ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
+      ...(schedule.teamGroupId === undefined ? {} : { teamGroupId: schedule.teamGroupId }),
       ...(topic === undefined ? {} : { topicTitle: topic.title }),
       title: schedule.title,
       request: schedule.request,

@@ -6,6 +6,7 @@ import {
   InMemoryScheduleRunRepository,
   InMemoryTaskRepository,
   InMemoryTopicRepository,
+  InMemoryWorkspaceRepository,
   ScheduleService,
   SequentialIdGenerator,
 } from '@she/control'
@@ -44,7 +45,12 @@ function response(taskId: string): SubmitTaskResponse {
   }
 }
 
-async function harness() {
+async function harness(overrides: {
+  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
+  readonly workspaces?: InMemoryWorkspaceRepository
+  readonly groups?: { get(id: string): Promise<{ readonly id: string } | undefined> }
+  readonly workspaceIdForTopic?: (topic: { readonly id: string }) => Promise<string | undefined> | string | undefined
+} = {}) {
   const clock = new FixedClock(1_700_000_000_000)
   const ids = new SequentialIdGenerator()
   const topics = new InMemoryTopicRepository()
@@ -54,6 +60,7 @@ async function harness() {
   const events = new InMemoryEventStore()
   await topics.save(topic(clock.now()))
   const submitted: SubmitTaskRequest[] = []
+  const internals: Array<{ readonly teamGroupId?: string } | undefined> = []
   const service = new ScheduleService({
     clock,
     ids,
@@ -63,14 +70,19 @@ async function harness() {
     tasks,
     events,
     dispatcher: {
-      async submit(input) {
+      async submit(input, internal) {
         submitted.push(input)
+        internals.push(internal)
         return response(`task-${submitted.length}`)
       },
     },
     missedGraceMs: 60_000,
+    ...(overrides.ensureUnfiledTopicId === undefined ? {} : { ensureUnfiledTopicId: overrides.ensureUnfiledTopicId }),
+    ...(overrides.workspaces === undefined ? {} : { workspaces: overrides.workspaces }),
+    ...(overrides.groups === undefined ? {} : { groups: overrides.groups }),
+    ...(overrides.workspaceIdForTopic === undefined ? {} : { workspaceIdForTopic: overrides.workspaceIdForTopic }),
   })
-  return { clock, topics, schedules, runs, tasks, events, submitted, service }
+  return { clock, topics, schedules, runs, tasks, events, submitted, internals, service }
 }
 
 describe('ScheduleService', () => {
@@ -211,23 +223,102 @@ describe('ScheduleService', () => {
     expect(updated?.lastError).toContain('agent unavailable')
     expect(updated?.nextRunAt).toBeGreaterThan(clock.now())
   })
-  it('auto-pauses due schedules when their topic is no longer active', async () => {
+  it('keeps running and does not pause schedules when their Topic label is archived', async () => {
     const { clock, service, topics, schedules, submitted } = await harness()
     const detail = await service.create({
       topicId: 'topic-1',
-      title: 'Paused topic',
-      request: 'should not run',
+      title: 'Archived label',
+      request: 'still runs',
       trigger: { type: 'interval', everyMs: 60_000 },
     })
     const currentTopic = await topics.get('topic-1')
-    await topics.save({ ...currentTopic!, status: 'paused' })
+    await topics.save({ ...currentTopic!, status: 'archived' })
     clock.advance(detail.schedule.nextRunAt! - clock.now())
     const result = await service.tickDue()
-    expect(result.paused).toBe(1)
-    expect(result.dispatched).toBe(0)
-    expect(submitted).toHaveLength(0)
-    expect((await schedules.get(detail.schedule.id))?.status).toBe('paused')
-    await expect(service.runNow(detail.schedule.id)).rejects.toMatchObject({ code: 'conflict' })
+    expect(result).toMatchObject({ paused: 0, dispatched: 1, failed: 0 })
+    expect(submitted).toHaveLength(1)
+    expect((await schedules.get(detail.schedule.id))?.status).toBe('active')
+    const manual = await service.runNow(detail.schedule.id)
+    expect(manual.runs[0]).toMatchObject({ cause: 'manual', status: 'dispatched' })
+    expect(submitted).toHaveLength(2)
+  })
+
+  it('creates a schedule without a Topic and binds Workspace + Team scope', async () => {
+    const now = 1_700_000_000_000
+    const workspaces = new InMemoryWorkspaceRepository()
+    await workspaces.save({
+      id: 'workspace-1', name: 'Project', ownerPrincipalId: 'local-owner',
+      status: 'active', createdAt: now, updatedAt: now,
+    })
+    const unfiled: Topic = {
+      id: 'topic-system-unfiled', conversationKey: '__unfiled__', displayNo: null,
+      title: '未归类', workspaceKey: 'default', status: 'active', activeTaskId: null,
+      concurrencyPolicy: 'per-session', createdAt: now, updatedAt: now, lastActiveAt: now,
+    }
+    const { service, topics, submitted, internals, schedules } = await harness({
+      workspaces,
+      groups: { get: async id => id === 'team-1' ? { id } : undefined },
+      ensureUnfiledTopicId: () => unfiled.id,
+      workspaceIdForTopic: topic => topic.id === unfiled.id ? 'workspace-unfiled' : 'workspace-1',
+    })
+    await topics.save(unfiled)
+    const detail = await service.create({
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      title: 'Workspace scoped',
+      request: 'run scoped work',
+      trigger: { type: 'interval', everyMs: 60_000 },
+      agentId: 'agent-1',
+    })
+    expect(detail.schedule).toMatchObject({
+      topicId: 'topic-system-unfiled',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+    })
+    expect(await service.list({ workspaceId: 'workspace-1' })).toHaveLength(1)
+    expect(await service.list({ teamGroupId: 'team-1' })).toHaveLength(1)
+    expect(await service.list({ topicId: 'topic-1' })).toHaveLength(0)
+    const dueAt = detail.schedule.nextRunAt!
+    const clock = (service as unknown as { deps: { clock: FixedClock } }).deps.clock
+    clock.advance(dueAt - clock.now())
+    await service.tickDue()
+    expect(submitted[0]).toMatchObject({
+      topicId: 'topic-system-unfiled',
+      workspaceId: 'workspace-1',
+    })
+    expect(internals[0]).toEqual({ teamGroupId: 'team-1' })
+    expect((await schedules.get(detail.schedule.id))?.workspaceId).toBe('workspace-1')
+  })
+
+  it('allows attaching an archived Topic label on create and clears/updates scope for tags', async () => {
+    const { clock, service, topics, schedules } = await harness({
+      ensureUnfiledTopicId: () => 'topic-system-unfiled',
+    })
+    await topics.save({
+      ...topic(clock.now()),
+      id: 'topic-system-unfiled',
+      conversationKey: '__unfiled__',
+      displayNo: null,
+      title: '未归类',
+    })
+    const secondTopic = { ...topic(clock.now()), id: 'topic-2', title: 'Other', status: 'archived' as const }
+    await topics.save(secondTopic)
+    const detail = await service.create({
+      topicId: 'topic-2',
+      title: 'Archived label create',
+      request: 'can still schedule',
+      trigger: { type: 'interval', everyMs: 60_000 },
+    })
+    expect(detail.schedule.topicId).toBe('topic-2')
+    const updated = await service.update(detail.schedule.id, {
+      topicId: null,
+      workspaceId: null,
+      teamGroupId: null,
+    })
+    expect(updated.schedule.topicId).toBe('topic-system-unfiled')
+    expect(updated.schedule.workspaceId).toBeUndefined()
+    expect(updated.schedule.teamGroupId).toBeUndefined()
+    expect((await schedules.get(detail.schedule.id))?.updatedAt).toBe(clock.now())
   })
 
 })

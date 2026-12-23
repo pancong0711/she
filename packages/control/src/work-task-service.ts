@@ -111,9 +111,42 @@ export class WorkTaskService {
     return next
   }
 
+  /** Check hard scope compatibility; Topic is only a legacy fallback when no Workspace exists. */
+  private compatibleTask(existing: WorkTask, proposal: TaskProposal): WorkTask {
+    const check = (
+      field: 'workspaceId' | 'teamGroupId' | 'parentTaskId' | 'rootTaskId',
+      label: string,
+    ): void => {
+      const left = existing[field]
+      const right = proposal[field]
+      if (left !== undefined && right !== undefined && left !== right) {
+        throw new WorkTaskServiceError('conflict', `WorkTask ${existing.taskId} belongs to another ${label}`)
+      }
+    }
+    check('workspaceId', 'workspace')
+    check('teamGroupId', 'team')
+    check('parentTaskId', 'task tree')
+    check('rootTaskId', 'task tree')
+    if (existing.workspaceId === undefined && proposal.workspaceId === undefined
+      && existing.topicId !== proposal.topicId) {
+      // Legacy rows without workspaceId preserve the old Topic compatibility
+      // check until backfill; new rows are never scoped by Topic.
+      throw new WorkTaskServiceError('conflict', `WorkTask ${existing.taskId} belongs to another topic`)
+    }
+    return {
+      ...existing,
+      ...(existing.workspaceId === undefined && proposal.workspaceId !== undefined ? { workspaceId: proposal.workspaceId } : {}),
+      ...(existing.teamGroupId === undefined && proposal.teamGroupId !== undefined ? { teamGroupId: proposal.teamGroupId } : {}),
+      ...(existing.parentTaskId === undefined && proposal.parentTaskId !== undefined ? { parentTaskId: proposal.parentTaskId } : {}),
+      ...(existing.rootTaskId === undefined && proposal.rootTaskId !== undefined ? { rootTaskId: proposal.rootTaskId } : {}),
+    }
+  }
+
   /**
    * Idempotently creates WorkTasks and ProposalTaskLinks for an approved
-   * proposal. Existing tasks are reused only when they belong to the same topic.
+   * proposal. Existing tasks are reused when they share the same hard scope:
+   * Workspace, TeamGroup and TaskTree. Topic is never a hard reuse boundary
+   * for rows that carry a Workspace.
    */
   async materializeFromProposal(
     proposal: TaskProposal,
@@ -134,21 +167,23 @@ export class WorkTaskService {
     const links: ProposalTaskLink[] = []
     for (const taskId of taskIds) {
       const existing = await this.options.workTasks.get(taskId)
-      if (existing !== undefined && existing.topicId !== proposal.topicId) {
-        throw new WorkTaskServiceError('conflict', `WorkTask ${taskId} belongs to another topic`)
-      }
-      const task: WorkTask = existing ?? {
-        taskId,
-        topicId: proposal.topicId,
-        ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
-        title,
-        status: 'approved' as WorkTaskStatus,
-        ...(proposal.sourceSessionId === undefined ? {} : { createdFromSessionId: proposal.sourceSessionId }),
-        createdFromTurnIds: proposal.sourceTurnIds,
-        approvedPlanVersion: proposal.planVersion,
-        createdAt: now,
-        updatedAt: now,
-      }
+      const task: WorkTask = existing === undefined
+        ? {
+            taskId,
+            topicId: proposal.topicId,
+            ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
+            ...(proposal.teamGroupId === undefined ? {} : { teamGroupId: proposal.teamGroupId }),
+            ...(proposal.parentTaskId === undefined ? {} : { parentTaskId: proposal.parentTaskId }),
+            ...(proposal.rootTaskId === undefined ? {} : { rootTaskId: proposal.rootTaskId }),
+            title,
+            status: 'approved' as WorkTaskStatus,
+            ...(proposal.sourceSessionId === undefined ? {} : { createdFromSessionId: proposal.sourceSessionId }),
+            createdFromTurnIds: proposal.sourceTurnIds,
+            approvedPlanVersion: proposal.planVersion,
+            createdAt: now,
+            updatedAt: now,
+          }
+        : this.compatibleTask(existing, proposal)
       await this.options.workTasks.save(task)
       const existingLinks = await this.options.links.listByTask(taskId)
       const link = existingLinks.find(item => item.proposalId === proposal.proposalId && item.role === role)

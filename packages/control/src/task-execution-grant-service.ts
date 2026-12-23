@@ -27,12 +27,17 @@ export interface TaskExecutionGrantServiceOptions {
   readonly validateGrant?: (input: CreateTaskExecutionGrantInput) => Promise<void> | void
   /** Optional dual-write resolver for additive TaskExecutionGrant.workspaceId. */
   readonly resolveWorkspaceId?: (topicId: string) => Promise<string | undefined> | string | undefined
+  /** Resolve the reserved unfiled Topic while topic_id remains NOT NULL. */
+  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 export interface CreateTaskExecutionGrantInput {
   readonly granteeAgentId: string
-  readonly topicId: string
+  /** Optional legacy Topic label; omit when scoping by Workspace/Team/TaskTree. */
+  readonly topicId?: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
+  readonly rootTaskId?: string
   readonly allowedRisk: 'low' | 'medium'
   readonly maxBudget?: number
   readonly maxChildTasks?: number
@@ -43,6 +48,9 @@ export interface CreateTaskExecutionGrantInput {
 
 export interface ListTaskExecutionGrantsInput {
   readonly topicId?: string
+  readonly workspaceId?: string
+  readonly teamGroupId?: string
+  readonly rootTaskId?: string
   readonly granteeAgentId?: string
   readonly includeRevoked?: boolean
 }
@@ -91,9 +99,15 @@ export class TaskExecutionGrantService {
 
   async list(input: ListTaskExecutionGrantsInput = {}): Promise<readonly TaskExecutionGrant[]> {
     const topicId = input.topicId?.trim()
+    const workspaceId = input.workspaceId?.trim()
+    const teamGroupId = input.teamGroupId?.trim()
+    const rootTaskId = input.rootTaskId?.trim()
     const granteeAgentId = input.granteeAgentId?.trim()
     return (await this.options.grants.listAll())
       .filter(grant => topicId === undefined || topicId === '' || grant.topicId === topicId)
+      .filter(grant => workspaceId === undefined || workspaceId === '' || grant.workspaceId === workspaceId)
+      .filter(grant => teamGroupId === undefined || teamGroupId === '' || grant.teamGroupId === teamGroupId)
+      .filter(grant => rootTaskId === undefined || rootTaskId === '' || grant.rootTaskId === rootTaskId)
       .filter(grant => granteeAgentId === undefined || granteeAgentId === '' || grant.granteeAgentId === granteeAgentId)
       .filter(grant => input.includeRevoked === true || grant.revokedAt === undefined)
       .sort((left, right) =>
@@ -112,14 +126,36 @@ export class TaskExecutionGrantService {
     if (input.allowedRisk !== 'low' && input.allowedRisk !== 'medium') {
       throw Object.assign(new Error('allowedRisk must be low or medium'), { code: 'invalid_request' })
     }
-    await this.options.validateGrant?.(input)
-    const topicId = requiredText(input.topicId, 'topicId')
-    const workspaceId = input.workspaceId?.trim() || await this.options.resolveWorkspaceId?.(topicId)
+    const explicitTopicId = input.topicId?.trim() || undefined
+    const explicitWorkspaceId = input.workspaceId?.trim() || undefined
+    const teamGroupId = input.teamGroupId?.trim() || undefined
+    const rootTaskId = input.rootTaskId?.trim() || undefined
+    if (explicitTopicId === undefined && explicitWorkspaceId === undefined
+      && teamGroupId === undefined && rootTaskId === undefined) {
+      throw Object.assign(new Error('topicId, workspaceId, teamGroupId or rootTaskId is required'), { code: 'invalid_request' })
+    }
+    // topic_id is still NOT NULL in the Expand phase; use the hidden unfiled
+    // placeholder when the grant is scoped only by Workspace/Team/TaskTree.
+    const topicId = explicitTopicId ?? await this.options.ensureUnfiledTopicId?.()
+    if (topicId === undefined || topicId === '') {
+      throw Object.assign(new Error('topicId is required until the unfiled Topic is available'), { code: 'invalid_request' })
+    }
+    const workspaceId = explicitWorkspaceId ?? await this.options.resolveWorkspaceId?.(topicId)
+    const resolvedInput: CreateTaskExecutionGrantInput = {
+      ...input,
+      topicId,
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+      ...(teamGroupId === undefined ? {} : { teamGroupId }),
+      ...(rootTaskId === undefined ? {} : { rootTaskId }),
+    }
+    await this.options.validateGrant?.(resolvedInput)
     const grant: TaskExecutionGrant = {
       grantId: this.options.ids.next('task-execution-grant'),
       granteeAgentId: requiredText(input.granteeAgentId, 'granteeAgentId'),
       topicId,
       ...(workspaceId === undefined || workspaceId === '' ? {} : { workspaceId }),
+      ...(teamGroupId === undefined ? {} : { teamGroupId }),
+      ...(rootTaskId === undefined ? {} : { rootTaskId }),
       allowedRisk: input.allowedRisk,
       ...(input.maxBudget === undefined ? {} : { maxBudget: optionalPositiveInteger(input.maxBudget, 'maxBudget')! }),
       ...(input.maxChildTasks === undefined ? {} : { maxChildTasks: optionalPositiveInteger(input.maxChildTasks, 'maxChildTasks')! }),
@@ -168,8 +204,8 @@ export class TaskExecutionGrantService {
       return { allowed: false, code: 'not_found', reason: `proposal not found: ${input.proposalId}` }
     }
     const grants = (await this.options.grants.listAll())
-      .filter(grant => grant.granteeAgentId === input.leader.id && grant.topicId === proposal.topicId)
-    let lastReason = 'no active TaskExecutionGrant for this leader and topic'
+      .filter(grant => grant.granteeAgentId === input.leader.id)
+    let lastReason = 'no active TaskExecutionGrant for this leader in scope'
     for (const grant of grants) {
       const check = checkTaskExecutionGrant({
         proposal,

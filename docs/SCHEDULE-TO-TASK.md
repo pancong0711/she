@@ -27,9 +27,15 @@ Schedule (durable)
 每次触发都生成标准 Task，并写入 `task.scheduleId`。因此 Schedule 任务同样走：
 
 - AgentInstance / AgentSession target；
-- Topic concurrencyPolicy / lane；
+- Workspace 写锁 / TeamGroup 范围；
 - worker claim / lease / cancel / retry；
 - task event timeline 与 artifact。
+
+> 2026-12-23 更新：Topic 已降级为可选标签。Schedule 的硬目标为
+> `Workspace` + 可选 `TeamGroup` + Agent/Session；Topic 状态（pause/archive）
+> 不再级联暂停 Schedule，Schedule 创建与运行也不再要求 active Topic。
+> 调度并发由 TaskQueue v2 的 Session/Agent/Workspace 规则负责，Topic
+> concurrencyPolicy/lane 仅保留 legacy TopicQueue 回退用途。
 
 ## 2. 持久化模型
 
@@ -122,7 +128,7 @@ idempotency key，避免重复派发产生孤儿 session。
 ## 7. API
 
 ```text
-GET   /v1/schedules?topicId=&status=
+GET   /v1/schedules?topicId=&workspaceId=&teamGroupId=&status=&limit=&offset=
 POST  /v1/schedules
 GET   /v1/schedules/:id
 PATCH /v1/schedules/:id
@@ -136,7 +142,8 @@ GET   /v1/schedules/:id/runs
 
 ```json
 {
-  "topicId": "topic-000001",
+  "workspaceId": "workspace-project-1",
+  "teamGroupId": "team-000001",
   "title": "每日报告",
   "request": "汇总昨天的工作并生成报告",
   "trigger": {
@@ -153,14 +160,15 @@ GET   /v1/schedules/:id/runs
 ## 8. CLI
 
 ```sh
-she schedule list [--topic <topic-id>]
+she schedule list [--topic <topic-id>] [--workspace <workspace-id>] [--team <team-group-id>]
 she schedule get <schedule-id>
-she schedule create --topic <topic-id> --prompt "..." \
+she schedule create --prompt "..." \
   --cron "0 9 * * 1-5" --timezone Asia/Shanghai \
+  [--topic <topic-id>] [--workspace <workspace-id>] [--team <team-group-id>] \
   [--agent <agent-id>] [--mode new|reuse|resume] [--missed-policy run_once|skip]
-she schedule create --topic <topic-id> --prompt "..." --every 15m
-she schedule create --topic <topic-id> --prompt "..." --at 2026-12-01T09:00:00+08:00
-she schedule update <schedule-id> [--prompt ...] [--cron ...] [--every ...] [--at ...]
+she schedule create --prompt "..." --every 15m
+she schedule create --prompt "..." --at 2026-12-01T09:00:00+08:00
+she schedule update <schedule-id> [--topic ...] [--workspace ...] [--team ...] [--prompt ...] [--cron ...] [--every ...] [--at ...]
 she schedule pause <schedule-id>
 she schedule resume <schedule-id>
 she schedule run-now <schedule-id>
@@ -175,7 +183,7 @@ she schedule runs <schedule-id>
 新增 **Schedules** 页面：
 
 - 创建 cron / interval / once schedule；
-- 选择 Topic、Agent、sessionMode 和 missedRunPolicy；
+- 选择 Workspace / 可选 Topic 标签 / Agent / sessionMode 和 missedRunPolicy（PWA 主筛选切换见 TP3.3）；
 - 查看状态、next/last run、last task、last task status 和 last error；
 - pause/resume/run-now；
 - 查看每次 occurrence 的 run history，显示 Task 当前状态，并可跳转 Task 详情。
@@ -183,6 +191,8 @@ she schedule runs <schedule-id>
 ## 10. 已知边界
 
 - runner 只负责派发标准 Task，不跟踪 Task 最终成功/失败；以 taskId 跳转 Task 详情查看执行结果；
+- Topic 仅作标签/筛选，pause/archive 不级联暂停 Schedule；显式 `pause` 仍是唯一暂停来源；
+- 显式 Schedule/WorkTask 派发可在 archived Topic 标签下运行；直接交互提交的旧 active-Topic 门禁将在 TP3.3 收口；
 - cron 解析为 SHE 内置实现，不支持秒级字段和 cron 扩展宏（`@daily` 等）；
 - 多 host 部署依赖共享 SQLite；更大规模应换成独立调度协调存储；
 - Schedule prompt 需要持久化，因此不像一次性 task request 一样在消费后删除；

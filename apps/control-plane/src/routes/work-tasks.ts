@@ -8,7 +8,9 @@ import type { RouteContext } from './types.js'
 
 export interface WorkTaskRouteHandlers {
   listWorkTaskResults(query: {
-    readonly topicId: string
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
     readonly query?: string
     readonly statuses?: readonly WorkTaskStatusView[]
     readonly includeChildTasks?: boolean
@@ -103,11 +105,9 @@ export async function handleWorkTaskRoutes(context: RouteContext, handlers: Work
     jsonWrite(response, 404, resultErr(sheError('not_found', 'work task result management is not configured')))
     return true
   }
-  const topicId = url.searchParams.get('topicId')?.trim() || ''
-  if (topicId === '') {
-    jsonWrite(response, 400, resultErr(sheError('invalid_request', 'topicId is required')))
-    return true
-  }
+  const topicId = url.searchParams.get('topicId')?.trim() || undefined
+  const workspaceId = url.searchParams.get('workspaceId')?.trim() || undefined
+  const teamGroupId = url.searchParams.get('teamGroupId')?.trim() || undefined
   const statuses = url.searchParams.getAll('status')
     .flatMap(value => value.split(','))
     .map(value => value.trim())
@@ -120,7 +120,9 @@ export async function handleWorkTaskRoutes(context: RouteContext, handlers: Work
   const query = url.searchParams.get('query')?.trim() || undefined
   try {
     jsonWrite(response, 200, resultOk(await handlers.listWorkTaskResults({
-      topicId,
+      ...(topicId === undefined ? {} : { topicId }),
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+      ...(teamGroupId === undefined ? {} : { teamGroupId }),
       ...(query === undefined ? {} : { query }),
       ...(statuses.length === 0 ? {} : { statuses: statuses as readonly WorkTaskStatusView[] }),
       includeChildTasks: parseBoolean(url.searchParams.get('includeChildTasks')),

@@ -21,23 +21,48 @@ import type {
   WorkTaskView,
 } from '@she/protocol'
 
+export interface ProposalQueryScope {
+  /** Topic is an optional legacy label filter, never a hard scope. */
+  readonly topicId?: string
+  readonly workspaceId?: string
+  readonly teamGroupId?: string
+}
+
 export interface ProposalQuerySource {
-  listProposals(topicId: string): Promise<readonly TaskProposal[]>
-  listProposalLinks(topicId: string): Promise<readonly ProposalTaskLink[]>
-  listWorkTasks(topicId: string): Promise<readonly WorkTask[]>
+  listProposals(query?: ProposalQueryScope): Promise<readonly TaskProposal[]>
+  listProposalLinks(query?: ProposalQueryScope): Promise<readonly ProposalTaskLink[]>
+  listWorkTasks(query?: ProposalQueryScope): Promise<readonly WorkTask[]>
   listAgentRuns(taskId: string): Promise<readonly AgentRun[]>
 }
 
-export interface ProposalListFilter {
+export interface ProposalListFilter extends ProposalQueryScope {
   readonly query?: string
   readonly statuses?: readonly ProposalLifecycleStatusView[]
 }
 
-export interface WorkTaskResultListFilter {
+export interface WorkTaskResultListFilter extends ProposalQueryScope {
   readonly query?: string
   readonly statuses?: readonly WorkTaskStatusView[]
   /** Child WorkTasks are hidden from the top-level result list by default. */
   readonly includeChildTasks?: boolean
+}
+
+function scopeOf(input: string | ProposalQueryScope): ProposalQueryScope {
+  if (typeof input === 'string') return { topicId: input }
+  const topicId = input.topicId?.trim()
+  const workspaceId = input.workspaceId?.trim()
+  const teamGroupId = input.teamGroupId?.trim()
+  return {
+    ...(topicId === undefined || topicId === '' ? {} : { topicId }),
+    ...(workspaceId === undefined || workspaceId === '' ? {} : { workspaceId }),
+    ...(teamGroupId === undefined || teamGroupId === '' ? {} : { teamGroupId }),
+  }
+}
+
+function matchesScope(item: { readonly topicId?: string; readonly workspaceId?: string; readonly teamGroupId?: string }, scope: ProposalQueryScope): boolean {
+  return (scope.topicId === undefined || item.topicId === scope.topicId)
+    && (scope.workspaceId === undefined || item.workspaceId === scope.workspaceId)
+    && (scope.teamGroupId === undefined || item.teamGroupId === scope.teamGroupId)
 }
 
 const PROPOSAL_STATUSES = new Set<ProposalLifecycleStatusView>([
@@ -87,6 +112,9 @@ export function taskProposalView(proposal: TaskProposal): TaskProposalView {
     proposalId: proposal.proposalId,
     topicId: proposal.topicId,
     ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
+    ...(proposal.teamGroupId === undefined ? {} : { teamGroupId: proposal.teamGroupId }),
+    ...(proposal.parentTaskId === undefined ? {} : { parentTaskId: proposal.parentTaskId }),
+    ...(proposal.rootTaskId === undefined ? {} : { rootTaskId: proposal.rootTaskId }),
     title: proposal.title,
     motivation: proposal.motivation,
     goal: proposal.goal,
@@ -156,6 +184,7 @@ export function workTaskView(
     taskId: task.taskId,
     topicId: task.topicId,
     ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
+    ...(task.teamGroupId === undefined ? {} : { teamGroupId: task.teamGroupId }),
     title: task.title,
     status: task.status,
     ...(task.parentTaskId === undefined ? {} : { parentTaskId: task.parentTaskId }),
@@ -186,6 +215,7 @@ export function proposalListItemView(proposal: TaskProposal): ProposalListItemVi
     proposalId: proposal.proposalId,
     topicId: proposal.topicId,
     ...(proposal.workspaceId === undefined ? {} : { workspaceId: proposal.workspaceId }),
+    ...(proposal.teamGroupId === undefined ? {} : { teamGroupId: proposal.teamGroupId }),
     title: proposal.title,
     status: proposal.status,
     risk: proposal.risk as ProposalRiskView,
@@ -201,10 +231,16 @@ function workTaskStatusView(status: WorkTaskStatus): WorkTaskStatusView {
 export class ProposalQueryService {
   constructor(private readonly source: ProposalQuerySource) {}
 
-  async listProposals(topicId: string, filter: ProposalListFilter = {}): Promise<readonly ProposalListItemView[]> {
+  async listProposals(
+    input: string | ProposalListFilter = {},
+    legacyFilter: Omit<ProposalListFilter, 'topicId'> = {},
+  ): Promise<readonly ProposalListItemView[]> {
+    const filter: ProposalListFilter = typeof input === 'string' ? { ...legacyFilter, topicId: input } : input
+    const scope = scopeOf(filter)
     const query = normalizeQuery(filter.query)
     const allowedStatuses = filter.statuses === undefined ? undefined : new Set(filter.statuses)
-    const proposals = await this.source.listProposals(topicId)
+    const proposals = (await this.source.listProposals(scope))
+      .filter(proposal => matchesScope(proposal, scope))
     return proposals
       .filter(proposal => allowedStatuses === undefined || allowedStatuses.has(proposal.status))
       .filter(proposal => PROPOSAL_STATUSES.has(proposal.status))
@@ -213,14 +249,21 @@ export class ProposalQueryService {
       .map(proposalListItemView)
   }
 
-  async listWorkTaskResults(topicId: string, filter: WorkTaskResultListFilter = {}): Promise<readonly WorkTaskResultItemView[]> {
+  async listWorkTaskResults(
+    input: string | WorkTaskResultListFilter = {},
+    legacyFilter: Omit<WorkTaskResultListFilter, 'topicId'> = {},
+  ): Promise<readonly WorkTaskResultItemView[]> {
+    const filter: WorkTaskResultListFilter = typeof input === 'string' ? { ...legacyFilter, topicId: input } : input
+    const scope = scopeOf(filter)
     const query = normalizeQuery(filter.query)
     const allowedStatuses = filter.statuses === undefined ? undefined : new Set(filter.statuses)
-    const [proposals, links, tasks] = await Promise.all([
-      this.source.listProposals(topicId),
-      this.source.listProposalLinks(topicId),
-      this.source.listWorkTasks(topicId),
+    const [rawProposals, links, rawTasks] = await Promise.all([
+      this.source.listProposals(scope),
+      this.source.listProposalLinks(scope),
+      this.source.listWorkTasks(scope),
     ])
+    const proposals = rawProposals.filter(proposal => matchesScope(proposal, scope))
+    const tasks = rawTasks.filter(task => matchesScope(task, scope))
     const proposalsById = new Map(proposals.map(proposal => [proposal.proposalId, proposal]))
     const linksByTask = new Map<string, ProposalTaskLink[]>()
     for (const link of links) {

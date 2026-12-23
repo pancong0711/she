@@ -14,7 +14,14 @@ import { isCreateScheduleRequest, isUpdateScheduleRequest, parseBoundedInt } fro
 import type { RouteContext } from './types.js'
 
 export interface ScheduleRouteHandlers {
-  listSchedules(query: { readonly topicId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number }): Promise<readonly ScheduleView[]>
+  listSchedules(query: {
+    readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
+    readonly status?: string
+    readonly limit?: number
+    readonly offset?: number
+  }): Promise<readonly ScheduleView[]>
   getSchedule(scheduleId: string): Promise<ScheduleDetailView | undefined>
   createSchedule(input: CreateScheduleRequest): Promise<ScheduleDetailView>
   updateSchedule(scheduleId: string, input: UpdateScheduleRequest): Promise<ScheduleDetailView>
@@ -36,12 +43,16 @@ export async function handleScheduleRoutes(context: RouteContext, handlers: Sche
       return true
     }
     if (request.method === 'GET') {
-      const topicId = url.searchParams.get('topicId') ?? undefined
+      const topicId = url.searchParams.get('topicId')?.trim() || undefined
+      const workspaceId = url.searchParams.get('workspaceId')?.trim() || undefined
+      const teamGroupId = url.searchParams.get('teamGroupId')?.trim() || undefined
       const status = url.searchParams.get('status') ?? undefined
       const limit = parseBoundedInt(url.searchParams.get('limit'), 'limit', 100, 1, 500)
       const offset = parseBoundedInt(url.searchParams.get('offset'), 'offset', 0, 0, 100_000)
       jsonWrite(response, 200, resultOk(await handlers.listSchedules({
         ...(topicId === undefined ? {} : { topicId }),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(teamGroupId === undefined ? {} : { teamGroupId }),
         ...(status === undefined ? {} : { status }),
         limit,
         offset,

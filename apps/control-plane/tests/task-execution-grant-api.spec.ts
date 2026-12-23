@@ -29,6 +29,7 @@ async function harness() {
     proposals: new InMemoryTaskProposalRepository(),
     clock,
     ids: new SequentialIdGenerator(),
+    ensureUnfiledTopicId: async () => 'topic-system-unfiled',
   })
   const actorSecret = 'actor-secret'
   const resolvePrincipal = (request: import('node:http').IncomingMessage) => resolveRequestApprovalPrincipal({
@@ -94,5 +95,31 @@ describe('task execution grant HTTP API', () => {
     expect(revoked).toMatchObject({ revokedBy: owner.id, revokeReason: 'done' })
     await expect(client.taskExecutionGrants()).resolves.toEqual([])
     await expect(client.taskExecutionGrants({ includeRevoked: true })).resolves.toHaveLength(1)
+  })
+
+  it('creates and filters a Workspace/Team/TaskTree scoped grant without a Topic', async () => {
+    const { client, actorSecret } = await harness()
+    const owner = { kind: 'user' as const, id: 'feishu:ou_owner' }
+    const created = await client.createTaskExecutionGrant({
+      granteeAgentId: 'leader-1',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      rootTaskId: 'root-task-1',
+      allowedRisk: 'medium',
+      expiresAt: Date.now() + 60_000,
+    }, undefined, { actor: owner, secret: actorSecret })
+    expect(created).toMatchObject({
+      topicId: 'topic-system-unfiled',
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      rootTaskId: 'root-task-1',
+    })
+    await expect(client.taskExecutionGrants({ workspaceId: 'workspace-1' })).resolves.toMatchObject([
+      { grantId: created.grantId },
+    ])
+    await expect(client.taskExecutionGrants({ teamGroupId: 'team-1' })).resolves.toMatchObject([
+      { grantId: created.grantId },
+    ])
+    await expect(client.taskExecutionGrants({ topicId: 'topic-1' })).resolves.toEqual([])
   })
 })

@@ -73,13 +73,17 @@ async function setup(workTask: WorkTask = WORK_TASK) {
   const workTaskService = new WorkTaskService({ workTasks, links, clock, ids: { next: prefix => `${prefix}-1` } })
   await workTasks.save(workTask)
   const keys: string[] = []
+  const requests: SubmitTaskRequest[] = []
+  const internals: Array<{ readonly teamGroupId?: string; readonly rootTaskId?: string } | undefined> = []
   const byKey = new Map<string, SubmitTaskResponse>()
   let releaseSubmit: (() => void) | undefined
   const gate = new Promise<void>(resolve => { releaseSubmit = resolve })
   const submission = {
-    async submit(input: SubmitTaskRequest): Promise<SubmitTaskResponse> {
+    async submit(input: SubmitTaskRequest, internal?: { readonly teamGroupId?: string; readonly rootTaskId?: string }): Promise<SubmitTaskResponse> {
       const key = input.idempotencyKey ?? ''
       keys.push(key)
+      requests.push(input)
+      internals.push(internal)
       await gate
       const existing = byKey.get(key)
       if (existing !== undefined) return { ...existing, deduplicated: true }
@@ -95,7 +99,7 @@ async function setup(workTask: WorkTask = WORK_TASK) {
     workTaskService,
     getSubmission: () => submission,
   })
-  return { service, tasks, keys, byKey, releaseSubmit: () => releaseSubmit?.(), workTasks }
+  return { service, tasks, keys, requests, internals, byKey, releaseSubmit: () => releaseSubmit?.(), workTasks }
 }
 
 describe('WorkTaskExecutionService', () => {
@@ -120,6 +124,26 @@ describe('WorkTaskExecutionService', () => {
     await result
     expect(keys).toEqual([workTaskExecutionIdempotencyKey(retryWorkTask)])
     expect(keys[0]).toContain('agent-task-old')
+  })
+
+  it('passes WorkTask Workspace/Team scope into the execution Task submission', async () => {
+    const scoped: WorkTask = {
+      ...WORK_TASK,
+      workspaceId: 'workspace-1',
+      teamGroupId: 'team-1',
+      rootTaskId: 'root-task-1',
+    }
+    const { service, requests, internals, releaseSubmit } = await setup(scoped)
+    const pending = service.execute('work-task-1', {})
+    releaseSubmit()
+    const result = await pending
+    expect(result.task).toMatchObject({ taskId: 'work-task-1', workspaceId: 'workspace-1' })
+    expect(requests[0]).toMatchObject({
+      topicId: 'topic-1',
+      workspaceId: 'workspace-1',
+      workTaskId: 'work-task-1',
+    })
+    expect(internals[0]).toEqual({ teamGroupId: 'team-1', rootTaskId: 'root-task-1' })
   })
 
   it('rejects execution when the linked Agent Task is still active', async () => {

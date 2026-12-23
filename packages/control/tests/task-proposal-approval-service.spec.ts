@@ -279,6 +279,19 @@ describe('TaskProposalApprovalService', () => {
     })).rejects.toBeInstanceOf(TaskProposalApprovalError)
   })
 
+  it('inherits the proposal TeamGroup scope into the approval routing context', async () => {
+    const { proposals, service } = setup()
+    const input = proposal({ workspaceId: 'workspace-1', teamGroupId: 'team-proposal-1' })
+    await proposals.save(input)
+    const result = await service.requestExecution(input.proposalId, {
+      requestedBy: { kind: 'user', id: 'owner-1' },
+    })
+    expect(result.approval.request.context).toMatchObject({
+      topicId: 'topic-1',
+      teamGroupId: 'team-proposal-1',
+    })
+  })
+
   it('deduplicates concurrent execution requests for the same proposal', async () => {
     const clock = new FixedClock(100)
     const kernel = new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() })

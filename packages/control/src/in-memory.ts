@@ -1038,9 +1038,11 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
     return [...this.schedules.values()].sort((left, right) => left.createdAt - right.createdAt)
   }
 
-  async listPage(query: { readonly topicId?: string; readonly status?: Schedule['status']; readonly limit: number; readonly offset: number }): Promise<readonly Schedule[]> {
+  async listPage(query: { readonly topicId?: string; readonly workspaceId?: string; readonly teamGroupId?: string; readonly status?: Schedule['status']; readonly limit: number; readonly offset: number }): Promise<readonly Schedule[]> {
     return [...this.schedules.values()]
       .filter(schedule => query.topicId === undefined || schedule.topicId === query.topicId)
+      .filter(schedule => query.workspaceId === undefined || schedule.workspaceId === query.workspaceId)
+      .filter(schedule => query.teamGroupId === undefined || schedule.teamGroupId === query.teamGroupId)
       .filter(schedule => query.status === undefined || schedule.status === query.status)
       .sort((left, right) => right.updatedAt - left.updatedAt)
       .slice(query.offset, query.offset + query.limit)

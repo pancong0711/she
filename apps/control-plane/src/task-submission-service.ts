@@ -72,6 +72,7 @@ export interface InternalTaskSubmissionOptions {
   readonly createdByAgentId?: string
   readonly createdByAgentSessionId?: string
   readonly teamGroupId?: string
+  readonly rootTaskId?: string
   readonly delegationDepth?: number
   /** Audit-only coordinator attribution supplied by trusted Team tool paths. */
   readonly coordinatorAgentId?: string
@@ -194,7 +195,11 @@ export class TaskSubmissionService {
     }
     if (initialTopic !== undefined) {
       this.deps.diagnostics?.increment('legacy_topic_reads')
-      if (initialTopic.status !== 'active') {
+      // Topic is a label for scheduler/WorkTask dispatches: archiving or
+      // pausing a Topic must not stop an explicit Schedule or approved WorkTask.
+      // Direct interactive submits keep the legacy active check until the
+      // Topic UI is switched over.
+      if (initialTopic.status !== 'active' && input.scheduleId === undefined && input.workTaskId === undefined) {
         throw new TopicManagementError('conflict', `topic ${initialTopic.id} is ${initialTopic.status}; only active topics accept new tasks`)
       }
     }
@@ -460,12 +465,14 @@ export class TaskSubmissionService {
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       ...(input.scheduleId === undefined ? {} : { scheduleId: input.scheduleId }),
+      ...(input.workTaskId === undefined ? {} : { workTaskId: input.workTaskId }),
       ...(input.priority === undefined
         ? (priorityHint === undefined ? {} : { priority: priorityHint })
         : { priority: input.priority }),
       ...(input.risk === undefined ? {} : { risk: input.risk }),
       ...(requestedParentTaskId === undefined ? {} : { parentTaskId: requestedParentTaskId }),
       ...(internal.teamGroupId === undefined ? {} : { teamGroupId: internal.teamGroupId }),
+      ...(internal.rootTaskId === undefined ? {} : { rootTaskId: internal.rootTaskId }),
       ...(internal.delegationDepth === undefined ? {} : { delegationDepth: internal.delegationDepth }),
       ...(internal.coordinatorAgentId === undefined ? {} : { coordinatorAgentId: internal.coordinatorAgentId }),
       ...(originMessageId === undefined ? {} : { originMessageId }),

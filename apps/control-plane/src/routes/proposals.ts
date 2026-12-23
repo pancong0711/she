@@ -20,6 +20,8 @@ export interface ProposalRouteHandlers {
   resolvePrincipal(request: RouteContext['request']): ApprovalPrincipal
   listProposals(query: {
     readonly topicId?: string
+    readonly workspaceId?: string
+    readonly teamGroupId?: string
     readonly query?: string
     readonly statuses?: readonly string[]
   }): Promise<readonly ProposalListItemView[]>
@@ -33,7 +35,11 @@ export interface ProposalRouteHandlers {
 function isCreateTaskProposalRequest(value: unknown): value is CreateTaskProposalRequest {
   if (typeof value !== 'object' || value === null) return false
   const input = value as Partial<CreateTaskProposalRequest>
-  return typeof input.topicId === 'string'
+  return (input.topicId === undefined || typeof input.topicId === 'string')
+    && (input.workspaceId === undefined || typeof input.workspaceId === 'string')
+    && (input.teamGroupId === undefined || typeof input.teamGroupId === 'string')
+    && (input.parentTaskId === undefined || typeof input.parentTaskId === 'string')
+    && (input.rootTaskId === undefined || typeof input.rootTaskId === 'string')
     && typeof input.title === 'string'
     && typeof input.motivation === 'string'
     && typeof input.goal === 'string'
@@ -81,9 +87,13 @@ export async function handleProposalRoutes(context: RouteContext, handlers: Prop
     try {
       const statuses = url.searchParams.getAll('status').flatMap(value => value.split(',')).map(value => value.trim()).filter(value => value !== '')
       const topicId = url.searchParams.get('topicId')?.trim() || undefined
+      const workspaceId = url.searchParams.get('workspaceId')?.trim() || undefined
+      const teamGroupId = url.searchParams.get('teamGroupId')?.trim() || undefined
       const query = url.searchParams.get('query')?.trim() || undefined
       jsonWrite(response, 200, resultOk(await handlers.listProposals({
         ...(topicId === undefined ? {} : { topicId }),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(teamGroupId === undefined ? {} : { teamGroupId }),
         ...(query === undefined ? {} : { query }),
         ...(statuses.length === 0 ? {} : { statuses }),
       })))

@@ -94,6 +94,48 @@ describe('proposal query service', () => {
     expect(expanded.map(item => item.task.taskId)).toEqual(['task-2', 'task-1'])
   })
 
+  it('filters proposals and WorkTasks by Workspace/Team hard scope and optional Topic label', async () => {
+    const scopedProposals = [
+      proposal({ proposalId: 'proposal-ws1-a', title: 'Workspace one A', topicId: 'topic-1', workspaceId: 'workspace-1', teamGroupId: 'team-1' }),
+      proposal({ proposalId: 'proposal-ws1-b', title: 'Workspace one B', topicId: 'topic-2', workspaceId: 'workspace-1', teamGroupId: 'team-2' }),
+      proposal({ proposalId: 'proposal-ws2', title: 'Workspace two', topicId: 'topic-1', workspaceId: 'workspace-2', teamGroupId: 'team-1' }),
+    ]
+    const scopedTasks = [
+      task({ taskId: 'work-ws1-a', title: 'A', topicId: 'topic-1', workspaceId: 'workspace-1', teamGroupId: 'team-1' }),
+      task({ taskId: 'work-ws1-b', title: 'B', topicId: 'topic-2', workspaceId: 'workspace-1', teamGroupId: 'team-2' }),
+      task({ taskId: 'work-ws2', title: 'C', topicId: 'topic-1', workspaceId: 'workspace-2', teamGroupId: 'team-1' }),
+    ]
+    const scopedLinks: readonly ProposalTaskLink[] = [
+      { proposalId: 'proposal-ws1-a', taskId: 'work-ws1-a', role: 'implements', createdAt: 1 },
+      { proposalId: 'proposal-ws1-b', taskId: 'work-ws1-b', role: 'implements', createdAt: 1 },
+      { proposalId: 'proposal-ws2', taskId: 'work-ws2', role: 'implements', createdAt: 1 },
+    ]
+    const service = new ProposalQueryService(source({
+      proposals: scopedProposals,
+      links: scopedLinks,
+      tasks: scopedTasks,
+    }))
+    await expect(service.listProposals({ workspaceId: 'workspace-1' })).resolves.toMatchObject([
+      { proposalId: 'proposal-ws1-a' },
+      { proposalId: 'proposal-ws1-b' },
+    ])
+    await expect(service.listProposals({ workspaceId: 'workspace-1', teamGroupId: 'team-2' })).resolves.toMatchObject([
+      { proposalId: 'proposal-ws1-b' },
+    ])
+    // Topic is a filter label: same workspace across different topics still matches.
+    await expect(service.listProposals({ topicId: 'topic-1' })).resolves.toMatchObject([
+      { proposalId: 'proposal-ws1-a' },
+      { proposalId: 'proposal-ws2' },
+    ])
+    await expect(service.listWorkTaskResults({ workspaceId: 'workspace-1' })).resolves.toMatchObject([
+      { task: { taskId: 'work-ws1-a' } },
+      { task: { taskId: 'work-ws1-b' } },
+    ])
+    await expect(service.listWorkTaskResults({ workspaceId: 'workspace-1', teamGroupId: 'team-2' })).resolves.toMatchObject([
+      { task: { taskId: 'work-ws1-b' } },
+    ])
+  })
+
   it('filters WorkTasks by primary proposal title and maps AgentRun records separately', async () => {
     const run: AgentRun = {
       runId: 'run-1',

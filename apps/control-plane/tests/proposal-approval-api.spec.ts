@@ -37,7 +37,12 @@ async function harness() {
   const clock = new SystemClock()
   const ids = new SequentialIdGenerator()
   const proposals = new InMemoryTaskProposalRepository()
-  const proposalService = new TaskProposalService({ proposals, clock, ids })
+  const proposalService = new TaskProposalService({
+    proposals,
+    clock,
+    ids,
+    ensureUnfiledTopicId: async () => 'topic-system-unfiled',
+  })
   const kernel = new ApprovalKernel({ clock: () => clock.now(), store: new InMemoryApprovalStore() })
   const approvalService = new ApprovalService({ kernel })
   const workTaskStore = new InMemoryWorkTaskRepository()
@@ -61,12 +66,12 @@ async function harness() {
     },
   })
   const proposalQueryService = new ProposalQueryService({
-    listProposals: async topicId => await proposals.listByTopic(topicId),
-    listProposalLinks: async topicId => {
-      const topicTasks = await workTaskStore.listByTopic(topicId)
-      return (await Promise.all(topicTasks.map(task => linkStore.listByTask(task.taskId)))).flat()
+    listProposals: async () => await proposals.listAll(),
+    listProposalLinks: async () => {
+      const tasks = await workTaskStore.listAll()
+      return (await Promise.all(tasks.map(task => linkStore.listByTask(task.taskId)))).flat()
     },
-    listWorkTasks: async topicId => await workTaskStore.listByTopic(topicId),
+    listWorkTasks: async () => await workTaskStore.listAll(),
     listAgentRuns: async () => [],
   })
   const actorSecret = 'actor-secret'
@@ -92,11 +97,13 @@ async function harness() {
     proposals: {
       resolvePrincipal,
       listProposals: async query => {
-        const topicId = query.topicId?.trim()
-        if (topicId === undefined || topicId === '') throw Object.assign(new Error('topicId is required'), { code: 'invalid_request' })
         const statuses = query.statuses === undefined ? undefined : new Set(query.statuses)
         const search = query.query?.trim().toLowerCase()
-        return (await proposalService.listByTopic(topicId))
+        return (await proposalService.list({
+          ...(query.topicId?.trim() ? { topicId: query.topicId.trim() } : {}),
+          ...(query.workspaceId?.trim() ? { workspaceId: query.workspaceId.trim() } : {}),
+          ...(query.teamGroupId?.trim() ? { teamGroupId: query.teamGroupId.trim() } : {}),
+        }))
           .filter(proposal => statuses === undefined || statuses.has(proposal.status))
           .filter(proposal => search === undefined || search === '' || proposal.title.toLowerCase().includes(search) || proposal.goal.toLowerCase().includes(search))
           .sort((left, right) => right.updatedAt - left.updatedAt || left.proposalId.localeCompare(right.proposalId))
@@ -137,7 +144,10 @@ async function harness() {
       },
     },
     workTasks: {
-      listWorkTaskResults: async query => await proposalQueryService.listWorkTaskResults(query.topicId, {
+      listWorkTaskResults: async query => await proposalQueryService.listWorkTaskResults({
+        ...(query.topicId === undefined ? {} : { topicId: query.topicId }),
+        ...(query.workspaceId === undefined ? {} : { workspaceId: query.workspaceId }),
+        ...(query.teamGroupId === undefined ? {} : { teamGroupId: query.teamGroupId }),
         ...(query.query === undefined ? {} : { query: query.query }),
         ...(query.statuses === undefined ? {} : { statuses: query.statuses }),
         includeChildTasks: query.includeChildTasks === true,
@@ -311,6 +321,60 @@ describe('proposal and approval HTTP API', () => {
       },
     }])
     await expect(client.workTaskResults({ topicId: 'topic-1', statuses: ['failed'] })).resolves.toEqual([])
+  })
+
+  it('scopes proposals and WorkTasks by Workspace/Team/TaskTree without requiring a Topic', async () => {
+    const { client, workTaskStore } = await harness()
+    const { topicId: _legacyTopic, ...unfiledInput } = proposalInput
+    const created = await client.createProposal({
+      ...unfiledInput,
+      workspaceId: 'workspace-project-1',
+      teamGroupId: 'team-group-1',
+      parentTaskId: 'parent-task-1',
+      rootTaskId: 'root-task-1',
+    })
+    expect(created).toMatchObject({
+      topicId: 'topic-system-unfiled',
+      workspaceId: 'workspace-project-1',
+      teamGroupId: 'team-group-1',
+      parentTaskId: 'parent-task-1',
+      rootTaskId: 'root-task-1',
+    })
+    await expect(client.proposals({ workspaceId: 'workspace-project-1' })).resolves.toMatchObject([
+      { proposalId: created.proposalId },
+    ])
+    await expect(client.proposals({ teamGroupId: 'team-group-1' })).resolves.toMatchObject([
+      { proposalId: created.proposalId },
+    ])
+    await expect(client.proposals({ topicId: 'topic-1' })).resolves.toEqual([])
+
+    const requested = await client.requestProposalApproval(created.proposalId, {
+      workTaskIds: ['worktask-scoped-1'],
+    })
+    await client.resolveApproval(requested.approval.request.approvalId, { decision: 'approve' })
+    await expect(workTaskStore.get('worktask-scoped-1')).resolves.toMatchObject({
+      topicId: 'topic-system-unfiled',
+      workspaceId: 'workspace-project-1',
+      teamGroupId: 'team-group-1',
+      parentTaskId: 'parent-task-1',
+      rootTaskId: 'root-task-1',
+    })
+    await expect(client.workTaskResults({
+      workspaceId: 'workspace-project-1',
+      includeChildTasks: true,
+    })).resolves.toMatchObject([{
+      type: 'work_task',
+      task: {
+        taskId: 'worktask-scoped-1',
+        workspaceId: 'workspace-project-1',
+        teamGroupId: 'team-group-1',
+      },
+    }])
+    await expect(client.workTaskResults({
+      teamGroupId: 'team-group-1',
+      includeChildTasks: true,
+    })).resolves.toMatchObject([{ task: { taskId: 'worktask-scoped-1' } }])
+    await expect(client.workTaskResults({ topicId: 'topic-1' })).resolves.toEqual([])
   })
 
   it('materializes approved proposals into WorkTasks through HTTP', async () => {

@@ -852,6 +852,14 @@ export interface AgentGroupAuditEventView {
   readonly taskIds?: readonly string[]
   readonly errorCode?: string
   readonly error?: string
+  /** Per-Agent results for automatic shared-folder rebind reconciliation. */
+  readonly pending?: readonly AgentGroupSharedFolderPendingView[]
+}
+
+export interface AgentGroupSharedFolderPendingView {
+  readonly agentId: string
+  readonly status: string
+  readonly reason?: string
 }
 
 export interface ArchiveAgentGroupRequest {
@@ -1333,8 +1341,10 @@ export type ScheduleTriggerView = ScheduleOnceTriggerView | ScheduleIntervalTrig
 
 export interface ScheduleView {
   readonly id: string
+  /** Legacy Topic label snapshot; filtering/display only. */
   readonly topicId: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
   readonly topicTitle?: string
   readonly title: string
   readonly request: string
@@ -1375,8 +1385,10 @@ export interface ScheduleDetailView {
 }
 
 export interface CreateScheduleRequest {
-  readonly topicId: string
+  /** Optional Topic label. Omit to create an unfiled schedule. */
+  readonly topicId?: string
   readonly workspaceId?: string
+  readonly teamGroupId?: string
   readonly title: string
   readonly request: string
   readonly trigger: ScheduleTriggerView
@@ -1390,6 +1402,12 @@ export interface CreateScheduleRequest {
 
 /** Patch fields; `null` clears optional target fields. */
 export interface UpdateScheduleRequest {
+  /** `null` clears the Topic label to the hidden unfiled placeholder during migration. */
+  readonly topicId?: string | null
+  /** `null` clears the optional Workspace scope. */
+  readonly workspaceId?: string | null
+  /** `null` clears the optional TeamGroup scope. */
+  readonly teamGroupId?: string | null
   readonly title?: string
   readonly request?: string
   readonly trigger?: ScheduleTriggerView

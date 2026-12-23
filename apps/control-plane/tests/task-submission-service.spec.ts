@@ -498,7 +498,7 @@ describe('TaskSubmissionService', () => {
   })
 
   it('rejects new tasks when the explicit topic is paused or archived', async () => {
-    const { service, topics } = harness()
+    const { service, topics, tasks } = harness()
     const first = await service.submit({
       request: 'first', conversationKey: 'pwa:local', agentId: sandboxAgent.id, sessionMode: 'new',
     })
@@ -511,6 +511,23 @@ describe('TaskSubmissionService', () => {
     await expect(service.submit({
       request: 'archived', topicId: first.topicId, agentId: sandboxAgent.id, sessionMode: 'new',
     })).rejects.toMatchObject({ code: 'conflict' })
+    // Explicit Schedule and approved WorkTask dispatches treat Topic as a
+    // label only and may still execute under an archived Topic.
+    const workTaskExecution = await service.submit({
+      request: 'execute approved work task',
+      topicId: first.topicId,
+      workspaceId: 'workspace-1',
+      agentId: sandboxAgent.id,
+      agentSessionId: first.agentSessionId ?? undefined,
+      sessionMode: 'reuse',
+      workTaskId: 'wt-1',
+    })
+    expect(await tasks.get(workTaskExecution.task.taskId)).toMatchObject({
+      topicId: first.topicId,
+      workspaceId: 'workspace-1',
+      workTaskId: 'wt-1',
+      status: 'queued',
+    })
   })
 
 

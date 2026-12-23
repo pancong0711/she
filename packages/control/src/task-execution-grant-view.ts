@@ -9,6 +9,8 @@ export function taskExecutionGrantView(grant: TaskExecutionGrant): TaskExecution
     granteeAgentId: grant.granteeAgentId,
     topicId: grant.topicId,
     ...(grant.workspaceId === undefined ? {} : { workspaceId: grant.workspaceId }),
+    ...(grant.teamGroupId === undefined ? {} : { teamGroupId: grant.teamGroupId }),
+    ...(grant.rootTaskId === undefined ? {} : { rootTaskId: grant.rootTaskId }),
     allowedRisk: grant.allowedRisk,
     ...(grant.maxBudget === undefined ? {} : { maxBudget: grant.maxBudget }),
     ...(grant.maxChildTasks === undefined ? {} : { maxChildTasks: grant.maxChildTasks }),
