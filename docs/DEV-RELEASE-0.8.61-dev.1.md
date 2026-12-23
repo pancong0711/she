@@ -4,7 +4,7 @@
 > Companion: `0.8.61-dev.1`
 > Core: `0.4.58-dev.1`
 > 主题：Topic 降级为可选标签、Workspace/TaskQueue 硬范围迁移与 SQLite Contract 收口
-> 状态：构建与发布进行中
+> 状态：已被 `0.8.61-dev.2` 取代；本地产物上传后 CI PWA layout smoke 暴露 Schedules 超长 Team 名称横向溢出，dev.2 修复后重新发布。
 
 ## 发布内容
 

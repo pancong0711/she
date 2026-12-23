@@ -1,3 +1,17 @@
+## 0.8.61-dev.2 (2026-12-23)
+
+**修复 PWA Schedule 筛选栏超长 Team 名称导致的横向溢出（dev.1 发布门禁修复）**
+
+### Fixed
+
+- PWA Schedules 页面 Workspace / Team 筛选栏的 `<label>` 作为 flex item 默认使用内容最小宽度，超长 Team 名称会把原生 `<select>` 撑到 3000px+，导致 1440/1024/768/390/320 视口出现横向溢出并触发 CI PWA layout smoke 失败。
+- 为 schedule 表单与筛选栏补充 `min-width: 0`、`max-width: 100%`、可收缩 `flex` 与 `width: 100%` 的 select/input 约束，保持超长选项在桌面和移动端均不扩张页面宽度。
+
+### Compatibility
+
+- 继承 `0.8.61-dev.1` / core `0.4.58-dev.1` 的全部 Topic 降级、Workspace、TaskQueue 与 SQLite v39 变更，不新增额外协议或存储变更。
+- 本版同时更新 companion `0.8.61-dev.2` 与 core `0.4.58-dev.2`。
+
 ## 0.8.61-dev.1 (2026-12-23)
 
 **Topic 降级为可选标签、Workspace/TaskQueue 硬范围迁移与 SQLite Contract 收口**
