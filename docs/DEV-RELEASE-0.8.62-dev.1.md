@@ -4,7 +4,7 @@
 > Companion: `0.8.62-dev.1`
 > Core: `0.4.59-dev.1`
 > 主题：共享文件夹路径解析、PWA 多选授权与 Sandbox-Agent 工作区权限对齐
-> 状态：准备发布。
+> 状态：本地构建与校验完成，准备发布到 GitHub Release `dev` 与 Pages dev 通道。
 
 ## 发布内容
 
@@ -36,13 +36,45 @@
 ## 验证
 
 ```text
-待执行
+pnpm release:check-versions              ✓ companion=0.8.62-dev.1 core=0.4.59-dev.1
+pnpm security:check                      ✓ release hygiene ok: 1380 files scanned
+pnpm notices:check                       ✓
+pnpm typecheck                           ✓
+pnpm test                                ✓ 234 个测试文件 / 1351 个测试
+pnpm pwa:build                           ✓
+git diff --check                         ✓
+bash scripts/build-dev-release.sh artifacts/dev  ✓
+core bundle smoke                        ✓ 0.4.59-dev.1 (control=ok, broker=ok)
+verify-companion-bundle                  ✓ 0.8.62-dev.1
+release hygiene (tracked + generated)    ✓ 1514 files scanned
 ```
 
 ## 产物校验值
 
 ```text
-待构建后写入
+sha256 core:      51c61018a06f1d3980af76698e4eee57192701152a7407a047cc37509562f33f
+bytes core:       483417
+
+sha256 companion: 1a7e666cb38a597f820c6f6f8a3c7b926a499b1f4e800ac3a8c60f03f5f94d71
+bytes companion:  1877252
+
+sha256 launcher:  7c78a00e94d97ec54be1453d1ba712367e41ba43655b2bd00e9884faf9d51997
+bytes launcher:   37987
+
+sha256 companion manifest: 91d269fe0a60e9df288bf88f98e54edeed894a96faa60d677815cdd6a62839c0
+bytes companion manifest:  1201
+
+sha256 core manifest:      a1d8fe6c0bd98aa4aed685af57445cc1bf8dcc89566cc61e551dc7423642255b
+bytes core manifest:       773
+
+sha256 runtime images:     4b81f84cec6409e4125c3c2663210a640b8b8059736f6ebd8be210e1f0fd38e1
+bytes runtime images:      8585
+
+sha256 install-companion.sh:   0203bd27530c172c8628e839c872a8c9839cb94205f8d6a1f0c494eb445fe112
+sha256 install-companion.ps1:  e9aa6551aa948acad078640e03bc13f6ce015f1ea9426b0762fc93ee149a7b75
+
+buildId:           20261223213651
+source commit:     9a2e63934df616196ec37533fafc864ce1bfe1f5
 ```
 
 ## 安装与更新
