@@ -68,6 +68,19 @@ describe('shared Team MCP server', () => {
     expect(Object.keys(tool!.inputSchema.properties)).toEqual(expect.arrayContaining(['files', 'caption', 'delivery']))
   })
 
+  it('exposes the controlled Workspace write intent on team_delegate_task', async () => {
+    const { endpoint } = await startServer({ callTool: async () => ({ ok: true }) })
+    const response = await rpc(endpoint, { jsonrpc: '2.0', id: 9, method: 'tools/list' })
+    const payload = await response.json() as {
+      readonly result: { readonly tools: readonly { readonly name: string; readonly inputSchema: { readonly properties: Record<string, unknown> } }[] }
+    }
+    const delegate = payload.result.tools.find(item => item.name === 'team_delegate_task')
+    expect(delegate?.inputSchema.properties.workspaceWriteIntent).toMatchObject({
+      type: 'string',
+      enum: ['workspace-root', 'personal-shared-folder'],
+    })
+  })
+
   it('rejects missing or invalid fixed bearer tokens', async () => {
     const { endpoint } = await startServer({
       authToken: 'fixed-token',
