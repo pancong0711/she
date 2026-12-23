@@ -47,6 +47,7 @@ export interface ConversationRouteView {
   readonly connectorId?: string
   readonly conversationKey: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly activeAgentId: string
   readonly activeAgentSessionId?: string
   readonly selectedBy: {
@@ -59,6 +60,7 @@ export interface ConversationRouteView {
 /** Explicit user/system route change for one external conversation. */
 export interface PutConversationRouteRequest {
   readonly topicId?: string
+  readonly workspaceId?: string
   readonly agentId: string
   /** When omitted or null, the route points at the Agent without a session. */
   readonly agentSessionId?: string | null

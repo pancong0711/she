@@ -20,12 +20,15 @@ export interface ConversationRouteServiceDeps {
   readonly clock: Clock
   readonly ids?: IdGenerator
   readonly events?: EventStore
+  /** Optional dual-write resolver for additive ConversationRoute.workspaceId. */
+  readonly workspaceIdForTopicId?: (topicId: string) => Promise<string | undefined> | string | undefined
 }
 
 export interface RememberConversationRouteInput {
   readonly connectorId?: string
   readonly conversationKey: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly agentId: string
   readonly agentSessionId?: string
   readonly selectedBy: ConversationRoute['selectedBy']
@@ -37,6 +40,7 @@ export function conversationRouteView(route: ConversationRoute): ConversationRou
     ...(route.connectorId === undefined || route.connectorId === '' ? {} : { connectorId: route.connectorId }),
     conversationKey: route.conversationKey,
     topicId: route.topicId,
+    ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
     activeAgentId: route.activeAgentId,
     ...(route.activeAgentSessionId === undefined ? {} : { activeAgentSessionId: route.activeAgentSessionId }),
     selectedBy: { ...route.selectedBy },
@@ -131,6 +135,7 @@ export class ConversationRouteService {
       ...(connectorId === undefined || connectorId.trim() === '' ? {} : { connectorId: connectorId.trim() }),
       conversationKey: key,
       topicId,
+      ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
       agentId,
       ...(sessionId === undefined ? {} : { agentSessionId: sessionId }),
       selectedBy: input.selectedBy ?? { kind: 'user' },
@@ -150,9 +155,13 @@ export class ConversationRouteService {
     const normalizedSessionId = input.agentSessionId === undefined || input.agentSessionId.trim() === ''
       ? undefined
       : input.agentSessionId.trim()
+    const workspaceId = input.workspaceId?.trim()
+      || previous?.workspaceId
+      || await this.deps.workspaceIdForTopicId?.(topicId)
     if (
       previous !== undefined
       && previous.topicId === topicId
+      && previous.workspaceId === workspaceId
       && previous.activeAgentId === agentId
       && previous.activeAgentSessionId === normalizedSessionId
       && previous.selectedBy.kind === input.selectedBy.kind
@@ -164,6 +173,7 @@ export class ConversationRouteService {
       ...(input.connectorId === undefined || input.connectorId.trim() === '' ? {} : { connectorId: input.connectorId.trim() }),
       conversationKey,
       topicId,
+      ...(workspaceId === undefined ? {} : { workspaceId }),
       activeAgentId: agentId,
       ...(normalizedSessionId === undefined ? {} : { activeAgentSessionId: normalizedSessionId }),
       selectedBy: input.selectedBy,
@@ -181,6 +191,7 @@ export class ConversationRouteService {
           ...(route.connectorId === undefined ? {} : { connectorId: route.connectorId }),
           conversationKey: route.conversationKey,
           topicId: route.topicId,
+          ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
           ...(previous?.activeAgentId === undefined ? {} : { previousAgentId: previous.activeAgentId }),
           activeAgentId: route.activeAgentId,
           ...(route.activeAgentSessionId === undefined ? {} : { activeAgentSessionId: route.activeAgentSessionId }),

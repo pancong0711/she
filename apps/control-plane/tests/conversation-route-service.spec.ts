@@ -44,6 +44,7 @@ async function harness() {
     clock: { now: () => NOW },
     ids,
     events,
+    workspaceIdForTopicId: async topicId => `workspace-legacy-${topicId}`,
   })
   await topics.save({
     id: 'topic-1',
@@ -82,6 +83,7 @@ describe('ConversationRouteService', () => {
       connectorId: 'feishu-owner',
       conversationKey: 'chat-1',
       topicId: 'topic-1',
+      workspaceId: 'workspace-legacy-topic-1',
       activeAgentId: 'agent-a',
       activeAgentSessionId: 'session-a',
       selectedBy: { kind: 'user' },
