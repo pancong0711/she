@@ -1245,12 +1245,14 @@ async function main(): Promise<void> {
         }
       }
     }
-    // Legacy active routes are owner-scoped. User connectors get a fresh
-    // principal-scoped Topic so two humans sharing a platform chat cannot leak
-    // context into each other.
-    const activeRoute = access.kind === 'owner'
-      ? await conversationRouteService.get(connectorId, conversationId)
-      : undefined
+    // ConversationRoute is authoritative for both owner and user connectors.
+    // User routes are keyed by the principal-scoped conversation key, so two
+    // humans sharing a platform chat still cannot leak context into each other.
+    const principalConversationKey = connectorConversationKey({ connectorId, conversationId, access })
+    const activeRoute = await conversationRouteService.get(
+      connectorId,
+      access.kind === 'owner' ? conversationId : principalConversationKey,
+    )
     const agentSessionId = activeRoute !== undefined && activeRoute.activeAgentId === agentId
       ? activeRoute.activeAgentSessionId
       : undefined
@@ -1262,7 +1264,7 @@ async function main(): Promise<void> {
       ...(activeRouteMatchesAgent && activeRoute.topicId !== undefined ? { topicId: activeRoute.topicId } : {}),
       ...(activeRouteMatchesAgent && activeRoute.workspaceId !== undefined ? { workspaceId: activeRoute.workspaceId } : {}),
       ...(connector.agentPreset === undefined ? {} : { agentPreset: connector.agentPreset }),
-      conversationKey: connectorConversationKey({ connectorId, conversationId, access }),
+      conversationKey: principalConversationKey,
       routeId: entryRoute === undefined ? `connector:${connectorId}` : `conversation-entry-route:${entryRoute.id}`,
       access,
     }

@@ -182,9 +182,11 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     const access = bound?.access
     const conversationKey = bound?.conversationKey?.trim() || command.conversation.id
     const userScoped = access?.kind === 'user'
-    // User Connector conversations are isolated by principal-scoped Topic keys
-    // and never use the legacy raw ConversationRoute.
-    const route = userScoped ? undefined : await this.deps.routes.get(connectorId, command.conversation.id)
+    // ConversationRoute is authoritative. User Connector routes use the
+    // principal-scoped conversationKey, so two humans sharing a platform chat
+    // still resolve isolated routes without falling back to a shared Topic.
+    const routeKey = userScoped ? conversationKey : command.conversation.id
+    const route = await this.deps.routes.get(connectorId, routeKey)
     const agentId = route?.activeAgentId ?? bound?.agentId?.trim()
     const topic = await this.deps.topics.findActiveByConversation(conversationKey)
     const topicId = route?.topicId ?? topic?.id
@@ -192,7 +194,8 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     const workspaceId = route?.workspaceId
       ?? (topicId === undefined ? undefined : await this.deps.workspaceIdForTopicId?.(topicId))
     let sessionId = route?.activeAgentSessionId
-    if (userScoped && agentId !== undefined && agentId !== '') {
+    if (userScoped && sessionId === undefined && agentId !== undefined && agentId !== '') {
+      // Compatibility fallback for stores that have not written a route yet.
       const byWorkspace = workspaceId === undefined
         ? undefined
         : await this.deps.sessionPreferences?.get(agentId, workspaceId)
@@ -271,12 +274,22 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
           updatedAt: this.deps.clock.now(),
         })
       }
+      // Legacy compatibility writes; ConversationRoute remains authoritative.
       await this.deps.preferences.save({
         topicId: target.topic.id,
         agentId: target.agent.id,
         sessionId,
         updatedAt: this.deps.clock.now(),
       })
+      if (target.connectorId !== undefined) {
+        await this.deps.routes.switch(target.connectorId, target.conversationKey, {
+          topicId: target.topic.id,
+          ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
+          agentId: target.agent.id,
+          agentSessionId: sessionId,
+          selectedBy: { kind: 'user', id: command.actor.id },
+        })
+      }
       return
     }
     const input: PutConversationRouteRequest = {

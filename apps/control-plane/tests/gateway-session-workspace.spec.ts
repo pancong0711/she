@@ -32,18 +32,23 @@ const worker: AgentInstanceView = {
   capabilities: ['agent.prompt'],
 }
 
-function command(actorId: string, requestId: string): GatewayCommandInvocation {
+function command(
+  actorId: string,
+  requestId: string,
+  connectorId = 'conn-owner',
+  conversationId = 'chat-no-topic',
+): GatewayCommandInvocation {
   return {
     kind: 'command',
     requestId,
     actor: { id: actorId, kind: 'user' },
-    connectorId: 'conn-owner',
-    conversation: { id: 'chat-no-topic', kind: 'dm' },
+    connectorId,
+    conversation: { id: conversationId, kind: 'dm' },
     rawCommand: '/session new',
   }
 }
 
-async function harness() {
+async function harness(accessKind: 'owner' | 'user' = 'owner') {
   const clock = new SystemClock()
   const ids = new SequentialIdGenerator()
   const topics = new InMemoryTopicRepository()
@@ -98,13 +103,22 @@ async function harness() {
     workspaceIdForTopicId,
     ensureUnfiledTopicId,
   })
-  const resolveBoundRoute = async (_invocation: GatewayCommandInvocation): Promise<GatewayMessageRoute | undefined> => ({
-    agentId: worker.id,
-    connectorId: 'conn-owner',
-    conversationKey: 'chat-no-topic',
-    routeId: 'connector:conn-owner',
-    access: { kind: 'owner', principalId: 'owner-1', connectorId: 'conn-owner' },
-  })
+  const userConversationKey = 'connector:conn-1:user:user-a:conversation:chat-no-topic'
+  const resolveBoundRoute = async (_invocation: GatewayCommandInvocation): Promise<GatewayMessageRoute | undefined> => accessKind === 'user'
+    ? {
+        agentId: worker.id,
+        connectorId: 'conn-1',
+        conversationKey: userConversationKey,
+        routeId: 'connector:conn-1',
+        access: { kind: 'user', principalId: 'user-a', connectorId: 'conn-1', boundAgentId: worker.id },
+      }
+    : {
+        agentId: worker.id,
+        connectorId: 'conn-owner',
+        conversationKey: 'chat-no-topic',
+        routeId: 'connector:conn-owner',
+        access: { kind: 'owner', principalId: 'owner-1', connectorId: 'conn-owner' },
+      }
   const service = new GatewaySessionCommandService({
     clock,
     ids,
@@ -124,7 +138,7 @@ async function harness() {
   })
   return {
     clock, topics, sessions, sessionPreferences, preferences, routeRepo, routes,
-    topicManagement, service,
+    topicManagement, service, userConversationKey,
   }
 }
 
@@ -176,5 +190,31 @@ describe('GatewaySessionCommandService without a Topic', () => {
       activeAgentId: worker.id,
       workspaceId: 'workspace-legacy-topic-system-unfiled',
     })
+  })
+
+  it('uses a principal-scoped ConversationRoute for user connectors without a Topic', async () => {
+    const setup = await harness('user')
+    const created = await setup.service.create(command('user-a', 'req-user-create', 'conn-1'))
+    expect(created).toMatchObject({
+      topicId: 'topic-system-unfiled',
+      workspaceId: 'workspace-legacy-topic-system-unfiled',
+      agentId: worker.id,
+      preferred: true,
+    })
+    expect(await setup.routeRepo.get('conn-1', setup.userConversationKey)).toMatchObject({
+      topicId: 'topic-system-unfiled',
+      workspaceId: 'workspace-legacy-topic-system-unfiled',
+      activeAgentId: worker.id,
+      activeAgentSessionId: created.sessionId,
+    })
+    expect(await setup.routeRepo.get('conn-1', 'chat-no-topic')).toBeUndefined()
+    expect((await setup.sessionPreferences.get(worker.id, 'workspace-legacy-topic-system-unfiled'))?.sessionId)
+      .toBe(created.sessionId)
+    expect((await setup.preferences.get('topic-system-unfiled', worker.id))?.sessionId).toBe(created.sessionId)
+
+    const listed = await setup.service.list(command('user-a', 'req-user-list', 'conn-1'))
+    expect(listed.sessions).toEqual([expect.objectContaining({ sessionId: created.sessionId, preferred: true })])
+    const resumed = await setup.service.resume(command('user-a', 'req-user-resume', 'conn-1'), created.sessionId)
+    expect(resumed.sessionId).toBe(created.sessionId)
   })
 })
