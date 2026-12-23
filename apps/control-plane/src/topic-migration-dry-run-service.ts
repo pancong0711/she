@@ -85,6 +85,7 @@ export class TopicMigrationDryRunService {
     const teamGroupsByTopic = countByTopic(teamGroups)
 
     const views: TopicMigrationDryRunTopicView[] = []
+    let missingWorkspaceId = 0
     for (const topic of [...topics].sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))) {
       const [bindings, routes, sessions, tasks, schedules] = await Promise.all([
         this.deps.bindings.listByTopic(topic.id),
@@ -93,6 +94,9 @@ export class TopicMigrationDryRunService {
         this.deps.tasks.listByTopic(topic.id),
         this.deps.schedules.listByTopic(topic.id),
       ])
+      missingWorkspaceId += sessions.filter(item => item.workspaceId === undefined).length
+        + tasks.filter(item => item.workspaceId === undefined).length
+        + schedules.filter(item => item.workspaceId === undefined).length
       views.push({
         topicId: topic.id,
         title: topic.title,
@@ -129,7 +133,9 @@ export class TopicMigrationDryRunService {
     const proposalCount = sum(view => view.counts.proposals)
     const workTaskCount = sum(view => view.counts.workTasks)
     const grantCount = sum(view => view.counts.executionGrants)
-    const missingWorkspaceId = sessions + tasks + schedules + proposalCount + workTaskCount + grantCount
+    missingWorkspaceId += proposals.filter(item => item.workspaceId === undefined).length
+      + workTasks.filter(item => item.workspaceId === undefined).length
+      + executionGrants.filter(item => item.workspaceId === undefined).length
     const teamGroupsWithTopic = teamGroups.filter(group => group.topicId !== undefined && topicsById.has(group.topicId)).length
     const teamGroupsWithoutTopic = teamGroups.length - teamGroupsWithTopic
     const legacyTopicReferences = conversationBindings + conversationRoutes + sessions + tasks + schedules

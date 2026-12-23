@@ -17,6 +17,7 @@ import type { SqlValue } from './support.js'
 interface ScheduleRow {
   id: string
   topic_id: string
+  workspace_id: string | null
   title: string
   request_text: string
   status: string
@@ -79,6 +80,7 @@ function scheduleOf(row: ScheduleRow): Schedule {
   return {
     id: row.id,
     topicId: row.topic_id,
+    ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
     title: row.title,
     request: row.request_text,
     status: row.status as Schedule['status'],
@@ -182,12 +184,13 @@ export class SqliteScheduleRepository implements ScheduleRepository {
     const trigger = schedule.trigger
     this.db.prepare(`
       INSERT INTO schedules (
-        id, topic_id, title, request_text, status, trigger_kind, cron_expression,
+        id, topic_id, workspace_id, title, request_text, status, trigger_kind, cron_expression,
         timezone, interval_ms, run_at, start_at, missed_run_policy, agent_id,
         agent_session_id, session_mode, priority, risk, next_run_at, last_run_at,
         last_task_id, last_error, created_at, updated_at, completed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
+        workspace_id = excluded.workspace_id,
         title = excluded.title,
         request_text = excluded.request_text,
         status = excluded.status,
@@ -212,6 +215,7 @@ export class SqliteScheduleRepository implements ScheduleRepository {
     `).run(
       schedule.id,
       schedule.topicId,
+      schedule.workspaceId ?? null,
       schedule.title,
       schedule.request,
       schedule.status,

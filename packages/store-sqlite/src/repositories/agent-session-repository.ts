@@ -8,6 +8,7 @@ import { parseJson } from './support.js'
 interface AgentSessionRow {
   id: string
   topic_id: string
+  workspace_id: string | null
   agent_id: string
   adapter_id: string
   sandbox_name: string | null
@@ -25,6 +26,7 @@ function agentSessionOf(row: AgentSessionRow): AgentSession {
   return {
     id: row.id,
     topicId: row.topic_id,
+    ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
     agentId: row.agent_id,
     adapterId: row.adapter_id,
     ...(row.sandbox_name === null ? {} : { sandboxName: row.sandbox_name }),
@@ -69,6 +71,14 @@ export class SqliteAgentSessionRepository implements AgentSessionRepository {
   
     })}
 
+  async listByWorkspace(workspaceId: string): Promise<readonly AgentSession[]> {
+    return await this.executor.read(async () => {
+      const rows = this.db.prepare('SELECT * FROM agent_sessions WHERE workspace_id = ? ORDER BY created_at ASC')
+        .all(workspaceId) as unknown as AgentSessionRow[]
+      return rows.map(agentSessionOf)
+    })
+  }
+
   async listByAgent(agentId: string): Promise<readonly AgentSession[]> {
     return await this.executor.read(async () => {
     const rows = this.db.prepare('SELECT * FROM agent_sessions WHERE agent_id = ? ORDER BY created_at ASC')
@@ -100,12 +110,13 @@ export class SqliteAgentSessionRepository implements AgentSessionRepository {
     return await this.executor.write(async () => {
     this.db.prepare(`
       INSERT INTO agent_sessions (
-        id, topic_id, agent_id, adapter_id, sandbox_name, workspace_key,
+        id, topic_id, workspace_id, agent_id, adapter_id, sandbox_name, workspace_key,
         external_session_id, state, last_task_id, last_activity_at,
         created_at, updated_at, metadata_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         topic_id = excluded.topic_id,
+        workspace_id = excluded.workspace_id,
         agent_id = excluded.agent_id,
         adapter_id = excluded.adapter_id,
         sandbox_name = excluded.sandbox_name,
@@ -119,6 +130,7 @@ export class SqliteAgentSessionRepository implements AgentSessionRepository {
     `).run(
       session.id,
       session.topicId,
+      session.workspaceId ?? null,
       session.agentId,
       session.adapterId,
       session.sandboxName ?? null,

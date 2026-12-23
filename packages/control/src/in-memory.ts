@@ -60,6 +60,8 @@ import type {
   TopicAgentSessionPreference,
   TopicAgentSessionPreferenceRepository,
   TopicRepository,
+  Workspace,
+  WorkspaceRepository,
 } from '@she/core'
 import { eventCursor, parseEventCursor } from '@she/core'
 
@@ -103,6 +105,23 @@ export class InMemoryTopicRepository implements TopicRepository {
 
   async save(topic: Topic): Promise<void> {
     this.topics.set(topic.id, topic)
+  }
+}
+
+export class InMemoryWorkspaceRepository implements WorkspaceRepository {
+  private readonly workspaces = new Map<string, Workspace>()
+
+  async get(id: string): Promise<Workspace | undefined> {
+    return this.workspaces.get(id)
+  }
+
+  async listAll(): Promise<readonly Workspace[]> {
+    return [...this.workspaces.values()]
+      .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+  }
+
+  async save(workspace: Workspace): Promise<void> {
+    this.workspaces.set(workspace.id, workspace)
   }
 }
 
@@ -417,6 +436,12 @@ export class InMemoryAgentSessionRepository implements AgentSessionRepository {
       .sort((left, right) => left.createdAt - right.createdAt)
   }
 
+  async listByWorkspace(workspaceId: string): Promise<readonly AgentSession[]> {
+    return [...this.sessions.values()]
+      .filter(session => session.workspaceId === workspaceId)
+      .sort((left, right) => left.createdAt - right.createdAt)
+  }
+
   async listByAgent(agentId: string): Promise<readonly AgentSession[]> {
     return [...this.sessions.values()]
       .filter(session => session.agentId === agentId)
@@ -576,6 +601,12 @@ export class InMemoryTaskRepository implements TaskRepository {
     return [...this.tasks.values()]
       .filter(task => task.topicId === topicId)
       .sort((left, right) => left.seq - right.seq)
+  }
+
+  async listByWorkspace(workspaceId: string): Promise<readonly Task[]> {
+    return [...this.tasks.values()]
+      .filter(task => task.workspaceId === workspaceId)
+      .sort((left, right) => left.createdAt - right.createdAt || left.seq - right.seq)
   }
 
   async listAll(): Promise<readonly Task[]> {

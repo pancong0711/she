@@ -71,6 +71,7 @@ export interface WorkTaskMaterialization {
 export interface TaskProposal {
   readonly proposalId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly title: string
 
   readonly motivation: string
@@ -121,6 +122,7 @@ export interface TaskExecutionGrant {
   readonly grantId: string
   readonly granteeAgentId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly allowedRisk: 'low' | 'medium'
   /** Mirrors ProposalBudget.maxCost. */
   readonly maxBudget?: number
@@ -158,6 +160,7 @@ export type WorkTaskStatus =
 export interface WorkTask {
   readonly taskId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly title: string
   readonly status: WorkTaskStatus
   readonly parentTaskId?: string

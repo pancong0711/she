@@ -985,4 +985,90 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
         ON task_waits(status, deadline_at);
     `,
   },
+  {
+    version: 31,
+    name: 'workspace entity and additive workspace_id scope',
+    sql: `
+      CREATE TABLE IF NOT EXISTS workspaces (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        owner_principal_id TEXT NOT NULL,
+        root_kind TEXT,
+        root_ref TEXT,
+        default_agent_id TEXT,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_workspaces_status
+        ON workspaces(status, updated_at);
+    `,
+    apply: (db) => {
+      const tableExists = (table: string): boolean => db.prepare(
+        "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?",
+      ).get(table) !== undefined
+      const columns = (table: string) => new Set(
+        (db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>).map(row => row.name),
+      )
+      const addColumn = (table: string, column: string): void => {
+        if (!tableExists(table)) return
+        if (!columns(table).has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`)
+      }
+      addColumn('agent_sessions', 'workspace_id')
+      addColumn('tasks', 'workspace_id')
+      addColumn('schedules', 'workspace_id')
+      addColumn('task_proposals', 'workspace_id')
+      addColumn('work_tasks', 'workspace_id')
+      addColumn('task_execution_grants', 'workspace_id')
+      addColumn('conversation_routes', 'workspace_id')
+
+      // Derive one virtual Workspace per legacy Topic. No host root is guessed:
+      // an operator must explicitly map a host-workspace grant or shared-folder.
+      db.exec(`
+        INSERT OR IGNORE INTO workspaces (
+          id, name, owner_principal_id, root_kind, root_ref, default_agent_id,
+          status, created_at, updated_at
+        )
+        SELECT
+          'workspace-legacy-' || id,
+          title,
+          'local-owner',
+          NULL,
+          NULL,
+          default_agent_id,
+          'active',
+          created_at,
+          updated_at
+        FROM topics
+      `)
+
+      for (const table of [
+        'agent_sessions',
+        'tasks',
+        'schedules',
+        'task_proposals',
+        'work_tasks',
+        'task_execution_grants',
+        'conversation_routes',
+      ]) {
+        if (!tableExists(table)) continue
+        db.exec(`
+          UPDATE ${table}
+          SET workspace_id = 'workspace-legacy-' || topic_id
+          WHERE workspace_id IS NULL AND topic_id IS NOT NULL AND topic_id <> ''
+        `)
+      }
+
+      if (tableExists('agent_sessions')) {
+        db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON agent_sessions(workspace_id, created_at)')
+      }
+      if (tableExists('tasks')) {
+        db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_workspace ON tasks(workspace_id, created_at)')
+      }
+      if (tableExists('schedules')) {
+        db.exec('CREATE INDEX IF NOT EXISTS idx_schedules_workspace ON schedules(workspace_id, created_at)')
+      }
+    },
+  },
+
 ]

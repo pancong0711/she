@@ -59,7 +59,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(30)
+    expect(first.schemaVersion()).toBe(31)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -75,7 +75,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(30)
+    expect(second.schemaVersion()).toBe(31)
     second.close()
   })
 
@@ -229,7 +229,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(30)
+    expect(store.schemaVersion()).toBe(31)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -944,6 +944,164 @@ describe('SQLite store', () => {
     second.close()
   })
 
+  it('persists Workspace rows and additive workspaceId fields across execution and proposal records', async () => {
+    const path = await databasePath()
+    const store = SqliteStore.open(path)
+    const now = 1_000
+    await store.topics.save({
+      id: 'topic-workspace', conversationKey: 'chat-workspace', displayNo: '1', title: 'Workspace topic',
+      workspaceKey: 'default', status: 'active', activeTaskId: null,
+      createdAt: now, updatedAt: now, lastActiveAt: now,
+    })
+    await store.workspaces.save({
+      id: 'workspace-explicit',
+      name: 'Explicit project',
+      ownerPrincipalId: 'local-owner',
+      root: { kind: 'shared-folder', resourceId: 'shared-project-1' },
+      defaultAgentId: 'agent-1',
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    })
+    expect(await store.workspaces.get('workspace-explicit')).toMatchObject({
+      name: 'Explicit project',
+      root: { kind: 'shared-folder', resourceId: 'shared-project-1' },
+      defaultAgentId: 'agent-1',
+    })
+    await store.agentSessions.save({
+      id: 'session-workspace', topicId: 'topic-workspace', workspaceId: 'workspace-explicit',
+      agentId: 'agent-1', adapterId: 'fake', workspaceKey: 'default', state: 'idle',
+      createdAt: now, updatedAt: now,
+    })
+    const taskService = new TaskService({
+      clock: { now: () => now }, ids: new SequentialIdGenerator(),
+      topics: store.topics, tasks: store.tasks, artifacts: store.artifacts,
+      requests: store.requests, events: store.events,
+    })
+    const submitted = await taskService.submit({
+      topicId: 'topic-workspace', workspaceId: 'workspace-explicit',
+      request: 'persist workspace scope', agentId: 'agent-1',
+    })
+    await store.schedules.save({
+      id: 'schedule-workspace', topicId: 'topic-workspace', workspaceId: 'workspace-explicit',
+      title: 'Workspace schedule', request: 'work', status: 'active',
+      trigger: { type: 'interval', everyMs: 60_000 }, missedRunPolicy: 'run_once',
+      sessionMode: 'new', priority: 'background', risk: 'workspace-write',
+      nextRunAt: now + 60_000, lastRunAt: null, lastTaskId: null, lastError: null,
+      createdAt: now, updatedAt: now, completedAt: null,
+    })
+    await store.conversationRoutes.save({
+      connectorId: 'connector-1', conversationKey: 'chat-workspace', topicId: 'topic-workspace',
+      workspaceId: 'workspace-explicit', activeAgentId: 'agent-1',
+      selectedBy: { kind: 'user', id: 'owner' }, updatedAt: now,
+    })
+    const proposal: TaskProposal = {
+      proposalId: 'proposal-workspace', topicId: 'topic-workspace', workspaceId: 'workspace-explicit',
+      title: 'Workspace proposal', motivation: 'm', goal: 'g', scope: 's',
+      acceptanceCriteria: [], expectedOutputs: [], plan: [], risk: 'low', origin: 'user',
+      sourceTurnIds: [], planVersion: 1, planDigest: 'sha256:workspace', status: 'draft',
+      createdAt: now, updatedAt: now,
+    }
+    await store.proposals.save(proposal)
+    await store.workTasks.save({
+      taskId: 'worktask-workspace', topicId: 'topic-workspace', workspaceId: 'workspace-explicit',
+      title: 'Workspace work task', status: 'approved', createdFromTurnIds: [],
+      approvedPlanVersion: 1, createdAt: now, updatedAt: now,
+    })
+    await store.taskExecutionGrants.save({
+      grantId: 'grant-workspace', granteeAgentId: 'agent-1', topicId: 'topic-workspace',
+      workspaceId: 'workspace-explicit', allowedRisk: 'low', expiresAt: now + 60_000,
+      createdBy: 'owner', createdAt: now,
+    })
+    store.close()
+
+    const reopened = SqliteStore.open(path)
+    expect(await reopened.agentSessions.get('session-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
+    expect(await reopened.tasks.get(submitted.task.id)).toMatchObject({ workspaceId: 'workspace-explicit' })
+    expect(await reopened.tasks.listByWorkspace?.('workspace-explicit')).toMatchObject([{ id: submitted.task.id }])
+    expect(await reopened.agentSessions.listByWorkspace?.('workspace-explicit')).toMatchObject([{ id: 'session-workspace' }])
+    expect(await reopened.schedules.get('schedule-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
+    expect(await reopened.conversationRoutes.get('connector-1', 'chat-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
+    expect(await reopened.proposals.get('proposal-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
+    expect(await reopened.workTasks.get('worktask-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
+    expect(await reopened.taskExecutionGrants.get('grant-workspace')).toMatchObject({ workspaceId: 'workspace-explicit' })
+    expect(reopened.integrityReport()).toMatchObject({ ok: true, issues: [] })
+    reopened.close()
+  })
+
+  it('migration 31 derives a virtual Workspace per Topic and backfills every additive workspaceId column', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    const now = 1_000
+    await first.topics.save({
+      id: 'topic-legacy-scope', conversationKey: 'chat-legacy-scope', displayNo: '1', title: 'Legacy scope',
+      workspaceKey: 'legacy-workspace-key', status: 'active', activeTaskId: null,
+      defaultAgentId: 'agent-legacy', createdAt: now, updatedAt: now, lastActiveAt: now,
+    })
+    await first.agentSessions.save({
+      id: 'session-legacy-scope', topicId: 'topic-legacy-scope', agentId: 'agent-legacy',
+      adapterId: 'fake', workspaceKey: 'legacy-workspace-key', state: 'idle', createdAt: now, updatedAt: now,
+    })
+    const taskService = new TaskService({
+      clock: { now: () => now }, ids: new SequentialIdGenerator(),
+      topics: first.topics, tasks: first.tasks, artifacts: first.artifacts,
+      requests: first.requests, events: first.events,
+    })
+    const submitted = await taskService.submit({
+      topicId: 'topic-legacy-scope', request: 'legacy task', agentId: 'agent-legacy',
+    })
+    await first.schedules.save({
+      id: 'schedule-legacy-scope', topicId: 'topic-legacy-scope', title: 'Legacy schedule', request: 'work',
+      status: 'active', trigger: { type: 'interval', everyMs: 60_000 }, missedRunPolicy: 'run_once',
+      sessionMode: 'new', priority: 'background', risk: 'workspace-write', nextRunAt: now + 60_000,
+      lastRunAt: null, lastTaskId: null, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
+    })
+    await first.conversationRoutes.save({
+      connectorId: 'connector-legacy', conversationKey: 'chat-legacy-scope', topicId: 'topic-legacy-scope',
+      activeAgentId: 'agent-legacy', selectedBy: { kind: 'system' }, updatedAt: now,
+    })
+    await first.proposals.save({
+      proposalId: 'proposal-legacy-scope', topicId: 'topic-legacy-scope', title: 'Legacy proposal',
+      motivation: 'm', goal: 'g', scope: 's', acceptanceCriteria: [], expectedOutputs: [], plan: [],
+      risk: 'low', origin: 'user', sourceTurnIds: [], planVersion: 1, planDigest: 'sha256:legacy',
+      status: 'draft', createdAt: now, updatedAt: now,
+    })
+    await first.workTasks.save({
+      taskId: 'worktask-legacy-scope', topicId: 'topic-legacy-scope', title: 'Legacy work task',
+      status: 'approved', createdFromTurnIds: [], approvedPlanVersion: 1, createdAt: now, updatedAt: now,
+    })
+    await first.taskExecutionGrants.save({
+      grantId: 'grant-legacy-scope', granteeAgentId: 'agent-legacy', topicId: 'topic-legacy-scope',
+      allowedRisk: 'low', expiresAt: now + 60_000, createdBy: 'owner', createdAt: now,
+    })
+    first.close()
+
+    // Re-run migration 31 as if opening an existing v30 database.
+    const legacyDb = new DatabaseSync(path)
+    legacyDb.prepare('DELETE FROM schema_migrations WHERE version = 31').run()
+    legacyDb.close()
+
+    const migrated = SqliteStore.open(path)
+    const expected = 'workspace-legacy-topic-legacy-scope'
+    expect(await migrated.workspaces.get(expected)).toMatchObject({
+      id: expected,
+      name: 'Legacy scope',
+      ownerPrincipalId: 'local-owner',
+      defaultAgentId: 'agent-legacy',
+      status: 'active',
+    })
+    expect((await migrated.workspaces.get(expected))?.root).toBeUndefined()
+    expect(await migrated.agentSessions.get('session-legacy-scope')).toMatchObject({ workspaceId: expected })
+    expect(await migrated.tasks.get(submitted.task.id)).toMatchObject({ workspaceId: expected })
+    expect(await migrated.schedules.get('schedule-legacy-scope')).toMatchObject({ workspaceId: expected })
+    expect(await migrated.conversationRoutes.get('connector-legacy', 'chat-legacy-scope')).toMatchObject({ workspaceId: expected })
+    expect(await migrated.proposals.get('proposal-legacy-scope')).toMatchObject({ workspaceId: expected })
+    expect(await migrated.workTasks.get('worktask-legacy-scope')).toMatchObject({ workspaceId: expected })
+    expect(await migrated.taskExecutionGrants.get('grant-legacy-scope')).toMatchObject({ workspaceId: expected })
+    expect(migrated.integrityReport()).toMatchObject({ ok: true, issues: [] })
+    migrated.close()
+  })
+
   it('creates a consistent VACUUM INTO backup that can be reopened', async () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
@@ -961,7 +1119,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(30)
+    expect(reopened.schemaVersion()).toBe(31)
     reopened.close()
   })
 
@@ -981,7 +1139,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(30)
+    expect(store.schemaVersion()).toBe(31)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -1019,7 +1177,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(30)
+    expect(store.schemaVersion()).toBe(31)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1075,7 +1233,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(30)
+    expect(store.schemaVersion()).toBe(31)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

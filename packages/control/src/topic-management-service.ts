@@ -49,6 +49,8 @@ export interface TopicManagementDeps {
   /** Optional schedule dependency; when present, pausing/archiving a topic also pauses its active schedules. */
   readonly schedules?: ScheduleRepository
   readonly unitOfWork?: UnitOfWork
+  /** Optional dual-write resolver for additive AgentSession.workspaceId. */
+  readonly workspaceIdForTopic?: (topic: Topic) => Promise<string | undefined> | string | undefined
 }
 
 const TOPIC_STATUSES = new Set<TopicStatus>(['active', 'paused', 'archived'])
@@ -363,6 +365,8 @@ export class TopicManagementService {
     const now = this.deps.clock.now()
     const sandboxName = optionalText(input.sandboxName)
     const externalSessionId = optionalText(input.externalSessionId)
+    const requestedWorkspaceId = optionalText(input.workspaceId)
+    const workspaceId = requestedWorkspaceId ?? await this.deps.workspaceIdForTopic?.(topic)
     const agentPreset = optionalText(input.agentPreset)
     const metadata = {
       ...(input.metadata ?? {}),
@@ -371,6 +375,7 @@ export class TopicManagementService {
     const session: AgentSession = {
       id: this.deps.ids.next('session'),
       topicId: topic.id,
+      ...(workspaceId === undefined ? {} : { workspaceId }),
       agentId,
       adapterId,
       ...(sandboxName === undefined ? {} : { sandboxName }),
@@ -388,7 +393,13 @@ export class TopicManagementService {
       aggregateId: topic.id,
       type: 'agent_session.changed',
       occurredAt: now,
-      payload: { sessionId: session.id, topicId: topic.id, agentId, state },
+      payload: {
+        sessionId: session.id,
+        topicId: topic.id,
+        ...(session.workspaceId === undefined ? {} : { workspaceId: session.workspaceId }),
+        agentId,
+        state,
+      },
     }])
     return session
   

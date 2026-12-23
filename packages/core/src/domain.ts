@@ -3,6 +3,7 @@
 import type { AttachmentRef } from '@she/protocol'
 
 export type TopicId = string
+export type WorkspaceId = string
 export type TaskId = string
 export type AttemptId = string
 export type ArtifactId = string
@@ -12,6 +13,24 @@ export type CommunicationId = string
 
 export type TopicStatus = 'active' | 'paused' | 'archived'
 export type TopicConcurrencyPolicy = 'serial' | 'per-agent' | 'per-session' | 'parallel'
+
+/** Hard project/file scope. Topic is only an optional label on top of this. */
+export type WorkspaceStatus = 'active' | 'archived'
+export type WorkspaceRoot =
+  | { readonly kind: 'host-workspace'; readonly grantId: string }
+  | { readonly kind: 'shared-folder'; readonly resourceId: string }
+
+export interface Workspace {
+  readonly id: WorkspaceId
+  readonly name: string
+  readonly ownerPrincipalId: string
+  /** Omitted for a virtual workspace whose files live only in per-agent shared folders. */
+  readonly root?: WorkspaceRoot
+  readonly defaultAgentId?: string
+  readonly status: WorkspaceStatus
+  readonly createdAt: number
+  readonly updatedAt: number
+}
 
 export type ScheduleStatus = 'active' | 'paused' | 'completed'
 export type ScheduleTriggerKind = 'once' | 'interval' | 'cron'
@@ -117,7 +136,10 @@ export interface ConversationRoute {
   /** Stable connector instance ID; absent for local/legacy conversations. */
   readonly connectorId?: string
   readonly conversationKey: string
+  /** Optional Topic label for compatibility; Topic is not a routing/permission boundary. */
   readonly topicId: TopicId
+  /** Additive project/file scope. Absent on legacy rows until backfill. */
+  readonly workspaceId?: WorkspaceId
   readonly activeAgentId: string
   readonly activeAgentSessionId?: string
   readonly selectedBy: {
@@ -343,7 +365,9 @@ export interface TopicAgentSessionPreference {
 /** A durable agent session scoped to one Topic. */
 export interface AgentSession {
   readonly id: string
+  /** Legacy Topic label; additive workspaceId is the target hard scope. */
   readonly topicId: TopicId
+  readonly workspaceId?: WorkspaceId
   readonly agentId: string
   readonly adapterId: string
   readonly sandboxName?: string
@@ -474,7 +498,10 @@ export function communicationUnread(message: Pick<CommunicationMessage, 'state'>
 
 export interface Task {
   readonly id: TaskId
+  /** Legacy Topic label snapshot; never used for authorization or queue correctness. */
   readonly topicId: TopicId
+  /** Additive hard project/file scope. Absent on legacy rows until backfill. */
+  readonly workspaceId?: WorkspaceId
   /** Monotonic sequence inside the topic; display form is `<topic>.<seq>`. */
   readonly seq: number
   readonly status: TaskStatus
@@ -601,7 +628,9 @@ export type ScheduleTrigger = ScheduleOnceTrigger | ScheduleIntervalTrigger | Sc
 /** A durable schedule that dispatches standard SHE tasks. */
 export interface Schedule {
   readonly id: ScheduleId
+  /** Legacy Topic label; Schedule execution scope moves to Workspace/Agent/Team. */
   readonly topicId: TopicId
+  readonly workspaceId?: WorkspaceId
   readonly title: string
   /** Full prompt retained because it must be replayed on every scheduled run. */
   readonly request: string

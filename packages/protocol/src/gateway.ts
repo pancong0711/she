@@ -544,6 +544,8 @@ export interface GatewayInteractionResult {
 export interface GatewayTaskSnapshot {
   readonly taskId: string
   readonly topicId: string
+  /** Additive hard project/file scope; absent on legacy rows before backfill. */
+  readonly workspaceId?: string
   readonly seq: number
   readonly status: string
   readonly priority: string

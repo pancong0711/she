@@ -46,6 +46,8 @@ export interface SubmitTaskInput {
   /** Submit into an existing project/topic without deriving it from a conversation. */
   readonly topicId?: string
   readonly conversationKey?: string
+  /** Additive hard project/file scope. Legacy callers may omit it. */
+  readonly workspaceId?: string
   readonly workspaceKey?: string
   readonly request: string
   readonly title?: string
@@ -203,6 +205,7 @@ export class TaskService {
     const parentTask = resolvedParentTaskId === undefined || resolvedParentTaskId === ''
       ? undefined
       : await this.deps.tasks.get(resolvedParentTaskId)
+    const resolvedWorkspaceId = input.workspaceId?.trim() || parentTask?.workspaceId
     const taskId = this.deps.ids.next('task')
     const resolvedRootTaskId = input.rootTaskId?.trim()
       || parentTask?.rootTaskId
@@ -221,6 +224,7 @@ export class TaskService {
     const task: Task = {
       id: taskId,
       topicId: topic.id,
+      ...(resolvedWorkspaceId === undefined || resolvedWorkspaceId === '' ? {} : { workspaceId: resolvedWorkspaceId }),
       seq,
       status: 'queued',
       priority: input.priority ?? 'interactive',
@@ -266,6 +270,7 @@ export class TaskService {
       payload: {
         taskId: task.id,
         topicId: topic.id,
+        ...(task.workspaceId === undefined ? {} : { workspaceId: task.workspaceId }),
         seq,
         priority: task.priority,
         queuePosition,

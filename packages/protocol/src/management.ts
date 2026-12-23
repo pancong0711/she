@@ -71,6 +71,8 @@ export interface PutConversationRouteRequest {
 export interface AgentSessionView {
   readonly id: string
   readonly topicId: string
+  /** Additive hard project/file scope; absent on legacy rows before backfill. */
+  readonly workspaceId?: string
   readonly agentId: string
   readonly adapterId: string
   readonly sandboxName?: string
@@ -200,6 +202,65 @@ export interface TopicMigrationDryRunReportView {
   readonly topics: readonly TopicMigrationDryRunTopicView[]
 }
 
+/** Hard project/file scope introduced by Topic demotion Phase 2. */
+export type WorkspaceRootKindView = 'host-workspace' | 'shared-folder'
+export type WorkspaceStatusView = 'active' | 'archived'
+export type WorkspaceRootView =
+  | { readonly kind: 'host-workspace'; readonly grantId: string }
+  | { readonly kind: 'shared-folder'; readonly resourceId: string }
+
+export interface WorkspaceView {
+  readonly id: string
+  readonly name: string
+  readonly ownerPrincipalId: string
+  /** Omitted for a virtual Workspace; files live in per-agent shared folders. */
+  readonly root?: WorkspaceRootView
+  readonly defaultAgentId?: string
+  readonly status: WorkspaceStatusView
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface CreateWorkspaceRequest {
+  readonly name: string
+  readonly ownerPrincipalId?: string
+  readonly root?: WorkspaceRootView
+  readonly defaultAgentId?: string
+}
+
+export interface UpdateWorkspaceRequest {
+  readonly name?: string
+  readonly root?: WorkspaceRootView | null
+  readonly defaultAgentId?: string | null
+  readonly status?: WorkspaceStatusView
+}
+
+/** One unexplained or missing workspaceId during Expand/backfill shadow comparison. */
+export interface WorkspaceMigrationShadowDiffView {
+  readonly entity: 'agent_session' | 'task' | 'schedule' | 'task_proposal' | 'work_task' | 'task_execution_grant' | 'conversation_route'
+  readonly recordId: string
+  readonly topicId: string
+  readonly expectedWorkspaceId: string
+  readonly actualWorkspaceId?: string
+  readonly reason: 'missing' | 'mismatch'
+}
+
+/** Read-only shadow comparison for legacy Topic -> Workspace dual-write/backfill. */
+export interface WorkspaceMigrationShadowReportView {
+  readonly schema: 1
+  readonly generatedAt: number
+  readonly summary: {
+    readonly topics: number
+    readonly workspaces: number
+    readonly missingDerivedWorkspaces: number
+    readonly checkedRecords: number
+    readonly missingWorkspaceIds: number
+    readonly mismatchedWorkspaceIds: number
+    readonly unexplainedDiffs: number
+  }
+  readonly diffs: readonly WorkspaceMigrationShadowDiffView[]
+}
+
 /** Create an independent project topic. Omit conversationKey for PWA/CLI-only topics. */
 export interface CreateTopicRequest {
   readonly title: string
@@ -234,6 +295,7 @@ export interface CreateConversationBindingRequest {
 
 export interface CreateAgentSessionRequest {
   readonly agentId: string
+  readonly workspaceId?: string
   readonly adapterId?: string
   readonly sandboxName?: string
   readonly workspaceKey?: string
@@ -1026,6 +1088,8 @@ export interface SubmitTaskRequest {
   readonly request: string
   readonly topicId?: string
   readonly conversationKey?: string
+  /** Additive hard project/file scope; legacy topicId/conversationKey still derive one. */
+  readonly workspaceId?: string
   readonly workspaceKey?: string
   readonly title?: string
   /** Server-uploaded inbound attachments to materialize for the target Agent. */
@@ -1266,6 +1330,7 @@ export type ScheduleTriggerView = ScheduleOnceTriggerView | ScheduleIntervalTrig
 export interface ScheduleView {
   readonly id: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly topicTitle?: string
   readonly title: string
   readonly request: string
@@ -1307,6 +1372,7 @@ export interface ScheduleDetailView {
 
 export interface CreateScheduleRequest {
   readonly topicId: string
+  readonly workspaceId?: string
   readonly title: string
   readonly request: string
   readonly trigger: ScheduleTriggerView

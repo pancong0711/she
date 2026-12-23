@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, ConversationEntryRoute, ConversationRoute, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, TeamLeadGrant, Topic, TopicAgentSessionPreference, TopicId, UserAgentGrant, WorkerDataLease, WorkerGrant } from './domain.js'
+import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, ConversationEntryRoute, ConversationRoute, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, TeamLeadGrant, Topic, TopicAgentSessionPreference, TopicId, UserAgentGrant, WorkerDataLease, WorkerGrant, Workspace, WorkspaceId } from './domain.js'
 import type { AgentRun, ProposalTaskLink, TaskExecutionGrant, TaskProposal, WorkTask } from './proposal.js'
 import type { TaskLease } from './lease.js'
 
@@ -26,6 +26,13 @@ export interface TopicRepository {
   listActive?(): Promise<readonly Topic[]>
   nextDisplayNo(conversationKey: string): Promise<string>
   save(topic: Topic): Promise<void>
+}
+
+/** Minimal hard project/file scope introduced by Topic demotion Phase 2. */
+export interface WorkspaceRepository {
+  get(id: WorkspaceId): Promise<Workspace | undefined>
+  listAll(): Promise<readonly Workspace[]>
+  save(workspace: Workspace): Promise<void>
 }
 
 export interface TaskProposalRepository {
@@ -157,6 +164,7 @@ export interface AgentSessionRepository {
   get(id: string): Promise<AgentSession | undefined>
   listAll(): Promise<readonly AgentSession[]>
   listByTopic(topicId: TopicId): Promise<readonly AgentSession[]>
+  listByWorkspace?(workspaceId: WorkspaceId): Promise<readonly AgentSession[]>
   listByAgent(agentId: string): Promise<readonly AgentSession[]>
   listBySandbox(sandboxName: string): Promise<readonly AgentSession[]>
   summarizeByTopic(): Promise<readonly TopicSessionSummary[]>
@@ -193,6 +201,7 @@ export interface TaskRepository {
   get(id: TaskId): Promise<Task | undefined>
   findByIdempotencyKey(key: string): Promise<Task | undefined>
   listByTopic(topicId: TopicId): Promise<readonly Task[]>
+  listByWorkspace?(workspaceId: WorkspaceId): Promise<readonly Task[]>
   listAll(): Promise<readonly Task[]>
   /** Bounded newest-first task query used by API/page read models. */
   listPage(query: TaskListQuery): Promise<readonly Task[]>

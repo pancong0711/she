@@ -54,6 +54,8 @@ export interface ScheduleServiceDeps {
   /** Recurring runs overdue by more than this are skipped when policy is `skip`. Default 60s. */
   readonly missedGraceMs?: number
   readonly unitOfWork?: UnitOfWork
+  /** Optional dual-write resolver for additive Schedule.workspaceId. */
+  readonly workspaceIdForTopic?: (topic: import('@she/core').Topic) => Promise<string | undefined> | string | undefined
 }
 
 export interface TickScheduleResult {
@@ -195,12 +197,15 @@ export class ScheduleService {
       throw error
     }
     const target = validateTarget(input)
+    const requestedWorkspaceId = input.workspaceId?.trim() || undefined
+    const workspaceId = requestedWorkspaceId ?? await this.deps.workspaceIdForTopic?.(topic)
     const scheduleId = this.deps.ids.next('schedule')
     const nextRunAt = nextScheduleRunAt(trigger, now - 1, now)
     if (nextRunAt === null) throw new ScheduleServiceError('invalid_request', 'schedule has no future occurrence')
     const schedule: Schedule = {
       id: scheduleId,
       topicId,
+      ...(workspaceId === undefined ? {} : { workspaceId }),
       title: validateTitle(input.title || excerpt(request)),
       request,
       status: 'active',
@@ -227,6 +232,7 @@ export class ScheduleService {
       payload: {
         scheduleId: schedule.id,
         topicId: schedule.topicId,
+        ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
         triggerKind: schedule.trigger.type,
         nextRunAt: schedule.nextRunAt,
       },
@@ -582,6 +588,7 @@ export class ScheduleService {
     return {
       id: schedule.id,
       topicId: schedule.topicId,
+      ...(schedule.workspaceId === undefined ? {} : { workspaceId: schedule.workspaceId }),
       ...(topic === undefined ? {} : { topicTitle: topic.title }),
       title: schedule.title,
       request: schedule.request,

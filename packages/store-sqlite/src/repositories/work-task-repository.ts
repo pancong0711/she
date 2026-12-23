@@ -12,6 +12,14 @@ import { parseJson } from './support.js'
 
 interface DataRow {
   data_json: string
+  workspace_id: string | null
+}
+
+function workTaskOf(row: DataRow): WorkTask {
+  const task = parseJson<WorkTask>(row.data_json)
+  return row.workspace_id === null || task.workspaceId !== undefined
+    ? task
+    : { ...task, workspaceId: row.workspace_id }
 }
 
 export class SqliteWorkTaskRepository implements WorkTaskRepository {
@@ -23,27 +31,27 @@ export class SqliteWorkTaskRepository implements WorkTaskRepository {
 
   async get(taskId: string): Promise<WorkTask | undefined> {
     return await this.executor.read(async () => {
-      const row = this.db.prepare('SELECT data_json FROM work_tasks WHERE task_id = ?')
+      const row = this.db.prepare('SELECT data_json, workspace_id FROM work_tasks WHERE task_id = ?')
         .get(taskId) as DataRow | undefined
-      return row === undefined ? undefined : parseJson<WorkTask>(row.data_json)
+      return row === undefined ? undefined : workTaskOf(row)
     })
   }
 
   async listByTopic(topicId: string): Promise<readonly WorkTask[]> {
     return await this.executor.read(async () => {
       const rows = this.db.prepare(
-        'SELECT data_json FROM work_tasks WHERE topic_id = ? ORDER BY updated_at DESC, task_id ASC',
+        'SELECT data_json, workspace_id FROM work_tasks WHERE topic_id = ? ORDER BY updated_at DESC, task_id ASC',
       ).all(topicId) as unknown as DataRow[]
-      return rows.map(row => parseJson<WorkTask>(row.data_json))
+      return rows.map(workTaskOf)
     })
   }
 
   async listAll(): Promise<readonly WorkTask[]> {
     return await this.executor.read(async () => {
       const rows = this.db.prepare(
-        'SELECT data_json FROM work_tasks ORDER BY created_at ASC, task_id ASC',
+        'SELECT data_json, workspace_id FROM work_tasks ORDER BY created_at ASC, task_id ASC',
       ).all() as unknown as DataRow[]
-      return rows.map(row => parseJson<WorkTask>(row.data_json))
+      return rows.map(workTaskOf)
     })
   }
 
@@ -51,12 +59,13 @@ export class SqliteWorkTaskRepository implements WorkTaskRepository {
     await this.executor.write(async () => {
       this.db.prepare(`
         INSERT INTO work_tasks (
-          task_id, topic_id, status, parent_task_id, root_task_id,
+          task_id, topic_id, workspace_id, status, parent_task_id, root_task_id,
           approved_plan_version, result_summary, artifact_count,
           data_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(task_id) DO UPDATE SET
           topic_id = excluded.topic_id,
+          workspace_id = excluded.workspace_id,
           status = excluded.status,
           parent_task_id = excluded.parent_task_id,
           root_task_id = excluded.root_task_id,
@@ -68,6 +77,7 @@ export class SqliteWorkTaskRepository implements WorkTaskRepository {
       `).run(
         task.taskId,
         task.topicId,
+        task.workspaceId ?? null,
         task.status,
         task.parentTaskId ?? null,
         task.rootTaskId ?? null,

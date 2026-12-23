@@ -7,6 +7,14 @@ import { parseJson } from './support.js'
 
 interface DataRow {
   data_json: string
+  workspace_id: string | null
+}
+
+function grantOf(row: DataRow): TaskExecutionGrant {
+  const grant = parseJson<TaskExecutionGrant>(row.data_json)
+  return row.workspace_id === null || grant.workspaceId !== undefined
+    ? grant
+    : { ...grant, workspaceId: row.workspace_id }
 }
 
 export class SqliteTaskExecutionGrantRepository implements TaskExecutionGrantRepository {
@@ -18,18 +26,18 @@ export class SqliteTaskExecutionGrantRepository implements TaskExecutionGrantRep
 
   async get(grantId: string): Promise<TaskExecutionGrant | undefined> {
     return await this.executor.read(async () => {
-      const row = this.db.prepare('SELECT data_json FROM task_execution_grants WHERE grant_id = ?')
+      const row = this.db.prepare('SELECT data_json, workspace_id FROM task_execution_grants WHERE grant_id = ?')
         .get(grantId) as DataRow | undefined
-      return row === undefined ? undefined : parseJson<TaskExecutionGrant>(row.data_json)
+      return row === undefined ? undefined : grantOf(row)
     })
   }
 
   async listAll(): Promise<readonly TaskExecutionGrant[]> {
     return await this.executor.read(async () => {
       const rows = this.db.prepare(
-        'SELECT data_json FROM task_execution_grants ORDER BY created_at ASC, grant_id ASC',
+        'SELECT data_json, workspace_id FROM task_execution_grants ORDER BY created_at ASC, grant_id ASC',
       ).all() as unknown as DataRow[]
-      return rows.map(row => parseJson<TaskExecutionGrant>(row.data_json))
+      return rows.map(grantOf)
     })
   }
 
@@ -38,6 +46,7 @@ export class SqliteTaskExecutionGrantRepository implements TaskExecutionGrantRep
       const result = this.db.prepare(`
         UPDATE task_execution_grants SET
           topic_id = ?,
+          workspace_id = ?,
           grantee_agent_id = ?,
           expires_at = ?,
           revoked_at = ?,
@@ -45,6 +54,7 @@ export class SqliteTaskExecutionGrantRepository implements TaskExecutionGrantRep
         WHERE grant_id = ? AND data_json = ?
       `).run(
         next.topicId,
+        next.workspaceId ?? null,
         next.granteeAgentId,
         next.expiresAt,
         next.revokedAt ?? null,
@@ -60,11 +70,12 @@ export class SqliteTaskExecutionGrantRepository implements TaskExecutionGrantRep
     await this.executor.write(async () => {
       this.db.prepare(`
         INSERT INTO task_execution_grants (
-          grant_id, topic_id, grantee_agent_id, expires_at, revoked_at,
+          grant_id, topic_id, workspace_id, grantee_agent_id, expires_at, revoked_at,
           data_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(grant_id) DO UPDATE SET
           topic_id = excluded.topic_id,
+          workspace_id = excluded.workspace_id,
           grantee_agent_id = excluded.grantee_agent_id,
           expires_at = excluded.expires_at,
           revoked_at = excluded.revoked_at,
@@ -72,6 +83,7 @@ export class SqliteTaskExecutionGrantRepository implements TaskExecutionGrantRep
       `).run(
         grant.grantId,
         grant.topicId,
+        grant.workspaceId ?? null,
         grant.granteeAgentId,
         grant.expiresAt,
         grant.revokedAt ?? null,

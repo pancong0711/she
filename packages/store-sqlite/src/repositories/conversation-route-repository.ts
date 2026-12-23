@@ -8,6 +8,7 @@ interface ConversationRouteRow {
   connector_id: string
   conversation_key: string
   topic_id: string
+  workspace_id: string | null
   active_agent_id: string
   active_agent_session_id: string | null
   selected_by_kind: 'user' | 'system' | 'policy'
@@ -20,6 +21,7 @@ function routeOf(row: ConversationRouteRow): ConversationRoute {
     ...(row.connector_id === '' ? {} : { connectorId: row.connector_id }),
     conversationKey: row.conversation_key,
     topicId: row.topic_id,
+    ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
     activeAgentId: row.active_agent_id,
     ...(row.active_agent_session_id === null ? {} : { activeAgentSessionId: row.active_agent_session_id }),
     selectedBy: {
@@ -72,11 +74,12 @@ export class SqliteConversationRouteRepository implements ConversationRouteRepos
     await this.executor.write(async () => {
       this.db.prepare(`
         INSERT INTO conversation_routes (
-          connector_id, conversation_key, topic_id, active_agent_id,
+          connector_id, conversation_key, topic_id, workspace_id, active_agent_id,
           active_agent_session_id, selected_by_kind, selected_by_id, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(connector_id, conversation_key) DO UPDATE SET
           topic_id = excluded.topic_id,
+          workspace_id = excluded.workspace_id,
           active_agent_id = excluded.active_agent_id,
           active_agent_session_id = excluded.active_agent_session_id,
           selected_by_kind = excluded.selected_by_kind,
@@ -86,6 +89,7 @@ export class SqliteConversationRouteRepository implements ConversationRouteRepos
         route.connectorId?.trim() ?? '',
         route.conversationKey,
         route.topicId,
+        route.workspaceId ?? null,
         route.activeAgentId,
         route.activeAgentSessionId ?? null,
         route.selectedBy.kind,
