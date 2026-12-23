@@ -61,6 +61,7 @@ export type {
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  CreateWorkspaceRequest,
   GatewayApprovalEvent,
   GatewayHealth,
   GatewayServerEvent,

@@ -1,7 +1,8 @@
 # Topic、AgentSession 与 Task 的关系
 
-> 日期：2026-11-30
-> 关联：`docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`、`docs/TOPIC-MANAGEMENT-API.md`
+> 日期：2026-11-30（2026-12-23 Topic 降级后更新）
+> 关联：`docs/TOPIC-CENTRIC-MANAGEMENT-MODEL.md`、`docs/TOPIC-MANAGEMENT-API.md`、`docs/20261223-Topic降级-Phase3.3-ChatWorkspace入口与Tag命令.md`
+> 注：Topic 已降级为可选归类标签；AgentSession 与 Task 的硬范围是 Workspace，Session 查询主键是 `workspaceId` / `agentSessionId`。
 
 ## 1. 结论
 
@@ -103,24 +104,23 @@ Worker 执行时：
 
 ```text
 GET /v1/topics/:id
-GET /v1/sessions?topicId=...
-GET /v1/sessions?agentId=...&conversationKey=...
+GET /v1/sessions?workspaceId=...&agentId=...
+GET /v1/sessions?topicId=...                  # 兼容：Topic 仅作标签筛选
 GET /v1/tasks/:id
 ```
 
 `TopicDetailView.sessions` 是 Topic 下的 AgentSession 列表。
 Task detail 同时返回 Task 和其 `agentSessionId` 对应的 AgentSession。
 
-## 5. PWA 当前行为
+## 5. PWA 当前行为（2026-12-23 更新）
 
-- Topics 页面显示 Topic 下 sessions；
-- Topic 行和详情提供“在 Chat 中继续”；
-- Chat 深链使用 `#/chat/:topicId`；
-- Chat 打开某个 Topic 时使用 `topicId` 提交任务；
-- 没有 Topic 深链时仍使用 `conversationKey=pwa:local`；
-- Chat 会自动选择该 Topic + Agent 最近的未关闭 session；
-- 用户仍可显式选择“新建 session”；
-- Chat 消息会显示 task、topic、session id。
+- Chat 主入口为 Workspace：`#/chat/<workspaceId>`，顶部提供 Workspace 选择/新建与可选 Topic 标签；
+- Session 按 Workspace 加载，自动选择当前 Agent 最近的未关闭 Session；
+- 提交任务发送 `workspaceId` + 可选 `topicId` 标签；未选标签时使用迁移期隐藏占位，不自动创建用户可见 Topic；
+- 旧 `#/chat/<topicId>` 深链仍兼容：Topic id 被解释为可选标签，并尝试从历史 Session 恢复 Workspace；
+- Topics 页面保留标签管理与“在 Chat 中继续”（会把已知 `session.workspaceId` 一并传入）；
+- Chat 消息会显示 task、workspace、可选 tag、session id；
+- Gateway 会话可使用 `/tag [<topic-id>|clear|list]` 调整可选标签；标签不改变 Workspace/Session/权限。
 
 ## 6. 持久化 preferred session
 

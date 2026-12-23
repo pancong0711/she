@@ -10,26 +10,28 @@ import type {
   GatewayHealth,
   GatewayServerEvent,
   SessionMessageView,
-  TopicConcurrencyPolicyView,
+  TopicSummaryView,
+  WorkspaceView,
 } from '../api'
 import {
   artifactDownloadUrl,
   clearSessionHistory,
-  clearTopicHistory,
+  createManagedWorkspace,
   loadAgentDiagnostics,
   loadAgentRegistry,
   loadAgentSessions,
   loadArtifactText,
+  loadManagedWorkspaces,
   loadSessionTranscript,
   loadTaskArtifacts,
-  loadTopic,
+  loadTopics,
   replySessionInteraction,
   resolveApproval,
   submitTaskToTarget,
-  updateTopic,
   subscribeGatewayEvents,
 } from '../api'
 import { extractAgentReportText, pickPreferredAgentSession, renderIntentText, taskFailureGuidance } from '../chat'
+import { chatSubmitTarget, resolveChatScope } from '../chat-scope'
 import { sessionStyle, type ChatMessage } from '../chat-message'
 import ChatMessageItem from '../components/ChatMessageItem.vue'
 import { formatBytes, relativeTime } from '../format'
@@ -39,6 +41,8 @@ import AgentModelSelector from '../components/AgentModelSelector.vue'
 const props = defineProps<{
   readonly health: GatewayHealth | null
   readonly initialAgentId?: string
+  readonly initialWorkspaceId?: string
+  /** Optional Topic label or legacy `#/chat/<topicId>` deep link. */
   readonly initialTopicId?: string
   readonly initialSessionId?: string
   readonly initialPrompt?: string
@@ -49,6 +53,7 @@ const emit = defineEmits<{
   openAgents: []
   openSettings: []
   openApprovals: []
+  workspaceChanged: [workspaceId: string]
   topicChanged: [topicId: string]
   sessionChanged: [sessionId: string | undefined]
 }>()
@@ -56,7 +61,16 @@ const emit = defineEmits<{
 const agentRegistry = ref<readonly AgentInstanceView[]>([])
 const agentRegistryError = ref('')
 const selectedAgentId = ref('')
-const activeTopicId = ref(props.initialTopicId ?? '')
+const workspaces = ref<readonly WorkspaceView[]>([])
+const topics = ref<readonly TopicSummaryView[]>([])
+const activeWorkspaceId = ref(props.initialWorkspaceId ?? '')
+const tagTopicId = ref(props.initialTopicId ?? '')
+const workspaceLoading = ref(true)
+const workspaceError = ref('')
+const workspaceCreateOpen = ref(false)
+const workspaceCreateName = ref('')
+const workspaceCreateBusy = ref(false)
+const workspaceCreateError = ref('')
 const sessions = ref<readonly AgentSessionView[]>([])
 const selectedSessionId = ref('')
 const sessionMode = ref<'new' | 'reuse' | 'resume'>('new')
@@ -77,8 +91,6 @@ const finalizingTaskId = ref<string | null>(null)
 const textDeltaTaskIds = new Set<string>()
 const lastFailure = ref<{ taskId: string; message: string } | null>(null)
 const seenEvents = new Set<string>()
-const activeTopicTitle = ref('')
-const activeTopicPolicy = ref<TopicConcurrencyPolicyView>('per-session')
 const transcriptLoading = ref(false)
 const unreadBySession = ref<Record<string, number>>({})
 const taskSessionIds = new Map<string, string>()
@@ -96,6 +108,8 @@ let lastAppliedPrompt = ''
 
 const selectedAgent = computed(() => agentRegistry.value.find(agent => agent.id === selectedAgentId.value))
 const selectedSession = computed(() => sessions.value.find(session => session.id === selectedSessionId.value))
+const selectedWorkspace = computed(() => workspaces.value.find(workspace => workspace.id === activeWorkspaceId.value))
+const activeWorkspaceName = computed(() => selectedWorkspace.value?.name ?? '未选择 Workspace')
 const configuredModel = computed(() => selectedAgent.value?.model)
 const failureGuidance = computed(() => taskFailureGuidance(selectedAgent.value))
 const canOverrideAgentPreset = computed(() => {
@@ -250,31 +264,108 @@ async function clearCurrentSessionHistory(): Promise<void> {
   }
 }
 
-async function clearCurrentTopicHistory(): Promise<void> {
-  if (activeTopicId.value === '') return
-  if (!window.confirm('清空当前 Topic 下所有 session 的 Chat 历史？Task、Event、Artifact 和审计记录不会删除。')) return
+async function loadWorkspaceReferences(): Promise<void> {
+  workspaceLoading.value = true
+  workspaceError.value = ''
   try {
-    const result = await clearTopicHistory(activeTopicId.value)
-    sessions.value = result.sessions
-    messages.value = []
-    artifacts.value = []
-    taskId.value = null
-    append('system', `本 Topic 的 Chat 历史已清空（${result.sessions.length} 个 session）；底层历史仍保留在 History。`)
-    stickToBottom.value = true
-    await scrollToLatest(true)
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    const [workspaceResult, topicResult] = await Promise.allSettled([
+      loadManagedWorkspaces(),
+      loadTopics(),
+    ])
+    if (workspaceResult.status === 'fulfilled') {
+      workspaces.value = workspaceResult.value
+    } else {
+      workspaces.value = []
+      workspaceError.value = workspaceResult.reason instanceof Error ? workspaceResult.reason.message : String(workspaceResult.reason)
+    }
+    topics.value = topicResult.status === 'fulfilled' ? topicResult.value : []
+
+    let requestedWorkspace = props.initialWorkspaceId ?? activeWorkspaceId.value
+    let requestedTopic = props.initialTopicId ?? tagTopicId.value
+    // Historical `#/chat/<topicId>` links keep working as a Topic label. Try
+    // to recover the Workspace from the Topic's sessions before falling back
+    // to the first active Workspace.
+    if (
+      requestedWorkspace !== ''
+      && !workspaces.value.some(workspace => workspace.id === requestedWorkspace)
+      && topics.value.some(topic => topic.id === requestedWorkspace)
+    ) {
+      const topicSessions = await loadAgentSessions({ topicId: requestedWorkspace }).catch(() => [])
+      const inferredWorkspaceId = topicSessions
+        .map(session => session.workspaceId)
+        .find(workspaceId => workspaceId !== undefined && workspaces.value.some(workspace => workspace.id === workspaceId))
+      if (inferredWorkspaceId !== undefined) {
+        requestedTopic = requestedWorkspace
+        requestedWorkspace = inferredWorkspaceId
+      }
+    }
+
+    const scope = resolveChatScope({
+      workspaces: workspaces.value,
+      topics: topics.value,
+      requestedWorkspaceId: requestedWorkspace,
+      requestedTopicId: requestedTopic,
+    })
+    activeWorkspaceId.value = scope.workspaceId
+    tagTopicId.value = scope.tagTopicId
+    if (scope.workspaceId !== '') emit('workspaceChanged', scope.workspaceId)
+    if (scope.tagTopicId !== '') emit('topicChanged', scope.tagTopicId)
+  } finally {
+    workspaceLoading.value = false
   }
 }
 
-async function enablePerSessionConcurrency(): Promise<void> {
-  if (activeTopicId.value === '') return
+async function changeWorkspace(): Promise<void> {
+  autoSelectSession = true
+  selectedSessionId.value = ''
+  sessionMode.value = 'new'
+  sessionAgentPreset.value = ''
+  messages.value = []
+  artifacts.value = []
+  taskId.value = null
+  emit('workspaceChanged', activeWorkspaceId.value)
+  await loadSessions()
+}
+
+async function changeTag(): Promise<void> {
+  emit('topicChanged', tagTopicId.value)
+  // Topic is only a label when a Workspace is selected. Keep the current
+  // Workspace/Session view stable; only legacy no-Workspace mode reloads.
+  if (activeWorkspaceId.value === '') {
+    autoSelectSession = true
+    selectedSessionId.value = ''
+    messages.value = []
+    artifacts.value = []
+    taskId.value = null
+    await loadSessions()
+  }
+}
+
+async function createWorkspaceAction(): Promise<void> {
+  const name = workspaceCreateName.value.trim()
+  if (name === '' || workspaceCreateBusy.value) return
+  workspaceCreateBusy.value = true
+  workspaceCreateError.value = ''
   try {
-    await updateTopic(activeTopicId.value, { concurrencyPolicy: 'per-session' })
-    activeTopicPolicy.value = 'per-session'
-    await loadSessions(false)
+    const created = await createManagedWorkspace({ name })
+    workspaces.value = [...workspaces.value, created]
+    activeWorkspaceId.value = created.id
+    tagTopicId.value = ''
+    workspaceCreateName.value = ''
+    workspaceCreateOpen.value = false
+    emit('workspaceChanged', created.id)
+    emit('topicChanged', '')
+    autoSelectSession = true
+    selectedSessionId.value = ''
+    sessionMode.value = 'new'
+    messages.value = []
+    artifacts.value = []
+    taskId.value = null
+    await loadSessions()
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    workspaceCreateError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    workspaceCreateBusy.value = false
   }
 }
 
@@ -282,6 +373,15 @@ async function selectSession(sessionId: string | undefined, reload = true): Prom
   selectedSessionId.value = sessionId ?? ''
   const session = sessions.value.find(item => item.id === selectedSessionId.value)
   if (session !== undefined) {
+    if (
+      session.workspaceId !== undefined
+      && session.workspaceId !== ''
+      && session.workspaceId !== activeWorkspaceId.value
+      && workspaces.value.some(workspace => workspace.id === session.workspaceId)
+    ) {
+      activeWorkspaceId.value = session.workspaceId
+      emit('workspaceChanged', session.workspaceId)
+    }
     selectedAgentId.value = session.agentId
     sessionMode.value = session.state === 'closed' || session.state === 'failed' ? 'resume' : 'reuse'
     sessionAgentPreset.value = ''
@@ -301,47 +401,37 @@ async function selectSession(sessionId: string | undefined, reload = true): Prom
 }
 
 async function loadSessions(autoSelect = autoSelectSession): Promise<void> {
-  if (activeTopicId.value === '' && selectedAgentId.value === '') {
+  if (activeWorkspaceId.value === '' && tagTopicId.value === '' && selectedAgentId.value === '') {
     sessions.value = []
     return
   }
   sessionsLoading.value = true
   try {
-    sessions.value = activeTopicId.value === ''
-      ? await loadAgentSessions(selectedAgentId.value, undefined, 'pwa:local')
-      : await loadAgentSessions(undefined, activeTopicId.value)
-    if (activeTopicId.value === '') {
-      activeTopicTitle.value = ''
-    } else {
-      const topicDetail = await loadTopic(activeTopicId.value).catch(() => undefined)
-      activeTopicTitle.value = topicDetail?.title ?? activeTopicId.value
-      activeTopicPolicy.value = topicDetail?.concurrencyPolicy ?? 'serial'
-      const requested = props.initialSessionId
-      if (requested !== undefined && requested !== '' && sessions.value.some(session => session.id === requested)) {
-        if (selectedSessionId.value !== requested) {
-          await selectSession(requested)
-          return
-        }
+    sessions.value = activeWorkspaceId.value !== ''
+      ? await loadAgentSessions({ workspaceId: activeWorkspaceId.value })
+      : tagTopicId.value !== ''
+        ? await loadAgentSessions({ topicId: tagTopicId.value })
+        : await loadAgentSessions({ agentId: selectedAgentId.value, conversationKey: 'pwa:local' })
+
+    const requested = props.initialSessionId
+    if (requested !== undefined && requested !== '' && sessions.value.some(session => session.id === requested)) {
+      if (selectedSessionId.value !== requested) {
+        await selectSession(requested)
+        return
       }
-      if (selectedSessionId.value !== '' && !sessions.value.some(session => session.id === selectedSessionId.value)) {
-        selectedSessionId.value = ''
-        sessionMode.value = 'new'
-      }
-      if (autoSelect && selectedSessionId.value === '') {
-        const preferredSessionId = topicDetail?.preferredSessions
-          ?.find(item => item.agentId === selectedAgentId.value)
-          ?.sessionId
-        const persistedPreference = preferredSessionId === undefined
-          ? undefined
-          : sessions.value.find(session => session.id === preferredSessionId)
-        const candidatePool = selectedAgentId.value === ''
-          ? sessions.value
-          : sessions.value.filter(session => session.agentId === selectedAgentId.value && session.state !== 'closed')
-        const preferred = persistedPreference ?? pickPreferredAgentSession(candidatePool)
-        if (preferred !== undefined) {
-          await selectSession(preferred.id)
-          return
-        }
+    }
+    if (selectedSessionId.value !== '' && !sessions.value.some(session => session.id === selectedSessionId.value)) {
+      selectedSessionId.value = ''
+      sessionMode.value = 'new'
+    }
+    if (autoSelect && selectedSessionId.value === '') {
+      const candidatePool = selectedAgentId.value === ''
+        ? sessions.value
+        : sessions.value.filter(session => session.agentId === selectedAgentId.value && session.state !== 'closed')
+      const preferred = pickPreferredAgentSession(candidatePool)
+      if (preferred !== undefined) {
+        await selectSession(preferred.id)
+        return
       }
     }
     if (selectedSessionId.value === '' && autoSelect === false) {
@@ -615,6 +705,9 @@ async function submit(): Promise<void> {
   finalizingTaskId.value = null
   artifacts.value = []
   try {
+    if (activeWorkspaceId.value === '' && tagTopicId.value === '') {
+      throw new Error('请先选择或新建 Workspace；Topic 只作可选标签，不能替代 Workspace。')
+    }
     if (selectedAgentId.value === '') throw new Error('请先选择一个可用 Agent。')
     if (selectedSessionId.value !== '' && selectedSession.value !== undefined && selectedSession.value.agentId !== selectedAgentId.value) {
       throw new Error('所选 AgentSession 属于另一个 Agent。请重新选择 session 或新建 session。')
@@ -622,9 +715,10 @@ async function submit(): Promise<void> {
     const perSessionPreset = selectedSessionId.value === '' && canOverrideAgentPreset.value
       ? sessionAgentPreset.value
       : ''
+    const scope = chatSubmitTarget(activeWorkspaceId.value, tagTopicId.value)
     const result = await submitTaskToTarget({
       request: text,
-      ...(activeTopicId.value === '' ? { conversationKey: 'pwa:local' } : { topicId: activeTopicId.value }),
+      ...scope,
       workspaceKey: 'pwa',
       agentId: selectedAgentId.value,
       sessionMode: selectedSessionId.value === '' ? 'new' : sessionMode.value,
@@ -632,8 +726,6 @@ async function submit(): Promise<void> {
       ...(selectedSessionId.value === '' ? {} : { agentSessionId: selectedSessionId.value }),
     })
     if (finalizedTaskId.value === null) taskId.value = result.task.taskId
-    activeTopicId.value = result.topicId
-    emit('topicChanged', result.topicId)
     const localUser = messages.value.find(message => message.id === localUserId)
     if (localUser !== undefined) localUser.taskId = result.task.taskId
     if (result.agentSessionId !== undefined) {
@@ -649,7 +741,7 @@ async function submit(): Promise<void> {
     }
     append(
       'system',
-      `任务已入队：${result.task.taskId} · session: ${result.agentSessionId ?? '-'} · target: ${selectedAgent.value?.displayName ?? selectedAgentId.value}`,
+      `任务已入队：${result.task.taskId} · workspace: ${result.task.workspaceId || activeWorkspaceId.value || '-'} · tag: ${tagTopicId.value || '无'} · session: ${result.agentSessionId ?? '-'} · target: ${selectedAgent.value?.displayName ?? selectedAgentId.value}`,
       { taskId: result.task.taskId },
     )
   } catch (cause) {
@@ -683,10 +775,16 @@ function applyInitialPrompt(): void {
 watch(() => props.initialAgentId, agentId => {
   if (agentId !== undefined && agentId !== '') void refreshRegistry(agentId)
 })
-watch(() => props.initialTopicId, async topicId => {
-  const next = topicId ?? ''
-  if (next === activeTopicId.value) return
-  activeTopicId.value = next
+watch(() => props.initialWorkspaceId, async workspaceId => {
+  const next = workspaceId ?? ''
+  if (next === activeWorkspaceId.value) return
+  if (next !== '' && !workspaces.value.some(workspace => workspace.id === next)
+    && topics.value.some(topic => topic.id === next)) {
+    await loadWorkspaceReferences()
+    await loadSessions()
+    return
+  }
+  activeWorkspaceId.value = next
   selectedSessionId.value = ''
   sessionMode.value = 'new'
   autoSelectSession = true
@@ -694,6 +792,20 @@ watch(() => props.initialTopicId, async topicId => {
   artifacts.value = []
   taskId.value = null
   await loadSessions()
+})
+watch(() => props.initialTopicId, async topicId => {
+  const next = topicId ?? ''
+  if (next === tagTopicId.value) return
+  tagTopicId.value = next
+  if (activeWorkspaceId.value === '') {
+    selectedSessionId.value = ''
+    sessionMode.value = 'new'
+    autoSelectSession = true
+    messages.value = []
+    artifacts.value = []
+    taskId.value = null
+    await loadSessions()
+  }
 })
 watch(() => props.initialSessionId, sessionId => {
   if (sessionId === undefined || sessionId === '' || selectedSessionId.value === sessionId) return
@@ -711,7 +823,11 @@ watch(
 
 onMounted(() => {
   eventAbortController = new AbortController()
-  void refreshRegistry(props.initialAgentId).then(applyInitialPrompt)
+  void (async () => {
+    await loadWorkspaceReferences()
+    await refreshRegistry(props.initialAgentId)
+    applyInitialPrompt()
+  })()
   void eventLoop(eventAbortController.signal)
 })
 onBeforeUnmount(() => eventAbortController?.abort())
@@ -722,11 +838,11 @@ onBeforeUnmount(() => eventAbortController?.abort())
     <div class="card chat-card">
       <div class="section-head">
         <div>
-          <h2>{{ activeTopicTitle || 'Agent Chat' }}</h2>
+          <h2>{{ activeWorkspaceName }}</h2>
           <p class="muted">
-            topic: <code>{{ activeTopicId || '未选择' }}</code>
+            workspace: <code>{{ activeWorkspaceId || '未选择' }}</code>
+            · Topic 标签: <code>{{ tagTopicId || '无' }}</code>
             · sessions: {{ sessions.length }}
-            · concurrency: {{ activeTopicPolicy }}
             · worker: {{ health?.worker?.state ?? 'unknown' }}
           </p>
         </div>
@@ -735,23 +851,62 @@ onBeforeUnmount(() => eventAbortController?.abort())
         </span>
       </div>
 
-      <div v-if="activeTopicId" class="chat-session-strip">
+      <div class="chat-target chat-scope">
+        <div class="chat-scope-grid">
+          <label>Workspace（硬范围）
+            <select v-model="activeWorkspaceId" :disabled="workspaceLoading" @change="changeWorkspace">
+              <option value="">未选择 Workspace</option>
+              <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">
+                {{ workspace.name }} · {{ workspace.id }}{{ workspace.status === 'archived' ? ' · archived' : '' }}
+              </option>
+            </select>
+          </label>
+          <label>Topic 标签（可选归类）
+            <select v-model="tagTopicId" @change="changeTag">
+              <option value="">无标签（迁移期隐藏未归类占位）</option>
+              <option v-for="topic in topics" :key="topic.id" :value="topic.id">
+                {{ topic.title }} · {{ topic.id }}{{ topic.status !== 'active' ? ` · ${topic.status}` : '' }}
+              </option>
+            </select>
+          </label>
+          <div class="chat-scope-actions">
+            <button class="secondary" :disabled="workspaceCreateBusy" @click="workspaceCreateOpen = !workspaceCreateOpen">
+              {{ workspaceCreateOpen ? '收起新建' : '＋ 新建 Workspace' }}
+            </button>
+            <button class="secondary" :disabled="workspaceLoading" @click="loadWorkspaceReferences().then(() => loadSessions(false))">
+              {{ workspaceLoading ? '刷新中…' : '刷新 Workspace' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="workspaceCreateOpen" class="chat-scope-create">
+          <label>新 Workspace 名称
+            <input v-model="workspaceCreateName" maxlength="120" placeholder="例如：my-web-project" @keyup.enter="createWorkspaceAction" />
+          </label>
+          <button class="primary" :disabled="workspaceCreateBusy || workspaceCreateName.trim() === ''" @click="createWorkspaceAction">
+            {{ workspaceCreateBusy ? '创建中…' : '创建并选择' }}
+          </button>
+          <button class="secondary" :disabled="workspaceCreateBusy" @click="workspaceCreateOpen = false">取消</button>
+        </div>
+        <p v-if="workspaceError" class="error-text">{{ workspaceError }}</p>
+        <p v-if="workspaceCreateError" class="error-text">{{ workspaceCreateError }}</p>
+        <p class="muted small-note">
+          Workspace 决定项目与文件范围；Topic 仅作可选归类标签，不限制执行、队列、权限或文件可见性。
+          发送时只带 Workspace（和可选标签）；无标签时由迁移期隐藏占位承接。
+        </p>
+      </div>
+
+      <div v-if="activeWorkspaceId || tagTopicId || sessions.length > 0" class="chat-session-strip">
         <div class="section-head compact">
           <div>
-            <strong>Topic sessions</strong>
-            <p class="muted small-note">不同 session 独立并行；同一 session 内消息按队列串行。颜色用于区分 session。</p>
+            <strong>{{ activeWorkspaceId ? 'Workspace sessions' : 'Sessions' }}</strong>
+            <p class="muted small-note">同一 Workspace 下不同 session 独立并行；同一 session 内消息串行。Topic 标签不切分 session。</p>
           </div>
           <div class="job-actions">
             <button class="secondary" :disabled="sessionsLoading" @click="startNewSession">＋ 新建 session</button>
             <button class="secondary" :disabled="sessionsLoading" @click="loadSessions(false)">刷新</button>
-            <button class="secondary danger" @click="clearCurrentTopicHistory">清空 Topic 聊天历史</button>
           </div>
         </div>
-        <p v-if="activeTopicPolicy === 'serial'" class="warn-text small-note">
-          当前 Topic 是 serial 队列，新 session 仍会排队。不同 session 需要并行时，请切换为 per-session。
-          <button class="secondary" @click="enablePerSessionConcurrency">切换为 per-session</button>
-        </p>
-        <p v-if="sessions.length === 0" class="muted small-note">暂无 AgentSession。发送第一条消息会创建新 session。</p>
+        <p v-if="sessions.length === 0" class="muted small-note">当前 Workspace 暂无 AgentSession。发送第一条消息会创建新 session。</p>
         <div v-else class="chat-session-list">
           <button
             v-for="session in sessions"
@@ -802,7 +957,8 @@ onBeforeUnmount(() => eventAbortController?.abort())
             {{ selectedAgent?.health ?? 'no agent' }}
           </span>
           <span class="pill">{{ sessionMode }}</span>
-          <span v-if="activeTopicId" class="pill">topic <code>{{ activeTopicId }}</code></span>
+          <span v-if="activeWorkspaceId" class="pill">workspace <code>{{ activeWorkspaceId }}</code></span>
+          <span v-if="tagTopicId" class="pill">tag <code>{{ tagTopicId }}</code></span>
           <span v-if="selectedSessionId" class="pill">session <code>{{ selectedSessionId }}</code></span>
           <span class="pill">
             {{ configuredModel ? `${configuredModel.providerId}/${configuredModel.modelId}` : 'agent 默认模型' }}
@@ -818,7 +974,8 @@ onBeforeUnmount(() => eventAbortController?.abort())
         <p v-if="agentRegistryError" class="error-text">{{ agentRegistryError }}</p>
         <p class="muted small-note">
           推荐一个 sandbox 只运行一个 agent 实例，使不同 agent 的 workspace、凭据和资源互不干扰，再由 SHE 统一路由与协同。
-          AgentSession 属于 Topic；选择现有 session 会复用/恢复同一个 agent 原生会话，新建 session 会创建新的 AgentSession。
+          AgentSession 归属 Workspace；选择现有 session 会复用/恢复同一个 agent 原生会话，新建 session 会创建新的 AgentSession。
+          Topic 标签只影响归类与检索。
         </p>
       </div>
 
@@ -858,7 +1015,8 @@ onBeforeUnmount(() => eventAbortController?.abort())
       <p v-if="transcriptLoading" class="muted small-note">正在加载 session transcript…</p>
       <div ref="messagesEl" class="chat-messages" @scroll.passive="onMessagesScroll">
         <p v-if="messages.length === 0" class="muted">
-          先选择执行 Agent 和 AgentSession，再在下方输入任务。SHE 会写入 topic/task target，并按所选 sandbox agent 执行。
+          先选择 Workspace、执行 Agent 和 AgentSession，再在下方输入任务。SHE 会写入 workspace/task target，并按所选 sandbox agent 执行。
+          Topic 标签可选，只用于归类。
         </p>
         <ChatMessageItem
           v-for="message in messages"
@@ -891,3 +1049,11 @@ onBeforeUnmount(() => eventAbortController?.abort())
     </div>
   </section>
 </template>
+
+<style scoped>
+.chat-scope-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: end; }
+.chat-scope-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chat-scope-create { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: end; }
+.chat-scope-create input { width: 100%; }
+@media (max-width: 720px) { .chat-scope-create { grid-template-columns: 1fr; } }
+</style>

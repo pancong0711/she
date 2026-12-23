@@ -92,6 +92,18 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     ],
   },
   {
+    id: 'tags',
+    title: 'Topic tags',
+    summary: '查看或设置当前会话的可选 Topic 归类标签',
+    topLevelCommands: ['/tag'],
+    commands: [
+      { usage: '/tag', description: '查看当前会话的 Topic 标签（仅归类，不改变执行/权限）' },
+      { usage: '/tag <topic-id>', description: '将当前会话标记到指定 Topic 标签' },
+      { usage: '/tag clear', description: '清除当前会话的 Topic 标签，使用隐藏未归类占位' },
+      { usage: '/tag list', description: '列出可选的用户可见 Topic 标签' },
+    ],
+  },
+  {
     id: 'modes',
     title: 'Agent mode',
     summary: '查看或设置 dsh 的 standard / minimal 模式',

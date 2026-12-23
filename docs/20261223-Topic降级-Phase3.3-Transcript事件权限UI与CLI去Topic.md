@@ -1,7 +1,7 @@
 # Topic 降级 Phase 3.3：Transcript / 事件权限 / UI / CLI / Gateway 去 Topic 强依赖
 
 > 日期：2026-12-23
-> 状态：主体完成；Chat 工作区主入口与首个 `/submit` 的无 Topic 自动建标签遗留项见 §7
+> 状态：已完成；Chat Workspace 主入口与 `/tag` 已收尾（见 `docs/20261223-Topic降级-Phase3.3-ChatWorkspace入口与Tag命令.md`），首个空白 `/submit` 的 legacy 自动建 Topic 保留至 TP4.1
 > 范围：AgentSession transcript 查询、事件流授权/过滤、Task 查询与 PWA 主筛选、CLI 交互提交、直接交互提交去 active-Topic 门禁
 > 关联：
 > - `docs/20261223-设计-共享目录与Topic降级协同迁移.md`
@@ -255,7 +255,7 @@ pnpm pwa:build
 
 ### 7.2 尚未完成（转入后续切片）
 
-1. **PWA Chat 的 Workspace 主入口**：当前 Chat 仍以 `activeTopicId` 作为会话导航状态并自动创建/展示 Topic；尚未提供 Workspace 选择器与 `/tag` 标签操作。后端 Workspace-only 提交与 `/session` 已可用。
+1. **PWA Chat 的 Workspace 主入口（已完成）**：Chat 已切到 `activeWorkspaceId` + 可选 `tagTopicId`，支持 Workspace 选择/新建、按 Workspace 加载 Session、Workspace-only 提交与 legacy 深链兼容；Gateway 已补 `/tag` 软标签命令。详见 `docs/20261223-Topic降级-Phase3.3-ChatWorkspace入口与Tag命令.md`。
 2. **首个 `/submit` 的无 Topic 路径**：在真正空白的 Gateway 会话中，若既无 ConversationRoute.workspaceId 也无 `--workspace`，仍走 legacy 自动建 Topic 以保证旧脚本兼容；后续 Chat/Connector 主入口全部传 Workspace 后可关闭自动建 Topic（Phase 4）。
 3. **Proposal 独立 PWA 列表页**：本阶段补齐 API 与 WorkTask 结果筛选，但 PWA 目前没有独立 Proposals 列表页。
 4. **TP4.1 Contract**：`topic_id` 改可空、旧 Topic 字段清理、legacy `TopicQueue` adapter 移除、隐藏 `topic-system-unfiled` 退出主流程。

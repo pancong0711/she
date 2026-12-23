@@ -1718,6 +1718,41 @@ async function main(): Promise<void> {
     },
   }
 
+  const topicTagViewOf = (
+    topic: { readonly id: string; readonly title: string; readonly status: string } | undefined,
+  ): import('./command-service.js').GatewayTopicTagView =>
+    topic === undefined || topic.id === 'topic-system-unfiled'
+      ? {}
+      : { topicId: topic.id, title: topic.title, status: topic.status }
+
+  const topicTagContext = async (command: GatewayCommandInvocation) => {
+    const connectorId = command.connectorId?.trim() || undefined
+    const bound = await resolveBoundConnectorRoute(command, { allowUnavailableAgent: true })
+    const boundConversationKey = bound !== undefined && 'conversationKey' in bound ? bound.conversationKey : undefined
+    const boundWorkspaceId = bound !== undefined && 'workspaceId' in bound ? bound.workspaceId : undefined
+    const conversationKey = boundConversationKey ?? command.conversation.id
+    const route = await conversationRouteService.get(connectorId, conversationKey)
+    return { connectorId, bound, boundWorkspaceId, conversationKey, route }
+  }
+
+  const rememberTopicTag = async (command: GatewayCommandInvocation, topicId: string): Promise<void> => {
+    const { connectorId, bound, boundWorkspaceId, conversationKey, route } = await topicTagContext(command)
+    const agentId = route?.activeAgentId ?? bound?.agentId?.trim()
+    if (agentId === undefined || agentId === '') {
+      throw new TopicManagementError('conflict', '当前会话还没有入口 Agent；请先发送一条消息或使用 /session new 建立会话。')
+    }
+    const workspaceId = route?.workspaceId ?? boundWorkspaceId
+    await conversationRouteService.remember({
+      ...(connectorId === undefined ? {} : { connectorId }),
+      conversationKey,
+      topicId,
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+      agentId,
+      ...(route?.activeAgentSessionId === undefined ? {} : { agentSessionId: route.activeAgentSessionId }),
+      selectedBy: { kind: 'user', id: command.actor.id },
+    })
+  }
+
   let gatewayApprovalCommands: import('./command-service.js').GatewayApprovalCommands | undefined
   const service = new SheCommandService({
     commands,
@@ -1726,6 +1761,35 @@ async function main(): Promise<void> {
     clock,
     systemUpdate,
     mailbox,
+    topicTags: {
+      show: async command => {
+        const { route } = await topicTagContext(command)
+        return topicTagViewOf(route === undefined ? undefined : await store.topics.get(route.topicId))
+      },
+      set: async (command, topicId) => {
+        const trimmed = topicId.trim()
+        if (trimmed === '') throw new TopicManagementError('invalid_request', 'topicId must not be empty')
+        const topic = await store.topics.get(trimmed)
+        if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${trimmed}`)
+        if (topic.id === 'topic-system-unfiled') {
+          throw new TopicManagementError('invalid_request', 'topic-system-unfiled is a hidden placeholder; use /tag clear')
+        }
+        await rememberTopicTag(command, topic.id)
+        return topicTagViewOf(topic)
+      },
+      clear: async command => {
+        const unfiledId = await ensureUnfiledTopicId()
+        if (unfiledId === undefined || unfiledId === '') {
+          throw new TopicManagementError('conflict', 'unfiled Topic placeholder is unavailable')
+        }
+        await rememberTopicTag(command, unfiledId)
+        return {}
+      },
+      list: async () => (await store.topics.listAll())
+        .filter(topic => topic.id !== 'topic-system-unfiled')
+        .sort((left, right) => right.updatedAt - left.updatedAt)
+        .map(topicTagViewOf),
+    },
     approvals: {
       list: async (command, access) => {
         if (gatewayApprovalCommands === undefined) {

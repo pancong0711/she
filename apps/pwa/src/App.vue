@@ -70,6 +70,8 @@ const topicRouteId = ref('')
 const taskRouteId = ref('')
 const agentRouteId = ref('')
 const chatAgentId = ref('')
+const chatWorkspaceId = ref('')
+/** Optional Topic label; also accepts a legacy `#/chat/<topicId>` deep link. */
 const chatTopicId = ref('')
 const chatSessionId = ref('')
 const chatPrompt = ref('')
@@ -249,7 +251,10 @@ function navigateTo(tab: Tab, id?: string): void {
     if (tab !== 'tasks') taskRouteId.value = ''
     if (tab !== 'schedules') scheduleRouteId.value = ''
     if (tab !== 'agents') agentRouteId.value = ''
-    if (tab !== 'chat') chatTopicId.value = ''
+    if (tab !== 'chat') {
+      chatWorkspaceId.value = ''
+      chatTopicId.value = ''
+    }
   }
   active.value = tab
   setRouteHash(tab, id)
@@ -274,7 +279,10 @@ function applyHashRoute(): void {
   else if (route.tab === 'tasks') taskRouteId.value = route.id ?? ''
   else if (route.tab === 'schedules') scheduleRouteId.value = route.id ?? ''
   else if (route.tab === 'agents') agentRouteId.value = route.id ?? ''
-  else if (route.tab === 'chat') chatTopicId.value = route.id ?? ''
+  else if (route.tab === 'chat') {
+    chatWorkspaceId.value = route.id ?? ''
+    chatTopicId.value = ''
+  }
 }
 
 watch(active, tab => {
@@ -332,6 +340,7 @@ function closeTopicFromPage(): void {
 
 function openSandboxAgentInChat(agentId: string): void {
   chatAgentId.value = agentId
+  chatWorkspaceId.value = ''
   chatTopicId.value = ''
   chatSessionId.value = ''
   navigateTo('chat')
@@ -339,20 +348,28 @@ function openSandboxAgentInChat(agentId: string): void {
 
 function openChatPrompt(prompt: string): void {
   chatPrompt.value = prompt
+  chatWorkspaceId.value = ''
   chatTopicId.value = ''
   chatSessionId.value = ''
   navigateTo('chat')
 }
 
-function openChatTopic(topicId: string, sessionId?: string): void {
+function openChatTopic(topicId: string, sessionId?: string, workspaceId?: string): void {
+  chatWorkspaceId.value = workspaceId ?? ''
   chatTopicId.value = topicId
   chatSessionId.value = sessionId ?? ''
-  navigateTo('chat', topicId)
+  // Workspace is the primary Chat deep link; without one, fall back to the
+  // legacy `#/chat/<topicId>` alias and let Chat resolve the Topic as a tag.
+  navigateTo('chat', workspaceId ?? topicId)
+}
+
+function handleChatWorkspaceChanged(workspaceId: string): void {
+  chatWorkspaceId.value = workspaceId
+  setRouteHash('chat', workspaceId || undefined, true)
 }
 
 function handleChatTopicChanged(topicId: string): void {
   chatTopicId.value = topicId
-  setRouteHash('chat', topicId, true)
 }
 
 function handleChatSessionChanged(sessionId: string | undefined): void {
@@ -575,6 +592,7 @@ onBeforeUnmount(() => {
         <ChatPage
           :health="health"
           :initial-agent-id="chatAgentId"
+          :initial-workspace-id="chatWorkspaceId"
           :initial-topic-id="chatTopicId"
           :initial-session-id="chatSessionId"
           :initial-prompt="chatPrompt"
@@ -582,6 +600,7 @@ onBeforeUnmount(() => {
           @open-agents="navigateTo('agents')"
           @open-settings="navigateTo('settings')"
           @open-approvals="navigateTo('approvals')"
+          @workspace-changed="handleChatWorkspaceChanged"
           @topic-changed="handleChatTopicChanged"
           @session-changed="handleChatSessionChanged"
         />

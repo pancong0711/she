@@ -146,6 +146,21 @@ export interface GatewayAgentModeCommands {
   ): Promise<GatewayAgentModeView>
 }
 
+export interface GatewayTopicTagView {
+  /** Conversation's optional Topic label. Undefined means no user-visible label. */
+  readonly topicId?: string
+  readonly title?: string
+  readonly status?: string
+}
+
+/** Optional Topic label management for the active gateway conversation. */
+export interface GatewayTopicTagCommands {
+  show(command: GatewayCommandInvocation): Promise<GatewayTopicTagView>
+  set(command: GatewayCommandInvocation, topicId: string): Promise<GatewayTopicTagView>
+  clear(command: GatewayCommandInvocation): Promise<GatewayTopicTagView>
+  list?(command: GatewayCommandInvocation): Promise<readonly GatewayTopicTagView[]>
+}
+
 export interface GatewayAgentAliasView {
   readonly agentId: string
   readonly alias?: string
@@ -243,6 +258,8 @@ export interface SheCommandServiceDeps {
   readonly agentSessions?: GatewayAgentSessionCommands
   /** Read/update the dsh Agent composition mode for this conversation. */
   readonly agentModes?: GatewayAgentModeCommands
+  /** Optional Topic label commands; labels never affect execution or permissions. */
+  readonly topicTags?: GatewayTopicTagCommands
   /** Owner-only /connect target selection. */
   readonly agentRoutes?: GatewayAgentRouteCommands
   /** Owner-only Agent alias listing/resolution for /agent alias and command inputs. */
@@ -342,6 +359,10 @@ const HELP_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   models: 'models',
   session: 'sessions',
   sessions: 'sessions',
+  tag: 'tags',
+  tags: 'tags',
+  topic: 'tags',
+  topics: 'tags',
   mode: 'modes',
   modes: 'modes',
   'agent-mode': 'modes',
@@ -399,7 +420,7 @@ const RESERVED_AGENT_ALIASES = new Set([
   'connect', 'delete', 'dev', 'effort', 'help', 'list', 'mail', 'mailbox', 'mode', 'model', 'new',
   'approval', 'approvals', 'approve', 'reject', 'grant', 'grants',
   'pick', 'remove', 'select', 'session', 'sessions', 'stable', 'status', 'stop',
-  'submit', 'update',
+  'submit', 'tag', 'tags', 'update',
 ])
 
 interface PendingModelInteraction {
@@ -577,6 +598,9 @@ export class SheCommandService implements ControlPlaneHandlers {
     if (args.startsWith('session use ')) return this.sessionCommand(command, renderId, 'use', args.slice('session use '.length).trim())
     if (args.startsWith('session resume ')) return this.sessionCommand(command, renderId, 'resume', args.slice('session resume '.length).trim())
     if (args.startsWith('session ')) return this.invalid(command.requestId, renderId, '/session [list|new|use <session-id>|resume <session-id>]')
+    if (args === 'tag' || args.startsWith('tag ')) {
+      return await this.topicTagCommand(command, renderId, args === 'tag' ? '' : args.slice('tag '.length).trim())
+    }
     if (args === 'model' || args.startsWith('model ')) {
       if (access?.kind === 'user') {
         return this.error(command.requestId, renderId, 'forbidden', '普通 user 不能切换模型；请联系 owner。')
@@ -943,6 +967,100 @@ export class SheCommandService implements ControlPlaneHandlers {
           renderIntents: [textRender(
             renderId,
             `${summary} 当前 Connector 默认：\`${view.connectorPreset ?? '未设置'}\`。已有 Session 模式不变。`,
+          )],
+        },
+      }
+    } catch (error) {
+      if (error instanceof TaskServiceError || error instanceof TopicManagementError) {
+        return this.error(command.requestId, renderId, error.code, error.message)
+      }
+      throw error
+    }
+  }
+
+  private async topicTagCommand(
+    command: GatewayCommandInvocation,
+    renderId: string,
+    body: string,
+  ): Promise<GatewayCommandResult> {
+    if (this.deps.topicTags === undefined) {
+      return {
+        accepted: false,
+        requestId: command.requestId,
+        commandResult: { renderIntents: [textRender(renderId, 'Topic label management is not configured.')] },
+      }
+    }
+    const raw = body.trim()
+    const normalized = raw.toLowerCase()
+    try {
+      if (normalized === 'list' || normalized === 'ls') {
+        if (this.deps.topicTags.list === undefined) {
+          return this.error(command.requestId, renderId, 'unavailable', 'Topic 标签列表不可用。')
+        }
+        const tags = await this.deps.topicTags.list(command)
+        if (tags.length === 0) {
+          return {
+            accepted: true,
+            requestId: command.requestId,
+            commandResult: { renderIntents: [textRender(renderId, '当前没有可用的用户 Topic 标签。可先发送普通消息或使用 `/session new` 建立会话，再到 Topics 页创建标签。')] },
+          }
+        }
+        const blocks: CardBlock[] = tags.slice(0, 100).map(tag => ({
+          type: 'text',
+          text: `\`${tag.topicId ?? '-'}\`${tag.title === undefined ? '' : ` · ${tag.title}`}${tag.status === undefined ? '' : ` · ${tag.status}`}`,
+          format: 'markdown',
+        }))
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: {
+            renderIntents: [{
+              kind: 'card',
+              renderId,
+              sequence: 1,
+              title: 'SHE Topic tags',
+              blocks: [
+                { type: 'text', text: 'Topic 仅作可选归类标签；不会改变 Workspace、Session、队列、权限或文件可见性。', format: 'plain' },
+                ...blocks,
+              ],
+            }],
+          },
+        }
+      }
+      if (normalized === 'clear' || normalized === 'none' || normalized === 'off' || normalized === 'reset') {
+        await this.deps.topicTags.clear(command)
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: { renderIntents: [textRender(renderId, '已清除当前会话的 Topic 标签；后续任务使用未归类占位，不创建用户可见 Topic。')] },
+        }
+      }
+      if (raw === '') {
+        const view = await this.deps.topicTags.show(command)
+        const label = view.topicId === undefined
+          ? '无（未归类占位）'
+          : `\`${view.topicId}\`${view.title === undefined ? '' : ` · ${view.title}`}${view.status === undefined ? '' : ` · ${view.status}`}`
+        return {
+          accepted: true,
+          requestId: command.requestId,
+          commandResult: {
+            renderIntents: [textRender(
+              renderId,
+              `当前 Topic 标签：${label}。Topic 仅作归类标签，不限制 Workspace/Session/队列/权限。\n用法：\`/tag <topic-id>\` | \`/tag clear\` | \`/tag list\``,
+            )],
+          },
+        }
+      }
+      const topicId = normalized.startsWith('set ') ? raw.slice(4).trim() : raw
+      if (topicId === '') return this.invalid(command.requestId, renderId, '/tag [<topic-id>|clear|list]')
+      const view = await this.deps.topicTags.set(command, topicId)
+      return {
+        accepted: true,
+        requestId: command.requestId,
+        commandResult: {
+          renderIntents: [textRender(
+            renderId,
+            `已将当前会话 Topic 标签设为 \`${view.topicId ?? topicId}\`${view.title === undefined ? '' : `（${view.title}）`}。仅影响后续任务归类，不改变 Workspace/Session/权限。`,
           )],
         },
       }

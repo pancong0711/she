@@ -26,7 +26,7 @@ const emit = defineEmits<{
   openTopic: [topicId: string]
   closeTopic: []
   openTask: [taskId: string]
-  openChat: [topicId: string, sessionId?: string]
+  openChat: [topicId: string, sessionId?: string, workspaceId?: string]
   openSetup: []
 }>()
 
@@ -497,7 +497,7 @@ watch(() => props.initialTopicId, topicId => {
                     {{ session.externalSessionId ?? 'no external session' }} · {{ session.sandboxName ?? 'host' }} · {{ relativeTime(session.updatedAt) }}
                   </small>
                 </div>
-                <button class="primary" @click="$emit('openChat', selected.id, session.id)">进入会话</button>
+                <button class="primary" @click="$emit('openChat', selected.id, session.id, session.workspaceId)">进入会话</button>
                 <button class="secondary" :disabled="sessionBusy" @click="clearSessionHistoryAction(session)">清空历史</button>
                 <button v-if="session.state === 'closed' || session.state === 'failed'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'resume')">恢复</button>
                 <button v-if="session.state !== 'closed' && session.state !== 'busy' && session.state !== 'starting'" class="secondary" :disabled="sessionBusy" @click="changeSessionState(session, 'close')">关闭</button>

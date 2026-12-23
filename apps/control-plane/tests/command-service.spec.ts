@@ -68,6 +68,7 @@ describe('SheCommandService', () => {
       '**Mailbox** · `mailbox` — `/mailbox`',
       '**Models** · `models` — `/model`',
       '**Sessions** · `sessions` — `/session`',
+      '**Topic tags** · `tags` — `/tag`',
       '**Owner routing** · `routing` — `/connect`',
       '**System updates** · `updates` — `/update`',
       '**Team backup** · `backup` — `/backup`',
@@ -1337,6 +1338,58 @@ describe('SheCommandService', () => {
     expect(used.accepted).toBe(true)
     expect(resumed.accepted).toBe(true)
     expect(calls).toEqual(['list', 'create', 'use:session-1', 'resume:session-2'])
+  })
+
+  it('manages optional Topic labels with /tag without granting execution scope', async () => {
+    const calls: string[] = []
+    const label = { topicId: 'topic-label-1', title: 'Label One', status: 'active' }
+    const { service } = createService(undefined, {
+      topicTags: {
+        show: async () => {
+          calls.push('show')
+          return label
+        },
+        set: async (_command, topicId) => {
+          calls.push(`set:${topicId}`)
+          return label
+        },
+        clear: async () => {
+          calls.push('clear')
+          return {}
+        },
+        list: async () => {
+          calls.push('list')
+          return [label, { topicId: 'topic-label-2', title: 'Label Two', status: 'paused' }]
+        },
+      },
+    })
+
+    const shown = await service.command(createCommand('/tag'))
+    expect(shown.accepted).toBe(true)
+    expect(shown.commandResult?.renderIntents[0]).toMatchObject({ kind: 'text' })
+    expect(JSON.stringify(shown.commandResult)).toContain('topic-label-1')
+    expect(JSON.stringify(shown.commandResult)).toContain('不限制 Workspace/Session/队列/权限')
+
+    const set = await service.command(createCommand('/tag topic-label-1'))
+    expect(set.accepted).toBe(true)
+    expect(JSON.stringify(set.commandResult)).toContain('仅影响后续任务归类')
+
+    const clear = await service.command(createCommand('/tag clear'))
+    expect(clear.accepted).toBe(true)
+    expect(JSON.stringify(clear.commandResult)).toContain('未归类占位')
+
+    const listed = await service.command(createCommand('/tag list'))
+    expect(listed.accepted).toBe(true)
+    const card = listed.commandResult?.renderIntents[0]
+    if (card?.kind !== 'card') throw new Error('tag list card expected')
+    expect(card.title).toBe('SHE Topic tags')
+    expect(JSON.stringify(card)).toContain('topic-label-2')
+
+    const help = await service.command(createCommand('/help tags'))
+    expect(help.accepted).toBe(true)
+    expect(JSON.stringify(help.commandResult)).toContain('/tag clear')
+
+    expect(calls).toEqual(['show', 'set:topic-label-1', 'clear', 'list'])
   })
 
   it('routes /submit through the shared task submitter so it can reuse a session', async () => {

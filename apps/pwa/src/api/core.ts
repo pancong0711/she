@@ -26,6 +26,7 @@ import type {
   CreateConversationBindingRequest,
   CreateScheduleRequest,
   CreateTopicRequest,
+  CreateWorkspaceRequest,
   CreateTeamFederationLinkRequest,
   CreateTeamLeadGrantRequest,
   TeamLeadGrantView,
@@ -79,6 +80,10 @@ export interface SnapshotResult {
 
 export async function loadManagedWorkspaces(signal?: AbortSignal): Promise<readonly WorkspaceView[]> {
   return await getResult<readonly WorkspaceView[]>('/v1/workspaces', signal)
+}
+
+export async function createManagedWorkspace(input: CreateWorkspaceRequest): Promise<WorkspaceView> {
+  return await mutateResult<WorkspaceView>('POST', '/v1/workspaces', input)
 }
 
 export async function loadSchedules(query: { readonly topicId?: string; readonly workspaceId?: string; readonly teamGroupId?: string; readonly status?: string; readonly limit?: number; readonly offset?: number } = {}, signal?: AbortSignal): Promise<readonly ScheduleView[]> {
@@ -281,11 +286,39 @@ export async function replySessionInteraction(
   )
 }
 
-export async function loadAgentSessions(agentId?: string, topicId?: string, conversationKey?: string, signal?: AbortSignal): Promise<readonly AgentSessionView[]> {
+export interface AgentSessionListQuery {
+  readonly agentId?: string
+  readonly topicId?: string
+  readonly workspaceId?: string
+  readonly conversationKey?: string
+}
+
+export function loadAgentSessions(query?: AgentSessionListQuery, signal?: AbortSignal): Promise<readonly AgentSessionView[]>
+export function loadAgentSessions(agentId?: string, topicId?: string, conversationKey?: string, signal?: AbortSignal): Promise<readonly AgentSessionView[]>
+export async function loadAgentSessions(
+  queryOrAgentId: AgentSessionListQuery | string = {},
+  topicIdOrSignal?: string | AbortSignal,
+  conversationKey?: string,
+  legacySignal?: AbortSignal,
+): Promise<readonly AgentSessionView[]> {
+  let query: AgentSessionListQuery
+  let signal: AbortSignal | undefined
+  if (typeof queryOrAgentId === 'object' && queryOrAgentId !== null) {
+    query = queryOrAgentId
+    signal = topicIdOrSignal instanceof AbortSignal ? topicIdOrSignal : undefined
+  } else {
+    query = {
+      ...(queryOrAgentId === '' ? {} : { agentId: queryOrAgentId }),
+      ...(typeof topicIdOrSignal === 'string' && topicIdOrSignal !== '' ? { topicId: topicIdOrSignal } : {}),
+      ...(conversationKey === undefined || conversationKey === '' ? {} : { conversationKey }),
+    }
+    signal = legacySignal
+  }
   const params = new URLSearchParams()
-  if (agentId !== undefined && agentId !== '') params.set('agentId', agentId)
-  if (topicId !== undefined && topicId !== '') params.set('topicId', topicId)
-  if (conversationKey !== undefined && conversationKey !== '') params.set('conversationKey', conversationKey)
+  if (query.agentId !== undefined && query.agentId !== '') params.set('agentId', query.agentId)
+  if (query.topicId !== undefined && query.topicId !== '') params.set('topicId', query.topicId)
+  if (query.workspaceId !== undefined && query.workspaceId !== '') params.set('workspaceId', query.workspaceId)
+  if (query.conversationKey !== undefined && query.conversationKey !== '') params.set('conversationKey', query.conversationKey)
   const suffix = params.size === 0 ? '' : `?${params.toString()}`
   return await getResult<readonly AgentSessionView[]>(`/v1/sessions${suffix}`, signal)
 }
