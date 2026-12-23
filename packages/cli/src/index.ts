@@ -17,6 +17,11 @@ interface CliOptions {
   readonly tokenFile?: string
   readonly brokerTokenFile?: string
   readonly topic?: string
+  readonly name?: string
+  readonly owner?: string
+  readonly rootKind?: string
+  readonly rootRef?: string
+  readonly status?: string
   readonly title?: string
   readonly description?: string
   readonly workspace?: string
@@ -110,6 +115,11 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     tokenFile?: string
     brokerTokenFile?: string
     topic?: string
+    name?: string
+    owner?: string
+    rootKind?: string
+    rootRef?: string
+    status?: string
     title?: string
     description?: string
     workspace?: string
@@ -178,6 +188,11 @@ function parseArgs(argv: readonly string[]): { args: string[]; options: CliOptio
     if (arg === '--token-file') { options.tokenFile = value(); continue }
     if (arg === '--broker-token-file') { options.brokerTokenFile = value(); continue }
     if (arg === '--topic') { options.topic = value(); continue }
+    if (arg === '--name') { options.name = value(); continue }
+    if (arg === '--owner') { options.owner = value(); continue }
+    if (arg === '--root-kind') { options.rootKind = value(); continue }
+    if (arg === '--root-ref') { options.rootRef = value(); continue }
+    if (arg === '--status') { options.status = value(); continue }
     if (arg === '--title') { options.title = value(); continue }
     if (arg === '--description') { options.description = value(); continue }
     if (arg === '--workspace') { options.workspace = value(); continue }
@@ -469,6 +484,7 @@ function helpText(): string {
     '  status',
     '  credential list|set|remove',
     '  store integrity|stats|backup|topic-migration-dry-run',
+    '  workspace list|get|create|update|migration-shadow',
     '  topic list|get|create|update|archive|pause|resume|bind|unbind|bindings',
     '  session list|create|resume|close',
     '  agent list|status|health|diagnostics|enable|disable|model',
@@ -541,6 +557,72 @@ async function main(): Promise<void> {
     }
     if (args[0] === 'store' && args[1] === 'topic-migration-dry-run') {
       output(options, 'store.topicMigrationDryRun', await client.topicMigrationDryRun())
+      return
+    }
+    if (args[0] === 'workspace' && args[1] === 'list') {
+      output(options, 'workspace.list', await client.workspaces())
+      return
+    }
+    if (args[0] === 'workspace' && args[1] === 'get' && args[2] !== undefined) {
+      output(options, 'workspace.get', await client.workspace(args[2]))
+      return
+    }
+    if (args[0] === 'workspace' && args[1] === 'create') {
+      if (options.name === undefined || options.name.trim() === '') {
+        throw new SheClientError('invalid_request', 'workspace create requires --name <name>')
+      }
+      let root: import('@she/protocol').WorkspaceRootView | undefined
+      if (options.rootKind !== undefined || options.rootRef !== undefined) {
+        if (options.rootKind !== 'host-workspace' && options.rootKind !== 'shared-folder') {
+          throw new SheClientError('invalid_request', 'workspace create --root-kind must be host-workspace or shared-folder')
+        }
+        if (options.rootRef === undefined || options.rootRef.trim() === '') {
+          throw new SheClientError('invalid_request', 'workspace create --root-kind requires --root-ref <grant-id|resource-id>')
+        }
+        root = options.rootKind === 'host-workspace'
+          ? { kind: 'host-workspace', grantId: options.rootRef.trim() }
+          : { kind: 'shared-folder', resourceId: options.rootRef.trim() }
+      }
+      const workspace = await client.createWorkspace({
+        name: options.name.trim(),
+        ...(options.owner === undefined ? {} : { ownerPrincipalId: options.owner.trim() }),
+        ...(options.agent === undefined ? {} : { defaultAgentId: options.agent.trim() }),
+        ...(root === undefined ? {} : { root }),
+      })
+      output(options, 'workspace.create', workspace)
+      return
+    }
+    if (args[0] === 'workspace' && args[1] === 'update' && args[2] !== undefined) {
+      let root: import('@she/protocol').WorkspaceRootView | null | undefined
+      if (options.rootKind !== undefined || options.rootRef !== undefined) {
+        if (options.rootKind !== 'host-workspace' && options.rootKind !== 'shared-folder') {
+          throw new SheClientError('invalid_request', 'workspace update --root-kind must be host-workspace or shared-folder')
+        }
+        if (options.rootRef === undefined || options.rootRef.trim() === '') {
+          throw new SheClientError('invalid_request', 'workspace update --root-kind requires --root-ref <grant-id|resource-id>')
+        }
+        root = options.rootKind === 'host-workspace'
+          ? { kind: 'host-workspace', grantId: options.rootRef.trim() }
+          : { kind: 'shared-folder', resourceId: options.rootRef.trim() }
+      }
+      if (options.status !== undefined && options.status !== 'active' && options.status !== 'archived') {
+        throw new SheClientError('invalid_request', 'workspace update --status must be active or archived')
+      }
+      const status: 'active' | 'archived' | undefined = options.status === 'active' || options.status === 'archived'
+        ? options.status
+        : undefined
+      const patch = {
+        ...(options.name === undefined ? {} : { name: options.name.trim() }),
+        ...(options.agent === undefined ? {} : { defaultAgentId: options.agent.trim() }),
+        ...(status === undefined ? {} : { status }),
+        ...(root === undefined ? {} : { root }),
+      }
+      if (Object.keys(patch).length === 0) throw new SheClientError('invalid_request', 'workspace update requires at least one field flag')
+      output(options, 'workspace.update', await client.updateWorkspace(args[2], patch))
+      return
+    }
+    if (args[0] === 'workspace' && args[1] === 'migration-shadow') {
+      output(options, 'workspace.migrationShadow', await client.workspaceMigrationShadow())
       return
     }
     if (args[0] === 'topic' && args[1] === 'list') {

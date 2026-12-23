@@ -58,6 +58,7 @@ import type {
   CreateAgentSessionRequest,
   CreateConversationBindingRequest,
   CreateTopicRequest,
+  CreateWorkspaceRequest,
   CancelTaskRequest,
   ClearTopicHistoryResultView,
   CreateScheduleRequest,
@@ -77,8 +78,11 @@ import type {
   TopicDetailView,
   UpdateAgentRegistrationRequest,
   TopicSummaryView,
+  WorkspaceMigrationShadowReportView,
+  WorkspaceView,
   UpdateScheduleRequest,
   UpdateTopicRequest,
+  UpdateWorkspaceRequest,
   AnyApprovalView,
   ApprovalGrantListQuery,
   ApprovalGrantView,
@@ -580,6 +584,32 @@ export class SheClient {
   async archiveTopic(topicId: string, signal?: AbortSignal): Promise<TopicDetailView> {
     const response = await this.requestJson<unknown>('POST', `/v1/topics/${encodeURIComponent(topicId)}/archive`, {}, signal)
     return unwrapResult<TopicDetailView>(response, 'topic archive failed')
+  }
+
+  /** Workspace (hard project/file scope) management introduced by Topic demotion Phase 2. */
+  async workspaces(signal?: AbortSignal): Promise<readonly WorkspaceView[]> {
+    const response = await this.requestJson<unknown>('GET', '/v1/workspaces', undefined, signal)
+    return unwrapResult<readonly WorkspaceView[]>(response, 'workspace list failed')
+  }
+
+  async workspace(workspaceId: string, signal?: AbortSignal): Promise<WorkspaceView> {
+    const response = await this.requestJson<unknown>('GET', `/v1/workspaces/${encodeURIComponent(workspaceId)}`, undefined, signal)
+    return unwrapResult<WorkspaceView>(response, 'workspace detail failed')
+  }
+
+  async createWorkspace(input: CreateWorkspaceRequest, signal?: AbortSignal): Promise<WorkspaceView> {
+    const response = await this.requestJson<unknown>('POST', '/v1/workspaces', input, signal)
+    return unwrapResult<WorkspaceView>(response, 'workspace create failed')
+  }
+
+  async updateWorkspace(workspaceId: string, input: UpdateWorkspaceRequest, signal?: AbortSignal): Promise<WorkspaceView> {
+    const response = await this.requestJson<unknown>('PATCH', `/v1/workspaces/${encodeURIComponent(workspaceId)}`, input, signal)
+    return unwrapResult<WorkspaceView>(response, 'workspace update failed')
+  }
+
+  async workspaceMigrationShadow(signal?: AbortSignal): Promise<WorkspaceMigrationShadowReportView> {
+    const response = await this.requestJson<unknown>('GET', '/v1/workspaces/migration-shadow', undefined, signal)
+    return unwrapResult<WorkspaceMigrationShadowReportView>(response, 'workspace migration shadow failed')
   }
 
   async createTopicBinding(
