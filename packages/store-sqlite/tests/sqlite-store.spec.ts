@@ -59,7 +59,7 @@ describe('SQLite store', () => {
       teamGroupId: 'team-persist',
       delegationDepth: 1,
     })
-    expect(first.schemaVersion()).toBe(31)
+    expect(first.schemaVersion()).toBe(32)
     first.close()
 
     const second = SqliteStore.open(path)
@@ -75,7 +75,7 @@ describe('SQLite store', () => {
     })
     const events = await second.events.readAfter(null)
     expect(events.events.map(item => item.event.type)).toEqual(['topic.created', 'task.enqueued'])
-    expect(second.schemaVersion()).toBe(31)
+    expect(second.schemaVersion()).toBe(32)
     second.close()
   })
 
@@ -229,7 +229,7 @@ describe('SQLite store', () => {
     cleanup.push(async () => rm(root, { recursive: true, force: true }))
     const path = join(root, 'missing', 'nested', 'she.db')
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(31)
+    expect(store.schemaVersion()).toBe(32)
     expect((await stat(path)).mode & 0o777).toBe(0o600)
     store.close()
   })
@@ -1102,6 +1102,30 @@ describe('SQLite store', () => {
     migrated.close()
   })
 
+  it('persists Agent+Workspace session preferences across reopen', async () => {
+    const path = await databasePath()
+    const first = SqliteStore.open(path)
+    await first.agentSessionPreferences.save({
+      agentId: 'agent-pref', workspaceId: 'workspace-pref', sessionId: 'session-pref-1', updatedAt: 1_000,
+    })
+    await first.agentSessionPreferences.save({
+      agentId: 'agent-pref', workspaceId: 'workspace-pref', sessionId: 'session-pref-2', updatedAt: 2_000,
+    })
+    expect(await first.agentSessionPreferences.get('agent-pref', 'workspace-pref')).toMatchObject({
+      sessionId: 'session-pref-2',
+    })
+    first.close()
+
+    const reopened = SqliteStore.open(path)
+    expect(await reopened.agentSessionPreferences.get('agent-pref', 'workspace-pref')).toMatchObject({
+      agentId: 'agent-pref', workspaceId: 'workspace-pref', sessionId: 'session-pref-2', updatedAt: 2_000,
+    })
+    expect(await reopened.agentSessionPreferences.listByWorkspace('workspace-pref')).toHaveLength(1)
+    await reopened.agentSessionPreferences.delete('agent-pref', 'workspace-pref')
+    expect(await reopened.agentSessionPreferences.get('agent-pref', 'workspace-pref')).toBeUndefined()
+    reopened.close()
+  })
+
   it('creates a consistent VACUUM INTO backup that can be reopened', async () => {
     const path = await databasePath()
     const store = SqliteStore.open(path)
@@ -1119,7 +1143,7 @@ describe('SQLite store', () => {
 
     const reopened = SqliteStore.open(backupPath)
     expect(await reopened.topics.get('topic-backup')).toMatchObject({ title: 'Backup' })
-    expect(reopened.schemaVersion()).toBe(31)
+    expect(reopened.schemaVersion()).toBe(32)
     reopened.close()
   })
 
@@ -1139,7 +1163,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(31)
+    expect(store.schemaVersion()).toBe(32)
     expect(await store.topics.get('legacy-topic')).toMatchObject({ title: 'Legacy' })
     await expect(store.artifacts.save({
       id: 'bad-artifact', taskId: 'missing-task', kind: 'report', fileName: 'bad.md',
@@ -1177,7 +1201,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(31)
+    expect(store.schemaVersion()).toBe(32)
     expect(await store.userAgentGrants.listAll()).toEqual([])
     expect(await store.conversationEntryRoutes.listAll()).toEqual([])
     await store.topics.save({
@@ -1233,7 +1257,7 @@ describe('SQLite store', () => {
     legacy.close()
 
     const store = SqliteStore.open(path)
-    expect(store.schemaVersion()).toBe(31)
+    expect(store.schemaVersion()).toBe(32)
     expect(await store.conversationEntryRoutes.get('route-approval')).toMatchObject({
       connectorId: 'feishu-owner',
       platformUserId: 'feishu:user',

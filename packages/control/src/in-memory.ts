@@ -9,6 +9,8 @@ import type {
   AgentRegistration,
   AgentRegistrationRepository,
   AgentSession,
+  AgentSessionPreference,
+  AgentSessionPreferenceRepository,
   AgentSessionRepository,
   Artifact,
   ArtifactRepository,
@@ -493,6 +495,32 @@ export class InMemoryTopicAgentSessionPreferenceRepository implements TopicAgent
 
   async delete(topicId: string, agentId: string): Promise<void> {
     this.preferences.delete(`${topicId}\u0000${agentId}`)
+  }
+}
+
+export class InMemoryAgentSessionPreferenceRepository implements AgentSessionPreferenceRepository {
+  private readonly preferences = new Map<string, AgentSessionPreference>()
+
+  private key(agentId: string, workspaceId: string): string {
+    return `${agentId}\u0000${workspaceId}`
+  }
+
+  async get(agentId: string, workspaceId: string): Promise<AgentSessionPreference | undefined> {
+    return this.preferences.get(this.key(agentId, workspaceId))
+  }
+
+  async listByWorkspace(workspaceId: string): Promise<readonly AgentSessionPreference[]> {
+    return [...this.preferences.values()]
+      .filter(item => item.workspaceId === workspaceId)
+      .sort((left, right) => left.agentId.localeCompare(right.agentId))
+  }
+
+  async save(preference: AgentSessionPreference): Promise<void> {
+    this.preferences.set(this.key(preference.agentId, preference.workspaceId), preference)
+  }
+
+  async delete(agentId: string, workspaceId: string): Promise<void> {
+    this.preferences.delete(this.key(agentId, workspaceId))
   }
 }
 

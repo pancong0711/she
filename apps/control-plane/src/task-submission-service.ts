@@ -1,6 +1,6 @@
 /** Submit tasks to explicit agent/sandbox targets and bind them to durable sessions. */
 
-import type { AgentSession, AgentSessionRepository, CommunicationMessage, CommunicationRepository, EventStore, IdGenerator, Task, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
+import type { AgentSession, AgentSessionPreferenceRepository, AgentSessionRepository, CommunicationMessage, CommunicationRepository, EventStore, IdGenerator, Task, TaskRepository, Topic, TopicAgentSessionPreferenceRepository, TopicRepository, UnitOfWork } from '@she/core'
 import { TaskService, TopicManagementError, type TopicManagementService } from '@she/control'
 import type { AgentInstanceView, SubmitTaskRequest, SubmitTaskResponse, TaskRoutingView } from '@she/protocol'
 import { isDshAcpAgent, normalizeDshAgentPreset, resolveNewSessionAgentPreset } from './agent-preset.js'
@@ -12,6 +12,9 @@ export interface TaskSubmissionDeps {
   readonly topics: TopicRepository
   readonly tasks: TaskRepository
   readonly sessions: AgentSessionRepository
+  /** Preferred Session keyed by Agent+Workspace (Phase 2). */
+  readonly sessionPreferences?: AgentSessionPreferenceRepository
+  /** Legacy Topic-keyed preferred Session fallback. */
   readonly preferences?: TopicAgentSessionPreferenceRepository
   readonly topicManagement: TopicManagementService
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
@@ -362,22 +365,36 @@ export class TaskSubmissionService {
         sessionMode = 'new'
       }
     } else if (sessionMode === 'reuse' || sessionMode === 'resume') {
-      const preferred = await this.deps.preferences?.get(topic.id, agent.id)
-      if (preferred !== undefined) {
-        const candidate = await this.deps.sessions.get(preferred.sessionId)
+      // New Agent+Workspace key first, then legacy Topic+Agent fallback.
+      const preferredByWorkspace = resolvedWorkspaceId === undefined
+        ? undefined
+        : await this.deps.sessionPreferences?.get(agent.id, resolvedWorkspaceId)
+      const preferredByTopic = await this.deps.preferences?.get(topic.id, agent.id)
+      const preferredIds = [preferredByWorkspace?.sessionId, preferredByTopic?.sessionId]
+        .filter((id): id is string => id !== undefined && id !== '')
+      for (const preferredId of preferredIds) {
+        const candidate = await this.deps.sessions.get(preferredId)
         if (
           candidate !== undefined
-          && candidate.topicId === topic.id
           && candidate.agentId === agent.id
+          && (candidate.topicId === topic.id || (resolvedWorkspaceId !== undefined && candidate.workspaceId === resolvedWorkspaceId))
           && (sessionMode === 'resume' || candidate.state !== 'closed')
           && await this.canReuseSession(candidate)
         ) {
           session = candidate
+          break
         }
       }
       if (session === undefined) {
-        const candidates = (await this.deps.sessions.listByTopic(topic.id))
+        const workspaceCandidates = resolvedWorkspaceId !== undefined && this.deps.sessions.listByWorkspace !== undefined
+          ? await this.deps.sessions.listByWorkspace(resolvedWorkspaceId)
+          : []
+        const topicCandidates = await this.deps.sessions.listByTopic(topic.id)
+        const byId = new Map<string, AgentSession>()
+        for (const candidate of [...workspaceCandidates, ...topicCandidates]) byId.set(candidate.id, candidate)
+        const candidates = [...byId.values()]
           .filter(item => item.agentId === agent!.id)
+          .filter(item => resolvedWorkspaceId === undefined || item.workspaceId === undefined || item.workspaceId === resolvedWorkspaceId)
           .filter(item => sessionMode === 'resume' ? true : item.state !== 'closed')
           .sort((left, right) => right.updatedAt - left.updatedAt)
         for (const candidate of candidates) {
@@ -412,6 +429,16 @@ export class TaskSubmissionService {
         ...(teamMetadata === undefined || Object.keys(teamMetadata).length === 0 ? {} : { metadata: teamMetadata }),
       })
     }
+    if (resolvedWorkspaceId !== undefined) {
+      await this.deps.sessionPreferences?.save({
+        agentId: agent.id,
+        workspaceId: resolvedWorkspaceId,
+        sessionId: session.id,
+        updatedAt: this.deps.now(),
+      })
+    }
+    // Keep writing the legacy Topic key during the migration window so old
+    // readers and rollback paths continue to resolve the same Session.
     await this.deps.preferences?.save({
       topicId: topic.id,
       agentId: agent.id,

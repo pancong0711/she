@@ -40,6 +40,9 @@ import type { GatewayAccessContext } from './gateway-principal-resolver.js'
 export interface GatewayMessageRoute {
   readonly agentId?: string
   readonly agentSessionId?: string
+  /** Active ConversationRoute hard scope for Topic-free sessions. */
+  readonly topicId?: string
+  readonly workspaceId?: string
   /** Connector-level default preset for newly-created sessions. */
   readonly agentPreset?: string
   readonly workspaceKey?: string
@@ -91,6 +94,7 @@ export interface GatewayTeamAgentGroupView {
 export interface GatewayAgentSessionView {
   readonly sessionId: string
   readonly topicId: string
+  readonly workspaceId?: string
   readonly agentId: string
   readonly state: string
   /** Fixed composition preset captured when the session was created. */
@@ -101,6 +105,7 @@ export interface GatewayAgentSessionView {
 
 export interface GatewayAgentSessionList {
   readonly topicId?: string
+  readonly workspaceId?: string
   readonly agentId?: string
   readonly preferredSessionId?: string
   readonly sessions: readonly GatewayAgentSessionView[]

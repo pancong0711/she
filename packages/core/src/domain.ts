@@ -362,6 +362,17 @@ export interface TopicAgentSessionPreference {
   readonly updatedAt: number
 }
 
+/**
+ * Preferred AgentSession keyed by the hard Agent+Workspace scope.
+ * TopicAgentSessionPreference remains a legacy compatibility fallback.
+ */
+export interface AgentSessionPreference {
+  readonly agentId: string
+  readonly workspaceId: WorkspaceId
+  readonly sessionId: string
+  readonly updatedAt: number
+}
+
 /** A durable agent session scoped to one Topic. */
 export interface AgentSession {
   readonly id: string

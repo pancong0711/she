@@ -1115,6 +1115,7 @@ async function main(): Promise<void> {
     modelReadiness: agentId => agentRuntime.modelReadiness(agentId),
     maxQueuedTasksPerAgent: config.agentMaxQueuedTasks,
     diagnostics: migrationDiagnostics,
+    sessionPreferences: store.agentSessionPreferences,
     workspaceIdForTopic: workspaceRuntime.workspaceIdForTopic,
   })
   taskSubmissionForWorkTask = taskSubmission
@@ -1128,6 +1129,7 @@ async function main(): Promise<void> {
     ids,
     events: store.events,
     workspaceIdForTopicId: workspaceRuntime.resolveWorkspaceIdForTopicId,
+    ensureUnfiledTopicId,
   })
   const authorizeAgentModelManagement = async (connectorId: string | undefined, agentId: string): Promise<void> => {
     if (connectorId === undefined || connectorId.trim() === '') return
@@ -1252,10 +1254,13 @@ async function main(): Promise<void> {
     const agentSessionId = activeRoute !== undefined && activeRoute.activeAgentId === agentId
       ? activeRoute.activeAgentSessionId
       : undefined
+    const activeRouteMatchesAgent = activeRoute !== undefined && activeRoute.activeAgentId === agentId
     return {
       agentId,
       connectorId,
       ...(agentSessionId === undefined ? {} : { agentSessionId }),
+      ...(activeRouteMatchesAgent && activeRoute.topicId !== undefined ? { topicId: activeRoute.topicId } : {}),
+      ...(activeRouteMatchesAgent && activeRoute.workspaceId !== undefined ? { workspaceId: activeRoute.workspaceId } : {}),
       ...(connector.agentPreset === undefined ? {} : { agentPreset: connector.agentPreset }),
       conversationKey: connectorConversationKey({ connectorId, conversationId, access }),
       routeId: entryRoute === undefined ? `connector:${connectorId}` : `conversation-entry-route:${entryRoute.id}`,
@@ -1383,6 +1388,7 @@ async function main(): Promise<void> {
     events: store.events,
     topics: store.topics,
     sessions: store.agentSessions,
+    sessionPreferences: store.agentSessionPreferences,
     preferences: store.topicSessionPreferences,
     routes: conversationRouteService,
     topicManagement,
@@ -1391,6 +1397,8 @@ async function main(): Promise<void> {
     authorizeOwner: authorizeConnectorOwner,
     getAgent: agentId => agentRuntime.get(agentId),
     diagnostics: migrationDiagnostics,
+    workspaceIdForTopicId: workspaceRuntime.resolveWorkspaceIdForTopicId,
+    ensureUnfiledTopicId,
   })
   async function promptContextForAgent(actorAgentId: string, taskId?: string): Promise<string | undefined> {
     const aliases = await agentRuntime.agentAliasMap()
@@ -1953,7 +1961,9 @@ async function main(): Promise<void> {
       const userQuota = userConcurrencyQuotaFor(route)
       const attachments = await resolveTaskAttachments(message.attachments, attachmentConnectorScope(auth))
       const submitted = await taskSubmission.submit({
+        ...(route.topicId === undefined ? {} : { topicId: route.topicId }),
         conversationKey: route.conversationKey ?? message.conversation.id,
+        ...(route.workspaceId === undefined ? {} : { workspaceId: route.workspaceId }),
         workspaceKey: route.workspaceKey?.trim() || message.workspaceKey?.trim() || 'default',
         request: message.text,
         ...(route.agentId === undefined ? {} : { agentId: route.agentId }),

@@ -2,6 +2,7 @@
 
 import type {
   AgentSession,
+  AgentSessionPreferenceRepository,
   AgentSessionRepository,
   Clock,
   EventStore,
@@ -31,6 +32,7 @@ export type GatewaySessionCommandAction = 'list' | 'create' | 'use' | 'resume'
 export interface GatewaySessionCommandTarget {
   readonly connectorId?: string
   readonly topicId?: string
+  readonly workspaceId?: string
   readonly agentId?: string
   readonly sessionId?: string
   readonly conversationKey: string
@@ -43,6 +45,8 @@ export interface GatewaySessionCommandDeps {
   readonly events?: EventStore
   readonly topics: TopicRepository
   readonly sessions: AgentSessionRepository
+  /** Preferred Session keyed by Agent+Workspace; Topic preference remains fallback. */
+  readonly sessionPreferences?: AgentSessionPreferenceRepository
   readonly preferences: TopicAgentSessionPreferenceRepository
   readonly routes: Pick<ConversationRouteService, 'get' | 'switch'>
   readonly topicManagement: Pick<TopicManagementService, 'createSession' | 'resumeSession'>
@@ -51,6 +55,10 @@ export interface GatewaySessionCommandDeps {
   readonly authorizeOwner: (connectorId: string | undefined, actorId: string) => Promise<void>
   readonly getAgent: (agentId: string) => Promise<AgentInstanceView | undefined>
   readonly diagnostics?: { increment(name: string, by?: number): void }
+  /** Resolve/derive Workspace for legacy Topic-only targets. */
+  readonly workspaceIdForTopicId?: (topicId: string) => Promise<string | undefined> | string | undefined
+  /** Transitional hidden Topic when `/session new` has no user Topic label. */
+  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 interface RequiredSessionTarget extends GatewaySessionCommandTarget {
@@ -65,6 +73,7 @@ function sessionView(
   return {
     sessionId: session.id,
     topicId: session.topicId,
+    ...(session.workspaceId === undefined ? {} : { workspaceId: session.workspaceId }),
     agentId: session.agentId,
     state: session.state,
     ...(session.metadata?.agentPreset?.trim() ? { agentPreset: session.metadata.agentPreset.trim() } : {}),
@@ -83,20 +92,30 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
 
   async list(command: GatewayCommandInvocation): Promise<GatewayAgentSessionList> {
     const target = await this.resolveTarget(command)
-    if (target.topicId === undefined || target.agentId === undefined) {
+    if ((target.topicId === undefined && target.workspaceId === undefined) || target.agentId === undefined) {
       return {
         ...(target.topicId === undefined ? {} : { topicId: target.topicId }),
+        ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
         ...(target.agentId === undefined ? {} : { agentId: target.agentId }),
         sessions: [],
       }
     }
     await this.authorize(command, target)
-    const sessions = (await this.deps.sessions.listByTopic(target.topicId))
+    const raw = target.workspaceId !== undefined && this.deps.sessions.listByWorkspace !== undefined
+      ? await this.deps.sessions.listByWorkspace(target.workspaceId)
+      : target.topicId === undefined
+        ? []
+        : await this.deps.sessions.listByTopic(target.topicId)
+    const sessions = raw
       .filter(session => session.agentId === target.agentId)
+      .filter(session => target.workspaceId === undefined
+        || session.workspaceId === undefined
+        || session.workspaceId === target.workspaceId)
       .sort((left, right) => right.updatedAt - left.updatedAt)
     await this.audit(command, target, 'list')
     return {
-      topicId: target.topicId,
+      ...(target.topicId === undefined ? {} : { topicId: target.topicId }),
+      ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
       agentId: target.agentId,
       ...(target.sessionId === undefined ? {} : { preferredSessionId: target.sessionId }),
       sessions: sessions.map(session => sessionView(session, target.sessionId)),
@@ -117,6 +136,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
       : undefined
     const session = await this.deps.topicManagement.createSession(target.topic.id, {
       agentId: target.agent.id,
+      ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
       adapterId: target.agent.adapterId,
       ...(target.agent.sandboxName === undefined ? {} : { sandboxName: target.agent.sandboxName }),
       workspaceKey: target.agent.workspaceKey ?? target.topic.workspaceKey,
@@ -133,7 +153,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     await this.authorize(command, target)
     const session = await this.deps.sessions.get(sessionId)
     if (session === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)
-    if (session.topicId !== target.topic.id) throw new TopicManagementError('conflict', 'agent session belongs to another Topic')
+    if (!this.sessionMatchesTarget(session, target)) throw new TopicManagementError('conflict', 'agent session belongs to another Topic/Workspace')
     if (session.agentId !== target.agent.id) throw new TopicManagementError('conflict', 'agent session belongs to another Agent')
     if (session.state === 'closed') {
       throw new TopicManagementError('conflict', 'agent session is closed; use /session resume <session-id>')
@@ -148,7 +168,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     await this.authorize(command, target)
     const existing = await this.deps.sessions.get(sessionId)
     if (existing === undefined) throw new TopicManagementError('not_found', `agent session not found: ${sessionId}`)
-    if (existing.topicId !== target.topic.id) throw new TopicManagementError('conflict', 'agent session belongs to another Topic')
+    if (!this.sessionMatchesTarget(existing, target)) throw new TopicManagementError('conflict', 'agent session belongs to another Topic/Workspace')
     if (existing.agentId !== target.agent.id) throw new TopicManagementError('conflict', 'agent session belongs to another Agent')
     const session = await this.deps.topicManagement.resumeSession(existing.id)
     await this.selectSession(command, target, session.id)
@@ -169,13 +189,20 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     const topic = await this.deps.topics.findActiveByConversation(conversationKey)
     const topicId = route?.topicId ?? topic?.id
     if (topicId !== undefined) this.deps.diagnostics?.increment('legacy_topic_reads')
+    const workspaceId = route?.workspaceId
+      ?? (topicId === undefined ? undefined : await this.deps.workspaceIdForTopicId?.(topicId))
     let sessionId = route?.activeAgentSessionId
-    if (userScoped && topicId !== undefined && agentId !== undefined && agentId !== '') {
-      sessionId = (await this.deps.preferences.get(topicId, agentId))?.sessionId
+    if (userScoped && agentId !== undefined && agentId !== '') {
+      const byWorkspace = workspaceId === undefined
+        ? undefined
+        : await this.deps.sessionPreferences?.get(agentId, workspaceId)
+      const legacy = topicId === undefined ? undefined : await this.deps.preferences.get(topicId, agentId)
+      sessionId = byWorkspace?.sessionId ?? legacy?.sessionId
     }
     return {
       ...(connectorId === undefined ? {} : { connectorId }),
       ...(topicId === undefined ? {} : { topicId }),
+      ...(workspaceId === undefined ? {} : { workspaceId }),
       ...(agentId === undefined || agentId === '' ? {} : { agentId }),
       ...(sessionId === undefined ? {} : { sessionId }),
       conversationKey,
@@ -185,18 +212,39 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
 
   private async requireTarget(command: GatewayCommandInvocation): Promise<RequiredSessionTarget> {
     const target = await this.resolveTarget(command)
-    if (target.topicId === undefined) {
-      throw new TopicManagementError('not_found', 'No active Topic for this conversation. Send a normal message first.')
-    }
     if (target.agentId === undefined) {
       throw new TopicManagementError('conflict', 'This connector is not bound to an Agent.')
     }
-    const topic = await this.deps.topics.get(target.topicId)
-    if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${target.topicId}`)
+    let topicId = target.topicId
+    if (topicId === undefined) {
+      // `/session new` without a Topic label uses the hidden transitional
+      // unfiled Topic while Workspace/Agent remain the hard scope.
+      topicId = await this.deps.ensureUnfiledTopicId?.()
+    }
+    if (topicId === undefined) {
+      throw new TopicManagementError('not_found', 'No active Topic for this conversation. Send a normal message first.')
+    }
+    const topic = await this.deps.topics.get(topicId)
+    if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${topicId}`)
     const agent = await this.deps.getAgent(target.agentId)
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${target.agentId}`)
     if (!agent.enabled) throw new TopicManagementError('conflict', `agent is unavailable: ${agent.displayName}`)
-    return { ...target, topic, agent }
+    const workspaceId = target.workspaceId
+      ?? await this.deps.workspaceIdForTopicId?.(topic.id)
+    return {
+      ...target,
+      topicId: topic.id,
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+      topic,
+      agent,
+    }
+  }
+
+  private sessionMatchesTarget(session: AgentSession, target: RequiredSessionTarget): boolean {
+    if (target.workspaceId !== undefined && session.workspaceId !== undefined) {
+      return session.workspaceId === target.workspaceId
+    }
+    return session.topicId === target.topic.id
   }
 
   private async authorize(command: GatewayCommandInvocation, target: GatewaySessionCommandTarget): Promise<void> {
@@ -215,6 +263,14 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     sessionId: string,
   ): Promise<void> {
     if (target.access?.kind === 'user') {
+      if (target.workspaceId !== undefined) {
+        await this.deps.sessionPreferences?.save({
+          agentId: target.agent.id,
+          workspaceId: target.workspaceId,
+          sessionId,
+          updatedAt: this.deps.clock.now(),
+        })
+      }
       await this.deps.preferences.save({
         topicId: target.topic.id,
         agentId: target.agent.id,
@@ -225,6 +281,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
     }
     const input: PutConversationRouteRequest = {
       topicId: target.topic.id,
+      ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
       agentId: target.agent.id,
       agentSessionId: sessionId,
       selectedBy: { kind: 'user', id: command.actor.id },
@@ -249,6 +306,7 @@ export class GatewaySessionCommandService implements GatewayAgentSessionCommands
         action,
         ...(sessionId === undefined ? {} : { sessionId }),
         ...(target.topicId === undefined ? {} : { topicId: target.topicId }),
+        ...(target.workspaceId === undefined ? {} : { workspaceId: target.workspaceId }),
         ...(target.agentId === undefined ? {} : { agentId: target.agentId }),
         ...(target.connectorId === undefined ? {} : { connectorId: target.connectorId }),
         principalId: command.actor.id,

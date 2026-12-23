@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  InMemoryAgentSessionPreferenceRepository,
   InMemoryAgentSessionRepository,
   InMemoryArtifactRepository,
   InMemoryCommunicationRepository,
@@ -55,6 +56,7 @@ function harness() {
   const events = new InMemoryEventStore()
   const bindings = new InMemoryConversationBindingRepository()
   const sessions = new InMemoryAgentSessionRepository()
+  const sessionPreferences = new InMemoryAgentSessionPreferenceRepository()
   const preferences = new InMemoryTopicAgentSessionPreferenceRepository()
   const communications = new InMemoryCommunicationRepository()
   const schedules = new InMemoryScheduleRepository()
@@ -95,6 +97,7 @@ function harness() {
     topics,
     tasks,
     sessions,
+    sessionPreferences,
     preferences,
     topicManagement,
     getAgent: async agentId => agentId === agent.id ? agent : undefined,
@@ -118,7 +121,7 @@ function harness() {
     workspaceIdForTopic,
   })
   return {
-    clock, ids, topics, workspaces, tasks, sessions, bindings, schedules, routes,
+    clock, ids, topics, workspaces, tasks, sessions, sessionPreferences, preferences, bindings, schedules, routes,
     proposals, workTasks, executionGrants, proposalTaskLinks, events, workspaceService,
     topicManagement, taskSubmission, scheduleService,
   }
@@ -400,6 +403,48 @@ describe('WorkspaceService', () => {
       expiresAt: clock.now() + 60_000,
     }, { kind: 'user', id: 'owner' })
     expect(grant.workspaceId).toBe(`workspace-legacy-${topicId}`)
+  })
+
+  it('prefers Agent+Workspace session preference and falls back to legacy Topic preference', async () => {
+    const { topicManagement, taskSubmission, preferences, sessionPreferences, workspaces } = harness()
+    const topic = await topicManagement.createTopic({
+      title: 'Preference topic', workspaceKey: 'default', defaultAgentId: agent.id,
+    })
+    const workspaceId = `workspace-legacy-${topic.id}`
+    await workspaces.save({
+      id: workspaceId, name: 'Preference topic', ownerPrincipalId: 'local-owner',
+      status: 'active', createdAt: 1, updatedAt: 1,
+    })
+    const legacySession = await topicManagement.createSession(topic.id, {
+      agentId: agent.id, adapterId: 'opencode', workspaceId, state: 'idle',
+    })
+    // Only the legacy Topic preference exists: reuse must still resolve it and
+    // then dual-write the new Agent+Workspace preference.
+    await preferences.save({
+      topicId: topic.id, agentId: agent.id, sessionId: legacySession.id, updatedAt: 10,
+    })
+    const reused = await taskSubmission.submit({
+      topicId: topic.id,
+      request: 'reuse legacy preference',
+      agentId: agent.id,
+      sessionMode: 'reuse',
+    })
+    expect(reused.agentSessionId).toBe(legacySession.id)
+    expect((await sessionPreferences.get(agent.id, workspaceId))?.sessionId).toBe(legacySession.id)
+
+    const newSession = await topicManagement.createSession(topic.id, {
+      agentId: agent.id, adapterId: 'opencode', workspaceId, state: 'idle',
+    })
+    await sessionPreferences.save({
+      agentId: agent.id, workspaceId, sessionId: newSession.id, updatedAt: 20,
+    })
+    const preferred = await taskSubmission.submit({
+      topicId: topic.id,
+      request: 'reuse workspace preference',
+      agentId: agent.id,
+      sessionMode: 'reuse',
+    })
+    expect(preferred.agentSessionId).toBe(newSession.id)
   })
 
   it('dual-writes workspaceId on new Schedules while preserving topicId input compatibility', async () => {

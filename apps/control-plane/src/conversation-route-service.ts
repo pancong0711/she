@@ -22,6 +22,8 @@ export interface ConversationRouteServiceDeps {
   readonly events?: EventStore
   /** Optional dual-write resolver for additive ConversationRoute.workspaceId. */
   readonly workspaceIdForTopicId?: (topicId: string) => Promise<string | undefined> | string | undefined
+  /** Transitional hidden Topic used when a route is created without a user Topic label. */
+  readonly ensureUnfiledTopicId?: () => Promise<string | undefined> | string | undefined
 }
 
 export interface RememberConversationRouteInput {
@@ -71,13 +73,8 @@ export class ConversationRouteService {
   async resolve(connectorId: string | undefined, conversationKey: string): Promise<ConversationRoute | undefined> {
     const route = await this.get(connectorId, conversationKey)
     if (route === undefined) return undefined
-    const topic = await this.deps.topics.get(route.topicId)
-    if (topic === undefined) {
-      throw new TopicManagementError('not_found', `conversation route references an unknown topic: ${route.topicId}`)
-    }
-    if (topic.status !== 'active') {
-      throw new TopicManagementError('conflict', `conversation route topic is ${topic.status}: ${route.topicId}`)
-    }
+    // Topic is a soft label after demotion; it must not block an otherwise
+    // valid Agent route. Workspace/Session/Team are the hard boundaries.
     const agent = await this.deps.getAgent(route.activeAgentId)
     if (agent === undefined) {
       throw new TopicManagementError('not_found', `conversation route references an unknown Agent: ${route.activeAgentId}`)
@@ -102,15 +99,19 @@ export class ConversationRouteService {
     if (agentId === '') throw new TopicManagementError('invalid_request', 'agentId must not be empty')
 
     const previous = await this.deps.routes.get(connectorId, key)
-    const topicId = input.topicId?.trim()
+    let topicId = input.topicId?.trim()
       || previous?.topicId
       || (await this.deps.topics.findActiveByConversation(key))?.id
+    if (topicId === undefined) {
+      // Transitional fallback while conversation_routes.topic_id remains NOT
+      // NULL. The hidden unfiled Topic is a label placeholder only.
+      topicId = await this.deps.ensureUnfiledTopicId?.()
+    }
     if (topicId === undefined) {
       throw new TopicManagementError('not_found', `no active Topic for conversation: ${key}`)
     }
     const topic = await this.deps.topics.get(topicId)
     if (topic === undefined) throw new TopicManagementError('not_found', `topic not found: ${topicId}`)
-    if (topic.status !== 'active') throw new TopicManagementError('conflict', `topic is ${topic.status}: ${topicId}`)
 
     const agent = await this.deps.getAgent(agentId)
     if (agent === undefined) throw new TopicManagementError('not_found', `agent not found: ${agentId}`)

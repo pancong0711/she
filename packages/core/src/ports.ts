@@ -1,6 +1,6 @@
 /** Repository and service ports for the control-plane core. */
 
-import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, ConversationEntryRoute, ConversationRoute, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, TeamLeadGrant, Topic, TopicAgentSessionPreference, TopicId, UserAgentGrant, WorkerDataLease, WorkerGrant, Workspace, WorkspaceId } from './domain.js'
+import type { AgentGroup, AgentGroupId, AgentGroupMember, AgentRegistration, AgentSession, AgentSessionPreference, Artifact, ArtifactId, CommunicationDeliveryClass, CommunicationId, CommunicationMessage, ConversationBinding, ConversationEntryRoute, ConversationRoute, Schedule, SchedulerLease, ScheduleRun, Task, TaskId, TeamFederationLink, TeamLeadGrant, Topic, TopicAgentSessionPreference, TopicId, UserAgentGrant, WorkerDataLease, WorkerGrant, Workspace, WorkspaceId } from './domain.js'
 import type { AgentRun, ProposalTaskLink, TaskExecutionGrant, TaskProposal, WorkTask } from './proposal.js'
 import type { TaskLease } from './lease.js'
 
@@ -176,6 +176,14 @@ export interface TopicAgentSessionPreferenceRepository {
   listByTopic(topicId: TopicId): Promise<readonly TopicAgentSessionPreference[]>
   save(preference: TopicAgentSessionPreference): Promise<void>
   delete(topicId: TopicId, agentId: string): Promise<void>
+}
+
+/** Preferred Session keyed by Agent+Workspace; replaces Topic-keyed preferences. */
+export interface AgentSessionPreferenceRepository {
+  get(agentId: string, workspaceId: WorkspaceId): Promise<AgentSessionPreference | undefined>
+  listByWorkspace(workspaceId: WorkspaceId): Promise<readonly AgentSessionPreference[]>
+  save(preference: AgentSessionPreference): Promise<void>
+  delete(agentId: string, workspaceId: WorkspaceId): Promise<void>
 }
 
 export interface TopicTaskSummary {

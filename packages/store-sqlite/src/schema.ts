@@ -1071,4 +1071,20 @@ export const SQLITE_STORE_MIGRATIONS: readonly SqliteMigration[] = [
     },
   },
 
+  {
+    version: 32,
+    name: 'agent workspace session preferences',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_session_preferences (
+        agent_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (agent_id, workspace_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_session_preferences_session
+        ON agent_session_preferences(session_id);
+    `,
+  },
+
 ]
