@@ -4,7 +4,7 @@
 > Companion: `0.8.62-dev.1`
 > Core: `0.4.59-dev.1`
 > 主题：共享文件夹路径解析、PWA 多选授权与 Sandbox-Agent 工作区权限对齐
-> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI 与 Pages workflow 通过；Platform Smoke Windows 通过，macOS runner 排队超时后由 GitHub 取消（未进入步骤执行）。
+> 状态：已发布到 GitHub Release `dev`；Pages dev 通道、Release asset digest 与产物 SHA-256 已复核，CI / Platform Smoke（Windows + macOS）/ Pages workflow 均通过。
 
 ## 发布内容
 
@@ -105,7 +105,7 @@ https://github.com/pancong0711/she/releases/tag/dev
 - GitHub fixed Release `dev` 已更新为 `SHE dev 0.8.62-dev.1`（prerelease），上传 core/companion bundle、launcher、dev manifests、`runtime-image-manifest.json`、installers、`DEV-RELEASE-0.8.62-dev.1.md` 与 `DEV-RELEASE.md`；Release asset digest 与本地 staging 一致；
 - Pages dev 在线复核通过：`/dev/core-release-manifest.json` 与 `/dev/companion-release-manifest.json` 返回 `0.4.59-dev.1` / `0.8.62-dev.1`（buildId `20261223213651`，source commit `9a2e639`），在线 core/companion bundle 与 launcher SHA-256 及 bytes 均与下方校验值一致；
 - GitHub Release fallback URL 已复核 core/companion manifest、bundle 与 launcher 的 SHA-256/bytes；
-- GitHub Actions（发布提交 `16acf54`）：CI run `51345992395` success、Pages run `51345992230` success、Platform Smoke run `51345992201` 中 `windows-latest` success；`macos-latest` 在 runner 分配阶段排队约 15 分钟后被 GitHub 取消（无 runner 分配、未执行任何步骤，属于 runner 基础设施排队，不是代码失败）；
+- GitHub Actions：发布提交 `16acf54` 的 CI run `51345992395` 与 Pages run `51345992230` success；最终验证提交 `63939d9` 的 CI run `51349225766`（Node 22 直接通过；Node 24 首轮 PWA layout smoke 遇到 headless Chrome `ECONNREFUSED`，重跑失败 job 后通过）、Pages run `51349225776` 与 Platform Smoke run `51349225769`（`windows-latest` + `macos-latest`）均 success；
 - 本次发布已完成去敏检查：tracked + generated release hygiene（1514 files）通过；发布说明与两个解压 bundle 文本未发现真实凭据、租户 ID、附件 ID、内部工单或开发者本地路径。
 
 ## 兼容性与已知限制
