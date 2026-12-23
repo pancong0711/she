@@ -19,6 +19,7 @@ const GroupBackupsPage = defineAsyncComponent(() => import('./pages/GroupBackups
 const ApprovalsPage = defineAsyncComponent(() => import('./pages/ApprovalsPage.vue'))
 const AuthorizationsPage = defineAsyncComponent(() => import('./pages/AuthorizationsPage.vue'))
 const WorkTasksPage = defineAsyncComponent(() => import('./pages/WorkTasksPage.vue'))
+const ProposalsPage = defineAsyncComponent(() => import('./pages/ProposalsPage.vue'))
 const ApprovalGrantsPage = defineAsyncComponent(() => import('./pages/ApprovalGrantsPage.vue'))
 const TaskExecutionGrantsPage = defineAsyncComponent(() => import('./pages/TaskExecutionGrantsPage.vue'))
 const SandboxesPage = defineAsyncComponent(() => import('./pages/SandboxesPage.vue'))
@@ -545,6 +546,13 @@ onBeforeUnmount(() => {
 
       <section v-else-if="active === 'execution-grants'">
         <TaskExecutionGrantsPage />
+      </section>
+
+      <section v-else-if="active === 'proposals'">
+        <ProposalsPage
+          @open-work-tasks="navigateTo('results')"
+          @open-approvals="navigateTo('approvals')"
+        />
       </section>
 
       <section v-else-if="active === 'results'">

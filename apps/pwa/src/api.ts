@@ -102,6 +102,8 @@ export type {
   CreateWorkerGrantRequest,
   UpdateWorkerGrantRequest,
   TaskProposalView,
+  ProposalListItemView,
+  ProposalLifecycleStatusView,
   ProposalWorkTaskMaterializationView,
   ExecuteWorkTaskRequest,
   ExecuteWorkTaskResponse,

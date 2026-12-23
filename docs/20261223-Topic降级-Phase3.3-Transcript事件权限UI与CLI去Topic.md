@@ -257,7 +257,7 @@ pnpm pwa:build
 
 1. **PWA Chat 的 Workspace 主入口（已完成）**：Chat 已切到 `activeWorkspaceId` + 可选 `tagTopicId`，支持 Workspace 选择/新建、按 Workspace 加载 Session、Workspace-only 提交与 legacy 深链兼容；Gateway 已补 `/tag` 软标签命令。详见 `docs/20261223-Topic降级-Phase3.3-ChatWorkspace入口与Tag命令.md`。
 2. **首个 `/submit` 的无 Topic 路径**：在真正空白的 Gateway 会话中，若既无 ConversationRoute.workspaceId 也无 `--workspace`，仍走 legacy 自动建 Topic 以保证旧脚本兼容；后续 Chat/Connector 主入口全部传 Workspace 后可关闭自动建 Topic（Phase 4）。
-3. **Proposal 独立 PWA 列表页**：本阶段补齐 API 与 WorkTask 结果筛选，但 PWA 目前没有独立 Proposals 列表页。
+3. **Proposal 独立 PWA 列表页（已完成）**：新增 `apps/pwa/src/pages/ProposalsPage.vue` 与导航页签；按 Workspace/Team 硬范围、状态与关键词筛选 Proposal，详情展示 Plan、验收标准、审批与 WorkTask 物化状态，并支持重试物化。
 4. **TP4.1 Contract**：`topic_id` 改可空、旧 Topic 字段清理、legacy `TopicQueue` adapter 移除、隐藏 `topic-system-unfiled` 退出主流程。
 
 ### 7.3 SharedFolder 线状态备注

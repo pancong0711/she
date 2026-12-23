@@ -11,6 +11,7 @@ export type Tab =
   | 'teams'
   | 'backups'
   | 'approvals'
+  | 'proposals'
   | 'authorizations'
   | 'grants'
   | 'execution-grants'
@@ -48,6 +49,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     { id: 'teams', label: 'Teams' },
     { id: 'backups', label: 'Group 备份' },
     { id: 'approvals', label: 'Approvals' },
+    { id: 'proposals', label: 'Proposals' },
     { id: 'authorizations', label: 'Authorizations' },
     { id: 'results', label: 'Results' },
   ] },

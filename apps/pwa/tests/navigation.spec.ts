@@ -11,7 +11,7 @@ describe('PWA navigation registry', () => {
   it('registers visible and deep-link-only routes with labels', () => {
     const ids = ROUTE_TABS.map(tab => tab.id)
     expect(new Set(ids).size).toBe(ids.length)
-    expect(ids).toEqual(expect.arrayContaining(['tasks', 'events', 'history']))
+    expect(ids).toEqual(expect.arrayContaining(['tasks', 'events', 'history', 'proposals']))
     expect(Object.keys(TAB_LABELS).sort()).toEqual([...ids].sort())
   })
 
