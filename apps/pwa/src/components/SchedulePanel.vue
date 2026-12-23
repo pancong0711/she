@@ -421,11 +421,13 @@ watch(() => props.initialScheduleId, scheduleId => {
   border-radius: 12px;
   background: var(--surface-muted);
 }
-.schedule-form label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; }
+.schedule-form label { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; font-size: 0.85rem; }
+.schedule-form select, .schedule-form input, .schedule-form textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
 .schedule-form .wide { grid-column: 1 / -1; }
 .schedule-form-actions { display: flex; gap: 0.75rem; align-items: center; }
-.schedule-filters { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0.75rem 0; }
-.schedule-filters label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; color: var(--muted); }
+.schedule-filters { display: flex; flex-wrap: wrap; gap: 0.75rem; min-width: 0; max-width: 100%; margin: 0.75rem 0; }
+.schedule-filters label { display: flex; flex: 1 1 260px; flex-direction: column; gap: 0.3rem; min-width: 0; max-width: 100%; font-size: 0.82rem; color: var(--muted); }
+.schedule-filters select { width: 100%; min-width: 0; max-width: 100%; }
 .schedule-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .link-button { border: 0; padding: 0; background: transparent; color: var(--accent); cursor: pointer; text-align: left; }
 @media (max-width: 720px) { .schedule-form { grid-template-columns: 1fr; } }
