@@ -188,4 +188,4 @@ pnpm pwa:build
   - CLI 交互提交路径 `--workspace` 统一（当前 TP3.2 仅 Schedule 目标与查询面接入）。
 - TP4.1：SQLite `topic_id` 可空、旧 Topic 字段清理、TopicQueue legacy adapter 移除、`topic-system-unfiled` 退出主流程；
 - SharedFolder 线协同：`taskId` 仍为全局不可变 ID；Workspace/Team 已可稳定传入 Team 工具与 prompt metadata，`projects/<workspaceId>/` 路径段是否扩展仍按 SF 线约定推进；
-- Workspace 写锁与“Worker 只写 personal shared folder”的调度策略跳过信号仍待 SF 线提供明确判定。
+- Workspace 写锁与“Worker 只写 personal shared folder”的调度策略跳过信号已由 `Task.workspaceWriteIntent`（`d5b5063`）落地，SF 线已在 SF1.9 接线并补集成测试。

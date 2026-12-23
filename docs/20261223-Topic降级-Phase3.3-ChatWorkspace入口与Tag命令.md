@@ -111,4 +111,4 @@
 1. TP4.1：`topic_id` 改可空、清理 Topic 旧字段、移除 legacy TopicQueue 与 `topic-system-unfiled` 主流程依赖；
 2. 首个空白 `/submit` 自动建 Topic 的关闭与升级/回滚演练；
 3. Proposal 独立 PWA 列表页（非本切片范围）；
-4. SharedFolder 线 `team_delegate_task` 的 `workspaceWriteIntent: 'personal-shared-folder'` 接线（仍待 SF 线提交）。
+4. SharedFolder 线 `team_delegate_task` 的 `workspaceWriteIntent: 'personal-shared-folder'` 接线已由 SF 线在 SF1.9 完成并提交（见 `d5b5063` 后的 SF 提交与 `team-tool-service.spec.ts` 集成测试）。

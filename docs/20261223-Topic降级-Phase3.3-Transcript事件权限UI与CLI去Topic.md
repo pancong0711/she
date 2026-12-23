@@ -266,4 +266,4 @@ pnpm pwa:build
 
 - SF1.1–SF1.8、SF2.1、BL1.1–BL1.3、BL2.1 的实现与测试均已在工作区/文档中体现；
 - Topic 线已在 `d5b5063` 落地 `workspaceWriteIntent`，并写入 `docs/20261223-协同-TopicPhase3.1-写意图实现答复.md`；
-- 但 SF 线未提交的 `apps/control-plane/src/team-tool-service.ts` 尚未在 `team_delegate_task` 中传入 `workspaceWriteIntent: 'personal-shared-folder'`；该文件属于 SF 线修改范围，本线未改动，待 SF 线自行接线并补集成测试。
+- 后续 SF 线已在 SF1.9 完成 `team_delegate_task` 的 `workspaceWriteIntent: 'personal-shared-folder'` 默认接线与受控 `workspace-root` 显式覆盖，并补齐 `team-tool-service.spec.ts` 集成测试（见 SF 线提交与 `docs/TASKS.md` SF1.9）。
