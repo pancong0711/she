@@ -1,3 +1,27 @@
+## 0.8.62-dev.1 (2026-12-23)
+
+**共享文件夹真实挂载解析、PWA 多选授权与 Sandbox-Agent 工作区权限对齐**
+
+### Fixed
+
+- Team context 不再用 `agentId` 哈希猜测共享目录路径：从 broker 权威 shared-workspace 视图解析 Agent 实际挂载的 `/shared/<resourceId>`，任务目录随实际挂载路径生成；现有共享文件夹无需重建或迁移数据。
+- Team context 会识别并提示 Agent 自身共享目录的挂载模式；实际绑定为 ro 时不再误报为 `(read-write)`。
+- DSH 内部 `workspace-write` 文件沙箱（Landlock/bwrap）放行 `/shared`：ACP overlay 的 `additionalWritableRoots` 现包含 `/outbox` 与 `/shared`，DSH worker 镜像预建 `/shared`，headless command runtime 通过 `--add-dir` 仅放行实际 rw 共享挂载。
+- OpenCode session 权限规则在 `external_directory` 全局 deny 后显式放行 `/shared`、`/outbox`、`/inbox` 文件工具访问，其他外部路径继续拒绝。
+- Claude Code、Codex、Kimi、Qwen、MCode 的 ACP Session 创建/恢复会把 sandbox 内存在的 `/shared`、`/outbox`、`/inbox` 作为 `additionalDirectories` 下发，避免被各 harness 判为未授权外部目录。
+
+### Changed
+
+- PWA 共享工作区绑定支持 Agent 多选：普通共享区 ro 可多选、rw 限制单 Agent；personal folder share2x 可一次共享给多个目标 Agent，并展示部分失败原因。
+- PWA Team 个人共享区同步入口文案明确为一键准备/复用全部 Agent 个人共享区：本人 rw、Team 其他成员（含当前 Coordinator）ro；重复执行不删除/不重建目录和文件。
+- `docs/SANDBOX-BROKER.md` 与 `docs/OPENCODE-ADAPTER.md` 补充 Sandbox-Agent 内部权限约定与 Docker ro/rw 最终边界说明。
+
+### Compatibility
+
+- Docker 挂载仍是最终安全边界：ro 共享目录在容器内核层保持只读，Agent harness 放行不扩大宿主权限。
+- 不新增 SQLite schema 或协议破坏性变更；已有共享文件夹、挂载记录和文件保持不变。
+- 本版同时更新 companion `0.8.62-dev.1` 与 core `0.4.59-dev.1`。
+
 ## 0.8.61-dev.2 (2026-12-23)
 
 **修复 PWA Schedule 筛选栏超长 Team 名称导致的横向溢出（dev.1 发布门禁修复）**
